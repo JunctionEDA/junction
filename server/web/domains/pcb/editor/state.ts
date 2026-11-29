@@ -44,6 +44,8 @@ export const E: any = {
   applyFailed: false,
   lastLiveMove: 0,
   followPeer: null,
+  /** a collaborator to follow as soon as they appear in the document being opened (Collaborators' Go to) */
+  pendingFollow: null as string | null,
   followCursor: false,
   followPresentation: false,
   presenting: false,

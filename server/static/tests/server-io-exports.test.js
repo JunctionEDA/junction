@@ -232,7 +232,9 @@ test("sch-edit-clipboard#22: Copy writes application/kicad as the browser's cust
   assert.ok(/KICAD_CLIP_TYPE = "web application\/kicad"/.test(t));
   assert.ok(/CI\.supports && CI\.supports\(KICAD_CLIP_TYPE\)/.test(t), "written only where the browser takes custom formats");
   assert.ok(/const types: Record<string, Blob> = \{ \.\.\.custom, "text\/plain"/.test(t));
-  assert.ok(/const k = await readKicadClipboard\(\); if \(k\) return k;/.test(t), "read: KiCad's format before the text");
+  // read: one clipboard read (Safari answers one per key press), KiCad's format before the text from any item
+  const rd = /async read\(\) \{([\s\S]*?)\n  \},/.exec(t)[1];
+  assert.ok(/if \(item\.types\.includes\(KICAD_CLIP_TYPE\)\) return await/.test(rd) && /if \(text\) return text;/.test(rd) && rd.indexOf("KICAD_CLIP_TYPE") < rd.indexOf("if (text) return text"), "read: KiCad's format before the text");
   // the reader itself
   const fn = /export async function readKicadClipboard\(\): Promise<string> \{([\s\S]*?)\n\}/.exec(t)[1];
   const read = new Function("navigator", "KICAD_CLIP_TYPE", `return (async () => {${fn}})();`);

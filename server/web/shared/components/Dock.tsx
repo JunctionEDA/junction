@@ -188,7 +188,7 @@ function paneBody(name: string): { body: ReactNode; footer?: ReactNode } | null 
 }
 
 function usePaneCount(name: string): number | undefined {
-  const peerN = useApp((s) => s.peers.list.length);
+  const peerN = useApp((s) => s.peers.list.length + (s.peers.elsewhere ? s.peers.elsewhere.length : 0));
   const cmtN = useApp((s) => s.comments.filter((c) => !c.parentId && !c.resolved).length);
   const chatN = useApp((s) => (s.chat ? s.chat.unread : 0));
   return name === "peers" ? peerN : name === "comments" ? cmtN : name === "chat" ? chatN || undefined : undefined;

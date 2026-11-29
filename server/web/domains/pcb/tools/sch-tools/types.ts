@@ -16,7 +16,7 @@ export type NodeOrNull = SNode | null;
 export interface SchDocEntry { docId: string; path: string; docType: string; [k: string]: unknown }
 
 /** The clipboard bridge app.js may hand over: the system clipboard, read sync or async. */
-export interface SchClipboard { set?(text: string, ids?: string[]): void; get?(): string | null | undefined; read?(): Promise<string | null | undefined> | null | undefined }
+export interface SchClipboard { set?(text: string, ids?: string[]): void; get?(): string | null | undefined; read?(): Promise<string | null | undefined> | null | undefined; /** the picture the last read found (no text beside it) */ image?(): Promise<Uint8Array | null> }
 
 /** An ERC finding (app.js renders the markers). */
 export interface ErcMarker { x: number; y: number; severity: string; text: string; ids: string[]; code: string; [k: string]: unknown }

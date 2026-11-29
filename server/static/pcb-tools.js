@@ -58973,6 +58973,9 @@ Press <esc> to cancel all; double-click to finish`;
   function dpStart(ctx, hv, mm7) {
     const p = [hv.x, hv.y];
     const doc = ctx.doc;
+    const originalLayer = S.layer;
+    const startOn = startLayerOf(ctx, hv, mm7);
+    if (startOn && startOn !== S.layer) setLayer(ctx, startOn);
     const layer = S.layer;
     const snap = hv.snap && hv.snap.kind !== "anchor" ? hv.snap : null;
     let net = snap ? snap.net : null, s2 = snap;
@@ -59051,7 +59054,7 @@ Press <esc> to cancel all; double-click to finish`;
       shove: null,
       tracer: newTracer(sizes.width, -1),
       keepHighlight: false,
-      originalLayer: layer
+      originalLayer
     };
     const rt = S.route;
     trailAdd(rt.tracer, p);
@@ -76344,21 +76347,27 @@ Press <esc> to cancel all; double-click to finish`;
     else go();
   }
   function pasteImageItem(ctx) {
+    const place = (bytes) => {
+      if (!bytes || !bytes.length || !imageInfo2(bytes)) return false;
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      bind(ctx);
+      const at = cursorPoint(ctx);
+      const c = addedChange(ctx.doc, imageNode(at[0], at[1], btoa(bin), ctx.activeLayer || S.layer));
+      placePasted(ctx, [c], [c.id], [c.id], "Paste Text", at);
+      return true;
+    };
+    if (ctx.clipboard && typeof ctx.clipboard.image === "function") {
+      ctx.clipboard.image().then(place, () => false);
+      return;
+    }
     const nav = typeof navigator !== "undefined" ? navigator : null;
     if (!nav || !nav.clipboard || typeof nav.clipboard.read !== "function") return;
     nav.clipboard.read().then(async (list) => {
       for (const item of list) {
         const type = item.types.find((t) => t === "image/png") || item.types.find((t) => t === "image/jpeg");
         if (!type) continue;
-        const bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer());
-        if (!bytes.length || !imageInfo2(bytes)) continue;
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
-        bind(ctx);
-        const at = cursorPoint(ctx);
-        const c = addedChange(ctx.doc, imageNode(at[0], at[1], btoa(bin), ctx.activeLayer || S.layer));
-        placePasted(ctx, [c], [c.id], [c.id], "Paste Text", at);
-        return;
+        if (place(new Uint8Array(await (await item.getType(type)).arrayBuffer()))) return;
       }
     }, () => {
     });

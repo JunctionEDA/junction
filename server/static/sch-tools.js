@@ -15657,7 +15657,7 @@ ${body}
     if (!free.length) return true;
     const changes = deleteChanges(ctx.doc, free);
     setSelectionIds(ctx, []);
-    ctx.commit(changes, "Delete");
+    ctx.commit(changes, "Delete", { cut: true });
     ctx.requestRender();
     return true;
   }
@@ -15737,6 +15737,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     return true;
   }
   function pasteClipboardImage(ctx) {
+    if (ctx.clipboard && typeof ctx.clipboard.image === "function") return ctx.clipboard.image().then((b) => b && b.length ? placeImageBytes(ctx, b) : false, () => false);
     const nav = typeof navigator !== "undefined" ? navigator : null;
     if (!nav || !nav.clipboard || typeof nav.clipboard.read !== "function") return Promise.resolve(false);
     return nav.clipboard.read().then(async (list) => {

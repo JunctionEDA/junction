@@ -55,16 +55,58 @@ async function writeRichClipboard(text: string, ids: string[]): Promise<void> {
   if (appClipboard.text !== text) return;                                 // something else was copied meanwhile
   await navigator.clipboard.write([new CI(types)]);
 }
-/** No text on the system clipboard but a picture: Paste places it as an image (SCH_EDITOR_CONTROL::Paste, GetImageFromClipboard). */
-async function clipboardHasImage(): Promise<boolean> {
-  try { if (!navigator.clipboard.read) return false; const list = await navigator.clipboard.read(); return list.some((i) => i.types.some((t) => t === "image/png" || t === "image/jpeg")); } catch (e) { return false; }
-}
+/**
+ * The picture the last read of the system clipboard found (with no text beside it): Paste places it as an image
+ * (SCH_EDITOR_CONTROL::Paste, GetImageFromClipboard).  Kept from that one read: Safari lets a page read the
+ * clipboard once per key press, so a second read for the picture would be refused.
+ */
+let clipImage: { bytes: Uint8Array; at: number } | null = null;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"];
+/** A picture pasted by the browser itself (its Edit > Paste, or a paste event): Paste takes it as it would one read from the clipboard. */
+let offered: Uint8Array | null = null;
+export function offerClipboardImage(bytes: Uint8Array): void { offered = bytes; }
 export const appClipboard = { text: "", get() { return appClipboard.text || clipStored(); },
   set(t: unknown, ids?: string[]) { appClipboard.text = String(t || ""); try { if (appClipboard.text.length <= 2_000_000) localStorage.setItem(CLIP_KEY, appClipboard.text); else localStorage.removeItem(CLIP_KEY); } catch (e) { /* storage full or blocked: this tab still has it */ } if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(appClipboard.text).catch(() => {}); if (ids && ids.length) writeRichClipboard(appClipboard.text, ids).catch(() => {}); },
   async read() {
-    // GetClipboardUTF8: KiCad's own format when the clipboard has it, else the text
-    try { const k = await readKicadClipboard(); if (k) return k; } catch (e) { /* no custom formats here */ }
-    try { if (navigator.clipboard && navigator.clipboard.readText) { const t = await navigator.clipboard.readText(); if (t) return t; if (await clipboardHasImage()) return ""; } } catch (e) { /* permission denied: use the buffer */ } return appClipboard.get(); } };
+    // GetClipboardUTF8: KiCad's own format when the clipboard has it, else the text; "" when it holds only a picture.
+    // One read() for all of it: a browser that asks the person (Safari's Paste bubble) asks once.
+    clipImage = null;
+    if (offered) { clipImage = { bytes: offered, at: Date.now() }; offered = null; return ""; }   // the browser's own paste brought a picture
+    try {
+      if (navigator.clipboard && navigator.clipboard.read) {
+        const list = await navigator.clipboard.read();
+        let text = "", image: Blob | null = null;
+        for (const item of list) {
+          if (item.types.includes(KICAD_CLIP_TYPE)) return await (await item.getType(KICAD_CLIP_TYPE)).text();
+          if (!text && item.types.includes("text/plain")) text = await (await item.getType("text/plain")).text();
+          const it = IMAGE_TYPES.find((t) => item.types.includes(t)); if (it && !image) image = await item.getType(it);
+        }
+        if (text) return text;
+        if (image) { clipImage = { bytes: await pngBytes(image), at: Date.now() }; return ""; }
+        return appClipboard.get();
+      }
+    } catch (e) { /* read() refused or missing: the text alone */ }
+    try { if (navigator.clipboard && navigator.clipboard.readText) { const t = await navigator.clipboard.readText(); if (t) return t; } } catch (e) { /* permission denied: use the buffer */ }
+    return appClipboard.get();
+  },
+  /** The picture the read before this one found (PNG or JPEG bytes), or null.  A few seconds old at most. */
+  async image(): Promise<Uint8Array | null> {
+    const c = clipImage; if (c && Date.now() - c.at < 15000) { clipImage = null; return c.bytes; }
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.read) return null;
+      for (const item of await navigator.clipboard.read()) { const t = IMAGE_TYPES.find((x) => item.types.includes(x)); if (t) return await pngBytes(await item.getType(t)); }
+    } catch (e) { /* refused */ }
+    return null;
+  } };
+/** PNG or JPEG bytes as they are; any other picture (GIF, WebP, BMP) drawn and written as a PNG, which KiCad stores. */
+export async function pngBytes(blob: Blob): Promise<Uint8Array> {
+  if (blob.type === "image/png" || blob.type === "image/jpeg") return new Uint8Array(await blob.arrayBuffer());
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+  c.getContext("2d")!.drawImage(bmp, 0, 0);
+  const png: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("no png"))), "image/png"));
+  return new Uint8Array(await png.arrayBuffer());
+}
 /** The application/kicad data on the system clipboard (KICAD_CLIP_TYPE), or "" when there is none. */
 export async function readKicadClipboard(): Promise<string> {
   if (typeof navigator === "undefined" || !navigator.clipboard || !navigator.clipboard.read) return "";

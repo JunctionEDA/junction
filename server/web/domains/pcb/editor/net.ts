@@ -1,4 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { refreshProjectPeers } from "./project-peers";
 import { state, store } from "./appstore";
 import { noteCommentMsg } from "./comments";
 import { noteChatMsg } from "./chat";
@@ -124,7 +125,7 @@ export async function connect() {
       // demotion mid-session takes effect, and a session that was flipped read-only by a
       // refused op recovers on the next join instead of staying read-only for good.
       if (typeof msg.role === "string") setRole(msg.role);
-      setConn("live", liveLabel()); renderPeers(); startPresenceKeepalive();
+      setConn("live", liveLabel()); renderPeers(); startPresenceKeepalive(); refreshProjectPeers(300);
     }
     if (msg.type === "presence") {
       // Most of these are a pointer that moved: that moves the pointer layer and nothing else.  The rest of the peer
@@ -153,6 +154,12 @@ export async function connect() {
       if (roster) renderPeers();
     }
     if (msg.type === "peer_left" && msg.clientId) { delete E.peerState[msg.clientId]; drawPeers(E.peerState); applyFollowWeb(E.peerState); renderPeers(); }
+    // somebody opened this document: they are in the list at once, before their first move brings a cursor
+    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !E.peerState[msg.peer.clientId]) {
+      E.peerState[msg.peer.clientId] = { user: msg.peer, state: {} } as PeerEntry; renderPeers();
+    }
+    // somebody opened or left a document of the project (or this one): the Collaborators list is the project's
+    if (msg.type === "project_peers" || msg.type === "peer_joined" || msg.type === "peer_left") refreshProjectPeers();
     // Our own ops are acked, never broadcast back to us, so the ack is how their seq enters our
     // count — without it the next remote op would read as a gap and trigger a needless resync.
     if (msg.type === "ack" && msg.clientOpId) { E.pendingOps.delete(msg.clientOpId); E.lastSeq = Math.max(E.lastSeq, Number(msg.seq) || 0); updateTitle(); }

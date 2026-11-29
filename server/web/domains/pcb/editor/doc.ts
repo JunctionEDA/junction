@@ -429,7 +429,7 @@ export function projectPathOf(docId: string): string { const d = allDocs().find(
  * Take the project's documents as the server has them: the whole list for the shell, and for the editor the
  * view of the PCB it is bound to (pcbscope.ts).  Everything worked out from the lists follows.
  */
-function applyProjectDocs(all: DocEntry[]): void {
+export function applyProjectDocs(all: DocEntry[]): void {
   if (!state.project) return;
   const was = boundPcb() ? boundPcb()!.dir : null;
   const v = viewOf(all, state.project.projectId, state.project.name);
@@ -690,13 +690,16 @@ export function refreshDocs(): Promise<boolean> {
     try {
       const info = await api(`/api/projects/${pid}/info`) as ProjectInfo | null;
       if (!info || !Array.isArray(info.docs) || !state.project || state.project.projectId !== pid) return false;
-      const known = new Set(allDocs().map((d) => d.docId));
+      const known = new Set(allDocs().map((d) => d.docId)), now = new Set(info.docs.map((d) => d.docId));
       const added = info.docs.filter((d) => !known.has(d.docId));
-      if (!added.length) return false;
+      // a file deleted elsewhere (a sheet removed with the last sheet that used it): it leaves the lists too, but
+      // never the document on screen, which has its own way out when it goes
+      const kept = allDocs().filter((d) => now.has(d.docId) || d.docId === state.docId);
+      if (!added.length && kept.length === allDocs().length) return false;
       // new arrays: what is worked out from the lists (the top-level sheets) is kept by their identity
-      applyProjectDocs(allDocs().concat(added));
+      applyProjectDocs(kept.concat(added));
       publishDocs();
-      return true;
+      return added.length > 0;
     } catch (e) { return false; }
     finally { docsFetch = null; }
   })();

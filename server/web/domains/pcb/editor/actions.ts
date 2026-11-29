@@ -6,6 +6,7 @@ import { chatAction, openChat, startCursorChat } from "./chat";
 import { loadVersions, saveVersionDialog, versionsCommand } from "./versions";
 import { showProposals } from "./proposals";
 import { confirmBox } from "../dialogs/dom";
+import { goToPeer } from "./project-peers";
 import { enterSheet, navigateDocs, openDoc, openDocId, rootSchematic, setProjectDocs, selectItemAction, setActiveLayer, setGridPitch, setLayerVisible, switchEditor, updateGridStatus } from "./doc";
 import { loadHistory, restoreCheckpoint } from "./history";
 import { navigate } from "./home";
@@ -254,6 +255,7 @@ export function dispatchAction(a: AppAction) {
       case "setVariant": onVariantSelected(a.name); return;
       case "setFilter": setFilter(a.key, a.on); return;
       case "follow": followAction(a.cid, a.cursor); return;
+      case "goToPeer": goToPeer(a.docId, a.cid, openDocId); return;
       case "present": togglePresenting(); return;
       case "openThread": if (a.docId) openThreadOnDoc(a.docId, a.id); else openThreadAction(a.id); return;
       case "commentOn": commentOnAction(a); return;

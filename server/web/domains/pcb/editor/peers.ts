@@ -49,7 +49,10 @@ export function breakFollow() {
 }
 
 export function renderPeers() {
-  store.set({ peers: { list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
+  // "Go to" on somebody on another sheet: once they are here, follow them
+  const want = E.pendingFollow;
+  if (want) { const key = Object.keys(E.peerState).find((k) => k === want || k.endsWith(":" + want)); if (key) { E.pendingFollow = null; followAction(key); return; } }
+  store.set({ peers: { elsewhere: store.get().peers.elsewhere, list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
 }
 
 export function followAction(cid: string | null, cursor = false, presentation = false) {

@@ -58,6 +58,8 @@ import type { ItemSummary, SheetEntry } from "./types";
 type SchDrag = { moved?: boolean; last: number[]; kind?: string };
 import { installLibrary } from "./library";
 import { importFootprintFiles, installFpEditHandlers } from "./fpedit";
+import { installSheetPrune } from "./sheet-prune";
+import { installPasteImage } from "./paste-image";
 import { installDesignBlocks } from "./design-blocks";
 import { installImageOutlines } from "./image-outlines";
 import { importSymbolLibraries } from "../symedit/dialogs";
@@ -1304,6 +1306,8 @@ document.addEventListener("keydown", (ev) => {
 });
 
 installSchNets();   // the net highlight kept by name across the hierarchy (editor/schnets.ts)
+installPasteImage();   // a picture pasted by the browser or dropped on the canvas becomes an image item (editor/paste-image.ts)
+installSheetPrune();   // a sheet's file leaves the project with the last sheet that used it (editor/sheet-prune.ts)
 installNetChains(HANDLERS as unknown as Record<string, (a?: unknown) => void>);   // the net chains' actions, highlight and status (editor/netchains.ts)
 installSymbolEditor(HANDLERS as unknown as Record<string, (a?: unknown) => void>);   // the Symbol Editor (web/domains/pcb/symedit): showSymbolEditor, editWithLibEdit, editLibSymbolWithLibEdit
 installDialogs(HANDLERS);   // Page Settings, Find and Replace, Symbol Fields Table / BOM, Assign Footprints, Schematic Setup, Preferences, groups

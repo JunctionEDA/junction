@@ -69,7 +69,7 @@ export interface OtherDocChanges { docId: string; changes: KChange[]; inverse: K
 /** A change commit's options (tools.ts commitChanges). */
 /** newSheet: the commit adds a sheet whose file joined the project (Draw Sheet / Import Sheet Copy). */
 /** others: what the same commit writes into other documents of the project, journalled with it in one transaction. */
-export interface CommitOpts { amend?: boolean; discard?: boolean; tentative?: boolean; newSheet?: boolean; others?: OtherDocChanges[]; /** applied and sent with no undo step (a setting KiCad does not undo) */ noUndo?: boolean }
+export interface CommitOpts { amend?: boolean; discard?: boolean; tentative?: boolean; newSheet?: boolean; /** Cut: the sheets' files stay (editor/sheet-prune.ts) */ cut?: boolean; others?: OtherDocChanges[]; /** applied and sent with no undo step (a setting KiCad does not undo) */ noUndo?: boolean }
 
 /** An op of ours the server has not acknowledged yet (E.pendingOps, keyed by clientOpId). */
 /** `also`: an op_multi's parts on other documents, sent again with it on a replay. */

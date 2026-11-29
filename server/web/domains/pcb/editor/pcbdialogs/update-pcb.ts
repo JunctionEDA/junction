@@ -8,6 +8,7 @@
 import { E } from "../state";
 import { SEXPR_BOARD_FILE_VERSION } from "../../canvas/format-version";
 import { state } from "../appstore";
+import { projectFootprintByLibId, projectLibraries } from "../../library/sources";
 import type { Netlist, SheetFile, UpdateOptions, UpdatePlan } from "../../canvas/pcb-netlist";
 import { liveDocument, projectDocs, type ProjectDocInfo } from "../projectfile";
 import { BS, NL } from "./canvas";
@@ -79,6 +80,11 @@ let libAvailable: boolean | null = null;
 export async function fetchFootprints(fpids: string[]): Promise<void> {
   await Promise.all(fpids.filter((id) => !libCache.has(id)).map(async (fpid) => {
     const i = fpid.indexOf(":"); if (i <= 0) { libCache.set(fpid, "missing"); return; }
+    // FP_LIB_TABLE: a library of the project (its fp-lib-table row, or its own .pretty folder) before a global one
+    const docs = state.project ? (state.project.allDocs || state.project.docs || []) : [];
+    const lib = fpid.slice(0, i), name = fpid.slice(i + 1);
+    try { const own = await projectFootprintByLibId(lib, name, docs); if (own) { libCache.set(fpid, KiCadCanvas.parse(own) || "missing"); return; } } catch (e) { /* not the project's */ }
+    if (projectLibraries("footprint", docs).some((l) => l.name === lib)) { libCache.set(fpid, "missing"); return; }   // the project's library, without it
     if (libAvailable === false) { libCache.set(fpid, null); return; }
     try {
       const r = await fetch(`/api/libs/footprints/${encodeURIComponent(fpid.slice(0, i))}/${encodeURIComponent(fpid.slice(i + 1))}`, { headers: { accept: "application/json" } });
@@ -102,10 +108,15 @@ export function footprintPadsOf(fpid: string): Set<string> | null {
   return out;
 }
 
-export function boardFootprintIds(doc: KDoc): Set<string> {
-  const out = new Set<string>();
-  for (const it of doc.items.values()) if (it.kind === "footprint") out.add(String(it.node[1]));
-  return out;
+/**
+ * The library footprints the update will ask for (new components, changed footprints) that are not loaded yet.  A dry
+ * plan records every footprintFor call: a pasted symbol whose footprint another part already uses on the board (R43
+ * next to R42, both R_0402) needs the library copy too, so "already on the board" is no reason to skip a footprint.
+ */
+export function footprintsToLoad(doc: KDoc, netlist: Netlist, o: UpdateOptions): string[] {
+  const asked = new Set<string>();
+  NL().planUpdate(doc, netlist, { ...o, applied: false, footprintFor: (fpid) => { if (fpid && !libCache.has(fpid)) asked.add(fpid); return o.footprintFor ? o.footprintFor(fpid) : null; } });
+  return Array.from(asked);
 }
 
 /** The plan as collaboration changes: one undo step. */
@@ -193,9 +204,8 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
     if (!netlist || busy) return;
     busy = true;
     try {
-      const have = boardFootprintIds(doc);
-      const wanted = Array.from(new Set(netlist.components.map((c) => c.footprint).filter((f) => f && !have.has(f))));
-      const toLoad = wanted.filter((f) => !libCache.has(f)).length;
+      const wanted = footprintsToLoad(doc, netlist, options());
+      const toLoad = wanted.length;
       if (toLoad) report.set([{ severity: "info", text: `Loading ${toLoad} footprint${toLoad === 1 ? "" : "s"} from the libraries…`, busy: true }]);
       await fetchFootprints(wanted);
       // planned against a copy of nothing: planUpdate reads the document and returns new nodes

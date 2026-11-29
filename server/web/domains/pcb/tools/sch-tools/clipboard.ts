@@ -615,7 +615,7 @@ export function cutSelection(ctx: SchCtx) {
   const free = items.filter((it) => !isLockedItem(ctx.doc, it));
   if (!free.length) return true;
   const changes = deleteChanges(ctx.doc, free);
-  setSelectionIds(ctx, []); ctx.commit(changes, "Delete"); ctx.requestRender();
+  setSelectionIds(ctx, []); ctx.commit(changes, "Delete", { cut: true }); ctx.requestRender();   // a cut sheet keeps its file (editor/sheet-prune.ts)
   return true;
 }
 /** ADVANCED_CFG::m_MaxPastedTextLength: longer plain text asks before it is pasted as a text item. */
@@ -676,6 +676,8 @@ export function followPaste(ctx: SchCtx, ids: string[], libs: string[], at: Pt, 
  * bitmap), so it rides the cursor until the click.  Resolves to whether there was one.
  */
 export function pasteClipboardImage(ctx: SchCtx): Promise<boolean> {
+  // the picture the clipboard read just found (one read: Safari refuses a second one for the same key press)
+  if (ctx.clipboard && typeof ctx.clipboard.image === "function") return ctx.clipboard.image().then((b) => (b && b.length ? placeImageBytes(ctx, b) : false), () => false);
   const nav = typeof navigator !== "undefined" ? navigator : null;
   if (!nav || !nav.clipboard || typeof nav.clipboard.read !== "function") return Promise.resolve(false);
   return nav.clipboard.read().then(async (list) => {

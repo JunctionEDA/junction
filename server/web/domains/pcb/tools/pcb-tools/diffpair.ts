@@ -31,7 +31,7 @@ import { closestOnSeg } from "./point-editor";
 import { distSeg } from "./hit";
 import { padsOf } from "./route-geom";
 import { drawViaPreview, previewColor, ratlineColor } from "./route-preview";
-import { commitRoute, endRoute, resizeAfterEvent, showViolations, sizeClearance, startItemRefusal, trackUnder, viaPlan, viaSpan } from "./route-tool";
+import { commitRoute, endRoute, resizeAfterEvent, setLayer, showViolations, sizeClearance, startItemRefusal, startLayerOf, trackUnder, viaPlan, viaSpan } from "./route-tool";
 import { RM_MARK } from "./router-settings";
 import { DBL_MS, HALO_COLOR, K, S, saturated } from "./state";
 import { newTracer, trailAdd } from "./tracer";
@@ -326,7 +326,11 @@ export function dpRatlines(ctx: PcbCtx, rt: Route) {
 }
 /** ROUTER::StartRouting in PNS_MODE_ROUTE_DIFF_PAIR: the start checks, then the placer's start pair. */
 export function dpStart(ctx: PcbCtx, hv: Hover, mm: Pt) {
-  const p = [hv.x, hv.y]; const doc = ctx.doc; const layer = S.layer;   // the pair starts on the active layer, which is also m_originalActiveLayer
+  const p = [hv.x, hv.y]; const doc = ctx.doc; const originalLayer = S.layer;   // m_originalActiveLayer
+  // ROUTER_TOOL::prepareInteractive → getStartLayer, the same for a pair as for one track: a start pad / via / track
+  // that is not on the active layer moves the pair (and the active layer) to its layer (USB pads on F.Cu with B.Cu active)
+  const startOn = startLayerOf(ctx, hv, mm); if (startOn && startOn !== S.layer) setLayer(ctx, startOn);
+  const layer = S.layer;
   const snap = hv.snap && hv.snap.kind !== "anchor" ? hv.snap as SnapHit : null;
   let net: NetRef | null = snap ? snap.net : null, s2 = snap;
   if (!snap) { const on = trackUnder(doc, mm ? mm[0] : hv.x, mm ? mm[1] : hv.y, layer); if (on) { net = netOf(on.item.node); s2 = { kind: "track", x: on.point[0], y: on.point[1], net, id: on.item.id }; } }
@@ -347,7 +351,7 @@ export function dpStart(ctx: PcbCtx, hv: Hover, mm: Pt) {
   S.route = { dp: true, start: p.slice(), startLayer: layer, startKind: s2.kind, last: p.slice(), target: p.slice(), cursor: p.slice(), head: [p.slice()], els: [], reached: true,
     net: nets.P, netKey: NT.key(nets.P), netN: nets.N, netKeyN: NT.key(nets.N), layer, width: sizes.width, dpSizes: sizes, dpStart: fp.pair, dpLines: null, dpFit: false,
     diagFirst: false, dpInitDiag: false, clickT: Date.now(), clickAt: p.slice(), stages: [], split: null, startIds: [fp.pair!.P.id!, fp.pair!.N.id!], ratline: null, placingVia: null, chained: false,
-    collisions: null, shove: null, tracer: newTracer(sizes.width, -1), keepHighlight: false, originalLayer: layer };
+    collisions: null, shove: null, tracer: newTracer(sizes.width, -1), keepHighlight: false, originalLayer };
   const rt = S.route; trailAdd(rt.tracer, p); sizeClearance(ctx, rt, layer);   // ImportSizes: the start's clearance and its source
   const R = sizesOf(ctx); if (R.activeLayer !== layer) R.setActiveLayer(layer);
   routeHighlight(ctx, rt); dpUpdateHead(ctx, hv); refreshChip(ctx); ctx.requestRender();

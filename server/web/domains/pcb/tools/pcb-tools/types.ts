@@ -36,7 +36,7 @@ export interface PcbCtx extends ToolCtx {
   /** the clipboard bridge app.js may hand over */
   /** commit with the editor's options (tentative: a paste or duplicate that rides the cursor until placed; discard: an amend that drops it again) */
   commit(changes: KChange[], label?: string, opts?: { amend?: boolean; tentative?: boolean; discard?: boolean; /** applied and sent with no undo step */ noUndo?: boolean }): void;
-  clipboard?: { set?(text: string): void; get?(): string | null | undefined | Promise<string | null | undefined>; /** the system clipboard: its text, "" when it holds none (an image, perhaps) */ read?(): Promise<string | null | undefined> };
+  clipboard?: { set?(text: string): void; get?(): string | null | undefined | Promise<string | null | undefined>; /** the system clipboard: its text, "" when it holds none (an image, perhaps) */ read?(): Promise<string | null | undefined>; /** the picture the last read found (no text beside it) */ image?(): Promise<Uint8Array | null> };
   /** the editor's selection seam (app.js owns the whole selection when it hands this over) */
   setSelection?(ids: Iterable<string>): void;
   /** the ratsnest visibility of nets changed (the Appearance panel's net list follows) */

@@ -477,6 +477,7 @@ async fn handle_socket(
                 };
 
                 joined.insert(doc_id, JoinedDoc { tx, lane, role, project_id: doc.project_id, epoch });
+                crate::project_peers::changed(&state, doc.project_id, doc_id);
             }
             ClientMsg::leave_doc { doc_id } => {
                 if let Some(d) = joined.remove(&doc_id) {
@@ -487,6 +488,7 @@ async fn handle_socket(
                             tx: out_tx.clone(),
                         })
                         .await;
+                    crate::project_peers::changed(&state, d.project_id, doc_id);
                 }
             }
             ClientMsg::op { doc_id, client_op_id, base_seq, changes } => {
@@ -700,11 +702,12 @@ async fn handle_socket(
         }
     }
 
-    for (_, d) in joined {
+    for (doc_id, d) in joined {
         let _ = d
             .tx
             .send(DocMsg::Leave { client_id: client_id.clone(), tx: out_tx.clone() })
             .await;
+        crate::project_peers::changed(&state, d.project_id, doc_id);
     }
     writer.abort();
     Ok(())

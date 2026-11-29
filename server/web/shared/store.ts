@@ -48,6 +48,8 @@ export interface SheetSummary { id: string; name?: string; file: string; x: numb
 export interface LayerRow { key: string; name: string; color: string; count: number }
 
 export interface Peer { cid: string; name: string; color: string; presenting?: boolean }
+/** Somebody in another document of the project (the Collaborators list is the project's): where they are. */
+export interface ElsewherePeer { cid: string; name: string; color: string; docId: string; path: string }
 
 /** What a comment thread is pinned to: a part or other item (by uuid) or a net (by name). */
 export interface CommentAnchor { kind: "item" | "net"; id: string; label: string; item?: string | null }
@@ -268,7 +270,7 @@ export interface AppState {
     version: number;
   };
   selection: { ids: string[]; primary: ItemSummary | null; field: { id: string; name: string } | null; version: number };
-  peers: { list: Peer[]; follow: string | null; followCursor?: boolean; presenting?: boolean };
+  peers: { list: Peer[]; follow: string | null; followCursor?: boolean; presenting?: boolean; elsewhere?: ElsewherePeer[] };
   comments: Comment[];
   /** the comments on the project's other documents, and the thread whose card is open on the canvas */
   otherComments?: DocComments[];
@@ -328,6 +330,8 @@ export type AppAction =
   | { type: "setZoom"; zoom: number | "auto" }
   | { type: "setFilter"; key: string; on: boolean }
   | { type: "follow"; cid: string | null; cursor?: boolean }
+  /** a collaborator on another sheet or board: open it and follow them there */
+  | { type: "goToPeer"; docId: string; cid: string }
   | { type: "present" }
   | { type: "openThread"; id: number; docId?: string }
   /** start a comment thread on an item of the open document, or at a place (mm) */

@@ -116,6 +116,11 @@ pub enum DocMsg {
     },
     /// Something another replica published about this document (relay.rs).
     Relay(Value),
+    /// Who has the document open (this replica's clients and the ones other replicas told us of): the project-wide
+    /// Collaborators list (GET /api/projects/{id}/peers).
+    Roster {
+        reply: tokio::sync::oneshot::Sender<Vec<PeerInfo>>,
+    },
     /// A replica stopped answering: its clients are no longer in the document.
     ReplicaGone {
         replica: String,
@@ -213,12 +218,13 @@ async fn run(state: AppState, doc: Document, lane: Arc<PresenceLane>, mut rx: mp
                             // Announce to everyone else and share existing presence with the joiner.
                             let joined = json!({ "type": "peer_joined", "docId": doc_id, "peer": peer }).to_string();
                             broadcast_except(&mut clients, &mut presence_dirty, doc_id, &peer.client_id, &joined);
+                            // Everyone in the document, also somebody who has not moved yet (an empty state: no
+                            // cursor to draw, but they are in the Collaborators list from the start).
                             let existing: serde_json::Map<String, Value> = clients.iter()
-                                .filter(|( id, c )| **id != peer.client_id && c.presence.is_some())
-                                .map(|( id, c )| (id.clone(), json!({ "user": c.peer, "state": c.presence })))
+                                .filter(|( id, _ )| **id != peer.client_id)
+                                .map(|( id, c )| (id.clone(), json!({ "user": c.peer, "state": c.presence.clone().unwrap_or_else(|| json!({})) })))
                                 .chain(remote.iter()
-                                    .filter(|( _, r )| r.presence.is_some())
-                                    .map(|( id, r )| (id.clone(), json!({ "user": r.peer, "state": r.presence }))))
+                                    .map(|( id, r )| (id.clone(), json!({ "user": r.peer, "state": r.presence.clone().unwrap_or_else(|| json!({})) }))))
                                 .collect();
                             if !existing.is_empty() {
                                 if let Some(c) = clients.get(&peer.client_id) {
@@ -229,6 +235,11 @@ async fn run(state: AppState, doc: Document, lane: Arc<PresenceLane>, mut rx: mp
                             }
                             empty_since = None;
                         }
+                    }
+                    DocMsg::Roster { reply } => {
+                        let mut out: Vec<PeerInfo> = clients.values().map(|c| c.peer.clone()).collect();
+                        out.extend(remote.values().map(|r| r.peer.clone()));
+                        let _ = reply.send(out);
                     }
                     DocMsg::Leave { client_id, tx } => {
                         let owns = clients.get(&client_id)

@@ -35,10 +35,12 @@ mod pcm;
 mod parts;
 mod persist;
 mod presence_lane;
+mod project_peers;
 mod projectlibs;
 mod plugins;
 mod registry;
 mod shell;
+mod sheets;
 mod relay;
 mod templates;
 mod timetrack;
@@ -330,6 +332,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/landing/{name}", get(pages::landing_image))
         .route("/api/projects/{id}/info", get(http::project_info))
         .route("/api/projects/{id}/first-doc", get(http::first_doc_content))
+        .route("/api/projects/{id}/peers", get(project_peers::project_peers))
         .route("/healthz", get(http::healthz))
         .route("/j/{token}", get(pages::join_page))
         .route("/auth/github/login", get(auth::github_login))
@@ -380,6 +383,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/renamed", post(http::renamed_files))
         .route("/api/docs/{id}/content", get(http::doc_content))
         .route("/api/docs/{id}", delete(http::delete_doc).patch(http::move_doc))
+        .route("/api/docs/{id}/remove-unused-sheet", post(sheets::remove_unused_sheet))
         .route("/api/projects/{id}/clone", post(http::clone_project))
         .route(
             "/api/docs/{id}/comments",

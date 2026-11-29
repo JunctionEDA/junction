@@ -291,5 +291,14 @@ test("mid-trace start: the pair leaves the middle of the CLK pair; the first fix
   assert.ok(segs(doc, "CLK_P").some((it) => it.id === "sp"), "the first half keeps the uuid");
 });
 
+test("getStartLayer: B.Cu active, a pair started on F.Cu pads routes on F.Cu (the pads' layer), as pcbnew switches", () => {
+  const { ctx, log } = fakeCtx(); pcb.setLayer(ctx, "B.Cu"); assert.equal(P.state.layer, "B.Cu");
+  startPair(ctx, [10, 10]); const rt = P.state.route;
+  assert.ok(rt, "the pair starts: " + log.toasts.join("; "));
+  assert.equal(rt.layer, "F.Cu"); assert.equal(P.state.layer, "F.Cu", "the active layer follows the start pads");
+  assert.equal(rt.originalLayer, "B.Cu", "m_originalActiveLayer: B.Cu comes back when the route ends");
+  assert.ok(!log.toasts.includes(P.DP_MSG_START_FINAL));
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

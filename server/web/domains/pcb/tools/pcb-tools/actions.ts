@@ -204,15 +204,20 @@ function pasteTextItem(ctx: PcbCtx, text: string) {
 }
 /** No text on the clipboard: an image there becomes a PCB_REFERENCE_IMAGE on the active layer, placed the same way. */
 function pasteImageItem(ctx: PcbCtx) {
+  const place = (bytes: Uint8Array | null | undefined): boolean => {
+    if (!bytes || !bytes.length || !imageInfo(bytes)) return false;
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    bind(ctx); const at = cursorPoint(ctx); const c = addedChange(ctx.doc, imageNode(at[0], at[1], btoa(bin), ctx.activeLayer || S.layer));
+    placePasted(ctx, [c], [c.id], [c.id], "Paste Text", at); return true;
+  };
+  // the picture the clipboard read just found (one read: Safari refuses a second one for the same key press)
+  if (ctx.clipboard && typeof ctx.clipboard.image === "function") { ctx.clipboard.image().then(place, () => false); return; }
   const nav = typeof navigator !== "undefined" ? navigator : null;
   if (!nav || !nav.clipboard || typeof nav.clipboard.read !== "function") return;
   nav.clipboard.read().then(async (list) => {
     for (const item of list) {
       const type = item.types.find((t) => t === "image/png") || item.types.find((t) => t === "image/jpeg"); if (!type) continue;
-      const bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer()); if (!bytes.length || !imageInfo(bytes)) continue;
-      let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      bind(ctx); const at = cursorPoint(ctx); const c = addedChange(ctx.doc, imageNode(at[0], at[1], btoa(bin), ctx.activeLayer || S.layer));
-      placePasted(ctx, [c], [c.id], [c.id], "Paste Text", at); return;
+      if (place(new Uint8Array(await (await item.getType(type)).arrayBuffer()))) return;
     }
   }, () => { /* the clipboard cannot be read: nothing to paste */ });
 }

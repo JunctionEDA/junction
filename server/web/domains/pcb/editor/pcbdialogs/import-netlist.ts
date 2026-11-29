@@ -9,7 +9,7 @@ import { box, checkField, h, messageBox, openDialog, radioBox, reportPanel, text
 import { store } from "../appstore";
 import { messageText } from "../../../../shared/units";
 import type { Netlist, ReportLine, UpdateOptions, UpdatePlan } from "../../canvas/pcb-netlist";
-import { boardFootprintIds, fabTextStyle, fetchFootprints, libCache, planChanges } from "./update-pcb";
+import { fabTextStyle, fetchFootprints, footprintsToLoad, libCache, planChanges } from "./update-pcb";
 import { readNetlistFile } from "./import-netlist-logic";
 
 /** LAST_PATH_NETLIST and the file read for it */
@@ -67,8 +67,7 @@ export function openImportNetlist(ctx: ToolCtx): void {
     if ("error" in res) { messageBox("Error", res.error); return; }
     const netlist: Netlist = res.netlist;
     // LoadNetlistFootprints: the footprints the netlist names that the board does not have yet
-    const have = boardFootprintIds(doc);
-    await fetchFootprints(Array.from(new Set(netlist.components.map((c) => c.footprint).filter((f) => f && !have.has(f)))));
+    await fetchFootprints(footprintsToLoad(doc, netlist, options(false)));
     const plan: UpdatePlan = NL().planUpdate(doc, netlist, options(!dryRun));
     report.set([...head, ...plan.report]);
     if (dryRun || E.viewOnly) return;
