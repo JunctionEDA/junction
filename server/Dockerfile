@@ -63,7 +63,7 @@ RUN tag="$JUNCTION_RELEASE"; \
       || { echo "Junction $tag could not be installed; importing other tools' designs is off"; rm -rf /opt/junction; }; \
     else echo "no Junction Linux release found; importing other tools' designs is off"; fi
 # openEMS and the libraries it was linked against (src/em_sim.rs finds /opt/openEMS/venv/bin/python)
-RUN apt-get update && apt-get install -y --no-install-recommends python3 libhdf5-103-1t64 libhdf5-hl-100t64 libboost-program-options1.83.0 \
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-numpy python3-h5py libhdf5-103-1t64 libhdf5-hl-100t64 libboost-program-options1.83.0 \
       libboost-thread1.83.0 libtinyxml2.6.2v5 libgmp10 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=openems /opt/openEMS /opt/openEMS
