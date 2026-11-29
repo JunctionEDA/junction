@@ -2,7 +2,7 @@
 // merging a custom pad's primitives into one outline, growing or shrinking a shape by a solder mask or paste
 // margin with round corners, the solder mask minimum-width pass, and SHAPE_POLY_SET::Fracture — a polygon with
 // holes turned into one outline with cut-ins, the only way a Gerber region or an aperture macro can carry a hole.
-import { EndType, FillRule, JoinType, differenceD, inflatePathsD, unionD, type PathD, type PathsD } from "clipper2-ts";
+import { EndType, FillRule, JoinType, differenceD, inflatePathsD, intersectD, unionD, type PathD, type PathsD } from "clipper2-ts";
 import { type Prim, type Pt, arcPoints, area, circlePoints, rot } from "./prims";
 
 /** Clipper works on integers: six decimals of a millimetre is pcbnew's own nanometre grid. */
@@ -32,6 +32,12 @@ export function inflate(polys: Pt[][], d: number): Pt[][] {
 export function subtract(a: Pt[][], b: Pt[][]): Pt[][] {
   if (!a.length || !b.length) return a;
   return fromPaths(differenceD(toPaths(a), toPaths(b), FillRule.NonZero, PRECISION));
+}
+
+/** a ∩ b. */
+export function intersect(a: Pt[][], b: Pt[][]): Pt[][] {
+  if (!a.length || !b.length) return [];
+  return fromPaths(intersectD(toPaths(a), toPaths(b), FillRule.NonZero, PRECISION));
 }
 
 function pointInPoly(pts: Pt[], x: number, y: number): boolean {

@@ -32,6 +32,7 @@ import * as library from "../ai/library";
 import { buildProposal, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
 import { eng, findVector, plotOf, runSpice, summarize, type SimRun, type Vector } from "./simulate";
+import { simulateEm, EmError } from "../sim/em-run";
 import * as NK from "../sim/netlist-kicad";
 import * as SP from "../sim/spice-netlist";
 import * as SM from "../dialogs/sim-model-logic";
@@ -40,7 +41,7 @@ import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
 import { buildPackage, packageZip } from "../fab/index";
-import { renderPicture, type Emphasis } from "./picture";
+import { renderPicture, textPaths, type Emphasis } from "./picture";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
 import { DocSession, editProjectFile, readTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
@@ -481,6 +482,27 @@ async function simulate(req: Request): Promise<Reply> {
   return svg ? { result, svg } : { result };
 }
 
+/**
+ * simulate_em: the board's antenna or RF feed through openEMS on the server (src/em_sim.rs runs the solver; the model
+ * is read out of the board here, web/domains/pcb/sim/em-model.ts).  Waits up to wait_s, else hands back the job.
+ */
+async function simulateEmTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = Object.assign({}, req.args || {}); delete a.project; delete a.document;
+  return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("simulate_em works on a board; name the board document.");
+    const io = {
+      post: (path: string, body: unknown) => post(path, body), get: (path: string) => api(path), del: (path: string) => api(path, { method: "DELETE" }),
+      sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+      text: (s: string, x: number, y: number, size: number, anchor: "start" | "middle" | "end", fill: string) =>
+        textPaths({ t: "text", x, y: y - size * 0.35, text: s, size, w: size * 0.12, color: fill, rot: 0, h: anchor === "start" ? "left" : anchor === "end" ? "right" : "center", v: "center" }, 0.6, "#ffffff"),
+    };
+    try {
+      const out = await simulateEm({ doc, setup: sess.file, projectName: p.name } as any, sess.entry.docId, Object.assign({ wait_s: 120 }, a), io);
+      return out.svg ? { result: Object.assign({ document: sess.entry.path }, out.result), svg: out.svg } : { result: Object.assign({ document: sess.entry.path }, out.result) };
+    } catch (e) { if (e instanceof EmError) throw new ToolError(e.message); throw e; }
+  });
+}
+
 async function undoChanges(req: Request): Promise<Reply> {
   const p = needProject(req); needWrite(req, p);
   const rec = req.args.__record as { docId: string; title: string; undo: UndoRecord & { rules?: any; domain?: string } };
@@ -524,7 +546,7 @@ const PY_OUTPUT_MAX = 6000, PY_DEFAULT_S = 180, PY_MAX_S = 400;
 const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
-  get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net",
+  get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -988,6 +1010,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   export_fab: exportFab,
   list_proposals: listProposals,
   simulate,
+  simulate_em: simulateEmTool,
   propose_fixes: proposeFixes,
   trace_net: (req) => withDocument(req, req.args.document, async (sess, doc) => {
     const res: any = traceNet(doc, sess.entry.path, req.args.net);

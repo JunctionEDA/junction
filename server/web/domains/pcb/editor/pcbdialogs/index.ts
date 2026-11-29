@@ -49,6 +49,7 @@ import { commitObservers, toolCtx } from "../tools";
 import { installBoardCommitHooks } from "./board-commit";
 import { clearStitchViaExclusions, excludeStitchVia, newViaStitchDialog } from "./via-stitch";
 import { openVertexEditor } from "./vertex-editor";
+import { openEmSimulation } from "./em-sim";
 import { applyDesignBlockLayout, expandSelection, generatePlacementRuleAreas, installMultichannel, repeatLayout, unlinkLayout, updateLinkedLayouts } from "./multichannel";
 
 type Run = (ctx: ToolCtx) => void | boolean;
@@ -147,6 +148,7 @@ export function installPcbDialogs(): void {
   // EDIT_TOOL::EditVertices: the Edit Vertices pane for the one selected zone or polygon
   action("editVertices", "Edit Corners...", "", () => { openVertexEditor(); });
   action("boardStatistics", "Board Statistics", "", openBoardStatistics);
+  action("emSimulation", "EM Simulation (openEMS)...", "", openEmSimulation);   // ours: the antenna and RF feed through openEMS on the server
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);
   action("showFootprintAssociations", "Show Footprint Associations", "", openFootprintAssociations);

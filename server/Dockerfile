@@ -16,6 +16,20 @@ COPY harness/kicad_harness ./harness/kicad_harness
 COPY vendor ./vendor
 RUN npm run check && npm run build
 
+# openEMS (https://github.com/thliebig/openEMS, GPLv3), the FDTD solver behind simulate_em and Inspect > EM Simulation
+# (src/em_sim.rs runs em/junction_em.py with it).  No Ubuntu package exists, so it is built from source at a pinned
+# commit of openEMS-Project, without its GUI, with its Python modules in a venv at /opt/openEMS/venv.
+FROM ubuntu:24.04 AS openems
+ARG DEBIAN_FRONTEND=noninteractive
+ARG OPENEMS_REF=f1d021db79acbd644ebcc899247bec72d0f55f9d
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates libhdf5-dev libboost-program-options-dev \
+      libboost-thread-dev libboost-date-time-dev libboost-serialization-dev libboost-chrono-dev libtinyxml-dev zlib1g-dev libcgal-dev libgmp-dev \
+      python3-dev python3-venv python3-pip cython3 python3-numpy python3-h5py python3-setuptools python3-setuptools-scm \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone https://github.com/thliebig/openEMS-Project.git /src && cd /src && git checkout "$OPENEMS_REF" && git submodule update --init --recursive \
+    && ./update_openEMS.sh --disable-GUI --python --python-venv-mode=site --skip-dep-check --njobs="$(nproc)" /opt/openEMS \
+    && /opt/openEMS/venv/bin/python -c "import openEMS, CSXCAD" && rm -rf /src
+
 FROM rust:1-slim-bookworm AS build
 WORKDIR /app
 COPY . .
@@ -48,6 +62,11 @@ RUN tag="$JUNCTION_RELEASE"; \
       && /opt/junction/kicad-cli version \
       || { echo "Junction $tag could not be installed; importing other tools' designs is off"; rm -rf /opt/junction; }; \
     else echo "no Junction Linux release found; importing other tools' designs is off"; fi
+# openEMS and the libraries it was linked against (src/em_sim.rs finds /opt/openEMS/venv/bin/python)
+RUN apt-get update && apt-get install -y --no-install-recommends python3 libhdf5-103-1t64 libhdf5-hl-100t64 libboost-program-options1.83.0 \
+      libboost-thread1.83.0 libtinyxml2.6.2v5 libgmp10 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=openems /opt/openEMS /opt/openEMS
 # node runs the headless editor behind the MCP endpoint (src/mcp_host.rs); the Debian build runs on Ubuntu 24.04 too
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /srv-bin /usr/local/bin/kicad-collab-server

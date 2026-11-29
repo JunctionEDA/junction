@@ -24,6 +24,7 @@ import "../fab/index";
 import { Workspace, ToolError, type Fetched } from "./workspace";
 
 declare const process: any;
+declare const __dirname: string;
 declare function require(name: string): any;
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), cp = require("node:child_process");
 const W = globalThis as any;
@@ -144,8 +145,56 @@ async function server(url: string, init?: { method?: string; body?: string }): P
   return { ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body || "{}" };
 }
 
+// ---------------------------------------------------------------- openEMS on this computer
+// The same routes the server answers (src/em_sim.rs), run here: the runner (server/em/junction_em.py, or KC_EM_RUNNER)
+// with KC_EM_PYTHON (default /opt/openEMS/venv/bin/python when it exists, else python3).
+interface LocalEm { state: string; phase: string; progress: number; log: string[]; result?: unknown; error?: string; mesh?: unknown; endDb: number; peak: boolean; child?: any; started: number; ended?: number }
+const ems = new Map<string, LocalEm>();
+const emPython = () => process.env.KC_EM_PYTHON || (fs.existsSync("/opt/openEMS/venv/bin/python") ? "/opt/openEMS/venv/bin/python" : "python3");
+const emRunner = () => process.env.KC_EM_RUNNER || [path.join(__dirname, "..", "..", "em", "junction_em.py"), path.join(__dirname, "..", "em", "junction_em.py")].find((p: string) => fs.existsSync(p)) || "";
+let emProbe: boolean | null = null;
+function emLocal(u: URL, method: string, body?: string): Fetched | null {
+  if (u.pathname === "/api/em" && method === "GET") {
+    if (emProbe === null) { try { cp.execFileSync(emPython(), ["-c", "import openEMS, CSXCAD"], { stdio: "ignore", timeout: 20000 }); emProbe = !!emRunner(); } catch { emProbe = false; } }
+    return ok({ available: emProbe });
+  }
+  const start = /^\/api\/docs\/[^/]+\/em$/.exec(u.pathname);
+  if (start && method === "POST") {
+    let model: any; try { model = JSON.parse(body || "{}").model; } catch { return miss("bad model", 400); }
+    const job = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "junction-em-")); fs.writeFileSync(path.join(dir, "model.json"), JSON.stringify(model));
+    const j: LocalEm = { state: "running", phase: "starting", progress: 0, log: [], endDb: model.quality === "draft" ? 30 : model.quality === "fine" ? 50 : 40, peak: false, started: Date.now() };
+    const child = cp.spawn(emPython(), ["-I", emRunner(), path.join(dir, "model.json"), path.join(dir, "sim")], { cwd: dir, env: Object.assign({}, process.env, { PYTHONUNBUFFERED: "1", MPLBACKEND: "Agg" }), stdio: ["ignore", "pipe", "pipe"] });
+    j.child = child;
+    const line = (l: string) => {
+      const t = l.trim(); if (!t) return; if (j.log.length > 40) j.log.shift(); j.log.push(t.slice(0, 300));
+      const m = /^JEM (\w+) ?(.*)$/.exec(t);
+      if (m) { if (m[1] === "phase") { j.phase = m[2]; j.progress = Math.max(j.progress, ({ model: 0.02, solve: 0.08, ports: 0.92, farfield: 0.95 } as any)[m[2]] || 0); } else if (m[1] === "mesh") { try { j.mesh = JSON.parse(m[2]); } catch { /* */ } } else if (m[1] === "error") { try { j.error = JSON.parse(m[2]); } catch { j.error = m[2]; } } return; }
+      const e = /Timestep:.*\(\s*-?\s*([\d.]+)dB\)/.exec(t); if (e) { const db = +e[1]; if (db > 0.5) j.peak = true; if (j.peak) j.progress = Math.max(j.progress, 0.08 + 0.84 * Math.min(1, db / j.endDb)); }
+    };
+    for (const s of [child.stdout, child.stderr]) require("node:readline").createInterface({ input: s, crlfDelay: Infinity }).on("line", line);
+    child.on("close", (code: number) => {
+      j.ended = Date.now(); if (j.state === "cancelled") return;
+      const res = path.join(dir, "sim", "result.json");
+      if (code === 0 && fs.existsSync(res)) { j.state = "done"; j.progress = 1; j.phase = "done"; try { j.result = JSON.parse(fs.readFileSync(res, "utf8")); } catch { j.state = "failed"; j.error = "the result could not be read"; } }
+      else { j.state = "failed"; j.error = j.error || j.log[j.log.length - 1] || `openEMS stopped (${code})`; }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left for the system to clean */ }
+    });
+    ems.set(job, j);
+    return ok({ job, queued: 0 });
+  }
+  const one = /^\/api\/em\/([^/]+)$/.exec(u.pathname);
+  if (one) {
+    const j = ems.get(one[1]); if (!j) return miss("no such simulation");
+    if (method === "DELETE") { if (j.state === "running") { j.state = "cancelled"; try { j.child.kill("SIGKILL"); } catch { /* gone */ } } return ok({ job: one[1], stopping: true }); }
+    return ok({ job: one[1], state: j.state, phase: j.phase, progress: j.progress, mesh: j.mesh, log: j.log.slice(-8), result: j.result, error: j.error, ran_s: Math.round(((j.ended || Date.now()) - j.started) / 1000) });
+  }
+  return null;
+}
+
 async function backend(url: string, init?: { method?: string; body?: string }): Promise<Fetched> {
   const u = new URL(url, "http://local"); const q = u.searchParams;
+  if (/^\/api\/(em\b|docs\/[^/]+\/em$)/.test(u.pathname) && !(cur && cur.server && process.env.KC_EM_REMOTE === "1")) { const r = emLocal(u, (init && init.method) || "GET", init && init.body); if (r) return r; }
   if (u.pathname === "/api/kicad-lib/item") {
     const kind = q.get("kind") || "symbol", lib = q.get("lib") || "", name = q.get("name") || "";
     const here = localItem(kind, lib, name); if (here) return ok({ kind, library: lib, name, id: `${lib}:${name}`, sexpr: here });

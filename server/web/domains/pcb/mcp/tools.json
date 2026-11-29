@@ -214,6 +214,37 @@
     }
   },
   {
+    "name": "simulate_em",
+    "title": "Simulate the board's RF (openEMS)",
+    "write": false,
+    "description": "Runs the finished board's antenna or RF feed through openEMS, a full-wave 3D electromagnetic (FDTD) solver, on the server: the copper of every layer, the vias and the stackup's dielectrics inside the region, a 50 ohm port at the chip pin that drives the antenna, and the matching parts on the way as lumped R, L and C. Answers whether it is matched over its band (S11 at or below -10 dB), where it resonates and which way to trim it, the -10 dB bandwidth, the input impedance, an L network that would match it, and for a printed antenna the radiation efficiency and peak gain; with a plot of S11. With no antenna (or a ceramic chip antenna, whose radiator is not in the board), or with load, it checks the feed between two ports instead (S11 and S21 of the controlled-impedance line). Everything is found from the board: the antenna (AE1, ANT1, or 'antenna' in the footprint), the nets that lead to it through two-pin parts, the chip pin, the band (2.4 GHz unless a LoRa, GNSS, 433 MHz or 5 GHz part says otherwise). Run it when the board is laid out, routed and poured. A run takes one to several minutes: when it is not done within wait_s the answer is its job, and calling again with job gives the progress or the result. model_only shows what would be simulated without running it.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "antenna": { "type": "string", "description": "The antenna footprint, e.g. AE1 (default: found on the board)." },
+        "net": { "type": "string", "description": "A net of the RF chain, for a feed check without an antenna or to choose among several." },
+        "source": { "type": "string", "description": "The pad that drives it, REF.PAD (default: the chip pin on the chain)." },
+        "load": { "type": "string", "description": "A second port at this pad (REF.PAD): a two-port feed check with S21." },
+        "mode": { "type": "string", "enum": ["auto", "antenna", "line"], "description": "antenna: S11 and the far field; line: the feed between two ports; auto (default) picks antenna for a printed antenna." },
+        "band_ghz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The band it must work in, GHz, e.g. [2.4, 2.4835]." },
+        "fmin_ghz": { "type": "number", "description": "Start of the sweep (default 0.6 x the band's start)." },
+        "fmax_ghz": { "type": "number", "description": "End of the sweep (default 1.4 x the band's end)." },
+        "quality": { "type": "string", "enum": ["draft", "normal", "fine"], "description": "Mesh and settling: draft (about a minute), normal (default), fine (slow, for final numbers)." },
+        "margin_mm": { "type": "number", "description": "Board kept round the antenna and the feed, mm. Default: the whole board when it is under about 12 cm across." },
+        "whole_board": { "type": "boolean", "description": "Simulate the whole board, however large." },
+        "farfield": { "type": "boolean", "description": "false leaves out the efficiency and gain (a little faster)." },
+        "wait_s": { "type": "number", "description": "Seconds to wait for the answer before returning the job (default 120, 0 starts it and returns)." },
+        "job": { "type": "string", "description": "A run started earlier: its progress, or its answer when done." },
+        "stop": { "type": "boolean", "description": "With job: stop that run." },
+        "model_only": { "type": "boolean", "description": "Only say what would be simulated (ports, parts, region, stackup); nothing is run." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "propose_fixes",
     "title": "Offer fixes for rule violations",
     "write": true,

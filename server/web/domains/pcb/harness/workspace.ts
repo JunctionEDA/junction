@@ -20,6 +20,7 @@ import { reviewDesign } from "../ai/review";
 import { renderPicture } from "../mcp/picture";
 import * as library from "../ai/library";
 import { buildProposal, writeRules, type EditLine } from "../ai/proposals";
+import { simulateEm, type EmIO } from "../sim/em-run";
 
 const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
@@ -178,10 +179,27 @@ export class Workspace {
       case "find_parts": return library.findParts(rest());
       case "get_library_part": return library.getLibraryPart(rest());
       case "read_datasheet": return library.readDatasheet(rest());
+      case "simulate_em": {
+        const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board.");
+        const ed = this.open(b); const io = this.emIO();
+        try { return (await simulateEm({ doc: ed.kdoc, setup: this.textOf(b), projectName: this.name } as any, b.docId, rest(), io)).result; }
+        catch (e) { throw e instanceof ToolError ? e : new ToolError(e instanceof Error ? e.message : String(e)); }
+      }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }
       default: throw new ToolError(`Unknown harness call ${tool}.`);
     }
+  }
+
+  /** openEMS through the backend: the command-line engine runs it on this computer (cli.ts). */
+  private emIO(): EmIO {
+    const go = async (url: string, method: string, body?: unknown) => {
+      const r = await this.backend(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      let j: any = null; try { j = JSON.parse(r.body || "null"); } catch { j = null; }
+      if (!r.ok) throw new ToolError((j && j.message) || `The simulation could not be ${method === "POST" ? "started" : "read"} (${r.status}).`);
+      return j;
+    };
+    return { post: (u, b) => go(u, "POST", b), get: (u) => go(u, "GET"), del: (u) => go(u, "DELETE"), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
   }
 
   /** What the run changed, per document, as change records (squashed: one per item). */

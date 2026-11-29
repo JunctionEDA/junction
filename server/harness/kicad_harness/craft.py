@@ -45,8 +45,12 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
-            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=None) -> dict:
+            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=None, em: bool = True) -> dict:
     """Lay the whole board out in one call and say how it came out.
+
+    em=True (the default): once the board is routed and poured, a board with an antenna or an RF feed is sent to
+    openEMS (board.em(wait=0)); the answer carries "em": {"job"}, and board.em(job=...) reads the verdict when the
+    solver is done (minutes).  Nothing is started when the server has no openEMS or the board no radio.
 
     gate=True (the default): every repair stage after the routing (clean-up, ground pads, last route, finish again,
     stitch removal, corners) is kept only if it leaves no more connections open and no more rules errors; a stage taken
@@ -485,6 +489,14 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     rv = step("review", lambda: _brief(self))
     if rv:
         out["review"] = rv
+    if route and em:      # the finished board's antenna or feed, through the field solver: started now, read later
+        try:
+            started = self.em(wait=0)
+            if started.get("job"):
+                out["em"] = {"job": started["job"], "simulated": started.get("simulated"), "note": "openEMS is solving the antenna and feed: board.em(job=...) gives the verdict in a few minutes."}
+        except HarnessError as e:
+            if not re.search(r"no antenna|not installed|no board|nothing drives|no signal net", str(e), re.I):
+                out["skipped"]["em"] = str(e).split("\n")[0][:200]
     # the gate: what nobody should be shown
     waived = {str(a).lower() for a in (accept or [])}; refused: list = []
     def refuse(rule: str, text: str) -> None:

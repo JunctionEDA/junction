@@ -142,7 +142,9 @@ beside what, what goes on an edge, widths, order, the stackup to build on); `boa
 layers=4, finish="enig")` sets the physical stackup, material and finish and writes the fabricator's
 limits into the design rules (`material="flex"`, `"aluminium"`, `"rogers"`, `"ptfe"`; `board.bend_area(box)`
 on flex); `board.prepare()` puts antenna keep-outs and their ground vias in before routing;
-`board.finish()` adds RF fences, thermal vias and stitching after it; `board.review()` checks all of it.
+`board.finish()` adds RF fences, thermal vias and stitching after it; `board.review()` checks all of it;
+`board.em(quality="normal", wait=120)` runs openEMS on the antenna or RF feed (S11, match, far field; `job=` asks about
+a run again).
 `kh.calc` has the sums (impedance, current, clearance, wavelength, via pitch, bend radius) and
 `kh.calc.interface("ddr4")` the rules of each bus from I2C to DDR5. `kh.materials.choose(...)` picks a
 material and finish for the job. `sch.review()` checks the support circuits from the netlist before any of that: a bypass capacitor per
