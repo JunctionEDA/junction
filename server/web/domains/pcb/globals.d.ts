@@ -78,6 +78,10 @@ interface KiCadCanvasApi {
   pcbTextShown(doc: KDoc | null | undefined, text: string, layer: string, fp?: SNode | null, field?: string | null, opts?: { erc?: boolean; finalize?: boolean }): string;
   /** the host's net class of a net, for ${NET_CLASS(pad)} (canvas/pcb-textvars.ts) */
   pcbVars: { netClass: ((net: string) => string | null) | null };
+  /** SCH_LABEL_BASE::GetShownText of a label's text or field (canvas/geom-sch.ts) */
+  labelShownText(item: KItem, text: string, doc?: KDoc | null): string;
+  /** ${VAR} in free text through the sheet's and the project's variables (canvas/geom-sch.ts) */
+  expandDocVars(doc: KDoc | null | undefined, text: string): string;
   /** SCH_CONNECTIVITY::ExtractTextChecks for one sheet instance (canvas/geom-sch.ts) */
   textChecks(doc: KDoc, path?: string | null): { assertionItem: string | null; item: string; assertionPos: [number, number]; pos: [number, number]; assertions: { warning: boolean; message: string }[]; shown: string }[];
   /** SCH_CONNECTIVITY::ExtractDrawingSheetTextChecks (canvas/sheet.ts) */

@@ -8,6 +8,8 @@ import { K, S } from "./state";
 import { anchorOf } from "./transforms";
 import { MOVE_SNAP_MSG, angleSnapMode, displayConstraintsMsg } from "./draw-modes";
 import { clone, corners, isList, pt, r6, rotator, samePt } from "./util";
+import { TIER, axisXCandidate, axisYCandidate, pointCandidate, resolveSnap, type SnapCandidate, type SnapFeasibilityCallback } from "./snap-resolver";
+const IU_PER_MM = 1e6;   // the resolver works in board internal units
 import { dimKnee, dimRead, dimUpdate, kiRotate, type DimModel } from "./dimensions";
 import { appGlobal, editorState } from "./app-state";
 import { root } from "../root";
@@ -228,8 +230,7 @@ function snapVisibility(ctx: PcbCtx): { hidden: Set<string> | null; hiddenItem: 
  * object snapping off (grid.SetSnap( !MD_SHIFT )), Ctrl the grid (TOOL_EVENT::DisableGridSnapping is MD_CTRL).
  * Returns { p, anchor } where anchor is the snapped-to point or null.
  */
-export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?: Mods | null, line?: SnapLines | null, feasible?: SnapFeasibility | null): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
-  if (feasible) return feasibleSnap(snapCursor(ctx, mm, skip, mods, line, null), ctx, mm, mods, feasible);
+export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?: Mods | null, line?: SnapLines | null, feasible?: SnapFeasibilityCallback | null): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
   mods = mods || {};
   const gridOn = !!(ctx.snapOn && ctx.snap) && !(mods.ctrlKey || mods.metaKey);
   let g = gridOn ? ctx.snap(mm.slice()) : mm.slice();
@@ -240,14 +241,32 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
   const useLines = !!line && line.dirs.length > 0;
   // a grid helper's construction geometry lives as long as the tool that owns it
   const owner = line ? "move" : "cursor"; if (owner !== consOwner) { clearConstruction(); consOwner = owner; }
+  const R = snapRanges(ctx.pxPerMm || 4, gridOn, ctx.gridPitch || 0), range = R.range;
+  // the frame's candidates (SNAP_FRAME_INPUT) in IU, each with what shows when it wins (PRESENTATION)
+  const iu = (p: Pt): Pt => [Math.round(p[0] * IU_PER_MM), Math.round(p[1] * IU_PER_MM)];
+  const src = iu(mm), cands: SnapCandidate[] = [];
+  type Shown = { kind: "anchor"; anchor: SnapAnchor; propose: boolean } | { kind: "guide" } | { kind: "element"; anchor: SnapAnchor };
+  const shown = new Map<string, Shown>(); let retained: string | null = null;
+  const residual = (q: Pt) => Math.hypot(q[0] - mm[0], q[1] - mm[1]) / R.scale;
+  // emitSelfAndGridCandidates: the nearest grid point's axes
+  const gridCands = () => { if (gridOn) { const gi = iu(g); cands.push(axisXCandidate("grid:x", TIER.GRID, "GRID_AXIS", gi[0], Math.abs(g[0] - mm[0]) / R.scale), axisYCandidate("grid:y", TIER.GRID, "GRID_AXIS", gi[1], Math.abs(g[1] - mm[1]) / R.scale)); } };
+  const resolve = (): { p: Pt; won: Shown | null } => {
+    const r = resolveSnap(cands, { sourcePoint: src }, { retained, sticky: lastAccepted, rankingHysteresis: R.rankingHysteresis, feasibility: feasible || null });
+    lastAccepted = r.accepted;   // retainAcceptedSnaps
+    let won: Shown | null = null; for (const id of r.accepted) { const w = shown.get(id); if (w) { won = w; break; } }
+    // a frame refused outright (a base conflict) keeps the source point
+    return { p: [r6(r.position[0] / IU_PER_MM), r6(r.position[1] / IU_PER_MM)], won };
+  };
   // m_enableSnap off: no anchors, snap lines or construction geometry (constructionEnabled needs m_enableSnap)
-  if (mods.shiftKey || !ctx.doc) { S.snapItem = null; clearConstruction(); snapLineSetEnd(null); return { p: g, anchor: null }; }
+  if (mods.shiftKey || !ctx.doc) {
+    S.snapItem = null; clearConstruction(); snapLineSetEnd(null);
+    gridCands(); return { p: resolve().p, anchor: null };
+  }
   setConstructionChangeCallback(() => { if (ctx.requestRender) ctx.requestRender(); });
   // SNAP_INFERENCE_SETTINGS (Preferences > Snapping > Snap Inference): constructionEnabled needs construction
   // extensions; the items' own geometry (intersections, points on elements) needs object geometry
   const inf = snapInferenceSettings(), consOn = inf.constructionExtensions;
   if (!consOn) clearConstruction();
-  const R = snapRanges(ctx.pxPerMm || 4, gridOn, ctx.gridPitch || 0), range = R.range;
   // MAGNETIC_SETTINGS::allLayers off: only what is on the active layer (ResolveSnap's LSET{ GetActiveLayer() })
   const only = snapAllLayers(ctx) ? "" : (K.pcbSizes.state.activeLayer || S.gfxLayer || S.layer || "");
   const vis = snapVisibility(ctx), opts: AnchorOpts = { hidden: vis.hidden, gridY: ctx.gridPitchY };
@@ -265,8 +284,6 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
     if (e.d.t !== "pt") continue; const q = e.d.p, d = Math.hypot(q[0] - mm[0], q[1] - mm[1]);
     if (d < nd) { nd = d; nearest = [q[0], q[1]] as SnapAnchor; nearest.t = "none"; nearest.f = SN | CO; if (ci.item) nearest.id = ci.item.split("#")[0]; }
   }
-  // the held anchor (while its item is still there and not moving) and the nearest one compete: the held one's
-  // residual is eased by the ranking hysteresis
   const held = S.snapItem && (!S.snapItem.id || (ctx.doc.items.has(S.snapItem.id) && !(skip && skip.has(S.snapItem.id)))) ? S.snapItem : null;
   const hd = held ? Math.hypot(held[0] - mm[0], held[1] - mm[1]) : Infinity;
   // a reference-only point (SetReferenceOnlyPoints) is never snapped to: within range it only moves the snap line origin
@@ -282,30 +299,42 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
     lineSnap = nearestSnapLinePoint(sl.origin, sl.dirs, mm, g, range, pitch > 0 ? pitch : 0, gridAt, Math.min(nd, hd));
     if (!lineSnap) lineSnap = snapToConstructionLines(sl.origin, sl.dirs, sl.active, mm, g, range, gridOn && pitch > 0 ? pitch : 0, gridAt);
   }
-  let best: SnapAnchor | null = null;
-  const heldOk = !!held && hd <= R.out && !isReferenceOnly([held[0], held[1]]), nearOk = nearestCaptured && !nearestRef;
-  if (heldOk && nearOk) best = Math.max(0, hd / R.scale - R.rankingHysteresis) <= nd / R.scale ? held : nearest;
-  else if (heldOk) best = held; else if (nearOk) best = nearest;
-  let res: { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } | null = null, presented = false;
-  S.snapItem = best;
-  snapLineSetEnd(null);
-  if (best) {
-    // an anchor: the snap line's end when it lies on one of the lines, else the snap line's new origin; a new
-    // intrinsic anchor proposes its item's construction geometry
-    presented = true; snapLineSetSnappedAnchor([best[0], best[1]]);
-    if (consOn && best !== held && !((best.f || 0) & CO) && best.id) proposeFor(ctx, anchorItemKeys(ctx, best));
-    res = { p: [r6(best[0]), r6(best[1])], anchor: best };
-  } else {
-    // no anchor captured: where two elements within range cross (construction geometry included), then (grid off)
-    // the nearest point on an element
-    const elem = inf.objectGeometry || consOn ? elementSnap(inf.objectGeometry ? near : [], mm, range, only, vis.hidden, !gridOn, batches) : null;
-    // ResolveSnapFrame's subtype ranks: an intersection and a snap line point (CONSTRUCTED_POINT) both rank 1, the
-    // nearer one winning; a point on an element (FINITE_MANIFOLD, 4) only after them
-    const guideOk = !!lineSnap && !nearestCaptured && !isReferenceOnly(lineSnap), isX = !!elem && elem.t === "intersection";
-    const dist = (q: Pt) => Math.hypot(q[0] - mm[0], q[1] - mm[1]);
-    if (elem && isX && !(guideOk && dist(lineSnap!) < dist(elem))) { presented = true; snapLineSetSnappedAnchor([elem[0], elem[1]]); res = { p: [r6(elem[0]), r6(elem[1])], anchor: elem }; }
-    else if (guideOk) { presented = true; const q: Pt = [r6(lineSnap![0]), r6(lineSnap![1])]; snapLineSetEnd(q); res = { p: q, anchor: null }; }
-    else if (elem) res = { p: [r6(elem[0]), r6(elem[1])], anchor: elem };
+  // CollectObjectGeometry / m_pointOnLineCandidates: where two elements within range cross (construction geometry
+  // included), and (grid off) the nearest point on an element
+  const elems = inf.objectGeometry || consOn ? elementSnaps(inf.objectGeometry ? near : [], mm, range, only, vis.hidden, !gridOn, batches) : { cross: null, onElement: null };
+  // the snap line point (a CONSTRUCTED_POINT, GUIDE)
+  if (lineSnap && !nearestCaptured && !isReferenceOnly(lineSnap)) {
+    const q: Pt = [r6(lineSnap[0]), r6(lineSnap[1])], id = `cons:${iu(q).join(",")}`;
+    cands.push(pointCandidate(id, TIER.OBJECT, "CONSTRUCTED_POINT", iu(q), residual(q))); shown.set(id, { kind: "guide" });
+  }
+  // addAnchorCandidate: the held anchor (retained) while within the snap-out range, the nearest one within snap-in
+  const anchorId = (a: SnapAnchor) => `${(a.f || 0) & CO ? "c" : "i"}:${iu([a[0], a[1]]).join(",")}:${a.t || ""}:${a.id || ""}`;
+  const addAnchor = (a: SnapAnchor, isRetained: boolean) => {
+    const id = anchorId(a);
+    if (!shown.has(id)) {
+      const constructed = !!((a.f || 0) & CO);
+      cands.push(pointCandidate(id, TIER.OBJECT, constructed ? "CONSTRUCTED_POINT" : "INTRINSIC_ANCHOR", iu([a[0], a[1]]), residual([a[0], a[1]])));
+      shown.set(id, { kind: "anchor", anchor: a, propose: !isRetained && !constructed });
+    }
+    if (isRetained) retained = id;
+  };
+  if (held && hd <= R.out && !isReferenceOnly([held[0], held[1]])) addAnchor(held, true);
+  if (nearestCaptured && !nearestRef) addAnchor(nearest!, false);
+  if (elems.cross) { const id = `x:${iu([elems.cross[0], elems.cross[1]]).join(",")}`; cands.push(pointCandidate(id, TIER.OBJECT, "INTERSECTION", iu([elems.cross[0], elems.cross[1]]), residual([elems.cross[0], elems.cross[1]]))); shown.set(id, { kind: "element", anchor: elems.cross }); }
+  if (elems.onElement) { const id = `e:${iu([elems.onElement[0], elems.onElement[1]]).join(",")}`; cands.push(pointCandidate(id, TIER.OBJECT, "FINITE_MANIFOLD", iu([elems.onElement[0], elems.onElement[1]]), residual([elems.onElement[0], elems.onElement[1]]))); shown.set(id, { kind: "element", anchor: elems.onElement }); }
+  gridCands();
+  const { p, won } = resolve();
+  // the presentation of the first accepted candidate that has one
+  S.snapItem = null; snapLineSetEnd(null);
+  let res: { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } = { p, anchor: null }, presented = false;
+  if (won && won.kind === "anchor") {
+    presented = true; S.snapItem = won.anchor; snapLineSetSnappedAnchor([won.anchor[0], won.anchor[1]]);
+    if (consOn && won.propose && won.anchor.id) proposeFor(ctx, anchorItemKeys(ctx, won.anchor));
+    res = { p, anchor: won.anchor };
+  } else if (won && won.kind === "guide") { presented = true; snapLineSetEnd(p); }
+  else if (won && won.kind === "element") {
+    if (won.anchor.t === "intersection") { presented = true; snapLineSetSnappedAnchor([won.anchor[0], won.anchor[1]]); }
+    res = { p, anchor: won.anchor };
   }
   // ExtensionSnapActivateOnHover: with no anchor captured, the graphic under the cursor proposes its construction
   // geometry; with nothing presented or proposed the pending proposal is cancelled
@@ -317,28 +346,11 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
   if (!keep) cancelConstructionProposal();
   const st = useLines ? snapLineState() : null;
   const guide: [Pt, Pt] | null = st && st.origin && st.end ? [st.origin.slice(), st.end.slice()] : null;
-  if (res) return Object.assign(res, { guide });
-  return { p: g, anchor: null, guide };
+  return Object.assign(res, { guide });
 }
+/** m_stickySnapIds: what the last resolve accepted (their residuals are eased by the ranking hysteresis). */
+let lastAccepted: string[] = [];
 let consOwner = "";
-/** SNAP_RESOLVER::FEASIBILITY_CALLBACK, reduced to its question: can the dragged anchor land exactly there (mm)? */
-export type SnapFeasibility = (p: Pt) => boolean;
-/**
- * SNAP_RESOLVER::Resolve with a feasibility callback (the constraint drag or move session's ResolveCandidates): the
- * ranked snap is trialled first and kept only when the session can land on it; otherwise the grid candidates are
- * trialled (both axes, then GRID_X, then GRID_Y, each alone), and with none accepted the result is the source point
- * (the session's unsnapped solve).  A refused anchor is not held for the next frame.
- */
-function feasibleSnap(r: { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null }, ctx: PcbCtx, mm: Pt, mods: Mods | null | undefined, feasible: SnapFeasibility): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
-  if (samePt(r.p, mm) || feasible(r.p)) return r;
-  if (r.anchor && S.snapItem === r.anchor) S.snapItem = null;
-  const m = mods || {};
-  const gridOn = !!(ctx.snapOn && ctx.snap) && !(m.ctrlKey || m.metaKey);
-  const trials: Pt[] = [];
-  if (gridOn) { const g = ctx.snap!(mm.slice()); trials.push([g[0], g[1]], [g[0], mm[1]], [mm[0], g[1]]); }
-  for (const q of trials) if (!samePt(q, r.p) && !samePt(q, mm) && feasible(q)) return { p: q, anchor: null, guide: null };
-  return { p: mm.slice(), anchor: null, guide: null };
-}
 /**
  * PCB_POINT_EDITOR's drag start: a clone of the item (unfilled) as persistent construction geometry,
  * AddConstructionItems( { clone }, aExtensionOnly = false, aIsPersistent = true ): a segment's whole line and its ends
@@ -466,20 +478,20 @@ function elemIntersections(a: SnapElem, b: SnapElem): Pt[] {
  * graphics / tracks that cross gives a snappable PT_INTERSECTION point) and, with the grid off, GetNearestPoint on
  * the elements themselves (PT_ON_ELEMENT), each within the snap range.
  */
-function elementSnap(items: KItem[], mm: Pt, range: number, only: string, hidden: Set<string> | null, pointOnElement: boolean, batches?: { item: string | null; drawables: { d: CDrawable }[] }[][]): SnapAnchor | null {
+function elementSnaps(items: KItem[], mm: Pt, range: number, only: string, hidden: Set<string> | null, pointOnElement: boolean, batches?: { item: string | null; drawables: { d: CDrawable }[] }[][]): { cross: SnapAnchor | null; onElement: SnapAnchor | null } {
   const all = snapElements(items, only, hidden);
   // GetConstructionItems: the construction lines, rays, circles and arcs intersect too (an item's own extension is
   // not intersected with the item; the snap lines, which have no item, not with each other)
   for (const bt of batches || []) for (const ci of bt) for (const e of ci.drawables) { const el = consElem(e.d, ci.item === null ? "" : ci.item.split("#")[0]); if (el) all.push(el); }
   const E = all.filter((e) => { const q = nearestOnElem(e, mm); return !!q && Math.hypot(q[0] - mm[0], q[1] - mm[1]) <= range * 2; });
-  let best: SnapAnchor | null = null, bd = range;
+  let cross: SnapAnchor | null = null, bd = range;
   for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
     if (E[i].id === E[j].id && ((E[i].seg && E[j].seg) || E[i].cons || E[j].cons)) continue;   // a shape's own consecutive sides meet at its corners, which are anchors already
-    for (const q of elemIntersections(E[i], E[j])) { const d = Math.hypot(q[0] - mm[0], q[1] - mm[1]); if (d <= bd) { bd = d; best = [q[0], q[1]] as SnapAnchor; best.t = "intersection"; best.f = SN | CO; } }
+    for (const q of elemIntersections(E[i], E[j])) { const d = Math.hypot(q[0] - mm[0], q[1] - mm[1]); if (d <= bd) { bd = d; cross = [q[0], q[1]] as SnapAnchor; cross.t = "intersection"; cross.f = SN | CO; } }
   }
-  if (best || !pointOnElement) return best;
-  for (const e of E) { const q = nearestOnElem(e, mm); if (!q) continue; const d = Math.hypot(q[0] - mm[0], q[1] - mm[1]); if (d <= bd) { bd = d; best = [q[0], q[1]] as SnapAnchor; best.t = "onElement"; best.f = SN; best.id = e.id; } }
-  return best;
+  let onElement: SnapAnchor | null = null; let ed = range;
+  if (pointOnElement) for (const e of E) { const q = nearestOnElem(e, mm); if (!q) continue; const d = Math.hypot(q[0] - mm[0], q[1] - mm[1]); if (d <= ed) { ed = d; onElement = [q[0], q[1]] as SnapAnchor; onElement.t = "onElement"; onElement.f = SN; onElement.id = e.id; } }
+  return { cross, onElement };
 }
 /** The snap lines a move offers (EDIT_TOOL::doMoveSelection configureAngleSnap): their origin and directions. */
 export interface SnapLines { origin: Pt; dirs: Pt[]; /** GRID_HELPER::SetAuxAxes( true, origin ): the move's drag origin */ aux?: Pt | null }

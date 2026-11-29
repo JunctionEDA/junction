@@ -23,7 +23,7 @@ import { applyChanges } from "../doc";
 import { DRC_ITEMS_WITH_SEVERITIES } from "../../canvas/drc-items";
 import { DEFAULTS_DEFAULTS, DIMENSION_DEFAULTS, LAYER_CLASSES, NETCLASS_DEFAULTS, NETCLASS_INT_KEYS, RULE_DEFAULTS, editProject, parseProject, toPlain, type Plain, type ProjectEdit } from "../../canvas/project-file";
 import type { BoardHeader, LayerRow } from "../../canvas/board-setup";
-import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, saveProjectFile, saveTextDocument } from "../projectfile";
+import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, saveProjectFile, saveTextDocument, synchronizeBoardProperties } from "../projectfile";
 import { BS } from "./canvas";
 import { put, box, checkField, currentUnits, focusError, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, infoBar, lenField, listDialog, messageBox, note, numField, openDialog, selectField, spinField, textEntryBox, unitLabel, unitName, fmtLen, fmtLenU, parseLen, swatch, type CellValue, type Field, type TreeGroup, treeBook } from "./ui";
 import { colorPicker, fromHex, toHex, type RGBA } from "./color-picker";
@@ -1183,6 +1183,9 @@ async function save(ctx: ToolCtx, proText: string | null, edits: ProjectEdit[], 
     const ok = await saveTextDocument(druDocId, rulesText, { id: "rules", kind: "MODIFIED", typeName: "DESIGN_RULES_FILE", properties: [{ name: "text", after: { type: "string", v: rulesText } }] });
     if (ok) { done.push("custom rules"); E.druText = rulesText; } else failed.push("custom rules");
   }
+  // PCB_EDIT_FRAME::RefreshProjectSettings after the OK: BOARD::SynchronizeProperties (the board's text variables become
+  // the project's, the ones only the board had dropped), outside the undo list
+  synchronizeBoardProperties();
   if (failed.length) ctx.toast(`Board Setup: could not save the ${failed.join(" and ")}`, 5000);
   else if (done.length) ctx.toast(`Board Setup: ${done.join(", ")} saved`);
   ctx.requestRender();

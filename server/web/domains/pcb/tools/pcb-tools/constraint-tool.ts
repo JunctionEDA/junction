@@ -25,6 +25,7 @@ import {
   BoardConstraintBlockSession, BoardConstraintDragSession, BoardConstraintMoveSession, applyConstraintImmediately, constraintReferenceShapes, diagnoseBoardConstraints, reSolveAfterShapeResize, reSolveShapeClusters, reSolveShapeClustersHoldingEdited, solveCluster,
 } from "./constraint-adapter";
 import type { BoardConstraintDiagnostics } from "./constraint-adapter";
+import type { SnapFeasibilityCallback } from "./snap-resolver";
 
 const iuOf = (p: Pt): Pt => [Math.round(p[0] * IU_PER_MM), Math.round(p[1] * IU_PER_MM)];
 const hyp = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -363,35 +364,36 @@ export function pointEditSolveFrame(live: LiveConstraintEdit, id: string, key: s
   live.flush();
 }
 /**
- * PCB_POINT_EDITOR's installFeasibilityCallback: while a constraint drag session holds the edited anchor, a snap target
- * is taken only where the session can put that anchor exactly (BOARD_CONSTRAINT_DRAG_SESSION::ResolveCandidates via
- * IsExactFeasible).  None for a side or edge handle (an EDIT_LINE), whose point is not the anchor.
+ * PCB_POINT_EDITOR's installFeasibilityCallback: while a constraint drag session holds the edited anchor, the snap
+ * resolver trials its candidates through BOARD_CONSTRAINT_DRAG_SESSION::ResolveCandidates (the anchor solved onto all
+ * of them at once).  None for a side or edge handle (an EDIT_LINE).
  */
-export function pointEditSnapFeasibility(live: LiveConstraintEdit | null | undefined, key: string): ((pMm: Pt) => boolean) | null {
+export function pointEditSnapFeasibility(live: LiveConstraintEdit | null | undefined, key: string): SnapFeasibilityCallback | null {
   const drag = live && live.drag; if (!drag || /^[em]\d+$/.test(key)) return null;
-  return (pMm: Pt) => drag.isExactFeasible(iuOf(pMm));
+  return (c, cands) => drag.resolveCandidates(c, cands);
 }
-/** EDIT_TOOL::doMoveSelection's feasibility callback (BOARD_CONSTRAINT_MOVE_SESSION::ResolveCandidates): the move can land with the cursor there. */
-export function moveSnapFeasibility(live: LiveConstraintEdit | null | undefined, start: Pt): ((pMm: Pt) => boolean) | null {
+/** EDIT_TOOL::doMoveSelection's feasibility callback: BOARD_CONSTRAINT_MOVE_SESSION::ResolveCandidates. */
+export function moveSnapFeasibility(live: LiveConstraintEdit | null | undefined): SnapFeasibilityCallback | null {
   const mv = live && live.move; if (!mv) return null;
-  return (pMm: Pt) => mv.feasibleAt(iuOf([pMm[0] - start[0], pMm[1] - start[1]]));
+  return (c, cands) => mv.resolveCandidates(c, cands);
 }
 /** SHAPE_GROUP_POINT_EDIT_BEHAVIOR's frame: the group writes its own shapes, their neighbours re-solve holding them. */
 export function groupEditSolveFrame(live: LiveConstraintEdit, shapeIds: string[]) {
   const board = live.begin(); reSolveShapeClustersHoldingEdited(board, constraintShapeIds(live.ctx, shapeIds)); live.flush(new Set(shapeIds));
 }
 /** EDIT_TOOL::doMoveSelection's constraint session: the moved shapes' clusters (Move Individually re-solves each frame instead). */
-export function beginMoveConstraints(ctx: PcbCtx, ids: string[], individually: boolean): { live: LiveConstraintEdit; shapes: string[] } | null {
+export function beginMoveConstraints(ctx: PcbCtx, ids: string[], individually: boolean, referenceMm: Pt = [0, 0]): { live: LiveConstraintEdit; shapes: string[] } | null {
   if (!boardHasConstraints(ctx)) return null;
   const shapes = constraintShapeIds(ctx, ids); if (!shapes.length) return null;
   const live = new LiveConstraintEdit(ctx);
-  if (!individually) { const s = new BoardConstraintMoveSession(); if (s.build(live.board, shapes, [0, 0])) live.move = s; }
+  // the session's reference is the drag origin (IU): a frame's target is it plus the offset, a snap candidate is absolute
+  if (!individually) { const s = new BoardConstraintMoveSession(); if (s.build(live.board, shapes, iuOf(referenceMm))) live.move = s; }
   return { live, shapes };
 }
 /** One frame of the move: the cluster follows the offset (mm); false when it cannot (the frame is then refused). */
 export function moveSolveFrame(live: LiveConstraintEdit, shapes: string[], moved: Set<string>, offset: Pt): boolean {
   const board = live.begin();
-  const ok = live.move ? live.move.solve(iuOf(offset)).ok : reSolveShapeClustersHoldingEdited(board, shapes);
+  const ok = live.move ? live.move.solve(((o: Pt): Pt => [live.move!.reference[0] + o[0], live.move!.reference[1] + o[1]])(iuOf(offset))).ok : reSolveShapeClustersHoldingEdited(board, shapes);
   if (ok) live.flush(moved); else { board.edits.clear(); board.invalidate(); }
   return ok;
 }

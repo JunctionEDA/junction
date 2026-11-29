@@ -198,6 +198,7 @@ export const MODULE_DUPLICATES: Record<Editor, string[]> = {
     "alignToGrid", "alignTop", "alignBottom", "alignLeft", "alignRight", "alignCenterX", "alignCenterY",
     "editReference", "editValue", "editFootprint", "autoplace", "showDatasheet", "nextUnit", "previousUnit", "placeNextSymbolUnit", "cycleBodyStyle",
     "pointEditorAddCorner", "pointEditorRemoveCorner", "cycleArcEditMode",   // SCH_POINT_EDITOR's context menu entries
+    "groupProperties",   // ACTIONS::groupProperties: Properties / E on a group (SCH_EDIT_TOOL::Properties), in no menu
     "toLabel", "toGLabel", "toHLabel", "toDLabel", "toText", "toTextBox", "breakWire", "slice", "unfoldBus", "syncSheetPins", "cleanupSheetPins",
     "lock", "unlock", "toggleLock", "clearHighlight",
     // the ERC dialog's Delete All Markers button (DIALOG_ERC::OnDeleteAllClick); eeschema's Inspect menu has no entry

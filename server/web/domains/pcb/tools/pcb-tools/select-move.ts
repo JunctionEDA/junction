@@ -98,7 +98,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   const dirs = angleSnapDirections(angleSnapMode());
   // (SetAuxAxes( true, dragOrigin ) when the move has no reference point: the drag origin's x / y beat a farther grid line)
   const csF = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;   // the move session judges each snap candidate
-  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live, m.start) : null); m.snapAt = sn.anchor;
+  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live) : null); m.snapAt = sn.anchor;
   const guide = sn.guide || null; if (!sameGuide(m.guide, guide)) { m.guide = guide; ctx.requestRender(); }
   if (S.moveSeq && S.popup) S.popup.at = [mm[0], mm[1]];   // Move Individually's popup stays by the cursor
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
@@ -188,7 +188,7 @@ export function beginCarryMove(ctx: PcbCtx, opts?: { placing?: string[]; ids?: s
   }
   if (opts.drag) dragEnds(doc, m);
   // doMoveSelection's aConstraintShapes and buildConstraintMoveSession (a paste or a component drag has none)
-  if (!opts.placing && !(m.conns && m.conns.length)) { const cs = beginMoveConstraints(ctx, free, !!S.moveSeq); if (cs) m.constraints = cs; }
+  if (!opts.placing && !(m.conns && m.conns.length)) { const cs = beginMoveConstraints(ctx, free, !!S.moveSeq, m.start); if (cs) m.constraints = cs; }
   m.skip = new Set(m.orig.keys()); S.move = m; moveCursor(ctx, true); displayConstraintsMsg(MOVE_SNAP_MSG[angleSnapMode()]!); ctx.requestRender(); return true;
 }
 /** KICURSOR::MOVING on the canvas while a move runs (the tool's own cursor comes back afterwards). */

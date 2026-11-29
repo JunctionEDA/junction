@@ -210,3 +210,42 @@ test("a pad selected on its own joins the block with Allow free pads (BLOCK_DRAG
   B.cancel(ctx); P.state.padSel = null; P.state.allowFreePads = false;
   assert.equal(pcb.blockPicks(), B.picked().length, "the editor asks the module whether picks are pending (Footprint Editor click on nothing)");
 });
+
+// the canvas's press-to-release logic for the Footprint Editor's pick drop (editor/press-gestures.ts), driven with
+// pointer events against the real block anchor editing (CollabTools.pcb.blockPicks / blockGesture)
+function loadTs(rel) {
+  const esbuild = require(path.join(__dirname, "..", "..", "node_modules", "esbuild"));
+  const out = esbuild.buildSync({ entryPoints: [path.join(__dirname, "..", "..", "web", ...rel)], bundle: true, format: "cjs", target: "es2020", write: false, platform: "node", logLevel: "silent" });
+  const m = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(m, m.exports, require); return m.exports;
+}
+test("Footprint Editor: a plain click on nothing with edit points picked drops the picks and keeps the selection; a drag boxes", () => {
+  const G = loadTs(["domains", "pcb", "editor", "press-gestures.ts"]);
+  const { ctx } = setup(["z-1", "pl-1"]); B.collections(ctx);
+  B.pointerUp(ctx, pev([0, 0], { type: "pointerup", buttons: 0 }));   // the release of an earlier test's swallowed press
+  const cleared = [];
+  const host = { applies: () => true, picks: () => pcb.blockPicks(), clearSelection: () => { cleared.push(1); ctx.selection = new Set(); },
+    gesture: (kind, at, ev) => pcb.blockGesture(kind, ctx, at, ev.mm, { shift: !!ev.shiftKey, ctrl: !!ev.ctrlKey, alt: !!ev.altKey }) };
+  // no picks: the press is the selection tool's as before
+  assert.equal(G.pickDropPress(host, [30, 30], pev([30, 30]), false), null);
+  assert.equal(B.click(ctx, [60, 50], false), true); assert.equal(pcb.blockPicks(), 1);
+  assert.equal(G.pickDropPress(host, [30, 30], pev([30, 30]), true), null, "a selection modifier is the selection tool's");
+  assert.equal(G.pickDropPress({ ...host, applies: () => false }, [30, 30], pev([30, 30]), false), null, "the board editor's press is the selection tool's");
+  // press, a jiggle under the drag threshold, release: the picks go, the selection stays
+  let p = G.pickDropPress(host, [30, 30], pev([30, 30]), false); assert.ok(p);
+  assert.equal(G.pickDropMove(host, p, pev([30.1, 30.1])), "pending", "2 px is no drag");
+  assert.equal(G.pickDropRelease(host, p, pev([30.1, 30.1], { type: "pointerup", buttons: 0 })), true);
+  assert.deepEqual(B.picked(), [], "the picks are dropped"); assert.deepEqual([...ctx.selection].sort(), ["pl-1", "z-1"], "the selection is left as it is"); assert.equal(cleared.length, 0);
+  // press and drag on empty canvas: block anchor editing takes it as an area pick, the selection stays
+  B.click(ctx, [60, 50], false); assert.equal(pcb.blockPicks(), 1);
+  p = G.pickDropPress(host, [48, 48], pev([48, 48]), false);
+  assert.equal(G.pickDropMove(host, p, pev([49, 48])), "area");
+  assert.equal(G.pickDropRelease(host, p, pev([49, 48], { type: "pointerup", buttons: 0 })), false, "the release is the area pick's");
+  B.pointerMove(ctx, pev([61, 51])); B.pointerUp(ctx, pev([61, 51], { type: "pointerup", buttons: 0 }));
+  assert.deepEqual(B.picked(), ["z-1|c0", "z-1|c1", "z-1|m0"]); assert.equal(cleared.length, 0);
+  // a drag block anchor editing refuses (Ctrl held) becomes the selection box, which clears the selection first
+  p = G.pickDropPress(host, [48, 48], pev([48, 48]), false);
+  assert.equal(G.pickDropMove(host, p, pev([49, 48], { ctrlKey: true })), "box"); assert.equal(cleared.length, 1); assert.equal(ctx.selection.size, 0);
+  assert.equal(G.pickDropMove(host, p, pev([50, 48])), "box", "asked once"); assert.equal(cleared.length, 1);
+  assert.equal(G.pickDropRelease(host, p, pev([50, 48], { type: "pointerup", buttons: 0 })), false, "the box's release");
+  B.cancel(ctx); B.cancel(ctx);
+});

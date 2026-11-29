@@ -35,6 +35,7 @@ import { renderObjects, snapMm, syncItemsFromDoc, updateGridStatus, applyChanges
 import { $ } from "./dom";
 import { IS_MAC } from "../../../shared/keys";
 import { isPastDragThreshold } from "../tools/drag-threshold";
+import { BadgeClick, pickDropMove, pickDropPress, pickDropRelease, type PickDropHost } from "./press-gestures";
 import { redoCombo } from "./kicad-input";
 import { cancelLongPress, candidatesAt, moveLongPress, openClarifyMenu, openContextMenu, schClarifyClick, startLongPress, boardModifierPick, boardSelectPoint, boardSelectionContains, flashSelectionFilter } from "./contextmenu";
 import { cancelInteraction, clearAllSelection, markerUnder, rotateFieldMove, startFieldMove, copperUnderBeatsFootprint, copperUnderBeatsPad, installGestures, interactionBusy, pinForClick, fieldForClick, schSelectionContains, registerPointerUp, selectionChanged, selectionHooks, selectionIds, startMove, applyPickMode, selectedAnywhere, mergeBoardSelection, splitBoardSelection } from "./gestures";
@@ -257,9 +258,9 @@ window.addEventListener("pointerdown", (ev) => {
 }, true);
 window.addEventListener("pointermove", (ev) => {
   if (hyperPress && ev.pointerId === hyperPress.id && isPastDragThreshold(ev.clientX - hyperPress.x, ev.clientY - hyperPress.y, ev.timeStamp - hyperPress.t)) hyperPress = null;   // IsDrag
-  if (badgePress && ev.pointerId === badgePress.id && isPastDragThreshold(ev.clientX - badgePress.x, ev.clientY - badgePress.y, ev.timeStamp - badgePress.t)) badgePress = null;   // IsDrag: no badge click
+  badgeClick.move(ev);   // IsDrag: no badge click
 }, true);
-window.addEventListener("pointercancel", () => { hyperPress = null; badgePress = null; }, true);
+window.addEventListener("pointercancel", () => { hyperPress = null; badgeClick.cancel(); }, true);
 window.addEventListener("pointerup", (ev) => {
   const hp = hyperPress; hyperPress = null;
   if (!hp || ev.button !== 0 || ev.pointerId !== hp.id || isPastDragThreshold(ev.clientX - hp.x, ev.clientY - hp.y)) return;
@@ -450,10 +451,17 @@ E.hooks.cancelPress = (): void => { boardPress = null; };
 /** PCB_POINT_EDITOR's block anchor editing sees the selection tool's drag or click first (pcb-tools/block-drag.ts):
  * true when it became a handle area pick, or picked a handle / dropped the picks. */
 /** Edit points are picked on the selection (block anchor editing): a plain click on nothing drops them first. */
-function blockPicksPending(): boolean {
+function blockPicks(): number {
   const pm = CollabTools.pcb as unknown as { blockPicks?: () => number } | undefined;
-  try { return !!pm && !!pm.blockPicks && pm.blockPicks() > 0; } catch (e) { return false; }
+  try { return pm && pm.blockPicks ? pm.blockPicks() : 0; } catch (e) { return 0; }
 }
+/** The Footprint Editor's pick-drop press (press-gestures.ts) on this canvas. */
+const pickDropHost: PickDropHost = {
+  applies: () => !isSch() && E.DOC_TYPE === "footprint" && E.tool === "select" && !!E.kdoc,
+  picks: blockPicks,
+  gesture: (kind, at, ev) => blockGesture(kind, at, ev),
+  clearSelection: () => { clearSelection(); drawSelection(); renderProps(); renderObjects(); },
+};
 function blockGesture(kind: "drag" | "click", at: number[], ev: { clientX: number; clientY: number; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): boolean {
   if (isSch()) return false;
   const pm = CollabTools.pcb as unknown as { blockGesture?: (k: string, c: unknown, at: number[], cur: number[], mods: { shift: boolean; ctrl: boolean; alt: boolean }) => boolean } | undefined;
@@ -717,8 +725,7 @@ stage.addEventListener("pointerdown", (ev) => {
   // PCB_SELECTION_TOOL::Main: a click on a constraint badge selects the constraint (CONSTRAINT_EDIT_TOOL::SelectConstraintAt),
   // any other click clears the badge selection (ClearConstraintSelection).  Both happen on IsClick, the button's
   // release with no drag between (badgeClickUp); the press goes on as any other, and a drag ignores the badges.
-  badgePress = null;
-  if (!isSch() && E.tool === "select" && ev.button === 0 && constraintTools()) badgePress = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, at: [x, y], mods: !!(ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) };
+  badgeClick.down([x, y], ev);
   let best = nearestFootprint(x, y, 5 / Math.max(1, E.zoom * 0.6));
   if (pinPromote) { const fp = (E.items as ItemSummary[]).find((f) => f.id === pinPromote!.id); if (fp) best = fp; }
   // DRAG_SELECTED on a board: PCB_SELECTION_TOOL::SelectionContains( DragOrigin ) comes before any new pick.  For a
@@ -768,9 +775,10 @@ stage.addEventListener("pointerdown", (ev) => {
     // the Footprint Editor with edit points picked (block anchor editing): PCB_POINT_EDITOR sees the click first and a
     // plain click on nothing drops the picks only (pickHandleAt); the selection is left as it is.  A drag that does
     // not become an area pick draws the selection box, which replaces the selection then (pickDropPress)
-    if (!isSch() && E.DOC_TYPE === "footprint" && E.tool === "select" && E.kdoc && !hasModifier(modifiersState(ev, modOpts())) && blockPicksPending()) {
+    const pd = pickDropPress(pickDropHost, [x, y], ev, hasModifier(modifiersState(ev, modOpts())));
+    if (pd) {
       const pst = CollabTools.pcb && (CollabTools.pcb.state as { downHandled?: unknown } | undefined); if (pst) pst.downHandled = ev;
-      E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: dragKeeps(ev, modOpts()), mode: dragModifier(ev, false, modOpts()), startClient: [ev.clientX, ev.clientY], pickDrop: true };
+      E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: dragKeeps(ev, modOpts()), mode: dragModifier(ev, false, modOpts()), startClient: [ev.clientX, ev.clientY], pickDrop: pd };
       stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return;
     }
     clearSelection(); drawSelection(); renderProps(); renderObjects();
@@ -982,10 +990,14 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
   // a lasso appends a point on IsDrag and on a click; with the button up the cursor only stretches the closing edge
   // (the schematic's selectLasso once it is live, the board's SelectPolyArea always)
   // a drag on empty canvas picks handles by area when block anchor editing says so (AreaPickStarts)
-  if (E.boxSel && !E.boxSel.blockAsked && !E.boxSel.open && !E.boxSel.live && !E.boxSel.clickHighlight && !isSch() && E.boxSel.startClient && isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
+  if (E.boxSel && E.boxSel.pickDrop && !E.boxSel.blockAsked) {   // the pick-drop press: an area pick, or the box that replaces the selection
+    const r = pickDropMove(pickDropHost, E.boxSel.pickDrop, ev);
+    if (r === "area") { E.boxSel = null; requestRepaint(); return; }
+    if (r === "box") { E.boxSel.blockAsked = true; E.boxSel.pickDrop = null; }
+  }
+  if (E.boxSel && !E.boxSel.blockAsked && !E.boxSel.pickDrop && !E.boxSel.open && !E.boxSel.live && !E.boxSel.clickHighlight && !isSch() && E.boxSel.startClient && isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
     E.boxSel.blockAsked = true;
     if (blockGesture("drag", E.boxSel.start, ev)) { E.boxSel = null; requestRepaint(); return; }
-    if (E.boxSel.pickDrop) { E.boxSel.pickDrop = false; clearSelection(); drawSelection(); renderProps(); renderObjects(); }   // the press left the selection for this box
   }
   if (E.boxSel) { E.boxSel.cur = mm; if (E.boxSel.lasso && (isSch() ? (!E.boxSel.live || !!(ev.buttons & 1)) : !!(ev.buttons & 1))) E.boxSel.pts.push(mm); boxSelModifiers(ev); drawBoxSel(); return; }
   if (E.tool === "measure") { const at = measurePoint(mm, ev); if (E.measure && E.measure.set) measureMove(at, ev.shiftKey); }
@@ -1053,20 +1065,15 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
   sendPresence(mm);
 }
 
-/** The board press a badge click is judged from: dropped once the pointer drags (IsDrag), taken on the release (IsClick). */
-let badgePress: { id: number; x: number; y: number; t: number; at: [number, number]; mods: boolean } | null = null;
-/** IsClick( BUT_LEFT ) in PCB_SELECTION_TOOL::Main, after the press's own click handling: the badge under the release wins. */
-function badgeClickUp(ev: PointerEvent): void {
-  const bp = badgePress; badgePress = null;
-  if (!bp || bp.id !== ev.pointerId || ev.button !== 0 || isSch() || E.tool !== "select") return;
-  if (isPastDragThreshold(ev.clientX - bp.x, ev.clientY - bp.y, ev.timeStamp - bp.t)) return;
-  const C = constraintTools(); if (!C) return;
-  if (!bp.mods) {
-    let hit = false; try { hit = C.selectConstraintAt(toolCtx(), bp.at, 1 / Math.max(1e-9, pxPerMm())); } catch (e) { console.warn(e); }
-    if (hit) { clearSelection(); drawSelection(); renderProps(); renderObjects(); requestRender(); return; }
-  }
-  try { if (C.clearConstraintSelection(toolCtx())) requestRender(); } catch (e) { console.warn(e); }
-}
+/** The badge click (press-gestures.ts): noted on the press, dropped on IsDrag, judged on the release. */
+const badgeClick = new BadgeClick({
+  applies: () => !isSch() && E.tool === "select" && !!constraintTools(),
+  selectConstraintAt: (at) => { const C = constraintTools(); try { return !!C && C.selectConstraintAt(toolCtx(), at, 1 / Math.max(1e-9, pxPerMm())); } catch (e) { console.warn(e); return false; } },
+  clearConstraintSelection: () => { const C = constraintTools(); try { return !!C && C.clearConstraintSelection(toolCtx()); } catch (e) { console.warn(e); return false; } },
+  selected: () => { clearSelection(); drawSelection(); renderProps(); renderObjects(); requestRender(); },
+  repaint: () => requestRender(),
+});
+function badgeClickUp(ev: PointerEvent): void { badgeClick.up(ev); }
 const onPointerUp = (ev: PointerEvent) => { try { pointerUpInner(ev); } finally { badgeClickUp(ev); } };
 const pointerUpInner = (ev: PointerEvent) => {
   if (E.pan) { E.pan = null; return; }
@@ -1074,9 +1081,8 @@ const pointerUpInner = (ev: PointerEvent) => {
   if (E.fdrag) { if (!E.fdrag.sticky) commitFieldDrag(); return; }   // a Move (M) drops on the next click instead
   if (E.zoomRect) { finishZoomRect(ev); return; }
   if (E.boxSel && E.boxSel.open) return;   // SelectPolyArea: the polygon stays open until a double-click closes it
-  if (E.boxSel && E.boxSel.pickDrop && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
-    const b = E.boxSel; E.boxSel = null; requestRepaint();
-    blockGesture("click", b.start, ev); return;   // IsClick on nothing: the picks are dropped, the selection stays
+  if (E.boxSel && E.boxSel.pickDrop) {   // IsClick on nothing: the picks are dropped, the selection stays
+    const b = E.boxSel; if (pickDropRelease(pickDropHost, b.pickDrop!, ev)) { E.boxSel = null; requestRepaint(); return; }
   }
   if (E.boxSel && E.boxSel.modClick && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
     const b = E.boxSel; E.boxSel = null; requestRepaint(); const mc = b.modClick as ModClick;

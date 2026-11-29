@@ -180,6 +180,7 @@ const schMultipleSymbols = and(moreThan(1), onlyTypes(set("symbol")));
 const schOrient: Cond = (c) => !c.drawingLine && c.kinds.some((k) => SCH_ROTATABLE.has(k));
 /** SCH_EDIT_TOOL::Init propertiesCondition (an empty selection: the cursor on the drawing sheet, for Page Settings). */
 const schProperties: Cond = (c) => {
+  if (c.groupSelected) return true;   // the selection is one SCH_GROUP (its members ride along here): Group Properties
   const first = c.kinds[0]; if (!first) return !!c.overDrawingSheet;
   if (first === "table_cell") return c.kinds.every((k) => k === "table_cell");   // SCH_EDIT_TOOL::Properties: DIALOG_TABLECELL_PROPERTIES
   if (SCH_PROPS_SINGLE.has(first)) return c.kinds.length === 1;
@@ -610,7 +611,7 @@ export function menuFor(c: MenuCtx, moduleTool: boolean): MenuDef {
   if (c.tool === "placeFootprint" && c.editor !== "sch") return MENUS.pcbPlaceFootprint;   // editor/library.ts PLACE_FOOTPRINT_TOOL
   if (c.tool === "measure" && c.editor !== "sch") return MENUS.measure;
   if (!moduleTool) return MENUS.basic;                       // pan, zoom-to-selection, comment: Cancel + Zoom + Grid
-  if (c.editor === "sch") return [...SCH_WIRE_TOOLS, "lines"].includes(c.tool) ? MENUS.schWire : c.tool === "delete" ? MENUS.basic : MENUS.schDrawing;
+  if (c.editor === "sch") return [...SCH_WIRE_TOOLS, "lines"].includes(c.tool) ? MENUS.schWire : c.tool === "delete" || c.tool === "pickmember" ? MENUS.basic : MENUS.schDrawing;
   // PCB_PICKER_TOOL runs the point / item picks, Grid Origin (PCB_CONTROL::GridPlaceOrigin), Drill Origin
   // (BOARD_EDITOR_CONTROL::DrillOrigin) and Interactive Delete (PCB_CONTROL::InteractiveDelete): its own menu
   if (PCB_PICKER_TOOLS.has(c.tool)) return MENUS.pcbPicker;

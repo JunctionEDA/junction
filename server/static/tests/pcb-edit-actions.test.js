@@ -361,6 +361,56 @@ test("Append Board: the copper count grows to the appended board's, its layers a
   S.move = null;
 });
 
+test("Append Board: the appended board's text variables join this board's, a key both have keeps this board's value", () => {
+  const BS = K.boardSetup;
+  const other = `(kicad_pcb (version 20260728) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+  (setup (pad_to_mask_clearance 0))
+  (property "REV" "B") (property "VENDOR" "Acme \\"X\\"") (property "Alpha" "a") (property "REV" "C")
+  (gr_line (start 2 9) (end 8 9) (stroke (width 0.1) (type solid)) (layer "F.Cu") (uuid "l1"))
+)`;
+  // PCB_IO_KICAD_SEXPR_PARSER: std::map::insert keeps the first of a repeated key
+  assert.deepEqual(BS.boardFileProperties(other), { REV: "B", VENDOR: 'Acme "X"', Alpha: "a" });
+  const doc = board(`(property "REV" "A") (property "PROJ" "p")`);
+  assert.deepEqual(doc.boardProperties, { REV: "A", PROJ: "p" });
+  const ch = BS.appendBoardProperties(doc.boardProperties, other);
+  assert.equal(ch.typeName, "BOARD_SETUP"); assert.equal(ch.properties[0].name, "board_properties");
+  // formatProperties: the map's key order (code points: upper case before lower case), Quotew's escapes
+  assert.equal(ch.properties[0].after.v, '(property "Alpha" "a")\n(property "PROJ" "p")\n(property "REV" "A")\n(property "VENDOR" "Acme \\"X\\"")');
+  assert.equal(BS.applyBoardSetup(doc, ch), true);
+  assert.deepEqual(doc.boardProperties, { Alpha: "a", PROJ: "p", REV: "A", VENDOR: 'Acme "X"' });
+  assert.equal(BS.appendBoardProperties(doc.boardProperties, other), null, "nothing new: no change");
+  assert.equal(BS.appendBoardProperties(null, other).properties[0].after.v.split("\n").length, 3, "a board with none takes the appended ones");
+  // the board's text variables resolve through them (BOARD::ResolveTextVar falls back to m_properties)
+  assert.equal(K.boardResolve(doc, "VENDOR", 0), 'Acme "X"'); assert.equal(K.boardResolve(doc, "REV", 0), "A");
+});
+
+test("BOARD::SynchronizeProperties: a load keeps the file's own text variables; a sync (Board Setup OK, a save with the .kicad_pro) makes them the project's", () => {
+  const BS = K.boardSetup;
+  // PCB_IO_KICAD_SEXPR_PARSER sets the file's properties and nothing on the load path synchronizes them
+  const doc = board(`(property "REV" "A") (property "ONLY_BOARD" "b")`);
+  doc.projectVars = { REV: "P", PROJ: "p" };
+  assert.deepEqual(doc.boardProperties, { REV: "A", ONLY_BOARD: "b" }, "loaded as the file has them");
+  // BOARD::ResolveTextVar: the project's variables before the board's cached ones
+  assert.equal(K.boardResolve(doc, "REV", 0), "P"); assert.equal(K.boardResolve(doc, "ONLY_BOARD", 0), "b");
+  // Append Board merges the appended board's in (this board's value wins)...
+  const app = BS.appendBoardProperties(doc.boardProperties, `(kicad_pcb (version 20260728) (layers (0 "F.Cu" signal)) (setup) (property "FROM_APPENDED" "x") (property "REV" "Z"))`);
+  BS.applyBoardSetup(doc, app);
+  assert.deepEqual(doc.boardProperties, { FROM_APPENDED: "x", ONLY_BOARD: "b", REV: "A" });
+  // ...and SynchronizeProperties replaces the whole map with GetTextVars(): what is only the board's is dropped
+  const sync = BS.synchronizeProperties(doc.boardProperties, doc.projectVars);
+  assert.equal(sync.typeName, "BOARD_SETUP"); assert.equal(sync.properties[0].name, "board_properties");
+  assert.equal(sync.properties[0].after.v, '(property "PROJ" "p")\n(property "REV" "P")');
+  BS.applyBoardSetup(doc, sync);
+  assert.deepEqual(doc.boardProperties, { PROJ: "p", REV: "P" });
+  assert.equal(K.boardResolve(doc, "FROM_APPENDED", 0), null, "gone after the sync, as in KiCad");
+  assert.equal(BS.synchronizeProperties(doc.boardProperties, { REV: "P", PROJ: "p" }), null, "already the project's: no change");
+  // a project with no variables (an unsaved PROJECT, or text_variables {}) leaves the board none
+  const empty = BS.synchronizeProperties(doc.boardProperties, {});
+  assert.equal(empty.properties[0].after.v, ""); BS.applyBoardSetup(doc, empty); assert.deepEqual(doc.boardProperties, {});
+  assert.equal(BS.synchronizeProperties({}, null), null);
+});
+
 // ---------------------------------------------------------------- dropped reference image
 test("Dropping a .png places a reference image: it rides the cursor in the image tool, a click places it; a bad file is refused", () => {
   const doc = board(""); const { ctx, log } = fakeCtx(doc);

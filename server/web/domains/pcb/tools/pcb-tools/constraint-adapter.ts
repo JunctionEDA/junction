@@ -7,6 +7,7 @@
 // ReSolveAfterShapeResize and DiagnoseBoardConstraints.
 import type { Pt } from "./types";
 import { Arc, ArcOfEllipse, Circle, DefaultTemporaryConstraint, Ellipse, Line, Param, Point, SolveStatus, System } from "./planegcs";
+import { resolveSnap, type SnapCandidate, type SnapResult, type SnapSourceContext } from "./snap-resolver";
 import { CBoard, type CItem, type CMember, type PcbConstraint, anchorPosition, arcAngleDeg, constraintItemIsLocked, isConstrainable, itemAnchors, measureCornerAngle, member, sameMember } from "./pcb-constraint";
 import { dimKnee, dimRead, dimUpdate, dimWrite } from "./dimensions";
 import { translateNode } from "./transforms";
@@ -17,6 +18,8 @@ const IU_PER_NORM_UNIT = 1e6;
 const MAX_SOLVE_ITERATIONS = 100;
 /** The stay-put pins are kept far weaker than a real drive or the cursor so they only fill the null space. */
 const STAY_PUT_WEIGHT = 1e-4;
+/** CURSOR_WEIGHT: the cursor's pull on a snapped anchor, weak beside the snap relations */
+const CURSOR_WEIGHT = 1e-2;
 
 /** CONSTRAINT_DIAGNOSIS. */
 export interface ConstraintDiagnosis { solved: boolean; freeDof: number; conflicting: string[]; redundant: string[] }
@@ -391,6 +394,84 @@ export class ConstraintAdapter {
     const solved = this.solveSucceeded(ret);
     this.gcs.clearByTag(DefaultTemporaryConstraint);
     return solved;
+  }
+  /** addSnapRelations: each accepted snap candidate as a temporary relation of the anchor (`offset` IU added to its target). */
+  private addSnapRelations(a: AnchorParams, cands: SnapCandidate[], offset: Pt): boolean {
+    const anchor = this.ptFor(a); let added = false;
+    const cx = (v: number) => { const t = this.temporaryParam(this.nx(Math.round(v) + offset[0])); this.gcs.addConstraintCoordinateX(anchor, this.P[t], DefaultTemporaryConstraint); added = true; };
+    const cy = (v: number) => { const t = this.temporaryParam(this.ny(Math.round(v) + offset[1])); this.gcs.addConstraintCoordinateY(anchor, this.P[t], DefaultTemporaryConstraint); added = true; };
+    const line = (c: SnapCandidate) => {
+      const n2 = c.direction[0] ** 2 + c.direction[1] ** 2; if (n2 <= 1e-12) return;
+      const l = Math.sqrt(n2), d: Pt = [c.direction[0] * 1e6 / l, c.direction[1] * 1e6 / l], o: Pt = [c.origin[0] + offset[0], c.origin[1] + offset[1]];
+      const x1 = this.temporaryParam(this.nx(Math.round(o[0]))), y1 = this.temporaryParam(this.ny(Math.round(o[1])));
+      const x2 = this.temporaryParam(this.nx(Math.round(o[0] + d[0]))), y2 = this.temporaryParam(this.ny(Math.round(o[1] + d[1])));
+      this.gcs.addConstraintPointOnLine(anchor, new Line(new Point(this.P[x1], this.P[y1]), new Point(this.P[x2], this.P[y2])), DefaultTemporaryConstraint); added = true;
+    };
+    for (const c of cands) {
+      switch (c.relation) {
+        case "COINCIDENCE": case "TANGENT": case "NORMAL": cx(c.origin[0]); cy(c.origin[1]); break;
+        case "X_COORDINATE": case "GRID_X": cx(c.origin[0]); break;
+        case "Y_COORDINATE": case "GRID_Y": cy(c.origin[1]); break;
+        case "BBOX_ALIGNMENT": case "BBOX_EQUAL_GAP": if (c.direction[0] !== 0) cx(c.origin[0]); else if (c.direction[1] !== 0) cy(c.origin[1]); break;
+        case "POINT_ON_LINE": case "POINT_ON_RAY": case "POINT_ON_SEGMENT": case "ANGLE": line(c); break;
+        case "POINT_ON_CIRCLE": case "POINT_ON_ARC": {
+          if (!c.manifold) break;
+          const ccx = this.temporaryParam(this.nx(c.manifold.center[0] + offset[0])), ccy = this.temporaryParam(this.ny(c.manifold.center[1] + offset[1])), r = this.temporaryParam(c.manifold.radius * this.inv);
+          this.gcs.addConstraintPointOnCircle(anchor, new Circle(new Point(this.P[ccx], this.P[ccy]), this.P[r]), DefaultTemporaryConstraint); added = true; break;
+        }
+      }
+    }
+    return added;
+  }
+  /** SolveSnapRelations: the dragged anchor held on the accepted candidates, pulled weakly to the cursor (IU). */
+  solveSnapRelations(dragged: CMember, cands: SnapCandidate[], cursor: Pt): boolean {
+    if (!this.built) return false;
+    const params = this.anchorParams(dragged); if (!valid(params)) return false;
+    this.nextTemp = 0;
+    if (!this.addSnapRelations(params, cands, [0, 0])) { this.gcs.clearByTag(DefaultTemporaryConstraint); return false; }
+    const anchor = this.ptFor(params);
+    const tx = this.temporaryParam(this.nx(cursor[0])), ty = this.temporaryParam(this.ny(cursor[1]));
+    this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateX(anchor, this.P[tx], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+    this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateY(anchor, this.P[ty], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+    this.pinDraggedShapeRest(dragged, DefaultTemporaryConstraint, null);
+    this.pinUneditedShapes(new Set([dragged.item]), DefaultTemporaryConstraint);
+    this.gcs.initSolution(); const ret = this.gcs.solve(); this.gcs.applySolution();
+    const solved = this.solveSucceeded(ret);
+    this.gcs.clearByTag(DefaultTemporaryConstraint);
+    return solved;
+  }
+  /** SolveRigidSnapRelations: the edited shapes moved rigidly so their first point lands on the candidates; the cursor it gives (IU), or null. */
+  solveRigidSnapRelations(edited: Set<string>, reference: Pt, cands: SnapCandidate[], cursor: Pt): Pt | null {
+    if (!this.built || !edited.size) return null;
+    const state = this.collectRigidState(edited); if (!state.points.length) return null;
+    this.nextTemp = 0;
+    const points = [...new Set(state.points)].sort((a, b) => a - b), ax = points[0];   // std::set<int>: the lowest first
+    const at = (px: number): Pt => [Math.round(this.dx(this.P[px].v)), Math.round(this.dy(this.P[px + 1].v))];
+    const anchorBase = at(ax), cursorToAnchor: Pt = [anchorBase[0] - reference[0], anchorBase[1] - reference[1]];
+    const baseline = new Map<number, Pt>();
+    for (const px of points) {
+      baseline.set(px, at(px)); if (px === ax) continue;
+      const ox = this.temporaryParam(this.P[px].v - this.P[ax].v), oy = this.temporaryParam(this.P[px + 1].v - this.P[ax + 1].v);
+      this.gcs.addConstraintDifference(this.P[ax], this.P[px], this.P[ox], DefaultTemporaryConstraint); this.gcs.addConstraintDifference(this.P[ax + 1], this.P[px + 1], this.P[oy], DefaultTemporaryConstraint);
+    }
+    const added = this.addSnapRelations({ x: ax, y: ax + 1 }, cands, cursorToAnchor);
+    this.holdRigidRadii(state.radii, DefaultTemporaryConstraint);
+    const anchor = this.pt(ax);
+    const tx = this.temporaryParam(this.nx(cursor[0] + cursorToAnchor[0])), ty = this.temporaryParam(this.ny(cursor[1] + cursorToAnchor[1]));
+    this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateX(anchor, this.P[tx], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+    this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateY(anchor, this.P[ty], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+    this.pinUneditedShapes(edited, DefaultTemporaryConstraint);
+    this.gcs.initSolution(); const ret = this.gcs.solve(); this.gcs.applySolution();
+    let solved = this.solveSucceeded(ret) && (added || !cands.length);
+    const resolvedAnchor = at(ax), resolved: Pt = [resolvedAnchor[0] - cursorToAnchor[0], resolvedAnchor[1] - cursorToAnchor[1]];
+    const tr: Pt = [resolved[0] - reference[0], resolved[1] - reference[1]];
+    for (const [px, b] of baseline) { const r = at(px); solved = solved && r[0] === b[0] + tr[0] && r[1] === b[1] + tr[1]; }
+    this.gcs.clearByTag(DefaultTemporaryConstraint);
+    if (!solved || !this.quantizedRelationsSatisfied()) return null;
+    // the candidates must still be what a plain resolve at that cursor accepts
+    const verified = resolveSnap(cands, { sourcePoint: resolved });
+    if (!cands.every((c) => verified.accepted.includes(c.id))) return null;
+    return verified.position[0] === resolved[0] && verified.position[1] === resolved[1] ? resolved : null;
   }
   /** Snapshot / Restore (CONSTRAINT_SYSTEM_2D::Snapshot, RestorePrefix): the parameter values, the temporary ones after them left as they are. */
   snapshot(): number[] { return this.P.map((p) => p.v); }
@@ -834,6 +915,11 @@ export class BoardConstraintSession {
     return true;
   }
   protected usable(): boolean { return !!this.adapter && !this.baseConflict; }
+  /** startResult: the source point, refused outright on a base conflict or with no cluster */
+  protected startResult(ctx: SnapSourceContext): SnapResult {
+    return { status: this.baseConflict ? "BASE_CONFLICT" : !this.adapter ? "INCOMPATIBLE" : "SUCCESS", accepted: [], position: [ctx.sourcePoint[0], ctx.sourcePoint[1]], remainingDof: 2, quantizedResiduals: [] };
+  }
+  protected accept(r: SnapResult, c: SnapCandidate, residual: number): void { r.quantizedResiduals.push(residual); r.remainingDof = Math.max(0, r.remainingDof - c.consumedDof); }
   protected rewind(): boolean { return !!this.adapter && this.adapter.restore(this.baseline); }
 }
 /** BOARD_CONSTRAINT_DRAG_SESSION: a handle drag of one anchor, solved every frame from the last accepted state. */
@@ -851,6 +937,48 @@ export class BoardConstraintDragSession extends BoardConstraintSession {
     const solved = this.adapter!.solveDragged(this.dragged, target, false); const at = solved ? this.adapter!.anchorPosition(this.dragged) : null;
     const ok = !!at && at[0] === target[0] && at[1] === target[1] && this.adapter!.quantizedRelationsSatisfied();
     this.rewind(); return ok;
+  }
+  /**
+   * ResolveCandidates (the point editor's feasibility callback): the anchor solved onto every candidate so far with the
+   * cluster following; refused when the anchor does not land on each one (exactly for a point or axis, within 2 IU for
+   * a line or circle) or the result does not hold in whole IU.  The session's state is put back either way.
+   */
+  resolveCandidates(ctx: SnapSourceContext, cands: SnapCandidate[]): SnapResult {
+    const result = this.startResult(ctx);
+    if (result.status !== "SUCCESS" || !cands.length || !this.dragged) return result;
+    const a = this.adapter!;
+    if (!this.rewind()) { result.status = "INCOMPATIBLE"; return result; }
+    if (!a.solveSnapRelations(this.dragged, cands, ctx.sourcePoint)) { this.rewind(); result.status = "INCOMPATIBLE"; return result; }
+    const at = a.anchorPosition(this.dragged);
+    if (!at) { this.rewind(); result.status = "INVALID_GEOMETRY"; return result; }
+    result.position = at;
+    const residualOf = (c: SnapCandidate): number | null => {
+      const p = at;
+      switch (c.relation) {
+        case "COINCIDENCE": case "TANGENT": case "NORMAL": return Math.hypot(p[0] - c.origin[0], p[1] - c.origin[1]);
+        case "X_COORDINATE": case "GRID_X": return Math.abs(p[0] - c.origin[0]);
+        case "Y_COORDINATE": case "GRID_Y": return Math.abs(p[1] - c.origin[1]);
+        case "BBOX_ALIGNMENT": case "BBOX_EQUAL_GAP": return c.direction[0] !== 0 ? Math.abs(p[0] - c.origin[0]) : c.direction[1] !== 0 ? Math.abs(p[1] - c.origin[1]) : null;
+        case "POINT_ON_LINE": case "POINT_ON_RAY": case "POINT_ON_SEGMENT": case "ANGLE": {
+          const div = c.direction[0] ** 2 + c.direction[1] ** 2; if (div <= 1e-12) return null;
+          const ox = p[0] - c.origin[0], oy = p[1] - c.origin[1], t = (ox * c.direction[0] + oy * c.direction[1]) / div;
+          if (c.relation === "POINT_ON_RAY" && t < 0) return null;
+          if (c.relation === "POINT_ON_SEGMENT" && (t < 0 || t > 1)) return null;
+          return Math.abs(ox * c.direction[1] - oy * c.direction[0]) / Math.sqrt(div);
+        }
+        case "POINT_ON_CIRCLE": case "POINT_ON_ARC": return c.manifold ? Math.abs(Math.hypot(p[0] - c.manifold.center[0], p[1] - c.manifold.center[1]) - c.manifold.radius) : null;
+      }
+      return null;
+    };
+    const discrete = new Set(["COINCIDENCE", "TANGENT", "NORMAL", "X_COORDINATE", "Y_COORDINATE", "GRID_X", "GRID_Y", "BBOX_ALIGNMENT", "BBOX_EQUAL_GAP"]);
+    for (const c of cands) {
+      const r = residualOf(c);
+      if (r === null || (discrete.has(c.relation) ? r !== 0 : r > 2)) { this.rewind(); result.status = "INCOMPATIBLE"; return result; }
+      this.accept(result, c, r);
+    }
+    if (!a.quantizedRelationsSatisfied()) result.status = "INCOMPATIBLE";
+    this.rewind();
+    return result;
   }
   /** Solve: the anchor at the cursor (IU) and the cluster written to the board; the ids of the shapes it changed. */
   solve(cursor: Pt, stabilize = false, edited: Set<string> = new Set(), coDragged: [CMember, Pt] | null = null): { diag: ConstraintDiagnosis; changed: string[] } {
@@ -886,6 +1014,29 @@ export class BoardConstraintMoveSession extends BoardConstraintSession {
     if (!this.usable()) return false;
     const ok = this.rewind() && this.adapter!.solveRigidTranslation(this.edited, [target[0] - this.reference[0], target[1] - this.reference[1]]);
     this.rewind(); return ok;
+  }
+  /**
+   * ResolveCandidates (EDIT_TOOL::doMoveSelection's feasibility callback): the rigid move whose reference lands on the
+   * candidates, refused when the cluster cannot follow it.  A cluster already sitting on every candidate keeps the
+   * plain answer at the reference.
+   */
+  resolveCandidates(ctx: SnapSourceContext, cands: SnapCandidate[]): SnapResult {
+    const result = this.startResult(ctx);
+    if (result.status !== "SUCCESS") return result;
+    if (cands.length && this.feasibleAt(this.reference)) {
+      const ref = resolveSnap(cands, { sourcePoint: this.reference });
+      if (ref.position[0] === this.reference[0] && ref.position[1] === this.reference[1] && cands.every((c) => ref.accepted.includes(c.id))) return ref;
+    }
+    const projected = this.rewind() ? this.adapter!.solveRigidSnapRelations(this.edited, this.reference, cands, ctx.sourcePoint) : null;
+    this.rewind();
+    if (!projected) {
+      if (!cands.length && this.feasibleAt(this.reference)) { result.position = [this.reference[0], this.reference[1]]; return result; }
+      result.status = "INCOMPATIBLE"; return result;
+    }
+    if (!this.feasibleAt(projected)) { result.status = "INCOMPATIBLE"; return result; }
+    result.position = projected;
+    for (const c of cands) this.accept(result, c, 0);   // a rigid move lands exactly on whatever it accepted
+    return result;
   }
   /** Solve: the move to the target (IU) written to the board; false (nothing written) when the cluster cannot follow. */
   solve(target: Pt): { ok: boolean; changed: string[] } {

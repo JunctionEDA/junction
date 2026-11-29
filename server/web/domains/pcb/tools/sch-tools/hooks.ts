@@ -1,5 +1,6 @@
 import type { SchCtx, Pt, Mods, PtrEvent } from "./types";
 import { root } from "../root";
+import { cancelMemberPick, memberPickClick } from "./pick-member";
 import { isPastDragThreshold } from "../drag-threshold";
 import { editFieldPrompt, showDatasheet } from "./annotate";
 import { autoplaceSelection } from "./autoplace";
@@ -55,6 +56,7 @@ export function onActivate(toolId: string, ctx: SchCtx, before: string[] = []) {
   S.ctx = ctx; installDom(ctx); announceModes(ctx);
   if (!S.internalSwitch && busyMessage()) { ctx.toast(busyMessage()!); ctx.requestRender(); return; }   // refused: the operation keeps going
   S.tool = toolId;
+  if (toolId !== "pickmember") cancelMemberPick();   // PICKER_TOOL: IsActivate runs the cancel handler
   closePrompt(); S.pending = null; if (S.drag) endDrag(ctx, false);
   if (S.draw) S.draw = null;                      // an unfinished shape is dropped with its tool
   // Import Sheet arms the preset for the sheet tool it starts; any other activation drops it
@@ -176,6 +178,7 @@ export function onPointerDown(ev: DownEvent, mm: Pt, ctx: SchCtx) {
     return true;
   }
   if (t.id === "delete") { deleteAt(ctx, mm); return true; }   // an empty click is ours too: the tool stays armed
+  if (t.id === "pickmember") { memberPickClick(ctx, mm); return true; }   // an empty click: still looking for an item
   return false;
 }
 export function onPointerMove(ev: PtrEvent | null | undefined, mm: Pt, ctx: SchCtx) {

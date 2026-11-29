@@ -4,7 +4,8 @@
 // stackup updated."; every layer it enables is enabled here), then its items are placed as new items on the cursor by
 // the top-left item (placeBoardItems( aAnchorAtOrigin = false ), the references kept), grouped under the file's name
 // when the design block chooser's "Place as group" is on, and pushed as one "Append Board".  The page settings, the
-// title block and this board's properties are left as they are.
+// title block are left as they are, and the appended board's text-variable properties are merged into this board's
+// (this board's value kept for a key both have).
 import { E } from "../state";
 import { toast } from "../util";
 import { messageBox } from "./ui";
@@ -12,7 +13,7 @@ import { boardPlaceAsGroup } from "../design-blocks";
 
 interface PcbToolsView { placeBoardText(ctx: unknown, text: string, opts: { label: string; group?: { name: string; libId: string } | null }): boolean; parseClipboard(text: string): unknown }
 const pcbTools = (): PcbToolsView | null => ((window as unknown as { PcbTools?: PcbToolsView }).PcbTools) || null;
-interface BoardSetupView { appendBoardLayers(ours: { layers: SNode | null; setup: SNode | null }, text: string): { change: KChange; from: number; to: number } | null }
+interface BoardSetupView { appendBoardLayers(ours: { layers: SNode | null; setup: SNode | null }, text: string): { change: KChange; from: number; to: number } | null; appendBoardProperties(ours: Record<string, string> | null | undefined, text: string): KChange | null }
 
 /** The board file chooser (AskLoadBoardFileName with KICTL_KICAD_ONLY): a KiCad board, its name and text. */
 function pickBoardFile(): Promise<{ name: string; text: string } | null> {
@@ -34,8 +35,12 @@ export function appendBoard(ctx: ToolCtx, fileName: string, text: string): boole
   // PCB_IO::LoadAndAppendBoard: an IO_ERROR is "Error loading board." with what went wrong
   if (!/\(\s*kicad_pcb\b/.test(text)) { messageBox("Error", `Error loading board.\n\n'${fileName}' is not a KiCad board file.`); return false; }
   if (!T.parseClipboard(text)) { messageBox("Error", `Error loading board.\n\n'${fileName}' holds no board items.`); return false; }
-  // Synchronize layers: the copper count and the enabled layers, before the items are placed on them
   const BS = (KiCadCanvas as unknown as { boardSetup?: BoardSetupView }).boardSetup;
+  // the text variables: the appended board's properties join this board's, whose values win (BOARD::SetProperties is
+  // not part of the commit either)
+  const props = BS ? BS.appendBoardProperties((doc as { boardProperties?: Record<string, string> }).boardProperties, text) : null;
+  if (props) ctx.commit([props], "Append Board", { noUndo: true });
+  // Synchronize layers: the copper count and the enabled layers, before the items are placed on them
   const hdr = (doc as { boardSetup?: { layers: SNode | null; setup: SNode | null } }).boardSetup;
   const sync = BS ? BS.appendBoardLayers({ layers: hdr ? hdr.layers : null, setup: hdr ? hdr.setup : null }, text) : null;
   if (sync) {

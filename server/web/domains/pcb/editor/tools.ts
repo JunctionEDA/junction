@@ -177,7 +177,8 @@ export function toolCtx(extra?: Record<string, unknown>) {
     // between them (the pick is selected, then `then` runs with a fresh context), and the app's own footprint
     // drag handed to the module's move (a turn in flight)
     candidatesAt(mm: [number, number]) { return E.hooks && E.hooks.candidatesAt ? E.hooks.candidatesAt(mm) : null; },
-    clarify(ids: string[], then: (ctx: ToolCtx) => void) { if (E.hooks && E.hooks.clarify) E.hooks.clarify(ids, () => then(toolCtx())); },
+    // (`all`, when given, is what Show More Choices adds: the candidates before the heuristics; `picked` is the chosen row's keys)
+    clarify(ids: string[], then: (ctx: ToolCtx, picked?: string[]) => void, all?: string[] | null) { if (E.hooks && E.hooks.clarify) E.hooks.clarify(ids, (picked: string[]) => then(toolCtx(), picked), all); },
     // a footprint field: the selected one (E.selField), the one the hover selection takes at a point, and dropping it
     selectedField() { return !isSch() && E.selField ? { id: E.selField.id as string, name: E.selField.name as string } : null; },
     fieldAt(mm: [number, number]) { return E.hooks && E.hooks.fieldAt ? E.hooks.fieldAt(mm) : null; },

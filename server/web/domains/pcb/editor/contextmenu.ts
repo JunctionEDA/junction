@@ -672,10 +672,10 @@ function footprintHullHit(it: KItem, mm: Mm): boolean {
   }
   return !!hull && mm[0] >= hull[0] - tol && mm[0] <= hull[2] + tol && mm[1] >= hull[1] - tol && mm[1] <= hull[3] + tol;
 }
-E.hooks.clarify = (ids: string[], then: () => void): void => {
+E.hooks.clarify = (ids: string[], then: (picked: string[]) => void, all?: string[] | null): void => {
   const c = (E.lastClient as [number, number] | null) || [window.innerWidth / 2, window.innerHeight / 2];
   const mm = E.lastCursorMm as Mm | null;
-  clarifyPopup({ clientX: c[0], clientY: c[1] }, ids, then, mm && !isSch() ? candidatesAt(mm, true) : null);
+  clarifyPopup({ clientX: c[0], clientY: c[1] }, ids, then, all !== undefined ? all : mm && !isSch() ? candidatesAt(mm, true) : null);
 };
 /** getItemDescription of SELECTION_TOOL::doSelectionMenu: a footprint that reads like another candidate adds its library id. */
 function describeAmong(id: string, ids: string[]): string {
@@ -823,7 +823,7 @@ function menuImage(id: string): string | undefined {
  * candidates aside (COLLECTOR::HasAdditionalItems), Show More Choices... (M), which opens the menu again over all of
  * them.  `then` runs after a pick (the context menu).
  */
-function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], then: (() => void) | null, all?: string[] | null, mode: PickMode | null = null): void {
+function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], then: ((picked: string[]) => void) | null, all?: string[] | null, mode: PickMode | null = null): void {
   runners = new Map(); anchor = null;
   ids = ids.slice(0, 100);
   const hoverOf = candidateHover;
@@ -831,16 +831,16 @@ function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], t
   // toggled or taken out (a pad or a field, which this selection model keeps on its own, still replaces)
   const pick = (list: string[]): void => {
     const items = list.filter((id) => !id.includes("#") && !id.includes("@field:"));
-    if (mode && items.length === list.length) { for (const id of items) applyPickMode(id, mode); if (then) then(); return; }
+    if (mode && items.length === list.length) { for (const id of items) applyPickMode(id, mode); if (then) then(list); return; }
     // "Select All": every listed item joins one selection (on a schematic pins and fields stay out of a multi-selection;
     // on a board the pads join the pad selection, the first one its anchor)
     if (list.length > 1 && (items.length || !isSch())) {
       clearAllSelection(false); for (const id of items) applyPickMode(id, "add");
       const pads = isSch() ? [] : list.filter((id) => id.includes("#") && !id.includes("@field:")), ps = pads.length ? pcbState() as unknown as { padSel?: string | null; padAlso?: { anchor: string; keys: string[] } | null } | null : null;
       if (ps) { ps.padSel = pads[0]; ps.padAlso = pads.length > 1 ? { anchor: pads[0], keys: pads.slice() } : null; }
-      selectionChanged(); if (then) then(); return;
+      selectionChanged(); if (then) then(list); return;
     }
-    clearAllSelection(false); for (const id of list) selectCandidate(id); selectionChanged(); if (then) then();
+    clearAllSelection(false); for (const id of list) selectCandidate(id); selectionChanged(); if (then) then(list);
   };
   const items: CtxItem[] = ids.map((id, i): CtxItem => ({ label: i < 9 && !IS_MAC ? `${i + 1}  ${describeAmong(id, ids)}` : describeAmong(id, ids), key: i < 9 ? String(i + 1) : undefined, mnemonic: i < 9 ? String(i + 1) : undefined, icon: menuImage(id), hover: hoverOf(id), run: runRow(() => pick([id])) }));
   // hovering Select All brightens every candidate (TA_CHOICE_MENU_UPDATE on limit + 1); choosing it selects them all, pads included

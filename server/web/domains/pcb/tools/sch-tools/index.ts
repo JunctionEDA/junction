@@ -60,6 +60,7 @@ import { schArcDrawMode } from "./arcs";
 import { PIN_HELPERS, labelShapeForPin, pinAltFunction, pinAlternates, pinAt, pinBox, pinHelper, pinOf, pinProperties, setAltPinFunction, singleNetLabelForPin, swapPinLabels, swapPins, swapUnitLabels, sameSymbolMultiUnitSelection } from "./pins";
 import { autoRotateChanges, autoRotateNode, autoRotateOf, labelOrientationForPoint, setAutoRotate, setSpinOfNode, spinOfNode } from "./autorotate";
 import { itemDescription, msgPanelInfo } from "./msgpanel";
+import { cancelMemberPick, pickNewMember } from "./pick-member";
 import { computeBreakPoint, isTerminalPoint, mergeOverlap, simplify, simplifyWireList, sourceLine, startWire, switchPosture, undoSegment, wireClick, wireFollow, wirePoints } from "./wire";
 
 root.CollabTools = root.CollabTools || {};
@@ -83,6 +84,8 @@ const sch = {
   deleteChanges, netItems,
   // SCH_*::GetMsgPanelInfo of one selected item (the message panel); the KICURSOR the running tool switched to
   msgPanelInfo, itemDescription, cursorNow, cursorPos,
+  // ACTIONS::pickNewGroupMember (SCH_GROUP_TOOL::PickNewMember's picker, dialogs/groups.ts) and its cancel handler
+  pickNewMember, cancelMemberPick,
   // UpdateMsgPanel / SetMsgPanel( item ) while a tool runs: the item on the cursor or the one being point-edited
   // is the message panel's subject, refreshed as it changes (key)
   msgPanelSubject(): { item: KItem; key: string } | null {

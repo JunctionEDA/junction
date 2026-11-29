@@ -15,6 +15,7 @@ import { root } from "../root";
 import { symbolPins, type SymPin } from "./autoplace";
 import { pinAltFunction } from "./pins";
 import { isPowerSymbol } from "./dom";
+import { symbolShownText } from "./annotate";
 import { spinOfNode } from "./autorotate";
 import { base64ToBytes, imageData, imageSize } from "./nodes";
 
@@ -374,11 +375,16 @@ export function ellipsizeMenuText(s: string): string {
  * menu (SELECTION_TOOL::doSelectionMenu), from sch_line.cpp, sch_symbol.cpp, sch_label.cpp, sch_shape.cpp, sch_sheet.cpp …
  * `field` names a symbol / sheet field (SCH_FIELD::GetItemDescription), `pin` a symbol pin by number.
  */
-export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { field?: string; pin?: string }): string {
+export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { field?: string; pin?: string }, full = false): string {
   const it = doc.items.get(id); if (!it) return "";
-  const n = it.node, L = (mm: number) => messageText(mm, units, "sch", true), text = () => ellipsizeMenuText(str(n[1]));
+  const n = it.node, L = (mm: number) => messageText(mm, units, "sch", true);
+  // aFull: the text as GetShownText( FOR_GUI ) gives it (its variables resolved) in place of EllipsizeMenuText
+  const isLabel = it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label" || it.kind === "directive_label" || it.kind === "netclass_flag";
+  const shown = (t: string): string => unescapeString(isLabel ? K.labelShownText(it, t, doc) : it.kind === "symbol" ? K.expandDocVars(doc, symbolShownText(n, t)) : K.expandDocVars(doc, t));
+  const textOf = (t: string): string => (full ? shown(t) : ellipsizeMenuText(t));
+  const text = () => textOf(str(n[1]));
   if (sub && sub.field !== undefined) {
-    const f = fieldNode(n, sub.field), content = f ? ellipsizeMenuText(str(f[2])) : "";
+    const f = fieldNode(n, sub.field), content = f ? textOf(str(f[2])) : "";
     return content ? `Field ${unescapeString(sub.field)} '${content}'` : `Field ${unescapeString(sub.field)} (empty)`;
   }
   switch (it.kind) {
@@ -413,12 +419,12 @@ export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { fie
     case "hierarchical_label": return `Hierarchical Label '${text()}'`;
     case "directive_label": case "netclass_flag": {
       const f = kids(n, "property")[0]; if (!f) return "Directive Label";
-      const content = ellipsizeMenuText(str(f[2])), name = unescapeString(str(f[1]));
+      const content = textOf(str(f[2])), name = unescapeString(str(f[1]));
       return content ? `Directive Label [${name} ${content}]` : `Directive Label [${name} (empty)]`;
     }
     case "text": return `Graphic Text '${text()}'`;
     case "text_box": return `Text box '${text()}'`;
-    case "sheet": return `Hierarchical Sheet '${ellipsizeMenuText(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
+    case "sheet": return `Hierarchical Sheet '${textOf(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
     case "image": return "Image";
     case "rule_area": return "Schematic rule area";
     case "table": { const c = kid(n, "column_count"); return `${c ? num(c[1], 0) : 0} Column Table`; }

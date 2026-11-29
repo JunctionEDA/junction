@@ -296,28 +296,74 @@ test("move: the cluster follows each frame from the build baseline; Move Individ
   assert.ok(nearPt(ptOf(doc, "b", "start"), [10, 2]));
 });
 
-test("snap feasibility: a drag session judges each snap candidate, the grid axes are trialled alone, the source point is the last word (SNAP_RESOLVER)", () => {
-  const doc = parse(CHAIN.replace('(layer "F.SilkS") (uuid "b"))', '(layer "F.SilkS") (locked yes) (uuid "b"))')); const { ctx } = fakeCtx(doc, { snapOn: true, snap: (mm) => mm.map((v) => Math.round(v)) });
+test("SNAP_RESOLVER: ranking by tier, subtype, freedom and residual, the sticky hysteresis, the late grid, the linear solve", () => {
+  const R = P.snapResolver;
+  const anchor = R.pointCandidate("a", R.TIER.OBJECT, "INTRINSIC_ANCHOR", [100, 200], 0.6);
+  const cross = R.pointCandidate("x", R.TIER.OBJECT, "INTERSECTION", [150, 250], 0.1);
+  const gx = R.axisXCandidate("gx", R.TIER.GRID, "GRID_AXIS", 0, 0.2), gy = R.axisYCandidate("gy", R.TIER.GRID, "GRID_AXIS", 1000, 0.2);
+  const src = { sourcePoint: [10, 990] };
+  let r = R.resolveSnap([gx, gy, cross, anchor], src);
+  assert.deepEqual([r.position, r.accepted], [[100, 200], ["a"]], "an intrinsic anchor first, however far");
+  r = R.resolveSnap([gx, gy, cross], src); assert.deepEqual([r.position, r.accepted], [[150, 250], ["x"]]);
+  r = R.resolveSnap([gx, gy], src); assert.deepEqual([r.position, r.accepted, r.remainingDof], [[0, 1000], ["gx", "gy"], 0], "GRID_X then GRID_Y");
+  // two anchors: the nearer wins unless the other was accepted last frame and is within the hysteresis
+  const near = R.pointCandidate("n", R.TIER.OBJECT, "INTRINSIC_ANCHOR", [5, 5], 0.5), far = R.pointCandidate("f", R.TIER.OBJECT, "INTRINSIC_ANCHOR", [9, 9], 0.6);
+  assert.deepEqual(R.resolveSnap([far, near], src).accepted, ["n"]);
+  assert.deepEqual(R.resolveSnap([far, near], src, { sticky: ["f"], rankingHysteresis: 0.2 }).accepted, ["f"]);
+  // a line and an axis meet; a line alone projects the source onto it (1 dof left)
+  const hline = R.lineCandidate("l", R.TIER.OBJECT, "ACTIVE_EXTENSION", [0, 50], [1, 0], 0.3);
+  r = R.resolveSnap([gy, gx, hline], { sourcePoint: [40, 10] });
+  assert.deepEqual([r.position, r.accepted, r.remainingDof], [[0, 50], ["l", "gx"], 0], "the line first, GRID_Y cannot hold on it, GRID_X meets it");
+  r = R.resolveSnap([hline], { sourcePoint: [40, 10] }); assert.deepEqual([r.position, r.remainingDof], [[40, 50], 1], "a line alone: the source projected onto it");
+  // past the deadline only one grid candidate per axis still runs
+  let t = 0; const clock = () => (t += 10);
+  r = R.resolveSnap([cross, gx, gy], src, { clock, deadlineMs: 8, feasibility: null });
+  assert.equal(r.status, "BUDGET_EXHAUSTED"); assert.deepEqual(r.accepted, ["gx", "gy"]);
+});
+
+const LOCKED_TAIL = `(kicad_pcb (version 20260728) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user) (37 "F.SilkS" user))
+  (gr_line (start 0 0) (end 10 0) (stroke (width 0.1) (type default)) (layer "F.SilkS") (uuid "a"))
+  (gr_line (start -5 0) (end 0 0) (stroke (width 0.1) (type default)) (layer "F.SilkS") (locked yes) (uuid "c"))
+  (constraint (type coincident) (uuid "kac") (members (member "a" start) (member "c" end)))
+  (constraint (type horizontal) (uuid "kh") (members (member "a" whole)))
+)`;
+test("snap feasibility: the drag session solves the anchor onto every accepted candidate at once (ResolveCandidates in SNAP_RESOLVER::Resolve)", () => {
+  // Horizontal holds a's end at y = 0 (its start is tied to a locked line): GRID_X is taken, GRID_Y refused, the
+  // anchor sits where the solve put it with the X relation held
+  const doc = parse(LOCKED_TAIL); const { ctx } = fakeCtx(doc, { snapOn: true, snap: (mm) => mm.map((v) => Math.round(v)) });
   const live = C.beginPointEditConstraints(ctx, "a", "end", [10, 0], K.cloneNode(doc.items.get("a").node));
   assert.ok(live && live.drag);
-  const f = C.pointEditSnapFeasibility(live, "end"); assert.ok(f, "an end handle: the session's IsExactFeasible");
-  assert.equal(f([10, 0]), true, "where the locked neighbour holds the joint"); assert.equal(f([12, 0]), false, "the locked line cannot follow");
+  const f = C.pointEditSnapFeasibility(live, "end"); assert.ok(f);
   assert.equal(C.pointEditSnapFeasibility(live, "m1"), null, "an edge handle (EDIT_LINE) installs none");
-  const shift = { shiftKey: true };
-  assert.deepEqual(P.snapCursor(ctx, [10.3, 0.2], new Set(["a"]), shift, null, f).p, [10, 0], "a feasible grid point is kept");
-  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, f).p, [12.2, 0.1], "nothing feasible: the source point");
-  const seen = []; const only = (p) => { seen.push(p.slice()); return p[1] === 0 && p[0] !== 12; };
-  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, only).p, [12.2, 0], "GRID_Y alone");
-  assert.deepEqual(seen, [[12, 0], [12, 0.1], [12.2, 0]], "both axes, then GRID_X, then GRID_Y");
-  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, null).p, [12, 0], "without a session the grid wins as before");
+  const R = P.snapResolver, gx = R.axisXCandidate("grid:x", R.TIER.GRID, "GRID_AXIS", 12e6, 0.1), gy = R.axisYCandidate("grid:y", R.TIER.GRID, "GRID_AXIS", 3e6, 0.1);
+  const src = { sourcePoint: [12.2e6, 3.1e6] };
+  assert.equal(f(src, []).status, "SUCCESS");
+  const one = f(src, [gx]); assert.equal(one.status, "SUCCESS"); assert.deepEqual([one.position, one.remainingDof], [[12e6, 0], 1], "x on the grid, y where Horizontal keeps it");
+  assert.equal(f(src, [gx, gy]).status, "INCOMPATIBLE", "y = 3 breaks Horizontal");
+  const r = R.resolveSnap([gx, gy], src, { feasibility: f });
+  assert.deepEqual([r.position, r.accepted], [[12e6, 0], ["grid:x"]]);
+  // through the grid helper: the cursor snaps to (12, 0), not to the grid point and not left at the cursor
+  assert.deepEqual(P.snapCursor(ctx, [12.2, 3.1], new Set(["a"]), { shiftKey: true }, null, f).p, [12, 0]);
+  assert.deepEqual(P.snapCursor(ctx, [12.2, 3.1], new Set(["a"]), { shiftKey: true }, null, null).p, [12, 3], "without a session the grid point");
+  // the session is put back after every trial
+  assert.deepEqual(ptOf(doc, "a", "end"), [10, 0]);
   live.takeBack();
-  // the move session: feasibleAt the offset from the drag start
-  const doc2 = parse(CHAIN); const { ctx: ctx2 } = fakeCtx(doc2);
-  const s = C.beginMoveConstraints(ctx2, ["a"], false); const mf = C.moveSnapFeasibility(s.live, [5, 0]);
-  assert.ok(mf); assert.equal(mf([6, 1]), true, "b is free to follow a rigid move");
-  assert.equal(C.moveSnapFeasibility(C.beginMoveConstraints(ctx2, ["a"], true).live, [5, 0]), null, "Move Individually has no rigid session");
-  assert.ok(/snapCursor\([^\n]*pointEditSnapFeasibility\(pe\.live/.test(require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "tools", "pcb-tools", "point-editor.ts"), "utf8")));
-  assert.ok(/moveSnapFeasibility\(csF\.live, m\.start\)/.test(require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "tools", "pcb-tools", "select-move.ts"), "utf8")));
+});
+test("snap feasibility: the move session lands its reference on the candidates by a rigid solve (BOARD_CONSTRAINT_MOVE_SESSION::ResolveCandidates)", () => {
+  const doc = parse(CHAIN); const { ctx } = fakeCtx(doc, { snapOn: true, snap: (mm) => mm.map((v) => Math.round(v)) });
+  const s = C.beginMoveConstraints(ctx, ["a"], false, [5, 0]); assert.ok(s && s.live.move);
+  assert.deepEqual(s.live.move.reference, [5e6, 0], "the drag origin is the session's reference");
+  const f = C.moveSnapFeasibility(s.live); assert.ok(f);
+  const R = P.snapResolver, gx = R.axisXCandidate("grid:x", R.TIER.GRID, "GRID_AXIS", 6e6, 0.1), gy = R.axisYCandidate("grid:y", R.TIER.GRID, "GRID_AXIS", 1e6, 0.1);
+  const r = R.resolveSnap([gx, gy], { sourcePoint: [6.2e6, 1.1e6] }, { feasibility: f });
+  assert.deepEqual([r.position, r.accepted], [[6e6, 1e6], ["grid:x", "grid:y"]], "b is free to follow");
+  // a frame's solve is the reference plus the offset, as before
+  setPt(doc, "a", "start", [1, 1]); setPt(doc, "a", "end", [11, 1]);
+  assert.equal(C.moveSolveFrame(s.live, s.shapes, new Set(["a"]), [1, 1]), true);
+  assert.ok(nearPt(ptOf(doc, "b", "start"), [11, 1]));
+  assert.equal(C.moveSnapFeasibility(C.beginMoveConstraints(ctx, ["a"], true).live), null, "Move Individually has no rigid session");
+  s.live.takeBack();
 });
 
 test("polygon corners: inserting or removing a corner renumbers the vertex members; a constraint on a removed corner goes", () => {
@@ -375,15 +421,43 @@ test("the constraint shadow reaches a footprint's own graphics: each fp_* child 
   assert.deepEqual(lines, [[[50, 50], [54, 50]]], "the constrained child alone, not its sibling or the footprint body");
 });
 
-test("a badge is selected on the button's release (IsClick), and a drag from it selects nothing there", () => {
-  const src = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "editor", "index.ts"), "utf8");
-  const press = src.slice(src.indexOf("PCB_SELECTION_TOOL::Main: a click on a constraint badge"), src.indexOf("let best = nearestFootprint("));
-  assert.ok(!/selectConstraintAt|clearConstraintSelection/.test(press), "the press only notes where it was");
-  assert.ok(/badgePress = \{ id: ev\.pointerId/.test(press));
-  assert.ok(/const onPointerUp = \(ev: PointerEvent\) => \{ try \{ pointerUpInner\(ev\); \} finally \{ badgeClickUp\(ev\); \} \};/.test(src), "judged after the release's own handling");
-  const up = src.slice(src.indexOf("function badgeClickUp"), src.indexOf("const onPointerUp"));
-  assert.ok(/isPastDragThreshold\(ev\.clientX - bp\.x/.test(up) && /C\.selectConstraintAt\(toolCtx\(\), bp\.at/.test(up) && /C\.clearConstraintSelection\(toolCtx\(\)\)/.test(up));
-  assert.ok(/badgePress && ev\.pointerId === badgePress\.id && isPastDragThreshold[^\n]*badgePress = null/.test(src), "IsDrag drops the pending click");
+test("a badge is selected on the button's release (IsClick), and a drag from it selects nothing there (editor/press-gestures.ts)", () => {
+  const esbuild = require(path.join(__dirname, "..", "..", "node_modules", "esbuild"));
+  const out = esbuild.buildSync({ entryPoints: [path.join(__dirname, "..", "..", "web", "domains", "pcb", "editor", "press-gestures.ts")], bundle: true, format: "cjs", target: "es2020", write: false, platform: "node", logLevel: "silent" });
+  const m = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(m, m.exports, require); const G = m.exports;
+  const doc = parse(BOARD(DIM.replace(/\(constraint \(type coincident\) \(uuid "k2"\)[^\n]*/, `(constraint (type fixed_length) (uuid "k2") (members (member "l1" whole)) (value 10) (driving yes))`)));
+  const { ctx } = fakeCtx(doc);
+  pcb.actions.showConstraints.run(ctx);
+  const px = 0.01; const { badges, at } = C.constraintBadges(ctx, px, null);
+  const i = badges.findIndex((b) => b.id === "k2"); const mm = [at[i][0] / IU, at[i][1] / IU];
+  // the canvas's host over the real constraint tools; "selected" clears the board selection as the canvas does
+  const log = [];
+  const host = { applies: () => true, selectConstraintAt: (p) => C.selectConstraintAt(ctx, p, px), clearConstraintSelection: () => C.clearConstraintSelection(ctx),
+    selected: () => { log.push("selected"); ctx.selection = new Set(); }, repaint: () => log.push("repaint") };
+  const bc = new G.BadgeClick(host);
+  const pe = (x, y, extra) => Object.assign({ pointerId: 1, button: 0, clientX: x, clientY: y, timeStamp: 0 }, extra || {});
+  ctx.selection = new Set(["l2"]);
+  // the press only notes where it was: nothing is selected until the release
+  bc.down(mm, pe(100, 100)); assert.equal(C.constraintSelection().selected, null); assert.ok(bc.pending());
+  bc.move(pe(102, 101, { timeStamp: 50 })); assert.ok(bc.pending(), "a jiggle under the threshold is still a click");
+  assert.equal(bc.up(pe(102, 101, { timeStamp: 80 })), "selected");
+  assert.equal(C.constraintSelection().selected, "k2"); assert.equal(ctx.selection.size, 0); assert.deepEqual(log, ["selected"]);
+  // a click off every badge clears the badge selection, and repaints
+  bc.down([mm[0] + 5, mm[1] + 5], pe(300, 300)); assert.equal(bc.up(pe(300, 300)), "cleared");
+  assert.equal(C.constraintSelection().selected, null); assert.deepEqual(log, ["selected", "repaint"]);
+  // a drag from the badge (IsDrag) selects nothing there, on the release or after it
+  bc.down(mm, pe(100, 100)); bc.move(pe(130, 100, { timeStamp: 40 })); assert.equal(bc.pending(), null);
+  assert.equal(bc.up(pe(130, 100)), "none"); assert.equal(C.constraintSelection().selected, null);
+  // a release past the threshold with no move between is no click either; nor another pointer's release, or the right button
+  bc.down(mm, pe(100, 100)); assert.equal(bc.up(pe(140, 100)), "none");
+  bc.down(mm, pe(100, 100)); assert.equal(bc.up(pe(100, 100, { pointerId: 2 })), "none");
+  bc.down(mm, pe(100, 100, { button: 2 })); assert.equal(bc.up(pe(100, 100, { button: 2 })), "none");
+  // a modifier click on the badge does not select it (it clears instead); a cancelled press is forgotten
+  bc.down(mm, pe(100, 100, { shiftKey: true })); assert.equal(bc.up(pe(100, 100)), "cleared"); assert.equal(C.constraintSelection().selected, null);
+  bc.down(mm, pe(100, 100)); bc.cancel(); assert.equal(bc.up(pe(100, 100)), "none");
+  // outside the selection tool the press is not noted
+  const off = new G.BadgeClick({ ...host, applies: () => false }); off.down(mm, pe(100, 100)); assert.equal(off.pending(), null);
+  pcb.actions.hideConstraints.run(ctx);
 });
 
 test("the constraints pane: a row isolates its constraint and selects its members; a canvas selection shows them all again", () => {

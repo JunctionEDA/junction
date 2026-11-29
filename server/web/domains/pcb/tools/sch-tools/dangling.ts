@@ -1,5 +1,6 @@
 import type { SchCtx, Pt } from "./types";
 import { type SymPin, globalPowerPin, symbolPins } from "./autoplace";
+import { drawMemberPrompt } from "./pick-member";
 import { curTool, installDom, labelDefaults } from "./dom";
 import { connPoints } from "./drag";
 import { BUS_TEXT, previewJunctions } from "./junction";
@@ -169,6 +170,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
   S.ctx = ctx; installDom(ctx);
   const px = 1 / (view.ppm * view.zoom * (view.dpr || 1)), doc = ctx.doc;
   if (S.showDangling !== false) drawDangling(c, doc, px);
+  drawMemberPrompt(c, px);   // SCH_GROUP_TOOL::PickNewMember's "Click on new member..."
   // no rollover in any tool but the delete tool (SCH_TOOL_BASE::InteractiveDelete), which brightens the item a click
   // would remove: LAYER_BRIGHTENED with its 0.15-alpha shadow (BrightenItem), the rest of the sheet as it is
   // the sheet a move would drop the selection into is BRIGHTENED (SCH_MOVE_TOOL's hoverSheet)

@@ -502,6 +502,98 @@ export function expandGroups(doc: Pick<KDoc, "items">, ids: Iterable<string>, en
   return out;
 }
 
+/** SCH_ITEM::IsGroupableType, by the item kinds a sheet holds. */
+const GROUPABLE_KINDS = new Set(["symbol", "wire", "bus", "polyline", "junction", "no_connect", "bus_entry", "label", "global_label", "hierarchical_label", "netclass_flag", "directive_label", "sheet", "text", "text_box",
+  "rectangle", "circle", "arc", "bezier", "ellipse", "ellipse_arc", "image", "table", "rule_area", "group"]);
+/** A candidate key ("id", "id#pin:N", "id@field:Name") as its item and what of it was picked. */
+function keyParts(key: string): { id: string; sub: "pin" | "field" | null } {
+  const pi = key.indexOf("#pin:"), fi = key.indexOf("@field:");
+  return pi > 0 ? { id: key.slice(0, pi), sub: "pin" } : fi > 0 ? { id: key.slice(0, fi), sub: "field" } : { id: key, sub: null };
+}
+/** EDA_GROUP::ContainsItem: `id` is a member of `g`, at any depth. */
+function groupContains(doc: Pick<KDoc, "items">, g: KItem, id: string): boolean {
+  const seen = new Set<string>(), todo = [g];
+  while (todo.length) { const cur = todo.pop()!; if (seen.has(cur.id)) continue; seen.add(cur.id); for (const m of groupMembers(cur.node)) { if (m === id) return true; const it = doc.items.get(m); if (it && it.kind === "group") todo.push(it); } }
+  return false;
+}
+/** SCH_GROUP::WithinScope: the entered group holds the candidate's item (its symbol's or sheet's for a pin or field) at some depth. */
+export function schGroupScopeAccepts(doc: Pick<KDoc, "items">, key: string, entered: string | null): boolean {
+  if (!entered) return true;
+  const g = doc.items.get(entered); if (!g) return true;
+  const it = doc.items.get(keyParts(key).id); if (!it) return false;
+  return groupContains(doc, g, it.id);
+}
+export interface SchGroupProps { name: string; libLink: string; locked: boolean; members: string[] }
+/** What the dialog shows: GetName(), GetDesignBlockLibId().Format(), IsLocked() and the members. */
+export function schGroupProps(doc: Pick<KDoc, "items">, id: string): SchGroupProps | null {
+  const g = doc.items.get(id); if (!g || g.kind !== "group") return null;
+  const l = kid(g.node, "lib_id"), lk = kid(g.node, "locked");
+  return { name: str(g.node[1] ?? ""), libLink: l ? str(l[1]) : "", locked: !!lk && str(lk[1]) !== "no", members: groupMembers(g.node).filter((m) => doc.items.has(m)) };
+}
+/**
+ * SCH_GROUP_TOOL::PickNewMember's click and DIALOG_GROUP_PROPERTIES::DoAddMember.  The click selected what
+ * SCH_SELECTION_TOOL's collector left: a member of a group is promoted to its top-level group inside the entered one
+ * (a symbol's or a sheet's pin or field follows its parent's group, SCH_GROUP::TopLevelGroup); the pick then climbs to
+ * the item whose parent is the screen, canGroupItem, and the dialog's own checks.
+ */
+export function schGroupAddMember(doc: Pick<KDoc, "items">, groupId: string, listed: string[], picked: string, entered: string | null): { id: string } | { error: string } | null {
+  const k = keyParts(picked); const base = doc.items.get(k.id); if (!base) return null;
+  let elem: KItem = base;
+  // getClosestGroup: a pin or field of a symbol or sheet takes its parent's group; a label's field has none of its own
+  if (!k.sub || base.kind === "symbol" || base.kind === "sheet") { const top = topGroupOf(doc, base.id, entered); if (top) elem = top; }
+  if (!GROUPABLE_KINDS.has(elem.kind)) return { error: "Some selected items cannot be grouped." };
+  if (listed.includes(elem.id)) return null;
+  if (elem.id === groupId) return { error: "A group cannot contain itself." };
+  if (elem.kind === "group" && groupContains(doc, elem, groupId)) return { error: "Cannot add this group because it already contains the current group." };
+  return { id: elem.id };
+}
+/** LIB_ID::Parse( text, true ): the nickname up to the first ':', the item name with LIB_ID's forbidden characters fixed. */
+function parseLibLink(text: string): { nick: string; name: string } {
+  const i = text.indexOf(":"), nick = i >= 0 ? text.slice(0, i) : "", name = i >= 0 ? text.slice(i + 1) : text;
+  return { nick, name: [...name].map((c) => ('<>"\\:\t\n\r'.includes(c) ? "_" : c)).join("") };
+}
+/**
+ * DIALOG_GROUP_PROPERTIES::TransferDataFromWindow: the name and the library link (SetDesignBlockLibId; saveGroup writes
+ * (lib_id …) only with HasDesignBlockLink) go on the group, which gets exactly the listed members, sorted as saveGroup
+ * writes them; a listed item that was in another group leaves it.  The lock is the group's own (the row is hidden).  A
+ * group left without members is not written (saveGroup), so it goes, and leaves the group it was in.  `clone` copies a
+ * node; the groups to rewrite come back with their new nodes, the ones that go by id.
+ */
+export function schGroupPropsEdits(doc: Pick<KDoc, "items">, id: string, p: SchGroupProps, clone: (n: SNode) => SNode): { modified: [string, SNode][]; removed: string[] } {
+  const out: { modified: [string, SNode][]; removed: string[] } = { modified: [], removed: [] };
+  const g = doc.items.get(id); if (!g || g.kind !== "group") return out;
+  const node = clone(g.node); node[1] = p.name;
+  const old = kid(node, "lib_id"); if (old) node.splice(node.indexOf(old), 1);
+  const lib = parseLibLink(p.libLink);
+  if (lib.nick && lib.name) { const m = kid(node, "members"); node.splice(m ? node.indexOf(m) : node.length, 0, ["lib_id", lib.nick + ":" + lib.name]); }
+  const members = [...new Set(p.members.filter((m) => doc.items.has(m) && m !== id))].sort();
+  const gone = new Set<string>();
+  // the groups the listed items leave (AddItem takes an item out of its old group), cascading through emptied groups
+  const edits = new Map<string, Set<string>>();
+  const drop = (gid: string, mid: string): void => { const e = edits.get(gid) || new Set<string>(); e.add(mid); edits.set(gid, e); };
+  for (const mid of members) { const was = groupOf(doc, mid); if (was && was.id !== id) drop(was.id, mid); }
+  if (!members.length) { gone.add(id); const parent = groupOf(doc, id); if (parent) drop(parent.id, id); }
+  else { const m = kid(node, "members"); if (m) m.splice(1, m.length - 1, ...members); else node.push(["members", ...members]); out.modified.push([id, node]); }
+  for (let guard = 0; edits.size && guard < 64; guard++) {
+    const [gid, del] = edits.entries().next().value as [string, Set<string>]; edits.delete(gid);
+    const og = doc.items.get(gid); if (!og || gone.has(gid)) continue;
+    const rest = groupMembers(og.node).filter((m) => !del.has(m));
+    if (rest.length) { const n = clone(og.node); const m = kid(n, "members")!; m.splice(1, m.length - 1, ...rest.sort()); out.modified.push([gid, n]); continue; }
+    gone.add(gid);
+    const parent = groupOf(doc, gid); if (parent && parent.id !== id) drop(parent.id, gid);
+  }
+  out.removed = [...gone];
+  return out;
+}
+/** The selection is one group (the group and its members, as a click on a member leaves it): its id, else null. */
+export function soleSelectedGroup(doc: Pick<KDoc, "items">, ids: string[], entered: string | null): string | null {
+  let g: string | null = null;
+  for (const id of ids) { const it = doc.items.get(id); if (!it) continue; const top = it.kind === "group" ? topGroupOf(doc, id, entered) || it : topGroupOf(doc, id, entered); if (!top) return null; if (g && g !== top.id) return null; g = top.id; }
+  if (!g) return null;
+  const all = expandGroups(doc, [g], entered);
+  return ids.every((id) => all.has(id)) && ids.includes(g) ? g : null;
+}
+
 // ---------------------------------------------------------------- grids
 export interface GridOverrides { enabled: boolean; connected: boolean; connectedMm: number; wires: boolean; wiresMm: number; text: boolean; textMm: number; graphics: boolean; graphicsMm: number; vias: boolean; viasMm: number;
   /** GRID::y of the grid each override names (the override_*_idx grid has its own X and Y); absent = square */

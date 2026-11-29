@@ -120,6 +120,7 @@ import { globalTrackViaChanges } from "./global-tracks";
 import { autoZonePriorities } from "./zone-priority";
 import { fpModelsApi } from "./fp-models";
 import { inspectConstraints, inspectClearanceReport } from "./inspect-constraints";
+import * as snapResolver from "./snap-resolver";
 import * as constraintTool from "./constraint-tool";
 import * as constraintModel from "./pcb-constraint";
 import * as constraintAdapter from "./constraint-adapter";
@@ -792,7 +793,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // MULTICHANNEL_TOOL: placement rule areas, Repeat Layout, linked layouts, Apply Design Block Layout
   multichannel: multichannelApi,
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
-  constraints: constraintApi,
+  constraints: constraintApi, snapResolver,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
   filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits },
   groupProps, groupAddMember, groupPropsChanges,

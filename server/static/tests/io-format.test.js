@@ -276,6 +276,38 @@ test("a board kept before 20251028: new items use net codes, and a new code is d
   assert.deepStrictEqual(kid(z, "net"), ["net", 1]); assert.deepStrictEqual(kid(z, "net_name"), ["net_name", "GND"], "formatNetRef CODE_THEN_NET_NAME");
 });
 
+test("the fold writes the board's text variables (a BOARD_SETUP board_properties edit) after the setup, in place of the stored ones", () => {
+  const BS = K.boardSetup;
+  const set = (props) => [{ changes: [BS.boardPropertiesChange(props)] }];
+  // none stored: right after the (setup …), before the nets
+  const r = C.foldOps(K, "kicad_pcb", board(20251028), set({ REV: "A", "B v": "x\ny" }));
+  assert.ok(r.ok, r.reason);
+  assert.ok(r.text.includes('\t(setup\n\t\t(pad_to_mask_clearance 0)\n\t)\n\t(property "B v" "x\\ny")\n\t(property "REV" "A")\n\t(net 0 "")'), r.text);
+  assert.deepStrictEqual(K.parseDoc(r.text, "kicad_pcb").boardProperties, { "B v": "x\ny", REV: "A" });
+  // stored ones are replaced where they were; the same set again is no change
+  const r2 = C.foldOps(K, "kicad_pcb", r.text, set({ REV: "A", "B v": "x\ny", ZED: "z" }));
+  assert.ok(r2.ok, r2.reason); assert.ok(r2.text.includes('\t(property "REV" "A")\n\t(property "ZED" "z")\n\t(net 0 "")'), r2.text);
+  const same = C.foldOps(K, "kicad_pcb", r2.text, set({ ZED: "z", REV: "A", "B v": "x\ny" }));
+  assert.ok(same.ok && same.changed === 0 && same.text === r2.text);
+  const none = C.foldOps(K, "kicad_pcb", r2.text, set({}));
+  assert.ok(none.ok, none.reason); assert.ok(!/\(property /.test(none.text), none.text);
+  assert.ok(!C.foldOps(K, "kicad_pcb", board(20251028), [{ changes: [{ id: "board-setup", kind: "MODIFIED", typeName: "BOARD_SETUP", properties: [{ name: "board_properties", after: { type: "sexpr", v: "(net 3 \"X\")" } }] }] }]).ok, "only (property …) entries");
+});
+
+test("the saved board after Append Board and a save's SynchronizeProperties holds exactly the project's text variables", () => {
+  const BS = K.boardSetup;
+  const stored = board(20251028).replace("\t(net 0 \"\")", '\t(property "OLD" "o")\n\t(property "REV" "A")\n\t(net 0 "")');
+  const d = K.parseDoc(stored, "kicad_pcb"); assert.deepStrictEqual(d.boardProperties, { OLD: "o", REV: "A" });
+  const append = BS.appendBoardProperties(d.boardProperties, '(kicad_pcb (version 20251028) (setup) (property "NEW" "n"))');
+  BS.applyBoardSetup(d, append);
+  const sync = BS.synchronizeProperties(d.boardProperties, { REV: "2", TITLE: "T" });   // .kicad_pro text_variables
+  const r = C.foldOps(K, "kicad_pcb", stored, [{ changes: [append] }, { changes: [sync] }]);
+  assert.ok(r.ok, r.reason);
+  assert.ok(r.text.includes('\t(property "REV" "2")\n\t(property "TITLE" "T")\n\t(net 0 "")'), r.text);
+  assert.ok(!/"OLD"|"NEW"/.test(r.text), "the board-only and appended variables are not written");
+  assert.deepStrictEqual(K.parseDoc(r.text, "kicad_pcb").boardProperties, { REV: "2", TITLE: "T" });
+});
+
 test("(kicad_footprint_lib …) footprint files open, and are written with the header (FormatFootprintLibFile)", () => {
   const F = K.footprintDoc;
   const lib = '(kicad_footprint_lib (version 20261031) (generator "kicad_footprint_editor") (generator_version "10.99")\n\t(footprint "R" (layer "F.Cu") (property "Reference" "REF**" (at 0 0 0) (layer "F.SilkS") (uuid "c1c1c1c1-0000-4000-8000-000000000001") (effects (font (size 1 1) (thickness 0.15)))) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "c1c1c1c1-0000-4000-8000-000000000002"))))\n';

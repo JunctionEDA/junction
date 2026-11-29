@@ -3,9 +3,9 @@
 // removes it; a click on a member selects the whole group unless that group has been entered.
 // Groups travel like every other item: the desktop's collab layer (sch_collab_sync.cpp) reads the member ids off the
 // change and resolves them on its own sheet, so a group made here appears in a desktop session at once and vice versa.
-import { E, isSch, requestRender, setStatusBar, toolCtx } from "./editor";
-import { promptText } from "./dom";
-import { enteredGroupChanges, expandGroups, groupMembers, groupOf, groupSexpr, topGroupOf } from "./logic";
+import { E, focusOnLocation, isSch, requestRender, setStatusBar, store, toolCtx } from "./editor";
+import { openGroupPropertiesDialog, type GroupDialogApi } from "../editor/pcbdialogs/group-props";
+import { enteredGroupChanges, expandGroups, groupMembers, groupOf, groupSexpr, schGroupAddMember, schGroupProps, schGroupPropsEdits, schGroupScopeAccepts, soleSelectedGroup, topGroupOf, type SchGroupProps } from "./logic";
 import { addCommitRewriter } from "../editor/tools";
 
 interface Ctx extends ToolCtx { setSelection(ids: Iterable<string>): void }
@@ -63,11 +63,59 @@ function removeFromGroup(ctx: Ctx): boolean {
   if (!rest.length) { entered = null; setStatusBar({ mode: "" }); }
   return true;
 }
-function renameGroup(ctx: Ctx): boolean {
-  const doc = ctx.doc; if (!doc || !canEdit(ctx)) return true;
-  let g: KItem | null = null; for (const id of selectionIds(ctx)) { const it = doc.items.get(id)!; g = it.kind === "group" ? it : topGroupOf(doc, id, enteredGroup()); if (g) break; }
-  if (!g) { ctx.toast("Select a group first"); return true; }
-  const grp = g; void promptText("Group Properties", "Group name:", String(grp.node[1] ?? "")).then((name) => { if (name === null || !ctx.doc || !ctx.doc.items.has(grp.id)) return; ctx.commit([change("MODIFIED", grp.id, name, groupMembers(grp.node))], "group name"); });
+// ---------------------------------------------------------------- Group Properties (DIALOG_GROUP_PROPERTIES over an SCH_GROUP)
+const groupChange = (id: string, node: SNode): KChange => {
+  const m = KiCadCanvas.kid(node, "members");
+  return { id, kind: "MODIFIED", typeName: "SCH_GROUP", sexpr: KiCadCanvas.serialize(node), groupMembers: m ? m.slice(1).map((x) => String(x)) : [] } as KChange;
+};
+/** DIALOG_GROUP_PROPERTIES::TransferDataFromWindow as changes (dialogs/logic.ts schGroupPropsEdits). */
+export function schGroupPropsChanges(doc: KDoc, id: string, p: SchGroupProps): KChange[] {
+  const e = schGroupPropsEdits(doc, id, p, (n) => KiCadCanvas.parse(KiCadCanvas.serialize(n)) as SNode);
+  return [...e.modified.map(([gid, n]) => groupChange(gid, n)), ...e.removed.map((gid) => ({ id: gid, kind: "REMOVED", typeName: "SCH_GROUP", properties: [] }) as KChange)];
+}
+/** SCH_EDIT_FRAME::FocusOnItem( item ) (null: ClearFocus): brightened, and the view moved to its GetFocusPosition. */
+function schFocusOnItem(id: string | null, dialog: HTMLElement | null): void {
+  const EE = E as unknown as { renderOpts: Record<string, unknown> };
+  if (id) EE.renderOpts.schBrightened = new Set([id]); else delete EE.renderOpts.schBrightened;
+  store.slice("viewport", { renderOpts: Object.assign({}, EE.renderOpts) });
+  const doc = E.kdoc, it = id && doc ? doc.items.get(id) : null;
+  if (it && doc) {
+    // SCH_GROUP::GetPosition is its box's centre; any other item its own position
+    const b = it.kind === "group" ? groupBox(doc, it) : null;
+    const sch = CollabTools.sch as unknown as { _?: { itemPosition?(kind: string, node: SNode): number[] } } | undefined;
+    const pos = b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : sch && sch._ && sch._.itemPosition ? sch._.itemPosition(it.kind, it.node) : null;
+    const r = dialog && dialog.isConnected ? dialog.getBoundingClientRect() : null;
+    if (pos) focusOnLocation(pos[0], pos[1], true, r && r.width > 0 && r.height > 0 ? [r] : []);
+  }
+  requestRender();
+}
+interface SchPicker { pickNewMember?(ctx: ToolCtx, pick: { prompt: string; accept?: (key: string) => boolean; done(key: string | null): void }): void; itemDescription?(d: KDoc, id: string, u: string, sub?: unknown, full?: boolean): string }
+const schGroupApi: GroupDialogApi = {
+  props: (doc, id) => schGroupProps(doc, id),
+  addMember: (doc, g, listed, picked) => schGroupAddMember(doc, g, listed, picked, enteredGroup()),
+  changes: (doc, id, p) => schGroupPropsChanges(doc, id, p),
+  describe: (doc, id) => { const S = CollabTools.sch as unknown as SchPicker | undefined; let t = ""; try { t = S && S.itemDescription ? S.itemDescription(doc, id, E.units, undefined, true) : ""; } catch (e) { t = ""; } return t || id; },
+  focus: (_ctx, id, dialog) => schFocusOnItem(id, dialog),
+  pick: (ctx, _g, done) => {
+    const S = CollabTools.sch as unknown as SchPicker | undefined; if (!S || !S.pickNewMember || !ctx.doc) { done(null); return; }
+    const doc = ctx.doc;
+    S.pickNewMember(ctx, { prompt: "Click on new member...", accept: (key) => schGroupScopeAccepts(doc, key, enteredGroup()), done });
+  },
+  select: (ctx, ids) => { const c = ctx as Ctx; c.setSelection(ids.length && c.doc ? expandGroups(c.doc, ids, enteredGroup()) : []); },
+  showLocked: false,
+};
+/** ACTIONS::groupProperties on one selected group (SCH_EDIT_TOOL::Properties, SCH_GROUP_T): DIALOG_GROUP_PROPERTIES. */
+export function openSchGroupProperties(ctx: ToolCtx, groupId: string): void { openGroupPropertiesDialog(ctx, groupId, schGroupApi); }
+/** SCH_EDIT_TOOL::Properties when the selection is one group: true when the dialog opened. */
+export function schGroupPropertiesForSelection(ctx: ToolCtx): boolean {
+  const doc = ctx.doc; if (!doc || doc.type !== "sch") return false;
+  const g = soleSelectedGroup(doc, selectionIds(ctx as Ctx), enteredGroup()); if (!g) return false;
+  openSchGroupProperties(ctx, g); return true;
+}
+function groupProperties(ctx: Ctx): boolean {
+  const doc = ctx.doc; if (!doc) return true;
+  const g = soleSelectedGroup(doc, selectionIds(ctx), enteredGroup()); if (!g) return false;
+  openSchGroupProperties(ctx, g);
   return true;
 }
 /** Deleting a selection takes its groups along and repairs the groups that only lose some members. */
@@ -137,7 +185,7 @@ export function installGroups(): void {
   if (!sch || !sch.actions) return;
   const add = (id: string, label: string, key: string, run: (ctx: Ctx) => boolean) => { sch.actions[id] = { id, label, key, menu: "Edit", run: (ctx) => run(ctx as Ctx) }; };
   add("group", "Group Items", "", group); add("ungroup", "Ungroup Items", "", ungroup); add("enterGroup", "Enter Group", "", enterGroup); add("leaveGroup", "Leave Group", "", leaveGroup);
-  add("removeFromGroup", "Remove Items", "", removeFromGroup); add("groupProperties", "Group Properties...", "", renameGroup);
+  add("removeFromGroup", "Remove Items", "", removeFromGroup); add("groupProperties", "Group Properties...", "", groupProperties);
   sch.expandGroups = schExpandGroups;
   // SCH_COMMIT::Push: what a commit adds (a paste, Repeat Last Item, a duplicate, a new drawing) joins the entered group
   addCommitRewriter((changes) => (isSch() && E.kdoc && enteredGroup() ? enteredGroupChanges(E.kdoc, changes, enteredGroup()) : changes));

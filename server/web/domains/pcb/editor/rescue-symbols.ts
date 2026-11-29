@@ -19,7 +19,7 @@ import { renderSymbolPreview, clearPreview } from "../library/preview";
 import { importSymbolLibraries } from "../symedit/dialogs";
 import { parseLibTable, formatLibTable } from "../symedit/model";
 import { relinkChange } from "./export-symbols-logic";
-import { findLegacyRescues, legacyActionDescription, legacyLibNamesWithRescue, legacyLibPath, legacyLibraryText, legacyRescuedSymbol, type LegacyCandidate, type LegacyLib } from "./rescue-symbols-logic";
+import { findLegacyRescues, legacyActionDescription, legacyLibNamesWithRescue, legacyLibPath, legacyLibraryText, legacyRelinkScreen, legacyRescuedSymbol, type LegacyCandidate, type RelinkSymbol, type LegacyLib } from "./rescue-symbols-logic";
 import { actionDescription, findRescues, instanceRows, legacySymbolNode, parseLegacyLibrary, removeDuplicates, rescueLibraryText, rescueSymbols, rescuedSymbol, type LSymbol, type RescueCandidate } from "./rescue-symbols-logic";
 
 const TITLE = "Project Rescue Helper";
@@ -214,22 +214,33 @@ async function rescueLegacyProject(symbols: ReturnType<typeof rescueSymbols>, ro
   try { await saveProject((p) => { const sc = sub(p, "schematic"); sc.legacy_lib_list = legacyLibNamesWithRescue(names, rescueName); }, "Rescue Symbols"); }
   catch (e) { return; }
 
-  // PerformAction's SetLibId( LIB_ID( "", new name ) ) on every symbol of a rescued name; UpdateSymbolLinks then
-  // finds each one in the libraries (the rescue library first), so the schematic's copy is the rescued symbol
+  // PerformAction's SetLibId( LIB_ID( "", new name ) ) on every symbol of a renamed name (a cache candidate keeps its
+  // name), then SCH_SCREENS::UpdateSymbolLinks over every screen: legacy ids are not linked (no cache fallback in
+  // the GUI's call), each symbol keeps its own copy and Append files it under its (lib_name …) or new lib_id
+  const renames = new Map<string, string>();
+  for (const c of added.keys()) if (c.newId !== c.requestedId) renames.set(c.requestedId, c.newId);
   const perDoc = new Map<string, KChange[]>();
-  for (const [c, def] of added) {
-    if (c.newId === c.requestedId) continue;   // a cache candidate keeps its name: its link is the same symbol
-    for (const s of symbols) {
-      if (s.libId !== c.requestedId) continue;
-      const doc = sheetDoc(s.docId), it = doc ? doc.items.get(s.id) : null; if (!it) continue;
-      const list = perDoc.get(s.docId) || []; perDoc.set(s.docId, list);
-      // LIB_ID( "", name ): no nickname; the schematic's copy of the library symbol goes by that name too
-      const node = K().cloneNode(it.node) as SNode, lid = K().kid(node, "lib_id") as SNode | null;
-      if (lid) lid[1] = c.newId; else node.splice(1, 0, ["lib_id", c.newId]);
-      const ln = K().kid(node, "lib_name") as SNode | null; if (ln) node.splice(node.indexOf(ln), 1);
-      const libSym = K().cloneNode(def) as SNode; libSym[1] = c.newId;
-      list.push({ id: it.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: "(lib_symbols " + K().serialize(libSym) + ") " + K().serialize(node) } as unknown as KChange);
+  for (const docId of new Set(symbols.map((s) => s.docId))) {
+    const doc = sheetDoc(docId); if (!doc) continue;
+    const onScreen: RelinkSymbol[] = [];
+    for (const it of doc.items.values()) {
+      if (it.kind !== "symbol") continue;
+      const ln = K().kid(it.node, "lib_name");
+      onScreen.push({ id: it.id, libId: String((K().kid(it.node, "lib_id") || [])[1] ?? ""), libName: ln ? String(ln[1]) : null });
     }
+    const plan = legacyRelinkScreen(onScreen, doc.lib as Map<string, SNode>, renames);
+    const list: KChange[] = [];
+    for (const r of plan.symbols) {
+      if (!r.changed) continue;
+      const it = doc.items.get(r.id); if (!it) continue;
+      const node = K().cloneNode(it.node) as SNode, lid = K().kid(node, "lib_id") as SNode | null;
+      if (lid) lid[1] = r.libId; else node.splice(1, 0, ["lib_id", r.libId]);
+      const ln = K().kid(node, "lib_name") as SNode | null;
+      if (r.libName === null) { if (ln) node.splice(node.indexOf(ln), 1); }
+      else if (ln) ln[1] = r.libName; else node.splice(node.indexOf(K().kid(node, "lib_id") as SNode), 0, ["lib_name", r.libName]);
+      list.push({ id: it.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: (r.def ? "(lib_symbols " + K().serialize(r.def) + ") " : "") + K().serialize(node) } as unknown as KChange);
+    }
+    if (list.length) perDoc.set(docId, list);
   }
   for (const [docId, changes] of perDoc) {
     if (docId === appState.docId) { (toolCtx() as unknown as { commit(c: KChange[], label: string): void }).commit(changes, "Rescue Symbols"); continue; }

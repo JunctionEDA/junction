@@ -13,6 +13,7 @@
 // kicad-dialogs.js asks KDialogs.schItemDialog / schFieldDialog first (openItem / openNew / openField), so the
 // double-click, E and the tools' creation paths all reach these.  The document edits are in sch-items-logic.ts.
 import { bitmapButton } from "../../../shared/components/kicon-dom";
+import { schGroupPropertiesForSelection } from "./groups";
 import { trapTab } from "../tools/kicad-dialogs/shell";
 import { schTableDialog } from "../editor/tabledialogs";
 import { keyName } from "../../../shared/keys";
@@ -1138,6 +1139,8 @@ export function schProperties(): boolean {
   if (!E.kdoc || E.kdoc.type !== "sch") return false;
   const ctx = toolCtx() as Ctx;
   const items = Array.from(selectedIds()).map((id) => (E.kdoc as KDoc).items.get(id)).filter((x): x is KItem => !!x);
+  // SCH_GROUP_T: ACTIONS::groupProperties (the group is the whole selection, as a click on a member selects it)
+  if (schGroupPropertiesForSelection(ctx)) return true;
   const t = L.propertiesTarget(items.map((i) => ({ id: i.id, kind: i.kind, node: i.node })));
   if (t.dialog === "lines") { strokeDialog(ctx, items, "lines"); return true; }
   if (t.dialog === "junctions") { junctionDialog(ctx, items); return true; }

@@ -101,7 +101,7 @@ export function parseDoc(text: string, docType?: string): Doc {
     else if (k === "general") { const t = kid(node, "thickness"); if (t && type === "pcb") doc.thickness = num(t[1], 1.6); if (type === "pcb") doc.generalNode = node; continue; }   // board thickness: the 3D viewer's extrusion
     else if (k === "net") { if (type === "pcb") doc.nets.set(num(node[1], -1), str(node[2])); continue; }
     // the board's (property "k" "v") (BOARD::m_properties): ${k} falls back to them after the project's variables
-    else if (type === "pcb" && k === "property") { (doc.boardProperties || (doc.boardProperties = {}))[str(node[1])] = str(node[2]); continue; }   // (net 3 "GND"): the board's net table
+    else if (type === "pcb" && k === "property") { const m = doc.boardProperties || (doc.boardProperties = {}); if (!Object.prototype.hasOwnProperty.call(m, str(node[1]))) m[str(node[1])] = str(node[2]); continue; }   // std::map::insert: the first of a repeated key   // (net 3 "GND"): the board's net table
     else if (type === "pcb" && k === "setup") { const o = setupOrigins(node); doc.auxOrigin = o.aux; doc.gridOrigin = o.grid; doc.stackup = kid(node, "stackup") || null; doc.setupNode = node; continue; }   // the physical stackup is kept for impedance work   // the drill / place and grid origins
     else if (k === "embedded_files") { doc.embeddedFiles = node; continue; }
     else if (k === "embedded_fonts") { doc.embeddedFonts = str(node[1]) === "yes"; continue; }

@@ -9,7 +9,7 @@
 // "layers" | "setup" | "general", after: { type: "sexpr", v: "(layers …)" } }] } — which every web client
 // applies (applyBoardSetup) and the desktop skips as an unknown item.
 // Pure functions; KiCadCanvas.boardSetup for the node tests.
-import { kid, kids, num, parse, quotedMask, str } from "./sexpr";
+import { kid, kids, num, parse, parseAll, quotedMask, str } from "./sexpr";
 import { type PlotParams, plotParamsText, readPlotParams } from "./plot-params";
 import { stringFromValue } from "../../../shared/units";
 
@@ -415,6 +415,80 @@ export function variantsSection(list: { name: string; description: string }[]): 
   const q = (t: string): string => '"' + t.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
   return "(variants" + list.map((v) => `(variant (name ${q(v.name)})` + (v.description ? `(description ${q(v.description)})` : "") + ")").join("") + ")";
 }
+/**
+ * The board's text-variable properties (BOARD::m_properties, the (property "k" "v") entries formatProperties writes
+ * after the setup): a property "board_properties" carries all of them as the file writes them, "" when there are none.
+ */
+export const BOARD_PROPERTIES_PROP = "board_properties";
+/** std::map< wxString, wxString >'s order: the keys compared code point by code point. */
+function keyOrder(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i++) { const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!; if (d) return d; }
+  return x.length - y.length;
+}
+/** OUTPUTFORMATTER::Quotes: \n, \r, \\ and \" escaped. */
+const quotes = (s: string): string => '"' + s.replace(/[\n\r\\"]/g, (c) => (c === "\n" ? "\\n" : c === "\r" ? "\\r" : "\\" + c)) + '"';
+/** PCB_IO_KICAD_SEXPR::formatProperties: one (property "k" "v") per entry, in the map's key order. */
+export function boardPropertiesText(props: Record<string, string>): string {
+  return Object.keys(props).sort(keyOrder).map((k) => `(property ${quotes(k)} ${quotes(props[k])})`).join("\n");
+}
+export function boardPropertiesChange(props: Record<string, string>): KChange {
+  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties: [{ name: BOARD_PROPERTIES_PROP, after: { type: "sexpr", v: boardPropertiesText(props) } }] };
+}
+/** The (property "k" "v") entries at the top level of a board file, as PCB_IO_KICAD_SEXPR_PARSER::parseBOARD_unchecked
+ *  collects them (std::map::insert: the first of a repeated key is kept). */
+export function boardFileProperties(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const n = text.length;
+  let i = text.indexOf("(kicad_pcb"); if (i < 0) return out;
+  i += 10;
+  while (i < n) {
+    const c = text[i];
+    if (c === "(") {
+      let j = i + 1; while (j < n && /[A-Za-z_0-9]/.test(text[j])) j++;
+      const key = text.slice(i + 1, j);
+      let depth = 0, k = i;
+      for (; k < n; k++) {
+        const ch = text[k];
+        if (ch === '"') { k++; while (k < n && text[k] !== '"') { if (text[k] === "\\") k++; k++; } }
+        else if (ch === "(") depth++;
+        else if (ch === ")") { depth--; if (!depth) break; }
+      }
+      if (key === "property") {
+        const node = parse(text.slice(i, k + 1)) as SNode | null;
+        if (node && node.length >= 3) { const name = str(node[1]); if (!Object.prototype.hasOwnProperty.call(out, name)) out[name] = str(node[2]); }
+      }
+      i = k + 1;
+    } else if (c === ")") break;
+    else i++;
+  }
+  return out;
+}
+/**
+ * PCB_CONTROL::AppendBoard's text variables: LoadAndAppendBoard leaves the board with the appended file's properties
+ * (BOARD::SetProperties at the end of the parse), then every property the board had before is laid back over them —
+ * the keys only the appended board has are added, a key both have keeps this board's value.  Null when that adds none.
+ */
+export function appendBoardProperties(ours: Record<string, string> | null | undefined, appended: string): KChange | null {
+  const merged = boardFileProperties(appended), old = ours || {};
+  let added = false;
+  for (const k of Object.keys(merged)) if (!Object.prototype.hasOwnProperty.call(old, k)) added = true;
+  if (!added) return null;
+  for (const k of Object.keys(old)) merged[k] = old[k];
+  return boardPropertiesChange(merged);
+}
+/**
+ * BOARD::SynchronizeProperties: `if( m_project && !m_project->IsNullProject() ) SetProperties( m_project->GetTextVars() )`
+ * — the board's (property …) entries become exactly the project's text variables (.kicad_pro text_variables), the ones
+ * only the board had (from an older file, or merged in by Append Board) dropped.  Null when they already are.
+ */
+export function synchronizeProperties(ours: Record<string, string> | null | undefined, projectVars: Record<string, unknown> | null | undefined): KChange | null {
+  const want: Record<string, string> = {}, old = ours || {};
+  for (const k of Object.keys(projectVars || {})) { const v = (projectVars as Record<string, unknown>)[k]; want[k] = v === null || v === undefined ? "" : String(v); }
+  const ka = Object.keys(old), kb = Object.keys(want);
+  if (ka.length === kb.length && kb.every((k) => Object.prototype.hasOwnProperty.call(old, k) && old[k] === want[k])) return null;
+  return boardPropertiesChange(want);
+}
 /** The (file …) `file` into `files` (an (embedded_files …) node): in place of the one of its name, else last. */
 export function putEmbeddedFile(files: SNode, file: SNode): void {
   const nameOf = (f: SNode): string => kidStr(f, "name");
@@ -461,6 +535,13 @@ export function applyBoardSetup(doc: KDoc, change: KChange): boolean {
       for (let j = files.length - 1; j >= 1; j--) { const c = files[j]; if (isList(c) && c[0] === "file" && kidStr(c as SNode, "name") === p.after.v) files.splice(j, 1); }
       if (files.length <= 1) d.embeddedFiles = null;
     } else if (p.name === EMBEDDED_FONTS_PROP) d.embeddedFonts = p.after.v === "yes";
+  }
+  for (const p of change.properties || []) {
+    // BOARD::SetProperties: the text variables ${k} falls back to after the project's
+    if (p.name !== BOARD_PROPERTIES_PROP || !p.after || typeof p.after.v !== "string") continue;
+    const props: Record<string, string> = {};
+    for (const n of parseAll(p.after.v) as SNode[]) if (isList(n) && n[0] === "property" && n.length >= 3 && !Object.prototype.hasOwnProperty.call(props, str(n[1]))) props[str(n[1])] = str(n[2]);
+    (doc as KDoc & { boardProperties?: Record<string, string> }).boardProperties = props;
   }
   for (const p of change.properties || []) {
     if (p.name !== NET_CHAINS_PROP || !p.after || typeof p.after.v !== "string") continue;
@@ -652,5 +733,5 @@ export function appendBoardLayers(ours: { layers: SNode | null; setup: SNode | n
   return { change: boardSetupChange(sections), from, to };
 }
 
-export const boardSetup = { appendBoardLayers, boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, viaProtection, dashRatios,
+export const boardSetup = { appendBoardLayers, appendBoardProperties, synchronizeProperties, boardFileProperties, boardPropertiesText, boardPropertiesChange, BOARD_PROPERTIES_PROP, boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, viaProtection, dashRatios,
   editSetup, sectionText, setupWithPlotParams, validateDesignRules, designRuleWarnings, validateViaParameters, unitText, stackupLayers, stackupText, setupWithStackup, stackupLayersThickness, stackupFixedThickness, adjustDielectrics, drillProfile, DRILL_GROUP_KEYS, DRILL_MARK_POLICIES, DRILL_PROFILE_DEFAULT, readPlotParams, plotParamsText, boardSetupChange, embeddedFilesChange, putEmbeddedFile, EMBEDDED_FILE_PROP, EMBEDDED_FILE_REMOVE_PROP, EMBEDDED_FONTS_PROP, netChainsChange, NET_CHAINS_PROP, variantsChange, variantsSection, VARIANTS_PROP, applyHeaderChange, applyBoardSetup, COPPER_FINISHES, COPPER_TYPES, USER_TYPES, BOARD_SETUP_TYPE };

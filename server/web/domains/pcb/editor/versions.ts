@@ -17,6 +17,7 @@ import { applyChanges, openDoc, setDocFromText } from "./doc";
 import { isHostedDoc } from "./dochost";
 import { navigate } from "./home";
 import { requestResync } from "./net";
+import { synchronizeBoardProperties, settlePendingOps } from "./projectfile";
 import { E } from "./state";
 import { toast } from "./util";
 import { askHostedHistory } from "../../../platform/history/request";
@@ -314,7 +315,9 @@ export function versionsCommand(a: VersionsCmd): void {
     case "play": play(a.on); return;
     case "exit": void exitHistory(); return;
     case "save":
-      void act("The version was not saved", () => call<{ githubPush?: boolean }>(`/api/projects/${pid}/versions`, "POST", { name: a.name, description: a.description, at: a.at }),
+      // PCB_EDIT_FRAME::SavePcbFile: with the .kicad_pro there, BOARD::SynchronizeProperties runs before the board is
+      // written, so the saved board's text variables are the project's (a save of an earlier point writes nothing new)
+      void act("The version was not saved", async () => { if (!a.at && synchronizeBoardProperties({ projectFile: true })) await settlePendingOps(); return call<{ githubPush?: boolean }>(`/api/projects/${pid}/versions`, "POST", { name: a.name, description: a.description, at: a.at }); },
         (r) => { toast(r.githubPush ? "Version saved, pushing to GitHub" : "Version saved"); });
       return;
     case "rename":

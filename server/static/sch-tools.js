@@ -68,6 +68,8 @@
     { id: "rulearea", label: "Rule area", key: "", cursor: "PENCIL", icon: '<path d="M4 5h16v14H4z" stroke-dasharray="2 2"/><path d="M8 9l8 6M16 9l-8 6"/>' },
     { id: "image", label: "Image", key: "", cursor: "PENCIL", icon: '<rect x="3" y="5" width="18" height="14"/><path d="M3 16l5-5 4 4 3-3 6 5"/><circle cx="16" cy="9" r="1.5"/>' },
     // ` is KiCad's net-highlight hotkey (highlightNetTool itself has no default)
+    // SCH_GROUP_TOOL::PickNewMember's PICKER_TOOL (Group Properties' "+"): no toolbar button
+    { id: "pickmember", label: "Select Item", key: "", cursor: "BULLSEYE", icon: '<path d="M5 3l14 9-6 1.5L10 20z"/>' },
     { id: "highlight", label: "Highlight net", key: "", cursor: "BULLSEYE", icon: '<path d="M3 12h6l3-6 3 12 3-6h3"/><circle cx="12" cy="12" r="9" stroke-dasharray="2 2"/>' }
   ];
   var toolOf = (id) => TOOLS.find((t) => t.id === id) || null;
@@ -6203,6 +6205,98 @@
     return best ? [r4(best[0]), r4(best[1])] : [mouse[0], mouse[1]];
   }
 
+  // web/domains/pcb/tools/sch-tools/hit.ts
+  function fontSize(node) {
+    const e = kid(node, "effects"), f = e && kid(e, "font"), s = f && kid(f, "size");
+    return s ? num(s[2], num(s[1], 1.27)) : 1.27;
+  }
+  function textRect(item) {
+    const n = item.node, [x, y, rot2] = atOf(n), size = fontSize(n), lines = str(n[1]).split("\n");
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    let w = longest * size * 0.75 + size * 0.4;
+    if (item.kind !== "label" && item.kind !== "text") w += size * 1.6;
+    const v0 = -size * 1.4, v1 = (lines.length - 1) * size * 1.5 + size * 0.2;
+    const th = (Math.round(rot2) % 360 + 360) % 360 * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th);
+    const map = (u, v) => [x + u * cs + v * sn, y - u * sn + v * cs];
+    const c = [map(0, v0), map(w, v0), map(w, v1), map(0, v1)];
+    return [Math.min(...c.map((q) => q[0])), Math.min(...c.map((q) => q[1])), Math.max(...c.map((q) => q[0])), Math.max(...c.map((q) => q[1]))];
+  }
+  function textBox(item) {
+    const b = item.bbox;
+    return b && b[2] - b[0] > 0.05 && b[3] - b[1] > 0.05 ? b : textRect(item);
+  }
+  function rectOf(item) {
+    return TEXT_KINDS.has(item.kind) ? textRect(item) : item.bbox || (() => {
+      const [x, y] = atOf(item.node);
+      return [x - 0.6, y - 0.6, x + 0.6, y + 0.6];
+    })();
+  }
+  var boxDist = (b, x, y) => b ? Math.max(b[0] - x, x - b[2], b[1] - y, y - b[3], 0) : Infinity;
+  function inSweep(t, g) {
+    const n = (v) => (v % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    return g.anticlockwise ? n(g.a0 - t) <= n(g.a0 - g.a1) : n(t - g.a0) <= n(g.a1 - g.a0);
+  }
+  function geomDist(g, x, y) {
+    if (g.t === "line") return segDist([x, y], [g.x1, g.y1], [g.x2, g.y2]);
+    if (g.t === "poly") {
+      const n = g.pts.length;
+      if (n < 2) return Infinity;
+      let d = Infinity;
+      for (let i = 0; i < (g.close ? n : n - 1); i++) d = Math.min(d, segDist([x, y], g.pts[i], g.pts[(i + 1) % n]));
+      return d;
+    }
+    if (g.t === "circle") return Math.abs(Math.hypot(x - g.x, y - g.y) - g.r);
+    if (g.t === "arc") return inSweep(Math.atan2(y - g.y, x - g.x), g) ? Math.abs(Math.hypot(x - g.x, y - g.y) - g.r) : Infinity;
+    if (g.t === "rect") return boxDist([g.x, g.y, g.x + g.w, g.y + g.h], x, y);
+    return Infinity;
+  }
+  function hitNonSymbol(doc, x, y, tol, kinds) {
+    let best = null, bd = Infinity;
+    for (const it of doc.items.values()) {
+      if (kinds && !kinds.has(it.kind)) continue;
+      let d;
+      if (LINE_KINDS.has(it.kind)) {
+        d = Infinity;
+        for (const [a, b] of segs(it)) d = Math.min(d, segDist([x, y], a, b));
+        d += 0.01;
+      } else if (SHAPE_KINDS.has(it.kind) || it.kind === "bezier" || it.kind === "rule_area") {
+        let w = 0;
+        for (const g of it.geom) if (!g.noStroke && (g.w || 0) > w) w = g.w || 0;
+        const sd = shapeDist(it, [x, y]);
+        d = sd === 0 && shapeFilled(it) ? tol : Math.max(0, sd - w / 2) + 0.01;
+      } else if (it.kind === "text_box" || it.kind === "netclass_flag" || it.kind === "directive_label" || it.kind === "table" || it.kind === "image") d = boxDist(it.bbox, x, y);
+      else if (it.kind === "bus_entry") {
+        const [ax, ay] = atOf(it.node), s = kid(it.node, "size");
+        d = segDist([x, y], [ax, ay], [ax + (s ? num(s[1]) : 2.54), ay + (s ? num(s[2]) : 2.54)]);
+      } else if (it.kind === "junction") {
+        const [ax, ay] = atOf(it.node);
+        d = Math.max(0, Math.hypot(ax - x, ay - y) - junctionRadius(it));
+      } else if (it.kind === "no_connect") {
+        const [ax, ay] = atOf(it.node);
+        d = Math.max(0, Math.max(Math.abs(ax - x), Math.abs(ay - y)) - NO_CONNECT_HALF);
+      } else if (TEXT_KINDS.has(it.kind)) {
+        const b = textBox(it);
+        d = Math.max(b[0] - x, x - b[2], b[1] - y, y - b[3], 0);
+      } else continue;
+      if (d <= tol && d < bd) {
+        bd = d;
+        best = it;
+      }
+    }
+    return best;
+  }
+  function pickNonSymbol(ctx, mm, itemsOnly) {
+    const c = clickCandidates(ctx, mm, false, itemsOnly).cands[0];
+    if (!c || c.kind !== "item" || c.item.kind === "symbol" || c.item.kind === "sheet") return null;
+    return c.item;
+  }
+  function pickAny(ctx, mm) {
+    const hit = pickNonSymbol(ctx, mm, true);
+    if (hit) return hit;
+    const id = K.hitTest(ctx.doc, mm[0], mm[1], Math.max(0.3, 5 * mmPerPx(ctx)));
+    return id ? ctx.doc.items.get(id) || null : null;
+  }
+
   // web/domains/pcb/tools/sch-tools/highlight.ts
   var NET_PICK = /* @__PURE__ */ new Set(["wire", "bus", "junction", "bus_entry", "label", "global_label", "hierarchical_label", "netclass_flag", "directive_label"]);
   function terminalsOf(doc, it) {
@@ -7795,96 +7889,73 @@ Link '${target}' to this file?`)) return null;
     return ratio < 0.5 || ratio > 1 ? ratio : null;
   }
 
-  // web/domains/pcb/tools/sch-tools/hit.ts
-  function fontSize(node) {
-    const e = kid(node, "effects"), f = e && kid(e, "font"), s = f && kid(f, "size");
-    return s ? num(s[2], num(s[1], 1.27)) : 1.27;
+  // web/domains/pcb/tools/sch-tools/pick-member.ts
+  var ST = S;
+  function pickNewMember(ctx, pick) {
+    S.ctx = ctx;
+    if (ctx.setSelection) ctx.setSelection([]);
+    ST.memberPick = pick;
+    ctx.setTool("pickmember");
+    ctx.requestRender();
   }
-  function textRect(item) {
-    const n = item.node, [x, y, rot2] = atOf(n), size = fontSize(n), lines = str(n[1]).split("\n");
-    const longest = Math.max(1, ...lines.map((l) => l.length));
-    let w = longest * size * 0.75 + size * 0.4;
-    if (item.kind !== "label" && item.kind !== "text") w += size * 1.6;
-    const v0 = -size * 1.4, v1 = (lines.length - 1) * size * 1.5 + size * 0.2;
-    const th = (Math.round(rot2) % 360 + 360) % 360 * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th);
-    const map = (u, v) => [x + u * cs + v * sn, y - u * sn + v * cs];
-    const c = [map(0, v0), map(w, v0), map(w, v1), map(0, v1)];
-    return [Math.min(...c.map((q) => q[0])), Math.min(...c.map((q) => q[1])), Math.max(...c.map((q) => q[0])), Math.max(...c.map((q) => q[1]))];
+  function cancelMemberPick() {
+    const pk2 = ST.memberPick;
+    if (!pk2) return false;
+    ST.memberPick = null;
+    pk2.done(null);
+    return true;
   }
-  function textBox(item) {
-    const b = item.bbox;
-    return b && b[2] - b[0] > 0.05 && b[3] - b[1] > 0.05 ? b : textRect(item);
-  }
-  function rectOf(item) {
-    return TEXT_KINDS.has(item.kind) ? textRect(item) : item.bbox || (() => {
-      const [x, y] = atOf(item.node);
-      return [x - 0.6, y - 0.6, x + 0.6, y + 0.6];
-    })();
-  }
-  var boxDist = (b, x, y) => b ? Math.max(b[0] - x, x - b[2], b[1] - y, y - b[3], 0) : Infinity;
-  function inSweep(t, g) {
-    const n = (v) => (v % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-    return g.anticlockwise ? n(g.a0 - t) <= n(g.a0 - g.a1) : n(t - g.a0) <= n(g.a1 - g.a0);
-  }
-  function geomDist(g, x, y) {
-    if (g.t === "line") return segDist([x, y], [g.x1, g.y1], [g.x2, g.y2]);
-    if (g.t === "poly") {
-      const n = g.pts.length;
-      if (n < 2) return Infinity;
-      let d = Infinity;
-      for (let i = 0; i < (g.close ? n : n - 1); i++) d = Math.min(d, segDist([x, y], g.pts[i], g.pts[(i + 1) % n]));
-      return d;
-    }
-    if (g.t === "circle") return Math.abs(Math.hypot(x - g.x, y - g.y) - g.r);
-    if (g.t === "arc") return inSweep(Math.atan2(y - g.y, x - g.x), g) ? Math.abs(Math.hypot(x - g.x, y - g.y) - g.r) : Infinity;
-    if (g.t === "rect") return boxDist([g.x, g.y, g.x + g.w, g.y + g.h], x, y);
-    return Infinity;
-  }
-  function hitNonSymbol(doc, x, y, tol, kinds) {
-    let best = null, bd = Infinity;
-    for (const it of doc.items.values()) {
-      if (kinds && !kinds.has(it.kind)) continue;
-      let d;
-      if (LINE_KINDS.has(it.kind)) {
-        d = Infinity;
-        for (const [a, b] of segs(it)) d = Math.min(d, segDist([x, y], a, b));
-        d += 0.01;
-      } else if (SHAPE_KINDS.has(it.kind) || it.kind === "bezier" || it.kind === "rule_area") {
-        let w = 0;
-        for (const g of it.geom) if (!g.noStroke && (g.w || 0) > w) w = g.w || 0;
-        const sd = shapeDist(it, [x, y]);
-        d = sd === 0 && shapeFilled(it) ? tol : Math.max(0, sd - w / 2) + 0.01;
-      } else if (it.kind === "text_box" || it.kind === "netclass_flag" || it.kind === "directive_label" || it.kind === "table" || it.kind === "image") d = boxDist(it.bbox, x, y);
-      else if (it.kind === "bus_entry") {
-        const [ax, ay] = atOf(it.node), s = kid(it.node, "size");
-        d = segDist([x, y], [ax, ay], [ax + (s ? num(s[1]) : 2.54), ay + (s ? num(s[2]) : 2.54)]);
-      } else if (it.kind === "junction") {
-        const [ax, ay] = atOf(it.node);
-        d = Math.max(0, Math.hypot(ax - x, ay - y) - junctionRadius(it));
-      } else if (it.kind === "no_connect") {
-        const [ax, ay] = atOf(it.node);
-        d = Math.max(0, Math.max(Math.abs(ax - x), Math.abs(ay - y)) - NO_CONNECT_HALF);
-      } else if (TEXT_KINDS.has(it.kind)) {
-        const b = textBox(it);
-        d = Math.max(b[0] - x, x - b[2], b[1] - y, y - b[3], 0);
-      } else continue;
-      if (d <= tol && d < bd) {
-        bd = d;
-        best = it;
+  function memberPickClick(ctx, mm) {
+    const pk2 = ST.memberPick;
+    if (!pk2) return;
+    let all = clickCandidates(ctx, mm, true).cands;
+    if (pk2.accept) all = all.filter((c) => pk2.accept(c.key));
+    const cands = all.length > 1 ? guessCandidates(ctx, all, mm) : all;
+    if (!cands.length) return;
+    if (cands.length > 1) {
+      const cl = ctx.clarify;
+      if (typeof cl === "function") {
+        const keys = cands.map((c) => c.key), more = all.map((c) => c.key);
+        cl.call(ctx, keys, (fresh, picked) => {
+          if (ST.memberPick === pk2 && picked && picked.length) finish(fresh || ctx, pk2, picked[0]);
+        }, more.length > keys.length ? more : null);
+        return;
       }
     }
-    return best;
+    finish(ctx, pk2, cands[0].key);
   }
-  function pickNonSymbol(ctx, mm, itemsOnly) {
-    const c = clickCandidates(ctx, mm, false, itemsOnly).cands[0];
-    if (!c || c.kind !== "item" || c.item.kind === "symbol" || c.item.kind === "sheet") return null;
-    return c.item;
+  function finish(ctx, pk2, key) {
+    ST.memberPick = null;
+    ctx.setTool("select");
+    pk2.done(key);
   }
-  function pickAny(ctx, mm) {
-    const hit = pickNonSymbol(ctx, mm, true);
-    if (hit) return hit;
-    const id = K.hitTest(ctx.doc, mm[0], mm[1], Math.max(0.3, 5 * mmPerPx(ctx)));
-    return id ? ctx.doc.items.get(id) || null : null;
+  function drawMemberPrompt(c, px) {
+    const pk2 = ST.memberPick, at = S.cursor;
+    if (!pk2 || !at || S.tool !== "pickmember") return;
+    const css = (name, dflt) => {
+      try {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return v || dflt;
+      } catch (e) {
+        return dflt;
+      }
+    };
+    const fs = 12 * px, m = 5 * px;
+    c.save();
+    c.globalAlpha = 1;
+    c.setLineDash([]);
+    c.font = `${fs}px sans-serif`;
+    const w = c.measureText(pk2.prompt).width + 2 * m, h = fs + 2 * m, x = at[0] + 20 * px, y = at[1] - 50 * px;
+    c.fillStyle = css("--panel", "#2b2b2b");
+    c.strokeStyle = css("--line", "#555");
+    c.lineWidth = px;
+    c.fillRect(x, y, w, h);
+    c.strokeRect(x, y, w, h);
+    c.fillStyle = css("--ink", "#e0e0e0");
+    c.textBaseline = "top";
+    c.textAlign = "left";
+    c.fillText(pk2.prompt, x + m, y + m);
+    c.restore();
   }
 
   // web/domains/pcb/tools/arc-geom.ts
@@ -10142,6 +10213,7 @@ Link '${target}' to this file?`)) return null;
     installDom(ctx);
     const px = 1 / (view.ppm * view.zoom * (view.dpr || 1)), doc = ctx.doc;
     if (S.showDangling !== false) drawDangling(c, doc, px);
+    drawMemberPrompt(c, px);
     if (S.drag && S.drag.hoverSheet) {
       const it = doc.items.get(S.drag.hoverSheet.id);
       if (it) paintItems(c, view, doc, [it], { highlight: /* @__PURE__ */ new Set([it.id]) });
@@ -10877,12 +10949,16 @@ Link '${target}' to this file?`)) return null;
     const t = unescapeString(s).replace(/[\n\r\t]/g, " ");
     return t.length > 36 ? t.slice(0, 34) + "..." : t;
   }
-  function itemDescription(doc, id, units, sub) {
+  function itemDescription(doc, id, units, sub, full = false) {
     const it = doc.items.get(id);
     if (!it) return "";
-    const n = it.node, L = (mm) => messageText(mm, units, "sch", true), text = () => ellipsizeMenuText(str(n[1]));
+    const n = it.node, L = (mm) => messageText(mm, units, "sch", true);
+    const isLabel = it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label" || it.kind === "directive_label" || it.kind === "netclass_flag";
+    const shown = (t) => unescapeString(isLabel ? K.labelShownText(it, t, doc) : it.kind === "symbol" ? K.expandDocVars(doc, symbolShownText(n, t)) : K.expandDocVars(doc, t));
+    const textOf = (t) => full ? shown(t) : ellipsizeMenuText(t);
+    const text = () => textOf(str(n[1]));
     if (sub && sub.field !== void 0) {
-      const f = fieldNode2(n, sub.field), content = f ? ellipsizeMenuText(str(f[2])) : "";
+      const f = fieldNode2(n, sub.field), content = f ? textOf(str(f[2])) : "";
       return content ? `Field ${unescapeString(sub.field)} '${content}'` : `Field ${unescapeString(sub.field)} (empty)`;
     }
     switch (it.kind) {
@@ -10926,7 +11002,7 @@ Link '${target}' to this file?`)) return null;
       case "netclass_flag": {
         const f = kids(n, "property")[0];
         if (!f) return "Directive Label";
-        const content = ellipsizeMenuText(str(f[2])), name = unescapeString(str(f[1]));
+        const content = textOf(str(f[2])), name = unescapeString(str(f[1]));
         return content ? `Directive Label [${name} ${content}]` : `Directive Label [${name} (empty)]`;
       }
       case "text":
@@ -10934,7 +11010,7 @@ Link '${target}' to this file?`)) return null;
       case "text_box":
         return `Text box '${text()}'`;
       case "sheet":
-        return `Hierarchical Sheet '${ellipsizeMenuText(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
+        return `Hierarchical Sheet '${textOf(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
       case "image":
         return "Image";
       case "rule_area":
@@ -16216,7 +16292,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     inp.dataset.schtools = "1";
     document.body.appendChild(inp);
     let sent = false;
-    const finish = (v) => {
+    const finish2 = (v) => {
       if (sent) return;
       sent = true;
       inp.remove();
@@ -16225,14 +16301,14 @@ was dropped because the destination already has the sheet or one of its subsheet
     inp.addEventListener("change", () => {
       const f = inp.files && inp.files[0];
       if (!f) {
-        finish(null);
+        finish2(null);
         return;
       }
-      f.arrayBuffer().then((buf) => finish({ name: f.name, bytes: new Uint8Array(buf) })).catch(() => finish(null));
+      f.arrayBuffer().then((buf) => finish2({ name: f.name, bytes: new Uint8Array(buf) })).catch(() => finish2(null));
     });
-    inp.addEventListener("cancel", () => finish(null));
+    inp.addEventListener("cancel", () => finish2(null));
     window.addEventListener("focus", () => setTimeout(() => {
-      if (!inp.files || !inp.files.length) finish(null);
+      if (!inp.files || !inp.files.length) finish2(null);
     }, 800), { once: true });
     inp.click();
   };
@@ -16293,6 +16369,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       return;
     }
     S.tool = toolId;
+    if (toolId !== "pickmember") cancelMemberPick();
     closePrompt();
     S.pending = null;
     if (S.drag) endDrag(ctx, false);
@@ -16471,6 +16548,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     if (t.id === "delete") {
       deleteAt(ctx, mm);
+      return true;
+    }
+    if (t.id === "pickmember") {
+      memberPickClick(ctx, mm);
       return true;
     }
     return false;
@@ -16857,7 +16938,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     inp.spellcheck = false;
     box.appendChild(inp);
     let closed = false;
-    const finish = (v) => {
+    const finish2 = (v) => {
       if (closed) return;
       closed = true;
       closePrompt();
@@ -16865,10 +16946,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     };
     inp.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      if (ev.key === "Enter") finish(inp.value.trim() || null);
-      else if (ev.key === "Escape") finish(null);
+      if (ev.key === "Enter") finish2(inp.value.trim() || null);
+      else if (ev.key === "Escape") finish2(null);
     });
-    inp.addEventListener("blur", () => setTimeout(() => finish(null), 0));
+    inp.addEventListener("blur", () => setTimeout(() => finish2(null), 0));
     placePanel(box, client);
     S.ctx.stage.appendChild(box);
     S.prompt = box;
@@ -19711,6 +19792,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     itemDescription,
     cursorNow,
     cursorPos,
+    // ACTIONS::pickNewGroupMember (SCH_GROUP_TOOL::PickNewMember's picker, dialogs/groups.ts) and its cancel handler
+    pickNewMember,
+    cancelMemberPick,
     // UpdateMsgPanel / SetMsgPanel( item ) while a tool runs: the item on the cursor or the one being point-edited
     // is the message panel's subject, refreshed as it changes (key)
     msgPanelSubject() {

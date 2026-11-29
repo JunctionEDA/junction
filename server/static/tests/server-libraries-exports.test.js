@@ -308,6 +308,34 @@ test("rescue: the legacy .lib writer (SCH_IO_KICAD_LEGACY_LIB_CACHE::Save) and L
   assert.ok(!/Run Remap Legacy Library Symbols first/.test(dlg) && /rescueLegacyProject\(symbols, rows\)/.test(dlg));
 });
 
+test("rescue: the legacy relink is UpdateSymbolLinks + Append on each screen (no cache fallback for legacy ids in the GUI call)", () => {
+  const two = [["1", "~", 0, 3.81, 270], ["2", "~", 0, -3.81, 90]], one = [["1", "~", 0, 3.81, 270]];
+  const lib = (entries) => new Map(entries.map(([k, pins]) => [k, RLIB(k, pins)]));
+  const keys = (m) => [...m.keys()];
+  // a renamed symbol keeps its own copy (m_part), filed under the new lib_id; the old entry, now unused, is gone
+  let r = RS.legacyRelinkScreen([{ id: "a", libId: "r", libName: null }], lib([["r", two]]), new Map([["r", "R"]]));
+  assert.deepStrictEqual(keys(r.lib), ["R"]);
+  assert.deepStrictEqual([r.symbols[0].libId, r.symbols[0].libName, r.symbols[0].changed], ["R", null, true]);
+  assert.strictEqual(K.serialize(r.lib.get("R")), K.serialize(RLIB("R", two)), "the old definition under the new name, its unit renamed");
+  // an "R" already on the sheet with another definition: getLibSymbolNameMatches finds none equal, so "R_1" and (lib_name "R_1")
+  r = RS.legacyRelinkScreen([{ id: "b", libId: "R", libName: null }, { id: "a", libId: "r", libName: null }], lib([["R", one], ["r", two]]), new Map([["r", "R"]]));
+  assert.deepStrictEqual(keys(r.lib), ["R", "R_1"]);
+  assert.deepStrictEqual(r.symbols.map((x) => [x.libId, x.libName, x.changed]), [["R", null, false], ["R", "R_1", true]]);
+  // the same definition read under another name differs in identity (m_name), then matches "R" once renamed: (lib_name "R")
+  r = RS.legacyRelinkScreen([{ id: "b", libId: "R", libName: null }, { id: "a", libId: "r", libName: null }], lib([["R", two], ["r", two]]), new Map([["r", "R"]]));
+  assert.deepStrictEqual(keys(r.lib), ["R"]);
+  assert.deepStrictEqual(r.symbols.map((x) => [x.libId, x.libName]), [["R", null], ["R", "R"]]);
+  // a (lib_name …) stays the key (GetSchSymbolLibraryName), only the lib_id changes
+  r = RS.legacyRelinkScreen([{ id: "a", libId: "r", libName: "r_1" }], lib([["r_1", two]]), new Map([["r", "R"]]));
+  assert.deepStrictEqual([keys(r.lib), r.symbols[0].libId, r.symbols[0].libName], [["r_1"], "R", "r_1"]);
+  // a cache candidate keeps its name: the screen comes back as it was
+  r = RS.legacyRelinkScreen([{ id: "a", libId: "C", libName: null }], lib([["C", two]]), new Map());
+  assert.deepStrictEqual([keys(r.lib), r.symbols[0].changed], [["C"], false]);
+  // a symbol with no copy of its own gets no entry
+  r = RS.legacyRelinkScreen([{ id: "a", libId: "Q", libName: null }], new Map(), new Map([["Q", "q"]]));
+  assert.deepStrictEqual([keys(r.lib), r.symbols[0].libId, r.symbols[0].def], [[], "q", null]);
+});
+
 // ---------------------------------------------------------------- STEP / GLB / … export
 const KJ = load("editor", "kicad-jobs-logic.ts");
 test("3D export: DIALOG_EXPORT_STEP's formats, file extensions and kicad-cli options", () => {
@@ -595,14 +623,43 @@ test("Migrate 3D Models on board load: AutoMigrateByFilename's plan, offered on 
   assert.deepStrictEqual([...plan.replacements.entries()], [["${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl", "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"],
     ["${KIPRJMOD}/3d/Gone-Part.wrl", "${KIPRJMOD}/3d/gone_part.step"]]);
   assert.strictEqual(plan.unresolved, 1);
-  const ui = src("editor", "pcbdialogs", "migrate-3d-models.ts"), doc = src("editor", "doc.ts");
-  // the info bar carries the rewrite as a link; the commit is KiCad's, made only from that link
-  assert.ok(/export async function offerWrlMigrationOnLoad/.test(ui));
-  assert.ok(/text: "Replace", run: \(\) => \{[\s\S]*ctx\.commit\(changes, "Auto-migrate 3D Model References"\)/.test(ui), "the commit sits inside the link");
-  assert.strictEqual((ui.match(/Auto-migrate 3D Model References/g) || []).length, 2, "no other commit path (the doc comment and the link)");
-  assert.ok(/WRL 3D model could not be matched to equivalent STEP model\./.test(ui) && /WRL 3D models could not be matched to equivalent STEP models\./.test(ui));
-  assert.ok(/text: "Show options", run: \(\) => \{ void migrate3DModels\(ctx\)/.test(ui));
-  assert.ok(/doc\.docType === "kicad_pcb"[^\n]*offerWrlMigrationOnLoad\(toolCtx\(\)\)/.test(doc), "offered when a board opens");
+});
+
+test("Migrate 3D Models on board load: the notice offers Replace, the link commits once, then Show options (offerWrlMigration)", async () => {
+  const MG = load("editor", "pcbdialogs", "migrate-3d-models-logic.ts");
+  assert.ok(MG.wrlOfferApplies("kicad_pcb", null, false));
+  assert.ok(!MG.wrlOfferApplies("kicad_pcb", { at: 3 }, false) && !MG.wrlOfferApplies("kicad_pcb", null, true) && !MG.wrlOfferApplies("footprint", null, false), "not for history, read-only or footprints");
+  const fp = (id, m) => ({ id, kind: "footprint", node: K.parse(`(footprint "L:${id}" (layer "F.Cu") (at 0 0) (model "${m}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))))`) });
+  const host = (items, models, opts = {}) => {
+    const h = { notices: [], commits: [], options: 0,
+      items: () => items, env: () => ({ projectFiles: opts.files || [], boardEmbedded: [] }),
+      current() { return h.cur; }, cur: true, kicadModels: async () => models, copy: (n) => K.parse(K.serialize(n)),
+      commit: (modified, label) => { h.commits.push([label, [...modified.keys()]]); for (const [id, node] of modified) items.find((i) => i.id === id).node = node; },
+      notice: (msg, ms, link) => h.notices.push({ msg, ms, link }), showOptions: () => { h.options++; } };
+    return h;
+  };
+  // two matched, one not: Replace is offered and nothing is written until it is taken
+  const items = [fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl"), fp("U1", "${KIPRJMOD}/3d/Gone-Part.wrl"), fp("X1", "/opt/x/Unknown.wrl")];
+  const h = host(items, ["Resistor_SMD:R_0603_1608Metric"], { files: ["3d/gone_part.step"] });
+  await MG.offerWrlMigration(h);
+  assert.equal(h.notices.length, 1); assert.deepEqual(h.commits, []);
+  assert.equal(h.notices[0].msg, "2 WRL 3D models have an equivalent STEP model.  WRL 3D model could not be matched to equivalent STEP model.");
+  assert.deepEqual([h.notices[0].ms, h.notices[0].link.text], [10000, "Replace"]);
+  h.notices[0].link.run();
+  assert.deepEqual(h.commits, [["Auto-migrate 3D Model References", ["R1", "U1"]]], "one commit, the matched footprints");
+  assert.deepEqual(items.map((i) => i.node.find((c) => Array.isArray(c) && c[0] === "model")[1]),
+    ["${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step", "${KIPRJMOD}/3d/gone_part.step", "/opt/x/Unknown.wrl"]);
+  assert.equal(h.notices.length, 2); assert.deepEqual([h.notices[1].msg, h.notices[1].link.text], ["WRL 3D model could not be matched to equivalent STEP model.", "Show options"]);
+  h.notices[1].link.run(); assert.equal(h.options, 1, "Show options opens the dialog");
+  // nothing matched: only the Show options notice; nothing missing: no notice
+  const h2 = host([fp("A", "/opt/x/A.wrl"), fp("B", "/opt/x/B.wrl")], null); await MG.offerWrlMigration(h2);
+  assert.deepEqual(h2.notices.map((n) => [n.msg, n.link.text]), [["2 WRL 3D models could not be matched to equivalent STEP models.", "Show options"]]);
+  const h3 = host([fp("S", "${KICAD10_3DMODEL_DIR}/x.step")], []); await MG.offerWrlMigration(h3); assert.equal(h3.notices.length, 0);
+  // another document opened while the library was listed, or before the link is taken: nothing happens
+  const h4 = host([fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl")], ["Resistor_SMD:R_0603_1608Metric"]);
+  h4.kicadModels = async () => { h4.cur = false; return ["Resistor_SMD:R_0603_1608Metric"]; }; await MG.offerWrlMigration(h4); assert.equal(h4.notices.length, 0);
+  const h5 = host([fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl")], ["Resistor_SMD:R_0603_1608Metric"]);
+  await MG.offerWrlMigration(h5); h5.cur = false; h5.notices[0].link.run(); assert.deepEqual(h5.commits, []);
 });
 
 module.exports = { test, load, src, K, sch, _ };

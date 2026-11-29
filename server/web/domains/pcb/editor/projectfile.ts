@@ -15,10 +15,13 @@
 //   saveProjectFile(text, edits)   store a new .kicad_pro; edits name what changed ("board.design_settings.rules.min_clearance")
 //   saveTextDocument(...)          the same for another whole-file document (.kicad_dru)
 //   adoptProjectFile(text)         make the running editor use it (design rules, text variables, size lists)
+//   synchronizeBoardProperties()   BOARD::SynchronizeProperties on the open board: its (property …) entries become the project's text variables
 //
 // The op's shape is shared with the track / via size selectors, which store their lists the same way:
 // { id: "project", kind: "MODIFIED", typeName: "PROJECT_FILE", properties: [{ name: <dotted path>, after: { type: "json", v } }] }.
-import { state } from "./appstore";
+import { state, store } from "./appstore";
+import { applyChanges } from "./doc";
+import { sendOp } from "./net";
 import { E } from "./state";
 import { api } from "./util";
 import { requestRender } from "./view";
@@ -145,4 +148,35 @@ export function adoptProjectFile(text: string): void {
     (E.renderOpts as { silkLineWidth?: number }).silkLineWidth = typeof w === "number" && w > 0 ? w : undefined; } catch (e) { /* keep what we had */ }
   if (E.kdoc) { try { const j = JSON.parse(text) as { text_variables?: Record<string, string> }; (E.kdoc as { projectVars?: unknown }).projectVars = j.text_variables && Object.keys(j.text_variables).length ? j.text_variables : null; } catch (e) { /* keep what we had */ } }
   requestRender();
+}
+
+/**
+ * BOARD::SynchronizeProperties (`if( m_project && !m_project->IsNullProject() ) SetProperties( m_project->GetTextVars() )`)
+ * on the open board: its (property …) entries become exactly the project's text variables.  KiCad runs it outside the
+ * undo list, after Board Setup's OK (PCB_EDIT_FRAME::RefreshProjectSettings) and on every save of the board
+ * (PCB_EDIT_FRAME::SavePcbFile, only when the .kicad_pro exists: `projectFile`).  Sent as one BOARD_SETUP change with no
+ * undo step; true when one was sent.  An open project always has a (possibly unsaved) PROJECT, as SETTINGS_MANAGER::
+ * LoadProject makes one for a board without a .kicad_pro, so only `projectFile` asks for the file itself.
+ */
+export function synchronizeBoardProperties(opts: { projectFile?: boolean } = {}): boolean {
+  const doc = E.kdoc as (KDoc & { boardProperties?: Record<string, string> }) | null;
+  if (!doc || doc.type !== "pcb" || E.DOC_TYPE === "footprint" || !state.project) return false;
+  if ((store.get() as unknown as { role?: string }).role !== "editor") return false;
+  const hasFile = !!projectDoc("kicad_pro");
+  if (opts.projectFile && !hasFile) return false;
+  let vars: Record<string, unknown> = {};
+  if (hasFile) {
+    if (!E.proSettings) return false;   // the project file has not been read yet: its variables are not known
+    try { const j = JSON.parse(E.proSettings as string) as { text_variables?: unknown }; const v = j && j.text_variables; vars = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch (e) { return false; }
+  }
+  const BS = (KiCadCanvas as unknown as { boardSetup?: { synchronizeProperties?(o: Record<string, string> | undefined, p: Record<string, unknown>): KChange | null } }).boardSetup;
+  const change = BS && BS.synchronizeProperties ? BS.synchronizeProperties(doc.boardProperties, vars) : null;
+  if (!change) return false;
+  sendOp([change], false); applyChanges([change]);
+  return true;
+}
+/** The open editor's own edits all acknowledged by the server (or `ms` passed): what a save of the head then holds. */
+export async function settlePendingOps(ms = 4000): Promise<void> {
+  const t0 = Date.now();
+  while (E.pendingOps.size && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
 }

@@ -57,6 +57,8 @@ const EMBEDDED_FILE_REMOVE_PROP = "embedded_file_remove", EMBEDDED_FONTS_PROP = 
 const NET_CHAINS_PROP = "net_chains";
 /** A BOARD_SETUP property carrying the board's whole (variants …) registry, "" to drop it (canvas/board-setup.ts). */
 const VARIANTS_PROP = "variants";
+/** A BOARD_SETUP property carrying all of the board's (property "k" "v") text variables, "" for none (canvas/board-setup.ts). */
+const BOARD_PROPERTIES_PROP = "board_properties";
 
 class Refuse extends Error {}
 /** A board read item by item turned out to need a version raise past a reading boundary: read it whole and fold again. */
@@ -237,6 +239,7 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
   const dropEmbed = (name: string): void => { embeds.delete(name); embedsGone.add(name); };
   let chainsText: string | null = null;   // the board's (net_chains …) as an edit set it ("" removes it); null: as stored
   let variantsText: string | null = null;   // the board's (variants …) as an edit set it ("" removes it); null: as stored
+  let propsList: string[] | null = null;   // the board's (property …) entries as an edit set them; null: as stored
   const fragText = new Map<string, string>();   // the text an edit carried for an item or a library symbol
   const replacedBy = new Map<string, string>();   // an item given a new id (an ADDED with replaces): it takes the old one's place
   const noteFragment = (frag: string): void => fragmentParts(frag, kinds, (id, t) => fragText.set(id, t), (name, t) => fragText.set("lib:" + name, t));
@@ -270,6 +273,11 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
           const v = p.after.v.trim();
           if (v && headOf(v) !== "variants") refuse("a design variants edit that is not a (variants …)");
           variantsText = v; continue;
+        }
+        if (p && p.name === BOARD_PROPERTIES_PROP && p.after && typeof p.after.v === "string") {
+          const list = k.parseAll(p.after.v);
+          if (list.some((n: any) => !Array.isArray(n) || n[0] !== "property")) refuse("a board properties edit that is not (property …) entries");
+          propsList = list.map((n: any) => k.serialize(n)); continue;
         }
         if (!p || !(BOARD_SECTIONS as readonly string[]).includes(p.name) || !p.after || typeof p.after.v !== "string") continue;
         const n = k.parse(p.after.v); if (!n) continue;
@@ -307,7 +315,7 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
     const req: FormatRequirement = { version: 0, feature: null };
     const need = (r: FormatRequirement): void => { if (r.version > req.version) { req.version = r.version; req.feature = r.feature; } };
     const texts: string[] = written.map((n) => ser(down(n)));
-    for (const t of [paper, title, ...Object.values(sections), ...embeds.values(), fontsSet !== null ? `(embedded_fonts ${fontsSet ? "yes" : "no"})` : null]) if (t) texts.push(t);
+    for (const t of [paper, title, ...Object.values(sections), ...(propsList || []), ...embeds.values(), fontsSet !== null ? `(embedded_fonts ${fontsSet ? "yes" : "no"})` : null]) if (t) texts.push(t);
     for (const t of texts) need(minimumFileFormatVersion(t, domain));
     // the model checks the scan cannot make: escaped stacked pin numbers live inside quoted text; a footprint's
     // (height …) and an image's (rotate …) / (opacity …) are tokens older formats already use elsewhere
@@ -523,6 +531,15 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
   let variantsDone = variantsText === null || (variantsAt < 0 && !variantsText);
   if (!sch && variantsText !== null && (variantsAt >= 0 ? !same(variantsText, top.children[variantsAt].text) || !variantsText : !!variantsText)) changed++;
   if (!variantsDone && variantsAt < 0 && variantsAnchor < 0) refuse("the stored board has no (setup …) to put the design variants after");
+  // the text variables (formatProperties): in place of the stored entries, else right after the setup
+  const propsAt: number[] = []; if (!sch) top.children.forEach((c, i) => { if (c.head === "property") propsAt.push(i); });
+  const propsAnchor = propsAt.length ? propsAt[0] : sectionAt.setup ?? -1;
+  if (!sch && propsList !== null) {
+    const was = propsAt.map((i) => top.children[i].text);
+    if (was.length !== propsList.length || was.some((t, j) => !same(t, propsList![j]))) changed++; else propsList = null;   // as stored
+  }
+  if (!sch && propsList !== null && propsList.length && propsAnchor < 0) refuse("the stored board has no (setup …) to put the text variables after");
+  const propsOut = (): void => { for (const t of propsList!) out.push("\n\t" + laidOut(t, 1, mode)); };
   let freshDone = false;
   const hdr: Record<string, [number, string]> = {};   // header child -> its place in out, its lead
   top.children.forEach((c, i) => {
@@ -541,6 +558,7 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
     else if (i === fontsAt && fontsText !== null) out.push(c.lead + (same(fontsText, c.text) ? c.text : fontsText));
     else if (i === filesAt && (filesText !== null || (fontsText !== null && fontsAt < 0))) { if (fontsText !== null && fontsAt < 0) out.push(c.lead + fontsText); if (filesText !== "") out.push((fontsText !== null && fontsAt < 0 ? "\n\t" : c.lead) + (filesText !== null ? filesText : c.text)); }
     else if (i === chainsAt && chainsText !== null) { if (chainsText) out.push(c.lead + (same(chainsText, c.text) ? c.text : laidOut(chainsText, 1, mode))); chainsDone = true; }
+    else if (propsList !== null && c.head === "property" && !sch) { if (i === propsAnchor) propsOut(); }
     else if (i === variantsAt && variantsText !== null) { if (variantsText) out.push(c.lead + (same(variantsText, c.text) ? c.text : laidOut(variantsText, 1, mode))); variantsDone = true; }
     else if (kinds.has(c.head)) {
       const id = ids[i];
@@ -553,6 +571,7 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
       }
     } else if (rewriteTop.has(i)) { out.push(c.lead + rewriteTop.get(i)!); changed++; }
     else out.push(c.lead + c.text);
+    if (propsList !== null && !propsAt.length && i === propsAnchor) propsOut();
     if (i === netAt) add(netAdds);
     if (i === variantsAnchor && !variantsDone && variantsAt < 0) { out.push("\n\t" + laidOut(variantsText!, 1, mode)); variantsDone = true; }
     if (i === lastItem && !freshDone) { if (libText !== null && libAt < 0) out.push("\n\t" + libText); add(fresh); freshDone = true; }
@@ -603,7 +622,7 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
     if (back.lib.size !== wantLib.size) refuse("the new file has a different set of library symbols");
     for (const [name, w] of wantLib) { const b = back.lib.get(name); if (!b || ser(down(b)) !== w) refuse("library symbol " + name + " reads back differently"); }
   }
-  const kept = (l: ListSpans, now?: Map<number, string>): string[] => l.children.map((c, i) => (now && now.has(i) ? { ...c, text: now.get(i)! } : c)).filter((c) => !kinds.has(c.head) && !HEADER.has(c.head) && !isPaper(c.head) && c.head !== "title_block" && c.head !== "lib_symbols" && !(!sch && (BOARD_SECTIONS as readonly string[]).includes(c.head)) && !(filesText !== null && c.head === "embedded_files") && !(fontsText !== null && c.head === "embedded_fonts") && !(chainsText !== null && c.head === "net_chains") && !(variantsText !== null && c.head === "variants")).map((c) => c.text);
+  const kept = (l: ListSpans, now?: Map<number, string>): string[] => l.children.map((c, i) => (now && now.has(i) ? { ...c, text: now.get(i)! } : c)).filter((c) => !kinds.has(c.head) && !HEADER.has(c.head) && !isPaper(c.head) && c.head !== "title_block" && c.head !== "lib_symbols" && !(!sch && (BOARD_SECTIONS as readonly string[]).includes(c.head)) && !(filesText !== null && c.head === "embedded_files") && !(fontsText !== null && c.head === "embedded_fonts") && !(chainsText !== null && c.head === "net_chains") && !(variantsText !== null && c.head === "variants") && !(!sch && propsList !== null && c.head === "property")).map((c) => c.text);
   const added = new Set(netAdds), a = kept(top, rewriteTop), b = kept(topBack!).filter((t) => !added.has(t));
   if (a.length !== b.length || a.some((t, i) => t !== b[i]) || top.open !== topBack!.open) refuse("a section no edit touched came out differently");
   const section = (l: ListSpans, name: string): string | null => { const c = l.children.find((x) => (name === "paper" ? isPaper(x.head) : x.head === name)); return c ? c.text : null; };
@@ -619,6 +638,10 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
   if (!sch) for (const name of BOARD_SECTIONS) expect(name, sections[name]);
   if (!sch) expect("net_chains", chainsText);
   if (!sch) expect("variants", variantsText);
+  if (!sch && propsList !== null) {
+    const is = topBack!.children.filter((c) => c.head === "property").map((c) => c.text);
+    if (is.length !== propsList.length || is.some((t, j) => !same(t, propsList![j]))) refuse("the board's (property …) entries read back differently");
+  }
   if (fontsText !== null) expect("embedded_fonts", fontsText);
   if (filesText === "" && topBack!.children.some((c) => c.head === "embedded_files")) refuse("the (embedded_files …) section reads back differently");
   if (filesText) {

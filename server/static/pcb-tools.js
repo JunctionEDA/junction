@@ -1709,7 +1709,7 @@
     }
     const netN = K2(node, "net");
     const net = netN ? typeof netN[1] === "number" ? netN.length > 2 ? str(netN[2]) : str(nets.get(netN[1]) || "") : str(netN[1]) : "";
-    const base = readShape(node, str(node[3]), null);
+    const base2 = readShape(node, str(node[3]), null);
     const stack = /* @__PURE__ */ new Map();
     let stackMode = "";
     const ps2 = K2(node, "padstack");
@@ -1718,7 +1718,7 @@
       stackMode = m ? str(m[1]) : "";
       for (const l of kids(ps2, "layer")) {
         const shapeN = K2(l, "shape");
-        stack.set(str(l[1]), readShape(l, shapeN ? str(shapeN[1]) : "", base));
+        stack.set(str(l[1]), readShape(l, shapeN ? str(shapeN[1]) : "", base2));
       }
     }
     const ru = K2(node, "remove_unused_layers"), ke = K2(node, "keep_end_layers"), zl = K2(node, "zone_layer_connections");
@@ -1742,7 +1742,7 @@
       removeUnused: ru ? ru.length < 2 || str(ru[1]) !== "no" : has(node, "remove_unused_layers"),
       keepEnds: ke ? ke.length < 2 || str(ke[1]) !== "no" : has(node, "keep_end_layers"),
       zoneLayers: new Set(zl ? zl.slice(1).map(str) : []),
-      base,
+      base: base2,
       stackMode,
       stack,
       tentFront: tf,
@@ -6553,7 +6553,7 @@
   ]);
   var code_tree = new Tree();
   var lengths = new Uint8Array(288 + 32);
-  function tinf_build_bits_base(bits2, base, delta, first) {
+  function tinf_build_bits_base(bits2, base2, delta, first) {
     var i, sum;
     for (i = 0; i < delta; ++i) {
       bits2[i] = 0;
@@ -6562,7 +6562,7 @@
       bits2[i + delta] = i / delta | 0;
     }
     for (sum = first, i = 0; i < 30; ++i) {
-      base[i] = sum;
+      base2[i] = sum;
       sum += 1 << bits2[i];
     }
   }
@@ -6623,9 +6623,9 @@
     d.tag >>>= 1;
     return bit;
   }
-  function tinf_read_bits(d, num15, base) {
+  function tinf_read_bits(d, num15, base2) {
     if (!num15) {
-      return base;
+      return base2;
     }
     while (d.bitcount < 24) {
       d.tag |= d.source[d.sourceIndex++] << d.bitcount;
@@ -6634,7 +6634,7 @@
     var val = d.tag & 65535 >>> 16 - num15;
     d.tag >>>= num15;
     d.bitcount -= num15;
-    return val + base;
+    return val + base2;
   }
   function tinf_decode_symbol(d, t) {
     while (d.bitcount < 24) {
@@ -15592,7 +15592,7 @@
     var fv = state.fv;
     var pv = state.pv;
     var ppem = state.ppem;
-    var base = state.deltaBase + (b - 1) * 16;
+    var base2 = state.deltaBase + (b - 1) * 16;
     var ds = state.deltaShift;
     var z0 = state.z0;
     if (exports.DEBUG) {
@@ -15601,7 +15601,7 @@
     for (var i = 0; i < n2; i++) {
       var pi = stack.pop();
       var arg = stack.pop();
-      var appem = base + ((arg & 240) >> 4);
+      var appem = base2 + ((arg & 240) >> 4);
       if (appem !== ppem) {
         continue;
       }
@@ -15721,7 +15721,7 @@
     var stack = state.stack;
     var n2 = stack.pop();
     var ppem = state.ppem;
-    var base = state.deltaBase + (b - 1) * 16;
+    var base2 = state.deltaBase + (b - 1) * 16;
     var ds = state.deltaShift;
     if (exports.DEBUG) {
       console.log(state.step, "DELTAC[" + b + "]", n2, stack);
@@ -15729,7 +15729,7 @@
     for (var i = 0; i < n2; i++) {
       var c = stack.pop();
       var arg = stack.pop();
-      var appem = base + ((arg & 240) >> 4);
+      var appem = base2 + ((arg & 240) >> 4);
       if (appem !== ppem) {
         continue;
       }
@@ -19629,9 +19629,9 @@
     if (!(x1 > x0)) return;
     let w = x1 - x0, h = y1 - y0;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const base = pad2.base;
-    const limit = Math.min(base.w, base.h) * 1.1;
-    if (base.shape !== "custom" && w > limit && h > limit) {
+    const base2 = pad2.base;
+    const limit = Math.min(base2.w, base2.h) * 1.1;
+    if (base2.shape !== "custom" && w > limit && h > limit) {
       w = limit;
       h = limit;
     }
@@ -23637,9 +23637,9 @@
     return rv;
   }
   function rulePairClearance(doc, s, netA, netB, layer, kindB) {
-    const base = Math.max(netClearance(s, netA), netClearance(s, netB), s.minClearance || 0);
+    const base2 = Math.max(netClearance(s, netA), netClearance(s, netB), s.minClearance || 0);
     const c = customRouteClearance(doc, s, { net: netA, layer }, { kind: kindB === "via" ? "via" : "segment", net: netB }, layer);
-    return c == null ? base : c;
+    return c == null ? base2 : c;
   }
   var pinnedOpt = (h) => {
     if (h.opt == null) return h.min;
@@ -24881,8 +24881,8 @@ ${key}`);
   function footprintVariant(fp, name) {
     const v = footprintVariantNode(fp, name);
     if (!v) return null;
-    const base = footprintFlags(fp), flags2 = { ...base };
-    for (const k of FP_FLAG_KEYS) flags2[k] = boolOf(kid2(v, k), base[k]);
+    const base2 = footprintFlags(fp), flags2 = { ...base2 };
+    for (const k of FP_FLAG_KEYS) flags2[k] = boolOf(kid2(v, k), base2[k]);
     const fields = /* @__PURE__ */ new Map();
     for (const f5 of kids2(v, "field")) {
       const nm5 = str3((kid2(f5, "name") || [])[1]);
@@ -24897,12 +24897,12 @@ ${key}`);
   var VARIANT_BEFORE = ["embedded_fonts", "embedded_files", "model", "extruded"];
   function setFootprintVariant(fp, name, patch) {
     if (isDefaultVariant2(name)) throw new Error("Variant name cannot be empty or default.");
-    const out = clone2(fp), base = footprintFlags(out);
-    const cur = footprintVariant(out, name) || { name, flags: { ...base }, fields: /* @__PURE__ */ new Map() };
+    const out = clone2(fp), base2 = footprintFlags(out);
+    const cur = footprintVariant(out, name) || { name, flags: { ...base2 }, fields: /* @__PURE__ */ new Map() };
     for (const k of FP_FLAG_KEYS) if (patch.flags && patch.flags[k] !== void 0) cur.flags[k] = !!patch.flags[k];
     if (patch.fields) for (const [k, v] of Object.entries(patch.fields)) cur.fields.set(k, v);
     const node = ["variant", ["name", cur.name]];
-    for (const k of FP_FLAG_KEYS) if (cur.flags[k] !== base[k]) node.push([k, cur.flags[k] ? "yes" : "no"]);
+    for (const k of FP_FLAG_KEYS) if (cur.flags[k] !== base2[k]) node.push([k, cur.flags[k] ? "yes" : "no"]);
     for (const k of [...cur.fields.keys()].sort(cmpCode)) {
       const p = fpField(out, k), v = cur.fields.get(k);
       if ((p ? str3(p[2]) : "") === v) continue;
@@ -25286,12 +25286,12 @@ ${key}`);
         i++;
         return factor();
       }
-      const base = primary();
+      const base2 = primary();
       if (peek().type === "POWER") {
         i++;
-        return { k: "bin", op: "^", l: base, r: factor() };
+        return { k: "bin", op: "^", l: base2, r: factor() };
       }
-      return base;
+      return base2;
     }
     function term() {
       let l = factor();
@@ -28045,15 +28045,15 @@ ${xref}
   // web/domains/pcb/fab/drilljob.ts
   var MAP_EXT = { 2: "ps", 1: "gbr", 3: "dxf", 5: "svg", 4: "pdf" };
   var version = (ctx) => String(ctx.doc.kicadVersion || "10.99") + VERSION_SUFFIX;
-  function spans(m, base, merge, gerber) {
+  function spans(m, base2, merge, gerber) {
     const holes = boardHoles2(m);
     const first = m.copper[0], last = m.copper[m.copper.length - 1];
     const through = holes.filter((h) => h.from === first && h.to === last);
     const suffix = gerber ? "-drl.gbr" : ".drl";
     const pairName2 = (l) => l === "F.Cu" ? "front" : l === "B.Cu" ? "back" : "in" + (/^In(\d+)\.Cu$/.exec(l) || ["", "?"])[1];
     const out = [];
-    if (merge && !gerber) out.push({ name: base + suffix, holes: through, npth: false, mixed: true, from: first, to: last });
-    else out.push({ name: `${base}-PTH${suffix}`, holes: through.filter((h) => h.plated), npth: false, mixed: false, from: first, to: last });
+    if (merge && !gerber) out.push({ name: base2 + suffix, holes: through, npth: false, mixed: true, from: first, to: last });
+    else out.push({ name: `${base2}-PTH${suffix}`, holes: through.filter((h) => h.plated), npth: false, mixed: false, from: first, to: last });
     const pairs = /* @__PURE__ */ new Map();
     for (const h of holes) {
       if (h.from === first && h.to === last) continue;
@@ -28064,9 +28064,9 @@ ${xref}
     }
     for (const [k, hs] of pairs) {
       const [a, b] = k.split("|");
-      out.push({ name: `${base}-${pairName2(a)}-${pairName2(b)}${suffix}`, holes: hs, npth: false, mixed: false, from: a, to: b });
+      out.push({ name: `${base2}-${pairName2(a)}-${pairName2(b)}${suffix}`, holes: hs, npth: false, mixed: false, from: a, to: b });
     }
-    if (!(merge && !gerber)) out.push({ name: `${base}-NPTH${suffix}`, holes: through.filter((h) => !h.plated), npth: true, mixed: false, from: first, to: last });
+    if (!(merge && !gerber)) out.push({ name: `${base2}-NPTH${suffix}`, holes: through.filter((h) => !h.plated), npth: true, mixed: false, from: first, to: last });
     return out;
   }
   function toolsOf(holes) {
@@ -28151,10 +28151,10 @@ ${xref}
     }
   }
   var generic = (l, m) => l === m.copper[0] ? "front" : l === m.copper[m.copper.length - 1] ? "back" : "in" + m.copper.indexOf(l);
-  function protectionName(base, f5, from, to, m) {
+  function protectionName(base2, f5, from, to, m) {
     const d = FEATURE[f5];
     const tail = d.side === 0 ? `${generic(from, m)}-${generic(to, m)}` : generic(d.side === 1 ? from : to, m);
-    return `${base}-${d.file}-${tail}.gbr`;
+    return `${base2}-${d.file}-${tail}.gbr`;
   }
   function protectionFile(holes, f5, m, ctx, req, date) {
     const d = FEATURE[f5], prims = [];
@@ -29049,7 +29049,7 @@ ${xref}
       for (let i = 0; i < n2; i++) b[this.len++] = b[s++];
     }
   };
-  function bitsAt(src, base, start, n2) {
+  function bitsAt(src, base2, start, n2) {
     let v = 0, mul2 = 1, i = start, rem = n2;
     while (rem > 0) {
       if (i < 0) {
@@ -29060,7 +29060,7 @@ ${xref}
         continue;
       }
       const off = i & 7, k = Math.min(8 - off, rem);
-      v += (src[base + (i >> 3)] >> off & (1 << k) - 1) * mul2;
+      v += (src[base2 + (i >> 3)] >> off & (1 << k) - 1) * mul2;
       mul2 *= 2 ** k;
       i += k;
       rem -= k;
@@ -29069,11 +29069,11 @@ ${xref}
   }
   var highBit = (v) => 31 - Math.clz32(v);
   var BackBits = class {
-    constructor(src, base, len3) {
+    constructor(src, base2, len3) {
       this.src = src;
-      this.base = base;
+      this.base = base2;
       if (len3 < 1) throw new Error("zstd: empty bit stream");
-      const last = src[base + len3 - 1];
+      const last = src[base2 + len3 - 1];
       if (!last) throw new Error("zstd: bit stream without end marker");
       this.pos = (len3 - 1) * 8 + highBit(last);
     }
@@ -29091,7 +29091,7 @@ ${xref}
   };
   function fseTable(norm4, log) {
     const size = 1 << log;
-    const sym = new Uint8Array(size), bits2 = new Uint8Array(size), base = new Uint32Array(size);
+    const sym = new Uint8Array(size), bits2 = new Uint8Array(size), base2 = new Uint32Array(size);
     let high = size - 1;
     const next = [];
     norm4.forEach((c, s) => {
@@ -29116,9 +29116,9 @@ ${xref}
       const ns = next[s]++;
       const nb = log - highBit(ns);
       bits2[u] = nb;
-      base[u] = (ns << nb) - size;
+      base2[u] = (ns << nb) - size;
     }
-    return { log, sym, bits: bits2, base };
+    return { log, sym, bits: bits2, base: base2 };
   }
   var rleTable = (s) => ({ log: 0, sym: Uint8Array.of(s), bits: Uint8Array.of(0), base: Uint32Array.of(0) });
   function readFse(src, at, end, maxSym, maxLog) {
@@ -30676,16 +30676,16 @@ ECHAR
     const used = new Set(reserved);
     const next = /* @__PURE__ */ new Map();
     const out = [];
-    for (const base of cut2) {
-      let legal = base;
+    for (const base2 of cut2) {
+      let legal = base2;
       if (used.has(legal)) {
-        let n2 = next.get(base) || 2;
+        let n2 = next.get(base2) || 2;
         for (; ; n2++) {
           const suffix = "_" + n2;
-          legal = base.slice(0, maxLen - suffix.length) + suffix;
+          legal = base2.slice(0, maxLen - suffix.length) + suffix;
           if (!original.has(legal) && !used.has(legal)) break;
         }
-        next.set(base, n2);
+        next.set(base2, n2);
       }
       out.push(legal);
       used.add(legal);
@@ -32288,9 +32288,9 @@ $EndPAD
         names = /* @__PURE__ */ new Set();
         used.set(set, names);
       }
-      const base = sanitize2(s);
-      let name = base, k = 1;
-      while (names.has(name)) name = `${base}_${k++}`;
+      const base2 = sanitize2(s);
+      let name = base2, k = 1;
+      while (names.has(name)) name = `${base2}_${k++}`;
       names.add(name);
       generated.set(key, name);
       return name;
@@ -33801,8 +33801,8 @@ $EndPAD
       padPrims(pad2, layer, this.m, out);
       const polys = [];
       for (const p of out) for (const q of primPolys(p)) polys.push(q);
-      const base = union3(shapes(polys));
-      return gap > 0 ? inflate2(base, gap, true, this.maxError / 20) : base;
+      const base2 = union3(shapes(polys));
+      return gap > 0 ? inflate2(base2, gap, true, this.maxError / 20) : base2;
     }
     /** PAD::TransformHoleToPolygon. */
     holeShape(pad2, gap) {
@@ -34634,10 +34634,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         const infl = gap + eps + halfW;
         const hx = bw / 2 + infl, hy = bh / 2 + infl;
-        const build = (base) => {
+        const build = (base2) => {
           const out = [];
           for (const k of [0, 90, 180, 270]) {
-            const a = (k + base) * Math.PI / 180;
+            const a = (k + base2) * Math.PI / 180;
             let dx = Math.cos(a), dy = Math.sin(a);
             if (Math.abs(dx) < 1e-12) dx = 0;
             if (Math.abs(dy) < 1e-12) dy = 0;
@@ -35226,12 +35226,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     active.push(0);
     while (active.length) {
       const idx = rng.uniformInt(active.length - 1);
-      const base = samples[active[idx]];
+      const base2 = samples[active[idx]];
       let accepted = false;
       for (let k = 0; k < 30; k++) {
         const theta = rng.uniform() * 2 * Math.PI;
         const rho = minDist + rng.uniform() * minDist;
-        const c = [base[0] + rho * Math.cos(theta), base[1] + rho * Math.sin(theta)];
+        const c = [base2[0] + rho * Math.cos(theta), base2[1] + rho * Math.sin(theta)];
         c[0] -= Math.floor(c[0]);
         c[1] -= Math.floor(c[1]);
         const [cx, cy] = cellOf(c);
@@ -36070,16 +36070,16 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (u) u[1] = K.newUuid();
     else n2.push(["uuid", K.newUuid()]);
   }
-  function uniqueZoneName(doc, base) {
+  function uniqueZoneName(doc, base2) {
     const used = /* @__PURE__ */ new Set();
     for (const it of doc.items.values()) if (it.kind === "zone") {
       const nm5 = K.kid(it.node, "name");
       if (nm5) used.add(K.str(nm5[1]));
     }
-    if (!base || !used.has(base)) return base;
-    let root3 = base;
-    const us = base.lastIndexOf("_");
-    if (us >= 0 && /^\d+$/.test(base.slice(us + 1))) root3 = base.slice(0, us);
+    if (!base2 || !used.has(base2)) return base2;
+    let root3 = base2;
+    const us = base2.lastIndexOf("_");
+    if (us >= 0 && /^\d+$/.test(base2.slice(us + 1))) root3 = base2.slice(0, us);
     for (let i = 1; ; i++) {
       const c = `${root3}_${i}`;
       if (!used.has(c)) return c;
@@ -37125,7 +37125,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       show.set(id, K.selectedColor(anchor));
     }
     if (!show.size) return;
-    const m = c.getTransform(), base = [m.a, m.b, m.c, m.d, m.e, m.f];
+    const m = c.getTransform(), base2 = [m.a, m.b, m.c, m.d, m.e, m.f];
     const stroke = K.drawStrokeText;
     for (const [id, col] of show) {
       const b = groupBox(doc, id);
@@ -37149,7 +37149,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         c.lineTo(b[2], b[1] - th);
         c.lineTo(b[2], b[1]);
         c.stroke();
-        stroke(c, base, { x: b[0] + w / 2, y: b[1] - textSize * 0.5, text: name, size: textSize, rot: 0, mirror: false, h: "center", v: "bottom", pen: textSize / 8, italic: true, dy: 0 }, col, cpx);
+        stroke(c, base2, { x: b[0] + w / 2, y: b[1] - textSize * 0.5, text: name, size: textSize, rot: 0, mirror: false, h: "center", v: "bottom", pen: textSize / 8, italic: true, dy: 0 }, col, cpx);
       }
       c.restore();
     }
@@ -38047,8 +38047,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const name = netName2(doc, it.node);
         const m = matchDpSuffix(name);
         if (!m.rv || !netExists(doc, m.complement)) return bool(false);
-        const base = m.base;
-        return bool(wxm(as, base) || base.endsWith("_") && wxm(as, base.slice(0, base.lastIndexOf("_"))));
+        const base2 = m.base;
+        return bool(wxm(as, base2) || base2.endsWith("_") && wxm(as, base2.slice(0, base2.lastIndexOf("_"))));
       }
       case "isCoupledDiffPair": {
         const a = c.A, b = c.B;
@@ -40731,28 +40731,28 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     return true;
   }
-  function meanderSegment(L, base, aSide) {
-    const st2 = L.pl.st, baseLen = vlen(vsubI(base.B, base.A)), singleSided = st2.singleSided, dir = vsubI(base.B, base.A);
+  function meanderSegment(L, base2, aSide) {
+    const st2 = L.pl.st, baseLen = vlen(vsubI(base2.B, base2.A)), singleSided = st2.singleSided, dir = vsubI(base2.B, base2.A);
     let side = aSide;
-    if (!L.dual) mlAddCorner(L, base.A);
+    if (!L.dual) mlAddCorner(L, base2.A);
     let turning = false, started = false;
-    L.last = base.A.slice();
+    L.last = base2.A.slice();
     for (let guard = 0; guard < 1e5; guard++) {
       const m = newShape(L.pl, L.width, L.dual, L.offset);
       const thr = shapeSpacing(m);
       let fail2 = false;
-      let remaining = baseLen - vlen(vsubI(L.last, base.A));
+      let remaining = baseLen - vlen(vsubI(L.last, base2.A));
       const flipInitialSide = () => {
         L.pl.st.initialSide = -L.pl.st.initialSide;
       };
       const addSingleIfFits = () => {
         fail2 = true;
-        if (fitShape(m, MT_SINGLE, base, L.last, side)) {
+        if (fitShape(m, MT_SINGLE, base2, L.last, side)) {
           mlAddMeander(L, m);
           fail2 = false;
           started = false;
         }
-        if (fail2 && !singleSided && fitShape(m, MT_SINGLE, base, L.last, !side)) {
+        if (fail2 && !singleSided && fitShape(m, MT_SINGLE, base2, L.last, !side)) {
           if (!started) flipInitialSide();
           mlAddMeander(L, m);
           fail2 = false;
@@ -40765,7 +40765,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!turning) {
           for (let i = 0; i < 2; i++) {
             const checkSide = i === 0 ? side : !side;
-            if (fitShape(m, MT_CHECK_START, base, L.last, checkSide)) {
+            if (fitShape(m, MT_CHECK_START, base2, L.last, checkSide)) {
               if (!started && checkSide !== side) flipInitialSide();
               turning = true;
               mlAddMeander(L, m);
@@ -40776,35 +40776,35 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
           if (!turning) addSingleIfFits();
         } else {
-          if (fitShape(m, MT_CHECK_FINISH, base, L.last, side)) {
-            fitShape(m, MT_TURN, base, L.last, side);
+          if (fitShape(m, MT_CHECK_FINISH, base2, L.last, side)) {
+            fitShape(m, MT_TURN, base2, L.last, side);
             mlAddMeander(L, m);
             side = !side;
             started = true;
           } else {
-            fitShape(m, MT_FINISH, base, L.last, side);
+            fitShape(m, MT_FINISH, base2, L.last, side);
             started = false;
             mlAddMeander(L, m);
             turning = false;
           }
         }
       } else if (!singleSided && started) {
-        if (fitShape(m, MT_FINISH, base, L.last, side)) mlAddMeander(L, m);
+        if (fitShape(m, MT_FINISH, base2, L.last, side)) mlAddMeander(L, m);
         break;
       } else if (!turning && remaining > thr * 2) addSingleIfFits();
       else fail2 = true;
-      remaining = baseLen - vlen(vsubI(L.last, base.A));
+      remaining = baseLen - vlen(vsubI(L.last, base2.A));
       if (remaining < st2.step) break;
       if (fail2) {
         const tmp = newShape(L.pl, L.width, L.dual, L.offset);
         const nextP = shapeSpacing(tmp) - 2 * cornerRadius(tmp) + st2.step;
         const pn = vadd(L.last, vresize(dir, nextP));
-        const q = lineProject2(base, pn), t = ((pn[0] - base.A[0]) * dir[0] + (pn[1] - base.A[1]) * dir[1]) / (baseLen * baseLen || 1);
+        const q = lineProject2(base2, pn), t = ((pn[0] - base2.A[0]) * dir[0] + (pn[1] - base2.A[1]) * dir[1]) / (baseLen * baseLen || 1);
         if (t >= 0 && t <= 1 && vlen(vsubI(q, pn)) <= 1.8 && !L.dual) mlAddCorner(L, pn);
         else break;
       }
     }
-    if (!L.dual) mlAddCorner(L, base.B);
+    if (!L.dual) mlAddCorner(L, base2.B);
   }
   function findAmplitudeBinarySearch(copy, targetLength, minAmp, maxAmp) {
     if (minAmp === maxAmp) return maxAmp;
@@ -41003,8 +41003,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const statusOf = (len3) => len3 > st2.target.max ? TOO_LONG : len3 < st2.target.min ? TOO_SHORT : TUNED;
     const asChain = (ch, pts) => ch ? ch.map((n2) => n2.m ? { p: n2.p.slice(), m: n2.m.slice() } : { p: n2.p.slice() }) : pts.map((p) => ({ p: p.slice() }));
     const timeDomain = !!(st2.isTimeDomain && P7.delayOf), dpDelay = P7.lineDelay || 0;
-    const base = { settings: st2, start: spP.start, end: spP.end, baselineP: spP.mid, baselineN: spN.mid, hasMeanders: false };
-    const original = (status2) => Object.assign({}, base, { finalP: asChain(P7.chP, P7.ptsP), finalN: asChain(P7.chN, P7.ptsN), tunedP: tunedP0, tunedN: tunedN0, status: status2, length: dpLen, delay: dpDelay });
+    const base2 = { settings: st2, start: spP.start, end: spP.end, baselineP: spP.mid, baselineN: spN.mid, hasMeanders: false };
+    const original = (status2) => Object.assign({}, base2, { finalP: asChain(P7.chP, P7.ptsP), finalN: asChain(P7.chN, P7.ptsN), tunedP: tunedP0, tunedN: tunedN0, status: status2, length: dpLen, delay: dpDelay });
     if (tunedP0.length < 2 || tunedN0.length < 2) return original(TOO_SHORT);
     const pp = tunedP0.map((n2) => n2.p), np = tunedN0.map((n2) => n2.p);
     const arcOf = (ch) => ch.slice(1).map((n2) => !!n2.m);
@@ -41104,7 +41104,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       chAppendChain(fin, sp.post);
       return chSimplify(fin);
     };
-    return Object.assign({}, base, { finalP: join(spP, tunedP), finalN: join(spN, tunedN), tunedP: chSimplify(tunedP), tunedN: chSimplify(tunedN), status, length: lastLength, delay: lastDelay, hasMeanders });
+    return Object.assign({}, base2, { finalP: join(spP, tunedP), finalN: join(spN, tunedN), tunedP: chSimplify(tunedP), tunedN: chSimplify(tunedN), status, length: lastLength, delay: lastDelay, hasMeanders });
   }
 
   // web/domains/pcb/tools/pcb-tools/net-lengths.ts
@@ -41891,18 +41891,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (!p) continue;
       for (const e of p.entries) {
         if (!(e.width > 0) || !e.signal) continue;
-        const base = `A.hasExactNetclass('${druStr(nc)}') && A.Layer == '${druStr(e.signal)}'`;
+        const base2 = `A.hasExactNetclass('${druStr(nc)}') && A.Layer == '${druStr(e.signal)}'`;
         const tw = `(constraint track_width (min ${mm7(Math.max(s.minTrackWidth || 0, e.width))}) (opt ${mm7(e.width)}) (max ${mm7(e.width)}))`;
         if (p.type === 0) {
-          rule2(pname, base, tw);
+          rule2(pname, base2, tw);
           continue;
         }
         if (!(e.gap > 0)) continue;
-        rule2(pname, base + " && A.inDiffPair('*')", tw);
-        rule2(pname, base + " && A.inDiffPair('*')", `(constraint diff_pair_gap (min ${mm7(Math.max(s.minClearance || 0, e.gap))}) (opt ${mm7(e.gap)}) (max ${mm7(e.gap)}))`);
+        rule2(pname, base2 + " && A.inDiffPair('*')", tw);
+        rule2(pname, base2 + " && A.inDiffPair('*')", `(constraint diff_pair_gap (min ${mm7(Math.max(s.minClearance || 0, e.gap))}) (opt ${mm7(e.gap)}) (max ${mm7(e.gap)}))`);
         const ncr = s.netclasses[nc];
         const clr = ncr && typeof ncr.clearance === "number" ? ncr.clearance : null;
-        if (clr != null && e.gap < clr) rule2(pname, base + " && AB.isCoupledDiffPair()", `(constraint clearance (min ${mm7(e.gap)}))`);
+        if (clr != null && e.gap < clr) rule2(pname, base2 + " && AB.isCoupledDiffPair()", `(constraint clearance (min ${mm7(e.gap)}))`);
       }
     }
     if (!lines.length) return [];
@@ -44311,18 +44311,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   var EPS2 = 2220446049250313e-31;
   var DBL_MIN = 22250738585072014e-324;
   function makeHouseholderInPlace(m, k, col) {
-    const rows = m.r, base = col * rows;
+    const rows = m.r, base2 = col * rows;
     let tailSqNorm = 0;
-    for (let i = k + 1; i < rows; i++) tailSqNorm += m.d[base + i] * m.d[base + i];
-    const c0 = m.d[base + k];
+    for (let i = k + 1; i < rows; i++) tailSqNorm += m.d[base2 + i] * m.d[base2 + i];
+    const c0 = m.d[base2 + k];
     if (tailSqNorm <= DBL_MIN) {
-      for (let i = k + 1; i < rows; i++) m.d[base + i] = 0;
+      for (let i = k + 1; i < rows; i++) m.d[base2 + i] = 0;
       return [0, c0];
     }
     let beta = Math.sqrt(c0 * c0 + tailSqNorm);
     if (c0 >= 0) beta = -beta;
     const div = c0 - beta;
-    for (let i = k + 1; i < rows; i++) m.d[base + i] /= div;
+    for (let i = k + 1; i < rows; i++) m.d[base2 + i] /= div;
     return [(beta - c0) / beta, beta];
   }
   function applyHouseholderLeft(t, r0, r1, c0, c1, ess, e0, ecol, tau) {
@@ -46082,6 +46082,255 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
   };
 
+  // web/domains/pcb/tools/pcb-tools/snap-resolver.ts
+  var snap_resolver_exports = {};
+  __export(snap_resolver_exports, {
+    SNAP_DEFAULT_RANKING_HYSTERESIS: () => SNAP_DEFAULT_RANKING_HYSTERESIS,
+    SNAP_SCREEN_RADIUS: () => SNAP_SCREEN_RADIUS,
+    TIER: () => TIER,
+    axisXCandidate: () => axisXCandidate,
+    axisYCandidate: () => axisYCandidate,
+    circleCandidate: () => circleCandidate,
+    lineCandidate: () => lineCandidate,
+    pointCandidate: () => pointCandidate,
+    resolveSnap: () => resolveSnap,
+    solveCandidates: () => solveCandidates
+  });
+  var SNAP_SCREEN_RADIUS = 25;
+  var SNAP_DEFAULT_RANKING_HYSTERESIS = 5 / SNAP_SCREEN_RADIUS;
+  var LINE_TOLERANCE_IU = 2;
+  var RANK_EPSILON = 1e-12;
+  var TIER = { AUTHORED_INTRINSIC: 0, ANGLE: 1, OBJECT: 2, GRID: 3, CURSOR: 4 };
+  var base = (id, priority, subtype, residual) => ({ id, priority, subtype, relation: "COINCIDENCE", origin: [0, 0], direction: [0, 0], normalizedScreenResidual: residual, referenceAffinity: 0, consumedDof: 0, finite: false, domainStart: 0, domainEnd: 0, manifold: null });
+  function pointCandidate(id, priority, subtype, p, residual) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: "COINCIDENCE", origin: [p[0], p[1]], consumedDof: 2 });
+  }
+  function lineCandidate(id, priority, subtype, origin, direction, residual) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: priority === TIER.ANGLE ? "ANGLE" : "POINT_ON_LINE", origin: [origin[0], origin[1]], direction: [direction[0], direction[1]], consumedDof: 1 });
+  }
+  function axisXCandidate(id, priority, subtype, x, residual) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: priority === TIER.GRID ? "GRID_X" : "X_COORDINATE", origin: [x, 0], direction: [1, 0], consumedDof: 1 });
+  }
+  function axisYCandidate(id, priority, subtype, y, residual) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: priority === TIER.GRID ? "GRID_Y" : "Y_COORDINATE", origin: [0, y], direction: [0, 1], consumedDof: 1 });
+  }
+  function circleCandidate(id, priority, subtype, m, residual) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE", origin: [m.center[0], m.center[1]], manifold: m, consumedDof: 1 });
+  }
+  var SUBTYPE_RANK = { INTRINSIC_ANCHOR: 0, CONSTRUCTED_POINT: 1, INTERSECTION: 1, TANGENT_NORMAL: 2, BBOX_LAYOUT: 3, FINITE_MANIFOLD: 4, ACTIVE_EXTENSION: 5, ANGLE_BRANCH: 0, GRID_AXIS: 0, CURSOR: 0 };
+  var kiRound = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
+  var layoutAxis = (c) => c.subtype !== "BBOX_LAYOUT" ? null : Math.abs(c.direction[0]) >= Math.abs(c.direction[1]);
+  function equations(cands) {
+    const out = [];
+    for (const c of cands) {
+      switch (c.relation) {
+        case "COINCIDENCE":
+        case "TANGENT":
+        case "NORMAL":
+          out.push({ a: 1, b: 0, c: c.origin[0], exact: true }, { a: 0, b: 1, c: c.origin[1], exact: true });
+          break;
+        case "X_COORDINATE":
+        case "GRID_X":
+          out.push({ a: 1, b: 0, c: c.origin[0], exact: true });
+          break;
+        case "Y_COORDINATE":
+        case "GRID_Y":
+          out.push({ a: 0, b: 1, c: c.origin[1], exact: true });
+          break;
+        case "BBOX_ALIGNMENT":
+        case "BBOX_EQUAL_GAP":
+          if (c.direction[0] !== 0) out.push({ a: 1, b: 0, c: c.origin[0], exact: true });
+          else if (c.direction[1] !== 0) out.push({ a: 0, b: 1, c: c.origin[1], exact: true });
+          break;
+        case "POINT_ON_LINE":
+        case "POINT_ON_RAY":
+        case "POINT_ON_SEGMENT":
+        case "ANGLE": {
+          const a = -c.direction[1], b = c.direction[0];
+          out.push({ a, b, c: a * c.origin[0] + b * c.origin[1], exact: false });
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    return out;
+  }
+  function nearestOnCircle(m, p) {
+    const dx = p[0] - m.center[0], dy = p[1] - m.center[1], l = Math.hypot(dx, dy);
+    if (l <= 0) return [kiRound(m.center[0] + m.radius), kiRound(m.center[1])];
+    return [kiRound(m.center[0] + dx * m.radius / l), kiRound(m.center[1] + dy * m.radius / l)];
+  }
+  function lineCircle(e, m) {
+    const o = Math.abs(e.a) > Math.abs(e.b) ? [e.c / e.a, 0] : [0, e.c / e.b];
+    let d = [e.b, -e.a];
+    const len3 = Math.hypot(d[0], d[1]);
+    d = [d[0] * 1e6 / len3, d[1] * 1e6 / len3];
+    const A = [kiRound(o[0]), kiRound(o[1])], B3 = [kiRound(o[0] + d[0]), kiRound(o[1] + d[1])];
+    const dir = [B3[0] - A[0], B3[1] - A[1]], div = dir[0] * dir[0] + dir[1] * dir[1];
+    const t = ((m.center[0] - A[0]) * dir[0] + (m.center[1] - A[1]) * dir[1]) / div;
+    const pr = [A[0] + dir[0] * t, A[1] + dir[1] * t];
+    const perp22 = (pr[0] - m.center[0]) ** 2 + (pr[1] - m.center[1]) ** 2, r2 = m.radius * m.radius;
+    if (perp22 > r2) return [];
+    const off = Math.sqrt(Math.max(0, r2 - perp22) / div);
+    return [[kiRound(pr[0] + dir[0] * off), kiRound(pr[1] + dir[1] * off)], [kiRound(pr[0] - dir[0] * off), kiRound(pr[1] - dir[1] * off)]];
+  }
+  function circleCircle2(a, b) {
+    const dx = b.center[0] - a.center[0], dy = b.center[1] - a.center[1], d = Math.hypot(dx, dy);
+    if (d <= 0 || d > a.radius + b.radius || d < Math.abs(a.radius - b.radius)) return [];
+    const l = (a.radius * a.radius - b.radius * b.radius + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a.radius * a.radius - l * l));
+    const mx = a.center[0] + dx * l / d, my = a.center[1] + dy * l / d;
+    return [[kiRound(mx + h * dy / d), kiRound(my - h * dx / d)], [kiRound(mx - h * dy / d), kiRound(my + h * dx / d)]];
+  }
+  var sortFrom = (pts, src) => {
+    const d22 = (p) => (p[0] - src[0]) ** 2 + (p[1] - src[1]) ** 2;
+    const s = pts.slice().sort((p, q) => d22(p) - d22(q) || p[0] - q[0] || p[1] - q[1]);
+    return s.filter((p, i) => i === 0 || p[0] !== s[i - 1][0] || p[1] !== s[i - 1][1]);
+  };
+  function solveCandidates(ctx, cands) {
+    const constraints = equations(cands), nonlinear = cands.filter((c) => c.manifold).map((c) => c.manifold);
+    let first = null, second = null;
+    const fail2 = { ok: false, position: ctx.sourcePoint, remainingDof: 2, residuals: [] };
+    for (const e of constraints) {
+      if (Math.hypot(e.a, e.b) <= RANK_EPSILON) return fail2;
+      if (!first) {
+        first = e;
+        continue;
+      }
+      if (Math.abs(first.a * e.b - e.a * first.b) > RANK_EPSILON) {
+        second = e;
+        break;
+      }
+    }
+    let x = ctx.sourcePoint[0], y = ctx.sourcePoint[1], dof = 2;
+    if (first && second) {
+      const det = first.a * second.b - second.a * first.b;
+      x = (first.c * second.b - second.c * first.b) / det;
+      y = (first.a * second.c - second.a * first.c) / det;
+      dof = 0;
+    } else if (first) {
+      const div = first.a * first.a + first.b * first.b, delta = (first.c - first.a * x - first.b * y) / div;
+      x += delta * first.a;
+      y += delta * first.b;
+      dof = 1;
+    }
+    if (!second && nonlinear.length) {
+      let pts;
+      if (first) pts = sortFrom(lineCircle(first, nonlinear[0]), ctx.sourcePoint);
+      else if (nonlinear.length >= 2) pts = sortFrom(circleCircle2(nonlinear[0], nonlinear[1]), ctx.sourcePoint);
+      else pts = [nearestOnCircle(nonlinear[0], ctx.sourcePoint)];
+      if (!pts.length) return fail2;
+      x = pts[0][0];
+      y = pts[0][1];
+      dof = first || nonlinear.length >= 2 ? 0 : 1;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 2147483647 || Math.abs(y) > 2147483647) return fail2;
+    const pos = [kiRound(x), kiRound(y)], residuals = [];
+    for (const e of constraints) {
+      const r = Math.abs(e.a * pos[0] + e.b * pos[1] - e.c) / Math.hypot(e.a, e.b);
+      residuals.push(r);
+      if (e.exact ? r !== 0 : r > LINE_TOLERANCE_IU) return { ...fail2, residuals };
+    }
+    for (const c of cands) {
+      if (c.manifold && Math.abs(Math.hypot(pos[0] - c.manifold.center[0], pos[1] - c.manifold.center[1]) - c.manifold.radius) > LINE_TOLERANCE_IU) return { ...fail2, residuals };
+      if (!c.finite) continue;
+      const div = c.direction[0] ** 2 + c.direction[1] ** 2;
+      if (div <= RANK_EPSILON) return { ...fail2, residuals };
+      const t = ((pos[0] - c.origin[0]) * c.direction[0] + (pos[1] - c.origin[1]) * c.direction[1]) / div;
+      if (t < c.domainStart || t > c.domainEnd) return { ...fail2, residuals };
+    }
+    return { ok: true, position: pos, remainingDof: dof, residuals };
+  }
+  function resolveSnap(candidates, ctx, opt = {}) {
+    const sticky = new Set(opt.sticky || []), hyst = opt.rankingHysteresis ?? SNAP_DEFAULT_RANKING_HYSTERESIS;
+    const ranked = candidates.map((c) => {
+      const h = sticky.has(c.id);
+      return { c, rank: SUBTYPE_RANK[c.subtype], h, eff: Math.max(0, c.normalizedScreenResidual - (h ? hyst : 0)) };
+    });
+    ranked.sort((A, B3) => {
+      const a = A.c, b = B3.c;
+      return a.priority - b.priority || A.rank - B3.rank || -a.consumedDof - -b.consumedDof || a.referenceAffinity - b.referenceAffinity || A.eff - B3.eff || (A.h === B3.h ? 0 : A.h ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    });
+    let result = { status: "SUCCESS", accepted: [], position: [ctx.sourcePoint[0], ctx.sourcePoint[1]], remainingDof: 2, quantizedResiduals: [] };
+    const accepted = [], processed = ranked.map(() => false);
+    const clock = opt.clock || (() => typeof performance !== "undefined" ? performance.now() : Date.now()), start = clock(), deadline = opt.deadlineMs ?? 8;
+    let budgetExhausted = false;
+    if (opt.feasibility) {
+      result = opt.feasibility(ctx, []);
+      if (result.status !== "SUCCESS") return result;
+    }
+    const trial = (c) => {
+      accepted.push(c);
+      let r;
+      if (opt.feasibility) {
+        const t = opt.feasibility(ctx, accepted.slice());
+        r = t.status === "SUCCESS" ? t : null;
+      } else {
+        const s = solveCandidates(ctx, accepted);
+        r = s.ok ? { status: "SUCCESS", accepted: [], position: s.position, remainingDof: s.remainingDof, quantizedResiduals: s.residuals } : null;
+      }
+      accepted.pop();
+      return r;
+    };
+    const acceptAt = (i) => {
+      const r = trial(ranked[i].c);
+      if (r) {
+        accepted.push(ranked[i].c);
+        result = r;
+      }
+      processed[i] = true;
+    };
+    for (let i = 0; i < ranked.length && result.remainingDof > 0; ++i) if (ranked[i].c.priority === TIER.AUTHORED_INTRINSIC) acceptAt(i);
+    let angleAt = -1, angleResult = null;
+    for (let i = 0; i < ranked.length && result.remainingDof > 0; ++i) {
+      if (ranked[i].c.priority !== TIER.ANGLE) continue;
+      const r = trial(ranked[i].c);
+      if (r && angleAt < 0) {
+        angleAt = i;
+        angleResult = r;
+      }
+      processed[i] = true;
+    }
+    if (angleAt >= 0) {
+      accepted.push(ranked[angleAt].c);
+      result = angleResult;
+    }
+    for (let i = 0; i < ranked.length && result.remainingDof > 0; ++i) if (!processed[i] && ranked[i].c.subtype === "INTRINSIC_ANCHOR") {
+      acceptAt(i);
+      break;
+    }
+    if (opt.retained) {
+      for (let i = 0; i < ranked.length && result.remainingDof > 0; ++i) if (!processed[i] && ranked[i].c.id === opt.retained) {
+        acceptAt(i);
+        break;
+      }
+    }
+    let lateX = false, lateY = false;
+    for (let i = 0; i < ranked.length; ++i) {
+      const c = ranked[i].c;
+      if (processed[i]) continue;
+      if (result.remainingDof === 0) break;
+      if (clock() - start >= deadline) {
+        const late = c.relation === "GRID_X" ? "x" : c.relation === "GRID_Y" ? "y" : null;
+        if (!late || (late === "x" ? lateX : lateY)) {
+          budgetExhausted = true;
+          continue;
+        }
+        if (late === "x") lateX = true;
+        else lateY = true;
+      }
+      const axis = layoutAxis(c);
+      if (axis !== null && accepted.some((a) => layoutAxis(a) === axis)) {
+        processed[i] = true;
+        continue;
+      }
+      acceptAt(i);
+    }
+    result = { ...result, accepted: accepted.map((c) => c.id) };
+    if (budgetExhausted) result.status = "BUDGET_EXHAUSTED";
+    return result;
+  }
+
   // web/domains/pcb/tools/pcb-tools/pcb-constraint.ts
   var pcb_constraint_exports = {};
   __export(pcb_constraint_exports, {
@@ -46783,6 +47032,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   var IU_PER_NORM_UNIT = 1e6;
   var MAX_SOLVE_ITERATIONS = 100;
   var STAY_PUT_WEIGHT = 1e-4;
+  var CURSOR_WEIGHT = 0.01;
   var emptyDiagnosis = () => ({ solved: false, freeDof: -1, conflicting: [], redundant: [] });
   var isOverConstrained = (d) => d.conflicting.length > 0;
   var valid = (a) => a.x >= 0 && a.y >= 0;
@@ -47516,6 +47766,131 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       this.gcs.clearByTag(DefaultTemporaryConstraint);
       return solved;
     }
+    /** addSnapRelations: each accepted snap candidate as a temporary relation of the anchor (`offset` IU added to its target). */
+    addSnapRelations(a, cands, offset) {
+      const anchor = this.ptFor(a);
+      let added = false;
+      const cx = (v) => {
+        const t = this.temporaryParam(this.nx(Math.round(v) + offset[0]));
+        this.gcs.addConstraintCoordinateX(anchor, this.P[t], DefaultTemporaryConstraint);
+        added = true;
+      };
+      const cy = (v) => {
+        const t = this.temporaryParam(this.ny(Math.round(v) + offset[1]));
+        this.gcs.addConstraintCoordinateY(anchor, this.P[t], DefaultTemporaryConstraint);
+        added = true;
+      };
+      const line3 = (c) => {
+        const n2 = c.direction[0] ** 2 + c.direction[1] ** 2;
+        if (n2 <= 1e-12) return;
+        const l = Math.sqrt(n2), d = [c.direction[0] * 1e6 / l, c.direction[1] * 1e6 / l], o = [c.origin[0] + offset[0], c.origin[1] + offset[1]];
+        const x1 = this.temporaryParam(this.nx(Math.round(o[0]))), y1 = this.temporaryParam(this.ny(Math.round(o[1])));
+        const x2 = this.temporaryParam(this.nx(Math.round(o[0] + d[0]))), y2 = this.temporaryParam(this.ny(Math.round(o[1] + d[1])));
+        this.gcs.addConstraintPointOnLine(anchor, new Line(new Point(this.P[x1], this.P[y1]), new Point(this.P[x2], this.P[y2])), DefaultTemporaryConstraint);
+        added = true;
+      };
+      for (const c of cands) {
+        switch (c.relation) {
+          case "COINCIDENCE":
+          case "TANGENT":
+          case "NORMAL":
+            cx(c.origin[0]);
+            cy(c.origin[1]);
+            break;
+          case "X_COORDINATE":
+          case "GRID_X":
+            cx(c.origin[0]);
+            break;
+          case "Y_COORDINATE":
+          case "GRID_Y":
+            cy(c.origin[1]);
+            break;
+          case "BBOX_ALIGNMENT":
+          case "BBOX_EQUAL_GAP":
+            if (c.direction[0] !== 0) cx(c.origin[0]);
+            else if (c.direction[1] !== 0) cy(c.origin[1]);
+            break;
+          case "POINT_ON_LINE":
+          case "POINT_ON_RAY":
+          case "POINT_ON_SEGMENT":
+          case "ANGLE":
+            line3(c);
+            break;
+          case "POINT_ON_CIRCLE":
+          case "POINT_ON_ARC": {
+            if (!c.manifold) break;
+            const ccx = this.temporaryParam(this.nx(c.manifold.center[0] + offset[0])), ccy = this.temporaryParam(this.ny(c.manifold.center[1] + offset[1])), r = this.temporaryParam(c.manifold.radius * this.inv);
+            this.gcs.addConstraintPointOnCircle(anchor, new Circle(new Point(this.P[ccx], this.P[ccy]), this.P[r]), DefaultTemporaryConstraint);
+            added = true;
+            break;
+          }
+        }
+      }
+      return added;
+    }
+    /** SolveSnapRelations: the dragged anchor held on the accepted candidates, pulled weakly to the cursor (IU). */
+    solveSnapRelations(dragged, cands, cursor) {
+      if (!this.built) return false;
+      const params = this.anchorParams(dragged);
+      if (!valid(params)) return false;
+      this.nextTemp = 0;
+      if (!this.addSnapRelations(params, cands, [0, 0])) {
+        this.gcs.clearByTag(DefaultTemporaryConstraint);
+        return false;
+      }
+      const anchor = this.ptFor(params);
+      const tx = this.temporaryParam(this.nx(cursor[0])), ty = this.temporaryParam(this.ny(cursor[1]));
+      this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateX(anchor, this.P[tx], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+      this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateY(anchor, this.P[ty], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+      this.pinDraggedShapeRest(dragged, DefaultTemporaryConstraint, null);
+      this.pinUneditedShapes(/* @__PURE__ */ new Set([dragged.item]), DefaultTemporaryConstraint);
+      this.gcs.initSolution();
+      const ret = this.gcs.solve();
+      this.gcs.applySolution();
+      const solved = this.solveSucceeded(ret);
+      this.gcs.clearByTag(DefaultTemporaryConstraint);
+      return solved;
+    }
+    /** SolveRigidSnapRelations: the edited shapes moved rigidly so their first point lands on the candidates; the cursor it gives (IU), or null. */
+    solveRigidSnapRelations(edited, reference, cands, cursor) {
+      if (!this.built || !edited.size) return null;
+      const state = this.collectRigidState(edited);
+      if (!state.points.length) return null;
+      this.nextTemp = 0;
+      const points = [...new Set(state.points)].sort((a, b) => a - b), ax = points[0];
+      const at = (px) => [Math.round(this.dx(this.P[px].v)), Math.round(this.dy(this.P[px + 1].v))];
+      const anchorBase = at(ax), cursorToAnchor = [anchorBase[0] - reference[0], anchorBase[1] - reference[1]];
+      const baseline = /* @__PURE__ */ new Map();
+      for (const px of points) {
+        baseline.set(px, at(px));
+        if (px === ax) continue;
+        const ox = this.temporaryParam(this.P[px].v - this.P[ax].v), oy = this.temporaryParam(this.P[px + 1].v - this.P[ax + 1].v);
+        this.gcs.addConstraintDifference(this.P[ax], this.P[px], this.P[ox], DefaultTemporaryConstraint);
+        this.gcs.addConstraintDifference(this.P[ax + 1], this.P[px + 1], this.P[oy], DefaultTemporaryConstraint);
+      }
+      const added = this.addSnapRelations({ x: ax, y: ax + 1 }, cands, cursorToAnchor);
+      this.holdRigidRadii(state.radii, DefaultTemporaryConstraint);
+      const anchor = this.pt(ax);
+      const tx = this.temporaryParam(this.nx(cursor[0] + cursorToAnchor[0])), ty = this.temporaryParam(this.ny(cursor[1] + cursorToAnchor[1]));
+      this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateX(anchor, this.P[tx], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+      this.gcs.rescaleConstraint(this.gcs.addConstraintCoordinateY(anchor, this.P[ty], DefaultTemporaryConstraint), CURSOR_WEIGHT);
+      this.pinUneditedShapes(edited, DefaultTemporaryConstraint);
+      this.gcs.initSolution();
+      const ret = this.gcs.solve();
+      this.gcs.applySolution();
+      let solved = this.solveSucceeded(ret) && (added || !cands.length);
+      const resolvedAnchor = at(ax), resolved = [resolvedAnchor[0] - cursorToAnchor[0], resolvedAnchor[1] - cursorToAnchor[1]];
+      const tr = [resolved[0] - reference[0], resolved[1] - reference[1]];
+      for (const [px, b] of baseline) {
+        const r = at(px);
+        solved = solved && r[0] === b[0] + tr[0] && r[1] === b[1] + tr[1];
+      }
+      this.gcs.clearByTag(DefaultTemporaryConstraint);
+      if (!solved || !this.quantizedRelationsSatisfied()) return null;
+      const verified = resolveSnap(cands, { sourcePoint: resolved });
+      if (!cands.every((c) => verified.accepted.includes(c.id))) return null;
+      return verified.position[0] === resolved[0] && verified.position[1] === resolved[1] ? resolved : null;
+    }
     /** Snapshot / Restore (CONSTRAINT_SYSTEM_2D::Snapshot, RestorePrefix): the parameter values, the temporary ones after them left as they are. */
     snapshot() {
       return this.P.map((p) => p.v);
@@ -48220,6 +48595,14 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     usable() {
       return !!this.adapter && !this.baseConflict;
     }
+    /** startResult: the source point, refused outright on a base conflict or with no cluster */
+    startResult(ctx) {
+      return { status: this.baseConflict ? "BASE_CONFLICT" : !this.adapter ? "INCOMPATIBLE" : "SUCCESS", accepted: [], position: [ctx.sourcePoint[0], ctx.sourcePoint[1]], remainingDof: 2, quantizedResiduals: [] };
+    }
+    accept(r, c, residual) {
+      r.quantizedResiduals.push(residual);
+      r.remainingDof = Math.max(0, r.remainingDof - c.consumedDof);
+    }
     rewind() {
       return !!this.adapter && this.adapter.restore(this.baseline);
     }
@@ -48247,6 +48630,78 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const ok = !!at && at[0] === target[0] && at[1] === target[1] && this.adapter.quantizedRelationsSatisfied();
       this.rewind();
       return ok;
+    }
+    /**
+     * ResolveCandidates (the point editor's feasibility callback): the anchor solved onto every candidate so far with the
+     * cluster following; refused when the anchor does not land on each one (exactly for a point or axis, within 2 IU for
+     * a line or circle) or the result does not hold in whole IU.  The session's state is put back either way.
+     */
+    resolveCandidates(ctx, cands) {
+      const result = this.startResult(ctx);
+      if (result.status !== "SUCCESS" || !cands.length || !this.dragged) return result;
+      const a = this.adapter;
+      if (!this.rewind()) {
+        result.status = "INCOMPATIBLE";
+        return result;
+      }
+      if (!a.solveSnapRelations(this.dragged, cands, ctx.sourcePoint)) {
+        this.rewind();
+        result.status = "INCOMPATIBLE";
+        return result;
+      }
+      const at = a.anchorPosition(this.dragged);
+      if (!at) {
+        this.rewind();
+        result.status = "INVALID_GEOMETRY";
+        return result;
+      }
+      result.position = at;
+      const residualOf = (c) => {
+        const p = at;
+        switch (c.relation) {
+          case "COINCIDENCE":
+          case "TANGENT":
+          case "NORMAL":
+            return Math.hypot(p[0] - c.origin[0], p[1] - c.origin[1]);
+          case "X_COORDINATE":
+          case "GRID_X":
+            return Math.abs(p[0] - c.origin[0]);
+          case "Y_COORDINATE":
+          case "GRID_Y":
+            return Math.abs(p[1] - c.origin[1]);
+          case "BBOX_ALIGNMENT":
+          case "BBOX_EQUAL_GAP":
+            return c.direction[0] !== 0 ? Math.abs(p[0] - c.origin[0]) : c.direction[1] !== 0 ? Math.abs(p[1] - c.origin[1]) : null;
+          case "POINT_ON_LINE":
+          case "POINT_ON_RAY":
+          case "POINT_ON_SEGMENT":
+          case "ANGLE": {
+            const div = c.direction[0] ** 2 + c.direction[1] ** 2;
+            if (div <= 1e-12) return null;
+            const ox = p[0] - c.origin[0], oy = p[1] - c.origin[1], t = (ox * c.direction[0] + oy * c.direction[1]) / div;
+            if (c.relation === "POINT_ON_RAY" && t < 0) return null;
+            if (c.relation === "POINT_ON_SEGMENT" && (t < 0 || t > 1)) return null;
+            return Math.abs(ox * c.direction[1] - oy * c.direction[0]) / Math.sqrt(div);
+          }
+          case "POINT_ON_CIRCLE":
+          case "POINT_ON_ARC":
+            return c.manifold ? Math.abs(Math.hypot(p[0] - c.manifold.center[0], p[1] - c.manifold.center[1]) - c.manifold.radius) : null;
+        }
+        return null;
+      };
+      const discrete = /* @__PURE__ */ new Set(["COINCIDENCE", "TANGENT", "NORMAL", "X_COORDINATE", "Y_COORDINATE", "GRID_X", "GRID_Y", "BBOX_ALIGNMENT", "BBOX_EQUAL_GAP"]);
+      for (const c of cands) {
+        const r = residualOf(c);
+        if (r === null || (discrete.has(c.relation) ? r !== 0 : r > 2)) {
+          this.rewind();
+          result.status = "INCOMPATIBLE";
+          return result;
+        }
+        this.accept(result, c, r);
+      }
+      if (!a.quantizedRelationsSatisfied()) result.status = "INCOMPATIBLE";
+      this.rewind();
+      return result;
     }
     /** Solve: the anchor at the cursor (IU) and the cluster written to the board; the ids of the shapes it changed. */
     solve(cursor, stabilize = false, edited = /* @__PURE__ */ new Set(), coDragged = null) {
@@ -48299,6 +48754,36 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const ok = this.rewind() && this.adapter.solveRigidTranslation(this.edited, [target[0] - this.reference[0], target[1] - this.reference[1]]);
       this.rewind();
       return ok;
+    }
+    /**
+     * ResolveCandidates (EDIT_TOOL::doMoveSelection's feasibility callback): the rigid move whose reference lands on the
+     * candidates, refused when the cluster cannot follow it.  A cluster already sitting on every candidate keeps the
+     * plain answer at the reference.
+     */
+    resolveCandidates(ctx, cands) {
+      const result = this.startResult(ctx);
+      if (result.status !== "SUCCESS") return result;
+      if (cands.length && this.feasibleAt(this.reference)) {
+        const ref = resolveSnap(cands, { sourcePoint: this.reference });
+        if (ref.position[0] === this.reference[0] && ref.position[1] === this.reference[1] && cands.every((c) => ref.accepted.includes(c.id))) return ref;
+      }
+      const projected = this.rewind() ? this.adapter.solveRigidSnapRelations(this.edited, this.reference, cands, ctx.sourcePoint) : null;
+      this.rewind();
+      if (!projected) {
+        if (!cands.length && this.feasibleAt(this.reference)) {
+          result.position = [this.reference[0], this.reference[1]];
+          return result;
+        }
+        result.status = "INCOMPATIBLE";
+        return result;
+      }
+      if (!this.feasibleAt(projected)) {
+        result.status = "INCOMPATIBLE";
+        return result;
+      }
+      result.position = projected;
+      for (const c of cands) this.accept(result, c, 0);
+      return result;
     }
     /** Solve: the move to the target (IU) written to the board; false (nothing written) when the cluster cannot follow. */
     solve(target) {
@@ -48470,6 +48955,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   }
 
   // web/domains/pcb/tools/pcb-tools/grid-helper.ts
+  var IU_PER_MM2 = 1e6;
   function beginSelectDrag(ctx, it, mm7) {
     if (isLocked(it.node) && !overrideLocks()) {
       ctx.toast(LOCKED_WARNING, 3500);
@@ -48498,7 +48984,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     displayConstraintsMsg(MOVE_SNAP_MSG[angleSnapMode()]);
     return true;
   }
-  var SNAP_SCREEN_RADIUS = 25;
+  var SNAP_SCREEN_RADIUS2 = 25;
   var SNAP_HYSTERESIS_PX = 5;
   var ANCHOR_CORNER = 1;
   var ANCHOR_OUTLINE = 2;
@@ -48827,9 +49313,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return out;
   }
   function snapRanges(pxPerMm, gridOn, gridPitch) {
-    const scale = SNAP_SCREEN_RADIUS / Math.max(1e-6, pxPerMm || 4), hyst = SNAP_HYSTERESIS_PX / Math.max(1e-6, pxPerMm || 4);
+    const scale = SNAP_SCREEN_RADIUS2 / Math.max(1e-6, pxPerMm || 4), hyst = SNAP_HYSTERESIS_PX / Math.max(1e-6, pxPerMm || 4);
     const range = gridOn && gridPitch ? Math.min(scale, gridPitch) : scale;
-    return { scale, range, in: Math.max(0, range - hyst), out: range + hyst, rankingHysteresis: SNAP_HYSTERESIS_PX / SNAP_SCREEN_RADIUS };
+    return { scale, range, in: Math.max(0, range - hyst), out: range + hyst, rankingHysteresis: SNAP_HYSTERESIS_PX / SNAP_SCREEN_RADIUS2 };
   }
   function snapVisibility(ctx) {
     const hidden2 = appGlobal(() => editorState().hiddenLayers, null) || null;
@@ -48837,7 +49323,6 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return { hidden: hidden2, hiddenItem: (it) => !!hidden2 && hidden2.size > 0 && !K.itemVisible(it, hidden2) || !!allowed && allowed(it) };
   }
   function snapCursor(ctx, mm7, skip2, mods, line3, feasible) {
-    if (feasible) return feasibleSnap(snapCursor(ctx, mm7, skip2, mods, line3, null), ctx, mm7, mods, feasible);
     mods = mods || {};
     const gridOn = !!(ctx.snapOn && ctx.snap) && !(mods.ctrlKey || mods.metaKey);
     let g = gridOn ? ctx.snap(mm7.slice()) : mm7.slice();
@@ -48852,18 +49337,43 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       clearConstruction();
       consOwner = owner;
     }
+    const R2 = snapRanges(ctx.pxPerMm || 4, gridOn, ctx.gridPitch || 0), range = R2.range;
+    const iu8 = (p2) => [Math.round(p2[0] * IU_PER_MM2), Math.round(p2[1] * IU_PER_MM2)];
+    const src = iu8(mm7), cands = [];
+    const shown = /* @__PURE__ */ new Map();
+    let retained = null;
+    const residual = (q) => Math.hypot(q[0] - mm7[0], q[1] - mm7[1]) / R2.scale;
+    const gridCands = () => {
+      if (gridOn) {
+        const gi = iu8(g);
+        cands.push(axisXCandidate("grid:x", TIER.GRID, "GRID_AXIS", gi[0], Math.abs(g[0] - mm7[0]) / R2.scale), axisYCandidate("grid:y", TIER.GRID, "GRID_AXIS", gi[1], Math.abs(g[1] - mm7[1]) / R2.scale));
+      }
+    };
+    const resolve2 = () => {
+      const r = resolveSnap(cands, { sourcePoint: src }, { retained, sticky: lastAccepted, rankingHysteresis: R2.rankingHysteresis, feasibility: feasible || null });
+      lastAccepted = r.accepted;
+      let won2 = null;
+      for (const id of r.accepted) {
+        const w = shown.get(id);
+        if (w) {
+          won2 = w;
+          break;
+        }
+      }
+      return { p: [r6(r.position[0] / IU_PER_MM2), r6(r.position[1] / IU_PER_MM2)], won: won2 };
+    };
     if (mods.shiftKey || !ctx.doc) {
       S.snapItem = null;
       clearConstruction();
       snapLineSetEnd(null);
-      return { p: g, anchor: null };
+      gridCands();
+      return { p: resolve2().p, anchor: null };
     }
     setConstructionChangeCallback(() => {
       if (ctx.requestRender) ctx.requestRender();
     });
     const inf = snapInferenceSettings(), consOn = inf.constructionExtensions;
     if (!consOn) clearConstruction();
-    const R2 = snapRanges(ctx.pxPerMm || 4, gridOn, ctx.gridPitch || 0), range = R2.range;
     const only = snapAllLayers(ctx) ? "" : K.pcbSizes.state.activeLayer || S.gfxLayer || S.layer || "";
     const vis = snapVisibility(ctx), opts = { hidden: vis.hidden, gridY: ctx.gridPitchY };
     let nearest = null, nd = Infinity;
@@ -48874,12 +49384,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (b && (mm7[0] < b[0] - R2.out || mm7[0] > b[2] + R2.out || mm7[1] < b[1] - R2.out || mm7[1] > b[3] + R2.out)) continue;
       if (vis.hiddenItem(it)) continue;
       near4.push(it);
-      for (const p of snapAnchors(it, only, ctx.gridPitch, mm7, opts)) {
-        if (!((p.f || 0) & SN)) continue;
-        const d = Math.hypot(p[0] - mm7[0], p[1] - mm7[1]);
+      for (const p2 of snapAnchors(it, only, ctx.gridPitch, mm7, opts)) {
+        if (!((p2.f || 0) & SN)) continue;
+        const d = Math.hypot(p2[0] - mm7[0], p2[1] - mm7[1]);
         if (d < nd) {
           nd = d;
-          nearest = p;
+          nearest = p2;
         }
       }
     }
@@ -48907,33 +49417,54 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       lineSnap = nearestSnapLinePoint(sl.origin, sl.dirs, mm7, g, range, pitch > 0 ? pitch : 0, gridAt, Math.min(nd, hd));
       if (!lineSnap) lineSnap = snapToConstructionLines(sl.origin, sl.dirs, sl.active, mm7, g, range, gridOn && pitch > 0 ? pitch : 0, gridAt);
     }
-    let best = null;
-    const heldOk = !!held && hd <= R2.out && !isReferenceOnly([held[0], held[1]]), nearOk = nearestCaptured && !nearestRef;
-    if (heldOk && nearOk) best = Math.max(0, hd / R2.scale - R2.rankingHysteresis) <= nd / R2.scale ? held : nearest;
-    else if (heldOk) best = held;
-    else if (nearOk) best = nearest;
-    let res = null, presented = false;
-    S.snapItem = best;
+    const elems = inf.objectGeometry || consOn ? elementSnaps(inf.objectGeometry ? near4 : [], mm7, range, only, vis.hidden, !gridOn, batches) : { cross: null, onElement: null };
+    if (lineSnap && !nearestCaptured && !isReferenceOnly(lineSnap)) {
+      const q = [r6(lineSnap[0]), r6(lineSnap[1])], id = `cons:${iu8(q).join(",")}`;
+      cands.push(pointCandidate(id, TIER.OBJECT, "CONSTRUCTED_POINT", iu8(q), residual(q)));
+      shown.set(id, { kind: "guide" });
+    }
+    const anchorId = (a) => `${(a.f || 0) & CO ? "c" : "i"}:${iu8([a[0], a[1]]).join(",")}:${a.t || ""}:${a.id || ""}`;
+    const addAnchor = (a, isRetained) => {
+      const id = anchorId(a);
+      if (!shown.has(id)) {
+        const constructed = !!((a.f || 0) & CO);
+        cands.push(pointCandidate(id, TIER.OBJECT, constructed ? "CONSTRUCTED_POINT" : "INTRINSIC_ANCHOR", iu8([a[0], a[1]]), residual([a[0], a[1]])));
+        shown.set(id, { kind: "anchor", anchor: a, propose: !isRetained && !constructed });
+      }
+      if (isRetained) retained = id;
+    };
+    if (held && hd <= R2.out && !isReferenceOnly([held[0], held[1]])) addAnchor(held, true);
+    if (nearestCaptured && !nearestRef) addAnchor(nearest, false);
+    if (elems.cross) {
+      const id = `x:${iu8([elems.cross[0], elems.cross[1]]).join(",")}`;
+      cands.push(pointCandidate(id, TIER.OBJECT, "INTERSECTION", iu8([elems.cross[0], elems.cross[1]]), residual([elems.cross[0], elems.cross[1]])));
+      shown.set(id, { kind: "element", anchor: elems.cross });
+    }
+    if (elems.onElement) {
+      const id = `e:${iu8([elems.onElement[0], elems.onElement[1]]).join(",")}`;
+      cands.push(pointCandidate(id, TIER.OBJECT, "FINITE_MANIFOLD", iu8([elems.onElement[0], elems.onElement[1]]), residual([elems.onElement[0], elems.onElement[1]])));
+      shown.set(id, { kind: "element", anchor: elems.onElement });
+    }
+    gridCands();
+    const { p, won } = resolve2();
+    S.snapItem = null;
     snapLineSetEnd(null);
-    if (best) {
+    let res = { p, anchor: null }, presented = false;
+    if (won && won.kind === "anchor") {
       presented = true;
-      snapLineSetSnappedAnchor([best[0], best[1]]);
-      if (consOn && best !== held && !((best.f || 0) & CO) && best.id) proposeFor(ctx, anchorItemKeys(ctx, best));
-      res = { p: [r6(best[0]), r6(best[1])], anchor: best };
-    } else {
-      const elem = inf.objectGeometry || consOn ? elementSnap(inf.objectGeometry ? near4 : [], mm7, range, only, vis.hidden, !gridOn, batches) : null;
-      const guideOk = !!lineSnap && !nearestCaptured && !isReferenceOnly(lineSnap), isX = !!elem && elem.t === "intersection";
-      const dist4 = (q) => Math.hypot(q[0] - mm7[0], q[1] - mm7[1]);
-      if (elem && isX && !(guideOk && dist4(lineSnap) < dist4(elem))) {
+      S.snapItem = won.anchor;
+      snapLineSetSnappedAnchor([won.anchor[0], won.anchor[1]]);
+      if (consOn && won.propose && won.anchor.id) proposeFor(ctx, anchorItemKeys(ctx, won.anchor));
+      res = { p, anchor: won.anchor };
+    } else if (won && won.kind === "guide") {
+      presented = true;
+      snapLineSetEnd(p);
+    } else if (won && won.kind === "element") {
+      if (won.anchor.t === "intersection") {
         presented = true;
-        snapLineSetSnappedAnchor([elem[0], elem[1]]);
-        res = { p: [r6(elem[0]), r6(elem[1])], anchor: elem };
-      } else if (guideOk) {
-        presented = true;
-        const q = [r6(lineSnap[0]), r6(lineSnap[1])];
-        snapLineSetEnd(q);
-        res = { p: q, anchor: null };
-      } else if (elem) res = { p: [r6(elem[0]), r6(elem[1])], anchor: elem };
+        snapLineSetSnappedAnchor([won.anchor[0], won.anchor[1]]);
+      }
+      res = { p, anchor: won.anchor };
     }
     let keep = presented || nearestCaptured && nearestRef;
     if (consOn && !nearestCaptured && !presented) {
@@ -48946,23 +49477,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (!keep) cancelConstructionProposal();
     const st2 = useLines ? snapLineState() : null;
     const guide = st2 && st2.origin && st2.end ? [st2.origin.slice(), st2.end.slice()] : null;
-    if (res) return Object.assign(res, { guide });
-    return { p: g, anchor: null, guide };
+    return Object.assign(res, { guide });
   }
+  var lastAccepted = [];
   var consOwner = "";
-  function feasibleSnap(r, ctx, mm7, mods, feasible) {
-    if (samePt(r.p, mm7) || feasible(r.p)) return r;
-    if (r.anchor && S.snapItem === r.anchor) S.snapItem = null;
-    const m = mods || {};
-    const gridOn = !!(ctx.snapOn && ctx.snap) && !(m.ctrlKey || m.metaKey);
-    const trials = [];
-    if (gridOn) {
-      const g = ctx.snap(mm7.slice());
-      trials.push([g[0], g[1]], [g[0], mm7[1]], [mm7[0], g[1]]);
-    }
-    for (const q of trials) if (!samePt(q, r.p) && !samePt(q, mm7) && feasible(q)) return { p: q, anchor: null, guide: null };
-    return { p: mm7.slice(), anchor: null, guide: null };
-  }
   function proposePersistentConstruction(it) {
     if (consOwner !== "cursor") {
       clearConstruction();
@@ -49096,7 +49614,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     return out;
   }
-  function elementSnap(items, mm7, range, only, hidden2, pointOnElement, batches) {
+  function elementSnaps(items, mm7, range, only, hidden2, pointOnElement, batches) {
     const all = snapElements(items, only, hidden2);
     for (const bt of batches || []) for (const ci of bt) for (const e of ci.drawables) {
       const el = consElem(e.d, ci.item === null ? "" : ci.item.split("#")[0]);
@@ -49106,33 +49624,34 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const q = nearestOnElem(e, mm7);
       return !!q && Math.hypot(q[0] - mm7[0], q[1] - mm7[1]) <= range * 2;
     });
-    let best = null, bd = range;
+    let cross3 = null, bd = range;
     for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
       if (E[i].id === E[j].id && (E[i].seg && E[j].seg || E[i].cons || E[j].cons)) continue;
       for (const q of elemIntersections(E[i], E[j])) {
         const d = Math.hypot(q[0] - mm7[0], q[1] - mm7[1]);
         if (d <= bd) {
           bd = d;
-          best = [q[0], q[1]];
-          best.t = "intersection";
-          best.f = SN | CO;
+          cross3 = [q[0], q[1]];
+          cross3.t = "intersection";
+          cross3.f = SN | CO;
         }
       }
     }
-    if (best || !pointOnElement) return best;
-    for (const e of E) {
+    let onElement = null;
+    let ed = range;
+    if (pointOnElement) for (const e of E) {
       const q = nearestOnElem(e, mm7);
       if (!q) continue;
       const d = Math.hypot(q[0] - mm7[0], q[1] - mm7[1]);
-      if (d <= bd) {
-        bd = d;
-        best = [q[0], q[1]];
-        best.t = "onElement";
-        best.f = SN;
-        best.id = e.id;
+      if (d <= ed) {
+        ed = d;
+        onElement = [q[0], q[1]];
+        onElement.t = "onElement";
+        onElement.f = SN;
+        onElement.id = e.id;
       }
     }
-    return best;
+    return { cross: cross3, onElement };
   }
   function angleSnapDirections(mode2) {
     return mode2 === "45" ? [[1, 0], [0, 1], [1, 1], [1, -1]] : mode2 === "90" ? [[1, 0], [0, 1]] : [];
@@ -50413,8 +50932,8 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return { ids, pts, layer: L, netKey: key, width: w };
   }
-  function loopRemovals(base, b) {
-    const fresh = [...b.items.values()].filter((it) => (it.kind === "segment" || it.kind === "arc") && !base.items.has(it.id));
+  function loopRemovals(base2, b) {
+    const fresh = [...b.items.values()].filter((it) => (it.kind === "segment" || it.kind === "arc") && !base2.items.has(it.id));
     const erase = /* @__PURE__ */ new Set(), freshIds = new Set(fresh.map((f5) => f5.id));
     for (const seg of fresh) {
       const our = assembleLoopLine(b, seg);
@@ -50436,11 +50955,11 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return erase;
   }
-  function antennaRemovals(base, b, ant, netKey4) {
+  function antennaRemovals(base2, b, ant, netKey4) {
     const halves = ant.ids.map((id) => b.items.get(id)).filter(Boolean);
     if (!halves.length) return [];
     const J = jointAt(b, ant.layer, ant.p, netKey4);
-    const isNew = (o) => !base.items.has(o.id), isTarget = (o) => ant.ids.includes(o.id);
+    const isNew = (o) => !base2.items.has(o.id), isTarget = (o) => ant.ids.includes(o.id);
     const newLinks = J.links.filter(isNew);
     if (!newLinks.length) return [];
     const reachesAnchor = (start, includeNew, skipTarget) => {
@@ -50492,28 +51011,28 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return sides === 2 && hasAnchoredSide || sides === 1 ? candidates.flat() : [];
   }
-  function removeRedundant(base, b, rt) {
+  function removeRedundant(base2, b, rt) {
     if (!S.rs.remove_loops) return b;
     const out = Object.assign({}, b, { items: new Map(b.items), __bc: {} });
-    for (const id of loopRemovals(base, out)) out.items.delete(id);
+    for (const id of loopRemovals(base2, out)) out.items.delete(id);
     out.__bc = {};
     for (const st2 of rt.stages) for (const ant of st2.antennas || []) {
       const key = st2.netKey;
-      for (const id of antennaRemovals(base, out, ant, key)) out.items.delete(id);
+      for (const id of antennaRemovals(base2, out, ant, key)) out.items.delete(id);
       out.__bc = {};
     }
     return out;
   }
-  function simplifyNewLine(base, b, latestId) {
+  function simplifyNewLine(base2, b, latestId) {
     const ops = [];
     const latest0 = b.items.get(latestId);
     if (!latest0 || latest0.kind !== "segment" && latest0.kind !== "arc") return ops;
     const onSeg3 = (a, e, p) => distSeg(p[0], p[1], a[0], a[1], e[0], e[1]) <= 1e-6;
-    const delOp = (it, grp) => base.items.has(it.id) ? opOn(it, { del: it.id }, grp) : grp ? { del: it.id, grp } : { del: it.id };
+    const delOp = (it, grp) => base2.items.has(it.id) ? opOn(it, { del: it.id }, grp) : grp ? { del: it.id, grp } : { del: it.id };
     const cleanup = /* @__PURE__ */ new Set();
     const lineCorner = (j) => !j.solid && j.links.length === 2 && j.links.every((o) => !isLocked(o.node)) && Math.abs(widthOf(j.links[0].node, 0.25) - widthOf(j.links[1].node, 0.25)) < 1e-9;
     for (const it of b.items.values()) {
-      if (it.kind !== "segment" || base.items.has(it.id) || cleanup.has(it.id)) continue;
+      if (it.kind !== "segment" || base2.items.has(it.id) || cleanup.has(it.id)) continue;
       const L = layerOf(it.node), key = jointIndex(b).NT.key(netOf(it.node)), w = widthOf(it.node, 0.25);
       const [A, B3] = trackEnds(it);
       if (!A || !B3) continue;
@@ -50570,7 +51089,7 @@ Press <esc> to cancel all; double-click to finish`;
       const sk = K.kid(node, "start"), ek = K.kid(node, "end");
       if (samePt([K.num(sk[1]), K.num(sk[2])], from)) ek.splice(1, 2, r6(to[0]), r6(to[1]));
       else sk.splice(1, 2, r6(to[0]), r6(to[1]));
-      ops.push(base.items.has(first.id) ? opOn(first, { set: first.id, node }, grp) : { set: first.id, node, grp });
+      ops.push(base2.items.has(first.id) ? opOn(first, { set: first.id, node }, grp) : { set: first.id, node, grp });
       for (let k = i + 1; k <= j; k++) ops.push(delOp(doc.items.get(line3.ids[k]), grp));
       i = j + 1;
     }
@@ -51122,7 +51641,7 @@ Press <esc> to cancel all; double-click to finish`;
     const st2 = T.st ? Object.assign({}, res.settings, { target: T.st.target, skew: T.st.skew, targetDelay: T.st.targetDelay, isTimeDomain: T.st.isTimeDomain }) : res.settings;
     const mm7 = (v) => fmtG3(v / TUNE_IU);
     const xy3 = (p) => `(xy ${fmtG3(p[0])} ${fmtG3(p[1])})`;
-    const baseCh = chainMM(res.baseline), base = baseCh.map((n2) => n2.p);
+    const baseCh = chainMM(res.baseline), base2 = baseCh.map((n2) => n2.p);
     const td = st2.targetDelay || { min: 0, opt: DELAY_UNCONSTRAINED, max: DELAY_UNCONSTRAINED }, ps2 = (v) => fmtG3(v / IU_PER_PS);
     const side = st2.initialSide < 0 ? "left" : st2.initialSide > 0 ? "right" : "default";
     const yn = (b) => b ? "yes" : "no";
@@ -51130,7 +51649,7 @@ Press <esc> to cancel all; double-click to finish`;
       `(base_line ${polyPtsText(baseCh)})`,
       ...coupled && coupled.length >= 2 ? [`(base_line_coupled ${polyPtsText(coupled)})`] : [],
       `(corner_radius_percent ${st2.crPct})`,
-      `(end ${xy3(base[base.length - 1])})`,
+      `(end ${xy3(base2[base2.length - 1])})`,
       `(initial_side ${sexprQ(side)})`,
       `(is_time_domain ${yn(!!st2.isTimeDomain)})`,
       `(last_diff_pair_gap ${fmtG3(T.dpGap)})`,
@@ -51141,7 +51660,7 @@ Press <esc> to cancel all; double-click to finish`;
       `(max_amplitude ${mm7(st2.maxAmp)})`,
       `(min_amplitude ${mm7(st2.minAmp)})`,
       `(min_spacing ${mm7(st2.spacing)})`,
-      `(origin ${xy3(base[0])})`,
+      `(origin ${xy3(base2[0])})`,
       `(override_custom_rules ${yn(st2.overrideCustomRules)})`,
       `(rounded ${yn(st2.round)})`,
       `(single_sided ${yn(st2.singleSided)})`,
@@ -51165,8 +51684,8 @@ Press <esc> to cancel all; double-click to finish`;
     const amp = Math.max(st2.maxAmp / TUNE_IU, minA) + T.width / 2 + 5e-4;
     for (const bl of [res.baseline, res.baselineCoupled]) {
       if (!bl) continue;
-      const base = chPoints(bl).map((p2) => [p2[0] / TUNE_IU, p2[1] / TUNE_IU]);
-      for (let i = 0; i + 1 < base.length; i++) if (distSeg(p[0], p[1], base[i][0], base[i][1], base[i + 1][0], base[i + 1][1]) <= amp) return true;
+      const base2 = chPoints(bl).map((p2) => [p2[0] / TUNE_IU, p2[1] / TUNE_IU]);
+      for (let i = 0; i + 1 < base2.length; i++) if (distSeg(p[0], p[1], base2[i][0], base2[i][1], base2[i + 1][0], base2[i + 1][1]) <= amp) return true;
     }
     return false;
   }
@@ -53858,8 +54377,8 @@ Press <esc> to cancel all; double-click to finish`;
     const skip2 = /* @__PURE__ */ new Set();
     for (const M of st2.lines.values()) for (const id of M.ids) skip2.add(id);
     for (const id of st2.viaAt.keys()) skip2.add(id);
-    const base = routeObstacles(SW.doc, SW.s, L.net, L.layer, null, skip2);
-    const out = base.list.slice();
+    const base2 = routeObstacles(SW.doc, SW.s, L.net, L.layer, null, skip2);
+    const out = base2.list.slice();
     const addSeg = (a, b, w, net, kind) => {
       const ob = { id: null, kind, net, shape: { t: "seg", a, b, r: w / 2 }, bbox: [Math.min(a[0], b[0]) - w / 2, Math.min(a[1], b[1]) - w / 2, Math.max(a[0], b[0]) + w / 2, Math.max(a[1], b[1]) + w / 2] };
       ob.clr = routeClearance(SW.s, L.net, ob, L.layer, SW.doc);
@@ -53937,8 +54456,8 @@ Press <esc> to cancel all; double-click to finish`;
       const n2 = pts.length - 1;
       const grp = {};
       for (let i = 0; i < n2; i++) {
-        const base = olds[Math.min(i, olds.length - 1)];
-        const node = clone(base.node);
+        const base2 = olds[Math.min(i, olds.length - 1)];
+        const node = clone(base2.node);
         K.kid(node, "start").splice(1, 2, r6(pts[i][0]), r6(pts[i][1]));
         K.kid(node, "end").splice(1, 2, r6(pts[i + 1][0]), r6(pts[i + 1][1]));
         if (i < olds.length) ops.push(opOn(olds[i], { set: olds[i].id, node }, grp));
@@ -53983,8 +54502,8 @@ Press <esc> to cancel all; double-click to finish`;
       else fresh.push(e);
     }
     for (const e of fresh) {
-      const base = olds.find((x) => !used.has(x.id) && x.kind === "arc" === (e.t === "arc"));
-      const like = base || olds.find((x) => x.kind === "arc" === (e.t === "arc"));
+      const base2 = olds.find((x) => !used.has(x.id) && x.kind === "arc" === (e.t === "arc"));
+      const like = base2 || olds.find((x) => x.kind === "arc" === (e.t === "arc"));
       const node = like ? clone(like.node) : e.t === "arc" ? arcTrackNode(doc, e.a, e.m, e.b, L.w, L.layer, netOf(olds[0].node)) : segmentNode(doc, e.a, e.b, L.w, L.layer, netOf(olds[0].node));
       K.kid(node, "start").splice(1, 2, r6(e.a[0]), r6(e.a[1]));
       K.kid(node, "end").splice(1, 2, r6(e.b[0]), r6(e.b[1]));
@@ -53992,9 +54511,9 @@ Press <esc> to cancel all; double-click to finish`;
         const mk3 = K.kid(node, "mid");
         if (mk3) mk3.splice(1, 2, r6(e.m[0]), r6(e.m[1]));
       }
-      if (base) {
-        used.add(base.id);
-        ops.push(opOn(base, { set: base.id, node }, grp));
+      if (base2) {
+        used.add(base2.id);
+        ops.push(opOn(base2, { set: base2.id, node }, grp));
       } else {
         const u = K.kid(node, "uuid");
         if (u) node.splice(node.indexOf(u), 1);
@@ -54615,10 +55134,10 @@ Press <esc> to cancel all; double-click to finish`;
     let mainNet = named ? netOf(named.node) : null;
     lines.forEach((baseCh, li) => {
       if (!baseCh || baseCh.length < 2) return;
-      const base = baseCh.map((n2) => n2.p);
+      const base2 = baseCh.map((n2) => n2.p);
       const near4 = (it) => {
         const a = pt(it.node, "start");
-        return a && base.some((q, i) => i + 1 < base.length && distSeg(a[0], a[1], q[0], q[1], base[i + 1][0], base[i + 1][1]) < Math.max(T.width, 0.01) * 4 + 1.2);
+        return a && base2.some((q, i) => i + 1 < base2.length && distSeg(a[0], a[1], q[0], q[1], base2[i + 1][0], base2[i + 1][1]) < Math.max(T.width, 0.01) * 4 + 1.2);
       };
       let net = null;
       if (li === 0) net = mainNet;
@@ -54630,10 +55149,10 @@ Press <esc> to cancel all; double-click to finish`;
       if (!net) net = tmpl ? netOf(tmpl.node) : { code: 0, name: "" };
       if (li === 0) mainNet = net;
       const width = tmpl ? widthOf(tmpl.node, T.width) : T.width;
-      for (let i = 0; i + 1 < base.length; i++) {
-        if (peq(base[i], base[i + 1])) continue;
+      for (let i = 0; i + 1 < base2.length; i++) {
+        if (peq(base2[i], base2[i + 1])) continue;
         const m = baseCh[i + 1].m;
-        const node = m ? arcTrackNode(doc, base[i], m, base[i + 1], width, T.layer, net) : segmentNode(doc, base[i], base[i + 1], width, T.layer, net);
+        const node = m ? arcTrackNode(doc, base2[i], m, base2[i + 1], width, T.layer, net) : segmentNode(doc, base2[i], base2[i + 1], width, T.layer, net);
         node.push(["uuid", K.newUuid()]);
         ops.push({ add: node });
         added.push({ node, net, width, coupled: li > 0 });
@@ -54778,17 +55297,17 @@ Press <esc> to cancel all; double-click to finish`;
       if (c) c.splice(1, c.length - 1, ...v);
     };
     const xy3 = (p) => ["xy", +fmtG3(p[0]), +fmtG3(p[1])];
-    const baseCh = chainMM(res.baseline), base = baseCh.map((n2) => n2.p);
+    const baseCh = chainMM(res.baseline), base2 = baseCh.map((n2) => n2.p);
     const bl = K.kid(g, "base_line");
-    if (bl && base.length >= 2) bl.splice(1, bl.length - 1, K.parse(polyPtsText(baseCh)));
+    if (bl && base2.length >= 2) bl.splice(1, bl.length - 1, K.parse(polyPtsText(baseCh)));
     const cbaseCh = res.baselineCoupled ? chainMM(res.baselineCoupled) : null;
     const blc = K.kid(g, "base_line_coupled");
     if (blc && cbaseCh && cbaseCh.length >= 2) blc.splice(1, blc.length - 1, K.parse(polyPtsText(cbaseCh)));
-    if (base.length >= 2) {
+    if (base2.length >= 2) {
       const o = K.kid(g, "origin");
-      if (o) o.splice(1, o.length - 1, xy3(base[0]));
+      if (o) o.splice(1, o.length - 1, xy3(base2[0]));
       const e = K.kid(g, "end");
-      if (e) e.splice(1, e.length - 1, xy3(base[base.length - 1]));
+      if (e) e.splice(1, e.length - 1, xy3(base2[base2.length - 1]));
     }
     const side = res.settings.initialSide < 0 ? "left" : res.settings.initialSide > 0 ? "right" : "default";
     setKid5("initial_side", side);
@@ -55004,10 +55523,10 @@ Press <esc> to cancel all; double-click to finish`;
     c.strokeStyle = ink;
     c.lineWidth = 2 * px;
     c.strokeRect(ox - mx, oy - my, w + 2 * mx, h + 2 * my);
-    const m = c.getTransform(), base = [m.a, m.b, m.c, m.d, m.e, m.f];
+    const m = c.getTransform(), base2 = [m.a, m.b, m.c, m.d, m.e, m.f];
     const stroke = K.drawStrokeText;
     const text2 = (s, x, y2, size) => {
-      if (s) stroke(c, base, { x, y: y2, text: s, size, rot: 0, mirror: false, h: "left", v: "center", pen: size * 0.2, italic: false, dy: 0 }, ink, px);
+      if (s) stroke(c, base2, { x, y: y2, text: s, size, rot: 0, mirror: false, h: "left", v: "center", pen: size * 0.2, italic: false, dy: 0 }, ink, px);
     };
     const pitch = head2 * 1.9;
     let y = oy;
@@ -55181,8 +55700,8 @@ Press <esc> to cancel all; double-click to finish`;
     return out;
   }
   function tuningOutline(info) {
-    const base = info.base;
-    if (!base || base.length < 2) return [];
+    const base2 = info.base;
+    if (!base2 || base2.length < 2) return [];
     const dp = info.mode === "diff_pair";
     const w = info.width, gap = info.gap;
     const st2 = info.st;
@@ -55192,19 +55711,19 @@ Press <esc> to cancel all; double-click to finish`;
     const clamped = Math.max(st2.maxAmp / IU9, minAllowed);
     if (st2.singleSided && !dp) {
       const amp2 = clamped + w / 2;
-      const side = offsetSide(base, st2.initialSide >= 0 ? amp2 : -amp2);
-      return side.length ? side.concat(base.slice().reverse()) : [];
+      const side = offsetSide(base2, st2.initialSide >= 0 ? amp2 : -amp2);
+      return side.length ? side.concat(base2.slice().reverse()) : [];
     }
     const amp = dp ? clamped + gap / 2 + w : clamped + w / 2;
     if (dp && info.coupled && info.coupled.length >= 2) {
-      const n2 = Math.min(base.length, info.coupled.length);
+      const n2 = Math.min(base2.length, info.coupled.length);
       const centre2 = [];
-      for (let i = 0; i < n2; i++) centre2.push([(base[i][0] + info.coupled[i][0]) / 2, (base[i][1] + info.coupled[i][1]) / 2]);
-      centre2[centre2.length - 1] = [(base[base.length - 1][0] + info.coupled[info.coupled.length - 1][0]) / 2, (base[base.length - 1][1] + info.coupled[info.coupled.length - 1][1]) / 2];
-      const sep = Math.hypot(base[0][0] - info.coupled[0][0], base[0][1] - info.coupled[0][1]);
+      for (let i = 0; i < n2; i++) centre2.push([(base2[i][0] + info.coupled[i][0]) / 2, (base2[i][1] + info.coupled[i][1]) / 2]);
+      centre2[centre2.length - 1] = [(base2[base2.length - 1][0] + info.coupled[info.coupled.length - 1][0]) / 2, (base2[base2.length - 1][1] + info.coupled[info.coupled.length - 1][1]) / 2];
+      const sep = Math.hypot(base2[0][0] - info.coupled[0][0], base2[0][1] - info.coupled[0][1]);
       return roundOutline(centre2, amp + sep / 2);
     }
-    return roundOutline(base, amp);
+    return roundOutline(base2, amp);
   }
   function dashedLine(c, a, b, step, fill2) {
     const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
@@ -55319,8 +55838,8 @@ Press <esc> to cancel all; double-click to finish`;
     const fin = regenerateTuningBranch(ctx, { id: ge.id, kind: "generated", node: ge.node }, doc);
     ge.fin = fin;
     ge.hidden = /* @__PURE__ */ new Set();
-    const base = doc || ctx.doc;
-    if (fin) for (const [id, it] of base.items) {
+    const base2 = doc || ctx.doc;
+    if (fin) for (const [id, it] of base2.items) {
       const n2 = fin.items.get(id);
       if ((it.kind === "segment" || it.kind === "arc") && (!n2 || n2.node !== it.node)) ge.hidden.add(id);
     }
@@ -55515,7 +56034,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (!m) return;
     const dirs = angleSnapDirections(angleSnapMode());
     const csF = m.constraints;
-    const sn = snapCursor(ctx, [mm7[0], mm7[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live, m.start) : null);
+    const sn = snapCursor(ctx, [mm7[0], mm7[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live) : null);
     m.snapAt = sn.anchor;
     const guide = sn.guide || null;
     if (!sameGuide(m.guide, guide)) {
@@ -55647,7 +56166,7 @@ Press <esc> to cancel all; double-click to finish`;
     }
     if (opts.drag) dragEnds(doc, m);
     if (!opts.placing && !(m.conns && m.conns.length)) {
-      const cs = beginMoveConstraints(ctx, free, !!S.moveSeq);
+      const cs = beginMoveConstraints(ctx, free, !!S.moveSeq, m.start);
       if (cs) m.constraints = cs;
     }
     m.skip = new Set(m.orig.keys());
@@ -55881,8 +56400,8 @@ Press <esc> to cancel all; double-click to finish`;
     return color(layer);
   }
   function ratlineColor(netKey4) {
-    const base = netKey4 && S.netColorMode && S.netColorMode !== "off" && S.ratsnestColors && S.ratsnestColors.get(netKey4) || ratsnestColor();
-    return adjustColor(base, 0.5, alphaOf(base) + 0.4);
+    const base2 = netKey4 && S.netColorMode && S.netColorMode !== "off" && S.ratsnestColors && S.ratsnestColors.get(netKey4) || ratsnestColor();
+    return adjustColor(base2, 0.5, alphaOf(base2) + 0.4);
   }
   var mode = () => typeof S.trackClearance === "number" ? S.trackClearance : CLEARANCE_MODE.ROUTING_VIA;
   function drawDragPreview(c, ctx, view, px) {
@@ -56075,11 +56594,11 @@ Press <esc> to cancel all; double-click to finish`;
     c.strokeStyle = ink;
     c.lineWidth = 2 * cpx;
     c.strokeRect(ox - mx, oy - my, sx + 2 * mx, sy + 2 * my);
-    const m = c.getTransform(), base = [m.a, m.b, m.c, m.d, m.e, m.f];
+    const m = c.getTransform(), base2 = [m.a, m.b, m.c, m.d, m.e, m.f];
     const stroke = K.drawStrokeText;
     const tx = ox + mx, ty = oy + my;
-    stroke(c, base, { x: tx, y: ty, text: msg, size: g, rot: 0, mirror: false, h: "left", v: "center", pen: g * d.pen, italic: false, dy: 0 }, ink, cpx);
-    if (hint) stroke(c, base, { x: tx, y: ty + g * 1.6, text: hint, size: gh, rot: 0, mirror: false, h: "left", v: "center", pen: gh * d.pen, italic: false, dy: 0 }, ink, cpx);
+    stroke(c, base2, { x: tx, y: ty, text: msg, size: g, rot: 0, mirror: false, h: "left", v: "center", pen: g * d.pen, italic: false, dy: 0 }, ink, cpx);
+    if (hint) stroke(c, base2, { x: tx, y: ty + g * 1.6, text: hint, size: gh, rot: 0, mirror: false, h: "left", v: "center", pen: gh * d.pen, italic: false, dy: 0 }, ink, cpx);
     c.restore();
   }
 
@@ -56716,10 +57235,10 @@ Press <esc> to cancel all; double-click to finish`;
         if (router.anchored.length) ctx.toast(router.anchored.length === 1 ? "1 selected arc cannot move because both ends are fixed." : `${router.anchored.length} selected arcs cannot move because both ends are fixed.`);
       }
     }
-    const base = /* @__PURE__ */ new Map();
+    const base2 = /* @__PURE__ */ new Map();
     const keep = (id) => {
       const it = doc.items.get(id);
-      if (it && !base.has(id)) base.set(id, clone(it.node));
+      if (it && !base2.has(id)) base2.set(id, clone(it.node));
     };
     for (const id of targets.keys()) keep(id);
     for (const id of rigid) {
@@ -56732,7 +57251,7 @@ Press <esc> to cancel all; double-click to finish`;
       for (const id of router.rigidVias) keep(id);
       for (const id of router.bridges) keep(id);
     }
-    const moving = new Set(base.keys());
+    const moving = new Set(base2.keys());
     let constraints = null;
     const validationScope = new Set(moving);
     if (boardHasConstraints(ctx)) {
@@ -56772,13 +57291,13 @@ Press <esc> to cancel all; double-click to finish`;
       const session = new BoardConstraintBlockSession();
       if (seeds.length && session.build(board, seeds)) {
         live.block = session;
-        for (const [id, n2] of base) live.own(id, n2);
+        for (const [id, n2] of base2) live.own(id, n2);
         constraints = { live, anchors, translated };
       }
       for (const id of constraintCoMembers(board, moving)) validationScope.add(id);
     }
     const validation = captureBaseline(doc, validationScope);
-    S.blockDrag = { keyboard: !pressInFlight, origins, targets, rigid, deps, base, moving, grab: grab.h.p.slice(), applied: [0, 0], ctrl: false, router, validation, constraints, constraintWarned: false, freePads, solverLit: /* @__PURE__ */ new Set() };
+    S.blockDrag = { keyboard: !pressInFlight, origins, targets, rigid, deps, base: base2, moving, grab: grab.h.p.slice(), applied: [0, 0], ctrl: false, router, validation, constraints, constraintWarned: false, freePads, solverLit: /* @__PURE__ */ new Set() };
     ctx.requestRender();
     return "start";
   }
@@ -57537,7 +58056,7 @@ Press <esc> to cancel all; double-click to finish`;
     footprintNode: () => footprintNode,
     inductorFootprint: () => inductorFootprint,
     isMwTool: () => isMwTool,
-    kiRound: () => kiRound,
+    kiRound: () => kiRound2,
     microwaveFootprint: () => microwaveFootprint,
     mwActivate: () => mwActivate,
     mwCancel: () => mwCancel,
@@ -57556,15 +58075,15 @@ Press <esc> to cancel all; double-click to finish`;
     stringFromIU: () => stringFromIU,
     valueFromString: () => valueFromString
   });
-  var IU_PER_MM2 = 1e6;
-  var kiRound = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
-  var mm5 = (iu8) => r6(iu8 / IU_PER_MM2);
+  var IU_PER_MM3 = 1e6;
+  var kiRound2 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  var mm5 = (iu8) => r6(iu8 / IU_PER_MM3);
   var userUnits = () => {
     const u = sizeUnits();
     return u === "mil" || u === "in" ? u : "mm";
   };
   function stringFromIU(iu8, units2 = userUnits()) {
-    return stringFromValue(iu8 / IU_PER_MM2, units2, "pcb", false);
+    return stringFromValue(iu8 / IU_PER_MM3, units2, "pcb", false);
   }
   function valueFromString(text2, units2 = userUnits()) {
     const buf = String(text2).trim().replace(/,/g, ".");
@@ -57584,7 +58103,7 @@ Press <esc> to cancel all; double-click to finish`;
       v *= 1.37;
     }
     const per = u === "um" ? 1e3 : u === "cm" ? 1e7 : u === "mil" ? 25400 : u === "in" ? 254e5 : 1e6;
-    return kiRound(v * per);
+    return kiRound2(v * per);
   }
   function toDouble2(s) {
     return /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? parseFloat(s) : null;
@@ -57609,7 +58128,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (a === 180) return [-x, -y];
     if (a === 270) return [-y, x];
     const s = angleSin(a), c = angleCos(a);
-    return [kiRound(y * s + x * c), kiRound(y * c - x * s)];
+    return [kiRound2(y * s + x * c), kiRound2(y * c - x * s)];
   }
   var uuid = () => K.newUuid();
   var effects = (size, thick) => ["effects", ["font", ["size", r6(size), r6(size)], ["thickness", r6(thick)]]];
@@ -57634,8 +58153,8 @@ Press <esc> to cancel all; double-click to finish`;
     const userY = y;
     let refSize = silk.size, refThick = silk.thick, valSize = fab.size, valThick = fab.thick;
     if (f5.textSize > 0) {
-      refSize = valSize = f5.textSize / IU_PER_MM2;
-      refThick = valThick = Math.trunc(f5.textSize / 5) / IU_PER_MM2;
+      refSize = valSize = f5.textSize / IU_PER_MM3;
+      refThick = valThick = Math.trunc(f5.textSize / 5) / IU_PER_MM3;
     }
     const [px, py] = f5.pos;
     const ref = f5.refPos ? [mm5(f5.refPos[0] - px), mm5(f5.refPos[1] - py)] : [0, r6(refY)];
@@ -57719,7 +58238,7 @@ Press <esc> to cancel all; double-click to finish`;
       const m = /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(s || "");
       return m ? parseFloat(m[0]) : 0;
     };
-    let unitconv = IU_PER_MM2, sx = 1, sy = 1;
+    let unitconv = IU_PER_MM3, sx = 1, sy = 1;
     const edges = [];
     for (let i = 0; i < lines.length; i++) {
       const first = tok(lines[i], " =\n\r"), p1 = first[0];
@@ -57727,7 +58246,7 @@ Press <esc> to cancel all; double-click to finish`;
       const p2 = tok(rest, " 	\n\r")[0];
       if (ncase(p1, "Unit", 4)) {
         if (ncase(p2, "inch", 4)) unitconv = 254e5;
-        if (ncase(p2, "mm", 2)) unitconv = IU_PER_MM2;
+        if (ncase(p2, "mm", 2)) unitconv = IU_PER_MM3;
       }
       if (ncase(p1, "$ENDCOORD", 8)) break;
       let line3 = p1;
@@ -57745,7 +58264,7 @@ Press <esc> to cancel all; double-click to finish`;
     return { edges, scaleX: sx * unitconv, scaleY: sy * unitconv };
   }
   function polygonFootprint(edges, scaleX, scaleY, type, trackWidth) {
-    const sizeX = kiRound(scaleX), sizeY = kiRound(scaleY);
+    const sizeX = kiRound2(scaleX), sizeY = kiRound2(scaleY);
     if (sizeX === 0 || sizeY === 0) return { error: "Shape has a null size." };
     if (!edges.length) return { error: "Shape has no points." };
     const pads = [];
@@ -57756,7 +58275,7 @@ Press <esc> to cancel all; double-click to finish`;
     const poly = [[offX, 0]];
     let last = [0, 0];
     for (const [x, y] of edges) {
-      last = [kiRound(x * scaleX) + offX, -kiRound(y * scaleY)];
+      last = [kiRound2(x * scaleX) + offX, -kiRound2(y * scaleY)];
       poly.push(last);
     }
     if (last[1] !== 0) poly.push([last[0], 0]);
@@ -57770,7 +58289,7 @@ Press <esc> to cancel all; double-click to finish`;
     const relError = e / r;
     let arcIncrement = 180 / Math.PI * Math.acos(1 - relError) * 2;
     arcIncrement = 360 / MIN_SEGCOUNT_FOR_CIRCLE2 < arcIncrement || isNaN(arcIncrement) ? 360 / MIN_SEGCOUNT_FOR_CIRCLE2 : arcIncrement;
-    const segCount3 = kiRound(Math.abs(deg3) / arcIncrement);
+    const segCount3 = kiRound2(Math.abs(deg3) / arcIncrement);
     return Math.max(segCount3, 2);
   }
   function genArc(buf, start, center2, deg3) {
@@ -57780,7 +58299,7 @@ Press <esc> to cancel all; double-click to finish`;
     const inc = deg3 * (Math.PI / 180) / segCount3;
     for (let ii = 1; ii <= segCount3; ii++) {
       const rot3 = inc * ii, c = Math.cos(rot3), s = Math.sin(rot3);
-      buf.push([center2[0] + kiRound(fx * c + fy * s), center2[1] + kiRound(fy * c - fx * s)]);
+      buf.push([center2[0] + kiRound2(fx * c + fy * s), center2[1] + kiRound2(fy * c - fx * s)]);
     }
   }
   function edaAngleOf(x, y) {
@@ -57811,7 +58330,7 @@ Press <esc> to cancel all; double-click to finish`;
       segmLen = sizeX - radius * 2;
       fullLen = 2 * stubsLen;
       fullLen += segmLen * segmCount;
-      fullLen += kiRound((segmCount + 2) * Math.PI * ADJUST_SIZE * radius);
+      fullLen += kiRound2((segmCount + 2) * Math.PI * ADJUST_SIZE * radius);
       fullLen += segmLen - 2 * radius;
       if (fullLen >= length) break;
       if (fullLen <= prevLen) return "TOO_LONG";
@@ -57861,7 +58380,7 @@ Press <esc> to cancel all; double-click to finish`;
     const lines = [];
     for (let jj = 1; jj < corners2.length; jj++) lines.push({ a: corners2[jj - 1], b: corners2[jj], w: width });
     const mid = [Math.trunc((start[0] + end[0]) / 2), Math.trunc((start[1] + end[1]) / 2)];
-    const refH = kiRound(style("F.SilkS").size * IU_PER_MM2), valH = kiRound(style("F.Fab").size * IU_PER_MM2);
+    const refH = kiRound2(style("F.SilkS").size * IU_PER_MM3), valH = kiRound2(style("F.Fab").size * IU_PER_MM3);
     return {
       fpid: "mw_inductor",
       value,
@@ -57879,7 +58398,7 @@ Press <esc> to cancel all; double-click to finish`;
   var MW_TOOLS = { mwgap: "gap", mwstub: "stub", mwstubarc: "stubarc", mwshape: "shape" };
   var isMwTool = (t) => !!t && (t in MW_TOOLS || t === "mwline");
   var MW = { carry: null, ghost: null, ghostKey: "", line: null, busy: false, gen: 0 };
-  var trackWidthIU = (ctx) => kiRound(sizesOf(ctx).currentTrackWidth() * IU_PER_MM2);
+  var trackWidthIU = (ctx) => kiRound2(sizesOf(ctx).currentTrackWidth() * IU_PER_MM3);
   var createTitle = "Create Microwave Footprint";
   function textEntry(caption, value, done, filter) {
     return openForm({
@@ -57987,7 +58506,7 @@ Press <esc> to cancel all; double-click to finish`;
     });
   }
   function createInductorBetween(ctx, a, b, after2) {
-    const start = [kiRound(a[0] * IU_PER_MM2), kiRound(a[1] * IU_PER_MM2)], end = [kiRound(b[0] * IU_PER_MM2), kiRound(b[1] * IU_PER_MM2)];
+    const start = [kiRound2(a[0] * IU_PER_MM3), kiRound2(a[1] * IU_PER_MM3)], end = [kiRound2(b[0] * IU_PER_MM3), kiRound2(b[1] * IU_PER_MM3)];
     const width = trackWidthIU(ctx);
     const minLen = Math.trunc(Math.hypot(end[0] - start[0], end[1] - start[1]));
     textEntry("Length of track:", stringFromIU(minLen), (text2) => {
@@ -58299,13 +58818,13 @@ Press <esc> to cancel all; double-click to finish`;
     c.lineWidth = cpx;
     c.lineCap = "round";
     c.lineJoin = "round";
-    const base = color(layer);
+    const base2 = color(layer);
     const entered = enteredGroupIds(doc);
     const ro = entered ? appGlobal(() => editorState().renderOpts || null, null) : null;
     const outsideOp = !entered ? 1 : ro && typeof ro.outsideGroupOpacity === "number" ? ro.outsideGroupOpacity : ro && ro.objects && ro.objects.opacity && typeof ro.objects.opacity.outsideGroup === "number" ? ro.objects.opacity.outsideGroup : 1;
     for (const o of list) {
       c.globalAlpha = entered && !entered.has(o.id) && !sel.has(o.id) ? outsideOp : 1;
-      let col = o.npth ? npthColor() : base;
+      let col = o.npth ? npthColor() : base2;
       const lit = !!hl && (hl.has(o.id) || o.padIndex !== void 0 && hl.has(o.id + "#" + o.padIndex));
       if (sel.has(o.id)) col = KC.selectedColor(col);
       else if (hl) col = lit ? KC.highlightColor(col, true) : KC.darkened(col, 1 - KC.HL_FACTOR);
@@ -58568,7 +59087,7 @@ Press <esc> to cancel all; double-click to finish`;
     } catch (e) {
       return;
     }
-    const m = c.getTransform ? c.getTransform() : null, base = m ? [m.a, m.b, m.c, m.d, m.e, m.f] : null;
+    const m = c.getTransform ? c.getTransform() : null, base2 = m ? [m.a, m.b, m.c, m.d, m.e, m.f] : null;
     for (const g of item.geom || []) {
       if (g.t === "line") {
         c.lineWidth = Math.max(g.w || 0, px);
@@ -58579,15 +59098,15 @@ Press <esc> to cancel all; double-click to finish`;
       } else if (g.t === "poly" && g.pts) {
         c.lineWidth = Math.max(g.w || 0, px);
         polyline2(c, g.pts, !!g.close);
-      } else if (g.t === "text" && base && K.drawTextStroke) {
+      } else if (g.t === "text" && base2 && K.drawTextStroke) {
         c.save();
         K.drawTextStroke(
           c,
           g,
           px,
           c.strokeStyle,
-          base,
-          base[0] < 0
+          base2,
+          base2[0] < 0
           /* the flipped board view */
         );
         c.restore();
@@ -59088,12 +59607,12 @@ Press <esc> to cancel all; double-click to finish`;
         rv = 1;
       } else break;
     }
-    let base = "";
+    let base2 = "";
     if (rv !== 0 && count >= 1) {
-      base = name.slice(0, name.length - count);
-      comp = base + comp + name.slice(name.length - count + 1);
+      base2 = name.slice(0, name.length - count);
+      comp = base2 + comp + name.slice(name.length - count + 1);
     }
-    return { rv, complement: rv ? comp : "", base };
+    return { rv, complement: rv ? comp : "", base: base2 };
   }
   function dpNetPair(doc, net) {
     const name = net && net.name ? net.name : net && net.code > 0 ? netTable(doc).byCode.get(net.code) || "" : "";
@@ -60208,16 +60727,16 @@ Press <esc> to cancel all; double-click to finish`;
       const n2 = druValue(tok);
       if (n2 !== null) return { k: "lit", v: { t: "n", v: n2 } };
       if (tok.toLowerCase() === "null" && peek() !== "(") return { k: "lit", v: { t: "null" } };
-      const parts = tok.split("."), field2 = parts[parts.length - 1], base = parts.length > 1 ? parts[0] : "";
+      const parts = tok.split("."), field2 = parts[parts.length - 1], base2 = parts.length > 1 ? parts[0] : "";
       const bad = () => new Error(`Unrecognized item '${tok}'`);
-      if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(field2) || parts.length > 1 && !["A", "B", "AB", "L"].includes(base)) throw bad();
+      if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(field2) || parts.length > 1 && !["A", "B", "AB", "L"].includes(base2)) throw bad();
       const navs = parts.slice(1, -1);
-      if (navs.some((x) => x.toLowerCase() !== "parent") || navs.length && base !== "A" && base !== "B") throw bad();
+      if (navs.some((x) => x.toLowerCase() !== "parent") || navs.length && base2 !== "A" && base2 !== "B") throw bad();
       const nav = navs.length;
-      const m = [tok, base, field2];
-      const who = base === "AB" ? "A" : base === "L" ? null : base || null;
+      const m = [tok, base2, field2];
+      const who = base2 === "AB" ? "A" : base2 === "L" ? null : base2 || null;
       if (peek() === "(") {
-        if (base === "L") throw bad();
+        if (base2 === "L") throw bad();
         eat("(");
         const args = [];
         if (peek() !== ")") {
@@ -60239,11 +60758,11 @@ Press <esc> to cancel all; double-click to finish`;
         void FUNCS;
         return { k: "call", who, nav, fn, args };
       }
-      if (base === "L") {
+      if (base2 === "L") {
         if (field2.toLowerCase() !== "layer") throw bad();
         return { k: "prop", who: "L", nav: 0, name: "Layer" };
       }
-      if (!who || base === "AB") throw bad();
+      if (!who || base2 === "AB") throw bad();
       if (!isKnownProp(m[2])) throw new Error(`Unrecognized property '${m[2]}'`);
       return { k: "prop", who, nav, name: m[2] };
     };
@@ -65415,13 +65934,13 @@ Press <esc> to cancel all; double-click to finish`;
       const classes = ns.classes.filter((c) => !!c && !!c.name);
       const dc = classes.find((c) => c.name === "Default");
       const num15 = (v) => typeof v === "number";
-      const base = { clearance: dc && num15(dc.clearance) ? dc.clearance : s.clearance, track_width: dc && num15(dc.track_width) ? dc.track_width : s.trackWidth, via_diameter: dc && num15(dc.via_diameter) ? dc.via_diameter : s.viaDiameter, via_drill: dc && num15(dc.via_drill) ? dc.via_drill : s.viaDrill };
+      const base2 = { clearance: dc && num15(dc.clearance) ? dc.clearance : s.clearance, track_width: dc && num15(dc.track_width) ? dc.track_width : s.trackWidth, via_diameter: dc && num15(dc.via_diameter) ? dc.via_diameter : s.viaDiameter, via_drill: dc && num15(dc.via_drill) ? dc.via_drill : s.viaDrill };
       const dpGap = dc && num15(dc.diff_pair_gap) ? dc.diff_pair_gap : void 0;
       for (const c of classes) s.netclasses[c.name] = {
-        clearance: num15(c.clearance) ? c.clearance : base.clearance,
-        track_width: num15(c.track_width) ? c.track_width : base.track_width,
-        via_diameter: num15(c.via_diameter) ? c.via_diameter : base.via_diameter,
-        via_drill: num15(c.via_drill) ? c.via_drill : base.via_drill,
+        clearance: num15(c.clearance) ? c.clearance : base2.clearance,
+        track_width: num15(c.track_width) ? c.track_width : base2.track_width,
+        via_diameter: num15(c.via_diameter) ? c.via_diameter : base2.via_diameter,
+        via_drill: num15(c.via_drill) ? c.via_drill : base2.via_drill,
         ...num15(c.diff_pair_gap) ? { diff_pair_gap: c.diff_pair_gap } : num15(dpGap) ? { diff_pair_gap: dpGap } : {},
         ...typeof c.microvia_diameter === "number" ? { microvia_diameter: c.microvia_diameter } : {},
         ...typeof c.microvia_drill === "number" ? { microvia_drill: c.microvia_drill } : {}
@@ -68786,32 +69305,32 @@ Press <esc> to cancel all; double-click to finish`;
   function pointEditSnapFeasibility(live, key) {
     const drag = live && live.drag;
     if (!drag || /^[em]\d+$/.test(key)) return null;
-    return (pMm) => drag.isExactFeasible(iuOf(pMm));
+    return (c, cands) => drag.resolveCandidates(c, cands);
   }
-  function moveSnapFeasibility(live, start) {
+  function moveSnapFeasibility(live) {
     const mv2 = live && live.move;
     if (!mv2) return null;
-    return (pMm) => mv2.feasibleAt(iuOf([pMm[0] - start[0], pMm[1] - start[1]]));
+    return (c, cands) => mv2.resolveCandidates(c, cands);
   }
   function groupEditSolveFrame(live, shapeIds) {
     const board = live.begin();
     reSolveShapeClustersHoldingEdited(board, constraintShapeIds(live.ctx, shapeIds));
     live.flush(new Set(shapeIds));
   }
-  function beginMoveConstraints(ctx, ids, individually) {
+  function beginMoveConstraints(ctx, ids, individually, referenceMm = [0, 0]) {
     if (!boardHasConstraints(ctx)) return null;
     const shapes2 = constraintShapeIds(ctx, ids);
     if (!shapes2.length) return null;
     const live = new LiveConstraintEdit(ctx);
     if (!individually) {
       const s = new BoardConstraintMoveSession();
-      if (s.build(live.board, shapes2, [0, 0])) live.move = s;
+      if (s.build(live.board, shapes2, iuOf(referenceMm))) live.move = s;
     }
     return { live, shapes: shapes2 };
   }
   function moveSolveFrame(live, shapes2, moved, offset) {
     const board = live.begin();
-    const ok = live.move ? live.move.solve(iuOf(offset)).ok : reSolveShapeClustersHoldingEdited(board, shapes2);
+    const ok = live.move ? live.move.solve(((o) => [live.move.reference[0] + o[0], live.move.reference[1] + o[1]])(iuOf(offset))).ok : reSolveShapeClustersHoldingEdited(board, shapes2);
     if (ok) live.flush(moved);
     else {
       board.edits.clear();
@@ -69605,11 +70124,11 @@ Press <esc> to cancel all; double-click to finish`;
   }
   var ptsOfList = (pn) => K.kids(pn, "xy").map((x) => [K.num(x[1]), K.num(x[2])]);
   function peLocate(node, g) {
-    let base = 0, ci = 0;
+    let base2 = 0, ci = 0;
     for (const pn of peContours(node)) {
       const pts = ptsOfList(pn);
-      if (g < base + pts.length) return { contour: ci, index: g - base, base, pts, node: pn };
-      base += pts.length;
+      if (g < base2 + pts.length) return { contour: ci, index: g - base2, base: base2, pts, node: pn };
+      base2 += pts.length;
       ci++;
     }
     return null;
@@ -69936,16 +70455,16 @@ Press <esc> to cancel all; double-click to finish`;
     if (it.kind === "group") return groupEditPoints(it);
     if (it.kind === "pad") return padEditPoints(it);
     if (it.kind === "zone" || it.kind === "gr_poly") {
-      let base = 0;
+      let base2 = 0;
       const mids = [];
       for (const pn of peContours(n2)) {
         const pts = ptsOfList(pn);
-        pts.forEach((p, i) => out.push({ key: "c" + (base + i), p }));
+        pts.forEach((p, i) => out.push({ key: "c" + (base2 + i), p }));
         if (pts.length > 1) pts.forEach((p, i) => {
           const q = pts[(i + 1) % pts.length];
-          mids.push({ key: "m" + (base + i), p: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], circle: true });
+          mids.push({ key: "m" + (base2 + i), p: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], circle: true });
         });
-        base += pts.length;
+        base2 += pts.length;
       }
       out.push(...mids);
     } else if (it.kind === "gr_line") {
@@ -71553,7 +72072,7 @@ Press <esc> to cancel all; double-click to finish`;
   }
   function spreadObstacles(ctx, s, line3, skip2, extra, clr) {
     const doc = ctx.doc, key = line3.origin.netKey, layer = line3.origin.layer;
-    const base = routeObstacles(doc, s, key, layer, null, skip2).list.map((ob) => Object.assign({}, ob, { clr: clr && ob.clr > 0 ? clr(false, false, ob.clr) : ob.clr, hull: void 0, hullKey: void 0 }));
+    const base2 = routeObstacles(doc, s, key, layer, null, skip2).list.map((ob) => Object.assign({}, ob, { clr: clr && ob.clr > 0 ? clr(false, false, ob.clr) : ob.clr, hull: void 0, hullKey: void 0 }));
     for (const e of extra) {
       if (key && e.net === key) continue;
       segs(e.pts).forEach(([a, b], i) => {
@@ -71561,10 +72080,10 @@ Press <esc> to cancel all; double-click to finish`;
         const shape3 = { t: "seg", a, b, r: e.w / 2 };
         const rr = routeClearance(s, key, { kind: "track", net: e.net }, layer, doc);
         const c = clr && rr > 0 ? clr(e.processed, !!(e.spreadable && e.spreadable[i]), rr) : rr;
-        base.push({ id: null, kind: "track", net: e.net, shape: shape3, bbox: shapeBBox(shape3), clr: c });
+        base2.push({ id: null, kind: "track", net: e.net, shape: shape3, bbox: shapeBBox(shape3), clr: c });
       });
     }
-    return indexObstacles(base);
+    return indexObstacles(base2);
   }
   function nearestObstacle(O2, path, r) {
     const hits2 = pathHits(O2, path, r);
@@ -72768,7 +73287,7 @@ Press <esc> to cancel all; double-click to finish`;
   function textNextToCursor(c, e, q, strs, px, colour) {
     void colour;
     const stroke = K.drawStrokeText;
-    const m = c.getTransform(), base = [m.a, m.b, m.c, m.d, m.e, m.f], flipped = m.a < 0;
+    const m = c.getTransform(), base2 = [m.a, m.b, m.c, m.d, m.e, m.f], flipped = m.a < 0;
     const dims = previewTextDims(), size = dims.height * px, pen = size * dims.stroke, pitch = size * dims.pitch, shadowW = size * dims.shadow;
     c.save();
     c.globalAlpha = 1;
@@ -72789,7 +73308,7 @@ Press <esc> to cancel all; double-click to finish`;
       const color4 = shadow ? "#000000" : auxItemsColor();
       for (const str15 of strs) {
         y += pitch;
-        stroke(c, base, { x, y, text: str15, size, rot: 0, mirror: flipped, h, v: "center", pen: shadow ? pen + 2 * shadowW : pen, italic: false, dy: 0 }, color4, px);
+        stroke(c, base2, { x, y, text: str15, size, rot: 0, mirror: flipped, h, v: "center", pen: shadow ? pen + 2 * shadowW : pen, italic: false, dy: 0 }, color4, px);
       }
     }
     c.restore();
@@ -72940,7 +73459,7 @@ Press <esc> to cancel all; double-click to finish`;
   var NM = 1e6;
   var toNm = (p) => [Math.round(p[0] * NM), Math.round(p[1] * NM)];
   var fromNm2 = (p) => [p[0] / NM, p[1] / NM];
-  var kiRound2 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  var kiRound3 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
   var crossZ = (ax, ay, bx, by) => ax * by - ay * bx;
   var NO_ARC = Object.freeze({ valid: false });
   function arcOnChord(s, e, side, centerT, radius) {
@@ -72950,7 +73469,7 @@ Press <esc> to cancel all; double-click to finish`;
     const height = side * centerT <= 0 ? half2 * half2 / (radius + off) : radius + off;
     const mx = m[0] + n2[0] * side * height, my = m[1] + n2[1] * side * height;
     if (!isFinite(mx) || !isFinite(my) || Math.abs(mx) > 2147483646 || Math.abs(my) > 2147483646) return NO_ARC;
-    const mid = [kiRound2(mx), kiRound2(my)];
+    const mid = [kiRound3(mx), kiRound3(my)];
     if (crossZ(cx, cy, mid[0] - s[0], mid[1] - s[1]) === 0) return NO_ARC;
     return { valid: true, start: s.slice(), end: e.slice(), mid, center: [m[0] + n2[0] * centerT, m[1] + n2[1] * centerT], radius };
   }
@@ -72959,7 +73478,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (len3 <= 0) return cur.slice();
     const n2 = [-cy / len3, cx / len3], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
     const t = (cur[0] - m[0]) * n2[0] + (cur[1] - m[1]) * n2[1];
-    return [kiRound2(m[0] + n2[0] * t), kiRound2(m[1] + n2[1] * t)];
+    return [kiRound3(m[0] + n2[0] * t), kiRound3(m[1] + n2[1] * t)];
   }
   function arcThroughPoints(s, on, e) {
     const b = [e[0] - s[0], e[1] - s[1]], c = [on[0] - s[0], on[1] - s[1]], d = crossZ(b[0], b[1], c[0], c[1]);
@@ -73101,7 +73620,7 @@ Press <esc> to cancel all; double-click to finish`;
       this.sol = sol;
       const c = sol.center;
       const s = [sol.start[0] - c[0], sol.start[1] - c[1]], e = [sol.end[0] - c[0], sol.end[1] - c[1]], m = [sol.mid[0] - c[0], sol.mid[1] - c[1]];
-      this.origin = [kiRound2(c[0]), kiRound2(c[1])];
+      this.origin = [kiRound3(c[0]), kiRound3(c[1])];
       this.radius = sol.radius;
       this.sa = norm3605(degOf(s));
       this.ea = norm3605(degOf(e));
@@ -73121,7 +73640,7 @@ Press <esc> to cancel all; double-click to finish`;
       this.dir = v;
       if (this.snap) {
         const d = Math.SQRT1_2, units2 = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]];
-        const oct = (kiRound2(degOf(v) / 45) % 8 + 8) % 8;
+        const oct = (kiRound3(degOf(v) / 45) % 8 + 8) % 8;
         this.dir = [units2[oct][0] * len3, units2[oct][1] * len3];
       }
       return true;
@@ -73176,12 +73695,12 @@ Press <esc> to cancel all; double-click to finish`;
     startRadiusEnd() {
       if (this.usesExact()) return this.pts[0];
       const r = Math.trunc(this.radius), a = this.sa * Math.PI / 180;
-      return [this.origin[0] + kiRound2(r * Math.cos(a)), this.origin[1] + kiRound2(r * Math.sin(a))];
+      return [this.origin[0] + kiRound3(r * Math.cos(a)), this.origin[1] + kiRound3(r * Math.sin(a))];
     }
     endRadiusEnd() {
       if (this.usesExact()) return this.sol.valid ? this.sol.end : this.pts[0];
       const r = Math.trunc(this.radius), a = this.ea * Math.PI / 180;
-      return [this.origin[0] + kiRound2(r * Math.cos(a)), this.origin[1] + kiRound2(r * Math.sin(a))];
+      return [this.origin[0] + kiRound3(r * Math.cos(a)), this.origin[1] + kiRound3(r * Math.sin(a))];
     }
     startAngle() {
       let a = this.sa;
@@ -73204,7 +73723,7 @@ Press <esc> to cancel all; double-click to finish`;
       const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
       this.radius = Math.hypot(v[0], v[1]);
       this.sa = degOf(v);
-      if (this.snap) this.sa = 45 * kiRound2(this.sa / 45);
+      if (this.snap) this.sa = 45 * kiRound3(this.sa / 45);
       while (this.sa < 0) this.sa += 360;
       this.ea = this.sa;
       return this.radius !== 0;
@@ -73212,7 +73731,7 @@ Press <esc> to cancel all; double-click to finish`;
     setEnd(p) {
       const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
       this.ea = degOf(v);
-      if (this.snap) this.ea = 45 * kiRound2(this.ea / 45);
+      if (this.snap) this.ea = 45 * kiRound3(this.ea / 45);
       while (this.ea < 0) this.ea += 360;
       if (!this.locked) {
         let ccw = this.ea - this.sa;
@@ -73234,7 +73753,7 @@ Press <esc> to cancel all; double-click to finish`;
       let sweep = Math.atan2(e[1] - c[1], e[0] - c[0]) - a0;
       while (sweep <= 0) sweep += 2 * Math.PI;
       const r = Math.hypot(s[0] - c[0], s[1] - c[1]), am = a0 + sweep / 2;
-      return { start: s, mid: [kiRound2(c[0] + r * Math.cos(am)), kiRound2(c[1] + r * Math.sin(am))], end: e, center: c };
+      return { start: s, mid: [kiRound3(c[0] + r * Math.cos(am)), kiRound3(c[1] + r * Math.sin(am))], end: e, center: c };
     }
   };
   var canvasCurves = () => globalThis.KiCadCanvas;
@@ -73271,7 +73790,7 @@ Press <esc> to cancel all; double-click to finish`;
     let t = L ? ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / L : 0;
     t = Math.max(0, Math.min(1, t));
     const q = [a[0] + v[0] * t, a[1] + v[1] * t];
-    return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), q: [kiRound2(q[0]), kiRound2(q[1])] };
+    return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), q: [kiRound3(q[0]), kiRound3(q[1])] };
   }
   function polylineSeedAt(vs, closed, p, tol) {
     const n2 = vs.length;
@@ -73328,7 +73847,7 @@ Press <esc> to cancel all; double-click to finish`;
       const a = geo.arcFrom3(fromNm2(sh.start), fromNm2(sh.mid), fromNm2(sh.end));
       if (!a) return null;
       const c = sh.center, ang = Math.atan2(p[1] - c[1], p[0] - c[0]), r = a.r * NM;
-      const q = [kiRound2(c[0] + r * Math.cos(ang)), kiRound2(c[1] + r * Math.sin(ang))];
+      const q = [kiRound3(c[0] + r * Math.cos(ang)), kiRound3(c[1] + r * Math.sin(ang))];
       if (!arcContainsAngle(a, ang) || Math.hypot(q[0] - p[0], q[1] - p[1]) > tol) return null;
       const ax = unitOf(perp4(vsubA(q, c)));
       return ax ? { start: q, dir: ax, axis: true } : null;
@@ -73380,7 +73899,7 @@ Press <esc> to cancel all; double-click to finish`;
     return null;
   }
   function findTangentSeed(ctx, pos) {
-    const tol = kiRound2(5 / Math.max(1e-9, ctx.pxPerMm || 1) * NM), layer = S.gfxLayer;
+    const tol = kiRound3(5 / Math.max(1e-9, ctx.pxPerMm || 1) * NM), layer = S.gfxLayer;
     for (const it of ctx.doc.items.values()) {
       if (!/^gr_(line|arc|curve|poly)$/.test(it.kind)) continue;
       const l = K.kid(it.node, "layer");
@@ -73750,7 +74269,7 @@ Press <esc> to cancel all; double-click to finish`;
       ny = Math.sqrt(len3 * len3 * v[1] * v[1] / l2);
     }
     const sg = Math.sign(len3);
-    return [(v[0] < 0 ? -kiRound2(nx) : kiRound2(nx)) * sg, (v[1] < 0 ? -kiRound2(ny) : kiRound2(ny)) * sg];
+    return [(v[0] < 0 ? -kiRound3(nx) : kiRound3(nx)) * sg, (v[1] < 0 ? -kiRound3(ny) : kiRound3(ny)) * sg];
   };
   function kiRotate(v, deg3) {
     const a = norm360(deg3);
@@ -73759,10 +74278,10 @@ Press <esc> to cancel all; double-click to finish`;
     if (a === 180) return [-v[0], -v[1]];
     if (a === 270) return [-v[1], v[0]];
     const s = Math.sin(a * Math.PI / 180), c = Math.cos(a * Math.PI / 180);
-    return [kiRound2(v[1] * s + v[0] * c), kiRound2(v[1] * c - v[0] * s)];
+    return [kiRound3(v[1] * s + v[0] * c), kiRound3(v[1] * c - v[0] * s)];
   }
   var kiAngle = (v) => v[0] === 0 && v[1] === 0 ? 0 : Math.atan2(v[1], v[0]) * 180 / Math.PI;
-  var div2 = (v) => [kiRound2(v[0] / 2), kiRound2(v[1] / 2)];
+  var div2 = (v) => [kiRound3(v[0] / 2), kiRound3(v[1] / 2)];
   var ksub = (a, b) => [a[0] - b[0], a[1] - b[1]];
   var kadd = (a, b) => [a[0] + b[0], a[1] + b[1]];
   function dimRead(node) {
@@ -73814,9 +74333,9 @@ Press <esc> to cancel all; double-click to finish`;
   }
   function dimPen(m) {
     let pen = m.textThick;
-    if (pen <= 1) pen = m.bold ? kiRound2(m.textW / 5) : kiRound2(m.textW / 8);
-    else if (m.bold) pen = kiRound2(pen * 1.6);
-    return Math.min(pen, kiRound2(Math.min(Math.abs(m.textW), Math.abs(m.textH)) * 0.25));
+    if (pen <= 1) pen = m.bold ? kiRound3(m.textW / 5) : kiRound3(m.textW / 8);
+    else if (m.bold) pen = kiRound3(pen * 1.6);
+    return Math.min(pen, kiRound3(Math.min(Math.abs(m.textW), Math.abs(m.textH)) * 0.25));
   }
   var dimUnits = (m) => m.unitsMode < 3 ? DIM_UNIT_NAMES[m.unitsMode] : sizeUnits() === "mil" ? "mil" : sizeUnits() === "in" ? "in" : "mm";
   function dimValueString(m, nm5) {
@@ -73848,7 +74367,7 @@ Press <esc> to cancel all; double-click to finish`;
       let measured, cs, ce;
       if (m.type === "aligned") {
         const d = ksub(e, s);
-        measured = kiRound2(Math.hypot(d[0], d[1]));
+        measured = kiRound3(Math.hypot(d[0], d[1]));
         const ext = m.height > 0 ? [-d[1], d[0]] : [d[1], -d[0]];
         const off = kiResize(ext, m.height);
         const dist4 = [Math.sign(m.height) * off[0], Math.sign(m.height) * off[1]];
@@ -73880,7 +74399,7 @@ Press <esc> to cancel all; double-click to finish`;
       m.text = dimBaseText(m, measured);
     } else if (m.type === "radial") {
       const d = ksub(e, s);
-      m.measured = kiRound2(Math.hypot(d[0], d[1]));
+      m.measured = kiRound3(Math.hypot(d[0], d[1]));
       if (m.keepAligned) {
         let a = norm360(360 - kiAngle(ksub(m.textPos, dimKnee(m))));
         if (a > 90 && a <= 270) a -= 180;
@@ -73907,7 +74426,7 @@ Press <esc> to cancel all; double-click to finish`;
       const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
       if (!L) return a.slice();
       const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L;
-      return t <= 0 ? a.slice() : t >= 1 ? b.slice() : [kiRound2(a[0] + t * dx), kiRound2(a[1] + t * dy)];
+      return t <= 0 ? a.slice() : t >= 1 ? b.slice() : [kiRound3(a[0] + t * dx), kiRound3(a[1] + t * dy)];
     };
     const proj = near4(old.cs, old.ce, T);
     let pos;
@@ -73921,7 +74440,7 @@ Press <esc> to cancel all; double-click to finish`;
       const L = Math.hypot(old.ce[0] - old.cs[0], old.ce[1] - old.cs[1]);
       const ratio = Math.hypot(proj[0] - old.cs[0], proj[1] - old.cs[1]) / L;
       const normal = kiRotate(ksub(T, proj), rotation);
-      pos = [kiRound2(ncs[0] + (nce[0] - ncs[0]) * ratio + normal[0]), kiRound2(ncs[1] + (nce[1] - ncs[1]) * ratio + normal[1])];
+      pos = [kiRound3(ncs[0] + (nce[0] - ncs[0]) * ratio + normal[0]), kiRound3(ncs[1] + (nce[1] - ncs[1]) * ratio + normal[1])];
     }
     if (m.hJustify === "left" || m.hJustify === "right") {
       const side = (a, b, p) => {
@@ -73999,12 +74518,12 @@ Press <esc> to cancel all; double-click to finish`;
       const old = { cs: m.crossbarStart, ce: m.crossbarEnd, textPos: m.textPos.slice() };
       if (key === "cbstart" || key === "cbend") {
         if (type === "aligned") {
-          const base = key === "cbstart" ? m.start : m.end, d = ksub(m.end, m.start), L = Math.hypot(d[0], d[1]);
+          const base2 = key === "cbstart" ? m.start : m.end, d = ksub(m.end, m.start), L = Math.hypot(d[0], d[1]);
           if (!L) return clone(orig);
           const q = N2(p), n2 = [-d[1] / L, d[0] / L];
-          const t = (q[0] - base[0]) * n2[0] + (q[1] - base[1]) * n2[1];
-          const fl = [kiRound2(n2[0] * t), kiRound2(n2[1] * t)];
-          m.height = crossZ(fl[0], fl[1], d[0], d[1]) > 0 ? -kiRound2(Math.hypot(fl[0], fl[1])) : kiRound2(Math.hypot(fl[0], fl[1]));
+          const t = (q[0] - base2[0]) * n2[0] + (q[1] - base2[1]) * n2[1];
+          const fl = [kiRound3(n2[0] * t), kiRound3(n2[1] * t)];
+          m.height = crossZ(fl[0], fl[1], d[0], d[1]) > 0 ? -kiRound3(Math.hypot(fl[0], fl[1])) : kiRound3(Math.hypot(fl[0], fl[1]));
         } else {
           const c = N2(p), s = m.start, e = m.end;
           const x0 = Math.min(s[0], e[0]), x1 = Math.max(s[0], e[0]), y0 = Math.min(s[1], e[1]), y1 = Math.max(s[1], e[1]);
@@ -74043,8 +74562,8 @@ Press <esc> to cancel all; double-click to finish`;
       } else if (key === "knee") {
         const k0 = dimKnee(m), q = N2(raw || p), d = ksub(m.start, m.end), L2 = d[0] * d[0] + d[1] * d[1];
         if (!L2) return clone(orig);
-        const t = ((q[0] - m.end[0]) * d[0] + (q[1] - m.end[1]) * d[1]) / L2, kp = [kiRound2(m.end[0] + d[0] * t), kiRound2(m.end[1] + d[1] * t)];
-        m.leaderLength = kiRound2(Math.hypot(kp[0] - m.end[0], kp[1] - m.end[1]));
+        const t = ((q[0] - m.end[0]) * d[0] + (q[1] - m.end[1]) * d[1]) / L2, kp = [kiRound3(m.end[0] + d[0] * t), kiRound3(m.end[1] + d[1] * t)];
+        m.leaderLength = kiRound3(Math.hypot(kp[0] - m.end[0], kp[1] - m.end[1]));
         const k1 = dimKnee(m);
         m.textPos = kadd(m.textPos, ksub(k1, k0));
       } else if (key === "text") m.textPos = N2(angle45From(fromNm2(dimKnee(m)), raw || p, grid));
@@ -75520,12 +76039,12 @@ Press <esc> to cancel all; double-click to finish`;
       if (!first) return out;
       const p0 = anchorOf(first), t0 = arrayTransform(o, 0, p0);
       roots.slice(0, N2).forEach((it, i) => {
-        const base = i === 0 ? p0 : [p0[0] + t0.offset[0], p0[1] + t0.offset[1]];
-        const pos = anchorOf(it), t = i === 0 ? t0 : arrayTransform(o, i, base), d = [base[0] - pos[0], base[1] - pos[1]];
+        const base2 = i === 0 ? p0 : [p0[0] + t0.offset[0], p0[1] + t0.offset[1]];
+        const pos = anchorOf(it), t = i === 0 ? t0 : arrayTransform(o, i, base2), d = [base2[0] - pos[0], base2[1] - pos[1]];
         if (!t.offset[0] && !t.offset[1] && !t.rot && !d[0] && !d[1]) return;
         moveRoot(it, (n2) => {
           translateNode(n2, d[0], d[1]);
-          arrayApply(n2, t, base);
+          arrayApply(n2, t, base2);
         });
       });
       out.ids = roots.map((it) => it.id);
@@ -79655,14 +80174,14 @@ Press <esc> to cancel all; double-click to finish`;
     const hierarchy = (list) => {
       const taken = new Set(list), out = [], add5 = /* @__PURE__ */ new Set();
       for (const id of list) {
-        const h = id.indexOf("#"), fi = id.indexOf("@field:"), base = h > 0 ? id.slice(0, h) : fi > 0 ? id.slice(0, fi) : id;
-        if (entered && !withinEnteredGroup(doc, [base]).length) continue;
-        const top = topParentOf(doc, base);
+        const h = id.indexOf("#"), fi = id.indexOf("@field:"), base2 = h > 0 ? id.slice(0, h) : fi > 0 ? id.slice(0, fi) : id;
+        if (entered && !withinEnteredGroup(doc, [base2]).length) continue;
+        const top = topParentOf(doc, base2);
         if (top) {
           add5.add(top.id);
           continue;
         }
-        if (base !== id && taken.has(base)) continue;
+        if (base2 !== id && taken.has(base2)) continue;
         out.push(id);
       }
       for (const g of add5) for (const id of expandGroups(doc, [g])) if (!out.includes(id)) out.push(id);
@@ -81050,16 +81569,16 @@ Press <esc> to cancel all; double-click to finish`;
       if (!s) taken.set(z2.layer, s = /* @__PURE__ */ new Set());
       s.add(z2.priority);
     }
-    let cur = null, base = MAGIC_TEARDROP_ZONE_ID;
+    let cur = null, base2 = MAGIC_TEARDROP_ZONE_ID;
     for (const z2 of list) {
       if (z2.layer !== cur) {
         cur = z2.layer;
-        base = MAGIC_TEARDROP_ZONE_ID;
+        base2 = MAGIC_TEARDROP_ZONE_ID;
       }
       const t = taken.get(cur) || /* @__PURE__ */ new Set();
-      while (t.has(base) && base < 4294967295) base++;
-      z2.priority = base;
-      if (base < 4294967295) base++;
+      while (t.has(base2) && base2 < 4294967295) base2++;
+      z2.priority = base2;
+      if (base2 < 4294967295) base2++;
       setPriority(z2.node, z2.priority);
     }
     m.created = list;
@@ -81432,7 +81951,7 @@ Press <esc> to cancel all; double-click to finish`;
     return m;
   }
   var shownNet = (fp, net) => fp.netName ? fp.netName(net) : net;
-  function netConsistent(base, ref, tgt, reason, external) {
+  function netConsistent(base2, ref, tgt, reason, external) {
     if (ref.pins.length !== tgt.pins.length) {
       reason.reference = ref.fp.ref;
       reason.candidate = tgt.fp.ref;
@@ -81443,8 +81962,8 @@ Press <esc> to cancel all; double-click to finish`;
     for (let i = 0; i < ref.pins.length; i++) {
       const rn = ref.pins[i].net, tn = tgt.pins[i].net;
       if (external.has(rn) || external.has(tn)) continue;
-      if (base.has(rn)) {
-        if (base.get(rn) !== tn) {
+      if (base2.has(rn)) {
+        if (base2.get(rn) !== tn) {
           reason.reference = ref.fp.ref;
           reason.candidate = tgt.fp.ref;
           const rName = shownNet(ref.fp, rn) || "net 0", tName = shownNet(tgt.fp, tn) || "net 0";
@@ -81571,11 +82090,11 @@ Press <esc> to cancel all; double-click to finish`;
       if (p.cancelled && p.cancelled()) return [];
       reasons.length = 0;
       const matches2 = [];
-      const base = baseNetMapping(partial.locked);
+      const base2 = baseNetMapping(partial.locked);
       for (const t of structural) {
         if (partial.locked.has(t)) continue;
         const local = { reference: ref.fp.ref, candidate: t.fp.ref, reason: "" };
-        if (netConsistent(base, ref, t, local, this.externalNets)) matches2.push(t);
+        if (netConsistent(base2, ref, t, local, this.externalNets)) matches2.push(t);
         else reasons.push(local);
       }
       const sim = /* @__PURE__ */ new Map();
@@ -82002,11 +82521,11 @@ Press <esc> to cancel all; double-click to finish`;
       ["polygon", ["pts", ...outline.map((p) => ["xy", r6(p[0]), r6(p[1])])]]
     ];
   }
-  function makeUniqueZoneName(base, inUse) {
-    if (!base || !inUse(base)) return base;
-    let root3 = base;
-    const us = base.lastIndexOf("_");
-    if (us >= 0 && /^\d+$/.test(base.slice(us + 1))) root3 = base.slice(0, us);
+  function makeUniqueZoneName(base2, inUse) {
+    if (!base2 || !inUse(base2)) return base2;
+    let root3 = base2;
+    const us = base2.lastIndexOf("_");
+    if (us >= 0 && /^\d+$/.test(base2.slice(us + 1))) root3 = base2.slice(0, us);
     for (let i = 1; ; i++) {
       const c = `${root3}_${i}`;
       if (!inUse(c)) return c;
@@ -86746,7 +87265,7 @@ Please remove the objects that use these layers first.`, page: 1 };
   var same3 = (a, b) => a[0] === b[0] && a[1] === b[1];
   var sub4 = (a, b) => [a[0] - b[0], a[1] - b[1]];
   var add3 = (a, b) => [a[0] + b[0], a[1] + b[1]];
-  var norm3 = (v) => kiRound2(Math.hypot(v[0], v[1]));
+  var norm3 = (v) => kiRound3(Math.hypot(v[0], v[1]));
   var segLength = (a, b) => norm3(sub4(b, a));
   function vecAngle(v) {
     const [x, y] = v;
@@ -86821,7 +87340,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       if (d1x * oy - d1y * ox !== 0n) return null;
       if (same3(b0, b1)) return b0.slice();
       if (same3(a0, a1)) return a0.slice();
-      return [kiRound2((a0[0] + b0[0]) / 2), kiRound2((a0[1] + b0[1]) / 2)];
+      return [kiRound3((a0[0] + b0[0]) / 2), kiRound3((a0[1] + b0[1]) / 2)];
     }
     const p1 = d1x * oy - d1y * ox;
     return [b0[0] + Number(rescale2(p1, d2x, det)), b0[1] + Number(rescale2(p1, d2y, det))];
@@ -86844,9 +87363,9 @@ Please remove the objects that use these layers first.`, page: 1 };
   function arcCenter2(s, m, e) {
     const ax = m[0] - s[0], ay = m[1] - s[1], bx = e[0] - s[0], by = e[1] - s[1];
     const d = 2 * (ax * by - ay * bx);
-    if (d === 0) return [kiRound2((s[0] + e[0]) / 2), kiRound2((s[1] + e[1]) / 2)];
+    if (d === 0) return [kiRound3((s[0] + e[0]) / 2), kiRound3((s[1] + e[1]) / 2)];
     const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by;
-    return [kiRound2(s[0] + (by * a2 - ay * b2) / d), kiRound2(s[1] + (ax * b2 - bx * a2) / d)];
+    return [kiRound3(s[0] + (by * a2 - ay * b2) / d), kiRound3(s[1] + (ax * b2 - bx * a2) / d)];
   }
   function arcCentralAngle(s, m, e) {
     if (same3(s, e)) return 360;
@@ -86862,7 +87381,7 @@ Please remove the objects that use these layers first.`, page: 1 };
   function tangentArc(a0, a1, b0, b1, radius) {
     const p = lineIntersect(a0, a1, b0, b1);
     if (!p || same3(a0, a1) || same3(b0, b1)) {
-      const c2 = [a0[0] + kiRound2((a1[0] - a0[0]) / 2), a0[1] + kiRound2((a1[1] - a0[1]) / 2)];
+      const c2 = [a0[0] + kiRound3((a1[0] - a0[0]) / 2), a0[1] + kiRound3((a1[1] - a0[1]) / 2)];
       return { start: a0.slice(), end: a1.slice(), mid: rotateAbout2(a0, c2, 90) };
     }
     let pToA = sub4(a1, p), pToB = sub4(b1, p);
@@ -86872,7 +87391,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     const alpha = normalize180(angA - angB);
     const distPC = radius / Math.abs(Math.sin(alpha * Math.PI / 180 / 2));
     const angPC = angA - alpha / 2;
-    const c = [p[0] + kiRound2(distPC * angCos(angPC)), p[1] + kiRound2(distPC * angSin(angPC))];
+    const c = [p[0] + kiRound3(distPC * angCos(angPC)), p[1] + kiRound3(distPC * angSin(angPC))];
     const start = lineProject5(a0, a1, c), end = lineProject5(b0, b1, c);
     const rot3 = normalize180(vecAngle(sub4(start, c)) - vecAngle(sub4(end, c))) / 2;
     return { start, end, mid: rotateAbout2(start, c, rot3) };
@@ -88141,8 +88660,8 @@ Please remove the objects that use these layers first.`, page: 1 };
             return o;
           },
           set: (v) => {
-            const base = { center: P5(v.cx, v.cy), major: Math.max(1e-6, r63(v.major)), minor: Math.max(1e-6, r63(v.minor)), rotation: v.rot };
-            return arc ? { kind: "ellipse_arc", ...base, start: v.sa, end: v.ea } : { kind: "ellipse", ...base };
+            const base2 = { center: P5(v.cx, v.cy), major: Math.max(1e-6, r63(v.major)), minor: Math.max(1e-6, r63(v.minor)), rotation: v.rot };
+            return arc ? { kind: "ellipse_arc", ...base2, start: v.sa, end: v.ea } : { kind: "ellipse", ...base2 };
           },
           validate: (v) => !(Math.round(v.major * 1e6) > 0) ? "Major radius must be greater than 0" : !(Math.round(v.minor * 1e6) > 0) ? "Minor radius must be greater than 0" : null
         }];
@@ -88191,8 +88710,8 @@ Please remove the objects that use these layers first.`, page: 1 };
           const x = K.kid(n2, k);
           return x ? K.num(x[1], d) : d;
         };
-        const base = { center: c ? [K.num(c[1]), K.num(c[2])] : [0, 0], major: v("major_radius"), minor: v("minor_radius"), rotation: v("rotation_angle") };
-        return /arc$/.test(String(n2[0])) ? { kind: "ellipse_arc", ...base, start: v("start_angle"), end: v("end_angle", 360) } : { kind: "ellipse", ...base };
+        const base2 = { center: c ? [K.num(c[1]), K.num(c[2])] : [0, 0], major: v("major_radius"), minor: v("minor_radius"), rotation: v("rotation_angle") };
+        return /arc$/.test(String(n2[0])) ? { kind: "ellipse_arc", ...base2, start: v("start_angle"), end: v("end_angle", 360) } : { kind: "ellipse", ...base2 };
       }
     }
     return null;
@@ -88316,14 +88835,14 @@ Please remove the objects that use these layers first.`, page: 1 };
         sp.unknown = true;
         continue;
       }
-      const base = ref.slice(0, ref.length - suffix.length), firstDigit = base.search(/[0-9]/);
+      const base2 = ref.slice(0, ref.length - suffix.length), firstDigit = base2.search(/[0-9]/);
       if (firstDigit < 0) continue;
-      if (/[^0-9]/.test(base.slice(firstDigit))) {
+      if (/[^0-9]/.test(base2.slice(firstDigit))) {
         sp.unknown = true;
         continue;
       }
       if (!entry) continue;
-      sp.base = base;
+      sp.base = base2;
       sp.suffix = suffix;
       grouped.add(fp.id);
       const k = groupKey(fp, sp);
@@ -88556,13 +89075,13 @@ ${i + 1} ${f5.ref || "unannotated footprint"} at ${coord(f5.x, f5.y)} (rounded t
           const suffixes = groupSuffixes.get(f5.id) || [f5.suffix];
           const clashes = (b) => suffixes.some((sfx) => (sfx ? takenRefs : suffixedRefs).has(b + sfx));
           while (info.unavailable.has(num15) || clashes(info.prefix + num15)) num15++;
-          const base = info.prefix + num15;
+          const base2 = info.prefix + num15;
           for (const sfx of suffixes) {
-            takenRefs.add(base + sfx);
-            if (sfx) suffixedRefs.add(base + sfx);
+            takenRefs.add(base2 + sfx);
+            if (sfx) suffixedRefs.add(base2 + sfx);
           }
-          newBases.set(f5.id, base);
-          c.to = base + f5.suffix;
+          newBases.set(f5.id, base2);
+          c.to = base2 + f5.suffix;
           info.last = num15;
         }
         changes.push(c);
@@ -90737,6 +91256,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     multichannel: multichannel_exports,
     // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
     constraints: constraintApi,
+    snapResolver: snap_resolver_exports,
     // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
     filletTracks,
     filletTracksCheck,

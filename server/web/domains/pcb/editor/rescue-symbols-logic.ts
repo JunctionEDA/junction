@@ -882,3 +882,62 @@ export function legacyLibPath(name: string, projectDir: string, libDirs: string[
   for (const d of [projectDir, ...libDirs.map((x) => (/^(\/|[A-Za-z]:)/.test(x) ? x : join(projectDir, x)))]) { const p = join(d, file.split("/").pop()!); if (exists(p)) return p; }
   return null;
 }
+
+/** A library symbol stored under `key` (SaveSymbol( sym, out, aLibName ): the name and its units' "<item>_<u>_<b>" names). */
+export function libSymbolAs(def: N, key: string): N {
+  const n = K().cloneNode(def) as N, was = str(n[1]), wasItem = splitLibId(was).item, item = splitLibId(key).item;
+  n[1] = key;
+  for (const sub of K().kids(n, "symbol")) { const s = str(sub[1]); if (s.startsWith(wasItem + "_")) sub[1] = item + s.slice(wasItem.length); }
+  return n;
+}
+/** One schematic symbol as UpdateSymbolLinks and Append see it: its id, lib_id and (lib_name …) (m_schLibSymbolName). */
+export interface RelinkSymbol { id: string; libId: string; libName: string | null }
+export interface RelinkResult { id: string; libId: string; libName: string | null; key: string | null; def: N | null; changed: boolean }
+/**
+ * After LEGACY_RESCUER's PerformAction (SetLibId( LIB_ID( "", new name ) ) on every symbol of a renamed name) the GUI's
+ * SCH_SCREENS::UpdateSymbolLinks( nullptr ) runs per screen: clearLibSymbols(), then every symbol of a legacy id (no
+ * nickname, so !IsValid and no aLegacyLibs) is reported invalid and keeps its own m_part: KiCad 10 does not reach the
+ * cache fallback here.  The closing Append( symbol ) puts each m_part back into the screen's library under
+ * GetSchSymbolLibraryName() (the (lib_name …), else the new lib_id); a different definition already there takes a
+ * matching "<item>_<n>" entry or a new one, and the symbol gets that (lib_name …).  `lib` is the screen's (lib_symbols)
+ * before the rescue; the result is each symbol's link and the screen's library as KiCad rebuilds it.
+ */
+export function legacyRelinkScreen(symbols: RelinkSymbol[], lib: Map<string, N>, renames: Map<string, string>): { symbols: RelinkResult[]; lib: Map<string, N> } {
+  // an entry is the m_part copied in (new LIB_SYMBOL( *m_part )): its own m_name / m_libId (`ident`, the name it was
+  // read under) and its content; LIB_SYMBOL::Compare with IDENTITY compares both, SaveSymbol writes it under the key
+  type Entry = { ident: string; part: N };
+  const body = (n: N): string => K().serialize(libSymbolAs(n, "\u0000"));
+  const same = (a: Entry, b: Entry): boolean => a.ident === b.ident && body(a.part) === body(b.part);
+  const map = new Map<string, Entry>(); const out: RelinkResult[] = [];
+  const sortedKeys = (): string[] => [...map.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));   // std::map< wxString, … > order
+  for (const s of symbols) {
+    const was = s.libName || s.libId, partNode = lib.get(was) || null;   // m_part: the screen's copy the symbol was linked to
+    const part: Entry | null = partNode ? { ident: str(partNode[1]), part: partNode } : null;
+    const libId = renames.has(s.libId) ? renames.get(s.libId)! : s.libId;
+    let libName = s.libName; const key = libName || libId;
+    let at: string | null = null;
+    if (part) {
+      const found = map.get(key);
+      if (!found) { map.set(key, part); at = key; }
+      else if (same(found, part)) at = key;
+      else {
+        // getLibSymbolNameMatches: the lib_id itself, then every "<item>_<integer>" entry; each compared with the
+        // symbol's part renamed to that entry's name (SetName: m_name and the lib id's item name)
+        const item = splitLibId(libId).item, matches: string[] = [];
+        if (map.has(libId)) matches.push(libId);
+        for (const k of sortedKeys()) if (k.startsWith(item + "_") && /^[+-]?\d+$/.test(k.slice(item.length + 1))) matches.push(k);
+        let newName = "";
+        for (const m of matches) { const f = map.get(m)!; if (same(f, { ident: f.ident, part: part.part })) { newName = m; break; } }
+        if (!newName) {
+          let cnt = 1; while (map.has(`${item}_${cnt}`)) cnt++;
+          newName = `${item}_${cnt}`; map.set(newName, { ident: newName, part: part.part });   // SetLibId( LIB_ID( "", newName ) ), SetName( newName )
+        }
+        libName = newName; at = newName;   // SetSchSymbolLibraryName( newName )
+      }
+    }
+    const def = at ? libSymbolAs(map.get(at)!.part, at) : null;
+    out.push({ id: s.id, libId, libName, key: at, def, changed: libId !== s.libId || libName !== s.libName || (!!def && (!partNode || K().serialize(def) !== K().serialize(partNode))) });
+  }
+  const written = new Map<string, N>(); for (const k of sortedKeys()) written.set(k, libSymbolAs(map.get(k)!.part, k));
+  return { symbols: out, lib: written };
+}

@@ -30,6 +30,7 @@ import { bindPcb, boundPcb, installPathScope, pcbBoundBefore, unbindPcb, viewOf 
 import { cadEnabled } from "../../../shared/cad";
 import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/pcbs";
 import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
+import { wrlOfferApplies } from "./pcbdialogs/migrate-3d-models-logic";
 import { ensurePcbTools, noteBoardOpened, preloadPcbToolsWhenIdle } from "./pcbtools-loader";
 import type { Boot } from "./boot";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
@@ -857,7 +858,7 @@ export async function openDoc(doc: DocEntry) {
         if (ok) { E.loadedText = got.text; E.loadedOpN = E.opN; E.loadedSeq = late ? late.head : got.seq; }
         if (ok && doc.docType === "footprint") onFootprintOpened(got.seq);
         // OpenProjectFiles' 3D model migration notice: offered on the info bar, nothing rewritten unasked
-        if (ok && doc.docType === "kicad_pcb" && !E.history && !E.viewOnly) void offerWrlMigrationOnLoad(toolCtx()).catch((e) => { console.warn(e); });
+        if (ok && wrlOfferApplies(doc.docType, E.history, E.viewOnly)) void offerWrlMigrationOnLoad(toolCtx()).catch((e) => { console.warn(e); });
       }
       // DevTools' Performance panel shows these three (text here, parsed, on screen); scripts/load-timing.mjs reads them
       if (ok) { performance.mark("kc:doc-parsed"); requestAnimationFrame(() => { performance.mark("kc:first-paint"); if (isSch()) preloadPcbToolsWhenIdle(); }); }
