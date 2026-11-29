@@ -7,6 +7,7 @@
 // ReSolveAfterShapeResize and DiagnoseBoardConstraints.
 import type { Pt } from "./types";
 import { Arc, ArcOfEllipse, Circle, DefaultTemporaryConstraint, Ellipse, Line, Param, Point, SolveStatus, System } from "./planegcs";
+import { arcCollide, manifoldCircle } from "./snap-geom";
 import { resolveSnap, type SnapCandidate, type SnapResult, type SnapSourceContext } from "./snap-resolver";
 import { CBoard, type CItem, type CMember, type PcbConstraint, anchorPosition, arcAngleDeg, constraintItemIsLocked, isConstrainable, itemAnchors, measureCornerAngle, member, sameMember } from "./pcb-constraint";
 import { dimKnee, dimRead, dimUpdate, dimWrite } from "./dimensions";
@@ -415,8 +416,8 @@ export class ConstraintAdapter {
         case "BBOX_ALIGNMENT": case "BBOX_EQUAL_GAP": if (c.direction[0] !== 0) cx(c.origin[0]); else if (c.direction[1] !== 0) cy(c.origin[1]); break;
         case "POINT_ON_LINE": case "POINT_ON_RAY": case "POINT_ON_SEGMENT": case "ANGLE": line(c); break;
         case "POINT_ON_CIRCLE": case "POINT_ON_ARC": {
-          if (!c.manifold) break;
-          const ccx = this.temporaryParam(this.nx(c.manifold.center[0] + offset[0])), ccy = this.temporaryParam(this.ny(c.manifold.center[1] + offset[1])), r = this.temporaryParam(c.manifold.radius * this.inv);
+          const mc = manifoldCircle(c.manifold); if (!mc) break;   // a CIRCLE's centre and radius, a SHAPE_ARC's GetCenter / GetRadius
+          const ccx = this.temporaryParam(this.nx(mc.center[0] + offset[0])), ccy = this.temporaryParam(this.ny(mc.center[1] + offset[1])), r = this.temporaryParam(mc.radius * this.inv);
           this.gcs.addConstraintPointOnCircle(anchor, new Circle(new Point(this.P[ccx], this.P[ccy]), this.P[r]), DefaultTemporaryConstraint); added = true; break;
         }
       }
@@ -966,7 +967,11 @@ export class BoardConstraintDragSession extends BoardConstraintSession {
           if (c.relation === "POINT_ON_SEGMENT" && (t < 0 || t > 1)) return null;
           return Math.abs(ox * c.direction[1] - oy * c.direction[0]) / Math.sqrt(div);
         }
-        case "POINT_ON_CIRCLE": case "POINT_ON_ARC": return c.manifold ? Math.abs(Math.hypot(p[0] - c.manifold.center[0], p[1] - c.manifold.center[1]) - c.manifold.radius) : null;
+        case "POINT_ON_CIRCLE": case "POINT_ON_ARC": {
+          const m = c.manifold, mc = manifoldCircle(m); if (!m || !mc) return null;
+          if (m.t === "arc" && !arcCollide(m, [p[0], p[1]], 2)) return null;
+          return Math.abs(Math.hypot(p[0] - mc.center[0], p[1] - mc.center[1]) - mc.radius);
+        }
       }
       return null;
     };

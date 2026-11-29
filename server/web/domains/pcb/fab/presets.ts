@@ -12,7 +12,7 @@
 // The JLCPCB conventions follow the open-source Fabrication Toolkit plugin (bennymeg/Fabrication-Toolkit,
 // Apache-2.0), which JLCPCB recommends for KiCad; its package rotation table is reproduced in JLC_ROTATIONS.
 import { type BoardModel, type Footprint } from "./model";
-import { type BomLine, type Placement, bomCsv, csvField, fieldOf, padsCentre, placementCsv } from "./parts";
+import { type BomLine, type Placement, bomCsv, csvField, fieldOf, padsCentre, placementAscii, placementCsv } from "./parts";
 import { type Pt } from "./prims";
 
 export interface FabPreset {
@@ -27,6 +27,8 @@ export interface FabPreset {
   /** Placement and BOM writers; file names are relative to the package. */
   placementName: string; bomName: string;
   placementCsv(rows: Placement[], m: BoardModel, origin: Pt): string;
+  /** Placement files of their own (names relative to the package, the board name included) in place of placementCsv */
+  placementFiles?(rows: Placement[], board: string, date: string, software: string): { name: string; data: string }[];
   bomCsv(lines: BomLine[], m: BoardModel): string;
   /** Gerbers and drill files go into an inner archive of this name when set (what the upload form takes). */
   gerberArchive: string | null;
@@ -42,9 +44,10 @@ function fabLayers(enabled: string[], copper: string[]): string[] {
   return want.filter((l) => enabled.includes(l) || copper.includes(l));
 }
 /** Every layer KiCad's Plot dialog ticks by default: copper and the technical layers, not the user drawing layers. */
+/** PCB_PLOT_PARAMS' default m_layerSelection: every copper layer, F/B silk screen, mask and paste, Edge.Cuts. */
 function kicadLayers(enabled: string[], copper: string[]): string[] {
   const inner = copper.filter((l) => l !== "F.Cu" && l !== "B.Cu");
-  const want = ["F.Cu", ...inner, "B.Cu", "F.Adhes", "B.Adhes", "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts", "F.CrtYd", "B.CrtYd", "F.Fab", "B.Fab"];
+  const want = ["F.Cu", ...inner, "B.Cu", "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"];
   return want.filter((l) => enabled.includes(l) || copper.includes(l));
 }
 
@@ -139,6 +142,12 @@ export const PRESETS: FabPreset[] = [
   { id: "kicad", name: "KiCad defaults", blurb: "What KiCad's Plot, Generate Drill Files and Generate Placement Files dialogs write with their default settings.",
     layers: kicadLayers, protelExtensions: false, x2: true, useAuxOrigin: false, subtractMaskFromSilk: false, plotReference: true, plotValue: true,
     drill: { merge: false, zeros: "decimal", metric: true, ovalMode: "route", minimalHeader: false }, excludeDnp: false,
-    placementName: "all-pos.csv", bomName: "bom.csv", placementCsv: (rows) => placementCsv(rows), bomCsv: (lines) => bomCsv(lines), gerberArchive: null, orderUrl: "" },
+    placementName: "all-pos.csv", bomName: "bom.csv", placementCsv: (rows) => placementCsv(rows), bomCsv: (lines) => bomCsv(lines), gerberArchive: null, orderUrl: "",
+    // DIALOG_GEN_FOOTPRINT_POSITION's defaults (JOB_EXPORT_PCB_POS): ASCII, one file per side, mm:
+    // <board>-top.pos and <board>-bottom.pos (PLACE_FILE_EXPORTER::DecorateFilename), a side with no part writes none
+    placementFiles: (rows, board, date, software) => (["top", "bottom"] as const).flatMap((side) => {
+      const r = rows.filter((x) => x.side === side); if (!r.length) return [];
+      return [{ name: `${board}-${side}.pos`, data: placementAscii(r, side === "top" ? "front" : "back", date, software) }];
+    }) },
 ];
 export const presetById = (id: string): FabPreset => PRESETS.find((p) => p.id === id) || PRESETS[0];

@@ -23,7 +23,8 @@ import { applyChanges } from "../doc";
 import { DRC_ITEMS_WITH_SEVERITIES } from "../../canvas/drc-items";
 import { DEFAULTS_DEFAULTS, DIMENSION_DEFAULTS, LAYER_CLASSES, NETCLASS_DEFAULTS, NETCLASS_INT_KEYS, RULE_DEFAULTS, editProject, parseProject, toPlain, type Plain, type ProjectEdit } from "../../canvas/project-file";
 import type { BoardHeader, LayerRow } from "../../canvas/board-setup";
-import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, saveProjectFile, saveTextDocument, synchronizeBoardProperties } from "../projectfile";
+import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, openBoard, saveProjectFile, saveTextDocument } from "../projectfile";
+import { saveBoardSetup } from "./board-setup-save";
 import { BS } from "./canvas";
 import { put, box, checkField, currentUnits, focusError, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, infoBar, lenField, listDialog, messageBox, note, numField, openDialog, selectField, spinField, textEntryBox, unitLabel, unitName, fmtLen, fmtLenU, parseLen, swatch, type CellValue, type Field, type TreeGroup, treeBook } from "./ui";
 import { colorPicker, fromHex, toHex, type RGBA } from "./color-picker";
@@ -31,9 +32,7 @@ import { drillChartPage, viaStacksPage, zonesPage, tuningPatternsPage, tuningPro
 import { textFaces } from "../../fonts-used";
 import { embeddedFileNode, fetchFontFiles, removeEmbeddedFile } from "../../library/embedded-file";
 import { ruleAtLine, ruleErrors, ruleReport, rulesEditor, type RuleMessage } from "./rules-editor";
-import { markdownToHtml } from "../markdown";
-import { RULES_HELP_MD } from "../../generated/rules-help";
-import { keysInText } from "../../../../shared/keys";
+import { rulesHelpHtml } from "../syntax-help";
 import type { DielectricModel, DrillProfile, StackupLayer, StackupSub } from "../../canvas/board-setup";
 import { applyFabStackup, BOARD_TYPES, FAB_STACKUPS, outer50Ohm } from "./fab-stackups";
 import { FAMILIES, RuleDocument, constraintText, editedDefaults, entryCondition, entryLayer, homePanel, importGroup, netclassValuesFor, pageEditingDefault, pageTitleFor, rulesCanOverride, ruleScopeText, sectionsFor, allSections, type NetclassLike, type Section } from "./constraint-rules";
@@ -850,8 +849,8 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     const help = h("a", { href: "#", "data-k": "syntax-help", title: "Show syntax help window" }, "Syntax help");
     help.addEventListener("click", (ev) => {
       ev.preventDefault();
-      const md = keysInText(RULES_HELP_MD);   // panel_setup_rules.cpp: Ctrl+ reads Cmd+ on a Mac
-      if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = markdownToHtml(md); body.append(d); } });
+      const html = rulesHelpHtml();   // panel_setup_rules.cpp: Ctrl+ reads Cmd+ on a Mac
+      if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = html; body.append(d); } });
     });
     // m_compileButton: a STD_BITMAP_BUTTON with BITMAPS::drc, "Check rule syntax" its tooltip, left of the errors report
     const btn = bitmapButton("drc", "Check rule syntax", check); btn.dataset.k = "checkSyntax";
@@ -907,8 +906,8 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
   const showSetupPage = (title: string): void => { if (book && title) book.show(title); };
   const netclassList = (): NetclassLike[] => arr(net.classes).map((c) => ({ ...obj(c), name: String(obj(c).name ?? "") }));
   const syntaxHelp = (): void => {
-    const md = keysInText(RULES_HELP_MD);
-    if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = markdownToHtml(md); body.append(d); } });
+    const html = rulesHelpHtml();
+    if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = html; body.append(d); } });
   };
   /** SetChangeCallback: every page showing rules reads the document again */
   const rulesChanged = (): void => { for (const [title, p] of rulePages) if (book && book.built(title)) p.refreshFromDocument(); };
@@ -1159,36 +1158,16 @@ export function ruleSyntaxError(text: string): string {
   return "";
 }
 
-async function save(ctx: ToolCtx, proText: string | null, edits: ProjectEdit[], sections: { layers?: string; setup?: string; general?: string }, druDocId: string | null, rulesText: string | null): Promise<void> {
-  const done: string[] = [], failed: string[] = [];
-  if (proText && edits.length) {
-    let res: { text: string; changed: ProjectEdit[] } | null = null;
-    try { res = editProject(proText, edits); } catch (e) { failed.push("project file"); }
-    if (res && res.changed.length) {
-      if (await saveProjectFile(res.text, res.changed)) { adoptProjectFile(res.text); done.push("project settings"); } else failed.push("project file");
-    }
-  }
-  if (sections.layers || sections.setup || sections.general) {
-    const change = BS().boardSetupChange(sections);
-    sendOp([change], false); applyChanges([change]);
-    done.push(sections.layers ? "board layers" : "board settings");
-  }
-  if (!druDocId && rulesText !== null) {
-    // PANEL_SETUP_RULES::TransferDataFromWindow: a project without a rules file gets one beside the board
-    const board = state.project ? (state.project as { docs: { docId: string; path: string }[] }).docs.find((d) => d.docId === state.docId) : null;
-    const path = board ? board.path.replace(/\.kicad_pcb$/i, "") + ".kicad_dru" : "rules.kicad_dru";
-    const ok = E.api && E.api.saveCustomRules ? await E.api.saveCustomRules(path, rulesText) : false;
-    if (ok) done.push("custom rules"); else failed.push("custom rules");
-  } else if (druDocId && rulesText !== null) {
-    const ok = await saveTextDocument(druDocId, rulesText, { id: "rules", kind: "MODIFIED", typeName: "DESIGN_RULES_FILE", properties: [{ name: "text", after: { type: "string", v: rulesText } }] });
-    if (ok) { done.push("custom rules"); E.druText = rulesText; } else failed.push("custom rules");
-  }
-  // PCB_EDIT_FRAME::RefreshProjectSettings after the OK: BOARD::SynchronizeProperties (the board's text variables become
-  // the project's, the ones only the board had dropped), outside the undo list
-  synchronizeBoardProperties();
-  if (failed.length) ctx.toast(`Board Setup: could not save the ${failed.join(" and ")}`, 5000);
-  else if (done.length) ctx.toast(`Board Setup: ${done.join(", ")} saved`);
-  ctx.requestRender();
+function save(ctx: ToolCtx, proText: string | null, edits: ProjectEdit[], sections: { layers?: string; setup?: string; general?: string }, druDocId: string | null, rulesText: string | null): Promise<void> {
+  const board = state.project ? (state.project as { docs: { docId: string; path: string }[] }).docs.find((d) => d.docId === state.docId) : null;
+  return saveBoardSetup({
+    saveProjectFile, adoptProjectFile, boardSetupChange: (sec) => BS().boardSetupChange(sec),
+    send(changes) { sendOp(changes as KChange[], false); applyChanges(changes as KChange[]); },
+    boardPath: board ? board.path : null,
+    saveCustomRules: E.api && E.api.saveCustomRules ? (path, text) => E.api!.saveCustomRules!(path, text) : undefined,
+    saveTextDocument: (docId, text, change) => saveTextDocument(docId, text, change as KChange),
+    setDruText(t) { E.druText = t; }, openBoard, toast: (t, ms) => ctx.toast(t, ms), requestRender: () => ctx.requestRender(),
+  }, proText, edits, sections, druDocId, rulesText);
 }
 
 /** BOARD::GetFonts as files: the outline fonts of the board's own text (Drawings(), not the footprints') that may be embedded. */

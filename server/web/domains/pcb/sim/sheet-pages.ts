@@ -3,6 +3,7 @@
 // SCH_SHEET_LIST::SetInitialPageNumbers / RepairPageNumbers (files-io.cpp, eeschema_helpers.cpp).  A file that stores
 // the same page twice ("#" on every top-level sheet of an Altium import) is shown with the duplicates renumbered.
 import { comparePageNum } from "./netlist-kicad";
+import { kid, kids, str } from "../canvas/sexpr";
 
 /** One sheet instance: the uuids of its path (top-level sheet first, then each sheet symbol), the page number the files
  *  give it and its virtual page number (1 for a top-level sheet, then the depth-first walk below it). */
@@ -70,4 +71,15 @@ export function sortTreeByPage<T extends PageTreeNode<T>>(tree: T | null): T | n
   };
   if (tree) walk(tree);
   return tree;
+}
+
+/** The page a sheet symbol gives the instance of its sheet below `parentPath` (its (instances (project (path
+ *  "<parent path>" (page …))))), SCH_SHEET::getPageNumber; null when it has no entry for that path. */
+export function instancePage(node: unknown, parentPath: string): string | null {
+  const inst = Array.isArray(node) ? kid(node as SNode, "instances") : null; if (!inst) return null;
+  for (const proj of kids(inst, "project")) for (const path of kids(proj, "path")) {
+    if (str(path[1]) !== parentPath) continue;
+    const pg = kid(path, "page"); return pg ? str(pg[1]) : "";
+  }
+  return null;
 }

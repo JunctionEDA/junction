@@ -49,28 +49,28 @@ function rescale(a: bigint, b: bigint, c: bigint): number {
   const q = (an + ac / 2n) / ac; return Number(neg ? -q : q);
 }
 /** SEG::SquaredDistance( point ). */
-function segSqDist(a: V, b: V, p: V) {
+export function segSqDist(a: V, b: V, p: V) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   if (!l2) return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2;
   let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2; t = Math.max(0, Math.min(1, t));
   const x = a[0] + t * dx, y = a[1] + t * dy; return (p[0] - x) ** 2 + (p[1] - y) ** 2;
 }
 /** SEG::Contains( point ) with KiCad's default squared threshold of 3. */
-const segContains = (a: V, b: V, p: V) => segSqDist(a, b, p) <= 3;
+export const segContains = (a: V, b: V, p: V) => segSqDist(a, b, p) <= 3;
 /** SEG::LineDistance. */
-function lineDist(a: V, b: V, p: V) { const d = sub(b, a), L = Math.hypot(d[0], d[1]); return L ? Math.abs(Number(crossB(d, sub(p, a)))) / L : dist(a, p); }
+export function lineDist(a: V, b: V, p: V) { const d = sub(b, a), L = Math.hypot(d[0], d[1]); return L ? Math.abs(Number(crossB(d, sub(p, a)))) / L : dist(a, p); }
 /** VectorsInSameQuadrant (half_line.cpp). */
-const sameQuadrant = (a: V, b: V) => (a[0] >= 0) === (b[0] >= 0) && (a[1] >= 0) === (b[1] >= 0);
+export const sameQuadrant = (a: V, b: V) => (a[0] >= 0) === (b[0] >= 0) && (a[1] >= 0) === (b[1] >= 0);
 /** HALF_LINE::Contains. */
-const halfContains = (h: GeHalf, p: V) => sameQuadrant(sub(h.b, h.a), sub(p, h.a)) && lineDist(h.a, h.b, p) <= 1;
+export const halfContains = (h: GeHalf, p: V) => sameQuadrant(sub(h.b, h.a), sub(p, h.a)) && lineDist(h.a, h.b, p) <= 1;
 /** SEG::LineProject. */
-function lineProject(a: V, b: V, p: V): V {
+export function lineProject(a: V, b: V, p: V): V {
   const d = sub(b, a), l2 = big(d[0]) * big(d[0]) + big(d[1]) * big(d[1]); if (l2 === 0n) return a;
   const t = big(d[0]) * big(p[0] - a[0]) + big(d[1]) * big(p[1] - a[1]);
   return [a[0] + rescale(t, big(d[0]), l2), a[1] + rescale(t, big(d[1]), l2)];
 }
 /** SEG::intersects( aSeg, false, aLines ): the crossing point, rounded as KiCad rounds it, or null. */
-function segIntersect(A: V, B: V, C: V, D: V, lines: boolean): V | null {
+export function segIntersect(A: V, B: V, C: V, D: V, lines: boolean): V | null {
   if (!lines && (Math.max(A[0], B[0]) < Math.min(C[0], D[0]) || Math.max(C[0], D[0]) < Math.min(A[0], B[0])
     || Math.max(A[1], B[1]) < Math.min(C[1], D[1]) || Math.max(C[1], D[1]) < Math.min(A[1], B[1]))) return null;
   const dir1 = sub(B, A), dir2 = sub(D, C), off = sub(C, A);
@@ -93,7 +93,7 @@ function segIntersect(A: V, B: V, C: V, D: V, lines: boolean): V | null {
   return [C[0] + rescale(p1, big(dir2[0]), det), C[1] + rescale(p1, big(dir2[1]), det)];
 }
 /** SEG::Collinear: both ends of the other within 1 of this one's canonical line. */
-function collinear(A: V, B: V, C: V, D: V) {
+export function collinear(A: V, B: V, C: V, D: V) {
   const qa = big(A[1] - B[1]), qb = big(B[0] - A[0]), qc = -qa * big(A[0]) - qb * big(A[1]);
   const d = (p: V) => { const v = big(p[0]) * qa + big(p[1]) * qb + qc; return v < 0n ? -v : v; };
   return d(C) <= 1n && d(D) <= 1n;
@@ -141,7 +141,7 @@ export function arcFromStartEndCenter(s: V, e: V, c: [number, number], clockwise
   return makeArc(s, mid, e);
 }
 /** SHAPE_ARC::sliceContainsPoint. */
-function sliceContains(a: GeArc, p: V) {
+export function sliceContains(a: GeArc, p: V) {
   const sa = norm360(arcStartAngle(a)), ca = arcCentral(a), ea = sa + ca;
   let phi = norm360(angleOf([p[0] - a.c[0], p[1] - a.c[1]]));
   if (ca >= 0) { while (phi < sa) phi += 360; return phi >= sa && phi <= ea; }
@@ -163,9 +163,9 @@ function arcUsable(a: GeArc) { const sw = Math.abs(arcCentral(a)); return a.r > 
 const coincident = (a: V, b: V) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 <= 2;
 
 // ---------------------------------------------------------------- CIRCLE
-const arcCircle = (a: GeArc): GeCircle => ({ t: "circle", c: [Math.round(a.c[0]), Math.round(a.c[1])], r: Math.round(a.r) });
+export const arcCircle = (a: GeArc): GeCircle => ({ t: "circle", c: [Math.round(a.c[0]), Math.round(a.c[1])], r: Math.round(a.r) });
 /** CIRCLE::IntersectLine. */
-function circleLine(c: GeCircle, a: V, b: V): V[] {
+export function circleLine(c: GeCircle, a: V, b: V): V[] {
   if (eq(a, b)) return [];
   const m = lineProject(a, b, c.c), om = Math.round(dist(m, c.c));
   if (om > c.r + MIN_PRECISION_IU) return [];
@@ -175,7 +175,7 @@ function circleLine(c: GeCircle, a: V, b: V): V[] {
   return [[m[0] + v[0], m[1] + v[1]], [m[0] - v[0], m[1] - v[1]]];
 }
 /** CIRCLE::Intersect( CIRCLE ). */
-function circleCircle(A: GeCircle, B: GeCircle): V[] {
+export function circleCircle(A: GeCircle, B: GeCircle): V[] {
   const v = sub(B.c, A.c), d = Math.trunc(Math.hypot(v[0], v[1])), r1 = A.r, r2 = B.r;
   if (d > r1 + r2 || d < Math.abs(r1 - r2) || d === 0) return [];
   const x = Math.trunc((d * d + r1 * r1 - r2 * r2) / (2 * d)), q = r1 * r1 - x * x; if (q < 0) return [];
@@ -185,7 +185,7 @@ function circleCircle(A: GeCircle, B: GeCircle): V[] {
 }
 
 // ---------------------------------------------------------------- INTERSECTION_VISITOR
-interface Contact { overlapping: boolean }
+export interface Contact { overlapping: boolean }
 const boxSegs = (b: GeBox): [V, V][] => { const [x0, y0] = b.a, [x1, y1] = b.b; return [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]]; };
 const isLineLike = (g: GeGeom): g is GeSeg | GeHalf => g.t === "seg" || g.t === "half";
 /** extentAlong of a line-like geometry on the reference segment. */
@@ -206,7 +206,7 @@ function checkCircularContact(A: GeCircle | GeArc, B: GeCircle | GeArc, ct: Cont
   }
 }
 /** The intersections of two primitives (findIntersections), the overlap noted in ct. */
-function pair(A: GeGeom, B: GeGeom, out: V[], ct: Contact): void {
+export function pair(A: GeGeom, B: GeGeom, out: V[], ct: Contact): void {
   if (A.t === "box") { for (const [a, b] of boxSegs(A)) pair({ t: "seg", a, b }, B, out, ct); return; }
   if (B.t === "box") { for (const [a, b] of boxSegs(B)) pair(A, { t: "seg", a, b }, out, ct); return; }
   if (isLineLike(A) && isLineLike(B)) {
@@ -435,10 +435,12 @@ export function refusalMessage(r: Refusal, noResult: string) {
   return r === "ambiguous" ? "More than one shape meets this one here." : r === "degenerate" ? "That shape is too small or too near a full circle to work with."
     : r === "locked" ? "That shape is locked." : noResult;
 }
-export interface GeOperation { tool: "extendgraphic" | "trimgraphic"; noResult: string; commit: string; accepts(s: GeShape): boolean; previewColor: string }
+export interface GeOperation { tool: "extendgraphic" | "trimgraphic"; noResult: string; commit: string; accepts(s: GeShape): boolean; previewColor: string; /** OPERATION::m_SuppressedSnaps */ suppressedSnaps?: ("INTERSECTION" | "CONSTRUCTED_POINT")[] }
 export const GE_OPS: Record<string, GeOperation> = {
   extendgraphic: { tool: "extendgraphic", noResult: "There is nothing to reach in that direction.", commit: "Extend Line or Arc", accepts: isExtendSource, previewColor: "#FFFFFF" },   // LAYER_AUX_ITEMS
-  trimgraphic: { tool: "trimgraphic", noResult: "Nothing crosses the shape here.", commit: "Trim Shape", accepts: () => true, previewColor: "rgba(215, 91, 107, 0.8)" },   // LAYER_DRC_ERROR
+  // m_SuppressedSnaps: a trim reads which span to drop from where between two crossings the pointer is, so it
+  // cannot use the snaps that sit exactly on a crossing
+  trimgraphic: { tool: "trimgraphic", noResult: "Nothing crosses the shape here.", commit: "Trim Shape", accepts: () => true, previewColor: "rgba(215, 91, 107, 0.8)", suppressedSnaps: ["INTERSECTION", "CONSTRUCTED_POINT"] },   // LAYER_DRC_ERROR
 };
 /** What the hover planned: the source, the result, what is lit. */
 export interface GeHover { source: string | null; result: GeResult | null; lit: string[] }

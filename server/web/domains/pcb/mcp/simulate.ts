@@ -51,6 +51,38 @@ export function runSpice(netlist: string, files: [string, string][], runtimeDir:
   });
 }
 
+const KIBIS_WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+  console.error = () => {}; console.log = () => {};
+  const m = await import(workerData.url);
+  const sim = new m.Simulation();
+  await sim.start();
+  const fs = sim.__getSpiceModuleForTests().FS;
+  try { fs.mkdirTree('/ibis'); } catch (e) {}
+  fs.writeFile(workerData.deckFile, workerData.deck);
+  const read = () => { try { return fs.readFile(workerData.outFile, { encoding: 'utf8' }); } catch (e) { return null; } };
+  let ran = false;
+  sim.waitForNextRun = () => { ran = true; return new Promise(() => {}); };
+  sim.commandList = [' ', 'set noaskquit', 'set nomoremode', 'source ' + workerData.deckFile];
+  sim.continueRun();
+  const poll = setInterval(() => { const t = read(); if (t !== null || ran) { clearInterval(poll); parentPort.postMessage({ ok: true, text: t }); } }, 20);
+})().catch((e) => parentPort.postMessage({ ok: false, error: String((e && e.message) || e) }));
+`;
+
+/** One of KIBIS's KU / KD decks (sim/kibis-run.ts) in an ngspice of its own: the text of the file it writes, or null. */
+export function runKibisDeckNode(deck: string, runtimeDir: string, timeoutMs: number): Promise<string | null> {
+  const fs = require("node:fs"), path = require("node:path"), { Worker } = require("node:worker_threads"), { pathToFileURL } = require("node:url");
+  const engine = path.join(runtimeDir || "", "ngspice.mjs");
+  if (!runtimeDir || !fs.existsSync(engine)) return Promise.resolve(null);
+  return new Promise<string | null>((ok) => {
+    const w = new Worker(KIBIS_WORKER, { eval: true, workerData: { url: pathToFileURL(engine).href, deck, deckFile: "/ibis/kibis.cir", outFile: "/ibis/temp_output.spice" } });
+    const timer = setTimeout(() => { void w.terminate(); ok(null); }, timeoutMs);
+    w.once("message", (m: any) => { clearTimeout(timer); void w.terminate(); ok(m.ok ? m.text : null); });
+    w.once("error", () => { clearTimeout(timer); ok(null); });
+  });
+}
+
 // ---------------------------------------------------------------- numbers
 
 const PREFIX: [number, string][] = [[1e12, "T"], [1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "u"], [1e-9, "n"], [1e-12, "p"], [1e-15, "f"]];

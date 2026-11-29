@@ -32,12 +32,18 @@ export function readExtruded(fp: SNode): FpExtruded | null {
     color: c && typeof c[1] === "number" ? [num(c[1], 0), num(c[2], 0), num(c[3], 0), num(c[4], 1)] : null, uuid: str((K.kid(m, "uuid") || [])[1]) || undefined,
     offset: xyz(m, "offset", 0), scale: xyz(m, "scale", 1), rotate: xyz(m, "rotate", 0) };
 }
-const xyzT = (v: number[]) => `(xyz ${v.map((x) => r6(x)).join(" ")})`;
+/** FormatDouble2Str (common/string_utils.cpp): "{:.16f}" trimmed for a tiny value, else "{:.10g}". */
+export function formatDouble2Str(v: number): string {
+  if (v !== 0 && Math.abs(v) <= 0.0001) { let b = v.toFixed(16); while (b.endsWith("0")) b = b.slice(0, -1); if (b.endsWith(".")) b = b.slice(0, -1); return b; }
+  const t = v.toPrecision(10); if (/e/.test(t)) { const [m, e] = t.split("e"); return m.replace(/\.?0+$/, "") + "e" + (e[0] === "-" ? "-" : "+") + e.replace(/^[+-]/, "").padStart(2, "0"); }
+  return t.includes(".") ? t.replace(/\.?0+$/, "") : t;
+}
+const xyzT = (v: number[]) => `(xyz ${v.map(formatDouble2Str).join(" ")})`;
 export function modelText(m: FpModel): string {
   return `(model ${qs(m.file)}${m.show ? "" : " (hide yes)"}${m.opacity !== 1 ? ` (opacity ${m.opacity.toFixed(4)})` : ""} (offset ${xyzT(m.offset)}) (scale ${xyzT(m.scale)}) (rotate ${xyzT(m.rotate)}))`;
 }
 export function extrudedText(e: FpExtruded): string {
-  const col = e.color ? `(color ${e.color.map((x) => r6(x)).join(" ")})` : "(color unspecified)";
+  const col = e.color ? `(color ${e.color.map(formatDouble2Str).join(" ")})` : "(color unspecified)";
   return `(model (type extruded) (uuid ${qs(e.uuid || K.newUuid())}) (hide ${e.show ? "no" : "yes"}) (overall_height ${r6(e.height)}) (body_pcb_gap ${r6(e.standoff)})`
     + ` (layer ${e.layer === "auto" || e.layer === "pad_bbox" ? e.layer : qs(e.layer)}) (material ${e.material}) ${col}`
     + ` (offset ${xyzT(e.offset || [0, 0, 0])}) (scale ${xyzT(e.scale || [1, 1, 1])}) (rotate ${xyzT(e.rotate || [0, 0, 0])}))`;
@@ -62,6 +68,8 @@ export function writeModels(fp: SNode, models: FpModel[], extruded: FpExtruded |
     did = true;
   }
   const e0 = readExtruded(fp);
+  // format( FOOTPRINT* ) writes no body whose m_height <= 0
+  if (extruded && !(extruded.height > 0)) extruded = null;
   if (extSig(extruded) !== extSig(e0)) {
     const i = fp.findIndex(isExtruded);
     if (!extruded) { if (i > 0) fp.splice(i, 1); }

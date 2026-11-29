@@ -16,7 +16,7 @@ import { K, S, lastCtx } from "./state";
 import { clone, norm360, pt, r6, rotator, samePt, vadd, vmul, vsub } from "./util";
 import { mapNodePoints, rotateNode } from "./transforms";
 import { isTuningPattern } from "./tuning-patterns";
-import { proposePersistentConstruction, snapCursor } from "./grid-helper";
+import { clearSnapFeedback, proposePersistentConstruction, setAngleRestriction, setPointEditProfile, setStationarySelfGeometry, snapCursor } from "./grid-helper";
 import { clearConstruction, setReferenceOnlyPoints } from "./construction";
 import { EDIT_BORDER_PX, EDIT_HOVER_PX, EDIT_POINT_PX, editPointColors } from "../edit-point-style";
 import { auxItemsColor } from "./assistants";
@@ -439,15 +439,57 @@ export function polyEdgeDrag(pts: Pt[], i: number, pos: Pt, fixedLength: boolean
  */
 export function constrainHandle(orig: SNode, kind: string, key: string, p: Pt, angle: string | undefined): Pt {
   if (angle !== "45" && angle !== "90") return p;
-  if (kind === "dimension" || kind === "generated" || ELLIPSE_KINDS.has(kind) || kind === "image" || kind === "group" || kind === "pad" || /^[em]/.test(key) || key === "rr") return p;   // edge lines (an ellipse has no 45-degree constrainer) and the radius handle move on their own lines
+  const ref = angleConstrainer(orig, kind, key);
+  if (!ref) return p;
+  const v = vsub(p, ref), sn = angle === "45" ? snap45(v) : snap90(v);
+  return [r6(ref[0] + sn[0]), r6(ref[1] + sn[1])];
+}
+/** get45DegConstrainer: the point a handle's 45 / 90 degree limit runs out of (null where the handle has none). */
+export function angleConstrainer(orig: SNode, kind: string, key: string): Pt | null {
+  if (kind === "dimension" || kind === "generated" || ELLIPSE_KINDS.has(kind) || kind === "image" || kind === "group" || kind === "pad" || /^[em]/.test(key) || key === "rr") return null;   // edge lines (an ellipse has no 45-degree constrainer) and the radius handle move on their own lines
   let ref: Pt | null = null;
   if (kind === "gr_line") ref = pt(orig, key === "start" ? "end" : "start");
   else if (kind === "gr_circle") ref = key === "center" ? null : pt(orig, "center");
   else if (kind === "gr_arc") { const s = pt(orig, "start"), m = pt(orig, "mid"), e = pt(orig, "end"), a = s && m && e ? K.arcFrom3(s, m, e) : null; ref = a && key !== "center" ? [a.x, a.y] : null; }
-  if (!ref) { const h = editPoints({ kind, node: orig } as unknown as KItem).find((x) => x.key === key); ref = h ? h.p : null; }
-  if (!ref) return p;
-  const v = vsub(p, ref), sn = angle === "45" ? snap45(v) : snap90(v);
-  return [r6(ref[0] + sn[0]), r6(ref[1] + sn[1])];
+  if (!ref) { const h = editPoints({ kind, node: orig } as unknown as KItem).find((x) => x.key === key); ref = h ? h.p : null; }   // m_original
+  return ref;
+}
+/**
+ * PCB_POINT_EDITOR::OnSelectionChange's stationary self geometry (SetStationarySelfGeometry): what of the edited item
+ * stays put while one handle moves.  A polygon or zone keeps every other corner and every edge that does not touch
+ * the dragged corner or edge; a rectangle corner the opposite corner, a rectangle edge the opposite edge and its ends;
+ * an arc in the keep-endpoints mode the ends it is not dragging, in the other modes (an end or the middle dragged) the
+ * centre.
+ */
+export function stationarySelfGeometry(it: KItem, key: string): { points: Pt[]; segments: [Pt, Pt][] } {
+  const points: Pt[] = [], segments: [Pt, Pt][] = [], hs = editPoints(it), get = (k: string) => hs.find((h) => h.key === k);
+  if (it.kind === "zone" || it.kind === "gr_poly") {
+    // the corners in point order and the edge lines (line i from corner i to the next corner of its contour)
+    const corners: Pt[] = [], next: number[] = []; let base = 0;
+    for (const pn of peContours(it.node)) { const ps = ptsOfList(pn); ps.forEach((q, i) => { corners.push(q); next.push(base + (i + 1) % ps.length); }); base += ps.length; }
+    const mc = /^c(\d+)$/.exec(key), ml = /^m(\d+)$/.exec(key), point = mc ? +mc[1] : -1, edited = ml ? +ml[1] : -1;
+    const lineEnds = edited >= 0 ? [edited, next[edited]] : [];
+    corners.forEach((q, i) => { if (i !== point && !lineEnds.includes(i)) points.push(q); });
+    corners.forEach((q, i) => {
+      if (corners.length < 2 || i === edited) return;
+      const o = i, e = next[i];
+      if (o === point || e === point) return;
+      if (lineEnds.length && (lineEnds.includes(o) || lineEnds.includes(e))) return;
+      segments.push([q, corners[e]]);
+    });
+  } else if (it.kind === "gr_rect") {
+    const mr = /^r([0-3])$/.exec(key), me = /^e([0-3])$/.exec(key);
+    if (mr) { const o = get("r" + ((+mr[1] + 2) % 4)); if (o) points.push(o.p as Pt); }
+    else if (me) {
+      const i = (+me[1] + 2) % 4, a = get("r" + i), b = get("r" + ((i + 1) % 4));
+      if (a && b) { points.push(a.p as Pt, b.p as Pt); segments.push([a.p as Pt, b.p as Pt]); }
+    }
+  } else if (it.kind === "gr_arc") {
+    const start = get("start"), end = get("end"), center = get("center");
+    if (arcEditMode() === ARC_KEEP_ENDPOINTS) { if (key !== "start" && start) points.push(start.p as Pt); if (key !== "end" && end) points.push(end.p as Pt); }
+    else if ((key === "start" || key === "mid" || key === "end") && center) points.push(center.p as Pt);
+  }
+  return { points, segments };
 }
 /** ZONE::UnFill on a zone node: the filled areas go and the fill is no longer marked done (ZONE_POINT_EDIT_BEHAVIOR::UpdateItem). */
 export function unfillZoneNode(node: SNode) {
@@ -743,6 +785,14 @@ export function editHandleMove(ctx: PcbCtx, mm: Pt, ev?: { ctrlKey?: boolean; me
   if (!pe.moved && CONSTRAINED_KINDS.test(pe.kind)) { const h = editPoints(Object.assign({}, it, { node: pe.orig }) as KItem).find((x) => x.key === pe.key); pe.live = h ? beginPointEditConstraints(ctx, pe.id, pe.key, h.p as Pt, pe.orig) : null; }
   if (!pe.moved && pe.kind === "group" && pe.groupOrigs) { const live = new LiveConstraintEdit(ctx); for (const [id, n] of pe.groupOrigs as Map<string, SNode>) live.own(id, n); pe.live = live; }
   const mods = { ctrlKey: !!S.peditCtrl, shiftKey: !!S.peditShift };
+  // m_grid.SetPointEditProfile( true ); the 45 / 90 degree limit (Ctrl lifts it) as the grid helper's angle
+  // restriction out of the handle's constrainer, and what of the item stays put (SetStationarySelfGeometry)
+  setPointEditProfile(true);
+  const mode = angleSnapMode(), limited = (mode === "45" || mode === "90") && !mods.ctrlKey;
+  const ac = limited ? angleConstrainer(pe.orig, pe.kind, pe.key) : null;
+  setAngleRestriction(ac, ac ? (mode === "45" ? 45 : 90) : 0);
+  const self = stationarySelfGeometry(Object.assign({}, it, { node: pe.orig }) as KItem, pe.key);
+  setStationarySelfGeometry(self.points, self.segments);
   let p: Pt;
   if (pe.ignoreGrid) { p = mm; pe.snapAt = null; }   // the amplitude and spacing handles ignore the grid
   else {
@@ -772,7 +822,8 @@ const CONSTRAINED_KINDS = /^(gr|fp)_(line|rect|poly|curve|circle|arc|ellipse|ell
 export function editHandleUp(ctx: PcbCtx, commit: boolean) {
   const pe = S.pedit; S.pedit = null; if (!pe) return;
   if (commit && !pe.moved) blockClick(ctx, pe.start, false);   // IsClick on a handle: pickHandleAt (a click on nothing pickable drops the picks)
-  clearConstruction(); setReferenceOnlyPoints([]); S.snapItem = null;   // the drag's grid helper and its construction geometry end with it
+  clearConstruction(); setReferenceOnlyPoints([]); clearSnapFeedback();   // the drag's grid helper and its construction geometry end with it
+  setPointEditProfile(false); setAngleRestriction(null, 0); setStationarySelfGeometry([], []);
   const it = ctx.doc.items.get(pe.id); if (!it) { genCancelEdit(ctx); return; }
   if (pe.kind === "generated") { if (commit && pe.moved) genFinishEdit(ctx); else genCancelEdit(ctx); return; }   // genFinishEdit: "Edit Tuning Pattern"
   const live = pe.live as LiveConstraintEdit | null | undefined;

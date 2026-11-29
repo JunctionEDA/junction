@@ -621,6 +621,17 @@ links with and without an account, guests on the live session, the permission se
 MCP over the real HTTP and WebSocket endpoints (119 checks); `scripts/roles-ui.mjs` does the
 same in real browsers, five people on one project (35 checks, `SHOTS=dir` keeps screenshots).
 
+The canvas gestures with real pointer and keyboard events on the real editor canvas, in Chromium, with no server
+and no database: `npm run build && npm run test:canvas-ui` (`scripts/canvas-gestures-ui.mjs`). Playwright stands in
+for the server (the page and bundles from `static/`, the API answers and the collaboration socket's hello, join,
+snapshot and acks) over a small schematic, board and footprint, and each check is held against the KiCad C++ it
+cites: a click on a dangling pin end starts a wire without selecting the symbol, box selection left to right
+(enclosed) and right to left (touching) on both canvases, a double click opening Symbol / Footprint Properties,
+Escape cancelling a move, a constraint badge selected on the button's release and not by a drag, and the Footprint
+Editor's plain click on nothing dropping the picked anchor points while the selection stays.  It exits 1 on a
+failed check; `ONLY=text` runs the tests whose name contains it, `SHOTS=dir` keeps screenshots, `HEADED=1` shows
+the browser.
+
 Against a running deployment, the unauthenticated protocol surface (HTTP status
 codes, share-link page, OAuth state-cookie binding, WebSocket handshake
 rejections) can be smoke-tested with:

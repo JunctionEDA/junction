@@ -231,8 +231,9 @@ export function imageInfo(bytes: ArrayLike<number>): { mime: string; w: number; 
         // BITMAP_BASE::GetLegacyPPI: the pixels / cm truncated to an integer before × 2.54 (37.8 → 37 → 94)
         const t = Math.trunc(dpcm); if (t > 1) info.legacyPpi = Math.round(t * 2.54);
       }
-      // a pHYs without a unit: wx hands the number over as it is and KiCad takes it for pixels per inch
-      else if (type === "pHYs" && p + 17 <= bytes.length && bytes[p + 16] === 0) { const d = be32(p + 8); if (d > 1) info.ppi = d; }
+      // a pHYs without a unit (or an unknown one, wxPNGHandler's default: case): wx hands the number over as it is and
+      // KiCad takes it for pixels per inch
+      else if (type === "pHYs" && p + 17 <= bytes.length) { const d = be32(p + 8); if (d > 1) { info.ppi = d; info.legacyPpi = d; } }
       p += 12 + len;
     }
   } else if (bytes.length >= 4 && bytes[0] === 0xFF && bytes[1] === 0xD8) {
@@ -243,7 +244,8 @@ export function imageInfo(bytes: ArrayLike<number>): { mime: string; w: number; 
       if (m === 0xFF) { p++; continue; }
       if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { p += 2; continue; }
       const len = be16(p + 2);
-      if (m === 0xE0 && len >= 14 && bytes[p + 4] === 0x4A && bytes[p + 5] === 0x46 && bytes[p + 6] === 0x49 && bytes[p + 7] === 0x46) {
+      // libjpeg examine_app0: "JFIF\0" and at least APP0_DATA_LEN (14) bytes
+      if (m === 0xE0 && len >= 16 && bytes[p + 4] === 0x4A && bytes[p + 5] === 0x46 && bytes[p + 6] === 0x49 && bytes[p + 7] === 0x46 && bytes[p + 8] === 0) {
         const units = bytes[p + 11], xd = be16(p + 12);   // JFIF density: 1 = dots/inch, 2 = dots/cm
         if (xd > 1) info.ppi = units === 2 ? Math.round(xd * 2.54) : xd;
       }
@@ -254,8 +256,11 @@ export function imageInfo(bytes: ArrayLike<number>): { mime: string; w: number; 
   } else if (bytes.length >= 30 && bytes[0] === 0x42 && bytes[1] === 0x4D) {
     // BMP: little-endian width / height (negative: top-down) and pixels per metre; wxBMPHandler reports whole pixels per cm
     const le32 = (i: number) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24));
-    info.mime = "image/bmp"; info.w = Math.abs(le32(18)); info.h = Math.abs(le32(22));
-    if (bytes.length >= 42) { const dpcm = Math.trunc(le32(38) / 100); if (dpcm > 1) info.ppi = Math.round(dpcm * 2.54); }
+    info.mime = "image/bmp";
+    // a BITMAPCOREHEADER (12 bytes, OS/2 1.x) has 16-bit sizes and no resolution
+    if (le32(14) === 12) { info.w = bytes[18] | (bytes[19] << 8); info.h = bytes[20] | (bytes[21] << 8); }
+    else { info.w = Math.abs(le32(18)); info.h = Math.abs(le32(22)); }
+    if (le32(14) !== 12 && bytes.length >= 42) { const dpcm = Math.trunc(le32(38) / 100); if (dpcm > 1) info.ppi = Math.round(dpcm * 2.54); }
   } else if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
     info.mime = "image/gif"; info.w = bytes[6] | (bytes[7] << 8); info.h = bytes[8] | (bytes[9] << 8);   // no resolution: 300 PPI
   }

@@ -66,6 +66,17 @@ function read(text) {
   return { parts, shapes };
 }
 const got = read(out.text);
+/** a reader for S3D::WriteVRML's shapes: each face set's points and triangles */
+function readSG(text) {
+  const shapes = []; const re = /Coordinate \{ point \[\n  ([\s\S]*?)\] \}\n coordIndex \[\n  ([\s\S]*?)\]\n/g; let m;
+  while ((m = re.exec(text))) {
+    const pts = m[1].split(",").map((p) => p.trim().split(/\s+/).map(Number));
+    const ix = m[2].split(",").map((v) => parseInt(v, 10)); const tris = [];
+    for (let i = 0; i < ix.length; i += 4) { assert.strictEqual(ix[i + 3], -1); tris.push([ix[i], ix[i + 1], ix[i + 2]]); }
+    shapes.push({ pts, tris });
+  }
+  return shapes;
+}
 const normalZ = (s, t) => { const [a, b, c] = t.map((i) => s.pts[i]); return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
 const areaOf = (s) => s.tris.reduce((sum, t) => sum + Math.abs(normalZ(s, t)) / 2, 0) * 2.54 * 2.54;   // mm²
 
@@ -79,21 +90,52 @@ test("ten layer shapes in pcbnew's order", () => {
   assert.strictEqual(col[1], col[4]); assert.strictEqual(col[2], col[5]); assert.strictEqual(col[3], col[6]); assert.strictEqual(col[8], col[9]); assert.strictEqual(col[7], col[2]);
   assert.notStrictEqual(col[0], col[1]);
 });
-test("the board body is a closed solid of the outline less the cut-out and the holes, 1.6 mm thick", () => {
+test("the board body is a solid of the outline less the cut-out and the holes, 1.6 mm thick, with no wall at a plated hole", () => {
+  // VRML_LAYER::Write3DIndices( aIncludePlatedHoles = false ): the walls of a plated pad's or a via's hole are the
+  // barrel's (shape 7), so only those edges have no partner in the body
   const s = got.shapes[0]; const edges = new Map();
+  const nearPlated = (i) => { const p = s.pts[i]; const x = p[0] * 2.54, y = -p[1] * 2.54; return Math.hypot(x - 110, y - 60) < 0.6 || Math.hypot(x - 120, y - 55) < 0.3; };
   for (const t of s.tris) for (let i = 0; i < 3; i++) { const a = t[i], b = t[(i + 1) % 3]; edges.set(a + ">" + b, (edges.get(a + ">" + b) || 0) + 1); }
-  for (const [k, n] of edges) { const [a, b] = k.split(">"); assert.strictEqual(n, 1, "edge " + k + " used " + n + " times"); assert.strictEqual(edges.get(b + ">" + a), 1, "edge " + k + " has no partner"); }
-  // the volume by the divergence theorem, in mm³
-  let vol = 0; for (const t of s.tris) { const [a, b, c] = t.map((i) => s.pts[i]); vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6; }
-  vol *= 2.54 ** 3;
+  let open = 0;
+  for (const [k, n] of edges) { const [a, b] = k.split(">"); assert.strictEqual(n, 1, "edge " + k + " used " + n + " times"); if (edges.get(b + ">" + a) !== 1) { assert(nearPlated(+a) && nearPlated(+b), "edge " + k + " has no partner"); open++; } }
+  assert(open > 0, "the plated holes have no wall in the body");
+  const top = s.pts.length / 2; let area = 0;
+  for (const t of s.tris) if (t.every((i) => i < top)) area += Math.abs(normalZ(s, t)) / 2 * 2.54 * 2.54;
   const plated = Math.PI * (0.5 + 0.005 * 2.54) ** 2;      // the pad's hole, cut wider by the plating
-  const area = 30 * 20 - Math.PI * 2 * 2 - plated - Math.PI * 1 * 1 - Math.PI * 0.2 * 0.2;
-  const want = area * (1.6 - 0.025);
-  assert.ok(Math.abs(vol - want) / want < 0.01, `volume ${vol.toFixed(2)} mm³, expected about ${want.toFixed(2)}`);
+  const want = 30 * 20 - Math.PI * 2 * 2 - plated - Math.PI * 1 * 1 - Math.PI * 0.2 * 0.2;
+  assert.ok(Math.abs(area - want) / want < 0.01, `top face ${area.toFixed(2)} mm², expected about ${want.toFixed(2)}`);
+  const z = s.pts.map((p) => p[2] * 2.54); assert.ok(Math.abs(Math.max(...z) - Math.min(...z) - (1.6 - 0.025)) < 1e-4);
+});
+test("audit-b: numbers, line layout and colours as EXPORTER_PCB_VRML and VRML_LAYER write them", () => {
+  // write_triangle_bag: std::setprecision( 3 ) material numbers; the board without a stackup has KiCad's default one,
+  // whose "Not specified" colours are initStaticColorList's first entries and whose dielectric colour is no board colour
+  // (COLOR4D(): opaque black)
+  const mats = [...out.text.matchAll(/diffuseColor ([^\n]*)\n\s*specularColor ([^\n]*)\n\s*emissiveColor 0 0 0\n\s*ambientIntensity ([^\n]*)\n\s*transparency ([^\n]*)\n\s*shininess ([^\n]*)\n/g)].map((m) => m.slice(1).join(" | "));
+  assert.strictEqual(mats[0], "0 0 0 | 0.1 0.1 0.1 | 0.7 | 0 | 0.01", "board body: " + mats[0]);
+  assert.strictEqual(mats[1], "0.75 0.61 0.23 | 0.9 0.844 0.692 | 0.7 | 0 | 0.9", "copper (finish None): " + mats[1]);
+  assert.strictEqual(mats[3], "0.0784 0.2 0.141 | 0.355 0.44 0.399 | 0.8 | 0.17 | 0.3", "top mask: " + mats[3]);
+  assert.strictEqual(mats[8], "0.961 0.961 0.961 | 0.965 0.965 0.965 | 0.7 | 0 | 0.02", "top silk: " + mats[8]);
+  // FormatDoublet: fixed six decimals with the trailing zeros dropped; two points to a line, four triangles to a line
+  const body = /point \[\n([\s\S]*?)\n\s*\]/.exec(out.text)[1].split("\n");
+  for (const line of body.slice(0, -1)) assert.strictEqual(line.split(",").filter((x) => x.trim()).length, 2, line);
+  assert(body.some((l) => /\d\.(?:\s|,|$)/.test(l)), "a whole number keeps its point (\"0.\"): " + body[0]);
+  const idx = /coordIndex \[\n([\s\S]*?)\n\s*\]/.exec(out.text.slice(out.text.indexOf("diffuseColor 0.75")))[1].split("\n");
+  for (const line of idx.slice(0, -1)) assert.strictEqual((line.match(/-1/g) || []).length, 4, line);
+  // a stackup's named colours and finish
+  const red = BOARD.replace("(setup (pad_to_mask_clearance 0.05)", '(setup (stackup (layer "F.SilkS" (type "Top Silk Screen") (color "Black")) (layer "F.Mask" (type "Top Solder Mask") (color "Red") (thickness 0.01)) (layer "F.Cu" (type "copper") (thickness 0.035)) (layer "dielectric 1" (type "core") (color "Polyimide") (thickness 1.51) (material "FR4")) (layer "B.Cu" (type "copper") (thickness 0.035)) (layer "B.Mask" (type "Bottom Solder Mask") (color "#0000FFD4") (thickness 0.01)) (copper_finish "ENIG")) (pad_to_mask_clearance 0.05)');
+  const r = F.writeVrml({ doc: K.parseDoc(red, "kicad_pcb"), setup: red, projectName: "vrml" }, OPT, () => mesh).text;
+  const rm = [...r.matchAll(/diffuseColor ([^\n]*)\n[^\n]*\n[^\n]*\n[^\n]*\n\s*transparency ([^\n]*)/g)].map((m) => m[1] + " / " + m[2]);
+  assert.strictEqual(rm[0], "0.804 0.51 0 / 0.211", "Polyimide body (alpha 0.68 + 0.32 * 0.68 / 2): " + rm[0]);
+  assert.strictEqual(rm[1], "0.698 0.612 0 / 0", "ENIG is gold: " + rm[1]);
+  assert.strictEqual(rm[3], "0.71 0.0745 0.0824 / 0.17", "red mask: " + rm[3]);
+  assert.strictEqual(rm[6], "0 0 1 / 0.169", "a hex colour with its alpha: " + rm[6]);
+  assert.strictEqual(rm[8], "0.0431 0.0431 0.0431 / 0", "black silk: " + rm[8]);
 });
 test("top layers face up, bottom layers face down", () => {
-  for (const i of [1, 2, 3, 8]) for (const t of got.shapes[i].tris) assert.ok(normalZ(got.shapes[i], t) > 0, "layer " + i + " has a face turned down");
-  for (const i of [4, 5, 6, 9]) for (const t of got.shapes[i].tris) assert.ok(normalZ(got.shapes[i], t) < 0, "layer " + i + " has a face turned up");
+  // the GLU tessellator also hands out the zero-area triangles of corners in line (VRML_LAYER::addTriplet drops only
+  // those with coincident corners), so only a triangle with an area has a facing
+  for (const i of [1, 2, 3, 8]) for (const t of got.shapes[i].tris) { const n = normalZ(got.shapes[i], t); assert.ok(n > 0 || Math.abs(n) < 1e-9, "layer " + i + " has a face turned down"); }
+  for (const i of [4, 5, 6, 9]) for (const t of got.shapes[i].tris) { const n = normalZ(got.shapes[i], t); assert.ok(n < 0 || Math.abs(n) < 1e-9, "layer " + i + " has a face turned up"); }
   const z = (i) => got.shapes[i].pts[0][2] * 2.54;
   assert.ok(Math.abs(z(1) - 0.8) < 1e-4 && Math.abs(z(4) + 0.8) < 1e-4); assert.ok(z(8) > z(3) && z(3) > z(1)); assert.ok(z(9) < z(6) && z(6) < z(4));
 });
@@ -123,8 +165,8 @@ test("a part's Transform puts its model where the 3D viewer puts it, front and b
   assert.strictEqual(got.parts.length, 2); assert.deepStrictEqual(out.stats.missing, ["Connector/Missing"]); assert.strictEqual(out.stats.placed, 2);
   assert.ok(got.parts.every((p) => p.url === "components/R_0603_1608Metric.wrl"));
   assert.strictEqual(out.models.length, 1); assert.strictEqual(out.models[0].name, "R_0603_1608Metric.wrl");
-  // the model file's own points, in its unit
-  const file = read("Transform {\n" + out.models[0].text).shapes; const pts = []; for (const s of file) for (const t of s.tris) for (const i of t) pts.push(s.pts[i]);
+  // the model file's own points, in its unit (S3D::WriteVRML: 0.1 inch)
+  const file = readSG(out.models[0].text); const pts = []; for (const s of file) for (const t of s.tris) for (const i of t) pts.push(s.pts[i]);
   assert.strictEqual(pts.length, 12);
   const fps = Array.from(doc.items.values()).filter((it) => it.kind === "footprint" || (it.node && it.node[0] === "footprint")).map((it) => it.node).filter((n) => /R_0603/.test(String(n[1])));
   assert.strictEqual(fps.length, 2);
@@ -145,8 +187,18 @@ test("a part's Transform puts its model where the 3D viewer puts it, front and b
   });
 });
 test("models written into the board file itself when no model files are asked for", () => {
+  // S3D::WriteVRML of the scene graph: the body as two shapes (faces, then walls with their own normals), the other
+  // planes one each, no shape for the barrels (create_vrml_shell has no plane triangles for them), and the model's two
+  // colour shapes written once and named by USE at its second placement
   const one = F.writeVrml(ctx, Object.assign({}, OPT, { separateModels: false }), (url) => (/Missing/.test(url) ? null : mesh));
-  assert.strictEqual(one.models.length, 0); assert.ok(!/Inline/.test(one.text)); assert.strictEqual(read(one.text).shapes.length, 10 + 2 * 2);
+  assert.strictEqual(one.models.length, 0); assert.ok(!/Inline/.test(one.text));
+  assert.ok(one.text.startsWith("#VRML V2.0 utf8\nDEF TXFM_1 Transform {\n  center 0 0 0\n  rotation 0 0 1 0\n  scale 0.00254 0.00254 0.00254\n  scaleOrientation 0 0 1 0\n  translation 0 0 0\n children [\n"), one.text.slice(0, 200));
+  assert.strictEqual((one.text.match(/DEF SHAPE_\d+ Shape/g) || []).length, 2 + 8 + 2);
+  assert.strictEqual((one.text.match(/\nUSE TXFM_\d+\n/g) || []).length, 1, "the model's second placement is a reference");
+  assert.strictEqual((one.text.match(/appearance DEF APP_/g) || []).length, 7 + 2, "one appearance per colour, the rest USE");
+  // the same board numbers as the text writer's, in 0.1 inch
+  const sg = readSG(one.text); const body = sg[2];     // after the model's two shapes
+  assert.deepStrictEqual(body.pts.slice(0, 3).map((p) => p.map((v) => v.toFixed(4))), got.shapes[0].pts.slice(0, 3).map((p) => p.map((v) => v.toFixed(4))));
 });
 test("parts left out as the options say; the reference point moves everything", () => {
   const few = F.writeVrml(ctx, Object.assign({}, OPT, { xref: 100, yref: 50 }), () => mesh);

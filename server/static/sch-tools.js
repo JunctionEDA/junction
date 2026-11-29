@@ -1250,6 +1250,629 @@
     return out;
   }
 
+  // web/domains/pcb/tools/bezier-poly.ts
+  var KR = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  function bezierPoly(s, c1, c2, e, maxError) {
+    const lerp = (a, b, t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    const cr = (a, b) => a[0] * b[1] - a[1] * b[0];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+    const dif = (a, b) => [a[0] - b[0], a[1] - b[1]];
+    const isFlat = (c, err) => {
+      const delta = dif(c[3], c[0]), d21 = dif(c[1], c[0]), d31 = dif(c[2], c[0]);
+      const c1x = cr(delta, d21), c2x = cr(delta, d31), inv = 1 / dot(delta, delta);
+      const d1 = c1x * c1x * inv, d2 = c2x * c2x * inv, f = c1x * c2x > 0 ? 3 / 4 : 4 / 9, f2 = f * f, tol = err * err;
+      return d1 * f2 <= tol && d2 * f2 <= tol;
+    };
+    const evalAt = (c, t) => {
+      const o = 1 - t;
+      const a = o * o * o, b = 3 * t * o * o, d = 3 * t * t * o, g = t * t * t;
+      return [a * c[0][0] + b * c[1][0] + d * c[2][0] + g * c[3][0], a * c[0][1] + b * c[1][1] + d * c[2][1] + g * c[3][1]];
+    };
+    const subdivide = (c, t) => {
+      const l1 = lerp(c[0], c[1], t), tmp = lerp(c[1], c[2], t), l2 = lerp(l1, tmp, t), r2 = lerp(c[2], c[3], t), r1 = lerp(tmp, r2, t), sh = lerp(l2, r1, t);
+      return [[c[0], l1, l2, sh], [sh, r1, r2, c[3]]];
+    };
+    const thirdDev = (c) => {
+      const d = dif(c[1], c[0]);
+      const l2 = dot(d, d);
+      if (l2 < 1e-6) return 0;
+      const l = Math.sqrt(l2);
+      const r = (c[1][1] - c[0][1]) / l, ss = (c[0][0] - c[1][0]) / l, u = (c[1][0] * c[0][1] - c[0][0] * c[1][1]) / l;
+      return Math.abs(r * c[2][0] + ss * c[2][1] + u);
+    };
+    const recursive = (c0, out2, thr) => {
+      const stack = [c0];
+      while (stack.length) {
+        const b = stack[stack.length - 1];
+        if (b[3][0] === b[0][0] && b[3][1] === b[0][1]) stack.pop();
+        else if (isFlat(b, thr)) {
+          out2.push(b[3]);
+          stack.pop();
+        } else {
+          const [l, r] = subdivide(b, 0.5);
+          stack[stack.length - 1] = r;
+          stack.push(l);
+        }
+      }
+    };
+    const isNaNB = (c) => c.some((p) => isNaN(p[0]) || isNaN(p[1]));
+    const parabolic = (c0, out2, err) => {
+      let c = c0;
+      for (; ; ) {
+        if (isNaNB(c)) break;
+        if (isFlat(c, err)) {
+          out2.push(c[3]);
+          break;
+        }
+        const d = thirdDev(c);
+        if (d === 0) {
+          recursive(c, out2, err);
+          break;
+        }
+        const t = 2 * Math.sqrt(err / (3 * d));
+        if (t > 1) {
+          recursive(c, out2, err);
+          break;
+        }
+        const [b1, b2] = subdivide(c, t);
+        if (isFlat(b1, err)) out2.push(b1[3]);
+        else recursive(b1, out2, err);
+        c = b2;
+      }
+    };
+    const inflections = (c) => {
+      const A = [-c[0][0] + 3 * c[1][0] - 3 * c[2][0] + c[3][0], -c[0][1] + 3 * c[1][1] - 3 * c[2][1] + c[3][1]];
+      const Bv = [3 * c[0][0] - 6 * c[1][0] + 3 * c[2][0], 3 * c[0][1] - 6 * c[1][1] + 3 * c[2][1]];
+      const C = [-3 * c[0][0] + 3 * c[1][0], -3 * c[0][1] + 3 * c[1][1]];
+      const a = 3 * cr(A, Bv), b = 3 * cr(A, C), cc = cr(Bv, C), r2 = b * b - 4 * a * cc;
+      if (r2 >= 0 && a !== 0) {
+        const r = Math.sqrt(r2);
+        let t1 = (-b + r) / (2 * a), t2 = (-b - r) / (2 * a);
+        const in1 = t1 > 0 && t1 < 1, in2 = t2 > 0 && t2 < 1;
+        if (in1 && in2) {
+          if (t1 > t2) [t1, t2] = [t2, t1];
+          return t2 - t1 > 1e-5 ? { n: 2, t1, t2 } : { n: 1, t1, t2 };
+        }
+        if (in1) return { n: 1, t1, t2: 0 };
+        if (in2) return { n: 1, t1: t2, t2: 0 };
+      }
+      return { n: 0, t1: 0, t2: 0 };
+    };
+    const numInflections = (c) => {
+      const d21 = dif(c[1], c[0]), d32 = dif(c[2], c[1]), d43 = dif(c[3], c[2]);
+      if (cr(d21, d32) * cr(d32, d43) < 0) return 1;
+      if (cr(d21, d32) * cr(d21, d43) > 0) return 0;
+      if (dot(d21, d32) > 0 !== dot(d32, d43) > 0) return 0;
+      return -1;
+    };
+    if (maxError <= 0) maxError = 10;
+    const ctrl = [[s[0], s[1]], [c1[0], c1[1]], [c2[0], c2[1]], [e[0], e[1]]];
+    const out = [ctrl[0]];
+    if (numInflections(ctrl) === 0) parabolic(ctrl, out, maxError);
+    else {
+      const f = inflections(ctrl);
+      if (f.n === 2) {
+        const [sub1, tmp1] = subdivide(ctrl, f.t1);
+        parabolic(sub1, out, maxError);
+        const g = inflections(tmp1);
+        if (g.n === 0) out.push(tmp1[3]);
+        else {
+          const [sub22, sub3] = subdivide(tmp1, g.t1);
+          recursive(sub22, out, maxError);
+          parabolic(sub3, out, maxError);
+        }
+      } else if (f.n === 1) {
+        const [sub1, sub22] = subdivide(ctrl, f.t1);
+        parabolic(sub1, out, maxError);
+        parabolic(sub22, out, maxError);
+      } else parabolic(ctrl, out, maxError);
+    }
+    return out.map((p) => [KR(p[0]), KR(p[1])]);
+  }
+
+  // web/domains/pcb/tools/arc-geom.ts
+  var ARC_CENTER_START_END = 0;
+  var ARC_START_END_MID = 1;
+  var ARC_START_END_CENTER = 2;
+  var ARC_TANGENT = 3;
+  var ARC_START_DIR_END = 4;
+  var ARC_MODE_ACTIONS = ["drawArcCenter", "drawArcStartEndMid", "drawArcStartEndCenter", "drawArcTangent", "drawArcStartDirEnd"];
+  var NM = 1e6;
+  var toNm = (p) => [Math.round(p[0] * NM), Math.round(p[1] * NM)];
+  var fromNm = (p) => [p[0] / NM, p[1] / NM];
+  var kiRound = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  var crossZ = (ax, ay, bx, by) => ax * by - ay * bx;
+  var SPLIT = 134217729;
+  function twoProdErr(a, b, p) {
+    let t = SPLIT * a;
+    const ah = t - (t - a), al = a - ah;
+    t = SPLIT * b;
+    const bh = t - (t - b), bl = b - bh;
+    return ah * bh - p + ah * bl + al * bh + al * bl;
+  }
+  function crossZExact(aX, aY, bX, bY) {
+    const p = aY * bX, e = twoProdErr(aY, bX, p);
+    const q = aX * bY, f = twoProdErr(aX, bY, q);
+    const s1 = q - p, bb = s1 - q, t1 = q - (s1 - bb) + (-p - bb);
+    return s1 + (t1 + f) - e;
+  }
+  var IU_LIMIT = 2147483646;
+  var toIU = (x, y) => !isFinite(x) || !isFinite(y) || Math.abs(x) > IU_LIMIT || Math.abs(y) > IU_LIMIT ? null : [kiRound(x), kiRound(y)];
+  var NO_ARC = Object.freeze({ valid: false });
+  function arcOnChord(s, e, side, centerT, radius) {
+    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
+    if (len2 <= 0 || !isFinite(radius) || radius <= 0) return NO_ARC;
+    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5], half = len2 * 0.5, off = Math.abs(centerT);
+    const height = side * centerT <= 0 ? half * half / (radius + off) : radius + off;
+    const mid = toIU(m[0] + n[0] * (side * height), m[1] + n[1] * (side * height));
+    if (!mid) return NO_ARC;
+    if (crossZExact(cx, cy, mid[0] - s[0], mid[1] - s[1]) === 0) return NO_ARC;
+    return { valid: true, start: s.slice(), end: e.slice(), mid, center: [m[0] + n[0] * centerT, m[1] + n[1] * centerT], radius };
+  }
+  function projectToChordBisector(s, e, cur) {
+    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
+    if (len2 <= 0) return cur.slice();
+    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
+    const t = (cur[0] - m[0]) * n[0] + (cur[1] - m[1]) * n[1];
+    return toIU(m[0] + n[0] * t, m[1] + n[1] * t) || cur.slice();
+  }
+  function arcThroughPoints(s, on, e) {
+    const b = [e[0] - s[0], e[1] - s[1]], c = [on[0] - s[0], on[1] - s[1]], d = crossZExact(b[0], b[1], c[0], c[1]);
+    if (d === 0) return NO_ARC;
+    const bb = b[0] * b[0] + b[1] * b[1], cc = c[0] * c[0] + c[1] * c[1];
+    const rel = [(c[1] * bb - b[1] * cc) / (2 * d), (b[0] * cc - c[0] * bb) / (2 * d)];
+    const len2 = Math.hypot(b[0], b[1]);
+    const centerT = (-rel[0] * b[1] + rel[1] * b[0]) / len2;
+    return arcOnChord(s, e, d > 0 ? 1 : -1, centerT, Math.hypot(rel[0], rel[1]));
+  }
+  function arcFromStartEndMidDrag(s, e, cur) {
+    const p = projectToChordBisector(s, e, cur);
+    const sol = arcThroughPoints(s, p, e);
+    return sol.valid ? Object.assign({}, sol, { mid: p }) : sol;
+  }
+  function arcFromStartEndCenterDrag(s, e, cur, major) {
+    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
+    if (len2 <= 0) return NO_ARC;
+    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
+    const centerT = (cur[0] - m[0]) * n[0] + (cur[1] - m[1]) * n[1];
+    let side = centerT < 0 ? -1 : 1;
+    if (!major) side = -side;
+    return arcOnChord(s, e, side, centerT, Math.hypot(len2 * 0.5, centerT));
+  }
+  function arcFromStartTangentEnd(s, tan, e) {
+    const tl = Math.hypot(tan[0], tan[1]);
+    if (!(tl > 0) || !isFinite(tl)) return NO_ARC;
+    const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross = crossZExact(d[0], d[1], t[0], t[1]);
+    if (dd <= 0 || cross === 0) return NO_ARC;
+    const k = -dd / (2 * cross), n = [-t[1], t[0]], len2 = Math.sqrt(dd), cn = [-d[1] / len2, d[0] / len2];
+    return arcOnChord(s, e, cross > 0 ? 1 : -1, k * (n[0] * cn[0] + n[1] * cn[1]), Math.abs(k));
+  }
+  var degOf = (v) => {
+    const [x, y] = v;
+    if (x === 0 && y === 0) return 0;
+    if (y === 0) return x >= 0 ? 0 : -180;
+    if (x === 0) return y >= 0 ? 90 : -90;
+    if (x === y) return x >= 0 ? 45 : -180 + 45;
+    if (x === -y) return x >= 0 ? -45 : 180 - 45;
+    return Math.atan2(y, x) / (Math.PI / 180);
+  };
+  var normalizeDeg = (a) => {
+    while (a < -0) a += 360;
+    while (a >= 360) a -= 360;
+    return a;
+  };
+  var D2R = Math.PI / 180;
+  var angSin = (a) => a === 0 || a === 180 ? 0 : a === 45 || a === 135 ? Math.SQRT1_2 : a === 225 || a === 315 ? -Math.SQRT1_2 : a === 90 ? 1 : a === 270 ? -1 : Math.sin(a * D2R);
+  var angCos = (a) => a === 0 ? 1 : a === 180 ? -1 : a === 90 || a === 270 ? 0 : a === 45 || a === 315 ? Math.SQRT1_2 : a === 135 || a === 225 ? -Math.SQRT1_2 : Math.cos(a * D2R);
+  function rotatePointI(p, deg2) {
+    const a = normalizeDeg(deg2), x = p[0], y = p[1];
+    if (a === 0) return [x, y];
+    if (a === 90) return [y, -x];
+    if (a === 180) return [-x, -y];
+    if (a === 270) return [-y, x];
+    const sn = angSin(a), cs = angCos(a);
+    return [kiRound(y * sn + x * cs), kiRound(y * cs - x * sn)];
+  }
+  var radiusEnd = (r, deg2) => rotatePointI([r, 0], -deg2);
+  var ArcGeom = class {
+    constructor(mode2) {
+      this.mode = mode2;
+      this.reset();
+    }
+    reset() {
+      this.step = 0;
+      this.last = [0, 0];
+      this.changed = true;
+      this.cw = true;
+      this.locked = false;
+      this.snap = false;
+      this.origin = [0, 0];
+      this.radius = 0;
+      this.sa = 0;
+      this.ea = 0;
+      this.pts = [[0, 0], [0, 0], [0, 0]];
+      this.dir = [0, 0];
+      this.hasSeed = false;
+      this.seedAxis = false;
+      this.axisFlipped = false;
+      this.axis = [0, 0];
+      this.major = false;
+      this.sol = NO_ARC;
+    }
+    hasTangentSeed() {
+      return this.mode === ARC_TANGENT && this.hasSeed;
+    }
+    maxStep() {
+      return this.hasTangentSeed() ? 1 : 3;
+    }
+    isReset() {
+      return this.step === 0;
+    }
+    isComplete() {
+      return this.step === this.maxStep();
+    }
+    getStep() {
+      return this.isComplete() ? 3 : this.step;
+    }
+    hasPreview() {
+      return !this.isReset() || this.hasTangentSeed();
+    }
+    usesExact() {
+      return this.mode !== ARC_CENTER_START_END;
+    }
+    usesDirectionClick() {
+      return this.mode === ARC_START_DIR_END || this.mode === ARC_TANGENT && !this.hasSeed;
+    }
+    pointIndex() {
+      return this.step + (this.hasTangentSeed() ? 1 : 0);
+    }
+    addPoint(p, lockIn) {
+      this.last = p.slice();
+      const ok = this.accept(p);
+      if (lockIn && (ok || this.mode === ARC_CENTER_START_END)) this.performStep(ok);
+      this.changed = true;
+    }
+    removeLastPoint() {
+      this.performStep(false);
+      this.accept(this.last);
+      this.changed = true;
+    }
+    performStep(fwd) {
+      this.step = Math.max(0, Math.min(this.maxStep(), this.step + (fwd ? 1 : -1)));
+    }
+    accept(p) {
+      if (this.mode !== ARC_CENTER_START_END) return this.acceptExact(p);
+      switch (this.step) {
+        case 0:
+          return this.setOrigin(p);
+        case 1:
+          return this.setStart(p);
+        case 2:
+          return this.setEnd(p);
+        default:
+          return false;
+      }
+    }
+    acceptExact(p) {
+      if (this.isComplete()) return false;
+      const i = this.pointIndex();
+      this.pts[i] = p.slice();
+      if (i < 2 && !this.hasTangentSeed()) {
+        this.clearSolution();
+        if (i === 0) return true;
+        return this.usesDirectionClick() ? this.setDirection(p) : p[0] !== this.pts[0][0] || p[1] !== this.pts[0][1];
+      }
+      if (this.hasTangentSeed() && this.seedAxis) {
+        const ch = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]];
+        const sign = ch[0] * this.axis[0] + ch[1] * this.axis[1] >= 0 !== this.axisFlipped ? 1 : -1;
+        this.dir = [this.axis[0] * sign, this.axis[1] * sign];
+      }
+      let sol = NO_ARC;
+      if (this.mode === ARC_START_END_MID) sol = arcFromStartEndMidDrag(this.pts[0], this.pts[1], p);
+      else if (this.mode === ARC_START_END_CENTER) sol = arcFromStartEndCenterDrag(this.pts[0], this.pts[1], p, this.major);
+      else sol = arcFromStartTangentEnd(this.pts[0], this.dir, p);
+      if (sol.valid) this.applySolution(sol);
+      return sol.valid;
+    }
+    applySolution(sol) {
+      this.sol = sol;
+      const c = sol.center;
+      const s = [sol.start[0] - c[0], sol.start[1] - c[1]], e = [sol.end[0] - c[0], sol.end[1] - c[1]], m = [sol.mid[0] - c[0], sol.mid[1] - c[1]];
+      this.origin = [kiRound(c[0]), kiRound(c[1])];
+      this.radius = sol.radius;
+      this.sa = normalizeDeg(degOf(s));
+      this.ea = normalizeDeg(degOf(e));
+      this.cw = crossZ(s[0], s[1], m[0], m[1]) < 0;
+    }
+    clearSolution() {
+      this.sol = NO_ARC;
+      this.origin = [0, 0];
+      this.radius = 0;
+      this.sa = 0;
+      this.ea = 0;
+      this.cw = true;
+    }
+    setDirection(p) {
+      const v = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]], len2 = Math.hypot(v[0], v[1]);
+      if (len2 === 0) return false;
+      this.dir = v;
+      if (this.snap) {
+        const d = Math.SQRT1_2, units = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]];
+        const oct = (kiRound(degOf(v) / 45) % 8 + 8) % 8;
+        this.dir = [units[oct][0] * len2, units[oct][1] * len2];
+      }
+      return true;
+    }
+    setMode(m) {
+      if (m === this.mode) return;
+      if (this.isReset()) {
+        this.mode = m;
+        this.clearSolution();
+        this.changed = true;
+        return;
+      }
+      const keep = this.mode !== ARC_CENTER_START_END && m !== ARC_CENTER_START_END;
+      const start = this.pts[0].slice(), cursor = this.last.slice(), snap = this.snap;
+      this.mode = m;
+      this.reset();
+      if (!keep) return;
+      this.snap = snap;
+      this.addPoint(start, true);
+      this.addPoint(cursor, false);
+    }
+    setTangentSeed(start, dir, isAxis) {
+      if (!this.isReset() || dir[0] === 0 && dir[1] === 0) return;
+      this.pts[0] = start.slice();
+      this.dir = dir.slice();
+      this.axis = dir.slice();
+      this.seedAxis = !!isAxis;
+      this.axisFlipped = false;
+      this.hasSeed = true;
+      this.clearSolution();
+      this.changed = true;
+    }
+    /** Switch Arc Posture (/): the center mode's direction, the start-end-center mode's major / minor arc, a tangent seed's side of its axis. */
+    toggleClockwise() {
+      if (this.mode === ARC_CENTER_START_END) {
+        this.cw = !this.cw;
+        this.locked = true;
+        this.changed = true;
+      } else if (this.mode === ARC_START_END_CENTER) {
+        this.major = !this.major;
+        if (this.step === 2) this.accept(this.last);
+        this.changed = true;
+      } else if (this.mode === ARC_TANGENT && this.hasTangentSeed() && this.seedAxis) {
+        this.axisFlipped = !this.axisFlipped;
+        this.accept(this.last);
+        this.changed = true;
+      }
+    }
+    getOrigin() {
+      return this.usesExact() && !this.sol.valid ? this.pts[0] : this.origin;
+    }
+    startRadiusEnd() {
+      if (this.usesExact()) return this.pts[0];
+      const v = radiusEnd(Math.trunc(this.radius), this.sa);
+      return [this.origin[0] + v[0], this.origin[1] + v[1]];
+    }
+    endRadiusEnd() {
+      if (this.usesExact()) return this.sol.valid ? this.sol.end : this.pts[0];
+      const v = radiusEnd(Math.trunc(this.radius), this.ea);
+      return [this.origin[0] + v[0], this.origin[1] + v[1]];
+    }
+    startAngle() {
+      let a = this.sa;
+      if (this.cw) a -= 360;
+      return -a;
+    }
+    subtended() {
+      let a = this.ea - this.sa;
+      if (this.ea <= this.sa) a += 360;
+      if (this.cw) a -= 360;
+      return -a;
+    }
+    setOrigin(p) {
+      this.origin = p.slice();
+      this.sa = 0;
+      this.ea = 0;
+      return true;
+    }
+    setStart(p) {
+      const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
+      this.radius = roundedHypot(v[0], v[1]);
+      this.sa = degOf(v);
+      if (this.snap) this.sa = 45 * kiRound(this.sa / 45);
+      while (this.sa < 0) this.sa += 360;
+      this.ea = this.sa;
+      return this.radius !== 0;
+    }
+    setEnd(p) {
+      const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
+      this.ea = degOf(v);
+      if (this.snap) this.ea = 45 * kiRound(this.ea / 45);
+      while (this.ea < 0) this.ea += 360;
+      if (!this.locked) {
+        let ccw = this.ea - this.sa;
+        if (this.ea <= this.sa) ccw += 360;
+        const cw = Math.abs(ccw - 360);
+        if (Math.min(ccw, cw) >= 90) this.locked = true;
+        else this.cw = cw < ccw;
+      } else if (Math.abs(this.subtended()) < 90) this.locked = false;
+      return this.ea !== this.sa;
+    }
+    /** ARC_DRAW_BEHAVIOR::ApplyToShape as start / mid / end in nm, or null while there is no arc yet. */
+    shape() {
+      if (this.usesExact()) return this.sol.valid ? { start: this.sol.start, mid: this.sol.mid, end: this.sol.end, center: this.sol.center } : null;
+      if (this.step < 2 || !this.radius) return null;
+      const sub = this.subtended();
+      if (!sub) return null;
+      const [s, e] = sub < 0 ? [this.startRadiusEnd(), this.endRadiusEnd()] : [this.endRadiusEnd(), this.startRadiusEnd()];
+      const c = this.origin, a0 = Math.atan2(s[1] - c[1], s[0] - c[0]);
+      let sweep = Math.atan2(e[1] - c[1], e[0] - c[0]) - a0;
+      while (sweep <= 0) sweep += 2 * Math.PI;
+      const r = Math.hypot(s[0] - c[0], s[1] - c[1]), am = a0 + sweep / 2;
+      return { start: s, mid: [kiRound(c[0] + r * Math.cos(am)), kiRound(c[1] + r * Math.sin(am))], end: e, center: c };
+    }
+  };
+  var canvasCurves = () => globalThis.KiCadCanvas;
+  function isqrtBig(n) {
+    if (n < 0n) return 0n;
+    let r = BigInt(Math.floor(Math.sqrt(Number(n))));
+    while (r * r > n) r -= 1n;
+    while ((r + 1n) * (r + 1n) <= n) r += 1n;
+    return r;
+  }
+  function roundedHypot(x, y) {
+    const ax = BigInt(Math.abs(x)), ay = BigInt(Math.abs(y)), n = ax * ax + ay * ay, f = isqrtBig(n);
+    return Number(f + (n - f * f > f ? 1n : 0n));
+  }
+  function rescaleBig(num3, val, den) {
+    const n = num3 * val;
+    return n < 0n !== den < 0n ? (n - den / 2n) / den : (n + den / 2n) / den;
+  }
+  function segNearest(a, b, p) {
+    const dx = BigInt(b[0] - a[0]), dy = BigInt(b[1] - a[1]), l2 = dx * dx + dy * dy;
+    if (l2 === 0n) return a.slice();
+    const t = dx * BigInt(p[0] - a[0]) + dy * BigInt(p[1] - a[1]);
+    if (t < 0n) return a.slice();
+    if (t > l2) return b.slice();
+    return [a[0] + Number(rescaleBig(t, dx, l2)), a[1] + Number(rescaleBig(t, dy, l2))];
+  }
+  function segDistance(a, b, p) {
+    const abx = BigInt(b[0] - a[0]), aby = BigInt(b[1] - a[1]), apx = BigInt(p[0] - a[0]), apy = BigInt(p[1] - a[1]);
+    const e = apx * abx + apy * aby;
+    let sq;
+    if (e <= 0n) sq = apx * apx + apy * apy;
+    else {
+      const f = abx * abx + aby * aby;
+      if (e >= f) {
+        const bx = BigInt(p[0] - b[0]), by = BigInt(p[1] - b[1]);
+        sq = bx * bx + by * by;
+      } else {
+        const cross = Number(abx * apy - aby * apx), g = cross * cross / Number(f);
+        sq = !(g >= 0) || g > 9223372036854776e3 ? 0n : BigInt(kiRound(g));
+      }
+    }
+    return Number(isqrtBig(sq));
+  }
+  function resizeI(v, len2) {
+    const [x, y] = v;
+    if (x === 0 && y === 0) return [0, 0];
+    let nx, ny;
+    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len2) * Math.SQRT1_2;
+    else {
+      const xs = BigInt(x) * BigInt(x), ys = BigInt(y) * BigInt(y), ls = xs + ys, ns = BigInt(len2) * BigInt(len2);
+      nx = Math.sqrt(Number(rescaleBig(ns, xs, ls)));
+      ny = Math.sqrt(Number(rescaleBig(ns, ys, ls)));
+    }
+    const sg = len2 < 0 ? -1 : len2 > 0 ? 1 : 0;
+    return [(x < 0 ? -kiRound(nx) : kiRound(nx)) * sg, (y < 0 ? -kiRound(ny) : kiRound(ny)) * sg];
+  }
+  var vsubA = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  var unitOf = (v) => {
+    const l = Math.hypot(v[0], v[1]);
+    return l === 0 ? null : [v[0] / l, v[1] / l];
+  };
+  var perp = (v) => [-v[1], v[0]];
+  function nearestEnd(a, b, p, tol) {
+    const da = roundedHypot(a[0] - p[0], a[1] - p[1]), db = roundedHypot(b[0] - p[0], b[1] - p[1]);
+    const first = da <= db;
+    if (tol !== void 0 && (first ? da : db) > tol) return null;
+    return first ? a : b;
+  }
+  function tangentAtEndpoint(sh, p) {
+    const atStart = p[0] === sh.start[0] && p[1] === sh.start[1];
+    if (!atStart && (p[0] !== sh.end[0] || p[1] !== sh.end[1])) return null;
+    if (sh.t === "seg") return unitOf(atStart ? vsubA(sh.start, sh.end) : vsubA(sh.end, sh.start));
+    if (sh.t !== "arc") return null;
+    const turn = crossZ(sh.mid[0] - sh.start[0], sh.mid[1] - sh.start[1], sh.end[0] - sh.mid[0], sh.end[1] - sh.mid[1]);
+    if (turn === 0) return null;
+    let t = perp(vsubA(p, sh.center));
+    if (turn > 0 === atStart) t = [-t[0], -t[1]];
+    return unitOf(t);
+  }
+  function arcTangentSeedNear(sh, near) {
+    const end = nearestEnd(sh.start, sh.end, near);
+    const d = tangentAtEndpoint(sh, end);
+    return d ? { start: end.slice(), dir: d, axis: false } : null;
+  }
+  function segDist2(a, b, p) {
+    return { d: segDistance(a, b, p), q: segNearest(a, b, p) };
+  }
+  function polylineSeedAt(vs, closed, p, tol) {
+    const n = vs.length;
+    if (n < 2) return null;
+    if (!closed) {
+      const end = nearestEnd(vs[0], vs[n - 1], p, tol);
+      if (end) {
+        const inner = end === vs[0] ? vs[1] : vs[n - 2];
+        const d = unitOf(vsubA(end, inner));
+        return d ? { start: end.slice(), dir: d, axis: false } : null;
+      }
+    }
+    let best = null, bestD = tol;
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const a = vs[i], b = vs[(i + 1) % n], r = segDist2(a, b, p);
+      if (r.d <= bestD) {
+        best = { a, b, q: r.q };
+        bestD = r.d;
+      }
+    }
+    if (!best) return null;
+    const ax = unitOf(vsubA(best.b, best.a));
+    return ax ? { start: best.q, dir: ax, axis: true } : null;
+  }
+  function arcTangentSeedAt(sh, p, tol, geo) {
+    if (sh.t === "seg") return polylineSeedAt([sh.start, sh.end], false, p, tol);
+    if (sh.t === "bez") {
+      const ctrl = [sh.start, sh.c1, sh.c2, sh.end];
+      const xs = ctrl.map((c) => c[0]), ys = ctrl.map((c) => c[1]);
+      if (p[0] < Math.min(...xs) - tol || p[0] > Math.max(...xs) + tol || p[1] < Math.min(...ys) - tol || p[1] > Math.max(...ys) + tol) return null;
+      const poly = bezierPoly(sh.start, sh.c1, sh.c2, sh.end, Math.max(1, Math.trunc(tol / 10)));
+      const seed = polylineSeedAt(poly, false, p, tol);
+      if (seed && !seed.axis) {
+        const atStart = seed.start[0] === sh.start[0] && seed.start[1] === sh.start[1];
+        const end = atStart ? sh.start : sh.end, others = atStart ? [sh.c1, sh.c2, sh.end] : [sh.c2, sh.c1, sh.start];
+        for (const c of others) {
+          const d = unitOf(vsubA(end, c));
+          if (d) {
+            seed.dir = d;
+            break;
+          }
+        }
+      }
+      return seed;
+    }
+    if (sh.t === "arc") {
+      const end = nearestEnd(sh.start, sh.end, p, tol);
+      if (end) {
+        const d = tangentAtEndpoint(sh, end);
+        return d ? { start: end.slice(), dir: d, axis: false } : null;
+      }
+      const a = (geo || canvasCurves()).arcFrom3(fromNm(sh.start), fromNm(sh.mid), fromNm(sh.end));
+      if (!a) return null;
+      const c = [kiRound(sh.center[0]), kiRound(sh.center[1])], R2 = roundedHypot(sh.start[0] - c[0], sh.start[1] - c[1]);
+      let v = vsubA(p, c);
+      if (v[0] === 0 && v[1] === 0) v = [1, 0];
+      const rv = resizeI(v, R2);
+      let q = [rv[0] + c[0], rv[1] + c[1]];
+      const sq = (u, w) => (u[0] - w[0]) ** 2 + (u[1] - w[1]) ** 2;
+      if (sq(q, sh.start) <= 8) q = sh.start.slice();
+      else if (sq(q, sh.end) <= 8) q = sh.end.slice();
+      else if (!arcContainsAngle(a, Math.atan2(q[1] - c[1], q[0] - c[0]))) q = sq(p, sh.start) <= sq(p, sh.end) ? sh.start.slice() : sh.end.slice();
+      if (roundedHypot(q[0] - p[0], q[1] - p[1]) > tol) return null;
+      const ax = unitOf(perp(vsubA(q, sh.center)));
+      return ax ? { start: q, dir: ax, axis: true } : null;
+    }
+    if (sh.t === "poly") return polylineSeedAt(sh.pts, sh.closed !== false, p, tol);
+    return null;
+  }
+  function arcContainsAngle(a, ang) {
+    const tw = 2 * Math.PI, nrm2 = (x) => (x % tw + tw) % tw;
+    const sweep = a.anticlockwise ? nrm2(a.a0 - a.a1) : nrm2(a.a1 - a.a0), off = a.anticlockwise ? nrm2(a.a0 - ang) : nrm2(ang - a.a0);
+    return off <= sweep + 1e-12;
+  }
+
   // web/domains/pcb/tools/sch-tools/autorotate.ts
   var SPIN_RIGHT = 0;
   var SPIN_UP = 1;
@@ -1274,15 +1897,24 @@
     const v = w ? num(w[1]) : 0;
     return v > 0 ? v : kind === "bus" ? 0.3048 : 0.1524;
   };
-  var angleIs = (a, b, deg2) => deg2 === 90 ? Math.abs(a[0] - b[0]) < 1e-9 && b[1] > a[1] : Math.abs(a[1] - b[1]) < 1e-9 && b[0] > a[0];
+  var lineAngle = (a, b) => degOf([Math.round((b[0] - a[0]) * 1e4), Math.round((b[1] - a[1]) * 1e4)]);
+  var normalize90 = (a) => {
+    while (a < -90) a += 180;
+    while (a > 90) a -= 180;
+    return a;
+  };
   function onSegment(p, a, b) {
     const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     if (Math.abs(cross) > 1e-6) return false;
     return p[0] >= Math.min(a[0], b[0]) - 1e-6 && p[0] <= Math.max(a[0], b[0]) + 1e-6 && p[1] >= Math.min(a[1], b[1]) - 1e-6 && p[1] <= Math.max(a[1], b[1]) + 1e-6;
   }
-  function labelOrientationForPoint(doc, p, dflt, skipId) {
+  var overlapping = null;
+  function setOverlappingItems(fn) {
+    overlapping = fn;
+  }
+  function labelOrientationForPoint(doc, p, dflt, skipId, visit) {
     let ret = dflt;
-    for (const it of doc.items.values()) {
+    for (const it of visit || (overlapping ? overlapping(doc, p) : doc.items.values())) {
       if (it.id === skipId) continue;
       const n = it.node;
       if (it.kind === "bus_entry") {
@@ -1290,7 +1922,7 @@
         const sz = kid(n, "size");
         const dx = sz ? num(sz[1]) : 2.54, dy = sz ? num(sz[2]) : 2.54;
         const e0 = [x, y], e1 = [x + dx, y + dy];
-        if (!overlapsLine(e0, e1, 0, p)) continue;
+        if (!overlapsLine(e0, e1, lineW(n, "wire") + 2e-4, p)) continue;
         let bus = null;
         for (const o of doc.items.values()) {
           if (o.kind !== "bus") continue;
@@ -1301,10 +1933,11 @@
           }
         }
         if (!bus) continue;
-        if (angleIs(bus[0], bus[1], 90)) {
+        const ba = lineAngle(bus[0], bus[1]);
+        if (ba === 90) {
           if (p[0] < bus[0][0]) ret = SPIN_LEFT;
           else if (p[0] > bus[0][0]) ret = SPIN_RIGHT;
-        } else if (angleIs(bus[0], bus[1], 0)) {
+        } else if (ba === 0) {
           if (p[1] < bus[0][1]) ret = SPIN_UP;
           else if (p[1] > bus[0][1]) ret = SPIN_BOTTOM;
         }
@@ -1313,9 +1946,7 @@
         if (q.length !== 2) continue;
         const [s, e] = q;
         if (!overlapsLine(s, e, lineW(n, it.kind), p)) continue;
-        let ang = Math.atan2(e[1] - s[1], e[0] - s[0]) * 180 / Math.PI;
-        while (ang > 90) ang -= 180;
-        while (ang <= -90) ang += 180;
+        const ang = normalize90(lineAngle(s, e));
         if (-45 < ang && ang <= 45) ret = s[0] <= e[0] ? eq(e, p) ? SPIN_RIGHT : SPIN_LEFT : eq(e, p) ? SPIN_LEFT : SPIN_RIGHT;
         else ret = s[1] <= e[1] ? eq(e, p) ? SPIN_BOTTOM : SPIN_UP : eq(e, p) ? SPIN_UP : SPIN_BOTTOM;
       } else if (it.kind === "symbol") {
@@ -1345,6 +1976,17 @@
     if (j) e[e.indexOf(j)] = jv;
     else e.push(jv);
   }
+  function sameTextAutoplaceChanges(doc, text, exceptId) {
+    const out = [];
+    for (const it of doc.items.values()) {
+      if (it.kind !== "global_label" || it.id === exceptId || String(it.node[1]) !== text) continue;
+      const body = (it.geom || []).find((q) => q.t === "poly" && q.close && q.pts);
+      const xs = body ? body.pts.map((q) => q[0]) : [0], ys = body ? body.pts.map((q) => q[1]) : [0];
+      const n = autoplaceLabelNode(it.kind, it.node, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
+      if (n && JSON.stringify(n) !== JSON.stringify(it.node)) out.push(modChange(doc, it, n));
+    }
+    return out;
+  }
   function autoRotateNode(doc, kind, n, id, force) {
     if (!supportsAutoRotate(kind) || !(force || id && autoRotateOf(id))) return null;
     const cur = spinOfNode(n), [x, y] = atOf(n);
@@ -1359,14 +2001,17 @@
     if (!want.length) return changes;
     const saved = /* @__PURE__ */ new Map();
     for (const c of changes) if (!saved.has(c.id)) saved.set(c.id, doc.items.get(c.id) || null);
-    const swap = /* @__PURE__ */ new Map();
+    const swap = /* @__PURE__ */ new Map(), extra = [];
     try {
       for (const c of changes) K.applyChange(doc, c, IU3);
       for (const c of want) {
         const it = doc.items.get(c.id);
         if (!it) continue;
         const n = autoRotateNode(doc, it.kind, it.node, it.id);
-        if (n) swap.set(c.id, modChange(doc, it, n));
+        if (n) {
+          swap.set(c.id, modChange(doc, it, n));
+          extra.push(...sameTextAutoplaceChanges(doc, String(it.node[1]), it.id).filter((x) => !swap.has(x.id) && !changes.some((y) => y.id === x.id)));
+        }
       }
     } finally {
       for (const [id, obj] of saved) {
@@ -1374,7 +2019,7 @@
         else doc.items.delete(id);
       }
     }
-    return swap.size ? changes.map((c) => swap.get(c.id) || c) : changes;
+    return swap.size ? changes.map((c) => swap.get(c.id) || c).concat(extra) : changes;
   }
 
   // web/domains/pcb/tools/sch-tools/wire.ts
@@ -2320,7 +2965,7 @@
     const st = expandStacked(pinNumber);
     return st.valid && st.pins.some((p) => pads.has(p));
   }
-  var kiRound = (v) => {
+  var kiRound2 = (v) => {
     const r = v < 0 ? -Math.round(-v) : Math.round(v);
     return r === 0 ? 0 : r;
   };
@@ -2332,7 +2977,7 @@
       const unit = m ? +m[1] : 0, bodyStyle = m ? +m[2] : 0;
       for (const p of kids2(sub, "pin")) {
         const at = kid2(p, "at"), nm = kid2(p, "number");
-        out.push({ number: nm ? str2(nm[1]) : "", unit, bodyStyle, x: kiRound(+(at ? at[1] : 0) * SCH_IU_PER_MM), y: kiRound(-+(at ? at[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str2(p[1]) || "unspecified" });
+        out.push({ number: nm ? str2(nm[1]) : "", unit, bodyStyle, x: kiRound2(+(at ? at[1] : 0) * SCH_IU_PER_MM), y: kiRound2(-+(at ? at[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str2(p[1]) || "unspecified" });
       }
     }
     return out;
@@ -2718,11 +3363,24 @@
     return rec(t0, t1, 1e-9, (t1 - t0) * (fa + 4 * fm + fb) / 6, fa, fb, fm, 20);
   }
 
+  // web/domains/pcb/canvas/newstroke-ext-hook.ts
+  var slot = () => globalThis;
+  function onStrokeFontExt(fn) {
+    const s = slot();
+    (s.__kcNewstrokeListeners || (s.__kcNewstrokeListeners = [])).push(fn);
+  }
+
   // web/domains/pcb/canvas/stroke-font.ts
   var STROKE_FONT_SCALE = 1 / 21;
   var ITALIC_TILT = 1 / 8;
   var R = "R".charCodeAt(0);
+  var GLYPHS = /* @__PURE__ */ new Map();
   var QUESTION = "?".codePointAt(0);
+  var LINES = /* @__PURE__ */ new Map();
+  onStrokeFontExt(() => {
+    GLYPHS.clear();
+    LINES.clear();
+  });
 
   // web/domains/pcb/canvas/text.ts
   var TEXT_INTERLINE = 1.68 * 0.9583;
@@ -2834,6 +3492,7 @@
   // web/domains/pcb/canvas/outline-text.ts
   var ITALIC_TILT2 = 1 / 8;
   var FAKE_ITALIC_SLANT = Math.tan(12 * Math.PI / 180);
+  var FAKE_BOLD_EM = 64 / (Math.trunc(16 * 64 * 1.4) * 1152 / 72);
 
   // web/domains/pcb/canvas/text-eval.ts
   var EvalError = class extends Error {
@@ -6938,7 +7597,7 @@ Link '${target}' to this file?`)) return null;
   }
 
   // web/domains/pcb/tools/sch-tools/pins.ts
-  function segDist2(p, a, b) {
+  function segDist3(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
     const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
     return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
@@ -6985,7 +7644,7 @@ Link '${target}' to this file?`)) return null;
         const b = pinBox(it, pin);
         const d = Math.max(b[0] - p[0], p[0] - b[2], b[1] - p[1], p[1] - b[3], 0);
         if (d > acc) continue;
-        const l = segDist2(p, [pin.x, pin.y], pin.root);
+        const l = segDist3(p, [pin.x, pin.y], pin.root);
         if (d < bestD - 1e-9 || Math.abs(d - bestD) <= 1e-9 && l < bestL) {
           best = { item: it, pin };
           bestD = d;
@@ -7958,419 +8617,6 @@ Link '${target}' to this file?`)) return null;
     c.restore();
   }
 
-  // web/domains/pcb/tools/arc-geom.ts
-  var norm360 = (a) => (a % 360 + 360) % 360;
-  var ARC_CENTER_START_END = 0;
-  var ARC_START_END_MID = 1;
-  var ARC_START_END_CENTER = 2;
-  var ARC_TANGENT = 3;
-  var ARC_START_DIR_END = 4;
-  var ARC_MODE_ACTIONS = ["drawArcCenter", "drawArcStartEndMid", "drawArcStartEndCenter", "drawArcTangent", "drawArcStartDirEnd"];
-  var NM = 1e6;
-  var toNm = (p) => [Math.round(p[0] * NM), Math.round(p[1] * NM)];
-  var fromNm = (p) => [p[0] / NM, p[1] / NM];
-  var kiRound2 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
-  var crossZ = (ax, ay, bx, by) => ax * by - ay * bx;
-  var NO_ARC = Object.freeze({ valid: false });
-  function arcOnChord(s, e, side, centerT, radius) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
-    if (len2 <= 0 || !isFinite(radius) || radius <= 0) return NO_ARC;
-    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5], half = len2 * 0.5, off = Math.abs(centerT);
-    const height = side * centerT <= 0 ? half * half / (radius + off) : radius + off;
-    const mx = m[0] + n[0] * side * height, my = m[1] + n[1] * side * height;
-    if (!isFinite(mx) || !isFinite(my) || Math.abs(mx) > 2147483646 || Math.abs(my) > 2147483646) return NO_ARC;
-    const mid = [kiRound2(mx), kiRound2(my)];
-    if (crossZ(cx, cy, mid[0] - s[0], mid[1] - s[1]) === 0) return NO_ARC;
-    return { valid: true, start: s.slice(), end: e.slice(), mid, center: [m[0] + n[0] * centerT, m[1] + n[1] * centerT], radius };
-  }
-  function projectToChordBisector(s, e, cur) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
-    if (len2 <= 0) return cur.slice();
-    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
-    const t = (cur[0] - m[0]) * n[0] + (cur[1] - m[1]) * n[1];
-    return [kiRound2(m[0] + n[0] * t), kiRound2(m[1] + n[1] * t)];
-  }
-  function arcThroughPoints(s, on, e) {
-    const b = [e[0] - s[0], e[1] - s[1]], c = [on[0] - s[0], on[1] - s[1]], d = crossZ(b[0], b[1], c[0], c[1]);
-    if (d === 0) return NO_ARC;
-    const bb = b[0] * b[0] + b[1] * b[1], cc = c[0] * c[0] + c[1] * c[1];
-    const rel = [(c[1] * bb - b[1] * cc) / (2 * d), (b[0] * cc - c[0] * bb) / (2 * d)];
-    const len2 = Math.hypot(b[0], b[1]);
-    const centerT = (-rel[0] * b[1] + rel[1] * b[0]) / len2;
-    return arcOnChord(s, e, d > 0 ? 1 : -1, centerT, Math.hypot(rel[0], rel[1]));
-  }
-  function arcFromStartEndMidDrag(s, e, cur) {
-    const p = projectToChordBisector(s, e, cur);
-    const sol = arcThroughPoints(s, p, e);
-    return sol.valid ? Object.assign({}, sol, { mid: p }) : sol;
-  }
-  function arcFromStartEndCenterDrag(s, e, cur, major) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len2 = Math.hypot(cx, cy);
-    if (len2 <= 0) return NO_ARC;
-    const n = [-cy / len2, cx / len2], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
-    const centerT = (cur[0] - m[0]) * n[0] + (cur[1] - m[1]) * n[1];
-    let side = centerT < 0 ? -1 : 1;
-    if (!major) side = -side;
-    return arcOnChord(s, e, side, centerT, Math.hypot(len2 * 0.5, centerT));
-  }
-  function arcFromStartTangentEnd(s, tan, e) {
-    const tl = Math.hypot(tan[0], tan[1]);
-    if (!(tl > 0) || !isFinite(tl)) return NO_ARC;
-    const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross = crossZ(d[0], d[1], t[0], t[1]);
-    if (dd <= 0 || cross === 0) return NO_ARC;
-    const k = -dd / (2 * cross), n = [-t[1], t[0]], len2 = Math.sqrt(dd), cn = [-d[1] / len2, d[0] / len2];
-    return arcOnChord(s, e, cross > 0 ? 1 : -1, k * (n[0] * cn[0] + n[1] * cn[1]), Math.abs(k));
-  }
-  var degOf = (v) => {
-    let a = Math.atan2(v[1], v[0]) * 180 / Math.PI;
-    if (Math.abs(a) < 1e-12) a = 0;
-    return a;
-  };
-  var ArcGeom = class {
-    constructor(mode2) {
-      this.mode = mode2;
-      this.reset();
-    }
-    reset() {
-      this.step = 0;
-      this.last = [0, 0];
-      this.changed = true;
-      this.cw = true;
-      this.locked = false;
-      this.snap = false;
-      this.origin = [0, 0];
-      this.radius = 0;
-      this.sa = 0;
-      this.ea = 0;
-      this.pts = [[0, 0], [0, 0], [0, 0]];
-      this.dir = [0, 0];
-      this.hasSeed = false;
-      this.seedAxis = false;
-      this.axisFlipped = false;
-      this.axis = [0, 0];
-      this.major = false;
-      this.sol = NO_ARC;
-    }
-    hasTangentSeed() {
-      return this.mode === ARC_TANGENT && this.hasSeed;
-    }
-    maxStep() {
-      return this.hasTangentSeed() ? 1 : 3;
-    }
-    isReset() {
-      return this.step === 0;
-    }
-    isComplete() {
-      return this.step === this.maxStep();
-    }
-    getStep() {
-      return this.isComplete() ? 3 : this.step;
-    }
-    hasPreview() {
-      return !this.isReset() || this.hasTangentSeed();
-    }
-    usesExact() {
-      return this.mode !== ARC_CENTER_START_END;
-    }
-    usesDirectionClick() {
-      return this.mode === ARC_START_DIR_END || this.mode === ARC_TANGENT && !this.hasSeed;
-    }
-    pointIndex() {
-      return this.step + (this.hasTangentSeed() ? 1 : 0);
-    }
-    addPoint(p, lockIn) {
-      this.last = p.slice();
-      const ok = this.accept(p);
-      if (lockIn && (ok || this.mode === ARC_CENTER_START_END)) this.performStep(ok);
-      this.changed = true;
-    }
-    removeLastPoint() {
-      this.performStep(false);
-      this.accept(this.last);
-      this.changed = true;
-    }
-    performStep(fwd) {
-      this.step = Math.max(0, Math.min(this.maxStep(), this.step + (fwd ? 1 : -1)));
-    }
-    accept(p) {
-      if (this.mode !== ARC_CENTER_START_END) return this.acceptExact(p);
-      switch (this.step) {
-        case 0:
-          return this.setOrigin(p);
-        case 1:
-          return this.setStart(p);
-        case 2:
-          return this.setEnd(p);
-        default:
-          return false;
-      }
-    }
-    acceptExact(p) {
-      if (this.isComplete()) return false;
-      const i = this.pointIndex();
-      this.pts[i] = p.slice();
-      if (i < 2 && !this.hasTangentSeed()) {
-        this.clearSolution();
-        if (i === 0) return true;
-        return this.usesDirectionClick() ? this.setDirection(p) : p[0] !== this.pts[0][0] || p[1] !== this.pts[0][1];
-      }
-      if (this.hasTangentSeed() && this.seedAxis) {
-        const ch = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]];
-        const sign = ch[0] * this.axis[0] + ch[1] * this.axis[1] >= 0 !== this.axisFlipped ? 1 : -1;
-        this.dir = [this.axis[0] * sign, this.axis[1] * sign];
-      }
-      let sol = NO_ARC;
-      if (this.mode === ARC_START_END_MID) sol = arcFromStartEndMidDrag(this.pts[0], this.pts[1], p);
-      else if (this.mode === ARC_START_END_CENTER) sol = arcFromStartEndCenterDrag(this.pts[0], this.pts[1], p, this.major);
-      else sol = arcFromStartTangentEnd(this.pts[0], this.dir, p);
-      if (sol.valid) this.applySolution(sol);
-      return sol.valid;
-    }
-    applySolution(sol) {
-      this.sol = sol;
-      const c = sol.center;
-      const s = [sol.start[0] - c[0], sol.start[1] - c[1]], e = [sol.end[0] - c[0], sol.end[1] - c[1]], m = [sol.mid[0] - c[0], sol.mid[1] - c[1]];
-      this.origin = [kiRound2(c[0]), kiRound2(c[1])];
-      this.radius = sol.radius;
-      this.sa = norm360(degOf(s));
-      this.ea = norm360(degOf(e));
-      this.cw = crossZ(s[0], s[1], m[0], m[1]) < 0;
-    }
-    clearSolution() {
-      this.sol = NO_ARC;
-      this.origin = [0, 0];
-      this.radius = 0;
-      this.sa = 0;
-      this.ea = 0;
-      this.cw = true;
-    }
-    setDirection(p) {
-      const v = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]], len2 = Math.hypot(v[0], v[1]);
-      if (len2 === 0) return false;
-      this.dir = v;
-      if (this.snap) {
-        const d = Math.SQRT1_2, units = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]];
-        const oct = (kiRound2(degOf(v) / 45) % 8 + 8) % 8;
-        this.dir = [units[oct][0] * len2, units[oct][1] * len2];
-      }
-      return true;
-    }
-    setMode(m) {
-      if (m === this.mode) return;
-      if (this.isReset()) {
-        this.mode = m;
-        this.clearSolution();
-        this.changed = true;
-        return;
-      }
-      const keep = this.mode !== ARC_CENTER_START_END && m !== ARC_CENTER_START_END;
-      const start = this.pts[0].slice(), cursor = this.last.slice(), snap = this.snap;
-      this.mode = m;
-      this.reset();
-      if (!keep) return;
-      this.snap = snap;
-      this.addPoint(start, true);
-      this.addPoint(cursor, false);
-    }
-    setTangentSeed(start, dir, isAxis) {
-      if (!this.isReset() || dir[0] === 0 && dir[1] === 0) return;
-      this.pts[0] = start.slice();
-      this.dir = dir.slice();
-      this.axis = dir.slice();
-      this.seedAxis = !!isAxis;
-      this.axisFlipped = false;
-      this.hasSeed = true;
-      this.clearSolution();
-      this.changed = true;
-    }
-    /** Switch Arc Posture (/): the center mode's direction, the start-end-center mode's major / minor arc, a tangent seed's side of its axis. */
-    toggleClockwise() {
-      if (this.mode === ARC_CENTER_START_END) {
-        this.cw = !this.cw;
-        this.locked = true;
-        this.changed = true;
-      } else if (this.mode === ARC_START_END_CENTER) {
-        this.major = !this.major;
-        if (this.step === 2) this.accept(this.last);
-        this.changed = true;
-      } else if (this.mode === ARC_TANGENT && this.hasTangentSeed() && this.seedAxis) {
-        this.axisFlipped = !this.axisFlipped;
-        this.accept(this.last);
-        this.changed = true;
-      }
-    }
-    getOrigin() {
-      return this.usesExact() && !this.sol.valid ? this.pts[0] : this.origin;
-    }
-    startRadiusEnd() {
-      if (this.usesExact()) return this.pts[0];
-      const r = Math.trunc(this.radius), a = this.sa * Math.PI / 180;
-      return [this.origin[0] + kiRound2(r * Math.cos(a)), this.origin[1] + kiRound2(r * Math.sin(a))];
-    }
-    endRadiusEnd() {
-      if (this.usesExact()) return this.sol.valid ? this.sol.end : this.pts[0];
-      const r = Math.trunc(this.radius), a = this.ea * Math.PI / 180;
-      return [this.origin[0] + kiRound2(r * Math.cos(a)), this.origin[1] + kiRound2(r * Math.sin(a))];
-    }
-    startAngle() {
-      let a = this.sa;
-      if (this.cw) a -= 360;
-      return -a;
-    }
-    subtended() {
-      let a = this.ea - this.sa;
-      if (this.ea <= this.sa) a += 360;
-      if (this.cw) a -= 360;
-      return -a;
-    }
-    setOrigin(p) {
-      this.origin = p.slice();
-      this.sa = 0;
-      this.ea = 0;
-      return true;
-    }
-    setStart(p) {
-      const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
-      this.radius = Math.hypot(v[0], v[1]);
-      this.sa = degOf(v);
-      if (this.snap) this.sa = 45 * kiRound2(this.sa / 45);
-      while (this.sa < 0) this.sa += 360;
-      this.ea = this.sa;
-      return this.radius !== 0;
-    }
-    setEnd(p) {
-      const v = [p[0] - this.origin[0], p[1] - this.origin[1]];
-      this.ea = degOf(v);
-      if (this.snap) this.ea = 45 * kiRound2(this.ea / 45);
-      while (this.ea < 0) this.ea += 360;
-      if (!this.locked) {
-        let ccw = this.ea - this.sa;
-        if (this.ea <= this.sa) ccw += 360;
-        const cw = Math.abs(ccw - 360);
-        if (Math.min(ccw, cw) >= 90) this.locked = true;
-        else this.cw = cw < ccw;
-      } else if (Math.abs(this.subtended()) < 90) this.locked = false;
-      return this.ea !== this.sa;
-    }
-    /** ARC_DRAW_BEHAVIOR::ApplyToShape as start / mid / end in nm, or null while there is no arc yet. */
-    shape() {
-      if (this.usesExact()) return this.sol.valid ? { start: this.sol.start, mid: this.sol.mid, end: this.sol.end, center: this.sol.center } : null;
-      if (this.step < 2 || !this.radius) return null;
-      const sub = this.subtended();
-      if (!sub) return null;
-      const [s, e] = sub < 0 ? [this.startRadiusEnd(), this.endRadiusEnd()] : [this.endRadiusEnd(), this.startRadiusEnd()];
-      const c = this.origin, a0 = Math.atan2(s[1] - c[1], s[0] - c[0]);
-      let sweep = Math.atan2(e[1] - c[1], e[0] - c[0]) - a0;
-      while (sweep <= 0) sweep += 2 * Math.PI;
-      const r = Math.hypot(s[0] - c[0], s[1] - c[1]), am = a0 + sweep / 2;
-      return { start: s, mid: [kiRound2(c[0] + r * Math.cos(am)), kiRound2(c[1] + r * Math.sin(am))], end: e, center: c };
-    }
-  };
-  var canvasCurves = () => globalThis.KiCadCanvas;
-  var vsubA = (a, b) => [a[0] - b[0], a[1] - b[1]];
-  var unitOf = (v) => {
-    const l = Math.hypot(v[0], v[1]);
-    return l === 0 ? null : [v[0] / l, v[1] / l];
-  };
-  var perp = (v) => [-v[1], v[0]];
-  function nearestEnd(a, b, p, tol) {
-    const da = Math.hypot(a[0] - p[0], a[1] - p[1]), db = Math.hypot(b[0] - p[0], b[1] - p[1]);
-    const first = da <= db;
-    if (tol !== void 0 && (first ? da : db) > tol) return null;
-    return first ? a : b;
-  }
-  function tangentAtEndpoint(sh, p) {
-    const atStart = p[0] === sh.start[0] && p[1] === sh.start[1];
-    if (!atStart && (p[0] !== sh.end[0] || p[1] !== sh.end[1])) return null;
-    if (sh.t === "seg") return unitOf(atStart ? vsubA(sh.start, sh.end) : vsubA(sh.end, sh.start));
-    if (sh.t !== "arc") return null;
-    const turn = crossZ(sh.mid[0] - sh.start[0], sh.mid[1] - sh.start[1], sh.end[0] - sh.mid[0], sh.end[1] - sh.mid[1]);
-    if (turn === 0) return null;
-    let t = perp(vsubA(p, sh.center));
-    if (turn > 0 === atStart) t = [-t[0], -t[1]];
-    return unitOf(t);
-  }
-  function arcTangentSeedNear(sh, near) {
-    const end = nearestEnd(sh.start, sh.end, near);
-    const d = tangentAtEndpoint(sh, end);
-    return d ? { start: end.slice(), dir: d, axis: false } : null;
-  }
-  function segDist3(a, b, p) {
-    const v = vsubA(b, a), L = v[0] * v[0] + v[1] * v[1];
-    let t = L ? ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / L : 0;
-    t = Math.max(0, Math.min(1, t));
-    const q = [a[0] + v[0] * t, a[1] + v[1] * t];
-    return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), q: [kiRound2(q[0]), kiRound2(q[1])] };
-  }
-  function polylineSeedAt(vs, closed, p, tol) {
-    const n = vs.length;
-    if (n < 2) return null;
-    if (!closed) {
-      const end = nearestEnd(vs[0], vs[n - 1], p, tol);
-      if (end) {
-        const inner = end === vs[0] ? vs[1] : vs[n - 2];
-        const d = unitOf(vsubA(end, inner));
-        return d ? { start: end.slice(), dir: d, axis: false } : null;
-      }
-    }
-    let best = null, bestD = tol;
-    for (let i = 0; i < (closed ? n : n - 1); i++) {
-      const a = vs[i], b = vs[(i + 1) % n], r = segDist3(a, b, p);
-      if (r.d <= bestD) {
-        best = { a, b, q: r.q };
-        bestD = r.d;
-      }
-    }
-    if (!best) return null;
-    const ax = unitOf(vsubA(best.b, best.a));
-    return ax ? { start: best.q, dir: ax, axis: true } : null;
-  }
-  function arcTangentSeedAt(sh, p, tol, geo = canvasCurves()) {
-    if (sh.t === "seg") return polylineSeedAt([sh.start, sh.end], false, p, tol);
-    if (sh.t === "bez") {
-      const ctrl = [sh.start, sh.c1, sh.c2, sh.end];
-      const xs = ctrl.map((c) => c[0]), ys = ctrl.map((c) => c[1]);
-      if (p[0] < Math.min(...xs) - tol || p[0] > Math.max(...xs) + tol || p[1] < Math.min(...ys) - tol || p[1] > Math.max(...ys) + tol) return null;
-      const poly = geo.bezierPts(ctrl.map(fromNm)).map(toNm);
-      poly[0] = sh.start.slice();
-      poly[poly.length - 1] = sh.end.slice();
-      const seed = polylineSeedAt(poly, false, p, tol);
-      if (seed && !seed.axis) {
-        const atStart = seed.start[0] === sh.start[0] && seed.start[1] === sh.start[1];
-        const end = atStart ? sh.start : sh.end, others = atStart ? [sh.c1, sh.c2, sh.end] : [sh.c2, sh.c1, sh.start];
-        for (const c of others) {
-          const d = unitOf(vsubA(end, c));
-          if (d) {
-            seed.dir = d;
-            break;
-          }
-        }
-      }
-      return seed;
-    }
-    if (sh.t === "arc") {
-      const end = nearestEnd(sh.start, sh.end, p, tol);
-      if (end) {
-        const d = tangentAtEndpoint(sh, end);
-        return d ? { start: end.slice(), dir: d, axis: false } : null;
-      }
-      const a = geo.arcFrom3(fromNm(sh.start), fromNm(sh.mid), fromNm(sh.end));
-      if (!a) return null;
-      const c = sh.center, ang = Math.atan2(p[1] - c[1], p[0] - c[0]), r = a.r * NM;
-      const q = [kiRound2(c[0] + r * Math.cos(ang)), kiRound2(c[1] + r * Math.sin(ang))];
-      if (!arcContainsAngle(a, ang) || Math.hypot(q[0] - p[0], q[1] - p[1]) > tol) return null;
-      const ax = unitOf(perp(vsubA(q, c)));
-      return ax ? { start: q, dir: ax, axis: true } : null;
-    }
-    if (sh.t === "poly") return polylineSeedAt(sh.pts, true, p, tol);
-    return null;
-  }
-  function arcContainsAngle(a, ang) {
-    const tw = 2 * Math.PI, nrm2 = (x) => (x % tw + tw) % tw;
-    const sweep = a.anticlockwise ? nrm2(a.a0 - a.a1) : nrm2(a.a1 - a.a0), off = a.anticlockwise ? nrm2(a.a0 - ang) : nrm2(ang - a.a0);
-    return off <= sweep + 1e-12;
-  }
-
   // web/domains/pcb/tools/sch-tools/shapes.ts
   function drawPoint(ctx, mm) {
     return resolveSnap(ctx, mm, "polyline", S.mods || null).p;
@@ -8779,39 +9025,23 @@ Link '${target}' to this file?`)) return null;
     if (it.kind === "polyline") {
       const ps = ptsOf(n).map(toNm);
       if (ps.length === 2) return { t: "seg", start: ps[0], end: ps[1] };
-      return ps.length > 2 ? { t: "poly", pts: ps } : null;
+      return ps.length > 2 ? { t: "poly", pts: ps, closed: false } : null;
     }
     return null;
   }
   function findSchTangentSeed(ctx, pos) {
-    const tol = kiRound2(5 / Math.max(1e-9, ctx.pxPerMm || 1) * NM);
+    const tol = kiRound(5 / Math.max(1e-9, ctx.pxPerMm || 1) * NM);
     for (const it of ctx.doc.items.values()) {
       if (it.kind !== "arc" && it.kind !== "bezier" && it.kind !== "polyline") continue;
       const b = it.bbox, t = tol / NM;
       if (b && (pos[0] / NM < b[0] - t || pos[0] / NM > b[2] + t || pos[1] / NM < b[1] - t || pos[1] / NM > b[3] + t)) continue;
       const sh = schSeedShapeOf(it);
       if (!sh) continue;
-      const seed = sh.t === "poly" ? polySeed(sh.pts, pos, tol) : arcTangentSeedAt(sh, pos, tol);
+      const seed = arcTangentSeedAt(sh, pos, tol);
       if (seed) return seed;
     }
     return null;
   }
-  function polySeed(pts, pos, tol) {
-    let best = null, bestD = 0;
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const s = arcTangentSeedAt({ t: "seg", start: pts[i], end: pts[i + 1] }, pos, tol);
-      if (!s) continue;
-      const inner = i > 0 && same2(s.start, pts[i]) || i + 2 < pts.length && same2(s.start, pts[i + 1]);
-      const seed = inner ? { start: s.start, dir: s.dir, axis: true } : s;
-      const d = Math.hypot(seed.start[0] - pos[0], seed.start[1] - pos[1]);
-      if (!best || d < bestD) {
-        best = seed;
-        bestD = d;
-      }
-    }
-    return best;
-  }
-  var same2 = (a, b) => a[0] === b[0] && a[1] === b[1];
   function newSchArc(chainSeed) {
     const g = new ArcGeom(schArcDrawMode());
     const d = { shape: "arc", pts: [], cur: [0, 0], arc: g, started: false, chainSeeded: false, clickSeeded: false };
@@ -14926,13 +15156,21 @@ Link '${target}' to this file?`)) return null;
     }
     return t.result();
   }
+  function sourceRefSuffix(instancePath, chain, inProject) {
+    if (inProject(instancePath)) return "";
+    return composeRefSuffix([null, ...chain]);
+  }
+  function stripSourceSuffix(ref, suffix) {
+    if (!suffix || ref.length <= suffix.length || !ref.endsWith(suffix) || ref.endsWith("?")) return ref;
+    return ref.slice(0, ref.length - suffix.length);
+  }
   function setInstanceReference(node, path, ref) {
     const pa = instanceOn2(node, path), r = pa ? kid(pa, "reference") : null;
     if (r) r[1] = ref;
   }
   async function pastedSheetInstanceChanges(read, o) {
     const t = new Touched(read);
-    const update = async (file, from, sheetPath, clip, depth) => {
+    const update = async (file, from, sheetPath, clip, chain, depth) => {
       if (depth > 64) return;
       const f = await t.get(file, from);
       if (!f) return;
@@ -14940,14 +15178,27 @@ Link '${target}' to this file?`)) return null;
       for (const it of f.doc.items.values()) {
         if (it.kind !== "symbol") continue;
         const node = deep(it.node);
-        const hit = instanceEntries(node).find((e) => str(e.pa[1]).endsWith(clipTail));
-        const pa = hit ? deep(hit.pa) : ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
+        let pa, project = o.project;
+        if (o.imported) {
+          const all = instanceEntries(node), full = "/" + [o.imported.rootUuid, ...clip].join("/");
+          const hit = all.find((e) => str(e.pa[1]).endsWith(full)) || all.find((e) => str(e.pa[1]).endsWith(clipTail)) || null;
+          const src = hit || all[0] || null;
+          if (src) {
+            pa = deep(src.pa);
+            if (!hit) project = src.project;
+            const r = kid(pa, "reference");
+            if (r) r[1] = stripSourceSuffix(str(r[1]), sourceRefSuffix(str(src.pa[1]), chain, o.imported.inProject));
+          } else pa = ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
+        } else {
+          const hit = instanceEntries(node).find((e) => str(e.pa[1]).endsWith(clipTail));
+          pa = hit ? deep(hit.pa) : ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
+        }
         pa[1] = sheetPath;
         if (!o.keep) {
           const r = kid(pa, "reference");
           if (r) r[1] = str(r[1]).replace(/\?$/, "").replace(/\d+$/, "") + "?";
         }
-        putInstance(node, o.project, pa);
+        putInstance(node, project, pa);
         t.touch(f, it);
         it.node.splice(0, it.node.length, ...node);
         list.push({ node: it.node, path: sheetPath, doc: f.doc });
@@ -14955,10 +15206,10 @@ Link '${target}' to this file?`)) return null;
       if (list.length) o.annotate(list, sheetPath);
       for (const it of Array.from(f.doc.items.values())) if (it.kind === "sheet") {
         const sub = sheetFileOf2(it.node);
-        if (sub) await update(sub, f.path, sheetPath + "/" + it.id, clip.concat(it.id), depth + 1);
+        if (sub) await update(sub, f.path, sheetPath + "/" + it.id, clip.concat(it.id), chain.concat([it.node]), depth + 1);
       }
     };
-    for (const p of o.herePaths) for (const s of o.sheets) if (s.file) await update(s.file, o.hereFile, p + "/" + s.id, [s.clipId], 0);
+    for (const p of o.herePaths) for (const s of o.sheets) if (s.file) await update(s.file, o.hereFile, p + "/" + s.id, [s.clipId], [s.src || null], 0);
     return t.result();
   }
 
@@ -15540,7 +15791,7 @@ ${body}
           nf[2] = candidate;
           sheetNames.add(candidate);
         }
-        if (pasteSuffixes && ctx) pasteSheetSuffix(ctx, sc, pasteSuffixes, f);
+        if (pasteSuffixes && ctx && !o.importSheet) pasteSheetSuffix(ctx, sc, pasteSuffixes, f);
         let page = 1;
         while (pages.has(String(page))) page++;
         const si = ctx ? sheetInstance(ctx, doc, page) : null;
@@ -15549,7 +15800,7 @@ ${body}
           pages.add(String(page));
         }
         const sf = sheetField(f, "file");
-        if (sf && str(sf[2]) && oldId) pastedSheets.push({ id: uuidOf(f) || "", clipId: oldId, file: str(sf[2]) });
+        if (sf && str(sf[2]) && oldId) pastedSheets.push({ id: uuidOf(f) || "", clipId: oldId, file: str(sf[2]), src: deep(n) });
       }
       idMap.set(oldId || "", (kind === "rule_area" ? ruleAreaId(f) : uuidOf(f)) || "");
       fresh.push(f);
@@ -15593,7 +15844,7 @@ ${body}
       g[1] = name;
       groupNames.add(name);
     }
-    const sheetsInfo = { sheets: pastedSheets, keep: forceKeep && !!S.annotateAuto, mode: mode2, cfg, held: fresh.filter((n) => n[0] === "symbol" && refField(n)).map((n) => ({ ref: str(refField(n)[2]), lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf3(n) })) };
+    const sheetsInfo = { sheets: pastedSheets, keep: forceKeep && !!S.annotateAuto, mode: mode2, cfg, importRoot: o.importSheet ? o.importSheet.rootUuid : null, held: fresh.filter((n) => n[0] === "symbol" && refField(n)).map((n) => ({ ref: str(refField(n)[2]), lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf3(n) })) };
     if (!fresh.length) return { changes: [], ids: [], libs, dropped, sheetsInfo };
     const idOf = (n) => (n[0] === "rule_area" ? ruleAreaId(n) : uuidOf(n)) || "", byId = /* @__PURE__ */ new Map();
     for (const n of fresh) byId.set(idOf(n), n);
@@ -15690,6 +15941,7 @@ ${body}
     }
     return { changes, ids, libs, dropped, sheetsInfo };
   }
+  var NIL_UUID = "00000000-0000-0000-0000-000000000000";
   function pastedSheetSync(ctx, info) {
     if (!info.sheets.length || !ctx.readSheetFile) return null;
     const here = sheetPathHere(ctx.doc), cur = currentDoc(ctx), hier = hierarchyOf(ctx);
@@ -15699,7 +15951,16 @@ ${body}
     const si = sheetInstance(ctx, ctx.doc, 1), project = here.project || (si ? str(si[1][1]) : "");
     if (!herePaths.length || !project) return null;
     const held = info.held.slice();
-    return pastedSheetInstanceChanges(ctx.readSheetFile, { hereFile, herePaths, project, sheets: info.sheets, keep: info.keep, annotate(list) {
+    const firstOf = (p) => {
+      const segs2 = p.split("/").filter(Boolean);
+      return (segs2[0] === NIL_UUID ? segs2[1] : segs2[0]) || "";
+    };
+    const tops = new Set((hier && hier.instances ? hier.instances.map((i) => i.path) : herePaths).map(firstOf));
+    const imported = info.importRoot ? { rootUuid: info.importRoot, inProject: (p) => {
+      const first = firstOf(p);
+      return !!first && tops.has(first);
+    } } : null;
+    return pastedSheetInstanceChanges(ctx.readSheetFile, { hereFile, herePaths, project, sheets: info.sheets, keep: info.keep, imported, annotate(list) {
       const proxies = list.map((x) => {
         const p = deep(x.node);
         dropKid(p, "instances");
@@ -16163,9 +16424,13 @@ was dropped because the destination already has the sheet or one of its subsheet
     S.carry = null;
     const doc = ctx.doc, p = anchorOf(c.kind, c.node);
     const auto = supportsAutoRotate(c.kind) && (c.autoRotate !== void 0 ? c.autoRotate : !!S.lastAutoRotate);
+    let respun = [];
     if (auto) {
       const n = autoRotateNode(doc, c.kind, c.node, uuidOf(c.node) || null, true);
-      if (n) c.node = n;
+      if (n) {
+        c.node = n;
+        respun = sameTextAutoplaceChanges(doc, String(n[1]), null);
+      }
     }
     if (c.kind === "junction" && junctionAt(doc, p[0], p[1])) {
       ctx.toast("There is already a junction here");
@@ -16201,6 +16466,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       } else changes.push(...junctionChanges(doc, K.pinPoints(doc, item).map((q) => [q.x, q.y]), "wire"));
     } else if (LINE_KINDS.has(c.kind) && c.kind !== "polyline") changes.push(...junctionChanges(doc, ptsOf(c.node), c.kind));
     else if (c.kind === "junction") changes.push(...breakLinesAt(doc, p, "wire"), ...breakLinesAt(doc, p, "bus"));
+    changes.push(...respun);
     ctx.commit(changes, placeLabel(c.kind));
     rememberPlaced(item.kind, item.node);
     if (c.kind === "symbol" || c.kind === "sheet") ctx.setSelected({ id: item.id });
@@ -17556,7 +17822,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   var WIRE_V = 25400;
   var SIDES = { right: [1, 0], top: [0, -1], left: [-1, 0], bottom: [0, 1] };
   var kiround = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
-  var toIU = (mm) => kiround(mm * IU2);
+  var toIU2 = (mm) => kiround(mm * IU2);
   var idiv = (a, b) => Math.trunc(a / b);
   var mmOf = (v) => r4(v / IU2);
   var roundIU = (v, n, up) => v % n ? n * (idiv(v, n) + (up ? 1 : 0)) : v;
@@ -17569,15 +17835,15 @@ was dropped because the destination already has the sheet or one of its subsheet
   var yesFlag = (n, key) => !!n && (n.includes(key) || !!kid(n, key) && str(kid(n, key)[1]) !== "no");
   function textPenIU(p) {
     const ef = kid(p, "effects"), f = ef && kid(ef, "font"), s = f && kid(f, "size"), th = f && kid(f, "thickness");
-    const h = toIU(s ? num(s[1], 1.27) : 1.27), w = toIU(s ? num(s[2], num(s[1], 1.27)) : 1.27), bold2 = yesFlag(f, "bold");
-    let pen = th ? toIU(num(th[1])) : 0;
+    const h = toIU2(s ? num(s[1], 1.27) : 1.27), w = toIU2(s ? num(s[2], num(s[1], 1.27)) : 1.27), bold2 = yesFlag(f, "bold");
+    let pen = th ? toIU2(num(th[1])) : 0;
     if (pen <= 1) pen = bold2 ? kiround(w / 5) : kiround(w / 8);
     else if (bold2) pen = kiround(pen * 1.6);
     return Math.min(pen, kiround(Math.min(Math.abs(w), Math.abs(h)) * 0.25));
   }
   function textBoxIU(p, text) {
     const ef = kid(p, "effects"), f = ef && kid(ef, "font"), s = f && kid(f, "size");
-    const h = toIU(s ? num(s[1], 1.27) : 1.27), w = toIU(s ? num(s[2], num(s[1], 1.27)) : 1.27), pen = textPenIU(p);
+    const h = toIU2(s ? num(s[1], 1.27) : 1.27), w = toIU2(s ? num(s[2], num(s[1], 1.27)) : 1.27), pen = textPenIU(p);
     const t = K.parseMarkup(text != null ? text : str(p[2])).text, adv = K.strokeAdvance;
     let cur = 0;
     for (const ch of t) {
@@ -17605,13 +17871,13 @@ was dropped because the destination already has the sheet or one of its subsheet
     const lib = K.resolveLib(doc, libId) || K.resolveLib(doc, symbolLibId(n));
     const [ax, ay, rot2] = atOf(n), mN = kid(n, "mirror"), T = K.symbolTransform(rot2, mN ? str(mN[1]) : "");
     let b = null;
-    const pt = (x, y) => [toIU(x), -toIU(y)];
+    const pt = (x, y) => [toIU2(x), -toIU2(y)];
     const take = (pts, grow) => {
       for (const [x, y] of pts) b = merge(b, x - grow, y - grow, x + grow, y + grow);
     };
     const half = (g) => {
       const st = kid(g, "stroke"), w = st && kid(st, "width");
-      return idiv(Math.max(0, w ? toIU(num(w[1])) : 0), 2);
+      return idiv(Math.max(0, w ? toIU2(num(w[1])) : 0), 2);
     };
     if (lib) for (const sub of drawnSubs(lib, n, false)) for (const g of sub.slice(2)) {
       if (!Array.isArray(g) || yesFlag(g, "private")) continue;
@@ -17620,7 +17886,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         const a = kid(g, "start"), e = kid(g, "end");
         if (a && e) take([pt(num(a[1]), num(a[2])), pt(num(e[1]), num(e[2]))], half(g));
       } else if (gk === "circle") {
-        const c = kid(g, "center"), r = toIU(num((kid(g, "radius") || [])[1]));
+        const c = kid(g, "center"), r = toIU2(num((kid(g, "radius") || [])[1]));
         if (c) {
           const [x, y] = pt(num(c[1]), num(c[2]));
           take([[x - r, y - r], [x + r, y + r]], half(g));
@@ -17660,11 +17926,11 @@ was dropped because the destination already has the sheet or one of its subsheet
         if (yesFlag(g, "hide")) continue;
         const [px, py, pr] = atOf(g), lenN = kid(g, "length"), len2 = lenN ? num(lenN[1]) : 2.54;
         const dir = (Math.round(pr) % 360 + 360) % 360, d = dir === 0 ? [1, 0] : dir === 90 ? [0, 1] : dir === 180 ? [-1, 0] : [0, -1];
-        const [x, y] = pt(px, py), L = toIU(len2);
+        const [x, y] = pt(px, py), L = toIU2(len2);
         take([[x + d[0] * L, y - d[1] * L]], 0);
       }
     }
-    const ox = toIU(ax), oy = toIU(ay);
+    const ox = toIU2(ax), oy = toIU2(ay);
     if (!b) return [ox, oy, ox, oy];
     const Ti = [T[0], -T[1], T[2], -T[3]];
     const tc = (x, y) => [Ti[0] * x + Ti[1] * y, Ti[2] * x + Ti[3] * y];
@@ -17677,13 +17943,13 @@ was dropped because the destination already has the sheet or one of its subsheet
   function allPinsIU(doc, n) {
     const lib = K.resolveLib(doc, str((kid(n, "lib_name") || kid(n, "lib_id") || [])[1])) || K.resolveLib(doc, symbolLibId(n));
     if (!lib) return [];
-    const [ax, ay, rot2] = atOf(n), mN = kid(n, "mirror"), T = K.symbolTransform(rot2, mN ? str(mN[1]) : ""), ox = toIU(ax), oy = toIU(ay);
+    const [ax, ay, rot2] = atOf(n), mN = kid(n, "mirror"), T = K.symbolTransform(rot2, mN ? str(mN[1]) : ""), ox = toIU2(ax), oy = toIU2(ay);
     const tf = (x, y) => [ox + T[0] * x + T[1] * y, oy + T[2] * x + T[3] * y];
     const out = [];
     for (const sub of drawnSubs(lib, n, true)) for (const g of kids(sub, "pin")) {
-      const [px, py, pr] = atOf(g), lenN = kid(g, "length"), L = toIU(lenN ? num(lenN[1]) : 2.54);
+      const [px, py, pr] = atOf(g), lenN = kid(g, "length"), L = toIU2(lenN ? num(lenN[1]) : 2.54);
       const dir = (Math.round(pr) % 360 + 360) % 360, d = dir === 0 ? [1, 0] : dir === 90 ? [0, 1] : dir === 180 ? [-1, 0] : [0, -1];
-      const x = toIU(px), y = toIU(py), pos = tf(x, y), root3 = tf(x + d[0] * L, y + d[1] * L);
+      const x = toIU2(px), y = toIU2(py), pos = tf(x, y), root3 = tf(x + d[0] * L, y + d[1] * L);
       const v = [T[0] * d[0] + T[1] * d[1], T[2] * d[0] + T[3] * d[1]];
       const side = v[0] > 0 ? "left" : v[0] < 0 ? "right" : v[1] > 0 ? "top" : "bottom";
       const numN = kid(g, "number");
@@ -17767,7 +18033,7 @@ was dropped because the destination already has the sheet or one of its subsheet
           const shown = p.hidden ? null : sheetPins().find((q) => q.number === p.number && !q.hidden);
           if (shown) {
             const b = pinBox(item, shown);
-            pb = merge(pb, toIU(b[0]), toIU(b[1]), toIU(b[2]), toIU(b[3]));
+            pb = merge(pb, toIU2(b[0]), toIU2(b[1]), toIU2(b[2]), toIU2(b[3]));
           }
         }
         if (pb) {
@@ -17785,21 +18051,21 @@ was dropped because the destination already has the sheet or one of its subsheet
         for (const p of allPinsIU(doc, it.node)) for (const q of [p.pos, p.root]) sb = merge(sb, q[0], q[1], q[0], q[1]);
         if (sb) colliders.push({ box: sb, line: null });
         for (const f of K.fieldBoxes(it)) {
-          const xs = f.pts.map((q) => toIU(q[0])), ys = f.pts.map((q) => toIU(q[1]));
+          const xs = f.pts.map((q) => toIU2(q[0])), ys = f.pts.map((q) => toIU2(q[1]));
           colliders.push({ box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], line: null });
         }
         continue;
       }
       const pts = ptsOf(it.node), line = isNetLine(it.kind) || it.kind === "polyline" && pts.length === 2;
-      colliders.push({ box: it.bbox.map(toIU), line: line ? pts : null });
+      colliders.push({ box: it.bbox.map(toIU2), line: line ? pts : null });
     }
     const hits = (box) => colliders.filter((c) => {
       const b = c.box;
       return b[0] <= box[2] && b[2] >= box[0] && b[1] <= box[3] && b[3] >= box[1];
     });
-    const horiz = (c) => !!c.line && c.line.length > 1 && toIU(c.line[0][1]) === toIU(c.line[c.line.length - 1][1]);
+    const horiz = (c) => !!c.line && c.line.length > 1 && toIU2(c.line[0][1]) === toIU2(c.line[c.line.length - 1][1]);
     const page = doc.page, ds = doc.drawingSheet, su = ds && ds.setup || { left: 10, right: 10, top: 10, bottom: 10 };
-    const area2 = page ? [toIU(su.left), toIU(su.top), toIU(page[0] - su.right), toIU(page[1] - su.bottom)] : null;
+    const area2 = page ? [toIU2(su.left), toIU2(su.top), toIU2(page[0] - su.right), toIU2(page[1] - su.bottom)] : null;
     const checkArea = !!area2 && area2[2] - area2[0] > 0 && area2[3] - area2[1] > 0;
     const collision = (sp) => {
       const [x, y] = place(sp, fbox), box = [x, y, x + fbox.w, y + fbox.h];
@@ -17840,7 +18106,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (manual && sy) {
       const found = hits([bx, by, bx + fbox.w, by + fbox.h]);
       if (found.length && found.every(horiz)) {
-        const offs = new Set(found.map((c) => 3 * WIRE_V / 2 - toIU(c.line[0][1]) % WIRE_V));
+        const offs = new Set(found.map((c) => 3 * WIRE_V / 2 - toIU2(c.line[0][1]) % WIRE_V));
         if (offs.size === 1) {
           wireSpacing = true;
           fbox = { w: fbox.w, h: fields.length * WIRE_V };
@@ -17924,14 +18190,14 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!kids(src, "property").length) return null;
     const node = deep(src), [lx, ly, lr] = atOf(node);
     const ef = kid(node, "effects"), f = ef && kid(ef, "font"), sz = f && kid(f, "size");
-    const textH = toIU(sz ? num(sz[1], 1.27) : 1.27);
-    const margin = kiround(K.schFormat.textOffsetRatio * textH) * 2, len2 = toIU(labelLen);
+    const textH = toIU2(sz ? num(sz[1], 1.27) : 1.27);
+    const margin = kiround(K.schFormat.textOffsetRatio * textH) * 2, len2 = toIU2(labelLen);
     let accumulated = idiv(textH, 2);
     if (kind === "global_label") accumulated += margin + textPenIU(node) + margin;
     const spin = (Math.round(lr || 0) % 360 + 360) % 360;
     for (const p of kids(node, "property")) {
       const pf = kid(p, "effects"), pfont = pf && kid(pf, "font"), ps = pfont && kid(pfont, "size");
-      const fh = toIU(ps ? num(ps[1], 1.27) : 1.27), inter = /^intersheet ?refs$/i.test(str(p[1]));
+      const fh = toIU2(ps ? num(ps[1], 1.27) : 1.27), inter = /^intersheet ?refs$/i.test(str(p[1]));
       let ox = 0, oy = 0, angle = 0, hj = "left";
       if (spin === 90) {
         angle = 90;
@@ -17955,7 +18221,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         else oy = accumulated + idiv(fh, 2);
       }
       const a = kid(p, "at"), keep = a ? a.slice(4) : [];
-      replaceKid(p, ["at", mmOf(toIU(lx) + ox), mmOf(toIU(ly) + oy), angle, ...keep]);
+      replaceKid(p, ["at", mmOf(toIU2(lx) + ox), mmOf(toIU2(ly) + oy), angle, ...keep]);
       let e = kid(p, "effects");
       if (!e) {
         e = ["effects", fontNode(1.27)];
@@ -19930,10 +20196,12 @@ was dropped because the destination already has the sheet or one of its subsheet
       pinAlternates,
       setAltPinFunction,
       labelOrientationForPoint,
+      setOverlappingItems,
       autoRotateNode,
       autoRotateChanges,
       autoRotateOf,
       setAutoRotate,
+      sameTextAutoplaceChanges,
       setSpinOfNode,
       spinOfNode,
       textBoxMinSize,

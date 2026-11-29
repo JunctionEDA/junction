@@ -15,7 +15,7 @@
 //
 // Local ops are applied at once and kept until acknowledged; a remote op is applied and the unacknowledged local
 // ones are laid over it again (editor/net.ts reapplyPending), so every client converges on the server's order.
-import { parseLibrary, serializeLibrary, text, node, NEW_LIBRARY_TEXT, type SymLib } from "./model";
+import { parseLibrary, serializeLibrary, text, node, NEW_LIBRARY_TEXT, type Node, type SymLib } from "./model";
 import { mergeSymbolText } from "./merge";
 
 export interface LibChange { id: string; kind: "ADDED" | "MODIFIED" | "REMOVED"; typeName: "LIB_SYMBOL" | "LIB_SAVED"; sexpr?: string; base?: string; properties?: unknown[] }
@@ -117,11 +117,12 @@ export class LibDoc {
       // otherwise sent on (re)join
     });
   }
-  /** Save: the LIB_SAVED marker op, then the whole file as the snapshot at its sequence number. */
-  async save(): Promise<boolean> {
+  /** Save: the LIB_SAVED marker op, then the whole file as the snapshot at its sequence number.  `parentOf` finds a
+   *  symbol's parent in the whole library when this file is one of a directory library's (serializeLibrary). */
+  async save(parentOf?: (name: string) => Node | undefined): Promise<boolean> {
     let textNow = "";
     // the file is the server's buffer at the marker's sequence number: taken when the marker is acknowledged
-    await this.send([{ id: "lib", kind: "MODIFIED", typeName: "LIB_SAVED", properties: [] }], () => { textNow = serializeLibrary(this.confirmed); });
+    await this.send([{ id: "lib", kind: "MODIFIED", typeName: "LIB_SAVED", properties: [] }], () => { textNow = serializeLibrary(this.confirmed, parentOf); });
     const seq = this.lastSeq;
     const r = await fetch(`/api/docs/${this.docId}/snapshots?seq=${seq}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: textNow });
     if (!r.ok) return false;
@@ -234,4 +235,6 @@ export function libDocFor(docId: string, path: string, nickname: string): LibDoc
   return d;
 }
 export function openLibDocs(): LibDoc[] { return Array.from(open.values()); }
+/** A library document that was deleted: its socket closed and the buffer dropped. */
+export function forgetLibDoc(docId: string): void { const d = open.get(docId); if (d) { d.close(); open.delete(docId); } }
 export function closeAllLibDocs(): void { for (const d of open.values()) d.close(); open.clear(); }

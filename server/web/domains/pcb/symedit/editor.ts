@@ -27,7 +27,8 @@ import { navTarget, propNavOf, type PropNav } from "../../../shared/components/p
 import { FP_BROWSE_TIP, chooseFootprint, noFileBrowsing, openDatasheet, urlIcon, urlTip } from "../dialogs/browse-cells";
 import { datasheetLink } from "../library/fpchoice";
 import { kicadIcon, setKicadIcon, treeExpander, closeMark } from "../../../shared/components/kicon-dom";
-import { symCanvasMenu, symTreeMenu, type SymMenuCtx } from "./ctxmenu";
+import { relatedSelected, showLibFieldsTable } from "./lib-fields";
+import { symCanvasMenu, symTreeMenu, treeClick, treeRightClick, treeLibId, targetLibId, multiSymbolSelected, selectedLibIds, sameRow, uniqueSymbolName, type SymMenuCtx, type TreeRowId } from "./ctxmenu";
 import { libTreeFilter } from "../../../shared/components/libtree-filter";
 import { bindTreePreview } from "../../../shared/components/libtree-preview";
 import { renderSymbolPreview } from "../library/preview";
@@ -43,7 +44,7 @@ import { openPreferences } from "../dialogs/preferences";
 import { GRID_PAGE, clonePrefs, defaultGrid, defaultGridIndex, gridDefs, prefs, rememberCursor, rememberGrid, savePrefs } from "../dialogs/prefs";
 import { gridPitchFor, gridPitchForXY, type GridClass } from "../dialogs/logic";
 import { loadPinnedLibs, setLibPinned } from "../library/pinned";
-import { RECT_HANDLES, dragRectHandle, rectBox, rectHandles } from "./rect-edit";
+import { RECT_HANDLES, dragRectHandle, rectBox, rectHandles, rectRadius } from "./rect-edit";
 import { EDIT_BORDER_PX, EDIT_POINT_PX, editPointColors } from "../tools/edit-point-style";
 import { ARC_MODE_ACTIONS, ARC_START_DIR_END, ARC_START_END_CENTER, ARC_START_END_MID, ARC_TANGENT, arcFromStartEndCenterDrag, arcFromStartEndMidDrag, arcFromStartTangentEnd, fromNm, toNm, type ArcSol } from "../tools/arc-geom";
 
@@ -121,7 +122,14 @@ export class SymbolEditor {
   sortMode: SortMode = "best";
   /** the tree's rows in display order, for the keyboard (LIB_TREE::onQueryCharHook / onTreeCharHook) */
   private treeRows: { lib: string; name?: string; unit?: number }[] = [];
-  treeSel: { lib: string; name?: string; unit?: number } | null = null;
+  /** the tree's current row (keyboard walk, the library inferred from the tree); setting it selects that row alone */
+  private _treeSel: TreeRowId | null = null;
+  get treeSel(): TreeRowId | null { return this._treeSel; }
+  set treeSel(v: TreeRowId | null) { this._treeSel = v; this.treeMulti = v ? [v] : []; this.treeAnchor = v; }
+  /** every selected row of the tree (LIB_TREE MULTISELECT), in selection order */
+  treeMulti: TreeRowId[] = [];
+  private treeAnchor: TreeRowId | null = null;
+  private isTreeSel(r: TreeRowId): boolean { return this.treeMulti.some((x) => sameRow(x, r)); }
   private el: Record<string, HTMLElement> = {};
   private cv: HTMLCanvasElement | null = null;
   private preview: M.Node | null = null;
@@ -240,7 +248,7 @@ export class SymbolEditor {
       if (!nick) continue;
       const have = this.libs.get(nick);
       if (have && have.kind === "project" && have.doc instanceof SymDirDoc) { for (const f of files) have.doc.adopt(f); continue; }
-      const doc = new SymDirDoc(dir, nick, files, (path, first) => this.makeProjectFile(path, first));
+      const doc = new SymDirDoc(dir, nick, files, (path, first) => this.makeProjectFile(path, first), (f) => this.removeProjectFile(f));
       const lib: Lib = { nick, kind: "project", doc, rows: null, syms: new Map(), open: false, loading: files.length > 0 };
       this.libs.set(nick, lib);
       doc.on((why, names) => this.onLibEvent(lib, why, names));
@@ -257,6 +265,16 @@ export class SymbolEditor {
       if (!proj.docs.some((x) => x.docId === d.docId)) proj.docs.push({ docId: d.docId, path: d.path, docType: d.docType || "symbol_lib" });
       return { docId: d.docId, path: d.path };
     } catch (e) { return null; }
+  }
+  /** Delete a directory library's file (DELETE /api/docs/{id}) and drop it from the project's documents. */
+  private async removeProjectFile(f: DirFile): Promise<boolean> {
+    const proj = appState.project; if (!proj) return false;
+    try {
+      const r = await fetch(`/api/docs/${f.docId}`, { method: "DELETE", credentials: "same-origin", headers: { "content-type": "application/json" } });
+      if (!r.ok) return false;
+      const i = proj.docs.findIndex((x) => x.docId === f.docId); if (i >= 0) proj.docs.splice(i, 1);
+      return true;
+    } catch (e) { return false; }
   }
   /** project table rows: document path → nickname (enabled and disabled rows) */
   private tableNicks = new Map<string, string>();
@@ -317,7 +335,7 @@ export class SymbolEditor {
     }
     return [];
   }
-  private async loadOfficial(lib: Lib): Promise<void> {
+  async loadOfficial(lib: Lib): Promise<void> {
     if (lib.rows || lib.loading) return; lib.loading = true; this.renderTree();
     try {
       const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}`, { credentials: "same-origin" }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -327,10 +345,10 @@ export class SymbolEditor {
     lib.loading = false; this.renderTree();
   }
   /** An official library symbol (and its parents), parsed into the library's map. */
-  private async fetchOfficial(lib: Lib, name: string): Promise<M.Node | null> {
+  async fetchOfficial(lib: Lib, name: string, quiet = false): Promise<M.Node | null> {
     const have = lib.syms.get(name); if (have) return have;
     const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}/${encodeURIComponent(name)}`, { credentials: "same-origin" });
-    if (!r.ok) { await messageBox(`Symbol '${name}' not found in library '${lib.nick}'.`); return null; }
+    if (!r.ok) { if (!quiet) await messageBox(`Symbol '${name}' not found in library '${lib.nick}'.`); return null; }
     const j = await r.json() as { symbol: string; parents?: string[] };
     for (const p of j.parents || []) { try { const n = M.node(p); lib.syms.set(M.symName(n), n); } catch (e) { /* skip */ } }
     const n = M.node(j.symbol); lib.syms.set(M.symName(n), n); return n;
@@ -844,7 +862,7 @@ export class SymbolEditor {
       order.push({ lib: lib.nick });
       const open = lib.open || (!!q && hits.length > 0);
       const modified = !!lib.doc && lib.doc.loaded && lib.doc.isModified;
-      const isSel = this.treeSel && this.treeSel.lib === lib.nick && !this.treeSel.name;
+      const isSel = this.isTreeSel({ lib: lib.nick });
       const canvasLib = !!onCanvas && onCanvas.lib === lib.nick && !open;
       const note = lib.error ? "(failed to load) " + lib.error : lib.kind === "official" ? "(read-only)" : lib.loading ? "loading…" : "";
       const tw = treeExpander(open); tw.classList.add("tw");
@@ -852,14 +870,14 @@ export class SymbolEditor {
         tw, h("span", { class: "nm" + (canvasLib ? " canvas" : "") }, (pinned.has(lib.nick) ? "☆ " : "") + lib.nick + (modified ? " *" : "")), note ? h("span", { class: "ds" }, note) : null);
       const toggle = () => { lib.open = !open; if (lib.open && lib.kind === "official") void this.loadOfficial(lib); this.renderTree(); };
       tw.addEventListener("click", (ev) => { ev.stopPropagation(); this.treeSel = { lib: lib.nick }; toggle(); });
-      row.addEventListener("click", () => { this.selectTreeRow({ lib: lib.nick }); this.renderMenus(); });
+      row.addEventListener("click", (ev) => { this.clickTreeRow({ lib: lib.nick }, ev); this.renderMenus(); });
       row.addEventListener("dblclick", () => toggle());
-      row.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.treeSel = { lib: lib.nick }; this.renderTree(); showMenu(ev.clientX, ev.clientY, this.treeMenu(lib, null)); });
+      row.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.rightClickTreeRow({ lib: lib.nick }); showMenu(ev.clientX, ev.clientY, this.treeMenu()); });
       frag.append(row);
       if (!open) continue;
       for (const r of hits) {
         const cur = !!onCanvas && onCanvas.lib === lib.nick && onCanvas.name === r.name;
-        const sel = this.treeSel && this.treeSel.lib === lib.nick && this.treeSel.name === r.name && this.treeSel.unit === undefined;
+        const sel = this.isTreeSel({ lib: lib.nick, name: r.name });
         const mod = !!lib.doc && lib.doc.loaded && lib.doc.isSymbolModified(r.name);
         const key = lib.nick + ":" + r.name; const uopen = r.units > 1 && this.symOpen.has(key);
         const stw = treeExpander(uopen, r.units > 1); stw.classList.add("tw");
@@ -867,15 +885,16 @@ export class SymbolEditor {
           stw, h("span", { class: "nm" + (cur ? " canvas" : "") }, M.unescapeLibId(r.name) + (mod ? " *" : "")), h("span", { class: "ds" }, r.desc));
         const utoggle = () => { if (r.units < 2) return; if (this.symOpen.has(key)) this.symOpen.delete(key); else this.symOpen.add(key); this.renderTree(); };
         stw.addEventListener("click", (ev) => { ev.stopPropagation(); utoggle(); });
-        sr.addEventListener("click", () => this.selectTreeRow({ lib: lib.nick, name: r.name }));
+        sr.addEventListener("click", (ev) => this.clickTreeRow({ lib: lib.nick, name: r.name }, ev));
         sr.addEventListener("dblclick", () => { this.hidePreview(); void this.loadSymbol(lib.nick, r.name); });
-        sr.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.treeSel = { lib: lib.nick, name: r.name }; this.renderTree(); showMenu(ev.clientX, ev.clientY, this.treeMenu(lib, r.name)); });
+        sr.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.rightClickTreeRow({ lib: lib.nick, name: r.name }); showMenu(ev.clientX, ev.clientY, this.treeMenu()); });
         frag.append(sr); order.push({ lib: lib.nick, name: r.name });
         if (uopen) for (let u = 1; u <= r.units; u++) {
-          const usel = this.treeSel && this.treeSel.lib === lib.nick && this.treeSel.name === r.name && this.treeSel.unit === u;
+          const usel = this.isTreeSel({ lib: lib.nick, name: r.name, unit: u });
           const label = (r.unitNames && r.unitNames[u - 1]) || `Unit ${M.unitLetter(u)}`;
           const ur = h("div", { class: "se-row unit" + (usel ? " cur" : ""), "data-unit": key + ":" + u, style: "padding-left:36px" }, h("span", { class: "nm" }, label));
-          ur.addEventListener("click", () => this.selectTreeRow({ lib: lib.nick, name: r.name, unit: u }));
+          ur.addEventListener("click", (ev) => this.clickTreeRow({ lib: lib.nick, name: r.name, unit: u }, ev));
+          ur.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.rightClickTreeRow({ lib: lib.nick, name: r.name, unit: u }); showMenu(ev.clientX, ev.clientY, this.treeMenu()); });
           // LIB_TREE activation of a unit: the symbol opens on that unit
           ur.addEventListener("dblclick", () => void (async () => { if (cur || (await this.loadSymbol(lib.nick, r.name))) this.setUnit(u); })());
           frag.append(ur); order.push({ lib: lib.nick, name: r.name, unit: u });
@@ -895,15 +914,35 @@ export class SymbolEditor {
    */
   private selectTreeRow(sel: { lib: string; name?: string; unit?: number }): void {
     this.treeSel = sel;
+    this.markTreeRows(sel);
+  }
+  /** The selected rows get the highlight in place; the clicked one is scrolled into view. */
+  private markTreeRows(focus: TreeRowId): void {
     const list = this.el.list; if (!list) return;
-    const key = sel.name === undefined ? null : sel.unit === undefined ? `${sel.lib}:${sel.name}` : `${sel.lib}:${sel.name}:${sel.unit}`;
+    const keyOf = (s: TreeRowId) => s.name === undefined ? null : s.unit === undefined ? `${s.lib}:${s.name}` : `${s.lib}:${s.name}:${s.unit}`;
     let hit: HTMLElement | null = null;
     for (const r of Array.from(list.querySelectorAll<HTMLElement>(".se-row"))) {
       const d = r.dataset;
-      const on = key === null ? d.lib === sel.lib : sel.unit === undefined ? d.sym === key : d.unit === key;
-      r.classList.toggle("cur", on); if (on) hit = r;
+      const is = (s: TreeRowId) => { const key = keyOf(s); return key === null ? d.lib === s.lib : s.unit === undefined ? d.sym === key : d.unit === key; };
+      const on = this.treeMulti.some(is);
+      r.classList.toggle("cur", on); if (on && is(focus)) hit = r;
     }
     if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: "nearest" });
+  }
+  /** A click on a row: alone, or with Ctrl (Cmd) / Shift the tree's multiple selection (ctxmenu.ts treeClick). */
+  private clickTreeRow(row: TreeRowId, ev: MouseEvent): void {
+    const ctrl = ev.ctrlKey || ev.metaKey, shift = ev.shiftKey;
+    if (!ctrl && !shift) { this.selectTreeRow(row); return; }
+    const r = treeClick(this.treeRows, this.treeMulti, this.treeAnchor, row, { ctrl, shift });
+    this._treeSel = r.selection.some((x) => sameRow(x, row)) ? { ...row } : r.selection[r.selection.length - 1] || null;
+    this.treeMulti = r.selection; this.treeAnchor = r.anchor;
+    this.markTreeRows(row); this.renderMenus();
+  }
+  /** A right click keeps a selection the row is part of, and otherwise selects the row alone. */
+  private rightClickTreeRow(row: TreeRowId): void {
+    const s = treeRightClick(this.treeMulti, row);
+    if (s === this.treeMulti) { this._treeSel = { ...row }; this.markTreeRows(row); }
+    else { this.treeSel = { ...row }; this.renderTree(); }
   }
   /** The hover preview of a tree row: the symbol's first unit, flattened, as the chooser draws it. */
   private async drawTreePreview(canvas: HTMLCanvasElement, key: string): Promise<boolean> {
@@ -961,37 +1000,62 @@ export class SymbolEditor {
   }
   /** Pinned libraries (LIB_TREE_MODEL_ADAPTER pinned_symbol_libs), shared with the symbol chooser (library/pinned.ts). */
   pinnedLibs(): Set<string> { return loadPinnedLibs("symbol"); }
-  private setPinned(nick: string, on: boolean): void { setLibPinned("symbol", nick, on); this.renderTree(); }
-  /** The library tree's menu (symedit/ctxmenu.ts symTreeMenu): rows whose condition is false are hidden. */
-  private treeMenu(lib: Lib, name: string | null): MenuEntry[] {
-    const proj = lib.kind === "project" && !!lib.doc && lib.doc.canEdit && !E.viewOnly;
-    const row = name ? this.rowsOf(lib).find((r) => r.name === name) || (lib.rows || []).find((r) => r.name === name) : null;
-    const pinned = this.pinnedLibs().has(lib.nick);
-    const ids = symTreeMenu({ libSelected: !name, libInferred: true, symbolSelected: !!name, derived: !!row && !!row.parent, allPinned: !name ? pinned : true, allUnpinned: !name ? !pinned : true });
+  /**
+   * The library tree's menu (symedit/ctxmenu.ts symTreeMenu, SYMBOL_EDITOR_CONTROL::Init): rows whose condition is
+   * false are hidden.  libSelected / libInferred read the tree's one selected row (GetTreeLIBID: nothing when several
+   * rows are selected), the symbol conditions the target (GetTargetLibId: else the symbol on the canvas); cut, copy
+   * and delete also take a multiple selection of symbols (multiSymbolSelectedCondition), pin / unpin every selected
+   * library (LIBRARY_EDITOR_CONTROL checkPinnedStatus, changeSelectedPinStatus).
+   */
+  private treeMenu(): MenuEntry[] {
+    const sel = this.treeMulti;
+    const t = this.tab; const canvas = t && !t.origin ? { lib: t.lib, name: t.name } : null;
+    const tree = treeLibId(sel), target = targetLibId(sel, canvas);
+    const lib = target ? this.libs.get(target.lib) || null : null;
+    const name = target && target.name ? target.name : null;
+    const proj = !!lib && lib.kind === "project" && !!lib.doc && lib.doc.canEdit && !E.viewOnly;
+    const row = lib && name ? this.rowsOf(lib).find((r) => r.name === name) || (lib.rows || []).find((r) => r.name === name) : null;
+    const pins = this.pinnedLibs(); const libRows = sel.filter((r) => !r.name);
+    const multi = multiSymbolSelected(sel);
+    // isUnpackedLibraryCondition / isPackedLibraryCondition: the target library's row is a directory / a file
+    const unpacked = !!lib && lib.doc instanceof SymDirDoc, packed = !!lib && !unpacked && (lib.kind === "official" || !!lib.doc);
+    // relatedSymbolSelectedCondition: GetTargetLibId names a symbol that is derived or has derived symbols
+    const libRowsAll = lib ? (lib.kind === "project" ? this.rowsOf(lib) : lib.rows || []) : [];
+    const parentOfRow = (n: string): string => (libRowsAll.find((r) => r.name === n) || { parent: "" }).parent || "";
+    const related = !!lib && relatedSelected(parentOfRow, libRowsAll.map((r) => r.name), name);
+    const ids = symTreeMenu({ libSelected: !!tree && !tree.name, libInferred: !!tree, symbolSelected: !!name, derived: !!row && !!row.parent,
+      allPinned: libRows.every((r) => pins.has(r.lib)), allUnpinned: libRows.every((r) => !pins.has(r.lib)), multiSymbol: multi, unpacked, packed, related });
     const runs: Record<string, [() => void, (() => boolean)?]> = {
       newSymbol: [() => void D.newSymbol(this), () => proj],
       deriveFromExistingSymbol: [() => void D.newSymbol(this, name || undefined), () => proj],
-      save: [() => void this.saveLib(lib), () => proj && !!lib.doc && (name ? lib.doc.isSymbolModified(name) : lib.doc.isModified)],
-      saveLibraryAs: [() => void D.saveLibraryAs(this, lib), () => !E.viewOnly],
-      saveSymbolAs: [() => void this.withSymbol(lib, name!, () => D.saveSymbolAs(this, false))],
-      saveSymbolCopyAs: [() => void this.withSymbol(lib, name!, () => D.saveSymbolAs(this, true))],
-      revert: [() => void (name ? this.revertSymbol(lib, name) : this.revertLib(lib)), () => proj && !!lib.doc && (name ? lib.doc.isSymbolModified(name) : lib.doc.isModified)],
-      importSymbol: [() => void D.importSymbol(this, lib), () => proj],
-      exportSymbol: [() => void this.withSymbol(lib, name!, () => D.exportSymbol(this))],
-      cutSymbol: [() => { this.copySymbol(lib, name!); void this.deleteSymbol(lib, name!); }, () => proj],
-      copySymbol: [() => this.copySymbol(lib, name!)],
-      pasteSymbol: [() => void this.pasteSymbol(lib), () => proj && !!this.clip],
-      duplicateSymbol: [() => void this.duplicateSymbol(lib, name!), () => proj],
-      deleteSymbol: [() => void this.deleteSymbol(lib, name!), () => proj],
-      renameSymbol: [() => void D.renameSymbol(this, lib, name!), () => proj],
-      symbolProperties: [() => void this.withSymbol(lib, name!, () => D.symbolProperties(this))],
-      flattenSymbol: [() => void this.flattenSymbol(lib, name!), () => proj],
-      pinLibrary: [() => this.setPinned(lib.nick, true), () => !name],
-      unpinLibrary: [() => this.setPinned(lib.nick, false), () => !name],
+      save: [() => void this.saveLib(lib!), () => proj && !!lib!.doc && (name ? lib!.doc.isSymbolModified(name) : lib!.doc.isModified)],
+      saveLibraryAs: [() => void D.saveLibraryAs(this, lib!), () => !E.viewOnly],
+      saveLibraryAsPacked: [() => void D.saveLibraryAsFormat(this, lib!, "packed"), () => !E.viewOnly],
+      saveLibraryAsUnpacked: [() => void D.saveLibraryAsFormat(this, lib!, "unpacked"), () => !E.viewOnly],
+      saveSymbolAs: [() => void this.withSymbol(lib!, name!, () => D.saveSymbolAs(this, false))],
+      saveSymbolCopyAs: [() => void this.withSymbol(lib!, name!, () => D.saveSymbolAs(this, true))],
+      revert: [() => void (name ? this.revertSymbol(lib!, name) : this.revertLib(lib!)), () => proj && !!lib!.doc && (name ? lib!.doc.isSymbolModified(name) : lib!.doc.isModified)],
+      importSymbol: [() => void D.importSymbol(this, lib!), () => proj],
+      exportSymbol: [() => void this.withSymbol(lib!, name!, () => D.exportSymbol(this))],
+      cutSymbol: [() => void this.cutCopyDelete("cut")],
+      copySymbol: [() => void this.cutCopyDelete("copy")],
+      pasteSymbol: [() => void this.pasteSymbol(lib!), () => proj && !!this.clip],
+      duplicateSymbol: [() => void this.duplicateSymbol(lib!, name!), () => proj],
+      deleteSymbol: [() => void this.cutCopyDelete("delete")],
+      renameSymbol: [() => void D.renameSymbol(this, lib!, name!), () => proj],
+      symbolProperties: [() => void this.withSymbol(lib!, name!, () => D.symbolProperties(this))],
+      flattenSymbol: [() => void this.flattenSymbol(lib!, name!), () => proj],
+      pinLibrary: [() => { for (const r of libRows) setLibPinned("symbol", r.lib, true); this.renderTree(); }, () => libRows.length > 0],
+      unpinLibrary: [() => { for (const r of libRows) setLibPinned("symbol", r.lib, false); this.renderTree(); }, () => libRows.length > 0],
       hideLibraryTree: [() => { this.showTree = false; this.renderToolbars(); this.paint(); }],
+      // SYMBOL_EDITOR_CONTROL::ShowLibraryTable over GetTargetLibId (a read-only library opens read-only)
+      showLibFieldsTable: [() => { if (lib) void showLibFieldsTable(this, lib, name, "library"); }],
+      showRelatedLibFieldsTable: [() => void showLibFieldsTable(this, lib!, name, "related")],
     };
     return ids.map((id): MenuEntry => { if (id === "-") return { sep: true }; const r = runs[id]; return this.act(id, r ? r[0] : undefined, { enabled: r && r[1] ? r[1] : () => true }); });
   }
+  /** After the library fields table wrote its symbols: RefreshLibraryTree, and the canvas redrawn (OnModify / HardRedraw). */
+  libFieldsApplied(lib: Lib): void { lib.rows = null; this.kcache = null; this.renderAll(); }
   /** SYMBOL_EDITOR_CONTROL::FlattenSymbol: the derived symbol becomes a root symbol in its library buffer. */
   async flattenSymbol(lib: Lib, name: string): Promise<void> {
     const doc = lib.doc; if (!doc || !doc.canEdit) return;
@@ -1586,27 +1650,86 @@ export class SymbolEditor {
     if (!(await confirmBox("Revert", `You are about to revert your changes to "${t.name}".  All changes will be lost.  Continue?`, "Revert"))) return;
     t.scratch = M.node(t.undo[0].before); t.undo = []; t.redo = []; t.modified = false; t.sel.clear(); this.kcache = null; this.renderAll();
   }
-  async deleteSymbol(lib: Lib, name: string): Promise<void> {
-    if (!lib.doc || !lib.doc.canEdit) return;
-    const derived = M.derivedOf(lib.doc.lib, name);
-    const msg = derived.length ? `Deleting symbol '${name}' will also delete the following derived symbols:\n\n${derived.join("\n")}\n\nAre you sure you want to delete them?` : `Are you sure you want to delete symbol '${name}'?`;
-    if (!(await confirmBox("Delete Symbol", msg, "Delete"))) return;
-    await lib.doc.commit([[name, null], ...derived.map((d): [string, null] => [d, null])]).catch(() => 0);
-    for (let i = this.tabs.length - 1; i >= 0; i--) { const t = this.tabs[i]; if (!t.origin && t.lib === lib.nick && (t.name === name || derived.includes(t.name))) await this.closeTab(i, true); }
-    lib.rows = null; this.renderAll();
+  /**
+   * SYMBOL_EDITOR_CONTROL::CutCopyDelete: cut and copy put every selected symbol on the clipboard first; cut and
+   * delete then need one writable library among the selected rows (the others are named on the info bar).
+   */
+  async cutCopyDelete(what: "cut" | "copy" | "delete"): Promise<void> {
+    if (what !== "delete") this.copySymbols();
+    if (what === "copy") return;
+    let writable = false, msg = "";
+    for (const id of selectedLibIds(this.treeMulti)) {
+      const l = this.libs.get(id.lib);
+      if (!l) msg = `Symbol library '${id.lib}' not found.`;
+      else if (l.kind !== "project" || !l.doc || !l.doc.canEdit || E.viewOnly) msg = `Symbol library '${id.lib}' is not writable.`;
+      else writable = true;
+    }
+    if (msg) this.infoBarError(msg);
+    if (!writable) return;
+    await this.deleteSymbols();
   }
-  copySymbol(lib: Lib, name: string): void {
-    const m = this.libMap(lib); const s = m && m.symbols.get(name); if (!s) return;
-    const flat = M.flatten(m, s); this.clip = M.text(flat); try { void navigator.clipboard.writeText(this.clip); } catch (e) { /* page only */ }
+  /**
+   * SYMBOL_EDIT_FRAME::DeleteSymbolFromLibrary: the selected symbols (else the target one); a modified symbol asks
+   * first, a base symbol lists the symbols derived from it, which go with it (and are not asked about again).
+   */
+  async deleteSymbols(): Promise<void> {
+    let toDelete = selectedLibIds(this.treeMulti);
+    if (!toDelete.length) { const t = this.tab; const tg = targetLibId([], t && !t.origin ? { lib: t.lib, name: t.name } : null); if (tg) toDelete = [{ lib: tg.lib, name: tg.name || "" }]; }
+    const removedWithBase = new Set<string>();
+    const touched = new Set<Lib>();
+    for (const id of toDelete) {
+      if (!id.name || removedWithBase.has(id.lib + ":" + id.name)) continue;
+      const lib = this.libs.get(id.lib); const doc = lib && lib.doc;
+      if (!lib || !doc || !doc.canEdit || !doc.lib.symbols.has(id.name)) continue;
+      if (doc.isSymbolModified(id.name) && !(await confirmBox("Confirmation", `The symbol '${M.unescapeLibId(id.name)}' has been modified.\nDo you want to remove it from the library?`, "Yes"))) continue;
+      const derived = M.derivedOf(doc.lib, id.name);
+      if (derived.length) {
+        const msg = "Deleting a base symbol will delete all symbols derived from it.\n\n" + id.name + " (base)\n" + derived.map((d) => d + "\n").join("");
+        if (!(await confirmBox("Warning", msg, "Delete All Listed Symbols"))) continue;
+      }
+      // closeSymbolTab: the symbol's tab and its derived symbols' tabs, the others stay
+      for (let i = this.tabs.length - 1; i >= 0; i--) { const t = this.tabs[i]; if (!t.origin && t.lib === id.lib && (t.name === id.name || derived.includes(t.name))) await this.closeTab(i, true); }
+      await doc.commit([[id.name, null], ...derived.map((d): [string, null] => [d, null])]).catch(() => 0);
+      for (const d of derived) removedWithBase.add(id.lib + ":" + d);
+      touched.add(lib);
+    }
+    for (const l of touched) l.rows = null;
+    // the rows of symbols that went leave the selection
+    this.treeMulti = this.treeMulti.filter((r) => { const l = this.libs.get(r.lib); return !r.name || !l || !l.doc || l.doc.lib.symbols.has(r.name); });
+    this.renderAll();
   }
+  /** SYMBOL_EDIT_FRAME::CopySymbolToClipboard: every symbol selected in the tree, each flattened, one after the other. */
+  copySymbols(): void {
+    const ids = selectedLibIds(this.treeMulti); if (!ids.length) return;
+    const out: string[] = [];
+    for (const id of ids) {
+      const lib = this.libs.get(id.lib); if (!lib || !id.name) continue;
+      const m = this.libMap(lib); const s = m && m.symbols.get(id.name); if (!s) continue;
+      out.push(M.text(M.flatten(m, s)));
+    }
+    this.clip = out.join("\n"); try { void navigator.clipboard.writeText(this.clip); } catch (e) { /* page only */ }
+  }
+  /**
+   * SYMBOL_EDIT_FRAME::DuplicateSymbol( true ): every symbol on the clipboard (SCH_IO_KICAD_SEXPR::ParseLibSymbols)
+   * joins the target library under a name made unique (ensureUniqueName: "<name>_<n>" from 1) and is opened.
+   */
   async pasteSymbol(lib: Lib): Promise<void> {
     if (!lib.doc || !this.clip) return;
-    let sym: M.Node; try { sym = M.node(this.clip); } catch (e) { return; }
-    if (sym[0] !== "symbol") { await messageBox("The clipboard does not hold a symbol."); return; }
-    let name = M.symName(sym); let n = 1; while (lib.doc.lib.symbols.has(name)) name = `${M.symName(sym)}_${n++}`;
-    const lib2 = { symbols: new Map([[M.symName(sym), sym]]) } as unknown as M.SymLib; M.renameSymbol(lib2, M.symName(sym), name);
-    await lib.doc.commit([[name, M.text(lib2.symbols.get(name)!)]]).catch(() => 0);
-    lib.rows = null; this.renderTree(); await this.loadSymbol(lib.nick, name);
+    let syms: M.Node[];
+    try { syms = (M.node("(clipboard " + this.clip + ")").slice(1) as M.Node[]).filter((n) => Array.isArray(n)); }
+    catch (e) { this.infoBarError(`Can not paste: ${(e as Error).message}`); return; }
+    if (syms.some((n) => n[0] !== "symbol")) { this.infoBarError("Can not paste: the clipboard does not hold symbols"); return; }
+    if (!syms.length) return;
+    const doc = lib.doc; const placed: string[] = [];
+    for (const sym of syms) {
+      const base = M.symName(sym); const name = uniqueSymbolName(base, (n) => doc.lib.symbols.has(n));
+      const lib2 = { symbols: new Map([[base, sym]]) } as unknown as M.SymLib; M.renameSymbol(lib2, base, name);
+      await doc.commit([[name, M.text(lib2.symbols.get(name)!)]]).catch(() => 0);
+      placed.push(name);
+    }
+    lib.rows = null; this.renderTree();
+    for (const name of placed) await this.loadSymbol(lib.nick, name);
+    this.treeSel = { lib: lib.nick, name: placed[0] }; this.renderTree();
   }
   async duplicateSymbol(lib: Lib, name: string): Promise<void> {
     if (!lib.doc) return; const s = lib.doc.lib.symbols.get(name); if (!s) return;
@@ -1615,7 +1738,9 @@ export class SymbolEditor {
     await lib.doc.commit([[nn, M.text(tmp.symbols.get(nn)!)]]).catch(() => 0);
     lib.rows = null; this.renderTree(); await this.loadSymbol(lib.nick, nn);
   }
-  async editLibrarySymbol(libId: string): Promise<void> {
+  /** SYMBOL_EDIT_FRAME::LoadSymbol( libId, unit, bodyStyle ); from the schematic (editLibSymbolWithLibEdit) the library
+   *  tree is then shown (SCH_EDITOR_CONTROL::EditWithSymbolEditor: ToggleLibraryTree when hidden). */
+  async editLibrarySymbol(libId: string, unit = 1, body = 1, showTree = false): Promise<void> {
     this.open();
     const i = libId.indexOf(":"); const nick = i > 0 ? libId.slice(0, i) : ""; const name = i > 0 ? libId.slice(i + 1) : libId;
     if (!this.libs.has(nick)) {
@@ -1623,7 +1748,7 @@ export class SymbolEditor {
       for (let k = 0; k < 20 && !this.libs.has(nick) && !this.officialFailed; k++) await new Promise((r) => setTimeout(r, 150));
     }
     if (!this.libs.has(nick)) { await messageBox(`Library '${nick}' not found in the project's or KiCad's symbol libraries.`); return; }
-    await this.loadSymbol(nick, name);
+    if (await this.loadSymbol(nick, name, unit, body) && showTree && !this.showTree) { this.showTree = true; this.renderToolbars(); this.paint(); }
   }
 
   // ---------------------------------------------------------------- canvas input
@@ -1850,7 +1975,7 @@ export class SymbolEditor {
   private editHandleAt(x: number, y: number): { id: string; h: number } | null {
     const r = this.editRect(); const b = r && rectBox(r.node); if (!r || !b) return null;
     const tol = (EDIT_POINT_PX / 2 + 2) / this.view().s;
-    const hs = rectHandles(b); let best = -1, bd = Infinity;
+    const hs = rectHandles(b, rectRadius(r.node)); let best = -1, bd = Infinity;
     for (let i = 0; i < RECT_HANDLES; i++) { const d = Math.max(Math.abs(hs[i][0] - x), Math.abs(-hs[i][1] - y)); if (d <= tol && d < bd) { bd = d; best = i; } }
     return best >= 0 ? { id: r.id, h: best } : null;
   }
@@ -1866,7 +1991,7 @@ export class SymbolEditor {
     const r = this.editRect(); const b = r && rectBox(r.node); if (!b) return;
     const { fill, border } = editPointColors(K().SCH.aux || "#000000", K().SCH.bg || "#F5F4EF"), size = EDIT_POINT_PX * px / 2;
     ctx.save(); ctx.fillStyle = fill; ctx.strokeStyle = border; ctx.lineWidth = EDIT_BORDER_PX * px;
-    rectHandles(b).forEach(([hx, hy], i) => {
+    rectHandles(b, rectRadius(r!.node)).forEach(([hx, hy], i) => {
       ctx.beginPath(); if (i >= 5) ctx.arc(hx, -hy, size, 0, 2 * Math.PI); else ctx.rect(hx - size, -hy - size, 2 * size, 2 * size);
       ctx.fill(); ctx.stroke();
     });

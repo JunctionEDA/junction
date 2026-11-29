@@ -8,7 +8,7 @@ import { E } from "../editor/state";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { store } from "../editor/appstore";
 import { toolCtx } from "../editor/tools";
-import { DXF_UNIT_CHOICES, bboxOf, fixDiscontinuities, importDxf, importSvg, importerFor, toPrims, type ImportResult, type Prim, type V } from "./model";
+import { DXF_UNIT_CHOICES, bboxOf, importDxf, importSvg, importerFor, toPrims, type ImportResult, type Prim, type V } from "./model";
 
 type Editor = "sch" | "pcb";
 interface Remembered { scale: string; lock: boolean; lineWidth: number; dxfUnit: number; interactive: boolean; x: number; y: number; origin: number; group: boolean; layerMode: "current" | "map" | "single"; layer: string; fix: boolean; tol: number }
@@ -199,12 +199,13 @@ export function openImportGraphics(editor: Editor, dropped?: { name: string; tex
       }
       const activeLayer = (E as unknown as { activeLayer?: string }).activeLayer || "F.SilkS";
       const permitted = new Set(layers);
-      const prims = toPrims(res.shapes, { scale: [xScale, yScale], offset: off, lineWidth: lw, iu: editor === "pcb" ? 1e-6 : 1e-4, noStroke: editor === "pcb" ? 0 : -0.0001 });
+      const prims = toPrims(res.shapes, { scale: [xScale, yScale], offset: off, lineWidth: lw, iu: editor === "pcb" ? 1e-6 : 1e-4, noStroke: editor === "pcb" ? 0 : -0.0001, absScale: editor !== "pcb" });
       const finish = (): void => {
         if (!prims.length) { messageBox("Message", "No graphic items found in file."); return; }
-        if (editor === "pcb" && st.fix) fixDiscontinuities(prims, st.tol);
         const layerOf = (p: Prim): string => (useSingle ? singleLayer.get() : useMap && permitted.has(p.layer) ? p.layer : activeLayer);
         const nodes = editor === "pcb" ? pcbNodes(prims, layerOf) : schNodes(prims);
+        // DRAWING_TOOL::PlaceImportedGraphics: ConnectBoardShapes( every imported shape, tolerance )
+        if (editor === "pcb" && st.fix) (window as unknown as { PcbTools: { connectShapeNodes(n: SNode[], eps: number): void } }).PcbTools.connectShapeNodes(nodes, st.tol);
         const mod = (CollabTools as unknown as Record<string, { placeImported?(c: unknown, n: SNode[], o: unknown): boolean } | undefined>)[editor];
         if (mod && mod.placeImported) mod.placeImported(toolCtx(), nodes, { interactive, group: st.group });
       };

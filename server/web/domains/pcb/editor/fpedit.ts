@@ -28,6 +28,7 @@ import { listDialog, messageBox } from "./pcbdialogs/ui";
 import { enumPadsDialog, footprintCheckerDialog, footprintUsersDialog, footprintPropertiesDialog, padTableDialog, pushPadDialog } from "./pcbdialogs/fp-editor";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
 import { footprintWizardDialog } from "./fpwizard";
+import { showLibFootprintFieldsTable } from "./fp-lib-fields";
 import { wizardFootprintTree } from "./fpwizard-model";
 import type { ActionHandler } from "./types";
 
@@ -476,7 +477,7 @@ async function createFootprintDoc(lib: FpLib, name: string, text: string): Promi
  * SaveFootprintInLibrary over an existing footprint file: the document's items become `text`'s (one op, so the other
  * clients follow and Undo restores the old footprint) and the result is its saved snapshot; then it is opened.
  */
-async function overwriteFootprintDoc(docId: string, text: string, label: string): Promise<boolean> {
+async function overwriteFootprintDoc(docId: string, text: string, label: string, open = true): Promise<boolean> {
   if (docId === state.docId && E.kdoc) {
     if (FP.padEdit) exitPadEditMode();
     const ch = changesTo(text); if (ch.length) toolCtx().commit(ch, label);
@@ -496,8 +497,46 @@ async function overwriteFootprintDoc(docId: string, text: string, label: string)
     const d = state.project && state.project.docs.find((x) => x.docId === docId); const id = d ? fpLibIdOf(d.path) : { lib: "", name: "" };
     toast(`Footprint '${id.name}' could not be saved to library '${id.lib}'.`, 5000); console.warn(e); return false;
   }
-  openFootprintDoc(docId);
+  if (open) openFootprintDoc(docId);
   return true;
+}
+/**
+ * FOOTPRINT_EDITOR_CONTROL::ShowLibraryFieldsTable: nothing without a target library; the open footprint's unsaved
+ * changes first (HasModifiedFootprintTabs); then DIALOG_LIB_FOOTPRINT_FIELDS_TABLE over GetTargetFPID's library.
+ */
+function libFootprintFieldsTable(): void {
+  const libName = targetLibName(); if (!libName) return;
+  if (E.kdoc && E.kdoc.fpEditor && FD().footprintModified(E.kdoc)) {
+    messageBox("Information", "Save or discard the changes in all modified footprint tabs before opening the Footprint Fields Table.", [{ label: "OK" }]); return;
+  }
+  const proj = projectFpLibs().find((l) => l.name === libName);
+  const readOnly = !proj || !!E.viewOnly;
+  void showLibFootprintFieldsTable({
+    lib: libName, readOnly,
+    async load() {
+      if (proj) {
+        return Promise.all(proj.footprints.map(async (f) => {
+          try {
+            if (f.docId === state.docId && E.kdoc && E.kdoc.fpEditor) return { name: f.name, key: f.docId, text: FD().serializeFootprintDoc(E.kdoc) as string };
+            const live = await liveDocument(f.docId); const fd = KiCadCanvas.parseDoc(live.file, "footprint");
+            for (const op of live.ops) for (const c of op.changes || []) { try { KiCadCanvas.applyChange(fd, c, 1e6); } catch { /* skipped */ } }
+            return { name: f.name, key: f.docId, text: FD().serializeFootprintDoc(fd) as string };
+          } catch { return { name: f.name, key: f.docId, text: null }; }
+        }));
+      }
+      await loadOfficialLib(libName);
+      const names = (official.fps.get(libName) || []).map((f) => f.n);
+      const out: { name: string; key: string; text: string | null }[] = []; let i = 0;
+      const next = async (): Promise<void> => { while (i < names.length) { const n = names[i++]; out.push({ name: n, key: libCopyId(libName, n), text: await fetchLibFootprint(libName, n) }); } };
+      await Promise.all(Array.from({ length: Math.min(8, names.length) }, next));
+      return names.map((n) => out.find((o) => o.name === n)!).filter(Boolean);
+    },
+    parse: (t) => KiCadCanvas.parse(t) as SNode | null,
+    format: (n) => FD().prettify(KiCadCanvas.serialize(n)) as string,
+    newUuid: () => KiCadCanvas.newUuid() as string,
+    save: (docId, text) => overwriteFootprintDoc(docId, text, "Footprint Fields Table", false),
+    syncTree: () => publishLibs(),
+  });
 }
 /**
  * Footprint files made outside the editors (a plugin's part import): each `<library>.pretty/<name>.kicad_mod` becomes
@@ -806,6 +845,7 @@ window.addEventListener("kc-fpedit-lib", ((ev: CustomEvent) => {
   case "pin": if (m.lib) setPinnedFpLib(m.lib, true); break;
   case "unpin": if (m.lib) setPinnedFpLib(m.lib, false); break;
   case "hideTree": showPane("libtree", false); break;
+  case "fieldsTable": libFootprintFieldsTable(); break;
   case "create": void createFootprint(m.lib); break;
   case "newLibrary": void newLibrary(); break;
   case "save": void saveFootprint(); break;
@@ -1206,7 +1246,7 @@ export function installFpEditHandlers(HANDLERS: Record<string, ActionHandler>): 
   save: ((a) => { if (isFpEdit()) { saveFootprint(); return; } prevSave(a); }) as ActionHandler,
   revert: ((a) => { if (isFpEdit()) { revertFootprint(); return; } if (prevRevert) prevRevert(a); }) as ActionHandler,
   saveAs: fpOnly(saveAs), newFootprint: fpOnly(() => newFootprint()), createFootprint: fpOnly(() => createFootprint()), newLibrary: fpOnly(newLibrary), footprintProperties: fpOnly(footprintProperties),
-  enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), pushPadSettings,
+  enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), showLibFootprintFieldsTable: fpOnly(libFootprintFieldsTable), pushPadSettings,
   copyPadSettings, applyPadSettings,
   explodePad: fpOnly(editPad), recombinePad: fpOnly(editPad), exportFootprint: fpOnly(exportFootprint), exportFootprintAsSVG: fpOnly(exportFootprintAsSVG), exportFootprintAsPNG: fpOnly(exportFootprintAsPNG),
   importFootprint: fpOnly(importFootprint), showFootprintUsers: fpOnly(showFootprintUsers), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),

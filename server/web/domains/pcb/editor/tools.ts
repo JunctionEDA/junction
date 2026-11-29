@@ -219,6 +219,8 @@ export function commitChanges(changes: KChange[] | null | undefined, label?: str
     // a BOARD_SETUP change carries the sections it replaces (`was`): its undo puts them back
     const was = c.typeName === "BOARD_SETUP" ? (c as KChange & { was?: Record<string, string> }).was : undefined;
     if (was) { inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, properties: Object.keys(was).map((name) => ({ name, after: { type: "sexpr", v: was[name] } })) }); continue; }
+    // the schematic's whole library (Rescue Symbols' UpdateSymbolLinks): undo puts the library back as it stands now
+    if (c.typeName === KiCadCanvas.LIB_SYMBOLS_TYPE && E.kdoc && E.kdoc.lib) { inverse.push(KiCadCanvas.libSymbolsChange(E.kdoc.lib as Map<string, SNode>, KiCadCanvas.serialize)); continue; }
     if (c.kind === "ADDED") inverse.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
     else if (c.kind === "REMOVED" && it) inverse.push({ id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
     else if (c.kind === "MODIFIED" && c.id === "footprint" && E.kdoc && E.kdoc.fpEditor) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.footprintDoc.footprintHeaderSexpr(E.kdoc) });   // the Footprint Editor's own footprint

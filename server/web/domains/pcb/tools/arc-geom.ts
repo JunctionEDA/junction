@@ -2,8 +2,8 @@
 // (include/tool/arc_draw_mode.h), libs/kimath/src/geometry/arc_construction.cpp and ARC_GEOM_MANAGER
 // (common/preview_items/arc_geom_manager.cpp).  pcbnew's DRAWING_TOOL::DrawArc and eeschema's EE_GRAPHIC_TOOL::DrawArc
 // share it, as KiCad's tools share ARC_GEOM_MANAGER.
+import { bezierPoly } from "./bezier-poly";
 export type Pt = number[];
-const norm360 = (a: number) => ((a % 360) + 360) % 360;
 // the five ways Draw Arcs builds an arc, in the order Cycle Arc Drawing Mode (Alt+/) walks
 export const ARC_CENTER_START_END = 0, ARC_START_END_MID = 1, ARC_START_END_CENTER = 2, ARC_TANGENT = 3, ARC_START_DIR_END = 4;
 export const ARC_MODE_ACTIONS = ["drawArcCenter", "drawArcStartEndMid", "drawArcStartEndCenter", "drawArcTangent", "drawArcStartDirEnd"];
@@ -13,7 +13,26 @@ export const NM = 1e6;
 export const toNm = (p: Pt): Pt => [Math.round(p[0] * NM), Math.round(p[1] * NM)];
 export const fromNm = (p: Pt): Pt => [p[0] / NM, p[1] / NM];
 export const kiRound = (v: number) => (v < 0 ? -Math.round(-v) : Math.round(v));   // KiROUND: halves away from zero
+/** VECTOR2::Cross: the plain cross product z. */
 export const crossZ = (ax: number, ay: number, bx: number, by: number) => ax * by - ay * bx;
+// Dekker's exact product: a * b === p + e (TwoProduct), as std::fma( a, b, -p ) gives e exactly
+const SPLIT = 134217729;   // 2^27 + 1
+function twoProdErr(a: number, b: number, p: number): number {
+  let t = SPLIT * a; const ah = t - (t - a), al = a - ah; t = SPLIT * b; const bh = t - (t - b), bl = b - bh;
+  return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+}
+/** arc_construction.cpp crossZ: the cross product z with the rounding error compensated (two std::fma), for the
+ *  near-collinear tests on large coordinates.  fma( aX, bY, -p ) is the exact aX * bY - p rounded once. */
+export function crossZExact(aX: number, aY: number, bX: number, bY: number): number {
+  const p = aY * bX, e = twoProdErr(aY, bX, p);
+  const q = aX * bY, f = twoProdErr(aX, bY, q);
+  // q - p exactly as s + t (TwoSum), plus f: the fma's single rounding of q + f - p
+  const s1 = q - p, bb = s1 - q, t1 = (q - (s1 - bb)) + (-p - bb);
+  return (s1 + (t1 + f)) - e;
+}
+const IU_LIMIT = 2147483646;   // std::numeric_limits<int>::max() - 1
+/** arc_construction.cpp toIU: rounded to internal units, or null when it does not fit. */
+const toIU = (x: number, y: number): Pt | null => (!isFinite(x) || !isFinite(y) || Math.abs(x) > IU_LIMIT || Math.abs(y) > IU_LIMIT ? null : [kiRound(x), kiRound(y)]);
 /** One arc construction's solution (start / mid / end / center in nm), or none. */
 export type ArcSol = { valid: false } | { valid: true; start: Pt; end: Pt; mid: Pt; center: Pt; radius: number };
 export const NO_ARC: ArcSol = Object.freeze({ valid: false as const });
@@ -23,20 +42,18 @@ export function arcOnChord(s: Pt, e: Pt, side: number, centerT: number, radius: 
   const n = [-cy / len, cx / len], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5], half = len * 0.5, off = Math.abs(centerT);
   // radius - offset cancels for shallow arcs, so use the equivalent half^2 / ( radius + offset )
   const height = side * centerT <= 0 ? half * half / (radius + off) : radius + off;
-  const mx = m[0] + n[0] * side * height, my = m[1] + n[1] * side * height;
-  if (!isFinite(mx) || !isFinite(my) || Math.abs(mx) > 2147483646 || Math.abs(my) > 2147483646) return NO_ARC;
-  const mid = [kiRound(mx), kiRound(my)];
-  if (crossZ(cx, cy, mid[0] - s[0], mid[1] - s[1]) === 0) return NO_ARC;   // an apex on the chord is no arc
+  const mid = toIU(m[0] + n[0] * (side * height), m[1] + n[1] * (side * height)); if (!mid) return NO_ARC;
+  if (crossZExact(cx, cy, mid[0] - s[0], mid[1] - s[1]) === 0) return NO_ARC;   // an apex on the chord is no arc
   return { valid: true as const, start: s.slice(), end: e.slice(), mid, center: [m[0] + n[0] * centerT, m[1] + n[1] * centerT], radius };
 }
 export function projectToChordBisector(s: Pt, e: Pt, cur: Pt) {
   const cx = e[0] - s[0], cy = e[1] - s[1], len = Math.hypot(cx, cy); if (len <= 0) return cur.slice();
   const n = [-cy / len, cx / len], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
   const t = (cur[0] - m[0]) * n[0] + (cur[1] - m[1]) * n[1];
-  return [kiRound(m[0] + n[0] * t), kiRound(m[1] + n[1] * t)];
+  return toIU(m[0] + n[0] * t, m[1] + n[1] * t) || cur.slice();
 }
 export function arcThroughPoints(s: Pt, on: Pt, e: Pt) {
-  const b = [e[0] - s[0], e[1] - s[1]], c = [on[0] - s[0], on[1] - s[1]], d = crossZ(b[0], b[1], c[0], c[1]);
+  const b = [e[0] - s[0], e[1] - s[1]], c = [on[0] - s[0], on[1] - s[1]], d = crossZExact(b[0], b[1], c[0], c[1]);
   if (d === 0) return NO_ARC;
   const bb = b[0] * b[0] + b[1] * b[1], cc = c[0] * c[0] + c[1] * c[1];
   const rel = [(c[1] * bb - b[1] * cc) / (2 * d), (b[0] * cc - c[0] * bb) / (2 * d)];
@@ -57,13 +74,38 @@ export function arcFromStartEndCenterDrag(s: Pt, e: Pt, cur: Pt, major: boolean)
 }
 export function arcFromStartTangentEnd(s: Pt, tan: Pt, e: Pt) {
   const tl = Math.hypot(tan[0], tan[1]); if (!(tl > 0) || !isFinite(tl)) return NO_ARC;
-  const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross = crossZ(d[0], d[1], t[0], t[1]);
+  const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross = crossZExact(d[0], d[1], t[0], t[1]);
   if (dd <= 0 || cross === 0) return NO_ARC;
   const k = -dd / (2 * cross), n = [-t[1], t[0]], len = Math.sqrt(dd), cn = [-d[1] / len, d[0] / len];
   return arcOnChord(s, e, cross > 0 ? 1 : -1, k * (n[0] * cn[0] + n[1] * cn[1]), Math.abs(k));
 }
 
-export const degOf = (v: Pt) => { let a = Math.atan2(v[1], v[0]) * 180 / Math.PI; if (Math.abs(a) < 1e-12) a = 0; return a; };   // EDA_ANGLE( VECTOR2 )
+/** EDA_ANGLE( VECTOR2D ): the axis and diagonal directions exactly, else atan2 / DEGREES_TO_RADIANS. */
+export const degOf = (v: Pt): number => {
+  const [x, y] = v;
+  if (x === 0 && y === 0) return 0;
+  if (y === 0) return x >= 0 ? 0 : -180;
+  if (x === 0) return y >= 0 ? 90 : -90;
+  if (x === y) return x >= 0 ? 45 : -180 + 45;
+  if (x === -y) return x >= 0 ? -45 : 180 - 45;
+  return Math.atan2(y, x) / (Math.PI / 180);
+};
+/** EDA_ANGLE::Normalize: into [0, 360). */
+export const normalizeDeg = (a: number): number => { while (a < -0.0) a += 360; while (a >= 360) a -= 360; return a; };
+const D2R = Math.PI / 180;   // EDA_ANGLE::DEGREES_TO_RADIANS
+/** EDA_ANGLE::Sin / Cos of a normalized angle: the eighth turns exactly. */
+const angSin = (a: number): number => (a === 0 || a === 180 ? 0 : a === 45 || a === 135 ? Math.SQRT1_2 : a === 225 || a === 315 ? -Math.SQRT1_2 : a === 90 ? 1 : a === 270 ? -1 : Math.sin(a * D2R));
+const angCos = (a: number): number => (a === 0 ? 1 : a === 180 ? -1 : a === 90 || a === 270 ? 0 : a === 45 || a === 315 ? Math.SQRT1_2 : a === 135 || a === 225 ? -Math.SQRT1_2 : Math.cos(a * D2R));
+/** RotatePoint( VECTOR2I&, aAngle ) (libs/kimath/src/trigo.cpp): the angle normalised, the quarter turns exact, else
+ *  KiROUND( y sin + x cos ), KiROUND( y cos - x sin ) with EDA_ANGLE's Sin / Cos. */
+export function rotatePointI(p: Pt, deg: number): Pt {
+  const a = normalizeDeg(deg), x = p[0], y = p[1];
+  if (a === 0) return [x, y]; if (a === 90) return [y, -x]; if (a === 180) return [-x, -y]; if (a === 270) return [-y, x];
+  const sn = angSin(a), cs = angCos(a);
+  return [kiRound(y * sn + x * cs), kiRound(y * cs - x * sn)];
+}
+/** RotatePoint( VECTOR2I( r, 0 ), -aAngle ). */
+const radiusEnd = (r: number, deg: number): Pt => rotatePointI([r, 0], -deg);
 /** common/preview_items/arc_geom_manager.cpp over MULTISTEP_GEOM_MANAGER: the construction of one arc, point by point. */
 export class ArcGeom {
   declare mode: number; declare step: number; declare last: Pt; declare changed: boolean;
@@ -120,7 +162,7 @@ export class ArcGeom {
     this.sol = sol; const c = sol.center;
     const s = [sol.start[0] - c[0], sol.start[1] - c[1]], e = [sol.end[0] - c[0], sol.end[1] - c[1]], m = [sol.mid[0] - c[0], sol.mid[1] - c[1]];
     this.origin = [kiRound(c[0]), kiRound(c[1])]; this.radius = sol.radius;
-    this.sa = norm360(degOf(s)); this.ea = norm360(degOf(e));
+    this.sa = normalizeDeg(degOf(s)); this.ea = normalizeDeg(degOf(e));
     this.cw = crossZ(s[0], s[1], m[0], m[1]) < 0;
   }
   clearSolution() { this.sol = NO_ARC; this.origin = [0, 0]; this.radius = 0; this.sa = 0; this.ea = 0; this.cw = true; }
@@ -155,19 +197,19 @@ export class ArcGeom {
   getOrigin() { return this.usesExact() && !this.sol.valid ? this.pts[0] : this.origin; }
   startRadiusEnd() {
     if (this.usesExact()) return this.pts[0];
-    const r = Math.trunc(this.radius), a = this.sa * Math.PI / 180;
-    return [this.origin[0] + kiRound(r * Math.cos(a)), this.origin[1] + kiRound(r * Math.sin(a))];
+    const v = radiusEnd(Math.trunc(this.radius), this.sa);
+    return [this.origin[0] + v[0], this.origin[1] + v[1]];
   }
   endRadiusEnd() {
     if (this.usesExact()) return this.sol.valid ? this.sol.end : this.pts[0];
-    const r = Math.trunc(this.radius), a = this.ea * Math.PI / 180;
-    return [this.origin[0] + kiRound(r * Math.cos(a)), this.origin[1] + kiRound(r * Math.sin(a))];
+    const v = radiusEnd(Math.trunc(this.radius), this.ea);
+    return [this.origin[0] + v[0], this.origin[1] + v[1]];
   }
   startAngle() { let a = this.sa; if (this.cw) a -= 360; return -a; }
   subtended() { let a = this.ea - this.sa; if (this.ea <= this.sa) a += 360; if (this.cw) a -= 360; return -a; }
   setOrigin(p: Pt) { this.origin = p.slice(); this.sa = 0; this.ea = 0; return true; }
   setStart(p: Pt) {
-    const v = [p[0] - this.origin[0], p[1] - this.origin[1]]; this.radius = Math.hypot(v[0], v[1]);
+    const v = [p[0] - this.origin[0], p[1] - this.origin[1]]; this.radius = roundedHypot(v[0], v[1]);   // VECTOR2I::EuclideanNorm
     this.sa = degOf(v); if (this.snap) this.sa = 45 * kiRound(this.sa / 45);
     while (this.sa < 0) this.sa += 360;
     this.ea = this.sa; return this.radius !== 0;
@@ -199,20 +241,75 @@ export class ArcGeom {
 
 /** The canvas arc of three points (KiCadCanvas.arcFrom3): centre, radius and the sweep as canvas angles. */
 export type Arc3 = { x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean };
-/** The curve helpers the seed reads from the canvas library (KiCadCanvas.arcFrom3 / bezierPts). */
-export interface ArcCurves { arcFrom3(p0: Pt, pm: Pt, p1: Pt): Arc3 | null; bezierPts(p: Pt[], segs?: number): Pt[] }
+/** The curve helper the seed reads from the canvas library (KiCadCanvas.arcFrom3). */
+export interface ArcCurves { arcFrom3(p0: Pt, pm: Pt, p1: Pt): Arc3 | null }
 const canvasCurves = (): ArcCurves => (globalThis as unknown as { KiCadCanvas: ArcCurves }).KiCadCanvas;
+// ---------------------------------------------------------------- integer geometry as libs/kimath computes it
+/** isqrt (libs/kimath/include/math/util.h): floor( sqrt( n ) ) of a non-negative integer, exactly. */
+function isqrtBig(n: bigint): bigint {
+  if (n < 0n) return 0n;
+  let r = BigInt(Math.floor(Math.sqrt(Number(n))));
+  while (r * r > n) r -= 1n;
+  while ((r + 1n) * (r + 1n) <= n) r += 1n;
+  return r;
+}
+/** RoundedHypot: the nearest integer to sqrt( x^2 + y^2 ), exactly (VECTOR2I::EuclideanNorm). */
+export function roundedHypot(x: number, y: number): number {
+  const ax = BigInt(Math.abs(x)), ay = BigInt(Math.abs(y)), n = ax * ax + ay * ay, f = isqrtBig(n);
+  return Number(f + (n - f * f > f ? 1n : 0n));
+}
+/** rescale( int64 ) (libs/kimath/src/math/util.cpp): numerator * value / denominator, rounded half away from zero. */
+export function rescaleBig(num: bigint, val: bigint, den: bigint): bigint {
+  const n = num * val;
+  return (n < 0n) !== (den < 0n) ? (n - den / 2n) / den : (n + den / 2n) / den;
+}
+/** SEG::NearestPoint. */
+export function segNearest(a: Pt, b: Pt, p: Pt): Pt {
+  const dx = BigInt(b[0] - a[0]), dy = BigInt(b[1] - a[1]), l2 = dx * dx + dy * dy;
+  if (l2 === 0n) return a.slice();
+  const t = dx * BigInt(p[0] - a[0]) + dy * BigInt(p[1] - a[1]);
+  if (t < 0n) return a.slice(); if (t > l2) return b.slice();
+  return [a[0] + Number(rescaleBig(t, dx, l2)), a[1] + Number(rescaleBig(t, dy, l2))];
+}
+/** SEG::Distance: isqrt( SEG::SquaredDistance ), the middle span by the Lagrange identity. */
+export function segDistance(a: Pt, b: Pt, p: Pt): number {
+  const abx = BigInt(b[0] - a[0]), aby = BigInt(b[1] - a[1]), apx = BigInt(p[0] - a[0]), apy = BigInt(p[1] - a[1]);
+  const e = apx * abx + apy * aby; let sq: bigint;
+  if (e <= 0n) sq = apx * apx + apy * apy;
+  else {
+    const f = abx * abx + aby * aby;
+    if (e >= f) { const bx = BigInt(p[0] - b[0]), by = BigInt(p[1] - b[1]); sq = bx * bx + by * by; }
+    else {
+      const cross = Number(abx * apy - aby * apx), g = cross * cross / Number(f);
+      sq = !(g >= 0) || g > 9223372036854775807 ? 0n : BigInt(kiRound(g));
+    }
+  }
+  return Number(isqrtBig(sq));
+}
+/** VECTOR2I::Resize( aNewLength ) (an int length). */
+export function resizeI(v: Pt, len: number): Pt {
+  const [x, y] = v; if (x === 0 && y === 0) return [0, 0];
+  let nx: number, ny: number;
+  if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len) * Math.SQRT1_2;
+  else {
+    const xs = BigInt(x) * BigInt(x), ys = BigInt(y) * BigInt(y), ls = xs + ys, ns = BigInt(len) * BigInt(len);
+    nx = Math.sqrt(Number(rescaleBig(ns, xs, ls))); ny = Math.sqrt(Number(rescaleBig(ns, ys, ls)));
+  }
+  const sg = len < 0 ? -1 : len > 0 ? 1 : 0;
+  return [(x < 0 ? -kiRound(nx) : kiRound(nx)) * sg, (y < 0 ? -kiRound(ny) : kiRound(ny)) * sg];
+}
 const vsubA = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
 // common/tool/arc_tangent_seed.cpp: where a tangent arc starts and which way it leaves, from a graphic on the layer
 export const unitOf = (v: Pt): Pt | null => { const l = Math.hypot(v[0], v[1]); return l === 0 ? null : [v[0] / l, v[1] / l]; };
 export const perp = (v: Pt): Pt => [-v[1], v[0]];   // VECTOR2::Perpendicular
 export function nearestEnd(a: Pt, b: Pt, p: Pt, tol?: number) {
-  const da = Math.hypot(a[0] - p[0], a[1] - p[1]), db = Math.hypot(b[0] - p[0], b[1] - p[1]);
+  const da = roundedHypot(a[0] - p[0], a[1] - p[1]), db = roundedHypot(b[0] - p[0], b[1] - p[1]);
   const first = da <= db; if (tol !== undefined && (first ? da : db) > tol) return null;
   return first ? a : b;
 }
 /** A graphic's geometry in nm, as the tangent seed reads it. */
-export type SeedShape = { t: "seg"; start: Pt; end: Pt } | { t: "arc"; start: Pt; mid: Pt; end: Pt; center: Pt } | { t: "bez"; start: Pt; c1: Pt; c2: Pt; end: Pt } | { t: "poly"; pts: Pt[] };
+export type SeedShape = { t: "seg"; start: Pt; end: Pt } | { t: "arc"; start: Pt; mid: Pt; end: Pt; center: Pt } | { t: "bez"; start: Pt; c1: Pt; c2: Pt; end: Pt }
+  | { t: "poly"; pts: Pt[]; /** SHAPE_LINE_CHAIN::IsClosed (a board polygon is closed, a schematic polyline open) */ closed?: boolean };
 /** Where a tangent arc starts and which way it leaves (axis: either way along it). */
 export interface ArcSeed { start: Pt; dir: Pt; axis: boolean }
 export function tangentAtEndpoint(sh: Exclude<SeedShape, { t: "poly" }>, p: Pt) {
@@ -229,7 +326,7 @@ export function arcTangentSeedNear(sh: Extract<SeedShape, { t: "arc" }>, near: P
   const end = nearestEnd(sh.start, sh.end, near)!; const d = tangentAtEndpoint(sh, end);
   return d ? { start: end.slice(), dir: d, axis: false } : null;
 }
-export function segDist(a: Pt, b: Pt, p: Pt) { const v = vsubA(b, a), L = v[0] * v[0] + v[1] * v[1]; let t = L ? ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / L : 0; t = Math.max(0, Math.min(1, t)); const q = [a[0] + v[0] * t, a[1] + v[1] * t]; return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), q: [kiRound(q[0]), kiRound(q[1])] }; }
+export function segDist(a: Pt, b: Pt, p: Pt) { return { d: segDistance(a, b, p), q: segNearest(a, b, p) }; }
 export function polylineSeedAt(vs: Pt[], closed: boolean, p: Pt, tol: number): ArcSeed | null {
   const n = vs.length; if (n < 2) return null;
   if (!closed) {
@@ -241,14 +338,14 @@ export function polylineSeedAt(vs: Pt[], closed: boolean, p: Pt, tol: number): A
   if (!best) return null;
   const ax = unitOf(vsubA(best.b, best.a)); return ax ? { start: best.q, dir: ax, axis: true } : null;
 }
-export function arcTangentSeedAt(sh: SeedShape, p: Pt, tol: number, geo: ArcCurves = canvasCurves()): ArcSeed | null {
+export function arcTangentSeedAt(sh: SeedShape, p: Pt, tol: number, geo?: ArcCurves): ArcSeed | null {
   if (sh.t === "seg") return polylineSeedAt([sh.start, sh.end], false, p, tol);
   if (sh.t === "bez") {
     const ctrl = [sh.start, sh.c1, sh.c2, sh.end];
     const xs = ctrl.map((c) => c[0]), ys = ctrl.map((c) => c[1]);
     if (p[0] < Math.min(...xs) - tol || p[0] > Math.max(...xs) + tol || p[1] < Math.min(...ys) - tol || p[1] > Math.max(...ys) + tol) return null;
-    const poly = geo.bezierPts(ctrl.map(fromNm)).map(toNm);
-    poly[0] = sh.start.slice(); poly[poly.length - 1] = sh.end.slice();
+    // the polyline much finer than the pick tolerance: BEZIER_POLY::GetPoly( poly, std::max( 1, aTolerance / 10 ) )
+    const poly: Pt[] = bezierPoly(sh.start, sh.c1, sh.c2, sh.end, Math.max(1, Math.trunc(tol / 10)));
     const seed = polylineSeedAt(poly, false, p, tol);
     if (seed && !seed.axis) {   // at an end the control polygon gives the exact tangent
       const atStart = seed.start[0] === sh.start[0] && seed.start[1] === sh.start[1];
@@ -260,14 +357,20 @@ export function arcTangentSeedAt(sh: SeedShape, p: Pt, tol: number, geo: ArcCurv
   if (sh.t === "arc") {
     const end = nearestEnd(sh.start, sh.end, p, tol);
     if (end) { const d = tangentAtEndpoint(sh, end); return d ? { start: end.slice(), dir: d, axis: false } : null; }
-    const a = geo.arcFrom3(fromNm(sh.start), fromNm(sh.mid), fromNm(sh.end)); if (!a) return null;
-    // the nearest point of the arc: on the circle when its angle is inside the sweep, else an end (already ruled out)
-    const c = sh.center, ang = Math.atan2(p[1] - c[1], p[0] - c[0]), r = a.r * NM;
-    const q = [kiRound(c[0] + r * Math.cos(ang)), kiRound(c[1] + r * Math.sin(ang))];
-    if (!arcContainsAngle(a, ang) || Math.hypot(q[0] - p[0], q[1] - p[1]) > tol) return null;
-    const ax = unitOf(perp(vsubA(q, c))); return ax ? { start: q, dir: ax, axis: true } : null;
+    const a = (geo || canvasCurves()).arcFrom3(fromNm(sh.start), fromNm(sh.mid), fromNm(sh.end)); if (!a) return null;
+    // SHAPE_ARC::NearestPoint: CIRCLE::NearestPoint, snapped to an end within s_epsilon (8 nm^2), else inside the
+    // slice, else the nearer end
+    const c: Pt = [kiRound(sh.center[0]), kiRound(sh.center[1])], R = roundedHypot(sh.start[0] - c[0], sh.start[1] - c[1]);
+    let v = vsubA(p, c); if (v[0] === 0 && v[1] === 0) v = [1, 0];
+    const rv = resizeI(v, R); let q: Pt = [rv[0] + c[0], rv[1] + c[1]];
+    const sq = (u: Pt, w: Pt) => (u[0] - w[0]) ** 2 + (u[1] - w[1]) ** 2;
+    if (sq(q, sh.start) <= 8) q = sh.start.slice();
+    else if (sq(q, sh.end) <= 8) q = sh.end.slice();
+    else if (!arcContainsAngle(a, Math.atan2(q[1] - c[1], q[0] - c[0]))) q = sq(p, sh.start) <= sq(p, sh.end) ? sh.start.slice() : sh.end.slice();
+    if (roundedHypot(q[0] - p[0], q[1] - p[1]) > tol) return null;
+    const ax = unitOf(perp(vsubA(q, sh.center))); return ax ? { start: q, dir: ax, axis: true } : null;
   }
-  if (sh.t === "poly") return polylineSeedAt(sh.pts, true, p, tol);
+  if (sh.t === "poly") return polylineSeedAt(sh.pts, sh.closed !== false, p, tol);
   return null;
 }
 export function arcContainsAngle(a: Arc3, ang: number) {

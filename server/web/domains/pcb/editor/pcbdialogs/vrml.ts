@@ -17,15 +17,23 @@ interface Prefs { subdir: string; userOrigin: boolean; x: number; y: number; uni
 const KEY = "kicad.vrml";
 const DEFAULTS: Prefs = { subdir: "shapes3D", userOrigin: false, x: 0, y: 0, units: 0, noDnp: false, noUnspecified: false, copy: false, relative: false };
 
-/** ExportVRML's origin when none is given: the centre of BOARD::ComputeBoundingBox( true, true ), the board edges' box */
-export function boardEdgesCentre(doc: KDoc): [number, number] {
+const SHAPES = new Set(["gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly", "gr_curve"]);
+/**
+ * ExportVRML's origin when none is given: the centre of BOARD::ComputeBoundingBox( true, true ), the box of the board's
+ * Edge.Cuts shapes (PCB_SHAPE_T only, so no text) and of every footprint's own Edge.Cuts shapes; an empty box (no
+ * outline) is centred on 0, 0.  `box` gives a geometry record's box (canvas hit.ts geomBox).
+ */
+export function boardEdgesCentre(doc: KDoc, box: (g: unknown) => number[] | null = (g) => (KiCadCanvas.geomBox as (g: unknown) => number[] | null)(g)): [number, number] {
   let b: number[] | null = null;
+  const merge = (r: number[] | null | undefined): void => { if (r) b = b ? [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[2]), Math.max(b[3], r[3])] : r.slice(); };
   for (const it of doc.items.values()) {
-    if (it.layer !== "Edge.Cuts" || !it.bbox || it.kind === "footprint") continue;
-    b = b ? [Math.min(b[0], it.bbox[0]), Math.min(b[1], it.bbox[1]), Math.max(b[2], it.bbox[2]), Math.max(b[3], it.bbox[3])] : it.bbox.slice();
+    if (it.kind === "footprint") {
+      for (const g of (it.geom || []) as unknown as { layer?: string; fpChild?: string; t?: string }[]) if (g.layer === "Edge.Cuts" && g.fpChild && g.t !== "text") merge(box(g));
+    } else if (it.layer === "Edge.Cuts" && SHAPES.has(String(it.kind))) merge(it.bbox);
   }
-  if (!b) b = doc.bbox && doc.bbox[2] > doc.bbox[0] ? doc.bbox.slice() : [0, 0, 0, 0];
-  return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  if (!b) return [0, 0];
+  const r = b as number[];
+  return [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
 }
 
 /** BOARD_EDITOR_CONTROL::ExportVRML */

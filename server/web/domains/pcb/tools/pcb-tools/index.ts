@@ -112,7 +112,7 @@ import { fpCheckApi } from "./fp-check";
 import { fpUsersApi } from "./fp-users";
 import { enumActivate, enumDown, enumLeave, enumMove, enumRunning, setEnumParams } from "./fp-enum-tool";
 import { newTracer, tracerFlip, tracerPosture, trailAdd } from "./tracer";
-import { graphicsCleanup } from "./graphics-cleaner";
+import { connectShapeNodes, graphicsCleanup } from "./graphics-cleaner";
 import { teardropEditChanges } from "./teardrop-edit";
 import { poissonTile, clearAllExclusions, excludeViaChanges, gridConfigOf, hasExclusions, isViaStitch, readStitch, stitchOfVia, stitchesDirtiedByFill, viaStitchOverlapMarkers, viaStitchUpdate, writeStitch, zonesNeedingRefill } from "./via-stitch";
 import { addTrackToTrackTeardrops, deleteTrackToTrackTeardrops, foldChanges, teardropAppliedDoc, teardropCommitChanges, teardropFullUpdate } from "./teardrop";
@@ -121,6 +121,9 @@ import { autoZonePriorities } from "./zone-priority";
 import { fpModelsApi } from "./fp-models";
 import { inspectConstraints, inspectClearanceReport } from "./inspect-constraints";
 import * as snapResolver from "./snap-resolver";
+import * as snapInference from "./snap-inference";
+import * as snapGeom from "./snap-geom";
+import * as gridHelper from "./grid-helper";
 import * as constraintTool from "./constraint-tool";
 import * as constraintModel from "./pcb-constraint";
 import * as constraintAdapter from "./constraint-adapter";
@@ -780,7 +783,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   viaSnapPoint, viaZoneNets, alignToSegment, setNetChooser,
   handleKeyAt(doc: BoardDoc, at: Pt) { const h = at ? editHandleAt(doc, at[0], at[1], handleTol()) : null; return h ? h.h.key : null; }, connectedCopperIds,
   sliverMarkers, sliverPoints, clipperArea, PolygonTest, padAnnulus, connectionWidthMarkers, boxGrid, boxesTouch, circleOutside, ovalOutside, circleApprox, ovalApprox, splitCollinearOutlines,
-  designSettings, netclassName, netclassOf, netInNetclass, netclassConstituents, netClearance, mmPair, DEFAULT_SETTINGS, edgeShapes, chainLoops, boardOutline, courtyards, drc, markerPath, trackEditChanges, trackLayerChanges, breakTrackChanges, cleanupPlan, cleanupChanges, unusedPadLayerChanges, dfaFindings, DEFAULT_DFA, graphicsCleanup, teardropEditChanges, teardropCommitChanges, teardropFullUpdate, teardropAppliedDoc, viaStitchTile: poissonTile, viaStitch: { clearAllExclusions, excludeViaChanges, gridConfigOf, hasExclusions, isViaStitch, readStitch, stitchOfVia, stitchesDirtiedByFill, viaStitchOverlapMarkers, viaStitchUpdate, writeStitch, zonesNeedingRefill }, deleteTrackToTrackTeardrops, addTrackToTrackTeardrops, foldChanges, globalTrackViaChanges, autoZonePriorities, fpModels: fpModelsApi, inspectConstraints, inspectClearanceReport, footprintDiffLines, shapeModify: shapeModifyApi, outset: outsetApi, boardStats: boardStatsApi, filterSelectionIds, FILTER_SELECTION_DEFAULTS, repairBoard, geomPages, shapeGeomOf, setShapeGeom, validateShapeGeom, geographicalReannotate, reannotateOrder, parseRefSuffixes, splitRefSuffixes,
+  designSettings, netclassName, netclassOf, netInNetclass, netclassConstituents, netClearance, mmPair, DEFAULT_SETTINGS, edgeShapes, chainLoops, boardOutline, courtyards, drc, markerPath, trackEditChanges, trackLayerChanges, breakTrackChanges, cleanupPlan, cleanupChanges, unusedPadLayerChanges, dfaFindings, DEFAULT_DFA, graphicsCleanup, connectShapeNodes, teardropEditChanges, teardropCommitChanges, teardropFullUpdate, teardropAppliedDoc, viaStitchTile: poissonTile, viaStitch: { clearAllExclusions, excludeViaChanges, gridConfigOf, hasExclusions, isViaStitch, readStitch, stitchOfVia, stitchesDirtiedByFill, viaStitchOverlapMarkers, viaStitchUpdate, writeStitch, zonesNeedingRefill }, deleteTrackToTrackTeardrops, addTrackToTrackTeardrops, foldChanges, globalTrackViaChanges, autoZonePriorities, fpModels: fpModelsApi, inspectConstraints, inspectClearanceReport, footprintDiffLines, shapeModify: shapeModifyApi, outset: outsetApi, boardStats: boardStatsApi, filterSelectionIds, FILTER_SELECTION_DEFAULTS, repairBoard, geomPages, shapeGeomOf, setShapeGeom, validateShapeGeom, geographicalReannotate, reannotateOrder, parseRefSuffixes, splitRefSuffixes,
   layersBlock, referencePoint, clipboardText, parseClipboard, freshUuids, rewriteNets, annotate, pasteChanges, placeBoardText, duplicateChanges, arrayChanges, arraySize, arrayTransform, arrayStacked, arrayOrigin, pickInteractively, cursorPoint,
   adjustColor, courtyardConflicts, drawSnapIndicator, gridOriginColor, snapTypeOf, startLayerOf, groupBox, enteredGroupIds, withinEnteredGroup, drawGroupFrames, clearanceOutlines, drawClearanceOutlines, drawStatusNote, statusNoteDims,
   padAt, padProperties, convertChanges, segmentToArcChanges, selectionLoops, justifyChanges, zonePriorityChanges, footprintAttrChanges, boardStatistics, idsOnLayer, filterIds, SELECTION_TYPES, inspectClearance, VIA_SIZES, PCB_KINDS,
@@ -794,7 +797,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // MULTICHANNEL_TOOL: placement rule areas, Repeat Layout, linked layouts, Apply Design Block Layout
   multichannel: multichannelApi,
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
-  constraints: constraintApi, snapResolver,
+  constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
   filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits },
   groupProps, groupAddMember, groupPropsChanges,

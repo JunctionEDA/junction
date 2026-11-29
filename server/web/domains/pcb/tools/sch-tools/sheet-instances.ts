@@ -20,6 +20,7 @@
 import { K, kid, kids, str, uuidOf } from "./state";
 import { deep, typeNameFor } from "./util";
 import { dirName, joinPath, normSheetFile } from "./sheets";
+import { composeRefSuffix } from "../../canvas/ref-suffix";
 
 /** A project schematic as read now: its document id, its project path and the document. */
 export interface SheetFileDoc { docId: string; path: string; doc: KDoc }
@@ -146,8 +147,32 @@ export async function moveInstanceChanges(read: SheetReader, o: { hereFile: stri
   return t.result();
 }
 
-/** A sheet the paste added: its new id, the id it had where it was copied, its Sheetfile. */
-export interface PastedSheet { id: string; clipId: string; file: string }
+/** A sheet the paste added: its new id, the id it had where it was copied, its Sheetfile, and the sheet as it was copied
+ *  (`src`: its Reference Suffix as the source has it, before a paste's NextRefSuffix). */
+export interface PastedSheet { id: string; clipId: string; file: string; src?: SNode }
+/**
+ * Import Sheet (SCH_EDIT_FRAME::LoadSheetFromFile): the sheets come with the file, so their symbols' instances are
+ * SCH_SHEET_PATH::AddNewSymbolInstances( prefix, project, aSourceSheets ) rather than a paste's updatePastedSymbol.
+ * `rootUuid` is the imported file's own (uuid) (the loaded root sheet takes it, SCH_IO_KICAD_SEXPR_PARSER: SyncUuidToScreen);
+ * `inProject` is SCHEMATIC::IsInstancePathInProject (the path starts at one of this project's top-level sheets).
+ */
+export interface ImportedSheets { rootUuid: string; inProject(path: string): boolean }
+/**
+ * SCH_SHEET_LIST::SourceRefSuffix over the loaded tree, for a symbol of the file the loaded path `chain` (the sheet
+ * symbols from the loaded root down) reaches: none when the instance path is this project's (its references were
+ * stripped when it loaded); otherwise the suffix that deepest loaded path composes (SCH_SHEET_PATH::ComposeRefSuffix;
+ * the loaded root is no sheet symbol and has none).  The instance path ends with that path below its root, since that
+ * is how the instance was found.
+ */
+export function sourceRefSuffix(instancePath: string, chain: (SNode | null)[], inProject: (path: string) => boolean): string {
+  if (inProject(instancePath)) return "";
+  return composeRefSuffix([null, ...chain]);
+}
+/** stripRefSuffix (sch_sheet_path.cpp): `ref` without `suffix` when it ends with it and is annotated, else as it is. */
+export function stripSourceSuffix(ref: string, suffix: string): string {
+  if (!suffix || ref.length <= suffix.length || !ref.endsWith(suffix) || ref.endsWith("?")) return ref;
+  return ref.slice(0, ref.length - suffix.length);
+}
 /** A symbol of a pasted sheet's file on one of the new sheet paths, for the paste's annotation (its entry there is set). */
 export interface PastedSubSymbol { node: SNode; path: string; doc: KDoc }
 /** SCH_SYMBOL::SetRef( path ) off the sheet on screen: the entry of that path only, the Reference field stays. */
@@ -159,26 +184,41 @@ export function setInstanceReference(node: SNode, path: string, ref: string): vo
  * cleared to "R?" unless `keep`).  `annotate` then numbers them (the paste's annotation, path by path in the order
  * KiCad walks them), setting each symbol's new entry (setInstanceReference).
  */
-export async function pastedSheetInstanceChanges(read: SheetReader, o: { hereFile: string; herePaths: string[]; project: string; sheets: PastedSheet[]; keep: boolean; annotate(list: PastedSubSymbol[], path: string): void }): Promise<OtherDoc[]> {
+export async function pastedSheetInstanceChanges(read: SheetReader, o: { hereFile: string; herePaths: string[]; project: string; sheets: PastedSheet[]; keep: boolean; imported?: ImportedSheets | null; annotate(list: PastedSubSymbol[], path: string): void }): Promise<OtherDoc[]> {
   const t = new Touched(read);
-  const update = async (file: string, from: string, sheetPath: string, clip: string[], depth: number): Promise<void> => {
+  const update = async (file: string, from: string, sheetPath: string, clip: string[], chain: (SNode | null)[], depth: number): Promise<void> => {
     if (depth > 64) return;
     const f = await t.get(file, from); if (!f) return;
     const clipTail = "/" + clip.join("/"), list: PastedSubSymbol[] = [];
     for (const it of f.doc.items.values()) {
       if (it.kind !== "symbol") continue;
       const node = deep(it.node);
-      const hit = instanceEntries(node).find((e) => str(e.pa[1]).endsWith(clipTail));
-      const pa: SNode = hit ? deep(hit.pa) : ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf(node)]];
+      let pa: SNode, project = o.project;
+      if (o.imported) {
+        // AddNewSymbolInstances: the instance on the loaded path (KIID_PATH::EndsWith, the loaded root's uuid first),
+        // else the one on the path below the root, else the first one (whose project name it keeps: m_ProjectName is
+        // set before the copy), else the Reference field and unit; a source instance loses SourceRefSuffix
+        const all = instanceEntries(node), full = "/" + [o.imported.rootUuid, ...clip].join("/");
+        const hit = all.find((e) => str(e.pa[1]).endsWith(full)) || all.find((e) => str(e.pa[1]).endsWith(clipTail)) || null;
+        const src = hit || all[0] || null;
+        if (src) {
+          pa = deep(src.pa);
+          if (!hit) project = src.project;
+          const r = kid(pa, "reference"); if (r) r[1] = stripSourceSuffix(str(r[1]), sourceRefSuffix(str(src.pa[1]), chain, o.imported.inProject));
+        } else pa = ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf(node)]];
+      } else {
+        const hit = instanceEntries(node).find((e) => str(e.pa[1]).endsWith(clipTail));
+        pa = hit ? deep(hit.pa) : ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf(node)]];
+      }
       pa[1] = sheetPath;
       if (!o.keep) { const r = kid(pa, "reference"); if (r) r[1] = str(r[1]).replace(/\?$/, "").replace(/\d+$/, "") + "?"; }   // ClearAnnotation( &path ): GetRefDesUnannotated
-      putInstance(node, o.project, pa);
+      putInstance(node, project, pa);
       t.touch(f, it); it.node.splice(0, it.node.length, ...node);
       list.push({ node: it.node, path: sheetPath, doc: f.doc });
     }
     if (list.length) o.annotate(list, sheetPath);
-    for (const it of Array.from(f.doc.items.values())) if (it.kind === "sheet") { const sub = sheetFileOf(it.node); if (sub) await update(sub, f.path, sheetPath + "/" + it.id, clip.concat(it.id), depth + 1); }
+    for (const it of Array.from(f.doc.items.values())) if (it.kind === "sheet") { const sub = sheetFileOf(it.node); if (sub) await update(sub, f.path, sheetPath + "/" + it.id, clip.concat(it.id), chain.concat([it.node]), depth + 1); }
   };
-  for (const p of o.herePaths) for (const s of o.sheets) if (s.file) await update(s.file, o.hereFile, p + "/" + s.id, [s.clipId], 0);
+  for (const p of o.herePaths) for (const s of o.sheets) if (s.file) await update(s.file, o.hereFile, p + "/" + s.id, [s.clipId], [s.src || null], 0);
   return t.result();
 }

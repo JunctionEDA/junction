@@ -171,7 +171,7 @@ test("Recombine keeps the pad's real copper: TransformShapeToPolygon of roundrec
   const ch = FPP.padOutline(["pad", "1", "smd", "roundrect", ["at", 0, 0], ["size", 2, 2], ["layers", "F.Cu"], ["roundrect_rratio", 0], ["chamfer_ratio", 0.25], ["chamfer", "top_left"]]);
   assert.equal(ch.length, 5); assert.ok(ch.some((p) => near(p, [-1, -0.5])) && ch.some((p) => near(p, [-0.5, -1])));
   const ci = FPP.padOutline(["pad", "1", "thru_hole", "circle", ["at", 0, 0], ["size", 1, 1], ["drill", 0.5], ["layers", "*.Cu"]]);
-  assert.equal(ci.length, 24); assert.ok(ci.every((p) => Math.abs(Math.hypot(p[0], p[1]) - 0.5) < 2e-6), "ERROR_INSIDE: on the circle");
+  assert.equal(ci.length, 25, "24 corners, then the first again (TransformCircleToPolygon's Finish circle)"); assert.deepEqual(ci[0], ci[24]); assert.ok(ci.every((p) => Math.abs(Math.hypot(p[0], p[1]) - 0.5) < 2e-6), "ERROR_INSIDE: on the circle");
 });
 
 test("GENERAL_COLLECTOR::FootprintItems: a click on a pad or a field of the edited footprint hits it (hitTestItem)", () => {
@@ -200,7 +200,7 @@ test("library tree menu: FOOTPRINT_EDITOR_CONTROL::Init order and conditions, Pi
   const out = esbuild.buildSync({ entryPoints: [webPath("domains", "pcb", "editor", "fptree.ts")], bundle: true, format: "cjs", write: false, platform: "node", logLevel: "silent" });
   const m = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(m, m.exports, require); const T = m.exports;
   assert.deepEqual(T.fpTreeMenu({ libSelected: true, fpSelected: false, hasFootprint: true, allPinned: false, allUnpinned: true }),
-    ["pinLibrary", "-", "newFootprint", "createFootprint", "-", "save", "saveAs", "revert", "-", "pasteFootprint", "-", "importFootprint", "exportFootprint", "-", "hideLibraryTree"]);
+    ["pinLibrary", "-", "newFootprint", "createFootprint", "-", "save", "saveAs", "revert", "-", "pasteFootprint", "-", "importFootprint", "exportFootprint", "-", "showLibFootprintFieldsTable", "-", "hideLibraryTree"]);
   assert.deepEqual(T.fpTreeMenu({ libSelected: false, fpSelected: true, hasFootprint: false, allPinned: true, allUnpinned: true }).slice(3),
-    ["save", "saveAs", "revert", "-", "cutFootprint", "copyFootprint", "pasteFootprint", "duplicateFootprint", "renameFootprint", "deleteFootprint", "footprintProperties", "-", "importFootprint", "-", "hideLibraryTree"]);
+    ["save", "saveAs", "revert", "-", "cutFootprint", "copyFootprint", "pasteFootprint", "duplicateFootprint", "renameFootprint", "deleteFootprint", "footprintProperties", "-", "importFootprint", "-", "showLibFootprintFieldsTable", "-", "hideLibraryTree"]);
 });

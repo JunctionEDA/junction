@@ -76,25 +76,31 @@ export function viaSize(v: ViaInput): ViaResult {
 const ABS_ZERO = -273.15;
 export type FuseSolve = "width" | "thickness" | "current" | "time";
 export interface FuseInput { ambient: number; melting: number; width: number; thickness: number; current: number; time: number }
-/** The solved field's value (NaN when the inputs are not valid: KiCad's "Error"), and whether the long-time note shows. */
+/**
+ * PANEL_FUSING_CURRENT::m_onCalculateClick: the solved field's value (NaN when the inputs are not valid: KiCad's
+ * "Error") and whether the long-time note shows.  Every field, the solved one too, must hold a valid number (a
+ * field that does not parse is NaN here); the note is worked out whether or not the inputs are valid.
+ */
 export function fusingCurrent(i: FuseInput, solve: FuseSolve): { value: number; longTime: boolean } {
   const { ambient: Ta, melting: Tm } = i;
   let { width: W, thickness: T, current: I, time } = i;
-  const ok = [Tm, Ta].every(isFinite) && Tm > Ta && Ta > ABS_ZERO && (solve === "current" || I > 0) && (solve === "width" || W > 0) && (solve === "thickness" || T > 0) && (solve === "time" || time > 0);
+  let validTm = isFinite(Tm), validTa = isFinite(Ta);
+  if (validTm && validTa) { validTm = validTm && Tm > Ta; validTa = validTa && Tm > Ta && Ta > ABS_ZERO; }
+  const valid = validTm && validTa && isFinite(I) && I > 0 && isFinite(W) && W > 0 && isFinite(T) && T > 0 && isFinite(time) && time > 0;
   const cp = 385, density = 8940, latentHeat = 205350.0;
   const volumicEnergy = density * ((Tm - Ta) * cp + latentHeat);
-  const R = (((Ta - ABS_ZERO - 293) * 0.00393 + 1) * 1.72e-8 + ((Tm - ABS_ZERO - 293) * 0.00393 + 1) * 1.72e-8) / 2;
-  const coeff = volumicEnergy / R;
+  const Ra = ((Ta - ABS_ZERO - 293) * 0.00393 + 1) * 1.72e-8, Rm = ((Tm - ABS_ZERO - 293) * 0.00393 + 1) * 1.72e-8;
+  const coeff = volumicEnergy / ((Rm + Ra) / 2);
   let A = W * T, value = NaN;
-  if (ok) {
+  if (valid) {
     if (solve === "width") { A = I / Math.sqrt(coeff / time); W = A / T; value = W; }
     else if (solve === "thickness") { A = I / Math.sqrt(coeff / time); T = A / W; value = T; }
     else if (solve === "current") { I = A * Math.sqrt(coeff / time); value = I; }
     else { time = coeff * A * A / I / I; value = time; }
   }
-  const r = Math.sqrt(A / Math.PI), tmK = Tm - ABS_ZERO, frad = 0.5 * Math.pow(tmK + 293, 3);
+  const r = Math.sqrt(A / Math.PI), tmK = Tm - ABS_ZERO, frad = 0.5 * (tmK + 293) * (tmK + 293) * (tmK + 293);
   const tau = cp * density * r / (5.67e-8 * 0.5 * frad * 2);
-  return { value, longTime: ok && !(2 * time < tau) };
+  return { value, longTime: !(2 * time < tau) };
 }
 
 // ---- Wavelength: panel_wavelength.cpp
@@ -133,13 +139,14 @@ export function colorCodeColumns(tolerance: 0 | 1): { label: string; bitmap: str
     ...(tolerance ? [{ label: "4th Band", bitmap: "color_code_value" }] : []), { label: "Multiplier", bitmap: "color_code_multiplier" }, { label: "Tolerance", bitmap: "color_code_tolerance" }];
 }
 
-/** wxString::Format("%g"): six significant digits, trailing zeros dropped. */
+/** wxString::Format("%g"): six significant digits, trailing zeros dropped, exponent form below 1e-4 or from 1e6 */
 export function fmtG(v: number): string {
-  if (!isFinite(v)) return "";
+  if (!isFinite(v)) return Number.isNaN(v) ? "nan" : v < 0 ? "-inf" : "inf";
   if (v === 0) return "0";
-  const e = Math.floor(Math.log10(Math.abs(v)));
-  if (e < -5 || e >= 6) { const s = v.toExponential(5).replace(/\.?0+e/, "e"); return s.replace(/e([+-])(\d)$/, "e$10$2"); }
-  return String(+v.toPrecision(6));
+  const [m, x] = v.toExponential(5).split("e"), e = Number(x);
+  const strip = (t: string): string => (t.includes(".") ? t.replace(/0+$/, "").replace(/\.$/, "") : t);
+  if (e < -4 || e >= 6) return strip(m) + "e" + (e < 0 ? "-" : "+") + String(Math.abs(e)).padStart(2, "0");
+  return strip(v.toFixed(Math.max(0, 5 - e)));
 }
 
 // ---------------------------------------------------------------- the through-hole size (common/pth_hole_size.cpp)

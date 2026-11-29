@@ -27,6 +27,8 @@ export function fpTreeMenu(c: FpTreeCtx): string[] {
   for (const id of ["duplicateFootprint", "renameFootprint", "deleteFootprint", "footprintProperties"]) add(10, id, fp);
   add(100, "-"); add(100, "importFootprint", inferred); add(100, "exportFootprint", c.hasFootprint);
   add(1, "pinLibrary", c.allUnpinned); add(1, "unpinLibrary", c.allPinned); add(1, "-");
+  // footprint_editor_control.cpp:173-174: the fields table of the inferred library
+  add(300, "-"); add(300, "showLibFootprintFieldsTable", inferred);
   add(400, "-"); add(400, "hideLibraryTree");
   return tidy(rows.map((r, i) => [r, i] as const).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).filter(([r]) => r[2]).map(([r]) => r[1]));
 }

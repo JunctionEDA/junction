@@ -26,6 +26,7 @@ import { E } from "./state";
 import { api } from "./util";
 import { requestRender } from "./view";
 import { editProject, type Plain, type ProjectEdit } from "../canvas/project-file";
+import { synchronizeOpenBoard, type OpenBoard } from "./board-textvars";
 
 export interface ProjectDocInfo { docId: string; docType: string; path: string }
 export interface JournalOp { seq: number; changes: KChange[] }
@@ -159,21 +160,18 @@ export function adoptProjectFile(text: string): void {
  * LoadProject makes one for a board without a .kicad_pro, so only `projectFile` asks for the file itself.
  */
 export function synchronizeBoardProperties(opts: { projectFile?: boolean } = {}): boolean {
-  const doc = E.kdoc as (KDoc & { boardProperties?: Record<string, string> }) | null;
-  if (!doc || doc.type !== "pcb" || E.DOC_TYPE === "footprint" || !state.project) return false;
-  if ((store.get() as unknown as { role?: string }).role !== "editor") return false;
-  const hasFile = !!projectDoc("kicad_pro");
-  if (opts.projectFile && !hasFile) return false;
-  let vars: Record<string, unknown> = {};
-  if (hasFile) {
-    if (!E.proSettings) return false;   // the project file has not been read yet: its variables are not known
-    try { const j = JSON.parse(E.proSettings as string) as { text_variables?: unknown }; const v = j && j.text_variables; vars = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch (e) { return false; }
-  }
-  const BS = (KiCadCanvas as unknown as { boardSetup?: { synchronizeProperties?(o: Record<string, string> | undefined, p: Record<string, unknown>): KChange | null } }).boardSetup;
-  const change = BS && BS.synchronizeProperties ? BS.synchronizeProperties(doc.boardProperties, vars) : null;
-  if (!change) return false;
-  sendOp([change], false); applyChanges([change]);
-  return true;
+  return synchronizeOpenBoard(openBoard(), opts);
+}
+/** The open board as board-textvars.ts's hooks take it. */
+export function openBoard(): OpenBoard {
+  const pro = state.project ? projectDoc("kicad_pro") : null;
+  return {
+    doc: E.kdoc as (KDoc & { boardProperties?: Record<string, string> }) | null,
+    footprintEditor: E.DOC_TYPE === "footprint", inProject: !!state.project,
+    editor: (store.get() as unknown as { role?: string }).role === "editor",
+    projectFile: !!pro, proText: typeof E.proSettings === "string" ? E.proSettings : null,
+    send(changes) { sendOp(changes as KChange[], false); applyChanges(changes as KChange[]); },
+  };
 }
 /** The open editor's own edits all acknowledged by the server (or `ms` passed): what a save of the head then holds. */
 export async function settlePendingOps(ms = 4000): Promise<void> {

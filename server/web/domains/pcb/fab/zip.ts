@@ -43,7 +43,7 @@ export async function zip(entries: ZipEntry[], when = new Date()): Promise<Uint8
     const cen = new Uint8Array(46 + name.length); const cv = new DataView(cen.buffer);
     cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, method, true);
     cv.setUint16(12, time, true); cv.setUint16(14, date, true); cv.setUint32(16, crc, true); cv.setUint32(20, body.length, true); cv.setUint32(24, raw.length, true);
-    cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true); cen.set(name, 46);
+    cv.setUint16(28, name.length, true); if (e.name.endsWith("/")) cv.setUint32(38, 0x10, true); /* wxZipOutputStream::PutNextDirEntry: FILE_ATTRIBUTE_DIRECTORY */ cv.setUint32(42, offset, true); cen.set(name, 46);
     parts.push(local, body); central.push(cen); offset += local.length + body.length;
   }
   const cenSize = central.reduce((n, c) => n + c.length, 0);
@@ -54,6 +54,22 @@ export async function zip(entries: ZipEntry[], when = new Date()): Promise<Uint8
   for (const c of central) { out.set(c, o); o += c.length; }
   out.set(end, o);
   return out;
+}
+
+/** The entries of common/gestfich.cpp WriteDirectoryArchive: the top directory first (when there is one), then every
+ *  folder and file below it sorted by collectArchiveSources' key (the relative path, with "/" after a folder).
+ *  Folders that only hold files are listed too, as wxDir walks them.  Folder names end in "/". */
+export function archiveSources(topDir: string, dirs: string[], files: { path: string; data: Uint8Array | string }[]): ZipEntry[] {
+  const pre = topDir ? topDir + "/" : "";
+  const all = new Set<string>();
+  const addDir = (d: string): void => { const parts = d.split("/").filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join("/")); };
+  for (const d of dirs) addDir(d);
+  for (const f of files) addDir(f.path.split("/").slice(0, -1).join("/"));
+  const src = [...all].map((d) => ({ key: pre + d + "/", e: { name: pre + d + "/", data: new Uint8Array(0) } as ZipEntry }))
+    .concat(files.map((f) => ({ key: pre + f.path, e: { name: pre + f.path, data: f.data } })));
+  // std::sort on wxString operator< : code point order
+  src.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return (topDir ? [{ name: pre, data: new Uint8Array(0) } as ZipEntry] : []).concat(src.map((s) => s.e));
 }
 
 /** A ustar archive of text files (and their folders), for the TGZ choice. */

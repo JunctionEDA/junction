@@ -317,6 +317,13 @@ test("Schematic design variants: names in GetVariantNamesForUI order, a symbol a
   assert.strictEqual(V.symbolNodeForVariant(node, ["sub"], "Lite"), null, "the variant is per sheet instance");
   assert.deepStrictEqual(K.kid(V.symbolNodeForVariant(node, ["sub"], "B2"), "in_bom"), ["in_bom", "no"]);
   assert.strictEqual(V.symbolNodeForVariant(node, [], ""), null);
+  // the plotted instance's path (SCH_SHEET_PATH) and the variant's description (SCHEMATIC::GetVariantDescription)
+  assert.strictEqual(V.instancePathOf([node], []), "/root");
+  assert.strictEqual(V.instancePathOf([node], ["sub"]), "/root/sub");
+  assert.strictEqual(V.instancePathOf([node], ["other"]), null);
+  assert.strictEqual(V.schVariantDescription({ schematic: { variants: [{ name: "Lite", description: "x" }] } }, "Lite"), "x");
+  assert.strictEqual(V.schVariantDescription({ schematic: { variants: [{ name: "Lite" }] } }, "Lite"), "");
+  assert.strictEqual(V.schVariantDescription({}, "Lite"), "");
 });
 
 test("PostScript track width correction: tracks, pads and vias grow on copper, limited by the design rules", async () => {

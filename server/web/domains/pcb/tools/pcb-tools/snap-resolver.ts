@@ -3,6 +3,7 @@
 // and circle manifolds) or put to a feasibility callback (a constraint session's ResolveCandidates).  Coordinates are
 // board internal units (nm), as KiCad's are; the ids are strings where KiCad hashes SNAP_STABLE_IDs.
 import type { Pt } from "./types";
+import { intersectGeom, nearestPointOn, snapManifoldDistance, type SnapGeom } from "./snap-geom";
 
 /** SNAP_SCREEN_RADIUS, SNAP_DEFAULT_RANKING_HYSTERESIS */
 export const SNAP_SCREEN_RADIUS = 25.0;
@@ -16,23 +17,75 @@ export type SnapSubtype = "INTRINSIC_ANCHOR" | "CONSTRUCTED_POINT" | "INTERSECTI
 export type SnapRelation = "COINCIDENCE" | "X_COORDINATE" | "Y_COORDINATE" | "POINT_ON_LINE" | "POINT_ON_RAY" | "POINT_ON_SEGMENT" | "POINT_ON_CIRCLE" | "POINT_ON_ARC"
   | "ANGLE" | "TANGENT" | "NORMAL" | "BBOX_ALIGNMENT" | "BBOX_EQUAL_GAP" | "GRID_X" | "GRID_Y";
 export type SnapStatus = "SUCCESS" | "BASE_CONFLICT" | "INCOMPATIBLE" | "NONCONVERGENT" | "INVALID_GEOMETRY" | "BUDGET_EXHAUSTED";
-/** INTERSECTABLE_GEOM, as far as the web's candidates carry one: a circle (an arc is its circle with `arc` set) */
-export interface SnapManifold { center: Pt; radius: number }
+/** INTERSECTABLE_GEOM (snap-geom.ts): LINE, HALF_LINE, SEG, CIRCLE, SHAPE_ARC, SHAPE_ELLIPSE or BOX2I */
+export type SnapManifold = SnapGeom;
+/** SNAP_GUIDE_STYLE / SNAP_GUIDE: what an accepted candidate draws (a snap line, or an equal-gap dimension bracket) */
+export type SnapGuideStyle = "SNAP_LINE" | "DIMENSION_BRACKET";
+export interface SnapGuide { start: Pt; end: Pt; style: SnapGuideStyle }
+/** SNAP_EDITOR_PROFILE */
+export type SnapEditorProfile = "POINT_EDIT" | "CONSTRAINED_MOVE" | "DRAW" | "RIGID_PLACEMENT" | "PICKER" | "VIEWER" | "MEASUREMENT";
+/** SNAP_REFERENCE_KIND / SNAP_REFERENCE_PREFERENCE */
+export type SnapReferenceKind = "NONE" | "BOUNDS_FEATURE" | "ANCHOR_POINT";
+export interface SnapReferencePreference { kind: SnapReferenceKind; horizontalFeature: number; verticalFeature: number }
+/** BOX2I as [left, top, right, bottom] in IU */
+export type SnapBox = [number, number, number, number];
+
+// ---------------------------------------------------------------- SNAP_STABLE_ID
+/** SNAP_ID_KIND, in enum order (the first key of SNAP_STABLE_ID::operator<) */
+export const SNAP_ID_KINDS = ["ITEM_GEOMETRY", "INTRINSIC_ANCHOR", "CONSTRUCTED_ANCHOR", "SELF_SEGMENT", "SELF_ENDPOINT", "SELF_POINT", "CONSTRUCTION", "INTERSECTION", "TANGENT", "NORMAL", "ANGLE_BRANCH",
+  "BOUNDS_X", "BOUNDS_Y", "ANCHOR_POINT_X", "ANCHOR_POINT_Y", "EQUAL_GAP_X", "EQUAL_GAP_Y", "COPY_GAP_X", "COPY_GAP_Y", "GRID_X", "GRID_Y"] as const;
+export type SnapIdKind = typeof SNAP_ID_KINDS[number];
+/**
+ * A SNAP_STABLE_ID written as "KIND|target|featureIndex|solutionBranch".  KiCad hashes the target of a derived id
+ * (idFingerprint, pairTarget, MakePointSnapId's MMH3); the web nests the source id's text instead, which keeps the
+ * same identity (equal sources give equal ids, different ones different ids).
+ */
+export function snapId(kind: SnapIdKind, target = "", featureIndex = 0, solutionBranch = 0): string { return `${kind}|${target}|${featureIndex}|${solutionBranch}`; }
+/** The parts of an id made by snapId (kind null for a free-form id). */
+export function snapIdParts(id: string): { kind: SnapIdKind | null; target: string; featureIndex: number; solutionBranch: number } {
+  const a = id.lastIndexOf("|"), b = a > 0 ? id.lastIndexOf("|", a - 1) : -1, k = id.indexOf("|");
+  const kind = k > 0 ? id.slice(0, k) as SnapIdKind : null;
+  if (!kind || !(SNAP_ID_KINDS as readonly string[]).includes(kind) || b <= k) return { kind: null, target: id, featureIndex: 0, solutionBranch: 0 };
+  return { kind, target: id.slice(k + 1, b), featureIndex: +id.slice(b + 1, a), solutionBranch: +id.slice(a + 1) };
+}
+/** SNAP_STABLE_ID::operator<: kind, then target, then feature index, then solution branch */
+export function compareSnapId(x: string, y: string): number {
+  if (x === y) return 0;
+  const A = snapIdParts(x), B = snapIdParts(y);
+  const ka = A.kind ? SNAP_ID_KINDS.indexOf(A.kind) : -1, kb = B.kind ? SNAP_ID_KINDS.indexOf(B.kind) : -1;
+  return ka - kb || (A.target < B.target ? -1 : A.target > B.target ? 1 : 0) || A.featureIndex - B.featureIndex || A.solutionBranch - B.solutionBranch || (x < y ? -1 : 1);
+}
+/** MakeDerivedSnapId */
+export const makeDerivedSnapId = (kind: SnapIdKind, source: string, featureIndex = 0, solutionBranch = 0): string => snapId(kind, `<${source}>`, featureIndex, solutionBranch);
+/** MakeIntersectionSnapId: the pair ordered, so either argument order names the same crossing */
+export function makeIntersectionSnapId(first: string, second: string, solutionBranch: number): string {
+  const [a, b] = compareSnapId(second, first) < 0 ? [second, first] : [first, second];
+  return snapId("INTERSECTION", `<${a}>+<${b}>`, 0, solutionBranch);
+}
+/** MakePointSnapId */
+export const makePointSnapId = (kind: SnapIdKind, p: Pt, featureIndex = 0): string => snapId(kind, `@${p[0]},${p[1]}`, featureIndex, 0);
+/** MakeCompositeSnapId: the targets sorted */
+export const makeCompositeSnapId = (kind: SnapIdKind, targets: string[], featureIndex = 0): string => snapId(kind, `{${targets.slice().sort().join(";")}}`, featureIndex, 0);
 
 /** SNAP_CANDIDATE */
 export interface SnapCandidate {
   id: string; priority: SnapTier; subtype: SnapSubtype; relation: SnapRelation;
   origin: Pt; direction: Pt; normalizedScreenResidual: number; referenceAffinity: number; consumedDof: number;
-  finite: boolean; domainStart: number; domainEnd: number; manifold: SnapManifold | null;
+  finite: boolean; domainStart: number; domainEnd: number; guides: SnapGuide[]; manifold: SnapManifold | null;
 }
-/** SNAP_SOURCE_CONTEXT, the part the resolver and the sessions read */
-export interface SnapSourceContext { sourcePoint: Pt }
+/** SNAP_SOURCE_CONTEXT (only sourcePoint is required; the inference providers read the rest) */
+export interface SnapSourceContext {
+  profile?: SnapEditorProfile; sourcePoint: Pt; stationarySourceLeg?: Pt | null; movingFeatures?: string[]; stationarySelfFeatures?: string[];
+  movingItem?: string | null; movingBounds?: SnapBox | null;
+  /** the reference point the live bounds stand for; inference projects them to sourcePoint */
+  movingReferencePoint?: Pt | null; referencePreference?: SnapReferencePreference;
+}
 /** SNAP_RESULT */
-export interface SnapResult { status: SnapStatus; accepted: string[]; position: Pt; remainingDof: number; quantizedResiduals: number[] }
+export interface SnapResult { status: SnapStatus; accepted: string[]; position: Pt; remainingDof: number; quantizedResiduals: number[]; guides?: SnapGuide[] }
 export type SnapFeasibilityCallback = (ctx: SnapSourceContext, candidates: SnapCandidate[]) => SnapResult;
 
 const base = (id: string, priority: SnapTier, subtype: SnapSubtype, residual: number): SnapCandidate =>
-  ({ id, priority, subtype, relation: "COINCIDENCE", origin: [0, 0], direction: [0, 0], normalizedScreenResidual: residual, referenceAffinity: 0, consumedDof: 0, finite: false, domainStart: 0, domainEnd: 0, manifold: null });
+  ({ id, priority, subtype, relation: "COINCIDENCE", origin: [0, 0], direction: [0, 0], normalizedScreenResidual: residual, referenceAffinity: 0, consumedDof: 0, finite: false, domainStart: 0, domainEnd: 0, guides: [], manifold: null });
 /** SNAP_CANDIDATE::Point */
 export function pointCandidate(id: string, priority: SnapTier, subtype: SnapSubtype, p: Pt, residual: number): SnapCandidate {
   return Object.assign(base(id, priority, subtype, residual), { relation: "COINCIDENCE" as SnapRelation, origin: [p[0], p[1]] as Pt, consumedDof: 2 });
@@ -49,9 +102,9 @@ export function axisXCandidate(id: string, priority: SnapTier, subtype: SnapSubt
 export function axisYCandidate(id: string, priority: SnapTier, subtype: SnapSubtype, y: number, residual: number): SnapCandidate {
   return Object.assign(base(id, priority, subtype, residual), { relation: (priority === TIER.GRID ? "GRID_Y" : "Y_COORDINATE") as SnapRelation, origin: [0, y] as Pt, direction: [0, 1] as Pt, consumedDof: 1 });
 }
-/** A point-on-circle candidate (CollectObjectGeometry's manifold point) */
-export function circleCandidate(id: string, priority: SnapTier, subtype: SnapSubtype, m: SnapManifold, residual: number): SnapCandidate {
-  return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE" as SnapRelation, origin: [m.center[0], m.center[1]] as Pt, manifold: m, consumedDof: 1 });
+/** A point-on-circle candidate (CollectObjectGeometry's CIRCLE path: the nearest point, one DOF, the circle as manifold) */
+export function circleCandidate(id: string, priority: SnapTier, subtype: SnapSubtype, m: { center: Pt; radius: number }, residual: number, near?: Pt): SnapCandidate {
+  return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE" as SnapRelation, origin: (near ? [near[0], near[1]] : [m.center[0], m.center[1]]) as Pt, manifold: { t: "circle", c: [m.center[0], m.center[1]], r: m.radius } as SnapManifold, consumedDof: 1 });
 }
 
 const SUBTYPE_RANK: Record<SnapSubtype, number> = { INTRINSIC_ANCHOR: 0, CONSTRUCTED_POINT: 1, INTERSECTION: 1, TANGENT_NORMAL: 2, BBOX_LAYOUT: 3, FINITE_MANIFOLD: 4, ACTIVE_EXTENSION: 5, ANGLE_BRANCH: 0, GRID_AXIS: 0, CURSOR: 0 };
@@ -77,42 +130,35 @@ function equations(cands: SnapCandidate[]): Equation[] {
   }
   return out;
 }
-/** nearestOnManifold for a circle */
-function nearestOnCircle(m: SnapManifold, p: Pt): Pt {
-  const dx = p[0] - m.center[0], dy = p[1] - m.center[1], l = Math.hypot(dx, dy);
-  if (l <= 0) return [kiRound(m.center[0] + m.radius), kiRound(m.center[1])];
-  return [kiRound(m.center[0] + dx * m.radius / l), kiRound(m.center[1] + dy * m.radius / l)];
+/** manifoldIntersections: a CIRCLE and a LINE solved here (CIRCLE::IntersectLine's 4 IU tangent tolerance is wider than
+ * snap exactness permits), any other pair by the INTERSECTION_VISITOR; nearest the source first, duplicates dropped */
+function manifoldIntersections(first: SnapGeom, second: SnapGeom, src: Pt): Pt[] {
+  let out: Pt[] = [];
+  let circle = first.t === "circle" ? first : null, line = second.t === "line" ? second : null;
+  if (!circle || !line) { circle = second.t === "circle" ? second : null; line = first.t === "line" ? first : null; }
+  if (circle && line) {
+    const o = line.a, dir: Pt = [line.b[0] - line.a[0], line.b[1] - line.a[1]], div = dir[0] * dir[0] + dir[1] * dir[1];
+    const t = ((circle.c[0] - o[0]) * dir[0] + (circle.c[1] - o[1]) * dir[1]) / div, pr: Pt = [o[0] + dir[0] * t, o[1] + dir[1] * t];
+    const perp2 = (pr[0] - circle.c[0]) ** 2 + (pr[1] - circle.c[1]) ** 2, r2 = circle.r * circle.r;
+    if (perp2 <= r2) {
+      const off = Math.sqrt(Math.max(0, r2 - perp2) / div);
+      out.push([kiRound(pr[0] + dir[0] * off), kiRound(pr[1] + dir[1] * off)], [kiRound(pr[0] - dir[0] * off), kiRound(pr[1] - dir[1] * off)]);
+    }
+  } else out = intersectGeom(first, second) as Pt[];
+  const d2 = (p: Pt) => (p[0] - src[0]) ** 2 + (p[1] - src[1]) ** 2;
+  out.sort((p, q) => d2(p) - d2(q) || p[0] - q[0] || p[1] - q[1]);
+  return out.filter((p, i) => i === 0 || p[0] !== out[i - 1][0] || p[1] !== out[i - 1][1]);
 }
-/** manifoldIntersections: a line (from an equation) and a circle, or two circles, nearest the source first */
-function lineCircle(e: Equation, m: SnapManifold): Pt[] {
-  // equationLine: an integer origin and a 1e6-long direction along the line
+/** equationLine: an integer origin and a 1e6-long direction along the equation's line */
+function equationLine(e: Equation): SnapGeom {
   const o: Pt = Math.abs(e.a) > Math.abs(e.b) ? [e.c / e.a, 0] : [0, e.c / e.b];
   let d: Pt = [e.b, -e.a]; const len = Math.hypot(d[0], d[1]); d = [d[0] * 1e6 / len, d[1] * 1e6 / len];
-  const A: Pt = [kiRound(o[0]), kiRound(o[1])], B: Pt = [kiRound(o[0] + d[0]), kiRound(o[1] + d[1])];
-  const dir: Pt = [B[0] - A[0], B[1] - A[1]], div = dir[0] * dir[0] + dir[1] * dir[1];
-  const t = ((m.center[0] - A[0]) * dir[0] + (m.center[1] - A[1]) * dir[1]) / div;
-  const pr: Pt = [A[0] + dir[0] * t, A[1] + dir[1] * t];
-  const perp2 = (pr[0] - m.center[0]) ** 2 + (pr[1] - m.center[1]) ** 2, r2 = m.radius * m.radius;
-  if (perp2 > r2) return [];
-  const off = Math.sqrt(Math.max(0, r2 - perp2) / div);
-  return [[kiRound(pr[0] + dir[0] * off), kiRound(pr[1] + dir[1] * off)], [kiRound(pr[0] - dir[0] * off), kiRound(pr[1] - dir[1] * off)]];
+  return { t: "line", a: [kiRound(o[0]), kiRound(o[1])], b: [kiRound(o[0] + d[0]), kiRound(o[1] + d[1])] };
 }
-function circleCircle(a: SnapManifold, b: SnapManifold): Pt[] {
-  const dx = b.center[0] - a.center[0], dy = b.center[1] - a.center[1], d = Math.hypot(dx, dy);
-  if (d <= 0 || d > a.radius + b.radius || d < Math.abs(a.radius - b.radius)) return [];
-  const l = (a.radius * a.radius - b.radius * b.radius + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a.radius * a.radius - l * l));
-  const mx = a.center[0] + dx * l / d, my = a.center[1] + dy * l / d;
-  return [[kiRound(mx + h * dy / d), kiRound(my - h * dx / d)], [kiRound(mx - h * dy / d), kiRound(my + h * dx / d)]];
-}
-const sortFrom = (pts: Pt[], src: Pt): Pt[] => {
-  const d2 = (p: Pt) => (p[0] - src[0]) ** 2 + (p[1] - src[1]) ** 2;
-  const s = pts.slice().sort((p, q) => d2(p) - d2(q) || p[0] - q[0] || p[1] - q[1]);
-  return s.filter((p, i) => i === 0 || p[0] !== s[i - 1][0] || p[1] !== s[i - 1][1]);
-};
 
 /** solve: the point every accepted candidate allows, nearest the source; false when they do not meet in whole IU. */
 export function solveCandidates(ctx: SnapSourceContext, cands: SnapCandidate[]): { ok: boolean; position: Pt; remainingDof: number; residuals: number[] } {
-  const constraints = equations(cands), nonlinear = cands.filter((c) => c.manifold).map((c) => c.manifold!);
+  const constraints = equations(cands), nonlinear = cands.filter((c) => c.manifold && (c.manifold.t === "circle" || c.manifold.t === "arc")).map((c) => c.manifold!);
   let first: Equation | null = null, second: Equation | null = null;
   const fail = { ok: false, position: ctx.sourcePoint, remainingDof: 2, residuals: [] as number[] };
   for (const e of constraints) {
@@ -130,9 +176,9 @@ export function solveCandidates(ctx: SnapSourceContext, cands: SnapCandidate[]):
   }
   if (!second && nonlinear.length) {
     let pts: Pt[];
-    if (first) pts = sortFrom(lineCircle(first, nonlinear[0]), ctx.sourcePoint);
-    else if (nonlinear.length >= 2) pts = sortFrom(circleCircle(nonlinear[0], nonlinear[1]), ctx.sourcePoint);
-    else pts = [nearestOnCircle(nonlinear[0], ctx.sourcePoint)];
+    if (first) pts = manifoldIntersections(equationLine(first), nonlinear[0], ctx.sourcePoint);
+    else if (nonlinear.length >= 2) pts = manifoldIntersections(nonlinear[0], nonlinear[1], ctx.sourcePoint);
+    else pts = [nearestPointOn(nonlinear[0], ctx.sourcePoint) as Pt];
     if (!pts.length) return fail;
     x = pts[0][0]; y = pts[0][1]; dof = first || nonlinear.length >= 2 ? 0 : 1;
   }
@@ -143,7 +189,7 @@ export function solveCandidates(ctx: SnapSourceContext, cands: SnapCandidate[]):
     if (e.exact ? r !== 0 : r > LINE_TOLERANCE_IU) return { ...fail, residuals };
   }
   for (const c of cands) {
-    if (c.manifold && Math.abs(Math.hypot(pos[0] - c.manifold.center[0], pos[1] - c.manifold.center[1]) - c.manifold.radius) > LINE_TOLERANCE_IU) return { ...fail, residuals };
+    if (c.manifold && snapManifoldDistance(c.manifold, pos) > LINE_TOLERANCE_IU) return { ...fail, residuals };
     if (!c.finite) continue;
     const div = c.direction[0] ** 2 + c.direction[1] ** 2; if (div <= RANK_EPSILON) return { ...fail, residuals };
     const t = ((pos[0] - c.origin[0]) * c.direction[0] + (pos[1] - c.origin[1]) * c.direction[1]) / div;
@@ -160,11 +206,11 @@ export interface ResolveOptions {
 /** SNAP_RESOLVER::Resolve */
 export function resolveSnap(candidates: SnapCandidate[], ctx: SnapSourceContext, opt: ResolveOptions = {}): SnapResult {
   const sticky = new Set(opt.sticky || []), hyst = opt.rankingHysteresis ?? SNAP_DEFAULT_RANKING_HYSTERESIS;
-  const ranked = candidates.map((c) => { const h = sticky.has(c.id); return { c, rank: SUBTYPE_RANK[c.subtype], h, eff: Math.max(0, c.normalizedScreenResidual - (h ? hyst : 0)) }; });
+  const ranked = candidates.map((c) => { const h = sticky.has(c.id) || (!!opt.retained && c.id === opt.retained); /* hasHysteresis: retained or sticky */ return { c, rank: SUBTYPE_RANK[c.subtype], h, eff: Math.max(0, c.normalizedScreenResidual - (h ? hyst : 0)) }; });
   ranked.sort((A, B) => {
     const a = A.c, b = B.c;
     return a.priority - b.priority || A.rank - B.rank || (-a.consumedDof) - (-b.consumedDof) || a.referenceAffinity - b.referenceAffinity
-      || A.eff - B.eff || (A.h === B.h ? 0 : A.h ? -1 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      || A.eff - B.eff || (A.h === B.h ? 0 : A.h ? -1 : 1) || compareSnapId(a.id, b.id);
   });
   let result: SnapResult = { status: "SUCCESS", accepted: [], position: [ctx.sourcePoint[0], ctx.sourcePoint[1]], remainingDof: 2, quantizedResiduals: [] };
   const accepted: SnapCandidate[] = [], processed = ranked.map(() => false);
@@ -208,7 +254,7 @@ export function resolveSnap(candidates: SnapCandidate[], ctx: SnapSourceContext,
     if (axis !== null && accepted.some((a) => layoutAxis(a) === axis)) { processed[i] = true; continue; }
     acceptAt(i);
   }
-  result = { ...result, accepted: accepted.map((c) => c.id) };
+  result = { ...result, accepted: accepted.map((c) => c.id), guides: accepted.flatMap((c) => c.guides || []) };
   if (budgetExhausted) result.status = "BUDGET_EXHAUSTED";
   return result;
 }

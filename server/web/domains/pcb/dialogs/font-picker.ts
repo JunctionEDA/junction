@@ -95,7 +95,11 @@ function wantPreview(family: string, done: () => void, still: () => boolean): vo
 
 // ---- the control ----
 
-interface Row { head?: string; value?: string; label?: string; google?: GoogleFamily; note?: string }
+interface Row { head?: string; value?: string; label?: string; google?: GoogleFamily; note?: string; font?: boolean }
+/** FONT_CHOICE::m_notFound. */
+const NOT_FOUND = "<not found>";
+/** FONT_CHOICE::OnDrawItem's c_sampleString, drawn after the name of each font of the list in that font. */
+const SAMPLE = "AaBbCcDd123456";
 const ROW_H = 26;
 
 export function fontPicker(doc: { items: Map<unknown, { node: unknown }> } | null, value: string, opts?: FontPickerOpts): FontPickerEl {
@@ -110,25 +114,28 @@ export function fontPicker(doc: { items: Map<unknown, { node: unknown }> } | nul
   Object.defineProperty(el, "value", { get: () => current, set: (v: string) => { current = String(v); text.textContent = labelOf(current); } });
   Object.defineProperty(el, "disabled", { get: () => disabled, set: (d: boolean) => { disabled = !!d; el.tabIndex = disabled ? -1 : 0; if (disabled) el.setAttribute("aria-disabled", "true"); else el.removeAttribute("aria-disabled"); if (disabled) close(); } });
 
-  const used = facesUsed(doc);
   let uploaded: string[] = [], google: GoogleFamily[] = catalogNow || [];
 
+  /**
+   * FONT_CHOICE::RefreshFonts / FilterFontList: the fixed entries (the dialog's own, then KiCad Font) always, then the
+   * font list (FONT_LIST_MANAGER::UpdateFonts: the fonts this page can draw — the project's stored ones in place of
+   * fontconfig's installed ones — and every Google Font, sorted with wxArrayString::Sort and de-duplicated), narrowed
+   * to the names that start with the trimmed filter, ignoring case.  A current face that is not in the list is added
+   * at the end as "<name> <not found>" (SetFontSelection).
+   */
   function rowsFor(filter: string): Row[] {
-    const q = filter.trim().toLowerCase(), hit = (s: string): boolean => !q || s.toLowerCase().includes(q);
+    const q = filter.trim().toLowerCase();
     const rows: Row[] = [];
-    for (const [v, l] of extra) if (hit(l)) rows.push({ value: v, label: l });
-    if (hit(KICAD_FONT)) rows.push({ value: kicadValue, label: KICAD_FONT });
-    const byName = new Map(google.map((g) => [g.family.toLowerCase(), g]));
-    const mine = Array.from(new Set([...used, ...uploaded, ...(current && current !== kicadValue && current !== KICAD_FONT && !extra.some((e) => e[0] === current) ? [current] : [])])).sort((a, b) => a.localeCompare(b)).filter(hit);
-    if (mine.length) {
-      rows.push({ head: "In this project" });
-      for (const f of mine) { const g = byName.get(f.toLowerCase()); rows.push({ value: f, label: f, google: g, note: g ? "" : uploaded.some((u) => u.toLowerCase() === f.toLowerCase()) ? "Stored with the project" : "" }); }
+    for (const [v, l] of extra) rows.push({ value: v, label: l });
+    rows.push({ value: kicadValue, label: KICAD_FONT });
+    const byName = new Map(google.map((g) => [g.family, g]));
+    const names = [...uploaded, ...google.map((g) => g.family)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).filter((n, i, l) => i === 0 || l[i - 1] !== n);
+    for (const f of names) if (!q || f.toLowerCase().startsWith(q)) rows.push({ value: f, label: f, google: byName.get(f), font: true, note: byName.has(f) ? "" : "Stored with the project" });
+    const fixed = current === kicadValue || current === KICAD_FONT || extra.some((e) => e[0] === current);
+    if (current && !fixed && !names.includes(current)) {
+      const label = current + " " + NOT_FOUND;
+      if (!q || label.toLowerCase().startsWith(q)) rows.push({ value: current, label, font: true });
     }
-    const list = google.filter((g) => hit(g.family));
-    // names that start with what was typed come first, as a combo box's own search would land on them
-    if (q) list.sort((a, b) => Number(b.family.toLowerCase().startsWith(q)) - Number(a.family.toLowerCase().startsWith(q)) || a.family.localeCompare(b.family));
-    if (list.length) { rows.push({ head: `Google Fonts (${list.length})` }); for (const g of list) rows.push({ value: g.family, label: g.family, google: g }); }
-    else if (!google.length) rows.push({ head: catalogReq && !catalogNow ? "Loading Google Fonts…" : "Google Fonts could not be loaded" });
     return rows;
   }
 
@@ -166,12 +173,17 @@ export function fontPicker(doc: { items: Map<unknown, { node: unknown }> } | nul
           const r = rows[i];
           if (r.head !== undefined) node = h("div", { class: "kd-font-head" }, r.head);
           else {
+            // OnDrawItem: the name in the dialog's own font, then (for the font list) the sample in that font, greyed
             const name = h("span", { class: "kd-font-row-name" }, r.label || "");
             node = h("div", { class: "kd-font-row", role: "option", "data-i": i, title: r.label }, name);
             const g = r.google;
-            if (g) {
-              const show = (): void => { if (previews.get(g.family) === "ok") name.style.fontFamily = `"${previewFamily(g.family)}", var(--font)`; };
-              show(); wantPreview(g.family, show, () => !!pop && painted.get(i) === node);
+            if (r.font) {
+              const sample = h("span", { class: "kd-font-row-sample", style: "margin-left:15px;color:var(--ink-3, var(--ink-2));white-space:nowrap" }, SAMPLE);
+              node.append(sample);
+              if (g) {
+                const show = (): void => { if (previews.get(g.family) === "ok") sample.style.fontFamily = `"${previewFamily(g.family)}", var(--font)`; };
+                show(); wantPreview(g.family, show, () => !!pop && painted.get(i) === node);
+              } else sample.style.fontFamily = `"${(r.value || "").replace(/"/g, "")}", var(--font)`;
             }
           }
           node.style.top = i * ROW_H + "px"; painted.set(i, node); list.append(node);
@@ -192,7 +204,9 @@ export function fontPicker(doc: { items: Map<unknown, { node: unknown }> } | nul
       for (const node of painted.values()) node.remove(); painted.clear();
       spacer.style.height = rows.length * ROW_H + "px";
       let i = was !== undefined ? rows.findIndex((r) => r.head === undefined && r.value === was) : -1;
-      if (i < 0 && search.value.trim()) i = rows.findIndex((r) => r.head === undefined);
+      // FONT_CHOICE::FindBestMatch: the first entry whose name starts with the trimmed text, ignoring case
+      const q = search.value.trim().toLowerCase();
+      if (i < 0 && q) i = rows.findIndex((r) => r.head === undefined && (r.label || "").toLowerCase().startsWith(q));
       if (i < 0) i = rows.findIndex((r) => r.head === undefined && r.value === current);
       if (!keep) list.scrollTop = !search.value.trim() && i > 0 ? Math.max(0, i * ROW_H - 3 * ROW_H) : 0;
       setActive(i, keep);

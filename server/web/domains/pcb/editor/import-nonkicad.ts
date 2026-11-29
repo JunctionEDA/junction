@@ -6,7 +6,17 @@ import { navigate } from "./home";
 import { messageBox } from "./pcbdialogs/ui";
 import { toast } from "./util";
 
-const ACCEPT = ".epro,.epro2,.eprj,.elibz,.elibz2,.esch,.epcb,.json,.zip,.pcbdoc,.schdoc,.cmpcbdoc,.cspcbdoc,.swpcbdoc,.cmschdoc,.csschdoc,.prjpcb,.brd,.mdd,.dsn,.sch,.cpa,.csa,.dip,.dch,.lay6,.lay,.t3001,.fab,.pcb,.prj,.asc,.cvg,.xml,.txt";
+/**
+ * The extensions of the importers that can read (IO_FILE_DESC m_CanRead) a board (AskLoadBoardFileName over
+ * PCB_IO_MGR's plugins, KiCad's own left out: KICTL_NONKICAD_ONLY) or a schematic (SCH_IO_MGR's plugins'
+ * GetSchematicFileDesc): Autotrax, Fabmaster, Easy-PC, Eagle, TARGET 3001!, Allegro, EasyEDA Std / Pro / Pro v3,
+ * gEDA, Sprint Layout, DipTrace, CADSTAR, Altium (Designer, Circuit Maker, Circuit Studio, Solidworks), P-CAD and PADS;
+ * ODB++ is write-only.
+ */
+export const BOARD_IMPORT_EXTS = ["pcb", "txt", "fab", "brd", "T3001", "mdd", "epro", "eprj", "zip", "epro2", "lay6", "lay", "dip", "cpa", "json",
+  "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "asc"];
+export const SCHEMATIC_IMPORT_EXTS = ["sch", "prj", "T3001", "epro2", "epro", "eprj", "zip", "dch", "csa", "json", "dsn", "asc", "SchDoc", "txt"];
+export const importAccept = (kind: "board" | "schematic"): string => (kind === "board" ? BOARD_IMPORT_EXTS : SCHEMATIC_IMPORT_EXTS).map((e) => "." + e).join(",");
 
 interface ImportResult { projectId: string; name: string; docs?: { docId?: string; path?: string; docType?: string }[]; converted?: { notes?: string[] } | null }
 
@@ -15,7 +25,7 @@ export function importNonKicad(kind: "board" | "schematic"): void {
   const input = document.createElement("input");
   input.type = "file";
   input.multiple = true;
-  input.accept = ACCEPT;
+  input.accept = importAccept(kind);
   input.style.display = "none";
   document.body.appendChild(input);
   input.onchange = () => {
@@ -42,7 +52,8 @@ async function run(kind: "board" | "schematic", files: File[]): Promise<void> {
     let why = text;
     try { const j = JSON.parse(text) as { error?: string; message?: string }; why = j.error || j.message || text; } catch { /* plain text */ }
     toast("");
-    messageBox("Error", `Error loading ${kind} file:\n${files[0].name}\n\n${why}`);
+    // PCB_EDIT_FRAME::OpenProjectFiles / SCH_EDIT_FRAME::importFile: DisplayErrorMessage( msg, ioe.What() )
+    messageBox("Error", `${kind === "board" ? `Error loading PCB '${files[0].name}'.` : `Error loading schematic '${files[0].name}'.`}\n\n${why}`);
     return;
   }
   const res = JSON.parse(text) as ImportResult;

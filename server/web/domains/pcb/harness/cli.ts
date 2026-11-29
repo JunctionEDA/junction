@@ -17,6 +17,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "../mcp/env";
 import "../canvas/index";
+import "../canvas/newstroke-ext";   // the whole Newstroke table (a browser page fetches the rest as static/dist/newstroke-ext.js)
 import "../../../../static/sch-tools.js";
 import "../../../../static/pcb-tools.js";
 import "../router/index";

@@ -24,7 +24,7 @@ import { state, store } from "../appstore";
 import { loadBoardHeader, openBoardSetup } from "./board-setup";
 import { toast } from "../util";
 import { h, messageBox, openDialog, type DialogApi } from "./ui";
-import { type Damage, type ZoneInfo, itemLayers, staleZones } from "./zone-damage";
+import { type Box, type Damage, type DamageGeom, type ZoneInfo, itemDamage, staleZones } from "./zone-damage";
 import { skipTeardrops, teardropRebuild } from "./board-commit";
 import { regenerateAfterFill } from "./via-stitch";
 
@@ -342,29 +342,31 @@ function bell(): void {
 // ---------------------------------------------------------------- ZoneFillDirty
 const autoRefillOn = (): boolean => !!prefs().pcbEditing.autoRefillZones;
 const FILL_LABELS = new Set(["Fill Zone(s)", "Auto-fill Zone(s)", "Unfill Zone", "Unfill All Zones"]);
-const damageOf = (doc: KDoc, it: KItem | undefined): Damage | null => (it && it.bbox ? { box: it.bbox, layers: itemLayers(it.node, doc.copper) } : null);
+/** BOARD_COMMIT::propagateDamage's boxes and layers for one item and its children (zone-damage.ts itemDamage). */
+const damageOf = (doc: KDoc, it: KItem | undefined): Damage[] | null =>
+  (it && it.bbox ? itemDamage(it.node, it.bbox, it.geom as unknown as (DamageGeom & Record<string, unknown>)[], doc.copper, (g) => (KiCadCanvas.geomBox as (g: unknown) => Box | null)(g)) : null);
 
 /** The zones an edit dirtied (BOARD_COMMIT::propagateDamage → ZONE_FILLER_TOOL::ZoneFillDirty). */
-export function dirtyZones(doc: KDoc, before: Map<string, Damage | null>, changes: KChange[]): string[] {
+export function dirtyZones(doc: KDoc, before: Map<string, Damage[] | null>, changes: KChange[]): string[] {
   const damage: Damage[] = []; const changed = new Set<string>();
   for (const c of changes) {
     changed.add(c.id);
-    const d0 = before.get(c.id); if (d0) damage.push(d0);
-    const d1 = damageOf(doc, doc.items.get(c.id)); if (d1) damage.push(d1);
+    const d0 = before.get(c.id); if (d0) damage.push(...d0);
+    const d1 = damageOf(doc, doc.items.get(c.id)); if (d1) damage.push(...d1);
   }
   const zones: ZoneInfo[] = [];
   for (const it of doc.items.values()) if (it.kind === "zone") zones.push({ id: it.id, node: it.node, bbox: it.bbox });
   return staleZones(zones, damage, changed, doc.copper);
 }
 
-let pending: { before: Map<string, Damage | null>; changes: KChange[] } | null = null;
+let pending: { before: Map<string, Damage[] | null>; changes: KChange[] } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Called by commitChanges before and after every local edit. */
 export function noteCommit(phase: "before" | "after", changes: KChange[], label: string | undefined, ctx: () => ToolCtx): void {
   const doc = board(); if (!doc || !autoRefillOn() || inProgress) return;
   if (label && FILL_LABELS.has(label)) return;
   if (phase === "before") {
-    const before = pending ? pending.before : new Map<string, Damage | null>();
+    const before = pending ? pending.before : new Map<string, Damage[] | null>();
     for (const c of changes) if (!before.has(c.id)) before.set(c.id, damageOf(doc, doc.items.get(c.id)));
     pending = { before, changes: pending ? pending.changes : [] };
     return;

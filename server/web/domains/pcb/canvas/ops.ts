@@ -32,6 +32,14 @@ export function setAt(node: SNode, x: number | undefined, y: number | undefined,
   if (rot !== undefined) { if (a.length >= 4) a[3] = rot; else a.push(rot); }
 }
 
+/** A schematic change that replaces the screen's library symbols whole: { id: LIB_SYMBOLS_ID, kind: "MODIFIED", typeName: LIB_SYMBOLS_TYPE, sexpr: "(lib_symbols …)" }. */
+export const LIB_SYMBOLS_TYPE = "LIB_SYMBOLS";
+export const LIB_SYMBOLS_ID = "lib_symbols";
+/** The change that makes a schematic's (lib_symbols …) exactly `lib` (entries keyed by the name they are saved under). */
+export function libSymbolsChange(lib: Map<string, SNode>, serialize: (n: SNode) => string): { id: string; kind: "MODIFIED"; typeName: string; sexpr: string } {
+  return { id: LIB_SYMBOLS_ID, kind: "MODIFIED", typeName: LIB_SYMBOLS_TYPE, sexpr: "(lib_symbols" + [...lib.values()].map((n) => " " + serialize(n)).join("") + ")" };
+}
+
 /** Apply one wire-format change {id, kind, sexpr?, itemSexpr?, properties?} (IU per mm given). */
 /** The schematic-only library copy a symbol names with (lib_name …), or null. */
 function libNameOf(doc: Doc, id: string): string | null {
@@ -52,6 +60,14 @@ export function applyChange(doc: Doc, change: WireChange, IU: number): boolean {
   const id = str(change.id), kind = str(change.kind).toUpperCase();
   // the Footprint Editor's footprint itself (its name, attributes, description, models …): the header node
   if (doc.fpEditor && id === "footprint") { const frag = change.sexpr || change.itemSexpr; return kind !== "REMOVED" && !!frag && applyFootprintHeader(doc, frag); }
+  // the screen's whole (lib_symbols …) as SCH_SCREEN rebuilt it (UpdateSymbolLinks: clearLibSymbols(), then Append
+  // of every symbol): what the fragment holds is the library, an entry it leaves out is gone
+  if (doc.type === "sch" && str(change.typeName) === LIB_SYMBOLS_TYPE && kind === "MODIFIED") {
+    const frag = change.sexpr || change.itemSexpr; if (!frag) return false;
+    const tree = parseAll(frag).find((t) => t[0] === "lib_symbols"); if (!tree) return false;
+    doc.lib.clear(); for (const s of kids(tree, "symbol")) doc.lib.set(str(s[1]), s);
+    return true;
+  }
   const oldLib = libNameOf(doc, id);
   if (kind === "REMOVED") {
     const r = doc.items.delete(id); pruneLibName(doc, oldLib);

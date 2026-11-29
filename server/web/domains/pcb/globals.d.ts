@@ -97,6 +97,9 @@ interface KiCadCanvasApi {
   addItem(doc: KDoc, node: SNode): KItem | null;
   createItem(doc: KDoc, node: SNode): KItem | null;
   applyChange(doc: KDoc, change: KChange, IU: number): boolean;
+  /** canvas/ops.ts: the change that makes a schematic's (lib_symbols …) exactly `lib` (SCH_SCREEN's rebuilt library) */
+  libSymbolsChange(lib: Map<string, SNode>, serialize: (n: SNode) => string): KChange;
+  LIB_SYMBOLS_TYPE: string;
   moveItem(doc: KDoc, item: KItem, x: number, y: number, IU: number): void;
   replaceChange(doc: KDoc, item: KItem): KChange;
   addChange(doc: KDoc, item: KItem): KChange;

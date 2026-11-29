@@ -4,9 +4,9 @@
 // Every file is its own shared document (symedit/libdoc.ts); this joins them into the one library the tree and the
 // editor see.  An edit goes to the file the symbol came from (m_symbolSourceFiles); a new symbol (or a renamed one,
 // which KiCad also writes to a fresh file) gets a new file named EscapeString( name, CTX_FILENAME ).kicad_sym.  Save
-// writes every modified file.  The web cannot delete a project file, so a file whose last symbol was removed or
-// renamed stays behind holding an empty library (KiCad deletes it on save).
-import { LibDoc, libDocFor, type LibListener } from "./libdoc";
+// writes every modified file, and deletes the file of a symbol that was removed or renamed away when no symbol is
+// left in it (SCH_IO_KICAD_SEXPR_LIB_CACHE::Save, m_pendingFileDeletes).
+import { LibDoc, forgetLibDoc, libDocFor, type LibListener } from "./libdoc";
 import { parseLibrary, serializeLibrary, text, node, NEW_LIBRARY_TEXT, type SymLib, type Node } from "./model";
 
 /** EscapeString( aSource, CTX_FILENAME ): a symbol's file name in the directory. */
@@ -22,6 +22,8 @@ export interface DirFile { docId: string; path: string }
 /** What the editor holds as a project library's buffer. */
 export type LibBuffer = LibDoc | SymDirDoc;
 export type FileMaker = (path: string, firstText: string) => Promise<DirFile | null>;
+/** Deletes a file of the directory; true when it went. */
+export type FileRemover = (file: DirFile) => Promise<boolean>;
 
 export class SymDirDoc {
   readonly docId = ""; readonly path: string; nickname: string;
@@ -31,10 +33,11 @@ export class SymDirDoc {
   /** new symbols whose file is being made: part of the buffer already */
   private staged = new Map<string, Node>();
   private makeFile: FileMaker;
+  private removeFile: FileRemover | null;
   error: string | null = null;
 
-  constructor(path: string, nickname: string, files: DirFile[], makeFile: FileMaker) {
-    this.path = path; this.nickname = nickname; this.makeFile = makeFile;
+  constructor(path: string, nickname: string, files: DirFile[], makeFile: FileMaker, removeFile: FileRemover | null = null) {
+    this.path = path; this.nickname = nickname; this.makeFile = makeFile; this.removeFile = removeFile;
     for (const f of files) this.adopt(f);
   }
   /** A file of the directory (one another user just made, too): its symbols join the library. */
@@ -72,6 +75,8 @@ export class SymDirDoc {
   modifiedNames(): string[] { const out = new Set<string>(); for (const f of this.files) for (const n of f.modifiedNames()) out.add(n); for (const n of this.staged.keys()) out.add(n); return Array.from(out); }
   get isModified(): boolean { return this.modifiedNames().length > 0; }
   fileText(): string { return serializeLibrary(this.lib); }
+  /** One file of the directory as Save writes it: its symbols ordered with the depth through the whole library. */
+  fileTextOf(path: string): string | null { const f = this.files.find((x) => x.path === path); if (!f) return null; const whole = this.lib.symbols; return serializeLibrary(f.lib, (n) => whole.get(n)); }
 
   commit(symbols: ([string, string | null] | [string, string, string])[], extraRemoved: string[] = []): Promise<number> {
     const per = new Map<LibDoc, ([string, string | null] | [string, string, string])[]>();
@@ -103,9 +108,21 @@ export class SymDirDoc {
     this.staged.delete(name); this.cache = null;
     return seq;
   }
+  /**
+   * SCH_IO_KICAD_SEXPR_LIB_CACHE::Save: every file that holds symbols is written; a file whose saved symbols have all
+   * been removed or renamed away (m_pendingFileDeletes: their source file, written by no symbol now) is deleted.
+   */
   async save(): Promise<boolean> {
     let ok = true;
-    for (const f of this.files) if (f.isModified && !(await f.save())) ok = false;
+    const dead = this.files.filter((f) => f.lib.symbols.size === 0 && f.saved.symbols.size > 0);
+    // each file's symbols by inheritance depth then name, the depth counted through the whole library (m_parent)
+    const whole = this.lib.symbols; const parentOf = (n: string): Node | undefined => whole.get(n);
+    for (const f of this.files) if (!dead.includes(f) && f.isModified && !(await f.save(parentOf))) ok = false;
+    for (const f of dead) {
+      if (this.removeFile && await this.removeFile({ docId: f.docId, path: f.path })) {
+        this.files = this.files.filter((x) => x !== f); forgetLibDoc(f.docId); this.cache = null;
+      } else if (!(await f.save(parentOf))) ok = false;   // it could not go: written empty
+    }
     return ok;
   }
   revert(names?: string[]): Promise<number> {
@@ -117,3 +134,32 @@ export class SymDirDoc {
     return Promise.all([...per].map(([f, ns]) => f.revert(ns))).then((s) => Math.max(0, ...s));
   }
 }
+
+// ---------------------------------------------------------------- packed / unpacked Save As (SAVE_LIBRARY_AS)
+/** SYMBOL_SAVEAS_TYPE (symbol_saveas_type.h) */
+export type SymbolSaveAsType = "NORMAL_SAVE_AS" | "REPLACE_TABLE_ENTRY" | "ADD_GLOBAL_TABLE_ENTRY" | "ADD_PROJECT_TABLE_ENTRY";
+/** SYMBOL_LIBRARY_SAVE_AS_FILEDLG_HOOK's radio buttons, in order. */
+export const SAVEAS_TYPE_LABELS: [SymbolSaveAsType, string][] = [
+  ["NORMAL_SAVE_AS", "Do not update library tables"], ["REPLACE_TABLE_ENTRY", "Update existing library table entry"],
+  ["ADD_GLOBAL_TABLE_ENTRY", "Add new global library table entry"], ["ADD_PROJECT_TABLE_ENTRY", "Add new project library table entry"],
+];
+/**
+ * The files a packed or unpacked Save As writes (SYMBOL_LIBRARY_MANAGER::SaveLibrary through SCH_IO_KICAD_SEXPR):
+ * packed, one .kicad_sym with every symbol; unpacked, the directory with one "<escaped name>.kicad_sym" per symbol
+ * (SCH_IO_KICAD_SEXPR_LIB_CACHE::Save with a directory path), each written with the library's own header.
+ */
+export function libraryFiles(whole: SymLib, format: "packed" | "unpacked", path: string): { path: string; text: string }[] {
+  const parentOf = (n: string) => whole.symbols.get(n);
+  if (format === "packed") return [{ path, text: serializeLibrary(whole, parentOf) }];
+  return [...whole.symbols].map(([n, s]) => ({ path: `${path}/${escapeFileName(n)}.kicad_sym`, text: serializeLibrary({ head: whole.head, version: whole.version, symbols: new Map([[n, s]]) }, parentOf) }));
+}
+/** The save path as the dialogs return it: a packed file gets ".kicad_sym" when it has no extension; a project directory library is "X.kicad_symdir". */
+export function saveAsPath(name: string, format: "packed" | "unpacked"): string {
+  let p = name.trim().replace(/^\$\{KIPRJMOD\}\//, "").replace(/^\/+|\/+$/g, "");
+  if (format === "packed") { if (!/\.[^./]+$/.test(p.split("/").pop() || "")) p += ".kicad_sym"; }
+  // the project's documents form a directory library only under a ".kicad_symdir" folder (symdir.ts symdirOf)
+  else if (!/\.kicad_symdir$/i.test(p)) p += ".kicad_symdir";
+  return p;
+}
+/** SYMBOL_EDIT_FRAME::addLibTableEntry: the nickname is the file's name, made unique with a number ("%s%d" from 1). */
+export function uniqueNickname(base: string, has: (n: string) => boolean): string { let n = base, i = 1; while (has(n)) n = `${base}${i++}`; return n; }

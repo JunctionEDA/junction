@@ -484,6 +484,7 @@ window.addEventListener("pointerup", (ev) => {
   const bp = boardPress; if (!bp || ev.pointerId !== bp.pointerId) return;
   boardPress = null;
   if (blockGesture("click", bp.mm, ev)) return;   // the click picked a handle or dropped the picks (pickHandleAt)
+  if (badgeClickFirst(ev)) return;   // IsClick: SelectConstraintAt before selectPoint
   if (bp.legacy) { clickSelectAt(bp.mm); return; }   // IsClick: selectPoint( ..., false, false, false ) -> ClearSelection, then the pick
   cancelLongPress();
   boardSelectPoint(bp.mm, { clientX: ev.clientX, clientY: ev.clientY });   // IsClick, or the menu a drag from an ambiguous point waited for
@@ -621,6 +622,12 @@ stage.addEventListener("pointerdown", (ev) => {
   if (E.tool === "measure") { measureDown(measurePoint(worldMm(ev), ev), ev); return; }
   if (E.tool === "comment") { placeComment(ev); return; }
   const [x, y] = worldMm(ev);
+  // PCB_SELECTION_TOOL::Main: a click on a constraint badge selects the constraint (CONSTRAINT_EDIT_TOOL::SelectConstraintAt),
+  // any other click clears the badge selection (ClearConstraintSelection).  Both happen on IsClick, the button's
+  // release with no drag between (badgeClickFirst / badgeClickUp), ahead of selectPoint and of a Ctrl click's
+  // highlightNet; the press goes on as any other, and a drag ignores the badges.  Noted before any of the selection
+  // tool's press paths below, every one of which (the board's plain press, a modifier press) returns early.
+  badgeClick.down([x, y], ev);
   const mod = activeModule();
   if (mod && moduleTool(E.tool) && mod.onPointerDown) { if (E.viewOnly && E.tool !== "highlight") { toast("View-only access"); return; } try { if (mod.onPointerDown(ev, [x, y], toolCtx())) { stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; } } catch (e) { console.warn(e); } }
   // PCB_SELECTION_TOOL::Main: with "Ctrl+click highlights net" (m_CtrlClickHighlight, not in the Footprint Editor) a
@@ -723,10 +730,6 @@ stage.addEventListener("pointerdown", (ev) => {
       }
     }
   }
-  // PCB_SELECTION_TOOL::Main: a click on a constraint badge selects the constraint (CONSTRAINT_EDIT_TOOL::SelectConstraintAt),
-  // any other click clears the badge selection (ClearConstraintSelection).  Both happen on IsClick, the button's
-  // release with no drag between (badgeClickUp); the press goes on as any other, and a drag ignores the badges.
-  badgeClick.down([x, y], ev);
   let best = nearestFootprint(x, y, 5 / Math.max(1, E.zoom * 0.6));
   if (pinPromote) { const fp = (E.items as ItemSummary[]).find((f) => f.id === pinPromote!.id); if (fp) best = fp; }
   // DRAG_SELECTED on a board: PCB_SELECTION_TOOL::SelectionContains( DragOrigin ) comes before any new pick.  For a
@@ -1075,6 +1078,12 @@ const badgeClick = new BadgeClick({
   repaint: () => requestRender(),
 });
 function badgeClickUp(ev: PointerEvent): void { badgeClick.up(ev); }
+/**
+ * PCB_SELECTION_TOOL::Main on IsClick( BUT_LEFT ), after the point editor had its turn: CONSTRAINT_EDIT_TOOL::
+ * SelectConstraintAt first, and on a hit the click goes no further (`continue`: no selectPoint, no highlightNet, no
+ * Clarify Selection, whatever the modifiers); otherwise ClearConstraintSelection and the click goes on.  True on a hit.
+ */
+function badgeClickFirst(ev: PointerEvent): boolean { return badgeClick.up(ev) === "selected"; }
 const onPointerUp = (ev: PointerEvent) => { try { pointerUpInner(ev); } finally { badgeClickUp(ev); } };
 const pointerUpInner = (ev: PointerEvent) => {
   if (E.pan) { E.pan = null; return; }
@@ -1087,13 +1096,16 @@ const pointerUpInner = (ev: PointerEvent) => {
   }
   if (E.boxSel && E.boxSel.modClick && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
     const b = E.boxSel; E.boxSel = null; requestRepaint(); const mc = b.modClick as ModClick;
+    if (blockGesture("click", b.start, mc.ev)) return;   // a Shift click toggles the pick of the handle under it (never an Alt one)
+    if (badgeClickFirst(ev)) return;   // a modifier click on a badge selects it too (the IsClick branch reads no modifier first)
     if (mc.ev.altKey && !IS_WINDOWS && openClarifyMenu(mc.ev, mc.mode)) return;   // Alt (m_skip_heuristics): every candidate in Clarify Selection
-    if (blockGesture("click", b.start, mc.ev)) return;   // a Shift click toggles the pick of the handle under it
     modifierClick(b.start as [number, number], mc); return;   // IsClick: selectPoint with the modifiers
   }
   // SCH_SELECTION_TOOL::selectLasso: the lasso outlives the button: clicks add points, a double click (or End) selects,
   // Backspace / Delete take the last point back, Esc cancels
   if (E.boxSel && E.boxSel.lasso && isSch() && (E.boxSel.live || isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1]))) { E.boxSel.live = true; try { stage.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ } drawBoxSel(); return; }
+  // a Ctrl click with m_CtrlClickHighlight: the badge comes before highlightNet
+  if (E.boxSel && E.boxSel.clickHighlight && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1]) && badgeClickFirst(ev)) { E.boxSel = null; requestRepaint(); return; }
   if (E.boxSel) { finishBoxSel(ev); return; }
   if (E.tool === "measure" && ev.button === 0) { measureUp(ev); return; }
   const modU = activeModule();
@@ -1162,11 +1174,12 @@ const overlaysRoot = document.getElementById("ui-overlays"); if (overlaysRoot) r
 // KiCad's edit actions run SCH_SELECTION_TOOL::RequestSelection: with nothing selected the item under the cursor
 // becomes a hover selection for the one action, filtered by the types the action takes, and the action lets go
 // of a hover selection when it is done.
-const HOVER_KEYS = new Set(["E", "V", "U", "F", "M", "G", "R", "Shift+R", "X", "Y", "D", "Del", "Backspace", "Ctrl+D", "Ctrl+C", "Ctrl+X", "Ctrl+E", "Alt+3", "Ctrl+4"]);
+const HOVER_KEYS = new Set(["E", "V", "U", "F", "M", "G", "R", "Shift+R", "X", "Y", "D", "Del", "Backspace", "Ctrl+D", "Ctrl+C", "Ctrl+X", "Ctrl+E", "Ctrl+Shift+E", "Alt+3", "Ctrl+4"]);
 // editValue / editReference / editFootprint: RequestSelection( { SCH_FIELD_T, SCH_SYMBOL_T, SCH_PIN_T } )
 const HOVER_SYMBOL_ONLY = new Set(["V", "U", "F"]);
-// rotate / mirror and Copy (sch_editor_control.cpp doCopy) clear a hover selection as they return
-const HOVER_RELEASE = new Set(["R", "Shift+R", "X", "Y", "Ctrl+C"]);
+// rotate / mirror, Copy (sch_editor_control.cpp doCopy) and Edit (Library) Symbol (EditWithSymbolEditor) clear a hover
+// selection as they return
+const HOVER_RELEASE = new Set(["R", "Shift+R", "X", "Y", "Ctrl+C", "Ctrl+E", "Ctrl+Shift+E"]);
 // EditField and Properties (clearSelection = selection.IsHover() once the dialog closes), Move / Drag
 // (finalizeMoveOperation with aUnselect = selection.IsHover()): released when the dialog or the move ends
 const HOVER_HOLD = new Set(["E", "V", "U", "F", "M", "G"]);

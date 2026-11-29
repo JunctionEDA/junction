@@ -71,10 +71,18 @@ test("an unclosed outline falls back to the board's bounding box", () => {
   assert.strictEqual(s.outlines.length, 1); assert.strictEqual(s.outlines[0].contour.length, 4);
 });
 
-test("outline ends that miss by a few hundredths still close", () => {
+test("outline ends that miss by more than the chaining epsilon (0.01 mm) fail the outline: the Edge.Cuts bounding box", () => {
   const sloppy = K.parseDoc(`${HEAD}\n${edge("(gr_line (start 0 0) (end 30 0.04)")}\n${edge("(gr_line (start 30 0) (end 30 20)")}\n${edge("(gr_line (start 30.03 20) (end 0 20)")}\n${edge("(gr_line (start 0 20.02) (end 0 0)")})`, "kicad_pcb");
   const s = G.boardShape(sloppy);
-  assert.strictEqual(s.fallback, false); near(Math.abs(G.polyArea(s.outlines[0].contour)), 600, 2);
+  // BuildBoardPolygonOutlines: an unclosed contour returns false, and aInferOutlineIfNecessary puts the box of the
+  // Edge.Cuts items (strokes included) in its place
+  assert.strictEqual(s.fallback, true); assert.strictEqual(s.outlines.length, 1);
+  const xs = s.outlines[0].contour.map((p) => p[0]), ys = s.outlines[0].contour.map((p) => p[1]);
+  const hw = 0.05;   // the edge() helper's stroke, halved
+  near(Math.min(...xs), 0 - hw, 1e-9, "left"); near(Math.max(...xs), 30.03 + hw, 1e-9, "right"); near(Math.min(...ys), 0 - hw, 1e-9, "top"); near(Math.max(...ys), 20.02 + hw, 1e-9, "bottom");
+  const tight = K.parseDoc(`${HEAD}\n${edge("(gr_line (start 0 0) (end 30 0.005)")}\n${edge("(gr_line (start 30 0) (end 30 20)")}\n${edge("(gr_line (start 30 20) (end 0 20)")}\n${edge("(gr_line (start 0 20) (end 0 0)")})`, "kicad_pcb");
+  const t = G.boardShape(tight);
+  assert.strictEqual(t.fallback, false, "a gap within 0.01 mm closes"); near(Math.abs(G.polyArea(t.outlines[0].contour)), 600, 0.2);
 });
 
 test("nested loops alternate outline / cut-out / island", () => {
@@ -330,6 +338,143 @@ test("modelFit: pin 1 alone is not enough; a model turned half a turn about pin 
   assert.strictEqual(G.modelTurn(headerMesh(5), plainRef, true, headerPads(1)), 180);
   const turned = Object.assign({}, plainRef, { rotate: [0, 0, 180] });
   assert.ok(G.modelFit(headerMesh(5), turned, true, headerPads(1)).ok);
+});
+
+// ---------------------------------------------------------------- layers3d.ts: KiCad's per-layer 3D geometry
+// (board_adapter.cpp InitSettings, create_layer_items.cpp, create_scene.cpp, render_3d_opengl.cpp)
+const L3_HEAD = (layers, setup) => `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6))
+ (layers ${layers})
+ (setup ${setup || ""} (pad_to_mask_clearance 0))
+ (net 0 "")
+ (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts"))`;
+const L3_2 = `(0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (7 "B.SilkS" user) (1 "F.Mask" user) (3 "B.Mask" user) (13 "F.Paste" user) (15 "B.Paste" user) (25 "Edge.Cuts" user) (17 "Dwgs.User" user)`;
+const L3_STACK = `(stackup (layer "F.SilkS" (type "Top Silk Screen")) (layer "F.Paste" (type "Top Solder Paste")) (layer "F.Mask" (type "Top Solder Mask") (thickness 0.012))
+  (layer "F.Cu" (type "copper") (thickness 0.035)) (layer "dielectric 1" (type "prepreg") (thickness 0.2) (material "FR4"))
+  (layer "In1.Cu" (type "copper") (thickness 0.0175)) (layer "dielectric 2" (type "core") (thickness 1.0) (material "FR4"))
+  (layer "In2.Cu" (type "copper") (thickness 0.0175)) (layer "dielectric 3" (type "prepreg") (thickness 0.1) (material "FR4") addsublayer (thickness 0.1) (material "FR4"))
+  (layer "B.Cu" (type "copper") (thickness 0.07)) (layer "B.Mask" (type "Bottom Solder Mask") (thickness 0.02)) (layer "B.Paste" (type "Bottom Solder Paste")) (layer "B.SilkS" (type "Bottom Silk Screen")))`;
+const l3doc = (body, layers, setup) => K.parseDoc(`${L3_HEAD(layers || L3_2, setup)}\n${body}\n)`, "kicad_pcb");
+const zOf = (s, l) => s.z.get(l);
+
+test("layers3d: InitSettings Z ranges from a 4-layer stackup", () => {
+  const d = l3doc("", L3_2.replace('(2 "B.Cu" signal)', '(2 "B.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal)'), L3_STACK);
+  const s = G.stack3D(d);
+  // body: the dielectrics (with sub-layers) and the inner copper; outer copper and masks from their own rows
+  near(s.body, 0.2 + 0.0175 + 1.0 + 0.0175 + 0.2, 1e-9, "body"); near(s.fCu, 0.035, 1e-9); near(s.bCu, 0.07, 1e-9); near(s.fMask, 0.012, 1e-9); near(s.bMask, 0.02, 1e-9);
+  const T = s.body;
+  near(zOf(s, "F.Cu").bot, T / 2, 1e-9); near(zOf(s, "F.Cu").top, T / 2 + 0.035, 1e-9);
+  near(zOf(s, "In1.Cu").bot, T / 2 - T / 3, 1e-9); near(zOf(s, "In1.Cu").top, T / 2 - T / 3 + 0.035, 1e-9, "front half: + front copper");
+  near(zOf(s, "In2.Cu").bot, T / 2 - 2 * T / 3, 1e-9); near(zOf(s, "In2.Cu").top, T / 2 - 2 * T / 3 - 0.07, 1e-9, "back half: − back copper");
+  near(zOf(s, "B.Cu").bot, -T / 2, 1e-9); near(zOf(s, "B.Cu").top, -T / 2 - 0.07, 1e-9);
+  const ft = T / 2 + 0.035, bt = -T / 2 - 0.07, off = 0.025 * 1.1;
+  near(zOf(s, "F.Mask").bot, ft, 1e-9); near(zOf(s, "F.Mask").top, ft + 0.012, 1e-9);
+  near(zOf(s, "B.Mask").bot, bt, 1e-9); near(zOf(s, "B.Mask").top, bt - 0.02, 1e-9);
+  near(zOf(s, "F.Paste").top, ft + 0.04, 1e-9); near(zOf(s, "B.Paste").top, bt - 0.04, 1e-9);
+  near(zOf(s, "F.SilkS").bot, ft + off, 1e-6); near(zOf(s, "F.SilkS").top, ft + off + 0.025, 1e-6);
+  near(zOf(s, "B.SilkS").bot, bt - off, 1e-6); near(zOf(s, "B.SilkS").top, bt - off - 0.025, 1e-6);
+  near(zOf(s, "Dwgs.User").bot, ft + 2 * off, 1e-6); near(zOf(s, "B.Fab").bot, bt - 2 * off, 1e-6); near(zOf(s, "User.7").top, ft + 2 * off + 0.025, 1e-6);
+  // render.board_layer_thickness_scale scales the substrate only
+  const s2 = G.stack3D(d, 2); near(s2.body, 2 * T, 1e-9); near(zOf(s2, "F.Mask").top - zOf(s2, "F.Mask").bot, 0.012, 1e-9);
+  // getLayerZPos orders a back layer's range
+  const bz = G.layerZPos(s, "B.Cu"); assert(bz.top > bz.bot); near(bz.top, -T / 2, 1e-9);
+  // no (stackup): BuildDefaultStackupList for the board thickness: 1.6 less 2 × 35 µm copper and 2 × 10 µm mask
+  near(G.stack3D(l3doc("")).body, 1.51, 1e-9);
+});
+
+const PTH = `(footprint "L:P" (layer "F.Cu") (at 5 5) (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")))`;
+const meshOf = (b, layer, kind) => b.meshes.find((m) => m.layer === layer && (!kind || m.kind === kind));
+const ringArea = (ro, ri) => Math.PI * (ro * ro - ri * ri);
+
+test("layers3d: a through-hole pad: copper ring less the hole, mask opening, barrel, body hole", () => {
+  const b = G.board3D(l3doc(PTH));
+  const cu = meshOf(b, "F.Cu", "copper"); assert(cu, "F.Cu mesh");
+  // the copper is culled by the through-hole OD object (drill / 2 + plating / 2)
+  const rOD = 0.4 + 0.01;
+  near(G.polysArea(cu.polys), ringArea(0.8, rOD), 0.01, "F.Cu area");
+  const P = G.nestPolys(cu.polys); assert.strictEqual(P.length, 1); assert.strictEqual(P[0].holes.length, 1, "one hole");
+  const n = P[0].outer.length, h = P[0].holes[0].length;
+  // earcut: n + h triangles a face for a polygon with one hole, both faces, and the hole's wall (render.opengl_copper_thickness off)
+  assert.strictEqual(cu.tris.count, 2 * (n + h) + 2 * h, "triangles");
+  near(cu.tris.faceArea(1), G.polysArea(cu.polys), 1e-6, "top face area"); near(cu.tris.faceArea(-1), G.polysArea(cu.polys), 1e-6, "bottom face area");
+  near(cu.zBot, b.stack.body / 2, 1e-9); near(cu.zTop, b.stack.body / 2 + 0.035, 1e-9);
+  // with the copper thickness option the outer edge gets its wall too
+  const t = meshOf(G.board3D(l3doc(PTH), { ...G.DEFAULT_RENDER_OPTIONS, copperThickness: true }), "F.Cu", "copper");
+  assert.strictEqual(t.tris.count, 2 * (n + h) + 2 * h + 2 * n);
+  // the solder mask is the board less its opening (pad_to_mask_clearance 0) and the hole
+  const mask = meshOf(b, "F.Mask", "mask"); near(G.polysArea(mask.polys), 200 - Math.PI * 0.8 * 0.8, 0.02, "mask");
+  near(mask.zTop - mask.zBot, 0.025, 1e-9, "renderSolderMaskLayer: non-copper thickness");
+  // generateSimplePlatedHoleShells: drill / 2 … drill / 2 + 20 µm, F.Cu top to B.Cu bottom
+  const bar = meshOf(b, "barrels"); assert(bar, "barrels");
+  near(G.polysArea(bar.polys), ringArea(0.42, 0.4), 0.003, "barrel ring");
+  near(bar.zTop, b.stack.body / 2 + 0.035, 1e-9); near(bar.zBot, -b.stack.body / 2 - 0.035, 1e-9);
+  // the board with holes: the outline less the TH OD polygon (drill / 2 + plating)
+  const body = meshOf(b, "board", "body"); near(G.polysArea(body.polys), 200 - Math.PI * 0.42 * 0.42, 0.01, "body");
+  near(body.zTop, b.stack.body / 2, 1e-9); near(body.zBot, -b.stack.body / 2, 1e-9);
+  // materials: copper by the finish colour's shininess guess, the body and mask transparent by their alpha
+  const cm = G.layerMaterial({ layer: "F.Cu", kind: "copper" }, G.DEFAULT_RENDER_OPTIONS); near(cm.shininess, 0.40 * 128, 1e-6, "|r − g| below 0.15: the 0.4 end");
+  near(G.layerMaterial({ layer: "F.Cu", kind: "copper" }, G.DEFAULT_RENDER_OPTIONS).specular[0], 0.75 * 0.75 + 0.25, 1e-6);
+  near(G.layerMaterial({ layer: "F.Mask", kind: "mask" }, G.DEFAULT_RENDER_OPTIONS).transparency, 1 - 0.83, 1e-6);
+  near(G.layerMaterial({ layer: "board", kind: "body" }, G.DEFAULT_RENDER_OPTIONS).transparency, 1 - 0.90, 1e-6);
+});
+
+const SILK = `(gr_line (start 2 5) (end 8 5) (stroke (width 0.2) (type solid)) (layer "F.SilkS"))`;
+const SMD = `(footprint "L:S" (layer "F.Cu") (at 5 5) (pad "1" smd rect (at 0 0) (size 2 1) (layers "F.Cu" "F.Mask" "F.Paste")))`;
+
+test("layers3d: silkscreen clipped at the solder mask edges and at via annuli", () => {
+  const plain = meshOf(G.board3D(l3doc(SILK + SMD)), "F.SilkS", "silk");
+  const full = 6 * 0.2 + Math.PI * 0.01;
+  near(G.polysArea(plain.polys), full, 0.003, "render.subtract_mask_from_silk off: the whole line");
+  const clipped = meshOf(G.board3D(l3doc(SILK + SMD), { ...G.DEFAULT_RENDER_OPTIONS, subtractMaskFromSilk: true }), "F.SilkS", "silk");
+  near(G.polysArea(clipped.polys), full - 2 * 0.2, 0.003, "the 2 mm mask opening cut out of the line");
+  assert.strictEqual(G.nestPolys(clipped.polys).length, 2, "two pieces left");
+  // a via under the silk: the TH OD object (0.4 / 2 + 10 µm) or, clipped at annuli, the via's pad (0.8 / 2)
+  const VIA = `(gr_line (start 12 5) (end 18 5) (stroke (width 0.2) (type solid)) (layer "F.SilkS")) (via (at 15 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "aaaaaaaa-0000-0000-0000-000000000009"))`;
+  const a0 = G.polysArea(meshOf(G.board3D(l3doc(VIA)), "F.SilkS").polys);
+  const a1 = G.polysArea(meshOf(G.board3D(l3doc(VIA), { ...G.DEFAULT_RENDER_OPTIONS, clipSilkOnViaAnnuli: true }), "F.SilkS").polys);
+  const chord = (r) => { const y = 0.1; return 2 * (r * r * Math.asin(y / r) + y * Math.sqrt(r * r - y * y)); };   // a 0.2 band through a circle
+  near(full - a0, chord(0.21), 0.003, "hole OD"); near(full - a1, chord(0.4), 0.004, "via annulus");
+  // the silk is clipped to the board (anti-board) unless off-board silk is shown
+  const OFF = `(gr_line (start 18 5) (end 24 5) (stroke (width 0.2) (type solid)) (layer "F.SilkS"))`;
+  near(G.polysArea(meshOf(G.board3D(l3doc(OFF)), "F.SilkS").polys), 2 * 0.2 + Math.PI * 0.01 / 2, 0.003, "clipped at x = 20");
+  near(G.polysArea(meshOf(G.board3D(l3doc(OFF), { ...G.DEFAULT_RENDER_OPTIONS, showOffBoardSilk: true }), "F.SilkS").polys), full, 0.003, "off-board silk");
+  // a user layer is not a physical layer: not clipped
+  const DW = `(gr_line (start 18 5) (end 24 5) (stroke (width 0.2) (type solid)) (layer "Dwgs.User"))`;
+  near(G.polysArea(meshOf(G.board3D(l3doc(DW)), "Dwgs.User", "user").polys), full, 0.003);
+});
+
+test("layers3d: plated and bare copper, zones, paste and via covers", () => {
+  const Z = `(zone (net 0) (net_name "") (layer "F.Cu") (uuid "aaaaaaaa-0000-0000-0000-00000000000a") (hatch edge 0.5) (connect_pads (clearance 0.5)) (min_thickness 0.25) (fill yes)
+    (polygon (pts (xy 12 2) (xy 18 2) (xy 18 8) (xy 12 8))) (filled_polygon (layer "F.Cu") (pts (xy 12 2) (xy 18 2) (xy 18 8) (xy 12 8))))`;
+  const b = G.board3D(l3doc(SMD + Z));
+  near(G.polysArea(meshOf(b, "F.Cu", "copper").polys), 2 + 36, 1e-6, "pad and zone");
+  near(G.polysArea(meshOf(G.board3D(l3doc(SMD + Z), { ...G.DEFAULT_RENDER_OPTIONS, showZones: false }), "F.Cu", "copper").polys), 2, 1e-6, "render.show_zones off");
+  // "Use bare copper color for unplated copper": the copper under a mask opening is plated, the rest bare
+  const d = G.board3D(l3doc(SMD + Z), { ...G.DEFAULT_RENDER_OPTIONS, differentiatePlatedCopper: true });
+  near(G.polysArea(meshOf(d, "F.Cu", "plated").polys), 2, 1e-6); near(G.polysArea(meshOf(d, "F.Cu", "copper").polys), 36, 1e-6);
+  near(G.layerMaterial({ layer: "F.Cu", kind: "copper" }, { ...G.DEFAULT_RENDER_OPTIONS, differentiatePlatedCopper: true }).diffuse[0], 184 / 255, 1e-9);
+  const paste = meshOf(b, "F.Paste", "paste"); near(G.polysArea(paste.polys), 2, 1e-6); near(paste.zTop - paste.zBot, 0.04, 1e-9);
+  // a tented via gets a cover disk of drill / 2 + 2 × plating with the mask (generateViaCovers)
+  const v = G.board3D(l3doc(`(via (at 15 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "aaaaaaaa-0000-0000-0000-00000000000b"))`, undefined, "(tenting (front yes) (back no))"));
+  const cover = meshOf(v, "F.Mask", "cover"); assert(cover, "front cover");
+  // generateDisk with GetCircleSegmentCount( drill ) sides: 14 for a 0.4 mm drill at the 5 µm error
+  near(cover.tris.faceArea(1), 0.5 * 14 * 0.24 * 0.24 * Math.sin(2 * Math.PI / 14), 1e-6, "cover disk");
+  assert(!meshOf(v, "B.Mask", "cover"), "untented back: no cover");
+});
+
+test("layers3d: backdrill and counterbore: complex barrels, cut-outs and plugs", () => {
+  const BD = `(via (at 15 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (backdrill (size 0.6) (layers "B.Cu" "In1.Cu")) (net 0) (uuid "aaaaaaaa-0000-0000-0000-00000000000c"))
+    (footprint "L:C" (layer "F.Cu") (at 5 5) (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (front_post_machining counterbore (size 1.6) (depth 0.3)) (layers "*.Cu" "*.Mask")))`;
+  const layers = L3_2.replace('(2 "B.Cu" signal)', '(2 "B.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal)');
+  const b = G.board3D(l3doc(BD, layers, L3_STACK));
+  const body = meshOf(b, "board", "body");
+  // the counterbore (r 0.8) is cut out of the body, larger than the pad's TH OD
+  near(G.polysArea(body.polys), 200 - Math.PI * 0.8 * 0.8 - Math.PI * (0.3 + 0.02) ** 2, 0.02, "body less counterbore and the backdrill");
+  const bar = meshOf(b, "barrels"); assert(bar && bar.tris.count > 0, "complex barrels");
+  const plugs = meshOf(b, "plugs"); assert(plugs && plugs.tris.count > 0, "post-machining plugs");
+  // the plugs stay inside the body's Z
+  for (let i = 2; i < plugs.tris.pos.length; i += 3) assert(plugs.tris.pos[i] <= b.stack.body / 2 + 1e-9 && plugs.tris.pos[i] >= -b.stack.body / 2 - 1e-9);
+  // the counterbore is culled out of the front copper and the front silk
+  near(G.polysArea(meshOf(b, "F.Cu", "copper").polys), Math.PI * (1 - 0.64) + ringArea(0.4, 0.2 + 0.01), 0.03, "F.Cu: pad less counterbore, via ring less hole");
 });
 
 console.log(`viewer3d: ${passed} passed, ${failed} failed`);

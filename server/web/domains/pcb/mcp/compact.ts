@@ -145,6 +145,13 @@ function fragmentParts(frag: string, kinds: Set<string>, onItem: (id: string, te
   for (;;) { while (i < n && isWs(frag.charCodeAt(i))) i++; if (i >= n) break; const e = elementEnd(frag, i); if (e < 0) break; walk(frag.slice(i, e)); i = e; }
 }
 
+/** wxString::compare (operator<, std::map< wxString, … >'s order): by code point, not by UTF-16 unit. */
+export function wxStringCmp(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b), n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) { const p = x[i].codePointAt(0)!, q = y[i].codePointAt(0)!; if (p !== q) return p < q ? -1 : 1; }
+  return x.length === y.length ? 0 : x.length < y.length ? -1 : 1;
+}
+
 /** The net names a board's items name with (net "name"), in file order (outside quoted strings and comment lines). */
 function netNamesInOrder(file: string): string[] {
   const out: string[] = []; const n = file.length;
@@ -481,19 +488,28 @@ function fold(k: CanvasApi, docType: string, file: string, ops: FoldOp[], whole:
     const lib = libAt >= 0 ? cut(top.children[libAt].text) : null;
     if (libAt >= 0 && !lib) refuse("unreadable (lib_symbols …)");
     const stored = new Set<string>(); let touched = false; const parts: string[] = [];
+    // SCH_IO_KICAD_SEXPR::formatSheetContents writes screen->GetLibSymbols(), a std::map< wxString, LIB_SYMBOL* >:
+    // by name in wxString order (code points).  A symbol an edit brought goes where that order puts it among the
+    // stored ones (before the first stored name after it); a file KiCad saved is in that order already.
+    const added = [...doc.lib.keys()].filter((name) => !libBefore.has(name)).sort(wxStringCmp);
+    let next = 0;
+    const addBefore = (name: string | null): void => {
+      while (next < added.length && (name === null || wxStringCmp(added[next], name) < 0)) { touched = true; parts.push("\n\t\t" + textOf("lib:" + added[next], doc.lib.get(added[next]), 2)); next++; }
+    };
     if (lib) for (const c of lib.children) {
       if (c.head !== "symbol") { parts.push(c.lead + c.text); continue; }
       const name = firstArg(c.text); if (name === null) refuse("a library symbol without a name");
       if (stored.has(name!)) refuse("two library symbols are named " + name);
       if (!libBefore.has(name!)) refuse("library symbol " + name + " is in the file but not in the document");
       stored.add(name!);
+      addBefore(name);
       const node = doc.lib.get(name!);
       if (!node) { touched = true; continue; }                                   // no symbol uses it any more
       if (ser(node) === libBefore.get(name!) && !libRewrite.has(name!)) parts.push(c.lead + c.text);
       else { touched = true; parts.push(c.lead + textOf("lib:" + name, node, 2)); }
     }
     for (const name of libBefore.keys()) if (!stored.has(name)) refuse("library symbol " + name + " is in the document but not in the file");
-    for (const [name, node] of doc.lib) if (!stored.has(name)) { touched = true; parts.push("\n\t\t" + textOf("lib:" + name, node, 2)); }
+    addBefore(null);
     if (touched) { changed++; libText = (lib ? lib.open : "(lib_symbols") + parts.join("") + (lib ? lib.tail : "\n\t)"); }
   }
 

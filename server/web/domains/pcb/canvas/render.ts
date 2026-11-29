@@ -6,7 +6,7 @@ import { atOf, colorOf, effectsOf, flipH, kid, kids, num, pointInPoly, ptsOf, sp
 import { isBusLabel } from "./busname";
 import { ensureFontGeom, ensureSchTheme } from "./geom";
 import { ensureHatchKnockouts } from "./geom-pcb";
-import { FAKE_ITALIC_SLANT, OUTLINE_EM, cssFamily, faceAvailable, fontChanged as olFontChanged, outlineLayout, type OutlineLayout } from "./outline-text";
+import { FAKE_BOLD_EM, FAKE_ITALIC_SLANT, OUTLINE_EM, cssFamily, faceAvailable, fontChanged as olFontChanged, outlineLayout, type OutlineLayout } from "./outline-text";
 import { displayNetName, padLabelShown, printableCharCount } from "./geom-pcb";
 import { geomBox, geomHit } from "./hit";
 import { documentDrawingSheet } from "./sheet";
@@ -2265,6 +2265,12 @@ export function drawOutlineText(ctx: Ctx2D, g: DrawTextG, L: OutlineLayout, colo
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   if (halo > 0) { ctx.lineWidth = halo * 100 / L.em; ctx.strokeText(L.text, 0, 0); }
   ctx.fillText(L.text, 0, 0);
+  if (L.metrics.fakeBold) {
+    // OUTLINE_FONT::LoadGlyphContours: FT_Outline_Embolden( 1 << 6 ) moves every edge out by half of FAKE_BOLD_EM
+    // along the corner bisectors (a corner moves strength / cos( turn / 2 ): a miter), no further than a turn of
+    // acos( -0xF000 / 0x10000 ) (its "d > -0xF000"), so a stroke that wide on the glyph outlines, mitred to that turn
+    ctx.lineJoin = "miter"; ctx.miterLimit = 1 / Math.cos(Math.acos(-0xF000 / 0x10000) / 2); ctx.lineWidth = FAKE_BOLD_EM * 100; ctx.strokeText(L.text, 0, 0);
+  }
   if (base) ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]); else ctx.restore();
 }
 /** METRICS::m_OverbarHeight: an outline font's overbar sits this many text heights above the baseline. */

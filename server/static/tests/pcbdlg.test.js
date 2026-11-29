@@ -124,6 +124,15 @@ test("Footprint Properties 3D Models: models and the extruded body read and writ
   assert.ok(M.keepEmbeddedFiles(fp, []));
   assert.equal(K.kid(fp, "embedded_files"), null);
 });
+test("Footprint Properties 3D Models: FormatDouble2Str values; a body of no height is not written", () => {
+  const M = T.fpModels;
+  assert.match(M.modelText({ file: "a.step", show: true, opacity: 1, offset: [0.1234567891234, 0.00001, 0], scale: [1, 1, 1], rotate: [0, 0, -90] }),
+    /\(offset \(xyz 0\.1234567891 0\.00001 0\)\) \(scale \(xyz 1 1 1\)\) \(rotate \(xyz 0 0 -90\)\)/);
+  const fp = K.parse(`(footprint "Lib:C" (layer "F.Cu") (uuid "f") (at 0 0)
+    (model (type extruded) (uuid "b") (hide no) (overall_height 2) (body_pcb_gap 0) (layer auto) (material plastic) (color unspecified) (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))))`);
+  assert.ok(M.writeModels(fp, [], { show: true, height: 0, standoff: 0, layer: "auto", material: "plastic", color: null }));
+  assert.equal(M.readExtruded(fp), null);
+});
 
 test("Constraints Resolution: board setup, net class and custom rules in EvalRules order", () => {
   const d = doc(), s = settings();
@@ -395,6 +404,41 @@ test("Outset Items: rectangles, circles, lines, arcs and pads", () => {
   assert.equal(nodes(r).filter((x) => x[0] === "gr_arc").length, 4); assert.ok(!r.changes.some((c) => c.kind === "REMOVED"), "a pad is never deleted");
 });
 
+test("Outset Items: each unique padstack layer; nothing in the footprint editor is deleted; a reversed fp_rect fails", () => {
+  const O = T.outset;
+  const P = (o) => Object.assign(O.outsetDefaults(false, () => 0.05), o);
+  const fp = K.parseDoc(`(footprint "X" (version 20241229) (generator "pcbnew") (layer "F.Cu")
+    (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (uuid "p1")
+      (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 0.8 0.8)) (layer "B.Cu" (shape rect) (size 2 2))))
+    (fp_rect (start 4 4) (end 2 2) (stroke (width 0.1) (type default)) (fill no) (layer "F.SilkS") (uuid "r1"))
+    (fp_line (start 0 5) (end 3 5) (stroke (width 0.1) (type default)) (layer "F.SilkS") (uuid "l1")))`, "footprint");
+  const id = (pred) => [...fp.items.values()].find(pred).id;
+  const r = O.outsetItems(fp, [id((i) => i.kind === "pad")], P({ outset: 0.1 }));
+  const made = r.changes.map(nodeOf);
+  const layerOf = (n) => K.str(K.kid(n, "layer")[1]);
+  assert.deepEqual(made.filter((n) => n[0] === "gr_circle").map(layerOf), ["F.Cu", "In1.Cu"], "F_Cu, then INNER_LAYERS");
+  assert.ok(made.some((n) => layerOf(n) === "B.Cu"), "the back layer's rectangle");
+  assert.equal(O.outsetItems(fp, [id((i) => i.kind === "gr_rect")], P({})).message, "Unable to outset the selected items.");
+  const l = O.outsetItems(fp, [id((i) => i.kind === "gr_line")], P({ deleteSourceItems: true }));
+  assert.ok(l.changes.length && !l.changes.some((c) => c.kind === "REMOVED"), "item_removal_handler: the item has a parent footprint");
+});
+
+test("Board Statistics: non-component pads count; a via not flashed on a layer is measured by its hole", () => {
+  const S = T.boardStats;
+  const d = K.parseDoc(`(kicad_pcb (version 20241229) (generator "pcbnew") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+    (net 0 "") (net 1 "A") (net 2 "B")
+    (footprint "X:N" (layer "F.Cu") (uuid "f1") (at 5 5) (attr smd) (pad "1" non_component circle (at 0 0) (size 1 1) (layers "F.Cu") (uuid "p1")))
+    (footprint "X:I" (layer "F.SilkS") (uuid "f2") (at 5 15) (attr smd) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "p2")))
+    (via (at 10 10) (size 1) (drill 0.4) (layers "F.Cu" "B.Cu") (remove_unused_layers) (net 1) (uuid "v1"))
+    (segment (start 10 8) (end 11 10) (width 0.2) (layer "B.Cu") (net 1) (uuid "s1"))
+    (segment (start 0 10.8) (end 20 10.8) (width 0.2) (layer "F.Cu") (net 2) (uuid "s2")))`, "kicad_pcb");
+  const s = S.boardStatsData(d, { excludeNoPads: false });
+  assert.deepEqual(s.pads.map((p) => p.count), [0, 1, 0, 0, 1], "SMD, Non-component");
+  assert.deepEqual(s.footprints[1], { title: "SMD:", front: 1, back: 0 }, "a footprint on neither copper side counts nowhere");
+  // on F.Cu the via is only its 0.4 hole: 0.8 - 0.2 - 0.1
+  assert.ok(Math.abs(s.minClearance - 0.5) < 1e-9, String(s.minClearance));
+});
+
 test("Board Statistics: counts, minimums, drill lines and the fab areas", () => {
   const S = T.boardStats;
   const d = K.parseDoc(`(kicad_pcb (version 20241229) (generator "pcbnew") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
@@ -435,6 +479,10 @@ test("Board Statistics: counts, minimums, drill lines and the fab areas", () => 
   // a 2.0 circle and a 2.0 x 2.8 oval
   const fpArea = Math.PI + (2.0 * 0.8 + Math.PI);
   assert.ok(Math.abs(a.frontCourtyard - fpArea) < 0.05 && Math.abs(a.backCourtyard - fpArea) < 0.05, `${a.frontCourtyard} ${a.backCourtyard} vs ${fpArea}`);
+  // audit-b: PAD::GetOwnClearance resolves the pad's net class when the pad and footprint name none, and the area takes
+  // min( Default's clearance, that ): a net class of 0.1 grows the pads by 0.1 instead of the default 0.2
+  const nc = FAB.api.statAreas(ctx, { subtractHolesFromBoard: false, subtractHolesFromCopper: false, courtyards: T.courtyards, netClearance: () => 0.1 });
+  assert.ok(nc.frontCourtyard < a.frontCourtyard - 0.5, `${nc.frontCourtyard} vs ${a.frontCourtyard}`);
   // a blind via's drill comes off only the outer layer it reaches
   const bl = K.parseDoc(`(kicad_pcb (version 20241229) (generator "pcbnew") (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
     (net 0 "") (net 1 "A")

@@ -77,6 +77,21 @@ test("placement with Auto: the label faces away from the wire start, with the ma
   assert.ok(!ctx.log[ctx.log.length - 1].changes[0].sexpr.includes("auto_rotate"), "nothing new in the file");
   sch.state.lastAutoRotate = false;
 });
+test("AutoRotateItem: a changed spin re-autoplaces the fields of the other global labels of that text", () => {
+  const doc = K.parseDoc(SHEET), ctx = makeCtx(doc);
+  sch.state.lastAutoRotate = true;
+  _.startCarry(ctx, "global_label", _.labelNode("global_label", "G1", [0, 0], 0), [50.8, 50.8]); _.placeCarry(ctx, [50.8, 50.8]);
+  const it = _.dropCarry(ctx); assert.ok(it);
+  const ch = ctx.log[ctx.log.length - 1].changes;
+  assert.ok(ch.some((c) => c.id === "g1" && c.kind === "MODIFIED"), "the other G1 is autoplaced in the same commit");
+  const isr = K.kids(doc.items.get("g1").node, "property")[0];
+  assert.notDeepStrictEqual(atOf(isr).slice(0, 2), [0, 0], "its Intersheetrefs field placed beside the body");
+  sch.state.lastAutoRotate = false;
+});
+test("a 45 degree line counts as horizontal (EDA_ANGLE exact diagonals, -45 < a <= 45)", () => {
+  const doc = K.parseDoc(SHEET.replace('(uuid "wh"))', '(uuid "wh"))\n  (wire (pts (xy 200 200) (xy 202.54 202.54)) (stroke (width 0) (type default)) (uuid "wd"))'));
+  assert.strictEqual(_.labelOrientationForPoint(doc, [202.54, 202.54], 1), 0, "its end faces RIGHT");
+});
 test("placement without Auto keeps the spin", () => {
   const doc = K.parseDoc(SHEET), ctx = makeCtx(doc);
   sch.state.lastAutoRotate = false;

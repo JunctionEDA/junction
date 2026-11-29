@@ -399,12 +399,31 @@ export function openPreferences(page?: string, staged?: Staged): void {
   const displayCols = (pg: HTMLElement, ed: EditorId): [HTMLElement, HTMLElement] => {
     const L = h("div"), R = h("div"); pg.append(h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px" }, L, R)); galPanel(L, ed); return [L, R];
   };
+  // Preferences > 3D Viewer (panel_3D_display_options, panel_3D_opengl_options): EDA_3D_VIEWER_SETTINGS render options,
+  // kept with the 3D viewer's own settings in "kui.v3d" (viewer3d/ui.ts) and applied to an open viewer on OK
+  const V3D_KEY = "kui.v3d";
+  const v3dAll = ((): { render?: Record<string, unknown>; vis?: Record<string, unknown> } => { try { const v = JSON.parse(localStorage.getItem(V3D_KEY) || "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })();
+  const R3D_DEFAULTS = { clipSilkOnViaAnnuli: false, subtractMaskFromSilk: false, showZones: true, differentiatePlatedCopper: false, copperThickness: false };
+  const r3d: typeof R3D_DEFAULTS = { ...R3D_DEFAULTS, ...(v3dAll.render as Partial<typeof R3D_DEFAULTS> || {}) };
+  let bbox3d = !!(v3dAll.vis && v3dAll.vis.bbox);
+  const r3d0 = JSON.stringify([r3d, bbox3d]);
+  const r3dBoxes = new Map<string, HTMLInputElement>();
+  const r3dBox = (label: string, key: keyof typeof R3D_DEFAULTS | "bbox"): Node => {
+    const n = checkbox(label, key === "bbox" ? bbox3d : r3d[key], (on) => { if (key === "bbox") bbox3d = on; else r3d[key] = on; }, { id: `kd-pref-3d-${key}` });
+    const inp = (n as HTMLElement).querySelector?.("input") as HTMLInputElement | null; if (inp) r3dBoxes.set(key, inp);
+    return n;
+  };
   KD().open({ title: "Preferences", width: 900, cls: "kd-wide kd-flush",
     // PAGED_DIALOG::onResetButton: only the page on show goes back to its defaults, and nothing is saved before OK
     extra: [{ label: "Reset to Defaults", fn: () => {
       const key = pageKey();
       if (key === "Common/Hotkeys") { if (hk) hk.resetToDefaults(); return; }
       if (key === "Common/WakaTime") return;   // nothing local to reset: the key is removed with Remove Key
+      if (key === "3D Viewer/General" || key === "3D Viewer/Realtime Renderer") {
+        const keys: (keyof typeof R3D_DEFAULTS | "bbox")[] = key === "3D Viewer/General" ? ["clipSilkOnViaAnnuli", "subtractMaskFromSilk", "showZones", "differentiatePlatedCopper"] : ["copperThickness", "bbox"];
+        for (const k of keys) { if (k === "bbox") bbox3d = false; else r3d[k] = R3D_DEFAULTS[k]; const b = r3dBoxes.get(k); if (b) b.checked = k === "bbox" ? bbox3d : r3d[k]; }
+        return;
+      }
       const st: Staged = { view, p, uiMode, arcEdit, hv45, curved, contrast, hotkeys: hk ? hk.staged() : undefined, boardWork };
       resetPage(key, st); KD().close(); openPreferences(key, st);
     } }],
@@ -616,6 +635,20 @@ export function openPreferences(page?: string, staged?: Staged): void {
           { label: "Colors", build(pg) { boardColorsPage(pg, false); } },
           { label: "Action Plugins", build(pg) { actionPluginsPage(pg, plugRows, plug); } },
         ] },
+        { label: "3D Viewer", pages: [
+          { label: "General", build(pg) {
+            // panel_3D_display_options_base: Render Options (render.clip_silk_on_via_annuli, render.subtract_mask_from_silk,
+            // render.show_zones, render.plated_and_bare_copper)
+            const ro = KD().staticBox(pg, "Render Options");
+            ro.append(r3dBox("Clip silkscreen at via annuli", "clipSilkOnViaAnnuli"), r3dBox("Clip silkscreen at solder mask edges", "subtractMaskFromSilk"),
+              r3dBox("Show filled areas in zones", "showZones"), r3dBox("Use bare copper color for unplated copper (slow)", "differentiatePlatedCopper"));
+          } },
+          { label: "Realtime Renderer", build(pg) {
+            // panel_3D_opengl_options_base: Rendering Options (render.opengl_show_model_bbox, render.opengl_copper_thickness)
+            const ro = KD().staticBox(pg, "Rendering Options");
+            ro.append(r3dBox("Show model bounding boxes", "bbox"), r3dBox("Show copper and tech layers thickness (slow)", "copperThickness"));
+          } },
+        ] },
       ], { selected: page || lastPage || "Mouse and Touchpad" });
     },
     ok() {
@@ -636,6 +669,12 @@ export function openPreferences(page?: string, staged?: Staged): void {
       const t = pcbTools(); if (t && t.setAngleSnap && hv45 !== (snap0 !== "free")) t.setAngleSnap(null, hv45 ? "45" : "free");
       const rs = ratsnestState(); if (rs && curved !== curved0) rs.setCurvedRatsnest(curved);
       if (plug && JSON.stringify(plugRows.map((r) => [r.id, r.visible])) !== JSON.stringify(plugRows0.map((r) => [r.id, r.visible]))) void plug.saveActionOrder(plugRows.map((r) => [r.id, r.visible] as [string, boolean]));
+      if (JSON.stringify([r3d, bbox3d]) !== r3d0) {
+        let all: Record<string, unknown> = {}; try { const v = JSON.parse(localStorage.getItem(V3D_KEY) || "null"); if (v && typeof v === "object") all = v; } catch { /* none */ }
+        all.render = { ...((all.render as object) || {}), ...r3d }; all.vis = { ...((all.vis as object) || {}), bbox: bbox3d };
+        try { localStorage.setItem(V3D_KEY, JSON.stringify(all)); } catch { /* no storage */ }
+        window.dispatchEvent(new CustomEvent("kui-v3d-render"));
+      }
       if (waka) waka.apply().catch((e) => toast(`WakaTime settings were not saved: ${e instanceof Error ? e.message : String(e)}`)); } });
 }
 
@@ -979,7 +1018,9 @@ export function buildSnappingPage(pg: HTMLElement, ed: EditorId, p: Prefs): void
   const si = snapSection(pg, "Snap Inference");
   si.append(
     h("div", { style: "margin-bottom:6px" }, checkbox("Object geometry", sn.objectGeometry, (on) => { sn.objectGeometry = on; }, { id: `${pre}-objgeom`, title: "Snap to endpoints, midpoints, centres and edges of existing objects" })),
-    h("div", null, checkbox("Construction extensions", sn.constructionExtensions, (on) => { sn.constructionExtensions = on; }, { id: `${pre}-construction`, title: "Snap to virtual extensions of lines and arcs" })));
+    h("div", { style: "margin-bottom:6px" }, checkbox("Construction extensions", sn.constructionExtensions, (on) => { sn.constructionExtensions = on; }, { id: `${pre}-construction`, title: "Snap to virtual extensions of lines and arcs" })),
+    h("div", { style: "margin-bottom:6px" }, checkbox("Tangent and normal contacts", !!sn.tangentNormal, (on) => { sn.tangentNormal = on; }, { id: `${pre}-tangent`, title: "Snap where the dragged geometry meets an arc tangentially or normally" })),
+    h("div", null, checkbox("Alignment and equal spacing", !!sn.alignmentDistribution, (on) => { sn.alignmentDistribution = on; }, { id: `${pre}-alignment`, title: "Snap to alignment with, and equal spacing between, nearby objects" })));
 }
 
 /** PANEL_PCBNEW_COLOR_SETTINGS::createPreviewItems: g_previewBoard on a 6000 x 5000 mil User page whose title block reads "Color Preview" and today's date. */

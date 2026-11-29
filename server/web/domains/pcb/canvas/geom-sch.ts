@@ -203,7 +203,8 @@ export function labelFields(item: Item, n: SNode, color: string, layer: string, 
     // references is on (SCHEMATIC::RecomputeIntersheetRefs sets it visible), its ${INTERSHEET_REFS} resolved
     if (item.kind === "global_label" && INTERSHEET_FIELD.test(str(p[1])) && /\$\{INTERSHEET_REFS\}/.test(val)) {
       const refs = doc && doc.intersheetRefs; if (!refs || !refs.show) continue;
-      val = val.replace(/\$\{INTERSHEET_REFS\}/g, intersheetRefsText(refs, str(n[1])));
+      // the map is keyed on the label's shown text (SCH_GLOBALLABEL::ResolveTextVar: GetShownText( aPath ))
+      val = val.replace(/\$\{INTERSHEET_REFS\}/g, intersheetRefsText(refs, labelShownText(item, str(n[1]), doc)));
       let [px, py, pr] = atOf(p), just = ef.just;
       // RecomputeIntersheetRefs: a lone field still on the label's own position is autoplaced first
       // (SCH_LABEL_BASE::AutoplaceFields: beside the body, labelLen + 2 × text offset out along the spin)
@@ -1233,7 +1234,7 @@ export function textChecks(doc: Doc, path?: string | null): TextCheck[] {
         append(item.id, item.id, [px, py], raw, () => {
           let t = raw;
           // SCH_GLOBALLABEL::ResolveTextVar answers INTERSHEET_REFS whether or not the references are shown
-          if (k === "global_label" && /\$\{INTERSHEET_REFS\}/.test(t)) t = t.replace(/\$\{INTERSHEET_REFS\}/g, doc.intersheetRefs ? intersheetRefsText(doc.intersheetRefs, str(n[1])) : "?");
+          if (k === "global_label" && /\$\{INTERSHEET_REFS\}/.test(t)) t = t.replace(/\$\{INTERSHEET_REFS\}/g, doc.intersheetRefs ? intersheetRefsText(doc.intersheetRefs, labelShownText(item, str(n[1]), doc)) : "?");
           return [labelShownText(item, t, doc, 0, ERC), [px, py]];
         });
       }

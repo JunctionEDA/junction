@@ -81,11 +81,12 @@ export function placementCsv(rows: Placement[], inch = false): string {
 }
 
 /** KiCad's plain-text (.pos) placement file. */
-export function placementAscii(rows: Placement[], side: string, date: string, software: string, inch = false): string {
+/** `version` is GetBuildVersion(): the header reads "### Printed by KiCad version <version>". */
+export function placementAscii(rows: Placement[], side: string, date: string, version: string, inch = false): string {
   const k = inch ? 1 / 25.4 : 1;
   const u = (s: string): string => s.replace(/ /g, "_");
   const lr = Math.max(8, ...rows.map((r) => r.ref.length)), lv = Math.max(8, ...rows.map((r) => r.value.length)), lp = Math.max(16, ...rows.map((r) => r.pkg.length));
-  const L = [`### Footprint positions - created on ${date} ###`, `### Printed by ${software}`, inch ? "## Unit = inches, Angle = deg." : "## Unit = mm, Angle = deg.", `## Side : ${side === "front" ? "top" : side === "back" ? "bottom" : "All"}`,
+  const L = [`### Footprint positions - created on ${date} ###`, `### Printed by KiCad version ${version}`, inch ? "## Unit = inches, Angle = deg." : "## Unit = mm, Angle = deg.", `## Side : ${side === "front" ? "top" : side === "back" ? "bottom" : "All"}`,
     `${"# Ref".padEnd(lr)}  ${"Val".padEnd(lv)}  ${"Package".padEnd(lp)}  ${"PosX".padStart(9)}  ${"PosY".padStart(9)}  ${"Rot".padStart(8)}  Side`];
   for (const r of rows) L.push(`${u(r.ref).padEnd(lr)}  ${u(r.value).padEnd(lv)}  ${u(r.pkg).padEnd(lp)}  ${(r.x * k).toFixed(4).padStart(9)}  ${(r.y * k).toFixed(4).padStart(9)}  ${r.rot.toFixed(4).padStart(8)}  ${r.side}`);
   L.push("## End");

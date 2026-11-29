@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { HistoryDrawer, type HistoryHost, type Viewing } from "../../../platform/history/HistoryDrawer";
+import { projectDocRefs, synchronizeProjectBoards } from "../../pcb/editor/board-textvars";
 import { defineAssemblyTool } from "../core/tool";
 import type { AssemblyEditor } from "../ui/assembly";
 
@@ -18,6 +19,8 @@ function Drawer({ assembly, close }: { assembly: AssemblyEditor; close(): void }
     viewing, view: setViewing,
     note: "An earlier state of an assembly cannot be shown here yet. It can be restored.",
     toast: (text, ms) => assembly.host.toast(text, ms),
+    // a project save keeps the boards' text variables as File > Save does (BOARD::SynchronizeProperties)
+    beforeSave: async () => synchronizeProjectBoards(await projectDocRefs(assembly.host.project.projectId)),
     navigate: (url) => { window.location.assign(url); },
     close,
   };

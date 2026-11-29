@@ -231,5 +231,46 @@ test("Spread Tracks: nothing selected is refused; the picked track's neighbours 
   assert.ok(b.some((it) => at(it, "start")[0] === 0 || at(it, "end")[0] === 0), "the line's far end stays");
 });
 
+test("Spread Tracks with arcs: a selected arc spreads its whole line (NODE::AssembleLine through the arc), the far ends stay", () => {
+  const src = `(kicad_pcb (version 20260728) (generator "pcbnew") ${LAYERS}
+    (segment (start 0 10) (end 20 10) (width 0.2) (layer "F.Cu") (net "A") (uuid "ra"))
+    (segment (start 0 10.4) (end 6 10.4) (width 0.2) (layer "F.Cu") (net "B") (uuid "rb1"))
+    (arc (start 6 10.4) (mid 10 11) (end 14 10.4) (width 0.2) (layer "F.Cu") (net "B") (uuid "rbarc"))
+    (segment (start 14 10.4) (end 20 10.4) (width 0.2) (layer "F.Cu") (net "B") (uuid "rb2")))`;
+  const doc = board(src); const { ctx, log } = fakeCtx(doc);
+  P.setRouterSettings({ spread_tracks_distance: 1000000 });
+  P.state.sel = new Set(["rbarc"]); ctx.setTool("spread"); assert.ok(SP.spreading());
+  // the root's stretch from 9 to 11 lies under the arc; the spreadable part is the arc grown by the widths, its ends clear of the root's hull
+  click(ctx, [9, 10]); move(ctx, [11, 10]); ctx.cursor = [11, 10]; click(ctx, [11, 10]);
+  assert.equal(log.commits.length, 1, "the arc's line was spread"); assert.equal(log.commits[0].label, "Routing");
+  const b = [...doc.items.values()].filter((it) => (it.kind === "segment" || it.kind === "arc") && K.str(K.kid(it.node, "net")[1]) === "B");
+  const ys = b.flatMap((it) => [at(it, "start")[1], at(it, "end")[1]]);
+  assert.ok(Math.max(...ys) > 10.4 + 0.5, "net B was walked out from the root: " + ys.join(","));
+  const xs = b.flatMap((it) => [at(it, "start")[0], at(it, "end")[0]]);
+  assert.ok(xs.includes(0) && xs.includes(20), "both far ends stay: " + xs.join(","));
+});
+
+test("Spread Tracks starting on an arc: the root line holds the arc, and the arc cut at the anchor stays on its circle", () => {
+  const src = `(kicad_pcb (version 20260728) (generator "pcbnew") ${LAYERS}
+    (segment (start 0 10) (end 14 10) (width 0.2) (layer "F.Cu") (net "A") (uuid "ra1"))
+    (arc (start 14 10) (mid 15.414214 10.585786) (end 16 12) (width 0.2) (layer "F.Cu") (net "A") (uuid "raarc"))
+    (segment (start 0 9.6) (end 20 9.6) (width 0.2) (layer "F.Cu") (net "B") (uuid "rb")))`;
+  const doc = board(src); const { ctx, log } = fakeCtx(doc); ctx.snapOn = false;
+  P.setRouterSettings({ spread_tracks_distance: 1000000 });
+  P.state.sel = new Set(["rb"]); ctx.setTool("spread");
+  click(ctx, [15.414214, 10.585786]);   // the arc: TRACKS_SPREADER::Start takes a SEGMENT_T or an ARC_T
+  assert.ok(SP.spreading() && !SP.spreading().picking, "Start on an arc goes on");
+  assert.ok(SP.spreading().root.ids.includes("ra1") && SP.spreading().root.ids.includes("raarc"), "the root line runs through the arc");
+  move(ctx, [2, 10]); ctx.cursor = [2, 10]; click(ctx, [2, 10]);
+  assert.equal(log.commits.length, 1); assert.equal(log.commits[0].label, "Routing");
+  const b = [...doc.items.values()].filter((it) => it.kind === "segment" && K.str(K.kid(it.node, "net")[1]) === "B");
+  const ys = b.flatMap((it) => [at(it, "start")[1], at(it, "end")[1]]);
+  assert.ok(Math.min(...ys) < 9.6 - 0.5, "net B walked away from the root: " + ys.join(","));
+  // the anchor cuts the arc: what is left of it is still an arc on the same circle (centre 14,12, radius 2)
+  const arcs = [...doc.items.values()].filter((it) => it.kind === "arc" && K.str(K.kid(it.node, "net")[1]) === "A");
+  assert.ok(arcs.length >= 1, "the root keeps arcs");
+  for (const a of arcs) for (const k of ["start", "mid", "end"]) { const q = at(a, k); assert.ok(Math.abs(Math.hypot(q[0] - 14, q[1] - 12) - 2) < 2e-3, k + " on the circle: " + q); }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

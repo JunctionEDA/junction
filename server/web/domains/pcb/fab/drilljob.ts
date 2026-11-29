@@ -18,7 +18,7 @@ import { primPolys } from "./poly";
 import { PlotLog, plotFile, strokeTextPrims } from "./plot";
 import { writePdf } from "./pdf";
 import type { PlotItem, PlotPage } from "./plotter";
-import { isoDateTime, toPage } from "./plotter";
+import { isoDateTime, isoLocalDateTime, toPage } from "./plotter";
 import type { Prim, Pt } from "./prims";
 import { writePs } from "./ps";
 import { outputPath, type PlotFile, type ReportLine } from "./plotjob";
@@ -316,7 +316,7 @@ export function drillJob(ctx: FabContext, req: DrillJobRequest): DrillJobResult 
 export function drillReport(ctx: FabContext, o: { merge: boolean; gerber: boolean }): string {
   const m = modelOf(ctx), board = projectNameOf(ctx);
   const sep = "    =============================================================\n";
-  const L: string[] = [`Drill report for ${board}.kicad_pcb\n`, `Created on ${isoDateTime(ctx.date || new Date())}\n\n`, "Copper Layer Stackup:\n", sep];
+  const L: string[] = [`Drill report for ${board}.kicad_pcb\n`, `Created on ${isoLocalDateTime(ctx.date || new Date())}\n\n`, "Copper Layer Stackup:\n", sep];
   const generic = (l: string, i: number): string => (i === 0 ? "front" : i === m.copper.length - 1 ? "back" : "in" + i);
   m.copper.forEach((l, i) => L.push(`    L${String(i + 1).padEnd(2)}:  ${layerDisplayName(ctx.doc, l).padEnd(25)} ${generic(l, i)}\n`));
   L.push("\n\n");

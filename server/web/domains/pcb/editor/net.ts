@@ -18,6 +18,7 @@ import { historyActive, holdViewOnly, noteEdit, onVersionsNotice } from "./versi
 import type { ItemSummary, PendingOp, ServerError } from "./types";
 import { dragG, drawPeers, movePeerCursors, peersG, scheduleRenderRefresh } from "./view";
 import { updateTitle } from "./title";
+import { takeOpenCleanup } from "./open-cleanup";
 import { tellDocsChanged } from "../../../platform/doctabs/roomapi";
 // ---- websocket / presence / ops ----
 export function setConn(cls: string, text?: string) { store.slice("connection", { status: cls === "live" ? "live" : cls === "err" ? "error" : "offline", text: text || (cls === "live" ? "live" : "offline") }); }
@@ -345,6 +346,13 @@ export function sendOp(changes: KChange[], transient?: boolean, also?: { docId: 
   if (state.docId && (state.docId.startsWith("board:") || state.docId.startsWith("lib:"))) { E.editsSeen++; bumpEdits(); return; }   // a board footprint's private copy (editor/fpedit.ts)
   // `also`: the same commit's changes to other documents of the project (a paste or a move that writes a sub-sheet's
   // file too): one op_multi, which the server journals on every document in one transaction or not at all
+  // the open's cleanup still pending (open-cleanup.ts) goes with the first change committed: this sheet's ahead of the
+  // change, the other sheets' in the same op_multi
+  if (!transient && state.docId && E.kdoc && E.kdoc.type === "sch") {
+    const oc = takeOpenCleanup(state.docId);
+    if (oc.mine.length) changes = oc.mine.concat(changes);
+    if (oc.others.length) also = (also || []).concat(oc.others);
+  }
   const multi = !transient && !!also && also.some((a) => a.changes.length);
   const parts = multi ? also!.filter((a) => a.changes.length) : undefined;
   const clientOpId = multi ? `multi:web:${++E.opN}` : `web:${++E.opN}`;

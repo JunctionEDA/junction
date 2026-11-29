@@ -103,7 +103,8 @@ function writeExcellon(holes: Hole[], fileFunction: string, opt: DrillOptions): 
   };
   const L: string[] = ["M48"];
   if (!opt.minimalHeader) {
-    L.push(`; DRILL file {${opt.software}} date ${opt.date}`);
+    // the comment has GetISO8601CurrentDateTime (no zone), the attribute GbrMakeCreationDateAttributeString (with it)
+    L.push(`; DRILL file {${opt.software}} date ${opt.date.replace(/[+-]\d\d:\d\d$/, "")}`);
     const zf = { decimal: "decimal", suppress_leading: "suppress leading zeros", suppress_trailing: "suppress trailing zeros", keep: "keep zeros" }[opt.zeros];
     L.push(`; FORMAT={${opt.zeros === "decimal" ? "-:-" : lhs + ":" + mant}/ absolute / ${opt.metric ? "metric" : "inch"} / ${zf}}`);
     L.push(`; #@! TF.CreationDate,${opt.date}`);

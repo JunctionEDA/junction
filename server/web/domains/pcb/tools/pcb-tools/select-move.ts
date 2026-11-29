@@ -18,7 +18,7 @@ import { dragChanges } from "./drag-optimize";
 import { assembleArcLine, assembleLine, dragCorner45, restoreArcTags, rp } from "./dragger";
 import { netClearance } from "./drc";
 import { routableItems } from "./edit-commands";
-import { angleSnapDirections, beginSelectDrag, bestDragOrigin, snapCursor } from "./grid-helper";
+import { angleSnapDirections, beginSelectDrag, bestDragOrigin, clearSnapFeedback, snapCursor } from "./grid-helper";
 import { clearConstruction, snapLineClear } from "./construction";
 import { MOVE_SNAP_MSG, angleSnapMode, displayConstraintsMsg } from "./draw-modes";
 import { finishMoveIndividually } from "./ref-move";
@@ -98,7 +98,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   const dirs = angleSnapDirections(angleSnapMode());
   // (SetAuxAxes( true, dragOrigin ) when the move has no reference point: the drag origin's x / y beat a farther grid line)
   const csF = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;   // the move session judges each snap candidate
-  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live) : null); m.snapAt = sn.anchor;
+  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live) : null, [m.start[0] + m.last[0], m.start[1] + m.last[1]]); m.snapAt = sn.anchor;   // aMovingReferencePoint: prevPos, where the moving bounds stand now
   const guide = sn.guide || null; if (!sameGuide(m.guide, guide)) { m.guide = guide; ctx.requestRender(); }
   if (S.moveSeq && S.popup) S.popup.at = [mm[0], mm[1]];   // Move Individually's popup stays by the cursor
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
@@ -112,7 +112,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // the constrained neighbours follow every frame (BOARD_CONSTRAINT_MOVE_SESSION::Solve, or ReSolveShapeClustersHoldingEdited
   // for Move Individually); a frame the cluster cannot follow is undone and the cursor stays where it was
   const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
-  if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; }
+  if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; clearSnapFeedback(); }
   ctx.requestRender();
 }
 const sameGuide = (a: [Pt, Pt] | null | undefined, b: [Pt, Pt] | null) => (!a && !b) || (!!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]));
@@ -124,7 +124,7 @@ export function finishSelectMove(ctx: PcbCtx, commit: boolean, force?: boolean) 
 }
 /** finishSelectMove's body: true when a step was committed. */
 function finishMove(ctx: PcbCtx, m: SelectMove, commit: boolean, force?: boolean): boolean {
-  S.move = null; moveCursor(ctx, false);
+  S.move = null; moveCursor(ctx, false); clearSnapFeedback();
   if (m.gen) {   // genFinishEdit with the move's commit, genCancelEdit on Escape
     if (commit && m.moved && (m.last[0] || m.last[1])) genFinishEdit(ctx); else genCancelEdit(ctx);
     if (m.hover) applySelection(ctx, []); ctx.requestRender(); return false;

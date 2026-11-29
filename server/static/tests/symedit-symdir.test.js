@@ -59,7 +59,9 @@ async function test(name, fn) { try { await fn(); passed++; console.log("  ok   
     assert.strictEqual(escapeFileName('a/b:c<d>|"e'), "a{slash}b{colon}c{lt}d{gt}{bar}{dblquote}e");
     assert.strictEqual(symdirOf("libs/X.kicad_symdir/R.kicad_sym"), "libs/X.kicad_symdir"); assert.strictEqual(symdirOf("X.kicad_sym"), null);
   });
-  const D = new SymDirDoc("Dev.kicad_symdir", "Dev", files, maker); D.connect(); await flush(); await D.whenLoaded();
+  const removed = [];
+  const remover = async (f) => { removed.push(f.path); docs.delete(f.docId); return true; };
+  const D = new SymDirDoc("Dev.kicad_symdir", "Dev", files, maker, remover); D.connect(); await flush(); await D.whenLoaded();
   await test("the files' symbols merge into one library; nothing is modified", () => {
     assert.deepStrictEqual([...D.lib.symbols.keys()].sort(), [...whole.symbols.keys()].sort());
     assert.ok(!D.isModified && D.canEdit);
@@ -88,6 +90,13 @@ async function test(name, fn) { try { await fn(); passed++; console.log("  ok   
   await test("Revert puts a removed symbol back in its file", async () => {
     const p = D.commit([["C", null]]); await flush(); await p; assert.ok(!D.lib.symbols.has("C") && D.isModified);
     const r = D.revert(); await flush(); await r; assert.ok(D.lib.symbols.has("C") && !D.isModified);
+  });
+  await test("Save deletes the file of a removed symbol with nothing left in it (m_pendingFileDeletes)", async () => {
+    const p = D.commit([["C", null]]); await flush(); await p;
+    const s = D.save(); await flush(); assert.strictEqual(await s, true); await flush();
+    assert.deepStrictEqual(removed, ["Dev.kicad_symdir/C.kicad_sym"]);
+    assert.ok(!D.lib.symbols.has("C") && !D.isModified);
+    assert.ok(docs.has("f-R"), "the other files stay");
   });
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

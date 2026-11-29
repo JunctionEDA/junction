@@ -10,6 +10,7 @@ import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { BACKGROUND_BOTTOM, BACKGROUND_TOP, RGBA, css } from "./colors";
 import { BoardScene, BoardStats, DEFAULT_VISIBILITY, Visibility } from "./scene";
+import { DEFAULT_RENDER_OPTIONS, type RenderOptions3D } from "./layers3d";
 import { GRID_ALPHA, gridLines, type Grid3D } from "./grid";
 
 export type ViewName = "top" | "bottom" | "front" | "back" | "left" | "right";
@@ -65,6 +66,8 @@ export class Viewer {
   private persp = new THREE.PerspectiveCamera(FOV, 1, 0.1, 5000);
   private orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
   private board: BoardScene | null = null;
+  private doc: KDoc | null = null;
+  private render: RenderOptions3D = { ...DEFAULT_RENDER_OPTIONS };
   /** View > 3D Grid (render.grid_type, NONE by default) and its line mesh */
   grid: Grid3D = 0;
   private gridMesh: THREE.LineSegments | null = null;
@@ -119,9 +122,8 @@ export class Viewer {
 
   /** Build (or rebuild) the board from a document; the camera is kept unless `fit`. */
   setDoc(doc: KDoc, fit: boolean): BoardStats {
-    const gl = this.renderer.getContext();
-    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
-    const next = new BoardScene(doc, maxTex, this.software ? 1 : this.renderer.capabilities.getMaxAnisotropy(), this.visibility, this.board, this.models);
+    this.doc = doc;
+    const next = new BoardScene(doc, this.visibility, this.board, this.models, this.render);
     if (this.board) { this.pivot.remove(this.board.group); this.board.dispose(); }
     this.board = next;
     // turn about the middle of the laminate, not its front face
@@ -134,6 +136,24 @@ export class Viewer {
     // the parts' real models: those already here were drawn just now, the rest are fetched and drawn as they arrive
     if (this.models) this.models.want(next.modelRefs());
     return next.stats;
+  }
+
+  /** The EDA_3D_VIEWER_SETTINGS render options the board is built with (layers3d.ts); a change rebuilds the board. */
+  get renderOptions(): RenderOptions3D { return { ...this.render }; }
+  setRenderOptions(o: Partial<RenderOptions3D>): void {
+    const next = { ...this.render, ...o };
+    if (JSON.stringify(next) === JSON.stringify(this.render)) return;
+    this.render = next;
+    if (this.doc) this.setDoc(this.doc, false);
+  }
+
+  /** Where a point of the board's front face (board mm, Y down) is on the canvas, in canvas pixels; null without a board. */
+  project(x: number, y: number): [number, number] | null {
+    if (!this.board) return null;
+    const m = this.board.modelPoint([x, y]); const v = new THREE.Vector3(m[0], m[1], 0);
+    this.board.group.updateWorldMatrix(true, false); this.board.group.localToWorld(v);
+    const cam = this.camera(); cam.updateMatrixWorld(); v.project(cam);
+    return [(v.x + 1) / 2 * this.canvas.width, (1 - v.y) / 2 * this.canvas.height];
   }
 
   /** Draw these solids with the board (replacing the ones drawn before); `section` cuts those that ask for it. */
@@ -480,7 +500,9 @@ export class Viewer {
   renderNow(): void {
     if (this.disposed) return;
     if (this.extraSection) { this.extras.updateWorldMatrix(true, false); this.extraClip.copy(this.extraSection).applyMatrix4(this.extras.matrixWorld); }
-    this.renderer.render(this.scene, this.camera());
+    const cam = this.camera();
+    if (this.board) { this.board.group.updateWorldMatrix(true, false); this.board.orderForCamera(this.board.group.worldToLocal(cam.position.clone()).z); }
+    this.renderer.render(this.scene, cam);
     this.frames++;
     if (this.onFrame) this.onFrame();
   }

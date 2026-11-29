@@ -72,8 +72,9 @@ function show(fab: KiCadFabApi, boardOutDir: string, plotAux: boolean, variants:
       .filter((r) => !(excludeBom.get() && r.fp.excludeFromBom));
     if (!rows("both").length) { messageBox("Message", "No footprint for automated placement."); return; }
     const board = fctx.projectName, dir = outDir.get().replace(/\\/g, "/");
-    const date = new Date().toISOString().slice(0, 19).replace("T", " ");
-    const software = `Pcbnew ${String((fctx.doc as unknown as { kicadVersion?: string }).kicadVersion || "10.99")}-web`;
+    // PLACE_FILE_EXPORTER::GenPositionData: GetISO8601CurrentDateTime(), local time as wxDateTime::FormatISOCombined( 'T' )
+    const date = ((d: Date): string => { const p = (n: number): string => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; })(new Date());
+    const software = `${String((fctx.doc as unknown as { kicadVersion?: string }).kicadVersion || "10.99")}-web`;   // GetBuildVersion()
     const files: { name: string; path: string; data: string }[] = [];
     const file = (side: "both" | "front" | "back"): number => {
       const r = rows(side); const deco = side === "both" ? "all" : side === "front" ? "top" : "bottom";

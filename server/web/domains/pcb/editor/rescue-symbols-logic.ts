@@ -13,8 +13,14 @@
 //   loadFootprintFilters / loadAliases / loadDocs), producing the s-expression symbols SCH_IO_KICAD_SEXPR writes.
 import { symbolInstanceRef } from "./panels/search-model";
 import { compareLibIds, splitLibId } from "./export-symbols-logic";
+import { projectSymbol } from "../library/lib-lookup";
+import { embedSymbol } from "../library/core";
 import { convertToNewOverbarNotation } from "../canvas/text";
 import { escapeLibId, unescapeLibId, fmt, parseLibrary, serializeLibrary, NEW_LIBRARY_TEXT, q } from "../symedit/model";
+import { openCleanUp, sheetChanges } from "./sch-open-cleanup";
+export { setPointQueries } from "./sch-open-cleanup";
+import { DEFAULT_BOX_SETTINGS, itemTreeKey, type BoxSettings, type KeyContext } from "./sch-item-box";
+import { KICAD_T, appendSymbolsPass, loadedScreenTree, removeSymbolsPass, stdSort, type Box, type EERTree, type ScreenEntry } from "./sch-rtree";
 
 type N = SNode;
 const K = (): KiCadCanvasApi => (globalThis as unknown as { KiCadCanvas: KiCadCanvasApi }).KiCadCanvas;
@@ -526,17 +532,18 @@ export interface RescueCandidate { requestedId: string; newId: string; cache: N 
 /** LIB_ID::HasIllegalChars: the item name holds one of GetLibIdForbiddenChars. */
 export const hasIllegalChars = (item: string): boolean => /[<>"\\:\t\n\r]/.test(item);
 
-/** getSymbols: every symbol of every screen, sorted by LIB_ID (std::sort over LIB_ID operator<). */
-export function rescueSymbols(screens: { docId: string; doc: KDoc }[]): RescueSymbol[] {
+/** getSymbols: every symbol of every screen, each screen's in its Items().OfType( SCH_SYMBOL_T ) order (screenSymbolOrder;
+ *  `displayed` as for loadedScreenTree), then sorted by LIB_ID (std::sort over LIB_ID operator<). */
+export function rescueSymbols(screens: { docId: string; doc: KDoc; displayed?: number }[], ctx: OpenContext = {}): RescueSymbol[] {
   const out: RescueSymbol[] = [];
-  for (const s of screens) for (const it of s.doc.items.values()) {
-    if (it.kind !== "symbol") continue;
+  for (const s of screens) for (const it of screenSymbolOrder(s.doc, s.displayed ?? 1, ctx)) {
     const n = it.node as N;
     const unit = Number((K().kid(n, "unit") || [])[1]) || 1;
     const bs = K().kid(n, "body_style") || K().kid(n, "convert");
     out.push({ docId: s.docId, id: it.id, libId: str((K().kid(n, "lib_id") || [])[1]), unit, bodyStyle: bs ? Number(bs[1]) || 1 : 1, node: n });
   }
-  return out.sort((a, b) => compareLibIds(a.libId, b.libId));
+  stdSort(out, (a, b) => compareLibIds(a.libId, b.libId) < 0);   // std::sort( …, sort_by_libid ): libstdc++'s order among equal ids
+  return out;
 }
 
 /**
@@ -890,30 +897,91 @@ export function libSymbolAs(def: N, key: string): N {
   for (const sub of K().kids(n, "symbol")) { const s = str(sub[1]); if (s.startsWith(wasItem + "_")) sub[1] = item + s.slice(wasItem.length); }
   return n;
 }
+/** wxString::compare: by code point (std::map< wxString, … > order). */
+export function wxStringCmp(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b), n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) { const p = x[i].codePointAt(0)!, q = y[i].codePointAt(0)!; if (p !== q) return p < q ? -1 : 1; }
+  return x.length === y.length ? 0 : x.length < y.length ? -1 : 1;
+}
+/** wxString::ToLong( &v ) (base 10): wxStrtol reads it all (leading isspace, a sign, digits), something was read, no ERANGE. */
+export function wxToLong(t: string): boolean {
+  const m = /^[ \t\n\v\f\r]*([+-]?)(\d+)$/.exec(t); if (!m) return false;
+  const v = BigInt(m[1] + m[2]); return v <= 9223372036854775807n && v >= -9223372036854775808n;   // LONG_MAX / LONG_MIN (LP64)
+}
 /** One schematic symbol as UpdateSymbolLinks and Append see it: its id, lib_id and (lib_name …) (m_schLibSymbolName). */
-export interface RelinkSymbol { id: string; libId: string; libName: string | null }
-export interface RelinkResult { id: string; libId: string; libName: string | null; key: string | null; def: N | null; changed: boolean }
+/** A symbol's m_part as LIB_SYMBOL::Compare sees it: its own name (m_name / m_libId, the name it was read or renamed
+ *  under) and its content. */
+export interface RelinkPart { ident: string; part: N }
+/** `part` (when given) is the symbol's m_part; otherwise the screen library's entry it is filed under. */
+export interface RelinkSymbol { id: string; libId: string; libName: string | null; part?: RelinkPart | null }
+export interface RelinkResult { id: string; libId: string; libName: string | null; key: string | null; def: N | null; changed: boolean; part: RelinkPart | null }
 /**
- * After LEGACY_RESCUER's PerformAction (SetLibId( LIB_ID( "", new name ) ) on every symbol of a renamed name) the GUI's
- * SCH_SCREENS::UpdateSymbolLinks( nullptr ) runs per screen: clearLibSymbols(), then every symbol of a legacy id (no
- * nickname, so !IsValid and no aLegacyLibs) is reported invalid and keeps its own m_part: KiCad 10 does not reach the
- * cache fallback here.  The closing Append( symbol ) puts each m_part back into the screen's library under
- * GetSchSymbolLibraryName() (the (lib_name …), else the new lib_id); a different definition already there takes a
- * matching "<item>_<n>" entry or a new one, and the symbol gets that (lib_name …).  `lib` is the screen's (lib_symbols)
- * before the rescue; the result is each symbol's link and the screen's library as KiCad rebuilds it.
+ * A valid lib id's library symbol as SCH_SCREEN::UpdateSymbolLinks gets it: libs->LoadSymbol( lib id ) (the library
+ * row's symbol, flattened), else, with a legacy library list whose last entry is the cache (legacyLibs->back()), the
+ * cache's FindSymbol( lib id with every ':' made '_' ); null when neither has it (the symbol keeps its own m_part).
  */
-export function legacyRelinkScreen(symbols: RelinkSymbol[], lib: Map<string, N>, renames: Map<string, string>): { symbols: RelinkResult[]; lib: Map<string, N> } {
+export type SymbolLinker = (libId: string) => RelinkPart | null;
+
+/**
+ * The symbol library table rescue's SymbolLinker: a lib id of the rescue library (`rescueNick`) is loaded from the
+ * library just written (`rescueText`, LoadSymbol of the saved file: the symbol flattened over its parents), any other
+ * from the library tables (`libSymbol`: the lookup's flattened symbol, null when its library or the symbol is not
+ * there); failing that, the project's legacy cache library when it is the last legacy library (`cacheFind`, null when
+ * there is none: GetLibraryCount() is 0, or the last library is no cache and wxCHECK2 skips the symbol), searched for
+ * the lib id with every ':' replaced by '_' (wxString::Replace replaces all).  Each id is loaded once (the same
+ * LIB_SYMBOL comes back for it on both passes).
+ */
+export function rescueSymbolLinker(rescueNick: string, rescueText: string, libSymbol: (libId: string) => N | null, cacheFind: ((name: string) => N | null) | null): SymbolLinker {
+  const loaded = new Map<string, RelinkPart | null>();
+  return (id) => {
+    if (loaded.has(id)) return loaded.get(id)!;
+    const { nick, item } = splitLibId(id);
+    let part: RelinkPart | null = null;
+    if (nick === rescueNick) { const flat = projectSymbol(rescueText, item); if (flat) { try { part = { ident: id, part: embedSymbol(id, flat) }; } catch { part = null; } } }
+    else { const n = libSymbol(id); if (n) part = { ident: id, part: n }; }
+    if (!part && cacheFind) { const n = cacheFind(id.replace(/:/g, "_")); if (n) part = { ident: str(n[1]), part: n }; }
+    loaded.set(id, part); return part;
+  };
+}
+
+/**
+ * SCH_SCREEN::UpdateSymbolLinks on one screen (eeschema/sch_screen.cpp), the symbols in the order the screen's tree
+ * gives them (Items().OfType( SCH_SYMBOL_T )): every symbol removed, clearLibSymbols(), then per symbol:
+ *   - m_libSymbols already holds GetSchSymbolLibraryName() (the (lib_name …), else the lib id, filed by an earlier
+ *     symbol of this loop): SetLibSymbol( copy of it );
+ *   - !GetLibId().IsValid() (no nickname or no item name; the GUI call passes no aLegacyLibs): the symbol keeps m_part;
+ *   - else `load` (LoadSymbol, then the cache fallback): found, it is Flatten()ed, inserted in m_libSymbols under
+ *     GetSchSymbolLibraryName() and made the symbol's m_part; not found, the symbol keeps m_part.
+ * Then the closing Append( symbol ) of each, in the same order, puts each m_part back into the screen's library under
+ * GetSchSymbolLibraryName(): a different definition already there takes a matching "<item>_<n>" entry
+ * (getLibSymbolNameMatches) or a new one, and the symbol gets that (lib_name …).  `renames` is PerformAction's
+ * SetLibId on the rescued symbols, done before.  `lib` is the screen's (lib_symbols …) before the call; without
+ * `load` no lib id is loaded (LEGACY_RESCUER: legacy ids are never valid).  The result is each symbol's link and the
+ * screen's library as KiCad rebuilds it.
+ */
+export function updateSymbolLinksScreen(symbols: RelinkSymbol[], lib: Map<string, N>, renames: Map<string, string>, load?: SymbolLinker): { symbols: RelinkResult[]; lib: Map<string, N> } {
   // an entry is the m_part copied in (new LIB_SYMBOL( *m_part )): its own m_name / m_libId (`ident`, the name it was
   // read under) and its content; LIB_SYMBOL::Compare with IDENTITY compares both, SaveSymbol writes it under the key
-  type Entry = { ident: string; part: N };
+  type Entry = RelinkPart;
   const body = (n: N): string => K().serialize(libSymbolAs(n, "\u0000"));
   const same = (a: Entry, b: Entry): boolean => a.ident === b.ident && body(a.part) === body(b.part);
   const map = new Map<string, Entry>(); const out: RelinkResult[] = [];
-  const sortedKeys = (): string[] => [...map.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));   // std::map< wxString, … > order
-  for (const s of symbols) {
-    const was = s.libName || s.libId, partNode = lib.get(was) || null;   // m_part: the screen's copy the symbol was linked to
-    const part: Entry | null = partNode ? { ident: str(partNode[1]), part: partNode } : null;
+  const sortedKeys = (): string[] => [...map.keys()].sort(wxStringCmp);   // std::map< wxString, … > order
+  // the link loop: each symbol's lib id after PerformAction and its m_part
+  const linked = symbols.map((s) => {
+    const was = s.libName || s.libId, partNode = s.part !== undefined ? (s.part ? s.part.part : null) : lib.get(was) || null;   // m_part: the screen's copy the symbol was linked to
+    let part: Entry | null = s.part !== undefined ? s.part : partNode ? { ident: str(partNode[1]), part: partNode } : null;
     const libId = renames.has(s.libId) ? renames.get(s.libId)! : s.libId;
+    const key = s.libName || libId, hit = map.get(key);
+    if (hit) part = hit;   // SetLibSymbol( new LIB_SYMBOL( *it->second ) )
+    else if (load) {
+      const { nick, item } = splitLibId(libId);
+      if (nick && item) { const tmp = load(libId); if (tmp) { map.set(key, tmp); part = tmp; } }   // m_libSymbols.insert( { name, Flatten() } ), SetLibSymbol
+    }
+    return { s, partNode, part, libId };
+  });
+  for (const l of linked) {
+    const { s, partNode, libId } = l; let part = l.part;
     let libName = s.libName; const key = libName || libId;
     let at: string | null = null;
     if (part) {
@@ -925,19 +993,160 @@ export function legacyRelinkScreen(symbols: RelinkSymbol[], lib: Map<string, N>,
         // symbol's part renamed to that entry's name (SetName: m_name and the lib id's item name)
         const item = splitLibId(libId).item, matches: string[] = [];
         if (map.has(libId)) matches.push(libId);
-        for (const k of sortedKeys()) if (k.startsWith(item + "_") && /^[+-]?\d+$/.test(k.slice(item.length + 1))) matches.push(k);
+        for (const k of sortedKeys()) if (k.startsWith(item + "_") && wxToLong(k.slice(item.length + 1))) matches.push(k);
         let newName = "";
         for (const m of matches) { const f = map.get(m)!; if (same(f, { ident: f.ident, part: part.part })) { newName = m; break; } }
         if (!newName) {
           let cnt = 1; while (map.has(`${item}_${cnt}`)) cnt++;
-          newName = `${item}_${cnt}`; map.set(newName, { ident: newName, part: part.part });   // SetLibId( LIB_ID( "", newName ) ), SetName( newName )
+          newName = `${item}_${cnt}`; part = { ident: newName, part: part.part }; map.set(newName, part);   // SetLibId( LIB_ID( "", newName ) ), SetName( newName ); the symbol's m_part is that copy (SetLibSymbol( Flatten() ))
         }
         libName = newName; at = newName;   // SetSchSymbolLibraryName( newName )
       }
     }
     const def = at ? libSymbolAs(map.get(at)!.part, at) : null;
-    out.push({ id: s.id, libId, libName, key: at, def, changed: libId !== s.libId || libName !== s.libName || (!!def && (!partNode || K().serialize(def) !== K().serialize(partNode))) });
+    out.push({ id: s.id, libId, libName, key: at, def, changed: libId !== s.libId || libName !== s.libName || (!!def && (!partNode || K().serialize(def) !== K().serialize(partNode))), part });
   }
   const written = new Map<string, N>(); for (const k of sortedKeys()) written.set(k, libSymbolAs(map.get(k)!.part, k));
   return { symbols: out, lib: written };
+}
+
+/**
+ * After LEGACY_RESCUER's PerformAction (SetLibId( LIB_ID( "", new name ) ) on every symbol of a renamed name) the GUI's
+ * SCH_SCREENS::UpdateSymbolLinks( nullptr ) runs per screen (updateSymbolLinksScreen): every symbol of a legacy id (no
+ * nickname, so !IsValid and no aLegacyLibs) is reported invalid and keeps its own m_part: KiCad 10 does not reach the
+ * cache fallback here; the closing Append files each m_part.
+ */
+export function legacyRelinkScreen(symbols: RelinkSymbol[], lib: Map<string, N>, renames: Map<string, string>): { symbols: RelinkResult[]; lib: Map<string, N> } {
+  return updateSymbolLinksScreen(symbols, lib, renames);
+}
+
+/**
+ * One screen's changes for the rescue's SCH_SCREENS::UpdateSymbolLinks calls: WriteRescueLibrary (LEGACY_RESCUER and
+ * SYMBOL_LIB_TABLE_RESCUER alike) runs it, then SCH_EDITOR_CONTROL::rescueProject (on demand) runs it again, so each
+ * screen is relinked twice, each pass in the order its tree then visits the symbols (screenTree: KiCad's R-tree from
+ * load, updateSymbolLinksPass), the second starting from what the first left (each symbol's lib_id, (lib_name …) and
+ * m_part).  `load` is the library lookup of the symbol library table rescue (none for LEGACY_RESCUER).  The result:
+ * each symbol whose link or copy changed (its lib_id, its (lib_name …), its copy filed in front), then the screen's
+ * library made exactly what the last Append filed (clearLibSymbols(): an entry no symbol is filed under any more, an
+ * old lib_id-named copy as much as a (lib_name …) one, is gone), as one LIB_SYMBOLS change.
+ */
+export function relinkChanges(doc: KDoc, renames: Map<string, string>, displayed = 1, load?: SymbolLinker, ctx: OpenContext = {}): { id: string; kind: string; typeName: string; sexpr: string }[] {
+  const { tree, of, cleaned } = screenTree(doc, displayed, ctx);
+  const read = (it: KItem): RelinkSymbol => { const ln = K().kid(it.node, "lib_name"); return { id: it.id, libId: String((K().kid(it.node, "lib_id") || [])[1] ?? ""), libName: ln ? String(ln[1]) : null }; };
+  const order1 = removeSymbolsPass(tree, of);
+  const first = updateSymbolLinksScreen(order1.map(read), doc.lib as Map<string, N>, renames, load);
+  const after = new Map(first.symbols.map((r) => [r.id, r]));
+  // each symbol Appended again with the m_part it was just linked to (its box with that library symbol)
+  const s = ctx.settings || DEFAULT_BOX_SETTINGS, ip = (doc as unknown as { instancePath?: string | null }).instancePath || rootPathOf(doc);
+  appendSymbolsPass(tree, of, order1, (it) => { const r = after.get(it.id); return r ? treeKey(it, s, { doc, stage: "final", path: ip, lib: r.part ? (r.part.part as SNode) : null }) : null; });
+  const order2 = removeSymbolsPass(tree, of);
+  const plan = updateSymbolLinksScreen(order2.map((it) => { const r = after.get(it.id)!; return { id: r.id, libId: r.libId, libName: r.libName, part: r.part }; }), first.lib, new Map(), load);
+  const planOf = new Map(plan.symbols.map((r) => [r.id, r]));
+  appendSymbolsPass(tree, of, order2, (it) => { const r = planOf.get(it.id); return r ? treeKey(it, s, { doc, stage: "final", path: ip, lib: r.part ? (r.part.part as SNode) : null }) : null; });
+  // rescueProject's RecalculateConnections( nullptr, GLOBAL_CLEANUP ): SCHEMATIC::CleanUp on every screen, its commit
+  // pushed.  The sheet is the open's (`cleaned`: what KiCad holds in memory, which this change writes, as the first
+  // change after the open saves it), cleaned again on the relinked tree.
+  const cleanedAgain = openCleanUp(cleaned, tree, of, Infinity, s);
+  const list: { id: string; kind: string; typeName: string; sexpr: string }[] = sheetChanges(doc, cleanedAgain) as unknown as { id: string; kind: string; typeName: string; sexpr: string }[];
+  for (const r of plan.symbols) {
+    const it = doc.items.get(r.id); if (!it) continue;
+    const was = read(it), wasDef = (doc.lib as Map<string, N>).get(was.libName || was.libId) || null;
+    if (r.libId === was.libId && r.libName === was.libName && (!r.def || (wasDef && K().serialize(r.def) === K().serialize(wasDef)))) continue;
+    const node = K().cloneNode(it.node) as N, lid = K().kid(node, "lib_id") as N | null;
+    if (lid) lid[1] = r.libId; else node.splice(1, 0, ["lib_id", r.libId]);
+    const ln = K().kid(node, "lib_name") as N | null;
+    if (r.libName === null) { if (ln) node.splice(node.indexOf(ln), 1); }
+    else if (ln) ln[1] = r.libName; else node.splice(node.indexOf(K().kid(node, "lib_id") as N), 0, ["lib_name", r.libName]);
+    list.push({ id: it.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: (r.def ? "(lib_symbols " + K().serialize(r.def) + ") " : "") + K().serialize(node) });
+  }
+  const was = doc.lib as Map<string, N>;
+  const sameLib = was.size === plan.lib.size && [...plan.lib].every(([k, n]) => was.has(k) && K().serialize(was.get(k)!) === K().serialize(n));
+  if (!sameLib) list.push(K().libSymbolsChange(plan.lib, K().serialize) as unknown as { id: string; kind: string; typeName: string; sexpr: string });
+  return list;
+}
+/** LEGACY_RESCUER's relink (relinkChanges without a library load). */
+export function legacyRelinkChanges(doc: KDoc, renames: Map<string, string>, displayed = 1, ctx: OpenContext = {}): { id: string; kind: string; typeName: string; sexpr: string }[] {
+  return relinkChanges(doc, renames, displayed, undefined, ctx);
+}
+
+/** The KICAD_T an item of the screen is (the parser's class for its keyword; a two-point polyline is read as a SCH_LINE). */
+export function schItemType(it: KItem): number | null {
+  switch (it.kind) {
+    case "symbol": return KICAD_T.SCH_SYMBOL_T;
+    case "wire": case "bus": return KICAD_T.SCH_LINE_T;
+    case "polyline": { const pts = K().kid(it.node, "pts"); return pts && K().kids(pts, "xy").length === 2 ? KICAD_T.SCH_LINE_T : KICAD_T.SCH_SHAPE_T; }
+    case "rectangle": case "circle": case "arc": case "bezier": case "ellipse": case "ellipse_arc": return KICAD_T.SCH_SHAPE_T;
+    case "junction": return KICAD_T.SCH_JUNCTION_T;
+    case "no_connect": return KICAD_T.SCH_NO_CONNECT_T;
+    case "bus_entry": return KICAD_T.SCH_BUS_WIRE_ENTRY_T;
+    case "label": return KICAD_T.SCH_LABEL_T;
+    case "global_label": return KICAD_T.SCH_GLOBAL_LABEL_T;
+    case "hierarchical_label": return KICAD_T.SCH_HIER_LABEL_T;
+    case "netclass_flag": case "directive_label": return KICAD_T.SCH_DIRECTIVE_LABEL_T;
+    case "text": return KICAD_T.SCH_TEXT_T;
+    case "text_box": return KICAD_T.SCH_TEXTBOX_T;
+    case "image": return KICAD_T.SCH_BITMAP_T;
+    case "table": return KICAD_T.SCH_TABLE_T;
+    case "rule_area": return KICAD_T.SCH_RULE_AREA_T;
+    case "sheet": return KICAD_T.SCH_SHEET_T;
+    case "group": return KICAD_T.SCH_GROUP_T;
+    default: return null;   // (net_chain …) is no SCH_ITEM of the screen
+  }
+}
+
+/**
+ * The tree key of an item: SCH_ITEM::GetBoundingBox() and GetPenWidth() in IU for the types sch-item-box.ts ports
+ * (itemTreeKey); any other item the canvas' extent of it in IU (100 nm), pen 0.  The tree's shape only depends on the
+ * boxes once a node splits (a screen of more than 16 items).
+ */
+const treeKey = (it: KItem, s: BoxSettings, kc: KeyContext = {}): { box: Box; pen: number } => {
+  const k = itemTreeKey(it, s, kc); if (k) return k;
+  const b = it.bbox; if (!b) return { box: [0, 0, 0, 0], pen: 0 };
+  const x = kiRound(b[0] * 10000), y = kiRound(b[1] * 10000);
+  return { box: [x, y, kiRound(b[2] * 10000) - x, kiRound(b[3] * 10000) - y], pen: 0 };
+};
+/** An item whose own text or a child's (a field, a sheet pin, a table cell) names a font: (font (face …)). */
+const hasFace = (n: unknown): boolean => Array.isArray(n) && (n[0] === "face" || n.some((c) => Array.isArray(c) && hasFace(c)));
+/** The root sheet's path ("/<root uuid>"): CurrentSheet() while OpenProjectFiles relinks the screens. */
+const rootPathOf = (doc: KDoc): string | null => {
+  const ip = (doc as unknown as { instancePath?: string | null }).instancePath;
+  if (ip) { const seg = ip.split("/").filter(Boolean)[0]; return seg ? "/" + seg : null; }
+  const u = (doc as unknown as { uuid?: string }).uuid; return u ? "/" + u : null;
+};
+/** The key of `it` at each stage of the open (ScreenEntry.key). */
+const stagedKey = (doc: KDoc, it: KItem, s: BoxSettings) => (stage: "parse" | "linked" | "open" | "final"): { box: Box; pen: number } => {
+  const ip = (doc as unknown as { instancePath?: string | null }).instancePath;
+  const path = stage === "open" ? rootPathOf(doc) : stage === "final" ? ip || rootPathOf(doc) : null;
+  return treeKey(it, s, { doc, stage, path });
+};
+
+/** How the project was opened, for a screen's tree: the root screen's file version (FixupJunctionsAfterImport runs
+ *  below SEXPR_SCHEMATIC_IMPLIED_JUNCTIONS_VERSION; the screen's own when not given) and the project's box settings. */
+export interface OpenContext { rootVersion?: number; settings?: BoxSettings }
+
+/** The screen's EE_RTREE as KiCad has it once the project is open (loadedScreenTree over the items in file order,
+ *  with the open's fixup and cleanup, openCleanUp). */
+export function screenTree(doc: KDoc, displayed = 1, ctx: OpenContext = {}): { tree: EERTree<KItem>; of: Map<KItem, ScreenEntry<KItem>>; cleaned: KDoc } {
+  const s = ctx.settings || DEFAULT_BOX_SETTINGS, entries: ScreenEntry<KItem>[] = [];
+  for (const it of doc.items.values()) { const type = schItemType(it); if (type !== null) entries.push({ item: it, type, box: [0, 0, 0, 0], pen: 0, key: stagedKey(doc, it, s), faced: hasFace(it.node) }); }
+  const version = ctx.rootVersion ?? Number((doc as unknown as { version?: number }).version || 0);
+  let cleaned = doc;
+  const r = loadedScreenTree(entries, displayed, (tree, of) => { cleaned = openCleanUp(doc, tree, of, version, s); });
+  return { tree: r.tree, of: r.of, cleaned };
+}
+
+/**
+ * What the open leaves in memory and KiCad writes with the next save (SCH_EDIT_FRAME::OpenProjectFiles:
+ * FixupJunctionsAfterImport below SEXPR_SCHEMATIC_IMPLIED_JUNCTIONS_VERSION, then RecalculateConnections( &dummy,
+ * GLOBAL_CLEANUP ), pushed with SKIP_UNDO | SKIP_SET_DIRTY: not on the undo list and the frame not marked modified, so
+ * the cleaned screens are only written once something else is changed; SaveProject then writes every screen), as the
+ * changes that make the sheet so.  Empty for a file KiCad wrote.
+ */
+export function openCleanupChanges(doc: KDoc, displayed = 1, ctx: OpenContext = {}): KChange[] {
+  return sheetChanges(doc, screenTree(doc, displayed, ctx).cleaned);
+}
+
+/** The screen's symbols in the order SCH_SCREEN::Items().OfType( SCH_SYMBOL_T ) visits them once the project is open. */
+export function screenSymbolOrder(doc: KDoc, displayed = 1, ctx: OpenContext = {}): KItem[] {
+  return screenTree(doc, displayed, ctx).tree.ofType(KICAD_T.SCH_SYMBOL_T);
 }

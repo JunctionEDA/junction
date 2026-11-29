@@ -160,7 +160,7 @@ test("PANEL_PTH_SIZE: IPC-2222B range, the recommended hole and the report", () 
   assert.deepEqual([C.fmtMm3(1.1 * IU), C.fmtMm3(0.25 * IU), C.fmtMm3(1234 * IU)], ["1.1", "0.25", "1.23e+03"]);
   const t = C.pthReportText(1, lead, 0.4 * IU, r, 1.1 * IU, 1.9 * IU);
   assert.ok(t.startsWith("Standard:                      IPC-2222B\n"), t); assert.ok(t.includes("Pad diameter:                  1.9 mm\n"), t);
-  assert.ok(src("domains", "pcb", "calculator", "index.ts").includes('{ label: "Footprint design", pages: [{ label: "Through-hole Size", build: pthSizePage }] }'));
+  assert.ok(src("domains", "pcb", "calculator", "index.ts").includes('{ label: "Footprint design", pages: [["Through-hole Size", pthSizePage]] }'));
 });
 
 // ---------------------------------------------------------------- the dialogs (source checks of the UI wiring)

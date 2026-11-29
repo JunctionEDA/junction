@@ -206,7 +206,8 @@ export function importSvg(text: string): ImportResult {
   const emit = (subs: { pts: V[]; closed: boolean }[], m: M6, st: Style): void => {
     if (!st.display || (!st.fill && !st.stroke)) return;
     const k = scaleOf(m);
-    const stroke: Stroke = st.stroke ? { width: st.strokeWidth * k, dash: dashStyle(st.dash, st.strokeWidth) } : NO_STROKE;
+    // NSVGshape::strokeWidth is a float, and MapLineWidth truncates what it is given
+    const stroke: Stroke = st.stroke ? { width: Math.fround(st.strokeWidth * k), dash: dashStyle(st.dash, st.strokeWidth) } : NO_STROKE;
     const filled = !!st.fill && st.fillOpacity > 0;
     for (const sp of subs) {
       const pts = sp.pts.map((p) => apply(m, p));
@@ -456,15 +457,18 @@ export type Prim =
   | { t: "poly"; pts: V[]; width: number; dash: Stroke["dash"]; filled: boolean; layer: string }
   | { t: "bezier"; a: V; c1: V; c2: V; b: V; width: number; dash: Stroke["dash"]; layer: string };
 /**
- * GRAPHICS_IMPORTER_BUFFER::ImportTo through an editor's importer: MapCoordinate (scale, then the offset, rounded to
- * the editor's internal unit `iu` in mm), MapLineWidth (the mean scale; a width of 0 or less takes `lineWidth`), and
+ * GRAPHICS_IMPORTER_BUFFER::ImportTo through an editor's importer: MapCoordinate (scale, then the offset, then KiROUND
+ * in the editor's internal unit `iu` in mm), MapLineWidth (the mean scale, truncated to the unit; a width of 0 or less
+ * takes `lineWidth`), and
  * `noStroke` for the width an unstroked shape gets (pcbnew 0, eeschema -1).
  */
-export function toPrims(shapes: Imported[], o: { scale: [number, number]; offset: V; lineWidth: number; iu: number; noStroke: number; layerOk?: (layer: string) => boolean }): Prim[] {
-  const q = (v: number): number => Math.round(v / o.iu) * o.iu;
-  const mapP = (p: V): V => [+(q(p[0] * o.scale[0] + o.offset[0])).toFixed(6), +(q(p[1] * o.scale[1] + o.offset[1])).toFixed(6)];
-  const k = (Math.abs(o.scale[0]) + Math.abs(o.scale[1])) / 2;
-  const width = (s: Stroke): number => (s.width === -1 ? o.noStroke : +(q((s.width <= 0 ? o.lineWidth : s.width) * k)).toFixed(6));
+export function toPrims(shapes: Imported[], o: { scale: [number, number]; offset: V; lineWidth: number; iu: number; noStroke: number; absScale?: boolean; layerOk?: (layer: string) => boolean }): Prim[] {
+  // GetMillimeterToIuFactor; KiROUND rounds halves away from zero
+  const f = Math.round(1 / o.iu), kiround = (v: number): number => (v < 0 ? -Math.round(-v) : Math.round(v));
+  const mapP = (p: V): V => [+(kiround((p[0] * o.scale[0] + o.offset[0]) * f) / f).toFixed(6), +(kiround((p[1] * o.scale[1] + o.offset[1]) * f) / f).toFixed(6)];
+  // MapLineWidth: int( width * ( ImportScalingFactor().x + .y ) * 0.5 ), truncated; eeschema's takes the factors' magnitudes
+  const k = o.absScale ? (Math.abs(o.scale[0] * f) + Math.abs(o.scale[1] * f)) * 0.5 : (o.scale[0] * f + o.scale[1] * f) * 0.5;
+  const width = (s: Stroke): number => (s.width === -1 ? o.noStroke : +(Math.trunc((s.width <= 0 ? o.lineWidth : s.width) * k) / f).toFixed(6));
   const out: Prim[] = [];
   for (const s of shapes) {
     if (o.layerOk && !o.layerOk(s.layer)) continue;
@@ -480,15 +484,5 @@ export function toPrims(shapes: Imported[], o: { scale: [number, number]; offset
     }
   }
   return out;
-}
-/** ConnectBoardShapes in its simplest form: open ends closer than the tolerance are moved onto each other. */
-export function fixDiscontinuities(prims: Prim[], tol: number): void {
-  type End = { p: V };
-  const ends: End[] = [];
-  for (const s of prims) if (s.t === "segment" || s.t === "arc" || s.t === "bezier") { ends.push({ p: s.a }, { p: s.b }); }
-  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
-    const a = ends[i].p, b = ends[j].p, d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-    if (d > 0 && d <= tol) { const m: V = [+((a[0] + b[0]) / 2).toFixed(6), +((a[1] + b[1]) / 2).toFixed(6)]; a[0] = b[0] = m[0]; a[1] = b[1] = m[1]; }
-  }
 }
 export const importerFor = (name: string): "svg" | "dxf" | null => { const e = name.toLowerCase().split(".").pop(); return e === "svg" ? "svg" : e === "dxf" ? "dxf" : null; };

@@ -49,7 +49,7 @@ test("sheetPinAt: a left-edge pin reads rightwards into the sheet, a right-edge 
 // ---------------------------------------------------------------- simulator logic
 const SL = load(["sim", "sim-logic.ts"]);
 test("SPICE_VALUE: parse with SPICE prefixes, ToSpiceString normalised", () => {
-  assert.equal(SL.parseSpiceValue("10u"), 10e-6); assert.equal(SL.parseSpiceValue("1Meg"), 1e6); assert.equal(SL.parseSpiceValue("2.2k"), 2200);
+  assert.equal(SL.parseSpiceValue("10u"), 10 * Math.pow(10, -6), "ToDouble is m_base × pow( 10, prefix )"); assert.equal(SL.parseSpiceValue("1Meg"), 1e6); assert.equal(SL.parseSpiceValue("2.2k"), 2200);
   assert.equal(SL.parseSpiceValue("5m"), 5e-3); assert.ok(Number.isNaN(SL.parseSpiceValue("abc")));
   assert.equal(SL.toSpiceString(1e-6), "1u"); assert.equal(SL.toSpiceString(4700), "4.7k"); assert.equal(SL.toSpiceString(1e7), "10Meg"); assert.equal(SL.toSpiceString(0.25), "250m");
   assert.equal(SL.spiceText("1000"), "1k");
@@ -62,16 +62,17 @@ test("SPICE_VALUE::ToString with a format: auto range, fixed range, degrees", ()
   assert.equal(SL.formatToString(SL.updateUnits({ precision: 4, range: "~V" }, "s")), "4~s");
 });
 test("DIALOG_SIM_COMMAND: .tran with optional fields, uic defaulting the max step", () => {
-  assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: false }), ".tran 1u 1m");
+  assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: false }), ".tran 1u 1m ", "\".tran %s %s %s\" with no optionals ends in a space");
   assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: true }), ".tran 1u 1m 0 1u uic");
-  assert.equal(SL.tranCommand({ step: "10u", final: "1m", initial: "0.1m", maxStep: "5u", uic: false }), ".tran 10u 1m 100u 5u");
+  assert.equal(SL.tranCommand({ step: "10u", final: "1m", initial: "0.1m", maxStep: "5u", uic: false }), ".tran 10u 1m 100u 5u ");
 });
 test("DIALOG_SIM_COMMAND: .ac / .dc / .noise / .pz / fft and their errors", () => {
   assert.equal(SL.acCommand({ scale: "dec", points: "10", fStart: "1", fStop: "1Meg" }), ".ac dec 10 1 1Meg");
   assert.equal(SL.dcCommand({ src1: { type: "V", source: "V1", start: "0", stop: "5", incr: "0.1" }, src2: null }), ".dc V1 0 5 100m");
   assert.deepEqual(SL.dcCommand({ src1: { type: "V", source: "V1", start: "0", stop: "5", incr: "1" }, src2: { type: "V", source: "V1", start: "0", stop: "1", incr: "1" } }), { error: "Source 1 and Source 2 must be different." });
   assert.deepEqual(SL.dcCommand({ src1: { type: "V", source: "", start: "0", stop: "5", incr: "1" }, src2: null }), { error: "A DC source must be specified." });
-  assert.equal(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "1", fStop: "1k", saveAll: false }), ".noise v(/out) V1 dec 10 1 1k");
+  assert.equal(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "1", fStop: "1k", saveAll: false }), ".noise v(/out) V1 dec 10 1 1k ");
+  assert.equal(SL.spCommand({ scale: "dec", points: "10", fStart: "1", fStop: "1k", noise: false }), ".sp dec 10 1 1k 1", "m_spDoNoise ? \"1\" : \"\" tests the pointer");
   assert.deepEqual(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "", fStop: "1k", saveAll: false }), { error: "A frequency range must be specified." });
   assert.equal(SL.pzCommand({ input: "in", inputRef: "0", output: "out", outputRef: "0", func: "vol", find: "pz" }), ".pz in 0 out 0 vol pz");
   assert.equal(SL.fftCommand({ signals: ["V(a)", "V(b)"], linearize: true }), "linearize V(a) V(b)\nfft V(a) V(b)");
@@ -279,12 +280,22 @@ test("embedded files: the root sheet's list and font flag", () => {
 
 // ---------------------------------------------------------------- Symbol Library Browser
 const SV = load(["symview", "logic.ts"]);
-test("symbol viewer: filters need every token, stepping stops at the ends", () => {
-  assert.equal(SV.tokensMatch("op dual", "LM358 dual opamp"), true); assert.equal(SV.tokensMatch("op quad", "LM358 dual opamp"), false);
-  assert.equal(SV.tokensMatch("  ", "x"), true);
-  assert.equal(SV.symbolSearchText({ name: "R", keywords: "res", description: "Resistor", source: "official" }), "R res Resistor");
+test("symbol viewer: filters need every token (ReCreateLibList / ReCreateSymbolList), stepping stops at the ends", () => {
+  const it = { name: "LM358", keywords: "dual opamp", description: "Dual operational amplifier", units: 3, source: "official" };
+  assert.equal(SV.symbolPassesFilter("op dual", it, "Amplifier_Operational"), true); assert.equal(SV.symbolPassesFilter("op quad", it, "Amplifier_Operational"), false);
+  assert.equal(SV.symbolPassesFilter("  ", it), true);
+  // LIB_SYMBOL::GetSearchTerms holds the library nickname and the relational units term
+  assert.equal(SV.symbolPassesFilter("amplifier_op", it, "Amplifier_Operational"), true); assert.equal(SV.symbolPassesFilter("units>2", it, "X"), true);
+  assert.equal(SV.symbolPassesFilter("units>3", it, "X"), false);
+  // a numeric term also matches the pin count
+  assert.equal(SV.symbolPassesFilter("8", { ...it, pins: 8 }, "X"), true); assert.equal(SV.symbolPassesFilter("9", { ...it, pins: 8 }, "X"), false);
+  // the library filter: every term's combined matcher (substring, wildcard, regex) on the lower-cased nickname
+  assert.equal(SV.libPassesFilter("dev", "Device"), true); assert.equal(SV.libPassesFilter("d*ce", "Device"), true);
+  assert.equal(SV.libPassesFilter("dev conn", "Device"), false); assert.equal(SV.libPassesFilter("", "Device"), true);
+  // StrNumCmp( IGNORE_CASE ) order
+  assert.deepEqual(SV.sortSymbols([{ name: "R10" }, { name: "r2" }, { name: "C1" }]).map((x) => x.name), ["C1", "r2", "R10"]);
   assert.equal(SV.stepSymbol(["a", "b", "c"], "b", 1), "c"); assert.equal(SV.stepSymbol(["a", "b", "c"], "c", 1), "c");
-  assert.equal(SV.stepSymbol(["a", "b", "c"], "a", -1), "a"); assert.equal(SV.stepSymbol(["a", "b"], "zz", 1), "a");
+  assert.equal(SV.stepSymbol(["a", "b", "c"], "a", -1), "a"); assert.equal(SV.stepSymbol(["a", "b"], "zz", 1), "zz");
 });
 
 module.exports = { test, load, K };
@@ -421,6 +432,10 @@ test("compareSymbols: LIB_SYMBOL::Compare's report with the parity settings", ()
   const flags = K.parse(LIB.replace("(on_board yes)", "(on_board no)").replace('"R res resistor"', '"R"'));
   assert.deepStrictEqual(D.compareSymbols(flags, lib, parity, inst("R")), ["Symbol keywords differ.", "Exclude from board settings differ."]);
   assert.deepStrictEqual(D.compareSymbols(flags, lib, { exclude_from_board_flags: false }, inst("R")), ["Symbol keywords differ."]);
+  // a pin's hidden flag counts only under compare_symbols.pin_name_number_visibilities (PIN_COMPARISON_VIEW::Compare)
+  const hid = K.parse(LIB.replace("(at 0 -3.81 90) (length 1.27)", "(at 0 -3.81 90) (length 1.27) (hide yes)"));
+  assert.deepStrictEqual(D.compareSymbols(hid, lib, parity, inst("R")), []);
+  assert.deepStrictEqual(D.compareSymbols(hid, lib, { pin_name_number_visibilities: true }, inst("R")), ["Pin 2 differs: Hidden pin 2 [Passive, Line]; Pin 2 [Passive, Line]"]);
   // the diff's schematic side: unrotated at the origin, fields moved with it
   const o = D.instanceAtOrigin(K.parse(`(symbol (lib_id "Device:R") (at 100 50 90) (mirror x) (property "Value" "R" (at 103 50 0)))`));
   assert.strictEqual(K.serialize(o).replace(/\s+/g, " "), '(symbol (lib_id "Device:R") (at 0 0 0) (property "Value" "R" (at 3 0 0)))');

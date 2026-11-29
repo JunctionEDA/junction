@@ -66,7 +66,8 @@ test("annular width slow path: trapezoid, custom and offset pads measured to the
   assert.equal(w[1], null, "a custom outline comes from the plotter, which drc() hands in");
   assert.equal(w[2], 0, "the hole 1.5 off a 2 mm square is outside the copper");
   const m = P.drc(doc, P.designSettings({ board: { design_settings: { rules: { min_via_annular_width: 0.15 } } } }), { unconnected: false }).filter((x) => x.code === "annular_width");
-  assert.deepEqual(m.map((x) => x.text), ["Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0953 mm)", "Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0000 mm)"],
+  // the anchor disc is TransformCircleToPolygon( ERROR_INSIDE ): 24 sides for 0.6 mm at 0.005 mm, 0.6 cos(pi / 24) - 0.5
+  assert.deepEqual(m.map((x) => x.text), ["Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0949 mm)", "Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0000 mm)"],
     "the custom pad's disc anchor (1.2 mm, 1 mm hole) is the narrowest part of its merged outline");
 });
 

@@ -107,7 +107,8 @@ test("silkscreen: text as strokes, cleared where the mask is open when asked", a
 });
 
 test("a part that is not populated is outlined and crossed out on its Fab layer", async () => {
-  const k = await F.buildPackage(ctx, { preset: "kicad" }); const fab = file(k, /F_Fab/), L = lines(fab);
+  // the KiCad preset plots PCB_PLOT_PARAMS' default layers, which have no Fab layer: plot F.Fab with the defaults
+  const fab = F.plotGerbers(ctx, { layers: ["F.Fab"] }).files[0], L = lines(fab);
   assert(!L.includes("G36*"), "its filled body is drawn as an outline");
   // the diagonals of C1's courtyard (108.5, 69.25) to (111.5, 70.75)
   const a = L.indexOf("X108500000Y-69250000D02*"), b = L.indexOf("X111500000Y-69250000D02*");
@@ -140,9 +141,13 @@ test("placement: JLCPCB's CPL columns, bottom rotation and package corrections; 
 });
 
 test("placement and BOM as KiCad writes them, and in PCBWay's templates", async () => {
-  const k = await F.buildPackage(ctx, { preset: "kicad" }); const pos = lines(file(k, /all-pos/));
-  assert.strictEqual(pos[0], "Ref,Val,Package,PosX,PosY,Rot,Side");
-  assert(pos.includes('"U1","NE555","SOIC-8_3.9x4.9mm_P1.27mm",130.000000,-60.000000,180.000000,bottom'));
+  // DIALOG_GEN_FOOTPRINT_POSITION's defaults: ASCII, one file per side, mm
+  const k = await F.buildPackage(ctx, { preset: "kicad" });
+  assert.deepStrictEqual(k.files.filter((f) => f.kind === "placement").map((f) => f.name), ["t-top.pos", "t-bottom.pos"]);
+  const pos = lines(file(k, /-bottom\.pos$/));
+  assert(/^### Footprint positions - created on \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d ###$/.test(pos[0]), pos[0]);
+  assert(/^### Printed by KiCad version \S+$/.test(pos[1]) && pos[2] === "## Unit = mm, Angle = deg." && pos[3] === "## Side : bottom", pos.slice(0, 4).join("|"));
+  assert(pos.some((l) => /^U1 +NE555 +SOIC-8_3\.9x4\.9mm_P1\.27mm +130\.0000 +-60\.0000 +180\.0000 +bottom$/.test(l)), pos.join("\n"));
   assert(lines(file(k, /bom/)).includes('"R1,R2","10k","R_0603_1608Metric","2",""'));
   const w = await F.buildPackage(ctx, { preset: "pcbway" });
   assert(lines(file(w, /centroid/)).includes("U1,SOIC-8_3.9x4.9mm_P1.27mm,30.0000mm,20.0000mm,B,180.0000,NE555"));

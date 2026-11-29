@@ -16,6 +16,9 @@ import { schVariantNames } from "../dialogs/sch-variants";
 import { zip } from "../fab/zip";
 import { KICAD_BASE_VERSION } from "../canvas/version";
 import * as SP from "../sim/spice-netlist";
+import { runKibisDeck } from "../sim/kibis-run";
+import { NGSPICE_URL } from "../sim/ngspice-url";
+import { openWorker } from "../plugins/spice";
 import { builtinLibrary } from "../sim/builtin-libs";
 import * as NF from "../sim/netlist-formats";
 import * as S from "../dialogs/sim-model-logic";
@@ -91,7 +94,14 @@ export async function projectSpiceNetlist(options: number, report: (m: string, s
     }
     libs.set(p, text === null ? null : S.isIbisPath(p) ? S.parseIbisLibrary(text, p) : S.parseSpiceLibrary(text));
   }
-  return SP.spiceNetlist({ symbols, texts, options, library: (p) => libs.get(p) || null, report, subckt: model ? { name: projectName(), ports } : undefined, items });
+  return SP.spiceNetlistRunningKibis({ symbols, texts, options, library: (p) => libs.get(p) || null, report, subckt: model ? { name: projectName(), ports } : undefined, items }, kibisDeck);
+}
+/** KIBIS_PIN::getKuKdFromFile's ngspice: one of its own for each deck, ended with it (the deck quits it). */
+async function kibisDeck(deck: string): Promise<string | null> {
+  let session: Awaited<ReturnType<typeof openWorker>> | null = null;
+  try { session = await openWorker(NGSPICE_URL); return await runKibisDeck(session, deck); }
+  catch (e) { console.warn(e); return null; }
+  finally { if (session) session.close(); }
 }
 
 /**

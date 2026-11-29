@@ -49,7 +49,8 @@ export function parseIbis(text: string): IbisFile {
         comp = { name: arg, manufacturer: "", pins: [], series: [] }; out.components.push(comp); model = null; selector = null; section = "other"; continue;
       }
       if (k === "model_selector") {
-        selector = []; out.selectors.set(words(arg)[0] || "", selector); model = null; comp = null; section = "selector"; continue;
+        // KIBIS_PIN: the first [Model Selector] of a name is the one a pin takes
+        selector = []; const sn = words(arg)[0] || ""; if (!out.selectors.has(sn)) out.selectors.set(sn, selector); model = null; comp = null; section = "selector"; continue;
       }
       if (k === "model") {
         model = { name: words(arg)[0] || "", type: "" }; out.models.push(model); comp = null; selector = null; section = "model"; continue;
@@ -91,7 +92,7 @@ export function parseIbis(text: string): IbisFile {
   // KIBIS_PIN: the models of a pin are the [Model Selector] of its model name, else that model; only those defined
   for (const c of out.components) for (const p of c.pins) {
     const list = out.selectors.get(p.modelName) || [p.modelName];
-    for (const n of list) if (out.models.some((m) => m.name === n)) p.models.push(n);
+    for (const n of list) for (const m of out.models) if (m.name === n) p.models.push(n);
   }
   for (const d of diffPairs) {
     const a = d.comp.pins.find((p) => p.number === d.a), b = d.comp.pins.find((p) => p.number === d.b);
@@ -100,9 +101,13 @@ export function parseIbis(text: string): IbisFile {
   return out;
 }
 
-/** KIBIS_PIN::SeriesPartner: the other pin of the pin's [Series Pin Mapping] row. */
+/** KIBIS_PIN::SeriesPartner: the other pin of the pin's first [Series Pin Mapping] row, when the component has that
+ *  pin (GetPin), else none. */
 export function seriesPartner(c: IbisComponent, pin: string): string {
-  for (const s of c.series) { if (s.pin1 === pin) return s.pin2; if (s.pin2 === pin) return s.pin1; }
+  for (const s of c.series) {
+    const other = s.pin1 === pin ? s.pin2 : s.pin2 === pin ? s.pin1 : null; if (other === null) continue;
+    return c.pins.some((p) => p.number === other) ? other : "";
+  }
   return "";
 }
 /** IBIS_MODEL_TYPE::SERIES / SERIES_SWITCH. */

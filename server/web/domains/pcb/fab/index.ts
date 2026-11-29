@@ -20,7 +20,8 @@ import { type FabPreset, PRESETS, presetById, jlcPlacement } from "./presets";
 import { primPolys } from "./poly";
 import { type Prim, type Pt } from "./prims";
 import { outlineText } from "./outline-font";
-import { type ZipEntry, crc32, gzip, tar, zip } from "./zip";
+import { loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex } from "./freetype";
+import { type ZipEntry, archiveSources, crc32, gzip, tar, zip } from "./zip";
 import { drillJob, drillReport, markerParts } from "./drilljob";
 import { pnpFileName, pnpGerber } from "./pnp";
 import { plotBoard, pluginPlot, plotFileName, outputPath } from "./plotjob";
@@ -35,8 +36,8 @@ import { boardPage } from "./pageplot";
 import { type FillProgress, type FillRules, type ZoneFillResult, ZoneFiller, filledZoneNode, polyArea, storedFill, zoneDefaultOffsets } from "./zonefill";
 
 import { statAreas } from "./stats";
-import { meshVrml, vrmlModels, writeVrml, type VrmlOptions } from "./vrml";
-import { type OdbResult, legalEntityName, writeOdb } from "./odb";
+import { meshVrml, vrmlModels, writeVrml, type VrmlOptions, type VrmlStackItem } from "./vrml";
+import { type OdbLayerOverride, type OdbMatrixRow, type OdbResult, legalEntityName, odbDefaultSections, odbJobSections, odbPreviewReferenceName, odbSectionKeyForSelection, odbVariantNames, overridableLayerTypes, sectionSetFromKey, writeOdb } from "./odb";
 import { cmpFile, d356, footprintReport, legacyBom } from "./reports";
 import { writeHyperlynx } from "./hyperlynx";
 import { type Ipc2581Options, type Ipc2581Result, MODES as IPC_MODES, SECTION_KEYS as IPC_SECTION_KEYS, optionalSections as ipcOptionalSections, recommendedSections as ipcRecommendedSections, requiredSections as ipcRequiredSections, resolveSections as ipcResolveSections, writeIpc2581 } from "./ipc2581";
@@ -224,7 +225,13 @@ export async function buildPackage(ctx: FabContext, o: PackageOptions = {}): Pro
   const lines = bom(m, { excludeDnp });
   const origin: Pt = useAux ? m.settings.auxOrigin : [0, 0];
   if (o.includeBom !== false && lines.length) files.push({ name: preset.gerberArchive ? preset.bomName : `${name}-${preset.bomName}`, data: preset.bomCsv(lines, m), kind: "bom", note: `${lines.length} line${lines.length === 1 ? "" : "s"}` });
-  if (o.includePlacement !== false && rows.length) files.push({ name: preset.gerberArchive ? preset.placementName : `${name}-${preset.placementName}`, data: preset.placementCsv(rows, m, origin), kind: "placement", note: `${rows.length} part${rows.length === 1 ? "" : "s"}` });
+  if (o.includePlacement !== false && rows.length) {
+    if (preset.placementFiles) {
+      const d0 = ctx.date || new Date(); const p2 = (n: number): string => String(n).padStart(2, "0");
+      const local = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}T${p2(d0.getHours())}:${p2(d0.getMinutes())}:${p2(d0.getSeconds())}`;
+      for (const f of preset.placementFiles(rows, name, local, kicadVersion(ctx.doc))) files.push({ name: f.name, data: f.data, kind: "placement", note: `${f.data.split("\n").filter((l) => l && !l.startsWith("#")).length} part(s)` });
+    } else files.push({ name: preset.gerberArchive ? preset.placementName : `${name}-${preset.placementName}`, data: preset.placementCsv(rows, m, origin), kind: "placement", note: `${rows.length} part${rows.length === 1 ? "" : "s"}` });
+  }
 
   // checks a fabricator's form would bounce
   const holes = boardHoles(m);
@@ -275,15 +282,61 @@ export function fillZones(ctx: FabContext, rules: FillRules, ids: string[] | nul
   return new ZoneFiller(modelOf(ctx), rules.hatchOffsets ? rules : { ...rules, hatchOffsets: zoneDefaultOffsets(setupNode(ctx.setup)) }).fill(ids, prog);
 }
 
+/**
+ * The stackup EXPORTER_PCB_VRML reads its colours from: the board's own, or BOARD_STACKUP::BuildDefaultStackupList's
+ * (silk screen and solder mask of the enabled layers, one dielectric between each copper pair and at least one), each
+ * item's colour "Not specified" unless the file names one.
+ */
+function vrmlStack(ctx: FabContext): { stackup: VrmlStackItem[]; finish: string } {
+  const setup = setupNode(ctx.setup); const rows = stackupRows(setup as unknown as SNode | null);
+  const kindOf = (layer: string, dielectric: boolean): VrmlStackItem["kind"] => (dielectric ? "dielectric" : /^[FB]\.SilkS$/.test(layer) ? "silk" : /^[FB]\.Mask$/.test(layer) ? "mask" : "other");
+  const ns = (c: string): string => c || "Not specified";
+  let stackup: VrmlStackItem[];
+  if (rows.length) stackup = rows.filter((r) => !r.sub).map((r) => ({ kind: kindOf(r.layer, r.id !== ""), layer: r.layer, color: ns(r.color) }));
+  else {
+    const m = modelOf(ctx); const has = (l: string): boolean => m.doc.layers.has(l);
+    stackup = [];
+    for (const l of ["F.SilkS", "F.Mask"]) if (has(l)) stackup.push({ kind: kindOf(l, false), layer: l, color: "Not specified" });
+    for (let i = 0; i < Math.max(1, m.copper.length - 1); i++) stackup.push({ kind: "dielectric", layer: "", color: "Not specified" });
+    for (const l of ["B.Mask", "B.SilkS"]) if (has(l)) stackup.push({ kind: kindOf(l, false), layer: l, color: "Not specified" });
+  }
+  return { stackup, finish: boardFinish(setup as unknown as SNode | null).copperFinish || "None" };
+}
+
 /** The board as an ODB++ job (PCB_IO_ODBPP): text files by their path under the job folder. */
-export function odb(ctx: FabContext, o: { inch?: boolean; precision?: number; origin?: "absolute" | "aux" | "grid"; productName?: string } = {}): OdbResult {
-  return writeOdb(modelOf(ctx), setupNode(ctx.setup), { inch: !!o.inch, precision: o.precision, origin: o.origin, productModelName: o.productName ? legalEntityName(o.productName) : "", layers: plottableLayers(ctx.doc), nameOf: (l) => layerDisplayName(ctx.doc, l), version: kicadVersion(ctx.doc), date: ctx.date || new Date() });
+export interface OdbJobOptions {
+  inch?: boolean; precision?: number; origin?: "absolute" | "aux" | "grid";
+  /** the product name as typed (GenLegalEntityName makes the PRODUCT_MODEL_NAME of it) */
+  productName?: string;
+  /** odbJobOptions: the data set's sections, or those of the Customize... key; null writes every section */
+  sections?: Set<string> | null;
+  boardMetadata?: boolean; anonymizeNets?: boolean; mpnField?: string; layerOverrides?: OdbLayerOverride[];
+}
+/** BOARD::GetVariantNames: the board's variants in the order its file holds them. */
+export function boardVariantList(ctx: FabContext): string[] {
+  const d = ctx.doc as unknown as { boardSetup?: { variants?: Node | null }; variantsNode?: Node | null };
+  const vs = (d.boardSetup && d.boardSetup.variants) || d.variantsNode || (typeof ctx.setup === "string" ? (boardHeader(ctx.setup).variants as Node | null) || null : null); const out: string[] = [];
+  for (const v of (vs ? vs.slice(1) : []) as unknown[]) if (Array.isArray(v) && v[0] === "variant") { const nm = (v as Node[]).find((x) => Array.isArray(x) && x[0] === "name") as Node | undefined; const s = nm ? String(nm[1]) : ""; if (s && !out.includes(s)) out.push(s); }
+  return out;
+}
+const odbOptions = (ctx: FabContext, o: OdbJobOptions) => ({ inch: !!o.inch, precision: o.precision, origin: o.origin, productModelName: o.productName ? legalEntityName(o.productName) : "",
+  sections: o.sections || null, boardMetadata: o.boardMetadata !== false, anonymizeNets: !!o.anonymizeNets, mpnField: o.mpnField || "", layerOverrides: o.layerOverrides || [],
+  variantNames: boardVariantList(ctx), variant: ctx.variant && ctx.variant.toLowerCase() !== DEFAULT_VARIANT.toLowerCase() ? ctx.variant : "",
+  layers: plottableLayers(ctx.doc), nameOf: (l: string) => layerDisplayName(ctx.doc, l), version: kicadVersion(ctx.doc), date: ctx.date || new Date() });
+/** The board as an ODB++ job (PCB_IO_ODBPP::Export over ODB_EXPORT_OPTIONS). */
+export function odb(ctx: FabContext, o: OdbJobOptions = {}): OdbResult {
+  return writeOdb(modelOf(ctx), setupNode(ctx.setup), odbOptions(ctx, o));
+}
+/** PreviewOdbMatrix: the matrix rows of the job, the layer overrides left out (the Layers grid shows its own). */
+export function odbMatrix(ctx: FabContext, o: OdbJobOptions = {}): OdbMatrixRow[] {
+  return writeOdb(modelOf(ctx), setupNode(ctx.setup), { ...odbOptions(ctx, { ...o, layerOverrides: [] }), matrixOnly: true }).matrix || [];
 }
 
 /** The board as an IPC-2581 file (PCB_IO_IPC2581). */
 export function ipc2581(ctx: FabContext, o: Omit<Ipc2581Options, "layers" | "nameOf" | "boardName" | "version" | "date">): Ipc2581Result {
   return writeIpc2581(modelOf(ctx), setupNode(ctx.setup), { ...o, layers: plottableLayers(ctx.doc), nameOf: (l) => layerDisplayName(ctx.doc, l), boardName: projectNameOf(ctx), version: kicadVersion(ctx.doc), date: ctx.date || new Date() });
 }
+export const odbSections = { legalEntityName, defaults: odbDefaultSections, jobSections: odbJobSections, keyForSelection: odbSectionKeyForSelection, fromKey: sectionSetFromKey, overridableTypes: overridableLayerTypes, referenceName: odbPreviewReferenceName, variantNames: odbVariantNames };
 export const ipc2581Sections = { MODES: IPC_MODES, KEYS: IPC_SECTION_KEYS, optional: ipcOptionalSections, required: ipcRequiredSections, recommended: ipcRecommendedSections, resolve: ipcResolveSections };
 
 /** File > Export > Footprint Association (.cmp) File, File > Fabrication Outputs > IPC-D-356, Footprint Report and legacy BOM. */
@@ -301,9 +354,11 @@ export function assemblyPdf(ctx: FabContext, o: AssemblyOptions = {}): Uint8Arra
   const specs = boardSpecs(ctx); const m = modelOf(ctx);
   return writePdf(assemblyDocument(m, { copperLayers: m.copper.length, thickness: specs.thickness, finish: specs.finish, title: (ctx.doc.titleBlock && ctx.doc.titleBlock.title) || ctx.projectName, ...o }));
 }
-export const api = { assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), o, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
-  jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, writeGerber, primPolys };
+export const api = { assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
+  jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, archiveSources, legalEntityName, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };
 // the canvas stores a text's outlines with it when it writes the item (canvas/export.ts ensureRenderCaches)
 { const C = (globalThis as unknown as { KiCadCanvas?: { setRenderCacheWriter?(fn: typeof renderCacheFor): void } }).KiCadCanvas; if (C && C.setRenderCacheWriter) C.setRenderCacheWriter(renderCacheFor); }
 (globalThis as unknown as { KiCadFab: KiCadFabApi }).KiCadFab = Object.assign((globalThis as unknown as { KiCadFab?: KiCadFabApi }).KiCadFab || {}, api);
+// FreeType for the outline fonts' hinting (fab/freetype.ts): fetched as soon as the writers are, in a page
+if (typeof document !== "undefined") void preloadHinter();

@@ -109,6 +109,28 @@ export const hasActiveConstruction = () => !!CM.persistent || CM.temporary.lengt
 let REF_ONLY: Pt[] = [];
 export function setReferenceOnlyPoints(p: Pt[]) { REF_ONLY = p.map((q) => [q[0], q[1]] as Pt); }
 export const isReferenceOnly = (p: Pt) => REF_ONLY.some((q) => Math.abs(q[0] - p[0]) < 1e-9 && Math.abs(q[1] - p[1]) < 1e-9);
+/**
+ * SNAP_MANAGER::SetDimensionBrackets: the equal-gap spans of the accepted snap (CollectEqualSpacing's
+ * DIMENSION_BRACKET guides), drawn by CONSTRUCTION_GEOM::ViewDraw as brackets with end ticks.
+ */
+let BRACKETS: [Pt, Pt][] = [];
+export function setDimensionBrackets(b: [Pt, Pt][]) {
+  const same = b.length === BRACKETS.length && b.every((s, i) => s[0][0] === BRACKETS[i][0][0] && s[0][1] === BRACKETS[i][0][1] && s[1][0] === BRACKETS[i][1][0] && s[1][1] === BRACKETS[i][1][1]);
+  if (same) return;   // every resolve calls this, so an unchanged set must not force a refresh
+  BRACKETS = b.map(([a, c]) => [[a[0], a[1]], [c[0], c[1]]] as [Pt, Pt]);
+  if (CM.onChange) CM.onChange();
+}
+export const dimensionBrackets = (): [Pt, Pt][] => BRACKETS.map(([a, b]) => [a.slice(), b.slice()] as [Pt, Pt]);
+/**
+ * CONSTRUCTION_GEOM::DimensionBracketSegments: the span offset by `offset` across itself (Y for a mostly horizontal
+ * span, X for a vertical one) and a tick of `tick` length across each end.
+ */
+export function dimensionBracketSegments(span: [Pt, Pt], tick: number, offset = 0): [Pt, Pt][] {
+  const [A, B] = span, half = tick / 2, horiz = Math.abs(B[0] - A[0]) >= Math.abs(B[1] - A[1]);
+  const t: Pt = horiz ? [0, half] : [half, 0], o: Pt = horiz ? [0, offset] : [offset, 0];
+  const a: Pt = [A[0] + o[0], A[1] + o[1]], b: Pt = [B[0] + o[0], B[1] + o[1]];
+  return [[a, b], [[a[0] - t[0], a[1] - t[1]], [a[0] + t[0], a[1] + t[1]]], [[b[0] - t[0], b[1] - t[1]], [b[0] + t[0], b[1] + t[1]]]];
+}
 /** CONSTRUCTION_MANAGER::Clear. */
 export function clearConstruction() {
   CM.persistent = null; CM.temporary = []; CM.involved.clear(); cancelConstructionProposal();

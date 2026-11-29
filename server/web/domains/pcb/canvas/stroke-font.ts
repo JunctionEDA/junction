@@ -6,6 +6,7 @@
 // in "unit" space — glyph size 1, baseline at y = 0, Y down — and cached; drawing scales it by the
 // text size, so the pen is the only thing that depends on the item.
 import { NEWSTROKE_RANGES } from "./newstroke-data";
+import { onStrokeFontExt, requestStrokeFontExt, strokeFontExt } from "./newstroke-ext-hook";
 
 const STROKE_FONT_SCALE = 1 / 21;      // stroke_font.cpp
 const FONT_OFFSET = -8;
@@ -41,12 +42,38 @@ function decode(code: string): StrokeGlyph {
   return { adv: endX - startX, strokes };
 }
 
-/** The glyph of a code point, or null when the font has none (KiCad then draws '?'). */
+/** The last code point of KiCad's table (newstroke_font[] holds U+0020..U+FFEE, STROKE_FONT::loadNewStrokeFont). */
+export const NEWSTROKE_LAST = 0xffee;
+const inBase = (cp: number): boolean => NEWSTROKE_RANGES.some(([a, b]) => cp >= a && cp <= b);
+/** Lookups of a code point the extension table holds made before it arrived (geom.ts lays such text out again). */
+let extMisses = 0;
+export function strokeExtMisses(): number { return extMisses; }
+
+/** The code string of a code point from the extension table (newstroke-ext-data.ts): its run's glyph, else the box. */
+function extCode(cp: number): string | null {
+  const ext = strokeFontExt();
+  if (!ext) return null;
+  if (cp < ext.first || cp > ext.last) return null;
+  for (const [a, gs] of ext.runs) if (cp >= a && cp < a + gs.length) return gs[cp - a];
+  return ext.box;
+}
+
+/**
+ * The glyph of a code point, or null when the font has none (KiCad then draws '?').  A code point of the table
+ * outside the base ranges comes from the extension table (static/dist/newstroke-ext.js): until it is on the page the
+ * lookup asks for it and answers null without caching, and once it arrives every cached glyph and line is dropped.
+ */
 export function strokeGlyph(cp: number): StrokeGlyph | null {
   let g = GLYPHS.get(cp);
   if (g !== undefined) return g;
   g = null;
-  for (const [a, b, table] of NEWSTROKE_RANGES) if (cp >= a && cp <= b) { const code = table[cp - a]; if (code && code.length >= 2) g = decode(code); break; }
+  if (inBase(cp)) {
+    for (const [a, b, table] of NEWSTROKE_RANGES) if (cp >= a && cp <= b) { const code = table[cp - a]; if (code && code.length >= 2) g = decode(code); break; }
+  } else if (cp >= 0x20 && cp <= NEWSTROKE_LAST) {
+    const code = extCode(cp);
+    if (code === null) { extMisses++; requestStrokeFontExt(); return null; }
+    if (code.length >= 2) g = decode(code);
+  }
   GLYPHS.set(cp, g);
   return g;
 }
@@ -113,6 +140,8 @@ export interface StrokeLine {
 
 const LINES = new Map<string, StrokeLine>();
 const LINE_CACHE_MAX = 6000;
+// the extension table arrived: what was laid out with '?' in place of its glyphs is laid out again
+onStrokeFontExt(() => { GLYPHS.clear(); LINES.clear(); });
 
 function layout(text: string, italic: boolean): StrokeLine {
   const strokes: number[][] = []; const tilt = italic ? ITALIC_TILT : 0;

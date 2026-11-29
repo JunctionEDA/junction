@@ -29,6 +29,11 @@ export interface HistoryHost {
   /** Open the compare window between a point and now; absent when the document's kind has no comparison. */
   compare?(at: Viewing): void;
   toast(text: string, ms?: number): void;
+  /**
+   * Run before "Save version…" keeps the project: what a save of the project's files does first (the electronics
+   * domain's boards take the project's text variables, BOARD::SynchronizeProperties as File > Save runs it).
+   */
+  beforeSave?(): Promise<unknown>;
   /** Go to another project (a branch, or back to main), on the document of the same path when it has one. */
   navigate(url: string): void;
   close(): void;
@@ -88,7 +93,7 @@ export function HistoryDrawer({ host }: { host: HistoryHost }) {
   const openForm = (f: NonNullable<typeof form>, value = "") => { setText(value); setForm(f); };
   const submit = () => {
     const name = text.trim(); if (!form || !name) return;
-    if (form.kind === "save") void act("The version was not saved", async () => { const r = await api.saveVersion(host.projectId, name); host.toast(r.githubPush ? "Version saved, pushing to GitHub" : "Version saved", 2500); });
+    if (form.kind === "save") void act("The version was not saved", async () => { if (host.beforeSave) await host.beforeSave(); const r = await api.saveVersion(host.projectId, name); host.toast(r.githubPush ? "Version saved, pushing to GitHub" : "Version saved", 2500); });
     if (form.kind === "rename") void act("The version was not renamed", async () => { await api.renameVersion(host.projectId, form.versionId, name); });
     if (form.kind === "branch") {
       const from = form.from;

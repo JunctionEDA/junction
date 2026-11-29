@@ -126,7 +126,7 @@ export function renderCacheFor(gIn: unknown): { text: string; angle: number; pol
   if (!g.face || !blk) return null;
   const size = N(g.size, 1), sizeX = N(g.sizeX) > 0 ? N(g.sizeX) : size;
   const oc = g.outline as OutlineCache | undefined; if (oc && cachedOutlines(oc, size, sizeX)) return null;
-  const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk.text, x: blk.x, y: blk.y, rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror });
+  const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk.text, x: blk.x, y: blk.y, rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror, lineSpacing: N(g.lineSpacing, 1) });
   if (!drawn || (!drawn.polys.length && !drawn.bars.length)) return null;
   const pen = clampPen(N(g.w) > 0 ? N(g.w) : size / 8, size, sizeX);
   const polys = drawn.polys.concat(drawn.bars.map(([x1, y1, x2, y2]) => stadium(x1, y1, x2, y2, pen)));
@@ -173,7 +173,7 @@ function textPrimsOf(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
     const blk = g.block as { x: number; y: number; text: string } | undefined;
     if (blk && !g.outlineFirst && outlineFontHeld(S(g.face), !!g.bold, !!g.italic)) return;   // every line goes out with the first
     const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk ? blk.text : text, x: blk ? blk.x : N(g.x), y: blk ? blk.y : N(g.y),
-      rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror });
+      rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror, lineSpacing: N(g.lineSpacing, 1) });
     if (drawn) {
       const bars: Prim[] = drawn.bars.map(([x1, y1, x2, y2]) => ({ k: "seg", x1, y1, x2, y2, w: pen, clear }));
       if (g.knockout) {
@@ -588,7 +588,8 @@ export function plotLayer(m: BoardModel, layer: string, opt: PlotOptions, log: P
   // GBR_METADATA of footprint items: the component (.C), etched copper on a copper layer, the board profile on Edge.Cuts
   const fpMeta = (fp: Footprint): GbrMeta => ({ info: 4, ref: fp.ref, af: layer === "Edge.Cuts" ? "Profile" : cu ? "EtchedComponent" : undefined });
   fpGeoms.forEach((gs, i) => { const at = out.length, k0 = knock.length; for (const g of gs) if (g.t === "text") useGeom(g); tag(at, k0, { info: 4, ref: m.footprints[i].ref, af: cu ? "NonConductor" : undefined }); });
-  fpGeoms.forEach((gs, i) => { const at = out.length, k0 = knock.length; for (const g of gs) if (g.t !== "text") useGeom(g); tag(at, k0, fpMeta(m.footprints[i])); });
+  // each graphic keeps itself as the source, so the ODB++ writer can find a net tie's copper shape (RecordNetTieFeature)
+  fpGeoms.forEach((gs, i) => { const meta = fpMeta(m.footprints[i]); for (const g of gs) if (g.t !== "text") { const at = out.length, k0 = knock.length; useGeom(g); tag(at, k0, { ...meta, src: g }); } });
 
   // pads
   for (const fp of m.footprints) for (const pad of fp.pads) {

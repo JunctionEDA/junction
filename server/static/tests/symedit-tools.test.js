@@ -261,10 +261,10 @@ await test("Align to Grid, Swap, Convert / Explode Stacked Pins", () => {
 await test("library tree menu: symbol_editor_control.cpp order and conditions, pin / hide library tree", () => {
   const C = load("symedit/ctxmenu.ts");
   const lib = C.symTreeMenu({ libSelected: true, libInferred: true, symbolSelected: false, derived: false, allPinned: false, allUnpinned: true });
-  assert.deepStrictEqual(lib, ["pinLibrary", "-", "newSymbol", "-", "save", "saveLibraryAs", "revert", "-", "importSymbol", "-", "pasteSymbol", "-", "hideLibraryTree"]);
+  assert.deepStrictEqual(lib, ["pinLibrary", "-", "newSymbol", "-", "save", "saveLibraryAs", "revert", "-", "importSymbol", "-", "pasteSymbol", "-", "showLibFieldsTable", "-", "hideLibraryTree"]);
   const sym = C.symTreeMenu({ libSelected: false, libInferred: true, symbolSelected: true, derived: true, allPinned: true, allUnpinned: true });
   assert.deepStrictEqual(sym.slice(3), ["newSymbol", "deriveFromExistingSymbol", "-", "save", "saveSymbolAs", "saveSymbolCopyAs", "revert", "-", "importSymbol", "exportSymbol", "-",
-    "cutSymbol", "copySymbol", "pasteSymbol", "duplicateSymbol", "deleteSymbol", "-", "renameSymbol", "symbolProperties", "flattenSymbol", "-", "hideLibraryTree"]);
+    "cutSymbol", "copySymbol", "pasteSymbol", "duplicateSymbol", "deleteSymbol", "-", "renameSymbol", "symbolProperties", "flattenSymbol", "-", "showLibFieldsTable", "-", "hideLibraryTree"]);
 });
 await test("Increment in the Symbol Editor (SCH_TOOL_BASE::Increment): pin number / name by the box under the mouse, texts, one type, IOSQXZ skipped", () => {
   const L = load("canvas/libsym.ts");
@@ -292,6 +292,58 @@ await test("Increment in the Symbol Editor (SCH_TOOL_BASE::Increment): pin numbe
   assert.deepStrictEqual([...M.INCREMENTABLE].sort(), ["pin", "text"]);
 });
 
+await test("library tree multi-select: Ctrl / Shift clicks, GetTreeLIBID empty on several rows, GetTargetLibId falls back to the canvas, multiSymbolSelectedCondition", () => {
+  const C = load("symedit/ctxmenu.ts");
+  const rows = [{ lib: "A" }, { lib: "A", name: "R" }, { lib: "A", name: "R", unit: 1 }, { lib: "A", name: "C" }, { lib: "B" }, { lib: "B", name: "L" }];
+  let r = C.treeClick(rows, [], null, rows[1], { ctrl: false, shift: false });
+  assert.deepStrictEqual(r.selection, [rows[1]]);
+  r = C.treeClick(rows, r.selection, r.anchor, rows[3], { ctrl: true, shift: false });
+  assert.deepStrictEqual(r.selection, [rows[1], rows[3]], "Ctrl adds");
+  r = C.treeClick(rows, r.selection, r.anchor, rows[1], { ctrl: true, shift: false });
+  assert.deepStrictEqual(r.selection, [rows[3]], "Ctrl on a selected row takes it out");
+  r = C.treeClick(rows, r.selection, r.anchor, rows[5], { ctrl: false, shift: true });
+  assert.deepStrictEqual(r.selection, rows.slice(1, 6), "Shift: the range from the anchor (the last Ctrl-clicked row) in display order");
+  assert.deepStrictEqual(C.treeRightClick(r.selection, rows[4]), r.selection, "a right click inside the selection keeps it");
+  assert.deepStrictEqual(C.treeRightClick(r.selection, rows[0]), [rows[0]]);
+  assert.strictEqual(C.treeLibId(r.selection), null, "several rows: wxDataViewCtrl::GetSelection is nothing");
+  assert.deepStrictEqual(C.targetLibId(r.selection, { lib: "B", name: "L" }), { lib: "B", name: "L" });
+  assert.deepStrictEqual(C.targetLibId([rows[2]], null), rows[2]);
+  assert.strictEqual(C.multiSymbolSelected([rows[1], rows[3]]), true);
+  assert.strictEqual(C.multiSymbolSelected([rows[1], rows[4]]), false, "a library row is not a valid LIB_ID");
+  assert.strictEqual(C.multiSymbolSelected([rows[1]]), false, "one row is symbolSelected, not multi");
+  assert.deepStrictEqual(C.selectedLibIds([rows[2], rows[0]]), [{ lib: "A", name: "R" }, { lib: "A", name: "" }]);
+  // two symbols, nothing on the canvas: cut / copy / delete stay, the single-symbol and library rows go
+  const multi = C.symTreeMenu({ libSelected: false, libInferred: false, symbolSelected: false, derived: false, allPinned: true, allUnpinned: true, multiSymbol: true });
+  assert.deepStrictEqual(multi, ["pinLibrary", "unpinLibrary", "-", "cutSymbol", "copySymbol", "deleteSymbol", "-", "hideLibraryTree"]);
+  // packed / unpacked conversion rows follow Save Library As
+  const packed = C.symTreeMenu({ libSelected: true, libInferred: true, symbolSelected: false, derived: false, allPinned: false, allUnpinned: true, packed: true });
+  assert.deepStrictEqual(packed.slice(4, 8), ["save", "saveLibraryAs", "saveLibraryAsUnpacked", "revert"]);
+  const unpacked = C.symTreeMenu({ libSelected: true, libInferred: true, symbolSelected: false, derived: false, allPinned: false, allUnpinned: true, unpacked: true });
+  assert.deepStrictEqual(unpacked.slice(4, 8), ["save", "saveLibraryAs", "saveLibraryAsPacked", "revert"]);
+  assert.strictEqual(C.uniqueSymbolName("R", (n) => ["R", "R_1"].includes(n)), "R_2");
+  assert.strictEqual(C.uniqueSymbolName("Q", () => false), "Q");
+});
+await test("Save Library As Packed / Unpacked: one .kicad_sym with every symbol, or a .kicad_symdir with one escaped file per symbol; addLibTableEntry nicknames", () => {
+  const D = load("symedit/symdir.ts");
+  const lib = M.parseLibrary('(kicad_symbol_lib (version 20241209) (generator "kicad_symbol_editor") (generator_version "9.0") (symbol "R" (property "Reference" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))) (symbol "R/small" (extends "R") (property "Reference" "R" (at 0 0 0) (effects (font (size 1.27 1.27))))))');
+  const packed = D.libraryFiles(lib, "packed", "My.kicad_sym");
+  assert.strictEqual(packed.length, 1); assert.strictEqual(packed[0].path, "My.kicad_sym");
+  const back = M.parseLibrary(packed[0].text); assert.deepStrictEqual([...back.symbols.keys()], ["R", "R/small"]);
+  const dir = D.libraryFiles(lib, "unpacked", "My.kicad_symdir");
+  assert.deepStrictEqual(dir.map((f) => f.path), ["My.kicad_symdir/R.kicad_sym", "My.kicad_symdir/R{slash}small.kicad_sym"]);
+  for (const f of dir) { const one = M.parseLibrary(f.text); assert.strictEqual(one.symbols.size, 1); assert.strictEqual(one.version, 20241209); }
+  assert.match(dir[1].text, /\(extends "?R"?\)/, "a derived symbol's file names its base");
+  // and back: the directory's symbols, merged, make the same packed file
+  const merged = { head: lib.head, version: lib.version, symbols: new Map(dir.flatMap((f) => [...M.parseLibrary(f.text).symbols])) };
+  assert.strictEqual(D.libraryFiles(merged, "packed", "My.kicad_sym")[0].text, packed[0].text);
+  assert.strictEqual(D.saveAsPath("Out", "packed"), "Out.kicad_sym");
+  assert.strictEqual(D.saveAsPath("libs/Out.kicad_sym", "packed"), "libs/Out.kicad_sym");
+  assert.strictEqual(D.saveAsPath("${KIPRJMOD}/Out", "unpacked"), "Out.kicad_symdir");
+  assert.strictEqual(D.saveAsPath("Out.kicad_symdir/", "unpacked"), "Out.kicad_symdir");
+  assert.deepStrictEqual(D.SAVEAS_TYPE_LABELS.map((x) => x[1]), ["Do not update library tables", "Update existing library table entry", "Add new global library table entry", "Add new project library table entry"]);
+  assert.strictEqual(D.uniqueNickname("My", (n) => ["My", "My1"].includes(n)), "My2");
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
 })();
@@ -315,4 +367,10 @@ test("Footprint Filters page: anchored wildcard matching, lib: prefix, 500 cap, 
   const big = [{ name: "L", footprints: Array.from({ length: 600 }, (_x, i) => "F" + i) }];
   const r = FF.matchFootprints(["F*"], big); assert.strictEqual(r.names.length, 500); assert.ok(r.limited);
   assert.strictEqual(FF.sanitizeFpFilter("SOIC 8*"), "SOIC_8*");
+  // StrNumCmp( IGNORE_CASE ): '_' (0x5F) sorts after the upper-cased letters, unlike localeCompare
+  assert.deepStrictEqual(FF.matchFootprints(["x*"], [{ name: "L", footprints: ["X_A", "XB"] }]).names, ["L:XB", "L:X_A"]);
+  // the project's own *.pretty libraries are searched too, shadowing a global one of the same nickname
+  const both = FF.withProjectLibraries([{ path: "lib/My.pretty/F1.kicad_mod" }, { path: "lib/Resistor_SMD.pretty/R_X.kicad_mod" }, { path: "board.kicad_pcb" }], libs);
+  assert.deepStrictEqual(both.map((l) => l.name), ["My", "Resistor_SMD", "Capacitor_SMD"]);
+  assert.deepStrictEqual(FF.matchFootprints(["r_*"], both).names, ["Resistor_SMD:R_X"]);
 });

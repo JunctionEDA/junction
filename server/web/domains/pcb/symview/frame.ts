@@ -14,7 +14,7 @@ import { projectDocs } from "../dialogs/project";
 import { fetchItem, libraryIndex, officialLibraries, projectLibraries, type LibItem, type LibraryEntry, type SourceContext } from "../library/sources";
 import { bodyStyleNames, symbolInfo, unitName } from "../library/core";
 import "../../../shared/components/kselect";
-import { stepSymbol, symbolSearchText, tokensMatch } from "./logic";
+import { libPassesFilter, sortSymbols, stepSymbol, symbolPassesFilter } from "./logic";
 
 const K = (): KiCadCanvasApi => window.KiCadCanvas;
 const KEEP = "kc-symview";
@@ -115,8 +115,8 @@ async function loadLibraries(lib: string, sym: string): Promise<void> {
   renderLibs();
   if (pick) await selectLib(pick.name, sym);
 }
-function visibleLibs(): LibraryEntry[] { return S.libs.filter((l) => !S.libFilter.trim() || tokensMatch(S.libFilter, l.name)); }
-function visibleSyms(): LibItem[] { return S.items.filter((it) => !S.symFilter.trim() || tokensMatch(S.symFilter, symbolSearchText(it))); }
+function visibleLibs(): LibraryEntry[] { return S.libs.filter((l) => libPassesFilter(S.libFilter, l.name)); }
+function visibleSyms(): LibItem[] { return S.items.filter((it) => symbolPassesFilter(S.symFilter, it, S.lib)); }
 function renderLibs(): void {
   if (!S.root) return;
   els.libList.replaceChildren(...visibleLibs().map((l) => {
@@ -140,7 +140,7 @@ async function selectLib(name: string, sym: string): Promise<void> {
   const entry = S.libs.find((l) => l.name === name); if (!entry) return;
   S.lib = name; S.items = []; renderLibs(); els.symList.replaceChildren(h("div", { class: "sv-hint" }, "Loading..."));
   const seq = ++S.loadSeq;
-  try { S.items = (await libraryIndex("symbol", entry, ctxOf())).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); }
+  try { S.items = sortSymbols(await libraryIndex("symbol", entry, ctxOf())); }
   catch (e) { if (seq === S.loadSeq) els.symList.replaceChildren(h("div", { class: "sv-hint" }, (e as Error).message || String(e))); return; }
   if (seq !== S.loadSeq || !S.root) return;
   const vis = visibleSyms();

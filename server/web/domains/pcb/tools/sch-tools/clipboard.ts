@@ -44,7 +44,10 @@ export interface PasteOpts { pasteMode?: string; keepAnnotations?: boolean; noJu
   /** the schematic's annotation settings (Schematic Setup > Annotation) and the open sheet's page number */
   annotate?: AnnotateCfg;
   /** the editor context: pasted sheets take their page number, instance and recursion check from it */
-  ctx?: SchCtx | null }
+  ctx?: SchCtx | null;
+  /** Import Sheet (SCH_EDIT_FRAME::LoadSheetFromFile): the sheets keep their Reference Suffix (no NextRefSuffix), and
+   *  their files' symbols take AddNewSymbolInstances' instances, the source suffixes stripped (sheet-instances.ts) */
+  importSheet?: { rootUuid: string } }
 /** m_AnnotateMethod (0 incremental, 1 sheet number x 100, 2 x 1000), m_AnnotateSortOrder (Y first), m_AnnotateStartNum. */
 export interface AnnotateCfg { method: number; sortY: boolean; startNum: number; sheetNumber: number }
 /** The project's annotation settings as Schematic Setup stores them in the .kicad_pro (schematic.annotation.*). */
@@ -486,11 +489,11 @@ export function pasteChanges(doc: KDoc, parsed: Clip, at: Pt, opts?: PasteOpts |
         nf[2] = candidate; sheetNames.add(candidate);
       }
       // a pasted sheet with a Reference Suffix takes the next free one in its series (annotation.increment_pasted_suffix)
-      if (pasteSuffixes && ctx) pasteSheetSuffix(ctx, sc!, pasteSuffixes, f);
+      if (pasteSuffixes && ctx && !o.importSheet) pasteSheetSuffix(ctx, sc!, pasteSuffixes, f);
       // the next free page number, and a sheet instance for this project
       let page = 1; while (pages.has(String(page))) page++;
       const si = ctx ? sheetInstance(ctx, doc, page) : null; if (si) { f.push(si); pages.add(String(page)); }
-      const sf = sheetField(f, "file"); if (sf && str(sf[2]) && oldId) pastedSheets.push({ id: uuidOf(f) || "", clipId: oldId, file: str(sf[2]) });
+      const sf = sheetField(f, "file"); if (sf && str(sf[2]) && oldId) pastedSheets.push({ id: uuidOf(f) || "", clipId: oldId, file: str(sf[2]), src: deep(n) });
     }
     idMap.set(oldId || "", (kind === "rule_area" ? ruleAreaId(f) : uuidOf(f)) || "");
     fresh.push(f);
@@ -520,7 +523,7 @@ export function pasteChanges(doc: KDoc, parsed: Clip, at: Pt, opts?: PasteOpts |
   }
   for (const g of fresh) if (g[0] === "group" && str(g[1])) { let name = str(g[1]); if (groupNames.has(name)) { let k = 1; while (groupNames.has(name + k)) k++; name = name + k; } g[1] = name; groupNames.add(name); }
   // updatePastedSheet( …, forceKeepAnnotations && annotateAutomatic ): what the pasted sheets' files get (pastedSheetSync)
-  const sheetsInfo = { sheets: pastedSheets, keep: forceKeep && !!S.annotateAuto, mode, cfg, held: fresh.filter((n) => n[0] === "symbol" && refField(n)).map((n) => ({ ref: str(refField(n)![2]), lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf(n) })) };
+  const sheetsInfo = { sheets: pastedSheets, keep: forceKeep && !!S.annotateAuto, mode, cfg, importRoot: o.importSheet ? o.importSheet.rootUuid : null, held: fresh.filter((n) => n[0] === "symbol" && refField(n)).map((n) => ({ ref: str(refField(n)![2]), lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf(n) })) };
   if (!fresh.length) return { changes: [] as KChange[], ids: [] as string[], libs, dropped, sheetsInfo };
   // the reference point
   const idOf = (n: SNode) => (n[0] === "rule_area" ? ruleAreaId(n) : uuidOf(n)) || "", byId = new Map<string, SNode>(); for (const n of fresh) byId.set(idOf(n), n);
@@ -575,7 +578,7 @@ export function pasteChanges(doc: KDoc, parsed: Clip, at: Pt, opts?: PasteOpts |
   return { changes, ids, libs, dropped, sheetsInfo };
 }
 /** What pasteChanges says about the sheets it pasted, for pastedSheetSync. */
-export type PastedSheetsInfo = { sheets: PastedSheet[]; keep: boolean; mode: string; cfg: Partial<AnnotateCfg>; held: { ref: string; lib: string; value: string; unit: number }[] };
+export type PastedSheetsInfo = { sheets: PastedSheet[]; keep: boolean; mode: string; cfg: Partial<AnnotateCfg>; importRoot?: string | null; held: { ref: string; lib: string; value: string; unit: number }[] };
 /**
  * The other half of a paste with sheets (SCH_EDITOR_CONTROL::Paste's updatePastedSheet and the annotation of
  * annotatedSymbols[ pastedSheetPath ]): the instance data the pasted sheets' files get, as changes to those documents.
@@ -583,6 +586,7 @@ export type PastedSheetsInfo = { sheets: PastedSheet[]; keep: boolean; mode: str
  * (UNIQUE_ANNOTATIONS: ReannotateDuplicates; otherwise only the power and "#" symbols, ReannotateByOptions).
  * Null when nothing is to be written (no pasted sheet, no way to read the project's files).
  */
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 export function pastedSheetSync(ctx: SchCtx, info: PastedSheetsInfo): Promise<OtherDoc[]> | null {
   if (!info.sheets.length || !ctx.readSheetFile) return null;
   const here = sheetPathHere(ctx.doc), cur = currentDoc(ctx), hier = hierarchyOf(ctx);
@@ -592,7 +596,11 @@ export function pastedSheetSync(ctx: SchCtx, info: PastedSheetsInfo): Promise<Ot
   const si = sheetInstance(ctx, ctx.doc, 1) as SNode | null, project = here.project || (si ? str((si[1] as SNode)[1]) : "");
   if (!herePaths.length || !project) return null;
   const held = info.held.slice();
-  return pastedSheetInstanceChanges(ctx.readSheetFile, { hereFile, herePaths, project, sheets: info.sheets, keep: info.keep, annotate(list) {
+  // SCHEMATIC::IsInstancePathInProject: the (normalized) path starts at one of this project's top-level sheets
+  const firstOf = (p: string): string => { const segs = p.split("/").filter(Boolean); return (segs[0] === NIL_UUID ? segs[1] : segs[0]) || ""; };   // NormalizeInstancePath
+  const tops = new Set((hier && hier.instances ? hier.instances.map((i) => i.path) : herePaths).map(firstOf));
+  const imported = info.importRoot ? { rootUuid: info.importRoot, inProject: (p: string) => { const first = firstOf(p); return !!first && tops.has(first); } } : null;
+  return pastedSheetInstanceChanges(ctx.readSheetFile, { hereFile, herePaths, project, sheets: info.sheets, keep: info.keep, imported, annotate(list) {
     // a proxy per symbol carries the new path's reference as its field, so the paste's own annotation numbers it
     const proxies = list.map((x) => { const p = deep(x.node); dropKid(p, "instances"); const pa = instanceOn(x.node, x.path), r = pa ? kid(pa, "reference") : null; setReference(p, r ? str(r[1]) : ""); return { x, p }; });
     const always = (n: SNode) => symbolIsPower(list[0].doc, { node: n }) || str(refField(n)![2]).startsWith("#");

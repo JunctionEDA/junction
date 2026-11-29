@@ -21,6 +21,7 @@ import * as FF from "./fpfilters";
 import { openSimModel } from "../dialogs/sim-model";
 import { embeddedModelFiles, projectModelFiles, refPrefix, simPinsOfLib } from "../dialogs/sim-files";
 import { libDocFor } from "./libdoc";
+import { libraryFiles, saveAsPath, uniqueNickname, SAVEAS_TYPE_LABELS, type SymbolSaveAsType } from "./symdir";
 import type { Units } from "../../../shared/store";
 import { choiceBox, firstSnapshot, manageLibraries } from "../dialogs/lib-tables";
 import { chooserPins, netlistFilters, netlistOf, symbolFpFilters, type FpChooserFilters } from "../library/fpchoice";
@@ -359,7 +360,7 @@ function fpFiltersPage(pg: HTMLElement, get: () => string[], set: (f: string[]) 
       if (my !== token) return;
       const idx = FF.footprintIndex();
       if (pats.length && !idx) { label.textContent = "Matching footprints:"; matches.replaceChildren(h("div", { style: "padding:1px 6px;color:var(--ink-3)" }, `Loading footprint libraries (${Math.floor(FF.footprintIndexProgress() * 100)}%)...`)); setTimeout(show, 250); return; }
-      const r = FF.matchFootprints(pats, idx || []);
+      const r = FF.matchFootprints(pats, FF.withProjectLibraries((appState as unknown as { docs?: { path: string }[] }).docs || [], idx || []));
       label.textContent = `Matching footprints (${r.names.length}${r.limited ? "+" : ""}):`;
       matches.replaceChildren(...r.names.map((n) => h("div", { class: "kd-lbrow", style: "padding:1px 6px;white-space:nowrap" }, n)));
     };
@@ -847,17 +848,106 @@ async function addToLibTable(nick: string, path: string): Promise<void> {
     }
   } catch (e) { /* the library still works by its file name */ }
 }
+/** The whole library as its buffer holds it: a project library's (file or directory), or an official one fetched symbol by symbol. */
+async function librarySymbols(lib: Lib): Promise<M.SymLib | null> {
+  if (lib.doc) return lib.doc.lib;
+  const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}`, { credentials: "same-origin" }); if (!r.ok) { await messageBox(`Could not read library '${lib.nick}'.`); return null; }
+  const j = await r.json() as { symbols: { n: string }[] }; const out = M.emptyLibrary();
+  for (const s of j.symbols) { const q2 = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}/${encodeURIComponent(s.n)}`, { credentials: "same-origin" }); if (!q2.ok) continue; const jj = await q2.json() as { symbol: string; parents?: string[] }; const n = M.node(jj.symbol); out.symbols.set(M.symName(n), n); }
+  return out;
+}
 /** Save Library As: the whole library (official or project) into a new project library. */
 export async function saveLibraryAs(se: SymbolEditor, lib: Lib): Promise<void> {
-  let text = M.NEW_LIBRARY_TEXT;
-  if (lib.doc) text = lib.doc.fileText();
-  else {
-    const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}`, { credentials: "same-origin" }); if (!r.ok) { await messageBox(`Could not read library '${lib.nick}'.`); return; }
-    const j = await r.json() as { symbols: { n: string }[] }; const out = M.emptyLibrary();
-    for (const s of j.symbols) { const q2 = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}/${encodeURIComponent(s.n)}`, { credentials: "same-origin" }); if (!q2.ok) continue; const jj = await q2.json() as { symbol: string }; const n = M.node(jj.symbol); out.symbols.set(M.symName(n), n); }
-    text = M.serializeLibrary(out);
-  }
+  const whole = await librarySymbols(lib); if (!whole) return;
+  const text = lib.doc ? lib.doc.fileText() : M.serializeLibrary(whole);
   const nl = await newLibrary(se, text); if (nl) nl.open = true;
+}
+
+// ---------------------------------------------------------------- packed / unpacked Save As (SAVE_LIBRARY_AS)
+/**
+ * SYMBOL_EDIT_FRAME::saveLibrary's dialogs for SAVE_LIBRARY_AS::PACKED (the file dialog "Save Library '%s' As Packed
+ * Library..." with the SYMBOL_LIBRARY_SAVE_AS_FILEDLG_HOOK table choice, NORMAL_SAVE_AS first) and ::UNPACKED (the
+ * directory dialog "Save Library '%s' As Unpacked Library...", no choice: the type stays NORMAL_SAVE_AS), as one
+ * themed dialog over the project's files.  The global table is the library set this server provides (read-only,
+ * dialogs/lib-tables.ts), so "Add new global library table entry" is shown disabled, as is "Update existing library
+ * table entry" for a library whose row is that table's.
+ */
+export function saveAsFormatDialog(nick: string, format: "packed" | "unpacked", rowIsProject: boolean): Promise<{ path: string; type: SymbolSaveAsType } | null> {
+  return new Promise((resolve) => {
+    let done = false; const finish = (v: { path: string; type: SymbolSaveAsType } | null) => { if (done) return; done = true; resolve(v); };
+    const name = textInput(format === "packed" ? `${nick}.kicad_sym` : `${nick}.kicad_symdir`) as HTMLInputElement;
+    name.setAttribute("data-f", "saveas-path");
+    let type: SymbolSaveAsType = "NORMAL_SAVE_AS";
+    const radios = h("div", { style: "display:flex;flex-direction:column;gap:3px;margin-top:8px" });
+    if (format === "packed") for (const [v, label] of SAVEAS_TYPE_LABELS) {
+      const off = v === "ADD_GLOBAL_TABLE_ENTRY" || (v === "REPLACE_TABLE_ENTRY" && !rowIsProject);
+      const i = h("input", { type: "radio", name: "saveas-type", value: v, style: "width:auto;margin:0", "data-f": "saveas-" + v }) as HTMLInputElement;
+      i.checked = v === type; i.disabled = off; i.addEventListener("change", () => { if (i.checked) type = v; });
+      radios.append(h("label", { style: "display:flex;gap:6px;align-items:center" + (off ? ";color:var(--ink-3)" : ""), title: off ? "The global library table is the KiCad library set this server provides (read-only)." : "" }, i, label));
+    }
+    const ok = () => { const p = name.value.trim(); if (!p) return; KD().close(); finish({ path: saveAsPath(p, format), type }); };
+    KD().open({
+      title: format === "packed" ? `Save Library '${nick}' As Packed Library...` : `Save Library '${nick}' As Unpacked Library...`, width: 460,
+      build(body) { body.append(form([[format === "packed" ? "File name:" : "Folder:", name, ""]], 1)); if (format === "packed") body.append(radios); name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ok(); } }); },
+      buttons: [{ label: "Cancel", close: true }, { label: "Save", primary: true, isDefault: true, fn: ok }],
+      cancel() { finish(null); },
+    });
+  });
+}
+/** The project's sym-lib-table rows, changed by `edit` and written back (LIBRARY_TABLE::Save); null when it could not be written. */
+async function editLibTable(edit: (rows: M.LibTableRow[]) => void): Promise<M.LibTableRow[] | null> {
+  const proj = appState.project; if (!proj) return null;
+  const table = proj.docs.find((d) => d.path === "sym-lib-table");
+  try {
+    let rows: M.LibTableRow[] = [];
+    if (table) { const r = await fetch(`/api/docs/${table.docId}/content?v=${Date.now()}`, { credentials: "same-origin" }); rows = r.ok ? M.parseLibTable(await r.text()) : []; }
+    edit(rows);
+    const text = M.formatLibTable(rows, "sym_lib_table");
+    if (table) { if (!(await saveTextDocument(table.docId, text, { id: "table", kind: "MODIFIED", typeName: "LIB_TABLE", properties: [] } as unknown as KChange))) return null; }
+    else {
+      const d = await api(`/api/projects/${proj.projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "sym-lib-table" }) }) as { docId: string; path: string; docType: string };
+      if (!(await firstSnapshot(d.docId, text))) return null;
+      proj.docs.push({ docId: d.docId, path: d.path, docType: d.docType || "lib_table" });
+    }
+    return rows;
+  } catch (e) { return null; }
+}
+/**
+ * SYMBOL_EDIT_FRAME::SaveLibraryAs( SAVE_LIBRARY_AS::PACKED / UNPACKED ) → saveLibrary: the target library's buffer is
+ * written to the new file or directory (an existing file is replaced after asking, wxFD_OVERWRITE_PROMPT), then the
+ * chosen SYMBOL_SAVEAS_TYPE updates the table: REPLACE_TABLE_ENTRY points the library's row at the new path
+ * (replaceLibTableEntry, type "KiCad"), ADD_PROJECT_TABLE_ENTRY adds a project row (addLibTableEntry), NORMAL_SAVE_AS
+ * leaves the tables alone.  This converts a packed library to an unpacked one and back.
+ */
+export async function saveLibraryAsFormat(se: SymbolEditor, lib: Lib, format: "packed" | "unpacked"): Promise<boolean> {
+  const proj = appState.project; if (!proj || E.viewOnly) { await messageBox("You need edit access to the project to save a library."); return false; }
+  const choice = await saveAsFormatDialog(lib.nick, format, lib.kind === "project"); if (!choice) return false;
+  const whole = await librarySymbols(lib); if (!whole) return false;
+  const files = libraryFiles(whole, format, choice.path);
+  if (format === "packed" && proj.docs.some((d) => d.path === choice.path) && !(await confirmBox("Confirm Save As", `${choice.path} already exists.\nDo you want to replace it?`, "Yes"))) return false;
+  for (const f of files) {
+    const have = proj.docs.find((d) => d.path === f.path);
+    let ok = false;
+    try {
+      if (have) ok = await saveTextDocument(have.docId, f.text, { id: "lib", kind: "MODIFIED", typeName: "LIB_SAVED", properties: [] } as unknown as KChange);
+      else {
+        const d = await api(`/api/projects/${proj.projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: f.path, docType: "symbol_lib" }) }) as { docId: string; path: string; docType: string };
+        ok = await firstSnapshot(d.docId, f.text);
+        if (ok && !proj.docs.some((x) => x.docId === d.docId)) proj.docs.push({ docId: d.docId, path: d.path, docType: d.docType || "symbol_lib" });
+      }
+    } catch (e) { ok = false; }
+    if (!ok) { await messageBox(`Failed to save changes to symbol library file '${choice.path}'.`, "Error Saving Library"); return false; }
+  }
+  const uri = "${KIPRJMOD}/" + choice.path;
+  let rows: M.LibTableRow[] | null = null;
+  if (choice.type === "REPLACE_TABLE_ENTRY") rows = await editLibTable((r) => { const row = r.find((x) => x.nickname === lib.nick); if (row) { row.uri = uri; row.type = "KiCad"; } });
+  else if (choice.type === "ADD_PROJECT_TABLE_ENTRY") {
+    const base = (choice.path.split("/").pop() || choice.path).replace(/\.[^.]+$/, "");
+    rows = await editLibTable((r) => { const nick = uniqueNickname(base, (n) => se.libs.has(n) || r.some((x) => x.nickname === n)); r.push({ nickname: nick, type: "KiCad", uri, options: "", descr: "", enabled: true, visible: true }); });
+  }
+  if (choice.type !== "NORMAL_SAVE_AS" && !rows) { await messageBox("Error saving library table.", "File Save Error"); return false; }
+  if (rows) se.reloadLibTable(rows);
+  return true;
 }
 /** The read-only library's "Create an editable copy": the symbol or the whole library. */
 export async function editableCopy(se: SymbolEditor): Promise<void> {

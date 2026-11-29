@@ -22,7 +22,7 @@ import { ellipseArcGeom } from "./draw-tools";
 import { drawConstraintOverlay } from "./constraint-tool";
 import { ellipseFromBox, ellipseOutline, ellipsePointAt } from "./ellipse";
 import { subGridOutline } from "./board-items";
-import { clearConstruction, constructionBatches, hasActiveConstruction, snapLineState, type CDrawable } from "./construction";
+import { clearConstruction, constructionBatches, dimensionBracketSegments, dimensionBrackets, hasActiveConstruction, snapLineState, type CDrawable } from "./construction";
 import { padOnLayer, padsOf } from "./route-geom";
 import { padOutline as drcPadOutline } from "./drc-zones";
 import { PAD_TOOLS, masterPad } from "./pad-tool";
@@ -505,8 +505,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   drawConstructionGeom(c, cpx);
   // a move held on an angle snap line: CONSTRUCTION_GEOM's snap line, dashed (12 px on, 6 off) in LAYER_ANCHOR, with
   // a 16 px cross and circle on its origin once it is longer than 8 px; nothing under 10 nm
-  const gl = S.move && S.move.guide;
-  if (gl && Math.hypot(gl[1][0] - gl[0][0], gl[1][1] - gl[0][1]) >= 1e-5) {
+  const gl = (S.move || S.modTool || S.pedit) ? snapLineSegment() : null;
+  if (gl) {
     const [a, b] = gl; c.globalAlpha = 1; c.strokeStyle = anchorColor(); c.lineWidth = px;
     c.setLineDash([12 * px, 6 * px]); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.setLineDash([]);
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 8 * px) {
@@ -528,6 +528,11 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   c.globalAlpha = 1;
 }
 
+/** CONSTRUCTION_GEOM's snap line (SNAP_LINE_MANAGER's origin to end, or a move's guide), when at least 10 nm long. */
+function snapLineSegment(): [Pt, Pt] | null {
+  const st = snapLineState(), seg = st.origin && st.end ? [st.origin, st.end] as [Pt, Pt] : (S.move && S.move.guide) || null;
+  return seg && Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) >= 1e-5 ? seg : null;
+}
 /** The visible area in board mm (the canvas through the inverse of its transform). */
 function viewportMm(c: CanvasRenderingContext2D): [number, number, number, number] | null {
   if (!c.canvas || typeof c.getTransform !== "function") return null;
@@ -558,7 +563,7 @@ const dashed = (c: CanvasRenderingContext2D, a: Pt, b: Pt, dash: number) => { c.
 function drawConstructionGeom(c: CanvasRenderingContext2D, cpx: number) {
   if (!S.move && !S.modTool && !S.pedit) { if (hasActiveConstruction()) clearConstruction(); return; }
   const box = viewportMm(c); if (!box) return;
-  const sl = snapLineState(), snapSeg = S.move && S.move.guide && Math.hypot(S.move.guide[1][0] - S.move.guide[0][0], S.move.guide[1][1] - S.move.guide[0][1]) >= 1e-5 ? S.move.guide : null;
+  const sl = snapLineState(), snapSeg = snapLineSegment();
   const collinear = (a: Pt, b: Pt) => {
     if (!snapSeg) return false; const [p, q] = snapSeg, L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const off = (r: Pt) => Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / L;
@@ -580,6 +585,12 @@ function drawConstructionGeom(c: CanvasRenderingContext2D, cpx: number) {
       const seg = clipLineToBox(o, [o[0] + dir[0], o[1] + dir[1]], box); if (!seg) return;
       c.strokeStyle = sl.active === i ? hi : anchorColor(); c.lineWidth = cpx; dashed(c, seg[0], seg[1], 8 * cpx);
     });
+  }
+  // the dimension brackets of an equal-gap snap: 2 px, 10 px ticks, 8 px off the edge
+  c.strokeStyle = anchorColor(); c.lineWidth = 2 * cpx;
+  for (const br of dimensionBrackets()) {
+    if (br[0][0] === br[1][0] && br[0][1] === br[1][1]) continue;
+    c.beginPath(); for (const [a, b] of dimensionBracketSegments(br, 10 * cpx, 8 * cpx)) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); } c.stroke();
   }
   const aux = S.move && S.move.aux;
   if (aux) {

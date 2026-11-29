@@ -13,6 +13,8 @@ export function hasEditableCorners(kind: string, node: Node): boolean {
   if (kind === "zone") { const a = kid(node, "attr"); return !(a && kid(a, "teardrop")); }
   return false;
 }
+/** PCB_VERTEX_EDITOR_PANE::OnSelectionChanged: the open pane shows any zone (a teardrop too) or polygon. */
+export function paneShowsItem(kind: string): boolean { return kind === "zone" || kind === "gr_poly"; }
 /** The (pts) lists that hold the corners: a zone's every (polygon), a polygon's own. */
 function ptsLists(node: Node): Node[] {
   if (node[0] === "zone") return kids(node, "polygon").map((p) => kid(p, "pts")).filter((p): p is Node => !!p);
@@ -26,9 +28,11 @@ export function vertexRows(node: Node): { list: number; at: number; x: number; y
 }
 /**
  * OnGridCellChange on a CLONE of the item's node: the corner's X (axis 0) or Y (axis 1) becomes `mm`; a zone is
- * unfilled (UnFill + SetNeedRefill).  false when the corner is gone or already there.
+ * unfilled (UnFill + SetNeedRefill).  false when the corner is gone, already there, or the value is out of int range.
  */
 export function setVertex(node: Node, row: number, axis: 0 | 1, mm: number): boolean {
+  // parseCellValue: an internal value outside int's range is refused
+  if (!isFinite(mm) || Math.abs(Math.round(mm * 1e6)) > 2147483647) return false;
   const r = vertexRows(node)[row]; if (!r) return false;
   const xy = kids(ptsLists(node)[r.list], "xy")[r.at]; if (!xy) return false;
   const v = Math.round(mm * 1e6) / 1e6;

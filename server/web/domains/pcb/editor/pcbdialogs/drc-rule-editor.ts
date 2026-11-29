@@ -12,9 +12,7 @@ import { E } from "../state";
 import { state } from "../appstore";
 import { popupMenu } from "../../dialogs/dom";
 import { canWriteProject, liveDocument, projectDoc, saveTextDocument } from "../projectfile";
-import { markdownToHtml } from "../markdown";
-import { RULES_HELP_MD } from "../../generated/rules-help";
-import { keysInText } from "../../../../shared/keys";
+import { rulesHelpHtml } from "../syntax-help";
 import { bitmapButton, checkField, ensureCss, fmtLen, h, messageBox, parseLen, selectField, textField, unitName, type Field } from "./ui";
 
 import { RULE_TYPES, formatRuleName, loadRules, ruleEdited, ruleText, rulesText, savedText, typeById, type Cond, type CondKind, type Rule, type RuleType } from "./drc-rule-model";
@@ -246,8 +244,8 @@ export async function openDrcRuleEditor(ctx: ToolCtx): Promise<void> {
     draw(); return host;
   };
   const syntaxHelp = (): void => {
-    const md = keysInText(RULES_HELP_MD);
-    if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = markdownToHtml(md); body.append(d); } } as never);
+    const html = rulesHelpHtml();
+    if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = html; body.append(d); } } as never);
   };
   type Tools = { parseDru?: (t: string) => { errors: string[] }; ruleMatchingItems?: (d: KDoc, s: unknown, t: string, n: string) => string[] | null; designSettings?: (p: unknown) => unknown };
   const tools = (): Tools => ((globalThis as { PcbTools?: Tools }).PcbTools || {});

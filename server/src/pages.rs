@@ -84,7 +84,7 @@ fn asset_version() -> &'static str {
         let all = [include_str!("../static/dist/editor.js"), include_str!("../static/kicad-canvas.js"), include_str!("../static/sch-tools.js"), include_str!("../static/pcb-tools.js"), include_str!("../static/props.js"),
                    include_str!("../static/kicad-dialogs.js"), include_str!("../static/dist/ui.js"), include_str!("../static/dist/ui.css"), include_str!("../static/app.html"), THEME_CSS,
                    include_str!("../static/dist/viewer3d.js"), include_str!("../static/dist/fab.js"), include_str!("../static/dist/kicad-icons.json"),
-                   include_str!("../static/dist/sim-ngspice.js"), include_str!("../static/dist/autoroute.js"), include_str!("../static/dist/parts.js"),
+                   include_str!("../static/dist/sim-ngspice.js"), include_str!("../static/dist/newstroke-ext.js"), include_str!("../static/dist/autoroute.js"), include_str!("../static/dist/parts.js"),
                    include_str!("../static/dist/boot.js"),
                    include_str!("../static/dist/mechanical.js"), include_str!("../static/dist/assembly.js"), include_str!("../static/dist/cad-worker.js"),
                    include_str!("../static/dist/cad-render.js")];
@@ -255,7 +255,15 @@ pub async fn cad_render_js() -> Response { js_response(include_str!("../static/d
 // The ngspice model parameter tables (web/domains/pcb/dialogs/sim-model-ngspice.ts): fetched by the Simulation Model
 // Editor the first time it opens, with the same ?v= as the editor bundle.
 pub async fn sim_ngspice_js() -> Response { js_response(include_str!("../static/dist/sim-ngspice.js")) }
+// The Newstroke glyphs past the stroke font's base ranges (web/domains/pcb/canvas/newstroke-ext.ts, KiCad's
+// common/newstroke_font.cpp up to U+FFEE): fetched by the canvas the first time a text needs one, with the page's ?v=.
+pub async fn newstroke_ext_js() -> Response { js_response(include_str!("../static/dist/newstroke-ext.js")) }
 pub async fn fab_js() -> Response { js_response(include_str!("../static/dist/fab.js")) }
+// FreeType 2.13.2 as WebAssembly (server/scripts/freetype-wasm, committed in vendor/freetype): fetched with fab.js so
+// that outline-font text is hinted as KiCad's FreeType hints it (web/domains/pcb/fab/freetype.ts).
+pub async fn freetype_wasm() -> Response {
+    ([(header::CONTENT_TYPE, "application/wasm"), (header::CACHE_CONTROL, "no-cache")], &include_bytes!("../vendor/freetype/freetype.wasm")[..]).into_response()
+}
 pub async fn fab_js_map() -> Response {
     ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../static/dist/fab.js.map")).into_response()
 }

@@ -5,18 +5,20 @@
 
 // ---------------------------------------------------------------- SPICE_VALUE
 const PREFIX_EXP: Record<string, number> = { f: -15, p: -12, n: -9, u: -6, m: -3, k: 3, meg: 6, g: 9, t: 12 };
-/** SPICE_VALUE( const wxString& ): "%lf%7s" then a SPICE unit prefix (f p n u m k meg g t, any case); NaN when no number leads. */
+/** SPICE_VALUE( const wxString& ): sscanf "%lf%7s" (the units may follow a space, and are at most 7 characters), the
+ *  prefix from their first letter in any case, or "meg" when they are exactly that; then Normalize and ToDouble
+ *  ( m_base × 10^prefix ).  NaN when no number leads (SPICE_VALIDATOR's refusal). */
 export function parseSpiceValue(s: string): number {
-  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(\S*)/.exec(s || "");
+  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(\S{0,7})/.exec(s || "");
   if (!m) return NaN;
   const base = Number(m[1]), units = m[2].toLowerCase();
-  if (!units) return base;
-  const exp = units.startsWith("meg") ? 6 : PREFIX_EXP[units[0]] ?? 0;
-  return exp < 0 ? base / Math.pow(10, -exp) : base * Math.pow(10, exp);
+  const exp = units === "meg" ? 6 : units ? PREFIX_EXP[units[0]] ?? 0 : 0;
+  const n = normalizeSpice(base, exp);
+  return n.exp !== 0 ? n.base * Math.pow(10, n.exp) : n.base;
 }
 /** SPICE_VALUE::Normalize: a mantissa in [1, 1000) and its prefix exponent (-15 … 12). */
-export function normalizeSpice(v: number): { base: number; exp: number } {
-  let base = v, exp = 0;
+export function normalizeSpice(v: number, prefix = 0): { base: number; exp: number } {
+  let base = v, exp = prefix;
   while (Math.abs(base) >= 1000 && exp < 12) { base *= 0.001; exp += 3; }
   while (base !== 0 && Math.abs(base) < 1 && exp > -15) { base *= 1000; exp -= 3; }
   return { base, exp };
@@ -64,13 +66,14 @@ export function formatValue(v: number, f: ValueFormat): string {
     let a = v % 360; if (a > 180) a -= 360; if (a <= -180) a += 360;
     return a.toFixed(f.precision) + "°";
   }
-  let base: number;
-  if (range.startsWith("~")) { const n = normalizeSpice(v); base = n.base; range = (SI_PFX[n.exp] ?? "") + range.slice(1); }
-  else { const e = SI_EXP[range[0]] ?? 0; base = v / Math.pow(10, e); }
+  // SPICE_VALUE( double ) holds the value normalized; a fixed range rescales that base: m_base × 10^( m_prefix - range )
+  const n = normalizeSpice(v); let base: number;
+  if (range.startsWith("~")) { base = n.base; range = (SI_PFX[n.exp] ?? "") + range.slice(1); }
+  else { const e = SI_EXP[range[0]] ?? 0; base = n.base * Math.pow(10, n.exp - e); }
   let mant = base, scale = 0;
   while (Math.abs(mant) >= 10) { mant *= 0.1; scale += 1; }
   while (mant !== 0 && Math.abs(mant) < 1) { mant *= 10; scale -= 1; }
-  mant = Math.round(mant * Math.pow(10, f.precision - 1));
+  { const r = mant * Math.pow(10, f.precision - 1); mant = Math.sign(r) * Math.round(Math.abs(r)); }   // KiROUND: halves away from zero
   mant *= Math.pow(10, scale - f.precision + 1);
   let res = mant.toFixed(Math.max(0, f.precision - scale - 1));
   // "an excessively long number": wxString::FromCDouble( mantissa ), "%g" (scientific for tiny values)
@@ -112,7 +115,9 @@ export interface PzCmd { input: string; inputRef: string; output: string; output
 export interface FftCmd { signals: string[]; linearize: boolean }
 
 export const acCommand = (c: AcCmd): string => `.ac ${c.scale} ${c.points} ${spiceText(c.fStart)} ${spiceText(c.fStop)}`;
-export const spCommand = (c: SpCmd): string => `.sp ${c.scale} ${c.points} ${spiceText(c.fStart)} ${spiceText(c.fStop)} ${c.noise ? "1" : ""}`.trim();
+/** TransferDataFromWindow's ".sp %s %s %s %s %s": the last is `m_spDoNoise ? "1" : ""`, the check box's pointer and not
+ *  its value, so KiCad writes "1" whether the box is ticked or not. */
+export const spCommand = (c: SpCmd): string => `.sp ${c.scale} ${c.points} ${spiceText(c.fStart)} ${spiceText(c.fStop)} 1`;
 /** evaluateDCControls: "<source> <start> <stop> <incr>", TEMP as is. */
 export const dcPart = (s: DcSrc): string => `${s.type === "TEMP" ? "TEMP" : s.source} ${spiceText(s.start)} ${spiceText(s.stop)} ${spiceText(s.incr)}`;
 export function dcCommand(c: DcCmd): string | { error: string } {
@@ -131,11 +136,12 @@ export function tranCommand(c: TranCmd): string {
   else if (opt) { let ms = (fin - start) / 50; if (ms > step) ms = step; opt = toSpiceString(ms) + " " + opt; }
   if (c.initial.trim()) opt = toSpiceString(start) + " " + opt;
   else if (opt) opt = "0 " + opt;
-  return `.tran ${toSpiceString(step)} ${toSpiceString(fin)} ${opt}`.trim();
+  // ".tran %s %s %s": with no optionals the line ends in a space
+  return `.tran ${toSpiceString(step)} ${toSpiceString(fin)} ${opt}`;
 }
 export function noiseCommand(c: NoiseCmd): string | { error: string } {
   if (!c.fStart.trim() || !c.fStop.trim()) return { error: "A frequency range must be specified." };
-  return `.noise v(${c.meas}${c.ref ? "," + c.ref : ""}) ${c.src} ${c.scale} ${c.points} ${spiceText(c.fStart)} ${spiceText(c.fStop)} ${c.saveAll ? "1" : ""}`.trim();
+  return `.noise v(${c.meas}${c.ref ? "," + c.ref : ""}) ${c.src} ${c.scale} ${c.points} ${spiceText(c.fStart)} ${spiceText(c.fStop)} ${c.saveAll ? "1" : ""}`;   // ".noise v(%s%s) %s %s %s %s %s %s", untrimmed
 }
 export const pzCommand = (c: PzCmd): string => `.pz ${c.input} ${c.inputRef} ${c.output} ${c.outputRef} ${c.func} ${c.find}`;
 export function fftCommand(c: FftCmd): string { const v = c.signals.map((s) => " " + s).join(""); return (c.linearize ? "linearize" + v + "\n" : "") + "fft" + v; }

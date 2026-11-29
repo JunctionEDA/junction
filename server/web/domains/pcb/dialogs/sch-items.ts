@@ -442,7 +442,7 @@ export function openLabelDialog(ctx: Ctx, item: KItem, opts: ItemOpts): void {
   const xref = schXref(doc);
   // TransferDataToWindow shows control characters, then text variable cross-references, in a human-readable format
   st.text = xref.toRefs(L.unescapeString(st.text));
-  const AR = (): { autoRotateOf(id: string): boolean; setAutoRotate(id: string, on: boolean): void; labelOrientationForPoint(d: KDoc, p: [number, number], dflt: number, skip?: string): 0 | 1 | 2 | 3 } | null => {
+  const AR = (): { autoRotateOf(id: string): boolean; setAutoRotate(id: string, on: boolean): void; labelOrientationForPoint(d: KDoc, p: [number, number], dflt: number, skip?: string): 0 | 1 | 2 | 3; sameTextAutoplaceChanges(d: KDoc, text: string, except: string | null): KChange[] } | null => {
     const m = CollabTools.sch; return m && m._ && (m._ as Record<string, unknown>).labelOrientationForPoint ? m._ as never : null; };
   // a label on the cursor (TwoClickPlace passed Properties on) shows the auto-rotation it will be placed with
   const carry = opts.carried && CollabTools.sch ? (CollabTools.sch.state as { carry?: { autoRotate?: boolean } | null; lastAutoRotate?: boolean }) : null;
@@ -565,7 +565,11 @@ export function openLabelDialog(ctx: Ctx, item: KItem, opts: ItemOpts): void {
         opts.carried(build(dir ? "" : lines[0])); return undefined;
       }
       if (ar && (kind === "global_label" || kind === "hierarchical_label")) ar.setAutoRotate(item.id, next.autoRotate);
-      commitItem(ctx, item, build(dir ? "" : lines[0]), "Edit Label Properties");
+      // AutoRotateItem: a spin it changed re-autoplaces the fields of the other global labels of the same text
+      const built = build(dir ? "" : lines[0]);
+      const respun = ar && next.autoRotate && next.spin !== st.spin && ar.sameTextAutoplaceChanges ? ar.sameTextAutoplaceChanges(doc, String(built[1]), item.id) : [];
+      if (respun.length) ctx.commit([KiCadCanvas.replaceChange(ctx.doc, Object.assign({}, item, { node: built, geom: [], bbox: null }) as KItem), ...respun], "Edit Label Properties");
+      else commitItem(ctx, item, built, "Edit Label Properties");
       return undefined;
     },
   });

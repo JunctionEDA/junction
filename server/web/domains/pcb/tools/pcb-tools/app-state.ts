@@ -2,7 +2,8 @@
 import type { BoardDoc, Hover, Mods, NetRef, PcbCtx, Pt, SnapHit } from "./types";
 import { root } from "../root";
 import { copperOf } from "./dialogs";
-import { snapCursor } from "./grid-helper";
+import { setConstructionGeometryEnabled, setSuppressedSnapSubtypes, snapCursor } from "./grid-helper";
+import { GE_OPS } from "./graphic-edit";
 import { distSeg } from "./hit";
 import { netlist } from "./netlist";
 import { pickSingleItem, snapTarget, snapToItem } from "./route-geom";
@@ -64,6 +65,9 @@ export function hoverPoint(ctx: PcbCtx, mm: Pt, magnetic: boolean, mods?: Mods |
   // the drawing tools resolve the cursor through the grid helper too (DRAWING_TOOL: grid.SetSnap( !Shift ), Ctrl = no grid: TOOL_EVENT::DisableGridSnapping)
   const rt0 = S.route; const routerTool = magnetic && !!ctx.doc && (!!rt0 || S.modTool === "route" || S.modTool === "routediff");
   if (routerTool) return routerHover(ctx, mm, mods || null);
+  // PCB_PICKER_TOOL::Main for Extend / Trim: SetConstructionGeometryEnabled( false ), SetSuppressedSnapSubtypes( m_SuppressedSnaps )
+  const ge = GE_OPS[S.modTool || ""];
+  setConstructionGeometryEnabled(!ge); setSuppressedSnapSubtypes(ge && ge.suppressedSnaps ? ge.suppressedSnaps : []);
   const sn = magnetic ? { p: ctx.snap(mm), anchor: null } : snapCursor(ctx, mm, null, mods);
   const g = sn.p; const out: Hover = { x: g[0], y: g[1], snap: sn.anchor ? { x: g[0], y: g[1], kind: "anchor", type: sn.anchor.t || "none", shape: !!sn.anchor.shape } : null };
   if (magnetic && ctx.doc) {

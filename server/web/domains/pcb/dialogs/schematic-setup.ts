@@ -11,6 +11,7 @@ import { E, api, applyChanges, rootSchematic, sendOp, toast } from "./editor";
 import { KD, checkbox, h, popupMenu, select, textInput, type GridApi } from "./dom";
 import { messageBox } from "./sch-items";
 import { canWriteProject } from "../editor/projectfile";
+import { synchronizeProjectBoards, type ProjectDocRef } from "../editor/board-textvars";
 import { state as appState } from "../editor/appstore";
 import { allNetNames, loadSheets, sheetHierarchy } from "../editor/schnets";
 import { netclassPatternMatches } from "../canvas/pcb-sizes";
@@ -442,7 +443,13 @@ function build(pro: JsonObj, page?: string, root?: Promise<string>): void {
         const suffixesWere = reusedSheetSuffixes();
         saveProject((p) => {
           writeInto(p);
-        }, "schematic setup").then(() => { toast("Schematic setup saved to the project"); const now = reusedSheetSuffixes(); if (now !== suffixesWere) void recomposeReferences(suffixesWere, now); }, (err: Error) => toast("Could not save the project settings: " + err.message, 5000));
+        }, "schematic setup").then(() => {
+          toast("Schematic setup saved to the project"); const now = reusedSheetSuffixes(); if (now !== suffixesWere) void recomposeReferences(suffixesWere, now);
+          // Kiway().CommonSettingsChanged( TEXTVARS_CHANGED ) -> PCB_BASE_FRAME::CommonSettingsChanged: the board takes
+          // the project's text variables (BOARD::SynchronizeProperties), wherever it is open
+          const docs = appState.project ? (appState.project as { docs: ProjectDocRef[] }).docs : [];
+          void synchronizeProjectBoards(docs, { proText: typeof E.proSettings === "string" ? E.proSettings : null });
+        }, (err: Error) => toast("Could not save the project settings: " + err.message, 5000));
       })();
       return false;
     } });

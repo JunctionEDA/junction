@@ -12,6 +12,7 @@
 import { useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { HistoryDrawer, type HistoryHost, type Viewing } from "../../../platform/history/HistoryDrawer";
+import { projectDocRefs, synchronizeProjectBoards } from "../../pcb/editor/board-textvars";
 import { itemDocAt } from "../../../platform/history/api";
 import { onHostedHistory } from "../../../platform/history/request";
 import { PART_STUDIO_KIND } from "../document/format";
@@ -69,6 +70,8 @@ function Overlay({ studio, canvasHost }: { studio: PartStudio; canvasHost: HTMLE
     view: (at) => { void viewPast(studio, at); },
     compare: (at) => compare(studio, at),
     toast: (text, ms) => studio.host.toast(text, ms),
+    // a project save keeps the boards' text variables as File > Save does (BOARD::SynchronizeProperties)
+    beforeSave: async () => synchronizeProjectBoards(await projectDocRefs(studio.host.project.projectId)),
     navigate: (url) => { window.location.assign(url); },
     close: () => toggleHistory(studio, false),
   };

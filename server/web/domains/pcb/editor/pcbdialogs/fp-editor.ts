@@ -134,7 +134,9 @@ export function footprintPropertiesDialog(ctx: ToolCtx, host: FpPropsHost = {}):
       const v = collect();
       const err = FPP().validateFpProps(doc, v, { fmt: fmtLenU, libHas: host.libHas });
       if (err && err.overwrite) {
-        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${(host as Any).libName || ""}'.`, [{ label: "Cancel" }, { label: "Overwrite", fn: () => { void (host.overwrite ? host.overwrite(err.overwrite) : Promise.resolve(true)).then((ok) => { if (ok) commit(v); }); } }], 0);
+        // checkFootprintName: Overwrite deletes the library's footprint first; Cancel keeps it and still applies the dialog
+        const go = (): void => { const e = models3d ? models3d.validate() : null; if (e) { tabs.show(4); errorMessage(e); return; } commit(v); };
+        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${(host as Any).libName || ""}'.`, [{ label: "Cancel", fn: go }, { label: "Overwrite", fn: () => { void (host.overwrite ? host.overwrite(err.overwrite) : Promise.resolve(true)).then((ok) => { if (ok) go(); }); } }], 0);
         return false;
       }
       const e3d = models3d ? models3d.validate() : null;

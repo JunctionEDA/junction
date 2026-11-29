@@ -206,6 +206,20 @@ test("filledZoneNode writes (fill yes …) and the filled polygons after the out
     assert.ok(cu.every((l) => fp.has(l)), "footprint children: a through pad on every copper layer");
     assert.deepEqual(D.staleZones(zones, [{ box: [60, 60, 70, 70], layers: seg }], new Set(["s"]), cu), [], "outside the zone's box");
   });
+  test("propagateDamage: a footprint damages its own side over its box, each child its own layers over its own box", () => {
+    // a THT footprint on F.Cu: the pad (all copper) sits at the left, the silkscreen reaches far to the right
+    const fpNode = ["footprint", ["layer", "F.Cu"], ["property", "Reference", "U1", ["layer", "F.SilkS"]],
+      ["fp_line", ["layer", "F.SilkS"], ["uuid", "l1"]], ["pad", "1", "thru_hole", "circle", ["layers", "*.Cu", "*.Mask"]]];
+    const geoms = [{ padIndex: 0, b: [0, 0, 2, 2] }, { fpChild: "l1", b: [0, 0, 40, 2] }, { field: "Reference", b: [5, 0, 8, 1] }, { labelPad: 0, noBox: true, b: [100, 100, 101, 101] }];
+    const dmg = D.itemDamage(fpNode, [0, 0, 40, 2], geoms, cu, (g) => g.b);
+    assert.deepEqual(dmg.map((d) => [d.box, [...d.layers].sort()]), [
+      [[0, 0, 40, 2], ["F.Cu"]], [[5, 0, 8, 1], ["F.SilkS"]], [[0, 0, 40, 2], ["F.SilkS"]], [[0, 0, 2, 2], ["B.Cu", "F.Cu", "In1.Cu", "In2.Cu", "F.Mask", "B.Mask"].sort()]]);
+    const far = { id: "zi", node: ["zone", ["layer", "In1.Cu"], ["fill", "yes"]], bbox: [30, 0, 50, 5] };
+    const near = { id: "zn", node: ["zone", ["layer", "In1.Cu"], ["fill", "yes"]], bbox: [1, 1, 5, 5] };
+    const top = { id: "zt", node: ["zone", ["layer", "F.Cu"], ["fill", "yes"]], bbox: [30, 0, 50, 5] };
+    assert.deepEqual(D.staleZones([far, near, top], dmg, new Set(["fp"]), cu), ["zn", "zt"], "the inner zone past the pad stays; the F.Cu one under the footprint's box is refilled");
+    assert.deepEqual(D.itemDamage(["segment", ["layer", "B.Cu"]], box, [], cu, () => null).map((d) => [...d.layers]), [["B.Cu"]], "a plain item: one damage");
+  });
   test("propagateDamage: rule areas are never refilled; unfilled and changed zones always are", () => {
     const zones = [zoneOn("ka", "F.Cu", [["keepout", ["tracks", "not_allowed"]]]), { id: "zu", node: ["zone", ["layer", "B.Cu"]], bbox: [0, 0, 1, 1] }, zoneOn("zc", "In2.Cu")];
     zones[0].bbox = [0, 0, 50, 50];
@@ -226,7 +240,8 @@ test("thieving dots: stamps of the element size on the size + gap grid, disconne
   assert.ok(lf.outlines.length > 25, "many separate dots: " + lf.outlines.length);
   const d = bbox({ outlines: [lf.outlines[0]] }); assert.ok(Math.abs((d[2] - d[0]) - 0.5) < 0.015, "a dot is 0.5 mm across: " + (d[2] - d[0]));
   assert.equal(lf.islands.size, 0, "thieving stamps are never islands");
-  const xs = [...new Set(lf.outlines.map((o) => Math.round(bbox({ outlines: [o] })[0] * 1000 + 250) / 1000))].sort((a, b) => a - b);
+  // a dot's centre is the middle of its box (TransformCircleToPolygon puts its corners from half a step on)
+  const xs = [...new Set(lf.outlines.map((o) => { const b = bbox({ outlines: [o] }); return Math.round((b[0] + b[2]) / 2 * 1000) / 1000; }))].sort((a, b) => a - b);
   for (let i = 1; i < xs.length; i++) assert.ok(Math.abs(xs[i] - xs[i - 1] - 1.5) < 1e-3, "1.5 mm stride");
   assert.ok(xs.every((x) => Math.abs(x / 1.5 - Math.round(x / 1.5)) < 1e-6), "the grid is anchored at the origin: " + xs.join(","));
 });

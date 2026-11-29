@@ -8,6 +8,7 @@
 //   STRIPLINE                       stripline.cpp
 //   COUPLED_MICROSTRIP              coupled_microstrip.cpp
 //   COUPLED_STRIPLINE               coupled_stripline.cpp
+//   COAX, COPLANAR, RECTWAVEGUIDE, TWISTEDPAIR   coax.cpp, coplanar.cpp, rectwaveguide.cpp, twistedpair.cpp
 // Pure numerics: every formula, iteration limit and status rule is the C++'s, in the same order.
 
 /** TRANSLINE_PARAMETERS */
@@ -1096,4 +1097,376 @@ export class COUPLED_STRIPLINE extends TRANSLINE_CALCULATION_BASE {
     sc.Analyse();
     return sc.GetParameter(TCP.Z0);
   }
+}
+
+// ---------------------------------------------------------------- COAX (coax.cpp)
+const S_ = TRANSLINE_STATUS;
+export class COAX extends TRANSLINE_CALCULATION_BASE {
+  private m_teModes = ""; private m_tmModes = "";
+  constructor() {
+    super([TCP.SKIN_DEPTH, TCP.EPSILONR, TCP.TAND, TCP.PHYS_DIAM_IN, TCP.PHYS_DIAM_OUT, TCP.MUR, TCP.MURC, TCP.SIGMA, TCP.FREQUENCY,
+      TCP.PHYS_LEN, TCP.Z0, TCP.ANG_L, TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.CUTOFF_FREQUENCY, TCP.DIELECTRIC_MODEL_SEL, TCP.EPSILONR_SPEC_FREQ]);
+    this.m_synthesizeTarget = TCP.PHYS_DIAM_IN;
+  }
+  override SetSynthesizeTarget(aTarget: TCP): void { if (aTarget === TCP.PHYS_DIAM_IN || aTarget === TCP.PHYS_DIAM_OUT) this.m_synthesizeTarget = aTarget; }
+  GetTEModes(): string { return this.m_teModes; }
+  GetTMModes(): string { return this.m_tmModes; }
+  /** AlphaD: homogeneous-TEM dielectric loss, dB/m */
+  private AlphaD(): number { return (PI / C0) * this.GetParameter(TCP.FREQUENCY) * sqrt(this.GetParameter(TCP.EPSILONR)) * this.GetParameter(TCP.TAND) * LOG2DB; }
+  /** AlphaC: conductor loss, dB/m */
+  private AlphaC(): number {
+    const Rs = sqrt(PI * this.GetParameter(TCP.FREQUENCY) * this.GetParameter(TCP.MURC) * MU0 / this.GetParameter(TCP.SIGMA));
+    const Din = this.GetParameter(TCP.PHYS_DIAM_IN), Dout = this.GetParameter(TCP.PHYS_DIAM_OUT);
+    return sqrt(this.GetParameter(TCP.EPSILONR)) * ((1.0 / Din) + (1.0 / Dout)) / log(Dout / Din) * (Rs / ZF0) * LOG2DB;
+  }
+  private UpdateModeCutoffs(): void {
+    const epsr = this.GetParameter(TCP.EPSILONR), mur = this.GetParameter(TCP.MUR), Din = this.GetParameter(TCP.PHYS_DIAM_IN), Dout = this.GetParameter(TCP.PHYS_DIAM_OUT);
+    const freq = this.GetParameter(TCP.FREQUENCY), sqrtMuEr = sqrt(epsr * mur);
+    const fc_TE11 = (2.0 * C0) / (PI * sqrtMuEr * (Din + Dout)), fc_step = C0 / (sqrtMuEr * (Dout - Din));
+    this.SetParameter(TCP.CUTOFF_FREQUENCY, fc_TE11);
+    this.m_teModes = ""; this.m_tmModes = "";
+    if (fc_TE11 <= freq) {
+      this.m_teModes = "H(1,1) ";
+      for (let m = 2; m < 10; ++m) { const fc = fc_TE11 + (m - 1) * fc_step; if (fc > freq) break; this.m_teModes += `H(1,${m}) `; }
+    }
+    for (let m = 1; m < 10; ++m) { const fc = m * fc_step; if (fc > freq) break; this.m_tmModes += `E(0,${m}) `; }
+  }
+  Analyse(): void {
+    this.UpdateDielectricModel();
+    const freq = this.GetParameter(TCP.FREQUENCY), rawEpsR = this.GetParameter(TCP.EPSILONR), rawTanD = this.GetParameter(TCP.TAND);
+    this.SetParameter(TCP.EPSILONR, this.GetDispersedEpsilonR(freq));
+    this.SetParameter(TCP.TAND, this.GetDispersedTanDelta(freq));
+    this.SetParameter(TCP.SKIN_DEPTH, this.SkinDepth());
+    const Din = this.GetParameter(TCP.PHYS_DIAM_IN), Dout = this.GetParameter(TCP.PHYS_DIAM_OUT), epsr = this.GetParameter(TCP.EPSILONR);
+    const mur = this.GetParameter(TCP.MUR), len = this.GetParameter(TCP.PHYS_LEN);
+    this.SetParameter(TCP.Z0, (ZF0 / (2.0 * PI * sqrt(epsr))) * log(Dout / Din));
+    const lambda_g = (C0 / freq) / sqrt(epsr * mur);
+    this.SetParameter(TCP.ANG_L, (2.0 * PI * len) / lambda_g);
+    this.SetParameter(TCP.LOSS_DIELECTRIC, this.AlphaD() * len);
+    this.SetParameter(TCP.LOSS_CONDUCTOR, this.AlphaC() * len);
+    this.UpdateModeCutoffs();
+    this.SetParameter(TCP.EPSILONR, rawEpsR);
+    this.SetParameter(TCP.TAND, rawTanD);
+  }
+  Synthesize(_aOpts: SYNTHESIZE_OPTS): boolean {
+    this.UpdateDielectricModel();
+    const mur = this.GetParameter(TCP.MUR), freq = this.GetParameter(TCP.FREQUENCY), Z0 = this.GetParameter(TCP.Z0), angL = this.GetParameter(TCP.ANG_L);
+    const epsr = this.GetDispersedEpsilonR(freq);
+    const k = Z0 * sqrt(epsr) / ZF0 * 2.0 * PI;
+    if (this.m_synthesizeTarget === TCP.PHYS_DIAM_IN) this.SetParameter(TCP.PHYS_DIAM_IN, this.GetParameter(TCP.PHYS_DIAM_OUT) / exp(k));
+    else if (this.m_synthesizeTarget === TCP.PHYS_DIAM_OUT) this.SetParameter(TCP.PHYS_DIAM_OUT, this.GetParameter(TCP.PHYS_DIAM_IN) * exp(k));
+    const lambda_g = (C0 / freq) / sqrt(epsr * mur);
+    this.SetParameter(TCP.PHYS_LEN, (lambda_g * angL) / (2.0 * PI));
+    this.Analyse();
+    this.SetParameter(TCP.Z0, Z0);
+    this.SetParameter(TCP.ANG_L, angL);
+    return true;
+  }
+  private commonResults(set: (p: TCP, v: number, s?: TRANSLINE_STATUS) => void): void {
+    for (const p of [TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.EPSILONR, TCP.SKIN_DEPTH, TCP.CUTOFF_FREQUENCY]) set(p, this.GetParameter(p));
+  }
+  protected SetAnalysisResults(): void {
+    const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetAnalysisResult(p, v, s);
+    this.commonResults(set);
+    diamResults(this, set, true, this.m_synthesizeTarget, false);
+  }
+  protected SetSynthesisResults(): void {
+    const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetSynthesisResult(p, v, s);
+    this.commonResults(set);
+    diamResults(this, set, false, this.m_synthesizeTarget, false);
+  }
+}
+/**
+ * The Z0 / ANG_L / PHYS_LEN / PHYS_DIAM_IN / PHYS_DIAM_OUT status rules COAX and TWISTEDPAIR share
+ * (coax.cpp and twistedpair.cpp Set{Analysis,Synthesis}Results; twisted pair also flags Z0 == 0).
+ */
+function diamResults(c: TRANSLINE_CALCULATION_BASE, set: (p: TCP, v: number, s?: TRANSLINE_STATUS) => void, analysis: boolean, target: TCP, z0ZeroInvalid: boolean): void {
+  const Z0 = c.GetParameter(TCP.Z0), angL = c.GetParameter(TCP.ANG_L), len = c.GetParameter(TCP.PHYS_LEN);
+  const Din = c.GetParameter(TCP.PHYS_DIAM_IN), Dout = c.GetParameter(TCP.PHYS_DIAM_OUT);
+  const Z0_invalid = !isfinite(Z0) || (z0ZeroInvalid ? Z0 <= 0 : Z0 < 0), angL_invalid = !isfinite(angL) || angL < 0, len_invalid = !isfinite(len) || len < 0;
+  const Din_invalid = !isfinite(Din) || Din <= 0.0, Dout_invalid = !isfinite(Dout) || Dout <= 0.0, geometry_invalid = Din >= Dout;
+  if (analysis) {
+    set(TCP.Z0, Z0, Z0_invalid ? S_.TS_ERROR : S_.OK);
+    set(TCP.ANG_L, angL, angL_invalid ? S_.TS_ERROR : S_.OK);
+    set(TCP.PHYS_LEN, len, len_invalid ? S_.WARNING : S_.OK);
+    set(TCP.PHYS_DIAM_IN, Din, (Din_invalid || geometry_invalid) ? S_.WARNING : S_.OK);
+    set(TCP.PHYS_DIAM_OUT, Dout, (Dout_invalid || geometry_invalid) ? S_.WARNING : S_.OK);
+    return;
+  }
+  const Din_status = target === TCP.PHYS_DIAM_IN ? (Din_invalid ? S_.TS_ERROR : S_.OK) : (Din_invalid ? S_.WARNING : S_.OK);
+  const Dout_status = target === TCP.PHYS_DIAM_OUT ? (Dout_invalid ? S_.TS_ERROR : S_.OK) : (Dout_invalid ? S_.WARNING : S_.OK);
+  set(TCP.Z0, Z0, Z0_invalid ? S_.WARNING : S_.OK);
+  set(TCP.ANG_L, angL, angL_invalid ? S_.WARNING : S_.OK);
+  set(TCP.PHYS_LEN, len, len_invalid ? S_.TS_ERROR : S_.OK);
+  set(TCP.PHYS_DIAM_IN, Din, geometry_invalid ? (target === TCP.PHYS_DIAM_IN ? S_.TS_ERROR : S_.WARNING) : Din_status);
+  set(TCP.PHYS_DIAM_OUT, Dout, geometry_invalid ? (target === TCP.PHYS_DIAM_OUT ? S_.TS_ERROR : S_.WARNING) : Dout_status);
+}
+/** The Z0 / ANG_L / PHYS_LEN / width / gap status rules COPLANAR and RECTWAVEGUIDE share (aSTarget: whether the gap is a synthesis target). */
+function widthGapResults(c: TRANSLINE_CALCULATION_BASE, set: (p: TCP, v: number, s?: TRANSLINE_STATUS) => void, analysis: boolean, target: TCP, aSTarget: boolean): void {
+  const Z0 = c.GetParameter(TCP.Z0), angL = c.GetParameter(TCP.ANG_L), len = c.GetParameter(TCP.PHYS_LEN), W = c.GetParameter(TCP.PHYS_WIDTH), S = c.GetParameter(TCP.PHYS_S);
+  const Z0_invalid = !isfinite(Z0) || Z0 < 0, angL_invalid = !isfinite(angL) || angL < 0, len_invalid = !isfinite(len) || len < 0;
+  const W_invalid = !isfinite(W) || W <= 0.0, S_invalid = !isfinite(S) || S <= 0.0;
+  if (analysis) {
+    set(TCP.Z0, Z0, Z0_invalid ? S_.TS_ERROR : S_.OK);
+    set(TCP.ANG_L, angL, angL_invalid ? S_.TS_ERROR : S_.OK);
+    set(TCP.PHYS_LEN, len, len_invalid ? S_.WARNING : S_.OK);
+    set(TCP.PHYS_WIDTH, W, W_invalid ? S_.WARNING : S_.OK);
+    set(TCP.PHYS_S, S, S_invalid ? S_.WARNING : S_.OK);
+    return;
+  }
+  const W_status = target === TCP.PHYS_WIDTH ? (W_invalid ? S_.TS_ERROR : S_.OK) : (W_invalid ? S_.WARNING : S_.OK);
+  const S_status = aSTarget && target === TCP.PHYS_S ? (S_invalid ? S_.TS_ERROR : S_.OK) : (S_invalid ? S_.WARNING : S_.OK);
+  set(TCP.Z0, Z0, Z0_invalid ? S_.WARNING : S_.OK);
+  set(TCP.ANG_L, angL, angL_invalid ? S_.WARNING : S_.OK);
+  set(TCP.PHYS_LEN, len, len_invalid ? S_.TS_ERROR : S_.OK);
+  set(TCP.PHYS_WIDTH, W, W_status);
+  set(TCP.PHYS_S, S, S_status);
+}
+
+// ---------------------------------------------------------------- COPLANAR (coplanar.cpp: CPW, and grounded CPW with CPW_BACKMETAL)
+export class COPLANAR extends TRANSLINE_CALCULATION_BASE {
+  constructor() {
+    super([TCP.EPSILONR, TCP.TAND, TCP.SIGMA, TCP.MURC, TCP.PHYS_WIDTH, TCP.PHYS_S, TCP.H, TCP.T, TCP.PHYS_LEN, TCP.FREQUENCY, TCP.Z0, TCP.ANG_L,
+      TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.SKIN_DEPTH, TCP.EPSILON_EFF, TCP.UNIT_PROP_DELAY, TCP.CPW_BACKMETAL, TCP.DIELECTRIC_MODEL_SEL,
+      TCP.EPSILONR_SPEC_FREQ, TCP.SOLDERMASK_PRESENT, TCP.SOLDERMASK_THICKNESS, TCP.SOLDERMASK_EPSILONR, TCP.SOLDERMASK_TAND, TCP.SOLDERMASK_FILLS_GAPS]);
+    this.m_synthesizeTarget = TCP.PHYS_WIDTH;
+  }
+  override SetSynthesizeTarget(aTarget: TCP): void { if (aTarget === TCP.PHYS_WIDTH || aTarget === TCP.PHYS_S) this.m_synthesizeTarget = aTarget; }
+  private hasBackMetal(): boolean { return this.GetParameter(TCP.CPW_BACKMETAL) >= 0.5; }
+  override GetSoldermaskDeltaQ(aWOverH: number, aCOverH: number): number {
+    if (aWOverH <= 0.0 || aCOverH <= 0.0) return 0.0;
+    const q2Coated = TRANSLINE_CALCULATION_BASE.WanHoorfarQ2(aWOverH, 1.0 + aCOverH), q2Base = TRANSLINE_CALCULATION_BASE.WanHoorfarQ2(aWOverH, 1.0);
+    const microstripDelta = Math.max(0.0, q2Coated - q2Base);
+    const fillsGaps = this.GetParameter(TCP.SOLDERMASK_FILLS_GAPS) >= 0.5;
+    const halfSpace = this.hasBackMetal() ? 0.25 : 0.5, slotCoverage = fillsGaps ? 1.0 : 0.4;
+    return halfSpace * slotCoverage * microstripDelta;
+  }
+  Analyse(): void {
+    this.UpdateDielectricModel();
+    this.SetParameter(TCP.SKIN_DEPTH, this.SkinDepth());
+    const W = this.GetParameter(TCP.PHYS_WIDTH), S = this.GetParameter(TCP.PHYS_S), H = this.GetParameter(TCP.H), T = this.GetParameter(TCP.T);
+    const freq = this.GetParameter(TCP.FREQUENCY), epsr = this.GetDispersedEpsilonR(freq), len = this.GetParameter(TCP.PHYS_LEN);
+    const tand_substrate = this.GetDispersedTanDelta(freq), sigma = this.GetParameter(TCP.SIGMA), backMetal = this.hasBackMetal();
+    const K = (k: number): number => EllipticIntegral(k)[0];
+    const k1 = W / (W + S + S), kk1 = K(k1), kpk1 = K(sqrt(1.0 - k1 * k1)), q1 = kk1 / kpk1;
+    let q3 = 0.0, qz = 0.0, er0 = 0.0, zl_factor = 0.0;
+    if (backMetal) {
+      const k3 = tanh((PI / 4.0) * (W / H)) / tanh((PI / 4.0) * (W + S + S) / H);
+      q3 = K(k3) / K(sqrt(1.0 - k3 * k3));
+      qz = 1.0 / (q1 + q3);
+      er0 = 1.0 + q3 * qz * (epsr - 1.0);
+      zl_factor = ZF0 / 2.0 * qz;
+    } else {
+      const k2 = Math.sinh((PI / 4.0) * (W / H)) / Math.sinh((PI / 4.0) * (W + S + S) / H);
+      const q2 = K(k2) / K(sqrt(1.0 - k2 * k2));
+      er0 = 1.0 + (epsr - 1.0) / 2.0 * q2 / q1;
+      zl_factor = ZF0 / 4.0 / q1;
+    }
+    if (T > 0.0) {
+      const d = (T * 1.25 / PI) * (1.0 + log(4.0 * PI * W / T));
+      const se = S - d, We = W + d, ke = We / (We + se + se), qe = K(ke) / K(sqrt(1.0 - ke * ke));
+      if (backMetal) { qz = 1.0 / (qe + q3); er0 = 1.0 + q3 * qz * (epsr - 1.0); zl_factor = ZF0 / 2.0 * qz; }
+      else zl_factor = ZF0 / 4.0 / qe;
+      er0 = er0 - (0.7 * (er0 - 1.0) * T / S) / (q1 + (0.7 * T / S));
+    }
+    let tand_eff = tand_substrate;
+    const uOverH = H > 0.0 ? W / H : 0.0;
+    const [er0_coated, tand_coated] = this.ApplySoldermaskCorrection(er0, tand_substrate, epsr, uOverH, freq);
+    if (er0_coated !== er0) { zl_factor *= sqrt(er0 / er0_coated); er0 = er0_coated; tand_eff = tand_coated; }
+    const sr_er = sqrt(epsr), sr_er0 = sqrt(er0);
+    const fte = (C0 / 4.0) / (H * sqrt(epsr - 1.0));
+    const p = log(W / H), u = 0.54 - (0.64 - 0.015 * p) * p, v = 0.43 - (0.86 - 0.54 * p) * p;
+    const G = exp(u * log(W / S) + v);
+    let ac = 0.0;
+    if (T > 0.0) {
+      const n = (1.0 - k1) * 8.0 * PI / (T * (1.0 + k1)), a = W / 2.0, b = a + S;
+      ac = (PI + log(n * a)) / a + (PI + log(n * b)) / b;
+    }
+    const ac_factor = ac / (4.0 * ZF0 * kk1 * kpk1 * (1.0 - k1 * k1));
+    const ad_factor = (epsr / (epsr - 1.0)) * tand_eff * PI / C0;
+    let sr_er_f = sr_er0;
+    sr_er_f += (sr_er - sr_er0) / (1.0 + G * pow(freq / fte, -1.8));
+    this.SetParameter(TCP.LOSS_CONDUCTOR, LOG2DB * len * ac_factor * sr_er0 * sqrt(PI * MU0 * freq / sigma));
+    this.SetParameter(TCP.LOSS_DIELECTRIC, LOG2DB * len * ad_factor * freq * (sr_er_f * sr_er_f - 1.0) / sr_er_f);
+    this.SetParameter(TCP.ANG_L, 2.0 * PI * len * sr_er_f * freq / C0);
+    this.SetParameter(TCP.EPSILON_EFF, sr_er_f * sr_er_f);
+    this.SetParameter(TCP.Z0, zl_factor / sr_er_f);
+    this.SetParameter(TCP.UNIT_PROP_DELAY, UnitPropagationDelay(sr_er_f * sr_er_f));
+  }
+  Synthesize(_aOpts: SYNTHESIZE_OPTS): boolean {
+    const target = this.m_synthesizeTarget === TCP.PHYS_S ? TCP.PHYS_S : TCP.PHYS_WIDTH;
+    return this.MinimiseZ0Error1D(target, TCP.Z0, true);
+  }
+  private common(set: (p: TCP, v: number) => void): void {
+    for (const p of [TCP.EPSILON_EFF, TCP.UNIT_PROP_DELAY, TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.SKIN_DEPTH]) set(p, this.GetParameter(p));
+  }
+  protected SetAnalysisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetAnalysisResult(p, v, s); this.common(set); widthGapResults(this, set, true, this.m_synthesizeTarget, true); }
+  protected SetSynthesisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetSynthesisResult(p, v, s); this.common(set); widthGapResults(this, set, false, this.m_synthesizeTarget, true); }
+}
+
+// ---------------------------------------------------------------- RECTWAVEGUIDE (rectwaveguide.cpp)
+export class RECTWAVEGUIDE extends TRANSLINE_CALCULATION_BASE {
+  private m_teModes = ""; private m_tmModes = "";
+  constructor() {
+    super([TCP.EPSILONR, TCP.TAND, TCP.SIGMA, TCP.MUR, TCP.MURC, TCP.PHYS_WIDTH, TCP.PHYS_S, TCP.PHYS_LEN, TCP.FREQUENCY, TCP.Z0, TCP.ANG_L,
+      TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.CUTOFF_FREQUENCY, TCP.SKIN_DEPTH, TCP.EPSILON_EFF, TCP.DIELECTRIC_MODEL_SEL, TCP.EPSILONR_SPEC_FREQ]);
+    this.m_synthesizeTarget = TCP.PHYS_WIDTH;
+  }
+  override SetSynthesizeTarget(aTarget: TCP): void { if (aTarget === TCP.PHYS_WIDTH) this.m_synthesizeTarget = aTarget; }
+  GetTEModes(): string { return this.m_teModes; }
+  GetTMModes(): string { return this.m_tmModes; }
+  private KvalSquare(): number { const kval = 2.0 * PI * this.GetParameter(TCP.FREQUENCY) * sqrt(this.GetParameter(TCP.MUR) * this.GetParameter(TCP.EPSILONR)) / C0; return kval * kval; }
+  private KcSquare(aM: number, aN: number): number { const a = this.GetParameter(TCP.PHYS_WIDTH), b = this.GetParameter(TCP.PHYS_S); return pow(aM * PI / a, 2.0) + pow(aN * PI / b, 2.0); }
+  Fc(aM: number, aN: number): number { return sqrt(this.KcSquare(aM, aN) / this.GetParameter(TCP.MUR) / this.GetParameter(TCP.EPSILONR)) * C0 / (2.0 * PI); }
+  private AlphaC(): number {
+    const a = this.GetParameter(TCP.PHYS_WIDTH), b = this.GetParameter(TCP.PHYS_S), f = this.GetParameter(TCP.FREQUENCY);
+    const Rs = sqrt(PI * f * this.GetParameter(TCP.MURC) * MU0 / this.GetParameter(TCP.SIGMA));
+    let ac = 0.0;
+    const mmax = Math.trunc(Math.floor(f / this.Fc(1, 0))), nmax = mmax;
+    for (let n = 0; n <= nmax; ++n) {
+      for (let m = 1; m <= mmax; ++m) {
+        const f_c = this.Fc(m, n);
+        if (f <= f_c) continue;
+        if (n === 0) ac += (Rs / (b * ZF0 * sqrt(1.0 - pow(f_c / f, 2.0)))) * (1.0 + ((2.0 * b / a) * pow(f_c / f, 2.0)));
+        else {
+          ac += ((2.0 * Rs) / (b * ZF0 * sqrt(1.0 - pow(f_c / f, 2.0))))
+            * (((1.0 + (b / a)) * pow(f_c / f, 2.0)) + ((1.0 - pow(f_c / f, 2.0)) * (((b / a) * (((b / a) * pow(m, 2.0)) + pow(n, 2.0))) / (pow(b * m / a, 2.0) + pow(n, 2.0)))));
+        }
+      }
+    }
+    for (let n = 1; n <= nmax; ++n) {
+      for (let m = 1; m <= mmax; ++m) {
+        const f_c = this.Fc(m, n);
+        if (f <= f_c) continue;
+        ac += ((2.0 * Rs) / (b * ZF0 * sqrt(1.0 - pow(f_c / f, 2.0)))) * (((pow(m, 2.0) * pow(b / a, 3.0)) + pow(n, 2.0)) / (pow(m * b / a, 2.0) + pow(n, 2.0)));
+      }
+    }
+    return ac * LOG2DB;
+  }
+  private AlphaCCutoff(): number { return LOG2DB * sqrt(this.KcSquare(1, 0) - this.KvalSquare()); }
+  private AlphaD(): number {
+    const k_square = this.KvalSquare(), beta = sqrt(k_square - this.KcSquare(1, 0));
+    return (k_square * this.GetParameter(TCP.TAND)) / (2.0 * beta) * LOG2DB;
+  }
+  /** UpdateModeStrings: the propagating modes up to index 6, cut with "..." at 128 characters as the char buffer is */
+  private UpdateModeStrings(): void {
+    const MAX_INDEX = 6, MAX_STR = 128, freq = this.GetParameter(TCP.FREQUENCY);
+    this.m_teModes = ""; this.m_tmModes = "";
+    const build = (m0: number, n0: number, letter: string, skip00: boolean): string => {
+      let buf = "", truncated = false;
+      for (let m = m0; m <= MAX_INDEX && !truncated; ++m) {
+        for (let n = n0; n <= MAX_INDEX && !truncated; ++n) {
+          if (skip00 && m === 0 && n === 0) continue;
+          if (freq >= this.Fc(m, n)) {
+            const token = `${letter}(${m},${n}) `;
+            if (buf.length + token.length + 5 < MAX_STR) buf += token; else { buf += "..."; truncated = true; }
+          }
+        }
+      }
+      return buf;
+    };
+    if (freq >= this.Fc(1, 0)) this.m_teModes = build(0, 0, "H", true);
+    if (freq >= this.Fc(1, 1)) this.m_tmModes = build(1, 1, "E", false);
+  }
+  Analyse(): void {
+    this.UpdateDielectricModel();
+    const freq = this.GetParameter(TCP.FREQUENCY), rawEpsR = this.GetParameter(TCP.EPSILONR), rawTanD = this.GetParameter(TCP.TAND);
+    this.SetParameter(TCP.EPSILONR, this.GetDispersedEpsilonR(freq));
+    this.SetParameter(TCP.TAND, this.GetDispersedTanDelta(freq));
+    this.SetParameter(TCP.SKIN_DEPTH, this.SkinDepth());
+    this.SetParameter(TCP.CUTOFF_FREQUENCY, this.Fc(1, 0));
+    const len = this.GetParameter(TCP.PHYS_LEN), k_square = this.KvalSquare(), kc10_square = this.KcSquare(1, 0);
+    if (kc10_square <= k_square) {
+      const fc10 = this.Fc(1, 0);
+      this.SetParameter(TCP.Z0, ZF0 * sqrt(this.GetParameter(TCP.MUR) / this.GetParameter(TCP.EPSILONR)) / sqrt(1.0 - pow(fc10 / freq, 2.0)));
+      const lambda_g = 2.0 * PI / sqrt(k_square - kc10_square);
+      this.SetParameter(TCP.ANG_L, 2.0 * PI * len / lambda_g);
+      this.SetParameter(TCP.LOSS_CONDUCTOR, this.AlphaC() * len);
+      this.SetParameter(TCP.LOSS_DIELECTRIC, this.AlphaD() * len);
+      this.SetParameter(TCP.EPSILON_EFF, 1.0 - pow(fc10 / freq, 2.0));
+    } else {
+      this.SetParameter(TCP.Z0, 0.0);
+      this.SetParameter(TCP.ANG_L, 0.0);
+      this.SetParameter(TCP.EPSILON_EFF, 0.0);
+      this.SetParameter(TCP.LOSS_DIELECTRIC, 0.0);
+      this.SetParameter(TCP.LOSS_CONDUCTOR, this.AlphaCCutoff() * len);
+    }
+    this.UpdateModeStrings();
+    this.SetParameter(TCP.EPSILONR, rawEpsR);
+    this.SetParameter(TCP.TAND, rawTanD);
+  }
+  Synthesize(_aOpts: SYNTHESIZE_OPTS): boolean {
+    this.UpdateDielectricModel();
+    const mur = this.GetParameter(TCP.MUR), freq = this.GetParameter(TCP.FREQUENCY), Z0 = this.GetParameter(TCP.Z0), angL = this.GetParameter(TCP.ANG_L);
+    const rawEpsR = this.GetParameter(TCP.EPSILONR), rawTanD = this.GetParameter(TCP.TAND), epsr = this.GetDispersedEpsilonR(freq);
+    this.SetParameter(TCP.EPSILONR, epsr);
+    this.SetParameter(TCP.TAND, this.GetDispersedTanDelta(freq));
+    const eta = ZF0 * sqrt(mur / epsr);
+    this.SetParameter(TCP.PHYS_WIDTH, C0 / (sqrt(mur * epsr) * 2.0 * freq * sqrt(1.0 - pow(eta / Z0, 2.0))));
+    const k_square = this.KvalSquare(), kc10_square = this.KcSquare(1, 0), beta = sqrt(k_square - kc10_square), lambda_g = 2.0 * PI / beta;
+    this.SetParameter(TCP.PHYS_LEN, (angL * lambda_g) / (2.0 * PI));
+    if (kc10_square <= k_square) {
+      const len = this.GetParameter(TCP.PHYS_LEN);
+      this.SetParameter(TCP.LOSS_CONDUCTOR, this.AlphaC() * len);
+      this.SetParameter(TCP.LOSS_DIELECTRIC, this.AlphaD() * len);
+      this.SetParameter(TCP.EPSILON_EFF, 1.0 - pow(this.Fc(1, 0) / freq, 2.0));
+    } else {
+      this.SetParameter(TCP.EPSILON_EFF, 0.0);
+      this.SetParameter(TCP.LOSS_DIELECTRIC, 0.0);
+      this.SetParameter(TCP.LOSS_CONDUCTOR, this.AlphaCCutoff() * this.GetParameter(TCP.PHYS_LEN));
+    }
+    this.SetParameter(TCP.SKIN_DEPTH, this.SkinDepth());
+    this.SetParameter(TCP.CUTOFF_FREQUENCY, this.Fc(1, 0));
+    this.UpdateModeStrings();
+    this.SetParameter(TCP.Z0, Z0);
+    this.SetParameter(TCP.ANG_L, angL);
+    this.SetParameter(TCP.EPSILONR, rawEpsR);
+    this.SetParameter(TCP.TAND, rawTanD);
+    return isfinite(this.GetParameter(TCP.PHYS_WIDTH)) && this.GetParameter(TCP.PHYS_WIDTH) > 0.0;
+  }
+  private common(set: (p: TCP, v: number) => void): void {
+    for (const p of [TCP.EPSILON_EFF, TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.CUTOFF_FREQUENCY, TCP.SKIN_DEPTH]) set(p, this.GetParameter(p));
+  }
+  protected SetAnalysisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetAnalysisResult(p, v, s); this.common(set); widthGapResults(this, set, true, this.m_synthesizeTarget, false); }
+  protected SetSynthesisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetSynthesisResult(p, v, s); this.common(set); widthGapResults(this, set, false, this.m_synthesizeTarget, false); }
+}
+
+// ---------------------------------------------------------------- TWISTEDPAIR (twistedpair.cpp, Lefferson 1971)
+export class TWISTEDPAIR extends TRANSLINE_CALCULATION_BASE {
+  constructor() {
+    super([TCP.EPSILONR, TCP.TAND, TCP.SIGMA, TCP.MURC, TCP.PHYS_DIAM_IN, TCP.PHYS_DIAM_OUT, TCP.PHYS_LEN, TCP.FREQUENCY, TCP.Z0, TCP.ANG_L,
+      TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.SKIN_DEPTH, TCP.EPSILON_EFF, TCP.UNIT_PROP_DELAY, TCP.TWISTEDPAIR_TWIST, TCP.TWISTEDPAIR_EPSILONR_ENV,
+      TCP.DIELECTRIC_MODEL_SEL, TCP.EPSILONR_SPEC_FREQ]);
+    this.m_synthesizeTarget = TCP.PHYS_DIAM_OUT;
+  }
+  override SetSynthesizeTarget(aTarget: TCP): void { if (aTarget === TCP.PHYS_DIAM_IN || aTarget === TCP.PHYS_DIAM_OUT) this.m_synthesizeTarget = aTarget; }
+  Analyse(): void {
+    this.UpdateDielectricModel();
+    const twist = this.GetParameter(TCP.TWISTEDPAIR_TWIST), epsrEnv = this.GetParameter(TCP.TWISTEDPAIR_EPSILONR_ENV);
+    const Din = this.GetParameter(TCP.PHYS_DIAM_IN), Dout = this.GetParameter(TCP.PHYS_DIAM_OUT), freq = this.GetParameter(TCP.FREQUENCY), len = this.GetParameter(TCP.PHYS_LEN);
+    const epsr = this.GetDispersedEpsilonR(freq), tand = this.GetDispersedTanDelta(freq);
+    this.SetParameter(TCP.SKIN_DEPTH, this.SkinDepth());
+    const theta_rad = atan(twist * PI * Dout), theta_deg = theta_rad * (180.0 / PI);
+    const beta = 0.25 + 0.0007 * theta_deg * theta_deg, epsEff = epsrEnv + beta * (epsr - epsrEnv);
+    this.SetParameter(TCP.EPSILON_EFF, epsEff);
+    const z0 = (ZF0 / PI / sqrt(epsEff)) * Math.acosh(Dout / Din);
+    this.SetParameter(TCP.Z0, z0);
+    const skinDepth = this.GetParameter(TCP.SKIN_DEPTH), sigma = this.GetParameter(TCP.SIGMA);
+    const currentDepth = Math.min(skinDepth, Din / 2.0), spacing = Dout / Din, proximity = spacing / sqrt(spacing * spacing - 1.0);
+    const crowding = 1.0 + (proximity - 1.0) * (1.0 - 2.0 * currentDepth / Din);
+    this.SetParameter(TCP.LOSS_CONDUCTOR, LOG2DB * len * crowding / currentDepth / sigma / PI / z0 / (Din - currentDepth));
+    const lossFraction = Math.min(1.0, beta * epsr / epsEff);
+    this.SetParameter(TCP.LOSS_DIELECTRIC, LOG2DB * len * PI / C0 * freq * sqrt(epsEff) * tand * lossFraction);
+    this.SetParameter(TCP.ANG_L, 2.0 * PI * len * sqrt(epsEff) * freq / C0);
+    this.SetParameter(TCP.UNIT_PROP_DELAY, UnitPropagationDelay(epsEff));
+  }
+  Synthesize(_aOpts: SYNTHESIZE_OPTS): boolean {
+    const target = this.m_synthesizeTarget === TCP.PHYS_DIAM_IN ? TCP.PHYS_DIAM_IN : TCP.PHYS_DIAM_OUT;
+    return this.MinimiseZ0Error1D(target, TCP.Z0, true);
+  }
+  private common(set: (p: TCP, v: number) => void): void {
+    for (const p of [TCP.EPSILON_EFF, TCP.LOSS_CONDUCTOR, TCP.LOSS_DIELECTRIC, TCP.SKIN_DEPTH]) set(p, this.GetParameter(p));
+  }
+  protected SetAnalysisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetAnalysisResult(p, v, s); this.common(set); diamResults(this, set, true, this.m_synthesizeTarget, true); }
+  protected SetSynthesisResults(): void { const set = (p: TCP, v: number, s?: TRANSLINE_STATUS): void => this.SetSynthesisResult(p, v, s); this.common(set); diamResults(this, set, false, this.m_synthesizeTarget, true); }
 }

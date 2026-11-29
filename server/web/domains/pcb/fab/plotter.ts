@@ -45,7 +45,12 @@ export function rgbOf(c: string): [number, number, number] {
 }
 export const hexOf = (c: string): string => "#" + rgbOf(c).map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
 
-/** GetISO8601CurrentDateTime: 2024-05-01T12:00:00+02:00 */
+/** GetISO8601CurrentDateTime: wxDateTime::FormatISOCombined( 'T' ), local time with no zone: 2024-05-01T12:00:00 */
+export function isoLocalDateTime(d: Date): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+/** GbrMakeCreationDateAttributeString's value: FormatISOCombined() plus the zone as +hh:mm: 2024-05-01T12:00:00+02:00 */
 export function isoDateTime(d: Date): string {
   const p = (n: number): string => String(Math.abs(n)).padStart(2, "0"); const off = -d.getTimezoneOffset();
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${off >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;

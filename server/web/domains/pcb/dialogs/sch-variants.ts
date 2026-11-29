@@ -26,6 +26,25 @@ export function schVariantNames(docs: { items: Map<string, { kind: string; node:
   if (Array.isArray(listed)) for (const e of listed) if (e && typeof e === "object" && typeof (e as { name?: unknown }).name === "string" && (e as { name: string }).name) names.add((e as { name: string }).name);
   return [DEFAULT_VARIANT, ...[...names].sort(strNumCmp)];
 }
+/** SCHEMATIC::GetVariantDescription: the project's schematic.variants entry's description ("" for none). */
+export function schVariantDescription(pro: Record<string, unknown>, name: string): string {
+  const sch = pro.schematic; const listed = sch && typeof sch === "object" ? (sch as { variants?: unknown }).variants : undefined;
+  if (!Array.isArray(listed) || !name) return "";
+  const e = listed.find((x) => x && typeof x === "object" && (x as { name?: unknown }).name === name) as { description?: unknown } | undefined;
+  return e && typeof e.description === "string" ? e.description : "";
+}
+/** The instance path ("/<root>/<sheet>…") the symbols of a sheet instance carry for `uuidPath` (the sheet uuids below
+ *  the root), read from the first symbol that has one; null when none does. */
+export function instancePathOf(nodes: Iterable<unknown>, uuidPath: string[]): string | null {
+  for (const n of nodes) {
+    const inst = sexprKid(n, "instances"); if (!inst) continue;
+    for (const proj of sexprKids(inst, "project")) for (const path of sexprKids(proj, "path")) {
+      const p = sstr(path[1]), segs = p.split("/").filter(Boolean);
+      if (segs.length === uuidPath.length + 1 && uuidPath.every((u, i) => segs[i + 1] === u)) return p;
+    }
+  }
+  return null;
+}
 /** StrNumCmp (case sensitive): runs of digits compare by value. */
 export function strNumCmp(a: string, b: string): number {
   let i = 0, j = 0; const dig = (c: string): boolean => c >= "0" && c <= "9";

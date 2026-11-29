@@ -211,9 +211,12 @@ test("snap ranges and hysteresis: in at range - 5 px, held until range + 5 px, t
   const doc = board(); const { ctx } = fakeCtx(doc); ctx.snapOn = false; ctx.pxPerMm = 10; P.state.snapAllLayers = true;
   const r = P.snapRanges(10, false, 0); assert.deepEqual([r.range, r.in, r.out], [2.5, 2, 3]);
   assert.equal(P.snapRanges(10, true, 1).range, 1, "no further than a grid step");
-  // g3's end (60,80): 2.2 mm away is outside the snap-in range, 1.9 mm is inside, and once held it stays until 3 mm
+  // g3's end (60,80): 2.2 mm away is outside the snap-in range; ResolveSnap only queries the items within the box of
+  // half the snap range around the cursor (pcb_grid_helper.cpp ResolveSnap: visibilityHorizon), so 1.9 mm along x
+  // misses g3 and 1.2 mm captures it; once held it stays until 3 mm
   assert.equal(P.snapCursor(ctx, [62.2, 82.2], null, {}).anchor, null);
-  let s = P.snapCursor(ctx, [61.9, 80], null, {}); assert.deepEqual(s.p, [60, 80]);
+  let s = P.snapCursor(ctx, [61.9, 80], null, {}); assert.notDeepEqual(s.p, [60, 80], "g3 is outside the visibility horizon");
+  s = P.snapCursor(ctx, [61.2, 80], null, {}); assert.deepEqual(s.p, [60, 80]);
   s = P.snapCursor(ctx, [62.8, 80], null, {}); assert.deepEqual(s.p, [60, 80], "held within the snap-out range");
   s = P.snapCursor(ctx, [63.2, 82], null, {}); assert.equal(s.anchor, null, "let go beyond it");
   // the footprint reference text is not a snap target; the footprint's position is

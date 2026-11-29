@@ -25,7 +25,9 @@ function fabGlobal(): KiCadFabApi | undefined { return (window as unknown as { K
 /** Fetch the writers once; the URL carries the same cache-busting version as the editor's own script. */
 export function loadFab(): Promise<KiCadFabApi> {
   // every plot starts here: the fonts of the open document's text are fetched first, so it is plotted in them
-  return Promise.all([loadFabScript(), (KiCadCanvas.loadFontsFor ? KiCadCanvas.loadFontsFor(E.kdoc).catch(() => undefined) : Promise.resolve())]).then(([fab]) => fab);
+  // and FreeType, which hints their glyphs as KiCad's (fab/freetype.ts); a plot without it is unhinted, not refused
+  const fab = loadFabScript().then((f) => (f.preloadHinter ? f.preloadHinter().catch(() => false) : Promise.resolve(false)).then(() => f));
+  return Promise.all([fab, (KiCadCanvas.loadFontsFor ? KiCadCanvas.loadFontsFor(E.kdoc).catch(() => undefined) : Promise.resolve())]).then(([f]) => f);
 }
 function loadFabScript(): Promise<KiCadFabApi> {
   const ready = fabGlobal(); if (ready && typeof ready.buildPackage === "function") return Promise.resolve(ready);

@@ -22,7 +22,7 @@ import { deliver, loadPrefs, savePrefs } from "../editor/pcbdialogs/plot-out";
 import { box, checkField, ensureCss, h, lenField, numField, reportPanel, selectField, textField, unitLabel, type ReportLine } from "../editor/pcbdialogs/ui";
 import { obj, projectJson } from "./project";
 import { sheetList, withSheetContext, type SheetInstance } from "./sch-hierarchy";
-import { schVariantNames, symbolNodeForVariant } from "./sch-variants";
+import { instancePathOf, schVariantDescription, schVariantNames, symbolNodeForVariant } from "./sch-variants";
 
 export interface SchPlotPrefs { format: number; pageSize: number; frame: boolean; color: boolean; theme: string; background: boolean; minWidth: number; popups: boolean; links: boolean; metadata: boolean; dxfInch: boolean; dpi: number; antialias: boolean; openAfter: boolean }
 const KEY = "kicad.plot.schematic";
@@ -42,18 +42,28 @@ export async function openPlotSchematic(): Promise<void> {
   show(fab, schVariantNames(sheets.length ? sheets.map((s) => s.doc) : [E.kdoc as KDoc], projectJson()));
 }
 
-/** The page's document with the variant applied: symbols rebuilt from their variant nodes, nothing else touched. */
+/**
+ * The page's document as SCH_PLOTTER draws it: the sheet instance's own path (SCH_SHEET_PATH, so each instance of a
+ * reused sheet plots its own references and units) and the dialog's variant (GetEffectiveLibSymbol's alternate symbol,
+ * the field, pin-map and footprint variants, and the drawing sheet's ${VARIANT} / ${VARIANT_DESC}).  The symbols are
+ * rebuilt only when either differs from the document as built.
+ */
 function docForVariant(doc: KDoc, uuidPath: string[], variant: string): KDoc {
-  if (!variant) return doc;
-  let copy: (KDoc & { items: Map<string, KItem> }) | null = null;
-  for (const [k, it] of doc.items) {
-    if (it.kind !== "symbol") continue;
-    const node = symbolNodeForVariant(it.node as unknown as unknown[], uuidPath, variant); if (!node) continue;
-    if (!copy) { copy = Object.create(doc) as KDoc & { items: Map<string, KItem> }; copy.items = new Map(doc.items); }
+  type PlotDoc = KDoc & { items: Map<string, KItem>; variantName?: string; variantDesc?: string; instancePath?: string | null };
+  const base = doc as PlotDoc;
+  const symbols = [...doc.items.values()].filter((it) => it.kind === "symbol");
+  const path = instancePathOf(symbols.map((it) => it.node), uuidPath) || base.instancePath || null;
+  if ((base.variantName || "") === variant && (base.instancePath || null) === path) return doc;
+  const copy = Object.create(doc) as PlotDoc;
+  copy.items = new Map(doc.items);
+  copy.variantName = variant; copy.variantDesc = variant ? schVariantDescription(projectJson(), variant) : "";
+  copy.instancePath = path;
+  for (const it of symbols) {
+    const node = (variant && symbolNodeForVariant(it.node as unknown as unknown[], uuidPath, variant)) || it.node;
     const c = Object.assign({}, it, { node }) as KItem;
-    try { (KiCadCanvas.buildGeom as (d: KDoc, i: KItem) => void)(copy, c); copy.items.set(k, c); } catch (e) { /* keep the default look */ }
+    try { (KiCadCanvas.buildGeom as (d: KDoc, i: KItem) => void)(copy, c); copy.items.set(it.id, c); } catch (e) { /* keep it as built */ }
   }
-  return copy || doc;
+  return copy;
 }
 
 function show(fab: KiCadFabApi, variants: string[]): void {

@@ -3,6 +3,7 @@
 // DIALOG_USER_DEFINED_SIGNALS (expressions over the simulation's vectors, with the syntax help).
 import { KD, checkbox, form, h, select, textInput } from "../dialogs/dom";
 import { messageBox } from "../dialogs/sch-items";
+import { USER_SIGNALS_HELP } from "../generated/help-html";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import {
   NEW_TAB_TYPES, OPT_FIX_INCLUDES, OPT_SAVE_EVENTS, OPT_SAVE_I, OPT_SAVE_P, OPT_SAVE_V, acCommand, commandToSimType, dcCommand, fftCommand,
@@ -272,14 +273,8 @@ export function openFormatValue(format: ValueFormat, units: string): Promise<Val
 export const formatLabel = (f: ValueFormat): string => formatToString(f);
 
 // ---------------------------------------------------------------- DIALOG_USER_DEFINED_SIGNALS
-export const USER_SIGNALS_HELP = `<p>Use this dialog to create user-defined signals from the simulation's vectors, e.g. <code>V(/in) - V(/out)</code> or <code>P(R1) * 1000</code>.</p>
-<p>The following functions may be used in signal expressions:</p>
-<table class="sim-help"><tr><td>sqrt(x)</td><td>sin(x)</td><td>cos(x)</td><td>tan(x)</td></tr><tr><td>sinh(x)</td><td>cosh(x)</td><td>tanh(x)</td><td>asin(x)</td></tr>
-<tr><td>acos(x)</td><td>atan(x)</td><td>asinh(x)</td><td>acosh(x)</td></tr><tr><td>atanh(x)</td><td>arctan(x)</td><td>exp(x)</td><td>ln(x)</td></tr>
-<tr><td>log(x)</td><td>abs(x)</td><td>nint(x)</td><td>int(x)</td></tr><tr><td>floor(x)</td><td>ceil(x)</td><td>pow(x, y)</td><td>pwr(x, y)</td></tr>
-<tr><td>min(x, y)</td><td>max(x, y)</td><td>sgn(x)</td><td>ternary_fcn(x, y, z)</td></tr><tr><td>gauss(nom, rvar, sigma)</td><td>agauss(nom, avar, sigma)</td><td>unif(nom, rvar)</td><td>aunif(nom, avar)</td></tr>
-<tr><td>limit(nom, avar)</td><td></td><td></td><td></td></tr></table>
-<p>Signals: <code>V(net)</code>, <code>I(device)</code>, <code>P(device)</code>; operators <code>+ - * / ^</code> and parentheses.</p>`;
+/** DIALOG_USER_DEFINED_SIGNALS::OnFormattingHelp: eeschema/sim/user_defined_signals_help.md through ConvertMarkdown2Html. */
+export { USER_SIGNALS_HELP };
 
 /** The user-defined signals list; resolves with the new list, or null when cancelled. */
 export function openUserDefinedSignals(signals: string[], validate: (expr: string) => string | null): Promise<string[] | null> {
@@ -295,7 +290,7 @@ export function openUserDefinedSignals(signals: string[], validate: (expr: strin
         const g = KD().grid(host, [{ key: "expr", label: "Signal", width: 460 }], rows, { height: 220, buttons: { add: () => ({ expr: "" }), addTitle: "Add field", remove: true, removeTitle: "Delete field" } });
         const help = h("a", { href: "#", id: "sim-uds-help", title: "Show syntax help window", onclick: (e: Event) => {
           e.preventDefault();
-          KD().open({ title: "Syntax Help", width: 560, child: true, readOnly: true, build(b) { const d = h("div", { class: "sim-helpbody" }); d.innerHTML = USER_SIGNALS_HELP; b.append(d); } });
+          KD().open({ title: "Syntax Help", width: 640, child: true, modeless: true, readOnly: true, build(b) { const d = h("div", { class: "sim-helpbody" }); d.innerHTML = USER_SIGNALS_HELP; b.append(d); } });
         } }, "Syntax help");
         if (g.bar) g.bar.append(h("span", { style: "margin-left:auto" }, help)); else body.append(help);
         (body as HTMLElement & { _info?: HTMLElement })._info = info;

@@ -80,6 +80,24 @@ test("Footprint Properties: Validate() messages", () => {
   assert.equal(FPP.formatPaste(-0.1, -0.05, (v) => v + " mm"), "-0.1 mm - 5%");
 });
 
+test("Footprint Properties: duplicate names, clearance range, one-pad jumper groups, files a field no longer links", () => {
+  const doc = fpDoc(); let m = FPP.readFpProps(doc);
+  m.fields.push({ ...m.fields[1], id: "", name: "value" });
+  assert.equal(FPP.validateFpProps(doc, m).msg, "Field name 'value' already in use.", "a case variant of a mandatory name");
+  m.fields[2].name = "VALUE2"; m.clearance = -0.1;
+  assert.equal(FPP.validateFpProps(doc, m, { fmt: (v) => v + " mm" }).msg, "Pad clearance must be at least 0 mm.");
+  assert.equal(FPP.newFieldRow({ fields: [{ name: "Field2", layer: "F.Fab" }, { name: "x", layer: "F.Fab" }] }, "F.Cu", () => ({ w: 1, h: 1, thick: 0.1, italic: false })).name, "Field2", "GetUserFieldName( size ) as it is");
+  m = FPP.readFpProps(doc); m.jumperGroups = ["1"];
+  assert.match(FPP.fpPropsChanges(doc, m).find((c) => c.id === "footprint").sexpr, /\(jumper_pad_groups \("1"\)\)/);
+  // a field that linked an embedded file stops linking it: RemoveFile
+  const d2 = fpDoc(); const m2 = FPP.readFpProps(d2);
+  m2.fields[1].value = "kicad-embed://ds.pdf"; m2.embeddedAdded = ['(file (name "ds.pdf") (type datasheet) (data |abc|))'];
+  apply(d2, FPP.fpPropsChanges(d2, m2));
+  const m3 = FPP.readFpProps(d2); assert.deepEqual(m3.embeddedFiles, ["ds.pdf"]);
+  m3.fields[1].value = "10k";
+  const h = FPP.fpPropsChanges(d2, m3).find((c) => c.id === "footprint"); assert.ok(h && !/embedded_files/.test(h.sexpr), h && h.sexpr);
+});
+
 test("Push Pad Properties: the filters, and ImportSettingsFrom keeping number, position and uuid", () => {
   const doc = fpDoc(); const src = pad(doc, "1");
   let ch = PADS.pushPadChanges(doc, src.id, { shape: false, size: false, orient: false, layers: false, type: false });

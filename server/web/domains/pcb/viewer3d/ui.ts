@@ -7,6 +7,7 @@ import { GRID3D_CHOICES, type Grid3D } from "./grid";
 import ICONS from "./icons.json";
 import { BoardStats, DEFAULT_VISIBILITY, Visibility } from "./scene";
 import { Viewer } from "./viewer";
+import { DEFAULT_RENDER_OPTIONS, type RenderOptions3D } from "./layers3d";
 import { IS_MAC, keyName, menuKey } from "../../../shared/keys";
 import { advance, switcherFor, type SwitcherKind } from "../editor/view-switcher-model";
 import { fitMenu, type MenuAnchor } from "../../../shared/menufit";
@@ -171,7 +172,17 @@ function modelStatus(st: BoardStats, pick?: (ref: string) => void): Node[] {
 /** EDA_3D_VIEWER_SETTINGS as the web keeps it (localStorage "kui.v3d"): the appearance, the layer presets and viewports. */
 interface Preset3D { name: string; vis: Partial<Visibility>; colors: Record<string, RGBA> }
 interface Viewport3D { name: string; q: number[]; cam: number[]; ortho: boolean }
-export interface Settings3D { vis?: Partial<Visibility>; colors?: Record<string, RGBA>; bg?: [RGBA, RGBA]; grid?: Grid3D; presets?: Preset3D[]; viewports?: Viewport3D[]; preset?: string; useStackup?: boolean; useEditorCopper?: boolean }
+export interface Settings3D { vis?: Partial<Visibility>; colors?: Record<string, RGBA>; bg?: [RGBA, RGBA]; grid?: Grid3D; presets?: Preset3D[]; viewports?: Viewport3D[]; preset?: string; useStackup?: boolean; useEditorCopper?: boolean;
+  /** EDA_3D_VIEWER_SETTINGS::RENDER_SETTINGS the board geometry follows (Preferences > 3D Viewer, written by dialogs/preferences.ts) */
+  render?: Partial<RenderOptions3D> }
+/** The event Preferences raises after it changed the 3D render options in "kui.v3d". */
+export const RENDER_OPTIONS_EVENT = "kui-v3d-render";
+/** RENDER_SETTINGS::DifferentiatePlatedCopper: never while the board editor's copper colours are used. */
+export function effectiveRender(s: Settings3D): RenderOptions3D {
+  const r = { ...DEFAULT_RENDER_OPTIONS, ...(s.render || {}) };
+  if (s.useEditorCopper) r.differentiatePlatedCopper = false;
+  return r;
+}
 const SETTINGS_KEY = "kui.v3d";
 export function loadSettings3D(): Settings3D { try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null"); return v && typeof v === "object" ? v as Settings3D : {}; } catch { return {}; } }
 function saveSettings3D(s: Settings3D): void { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* no storage */ } }
@@ -254,6 +265,7 @@ export class ViewerWindow {
       this.viewer.useModels(true);
       this.viewer.onModels = (st) => this.statusEl.replaceChildren(...modelStatus(st, this.opts.selectRef));
       this.restoreSettings();
+      window.addEventListener(RENDER_OPTIONS_EVENT, this.onRenderOptions);
     }
     catch (e) { console.warn("3D viewer: WebGL is not available", e); const m = el("div", "v3d-msg", "The 3D viewer needs WebGL, which this browser could not start."); this.stage.appendChild(m); }
     this.defineActions();
@@ -499,7 +511,7 @@ export class ViewerWindow {
     // the display options under the list (m_cbUseBoardStackupColors, m_cbUseBoardEditorCopperColors)
     const opt = (label: string, tip: string, key: "useStackup" | "useEditorCopper") => {
       const r = el("label", "v3d-opt"); r.title = tip; const cb = el("input"); cb.type = "checkbox"; cb.dataset.opt = key; cb.checked = key === "useStackup" ? this.useStackup : !!this.settings[key];
-      cb.addEventListener("change", () => { this.settings[key] = cb.checked; this.save(); void this.refreshOverrides(); });
+      cb.addEventListener("change", () => { this.settings[key] = cb.checked; this.save(); void this.refreshOverrides(); if (key === "useEditorCopper" && this.viewer) this.viewer.setRenderOptions(effectiveRender(this.settings)); });
       r.append(cb, el("span", undefined, label)); side.appendChild(r);
     };
     opt("Use board stackup colors", "Use the colors of the board's physical stackup (Board Setup)", "useStackup");
@@ -639,8 +651,17 @@ export class ViewerWindow {
     if (s.vis) v.setVisibility({ ...DEFAULT_VISIBILITY, ...s.vis, extra: Array.isArray(s.vis.extra) ? s.vis.extra.slice() : DEFAULT_VISIBILITY.extra.slice() });
     if (s.bg && s.bg.length === 2) v.setBackground(s.bg[0], s.bg[1]);
     if (s.grid && GRID3D_CHOICES.includes(s.grid)) v.setGrid(s.grid);
+    v.setRenderOptions(effectiveRender(s));
     this.presetName = s.preset || "";
   }
+
+  /** Preferences changed the render options: take them from "kui.v3d" and rebuild the board. */
+  private onRenderOptions = (): void => {
+    const v = this.viewer; if (!v) return;
+    const s = loadSettings3D(); this.settings.render = s.render; v.setRenderOptions(effectiveRender(this.settings));
+    // "Show model bounding boxes" is the Appearance row LAYER_3D_BOUNDING_BOXES
+    if (s.vis && typeof s.vis.bbox === "boolean" && s.vis.bbox !== v.visibility.bbox) { v.setVisibility({ ...v.visibility, bbox: s.vis.bbox }); this.save(); this.syncToggles(); }
+  };
 
   private resetDefaults(): void {
     const v = this.viewer; if (!v) return;
@@ -864,6 +885,7 @@ export class ViewerWindow {
     this.closeMenu();
     document.removeEventListener("pointerdown", this.onDocPointer, true);
     window.removeEventListener("resize", this.onWinResize);
+    window.removeEventListener(RENDER_OPTIONS_EVENT, this.onRenderOptions);
     if (this.viewer) this.viewer.dispose();
     this.root.remove();
   }

@@ -183,6 +183,9 @@ test("DRC library parity: COMPARE_FLAGS::DRC leaves out attributes and overrides
 
 // ---------------------------------------------------------------- Rescue Symbols
 const RS = load("editor", "rescue-symbols-logic.ts");
+// the open's cleanup asks the sheet tools' point queries (window.CollabTools.sch in the editor)
+{ const SJ = load("tools", "sch-tools", "junction.ts"), SD = load("tools", "sch-tools", "drag.ts"); RS.setPointQueries({ analyzePoint: SJ.analyzePoint, connPoints: SD.connPoints }); }
+const C = load("mcp", "compact.ts");
 const CACHE_LIB = [
   "EESchema-LIBRARY Version 2.4", "#encoding utf-8", "#", "# Device-R", "#",
   "DEF Device-R R 0 0 N Y 1 F N",
@@ -305,7 +308,7 @@ test("rescue: the legacy .lib writer (SCH_IO_KICAD_LEGACY_LIB_CACHE::Save) and L
   assert.strictEqual(RS.legacyLibPath("power", "", ["libs"], (p) => p === "libs/power.lib"), "libs/power.lib");
   assert.strictEqual(RS.legacyLibPath("power", "", [], () => false), null);
   const dlg = src("editor", "rescue-symbols.ts");
-  assert.ok(!/Run Remap Legacy Library Symbols first/.test(dlg) && /rescueLegacyProject\(symbols, rows\)/.test(dlg));
+  assert.ok(!/Run Remap Legacy Library Symbols first/.test(dlg) && /rescueLegacyProject\(symbols, rows, screens, open\)/.test(dlg));
 });
 
 test("rescue: the legacy relink is UpdateSymbolLinks + Append on each screen (no cache fallback for legacy ids in the GUI call)", () => {
@@ -334,6 +337,54 @@ test("rescue: the legacy relink is UpdateSymbolLinks + Append on each screen (no
   // a symbol with no copy of its own gets no entry
   r = RS.legacyRelinkScreen([{ id: "a", libId: "Q", libName: null }], new Map(), new Map([["Q", "q"]]));
   assert.deepStrictEqual([keys(r.lib), r.symbols[0].libId, r.symbols[0].def], [[], "q", null]);
+});
+
+// The written file, derived from the C++ writer (kicad-cli is not in this container, so this is the text the writer's
+// code path produces for the screen UpdateSymbolLinks leaves, worked out rule by rule):
+//  - the screen's tree (EE_RTREE, sch-rtree.ts): R1, R2, #PWR01 sit in the root leaf in file order once parsed; each
+//    remove of RTREE_NODE::RemoveChild moves the last slot into the hole and each insert appends, so the parser's
+//    UpdateLocalLibSymbolLinks turns [R1 R2 PWR] into [R2 R1 PWR], OpenProjectFiles' second one back into
+//    [R1 R2 PWR], and UpdateAllScreenReferences on the root sheet into [R2 R1 PWR] (sch-rtree.test.js has the steps).
+//  - SCH_SCREEN::UpdateSymbolLinks (WriteRescueLibrary, then rescueProject again): clearLibSymbols(), then Append(
+//    symbol ) in that Items().OfType( SCH_SYMBOL_T ) order re-files each symbol's own m_part under
+//    GetSchSymbolLibraryName(): R2 takes "R" with its own definition; R1 ("r", renamed to R by PerformAction) then
+//    meets it, getLibSymbolNameMatches finds no equal one, so "R_1" (SetLibId( "", "R_1" ), SetName) and
+//    SetSchSymbolLibraryName( "R_1" ); nothing is filed under "r" any more, so that entry is gone.  The second pass
+//    visits [R2 R1 PWR] again (all three removed, then appended in that order) and files the same names.
+//  - SCH_IO_KICAD_SEXPR::formatSheetContents writes GetLibSymbols() (std::map< wxString, … >: "R" < "R_1" <
+//    "power:GND" by code point) with SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbol( sym, out, name ): the unit names
+//    become "R_1_1_1" (LIB_ID( name ).GetLibItemName() + unit suffix).
+//  - saveSymbol: (lib_name "R_1") before (lib_id "R") because !UseLibIdLookup(); the header's generator_version
+//    is this KiCad's (GetMajorMinorVersion, 10.99), the version stays (preservableVersion: nothing needs a newer
+//    one); savePin writes an empty name as "" (the stored file is KiCad 10's own, so every other byte is as stored,
+//    in KiCad's Prettify layout).
+test("rescue: the written .kicad_sch is KiCad's (clearLibSymbols drops the lib_id-named entry, the library in std::map order)", () => {
+  const unit = (name, len) => `\t\t\t(symbol "${name}"\n\t\t\t\t(pin passive line\n\t\t\t\t\t(at 0 3.81 270)\n\t\t\t\t\t(length ${len})\n\t\t\t\t\t(name ""\n\t\t\t\t\t\t(effects\n\t\t\t\t\t\t\t(font\n\t\t\t\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t\t\t\t)\n\t\t\t\t\t\t)\n\t\t\t\t\t)\n\t\t\t\t\t(number "1"\n\t\t\t\t\t\t(effects\n\t\t\t\t\t\t\t(font\n\t\t\t\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t\t\t\t)\n\t\t\t\t\t\t)\n\t\t\t\t\t)\n\t\t\t\t)\n\t\t\t)\n`;
+  const libSym = (name, item, len) => `\t\t(symbol "${name}"\n\t\t\t(property "Reference" "R"\n\t\t\t\t(at 0 0 0)\n\t\t\t\t(effects\n\t\t\t\t\t(font\n\t\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t\t)\n\t\t\t\t)\n\t\t\t)\n${unit(item + "_1_1", len)}\t\t)\n`;
+  const sym = (uuid, libName, libId, x, ref) => `\t(symbol\n${libName ? `\t\t(lib_name "${libName}")\n` : ""}\t\t(lib_id "${libId}")\n\t\t(at ${x} 50.8 0)\n\t\t(unit 1)\n\t\t(uuid "${uuid}")\n\t\t(property "Reference" "${ref}"\n\t\t\t(at ${x} 48.26 0)\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n\t)\n`;
+  const file = (lib, syms, gen = "10.99") => `(kicad_sch\n\t(version 20250114)\n\t(generator "eeschema")\n\t(generator_version "${gen}")\n\t(uuid "0f0f0f0f-0000-4000-8000-000000000000")\n\t(paper "A4")\n\t(lib_symbols\n${lib}\t)\n${syms}\t(sheet_instances\n\t\t(path "/"\n\t\t\t(page "1")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n`;
+  const U1 = "10000000-0000-4000-8000-000000000001", U2 = "20000000-0000-4000-8000-000000000002", U3 = "30000000-0000-4000-8000-000000000003";
+  const stored = file(libSym("R", "R", 1.27) + libSym("power:GND", "GND", 0) + libSym("r", "r", 2.54), sym(U1, null, "r", 25.4, "R1") + sym(U2, null, "R", 50.8, "R2") + sym(U3, null, "power:GND", 76.2, "#PWR01"), "9.0");
+  const want = file(libSym("R", "R", 1.27) + libSym("R_1", "R_1", 2.54) + libSym("power:GND", "GND", 0), sym(U1, "R_1", "R", 25.4, "R1") + sym(U2, null, "R", 50.8, "R2") + sym(U3, null, "power:GND", 76.2, "#PWR01"));
+  const doc = K.parseDoc(stored, "kicad_sch");
+  const changes = RS.legacyRelinkChanges(doc, new Map([["r", "R"]]));
+  assert.deepStrictEqual(changes.map((c) => [c.id, c.typeName]), [[U1, "SCH_SYMBOL"], ["lib_symbols", "LIB_SYMBOLS"]]);
+  for (const c of changes) assert.ok(K.applyChange(doc, c, 1e4));
+  assert.deepStrictEqual([...doc.lib.keys()].sort(), ["R", "R_1", "power:GND"], "the open sheet's library is the rebuilt one: no \"r\"");
+  const r = C.foldOps(K, "kicad_sch", stored, [{ changes }]);
+  assert.ok(r.ok, r.reason);
+  assert.strictEqual(r.text, want);
+  // the library change undoes whole (tools.ts commitChanges: the inverse is the library as it stood)
+  const back = K.parseDoc(stored, "kicad_sch"); const before = [...back.lib.keys()];
+  K.applyChange(back, K.libSymbolsChange(new Map([["X", K.parse('(symbol "X")')]]), K.serialize), 1e4);
+  assert.deepStrictEqual([...back.lib.keys()], ["X"]);
+  K.applyChange(back, K.libSymbolsChange(doc.lib, K.serialize), 1e4);
+  assert.deepStrictEqual([...back.lib.keys()].sort(), ["R", "R_1", "power:GND"]); assert.notDeepStrictEqual(before, [...back.lib.keys()]);
+  assert.ok(/KiCadCanvas\.LIB_SYMBOLS_TYPE/.test(src("editor", "tools.ts")));
+});
+test("compact fold: a library symbol an edit brings goes at its std::map< wxString, … > place; wxString::ToLong for getLibSymbolNameMatches", () => {
+  assert.ok(C.wxStringCmp("R_1", "power:GND") < 0 && C.wxStringCmp("power:GND", "r") < 0 && C.wxStringCmp("￿", "\u{1F600}") < 0, "code points, not UTF-16 units");
+  assert.deepStrictEqual(["1", " 2", "+3", "-4", "", "1a", "99999999999999999999", "0x1"].map(RS.wxToLong), [true, true, true, true, false, false, false, false]);
 });
 
 // ---------------------------------------------------------------- STEP / GLB / … export

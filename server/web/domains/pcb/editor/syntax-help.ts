@@ -3,11 +3,17 @@
 // table-cell dialogs opens it (tooltip "Show syntax help window").  It is a child window of the dialog that opened
 // it: that dialog stays open (with the person's edits) beside it, and closing the dialog closes the help.
 import { PCB_TEXT_HELP, SCH_TEXT_HELP } from "./syntax-help-text";
+import { RULES_HELP_HTML } from "../generated/help-html";
+import { IS_MAC } from "../../../shared/keys";
 
 export const SYNTAX_HELP_TOOLTIP = "Show syntax help window";
 
 /** The help's HTML for a board (true) or schematic (false). */
 export function syntaxHelpHtml(isPcb: boolean): string { return isPcb ? PCB_TEXT_HELP : SCH_TEXT_HELP; }
+
+/** PANEL_SETUP_RULES::OnSyntaxHelp's (and PANEL_DRC_RULE_EDITOR's) HTML: on macOS "Ctrl+" reads "Cmd+"
+ *  (msg_txt.Replace( "Ctrl+", "Cmd+" ) under __WXMAC__). */
+export function rulesHelpHtml(mac = IS_MAC): string { return mac ? RULES_HELP_HTML.split("Ctrl+").join("Cmd+") : RULES_HELP_HTML; }
 
 /** Open the modeless Syntax Help window. */
 export function syntaxHelp(isPcb: boolean): void {

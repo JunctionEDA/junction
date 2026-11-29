@@ -138,9 +138,10 @@ export function validateFpProps(doc: BoardDoc, m: FpPropsModel, opts?: { fmt?: (
     const max = clampTextPenSize(f.thick, f.w, f.h);
     if (f.thick > max + 1e-9) return { msg: "The text thickness is too large for the text size.\nIt will be clamped.", page: 0, row: i, col: "thick", fix: () => { f.thick = r6(max); } };
   }
-  const seen = new Set<string>();
-  for (let i = 0; i < m.fields.length; i++) { const n = m.fields[i].name; if (seen.has(n)) return { msg: `Field name '${n}' already in use.`, page: 0, row: i, col: "name" }; seen.add(n); }
-  if (isFinite(m.clearance) && m.clearance < 0) return { msg: "Pad clearance must be greater than or equal to 0 mm.", page: 2 };
+  // OnGridCellChanging: FieldNamesAreDuplicates against every other row
+  for (let i = 0; i < m.fields.length; i++) for (let j = 0; j < i; j++) if (fieldNamesAreDuplicates(m.fields[i].name, m.fields[j].name)) return { msg: `Field name '${m.fields[i].name}' already in use.`, page: 0, row: i, col: "name" };
+  // m_netClearance.Validate( 0, INT_MAX ): UNIT_BINDER's "%s must be at least %s." with the label less its colon
+  if (isFinite(m.clearance) && m.clearance < 0) return { msg: `Pad clearance must be at least ${fmt(0)}.`, page: 2 };
   if (m.customStackup) {
     const allowed = new Set<string>(customLayerSet(m));
     const orphans = new Set<string>();
@@ -155,6 +156,14 @@ export function validateFpProps(doc: BoardDoc, m: FpPropsModel, opts?: { fmt?: (
   const orig = header(doc); const origName = orig ? str(orig[1]) : "";
   if (name !== origName && opts && opts.libHas && opts.libHas(name)) return { msg: "", page: 0, overwrite: name };
   return null;
+}
+
+/** FieldNamesAreDuplicates( aLhs, aRhs, MANDATORY_FIELDS ) (common/template_fieldnames.cpp): equal, or a case variant of
+ *  an untranslated mandatory name (the parser folds those). */
+export function fieldNamesAreDuplicates(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.toLowerCase() !== b.toLowerCase()) return false;
+  return ["reference", "value", "footprint", "datasheet", "description"].includes(a.toLowerCase());
 }
 
 /** The pad numbers of a jumper group cell (wxStringTokenizer on ", \t\r\n"). */
@@ -263,10 +272,11 @@ export function fpPropsChanges(doc: BoardDoc, m: FpPropsModel): PcbChange[] {
     else setHeader(h, "stackup", sortLayers(customLayerSet(m)).map((l) => `(layer ${qs(l)})`).join(" "));
   }
   if (m.privateLayers.join() !== before.privateLayers.join()) setHeader(h, "private_layers", m.privateLayers.length ? sortLayers(m.privateLayers).map(qs).join(" ") : null);
-  const nt = m.netTieGroups.map((g) => g.trim()).filter(Boolean);
+  const nt = m.netTieGroups.filter((g) => g !== "");   // AddNetTiePadGroup for every cell that is not empty
   if (nt.join("\n") !== before.netTieGroups.join("\n")) setHeader(h, "net_tie_pad_groups", nt.length ? nt.map(qs).join(" ") : null);
   if (m.dupPadsAreJumpers !== before.dupPadsAreJumpers) setHeader(h, "duplicate_pad_numbers_are_jumpers", [m.dupPadsAreJumpers ? "yes" : "no"]);
-  const jg = m.jumperGroups.map((g) => Array.from(new Set(splitPadList(g))).sort()).filter((g) => g.length > 1);
+  // JUMPER_GROUP::Make: any row naming a pad is a group, its names a std::set
+  const jg = m.jumperGroups.map((g) => Array.from(new Set(splitPadList(g))).sort()).filter((g) => g.length > 0);
   const jgBefore = before.jumperGroups.map((g) => Array.from(new Set(splitPadList(g))).sort());
   if (JSON.stringify(jg) !== JSON.stringify(jgBefore)) setHeader(h, "jumper_pad_groups", jg.length ? jg.map((g) => "(" + g.map(qs).join(" ") + ")").join(" ") : null);
   // the file models and the extruded body (PANEL_FP_PROPERTIES_3D_MODEL::TransferDataFromWindow)
@@ -279,6 +289,14 @@ export function fpPropsChanges(doc: BoardDoc, m: FpPropsModel): PcbChange[] {
       if (!K.kids(ef, "file").length) setHeader(h, "embedded_files", null); }
   }
   FM.addEmbeddedFiles(h, m.embeddedAdded || []);
+  // the embedded files an old field linked to (kicad-embed://name) that no field links to any more: RemoveFile
+  const URI = "kicad-embed://", linked = new Set(m.fields.map((f) => f.value).filter((v) => v.startsWith(URI)));
+  const drop = new Set(before.fields.map((f) => f.value).filter((v) => v.startsWith(URI) && !linked.has(v)).map((v) => v.slice(URI.length)));
+  const efNow = K.kid(h, "embedded_files");
+  if (drop.size && efNow) {
+    for (let j = efNow.length - 1; j >= 1; j--) { const c = efNow[j]; if (isList(c) && c[0] === "file" && drop.has(str((K.kid(c, "name") || [])[1]))) efNow.splice(j, 1); }
+    if (!K.kids(efNow, "file").length) setHeader(h, "embedded_files", null);   // the writer leaves out an empty set
+  }
   const changes: PcbChange[] = [];
   if (K.serialize(h) !== K.serialize(h0)) changes.push({ id: "footprint", kind: "MODIFIED", typeName: "FOOTPRINT", sexpr: K.serialize(h) } as PcbChange);
   // fields: FOOTPRINT::UpdateFields — reused by id, the rest added, the missing ones removed
@@ -304,8 +322,7 @@ export function newFieldRow(m: FpPropsModel, activeLayer: string, textStyle: (la
   const tech = /^[FB]\.(SilkS|Mask|Adhes|Paste|CrtYd|Fab)$/.test(activeLayer);
   const layer = tech ? activeLayer : (m.fields.length ? m.fields[m.fields.length - 1].layer : "F.Fab");
   const s = textStyle(layer);
-  let i = m.fields.length; let name = `Field${i}`;   // GetUserFieldName( m_fields->size() )
-  const used = new Set(m.fields.map((f) => f.name)); while (used.has(name)) name = `Field${++i}`;
+  const name = `Field${m.fields.length}`;   // GetUserFieldName( m_fields->size(), TRANSLATED )
   return { id: "", name, value: "", show: true, w: s.w, h: s.h, thick: s.thick, italic: s.italic, layer, rot: 0, unconstrained: false, x: 0, y: 0 };
 }
 /** OnDeleteField: the mandatory fields (Reference, Value, Datasheet, Description) cannot go. */

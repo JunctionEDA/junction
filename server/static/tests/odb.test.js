@@ -263,6 +263,116 @@ test("the origin choice moves every coordinate, and a product name is written to
   assert(/^PRODUCT_MODEL_NAME=\S+$/m.test(grid.get("misc/info")), grid.get("misc/info"));
 });
 
+// audit-b: fonts/standard is odb_fonts1 << odb_fonts2 << std::endl (one newline at the end); net names go through
+// ODB::UniqueNames over every board net; misc/metadata.xml follows METADATA_FIELDS (counter_bore and countersink lead
+// the Header, Bare Cu for a board with no finish, named stackup colours, Steps only after Requirements)
+test("audit-b: font file, unique net names and metadata.xml as PCB_IO_ODBPP writes them", () => {
+  const [dir, file] = BOARDS[0]; let text = fs.readFileSync(path.join(demos, dir, file), "utf8");
+  const ctx = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, date: new Date(2026, 0, 2) };
+  const job = new Map(F.odb(ctx, {}).files.map((f) => [f.path, f.text]));
+  const font = job.get("fonts/standard");
+  assert(font.startsWith("\nXSIZE  0.302000\n"), "starts as odb_fonts1"); assert(font.endsWith("0.100000 0.150000 P R 0.012000\nECHAR\n"), JSON.stringify(font.slice(-40)));
+  const md = job.get("misc/metadata.xml");
+  const names = [...md.matchAll(/<node name="(\w+)"/g)].map((x) => x[1]);
+  assert.deepStrictEqual(names.slice(0, 4), ["counter_bore", "countersink", "edge_connectors", "layer_count"], names.join(","));
+  assert(/<node name="surface_finish_pads" display="Surface Finish Pads" value="[^"]+"\/>/.test(md), "a finish is always written (BOARD_STACKUP's default is None)");
+  assert(md.indexOf("<Requirements") < md.indexOf("<Steps"), "Steps follow Requirements");
+  // UniqueNames: nets "N_", "N;" and "N__2" have the legal bases N_, N_, N__2 -> N_, N__3, N__2 (a suffix never takes
+  // a name another net has as its own base)
+  const m = F.model(ctx); const codes = [...m.doc.nets.keys()].filter((c) => c > 0).sort((x, y) => x - y);
+  const [n1, n2, n3] = codes.slice(0, 3).map((c) => m.doc.nets.get(c));
+  for (const [from, to] of [[n1, "N_"], [n2, "N;"], [n3, "N__2"]]) text = text.split(`"${from}"`).join(`"${to}"`);
+  const ctx2 = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, date: new Date(2026, 0, 2) };
+  const eda = new Map(F.odb(ctx2, {}).files.map((f) => [f.path, f.text])).get("steps/pcb/eda/data");
+  const netNames = [...eda.matchAll(/^NET (\S+) ;;$/gm)].map((x) => x[1]);
+  assert.deepStrictEqual(netNames.slice(0, 4), ["$NONE$", "N_", "N__3", "N__2"], netNames.slice(0, 4).join(","));
+});
+
+test("merge: anonymised nets go through CreateEntity's loop (NET_<ordinal> by net code, undeclared nets too), metadata gated, cadnet gated", () => {
+  const [dir, file] = BOARDS[0]; const text = fs.readFileSync(path.join(demos, dir, file), "utf8");
+  const ctx = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, date: new Date(2026, 0, 2) };
+  const m = F.model(ctx); const declared = [...m.doc.nets.keys()].filter((c) => c > 0).length;
+  const job = F.odb(ctx, { anonymizeNets: true });
+  const eda = new Map(job.files.map((f) => [f.path, f.text])).get("steps/pcb/eda/data");
+  const netNames = [...eda.matchAll(/^NET (\S+) ;;$/gm)].map((x) => x[1]);
+  assert.strictEqual(netNames[0], "$NONE$");
+  assert(netNames.length - 1 >= declared, "every declared net is written");
+  netNames.slice(1).forEach((n, i) => assert.strictEqual(n, `NET_${i + 1}`, n));
+  const noMeta = F.odb(ctx, { boardMetadata: false });
+  assert(!noMeta.files.some((f) => f.path === "misc/metadata.xml"), "m_boardMetadata off: no metadata.xml");
+  assert(job.files.some((f) => f.path === "misc/metadata.xml"));
+  assert.strictEqual(job.files.find((f) => f.path === "fonts/standard").text.slice(-7), "\nECHAR\n", "one std::endl");
+  const noNet = F.odb(ctx, { sections: new Set(["F", "S"]) });
+  assert(!noNet.dirs.includes("steps/pcb/netlists/cadnet"), "PHYSICAL_NET not included: no cadnet folder");
+  assert(job.dirs.includes("steps/pcb/netlists/cadnet"));
+});
+
+// a four-layer board with a backdrilled via, post-machined holes, a via in a pad, a net tie and an arc in the outline
+const DRILL_BOARD = `(kicad_pcb (version 20250324) (generator "pcbnew")
+ (general (thickness 1.6))
+ (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (5 "F.SilkS" user) (7 "B.SilkS" user) (25 "Edge.Cuts" user) (31 "F.CrtYd" user))
+ (setup (pad_to_mask_clearance 0))
+ (net 0 "") (net 1 "A") (net 2 "B")
+ (footprint "lib:TIE" (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000001") (at 10 10)
+  (net_tie_pad_groups "1,2")
+  (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000011"))
+  (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 2 "B") (uuid "00000000-0000-0000-0000-000000000012"))
+  (fp_poly (pts (xy -1 -0.2) (xy 1 -0.2) (xy 1 0.2) (xy -1 0.2)) (stroke (width 0) (type solid)) (fill yes) (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000013"))
+ )
+ (footprint "lib:TH" (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000002") (at 20 10)
+  (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask") (net 1 "A") (front_post_machining countersink (size 1.5) (depth 0.3) (angle 90)) (uuid "00000000-0000-0000-0000-000000000021"))
+ )
+ (via (at 9 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000031"))
+ (via (at 30 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")) (back_post_machining counterbore (size 0.8) (depth 0.2)) (net 2) (uuid "00000000-0000-0000-0000-000000000032"))
+ (gr_line (start 0 0) (end 40 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000041"))
+ (gr_line (start 40 0) (end 40 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000042"))
+ (gr_arc (start 40 20) (mid 20 30) (end 0 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000043"))
+ (gr_line (start 0 20) (end 0 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000044"))
+ (gr_circle (center 35 15) (end 36 15) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000045"))
+)`;
+test("drill model: backdrill layer, via-in-pad and post-machining attributes, net-tie shortf, rout arcs, package hull", () => {
+  const ctx = { doc: K.parseDoc(DRILL_BOARD, "kicad_pcb"), setup: DRILL_BOARD, date: new Date(2026, 0, 2) };
+  const files = new Map(F.odb(ctx, {}).files.map((f) => [f.path, f.text]));
+  // AddDrillMatrixLayer: the backdrill span B.Cu -> In2.Cu is "drill1", ADD_TYPE=BACKDRILL, after the through span
+  const matrix = files.get("matrix/matrix");
+  assert(/TYPE=DRILL\n    ADD_TYPE=BACKDRILL\n    NAME=drill1\n/.test(matrix), "backdrill row");
+  assert(matrix.indexOf("NAME=drill_plated_f.cu-b.cu") < matrix.indexOf("NAME=drill1"), "DRILL_SPAN order");
+  assert.strictEqual(files.get("steps/pcb/layers/drill1/attrlist"), "UNITS=MM\n.drill_layer_direction=bottom2top\n.backdrill_penetrate_stop_layer=in1.cu\n");
+  assert(/TYPE=NON_PLATED\n    TYPE2=BLIND\n/.test(files.get("steps/pcb/layers/drill1/tools")), "BLIND tool");
+  const bd = readFeatures(files.get("steps/pcb/layers/drill1/features"));
+  assert.strictEqual(bd.recs.length, 1); assert.strictEqual(bd.recs[0].attrs[".drill"], "1", "a backdrill is NON_PLATED");
+  assert.strictEqual(bd.syms[0], "r500.0");
+  // the plated layer: net by net, no-footprint items first; ViaInPad; addPostMachiningAttributes
+  const pl = readFeatures(files.get("steps/pcb/layers/drill_plated_f.cu-b.cu/features"));
+  assert.deepStrictEqual(pl.recs.map((r) => r.f[1] + "," + r.f[2]), ["9.0,-10.0", "20.0,-10.0", "30.0,-10.0"]);
+  assert.strictEqual(pl.recs[0].attrs[".via_in_pad"], true, "the via sits in pad 1");
+  assert.strictEqual(pl.recs[2].attrs[".via_in_pad"], undefined);
+  assert.strictEqual(pl.recs[1].attrs.post_machining_top, "0", "countersink");
+  assert.strictEqual(pl.recs[1].attrs.post_machining_top_diameter, "1500.000");
+  assert.strictEqual(pl.recs[1].attrs.post_machining_top_depth, "300.000");
+  assert.strictEqual(pl.recs[1].attrs.post_machining_top_angle, "90.0");
+  assert.strictEqual(pl.recs[2].attrs.post_machining_bottom, "1", "counterbore");
+  assert.strictEqual(pl.recs[2].attrs.post_machining_bottom_angle, undefined, "a counterbore has no angle");
+  // CollectNetTieShorts: the net tie's copper polygon touches pads of nets A and B in one group
+  const eda = files.get("steps/pcb/eda/data");
+  const ids = [...eda.matchAll(/^NET (\S+) ;;;;ID=(\d+)$/gm)].map((x) => [x[1], Number(x[2])]);
+  assert.deepStrictEqual(ids.map((x) => x[0]), ["$NONE$", "A", "B"]);
+  const shortf = files.get("steps/pcb/eda/shortf").split("\n");
+  assert.strictEqual(shortf[0], "UNITS=MM");
+  assert.strictEqual(shortf[2], `SRTF ${ids[1][1]} ${ids[2][1]};ID=${ids[2][1] + 1}`);
+  assert(/^FID C 0 \d+$/.test(shortf[3]), shortf[3]);
+  const fcu = readFeatures(files.get("steps/pcb/layers/f.cu/features"));
+  assert.strictEqual(fcu.recs[Number(shortf[3].split(" ")[3])].t, "S", "the short's feature is the tie's surface");
+  // AddRoutContour with arcs: the outline's arc and the circle cut-out stay arcs
+  const rout = readFeatures(files.get("steps/pcb/layers/rout/features"));
+  assert.deepStrictEqual(rout.recs.map((r) => r.t), ["L", "L", "A", "L", "A"]);
+  assert.deepStrictEqual(rout.recs[2].f.slice(1, 7), ["40.0", "-20.0", "0.0", "-20.0", "20.0", "-5.0"]);
+  assert.strictEqual(rout.recs[4].f[1] + rout.recs[4].f[2], rout.recs[4].f[3] + rout.recs[4].f[4], "a 360 degree arc ends where it starts");
+  // AddPackage: GetBoundingBox from the anchor's 0.25 mm box and the pads; the outline is GetBoundingHull
+  assert(/^PKG TIE 2\.0 -1\.50 -0\.50 1\.50 0\.50 ;;\nCT\nOB -1\.50 -0\.50 I\nOS -1\.50 0\.50\nOS 1\.50 0\.50\nOS 1\.50 -0\.50\n/m.test(eda), "net tie package");
+  assert(/^PKG TH 1\.0 -1\.0 -1\.0 1\.0 1\.0 ;;$/m.test(eda), "a round pad's box is its circle");
+});
+
 // the TGZ choice of Export ODB++: the system's own tar must unpack exactly the job's files
 (async () => {
   const name = "the tgz archive unpacks to the job's files with tar";

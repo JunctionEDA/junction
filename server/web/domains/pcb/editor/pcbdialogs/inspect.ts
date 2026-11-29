@@ -47,6 +47,7 @@ interface PcbToolsApi {
   boardLayerName(doc: KDoc, layer: string): string;
   inspectClearance(doc: KDoc, a: string, b: string, settings: unknown): { gap: number | null; required: number; sameNet: boolean; nets: string[] } | null;
   netclassOf(s: Settings, net: string): { clearance?: number };
+  netClearance(s: Settings, net: string): number;
   footprintDiffLines(boardFp: SNode, libFp: SNode): string[];
   selectionIds(ctx: ToolCtx): Set<string>;
 }
@@ -620,7 +621,8 @@ export function openBoardStatistics(ctx: ToolCtx): void {
     try {
       const F = await loadFab(); const fctx = await fabContext(); if (!fctx || seq !== areaSeq) return;
       projectName = fctx.projectName || "";
-      const a = F.statAreas(fctx, { subtractHolesFromBoard: statsState.subtractHoles, subtractHolesFromCopper: statsState.subtractHolesFromCopper, courtyards: (fp: KItem) => P.PcbTools.courtyards(fp), defaultClearance: defaultClearance() });
+      const a = F.statAreas(fctx, { subtractHolesFromBoard: statsState.subtractHoles, subtractHolesFromCopper: statsState.subtractHolesFromCopper, courtyards: (fp: KItem) => P.PcbTools.courtyards(fp), defaultClearance: defaultClearance(),
+        netClearance: (net: string) => { const s = settings(); return Math.max(PT().netClearance(s, net), (s as { minClearance?: number }).minClearance || 0); } });
       if (seq === areaSeq) { areas = a; draw(); }
     } catch (e) { console.warn("board statistics: areas", e); }
   };

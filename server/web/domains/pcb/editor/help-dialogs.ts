@@ -60,20 +60,20 @@ export function openHotkeyList(): void {
       const avail = new Map<string, boolean>();
       const isAvail = (r: HotkeyRow) => { if (r.section === "Junction" || !inEditor) return true; let v = avail.get(r.id); if (v === undefined) { v = kicadActionAvailable(r.id); avail.set(r.id, v); } return v; };
       const draw = () => {
-        const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        const hit = (r: HotkeyRow) => { const hay = `${r.label} ${r.key} ${keyName(r.key)} ${r.alt} ${keyName(r.alt)} ${r.tip}`.toLowerCase(); return words.every((w) => hay.includes(w)); };
+        // HOTKEY_FILTER::FilterMatches: the whole filter text, upper-cased, inside the command's name or its hotkey's name
+        const want = filter.value.toUpperCase();
+        const hit = (r: HotkeyRow) => !want || r.label.toUpperCase().includes(want) || keyName(r.key).toUpperCase().includes(want);
         const th = "position:sticky;top:0;background:var(--panel-2);text-align:left;padding:4px 8px;border-bottom:1px solid var(--line);font-weight:600";
         let html = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">Command</th><th style="${th};width:110px">Hotkey</th><th style="${th};width:90px">Alternate</th><th style="${th}">Description</th></tr></thead><tbody>`;
-        let section = "", n = 0;
+        let section = "";
         for (const r of rows) {
           if (!hit(r)) continue;
           if (r.section !== section) { section = r.section; html += `<tr class="hk-sec"><td colspan="4" style="padding:5px 8px;font-weight:700;background:var(--bench)">${esc(section)}</td></tr>`; }
           const dim = isAvail(r) ? "" : "opacity:.5;";
           html += `<tr data-hk="${esc(r.id)}" style="${dim}"><td style="padding:2px 8px 2px 22px">${esc(r.label)}</td><td style="padding:2px 8px;font-family:var(--mono)">${esc(keyName(r.key))}</td><td style="padding:2px 8px;font-family:var(--mono)">${esc(keyName(r.alt))}</td><td style="padding:2px 8px;color:var(--ink-2)">${esc(r.tip)}</td></tr>`;
-          n++;
         }
         html += "</tbody></table>";
-        list.innerHTML = n ? html : '<p class="kd-note" style="padding:10px">No commands match the filter.</p>';
+        list.innerHTML = html;
       };
       filter.addEventListener("input", draw);
       draw(); singleButton(body);

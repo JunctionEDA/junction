@@ -19,6 +19,7 @@ import { repairDemoGround } from "./repair-demo-ground";
 import { fullPath, pcbOfDoc, pcbsOf, relativePath, scopedDocs, type Pcb } from "../../../platform/doctabs/pcbs";
 import "./env";
 import "../canvas/index";
+import "../canvas/newstroke-ext";   // the whole Newstroke table (a browser page fetches the rest as static/dist/newstroke-ext.js)
 import "../../../../static/sch-tools.js";
 import "../../../../static/pcb-tools.js";
 import "../router/index";
@@ -31,7 +32,7 @@ import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
 import { buildProposal, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
-import { eng, findVector, plotOf, runSpice, summarize, type SimRun, type Vector } from "./simulate";
+import { eng, findVector, plotOf, runKibisDeckNode, runSpice, summarize, type SimRun, type Vector } from "./simulate";
 import { simulateEm, EmError } from "../sim/em-run";
 import * as NK from "../sim/netlist-kicad";
 import * as SP from "../sim/spice-netlist";
@@ -41,6 +42,7 @@ import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
 import { buildPackage, packageZip } from "../fab/index";
+import { preloadHinter } from "../fab/freetype";
 import { renderPicture, textPaths, type Emphasis } from "./picture";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
@@ -111,6 +113,8 @@ let fontProject = "";
 /** The font files of a document's text, from the project, for the zone filler (web/domains/pcb/fab/outline-font.ts). */
 K().loadFontsFor = async (doc: unknown): Promise<void> => {
   const pid = fontProject; if (!pid) return;
+  // FreeType for their hinting (web/domains/pcb/fab/freetype.ts), from the server's static files
+  const hinter = preloadHinter((u) => W.fetch(u));
   await Promise.all(textFaces(doc).filter(([face, bold, italic]) => !K().fontData(face, bold, italic)).map(async ([face, bold, italic]) => {
     try {
       const r = await W.fetch(`/api/projects/${pid}/fonts/file?family=${encodeURIComponent(face)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`);
@@ -118,6 +122,7 @@ K().loadFontsFor = async (doc: unknown): Promise<void> => {
       K().setFontData(face, bold, italic, { data: await r.arrayBuffer(), bold: r.headers.get("x-font-bold") === "1", italic: r.headers.get("x-font-italic") === "1" });
     } catch { /* the text is then treated as stroke-font text */ }
   }));
+  await hinter;
 };
 /** Another project's uploaded fonts must not answer for this one's under the same names. */
 function useFontProject(id: string): void { if (id !== fontProject) { fontProject = id; K().fontChanged(); } }
@@ -435,8 +440,9 @@ async function schematicSpice(req: Request, p: Project, withCommands: boolean, n
       if (text === null) notes.push(`The model library ${path} is not in the project.`);
       libs.set(path, text === null ? null : SM.isIbisPath(path) ? SM.parseIbisLibrary(text, path) : SM.parseSpiceLibrary(text));
     }
-    let netlist = SP.spiceNetlist({ symbols, texts, options: SP.OPTION_SAVE_ALL_VOLTAGES | SP.OPTION_SAVE_ALL_CURRENTS | (withCommands ? SP.OPTION_SIM_COMMAND : 0), library: (x) => libs.get(x) || null,
-      report: (m, sev) => { if (notes.length < 12) notes.push(`${sev === "error" ? "Error" : "Warning"}: ${m}`); } });
+    let netlist = await SP.spiceNetlistRunningKibis({ symbols, texts, options: SP.OPTION_SAVE_ALL_VOLTAGES | SP.OPTION_SAVE_ALL_CURRENTS | (withCommands ? SP.OPTION_SIM_COMMAND : 0), library: (x) => libs.get(x) || null,
+      report: (m, sev) => { if (notes.length < 12) notes.push(`${sev === "error" ? "Error" : "Warning"}: ${m}`); } },
+      (deck) => runKibisDeckNode(deck, String(process.env.KC_PYODIDE_DIR || ""), 60000));
     for (const d of models) await load(d);
     const given: [string, string][] = [];
     for (const [path, text] of loaded) if (text !== null) given.push([`/proj/${norm(path)}`, text]);

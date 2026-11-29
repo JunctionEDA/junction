@@ -6,12 +6,16 @@
 //   Place as group   the imported items become one new group named after the file (UniqueGroupName)
 //   Keep annotations the symbols keep their references; otherwise they are annotated afresh (AnnotateSymbols with
 //                    aResetAnnotation, numbers compared as numbers, in order of position)
-// The items ride the cursor like a paste and one click places them ("Import Schematic Sheet Content").
+// The items ride the cursor like a paste and one click places them ("Import Schematic Sheet Content").  The sheets
+// they bring keep their own sub-sheets (LoadSheetFromFile: the whole hierarchy below the file is loaded), and their
+// symbols' instances are SCH_SHEET_PATH::AddNewSymbolInstances' (the source's SourceRefSuffix stripped; no
+// NextRefSuffix, which only a paste runs): clipboard.ts pasteText's importSheet.
 import { E, appState, setTool, toast, toolCtx } from "./editor";
-import { KD, checkbox, h } from "./dom";
+import { KD, checkbox, confirmBox, h } from "./dom";
 import { messageBox } from "./sch-items";
 import { projectDocs, readDoc } from "./project";
 import { relativeSheetPath, sheetBaseName } from "./logic";
+import { PARTIAL_LOAD_MSG, loadImportHierarchy, type LocalSchematic } from "./import-sheet-logic";
 import "../../../shared/components/kselect";
 
 interface ImportOpts { asSheet: boolean; asGroup: boolean; keepAnnotations: boolean }
@@ -23,7 +27,7 @@ function loadOpts(): ImportOpts {
 }
 function saveOpts(o: ImportOpts): void { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* private window */ } }
 
-interface SchModule { state: Record<string, unknown>; clipboardText(doc: KDoc, items: KItem[], opts?: { wrap?: boolean }): string; _: { pasteText(ctx: unknown, text: string, opts?: Record<string, unknown>): boolean } }
+interface SchModule { state: Record<string, unknown>; clipboardText(doc: KDoc, items: KItem[], opts?: { wrap?: boolean }): string; _: { pasteText(ctx: unknown, text: string, opts?: Record<string, unknown>): boolean; ensureSheetDoc(ctx: unknown, file: string, seed?: string): Promise<{ file: string; docId: string; created: boolean }> } }
 const sch = (): SchModule | null => ((window as unknown as { CollabTools?: { sch?: SchModule } }).CollabTools?.sch) || null;
 
 export function openImportSheet(): void {
@@ -33,7 +37,7 @@ export function openImportSheet(): void {
   const files = projectDocs().filter((d) => d.docType === "kicad_sch" && d.docId !== here).sort((a, b) => a.path.localeCompare(b.path));
   const curPath = (projectDocs().find((d) => d.docId === here) || { path: "" }).path;
   const opts = loadOpts();
-  let local: { name: string; text: string } | null = null;
+  let local: LocalSchematic[] | null = null;
   let list: HTMLSelectElement, sheetCb: HTMLInputElement, localNote: HTMLElement;
   KD().open({
     title: "Choose Schematic", width: 520, geomKey: "IMPORT_SHEET",
@@ -44,9 +48,11 @@ export function openImportSheet(): void {
       list.addEventListener("change", () => { local = null; localNote.textContent = ""; sheetCb.disabled = false; });
       const browse = h("button", { class: "btn", type: "button", id: "kd-imp-browse" }, "From File...");
       browse.addEventListener("click", () => {
-        const i = h("input", { type: "file", accept: ".kicad_sch", style: "display:none" }) as HTMLInputElement;
-        i.addEventListener("change", () => { const f = i.files && i.files[0]; i.remove(); if (!f) return;
-          void f.text().then((text) => { local = { name: f.name, text }; localNote.textContent = f.name; list.selectedIndex = -1;
+        // the file and the sheet files below it, chosen together (KiCad reads those from the disk itself)
+        const i = h("input", { type: "file", accept: ".kicad_sch", multiple: "", style: "display:none" }) as HTMLInputElement;
+        i.addEventListener("change", () => { const fs = i.files ? Array.from(i.files) : []; i.remove(); if (!fs.length) return;
+          void Promise.all(fs.map((f) => f.text().then((text) => ({ name: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, text })))).then((got) => {
+            local = got; const h0 = loadImportHierarchy(got); localNote.textContent = h0 ? h0.root.name + (got.length > 1 ? ` (+${got.length - 1})` : "") : ""; list.selectedIndex = -1;
             // a file from this computer is not in the project: only its contents can be imported
             sheetCb.checked = false; opts.asSheet = false; sheetCb.disabled = true; }); });
         document.body.append(i); i.click();
@@ -68,7 +74,7 @@ export function openImportSheet(): void {
   });
 }
 
-async function run(entry: { docId: string; path: string } | null, local: { name: string; text: string } | null, opts: ImportOpts, curPath: string): Promise<void> {
+async function run(entry: { docId: string; path: string } | null, local: LocalSchematic[] | null, opts: ImportOpts, curPath: string): Promise<void> {
   const m = sch(); if (!m) return;
   if (entry && opts.asSheet) {
     // SCH_ACTIONS::drawSheetFromFile: the sheet tool, its next sheet named after the file and pointing at it
@@ -76,14 +82,23 @@ async function run(entry: { docId: string; path: string } | null, local: { name:
     setTool("sheet");
     return;
   }
-  let text: string;
-  if (local) text = local.text;
-  else if (entry) {
-    try { const d = await readDoc(entry.docId, "kicad_sch"); text = m.clipboardText(d, Array.from(d.items.values())); }
+  let text: string, rootUuid = "", name: string;
+  if (local) {
+    const hier = loadImportHierarchy(local); if (!hier) return;
+    // LoadSheetFromFile: "Schematic Load Error", OK = "Use partial schematic"
+    if (hier.errors.length && !(await confirmBox("Schematic Load Error", PARTIAL_LOAD_MSG + "\n\n" + hier.errors.join("\n"), "Use partial schematic"))) return;
+    // the sheet files below it become the project's, next to the sheet they are imported into (an existing one is
+    // used as it is, as KiCad shares a screen already in the hierarchy)
+    try { for (const s of hier.subs) await m._.ensureSheetDoc(toolCtx(), s.file, s.text); }
+    catch (e) { await messageBox(`Failed to save schematic: ${(e as Error).message}`); return; }
+    text = hier.root.text; rootUuid = hier.rootUuid; name = hier.root.name;
+  } else if (entry) {
+    try { const d = await readDoc(entry.docId, "kicad_sch"); text = m.clipboardText(d, Array.from(d.items.values())); rootUuid = (d as { uuid?: string }).uuid || ""; }
     catch (e) { await messageBox(`Could not read ${entry.path}: ${(e as Error).message}`); return; }
+    name = entry.path;
   } else return;
-  const base = sheetBaseName(local ? local.name : entry!.path);
+  const base = sheetBaseName(name);
   if (E.tool !== "select") setTool("select");
-  const ok = m._.pasteText(toolCtx(), text, { label: "Import Schematic Sheet Content", pasteMode: opts.keepAnnotations ? "keep" : "reset", ...(opts.asGroup ? { group: base } : {}) });
+  const ok = m._.pasteText(toolCtx(), text, { label: "Import Schematic Sheet Content", pasteMode: opts.keepAnnotations ? "keep" : "reset", ...(rootUuid ? { importSheet: { rootUuid } } : {}), ...(opts.asGroup ? { group: base } : {}) });
   if (!ok) await messageBox("The schematic has no items to import.");
 }

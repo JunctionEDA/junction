@@ -7,12 +7,14 @@
 //                   with the ten most recent queries, Check Syntax and Create from Selection Tab (the rows written as
 //                   A.<Property> == / != <value> joined with &&)
 // Deselect non-matching items clears the selection first; Zoom to fit selected items frames the result.  The recent
-// queries are kept per project in this browser (KiCad keeps them in the project file, which this does not change).
+// queries are the project file's (pcbnew.find_by_properties.recent_queries).
 import { E } from "../state";
 import { selectionChanged, selectionIds, toolCtx } from "../gestures";
 import { itemPropText, propGrid, selectedItems, selectionSignature } from "../panels/propgrid";
 import { kicadActionAvailable, runKicadAction } from "../hotkeys";
 import { checkField, grid, h, messageBox, notebook, openDialog, selectField, type CellValue } from "./ui";
+import { editProject } from "../../canvas/project-file";
+import { adoptProjectFile, canWriteProject, loadProjectFile, saveProjectFile } from "../projectfile";
 
 type Mode = "ignored" | "matching" | "different";
 interface Row { id: string; name: string; value: string; mixed: boolean; mode: Mode }
@@ -68,9 +70,29 @@ export const usesB = (expr: string): boolean => /(^|[^\w.])B\./.test(expr);
 /** The expression as a one-rule custom rules text, for the rules engine to compile and match. */
 const ruleOf = (expr: string): string => `(version 1)\n(rule "find_by_properties"\n  (condition "${expr.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"))`;
 
-const recentKey = (): string => "kicad.findByProperties." + String((E as { projectId?: string }).projectId || "");
-function loadRecent(): string[] { try { const v = JSON.parse(localStorage.getItem(recentKey()) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 10) : []; } catch (e) { return []; } }
-function saveRecent(list: string[]): void { try { localStorage.setItem(recentKey(), JSON.stringify(list.slice(0, 10))); } catch (e) { /* private window */ } }
+/** PROJECT_FILE::m_FindByPropertiesQueries (pcbnew.find_by_properties.recent_queries) as the open project has it;
+ *  a viewer who may not write the project keeps the list of this session. */
+let sessionRecent: string[] | null = null;
+function loadRecent(): string[] {
+  if (sessionRecent) return sessionRecent.slice();
+  try {
+    const j = JSON.parse(String((E as { proSettings?: string }).proSettings || "{}")) as { pcbnew?: { find_by_properties?: { recent_queries?: unknown } } };
+    const v = j && j.pcbnew && j.pcbnew.find_by_properties ? j.pcbnew.find_by_properties.recent_queries : null;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch (e) { return []; }
+}
+function saveRecent(list: string[]): void {
+  if (!canWriteProject()) { sessionRecent = list.slice(); return; }
+  void (async () => {
+    try {
+      const text = await loadProjectFile(); if (!text) { sessionRecent = list.slice(); return; }
+      const res = editProject(text, [{ path: ["pcbnew", "find_by_properties", "recent_queries"], value: list.slice() }]);
+      if (!res.changed.length) sessionRecent = null;
+      else if (await saveProjectFile(res.text, res.changed)) { adoptProjectFile(res.text); sessionRecent = null; }
+    } catch (e) { /* keep the session's list */ }
+  })();
+  sessionRecent = list.slice();   // until the project file has it
+}
 
 let open = false;
 const savedModes = new Map<string, Mode>();

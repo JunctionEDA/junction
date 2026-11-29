@@ -625,6 +625,8 @@ export interface GridColumn {
   hidden?: boolean;
   /** a "color" cell: the swatch opens this picker (GRID_CELL_COLOR_SELECTOR) */
   pick?(current: string, done: (css: string) => void): void;
+  /** a "select" column whose choices depend on the row (a wxGridCellChoiceEditor set per cell) */
+  rowOptions?(row: Record<string, CellValue>, index: number): [string | number, string][];
   /** a per-row override: read-only cells (the Default netclass's name) */
   readOnly?(row: Record<string, CellValue>, index: number): boolean;
   /** shown for an unset length (NaN) */
@@ -663,7 +665,7 @@ export function grid(columns: GridColumn[], rows: Record<string, CellValue>[], o
     if (c.type === "len") { const x = parseLen(text); row[c.key] = !text.trim() ? NaN : isNaN(x) ? row[c.key] : x; }
     else if (c.type === "num") { const x = parseNum(text); row[c.key] = !text.trim() ? NaN : isNaN(x) ? row[c.key] : x; }
     else if (c.type === "check") row[c.key] = /^(1|true|yes)$/i.test(text.trim());
-    else if (c.type === "select") { const o = (c.options || []).find((x) => x[1] === text || String(x[0]) === text); if (o) row[c.key] = o[0]; }
+    else if (c.type === "select") { const o = (c.options || []).find((x) => x[1] === text || String(x[0]) === text); if (o) row[c.key] = o[0]; else if (c.rowOptions) row[c.key] = text; }   // per-row choices: pasted text as is (the dialog checks it)
     else row[c.key] = text;
   };
   const refresh = (): void => {
@@ -693,8 +695,9 @@ export function grid(columns: GridColumn[], rows: Record<string, CellValue>[], o
           b.addEventListener("click", () => { if (c.pick) c.pick(String(row[c.key] || ""), (css) => { row[c.key] = css; b.replaceChildren(swatch(css)); b.title = css; changed(); }); });
           tr.append(h("td", null, b));
         } else if (c.type === "select" && !ro) {
-          const s = h("k-select"); for (const [val, label] of c.options || []) { const o = h("option", { value: String(val), "data-icon": c.icons ? c.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; s.append(o); }
-          s.addEventListener("change", () => { const o = (c.options || [])[s.selectedIndex]; if (o) { row[c.key] = o[0]; changed(); } });
+          const choices = c.rowOptions ? c.rowOptions(row, i) : c.options || [];
+          const s = h("k-select"); for (const [val, label] of choices) { const o = h("option", { value: String(val), "data-icon": c.icons ? c.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; s.append(o); }
+          s.addEventListener("change", () => { const o = choices[s.selectedIndex]; if (o) { row[c.key] = o[0]; changed(); } });
           tr.append(h("td", null, s));
         } else if (ro) {
           const text = c.type === "len" ? (typeof v === "number" && isFinite(v) ? fmtLenU(v) : c.blank || "") : cellText(c, v);

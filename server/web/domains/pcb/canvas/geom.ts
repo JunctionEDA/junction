@@ -5,6 +5,7 @@ import { buildSchGeom } from "./geom-sch";
 import { flipH, flipV, justOf, rotator, str, splitLines } from "./sexpr";
 import { INTERLINE, parseMarkup, strokeTextBox, unescapeText } from "./text";
 import { FONT_GEN, outlineBoxCorners } from "./outline-text";
+import { strokeExtMisses } from "./stroke-font";
 import type { Box, Doc, Geom, GeomSink, Item, SAtom, TextExtra, TextGeom } from "./types";
 // ---------------------------------------------------------------- geometry builders
 export function bboxAdd(item: { bbox: Box | null }, x: number, y: number, pad?: number): void {
@@ -36,10 +37,12 @@ export function G<T extends Geom>(item: GeomSink, g: T): T {
 
 export function buildGeom(doc: Doc, item: Item): void {
   item.geom = []; item.bbox = null; item.hiddenGeom = null; item.hatchSrcs = undefined; bumpGeomGen();
+  const misses = strokeExtMisses();
   if (doc.type === "sch") { item.schTheme = schTheme(); buildSchGeom(doc, item); } else buildPcbGeom(doc, item);
-  // text in an outline face is laid out with the face's metrics: noted so it is laid out again when a face arrives
+  // text in an outline face is laid out with the face's metrics, and text with a stroke glyph of the extension table
+  // (stroke-font.ts) with '?' until the table is on the page: noted so it is laid out again when either arrives
   const hasFace = (gs: Geom[] | null | undefined): boolean => !!gs && gs.some((g) => g.t === "text" && !!g.face);
-  item.fontGen = hasFace(item.geom) || hasFace(item.hiddenGeom as Geom[] | null) ? FONT_GEN : undefined;
+  item.fontGen = hasFace(item.geom) || hasFace(item.hiddenGeom as Geom[] | null) || strokeExtMisses() !== misses ? FONT_GEN : undefined;
 }
 
 /**

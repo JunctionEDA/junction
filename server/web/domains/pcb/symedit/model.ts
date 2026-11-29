@@ -133,23 +133,42 @@ export function parseLibrary(src: string): SymLib {
   return { head, version: v ? num(v[1]) : 0, symbols };
 }
 export function emptyLibrary(): SymLib { return parseLibrary(NEW_LIBRARY_TEXT); }
-/** The library's symbol names in the order SCH_IO_KICAD_SEXPR_LIB_CACHE::Save writes them: inheritance depth, then
- *  name (wxString operator<, a code-unit comparison). A library KiCad or KiCad Nightly saved is already in this order,
- *  so saving it here moves nothing; only a hand-ordered library is put in the order the desktop would write. */
-export function saveOrder(lib: SymLib): string[] {
+/** wxString operator< (a std::wstring compare: UTF-32 code points on the desktop's Linux and macOS builds). */
+export function wxStringLess(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i++) { const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!; if (d) return d; }
+  return x.length - y.length;
+}
+/**
+ * The library's symbol names in the order SCH_IO_KICAD_SEXPR_LIB_CACHE::Save writes them: LIB_SYMBOL::GetInheritanceDepth,
+ * then name (wxString operator<).  `parentOf` finds a parent by name across the whole library: a directory library
+ * writes one file at a time, and a symbol whose parent lives in another of its files still counts that parent (its
+ * m_parent is the library's symbol).  The parent chain stops at a missing parent and at a cycle, as GetInheritanceDepth.
+ */
+export function saveOrder(lib: SymLib, parentOf: (name: string) => Node | undefined = (n) => lib.symbols.get(n)): string[] {
   const names = Array.from(lib.symbols.keys());
-  const depth = (name: string): number => { let d = 0, cur = lib.symbols.get(name); const seen = new Set<string>(); while (cur && d < 32) { const e = kid(cur, "extends"); if (!e) break; const p = str(e[1]); if (seen.has(p)) break; seen.add(p); d++; cur = lib.symbols.get(p); } return d; };
+  const depth = (name: string): number => {
+    let d = 0; const self = lib.symbols.get(name); const visited = new Set<Node>(self ? [self] : []);
+    let cur = self;
+    for (;;) {
+      const e = cur ? kid(cur, "extends") : null; if (!e) break;
+      const parent = parentOf(str(e[1])); if (!parent) break;
+      if (visited.has(parent)) break;   // circular inheritance
+      visited.add(parent); d++; cur = parent;
+    }
+    return d;
+  };
   const dep = new Map(names.map((n) => [n, depth(n)]));
-  return names.sort((a, b) => (dep.get(a)! - dep.get(b)!) || (a < b ? -1 : a > b ? 1 : 0));
+  return names.sort((a, b) => (dep.get(a)! - dep.get(b)!) || wxStringLess(a, b));
 }
 /** The whole file, as the desktop writes it: header, symbols by inheritance depth then name, prettified. */
-export function serializeLibrary(lib: SymLib): string {
+export function serializeLibrary(lib: SymLib, parentOf?: (name: string) => Node | undefined): string {
   // SCH_IO_KICAD_SEXPR_LIB_CACHE::formatLibrary: a library read at an older version is written at that version in its
   // legacy forms, raised only as far as the body needs (the scan, and escaped stacked pin numbers); a new one current.
   // The header is written afresh (formatLibraryHeader).
   const vk = kid(lib.head, "version"), was = vk ? num(vk[1], 0) : 0;
   const loaded = was < 20130000 || was >= SEXPR_SYMBOL_LIB_FILE_VERSION ? 0 : was;
-  const syms = saveOrder(lib).map((name) => lib.symbols.get(name)!);
+  const syms = saveOrder(lib, parentOf).map((name) => lib.symbols.get(name)!);
   let version = loaded || SEXPR_SYMBOL_LIB_FILE_VERSION;
   if (loaded) {
     let need = minimumFileFormatVersion(syms.map((n) => serialize(downgradeSchNode(n, loaded))).join(" "), "symlib").version;

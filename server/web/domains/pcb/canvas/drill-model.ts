@@ -150,7 +150,7 @@ function viaPair(n: SNode): [string, string] {
   return copperLowerThan(a, b) ? [b, a] : [a, b];
 }
 /** A padstack's secondary / tertiary drill: (backdrill (size s) (layers start end)). */
-function extraDrill(n: SNode, key: string): { start: string; end: string; size: number } | null {
+export function extraDrill(n: SNode, key: string): { start: string; end: string; size: number } | null {
   const d = kid(n, key); if (!d) return null;
   const ls = kid(d, "layers"), s = kid(d, "size"); const size = s ? NM(num(s[1], 0)) : 0;
   const start = ls ? str(ls[1]) : "", end = ls ? str(ls[2]) : "";
@@ -177,7 +177,7 @@ export interface DrillOp {
   front: PostMachining; back: PostMachining;
 }
 const NO_PM: PostMachining = { mode: 0, size: 0, depth: 0, angle: 0 };
-function postMachining(n: SNode, key: string): PostMachining {
+export function postMachining(n: SNode, key: string): PostMachining {
   const pm = kid(n, key); if (!pm) return NO_PM;
   const m = str(pm[1]); const mode = m === "counterbore" ? 2 : m === "countersink" ? 3 : m === "none" || m === "" ? 0 : 1;
   const v = (k: string) => { const c = kid(pm, k); return c ? num(c[1], 0) : 0; };

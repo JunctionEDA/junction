@@ -15,7 +15,7 @@ import * as S from "../dialogs/sim-model-logic";
 import { ruleAreasAround } from "./netlist-kicad";
 import { expandIncludePath } from "./builtin-libs";
 import { dropLegacyEnable, legacyExcludedFromSim, migrateSimModel } from "./sim-migrate";
-import { corner, findKibisPin, kibisSubckt, parseKibis, type KibisFile, type KibisWave } from "./kibis";
+import { KibisPending, corner, findKibisPin, kibisSubckt, parseKibis, type KibisFile, type KibisRun, type KibisWave } from "./kibis";
 
 export const OPTION_SAVE_ALL_VOLTAGES = 0x0040, OPTION_SAVE_ALL_CURRENTS = 0x0080, OPTION_SAVE_ALL_DISSIPATIONS = 0x0100,
   OPTION_CUR_SHEET_AS_ROOT = 0x0200, OPTION_SIM_COMMAND = 0x0400, OPTION_SAVE_ALL_EVENTS = 0x0800;
@@ -48,6 +48,10 @@ export interface SpiceNetlistInput {
   subckt?: { name: string; ports: Map<string, SpicePort> };
   /** receives the exporter's items (SPICE_CIRCUIT_MODEL::GetItems) as the simulator reads them */
   items?(list: SimItemInfo[]): void;
+  /** KIBIS's KU / KD decks: the output each one left in ngspice (see spiceNetlistRunningKibis) */
+  kibisRun?: KibisRun;
+  /** a KIBIS deck that kibisRun has not run yet (the netlist written with it is to be written again) */
+  kibisPending?(deck: string): void;
 }
 /** A netlist item as the simulator and the schematic's operating point use it: the symbol's reference, the item's
  *  name (SPICE_GENERATOR::ItemName), its currents (CurrentNames) and its model pins with the symbol pin each takes. */
@@ -268,9 +272,11 @@ export function spiceNetlist(inp: SpiceNetlistInput): string {
           const wave: KibisWave = model.type === "KIBIS_DRIVER_RECT" ? { kind: "rect", ton: num("ton", 0), toff: num("toff", 0), delay: num("td", 0), cycles: int("n", 1) }
             : model.type === "KIBIS_DRIVER_PRBS" ? { kind: "prbs", bitrate: num("f0", 0), delay: num("td", 0), bits: Math.abs(int("n", 0)) }
             : dc === "hi-Z" ? { kind: "high_z" } : dc === "low" ? { kind: "stuck_low" } : dc === "high" ? { kind: "stuck_high" } : { kind: "none" };
-          const code = kibisSubckt(kp, modelName, params, model.type === "KIBIS_DEVICE" ? "device" : "driver", wave, S.getFieldValue(rows, S.F.IBIS_DIFF) === "1",
-            (m, sev) => { if (sev !== "info") report(m, sev === "error" ? "error" : "warning"); });
-          if (code !== null) ibisCode.set(sym.ref, code);
+          try {
+            const code = kibisSubckt(kp, modelName, params, model.type === "KIBIS_DEVICE" ? "device" : "driver", wave, S.getFieldValue(rows, S.F.IBIS_DIFF) === "1",
+              (m, sev) => { if (sev !== "info") report(m, sev === "error" ? "error" : "warning"); }, inp.kibisRun);
+            if (code !== null) ibisCode.set(sym.ref, code);
+          } catch (e) { if (!(e instanceof KibisPending)) throw e; if (inp.kibisPending) inp.kibisPending(e.deck); }
         }
         model.storedInValue = storeInValue;
         const ports = inp.subckt ? inp.subckt.ports : null;
@@ -371,6 +377,23 @@ const kidOf = (n: N | null | undefined, key: string): N | null => { if (!n) retu
 const kidsOf = (n: N | null | undefined, key: string): N[] => (n ? (n.filter((c) => isList(c) && c[0] === key) as N[]) : []);
 const sv = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const yesOf = (n: N, key: string, dflt: boolean): boolean => { const k = kidOf(n, key); return k ? (k.length < 2 || /^(yes|true)$/.test(sv(k[1]))) : dflt; };
+
+/**
+ * spiceNetlist with KIBIS's KU / KD decks run as KiCad runs them while it writes the netlist (KIBIS_PIN::
+ * getKuKdFromFile: a fresh ngspice, the deck loaded and its control block run, the file it writes read back).  The
+ * netlist is written, every deck it could not finish is handed to `runDeck` (the output file's text, or null), and
+ * it is written again with their outputs; the reports are those of the last writing.
+ */
+export async function spiceNetlistRunningKibis(inp: SpiceNetlistInput, runDeck: (deck: string) => Promise<string | null>): Promise<string> {
+  const outputs = new Map<string, string | null>();
+  for (;;) {
+    const pending: string[] = [], said: [string, "error" | "warning"][] = [];
+    const text = spiceNetlist({ ...inp, report: (m, sev) => said.push([m, sev]), kibisRun: (deck) => outputs.get(deck), kibisPending: (deck) => { if (!pending.includes(deck)) pending.push(deck); } });
+    const todo = pending.filter((d) => !outputs.has(d));
+    if (!todo.length) { if (inp.report) for (const [m, sev] of said) inp.report(m, sev); return text; }
+    for (const deck of todo) outputs.set(deck, await runDeck(deck));
+  }
+}
 
 export interface HierarchySheet {
   index: number; uuidPath: string[]; doc: KDoc;

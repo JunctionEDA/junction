@@ -15,11 +15,12 @@ import { toolCtx } from "./tools";
 import { rootSchematic } from "./doc";
 import { saveTextDocument } from "./projectfile";
 import { lookupLibraryItems } from "../library/lib-lookup";
+import { boxSettings } from "./sch-item-box";
+import { foldedIntoRescue, originalSheet, withSheetUuids } from "./open-cleanup";
 import { renderSymbolPreview, clearPreview } from "../library/preview";
 import { importSymbolLibraries } from "../symedit/dialogs";
 import { parseLibTable, formatLibTable } from "../symedit/model";
-import { relinkChange } from "./export-symbols-logic";
-import { findLegacyRescues, legacyActionDescription, legacyLibNamesWithRescue, legacyLibPath, legacyLibraryText, legacyRelinkScreen, legacyRescuedSymbol, type LegacyCandidate, type RelinkSymbol, type LegacyLib } from "./rescue-symbols-logic";
+import { findLegacyRescues, legacyActionDescription, legacyLibNamesWithRescue, legacyLibPath, legacyLibraryText, relinkChanges, rescueSymbolLinker, type OpenContext, legacyRescuedSymbol, type LegacyCandidate, type LegacyLib } from "./rescue-symbols-logic";
 import { actionDescription, findRescues, instanceRows, legacySymbolNode, parseLegacyLibrary, removeDuplicates, rescueLibraryText, rescueSymbols, rescuedSymbol, type LSymbol, type RescueCandidate } from "./rescue-symbols-logic";
 
 const TITLE = "Project Rescue Helper";
@@ -44,13 +45,21 @@ export async function rescueSymbolsTool(): Promise<void> {
   if (!isSch() || !E.kdoc) return;
   try { await loadSheets(); } catch { /* the sheets as last read */ }
   const rows = sheetInstances();
-  const screens: { docId: string; doc: KDoc }[] = [];
-  for (const r of rows) { const id = r.node.docId; if (!id || screens.some((s) => s.docId === id)) continue; const doc = sheetDoc(id); if (doc) screens.push({ docId: id, doc }); }
-  const symbols = rescueSymbols(screens);
+  // each screen's tree as KiCad has it: shown once (UpdateAllScreenReferences) when it is the root sheet KiCad opens on
+  // or the sheet being looked at, never when no one opened it
+  const rootId = (rootSchematic() || { docId: "" }).docId;
+  const screens: { docId: string; doc: KDoc; displayed: number }[] = [];
+  for (const r of rows) { const id = r.node.docId; if (!id || screens.some((s) => s.docId === id)) continue; const doc = originalSheet(id) || sheetDoc(id); if (doc) screens.push({ docId: id, doc, displayed: id === rootId || id === appState.docId ? 1 : 0 }); }
+  // (each sheet as read: the open's cleanup applied to the sheet shown is replayed on its tree, open-cleanup.ts)
+  // how the project was opened: the root screen's file version and the project's widths (the tree keys' boxes)
+  const rootDoc = rootId ? sheetDoc(rootId) : null;
+  const pro = await loadProject().catch(() => null);
+  const open: OpenContext = { rootVersion: rootDoc ? Number((rootDoc as unknown as { version?: number }).version || 0) : undefined, settings: boxSettings(pro as Record<string, unknown> | null) };
+  const symbols = rescueSymbols(screens, open);
 
   // SCH_SCREENS::HasNoFullyDefinedLibIds: a schematic whose symbols name no library is rescued by LEGACY_RESCUER,
   // which needs the legacy project's .lib list and writes a legacy .lib; a .kicad_sch schematic here is remapped first
-  if (symbols.length && symbols.every((s) => s.libId.indexOf(":") < 0)) { await rescueLegacyProject(symbols, rows); return; }
+  if (symbols.length && symbols.every((s) => s.libId.indexOf(":") < 0)) { await rescueLegacyProject(symbols, rows, screens, open); return; }
 
   // GetRescueLibraryFileName: the root schematic's name with "-rescue"
   const root = rootSchematic();
@@ -125,18 +134,20 @@ export async function rescueSymbolsTool(): Promise<void> {
     } catch { await say("Error saving library table.", "File Save Error"); return; }
   }
 
-  // PerformAction's SetLibId on every symbol of a rescued id, then UpdateSymbolLinks: the schematic's copy is the
-  // rescued symbol under the new id.  KiCad clears the undo list after a rescue.
+  // PerformAction's SetLibId on every symbol of a rescued id, then SCH_SCREENS::UpdateSymbolLinks over every screen,
+  // twice (WriteRescueLibrary, then rescueProject on demand): every symbol of a valid lib id is linked anew, to its
+  // library's symbol (LoadSymbol; the rescued ones to the rescue library just written), else the cache's
+  // (legacyLibs->back(): "<lib>_<name>"), else it keeps its copy; each screen's (lib_symbols …) is what the closing
+  // Appends file.  KiCad clears the undo list after a rescue.
+  const renames = new Map<string, string>(); for (const c of chosen) renames.set(c.requestedId, c.newId);
+  const load = rescueSymbolLinker(rescueNick, text, (id) => { const l = lookup.symbols.get(id); return l ? l.symbol : null; }, cache ? cacheFind : null);
   const perDoc = new Map<string, KChange[]>();
-  chosen.forEach((c, k) => {
-    const name = c.newId.slice(c.newId.indexOf(":") + 1);
-    for (const s of symbols) {
-      if (s.libId !== c.requestedId) continue;
-      const doc = sheetDoc(s.docId), it = doc ? doc.items.get(s.id) : null; if (!it) continue;
-      const list = perDoc.get(s.docId) || []; perDoc.set(s.docId, list);
-      list.push(relinkChange(it, { libId: c.newId, name, def: added[added.length - chosen.length + k], uses: [] }, rescueNick));
-    }
-  });
+  for (const sc of screens) {
+    // the change includes the open's cleanup and rescueProject's RecalculateConnections( GLOBAL_CLEANUP )
+    const list = withSheetUuids(sc.docId, () => relinkChanges(sc.doc, renames, sc.displayed, load, open)) as unknown as KChange[];
+    if (list.length) perDoc.set(sc.docId, list);
+  }
+  for (const [docId, changes] of perDoc) perDoc.set(docId, foldedIntoRescue(docId, changes));
   for (const [docId, changes] of perDoc) {
     if (docId === appState.docId) { (toolCtx() as unknown as { commit(c: KChange[], label: string): void }).commit(changes, "Rescue Symbols"); continue; }
     try { await submitDocOp(docId, changes); } catch (e) { toast(`Could not update a sheet: ${(e as Error).message}`, 4000); }
@@ -167,7 +178,7 @@ async function writeProjectText(path: string, text: string): Promise<boolean> {
  * to "<schematic>-rescue.lib" (OpenRescueLibrary keeps an earlier rescue's symbols), which goes to the top of the
  * project's library list, and the renamed symbols are linked to their new names.
  */
-async function rescueLegacyProject(symbols: ReturnType<typeof rescueSymbols>, rows: ReturnType<typeof sheetInstances>): Promise<void> {
+async function rescueLegacyProject(symbols: ReturnType<typeof rescueSymbols>, rows: ReturnType<typeof sheetInstances>, screens: { docId: string; doc: KDoc; displayed: number }[], open: OpenContext): Promise<void> {
   const root = rootSchematic();
   const rootPath = root ? root.path : (appState.project ? appState.project.name + ".kicad_sch" : "schematic.kicad_sch");
   const dir = rootPath.split("/").slice(0, -1).join("/");
@@ -220,28 +231,11 @@ async function rescueLegacyProject(symbols: ReturnType<typeof rescueSymbols>, ro
   const renames = new Map<string, string>();
   for (const c of added.keys()) if (c.newId !== c.requestedId) renames.set(c.requestedId, c.newId);
   const perDoc = new Map<string, KChange[]>();
-  for (const docId of new Set(symbols.map((s) => s.docId))) {
-    const doc = sheetDoc(docId); if (!doc) continue;
-    const onScreen: RelinkSymbol[] = [];
-    for (const it of doc.items.values()) {
-      if (it.kind !== "symbol") continue;
-      const ln = K().kid(it.node, "lib_name");
-      onScreen.push({ id: it.id, libId: String((K().kid(it.node, "lib_id") || [])[1] ?? ""), libName: ln ? String(ln[1]) : null });
-    }
-    const plan = legacyRelinkScreen(onScreen, doc.lib as Map<string, SNode>, renames);
-    const list: KChange[] = [];
-    for (const r of plan.symbols) {
-      if (!r.changed) continue;
-      const it = doc.items.get(r.id); if (!it) continue;
-      const node = K().cloneNode(it.node) as SNode, lid = K().kid(node, "lib_id") as SNode | null;
-      if (lid) lid[1] = r.libId; else node.splice(1, 0, ["lib_id", r.libId]);
-      const ln = K().kid(node, "lib_name") as SNode | null;
-      if (r.libName === null) { if (ln) node.splice(node.indexOf(ln), 1); }
-      else if (ln) ln[1] = r.libName; else node.splice(node.indexOf(K().kid(node, "lib_id") as SNode), 0, ["lib_name", r.libName]);
-      list.push({ id: it.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: (r.def ? "(lib_symbols " + K().serialize(r.def) + ") " : "") + K().serialize(node) } as unknown as KChange);
-    }
-    if (list.length) perDoc.set(docId, list);
+  for (const sc of screens) {
+    const list = withSheetUuids(sc.docId, () => relinkChanges(sc.doc, renames, sc.displayed, undefined, open)) as unknown as KChange[];
+    if (list.length) perDoc.set(sc.docId, list);
   }
+  for (const [docId, changes] of perDoc) perDoc.set(docId, foldedIntoRescue(docId, changes));
   for (const [docId, changes] of perDoc) {
     if (docId === appState.docId) { (toolCtx() as unknown as { commit(c: KChange[], label: string): void }).commit(changes, "Rescue Symbols"); continue; }
     try { await submitDocOp(docId, changes); } catch (e) { toast(`Could not update a sheet: ${(e as Error).message}`, 4000); }

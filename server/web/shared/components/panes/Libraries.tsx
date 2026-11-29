@@ -2,7 +2,7 @@
 // pcbnew/fp_tree_synchronizing_adapter.cpp): a "Filter" box over every footprint library: the project's (every
 // .pretty folder and every ${KIPRJMOD} row of fp-lib-table) and the global ones (read-only; their footprints load
 // when the library opens).  A click selects; a double-click or Enter opens a footprint (onTreeActivate) or expands
-// a library; the arrow keys move.  Names carry " *" and bold when modified (the open footprint), pinned libraries
+// a library; the arrow keys move.  The open footprint's name carries " *" and is bold when modified, its library is bold, pinned libraries
 // lead with "☆ ", the description column follows the name, and the on-canvas footprint (or its collapsed library)
 // is outlined.  The context menus are FOOTPRINT_EDITOR_CONTROL::Init's (editor/fptree.ts).  The model is
 // web/domains/pcb/editor/fpedit.ts (store slice fpLibs).
@@ -87,6 +87,7 @@ export function LibrariesPane() {
       cutFootprint: () => cmd({ cmd: "cut", docId }), copyFootprint: () => cmd({ cmd: "copy", docId }), pasteFootprint: () => cmd({ cmd: "paste", lib: lib.name }),
       duplicateFootprint: () => cmd({ cmd: "duplicate", docId }), renameFootprint: () => cmd({ cmd: "rename", docId }), deleteFootprint: () => cmd({ cmd: "delete", docId }),
       footprintProperties: () => cmd({ cmd: "properties", docId }), importFootprint: () => cmd({ cmd: "import", lib: lib.name }), exportFootprint: () => cmd({ cmd: "export" }),
+      showLibFootprintFieldsTable: () => cmd({ cmd: "fieldsTable", lib: lib.name }),
       pinLibrary: () => cmd({ cmd: "pin", lib: lib.name }), unpinLibrary: () => cmd({ cmd: "unpin", lib: lib.name }), hideLibraryTree: () => cmd({ cmd: "hideTree" }),
     };
     const items: MenuItem[] = ids.map((id): MenuItem => (id === "-" ? "-" : { label: (menuMeta("pcb", id) || { label: id }).label, run: run[id] || (() => undefined), disabled: (id === "pinLibrary" || id === "unpinLibrary") && !!docId }));
@@ -126,7 +127,7 @@ export function LibrariesPane() {
               <div className={cx("node flex items-center h-[20px] pr-1.5 cursor-default whitespace-nowrap hover:bg-panel cur:bg-sel", sel && sel.lib === l.name && !sel.docId && "cur")} style={{ paddingLeft: 4 }} data-lib={l.name}
                 onClick={() => setSel({ lib: l.name })} onDoubleClick={() => toggle(l.name)} onContextMenu={(ev) => showMenu(ev, l)} title={l.descr || l.name}>
                 <Twist open={o} leaf={!!l.loaded && !l.footprints.length} onToggle={() => toggle(l.name)} />
-                <span className={cx("flex-none", libMod && "font-semibold", has && !o && "canvas-item")}>{(l.pinned ? "☆ " : "") + l.name + (libMod ? " *" : "")}</span>
+                <span className={cx("flex-none", libMod && "font-semibold", has && !o && "canvas-item")}>{/* FP_TREE_SYNCHRONIZING_ADAPTER::GetValue: the " *" belongs to the loaded footprint's row only; its library is bold (GetAttr) */ (l.pinned ? "☆ " : "") + l.name}</span>
                 {l.descr ? <span className="ml-2 min-w-0 overflow-hidden text-ellipsis text-ink-3">{l.descr}</span> : null}
               </div>
               {o ? l.footprints.map((f) => {

@@ -1,6 +1,6 @@
 import type { PtrEvent, SchCtx, Pt } from "./types";
 import { breakLinesAt, junctionAt, junctionChanges } from "./connect";
-import { autoRotateNode, setAutoRotate, supportsAutoRotate } from "./autorotate";
+import { autoRotateNode, sameTextAutoplaceChanges, setAutoRotate, supportsAutoRotate } from "./autorotate";
 import { autoplaceLabelNode } from "./autoplace";
 import { editTxn, explicitJunctionAllowed, switchTool, txnAddJunction } from "./junction";
 import { labelNode } from "./nodes";
@@ -33,7 +33,8 @@ export function dropCarry(ctx: SchCtx) {
   const doc = ctx.doc, p = anchorOf(c.kind, c.node);
   // SCH_DRAWING_TOOLS::TwoClickPlace: a global / hierarchical label placed with "Auto" faces away from what it lands on
   const auto = supportsAutoRotate(c.kind) && (c.autoRotate !== undefined ? c.autoRotate : !!S.lastAutoRotate);
-  if (auto) { const n = autoRotateNode(doc, c.kind, c.node, uuidOf(c.node) || null, true); if (n) c.node = n; }
+  let respun: KChange[] = [];
+  if (auto) { const n = autoRotateNode(doc, c.kind, c.node, uuidOf(c.node) || null, true); if (n) { c.node = n; respun = sameTextAutoplaceChanges(doc, String(n[1]), null); } }
   if (c.kind === "junction" && junctionAt(doc, p[0], p[1])) { ctx.toast("There is already a junction here"); ctx.requestRender(); return null; }
   // TwoClickPlace: item->AutoplaceFields( screen, AUTOPLACE_AUTO ) on the label that lands
   if (c.kind === "label" || c.kind === "global_label" || c.kind === "hierarchical_label") {
@@ -60,6 +61,7 @@ export function dropCarry(ctx: SchCtx) {
   }
   else if (LINE_KINDS.has(c.kind) && c.kind !== "polyline") changes.push(...junctionChanges(doc, ptsOf(c.node), c.kind));
   else if (c.kind === "junction") changes.push(...breakLinesAt(doc, p, "wire"), ...breakLinesAt(doc, p, "bus"));
+  changes.push(...respun);
   ctx.commit(changes, placeLabel(c.kind));
   rememberPlaced(item.kind, item.node);
   if (c.kind === "symbol" || c.kind === "sheet") ctx.setSelected({ id: item.id }); else { S.sel = item.id; ctx.setSelected(null); }

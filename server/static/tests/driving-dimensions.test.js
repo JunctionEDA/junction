@@ -452,8 +452,10 @@ test("a badge is selected on the button's release (IsClick), and a drag from it 
   bc.down(mm, pe(100, 100)); assert.equal(bc.up(pe(140, 100)), "none");
   bc.down(mm, pe(100, 100)); assert.equal(bc.up(pe(100, 100, { pointerId: 2 })), "none");
   bc.down(mm, pe(100, 100, { button: 2 })); assert.equal(bc.up(pe(100, 100, { button: 2 })), "none");
-  // a modifier click on the badge does not select it (it clears instead); a cancelled press is forgotten
-  bc.down(mm, pe(100, 100, { shiftKey: true })); assert.equal(bc.up(pe(100, 100)), "cleared"); assert.equal(C.constraintSelection().selected, null);
+  // a modifier click on the badge selects it as well (PCB_SELECTION_TOOL::Main's IsClick branch runs SelectConstraintAt
+  // before any modifier is read); a cancelled press is forgotten
+  bc.down(mm, pe(100, 100, { shiftKey: true })); assert.equal(bc.up(pe(100, 100, { shiftKey: true })), "selected"); assert.equal(C.constraintSelection().selected, "k2");
+  bc.down([mm[0] + 5, mm[1] + 5], pe(300, 300)); assert.equal(bc.up(pe(300, 300)), "cleared"); assert.equal(C.constraintSelection().selected, null);
   bc.down(mm, pe(100, 100)); bc.cancel(); assert.equal(bc.up(pe(100, 100)), "none");
   // outside the selection tool the press is not noted
   const off = new G.BadgeClick({ ...host, applies: () => false }); off.down(mm, pe(100, 100)); assert.equal(off.pending(), null);

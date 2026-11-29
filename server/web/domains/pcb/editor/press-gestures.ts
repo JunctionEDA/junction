@@ -53,7 +53,7 @@ export interface BadgeHost {
   selected(): void;
   repaint(): void;
 }
-export interface BadgePress { id: number; x: number; y: number; t?: number; at: Pt2; mods: boolean }
+export interface BadgePress { id: number; x: number; y: number; t?: number; at: Pt2 }
 /** IsClick / IsDrag for the badge: the press only notes where it was. */
 export class BadgeClick {
   private press: BadgePress | null = null;
@@ -62,16 +62,19 @@ export class BadgeClick {
   down(at: Pt2, ev: PressEvent): void {
     this.press = null;
     if ((ev.button ?? 0) !== 0 || !this.host.applies()) return;
-    this.press = { id: ev.pointerId ?? 0, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, at, mods: !!(ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) };
+    this.press = { id: ev.pointerId ?? 0, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, at };
   }
   /** IsDrag: a drag from the badge is no badge click */
   move(ev: PressEvent): void { const p = this.press; if (p && (ev.pointerId ?? 0) === p.id && moved(p, ev)) this.press = null; }
   cancel(): void { this.press = null; }
-  /** The release, after the press's own click handling: the badge under it is selected, else the badge selection goes. */
+  /**
+   * The release (IsClick): the badge under it is selected, else the badge selection goes.  Any modifier: the IsClick
+   * branch of PCB_SELECTION_TOOL::Main runs SelectConstraintAt before it looks at a modifier.
+   */
   up(ev: PressEvent): "selected" | "cleared" | "none" {
     const p = this.press; this.press = null;
     if (!p || (ev.pointerId ?? 0) !== p.id || (ev.button ?? 0) !== 0 || !this.host.applies() || moved(p, ev)) return "none";
-    if (!p.mods && this.host.selectConstraintAt(p.at)) { this.host.selected(); return "selected"; }
+    if (this.host.selectConstraintAt(p.at)) { this.host.selected(); return "selected"; }
     if (this.host.clearConstraintSelection()) this.host.repaint();
     return "cleared";
   }

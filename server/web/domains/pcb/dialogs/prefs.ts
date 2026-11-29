@@ -24,7 +24,7 @@ export type SchThemeId = string;
  * unnamed), last = grid.last_size (the grid the editor opens on), fast1 / fast2 = Alt+1 / Alt+2, axes = axes_enabled.
  */
 /** KIGFX::GRID_SNAPPING (grid.snap) and SNAP_INFERENCE_SETTINGS objectGeometry / constructionExtensions (both on by default). */
-export interface SnapPrefs { grid: "always" | "withGrid" | "never"; objectGeometry: boolean; constructionExtensions: boolean }
+export interface SnapPrefs { grid: "always" | "withGrid" | "never"; objectGeometry: boolean; constructionExtensions: boolean; /** editing.snap_tangent_normal */ tangentNormal: boolean; /** editing.snap_alignment_distribution */ alignmentDistribution: boolean }
 export interface GridPrefs { sizes: number[]; /** GRID::y of each grid (mm), beside sizes (GRID::x) */ ys: number[]; names?: string[]; last?: number; fast1: number; fast2: number; overrides: GridOverrides; axes?: boolean }
 import { clampGal, galDefaults, type GalPrefs } from "./gal-options";
 import { isDarkBackground, storableBoardColors, type UserSchTheme } from "./color-themes";
@@ -129,7 +129,7 @@ export interface Prefs {
   gal: Record<EditorId, GalPrefs>;
 }
 const MIL = 0.0254;
-function snapDefaults(): SnapPrefs { return { grid: "always", objectGeometry: true, constructionExtensions: true }; }
+function snapDefaults(): SnapPrefs { return { grid: "always", objectGeometry: true, constructionExtensions: true, tangentNormal: false, alignmentDistribution: false }; }
 const IS_WIN = typeof navigator !== "undefined" && /Win/.test(navigator.platform || navigator.userAgent || "");
 function schGrids(): GridPrefs { return { sizes: [100 * MIL, 50 * MIL, 25 * MIL, 10 * MIL], ys: [100 * MIL, 50 * MIL, 25 * MIL, 10 * MIL], names: ["", "", "", ""], last: 1, fast1: 1, fast2: 2, overrides: { ...SCH_GRID_OVERRIDES }, axes: false }; }
 function pcbGrids(): GridPrefs { return { sizes: PCB_GRID_SIZES.slice(), ys: PCB_GRID_SIZES.slice(), names: Array(PCB_GRID_SIZES.length).fill(""), last: PCB_DEFAULT_GRID_IDX, fast1: PCB_DEFAULT_GRID_IDX, fast2: PCB_DEFAULT_GRID_IDX + 1, overrides: { ...PCB_GRID_OVERRIDES }, axes: false }; }
@@ -445,7 +445,7 @@ export function activeGridPitchXY(): [number, number] | null {
  * modes (after OK in the dialog, and once when the page's first document opens) — otherwise a toolbar toggle made
  * since would be undone every time a sheet is entered.
  */
-type PcbToolPrefState = { moveWarpsCursor?: boolean; snapInference?: { objectGeometry: boolean; constructionExtensions: boolean }; magnetic?: { pads: string; tracks: string; graphics: boolean } | null; allowFreePads?: boolean; trackClearance?: number; padClearance?: boolean; rotationAngle?: number; fpRotationAngle?: number; trackDragAction?: string; showCourtyardCollisions?: boolean; flipDirection?: "tb" | "lr"; areaAnchorPointSelection?: boolean };
+type PcbToolPrefState = { moveWarpsCursor?: boolean; snapInference?: { objectGeometry: boolean; constructionExtensions: boolean; tangentNormal: boolean; alignmentDistribution: boolean }; magnetic?: { pads: string; tracks: string; graphics: boolean } | null; allowFreePads?: boolean; trackClearance?: number; padClearance?: boolean; rotationAngle?: number; fpRotationAngle?: number; trackDragAction?: string; showCourtyardCollisions?: boolean; flipDirection?: "tb" | "lr"; areaAnchorPointSelection?: boolean };
 /** The board tools' copies of the preferences (they load lazily: dialogs/index.ts calls this again on "kc-pcb-tools"). */
 export function applyPcbToolPrefs(p: Prefs = prefs()): void {
   const pcbS = CollabTools.pcb && (CollabTools.pcb.state as PcbToolPrefState); if (!pcbS) return;
@@ -459,7 +459,7 @@ export function applyPcbToolPrefs(p: Prefs = prefs()): void {
     : { pads: p.pcbSnapping.pads, tracks: p.pcbSnapping.tracks, graphics: p.pcbSnapping.graphics !== false };
   // SNAP_INFERENCE_SETTINGS of the editor (PCB_GRID_HELPER::snapInferenceSettings)
   const sn = p.snapping[editorId()];
-  pcbS.snapInference = { objectGeometry: sn.objectGeometry !== false, constructionExtensions: sn.constructionExtensions !== false };
+  pcbS.snapInference = { objectGeometry: sn.objectGeometry !== false, constructionExtensions: sn.constructionExtensions !== false, tangentNormal: sn.tangentNormal === true, alignmentDistribution: sn.alignmentDistribution === true };
   pcbS.allowFreePads = !!p.pcbEditing.allowFreePads;
   pcbS.areaAnchorPointSelection = !!p.pcbEditing.areaAnchorPointSelection;   // BlockDragAnchorEditingEnabled (both editors read the board editor's)
   pcbS.moveWarpsCursor = p.common.warpMouseOnMove !== false;   // TOOLS_HOLDER::GetMoveWarpsCursor

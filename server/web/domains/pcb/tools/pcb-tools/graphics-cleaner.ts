@@ -164,6 +164,13 @@ export function connectBoardShapes(shapes: Shape[], eps: number): void {
   }
 }
 
+/** ConnectBoardShapes over new shape nodes (DRAWING_TOOL::PlaceImportedGraphics with Fix discontinuities: every
+ *  imported PCB_SHAPE), changed in place. */
+export function connectShapeNodes(nodes: SNode[], eps: number): void {
+  const shapes: Shape[] = nodes.map((node, i) => ({ id: String(i), item: null as unknown as KItem, node, kind: String(node[0]).replace(/^(gr|fp)_/, ""), dirty: false }));
+  connectBoardShapes(shapes, eps);
+}
+
 /**
  * GRAPHICS_CLEANER::CleanupBoard: the report (CLEANUP_ITEM texts) and, unless dryRun, the changes as one commit.
  * As in KiCad the board outline fix runs only for real, so a dry run does not list it.
@@ -183,7 +190,8 @@ export function graphicsCleanup(doc: BoardDoc, o: GraphicsCleanupOpts, dryRun: b
       }
     });
   }
-  if (o.fixBoardOutlines && !dryRun) connectBoardShapes(shapes.filter((s) => layerOf(s.node) === "Edge.Cuts" && !removed.has(s)), o.tolerance ?? 2);
+  // fixBoardOutlines: every Edge.Cuts shape of the drawings, the ones cleanupShapes flagged IS_DELETED included
+  if (o.fixBoardOutlines && !dryRun) connectBoardShapes(shapes.filter((s) => layerOf(s.node) === "Edge.Cuts"), o.tolerance ?? 2);
   if (o.mergeRects) {
     type Side = { start: Pt; end: Pt; s: Shape };
     const key = (p: Pt): string => `${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)}`;

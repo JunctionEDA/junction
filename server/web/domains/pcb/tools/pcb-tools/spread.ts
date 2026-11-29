@@ -6,11 +6,11 @@
 // point (and around the lines spread before it) at the spreading distance, walked back with the normal clearance,
 // and optimized inside the area that changed.  The second click commits ("Routing").  E sets the spreading distance
 // (an integer in nanometres, as KiCad's dialog takes it), ] and [ step it by one grid unit.
-import type { Box, DesignSettings, Obstacle, ObstacleIndex, PcbChange, PcbCtx, Pt, TrackLine } from "./types";
+import type { Box, DesignSettings, LineArcs, Obstacle, ObstacleIndex, PcbChange, PcbCtx, Pt, TrackElem, TrackLine } from "./types";
 import { addedChange, removedChange } from "./changes";
 import { openForm, settingsOf } from "./dialogs";
 import { changedArea, inBox } from "./drag-optimize";
-import { assembleLine, initialTrace, peq, rp, snapGrab, trackEnds } from "./dragger";
+import { assembleArcLine, initialTrace, lineElems, peq, restoreArcTags, rp, snapGrab, trackEnds } from "./dragger";
 import { shapeBBox } from "./distances";
 import { applySelection, selectionIds } from "./groups";
 import { hitTestItem } from "./hit";
@@ -28,11 +28,16 @@ const IU = 1e6;   // nanometres per mm: the spreading distance is held in intern
 /** commonParallelProjection's overlap above which a walked segment still lies on its original one (100 nm). */
 const OVERLAP_MAX = 100 / IU;
 
+/**
+ * A SHAPE_LINE_CHAIN of the router's line model: the points, and for each segment pts[i]..pts[i + 1] the arc of the
+ * line it lies on (an index into the line's arcs, given as their polylines) or -1 for a straight one.
+ */
+interface Chain { pts: Pt[]; seg: number[] }
 interface SpreadLine {
   origin: TrackLine;
-  /** the line split at p_start / p_end (breakAndReassemble): the part before, the spreadable part, the part after */
-  pre: Pt[]; mid: Pt[]; post: Pt[];
-  forward: Pt[] | null; spreadable: boolean[]; backward: Pt[] | null; optimized: Pt[] | null;
+  /** the line split at p_start / p_end (SHAPE_LINE_CHAIN::Split): the part before, the spreadable part, the part after */
+  pre: Chain; mid: Chain; post: Chain;
+  forward: Chain | null; spreadable: boolean[]; backward: Chain | null; optimized: Chain | null;
 }
 interface SpreadState {
   /** the selected tracks, in selection order (the spreader's aux items) */
@@ -41,7 +46,7 @@ interface SpreadState {
   start: KItem | null; anchor: Pt | null;
   root: TrackLine | null; lines: SpreadLine[];
   /** the root split at the anchor and the cursor's nearest point: the clipped head and the rest */
-  head: Pt[] | null; rootChunks: Pt[][];
+  head: Chain | null; rootChunks: Chain[];
   /** the start item the cursor is over while picking */
   hoverItem: KItem | null;
   done: boolean;
@@ -73,17 +78,54 @@ export function pointAlong(pts: Pt[], len: number): Pt {
   }
   return pts[pts.length - 1].slice();
 }
-/** The chain between path lengths l0 and l1 (l0 <= l1), its ends inserted as vertices. */
-export function subChain(pts: Pt[], l0: number, l1: number): Pt[] {
-  const out: Pt[] = [pointAlong(pts, l0)]; let acc = 0;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    acc += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-    if (acc > l0 + 1e-9 && acc < l1 - 1e-9) out.push(pts[i + 1].slice());
-  }
-  out.push(pointAlong(pts, l1));
-  return out.filter((p, i) => i === 0 || !peq(p, out[i - 1]));
-}
 const segs = (pts: Pt[]) => pts.slice(0, -1).map((p, i) => [p, pts[i + 1]] as [Pt, Pt]);
+const EMPTY: Chain = { pts: [], seg: [] };
+const chainOf = (l: TrackLine): Chain => ({ pts: l.pts.map((p) => p.slice()), seg: l.arcs ? l.arcs.seg.slice() : l.pts.slice(1).map(() => -1) });
+const arcsOf = (l: TrackLine, c: Chain): LineArcs => ({ seg: c.seg, list: l.arcs ? l.arcs.list : [] });
+/** SHAPE_LINE_CHAIN::ArcCount: the chain holds a piece of one of the line's arcs. */
+const hasArcs = (c: Chain) => c.seg.some((k) => k >= 0);
+/**
+ * SHAPE_LINE_CHAIN::Slice between path lengths l0 and l1 (l0 <= l1), the ends inserted as vertices: each segment keeps
+ * the arc it lies on, and an end cut inside an arc is put on the arc's circle (SHAPE_ARC::SplitAt keeps the circle).
+ */
+export function subChainT(c: Chain, list: LineArcs["list"], l0: number, l1: number): Chain {
+  const pts = c.pts, out: Pt[] = [], seg: number[] = [];
+  const onArc = (p: Pt, k: number): Pt => {
+    if (k < 0 || !list[k]) return p; const A = list[k], g = K.arcFrom3(A.a, A.m, A.b); if (!g) return p;
+    const d = Math.hypot(p[0] - g.x, p[1] - g.y); return d > 0 ? rp([g.x + (p[0] - g.x) * g.r / d, g.y + (p[1] - g.y) * g.r / d]) : p;
+  };
+  let acc = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), s0 = acc, s1 = acc + L; acc = s1;
+    if (s1 < l0 - 1e-9) continue;
+    if (s0 > l1 + 1e-9) break;
+    const at = (t: number): Pt => (t <= s0 + 1e-9 ? a.slice() : t >= s1 - 1e-9 ? b.slice() : onArc(rp([a[0] + (b[0] - a[0]) * (t - s0) / L, a[1] + (b[1] - a[1]) * (t - s0) / L]), c.seg[i]));
+    const pa = at(Math.max(l0, s0)), pb = at(Math.min(l1, s1));
+    if (!out.length) out.push(pa);
+    if (!peq(pb, out[out.length - 1])) { out.push(pb); seg.push(c.seg[i]); }
+  }
+  if (!out.length && pts.length) out.push(pointAlong(pts, l0));
+  return { pts: out, seg };
+}
+/** A walked or optimized path's arc tags: the untouched head and tail of `from` keep their arcs (LINE::restoreUntouchedArcs). */
+const retag = (pts: Pt[], from: Chain, list: LineArcs["list"]): Chain => ({ pts, seg: restoreArcTags(pts, from.pts, { seg: from.seg, list }).seg });
+/**
+ * SHAPE_LINE_CHAIN::Simplify2( removeColinear ): repeated points go, and a straight vertex between two collinear straight
+ * segments; a point on an arc stays (IsPtOnArc).
+ */
+function simplifyChain(c: Chain): Chain {
+  const pts: Pt[] = [], seg: number[] = [];
+  c.pts.forEach((p, i) => {
+    if (pts.length && peq(pts[pts.length - 1], p)) return;
+    if (pts.length >= 2 && seg[seg.length - 1] < 0 && c.seg[i - 1] < 0) {
+      const a = pts[pts.length - 2], b = pts[pts.length - 1];
+      if (Math.abs((b[0] - a[0]) * (p[1] - b[1]) - (b[1] - a[1]) * (p[0] - b[0])) < 1e-9 && (b[0] - a[0]) * (p[0] - b[0]) + (b[1] - a[1]) * (p[1] - b[1]) >= 0) { pts[pts.length - 1] = p.slice(); return; }
+    }
+    if (pts.length) seg.push(i > 0 ? c.seg[i - 1] : -1);
+    pts.push(p.slice());
+  });
+  return { pts, seg };
+}
 /** SEG::Contains( p, threshold ) in mm. */
 const segContains = (a: Pt, b: Pt, p: Pt, thr: number) => { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; const k = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0; return Math.hypot(p[0] - a[0] - k * dx, p[1] - a[1] - k * dy) <= thr; };
 /** SEG::ApproxCollinear: both ends of the shorter segment within the threshold of the longer one's line. */
@@ -110,25 +152,27 @@ const projection = (s: [Pt, Pt], o: [Pt, Pt]) => commonParallelProjection({ A: s
  * the root's width plus every line's width, and the lines are walked in order of their distance from the anchor.
  */
 function prepareLines(doc: KDoc, st: SpreadState) {
-  const root = assembleLine(doc as never, st.start!)!; st.root = root; st.lines = [];
+  // NODE::AssembleLine: the segments and arcs through trivial joints, the arcs kept in the line
+  const root = assembleArcLine(doc as never, st.start!)!; st.root = root; st.lines = [];
   for (const it of st.items) {
-    if (it.kind !== "segment") continue;
+    if (it.kind !== "segment" && it.kind !== "arc") continue;
     if (root.ids.includes(it.id) || st.lines.some((l) => l.origin.ids.includes(it.id))) continue;
-    const ln = assembleLine(doc as never, it); if (!ln) continue;
-    st.lines.push({ origin: ln, pre: [], mid: ln.pts.map((p) => p.slice()), post: [], forward: null, spreadable: [], backward: null, optimized: null });
+    const ln = assembleArcLine(doc as never, it); if (!ln) continue;
+    st.lines.push({ origin: ln, pre: EMPTY, mid: chainOf(ln), post: EMPTY, forward: null, spreadable: [], backward: null, optimized: null });
   }
   let margin = root.width; for (const l of st.lines) margin += l.origin.width;
   for (const l of st.lines) {
     const shape = l.origin.pts; let near = -1, far = -1;
     for (const it of st.items) {
-      if (it.kind !== "segment" || !l.origin.ids.includes(it.id)) continue;
+      if ((it.kind !== "segment" && it.kind !== "arc") || !l.origin.ids.includes(it.id)) continue;
       for (const a of trackEnds(it)) { const pl = nearestOnChain(shape, a).len; if (near < 0 || pl < near) near = pl; if (pl > far) far = pl; }
     }
     if (far < 0) continue;
     const L = ptsLength(shape), l0 = Math.max(0, near - margin), l1 = Math.min(L, far + margin);
-    l.pre = l0 > 0 ? subChain(shape, 0, l0) : [];
-    l.mid = subChain(shape, l0, l1);
-    l.post = l1 < L ? subChain(shape, l1, L) : [];
+    const whole = chainOf(l.origin), list = l.origin.arcs ? l.origin.arcs.list : [];
+    l.pre = l0 > 0 ? subChainT(whole, list, 0, l0) : EMPTY;
+    l.mid = subChainT(whole, list, l0, l1);
+    l.post = l1 < L ? subChainT(whole, list, l1, L) : EMPTY;
   }
   // determineWalkOrder: nearest the anchor first
   const d2 = (l: SpreadLine) => { const q = nearestOnChain(l.origin.pts, st.anchor!).p; return (q[0] - st.anchor![0]) ** 2 + (q[1] - st.anchor![1]) ** 2; };
@@ -137,6 +181,7 @@ function prepareLines(doc: KDoc, st: SpreadState) {
 
 // ---------------------------------------------------------------- the node the spread is computed in
 interface Extra { pts: Pt[]; w: number; net: string; processed: boolean; spreadable?: boolean[] }
+const extra = (c: Chain, l: TrackLine, processed: boolean, spreadable?: boolean[]): Extra => ({ pts: c.pts, w: l.width, net: l.netKey, processed, spreadable });
 /**
  * The obstacles a line meets in the spread node: the board's copper on its layer without the root and the spread lines
  * (they stand in their split pieces and new shapes), plus `extra` pieces.  `clr(processed, spreadable, rr)` gives each
@@ -200,8 +245,9 @@ export function walkaroundRoute(O: ObstacleIndex, init: Pt[], r: number, limit: 
   return { status, lines };
 }
 /** OPTIMIZER::dragFixCorner at the line's last corner (dragFixCorners with no preserved vertex): a right or sharper corner becomes the smaller clear 45° bypass. */
-function dragFixLastCorner(O: ObstacleIndex, path: Pt[], r: number, area: Box | null): Pt[] {
+function dragFixLastCorner(O: ObstacleIndex, path: Pt[], r: number, area: Box | null, seg: number[]): Pt[] {
   const v = path.length - 2; if (v <= 0) return path;
+  if (seg[v - 1] >= 0 || seg[v] >= 0) return path;   // IsArcSegment( aVIdx - 1 ) || IsArcSegment( aVIdx )
   const s1a = path[v - 1], s2b = path[v + 1];
   const ang = angleType(dir8(s1a, path[v]), dir8(path[v], s2b));
   if (ang !== ANG_RIGHT && ang !== ANG_ACUTE && ang !== ANG_HALF_FULL) return path;
@@ -221,8 +267,11 @@ function dragFixLastCorner(O: ObstacleIndex, path: Pt[], r: number, area: Box | 
  * OPTIMIZER::Optimize with MERGE_SEGMENTS | MERGE_COLINEAR | REQUIRE_OBTUSE_ANGLES, PRESERVE_SEGMENTS and RESTRICT_AREA
  * (strict): dragFixCorners, mergeFull under the constraints, then mergeColinear.
  */
-function optimizeLine(O: ObstacleIndex, pts: Pt[], r: number, keep: [Pt, Pt][], area: Box | null): Pt[] {
-  let path = dragFixLastCorner(O, pts.map((p) => p.slice()), r, area);
+function optimizeLine(O: ObstacleIndex, line: Chain, list: LineArcs["list"], r: number, keep: [Pt, Pt][], area: Box | null): Chain {
+  let path = dragFixLastCorner(O, line.pts.map((p) => p.slice()), r, area, line.seg);
+  const fixed = retag(path, line, list);
+  // MERGE_SEGMENTS is skipped on a line with arcs ("TODO: Fix for arcs"); MERGE_COLINEAR keeps the points on arcs
+  if (hasArcs(fixed)) return simplifyChain(fixed);
   const check = (cur: Pt[], v1: number, v2: number, bypass: Pt[]) => {
     for (const k of keep) for (let i = v1; i < v2; i++) if (approxOverlaps(k, [cur[i], cur[i + 1]])) return false;   // PRESERVE_SEGMENTS_CONSTRAINT
     if (!area) return true;   // AREA_CONSTRAINT
@@ -234,7 +283,7 @@ function optimizeLine(O: ObstacleIndex, pts: Pt[], r: number, keep: [Pt, Pt][], 
     return false;
   };
   path = mergeFull(O, path, r, { obtuse: true, check });
-  return simplifyPts(path);   // mergeColinear
+  return simplifyChain({ pts: path, seg: path.slice(1).map(() => -1) });   // mergeColinear
 }
 
 /**
@@ -246,18 +295,21 @@ function optimizeLine(O: ObstacleIndex, pts: Pt[], r: number, keep: [Pt, Pt][], 
  */
 export function spreadMove(ctx: PcbCtx, p: Pt) {
   const st = SP; if (!st || st.picking || !st.root) return;
-  const s = settingsOf(ctx), root = st.root, rootLen = ptsLength(root.pts);
+  const s = settingsOf(ctx), root = st.root, rootLen = ptsLength(root.pts), rootAll = chainOf(root), rootArcs = root.arcs ? root.arcs.list : [];
   const la = nearestOnChain(root.pts, st.anchor!).len, ln = nearestOnChain(root.pts, p).len;
   const [l0, l1] = la <= ln ? [la, ln] : [ln, la];
-  st.head = Math.abs(l1 - l0) > 1e-9 ? subChain(root.pts, l0, l1) : null;
-  if (st.head && la > ln) st.head.reverse();   // from the anchor towards the cursor
-  st.rootChunks = [l0 > 0 ? subChain(root.pts, 0, l0) : [], st.head || [], l1 < rootLen ? subChain(root.pts, l1, rootLen) : []].filter((c) => c.length > 1);
+  // the clipped head between the anchor and the cursor's nearest point (kept in the root's direction: its arcs' sweeps run that way)
+  const head: Chain | null = Math.abs(l1 - l0) > 1e-9 ? subChainT(rootAll, rootArcs, l0, l1) : null;
+  st.head = head;
+  const before = l0 > 0 ? subChainT(rootAll, rootArcs, 0, l0) : EMPTY, after = l1 < rootLen ? subChainT(rootAll, rootArcs, l1, rootLen) : EMPTY;
+  st.rootChunks = [before, head || EMPTY, after].filter((c) => c.pts.length > 1);
   const skip = new Set<string>(root.ids); for (const l of st.lines) for (const id of l.origin.ids) skip.add(id);
   const rest: Extra[] = [];   // what stays in the node: the root's pieces (the head processed and spreadable) and the lines' cut-off ends
-  if (l0 > 0) rest.push({ pts: subChain(root.pts, 0, l0), w: root.width, net: root.netKey, processed: false });
-  if (l1 < rootLen) rest.push({ pts: subChain(root.pts, l1, rootLen), w: root.width, net: root.netKey, processed: false });
-  const head: Extra[] = st.head ? [{ pts: st.head, w: root.width, net: root.netKey, processed: true, spreadable: segs(st.head).map(() => true) }] : [];
-  for (const l of st.lines) { if (l.pre.length > 1) rest.push({ pts: l.pre, w: l.origin.width, net: l.origin.netKey, processed: false }); if (l.post.length > 1) rest.push({ pts: l.post, w: l.origin.width, net: l.origin.netKey, processed: false }); }
+  if (before.pts.length > 1) rest.push(extra(before, root, false));
+  if (after.pts.length > 1) rest.push(extra(after, root, false));
+  // every link of the clipped head, its arcs too, is spreadable and processed
+  const heads: Extra[] = head ? [extra(head, root, true, head.seg.map(() => true))] : [];
+  for (const l of st.lines) { if (l.pre.pts.length > 1) rest.push(extra(l.pre, l.origin, false)); if (l.post.pts.length > 1) rest.push(extra(l.post, l.origin, false)); }
   for (const l of st.lines) { l.forward = null; l.spreadable = []; l.backward = null; l.optimized = null; }
   const limit = Number(S.rs.walkaround_iteration_limit) || 40, dist = spreadDist();
   // the clearance override: 0 unless one of the two was processed; the spreading distance against a spreadable one
@@ -267,51 +319,56 @@ export function spreadMove(ctx: PcbCtx, p: Pt) {
   const override = (processed: boolean, spreadable: boolean, rr: number) => touch(!processed ? 0 : spreadable ? dist : rr);
   const forwardExtras: Extra[] = [];
   for (const l of st.lines) {
-    const O = spreadObstacles(ctx, s, l, skip, [...rest, ...head, ...forwardExtras], override);
-    const ret = walkaroundRoute(O, l.mid, l.origin.width / 2, limit);
+    const list = l.origin.arcs ? l.origin.arcs.list : [];
+    const O = spreadObstacles(ctx, s, l, skip, [...rest, ...heads, ...forwardExtras], override);
+    const ret = walkaroundRoute(O, l.mid.pts, l.origin.width / 2, limit);
     const pol = ret.status[0] === "done" ? 0 : ret.status[1] === "done" ? 1 : -1;
     if (pol < 0) break;
-    const fw = ret.lines[pol]; l.forward = fw;
-    // a walked segment that still lies over one of the line's own (more than 100 nm of common projection) is not spreadable
-    l.spreadable = segs(fw).map((sg) => {
-      for (const o of segs(l.mid)) {
+    const fw = retag(ret.lines[pol], l.mid, list); l.forward = fw;
+    // a walked segment that still lies over one of the line's own (more than 100 nm of common projection) is not
+    // spreadable; an arc link always is (only a SEGMENT is compared)
+    const mids = segs(l.mid.pts);
+    l.spreadable = segs(fw.pts).map((sg, i) => {
+      if (fw.seg[i] >= 0) return true;
+      for (const o of mids) {
         if ((peq(sg[0], o[0]) && peq(sg[1], o[1])) || approxOverlaps(o, sg)) { const c = projection(o, sg); if (!c) continue; return !(Math.hypot(c.pClip.B[0] - c.pClip.A[0], c.pClip.B[1] - c.pClip.A[1]) > OVERLAP_MAX); }
       }
       return true;
     });
-    forwardExtras.push({ pts: fw, w: l.origin.width, net: l.origin.netKey, processed: true, spreadable: l.spreadable });
+    forwardExtras.push(extra(fw, l.origin, true, l.spreadable));
   }
-  for (const l of st.lines) if (l.forward) l.forward = simplifyPts(l.forward);   // Simplify2
+  for (const l of st.lines) if (l.forward) l.forward = simplifyChain(l.forward);   // Simplify2
   // backward: normal clearances, in reverse order, against the lines already walked back
   let area: Box | null = null; const backExtras: Extra[] = [];
-  const rootAll: Extra[] = [...rest, ...(st.head ? [{ pts: st.head, w: root.width, net: root.netKey, processed: false }] : [])];
+  const rootStays: Extra[] = [...rest, ...(head ? [extra(head, root, false)] : [])];
   for (const l of st.lines.slice().reverse()) {
     if (!l.forward) break;
-    const O = spreadObstacles(ctx, s, l, skip, [...rootAll, ...backExtras], null);
-    const ret = walkaroundRoute(O, l.forward, l.origin.width / 2, limit);
+    const list = l.origin.arcs ? l.origin.arcs.list : [];
+    const O = spreadObstacles(ctx, s, l, skip, [...rootStays, ...backExtras], null);
+    const ret = walkaroundRoute(O, l.forward.pts, l.origin.width / 2, limit);
     const pol = ret.status[0] === "done" ? 0 : ret.status[1] === "done" ? 1 : -1;
     if (pol < 0) break;
-    const bw = ret.lines[pol];
-    const a = changedArea(bw, l.mid, l.origin.width);
+    const bw = retag(ret.lines[pol], l.forward, list);
+    const a = changedArea(bw.pts, l.mid.pts, l.origin.width);
     if (a) area = area ? [Math.min(area[0], a[0]), Math.min(area[1], a[1]), Math.max(area[2], a[2]), Math.max(area[3], a[3])] : a;
-    l.backward = simplifyPts(bw); backExtras.push({ pts: l.backward, w: l.origin.width, net: l.origin.netKey, processed: false });
+    l.backward = simplifyChain(bw); backExtras.push(extra(l.backward, l.origin, false));
   }
   if (area) { const d = 4 * root.width; area = [area[0] - d, area[1] - d, area[2] + d, area[3] + d]; }
   // stage 3: optimize, reverse order, each against the node with the others as they stand
-  const cur = new Map<SpreadLine, Pt[]>(); for (const l of st.lines) if (l.backward) cur.set(l, l.backward);
+  const cur = new Map<SpreadLine, Chain>(); for (const l of st.lines) if (l.backward) cur.set(l, l.backward);
   for (const l of st.lines.slice().reverse()) {
     const bw = cur.get(l); if (!bw) continue;
-    const others: Extra[] = []; for (const [o, pts] of cur) if (o !== l) others.push({ pts, w: o.origin.width, net: o.origin.netKey, processed: false });
-    const O = spreadObstacles(ctx, s, l, skip, [...rootAll, ...others], null);
+    const others: Extra[] = []; for (const [o, c] of cur) if (o !== l) others.push(extra(c, o.origin, false));
+    const O = spreadObstacles(ctx, s, l, skip, [...rootStays, ...others], null);
     // findNoOptSegments: the forward segments with a common parallel projection on the clipped root
     const keep: [Pt, Pt][] = [];
-    if (st.head && l.forward) for (const hs of segs(st.head)) for (const fs of segs(l.forward)) if (projection(hs, fs)) keep.push(fs);
-    l.optimized = optimizeLine(O, bw, l.origin.width / 2, keep, area); cur.set(l, l.optimized);
+    if (head && l.forward) for (const hs of segs(head.pts)) for (const fs of segs(l.forward.pts)) if (projection(hs, fs)) keep.push(fs);
+    l.optimized = optimizeLine(O, bw, l.origin.arcs ? l.origin.arcs.list : [], l.origin.width / 2, keep, area); cur.set(l, l.optimized);
   }
   st.done = true;
 }
 /** What a line becomes: its cut-off ends and the optimized spread part (nothing, where the walks failed). */
-const finalChunks = (l: SpreadLine) => [l.pre, l.optimized || [], l.post].filter((c) => c.length > 1);
+const finalChunks = (l: SpreadLine) => [l.pre, l.optimized || EMPTY, l.post].filter((c) => c.pts.length > 1);
 
 // ---------------------------------------------------------------- the tool
 /** ROUTER_TOOL::SpreadTracks: the selected tracks (segments and arcs) are taken and the selection cleared. */
@@ -355,7 +412,6 @@ export function spreadClick(ctx: PcbCtx, mm: Pt) {
   const it = startItemAt(ctx, mm); if (!it) return;
   st.picking = false;
   if (ctx.setStatus) ctx.setStatus("");
-  if (it.kind !== "segment") { st.done = false; spreadDeactivate(ctx); SP = null; ctx.setTool("select"); return; }   // the router's line model has no arcs here: Start fails (m_cancelled)
   st.start = it; st.anchor = snapGrab(ctx, it, mm);
   prepareLines(ctx.doc, st);
   spreadMove(ctx, st.anchor); ctx.requestRender();
@@ -367,19 +423,29 @@ export function spreadClick(ctx: PcbCtx, mm: Pt) {
 export function spreadChanges(ctx: PcbCtx): PcbChange[] {
   const st = SP; if (!st || !st.root || !st.done) return [];
   const doc = ctx.doc, out: PcbChange[] = [];
-  const replace = (l: TrackLine, chunks: Pt[][]) => {
-    const olds = l.ids.map((id) => doc.items.get(id)).filter(Boolean) as KItem[]; const kept = new Set<string>(); const fresh: [Pt, Pt][] = [];
-    for (const c of chunks) for (const [a, b] of segs(c)) {
-      if (peq(a, b)) continue;
-      const same = olds.find((o) => { if (kept.has(o.id)) return false; const [p, q] = trackEnds(o); return (peq(p, a) && peq(q, b)) || (peq(p, b) && peq(q, a)); });
-      if (same) kept.add(same.id); else fresh.push([a, b]);
+  const midOf = (o: KItem): Pt | null => { const m = K.kid(o.node, "mid"); return m ? [K.num(m[1]), K.num(m[2])] : null; };
+  const replace = (l: TrackLine, chunks: Chain[]) => {
+    const olds = l.ids.map((id) => doc.items.get(id)).filter(Boolean) as KItem[]; const kept = new Set<string>(); const fresh: TrackElem[] = [];
+    // the chain's links: its segments and its arcs (whole or the part of one a cut left)
+    for (const c of chunks) for (const e of lineElems(c.pts, arcsOf(l, c))) {
+      if (peq(e.a, e.b)) continue;
+      const same = olds.find((o) => {
+        if (kept.has(o.id) || (o.kind === "arc") !== (e.t === "arc")) return false;
+        const [p, q] = trackEnds(o); if (!((peq(p, e.a) && peq(q, e.b)) || (peq(p, e.b) && peq(q, e.a)))) return false;
+        const m = midOf(o); return e.t !== "arc" || (!!m && peq(m, e.m));
+      });
+      if (same) kept.add(same.id); else fresh.push(e);
     }
     if (!fresh.length && kept.size === olds.length) return;
     for (const o of olds) if (!kept.has(o.id)) out.push(removedChange(o));
-    const tmpl = olds[0];
-    for (const [a, b] of fresh) {
+    // the new links carry the attributes of the line's own segment, or arc, of their kind
+    const segTmpl = olds.find((o) => o.kind === "segment") || null, arcTmpl = olds.find((o) => o.kind === "arc") || null;
+    for (const e of fresh) {
+      const tmpl = e.t === "arc" ? arcTmpl : segTmpl || arcTmpl; if (!tmpl) continue;
       const n = clone(tmpl.node) as SNode; const u = K.kid(n, "uuid"); if (u) n.splice(n.indexOf(u), 1);
-      K.kid(n, "start")!.splice(1, 2, r6(a[0]), r6(a[1])); K.kid(n, "end")!.splice(1, 2, r6(b[0]), r6(b[1]));
+      if (e.t !== "arc" && tmpl.kind === "arc") { n[0] = "segment"; const m = K.kid(n, "mid"); if (m) n.splice(n.indexOf(m), 1); }
+      K.kid(n, "start")!.splice(1, 2, r6(e.a[0]), r6(e.a[1])); K.kid(n, "end")!.splice(1, 2, r6(e.b[0]), r6(e.b[1]));
+      if (e.t === "arc") K.kid(n, "mid")!.splice(1, 2, r6(e.m[0]), r6(e.m[1]));
       out.push(addedChange(doc, n, l.net));
     }
   };
@@ -397,8 +463,8 @@ export function drawSpreadPreview(c: CanvasRenderingContext2D, colorOf: (layer: 
   const st = SP; if (!st) return;
   if (st.picking || !st.root || !st.done) return;
   const draw = (pts: Pt[], w: number, layer: string, key: string) => { if (pts.length < 2) return; c.globalAlpha = 0.8; c.strokeStyle = colorOf(layer, key); c.lineWidth = w; c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.stroke(); };
-  for (const ch of st.rootChunks) draw(ch, st.root.width, st.root.layer, st.root.netKey);
-  for (const l of st.lines) for (const ch of finalChunks(l)) draw(ch, l.origin.width, l.origin.layer, l.origin.netKey);
+  for (const ch of st.rootChunks) draw(ch.pts, st.root.width, st.root.layer, st.root.netKey);
+  for (const l of st.lines) for (const ch of finalChunks(l)) draw(ch.pts, l.origin.width, l.origin.layer, l.origin.netKey);
   c.globalAlpha = 1;
 }
 

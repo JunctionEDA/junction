@@ -9,7 +9,8 @@ import { loadProposals } from "./proposals";
 import { $ } from "./dom";
 import { pruneSelection, resetInteraction } from "./gestures";
 import { loadHistory } from "./history";
-import { dropHistoryView } from "./versions";
+import { dropHistoryView, historyActive } from "./versions";
+import { sheetOpened } from "./open-cleanup";
 import { navigate, showView } from "./home";
 import { connect, requestResync, setConn } from "./net";
 import { setupEditorChrome, storedAngleSnap } from "./panes";
@@ -203,6 +204,15 @@ export function setDocFromText(text: string, then?: WireChange[] | null) {
   E.kdoc = d; E.vbPerMm = 1; notePreviewDirty();
   applyVariantToDoc(d); refreshVariantNames();
   if (then && then.length) { mutateDoc(then); if (!isSch()) KiCadCanvas.computeBBox(E.kdoc); }
+  // the open's in-memory cleanup (open-cleanup.ts): shown here, sent with the first change committed
+  if (isSch() && state.docId && !historyActive()) {
+    try {
+      const orig = KiCadCanvas.parseDoc(text, E.DOC_TYPE); applySheetContext(orig);
+      if (then) for (const c of then) KiCadCanvas.applyChange(orig, c, 10000);
+      const clean = sheetOpened(state.docId, orig);
+      if (clean.length) mutateDoc(clean);
+    } catch (e) { console.warn("open cleanup", e); }
+  }
   if (isSch()) E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]];
   else { const b = E.kdoc.bbox, m = 5; E.vb = [b[0] - m, b[1] - m, (b[2] - b[0]) + 2 * m, (b[3] - b[1]) + 2 * m]; }
   base.replaceChildren(); base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" "));
