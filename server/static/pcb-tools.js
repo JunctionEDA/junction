@@ -24647,8 +24647,8 @@ ${key}`);
     for (const p of [source, load2].filter(Boolean)) focus = joinBox(focus, [p.x - 1, p.y - 1, p.x + 1, p.y + 1]);
     for (const f5 of parts) for (const p of f5.pads) focus = joinBox(focus, [p.x - 0.5, p.y - 0.5, p.x + 0.5, p.y + 0.5]);
     const diag = Math.hypot(boardBox2[2] - boardBox2[0], boardBox2[3] - boardBox2[1]);
-    const whole = o.whole_board === true || o.whole_board !== false && o.margin == null && diag <= Math.max(120, lam * 0.9);
-    const margin = o.margin != null ? Math.max(2, o.margin) : Math.max(15, lam / 6);
+    const whole = o.whole_board === true || o.whole_board !== false && o.margin == null && mode2 === "antenna" && diag <= Math.max(120, lam * 0.9);
+    const margin = o.margin != null ? Math.max(2, o.margin) : mode2 === "line" ? 5 : Math.max(15, lam / 6);
     let region = whole ? boardBox2 : grow(focus, margin);
     region = [Math.max(region[0], boardBox2[0]), Math.max(region[1], boardBox2[1]), Math.min(region[2], boardBox2[2]), Math.min(region[3], boardBox2[3])];
     if (!(region[2] > region[0] && region[3] > region[1])) throw new EmError("The region to simulate is empty (is the feed on the board?).");
@@ -24702,6 +24702,37 @@ ${key}`);
       fine.push(grow([Math.min(t.x1, t.x2), Math.min(t.y1, t.y2), Math.max(t.x1, t.x2), Math.max(t.y1, t.y2)], Math.max(1, t.w * 2)));
       if (!t.arc && Math.abs(t.y1 - t.y2) < 1e-6 && Math.abs(t.x2 - t.x1) > 1) lines.y.push(r3(t.y1 - t.w / 2), r3(t.y1 + t.w / 2));
       if (!t.arc && Math.abs(t.x1 - t.x2) < 1e-6 && Math.abs(t.y2 - t.y1) > 1) lines.x.push(r3(t.x1 - t.w / 2), r3(t.x1 + t.w / 2));
+      const horiz = Math.abs(t.y1 - t.y2) < 1e-6, vert = Math.abs(t.x1 - t.x2) < 1e-6;
+      if (!t.arc && (horiz || vert)) {
+        const cu = layerCopper.get(t.layer) || [];
+        for (const f5 of [0.25, 0.5, 0.75]) {
+          const mx = t.x1 + (t.x2 - t.x1) * f5, my = t.y1 + (t.y2 - t.y1) * f5;
+          for (const sg of [-1, 1]) {
+            const e = (horiz ? my : mx) + sg * t.w / 2;
+            let d = 0.01;
+            while (d < 2 && !insideSet(cu, horiz ? mx : e + sg * d, horiz ? e + sg * d : my)) d += 0.01;
+            if (d > 0.015 && d < 2) (horiz ? lines.y : lines.x).push(r3(e + sg * d));
+          }
+        }
+      } else {
+        const cu = layerCopper.get(t.layer) || [];
+        const len3 = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
+        const nx = -(t.y2 - t.y1) / len3, ny = (t.x2 - t.x1) / len3;
+        let gap = Infinity;
+        for (const f5 of [0.2, 0.4, 0.6, 0.8]) {
+          const mx = t.x1 + (t.x2 - t.x1) * f5, my = t.y1 + (t.y2 - t.y1) * f5;
+          for (const sg of [-1, 1]) {
+            const ex = mx + sg * nx * (t.w / 2 + (t.arc ? 0.03 : 0)), ey = my + sg * ny * (t.w / 2 + (t.arc ? 0.03 : 0));
+            let d = 0.01;
+            while (d < 1 && !insideSet(cu, ex + sg * nx * d, ey + sg * ny * d)) d += 0.01;
+            if (d > 0.015 && d < 1) gap = Math.min(gap, d);
+          }
+        }
+        if (gap < 1) {
+          const b = grow([Math.min(t.x1, t.x2), Math.min(t.y1, t.y2), Math.max(t.x1, t.x2), Math.max(t.y1, t.y2)], t.w / 2 + gap + 0.1);
+          fine.push([b[0], b[1], b[2], b[3], Math.max(0.03, gap / 1.6)]);
+        }
+      }
     }
     const z0 = o.z0 && o.z0 > 0 ? o.z0 : 50;
     const portAt = (pad2, n2, excite) => {
@@ -24721,19 +24752,47 @@ ${key}`);
         for (let i = from + 1; i < order.length; i++) if (insideSet(planes.get(order[i]) || [], pad2.x, pad2.y)) return i;
         return -1;
       };
-      let ref = under(groundOn);
-      const supply = ref < 0 ? under(planeOn) : -1;
-      if (ref < 0 && supply >= 0) {
-        ref = supply;
-        notes.push(`${padName(pad2)}'s port returns through the supply plane on ${order[ref]} (no ground lies under it); at RF a well decoupled plane is a return like ground.`);
-      }
+      const ref = under(layerCopper);
+      const isGround = ref >= 0 && insideSet(groundOn.get(order[ref]) || [], pad2.x, pad2.y);
+      const supply = ref >= 0 && !isGround ? ref : -1;
+      if (supply >= 0) notes.push(`${padName(pad2)}'s port returns through the copper on ${order[ref]} under it, ${insideSet(planeOn.get(order[ref]) || [], pad2.x, pad2.y) ? "a supply plane (at RF a well decoupled plane is a return like ground)" : "which is not ground: the feed sees that net as its reference, so put ground under an RF pad"}.`);
       if (ref >= 0) {
         const zr = zOf.get(order[ref]);
         const a = alongX ? [r3(pad2.x), r3(pad2.y - half2), zr] : [r3(pad2.x - half2), r3(pad2.y), zr];
         const b = alongX ? [r3(pad2.x), r3(pad2.y + half2), z2] : [r3(pad2.x + half2), r3(pad2.y), z2];
         return { n: n2, R: z0, excite, dir: "z", start: a, stop: b, label: `${padName(pad2)} on ${layer} to ${supply >= 0 ? "the plane" : "ground"} on ${order[ref]}` };
       }
+      {
+        const lower2 = (x, y) => {
+          for (let i = from + 1; i < order.length; i++) if (insideSet(groundOn.get(order[i]) || [], x, y)) return i;
+          return -1;
+        };
+        let at = null;
+        for (const q of chainTracks.filter((q2) => !q2.arc && q2.layer === layer)) {
+          const near4 = Math.hypot(q.x1 - pad2.x, q.y1 - pad2.y) <= Math.hypot(q.x2 - pad2.x, q.y2 - pad2.y);
+          const [sx, sy, ex, ey] = near4 ? [q.x1, q.y1, q.x2, q.y2] : [q.x2, q.y2, q.x1, q.y1];
+          const len3 = Math.hypot(ex - sx, ey - sy);
+          for (let k = 0; k <= len3; k += 0.05) {
+            const x = sx + (ex - sx) * k / len3, y = sy + (ey - sy) * k / len3, i = lower2(x, y), d = Math.hypot(x - pad2.x, y - pad2.y);
+            if (i >= 0) {
+              if (!at || d < at.d) at = { x, y, t: q, i, d };
+              break;
+            }
+          }
+        }
+        if (at && at.d < 15) {
+          const ax = Math.abs(at.t.x2 - at.t.x1) >= Math.abs(at.t.y2 - at.t.y1);
+          const h = Math.max(0.05, at.t.w / 2);
+          const zr = zOf.get(order[at.i]);
+          const px = r3(at.x + (ax ? 0.05 : 0) * Math.sign(at.t.x2 - at.t.x1)), py = r3(at.y);
+          const a = ax ? [px, r3(py - h), zr] : [px - h, py, zr].map(r3);
+          const b = ax ? [px, r3(py + h), z2] : [r3(px + h), py, z2];
+          notes.push(`No ground lies under ${padName(pad2)}, so its port sits ${r3(at.d)} mm from it on the feed, where ground starts under the track; the feed past it is left to the antenna.`);
+          return { n: n2, R: z0, excite, dir: "z", start: a, stop: b, label: `the feed ${r3(at.d)} mm from ${padName(pad2)}, to ground on ${order[at.i]}` };
+        }
+      }
       const g = groundOn.get(layer) || [];
+      const own = layerCopper.get(layer) || [];
       let best = null;
       for (const [dx, dy, ax] of [[1, 0, "x"], [-1, 0, "x"], [0, 1, "y"], [0, -1, "y"]]) {
         const edge = dx > 0 ? pb[2] : dx < 0 ? pb[0] : dy > 0 ? pb[3] : pb[1];
@@ -24743,6 +24802,7 @@ ${key}`);
             if (!best || d < best.d) best = { d, ax, s: dx || dy };
             break;
           }
+          if (d > 0.1 && insideSet(own, x, y)) break;
         }
       }
       if (best) {
@@ -24756,6 +24816,46 @@ ${key}`);
     };
     const ports = [portAt(source, 1, true)];
     if (mode2 === "line" && load2) ports.push(portAt(load2, 2, false));
+    const loadOnPad = ports.length > 1 && !ports[1].label.startsWith("the feed");
+    for (const pad2 of [source, loadOnPad ? load2 : null, ...parts.flatMap((f5) => f5.pads)].filter(Boolean)) {
+      const layer = padLayer(pad2, m);
+      const pp = padPolys(pad2, layer, m).flat();
+      if (!pp.length) continue;
+      const pb = boxOf(pp);
+      const cu = layerCopper.get(layer) || [];
+      lines.x.push(r3(pb[0]), r3(pb[2]));
+      lines.y.push(r3(pb[1]), r3(pb[3]));
+      let gap = Infinity;
+      for (const ring2 of padPolys(pad2, layer, m)) for (let i = 0; i < ring2.length; i++) {
+        const [x1, y1] = ring2[i], [x2, y2] = ring2[(i + 1) % ring2.length];
+        const len3 = Math.hypot(x2 - x1, y2 - y1);
+        if (len3 < 1e-6) continue;
+        const cx = (pb[0] + pb[2]) / 2, cy = (pb[1] + pb[3]) / 2;
+        for (let k = 0.5; k * 0.05 < len3; k++) {
+          const x = x1 + (x2 - x1) * k * 0.05 / len3, y = y1 + (y2 - y1) * k * 0.05 / len3;
+          let nx = -(y2 - y1) / len3, ny = (x2 - x1) / len3;
+          if (nx * (x - cx) + ny * (y - cy) < 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+          if (insideSet(cu, x + nx * 0.015, y + ny * 0.015)) continue;
+          let d = 0.02;
+          while (d < 0.6 && !insideSet(cu, x + nx * d, y + ny * d)) d += 0.01;
+          if (d < 0.6) gap = Math.min(gap, d);
+        }
+      }
+      if (gap < 0.6) fine.push([pb[0] - 0.6, pb[1] - 0.6, pb[2] + 0.6, pb[3] + 0.6, Math.max(0.03, gap / 1.6)]);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const edge = dx > 0 ? pb[2] : dx < 0 ? pb[0] : dy > 0 ? pb[3] : pb[1];
+        for (let d = 0.01; d < 1.5; d += 0.01) {
+          const x = dx ? edge + dx * d : pad2.x, y = dy ? edge + dy * d : pad2.y;
+          if (insideSet(cu, x, y)) {
+            if (d > 0.015) (dx ? lines.x : lines.y).push(r3(edge + (dx || dy) * d));
+            break;
+          }
+        }
+      }
+    }
     const lumped = [];
     const partNames = [];
     for (const f5 of parts) {
@@ -24810,6 +24910,7 @@ ${key}`);
       farfield: o.farfield !== false && mode2 === "antenna",
       points: 401,
       region: region.map(r3),
+      air: mode2 === "line" && !whole ? 5 : void 0,
       outline,
       layers: stack.layers,
       dielectrics: stack.diel,

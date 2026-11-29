@@ -44,10 +44,13 @@ def fail(msg: str, code: int = 2) -> None:
 
 # ---------------------------------------------------------------- the mesh
 
-def smooth(lines: list[float], fine_boxes: list[tuple[float, float]], fine: float, coarse: float, ratio: float = 1.4,
+def smooth(lines: list[float], fine_boxes: list[tuple], fine: float, coarse: float, ratio: float = 1.4,
            hard: list[float] | None = None) -> list[float]:
     """Mesh lines along one axis: every given line kept, cells no wider than `fine` inside the fine spans and no wider
-    than `coarse` elsewhere, and no cell more than `ratio` times its neighbour."""
+    than `coarse` elsewhere, and no cell more than `ratio` times its neighbour.  A fine span may carry its own cell
+    (a span, its end, a cell): the narrowest gap of a feed sets it, and coarsening the mesh never widens it."""
+    boxes = [(b[0], b[1], min(fine, b[2]) if len(b) > 2 and b[2] else fine) for b in fine_boxes]
+    thr = min([fine] + [c for _, _, c in boxes]) / 10
     # merge lines closer than a tenth of the fine cell (they only shrink the time step); the given lines (ports,
     # vias, copper edges) come first, since a port or a via off its mesh line is dropped by openEMS without a word
     # `hard` lines (ports, parts, vias) are all kept whatever their spacing
@@ -55,22 +58,22 @@ def smooth(lines: list[float], fine_boxes: list[tuple[float, float]], fine: floa
     must: list[float] = sorted(set(round(v, 4) for v in hard or []))
     for v in sorted(set(round(v, 4) for v in lines)):
         i = bisect.bisect_left(must, v)
-        if (i < len(must) and must[i] - v < fine / 10) or (i > 0 and v - must[i - 1] < fine / 10):
+        if (i < len(must) and must[i] - v < thr) or (i > 0 and v - must[i - 1] < thr):
             continue
         must.insert(i, v)
     extra: list[float] = []
-    for a, b in fine_boxes:
-        n = max(1, math.ceil((b - a) / fine))
+    for a, b, c in boxes:
+        n = max(1, math.ceil((b - a) / c))
         extra += [round(a + (b - a) * i / n, 4) for i in range(n + 1)]
     pts = list(must)
     for v in sorted(set(extra)):
         i = bisect.bisect_left(pts, v)
-        if (i < len(pts) and pts[i] - v < fine / 10) or (i > 0 and v - pts[i - 1] < fine / 10):
+        if (i < len(pts) and pts[i] - v < thr) or (i > 0 and v - pts[i - 1] < thr):
             continue
         pts.insert(i, v)
 
     def limit(x: float) -> float:
-        return fine if any(a - 1e-9 <= x <= b + 1e-9 for a, b in fine_boxes) else coarse
+        return min([c for a, b, c in boxes if a - 1e-9 <= x <= b + 1e-9] or [coarse])
 
     # fill each gap: grow cells geometrically from the smaller neighbour cell, capped by the local limit
     out = [pts[0]]
@@ -183,8 +186,9 @@ def build(model: dict, work: str):
         ys.append(Y(h))
     fine_x, fine_y = [], []
     for b in model.get("fine") or []:
-        fine_x.append((min(b[0], b[2]), max(b[0], b[2])))
-        fine_y.append((min(Y(b[1]), Y(b[3])), max(Y(b[1]), Y(b[3]))))
+        cell = float(b[4]) if len(b) > 4 and b[4] else None
+        fine_x.append((min(b[0], b[2]), max(b[0], b[2]), cell))
+        fine_y.append((min(Y(b[1]), Y(b[3])), max(Y(b[1]), Y(b[3])), cell))
     for p in list(model.get("ports") or []) + list(model.get("lumped") or []):
         hx += [p["start"][0], p["stop"][0]]
         hy += [Y(p["start"][1]), Y(p["stop"][1])]

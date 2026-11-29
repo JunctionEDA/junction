@@ -43,6 +43,8 @@ export interface EmModel {
   version: 1; title: string; mode: "antenna" | "line"; quality: string;
   fmin: number; fmax: number; band: [number, number]; z0: number; farfield: boolean; points: number;
   region: [number, number, number, number];
+  /** mm of air round the region (the runner's default is a quarter wave; a feed line needs far less) */
+  air?: number;
   outline: Pt[][];
   layers: { name: string; z: number }[];
   dielectrics: { z0: number; z1: number; er: number; tand: number; name: string }[];
@@ -50,7 +52,8 @@ export interface EmModel {
   vias: { x: number; y: number; d: number; from: string; to: string }[];
   ports: { n: number; R: number; excite: boolean; dir: "x" | "y" | "z"; start: [number, number, number]; stop: [number, number, number]; label: string }[];
   lumped: { ref: string; dir: "x" | "y" | "z"; start: [number, number, number]; stop: [number, number, number]; R?: number; C?: number; L?: number; short?: boolean; value: string }[];
-  fine: [number, number, number, number][];
+  /** spans meshed finely: x0, y0, x1, y1 and, for a feed beside a pour on a slant, the cell its narrowest gap needs */
+  fine: ([number, number, number, number] | [number, number, number, number, number])[];
   lines: { x: number[]; y: number[] };
 }
 
@@ -254,8 +257,10 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
   for (const p of [source, load].filter(Boolean) as Pad[]) focus = joinBox(focus, [p.x - 1, p.y - 1, p.x + 1, p.y + 1]);
   for (const f of parts) for (const p of f.pads) focus = joinBox(focus, [p.x - 0.5, p.y - 0.5, p.x + 0.5, p.y + 0.5]);
   const diag = Math.hypot(boardBox[2] - boardBox[0], boardBox[3] - boardBox[1]);
-  const whole = o.whole_board === true || (o.whole_board !== false && o.margin == null && diag <= Math.max(120, lam * 0.9));
-  const margin = o.margin != null ? Math.max(2, o.margin) : Math.max(15, lam / 6);
+  // a feed line only needs the copper round it (its fields stay within a few substrate heights); an antenna needs
+  // the ground it works against, so the whole board when it is small
+  const whole = o.whole_board === true || (o.whole_board !== false && o.margin == null && mode === "antenna" && diag <= Math.max(120, lam * 0.9));
+  const margin = o.margin != null ? Math.max(2, o.margin) : mode === "line" ? 5 : Math.max(15, lam / 6);
   let region: [number, number, number, number] = whole ? boardBox : grow(focus!, margin);
   region = [Math.max(region[0], boardBox[0]), Math.max(region[1], boardBox[1]), Math.min(region[2], boardBox[2]), Math.min(region[3], boardBox[3])];
   if (!(region[2] > region[0] && region[3] > region[1])) throw new EmError("The region to simulate is empty (is the feed on the board?).");
@@ -299,6 +304,36 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     fine.push(grow([Math.min(t.x1, t.x2), Math.min(t.y1, t.y2), Math.max(t.x1, t.x2), Math.max(t.y1, t.y2)], Math.max(1, t.w * 2)));
     if (!t.arc && Math.abs(t.y1 - t.y2) < 1e-6 && Math.abs(t.x2 - t.x1) > 1) lines.y.push(r3(t.y1 - t.w / 2), r3(t.y1 + t.w / 2));
     if (!t.arc && Math.abs(t.x1 - t.x2) < 1e-6 && Math.abs(t.y2 - t.y1) > 1) lines.x.push(r3(t.x1 - t.w / 2), r3(t.x1 + t.w / 2));
+    // a coplanar feed: the gap to the pour beside it gets mesh lines at both its edges, or a mesh coarser than the
+    // gap fills it with copper and shorts the feed to ground
+    const horiz = Math.abs(t.y1 - t.y2) < 1e-6, vert = Math.abs(t.x1 - t.x2) < 1e-6;
+    if (!t.arc && (horiz || vert)) {
+      const cu = layerCopper.get(t.layer) || [];
+      for (const f of [0.25, 0.5, 0.75]) {
+        const mx = t.x1 + (t.x2 - t.x1) * f, my = t.y1 + (t.y2 - t.y1) * f;
+        for (const sg of [-1, 1]) {
+          const e = (horiz ? my : mx) + sg * t.w / 2;
+          let d = 0.01; while (d < 2 && !insideSet(cu, horiz ? mx : e + sg * d, horiz ? e + sg * d : my)) d += 0.01;
+          if (d > 0.015 && d < 2) (horiz ? lines.y : lines.x).push(r3(e + sg * d));
+        }
+      }
+    } else {
+      // on a slant (or an arc) no mesh line follows the gap: the cells round it must be smaller than the gap
+      const cu = layerCopper.get(t.layer) || []; const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
+      const nx = -(t.y2 - t.y1) / len, ny = (t.x2 - t.x1) / len; let gap = Infinity;
+      for (const f of [0.2, 0.4, 0.6, 0.8]) {
+        const mx = t.x1 + (t.x2 - t.x1) * f, my = t.y1 + (t.y2 - t.y1) * f;
+        for (const sg of [-1, 1]) {
+          const ex = mx + sg * nx * (t.w / 2 + (t.arc ? 0.03 : 0)), ey = my + sg * ny * (t.w / 2 + (t.arc ? 0.03 : 0));
+          let d = 0.01; while (d < 1 && !insideSet(cu, ex + sg * nx * d, ey + sg * ny * d)) d += 0.01;
+          if (d > 0.015 && d < 1) gap = Math.min(gap, d);
+        }
+      }
+      if (gap < 1) {
+        const b = grow([Math.min(t.x1, t.x2), Math.min(t.y1, t.y2), Math.max(t.x1, t.x2), Math.max(t.y1, t.y2)], t.w / 2 + gap + 0.1);
+        fine.push([b[0], b[1], b[2], b[3], Math.max(0.03, gap / 1.6)]);
+      }
+    }
   }
 
   // ---- a port at a pad: down (or up) to the nearest ground under it, else across to the ground beside it
@@ -315,20 +350,48 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     const across = Math.min(t ? t.w : Infinity, alongX ? pb[3] - pb[1] : pb[2] - pb[0]);
     const half = Math.max(0.05, across / 2);
     const under = (planes: Map<string, Pt[][]>) => { for (let i = from + 1; i < order.length; i++) if (insideSet(planes.get(order[i]) || [], pad.x, pad.y)) return i; return -1; };
-    let ref = under(groundOn); const supply = ref < 0 ? under(planeOn) : -1;
-    if (ref < 0 && supply >= 0) { ref = supply; notes.push(`${padName(pad)}'s port returns through the supply plane on ${order[ref]} (no ground lies under it); at RF a well decoupled plane is a return like ground.`); }
+    // the nearest copper under the pad is what the feed works against: a port reaching past it to a ground further
+    // down would be shorted by it (a plane between is a conductor across the port)
+    const ref = under(layerCopper);
+    const isGround = ref >= 0 && insideSet(groundOn.get(order[ref]) || [], pad.x, pad.y);
+    const supply = ref >= 0 && !isGround ? ref : -1;
+    if (supply >= 0) notes.push(`${padName(pad)}'s port returns through the copper on ${order[ref]} under it, ${insideSet(planeOn.get(order[ref]) || [], pad.x, pad.y) ? "a supply plane (at RF a well decoupled plane is a return like ground)" : "which is not ground: the feed sees that net as its reference, so put ground under an RF pad"}.`);
     if (ref >= 0) {
       const zr = zOf.get(order[ref])!;
       const a: [number, number, number] = alongX ? [r3(pad.x), r3(pad.y - half), zr] : [r3(pad.x - half), r3(pad.y), zr];
       const b: [number, number, number] = alongX ? [r3(pad.x), r3(pad.y + half), z] : [r3(pad.x + half), r3(pad.y), z];
       return { n, R: z0, excite, dir: "z", start: a, stop: b, label: `${padName(pad)} on ${layer} to ${supply >= 0 ? "the plane" : "ground"} on ${order[ref]}` };
     }
-    // no plane under it: across the gap to the ground pour beside the pad on its own layer
-    const g = groundOn.get(layer) || [];
+    // no plane under it (an antenna's keep-out): the port moves back along the feed to where ground starts under
+    // it, so the line is checked as far as it is a line; the stub left past the port is the antenna's to radiate
+    {
+      const lower = (x: number, y: number): number => { for (let i = from + 1; i < order.length; i++) if (insideSet(groundOn.get(order[i]) || [], x, y)) return i; return -1; };
+      let at: { x: number; y: number; t: (typeof chainTracks)[number]; i: number; d: number } | null = null;
+      for (const q of chainTracks.filter((q) => !q.arc && q.layer === layer)) {
+        const near = Math.hypot(q.x1 - pad.x, q.y1 - pad.y) <= Math.hypot(q.x2 - pad.x, q.y2 - pad.y);
+        const [sx, sy, ex, ey] = near ? [q.x1, q.y1, q.x2, q.y2] : [q.x2, q.y2, q.x1, q.y1];
+        const len = Math.hypot(ex - sx, ey - sy);
+        for (let k = 0; k <= len; k += 0.05) {
+          const x = sx + (ex - sx) * k / len, y = sy + (ey - sy) * k / len, i = lower(x, y), d = Math.hypot(x - pad.x, y - pad.y);
+          if (i >= 0) { if (!at || d < at.d) at = { x, y, t: q, i, d }; break; }
+        }
+      }
+      if (at && at.d < 15) {
+        const ax = Math.abs(at.t.x2 - at.t.x1) >= Math.abs(at.t.y2 - at.t.y1); const h = Math.max(0.05, at.t.w / 2);
+        const zr = zOf.get(order[at.i])!;
+        const px = r3(at.x + (ax ? 0.05 : 0) * Math.sign(at.t.x2 - at.t.x1)), py = r3(at.y);
+        const a: [number, number, number] = ax ? [px, r3(py - h), zr] : [px - h, py, zr].map(r3) as [number, number, number];
+        const b: [number, number, number] = ax ? [px, r3(py + h), z] : [r3(px + h), py, z];
+        notes.push(`No ground lies under ${padName(pad)}, so its port sits ${r3(at.d)} mm from it on the feed, where ground starts under the track; the feed past it is left to the antenna.`);
+        return { n, R: z0, excite, dir: "z", start: a, stop: b, label: `the feed ${r3(at.d)} mm from ${padName(pad)}, to ground on ${order[at.i]}` };
+      }
+    }
+    // else across the gap to the ground pour beside the pad on its own layer, on a path clear of other copper
+    const g = groundOn.get(layer) || []; const own = layerCopper.get(layer) || [];
     let best: { d: number; ax: "x" | "y"; s: number } | null = null;
     for (const [dx, dy, ax] of [[1, 0, "x"], [-1, 0, "x"], [0, 1, "y"], [0, -1, "y"]] as [number, number, "x" | "y"][]) {
       const edge = dx > 0 ? pb[2] : dx < 0 ? pb[0] : dy > 0 ? pb[3] : pb[1];
-      for (let d = 0.05; d < 3; d += 0.05) { const x = dx ? edge + dx * d : pad.x, y = dy ? edge + dy * d : pad.y; if (insideSet(g, x, y)) { if (!best || d < best.d) best = { d, ax, s: dx || dy }; break; } }
+      for (let d = 0.05; d < 3; d += 0.05) { const x = dx ? edge + dx * d : pad.x, y = dy ? edge + dy * d : pad.y; if (insideSet(g, x, y)) { if (!best || d < best.d) best = { d, ax, s: dx || dy }; break; } if (d > 0.1 && insideSet(own, x, y)) break; }
     }
     if (best) {
       const edge = best.ax === "x" ? (best.s > 0 ? pb[2] : pb[0]) : (best.s > 0 ? pb[3] : pb[1]);
@@ -341,6 +404,35 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
   };
   const ports = [portAt(source, 1, true)];
   if (mode === "line" && load) ports.push(portAt(load, 2, false));
+  // the pads the feed meets (the source, the load, the parts on the chain): mesh lines at their edges and at the
+  // edges of the gaps round them, or a mesh coarser than a gap joins a pad to the ground pad or pour beside it
+  const loadOnPad = ports.length > 1 && !ports[1].label.startsWith("the feed");   // a port moved onto the feed leaves the pad to the antenna
+  for (const pad of [source, loadOnPad ? load : null, ...parts.flatMap((f) => f.pads)].filter(Boolean) as Pad[]) {
+    const layer = padLayer(pad, m); const pp = padPolys(pad, layer, m).flat(); if (!pp.length) continue;
+    const pb = boxOf(pp); const cu = layerCopper.get(layer) || [];
+    lines.x.push(r3(pb[0]), r3(pb[2])); lines.y.push(r3(pb[1]), r3(pb[3]));
+    // a gap on a slant (a rotated part, a pour edge at an angle): only cells smaller than the gap keep it open
+    let gap = Infinity;
+    for (const ring of padPolys(pad, layer, m)) for (let i = 0; i < ring.length; i++) {
+      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length]; const len = Math.hypot(x2 - x1, y2 - y1); if (len < 1e-6) continue;
+      const cx = (pb[0] + pb[2]) / 2, cy = (pb[1] + pb[3]) / 2;
+      for (let k = 0.5; k * 0.05 < len; k++) {
+        const x = x1 + (x2 - x1) * k * 0.05 / len, y = y1 + (y2 - y1) * k * 0.05 / len;
+        let nx = -(y2 - y1) / len, ny = (x2 - x1) / len; if (nx * (x - cx) + ny * (y - cy) < 0) { nx = -nx; ny = -ny; }
+        if (insideSet(cu, x + nx * 0.015, y + ny * 0.015)) continue;      // the track leaves here, or a pour touches
+        let d = 0.02; while (d < 0.6 && !insideSet(cu, x + nx * d, y + ny * d)) d += 0.01;
+        if (d < 0.6) gap = Math.min(gap, d);
+      }
+    }
+    if (gap < 0.6) fine.push([pb[0] - 0.6, pb[1] - 0.6, pb[2] + 0.6, pb[3] + 0.6, Math.max(0.03, gap / 1.6)]);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const edge = dx > 0 ? pb[2] : dx < 0 ? pb[0] : dy > 0 ? pb[3] : pb[1];
+      for (let d = 0.01; d < 1.5; d += 0.01) {
+        const x = dx ? edge + dx * d : pad.x, y = dy ? edge + dy * d : pad.y;
+        if (insideSet(cu, x, y)) { if (d > 0.015) (dx ? lines.x : lines.y).push(r3(edge + (dx || dy) * d)); break; }
+      }
+    }
+  }
 
   // ---- the chain's two-pin parts as lumped elements between their pads
   const lumped: EmModel["lumped"] = []; const partNames: string[] = [];
@@ -370,8 +462,8 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
   const model: EmModel = {
     version: 1, title: antenna ? `${antenna.ref} fed from ${padName(source)}` : `${bare(startNets[0])} from ${padName(source)}${load ? ` to ${padName(load)}` : ""}`,
     mode, quality: o.quality || "normal", fmin, fmax, band, z0, farfield: o.farfield !== false && mode === "antenna", points: 401,
-    region: region.map(r3) as [number, number, number, number], outline, layers: stack.layers, dielectrics: stack.diel, copper, vias, ports, lumped,
-    fine: fine.map((b) => b.map(r3) as [number, number, number, number]), lines,
+    region: region.map(r3) as [number, number, number, number], air: mode === "line" && !whole ? 5 : undefined, outline, layers: stack.layers, dielectrics: stack.diel, copper, vias, ports, lumped,
+    fine: fine.map((b) => b.map(r3) as EmModel["fine"][number]), lines,
   };
   if (!o.band) notes.push(`The band is ${(band[0] / 1e9).toFixed(3)} to ${(band[1] / 1e9).toFixed(3)} GHz, from ${why}.`);
   return { model, notes, what: {
