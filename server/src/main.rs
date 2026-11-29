@@ -34,6 +34,7 @@ mod pages;
 mod pcm;
 mod parts;
 mod persist;
+mod prettify;
 mod presence_lane;
 mod project_peers;
 mod projectlibs;

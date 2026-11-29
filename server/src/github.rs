@@ -605,6 +605,12 @@ async fn drop_base(state: &AppState, project_id: Uuid, paths: &[String]) -> AppR
 
 // ------------------------------------------------------------------ comparing the two sides
 
+/// The project's own file: the document's latest snapshot, laid out the way KiCad saves it
+/// (editors send compact snapshots), so what is pushed and compared reads like the user's file.
+async fn snapshot_file(state: &AppState, doc: &Document) -> AppResult<Option<(i64, Vec<u8>)>> {
+    Ok(persist::latest_snapshot(&state.pool, doc.id).await?.map(|(seq, c)| (seq, crate::prettify::kicad_file(&doc.path, c))))
+}
+
 /// The project's own file: the document's latest snapshot.
 struct LocalFile {
     doc: Document,
@@ -628,7 +634,7 @@ async fn local_files(state: &AppState, project_id: Uuid) -> AppResult<BTreeMap<S
                 tracing::warn!(doc = %doc.id, "journal not folded: {why}");
             }
         }
-        let Some((seq, content)) = persist::latest_snapshot(&state.pool, doc.id).await? else {
+        let Some((seq, content)) = snapshot_file(state, &doc).await? else {
             continue;
         };
         let head = persist::head_seq(&state.pool, doc.id).await?;
@@ -916,7 +922,7 @@ async fn fuzzy_renames(state: &AppState, gh: &Gh, v: &mut View) -> AppResult<()>
         if candidates.is_empty() {
             continue;
         }
-        let Some((_, ours)) = persist::latest_snapshot(&state.pool, lf.doc.id).await? else { continue };
+        let Some((_, ours)) = snapshot_file(state, &lf.doc).await? else { continue };
         for f in candidates {
             if !theirs.contains_key(&f) {
                 let Some(bytes) = v.remote.blob(gh, &v.entries[f].path).await? else { continue };
@@ -1102,7 +1108,7 @@ fn project_missing(m: &Missing) -> AppError {
 
 /// A file a pull is about to remove: keep its content so it can be put back.
 async fn keep_removed(state: &AppState, project_id: Uuid, user_id: i64, doc: &Document) -> AppResult<()> {
-    let Some((_, content)) = persist::latest_snapshot(&state.pool, doc.id).await? else { return Ok(()) };
+    let Some((_, content)) = snapshot_file(state, &doc).await? else { return Ok(()) };
     sqlx::query(
         "INSERT INTO project_github_removed (project_id, path, doc_type, content, removed_by) VALUES ($1, $2, $3, $4, $5)",
     )
@@ -2069,7 +2075,7 @@ pub async fn file_diff(
     };
     let remote = &v.remote;
     let local = match v.local.get(&local_path) {
-        Some(lf) => persist::latest_snapshot(&state.pool, lf.doc.id).await?.map(|(_, c)| c),
+        Some(lf) => snapshot_file(&state, &lf.doc).await?.map(|(_, c)| c),
         None => None,
     };
     let theirs = match remote.files.get(&remote_path) {
@@ -2425,7 +2431,7 @@ async fn push_as(state: &AppState, user: &User, id: Uuid, req: PushRequest) -> A
                         continue;
                     }
                 }
-                let (_, content) = persist::latest_snapshot(&state.pool, lf.doc.id).await?.ok_or(AppError::NotFound)?;
+                let (_, content) = snapshot_file(&state, &lf.doc).await?.ok_or(AppError::NotFound)?;
                 per_src.entry(src).or_default().push(PushItem { doc_path: e.path.clone(), repo_path: at, content: Some((blob_sha(&content), content)) });
                 // Renamed online: the old name goes in the same commit.
                 if let Some((old, Side::Online)) = &e.renamed {
@@ -2874,7 +2880,7 @@ pub async fn pull(
         let theirs = remote.blob(&gh, e.remote_path()).await?.ok_or(AppError::NotFound)?;
         let content = if choice == "merge" {
             let lf = lf.expect("a conflict has a local file");
-            let (_, ours) = persist::latest_snapshot(&state.pool, lf.doc.id).await?.ok_or(AppError::NotFound)?;
+            let (_, ours) = snapshot_file(&state, &lf.doc).await?.ok_or(AppError::NotFound)?;
             // The common ancestor, if GitHub still has it; without one the merge
             // is two-way (every difference is a conflict, nothing is deleted).
             let base_bytes = match (base.get(e.base_path()), remote.files.get(e.remote_path())) {
