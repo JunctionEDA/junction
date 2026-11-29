@@ -341,6 +341,7 @@ export function lineCovers(doc: KDoc, kind: string, a: Pt, b: Pt) {             
 // anchor, riders of every moved net line come along, and a line whose ends all sit on moved items
 // (a wire between two dragged symbols) is promoted into the moved set so it just moves.
 export function beginDrag(ctx: SchCtx, items: KItem | KItem[], mm: Pt, byPointer?: boolean, opts?: { plain?: boolean }) {
+  if (ctx.viewOnly) return null;   // a read-only document: nothing moves
   const doc = ctx.doc, seen = new Set<string>(), list: KItem[] = [], partial: PartialLine[] = [];
   // SCH_MOVE_TOOL: FilterSelectionForLockedItems first (a pasted or repeated item is new, never locked)
   for (const it of Array.isArray(items) ? items : [items]) if (it && DRAG_KINDS.has(it.kind) && !seen.has(it.id) && !isLockedItem(doc, it)) {

@@ -17374,7 +17374,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       return;
     }
     S.autoPress = autostartAt(ctx, mm, ev, true) ? { mm, client: [ev.clientX, ev.clientY], mods: ev } : null;
-    const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm);
+    const hit = pickNonSymbol(ctx, mm);
     if (!hit) {
       if (S.sel) {
         S.sel = null;
@@ -17389,7 +17389,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const ed = globalThis.CollabEditor;
     const leftDrag = ed && ed.leftDrag || "dragSelected";
     const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit.id));
-    const nothingSelected = leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+    const nothingSelected = ctx.viewOnly || leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
     if (S.autoPress && nothingSelected) {
       S.hover = null;
       S.pending = { item: hit, mm, box: true, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
@@ -17497,7 +17497,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       return;
     }
-    const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
+    const hit = pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
     if (id !== S.hover) {
       S.hover = id;
       ctx.requestRender();
@@ -18660,6 +18660,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     return false;
   }
   function beginDrag(ctx, items, mm, byPointer, opts) {
+    if (ctx.viewOnly) return null;
     const doc = ctx.doc, seen = /* @__PURE__ */ new Set(), list = [], partial = [];
     for (const it of Array.isArray(items) ? items : [items]) if (it && DRAG_KINDS.has(it.kind) && !seen.has(it.id) && !isLockedItem(doc, it)) {
       seen.add(it.id);

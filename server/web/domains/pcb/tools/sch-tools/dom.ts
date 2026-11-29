@@ -142,7 +142,9 @@ export function onDownCapture(ev: PointerEvent) {
   // SCH_SELECTION_TOOL runs autostartEvent only for IsClick( BUT_LEFT ): remember the press, and start the line on
   // the release if the pointer has not travelled (a press-drag from the same place box-selects or moves instead)
   S.autoPress = autostartAt(ctx, mm, ev, true) ? { mm, client: [ev.clientX, ev.clientY], mods: ev } : null;
-  const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm);
+  // view-only (a viewer, a guest, a spectator) still selects: KiCad's selection tool works on a read-only document,
+  // only the move and the edits are refused (a drag from the press draws a selection box instead)
+  const hit = pickNonSymbol(ctx, mm);
   if (!hit) { if (S.sel) { S.sel = null; setSelEnd(null, null); ctx.requestRender(); } return; }
   ev.stopImmediatePropagation(); ev.preventDefault();
   // selectPoint: a line clicked near one end is selected by that end (STARTPOINT / ENDPOINT).  A press on the item
@@ -158,7 +160,7 @@ export function onDownCapture(ev: PointerEvent) {
   const ed = (globalThis as unknown as { CollabEditor?: { leftDrag?: string } }).CollabEditor;
   const leftDrag = (ed && ed.leftDrag) || "dragSelected";
   const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit.id));
-  const nothingSelected = leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+  const nothingSelected = ctx.viewOnly || leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
   // a press on an anchor that auto-starts a line (a dangling wire end) selects nothing: the click starts the line and
   // a drag boxes (SCH_SELECTION_TOOL::Main runs autostartEvent ahead of selectPoint), so the item does not flash
   if (S.autoPress && nothingSelected) {
@@ -241,7 +243,7 @@ export function onMoveCapture(ev: PointerEvent) {
   }
   const tool = curTool();
   if (tool !== "select") { S.autoCursor = null; if (S.hover && tool !== "delete") { S.hover = null; ctx.requestRender(); } return; }   // the delete tool keeps its own hover
-  const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
+  const hit = pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
   if (id !== S.hover) { S.hover = id; ctx.requestRender(); }
   if (!ev.buttons) autostartCursor(ctx, mm);
 }
