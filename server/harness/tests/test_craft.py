@@ -392,6 +392,49 @@ class WrittenPaths(Boards):
         self.assertIn("open", craft._pair_ok(before, st(0, 0, 28.0, 28.0), {"/DN"}))
         self.assertEqual(craft._pair_ok(st(2, 0, 30.0, 30.0), st(2, 0, 30.0, 30.2), set()), "", "unequal only as it was before")
 
+    def test_runs_of_copper_read_as_paths_pad_to_pad(self):
+        seg = lambda n, lay, a, c: {"kind": "segment", "net": n, "layer": lay, "pts": [a, c], "width": 0.2}      # noqa: E731
+        items = [seg("S", "F.Cu", (0, 0), (2, 0)), {"kind": "via", "net": "S", "pts": [(2, 0)], "size": 0.45},
+                 seg("S", "B.Cu", (2, 0), (2, 5)), seg("S", "B.Cu", (2, 5), (8, 5)),
+                 seg("S", "B.Cu", (5, 5), (5, 9))]      # a T: a branch off the middle of the B.Cu run to a third pad
+        pads = [("A.1", 0, 0, ["F.Cu"], 0.3), ("B.1", 8, 5, ["F.Cu", "B.Cu"], 0.3), ("C.1", 5, 9, ["B.Cu"], 0.3)]
+        runs = {(a, c): pts for a, c, pts in craft._run_paths(pads, items, ["F.Cu", "B.Cu"])}
+        self.assertEqual(runs[("A.1", "B.1")], [[0, 0, "F.Cu"], [2, 0, "F.Cu"], [2, 0, "B.Cu"], [2, 5, "B.Cu"], [5, 5, "B.Cu"], [8, 5, "B.Cu"]])
+        self.assertEqual(runs[("A.1", "C.1")][-2:], [[5, 5, "B.Cu"], [5, 9, "B.Cu"]], "the branch is split where it leaves the run")
+        self.assertEqual(len(runs), 3, "each pair of pads once")
+        self.assertEqual(craft._path_lists([[0, 0, "F.Cu"], [1, 0, "F.Cu"]]), [[[0, 0, "F.Cu"], [1, 0, "F.Cu"]]])
+        self.assertEqual(len(craft._path_lists(list(runs.values()))), 3)
+
+    def test_paths_of_a_routed_net_lay_it_again_in_place(self):
+        b = self.wall_board()
+        b.unroute("W", keep=())
+        b.track("S", [(5, 15), (12, 15), (12, 22), (28, 22), (28, 15), (35, 15)], layer="F.Cu", width=0.2)
+        self.assertNotIn("S", b.unrouted())
+        got = b.paths_of(["S"])
+        self.assertEqual(len(got["/S"] if "/S" in got else got["S"]), 1)
+        path = (got.get("S") or got.get("/S"))[0]
+        self.assertEqual((path[0][:2], path[-1][:2]), ([5, 15], [35, 15]), path)
+        self.assertEqual(max(q[1] for q in path), 22, "the detour as it was drawn (corners cut at 45 degrees)")
+        b.unroute("S", keep=())
+        self.assertIn("S", b.unrouted())
+        laid = b.cross({"S": [path]}, time_s=10, claim=False)
+        self.assertEqual(laid["laid"], {"S": "inside"}, laid)
+
+    def test_nudge_moves_the_via_on_a_pins_escape_spot(self):
+        # S leaves U1.2 east; a wall of W on F.Cu round the pad leaves it only a via, and V's via stands on that spot
+        wall = [(10, 13.8), (12.8, 13.8), (12.8, 16.2), (10, 16.2)]
+        b = self.open(edge(BOX), part("U1", (10, 15), [("1", -1, 0, 0.6, 0.6, "GND"), ("2", 1, 0, 0.6, 0.6, "S")]), part("K1", (30, 15), [("1", 0, 0, 1.0, 1.0, "S")]),
+                      part("R3", (10, 13.8), [("1", 0, 0, 0.5, 0.5, "W")]), part("R6", (20, 26), [("1", 0, 0, 0.8, 0.8, "V")]),
+                      track("W", wall), via("V", (11.85, 15)), track("V", [(11.85, 15), (20, 25)], layer="B.Cu"), via("V", (20, 25)), track("V", [(20, 25), (20, 26)]))
+        b.rules(min_track_width=0.1)      # the escape's stub is thinner than the board's stock 0.2 mm minimum
+        self.assertIn("S", b.unrouted())
+        got = b.nudge("U1.2", time_s=10, tries=4)
+        self.assertEqual((got["before"], got["after"]), (1, 0), got["tried"])
+        self.assertIn("V via moved", got["kept"][0])
+        self.assertEqual(b.unrouted(), {})
+        with self.assertRaises(kh.HarnessError):
+            b.nudge("U1.1")      # ground (and a supply, a pair, a crystal line) is never nudged for
+
     def test_move_pair_needs_a_pair_near_the_pin(self):
         b = self.wall_board()
         with self.assertRaises(kh.HarnessError):

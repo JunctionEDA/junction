@@ -7786,6 +7786,18 @@ def _standing(self) -> tuple:
     return (int(self.info().get("unrouted_connections") or 0), sum(v for k, v in by.items() if k != "unconnected_items"))
 
 
+_SOFT = ("unconnected_items", "track_right_angle", "track_dangling", "via_dangling")
+
+
+def _standing_hard(self) -> tuple:
+    """(open connections, rules errors that are not just open, a square corner or a loose end): board.fix_corners()
+    and the clean-up take the others away, so a try that adds only those is not worse."""
+    with contextlib.suppress(HarnessError):
+        self.fill()
+    by = (self.check(limit=0, refill=False) or {}).get("by_kind") or {}
+    return (int(self.info().get("unrouted_connections") or 0), sum(v for k, v in by.items() if k not in _SOFT))
+
+
 def _chip_frame(part: dict):
     """A fine-pitch chip's frame: (centre, the four outward normals, {side: [pads]}, pitch) or None when the part is
     not one (fewer than 20 connected pads, or a pitch coarser than 0.65 mm)."""
@@ -8889,6 +8901,379 @@ def _move_pair(self, pin: str, pair: list | None = None, escapes=("via 1.0 clear
     return {"before": start[0], "after": best[0], "pair": pair, "tried": tried, "kept": kept}
 
 
+def _run_paths(pads: list, items: list, layers: list, widths: bool = False) -> list:
+    """The pad-to-pad runs of one net's copper: pads [(name, x, y, [layers])], items parsed by _parse_item; returns
+    [(pad a, pad b, [[x, y, layer], ...])], each run along the copper from a pad to the next pad it reaches without
+    passing another, a via between two points on different layers."""
+    pts: list = []      # merged points (x, y)
+
+    def pid(x, y):
+        for i, (px, py) in enumerate(pts):
+            if abs(px - x) < 0.03 and abs(py - y) < 0.03:
+                return i
+        pts.append((x, y))
+        return len(pts) - 1
+
+    segs = [(x["layer"], pid(*x["pts"][0]), pid(*x["pts"][1])) for x in items if x["kind"] == "segment"]
+    wid = {}
+    for x in items:
+        if x["kind"] == "segment":
+            wid[(x["layer"], pid(*x["pts"][0]))] = wid[(x["layer"], pid(*x["pts"][1]))] = x.get("width") or 0.2
+    vias = {pid(*x["pts"][0]) for x in items if x["kind"] == "via"}
+    changed = True
+    while changed:      # a track ending part way along another (or a via on it): split the other there
+        changed = False
+        for k, (lay, a, c) in enumerate(segs):
+            ends = {i for s in segs if s[0] == lay for i in s[1:]} | vias
+            hit = next((i for i in ends if i not in (a, c) and _seg_dist(pts[i], pts[a], pts[c]) < 0.012), None)
+            if hit is not None:
+                segs[k:k + 1] = [(lay, a, hit), (lay, hit, c)]
+                changed = True
+                break
+    adj: dict = {}
+
+    def link(u, v, w):
+        adj.setdefault(u, []).append((v, w))
+        adj.setdefault(v, []).append((u, w))
+    for lay, a, c in segs:
+        link((a, lay), (c, lay), math.dist(pts[a], pts[c]))
+    for v in vias:
+        for la in layers:
+            for lb in layers:
+                if la < lb:
+                    link((v, la), (v, lb), 0.3)
+    for x in items:      # a track that ends inside a via's copper but off its centre is joined to it
+        if x["kind"] != "via":
+            continue
+        v = pid(*x["pts"][0])
+        for lay, a, c in segs:
+            for i in (a, c):
+                if i != v and math.dist(pts[i], pts[v]) <= float(x.get("size") or 0.45) / 2:
+                    link((i, lay), (v, lay), math.dist(pts[i], pts[v]))
+    pad_at: dict = {}
+    for name, x, y, pls, reach in pads:
+        node = ("pad", name)
+        pad_at[node] = (x, y, pls[0])
+        for (i, lay) in list(adj):
+            if isinstance(i, int) and lay in pls and math.dist(pts[i], (x, y)) <= reach:
+                link(node, (i, lay), math.dist(pts[i], (x, y)))
+    import heapq
+    runs, seen = [], set()
+    for start in pad_at:
+        dist, prev, heap = {start: 0.0}, {}, [(0.0, 0, start)]
+        tick = 0
+        while heap:
+            d, _, u = heapq.heappop(heap)
+            if d > dist.get(u, 1e18):
+                continue
+            if u != start and u in pad_at:
+                continue      # a run ends at the first pad it reaches
+            for v, w in adj.get(u, ()):
+                if d + w < dist.get(v, 1e18):
+                    dist[v] = d + w
+                    prev[v] = u
+                    tick += 1
+                    heapq.heappush(heap, (d + w, tick, v))
+        for end in pad_at:
+            if end == start or end not in dist or frozenset((start, end)) in seen:
+                continue
+            chain, u = [end], end
+            while u != start:
+                u = prev[u]
+                chain.append(u)
+            if any(c in pad_at for c in chain[1:-1]):
+                continue
+            seen.add(frozenset((start, end)))
+            chain.reverse()
+            out = []
+            for k_, node in enumerate(chain):
+                x, y, lay = pad_at[node] if node in pad_at else (pts[node[0]][0], pts[node[0]][1], node[1])
+                if node in pad_at and out:
+                    lay = out[-1][2]
+                if node in pad_at and len(chain) > 1 and not out:
+                    nxt = chain[1]
+                    lay = nxt[1] if nxt not in pad_at else lay
+                q = [round(x, 4), round(y, 4), lay]
+                if widths and k_ + 1 < len(chain):      # the width of the track leaving the point
+                    nxt = chain[k_ + 1]
+                    if nxt not in pad_at and nxt[1] == lay:
+                        q.append(wid.get((lay, nxt[0]), 0.2))
+                if not out or q[:3] != out[-1][:3]:
+                    out.append(q)
+            runs.append((start[1], end[1], out))
+    return runs
+
+
+def _clip_run(pts: list, near) -> list:
+    """A path cut where it first leaves the circle near=(x, y, r), the cut point on the leg that crosses it."""
+    cx, cy, r = (float(v) for v in near)
+    out = []
+    for i, q in enumerate(pts):
+        if math.hypot(q[0] - cx, q[1] - cy) <= r:
+            out.append(list(q))
+            continue
+        if out and out[-1][2] == q[2]:
+            p = out[-1]
+            lo, hi = 0.0, 1.0
+            for _ in range(30):
+                m = (lo + hi) / 2
+                if math.hypot(p[0] + (q[0] - p[0]) * m - cx, p[1] + (q[1] - p[1]) * m - cy) <= r:
+                    lo = m
+                else:
+                    hi = m
+            out.append([round(p[0] + (q[0] - p[0]) * lo, 4), round(p[1] + (q[1] - p[1]) * lo, 4)] + list(q[2:3]))
+        break
+    return out
+
+
+def _paths_of(self, nets, refs: list | None = None, near=None, widths: bool = False) -> dict:
+    """A net's copper as written paths, the way board.cross() and board.route(plan={"paths"}) take them: {net: [path,
+    ...]}, one path per pad-to-pad run of copper ([[x, y, layer], ...], two points on different layers being a via).
+    refs=["U9"] keeps only the runs with an end on those parts.  Read a board you trust (an earlier revision, a person's
+    routing of the same chip) to hand its paths to board.cross(); or read a net here, edit the points, and lay it again.
+    near=(x, y, r) cuts each run where it first leaves r mm of (x, y) from its pin end (\`refs\` part's pin, else the
+    run's first pad): the fan-out piece, for board.cross(draw=...).  widths=True adds each track's width as a 4th
+    value of the point it leaves."""
+    names = _net_names(self)
+    lays = [c if isinstance(c, str) else c.get("name") for c in (self.info().get("copper_layers") or ["F.Cu", "B.Cu"])]
+    want = [self._net(n) for n in ([nets] if isinstance(nets, str) else nets)]
+    items: dict = {n: [] for n in want}
+    for it in self._all_items(["segment", "arc", "via"]):
+        x = _parse_item(it, names)
+        if x and x["net"] in items:
+            items[x["net"]].append(x)
+    sizes = {}
+    out = {}
+    for n in want:
+        pads = []
+        for q in self.trace(n).get("pads") or []:
+            ref = q["pad"].split(".")[0]
+            if ref not in sizes:
+                with contextlib.suppress(HarnessError):
+                    sizes.update({f"{ref}.{p['number']}": p.get("size") or [0.5, 0.5] for p in self.pads(ref)})
+            sz = sizes.get(q["pad"]) or [0.5, 0.5]
+            pls = ["F.Cu"] if q.get("side") == "front" else ["B.Cu"] if q.get("side") == "back" else list(lays)
+            pads.append((q["pad"], float(q["x"]), float(q["y"]), pls, max(sz) / 2 + 0.01))
+        runs = [r for r in _run_paths(pads, items[n], lays, widths=widths) if not refs or any(e.split(".")[0] in refs for e in r[:2])]
+        got = []
+        for a, c, pts in runs:
+            if refs and a.split(".")[0] not in refs:
+                pts = pts[::-1]
+                if widths:      # a reversed run: each width moves to the point the track now leaves
+                    ws = [q[3] if len(q) > 3 else None for q in pts[1:]] + [None]
+                    pts = [q[:3] + ([w] if w else []) for q, w in zip(pts, ws)]
+            if near:
+                pts = _clip_run(pts, near)
+            if pts and pts not in got:
+                got.append(pts)
+        if got:
+            out[n] = got
+    return out
+
+
+def _pin_normal(self, pin: str, pad: dict) -> tuple:
+    """The way a chip's pin faces out (its side's normal), or from the part's centre to the pin for any other part."""
+    ref = pin.split(".")[0]
+    part = next((p for p in self.geometry()["parts"] if p["ref"] == ref), None)
+    if part:
+        fr = _chip_frame(part)
+        if fr:
+            c, normals, rows, _ = fr
+            for k, row in rows.items():
+                if any(abs(q[1] - pad["x"]) < 1e-3 and abs(q[2] - pad["y"]) < 1e-3 for q in row):
+                    return normals[k]
+        dx, dy = pad["x"] - float(part["x"]), pad["y"] - float(part["y"])
+        d = math.hypot(dx, dy)
+        if d > 1e-6:
+            return dx / d, dy / d
+    return 1.0, 0.0
+
+
+def _nudge(self, pin: str, depths=(0.15, 0.3, 0.45, 0.6, 0.8, 1.0), tries: int = 8, time_s: float = 20, layers: list | None = None,
+           keep_rules: bool = True, max_vias: int = 2, follow_s: float = 0, neighbours: bool = False, log=None) -> dict:
+    """Make room for an open pin's escape via by moving the vias in its way, keep-best (each try in board.trial()):
+    the way the AI-routed Ember frees SWCLK at U9.56, whose via spot a +3.3V via 0.4 mm off takes (the supply's via
+    moved 0.4 mm aside, its stub and plane track dragged with it, then SWCLK's via laid where it was), or by taking
+    up whatever is in the via's way, a supply's stub and via included, and laying it again after the pin.
+
+    The spots tried are on the pin's stub straight out and on 45-degree legs either way, \`depths\` mm past the pad
+    (the smallest via the rules allow).  At each spot board.fits() names what blocks it: each via in the way (any net
+    but ground; a supply's too) is moved to the nearest spot round it (up to 0.65 mm) that clears the pin's via and
+    keeps every rule, farther ones in turn until the pin's via and stub fit, its tracks dragged along (board.move_via), and each signal track in the way comes up; a spot that a pad,
+    ground, a pair or a crystal or antenna line blocks is passed over; a supply track not tied to a moved via ends
+    that way.  The second way at each spot: every track and via in its way comes up, supplies included.  Then the pin's stub and via
+    are laid, its net routed (at most \`max_vias\` a connection, the escape's counted) and what came up laid again.
+    follow_s=N (off by default) gives what came up and stays open N seconds of board.untangle that never takes up
+    the pin's net, when the pin's net was laid; neighbours=True first writes each of them a fan-out of its own (as
+    board.cross(neighbours=True)).  A try stays only when fewer connections are open (at the same count, fewer rules errors; square corners and
+    loose ends, which the clean-up takes away, not counted) and adds no clearance error, the least moved first,
+    at most \`tries\` tries.  Returns {"before", "after", "tried", "kept"}."""
+    import time as _t
+    say = log or (lambda s: None)
+    pad = self.pad(pin)
+    net = pad["net"]
+    if _kept_net(net):
+        raise HarnessError(f"nudge: {pin} is not a signal pin")
+    nx, ny = _pin_normal(self, pin, pad)
+    half = max(pad.get("size") or [0.5, 0.5]) / 2
+    tip = (pad["x"] + nx * half, pad["y"] + ny * half)
+    small = _small_via(self)
+    vd, vdr = small if small else (None, None)
+    rules = (self.project.transport.call("get_board_info", {}).get("design_rules") or {})
+    nc = (rules.get("net_classes") or {}).get("Default") or {}
+    clr = float(nc.get("clearance") or 0.15)
+    my_r = (vd or float(nc.get("via_diameter") or 0.6)) / 2
+    thin = float(rules.get("min_track_width") or 0) <= 0.1 + 1e-9      # a 0.1 mm stub where the rules allow one
+    rot = lambda v, a: (v[0] * math.cos(a) - v[1] * math.sin(a), v[0] * math.sin(a) + v[1] * math.cos(a))      # noqa: E731
+    plans = []
+    for d in depths:
+        for a, side in [(0.0, sd) for sd in (0.0, -0.06, 0.06, -0.12, 0.12)] + [(math.pi / 4, 0.0), (-math.pi / 4, 0.0)]:
+            u = rot((nx, ny), a)
+            first = (tip[0] + nx * 0.1, tip[1] + ny * 0.1)
+            # straight out (or a little aside, the stub bent past the pad tip), or on a 45-degree leg
+            s = (round(first[0] + u[0] * d, 4), round(first[1] + u[1] * d, 4)) if a else (round(tip[0] + nx * d - ny * side, 4), round(tip[1] + ny * d + nx * side, 4))
+            to = [list(first), list(s)] if a else [list(s)]
+            f = self.fits(net, via=s, size=vd, drill=vdr)
+            if f.get("fits"):
+                plans.append((0.0, s, to, [], []))
+                continue
+            blk = f.get("blocked_by") or []
+            vias = [x for x in blk if x["kind"] == "via"]
+            if any(x["kind"] == "pad" for x in blk) or any(_GROUNDISH.match(x.get("net") or "") or _PAIR.search(x.get("net") or "") or _NO_FAN.search(x.get("net") or "") for x in blk):
+                continue
+            # the other way: everything in the spot's way comes up (a supply's stub and via too) and is laid again after the pin
+            plans.append((2.0 + 0.5 * len(blk), s, to, [], [(x["id"], x["net"]) for x in blk]))
+            moves, cost, ok = [], 0.0, True
+            for v in vias:
+                it = next((i for i in self.whats_at(s, radius=1.2) if i.get("id") == v["id"]), None)
+                if not it or not it.get("at"):
+                    ok = False
+                    break
+                vx, vy = it["at"]
+                need = my_r + float(it.get("size") or 0.45) / 2 + clr + 0.01
+                # the nearest spots round the via, clear of the pin's via by \`need\`, where it keeps every rule (the
+                # AI-routed Ember's +3.3V via stands 0.4 mm east of where the router put it, beside SWCLK's)
+                ring = sorted({(round(vx + r * math.cos(k * math.pi / 8), 4), round(vy + r * math.sin(k * math.pi / 8), 4))
+                               for r in (0.1, 0.2, 0.3, 0.4, 0.5, 0.65) for k in range(16)}, key=lambda q: math.hypot(q[0] - vx, q[1] - vy))
+                # the via's own tracks, dragged with it: each must keep the rules from its far end to the new spot
+                legs = []
+                for sg in self.whats_at((vx, vy), radius=0.05):
+                    if sg["kind"] == "segment" and sg.get("net") == v["net"]:
+                        e0, e1 = sg.get("start"), sg.get("end")
+                        far = e1 if e0 and math.hypot(e0[0] - vx, e0[1] - vy) < 0.01 else e0 if e1 and math.hypot(e1[0] - vx, e1[1] - vy) < 0.01 else None
+                        if far:
+                            legs.append((tuple(far), sg["layer"], sg.get("width")))
+                # a spot that one signal net blocks is taken too: that net comes up whole and is laid again after
+                # (Ember's +3.3V via can only move where SWDIO's via stands)
+                cands = []
+                for cand in ring:
+                    if math.hypot(cand[0] - s[0], cand[1] - s[1]) < need:
+                        continue
+                    who = set()
+                    for fx in [self.fits(v["net"], via=cand, size=it.get("size"))] + [self.fits(v["net"], track=[far, cand], layer=lay, width=w) for far, lay, w in legs]:
+                        for x in fx.get("blocked_by") or []:
+                            who.add("" if x["kind"] == "pad" else x.get("net") or "")
+                    if len(who) > 1 or any(_kept_net(w_) or w_ == net for w_ in who):
+                        continue
+                    cands.append((len(who), math.hypot(cand[0] - vx, cand[1] - vy), cand, sorted(who)))
+                cands = [(c_[2], c_[3]) for c_ in sorted(cands)[:5]]
+                if not cands:
+                    ok = False
+                    break
+                moves.append((v["id"], v["net"], (vx, vy), cands))
+                cost += math.hypot(cands[0][0][0] - vx, cands[0][0][1] - vy) + 0.5 * len(cands[0][1])
+            if not ok:
+                continue
+            moved_at = [m[2] for m in moves]
+            lift = []
+            for x in blk:
+                if x["kind"] != "segment":
+                    continue
+                seg = next((i for i in self.whats_at(s, radius=1.5) if i.get("id") == x["id"]), None)
+                tied = seg and any(e and math.hypot(e[0] - m[0], e[1] - m[1]) < 0.01 for m in moved_at for e in (seg.get("start"), seg.get("end")))
+                if tied:
+                    continue
+                if _kept_net(x.get("net") or ""):
+                    ok = False
+                    break
+                lift.append((x["id"], x["net"]))
+            if ok and not moves:
+                continue      # nothing moved: the lift-all plan above is the same try
+            if ok:
+                plans.append((cost + 0.5 * len(lift), s, to, moves, lift))
+    plans.sort(key=lambda p: p[0])
+    start = best = _standing_hard(self)
+    tried, kept = [], []
+    seen = set()
+    for cost, s, to, moves, lift in plans:
+        if len(tried) >= tries or best[0] == 0:
+            break
+        key = (tuple(m[0] for m in moves), tuple(m[3][0][0] for m in moves), tuple(i for i, _ in lift), s)
+        if key in seen:
+            continue
+        seen.add(key)
+        t1 = _t.time()
+        with self.trial() as tr:
+            for i, _n in lift:
+                with contextlib.suppress(HarnessError):
+                    self._edit({"op": "remove", "id": i})
+            self.flush()
+            self.unroute(net, keep=())
+            at = {}      # each moved via: where it stands now; moved to its next spot until the pin's via and stub fit
+            whole = set()      # signal nets taken up whole to make room for a moved via
+            for k in range(5):
+                for vid, vn, old, cands in moves:
+                    if k >= len(cands):
+                        continue
+                    for n_ in cands[k][1]:
+                        if n_ not in whole:
+                            self.unroute(n_, keep=())
+                            whole.add(n_)
+                    cur = at.get(vid, old)
+                    via_now = next((i for i in self.whats_at(cur, radius=0.02) if i["kind"] == "via" and i.get("net") == vn), None)
+                    if via_now:
+                        with contextlib.suppress(HarnessError):
+                            self.move_via(via_now["id"], cands[k][0])
+                            at[vid] = cands[k][0]
+                if not moves:
+                    break
+                with contextlib.suppress(HarnessError):
+                    if self.fits(net, via=s, size=vd, drill=vdr).get("fits") and self.fits(net, track=[pin, tuple(to[0])], layer=pad.get("layer") or "F.Cu", width=0.1 if thin else None).get("fits"):
+                        break
+            e_ = {}
+            with contextlib.suppress(HarnessError):
+                e_ = _escape(self, {pin: {"to": to, "via": True, "thin": thin, "small": True}})
+            kw = dict(fill=False, keep_rules=keep_rules, layers=layers, ground_vias=False, time_s=time_s, ripup="ladder")
+            with contextlib.suppress(HarnessError):
+                self.route(nets=[net], max_vias=max(0, max_vias - 1), **kw)
+            rest = sorted(({n for _, n in lift} | {n for _, n, _, _ in moves} | whole) & set(self.unrouted()))
+            if rest:
+                with contextlib.suppress(HarnessError):
+                    self.route(nets=rest, max_vias=max_vias, **kw)
+            fresh = sorted(set(self.unrouted()) & ({n for _, n in lift} | {n for _, n, _, _ in moves} | whole))
+            if fresh and neighbours and net not in self.unrouted():      # each a fan-out of its own, as board.cross(neighbours=True)
+                _replan_neighbours(self, fresh, layers=layers, keep_rules=keep_rules, time_s=time_s, max_vias=max_vias, log=say)
+                fresh = sorted(set(self.unrouted()) & set(fresh))
+            if fresh and follow_s > 0 and net not in self.unrouted():      # what made room is laid again locally (board.untangle), the pin's net kept
+                with contextlib.suppress(HarnessError):
+                    _untangle(self, nets=fresh, budget_s=follow_s, layers=layers, keep_rules=keep_rules, protect=(net,))
+            now = _standing_hard(self)
+            tr.keep = (now[0] < best[0] and now[1] <= best[1]) or (now[0] == best[0] and now[1] < best[1])
+            line = (f"{pin} via at ({s[0]:g}, {s[1]:g}): " + (", ".join(f"{n} via moved {math.hypot(at[i_][0] - a_[0], at[i_][1] - a_[1]):.2f} mm" for i_, n, a_, _c in moves if i_ in at) or "nothing moved")
+                    + (f", {', '.join(sorted({n for _, n in lift} | whole))} taken up" if lift or whole else "") + (f", escape skipped ({str(list(e_['skipped'].values())[0])[:60]})" if (e_.get("skipped") or {}) else "")
+                    + f": open {best[0]} -> {now[0]}" + (f" ({', '.join(sorted(self.unrouted()))})" if 0 < now[0] <= 8 else "")
+                    + f", errors {best[1]} -> {now[1]} ({round(_t.time() - t1)} s)")
+            tried.append(line)
+            say(line)
+        if tr.keep:
+            kept.append(line)
+            best = now
+            break
+    self._geom = None
+    self.project.note(f"board: nudged the vias round {pin}, open connections {start[0]} -> {best[0]}")
+    return {"before": start[0], "after": best[0], "tried": tried, "kept": kept}
+
+
 def _seg_hits(x: dict, a, c, reach: float) -> bool:
     """A parsed item (segment or via) comes within \`reach\` mm of the line a-c."""
     if x["kind"] == "via":
@@ -8934,8 +9319,92 @@ def _claim(self, path: list, width: float = 0.2, keep=(), protect=(), via: float
     return ids, nets
 
 
-def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | None = None, ring: float = 0.5, claim: bool = True, time_s: float = 30,
-                layers: list | None = None, keep_rules: bool = True, max_vias: int | None = 2, follow_s: float = 180, refan: str | None = None, log=None) -> dict:
+def _path_lists(pts) -> list:
+    """One net's written path(s) as a list of paths: a bare path [[x, y, layer], ...] or a list of them (one per
+    connection, as board.paths_of() gives them)."""
+    if pts and isinstance(pts[0], (list, tuple)) and pts[0] and isinstance(pts[0][0], (list, tuple)):
+        return [[list(q) for q in path] for path in pts]
+    return [[list(q) for q in pts]]
+
+
+def _lay(q) -> str:
+    return str(q[2]) if len(q) > 2 else "F.Cu"
+
+
+def _draw_path(self, net: str, pts: list, width: float | None = None) -> str:
+    """Draw a net's copper exactly along written points ([x, y, layer(, width)], two points on different layers put a
+    via at the second: the net class's via, else the rules' smallest).  Each piece is checked with board.fits first
+    and a piece that does not fit is left out; returns '' or what did not fit."""
+    small = _small_via(self)
+    bad = []
+    for a, c in zip(pts, pts[1:]):
+        p, q = (float(a[0]), float(a[1])), (float(c[0]), float(c[1]))
+        if _lay(a) != _lay(c):
+            size = False
+            for sz in [(None, None)] + ([small] if small else []):
+                with contextlib.suppress(HarnessError):
+                    if self.fits(net, via=q, size=sz[0], drill=sz[1]).get("fits"):
+                        size = sz
+                        break
+            if size is False:
+                bad.append(f"via at ({q[0]:g}, {q[1]:g})")
+                continue
+            self.via(net, q, size=size[0], drill=size[1])
+            continue
+        if math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-4:
+            continue
+        w = float(a[3]) if len(a) > 3 and a[3] else width
+        ok = False
+        with contextlib.suppress(HarnessError):
+            ok = bool(self.fits(net, track=[p, q], layer=_lay(a), width=w).get("fits"))
+        if not ok:
+            bad.append(f"{_lay(a)} track ({p[0]:g}, {p[1]:g})-({q[0]:g}, {q[1]:g})")
+            continue
+        self.track(net, [p, q], layer=_lay(a), width=w)
+    self.flush()
+    self._geom = None
+    return "; ".join(bad[:4])
+
+
+def _replan_neighbours(self, nets: list, layers=None, keep_rules: bool = True, time_s: float = 30, max_vias: int | None = 2, log=None) -> dict:
+    """Lay each of \`nets\` (left open by a crossing that took up its copper) again from a fan-out written for it alone
+    on the fine-pitch chip it has a pin on (board.fan_plan(chip, nets=[net], check=True)): its escape (or a fallback
+    spot) and its corridor, routed at most \`max_vias\` a connection with the escape via counted.  Returns {net: "laid" |
+    "open" | why not}."""
+    say = log or (lambda s: None)
+    out = {}
+    chips = [p["ref"] for p in self.geometry()["parts"] if _chip_frame(p)]
+    for n in nets:
+        refs = {q["pad"].split(".")[0] for q in (self.trace(n).get("pads") or [])}
+        chip = next((r for r in chips if r in refs), None)
+        if not chip or n not in self.unrouted():
+            out[n] = "no fine-pitch chip" if not chip else "laid"
+            continue
+        try:
+            self.unroute(n, keep=())      # what the take-up left of it: the fan-out is written from its pin
+            fp = _fan_plan(self, chip, nets=[n], layers=layers, check=True)
+            esc = _escape(self, fp["escapes"]) if fp["escapes"] else {"skipped": {}}
+            for lv in range(max((len(v_) for v_ in fp["fallback"].values()), default=0)):
+                again = {pin: fp["fallback"][pin][lv] for pin in esc.get("skipped") or {} if lv < len(fp["fallback"].get(pin) or [])}
+                if not again:
+                    break
+                esc = _escape(self, again)
+            kw = dict(fill=False, keep_rules=keep_rules, layers=layers, ground_vias=False, time_s=time_s, ripup="ladder")
+            if max_vias is not None:
+                kw["max_vias"] = max(0, max_vias - (1 if fp["escapes"] else 0))
+            self.route(nets=[n], plan={"paths": fp["paths"]} if fp["paths"] else None, **kw)
+            out[n] = "open" if n in self.unrouted() else "laid"
+        except HarnessError as e:
+            out[n] = str(e)[:80]
+        say(f"  neighbour {n} on {chip}: {out[n]}")
+    with contextlib.suppress(HarnessError):
+        _drop_unused_escapes(self)
+    return out
+
+
+def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, order: list | None = None, ring: float = 0.5, claim: bool = True, time_s: float = 30,
+                layers: list | None = None, keep_rules: bool = True, max_vias: int | None = 2, follow_s: float = 180, refan: str | None = None,
+                draw: dict | None = None, neighbours: bool = False, log=None) -> dict:
     """Lay connections along paths you wrote, keep-best: the way the routing AI crosses under a crowded chip on an
     inner or the back layer (Ember's ENC_A under U9 on B.Cu, FAULT_IN and TEMP_ALERT round its corners on In1 / In2).
 
@@ -8952,11 +9421,25 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
     up to \`follow_s\` seconds of board.untangle on it that never takes up the nets just laid; refan="U9" then lays that
     chip's sides still holding a pin the take-up left open again (board.refan with the paths' nets protected: about
     5 minutes a side; the escapes beside a crossing's own are what it boxes in).  Kept only when fewer connections are open (at the same count, fewer rules errors).  Returns {"before", "after",
-    "kept", "laid": {net: "inside" | "outside" | "open"}, "moved": [nets taken up], "line"}."""
+    "kept", "laid": {net: "inside" | "outside" | "open"}, "moved": [nets taken up], "line"}.
+
+    draw={net: [[x, y, layer(, width)], ...]} is copper drawn exactly as written, from the pin out (two points on
+    different layers put a via, the net class's or the rules' smallest where that does not fit): a chip's fan-out
+    written point by point, as a person draws it, and the router lays the rest of the connection on from its end
+    (its vias counted against max_vias).  Write only the part near the chip there: a whole route written as a path
+    fights everything else on the board along its way (Ember: 5 of the 6 open nets laid inside the AI-routed board's
+    paths, which opened 9 others).  Kept only as a whole, like the paths.
+
+    neighbours=True (opt-in, about a minute a net) treats the open pin and the neighbour its crossing opens as one
+    unit: each net the take-up left open that has a pin on a fine-pitch chip gets a fan-out of its own written for it
+    as the board now stands (board.fan_plan(chip, nets=[net], check=True): a via on the next free spot of its lane,
+    the corridor towards its end), laid in the same try before the untangle follow-up; the whole is kept only when
+    fewer stay open."""
     import time as _t
     t0 = _t.time()
     say = log or (lambda s: None)
-    paths = {self._net(n): [list(q) for q in pts] for n, pts in paths.items()}
+    paths = {self._net(n): _path_lists(pts) for n, pts in (paths or {}).items()}
+    draw = {self._net(n): _path_lists(pts) for n, pts in (draw or {}).items()}
     escapes = dict(escapes or {})
     order = [self._net(n) for n in (order or list(paths))]
     start = _standing(self)
@@ -8968,7 +9451,7 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
             pin_net[pin] = self.pad(pin)["net"]
     with self.trial() as tr:
         moved: set = set()
-        ours = set(paths) | set(pin_net.values())
+        ours = set(paths) | set(draw) | set(pin_net.values())
         if claim:
             for pin, spec in escapes.items():
                 if isinstance(spec, dict) and spec.get("to"):
@@ -8979,7 +9462,7 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
                         stub.append([to[-1][0], to[-1][1], "B.Cu"])      # the via at the stub's end: every layer
                     _ids, ns = _claim(self, stub, width=0.2, keep=ours, via=0.45)      # room for the stub and its via
                     moved |= ns
-            for pts in paths.values():
+            for pts in (q for lists in list(paths.values()) + list(draw.values()) for q in lists):
                 _ids, ns = _claim(self, pts, keep=ours)
                 moved |= ns
         for n in ours:
@@ -8991,13 +9474,20 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
                 res["escapes"] = e_
                 moved |= set(e_.get("moved") or [])
         esc_net = {pin_net.get(p) for p in escapes if not str(escapes[p]).startswith("out")}
+        drawn: dict = {}      # net: the most vias one drawn piece of it has
+        for n, lists in draw.items():
+            for pts in lists:
+                why = _draw_path(self, n, pts)
+                if why:
+                    res.setdefault("draw_failed", {})[n] = why
+                drawn[n] = max(drawn.get(n, 0), sum(1 for a, c in zip(pts, pts[1:]) if _lay(a) != _lay(c)))
         for n in order + [x for x in ours if x not in order]:
             if n not in self.unrouted():
-                res["laid"][n] = "inside" if n in paths else "laid"
+                res["laid"][n] = "inside" if n in paths else "drawn" if n in drawn else "laid"
                 continue
             kw = dict(fill=False, keep_rules=keep_rules, layers=layers, ground_vias=False, time_s=time_s, ripup="ladder")
             if max_vias is not None:
-                kw["max_vias"] = max(0, max_vias - (1 if n in esc_net else 0))
+                kw["max_vias"] = max(0, max_vias - (1 if n in esc_net else 0) - drawn.get(n, 0))
             try:
                 r = self.route(nets=[n], plan={"paths": {n: paths[n]}, "strict": True, "ring": ring} if n in paths else None, **kw)
                 pl = r.get("plan") or {}
@@ -9006,7 +9496,7 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
                 elif n in paths:
                     res["laid"][n] = "outside" if n.lstrip("/") in (pl.get("given_outside") or []) else "inside"
                 else:
-                    res["laid"][n] = "laid"
+                    res["laid"][n] = "drawn, laid" if n in drawn else "laid"
             except HarnessError as e:
                 res["laid"][n] = "open (" + str(e).split("(autoroute): ")[-1][:80] + ")"
         rest = sorted((moved - ours) & set(self.unrouted()))
@@ -9018,11 +9508,14 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
             with contextlib.suppress(HarnessError):
                 _mend(self, nets=sorted(fresh))
         fresh = set(self.unrouted()) & moved
-        if fresh and follow_s > 0 and all(v in ("inside", "laid") for v in res["laid"].values()):
+        if fresh and neighbours and all(v in ("inside", "laid", "drawn", "drawn, laid") for v in res["laid"].values()):
+            res["neighbours"] = _replan_neighbours(self, sorted(fresh), layers=layers, keep_rules=keep_rules, time_s=time_s, max_vias=max_vias, log=say)
+        fresh = set(self.unrouted()) & moved
+        if fresh and follow_s > 0 and all(v in ("inside", "laid", "drawn", "drawn, laid") for v in res["laid"].values()):
             with contextlib.suppress(HarnessError):
                 _untangle(self, nets=sorted(fresh), budget_s=follow_s, layers=layers, keep_rules=keep_rules, protect=tuple(ours))
         fresh = set(self.unrouted()) & moved
-        if fresh and refan and all(v in ("inside", "laid") for v in res["laid"].values()):
+        if fresh and refan and all(v in ("inside", "laid", "drawn", "drawn, laid") for v in res["laid"].values()):
             with contextlib.suppress(HarnessError):
                 _refan(self, refan, nets=sorted(fresh | moved), layers=layers, protect=tuple(ours), budget_s=900)
         now = _standing(self)
@@ -9032,10 +9525,15 @@ def _cross_path(self, paths: dict, escapes: dict | None = None, order: list | No
         line = (", ".join(f"{n.lstrip('/')} {v}" for n, v in res["laid"].items()) + f"; {len(moved)} nets taken up"
                 + (f" ({', '.join(sorted(moved))})" if moved and len(moved) <= 6 else "")
                 + (f", escapes skipped: {sk}" if sk else "") + (f", opened {', '.join(opened)}" if opened else "")
+                + (f", not drawn: {res['draw_failed']}" if res.get("draw_failed") else "")
                 + f": open {start[0]} -> {now[0]}, errors {start[1]} -> {now[1]} ({round(_t.time() - t0)} s)")
         say(line)
+    if not tr.keep:      # the copper is back as it was: the pours too
+        with contextlib.suppress(HarnessError):
+            self.fill()
     self._geom = None
-    return {"before": start[0], "after": now[0] if tr.keep else start[0], "kept": tr.keep, "laid": res["laid"], "moved": sorted(moved), "line": line}
+    return {"before": start[0], "after": now[0] if tr.keep else start[0], "kept": tr.keep, "laid": res["laid"], "moved": sorted(moved), "line": line,
+            **({"draw_failed": res["draw_failed"]} if res.get("draw_failed") else {})}
 
 
 # ---------------------------------------------------------------- a chip's fan-out laid again as one planned unit
@@ -9512,6 +10010,8 @@ def install(Board) -> None:
     Board.refan = _refan
     Board.move_pair = _move_pair
     Board.cross = _cross_path
+    Board.paths_of = _paths_of
+    Board.nudge = _nudge
 `;var w=`"""Small parts in front of the pins they serve.
 
 A resistor, capacitor, inductor or diode with two pads that hangs on one pin of a chip or a connector (a pull-down on a
