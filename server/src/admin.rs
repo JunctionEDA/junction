@@ -73,6 +73,8 @@ pub async fn stats(State(state): State<AppState>, AuthUser(user): AuthUser) -> A
         "ai": ai(pool).await?,
         "integrations": integrations(pool).await?,
         "storage": storage(pool).await?,
+        "memory": crate::traffic::memory(),
+        "traffic": crate::traffic::snapshot(),
     });
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }

@@ -13,6 +13,8 @@ axum-extra = { version = "0.10", features = ["cookie"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "chrono", "uuid", "json"] }
 serde = { version = "1", features = ["derive"] }
 futures-util = "0.3"
+http-body = "1"
+libc = "0.2"
 serde_json = "1"
 jsonwebtoken = "9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
@@ -39,6 +41,10 @@ pdf-extract = "0.12"
 rectify = { path = "vendor/rectify" }
 pcb-step = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a" }
 pcb-gltf = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a" }
+
+# glibc malloc kept memory freed by large parses and exports in per-thread arenas; jemalloc returns it (src/main.rs)
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
 
 [profile.dev.package.pdf-extract]
 opt-level = 3

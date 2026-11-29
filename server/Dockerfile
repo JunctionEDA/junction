@@ -32,6 +32,8 @@ RUN git clone https://github.com/thliebig/openEMS-Project.git /src && cd /src &&
 
 FROM rust:1.100-slim-bookworm AS build
 WORKDIR /app
+# jemalloc (tikv-jemalloc-sys) is built from C with configure and make
+RUN apt-get update && apt-get install -y --no-install-recommends make && rm -rf /var/lib/apt/lists/*
 COPY . .
 COPY --from=web /web/static/dist ./static/dist
 RUN cargo build --release && cp target/release/kicad-collab-server /srv-bin

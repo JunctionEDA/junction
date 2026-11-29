@@ -51,6 +51,7 @@ mod exports;
 mod proposals;
 mod versions;
 mod ws;
+mod traffic;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -158,8 +159,21 @@ fn mcp_routes() -> Router<AppState> {
         )
 }
 
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// jemalloc's settings: a background thread returns pages freed for a few seconds to the system, so the
+/// memory a large board export or tool call used goes back after it instead of staying with the process.
+#[cfg(not(target_env = "msvc"))]
+#[allow(non_upper_case_globals)]
+#[export_name = "_rjem_malloc_conf"]
+pub static malloc_conf: &[u8] = b"background_thread:true,dirty_decay_ms:5000,muzzy_decay_ms:5000\0";
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    traffic::started();
+    mcp::hosts().start_reaper();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -549,6 +563,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(tower_http::trace::TraceLayer::new_for_http())
         // SVG previews are ~10x smaller compressed; pages benefit too.
         .layer(tower_http::compression::CompressionLayer::new())
+        // outside compression: counts the bytes that actually leave
+        .layer(axum::middleware::from_fn(traffic::count))
         .with_state(state);
 
     // KC_BIND_ADDR narrows where the server listens (a test server on one machine uses 127.0.0.1).

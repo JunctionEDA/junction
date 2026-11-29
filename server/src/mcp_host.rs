@@ -69,6 +69,11 @@ impl Host {
     fn stop(&self) {
         self.alive.store(false, Ordering::Relaxed);
         if let Some(mut child) = self.child.lock().unwrap().take() {
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                // SAFETY: a plain signal to the process group this process leads
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            }
             let _ = child.start_kill();
         }
         self.pending.lock().unwrap().clear();
@@ -83,6 +88,11 @@ pub struct HostPool {
     hosts: Mutex<HashMap<i64, Arc<Host>>>,
     next_id: AtomicU64,
     max: usize,
+    /// A person's process is stopped after this long without a call (`KC_MCP_HOST_IDLE_S`, default 300 s).
+    /// Each one holds a Node heap of a few hundred megabytes once it has loaded a board, and before this
+    /// they were only stopped to make room for a 25th person, so every person who had used the tools
+    /// since the last deploy kept one: the server's memory grew by that much for good.
+    idle_limit: Duration,
 }
 
 fn node_binary() -> String {
@@ -107,7 +117,47 @@ fn script_path() -> Result<&'static PathBuf, String> {
 impl HostPool {
     pub fn new() -> Self {
         let max = std::env::var("MCP_MAX_HOSTS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(24);
-        HostPool { hosts: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1), max }
+        let idle_s = std::env::var("KC_MCP_HOST_IDLE_S").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(300);
+        HostPool { hosts: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1), max, idle_limit: Duration::from_secs(idle_s) }
+    }
+
+    /// Stop every process that has had no call for longer than the idle limit (and forget dead ones).
+    /// The next call of that person starts a fresh one, which reads the design again.
+    pub fn stop_idle(&self) -> usize {
+        let mut hosts = self.hosts.lock().unwrap();
+        let before = hosts.len();
+        hosts.retain(|_, h| {
+            if !h.alive.load(Ordering::Relaxed) {
+                return false;
+            }
+            let quiet = h.last_used.lock().unwrap().elapsed() > self.idle_limit;
+            if quiet && h.idle() {
+                h.stop();
+                return false;
+            }
+            true
+        });
+        before - hosts.len()
+    }
+
+    /// How many processes are running, and their process ids (for the admin page's memory figures).
+    pub fn pids(&self) -> Vec<u32> {
+        self.hosts.lock().unwrap().values().filter_map(|h| h.child.lock().unwrap().as_ref().and_then(Child::id)).collect()
+    }
+
+    /// Check for idle processes once a minute for as long as the server runs.
+    pub fn start_reaper(&'static self) {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let n = self.stop_idle();
+                if n > 0 {
+                    tracing::info!("mcp host: stopped {n} idle process(es)");
+                }
+            }
+        });
     }
 
     async fn spawn(&self) -> Result<Arc<Host>, HostError> {
@@ -122,6 +172,8 @@ impl HostPool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
+            // its own process group, so stopping it also stops a run_python sandbox it started
+            .process_group(0)
             .spawn()
             .map_err(|e| HostError::Unavailable(format!("Node.js could not be started ({e}). Install node 22 or set KC_NODE to its path.")))?;
         let stdin = child.stdin.take().expect("piped stdin");

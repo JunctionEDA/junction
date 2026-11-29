@@ -175,6 +175,7 @@ async fn handle_socket(
             tokio::select! {
                 msg = out_rx.recv() => {
                     let Some(msg) = msg else { break };
+                    crate::traffic::ws_sent(msg.len());
                     if ws_tx.send(Message::Text(msg.into())).await.is_err() {
                         break;
                     }
