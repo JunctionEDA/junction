@@ -4,6 +4,7 @@ Needs Node, the built engine (server/static/dist/harness-engine.js) and KiCad's 
 installation, or network access to KiCad's library repository); skipped when one is missing.
 """
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -398,6 +399,10 @@ class Blinker(unittest.TestCase):
         self.assertGreaterEqual(fence["fence"], 8, routed)          # a 20 mm run, both sides, every 2.5 mm
         self.assertEqual(fence["ground"], "GND")
         self.assertEqual(board.check()["errors"], 0)
+        board.zone("GND", layer="F.Cu", box=[100, 100, 112, 110])     # a second pour of a net on a layer: its own outline, not the first one's points as a Python list
+        sx = [z.get("sexpr", "") for z in board._call("get_items", kinds=["zone"]).get("items", [])]
+        self.assertFalse([x for x in sx if '(pts "[' in x], sx)
+        self.assertTrue(any(re.search(r"\(xy 112(\.0)? 110(\.0)?\)", x) for x in sx), sx)
         off = board.route(nets=["ANT"], separate=False, fence=False)   # both can be turned off; nothing left to route here
         self.assertEqual(off["routed"], 0)
         p.save()

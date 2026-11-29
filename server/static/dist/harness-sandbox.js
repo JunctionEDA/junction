@@ -2175,8 +2175,8 @@ class Board(_Doc):
             sx = z.get("sexpr", "")
             if "keepout" in sx or f'"{layer}"' not in sx or not re.search(r'\\(net(_name)? "?' + re.escape(net) + r'"?\\)', sx):
                 continue
-            pts = [(float(a), float(c)) for a, c in re.findall(r"\\(xy ([-\\d.]+) ([-\\d.]+)\\)", sx.split("(filled_polygon")[0])]
-            if pts and abs(min(p[0] for p in pts) - min(b[0], b[2])) < 0.01 and abs(max(p[0] for p in pts) - max(b[0], b[2])) < 0.01 and abs(min(p[1] for p in pts) - min(b[1], b[3])) < 0.01 and abs(max(p[1] for p in pts) - max(b[1], b[3])) < 0.01:
+            have = [(float(a), float(c)) for a, c in re.findall(r"\\(xy ([-\\d.]+) ([-\\d.]+)\\)", sx.split("(filled_polygon")[0])]     # not \`pts\`: that is the new zone's outline
+            if have and abs(min(p[0] for p in have) - min(b[0], b[2])) < 0.01 and abs(max(p[0] for p in have) - max(b[0], b[2])) < 0.01 and abs(min(p[1] for p in have) - min(b[1], b[3])) < 0.01 and abs(max(p[1] for p in have) - max(b[1], b[3])) < 0.01:
                 return
         self.add_item(f'(zone (net "{net}") (layer "{layer}") (uuid "{_uuid.uuid4()}") (hatch edge 0.5) (connect_pads{' yes' if connect == 'solid' else ''} (clearance {clearance})) (min_thickness 0.25) '
                       f'(fill (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts {pts})))')
