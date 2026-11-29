@@ -4,6 +4,33 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.2.3 (2026-11-29)
+
+### Desktop
+- Page settings and the title block sync with everyone in the project, like
+  the rest of the design. Change the paper size, title, revision, company or
+  comments in Page Settings (or undo it) and the other desktop and web editors
+  update live, and an edit from them reaches you the same way. A title changed
+  online or pulled from GitHub is no longer left stale in a schematic or board
+  that was closed at the time.
+- `kicad-cli sch erc` takes `--show-all-errors` (every pin that needs a driver,
+  as the ERC dialog's Show all errors) and `--progress` (each test phase as it
+  starts), and the JSON report lists every item a violation names.
+
+### Online and GitHub
+- Pushing to GitHub writes `.kicad_sch` and `.kicad_pcb` files laid out the way
+  KiCad saves them. They were a single line before, so diffs and merges on
+  GitHub were useless. Projects already linked show those files as changed
+  once, until the next push.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.2.3-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.2.3-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.2.3-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
 ## 2.2.2 (2026-11-22)
 
 ### Desktop
