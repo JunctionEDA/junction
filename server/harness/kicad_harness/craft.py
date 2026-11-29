@@ -370,7 +370,7 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             if any(n.split("/")[-1].upper().endswith("GND") for n in still):
                 gated("ground pads", self.ground_pads)
             gated("route last", lambda: self.route(nets=list(still), widths=r["widths"], kinds=r["kinds"], time_s=30, max_vias=max_vias, layers=None if auto_layers else route_layers, keep_rules=True, escapes=escapes, plan=global_plan, ripup=ripup))
-            out["routed"]["left"] = step("unrouted", self.unrouted) or {}
+            out.setdefault("routed", {})["left"] = step("unrouted", self.unrouted) or {}      # (no "routed" yet when the main route failed)
         if (out.get("routed") or {}).get("left") and free_pins:     # pins boxed in by earlier tracks: free each and lay it first, never worse
             fp = step("free pins", lambda: self.free_pins(passes=1, keep_rules=True, layers=None if auto_layers else route_layers, time_s=min(60, max(20, (time_s or 60) / 3)), budget_s=max(120, 2 * (time_s or 60))))
             if fp:
@@ -2723,7 +2723,7 @@ def _replan_neighbours(self, nets: list, layers=None, keep_rules: bool = True, t
 
 def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, order: list | None = None, ring: float = 0.5, claim: bool = True, time_s: float = 30,
                 layers: list | None = None, keep_rules: bool = True, max_vias: int | None = 2, follow_s: float = 180, refan: str | None = None,
-                draw: dict | None = None, neighbours: bool = False, supply_reach: float = 0.3, clear: bool = True, judge: str = "open", log=None) -> dict:
+                draw: dict | None = None, neighbours: bool = False, supply_reach: float = 0.3, clear: bool = True, judge: str = "open", strict: bool = True, log=None) -> dict:
     """Lay connections along paths you wrote, keep-best: the way the routing AI crosses under a crowded chip on an
     inner or the back layer (Ember's ENC_A under U9 on B.Cu, FAULT_IN and TEMP_ALERT round its corners on In1 / In2).
 
@@ -2765,6 +2765,8 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
     after; a supply or ground net taken up joins its pour again (refill, then routed).  Cyberboard's SWDIO, drawn as
     the AI-routed board lays it, was blocked only by a +3.3V and a GND via beside U4.
 
+    strict=False lets the router leave a path where it must (a corridor as a hint: the copper in it still comes up first).
+
     judge="copper" keeps a try for less copper instead of fewer open: nothing opened, no rules error added, and fewer
     vias on the board (or as many and shorter track): a long or via-heavy net re-laid along a path you wrote or read
     from a board you trust (board.shorten does it net by net)."""
@@ -2775,7 +2777,8 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
     draw = {self._net(n): _path_lists(pts) for n, pts in (draw or {}).items()}
     escapes = dict(escapes or {})
     order = [self._net(n) for n in (order or list(paths))]
-    start = _standing(self)
+    stand = _standing_hard if judge == "copper" else _standing      # a re-lay for copper: a loose end or square corner the clean-up takes away is not worse
+    start = stand(self)
     open0 = set(self.unrouted())
     res: dict = {"laid": {}}
     if judge == "copper":
@@ -2833,7 +2836,7 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
             if max_vias is not None:
                 kw["max_vias"] = max(0, max_vias - (1 if n in esc_net else 0) - drawn.get(n, 0))
             try:
-                r = self.route(nets=[n], plan={"paths": {n: paths[n]}, "strict": True, "ring": ring} if n in paths else None, **kw)
+                r = self.route(nets=[n], plan={"paths": {n: paths[n]}, "strict": strict, "ring": ring} if n in paths else None, **kw)
                 pl = r.get("plan") or {}
                 if n in self.unrouted():
                     res["laid"][n] = "open"
@@ -2875,7 +2878,7 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
         if fresh and refan and all(v in ("inside", "laid", "drawn", "drawn, laid") for v in res["laid"].values()):
             with contextlib.suppress(HarnessError):
                 _refan(self, refan, nets=sorted(fresh | moved), layers=layers, protect=tuple(ours), budget_s=900)
-        now = _standing(self)
+        now = stand(self)
         if judge == "copper":      # a re-lay for less copper: nothing opened, no error added, fewer vias or as many and shorter
             inf = self.info()
             cu1 = (int(inf.get("signal_and_supply_vias") or 0), float(inf.get("track_length_mm") or 0))
@@ -2974,21 +2977,38 @@ def _shorten(self, source: dict, nets: list | None = None, log=None, **kw) -> di
     return {"kept": kept, "tried": len(order), "lines": lines}
 
 
-def _cross_grow(self, draw: dict, source: dict, grow: int = 3, log=None, **kw) -> dict:
+def _straight_paths(self, nets) -> dict:
+    """{net: path} straight from pad to pad on the pads' outer layer, for each two-pad net (the corridor a short net
+    wants: board.cross(paths=..., judge="copper") or cross_grow(..., as_paths=True))."""
+    out = {}
+    for n in nets:
+        with contextlib.suppress(HarnessError):
+            pads = self.trace(n).get("pads") or []
+            if len(pads) == 2:
+                lay = "B.Cu" if any(q.get("side") == "back" for q in pads) and not any(q.get("side") == "front" for q in pads) else "F.Cu"
+                out[self._net(n)] = [[pads[0]["x"], pads[0]["y"], lay], [pads[1]["x"], pads[1]["y"], lay]]
+    return out
+
+
+def _cross_grow(self, draw: dict, source: dict | None = None, grow: int = 3, log=None, as_paths: bool = False, **kw) -> dict:
     """board.cross(draw=...) that grows its unit: when a try is not kept and opened nets that `source` holds copper
     for (board.paths_of of a board you trust, near the chip), those nets' pieces join the drawn unit and it is tried
     again, up to `grow` more times: the open pin and each neighbour its fan-out opens drawn as one, as the AI-routed
     board lays them (Cyberboard's SWDIO needs U4.55's +3.3V escape and SWCLK beside it).  Returns the last cross()
-    result with "unit": the nets drawn."""
+    result with "unit": the nets drawn.  as_paths=True puts the unit in cross(paths=) (corridors the router keeps to)
+    instead of draw=; with no source each net a try opened joins with its straight pad-to-pad corridor
+    (board.straight_paths), the way a long two-pad net is pulled straight with judge="copper"."""
     say = log or (lambda s: None)
     src = {self._net(n): v for n, v in (source or {}).items()}
     unit = {self._net(n): v for n, v in draw.items()}
     r: dict = {}
     for _ in range(grow + 1):
-        r = _cross_path(self, draw=unit, log=say, **kw)
+        r = _cross_path(self, **({"paths": unit} if as_paths else {"draw": unit}), log=say, **kw)
         r["unit"] = sorted(unit)
         if r.get("kept"):
             return r
+        if as_paths and source is None:      # a short net's straight corridor, for each net the try opened
+            src.update({k: v for k, v in _straight_paths(self, [n for n in (r.get("opened") or []) if n not in unit]).items()})
         more = [n for n in (r.get("opened") or []) if n in src and n not in unit]
         if not more:
             return r
@@ -3517,3 +3537,4 @@ def install(Board) -> None:
     Board.drop_supplies = _drop_supplies
     Board.cross_grow = _cross_grow
     Board.shorten = _shorten
+    Board.straight_paths = _straight_paths
