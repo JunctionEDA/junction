@@ -1,4 +1,4 @@
-// editor/projectwatch — the project file (.kicad_pro) kept live while a project is open in the editor.
+// editor/projectwatch — the project file (.kicad_pro) and the custom rules file (.kicad_dru) kept live while a project is open in the editor.
 //
 // Every writer of the project file (Schematic Setup, Board Setup, the pre-defined sizes, the layer pair presets,
 // the BOM presets) stores it the same way: one op on the .kicad_pro document, then the new text uploaded as that
@@ -18,6 +18,7 @@ import { adoptProjectFile } from "./projectfile";
 import { adoptRoutingProject } from "./pcbrouting";
 import { E } from "./state";
 import { api } from "./util";
+import { requestRender } from "./view";
 import { adoptProject } from "../dialogs/project";
 import { editProject, type Plain, type ProjectEdit } from "../canvas/project-file";
 
@@ -25,11 +26,6 @@ interface Change { typeName?: string; properties?: { name?: string; after?: { v?
 interface OpMsg { seq?: number; changes?: Change[] }
 interface WatchMsg { type?: string; docId?: string; seq?: number; file?: string; thenOps?: OpMsg[]; ops?: OpMsg[]; changes?: Change[]; code?: string }
 interface ProDocEntry { docId: string; docType: string }
-
-let watchedDoc: string | null = null;
-let sock: WebSocket | null = null;
-let gen = 0, retries = 0, lastSeq = 0;
-const clientId = "web-pro-" + Math.random().toString(36).slice(2, 10);
 
 /** The values an op on the project file names, as edits (PROJECT_FILE changes carry them; marker ops do not). */
 export function opEdits(changes: readonly Change[] | undefined): ProjectEdit[] {
@@ -50,93 +46,128 @@ export function adoptProjectText(text: string): void {
   adoptProject(text);                                         // schematic settings, ERC, listeners
 }
 
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-async function fetchSnapshot(docId: string, seq: number): Promise<string | null> {
-  for (const ms of [0, 120, 250, 500, 1000, 2000, 3000]) {
-    if (ms) await wait(ms);
-    if (watchedDoc !== docId) return null;
-    const r = await fetch(`/api/docs/${docId}/snapshots/${seq}`, { credentials: "same-origin" }).catch(() => null);
-    if (r && r.ok) return r.text();
-    if (r && r.status !== 404) return null;
-  }
-  return null;
-}
+/**
+ * One quiet socket on one project document: its ops and resets bring the new text to `adopt`; `fromOps` makes the
+ * text from the ops themselves (laid over `base`, else the current text) when no snapshot comes.
+ */
+function createWatch(docType: string, adopt: (text: string) => void, fromOps: (ops: OpMsg[], base?: string) => string | null): () => void {
+  let watchedDoc: string | null = null;
+  let sock: WebSocket | null = null;
+  let gen = 0, retries = 0, lastSeq = 0;
+  const clientId = `web-${docType}-` + Math.random().toString(36).slice(2, 10);
 
-let chain: Promise<void> = Promise.resolve();
-/** Ops are taken in order: a slow fetch for one must not let an older file land after a newer one. */
-function onOps(docId: string, ops: OpMsg[]): void {
-  const fresh = ops.filter((o) => Number(o.seq) > lastSeq);
-  if (!fresh.length) return;
-  lastSeq = Math.max(lastSeq, ...fresh.map((o) => Number(o.seq) || 0));
-  const last = fresh[fresh.length - 1];
-  chain = chain.then(async () => {
-    const text = await fetchSnapshot(docId, Number(last.seq));
-    if (watchedDoc !== docId) return;
-    if (text !== null) { adoptProjectText(text); return; }
-    const edits = fresh.flatMap((o) => opEdits(o.changes));
-    if (edits.length && E.proSettings) { try { adoptProjectText(editProject(E.proSettings, edits).text); } catch (e) { /* keep what we have */ } }
-  }).catch(() => { /* the next op tries again */ });
-}
-
-function reread(docId: string): void {
-  chain = chain.then(async () => {
-    const t = await (api(`/api/docs/${docId}/content?v=${Date.now()}`) as Promise<unknown>).catch(() => null);
-    if (watchedDoc === docId && t !== null) adoptProjectText(typeof t === "string" ? t : JSON.stringify(t));
-  });
-}
-
-function close(): void {
-  gen++;
-  const s = sock; sock = null;
-  if (s) { s.onclose = null; try { s.close(); } catch (e) { /* closed */ } }
-}
-
-async function open(docId: string): Promise<void> {
-  const my = ++gen;
-  let token = "";
-  try { token = ((await api("/api/ws-ticket")) as { token?: string }).token || ""; } catch (e) { return; }
-  if (my !== gen || watchedDoc !== docId) return;
-  let s: WebSocket;
-  try { s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); } catch (e) { return; }
-  sock = s;
-  let joined = false;
-  s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId, linkToken: null, client: "web" }));
-  s.onclose = () => {
-    if (sock !== s || my !== gen) return;
-    sock = null;
-    const delay = Math.min(30000, 1000 * Math.pow(2, retries++));
-    setTimeout(() => { if (my === gen && watchedDoc === docId && !sock) void open(docId); }, delay);
-  };
-  s.onmessage = (ev) => {
-    if (sock !== s) return;
-    let msg: WatchMsg;
-    try { msg = JSON.parse(String(ev.data)) as WatchMsg; } catch (e) { return; }
-    if (msg.type === "hello_ok") s.send(JSON.stringify({ type: "join_doc", docId }));
-    else if (msg.type === "error" && (msg.code === "auth_failed" || msg.code === "permission_denied" || msg.code === "not_found")) { s.onclose = null; sock = null; try { s.close(); } catch (e) { /* closed */ } }
-    else if (msg.docId && msg.docId !== docId) return;
-    else if (msg.type === "snapshot" && typeof msg.file === "string") {
-      retries = 0;
-      const ops = msg.thenOps || [];
-      const head = Math.max(Number(msg.seq) || 0, ...ops.map((o) => Number(o.seq) || 0));
-      // the first join only learns where the file stands (the editor loaded it already); a rejoin catches up
-      if (joined && head > lastSeq) { const edits = ops.flatMap((o) => opEdits(o.changes)); let text = msg.file; if (edits.length) { try { text = editProject(text, edits).text; } catch (e) { /* the snapshot alone */ } } adoptProjectText(text); }
-      joined = true; lastSeq = Math.max(lastSeq, head);
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  async function fetchSnapshot(docId: string, seq: number): Promise<string | null> {
+    for (const ms of [0, 120, 250, 500, 1000, 2000, 3000]) {
+      if (ms) await wait(ms);
+      if (watchedDoc !== docId) return null;
+      const r = await fetch(`/api/docs/${docId}/snapshots/${seq}`, { credentials: "same-origin" }).catch(() => null);
+      if (r && r.ok) return r.text();
+      if (r && r.status !== 404) return null;
     }
-    else if (msg.type === "op") onOps(docId, [{ seq: msg.seq, changes: msg.changes }]);
-    else if (msg.type === "ops") onOps(docId, msg.ops || []);
-    else if (msg.type === "reset") { lastSeq = Math.max(lastSeq, Number(msg.seq) || 0); reread(docId); }
-  };
+    return null;
+  }
+
+  let chain: Promise<void> = Promise.resolve();
+  /** Ops are taken in order: a slow fetch for one must not let an older file land after a newer one. */
+  function onOps(docId: string, ops: OpMsg[]): void {
+    const fresh = ops.filter((o) => Number(o.seq) > lastSeq);
+    if (!fresh.length) return;
+    lastSeq = Math.max(lastSeq, ...fresh.map((o) => Number(o.seq) || 0));
+    const last = fresh[fresh.length - 1];
+    chain = chain.then(async () => {
+      const text = await fetchSnapshot(docId, Number(last.seq));
+      if (watchedDoc !== docId) return;
+      if (text !== null) { adopt(text); return; }
+      const t2 = fromOps(fresh); if (t2 !== null) adopt(t2);
+    }).catch(() => { /* the next op tries again */ });
+  }
+
+  function reread(docId: string): void {
+    chain = chain.then(async () => {
+      const t = await (api(`/api/docs/${docId}/content?v=${Date.now()}`) as Promise<unknown>).catch(() => null);
+      if (watchedDoc === docId && t !== null) adopt(typeof t === "string" ? t : JSON.stringify(t));
+    });
+  }
+
+  function close(): void {
+    gen++;
+    const s = sock; sock = null;
+    if (s) { s.onclose = null; try { s.close(); } catch (e) { /* closed */ } }
+  }
+
+  async function open(docId: string): Promise<void> {
+    const my = ++gen;
+    let token = "";
+    try { token = ((await api("/api/ws-ticket")) as { token?: string }).token || ""; } catch (e) { return; }
+    if (my !== gen || watchedDoc !== docId) return;
+    let s: WebSocket;
+    try { s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); } catch (e) { return; }
+    sock = s;
+    let joined = false;
+    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId, linkToken: null, client: "web" }));
+    s.onclose = () => {
+      if (sock !== s || my !== gen) return;
+      sock = null;
+      const delay = Math.min(30000, 1000 * Math.pow(2, retries++));
+      setTimeout(() => { if (my === gen && watchedDoc === docId && !sock) void open(docId); }, delay);
+    };
+    s.onmessage = (ev) => {
+      if (sock !== s) return;
+      let msg: WatchMsg;
+      try { msg = JSON.parse(String(ev.data)) as WatchMsg; } catch (e) { return; }
+      if (msg.type === "hello_ok") s.send(JSON.stringify({ type: "join_doc", docId }));
+      else if (msg.type === "error" && (msg.code === "auth_failed" || msg.code === "permission_denied" || msg.code === "not_found")) { s.onclose = null; sock = null; try { s.close(); } catch (e) { /* closed */ } }
+      else if (msg.docId && msg.docId !== docId) return;
+      else if (msg.type === "snapshot" && typeof msg.file === "string") {
+        retries = 0;
+        const ops = msg.thenOps || [];
+        const head = Math.max(Number(msg.seq) || 0, ...ops.map((o) => Number(o.seq) || 0));
+        // the first join only learns where the file stands (the editor loaded it already); a rejoin catches up
+        if (joined && head > lastSeq) { adopt(fromOps(ops, msg.file) ?? msg.file); }
+        joined = true; lastSeq = Math.max(lastSeq, head);
+      }
+      else if (msg.type === "op") onOps(docId, [{ seq: msg.seq, changes: msg.changes }]);
+      else if (msg.type === "ops") onOps(docId, msg.ops || []);
+      else if (msg.type === "reset") { lastSeq = Math.max(lastSeq, Number(msg.seq) || 0); reread(docId); }
+    };
+  }
+
+  /** Follow the store: watch the open project's document of this type while the editor shows it to a signed-in user. */
+  function sync(): void {
+    const st = state as unknown as { view?: string; me?: unknown; project?: { docs?: ProDocEntry[] } | null };
+    const pro = st.view === "editor" && st.me && st.project && Array.isArray(st.project.docs) ? st.project.docs.find((d) => d.docType === docType) : undefined;
+    const want = pro ? pro.docId : null;
+    if (want === watchedDoc) return;
+    close();
+    watchedDoc = want; lastSeq = 0; retries = 0; chain = Promise.resolve();
+    if (want) void open(want);
+  }
+
+
+  return sync;
 }
 
-/** Follow the store: watch the open project's .kicad_pro while the editor shows it to a signed-in user. */
-function sync(): void {
-  const st = state as unknown as { view?: string; me?: unknown; project?: { docs?: ProDocEntry[] } | null };
-  const pro = st.view === "editor" && st.me && st.project && Array.isArray(st.project.docs) ? st.project.docs.find((d) => d.docType === "kicad_pro") : undefined;
-  const want = pro ? pro.docId : null;
-  if (want === watchedDoc) return;
-  close();
-  watchedDoc = want; lastSeq = 0; retries = 0; chain = Promise.resolve();
-  if (want) void open(want);
+/** The project file from ops: their named values over the base (or the current file). */
+function proFromOps(ops: OpMsg[], base?: string): string | null {
+  const edits = ops.flatMap((o) => opEdits(o.changes)); const t = base ?? E.proSettings;
+  if (!edits.length) return base ?? null; if (!t) return null;
+  try { return editProject(t, edits).text; } catch (e) { return base ?? null; }
+}
+/** The rules file (.kicad_dru) from ops: a DESIGN_RULES_FILE change carries the whole new text. */
+function druFromOps(ops: OpMsg[], base?: string): string | null {
+  let out: string | null = base ?? null;
+  for (const o of ops) for (const c of o.changes || []) if (c && c.typeName === "DESIGN_RULES_FILE") for (const p of c.properties || []) if (p && p.name === "text" && p.after && typeof p.after.v === "string") out = p.after.v;
+  return out;
+}
+/** Hand a rules file to the editor: the DRC, the router, the tuner and the Constraint Manager read E.druText. */
+export function adoptRulesText(text: string): void {
+  if (typeof text !== "string" || text === E.druText) return;
+  E.druText = text; requestRender();
 }
 
-export function installProjectWatch(): void { store.subscribe(sync); sync(); }
+export function installProjectWatch(): void {
+  const pro = createWatch("kicad_pro", adoptProjectText, proFromOps), dru = createWatch("design_rules", adoptRulesText, druFromOps);
+  const both = () => { pro(); dru(); };
+  store.subscribe(both); both();
+}

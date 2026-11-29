@@ -172,6 +172,8 @@ export type PcbState = {
   ruleConstraint?: ((doc: BoardDoc, what: string, a: KItem | null, b: KItem | null) => { text: string; name: string; min: number | null; opt: number | null; max: number | null; severity?: string | null; timeDomain?: boolean } | null) | null;
   /** the project's custom rules (.kicad_dru), parsed */
   dru?: { rules: import("./dru").DruRule[]; errors: string[] } | null;
+  /** the Constraint Manager's model from the rules file's block (constraint-manager.ts) */
+  cmModel?: import("./constraint-manager").CmModel | null;
   /** rule-resolver: the rules with a clearance-type constraint, for the parsed dru they came from */
   routerRulesFor?: unknown; routerRulesList?: import("./dru").DruRule[] | null;
   /** the board the shove world was last built for (its clearance queries resolve rules against it) */

@@ -27280,16 +27280,16 @@ var require_pcb_tools = __commonJS({
       var CLEARANCE_MODE = { NONE: 0, ROUTING: 1, ROUTING_VIA: 2, ROUTING_EDITING: 3, ALWAYS: 4 };
       function saturated(col) {
         let r, g2, b;
-        const m = /^#([0-9a-f]{6})/i.exec(col), q6 = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(col);
+        const m = /^#([0-9a-f]{6})/i.exec(col), q22 = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(col);
         if (m) {
           const v = parseInt(m[1], 16);
           r = v >> 16;
           g2 = v >> 8 & 255;
           b = v & 255;
-        } else if (q6) {
-          r = +q6[1];
-          g2 = +q6[2];
-          b = +q6[3];
+        } else if (q22) {
+          r = +q22[1];
+          g2 = +q22[2];
+          b = +q22[3];
         } else return col;
         const max = Math.max(r, g2, b), min = Math.min(r, g2, b);
         if (max === min) return `rgb(${r}, ${g2}, ${b})`;
@@ -27664,7 +27664,7 @@ var require_pcb_tools = __commonJS({
       }
       function zoneDefaultSettings() {
         const z22 = projectZoneDefaults();
-        const num16 = (k, d, lo, hi) => {
+        const num17 = (k, d, lo, hi) => {
           const v = z22[k];
           return typeof v === "number" && v >= lo && v <= hi ? v : d;
         };
@@ -27673,19 +27673,19 @@ var require_pcb_tools = __commonJS({
           return typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi ? v : d;
         };
         return {
-          clearance: num16("min_clearance", 0.5, 0, 25),
-          minThickness: num16("min_thickness", 0.25, 0.025, 25),
+          clearance: num17("min_clearance", 0.5, 0, 25),
+          minThickness: num17("min_thickness", 0.25, 0.025, 25),
           padConnection: int("pad_connection", 1, 0, 3),
-          thermalGap: num16("thermal_relief_gap", 0.5, 0, 25),
-          spokeWidth: num16("thermal_relief_spoke_width", 0.5, 0, 25),
+          thermalGap: num17("thermal_relief_gap", 0.5, 0, 25),
+          spokeWidth: num17("thermal_relief_spoke_width", 0.5, 0, 25),
           border: int("border_display_style", 2, 0, 3),
-          hatchPitch: num16("border_hatch_pitch", 0.5, 0.1, 2),
+          hatchPitch: num17("border_hatch_pitch", 0.5, 0.1, 2),
           fillMode: int("fill_mode", 0, 0, 2),
-          hatchThickness: num16("hatch_thickness", 1, 0, 25),
-          hatchGap: num16("hatch_gap", 1.5, 0, 25),
+          hatchThickness: num17("hatch_thickness", 1, 0, 25),
+          hatchGap: num17("hatch_gap", 1.5, 0, 25),
           hatchOrientation: typeof z22.hatch_orientation === "number" ? z22.hatch_orientation : 0,
           smoothLevel: int("hatch_smoothing_level", 0, 0, 3),
-          smoothValue: num16("hatch_smoothing_value", 0.1, 0, 1),
+          smoothValue: num17("hatch_smoothing_value", 0.1, 0, 1),
           cornerSmoothing: int("corner_smoothing", 0, 0, 2),
           cornerRadius: typeof z22.corner_radius === "number" ? z22.corner_radius : 0,
           islands: int("remove_islands", 0, 0, 2),
@@ -28548,7 +28548,7 @@ var require_pcb_tools = __commonJS({
         function list() {
           i++;
           const out2 = [];
-          let q6 = 0;
+          let q22 = 0;
           let hi = null;
           let bare22 = null;
           for (; ; ) {
@@ -28569,7 +28569,7 @@ var require_pcb_tools = __commonJS({
             if (c === "(") out2.push(list());
             else if (c === '"') {
               const at6 = out2.length;
-              if (at6 < 30) q6 |= 1 << at6;
+              if (at6 < 30) q22 |= 1 << at6;
               else (hi || (hi = /* @__PURE__ */ new Set())).add(at6);
               out2.push(quoted());
             } else {
@@ -28579,7 +28579,7 @@ var require_pcb_tools = __commonJS({
               out2.push(a);
             }
           }
-          if (q6) QUOTED2.set(out2, q6);
+          if (q22) QUOTED2.set(out2, q22);
           if (hi) QUOTED_HI2.set(out2, hi);
           if (bare22) BARE2.set(out2, bare22);
           return out2;
@@ -28968,8 +28968,8 @@ var require_pcb_tools = __commonJS({
         fp.excludeFromPos = flag22("exclude_from_pos_files", fp.excludeFromPos);
         const props = new Map(fp.props);
         for (const f52 of kids7(v, "field")) {
-          const nm5 = K22(f52, "name"), val = K22(f52, "value");
-          if (nm5 && str11(nm5[1])) props.set(str11(nm5[1]), val ? str11(val[1]) : "");
+          const nm5 = K22(f52, "name"), val2 = K22(f52, "value");
+          if (nm5 && str11(nm5[1])) props.set(str11(nm5[1]), val2 ? str11(val2[1]) : "");
         }
         fp.props = props;
         fp.value = props.get("Value") || "";
@@ -29413,10 +29413,10 @@ var require_pcb_tools = __commonJS({
           return r - 1;
         return r;
       }
-      function checkCastInt642(val) {
-        if (val >= IC_MaxCoord2 || val <= -IC_MaxCoord2)
+      function checkCastInt642(val2) {
+        if (val2 >= IC_MaxCoord2 || val2 <= -IC_MaxCoord2)
           return IC_Invalid642;
-        return Math.round(val);
+        return Math.round(val2);
       }
       function getLineIntersectPt2(ln1a, ln1b, ln2a, ln2b) {
         const dy1 = ln1b.y - ln1a.y;
@@ -29508,8 +29508,8 @@ var require_pcb_tools = __commonJS({
           return { x: seg1.x, y: seg1.y, z: 0 };
         const dx = seg2.x - seg1.x;
         const dy = seg2.y - seg1.y;
-        const q6 = safeMultiplySum2(offPt.x - seg1.x, dx, offPt.y - seg1.y, dy) / safeMultiplySum2(dx, dx, dy, dy);
-        const qClamped = q6 < 0 ? 0 : q6 > 1 ? 1 : q6;
+        const q22 = safeMultiplySum2(offPt.x - seg1.x, dx, offPt.y - seg1.y, dy) / safeMultiplySum2(dx, dx, dy, dy);
+        const qClamped = q22 < 0 ? 0 : q22 > 1 ? 1 : q22;
         return {
           // use Math.round to match the C# MidpointRounding.ToEven behavior
           x: Math.round(seg1.x + qClamped * dx),
@@ -29528,7 +29528,7 @@ var require_pcb_tools = __commonJS({
           return PointInPolygonResult2.IsOutside;
         let isAbove = polygon2[start].y < pt32.y;
         const startingAbove = isAbove;
-        let val = 0;
+        let val2 = 0;
         let i = start + 1;
         let end = len3;
         while (true) {
@@ -29560,19 +29560,19 @@ var require_pcb_tools = __commonJS({
           }
           if (pt32.x < curr.x && pt32.x < prev.x) {
           } else if (pt32.x > prev.x && pt32.x > curr.x) {
-            val = 1 - val;
+            val2 = 1 - val2;
           } else {
             const cps2 = crossProductSign2(prev, curr, pt32);
             if (cps2 === 0)
               return PointInPolygonResult2.IsOn;
             if (cps2 < 0 === isAbove)
-              val = 1 - val;
+              val2 = 1 - val2;
           }
           isAbove = !isAbove;
           i++;
         }
         if (isAbove === startingAbove) {
-          return val === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
+          return val2 === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
         }
         if (i === len3)
           i = 0;
@@ -29580,8 +29580,8 @@ var require_pcb_tools = __commonJS({
         if (cps === 0)
           return PointInPolygonResult2.IsOn;
         if (cps < 0 === isAbove)
-          val = 1 - val;
-        return val === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
+          val2 = 1 - val2;
+        return val2 === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
       }
       function path2ContainsPath12(path1, path2) {
         let pip3 = PointInPolygonResult2.IsOn;
@@ -29854,19 +29854,19 @@ var require_pcb_tools = __commonJS({
         // Hole-sift: lift the value once, shift parents/children, then place.
         // Avoids temporary array allocation from destructuring swap on every step.
         siftUp(index) {
-          const val = this.data[index];
+          const val2 = this.data[index];
           while (index > 0) {
             const parent = index - 1 >> 1;
-            if (this.data[parent] >= val)
+            if (this.data[parent] >= val2)
               break;
             this.data[index] = this.data[parent];
             index = parent;
           }
-          this.data[index] = val;
+          this.data[index] = val2;
         }
         siftDown(index) {
           const length = this.data.length;
-          const val = this.data[index];
+          const val2 = this.data[index];
           while (true) {
             const left = (index << 1) + 1;
             if (left >= length)
@@ -29875,12 +29875,12 @@ var require_pcb_tools = __commonJS({
             let child22 = left;
             if (right < length && this.data[right] > this.data[left])
               child22 = right;
-            if (this.data[child22] <= val)
+            if (this.data[child22] <= val2)
               break;
             this.data[index] = this.data[child22];
             index = child22;
           }
-          this.data[index] = val;
+          this.data[index] = val2;
         }
       };
       var Vertex2 = class {
@@ -30280,8 +30280,8 @@ var require_pcb_tools = __commonJS({
           }
         }
         // Helper functions
-        static isOdd(val) {
-          return (val & 1) !== 0;
+        static isOdd(val2) {
+          return (val2 & 1) !== 0;
         }
         static isHotEdge(ae) {
           return ae.outrec != null;
@@ -31082,7 +31082,7 @@ var require_pcb_tools = __commonJS({
             return PointInPolygonResult2.IsOutside;
           let isAbove = op.pt.y < pt32.y;
           const startingAbove = isAbove;
-          let val = 0;
+          let val2 = 0;
           op2 = op.next;
           while (op2 !== op) {
             if (isAbove) {
@@ -31104,28 +31104,28 @@ var require_pcb_tools = __commonJS({
             }
             if (op2.pt.x <= pt32.x || op2.prev.pt.x <= pt32.x) {
               if (op2.prev.pt.x < pt32.x && op2.pt.x < pt32.x) {
-                val = 1 - val;
+                val2 = 1 - val2;
               } else {
                 const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt32);
                 if (d === 0)
                   return PointInPolygonResult2.IsOn;
                 if (d < 0 === isAbove)
-                  val = 1 - val;
+                  val2 = 1 - val2;
               }
             }
             isAbove = !isAbove;
             op2 = op2.next;
           }
           if (isAbove === startingAbove)
-            return val === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
+            return val2 === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
           {
             const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt32);
             if (d === 0)
               return PointInPolygonResult2.IsOn;
             if (d < 0 === isAbove)
-              val = 1 - val;
+              val2 = 1 - val2;
           }
-          return val === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
+          return val2 === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
         }
         getCleanPath(op) {
           const result = [];
@@ -32427,12 +32427,12 @@ var require_pcb_tools = __commonJS({
           let op2 = op;
           do {
             const p = op2.pt;
-            const q6 = op2.next.pt;
-            const cross4 = (q6.x - p.x) * (y - p.y) - (x - p.x) * (q6.y - p.y);
+            const q22 = op2.next.pt;
+            const cross4 = (q22.x - p.x) * (y - p.y) - (x - p.x) * (q22.y - p.y);
             if (p.y <= y) {
-              if (q6.y > y && cross4 > 0)
+              if (q22.y > y && cross4 > 0)
                 winding++;
-            } else if (q6.y <= y && cross4 < 0) {
+            } else if (q22.y <= y && cross4 < 0) {
               winding--;
             }
             op2 = op2.next;
@@ -33102,10 +33102,10 @@ var require_pcb_tools = __commonJS({
           }
         }
         doMiter(path2, j, k, cosA) {
-          const q6 = this.groupDelta / (cosA + 1);
+          const q22 = this.groupDelta / (cosA + 1);
           this.pathOut.push({
-            x: Math.round(path2[j].x + (this.normals[k].x + this.normals[j].x) * q6),
-            y: Math.round(path2[j].y + (this.normals[k].y + this.normals[j].y) * q6),
+            x: Math.round(path2[j].x + (this.normals[k].x + this.normals[j].x) * q22),
+            y: Math.round(path2[j].y + (this.normals[k].y + this.normals[j].y) * q22),
             z: path2[j].z || 0
           });
         }
@@ -33360,8 +33360,8 @@ var require_pcb_tools = __commonJS({
         static area(path2) {
           return InternalClipper2.area(path2);
         }
-        static sqr(val) {
-          return val * val;
+        static sqr(val2) {
+          return val2 * val2;
         }
         static ellipse(center2, radiusX, radiusY = 0, steps = 0) {
           if (radiusX <= 0)
@@ -33482,7 +33482,7 @@ var require_pcb_tools = __commonJS({
       var PRECISION3 = 6;
       var MAX_ERROR4 = 5e-3;
       var toPath3 = (pts) => pts.map((p) => ({ x: p[0], y: p[1] }));
-      var fromPath2 = (p) => p.map((q6) => [q6.x, q6.y]);
+      var fromPath2 = (p) => p.map((q22) => [q22.x, q22.y]);
       var toPaths2 = (polys) => polys.map(toPath3);
       var fromPaths2 = (ps2) => ps2.map(fromPath2).filter((p) => p.length >= 3);
       function union22(polys) {
@@ -33559,7 +33559,7 @@ var require_pcb_tools = __commonJS({
           if (o) o.holes.push(h3);
         }
         const iu8 = (v) => Math.round(v * 1e6);
-        return outers.map((o) => o.holes.length ? fractureSingle2([o.pts, ...o.holes].map((c) => c.map((q6) => [iu8(q6[0]), iu8(q6[1])]))) : o.pts).map((c, i) => outers[i].holes.length ? c.map((q6) => [q6[0] / 1e6, q6[1] / 1e6]) : c);
+        return outers.map((o) => o.holes.length ? fractureSingle2([o.pts, ...o.holes].map((c) => c.map((q22) => [iu8(q22[0]), iu8(q22[1])]))) : o.pts).map((c, i) => outers[i].holes.length ? c.map((q22) => [q22[0] / 1e6, q22[1] / 1e6]) : c);
       }
       function rescaleInt2(a, b, c) {
         const n22 = BigInt(a) * BigInt(b), d = BigInt(c), h3 = d / 2n;
@@ -33571,12 +33571,12 @@ var require_pcb_tools = __commonJS({
         const edges = [];
         const sorted2 = paths2.map((path2, i) => {
           let xMin = Infinity, yMin = Infinity, leftmost = -1;
-          path2.forEach((q6, j) => {
-            if (q6[0] < xMin) {
-              xMin = q6[0];
+          path2.forEach((q22, j) => {
+            if (q22[0] < xMin) {
+              xMin = q22[0];
               leftmost = j;
             }
-            if (q6[1] < yMin) yMin = q6[1];
+            if (q22[1] < yMin) yMin = q22[1];
           });
           return { index: i, leftmost, x: xMin, y: yMin, bridge: 0 };
         });
@@ -33633,11 +33633,11 @@ var require_pcb_tools = __commonJS({
       }
       function bbox2(p) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q6 of p) {
-          if (q6[0] < x0) x0 = q6[0];
-          if (q6[0] > x1) x1 = q6[0];
-          if (q6[1] < y0) y0 = q6[1];
-          if (q6[1] > y1) y1 = q6[1];
+        for (const q22 of p) {
+          if (q22[0] < x0) x0 = q22[0];
+          if (q22[0] > x1) x1 = q22[0];
+          if (q22[1] < y0) y0 = q22[1];
+          if (q22[1] > y1) y1 = q22[1];
         }
         return [x0, y0, x1, y1];
       }
@@ -33779,8 +33779,8 @@ var require_pcb_tools = __commonJS({
           corner(hx, -hy, 3 * Math.PI / 2);
         }
         return pts.map((p) => {
-          const q6 = rot3(p[0], p[1], deg3);
-          return [x + q6[0], y + q6[1]];
+          const q22 = rot3(p[0], p[1], deg3);
+          return [x + q22[0], y + q22[1]];
         });
       }
       function roundRectPoints2(x, y, w, h3, r, deg3) {
@@ -33797,8 +33797,8 @@ var require_pcb_tools = __commonJS({
           corner(hx, -hy, 3 * Math.PI / 2);
         }
         return pts.map((p) => {
-          const q6 = rot3(p[0], p[1], deg3);
-          return [x + q6[0], y + q6[1]];
+          const q22 = rot3(p[0], p[1], deg3);
+          return [x + q22[0], y + q22[1]];
         });
       }
       function primPolys2(p) {
@@ -33821,7 +33821,7 @@ var require_pcb_tools = __commonJS({
           case "roundrect":
             return p.w > 0 && p.h > 0 ? [roundRectPoints2(p.x, p.y, p.w, p.h, p.r, p.rot)] : [];
           case "poly":
-            return p.pts.length >= 3 ? [clockwise2(p.pts.map((q6) => [p.x + q6[0], p.y + q6[1]]))] : [];
+            return p.pts.length >= 3 ? [clockwise2(p.pts.map((q22) => [p.x + q22[0], p.y + q22[1]]))] : [];
           case "region":
             return p.pts.length >= 3 ? [clockwise2(p.pts)] : [];
           case "rpoly": {
@@ -33973,12 +33973,12 @@ var require_pcb_tools = __commonJS({
         }
       }
       var offs = new Uint16Array(16);
-      function tinf_build_tree(t, lengths2, off, num16) {
+      function tinf_build_tree(t, lengths2, off, num17) {
         var i, sum;
         for (i = 0; i < 16; ++i) {
           t.table[i] = 0;
         }
-        for (i = 0; i < num16; ++i) {
+        for (i = 0; i < num17; ++i) {
           t.table[lengths2[off + i]]++;
         }
         t.table[0] = 0;
@@ -33986,7 +33986,7 @@ var require_pcb_tools = __commonJS({
           offs[i] = sum;
           sum += t.table[i];
         }
-        for (i = 0; i < num16; ++i) {
+        for (i = 0; i < num17; ++i) {
           if (lengths2[off + i]) {
             t.trans[offs[lengths2[off + i]]++] = i;
           }
@@ -34001,18 +34001,18 @@ var require_pcb_tools = __commonJS({
         d.tag >>>= 1;
         return bit;
       }
-      function tinf_read_bits(d, num16, base22) {
-        if (!num16) {
+      function tinf_read_bits(d, num17, base22) {
+        if (!num17) {
           return base22;
         }
         while (d.bitcount < 24) {
           d.tag |= d.source[d.sourceIndex++] << d.bitcount;
           d.bitcount += 8;
         }
-        var val = d.tag & 65535 >>> 16 - num16;
-        d.tag >>>= num16;
-        d.bitcount -= num16;
-        return val + base22;
+        var val2 = d.tag & 65535 >>> 16 - num17;
+        d.tag >>>= num17;
+        d.bitcount -= num17;
+        return val2 + base22;
       }
       function tinf_decode_symbol(d, t) {
         while (d.bitcount < 24) {
@@ -34034,7 +34034,7 @@ var require_pcb_tools = __commonJS({
       }
       function tinf_decode_trees(d, lt, dt) {
         var hlit, hdist, hclen;
-        var i, num16, length;
+        var i, num17, length;
         hlit = tinf_read_bits(d, 5, 257);
         hdist = tinf_read_bits(d, 5, 1);
         hclen = tinf_read_bits(d, 4, 4);
@@ -34046,27 +34046,27 @@ var require_pcb_tools = __commonJS({
           lengths[clcidx[i]] = clen;
         }
         tinf_build_tree(code_tree, lengths, 0, 19);
-        for (num16 = 0; num16 < hlit + hdist; ) {
+        for (num17 = 0; num17 < hlit + hdist; ) {
           var sym = tinf_decode_symbol(d, code_tree);
           switch (sym) {
             case 16:
-              var prev = lengths[num16 - 1];
+              var prev = lengths[num17 - 1];
               for (length = tinf_read_bits(d, 2, 3); length; --length) {
-                lengths[num16++] = prev;
+                lengths[num17++] = prev;
               }
               break;
             case 17:
               for (length = tinf_read_bits(d, 3, 3); length; --length) {
-                lengths[num16++] = 0;
+                lengths[num17++] = 0;
               }
               break;
             case 18:
               for (length = tinf_read_bits(d, 7, 11); length; --length) {
-                lengths[num16++] = 0;
+                lengths[num17++] = 0;
               }
               break;
             default:
-              lengths[num16++] = sym;
+              lengths[num17++] = sym;
               break;
           }
         }
@@ -34797,8 +34797,8 @@ var require_pcb_tools = __commonJS({
         }
         result.push(64 | runLength - 1);
         for (var i = offset; i < pos2; ++i) {
-          var val = deltas[i];
-          result.push(val + 65536 >> 8 & 255, val + 256 & 255);
+          var val2 = deltas[i];
+          result.push(val2 + 65536 >> 8 & 255, val2 + 256 & 255);
         }
         return pos2;
       }
@@ -40630,10 +40630,10 @@ var require_pcb_tools = __commonJS({
         var imax = arr4.length - 1;
         while (imin <= imax) {
           var imid = imin + imax >>> 1;
-          var val = arr4[imid].tag;
-          if (val === tag) {
+          var val2 = arr4[imid].tag;
+          if (val2 === tag) {
             return imid;
-          } else if (val < tag) {
+          } else if (val2 < tag) {
             imin = imid + 1;
           } else {
             imax = imid - 1;
@@ -40646,10 +40646,10 @@ var require_pcb_tools = __commonJS({
         var imax = arr4.length - 1;
         while (imin <= imax) {
           var imid = imin + imax >>> 1;
-          var val = arr4[imid];
-          if (val === value) {
+          var val2 = arr4[imid];
+          if (val2 === value) {
             return imid;
-          } else if (val < value) {
+          } else if (val2 < value) {
             imin = imid + 1;
           } else {
             imax = imid - 1;
@@ -46726,13 +46726,13 @@ var require_pcb_tools = __commonJS({
                 shift2.y = inV.x + out2.x;
                 if (orientation === "truetype") shift2.x = -shift2.x;
                 else shift2.y = -shift2.y;
-                let q6 = mulFix2(out2.x, inV.y) - mulFix2(out2.y, inV.x);
-                if (orientation === "truetype") q6 = -q6;
+                let q22 = mulFix2(out2.x, inV.y) - mulFix2(out2.y, inV.x);
+                if (orientation === "truetype") q22 = -q22;
                 const l = Math.min(lIn, lOut);
-                if (mulFix2(xstrength, q6) <= mulFix2(l, d)) shift2.x = mulDiv2(shift2.x, xstrength, d);
-                else shift2.x = mulDiv2(shift2.x, l, q6);
-                if (mulFix2(ystrength, q6) <= mulFix2(l, d)) shift2.y = mulDiv2(shift2.y, ystrength, d);
-                else shift2.y = mulDiv2(shift2.y, l, q6);
+                if (mulFix2(xstrength, q22) <= mulFix2(l, d)) shift2.x = mulDiv2(shift2.x, xstrength, d);
+                else shift2.x = mulDiv2(shift2.x, l, q22);
+                if (mulFix2(ystrength, q22) <= mulFix2(l, d)) shift2.y = mulDiv2(shift2.y, ystrength, d);
+                else shift2.y = mulDiv2(shift2.y, l, q22);
               }
               for (; i !== j; i = i < last3 ? i + 1 : first2) {
                 P7.x[i] += xstrength + shift2.x;
@@ -46966,8 +46966,8 @@ var require_pcb_tools = __commonJS({
           const wNm = Math.round(l.width * NM4), ox = (b.h === "center" ? -Math.trunc(wNm / 2) : b.h === "right" ? -wNm : 0) / NM4, y0 = oy + i * interline;
           for (const k of l.contours) flat.push(k.map(([px, py]) => P7(ox + px, y0 + py)));
           for (const [x1, y1, x2, y2] of l.bars) {
-            const p = P7(ox + x1, y0 + y1), q6 = P7(ox + x2, y0 + y2);
-            bars3.push([p[0], p[1], q6[0], q6[1]]);
+            const p = P7(ox + x1, y0 + y1), q22 = P7(ox + x2, y0 + y2);
+            bars3.push([p[0], p[1], q22[0], q22[1]]);
           }
         });
         if (!flat.length && !bars3.length) return { polys: [], bars: bars3 };
@@ -47040,8 +47040,8 @@ var require_pcb_tools = __commonJS({
         }
         if (!polys.length) return null;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const poly of polys) for (const q6 of poly) {
-          const [lx, ly] = rot3(q6[0] - oc.x, q6[1] - oc.y, -oc.rot);
+        for (const poly of polys) for (const q22 of poly) {
+          const [lx, ly] = rot3(q22[0] - oc.x, q22[1] - oc.y, -oc.rot);
           if (lx < x0) x0 = lx;
           if (ly < y0) y0 = ly;
           if (lx > x1) x1 = lx;
@@ -47074,8 +47074,8 @@ var require_pcb_tools = __commonJS({
       }
       function knockoutBox2(pts, x, y, deg3, margin) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q6 of pts) {
-          const [lx, ly] = rot3(q6[0] - x, q6[1] - y, -deg3);
+        for (const q22 of pts) {
+          const [lx, ly] = rot3(q22[0] - x, q22[1] - y, -deg3);
           if (lx < x0) x0 = lx;
           if (ly < y0) y0 = ly;
           if (lx > x1) x1 = lx;
@@ -47173,9 +47173,9 @@ var require_pcb_tools = __commonJS({
             continue;
           }
           for (let i = 0; i + 3 < st2.length; i += 2) {
-            const p = P7(st2[i], st2[i + 1]), q6 = P7(st2[i + 2], st2[i + 3]);
-            ends.push(p, q6);
-            segs2.push({ k: "seg", x1: p[0], y1: p[1], x2: q6[0], y2: q6[1], w: pen, clear });
+            const p = P7(st2[i], st2[i + 1]), q22 = P7(st2[i + 2], st2[i + 3]);
+            ends.push(p, q22);
+            segs2.push({ k: "seg", x1: p[0], y1: p[1], x2: q22[0], y2: q22[1], w: pen, clear });
           }
         }
         for (const p of segs2) strokeTextOf2.set(p, g2);
@@ -47193,7 +47193,7 @@ var require_pcb_tools = __commonJS({
         if (!out2.length) return [];
         if (g2.knockout) {
           const polys = [];
-          for (const p of out2) for (const q6 of primPolys2(p)) polys.push(q6);
+          for (const p of out2) for (const q22 of primPolys2(p)) polys.push(q22);
           return polys;
         }
         const pts = [];
@@ -47202,7 +47202,7 @@ var require_pcb_tools = __commonJS({
           if (p.k === "seg") {
             pts.push([p.x1, p.y1], [p.x2, p.y2]);
             pen = Math.max(pen, p.w);
-          } else if (p.k === "region") for (const q6 of p.pts) pts.push(q6);
+          } else if (p.k === "region") for (const q22 of p.pts) pts.push(q22);
         }
         if (!pts.length) return [];
         const oc = g2.face ? g2.outline || g2.block : void 0;
@@ -47474,9 +47474,9 @@ var require_pcb_tools = __commonJS({
         for (const p of prims) {
           if (p.clear) continue;
           if (p.k === "seg") out2.push([p.x1, p.y1], [p.x2, p.y2]);
-          else if (p.k === "arc") for (const q6 of arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 5e-3)) out2.push(q6);
-          else if (p.k === "region") for (const q6 of p.pts) out2.push(q6);
-          else if (p.k === "poly") for (const q6 of p.pts) out2.push([p.x + q6[0], p.y + q6[1]]);
+          else if (p.k === "arc") for (const q22 of arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 5e-3)) out2.push(q22);
+          else if (p.k === "region") for (const q22 of p.pts) out2.push(q22);
+          else if (p.k === "poly") for (const q22 of p.pts) out2.push([p.x + q22[0], p.y + q22[1]]);
           else if (p.k !== "td") out2.push([p.x, p.y]);
         }
         return out2;
@@ -47497,12 +47497,12 @@ var require_pcb_tools = __commonJS({
             }
           }
           pts = [];
-          for (const p of prims) for (const poly of primPolys2(p)) for (const q6 of poly) pts.push(q6);
+          for (const p of prims) for (const poly of primPolys2(p)) for (const q22 of poly) pts.push(q22);
         }
         if (!pts.length) return;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q6 of pts) {
-          const [lx, ly] = rot3(q6[0] - fp.x, q6[1] - fp.y, -fp.rot);
+        for (const q22 of pts) {
+          const [lx, ly] = rot3(q22[0] - fp.x, q22[1] - fp.y, -fp.rot);
           if (lx < x0) x0 = lx;
           if (ly < y0) y0 = ly;
           if (lx > x1) x1 = lx;
@@ -47570,11 +47570,11 @@ var require_pcb_tools = __commonJS({
         const text32 = pad22.number;
         if (!text32 || !shape22.length) return;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const p of shape22) for (const poly of primPolys2(p)) for (const q6 of poly) {
-          x0 = Math.min(x0, q6[0]);
-          y0 = Math.min(y0, q6[1]);
-          x1 = Math.max(x1, q6[0]);
-          y1 = Math.max(y1, q6[1]);
+        for (const p of shape22) for (const poly of primPolys2(p)) for (const q22 of poly) {
+          x0 = Math.min(x0, q22[0]);
+          y0 = Math.min(y0, q22[1]);
+          x1 = Math.max(x1, q22[0]);
+          y1 = Math.max(y1, q22[1]);
         }
         if (!(x1 > x0)) return;
         let w = x1 - x0, h3 = y1 - y0;
@@ -47604,8 +47604,8 @@ var require_pcb_tools = __commonJS({
           return [cx + lx * c - ly * sn, cy + lx * sn + ly * c];
         };
         for (const st2 of line4.strokes) for (let i = 0; i + 3 < st2.length; i += 2) {
-          const p = P7(st2[i], st2[i + 1]), q6 = P7(st2[i + 2], st2[i + 3]);
-          out2.push({ k: "seg", x1: p[0], y1: p[1], x2: q6[0], y2: q6[1], w: pen });
+          const p = P7(st2[i], st2[i + 1]), q22 = P7(st2[i + 2], st2[i + 3]);
+          out2.push({ k: "seg", x1: p[0], y1: p[1], x2: q22[0], y2: q22[1], w: pen });
         }
       }
       function plotLayer2(m, layer4, opt, log3, conn) {
@@ -47761,7 +47761,7 @@ var require_pcb_tools = __commonJS({
       }
       function firstEdgeConflict(P7, Q2, clr) {
         const segs2 = [];
-        for (const q6 of Q2) for (let j = 0; j < q6.length; j++) segs2.push([q6[j], q6[(j + 1) % q6.length]]);
+        for (const q22 of Q2) for (let j = 0; j < q22.length; j++) segs2.push([q22[j], q22[(j + 1) % q22.length]]);
         const cell = Math.max(clr * 2, 0.5), grid2 = /* @__PURE__ */ new Map(), big2 = [];
         segs2.forEach(([c, e], j) => {
           const x0 = Math.floor((Math.min(c[0], e[0]) - clr) / cell), x1 = Math.floor((Math.max(c[0], e[0]) + clr) / cell), y0 = Math.floor((Math.min(c[1], e[1]) - clr) / cell), y1 = Math.floor((Math.max(c[1], e[1]) + clr) / cell);
@@ -47880,16 +47880,16 @@ var require_pcb_tools = __commonJS({
           const segs2 = shapeSegs(s1);
           if (b === "seg" || b === "path") {
             let d3 = Infinity;
-            for (const [p, q6] of segs2) for (const [c, e] of shapeSegs(s2)) {
-              d3 = Math.min(d3, segSegDist(p, q6, c, e));
+            for (const [p, q22] of segs2) for (const [c, e] of shapeSegs(s2)) {
+              d3 = Math.min(d3, segSegDist(p, q22, c, e));
               if (d3 === 0) return 0;
             }
             return d3;
           }
           const P7 = b === "rect" ? rectCore(s2) : s2.pts;
           let d = Infinity;
-          for (const [p, q6] of segs2) {
-            d = Math.min(d, polySegDist(P7, p, q6));
+          for (const [p, q22] of segs2) {
+            d = Math.min(d, polySegDist(P7, p, q22));
             if (d === 0) return 0;
           }
           return d;
@@ -47906,9 +47906,9 @@ var require_pcb_tools = __commonJS({
       }
       function segNearestToSeg(a, b, c, d) {
         if (segsIntersect22(a, b, c, d)) {
-          const r = [b[0] - a[0], b[1] - a[1]], q6 = [d[0] - c[0], d[1] - c[1]], den = r[0] * q6[1] - r[1] * q6[0];
+          const r = [b[0] - a[0], b[1] - a[1]], q22 = [d[0] - c[0], d[1] - c[1]], den = r[0] * q22[1] - r[1] * q22[0];
           if (Math.abs(den) > 1e-15) {
-            const t = ((c[0] - a[0]) * q6[1] - (c[1] - a[1]) * q6[0]) / den;
+            const t = ((c[0] - a[0]) * q22[1] - (c[1] - a[1]) * q22[0]) / den;
             return { p: [a[0] + t * r[0], a[1] + t * r[1]], d2: 0 };
           }
           for (const p of [a, b, c, d]) if (dPS(p, a, b) < 1e-9 && dPS(p, c, d) < 1e-9) return { p: p.slice(), d2: 0 };
@@ -47934,18 +47934,18 @@ var require_pcb_tools = __commonJS({
             const p2 = segNearestToSeg(a, b, c, d).p;
             return [p2, p2];
           }
-          for (const [p2, q22] of [[a, nearestOnSeg(a, c, d)], [b, nearestOnSeg(b, c, d)], [nearestOnSeg(c, a, b), c], [nearestOnSeg(d, a, b), d]]) {
-            const dd = Math.hypot(q22[0] - p2[0], q22[1] - p2[1]);
+          for (const [p2, q32] of [[a, nearestOnSeg(a, c, d)], [b, nearestOnSeg(b, c, d)], [nearestOnSeg(c, a, b), c], [nearestOnSeg(d, a, b), d]]) {
+            const dd = Math.hypot(q32[0] - p2[0], q32[1] - p2[1]);
             if (dd < bd) {
               bd = dd;
-              best = [p2, q22];
+              best = [p2, q32];
             }
           }
         }
-        const [p, q6] = best, L = Math.hypot(q6[0] - p[0], q6[1] - p[1]);
-        if (!(L > 0)) return [p.slice(), q6.slice()];
-        const r1 = shapeOffset(s1), r222 = shapeOffset(s2), ux = (q6[0] - p[0]) / L, uy = (q6[1] - p[1]) / L;
-        return [[p[0] + ux * r1, p[1] + uy * r1], [q6[0] - ux * r222, q6[1] - uy * r222]];
+        const [p, q22] = best, L = Math.hypot(q22[0] - p[0], q22[1] - p[1]);
+        if (!(L > 0)) return [p.slice(), q22.slice()];
+        const r1 = shapeOffset(s1), r222 = shapeOffset(s2), ux = (q22[0] - p[0]) / L, uy = (q22[1] - p[1]) / L;
+        return [[p[0] + ux * r1, p[1] + uy * r1], [q22[0] - ux * r222, q22[1] - uy * r222]];
       }
       function collisionPoint(s1, s2) {
         if (s1.t === "circle" && s2.t === "circle") return [(s1.x + s2.x) / 2, (s1.y + s2.y) / 2];
@@ -47965,8 +47965,8 @@ var require_pcb_tools = __commonJS({
               if (!(l > 0) || dPS(c, a, b) > 1e-9) continue;
               const ux = dx / l, uy = dy / l;
               for (const k of [-1, 1]) {
-                const q6 = [c[0] + k * s1.r * ux, c[1] + k * s1.r * uy];
-                if (dPS(q6, a, b) < 1e-9) return q6;
+                const q22 = [c[0] + k * s1.r * ux, c[1] + k * s1.r * uy];
+                if (dPS(q22, a, b) < 1e-9) return q22;
               }
             }
           }
@@ -48071,15 +48071,15 @@ var require_pcb_tools = __commonJS({
             local = [[-hx - dy, hy + dx], [hx + dy, hy - dx], [hx - dy, -hy + dx], [-hx + dy, -hy - dx]];
           } else if (sh.shape === "custom") {
             let best = 0;
-            for (const q6 of union22(customPolys2(sh))) {
+            for (const q22 of union22(customPolys2(sh))) {
               let a = 0;
-              for (let i = 0; i < q6.length; i++) {
-                const u = q6[i], v = q6[(i + 1) % q6.length];
+              for (let i = 0; i < q22.length; i++) {
+                const u = q22[i], v = q22[(i + 1) % q22.length];
                 a += u[0] * v[1] - v[0] * u[1];
               }
               if (Math.abs(a) > best) {
                 best = Math.abs(a);
-                local = q6;
+                local = q22;
               }
             }
           }
@@ -48139,7 +48139,7 @@ var require_pcb_tools = __commonJS({
               const l = cells2.get(key3(x, y));
               if (l) for (const i of l) hit5.add(i);
             }
-            return [...hit5].sort((p, q6) => p - q6).filter((i) => boxesTouch(boxes[i], b, slop)).map((i) => items[i]);
+            return [...hit5].sort((p, q22) => p - q22).filter((i) => boxesTouch(boxes[i], b, slop)).map((i) => items[i]);
           }
         };
       }
@@ -48237,8 +48237,8 @@ var require_pcb_tools = __commonJS({
           if (inSweep3) return Math.abs(Math.hypot(p[0] - arc.x, p[1] - arc.y) - arc.r) <= hw;
           return Math.min(Math.hypot(p[0] - a[0], p[1] - a[1]), Math.hypot(p[0] - b[0], p[1] - b[1])) <= hw;
         }
-        const q6 = nearestOnSeg(p, a, b);
-        return Math.hypot(p[0] - q6[0], p[1] - q6[1]) <= hw;
+        const q22 = nearestOnSeg(p, a, b);
+        return Math.hypot(p[0] - q22[0], p[1] - q22[1]) <= hw;
       }
       function connectedRun(doc2, seedIds) {
         const copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
@@ -48249,7 +48249,7 @@ var require_pcb_tools = __commonJS({
           const layers = it.kind === "via" ? viaLayers(it.node, copper) : /* @__PURE__ */ new Set([layerOf2(it.node)]);
           const sz = it.kind === "via" ? K21.kid(it.node, "size") : null, r = it.kind === "via" ? (sz ? K21.num(sz[1], 0.8) : 0.8) / 2 : widthOf3(it.node, 0.25) / 2;
           const P7 = it.kind === "arc" && pt4(it.node, "mid") ? e.concat([pt4(it.node, "mid")]) : e;
-          const box3 = it.bbox && it.kind === "arc" ? [it.bbox[0] - r, it.bbox[1] - r, it.bbox[2] + r, it.bbox[3] + r] : [Math.min(...P7.map((q22) => q22[0])) - r, Math.min(...P7.map((q22) => q22[1])) - r, Math.max(...P7.map((q22) => q22[0])) + r, Math.max(...P7.map((q22) => q22[1])) + r];
+          const box3 = it.bbox && it.kind === "arc" ? [it.bbox[0] - r, it.bbox[1] - r, it.bbox[2] + r, it.bbox[3] + r] : [Math.min(...P7.map((q32) => q32[0])) - r, Math.min(...P7.map((q32) => q32[1])) - r, Math.max(...P7.map((q32) => q32[0])) + r, Math.max(...P7.map((q32) => q32[1])) + r];
           byId2.set(it.id, items.length);
           items.push({ it, ends: e, layers, net: ((r46) => r46.name || String(r46.code))(netOf3(it.node)), box: box3 });
         }
@@ -48264,21 +48264,21 @@ var require_pcb_tools = __commonJS({
           if (A.box[0] > B3.box[2] + 1e-6 || B3.box[0] > A.box[2] + 1e-6 || A.box[1] > B3.box[3] + 1e-6 || B3.box[1] > A.box[3] + 1e-6) return false;
           return A.ends.some((p) => onCopper(B3.it, p)) || B3.ends.some((p) => onCopper(A.it, p));
         };
-        const out2 = /* @__PURE__ */ new Set(), q6 = [];
+        const out2 = /* @__PURE__ */ new Set(), q22 = [];
         for (const id of seedIds) {
           const i = byId2.get(id);
           if (i !== void 0 && !out2.has(id)) {
             out2.add(id);
-            q6.push(i);
+            q22.push(i);
           }
         }
-        while (q6.length) {
-          const A = items[q6.pop()];
+        while (q22.length) {
+          const A = items[q22.pop()];
           for (let j = 0; j < items.length; j++) {
             const B3 = items[j];
             if (out2.has(B3.it.id) || !touch2(A, B3)) continue;
             out2.add(B3.it.id);
-            q6.push(j);
+            q22.push(j);
           }
         }
         return out2;
@@ -48552,9 +48552,9 @@ var require_pcb_tools = __commonJS({
           if (!(l2 > 0)) continue;
           const k = ((x - a[0]) * dx + (y - a[1]) * dy) / l2;
           if (k <= 0 || k >= 1) continue;
-          const q6 = rp([a[0] + k * dx, a[1] + k * dy]);
-          const inside5 = Math.hypot(q6[0] - x, q6[1] - y) <= widthOf3(it.node, 0.25) / 2;
-          take(q6[0], q6[1], netOf3(it.node), "trackMid", inside5, { id: it.id });
+          const q22 = rp([a[0] + k * dx, a[1] + k * dy]);
+          const inside5 = Math.hypot(q22[0] - x, q22[1] - y) <= widthOf3(it.node, 0.25) / 2;
+          take(q22[0], q22[1], netOf3(it.node), "trackMid", inside5, { id: it.id });
         }
         return best;
       }
@@ -48670,16 +48670,16 @@ var require_pcb_tools = __commonJS({
           best = B3;
           bd = dB;
         }
-        for (const q22 of cands) {
-          const d = Math.hypot(q22[0] - n22[0], q22[1] - n22[1]);
+        for (const q32 of cands) {
+          const d = Math.hypot(q32[0] - n22[0], q32[1] - n22[1]);
           if (d < bd) {
             bd = d;
-            best = q22;
+            best = q32;
             end = false;
           }
         }
-        const q6 = rp(best);
-        return { x: q6[0], y: q6[1], net: c.net, kind: end || (Math.hypot(q6[0] - A[0], q6[1] - A[1]) < 1e-9 || Math.hypot(q6[0] - B3[0], q6[1] - B3[1]) < 1e-9) ? "track" : "trackMid", id: c.id, onLayer: onLayer4 };
+        const q22 = rp(best);
+        return { x: q22[0], y: q22[1], net: c.net, kind: end || (Math.hypot(q22[0] - A[0], q22[1] - A[1]) < 1e-9 || Math.hypot(q22[0] - B3[0], q22[1] - B3[1]) < 1e-9) ? "track" : "trackMid", id: c.id, onLayer: onLayer4 };
       }
       var ANGLED = (c) => isList13(c) && (c[0] === "pad" || c[0] === "property" || c[0] === "fp_text") && !!K21.kid(c, "at");
       function setAngle(c, a) {
@@ -48855,10 +48855,10 @@ var require_pcb_tools = __commonJS({
           for (const z22 of K21.kids(node2, "zone")) for (const poly of [z22, ...K21.kids(z22, "polygon"), ...K21.kids(z22, "filled_polygon")]) {
             const p = K21.kid(poly, "pts");
             if (p) {
-              for (const q6 of p.slice(1)) if (isList13(q6) && q6[0] === "xy") {
-                const [x, y] = fn(K21.num(q6[1]), K21.num(q6[2]));
-                q6[1] = r66(x);
-                q6[2] = r66(y);
+              for (const q22 of p.slice(1)) if (isList13(q22) && q22[0] === "xy") {
+                const [x, y] = fn(K21.num(q22[1]), K21.num(q22[2]));
+                q22[1] = r66(x);
+                q22[2] = r66(y);
               }
             }
           }
@@ -49587,7 +49587,7 @@ var require_pcb_tools = __commonJS({
         const isLocked32 = (id) => !!(opts2 && opts2.locked && opts2.locked.has(id));
         const items = all2.filter((it) => !isLocked32(it.id)), locked = all2.filter((it) => isLocked32(it.id));
         if (!items.length) return [];
-        const byEdge = (p, q6) => A.sort(p.bbox) - A.sort(q6.bbox);
+        const byEdge = (p, q22) => A.sort(p.bbox) - A.sort(q22.bbox);
         items.sort(byEdge);
         locked.sort(byEdge);
         const underOf = (list) => cursor ? list.find((it) => cursor[0] >= it.bbox[0] && cursor[0] <= it.bbox[2] && cursor[1] >= it.bbox[1] && cursor[1] <= it.bbox[3]) : void 0;
@@ -49625,7 +49625,7 @@ var require_pcb_tools = __commonJS({
         if (items.length < 3) return [];
         const x = axis === "x";
         const lo = (b) => x ? b[0] : b[1], hi = (b) => x ? b[2] : b[3], mid2 = (b) => (lo(b) + hi(b)) / 2;
-        items.sort((p, q6) => byCenters ? mid2(p.bbox) - mid2(q6.bbox) : lo(p.bbox) - lo(q6.bbox));
+        items.sort((p, q22) => byCenters ? mid2(p.bbox) - mid2(q22.bbox) : lo(p.bbox) - lo(q22.bbox));
         const d = byCenters ? distributeDeltasPoints(items.map((it) => mid2(it.bbox))) : distributeDeltasGaps(items.map((it) => [lo(it.bbox), hi(it.bbox)]));
         const out2 = [];
         items.forEach((it, i) => {
@@ -49989,7 +49989,7 @@ var require_pcb_tools = __commonJS({
         const ba = a.bbox, bb = b.bbox;
         const inBox32 = (p, bx) => p[0] >= bx[0] - EPS2 && p[0] <= bx[2] + EPS2 && p[1] >= bx[1] - EPS2 && p[1] <= bx[3] + EPS2;
         for (const p of P7) if (inBox32(p, bb) && pointInPoly4(Q2, p[0], p[1])) return true;
-        for (const q6 of Q2) if (inBox32(q6, ba) && pointInPoly4(P7, q6[0], q6[1])) return true;
+        for (const q22 of Q2) if (inBox32(q22, ba) && pointInPoly4(P7, q22[0], q22[1])) return true;
         return false;
       }
       function clusterRoots(conds) {
@@ -50117,9 +50117,9 @@ var require_pcb_tools = __commonJS({
       }
       function closestOutlinePoints(a, b) {
         let bd = Infinity, best = null;
-        const scan = (p, q6, swap) => {
-          for (const v of p) for (let i = 0, k = q6.length - 1; i < q6.length; k = i++) {
-            const s0 = q6[k], s1 = q6[i], dx = s1[0] - s0[0], dy = s1[1] - s0[1], l = dx * dx + dy * dy;
+        const scan = (p, q22, swap) => {
+          for (const v of p) for (let i = 0, k = q22.length - 1; i < q22.length; k = i++) {
+            const s0 = q22[k], s1 = q22[i], dx = s1[0] - s0[0], dy = s1[1] - s0[1], l = dx * dx + dy * dy;
             const t = l ? Math.max(0, Math.min(1, ((v[0] - s0[0]) * dx + (v[1] - s0[1]) * dy) / l)) : 0;
             const c = [s0[0] + t * dx, s0[1] + t * dy], d = (v[0] - c[0]) ** 2 + (v[1] - c[1]) ** 2;
             if (d < bd) {
@@ -50472,9 +50472,9 @@ var require_pcb_tools = __commonJS({
       var hasActiveConstruction = () => !!CM.persistent || CM.temporary.length > 0;
       var REF_ONLY = [];
       function setReferenceOnlyPoints(p) {
-        REF_ONLY = p.map((q6) => [q6[0], q6[1]]);
+        REF_ONLY = p.map((q22) => [q22[0], q22[1]]);
       }
-      var isReferenceOnly = (p) => REF_ONLY.some((q6) => Math.abs(q6[0] - p[0]) < 1e-9 && Math.abs(q6[1] - p[1]) < 1e-9);
+      var isReferenceOnly = (p) => REF_ONLY.some((q22) => Math.abs(q22[0] - p[0]) < 1e-9 && Math.abs(q22[1] - p[1]) < 1e-9);
       var BRACKETS = [];
       function setDimensionBrackets(b) {
         const same5 = b.length === BRACKETS.length && b.every((s2, i) => s2[0][0] === BRACKETS[i][0][0] && s2[0][1] === BRACKETS[i][0][1] && s2[1][0] === BRACKETS[i][1][0] && s2[1][1] === BRACKETS[i][1][1]);
@@ -50528,14 +50528,14 @@ var require_pcb_tools = __commonJS({
       }
       function itemShapes(it) {
         if (/^gr_(line|rect|circle|arc)$/.test(it.kind)) {
-          const s2 = shapeOf(it.kind, it.node, (q6) => q6);
+          const s2 = shapeOf(it.kind, it.node, (q22) => q22);
           return s2 ? [{ key: it.id, shape: s2, layer: it.layer || "" }] : [];
         }
         if (it.kind !== "footprint") return [];
         const [fx, fy, fa] = K42.atOf(it.node);
         const R22 = rotator22(fa);
-        const tf2 = (q6) => {
-          const [x, y] = R22(q6[0], q6[1]);
+        const tf2 = (q22) => {
+          const [x, y] = R22(q22[0], q22[1]);
           return [fx + x, fy + y];
         };
         const out2 = [];
@@ -50603,7 +50603,7 @@ var require_pcb_tools = __commonJS({
           const x0 = Math.min(s2.start[0], s2.end[0]), x1 = Math.max(s2.start[0], s2.end[0]), y0 = Math.min(s2.start[1], s2.end[1]), y1 = Math.max(s2.start[1], s2.end[1]);
           if (s2.filled && p[0] >= x0 - tol && p[0] <= x1 + tol && p[1] >= y0 - tol && p[1] <= y1 + tol) return true;
           const P7 = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-          return P7.some((q6, i) => segDist4(p, q6, P7[(i + 1) % 4]) <= tol);
+          return P7.some((q22, i) => segDist4(p, q22, P7[(i + 1) % 4]) <= tol);
         }
         return false;
       }
@@ -50643,9 +50643,9 @@ var require_pcb_tools = __commonJS({
         for (const d of dirs) {
           const n22 = normalizeDirection(d);
           if (!n22[0] && !n22[1]) continue;
-          if (!u.some((q6) => q6[0] === n22[0] && q6[1] === n22[1])) u.push(n22);
+          if (!u.some((q22) => q22[0] === n22[0] && q22[1] === n22[1])) u.push(n22);
         }
-        if (u.length === SL.dirs.length && u.every((q6, i) => q6[0] === SL.dirs[i][0] && q6[1] === SL.dirs[i][1])) return;
+        if (u.length === SL.dirs.length && u.every((q22, i) => q22[0] === SL.dirs[i][0] && q22[1] === SL.dirs[i][1])) return;
         SL.dirs = u;
         SL.active = null;
         if (SL.origin && SL.end && findDirectionIndex(SL.dirs, [SL.end[0] - SL.origin[0], SL.end[1] - SL.origin[1]]) === null) SL.end = null;
@@ -50713,8 +50713,8 @@ var require_pcb_tools = __commonJS({
         const n22 = a * b;
         const neg = n22 < 0n !== c < 0n;
         const an = n22 < 0n ? -n22 : n22, ac = c < 0n ? -c : c;
-        const q6 = (an + ac / 2n) / ac;
-        return Number(neg ? -q6 : q6);
+        const q22 = (an + ac / 2n) / ac;
+        return Number(neg ? -q22 : q22);
       }
       function segSqDist(a, b, p) {
         const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -50847,9 +50847,9 @@ var require_pcb_tools = __commonJS({
       function circleCircle(A, B3) {
         const v = sub4(B3.c, A.c), d = Math.trunc(Math.hypot(v[0], v[1])), r1 = A.r, r222 = B3.r;
         if (d > r1 + r222 || d < Math.abs(r1 - r222) || d === 0) return [];
-        const x = Math.trunc((d * d + r1 * r1 - r222 * r222) / (2 * d)), q6 = r1 * r1 - x * x;
-        if (q6 < 0) return [];
-        const y = Math.round(Math.sqrt(q6)), rot32 = angleOf2(v);
+        const x = Math.trunc((d * d + r1 * r1 - r222 * r222) / (2 * d)), q22 = r1 * r1 - x * x;
+        if (q22 < 0) return [];
+        const y = Math.round(Math.sqrt(q22)), rot32 = angleOf2(v);
         const out2 = [];
         const put22 = (yy) => {
           const p = rotateAbout2([x, yy], [0, 0], -rot32);
@@ -51252,11 +51252,11 @@ var require_pcb_tools = __commonJS({
         if (s2.kind === "arc") {
           const a = shapeArc(s2);
           for (const deg3 of [0, 90, 180, 270]) {
-            const q6 = [Math.round(a.c[0] + a.r * Math.cos(deg3 * Math.PI / 180)), Math.round(a.c[1] + a.r * Math.sin(deg3 * Math.PI / 180))];
-            if (sliceContains(a, q6)) pts.push(q6);
+            const q22 = [Math.round(a.c[0] + a.r * Math.cos(deg3 * Math.PI / 180)), Math.round(a.c[1] + a.r * Math.sin(deg3 * Math.PI / 180))];
+            if (sliceContains(a, q22)) pts.push(q22);
           }
         }
-        return [[Math.min(...pts.map((q6) => q6[0])), Math.min(...pts.map((q6) => q6[1]))], [Math.max(...pts.map((q6) => q6[0])), Math.max(...pts.map((q6) => q6[1]))]];
+        return [[Math.min(...pts.map((q22) => q22[0])), Math.min(...pts.map((q22) => q22[1]))], [Math.max(...pts.map((q22) => q22[0])), Math.max(...pts.map((q22) => q22[1]))]];
       }
       var GEOM_KEYS = /* @__PURE__ */ new Set(["start", "mid", "end", "center", "fill"]);
       function applyGeometryNode(node2, g2) {
@@ -51474,8 +51474,8 @@ var require_pcb_tools = __commonJS({
       }
       function crossZExact(aX, aY, bX, bY) {
         const p = aY * bX, e = twoProdErr(aY, bX, p);
-        const q6 = aX * bY, f52 = twoProdErr(aX, bY, q6);
-        const s1 = q6 - p, bb = s1 - q6, t1 = q6 - (s1 - bb) + (-p - bb);
+        const q22 = aX * bY, f52 = twoProdErr(aX, bY, q22);
+        const s1 = q22 - p, bb = s1 - q22, t1 = q22 - (s1 - bb) + (-p - bb);
         return s1 + (t1 + f52) - e;
       }
       var IU_LIMIT = 2147483646;
@@ -51808,8 +51808,8 @@ var require_pcb_tools = __commonJS({
         const ax = BigInt(Math.abs(x)), ay = BigInt(Math.abs(y)), n22 = ax * ax + ay * ay, f52 = isqrtBig(n22);
         return Number(f52 + (n22 - f52 * f52 > f52 ? 1n : 0n));
       }
-      function rescaleBig(num16, val, den) {
-        const n22 = num16 * val;
+      function rescaleBig(num17, val2, den) {
+        const n22 = num17 * val2;
         return n22 < 0n !== den < 0n ? (n22 - den / 2n) / den : (n22 + den / 2n) / den;
       }
       function segNearest(a, b, p) {
@@ -51937,14 +51937,14 @@ var require_pcb_tools = __commonJS({
           let v = vsubA(p, c);
           if (v[0] === 0 && v[1] === 0) v = [1, 0];
           const rv = resizeI(v, R22);
-          let q6 = [rv[0] + c[0], rv[1] + c[1]];
+          let q22 = [rv[0] + c[0], rv[1] + c[1]];
           const sq2 = (u, w) => (u[0] - w[0]) ** 2 + (u[1] - w[1]) ** 2;
-          if (sq2(q6, sh.start) <= 8) q6 = sh.start.slice();
-          else if (sq2(q6, sh.end) <= 8) q6 = sh.end.slice();
-          else if (!arcContainsAngle(a, Math.atan2(q6[1] - c[1], q6[0] - c[0]))) q6 = sq2(p, sh.start) <= sq2(p, sh.end) ? sh.start.slice() : sh.end.slice();
-          if (roundedHypot(q6[0] - p[0], q6[1] - p[1]) > tol) return null;
-          const ax = unitOf(perp(vsubA(q6, sh.center)));
-          return ax ? { start: q6, dir: ax, axis: true } : null;
+          if (sq2(q22, sh.start) <= 8) q22 = sh.start.slice();
+          else if (sq2(q22, sh.end) <= 8) q22 = sh.end.slice();
+          else if (!arcContainsAngle(a, Math.atan2(q22[1] - c[1], q22[0] - c[0]))) q22 = sq2(p, sh.start) <= sq2(p, sh.end) ? sh.start.slice() : sh.end.slice();
+          if (roundedHypot(q22[0] - p[0], q22[1] - p[1]) > tol) return null;
+          const ax = unitOf(perp(vsubA(q22, sh.center)));
+          return ax ? { start: q22, dir: ax, axis: true } : null;
         }
         if (sh.t === "poly") return polylineSeedAt(sh.pts, sh.closed !== false, p, tol);
         return null;
@@ -52046,8 +52046,8 @@ var require_pcb_tools = __commonJS({
         const bbox22 = [[-radius - 2, halfwidth], [-radius - 2, -halfwidth], [radius + len3 + 2, -halfwidth], [radius + len3 + 2, halfwidth]];
         const clamped = intersectOutline(poly, bbox22);
         return clamped.map((p) => {
-          const q6 = rot22(p, -ang);
-          return [q6[0] + startp[0], q6[1] + startp[1]];
+          const q22 = rot22(p, -ang);
+          return [q22[0] + startp[0], q22[1] + startp[1]];
         });
       }
       function cornerListToPolygon(cs, error) {
@@ -52088,8 +52088,8 @@ var require_pcb_tools = __commonJS({
             const origin = [arcStart[0] - center2[0], arcStart[1] - center2[1]];
             app4(out2, arcStart);
             for (; angPos < endAngle; angPos += angDelta) {
-              const q6 = rot22(origin, -angPos);
-              app4(out2, [q6[0] + center2[0], q6[1] + center2[1]]);
+              const q22 = rot22(origin, -angPos);
+              app4(out2, [q22[0] + center2[0], q22[1] + center2[1]]);
             }
             app4(out2, arcEnd2);
           }
@@ -52203,7 +52203,7 @@ var require_pcb_tools = __commonJS({
         const key3 = (A.kind || "segment") + "|" + A.net + "|" + (layer4 || "") + "|" + (A.width || "") + "|" + ob.kind + "|" + (ob.id || "") + "|" + ob.net;
         if (cache7.has(key3)) return cache7.get(key3);
         const a = routedRuleItem(Object.assign({}, A, { layer: layer4 })), b = obstacleRuleItem(ob, layer4);
-        const q6 = (type) => {
+        const q22 = (type) => {
           const h3 = evalRuleConstraint(rules, type, doc2, s2, a, b) || evalRuleConstraint(rules, type, doc2, s2, b, a);
           return h3 ? h3.severity === "ignore" ? 0 : h3.min : null;
         };
@@ -52213,14 +52213,14 @@ var require_pcb_tools = __commonJS({
         };
         const sameNet22 = !!A.net && A.net === ob.net;
         if (ob.kind === "hole") {
-          if (!sameNet22) take(q6("hole_clearance"));
-          take(q6("physical_hole_clearance"));
-        } else if (ob.kind === "edge") take(q6("edge_clearance"));
+          if (!sameNet22) take(q22("hole_clearance"));
+          take(q22("physical_hole_clearance"));
+        } else if (ob.kind === "edge") take(q22("edge_clearance"));
         else if (ob.kind !== "keepout" && !sameNet22) {
-          const c = q6("clearance");
+          const c = q22("clearance");
           if (c != null) take(c > 0 ? Math.max(c, s2.minClearance || 0) : 0);
         }
-        take(q6("physical_clearance"));
+        take(q22("physical_clearance"));
         cache7.set(key3, rv);
         return rv;
       }
@@ -52462,9 +52462,9 @@ ${key3}`);
           lastX = NaN;
           moveTo(pts[0][0], pts[0][1]);
           for (let i = 1; i < pts.length; i++) {
-            const q6 = pts[i];
-            if (X22(q6[0]) === lastX && Y(q6[1]) === lastY) continue;
-            lineTo(q6[0], q6[1]);
+            const q22 = pts[i];
+            if (X22(q22[0]) === lastX && Y(q22[1]) === lastY) continue;
+            lineTo(q22[0], q22[1]);
           }
           if (X22(pts[0][0]) !== lastX || Y(pts[0][1]) !== lastY) lineTo(pts[0][0], pts[0][1]);
           body.push("G37*");
@@ -52744,8 +52744,8 @@ ${key3}`);
       function cleanLoop2(pts, eps = 1e-6) {
         const out2 = [];
         for (const p of pts) {
-          const q6 = out2[out2.length - 1];
-          if (!q6 || Math.abs(q6[0] - p[0]) > eps || Math.abs(q6[1] - p[1]) > eps) out2.push(p);
+          const q22 = out2[out2.length - 1];
+          if (!q22 || Math.abs(q22[0] - p[0]) > eps || Math.abs(q22[1] - p[1]) > eps) out2.push(p);
         }
         while (out2.length > 1 && Math.abs(out2[0][0] - out2[out2.length - 1][0]) <= eps && Math.abs(out2[0][1] - out2[out2.length - 1][1]) <= eps) out2.pop();
         return out2;
@@ -52772,8 +52772,8 @@ ${key3}`);
             if (!arr4) continue;
             for (const i of arr4) {
               if (used[i]) continue;
-              const q6 = paths2[i];
-              const d0 = Math.hypot(q6[0][0] - p[0], q6[0][1] - p[1]), d1 = Math.hypot(q6[q6.length - 1][0] - p[0], q6[q6.length - 1][1] - p[1]);
+              const q22 = paths2[i];
+              const d0 = Math.hypot(q22[0][0] - p[0], q22[0][1] - p[1]), d1 = Math.hypot(q22[q22.length - 1][0] - p[0], q22[q22.length - 1][1] - p[1]);
               if (d0 <= tol && d0 < bd) {
                 bd = d0;
                 best = { i, rev: false };
@@ -52801,13 +52801,13 @@ ${key3}`);
               const hd = findNext(chain2[0]);
               if (!hd) break;
               used[hd.i] = true;
-              const q22 = hd.rev ? paths2[hd.i] : paths2[hd.i].slice().reverse();
-              chain2 = q22.concat(chain2.slice(1));
+              const q32 = hd.rev ? paths2[hd.i] : paths2[hd.i].slice().reverse();
+              chain2 = q32.concat(chain2.slice(1));
               continue;
             }
             used[nx.i] = true;
-            const q6 = nx.rev ? paths2[nx.i].slice().reverse() : paths2[nx.i];
-            chain2 = chain2.concat(q6.slice(1));
+            const q22 = nx.rev ? paths2[nx.i].slice().reverse() : paths2[nx.i];
+            chain2 = chain2.concat(q22.slice(1));
           }
           const c = cleanLoop2(chain2);
           if (closed && c.length >= 3) loops.push(c);
@@ -52847,7 +52847,7 @@ ${key3}`);
       }
       var keepArc2 = (pts, cx, cy, r, full3) => {
         const arc = { cx, cy, r, pts, full: full3 };
-        pts.forEach((q6, i) => arcOfPt2.set(q6, { arc, i }));
+        pts.forEach((q22, i) => arcOfPt2.set(q22, { arc, i }));
         return pts;
       };
       function edgePaths2(geoms, loops, paths2) {
@@ -52861,7 +52861,7 @@ ${key3}`);
           } else if (g2.t === "poly") {
             const pts = g2.pts || [];
             if (pts.length < 2) continue;
-            const p = pts.map((q6) => [q6[0], q6[1]]);
+            const p = pts.map((q22) => [q22[0], q22[1]]);
             if (g2.close) {
               const c = cleanLoop2(p);
               if (c.length >= 3) loops.push(c);
@@ -53083,8 +53083,8 @@ ${key3}`);
           if (!mm7) throw new EmError2(`"${s2}" is not a pad: write it as REF.PAD, for example U1.12.`);
           const f52 = fpByRef.get(mm7[1]);
           if (!f52) throw new EmError2(`There is no ${mm7[1]} on the board.`);
-          const p = f52.pads.find((q6) => q6.number === mm7[2]);
-          if (!p) throw new EmError2(`${mm7[1]} has no pad ${mm7[2]} (it has ${f52.pads.map((q6) => q6.number).filter(Boolean).slice(0, 12).join(", ")}).`);
+          const p = f52.pads.find((q22) => q22.number === mm7[2]);
+          if (!p) throw new EmError2(`${mm7[1]} has no pad ${mm7[2]} (it has ${f52.pads.map((q22) => q22.number).filter(Boolean).slice(0, 12).join(", ")}).`);
           return p;
         };
         const padsOn = /* @__PURE__ */ new Map();
@@ -53129,8 +53129,8 @@ ${key3}`);
             if (seenParts.has(f52) || !isPassive22(f52)) continue;
             seenParts.add(f52);
             parts.push(f52);
-            for (const q6 of f52.pads) if (live3(q6.net) && !chain2.has(q6.net)) {
-              chain2.add(q6.net);
+            for (const q22 of f52.pads) if (live3(q22.net) && !chain2.has(q22.net)) {
+              chain2.add(q22.net);
               grew = true;
             }
           }
@@ -53223,7 +53223,7 @@ ${key3}`);
           layerCopper.set(layer4, cut22);
           const rings = fracture2(cut22).map((r) => simplify3(r, 0.01)).filter((r) => r.length >= 3);
           points2 += rings.reduce((a, r) => a + r.length, 0);
-          if (rings.length) copper.push({ layer: layer4, polys: rings.map((r) => r.map((q6) => [r37(q6[0]), r37(q6[1])])) });
+          if (rings.length) copper.push({ layer: layer4, polys: rings.map((r) => r.map((q22) => [r37(q22[0]), r37(q22[1])])) });
         }
         if (points2 > 35e4) throw new EmError2(`The region holds ${points2} copper outline points, too many to mesh. Simulate a smaller region (margin, in mm round the antenna and feed).`);
         const groundOn = /* @__PURE__ */ new Map(), planeOn = /* @__PURE__ */ new Map();
@@ -53283,7 +53283,7 @@ ${key3}`);
           if (z22 == null) throw new EmError2(`${padName3(pad22)} is on ${layer4}, which is not in the stackup.`);
           const order = layer4 === "B.Cu" ? m.copper.slice().reverse() : m.copper;
           const from = order.indexOf(layer4);
-          const t = chainTracks.find((q6) => Math.hypot(q6.x1 - pad22.x, q6.y1 - pad22.y) < 1.5 || Math.hypot(q6.x2 - pad22.x, q6.y2 - pad22.y) < 1.5);
+          const t = chainTracks.find((q22) => Math.hypot(q22.x1 - pad22.x, q22.y1 - pad22.y) < 1.5 || Math.hypot(q22.x2 - pad22.x, q22.y2 - pad22.y) < 1.5);
           const away = t ? Math.hypot(t.x1 - pad22.x, t.y1 - pad22.y) < Math.hypot(t.x2 - pad22.x, t.y2 - pad22.y) ? [t.x2 - t.x1, t.y2 - t.y1] : [t.x1 - t.x2, t.y1 - t.y2] : [1, 0];
           const alongX = Math.abs(away[0]) >= Math.abs(away[1]);
           const pp2 = padPolys3(pad22, layer4, m).flat();
@@ -53310,14 +53310,14 @@ ${key3}`);
               return -1;
             };
             let at6 = null;
-            for (const q6 of chainTracks.filter((q22) => !q22.arc && q22.layer === layer4)) {
-              const near4 = Math.hypot(q6.x1 - pad22.x, q6.y1 - pad22.y) <= Math.hypot(q6.x2 - pad22.x, q6.y2 - pad22.y);
-              const [sx, sy, ex, ey] = near4 ? [q6.x1, q6.y1, q6.x2, q6.y2] : [q6.x2, q6.y2, q6.x1, q6.y1];
+            for (const q22 of chainTracks.filter((q32) => !q32.arc && q32.layer === layer4)) {
+              const near4 = Math.hypot(q22.x1 - pad22.x, q22.y1 - pad22.y) <= Math.hypot(q22.x2 - pad22.x, q22.y2 - pad22.y);
+              const [sx, sy, ex, ey] = near4 ? [q22.x1, q22.y1, q22.x2, q22.y2] : [q22.x2, q22.y2, q22.x1, q22.y1];
               const len3 = Math.hypot(ex - sx, ey - sy);
               for (let k = 0; k <= len3; k += 0.05) {
                 const x = sx + (ex - sx) * k / len3, y = sy + (ey - sy) * k / len3, i = lower22(x, y), d = Math.hypot(x - pad22.x, y - pad22.y);
                 if (i >= 0) {
-                  if (!at6 || d < at6.d) at6 = { x, y, t: q6, i, d };
+                  if (!at6 || d < at6.d) at6 = { x, y, t: q22, i, d };
                   break;
                 }
               }
@@ -53406,13 +53406,13 @@ ${key3}`);
           const kindOf22 = /^C/i.test(f52.ref) ? "C" : /^L/i.test(f52.ref) ? "L" : "R";
           const layer4 = padLayer2(pads[0], m);
           const z22 = zOf.get(layer4);
-          const [p, q6] = pads;
-          const dx = q6.x - p.x, dy = q6.y - p.y;
+          const [p, q22] = pads;
+          const dx = q22.x - p.x, dy = q22.y - p.y;
           const alongX = Math.abs(dx) >= Math.abs(dy);
-          const bp = boxOf4(padPolys3(p, layer4, m).flat()), bq = boxOf4(padPolys3(q6, layer4, m).flat());
+          const bp = boxOf4(padPolys3(p, layer4, m).flat()), bq = boxOf4(padPolys3(q22, layer4, m).flat());
           const inner = alongX ? dx > 0 ? [bp[2], bq[0]] : [bq[2], bp[0]] : dy > 0 ? [bp[3], bq[1]] : [bq[3], bp[1]];
           const w = Math.min(alongX ? bp[3] - bp[1] : bp[2] - bp[0], alongX ? bq[3] - bq[1] : bq[2] - bq[0]) / 2;
-          const cx = (p.x + q6.x) / 2, cy = (p.y + q6.y) / 2;
+          const cx = (p.x + q22.x) / 2, cy = (p.y + q22.y) / 2;
           const lo = Math.min(inner[0], inner[1]), hi = Math.max(inner[0], inner[1]);
           const a = alongX ? [r37(lo), r37(cy - w), z22] : [r37(cx - w), r37(lo), z22];
           const b = alongX ? [r37(hi), r37(cy + w), z22] : [r37(cx + w), r37(hi), z22];
@@ -53439,7 +53439,7 @@ ${key3}`);
           partNames.push(`${f52.ref} ${f52.value}`);
         }
         const fmin = o.fmin && o.fmin > 0 ? o.fmin : band[0] * 0.6, fmax = o.fmax && o.fmax > fmin ? o.fmax : band[1] * 1.4;
-        const outline = fracture2(clip2).map((r) => simplify3(r, 0.01).map((q6) => [r37(q6[0]), r37(q6[1])]));
+        const outline = fracture2(clip2).map((r) => simplify3(r, 0.01).map((q22) => [r37(q22[0]), r37(q22[1])]));
         const model2 = {
           version: 1,
           title: antenna ? `${antenna.ref} fed from ${padName3(source)}` : `${bare22(startNets[0])} from ${padName3(source)}${load22 ? ` to ${padName3(load22)}` : ""}`,
@@ -53691,9 +53691,9 @@ ${key3}`);
         let s2 = 0;
         let p = trackAt2(t, 0);
         for (let i = 1; i <= 48; i++) {
-          const q6 = trackAt2(t, i / 48);
-          s2 += Math.hypot(q6.x - p.x, q6.y - p.y);
-          p = q6;
+          const q22 = trackAt2(t, i / 48);
+          s2 += Math.hypot(q22.x - p.x, q22.y - p.y);
+          p = q22;
         }
         return s2;
       }
@@ -53701,9 +53701,9 @@ ${key3}`);
         if (t.arc) {
           let best = Infinity, p = trackAt2(t, 0);
           for (let i = 1; i <= 48; i++) {
-            const q6 = trackAt2(t, i / 48);
-            best = Math.min(best, segDist32(p.x, p.y, q6.x, q6.y, x, y));
-            p = q6;
+            const q22 = trackAt2(t, i / 48);
+            best = Math.min(best, segDist32(p.x, p.y, q22.x, q22.y, x, y));
+            p = q22;
           }
           return best;
         }
@@ -53933,7 +53933,7 @@ ${key3}`);
               else {
                 const r = refAt(t.layer, p.x, p.y, net);
                 ref = nearest(r);
-                const adj = [r.up, r.down].filter((q6) => !!q6 && q6.adjacent);
+                const adj = [r.up, r.down].filter((q22) => !!q22 && q22.adjacent);
                 if (!ref) state2 = "gap";
                 else if (!adj.length) state2 = "far";
                 else {
@@ -54074,7 +54074,7 @@ ${key3}`);
               if (used === end) return none;
               const b = barrel2(stack2, used, end);
               let len3 = b.len, drilled = false, atBest = false;
-              const d = drills.find((q6) => q6.start === end);
+              const d = drills.find((q22) => q22.start === end);
               if (d) {
                 const ie = idxOf3.get(d.end), iu8 = idxOf3.get(used);
                 drilled = true;
@@ -54117,9 +54117,9 @@ ${key3}`);
                   if (!fi) continue;
                   for (let a = 0; a < 12; a++) {
                     const ang = a * Math.PI / 6;
-                    const q6 = fi.netAt(v.x + Math.cos(ang) * (size2 / 2 + 0.15), v.y + Math.sin(ang) * (size2 / 2 + 0.15));
-                    if (q6 && q6 !== net) {
-                      cut22.push(`${l} ${bare4(q6)}`);
+                    const q22 = fi.netAt(v.x + Math.cos(ang) * (size2 / 2 + 0.15), v.y + Math.sin(ang) * (size2 / 2 + 0.15));
+                    if (q22 && q22 !== net) {
+                      cut22.push(`${l} ${bare4(q22)}`);
                       break;
                     }
                   }
@@ -54237,7 +54237,7 @@ ${key3}`);
             }
           }
           if (xs.length < 2) continue;
-          xs.sort((p, q6) => p - q6);
+          xs.sort((p, q22) => p - q22);
           for (let k = 0; k + 1 < xs.length; k += 2) {
             const i0 = Math.max(0, Math.ceil((xs[k] - g2.x0) / hs - 0.5)), i1 = Math.min(NX - 1, Math.floor((xs[k + 1] - g2.x0) / hs - 0.5));
             for (let i = i0; i <= i1; i++) bits22[j * NX + i] = 1;
@@ -54388,9 +54388,9 @@ ${key3}`);
               const n22 = 24;
               let p = trackAt2(t, 0);
               for (let i = 1; i <= n22; i++) {
-                const q6 = trackAt2(t, i / n22);
-                rasterRings2([stadium3(p.x, p.y, q6.x, q6.y, t.w)], g2, bits22);
-                p = q6;
+                const q22 = trackAt2(t, i / n22);
+                rasterRings2([stadium3(p.x, p.y, q22.x, q22.y, t.w)], g2, bits22);
+                p = q22;
               }
             }
           }
@@ -54577,11 +54577,11 @@ ${key3}`);
             const polys = padPolys22(p, layer4, m);
             if (!polys.length) continue;
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            for (const r of polys) for (const q6 of r) {
-              x0 = Math.min(x0, q6[0]);
-              y0 = Math.min(y0, q6[1]);
-              x1 = Math.max(x1, q6[0]);
-              y1 = Math.max(y1, q6[1]);
+            for (const r of polys) for (const q22 of r) {
+              x0 = Math.min(x0, q22[0]);
+              y0 = Math.min(y0, q22[1]);
+              x1 = Math.max(x1, q22[0]);
+              y1 = Math.max(y1, q22[1]);
             }
             const i0 = Math.max(0, Math.floor((x0 - g2.x0) / h3)), i1 = Math.min(g2.nx - 1, Math.floor((x1 - g2.x0) / h3)), j0 = Math.max(0, Math.floor((y0 - g2.y0) / h3)), j1 = Math.min(g2.ny - 1, Math.floor((y1 - g2.y0) / h3));
             if (i1 < i0 || j1 < j0) continue;
@@ -54642,8 +54642,8 @@ ${key3}`);
           queue3.push(i);
         }
         if (!queue3.length) throw new IrError2("The source pads have no copper.");
-        for (let q6 = 0; q6 < queue3.length; q6++) {
-          const a = queue3[q6];
+        for (let q22 = 0; q22 < queue3.length; q22++) {
+          const a = queue3[q22];
           for (let k = start[a]; k < start[a + 1]; k++) {
             const b2 = adj[k];
             if (!reach[b2]) {
@@ -54746,7 +54746,7 @@ ${key3}`);
           const mid2 = trackAt2(r.t, 0.5);
           trackOut.push({ at: at222(mid2.x, mid2.y), layer: layers[r.li], width: r322(r.t.w), length: r27(r.len), amps: r322(I), j_a_mm2: r27(I / xs), limit_a: r322(lim), over: I > lim, drop_mv: r27(Math.abs(drop2[r.a] - drop2[r.b]) * 1e3) });
         }
-        trackOut.sort((p, q6) => q6.amps / q6.limit_a - p.amps / p.limit_a);
+        trackOut.sort((p, q22) => q22.amps / q22.limit_a - p.amps / p.limit_a);
         const viaMap = /* @__PURE__ */ new Map();
         for (const r of barrelRows) {
           if (!reach[r.a] || !reach[r.b]) continue;
@@ -54756,11 +54756,11 @@ ${key3}`);
           const e = viaMap.get(key3);
           if (!e || I > e.amps) viaMap.set(key3, { at: at222(r.x, r.y), amps: r322(I), limit_a: r27(lim2), over: I > lim2, drill: r.drill });
         }
-        const viaOut = Array.from(viaMap.values()).filter((v) => v.amps > 1e-4).sort((p, q6) => q6.amps / q6.limit_a - p.amps / p.limit_a);
+        const viaOut = Array.from(viaMap.values()).filter((v) => v.amps > 1e-4).sort((p, q22) => q22.amps / q22.limit_a - p.amps / p.limit_a);
         if (worst && worst.drop_pct > maxPct) findings.push({ rule: "ir.drop", level: "error", at: worst.at, text: `${worst.pad} sees ${worst.volts} V: ${worst.drop_mv} mV (${worst.drop_pct} %) below the source, more than the ${maxPct} % allowed. Widen the copper between them (a pour instead of a track, more vias between layers) or move the load closer to the source.` });
         else if (worst && worst.drop_pct > maxPct / 2) findings.push({ rule: "ir.drop", level: "warning", at: worst.at, text: `${worst.pad} drops ${worst.drop_mv} mV (${worst.drop_pct} %), over half the ${maxPct} % allowed.` });
-        for (const t of trackOut.filter((q6) => q6.over).slice(0, 8)) findings.push({ rule: "ir.track", level: "error", at: t.at, layer: t.layer, text: `The ${t.width} mm track on ${t.layer} near (${t.at[0]}, ${t.at[1]}) carries ${t.amps} A, more than the ${t.limit_a} A IPC-2221 allows it for a ${rise} K rise. Widen it to ${Math.ceil(widthFor3(t.amps, rise, thick[layers.indexOf(t.layer)] * 1e3, inner(layers.indexOf(t.layer))) * 20) / 20} mm or pour the connection.` });
-        for (const v of viaOut.filter((q6) => q6.over).slice(0, 8)) findings.push({ rule: "ir.via", level: "warning", at: v.at, text: `The via at (${v.at[0]}, ${v.at[1]}) carries ${v.amps} A, more than the ${v.limit_a} A one ${v.drill} mm via is good for (IPC-2221, ${rise} K). Add vias beside it.` });
+        for (const t of trackOut.filter((q22) => q22.over).slice(0, 8)) findings.push({ rule: "ir.track", level: "error", at: t.at, layer: t.layer, text: `The ${t.width} mm track on ${t.layer} near (${t.at[0]}, ${t.at[1]}) carries ${t.amps} A, more than the ${t.limit_a} A IPC-2221 allows it for a ${rise} K rise. Widen it to ${Math.ceil(widthFor3(t.amps, rise, thick[layers.indexOf(t.layer)] * 1e3, inner(layers.indexOf(t.layer))) * 20) / 20} mm or pour the connection.` });
+        for (const v of viaOut.filter((q22) => q22.over).slice(0, 8)) findings.push({ rule: "ir.via", level: "warning", at: v.at, text: `The via at (${v.at[0]}, ${v.at[1]}) carries ${v.amps} A, more than the ${v.limit_a} A one ${v.drill} mm via is good for (IPC-2221, ${rise} K). Add vias beside it.` });
         if (peak) {
           const lim = ipc2221Amps2(1 * (thick[layers.indexOf(peak.layer)] * 1e3), rise, inner(layers.indexOf(peak.layer)));
           if (peak.a_per_mm > lim) findings.push({ rule: "ir.density", level: "warning", at: peak.at, layer: peak.layer, text: `The copper on ${peak.layer} near (${peak.at[0]}, ${peak.at[1]}) carries ${r27(peak.a_per_mm)} A per mm of width (${r27(peak.a_mm2)} A/mm2), more than the ${r27(lim)} A/mm IPC-2221 allows a track for a ${rise} K rise: a neck in the pour. Widen it there.` });
@@ -54799,7 +54799,7 @@ ${key3}`);
       function pcg2(rs, ci, cv2, diag, b, x) {
         const n22 = b.length;
         if (!n22) return { iterations: 0, residual: 0 };
-        const r = new Float64Array(n22), z22 = new Float64Array(n22), p = new Float64Array(n22), q6 = new Float64Array(n22);
+        const r = new Float64Array(n22), z22 = new Float64Array(n22), p = new Float64Array(n22), q22 = new Float64Array(n22);
         const mul22 = (v, out2) => {
           for (let i = 0; i < n22; i++) {
             let s2 = 0;
@@ -54831,28 +54831,28 @@ ${key3}`);
         for (let i = 0; i < n22; i++) bn += b[i] * b[i];
         bn = Math.sqrt(bn);
         if (bn === 0) return { iterations: 0, residual: 0 };
-        mul22(x, q6);
-        for (let i = 0; i < n22; i++) r[i] = b[i] - q6[i];
+        mul22(x, q22);
+        for (let i = 0; i < n22; i++) r[i] = b[i] - q22[i];
         prec(r, z22);
         p.set(z22);
         let rz = 0;
         for (let i = 0; i < n22; i++) rz += r[i] * z22[i];
         const tol = 1e-9 * bn, maxIt = Math.max(200, Math.min(2e4, 4 * Math.sqrt(n22) * 10));
-        let it = 0, rn = bn;
+        let it = 0, rn2 = bn;
         for (; it < maxIt; it++) {
-          mul22(p, q6);
+          mul22(p, q22);
           let pq = 0;
-          for (let i = 0; i < n22; i++) pq += p[i] * q6[i];
+          for (let i = 0; i < n22; i++) pq += p[i] * q22[i];
           if (!(pq > 0)) break;
           const a = rz / pq;
-          rn = 0;
+          rn2 = 0;
           for (let i = 0; i < n22; i++) {
             x[i] += a * p[i];
-            r[i] -= a * q6[i];
-            rn += r[i] * r[i];
+            r[i] -= a * q22[i];
+            rn2 += r[i] * r[i];
           }
-          rn = Math.sqrt(rn);
-          if (rn < tol) {
+          rn2 = Math.sqrt(rn2);
+          if (rn2 < tol) {
             it++;
             break;
           }
@@ -54863,7 +54863,7 @@ ${key3}`);
           rz = rz2;
           for (let i = 0; i < n22; i++) p[i] = z22[i] + be * p[i];
         }
-        return { iterations: it, residual: rn / bn };
+        return { iterations: it, residual: rn2 / bn };
       }
       function ramp2(u) {
         const t = Math.max(0, Math.min(1, u));
@@ -54906,13 +54906,13 @@ ${key3}`);
         }
         if (!isFinite(lo)) return [0, 0];
         if (what === "density") {
-          all2.sort((p, q6) => p - q6);
+          all2.sort((p, q22) => p - q22);
           return [0, all2[Math.floor(all2.length * 0.995)] || hi];
         }
         return [Math.min(0, lo), hi];
       }
       function irMapSvg2(res, layer4, what = "drop", opts2 = {}) {
-        const mp = res.maps.find((q6) => q6.layer === layer4) || res.maps[0];
+        const mp = res.maps.find((q22) => q22.layer === layer4) || res.maps[0];
         if (!mp) return "";
         const vals = what === "drop" ? mp.drop : mp.j;
         const [lo, hi] = irRange2(res, what);
@@ -54923,11 +54923,11 @@ ${key3}`);
         if (opts2.outline && opts2.outline.length) {
           fx0 = fy0 = Infinity;
           fx1 = fy1 = -Infinity;
-          for (const r of opts2.outline) for (const q6 of r) {
-            fx0 = Math.min(fx0, q6[0]);
-            fy0 = Math.min(fy0, q6[1]);
-            fx1 = Math.max(fx1, q6[0]);
-            fy1 = Math.max(fy1, q6[1]);
+          for (const r of opts2.outline) for (const q22 of r) {
+            fx0 = Math.min(fx0, q22[0]);
+            fy0 = Math.min(fy0, q22[1]);
+            fx1 = Math.max(fx1, q22[0]);
+            fy1 = Math.max(fy1, q22[1]);
           }
         }
         const pad22 = 1;
@@ -54957,8 +54957,8 @@ ${key3}`);
           for (let i = 0; i < mp.nx; i += k) {
             let v = NaN;
             for (let dj = 0; dj < k && j + dj < mp.ny; dj++) for (let di = 0; di < k && i + di < mp.nx; di++) {
-              const q6 = vals[(j + dj) * mp.nx + i + di];
-              if (isFinite(q6) && !(q6 <= v)) v = q6;
+              const q22 = vals[(j + dj) * mp.nx + i + di];
+              if (isFinite(q22) && !(q22 <= v)) v = q22;
             }
             if (!isFinite(v)) {
               flush(i);
@@ -54971,7 +54971,7 @@ ${key3}`);
           flush(mp.nx);
         }
         const segs2 = res.segments.filter((sg) => sg.layer === mp.layer).map((sg) => `<line x1="${X22(sg.x1)}" y1="${Y(sg.y1)}" x2="${X22(sg.x2)}" y2="${Y(sg.y2)}" stroke="${colour(what === "drop" ? (sg.mv1 + sg.mv2) / 2 : sg.j)}" stroke-width="${Math.max(1.5, sg.w * sc).toFixed(1)}" stroke-linecap="round"/>`).join("");
-        const outline = (opts2.outline || []).map((r) => `<path d="M${r.map((q6) => `${X22(q6[0])},${Y(q6[1])}`).join("L")}Z" fill="none" stroke="#9a9a9a" stroke-width="1"/>`).join("");
+        const outline = (opts2.outline || []).map((r) => `<path d="M${r.map((q22) => `${X22(q22[0])},${Y(q22[1])}`).join("L")}Z" fill="none" stroke="#9a9a9a" stroke-width="1"/>`).join("");
         const stops = Array.from({ length: 11 }, (_, i) => {
           const [r, g2, b] = ramp2(1 - i / 10);
           return `<stop offset="${i / 10}" stop-color="rgb(${r},${g2},${b})"/>`;
@@ -55001,7 +55001,7 @@ ${key3}`);
           if (!net || isGround3(net) || !isSupply2(net) || pads.length < 2) continue;
           if (nc.tracks.has(net) || pours.has(net)) out2.push(net);
         }
-        return out2.sort((p, q6) => (voltsOf3(q6) || 0) - (voltsOf3(p) || 0) || p.localeCompare(q6));
+        return out2.sort((p, q22) => (voltsOf3(q22) || 0) - (voltsOf3(p) || 0) || p.localeCompare(q22));
       }
       var slot3 = () => globalThis;
       function onStrokeFontExt2(fn) {
@@ -55241,7 +55241,7 @@ ${key3}`);
         const fail2 = (msg) => {
           throw new EvalError2(msg);
         };
-        const tok = (type, text32 = "", num16 = 0) => ({ type, text: text32.slice(0, 1023), num: num16 });
+        const tok = (type, text32 = "", num17 = 0) => ({ type, text: text32.slice(0, 1023), num: num17 });
         const atExponent = () => {
           const c = cur2();
           if (c !== "e" && c !== "E") return false;
@@ -55254,10 +55254,10 @@ ${key3}`);
           while (p < t.length && (isAlpha2(t[p]) || t[p] === '"' || t[p] === "'")) u += t[p++];
           return u;
         };
-        function stringLiteral(q6) {
+        function stringLiteral(q22) {
           pos2++;
           let content = "";
-          while (pos2 < t.length && cur2() !== q6) {
+          while (pos2 < t.length && cur2() !== q22) {
             const c = cur2();
             if (c === "\\" && pos2 + 1 < t.length) {
               const e = peek();
@@ -55304,7 +55304,7 @@ ${key3}`);
               pos2++;
             }
           }
-          if (pos2 < t.length && cur2() === q6) pos2++;
+          if (pos2 < t.length && cur2() === q22) pos2++;
           else fail2("Missing closing quote in string literal");
           return tok("STRING", content);
         }
@@ -55628,24 +55628,24 @@ ${key3}`);
       }
       function parseDate2(s2) {
         let parts = [], sep = "", cjk = false;
-        const has22 = (x) => s2.indexOf(x) >= 0;
-        if ((has22("\u5E74") || has22("\uB144")) && (has22("\u6708") || has22("\uC6D4")) && (has22("\u65E5") || has22("\uC77C"))) {
+        const has3 = (x) => s2.indexOf(x) >= 0;
+        if ((has3("\u5E74") || has3("\uB144")) && (has3("\u6708") || has3("\uC6D4")) && (has3("\u65E5") || has3("\uC77C"))) {
           cjk = true;
           const bytes = new TextEncoder().encode(s2), dec = new TextDecoder();
           const at6 = (m) => {
             const i = s2.indexOf(m);
             return new TextEncoder().encode(s2.slice(0, i)).length;
           };
-          const yp = at6(has22("\u5E74") ? "\u5E74" : "\uB144"), mp = at6(has22("\u6708") ? "\u6708" : "\uC6D4"), dp = at6(has22("\u65E5") ? "\u65E5" : "\uC77C");
+          const yp = at6(has3("\u5E74") ? "\u5E74" : "\uB144"), mp = at6(has3("\u6708") ? "\u6708" : "\uC6D4"), dp = at6(has3("\u65E5") ? "\u65E5" : "\uC77C");
           const sub8 = (a, n22) => dec.decode(bytes.slice(a, n22 < 0 ? a : a + n22));
           try {
             parts = [stoi2(sub8(0, yp)), stoi2(sub8(yp + 3, mp - yp - 3)), stoi2(sub8(mp + 3, dp - mp - 3))];
           } catch (e) {
             return null;
           }
-        } else if (has22("-")) sep = "-";
-        else if (has22("/")) sep = "/";
-        else if (has22(".")) sep = ".";
+        } else if (has3("-")) sep = "-";
+        else if (has3("/")) sep = "/";
+        else if (has3(".")) sep = ".";
         if (sep) {
           const fields = s2.split(sep);
           if (fields.length > 1 && fields[fields.length - 1] === "") fields.pop();
@@ -57315,8 +57315,8 @@ ${key3}`);
         const pageText = (t) => {
           let r = texts.get(t);
           if (!r) {
-            const q6 = P7(t.x, t.y);
-            r = Object.assign({}, t, { x: q6[0], y: q6[1], size: t.size * vp.scale, sizeX: t.sizeX * vp.scale });
+            const q22 = P7(t.x, t.y);
+            r = Object.assign({}, t, { x: q22[0], y: q22[1], size: t.size * vp.scale, sizeX: t.sizeX * vp.scale });
             texts.set(t, r);
           }
           return r;
@@ -57329,14 +57329,14 @@ ${key3}`);
         }
         function primItem(p, c) {
           if (p.k === "seg") out2.push({ k: "line", pts: [P7(p.x1, p.y1), P7(p.x2, p.y2)], w: p.w * vp.scale, color: c });
-          else if (p.k === "arc") out2.push({ k: "line", pts: arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 2e-3 / Math.max(vp.scale, 1e-6)).map((q6) => P7(q6[0], q6[1])), w: p.w * vp.scale, color: c });
+          else if (p.k === "arc") out2.push({ k: "line", pts: arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 2e-3 / Math.max(vp.scale, 1e-6)).map((q22) => P7(q22[0], q22[1])), w: p.w * vp.scale, color: c });
           else if (p.k === "circle") {
-            const q6 = P7(p.x, p.y);
-            out2.push({ k: "circle", x: q6[0], y: q6[1], r: p.d / 2 * vp.scale, w: 0, fill: true, color: c });
-          } else if (p.k === "region") out2.push({ k: "fill", polys: [p.pts.map((q6) => P7(q6[0], q6[1]))], color: c });
+            const q22 = P7(p.x, p.y);
+            out2.push({ k: "circle", x: q22[0], y: q22[1], r: p.d / 2 * vp.scale, w: 0, fill: true, color: c });
+          } else if (p.k === "region") out2.push({ k: "fill", polys: [p.pts.map((q22) => P7(q22[0], q22[1]))], color: c });
           else {
             const polys = primPolys2(p);
-            if (polys.length) out2.push({ k: "fill", polys: polys.map((poly) => poly.map((q6) => P7(q6[0], q6[1]))), color: c });
+            if (polys.length) out2.push({ k: "fill", polys: polys.map((poly) => poly.map((q22) => P7(q22[0], q22[1]))), color: c });
           }
         }
       }
@@ -57353,9 +57353,9 @@ ${key3}`);
             dw = lim(dw - adj, padAt3 ? padAt3[0] : void 0);
             dh = Math.abs(w - h3) < 1e-9 ? dw : lim(dh - adj, padAt3 ? padAt3[1] : void 0);
           }
-          const q6 = toPage2(vp, x, y);
+          const q22 = toPage2(vp, x, y);
           if (Math.abs(dw - dh) < 1e-9) {
-            out2.push({ k: "circle", x: q6[0], y: q6[1], r: dw / 2 * vp.scale, w: 0, fill: true, color: color4 });
+            out2.push({ k: "circle", x: q22[0], y: q22[1], r: dw / 2 * vp.scale, w: 0, fill: true, color: color4 });
             return;
           }
           const polys = primPolys2({ k: "oval", x, y, w: dw, h: dh, rot: rotDeg });
@@ -57475,8 +57475,8 @@ ${key3}`);
         return out2;
       }
       function scaleItem2(it, k) {
-        if (it.k === "line") return Object.assign({}, it, { pts: it.pts.map((q6) => [q6[0] * k, q6[1] * k]), w: it.w * k });
-        if (it.k === "fill") return Object.assign({}, it, { polys: it.polys.map((poly) => poly.map((q6) => [q6[0] * k, q6[1] * k])) });
+        if (it.k === "line") return Object.assign({}, it, { pts: it.pts.map((q22) => [q22[0] * k, q22[1] * k]), w: it.w * k });
+        if (it.k === "fill") return Object.assign({}, it, { polys: it.polys.map((poly) => poly.map((q22) => [q22[0] * k, q22[1] * k])) });
         return Object.assign({}, it, { x: it.x * k, y: it.y * k, r: it.r * k, w: it.w * k });
       }
       function outlineBox4(m) {
@@ -57485,11 +57485,11 @@ ${key3}`);
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const p of prims) {
           const pts = p.k === "seg" ? [[p.x1, p.y1], [p.x2, p.y2]] : p.k === "arc" ? arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 5e-3) : p.k === "region" ? p.pts : [];
-          for (const q6 of pts) {
-            x0 = Math.min(x0, q6[0]);
-            y0 = Math.min(y0, q6[1]);
-            x1 = Math.max(x1, q6[0]);
-            y1 = Math.max(y1, q6[1]);
+          for (const q22 of pts) {
+            x0 = Math.min(x0, q22[0]);
+            y0 = Math.min(y0, q22[1]);
+            x1 = Math.max(x1, q22[0]);
+            y1 = Math.max(y1, q22[1]);
           }
         }
         return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
@@ -58302,13 +58302,13 @@ ${xref}
         const through = sets[0].holes;
         const first2 = m.copper[0], last3 = m.copper[m.copper.length - 1];
         const suffix = gerber ? "-drl.gbr" : ".drl";
-        const pairName32 = (l) => l === "F.Cu" ? "front" : l === "B.Cu" ? "back" : "in" + (/^In(\d+)\.Cu$/.exec(l) || ["", "?"])[1];
+        const pairName4 = (l) => l === "F.Cu" ? "front" : l === "B.Cu" ? "back" : "in" + (/^In(\d+)\.Cu$/.exec(l) || ["", "?"])[1];
         const idx = (l) => m.copper.indexOf(l) + 1;
         const out2 = [];
         if (merge2 && !gerber) out2.push({ name: base22 + suffix, holes: through, npth: false, mixed: true, from: first2, to: last3 });
         else out2.push({ name: `${base22}-PTH${suffix}`, holes: through.filter((h3) => h3.plated), npth: false, mixed: false, from: first2, to: last3 });
         for (const s2 of sets.slice(1)) {
-          if (s2.kind === "pair") out2.push({ name: `${base22}-${pairName32(s2.top)}-${pairName32(s2.bottom)}${suffix}`, holes: s2.holes, npth: false, mixed: false, from: s2.top, to: s2.bottom });
+          if (s2.kind === "pair") out2.push({ name: `${base22}-${pairName4(s2.top)}-${pairName4(s2.bottom)}${suffix}`, holes: s2.holes, npth: false, mixed: false, from: s2.top, to: s2.bottom });
           else out2.push({
             name: `${base22}_Backdrills_Drill_${idx(s2.start)}_${idx(s2.end)}${suffix}`,
             holes: s2.holes,
@@ -58316,7 +58316,7 @@ ${xref}
             mixed: false,
             from: s2.top,
             to: s2.bottom,
-            backdrill: { start: s2.start, end: s2.end, twin: `${base22}-${pairName32(s2.top)}-${pairName32(s2.bottom)}-backdrill${suffix}` }
+            backdrill: { start: s2.start, end: s2.end, twin: `${base22}-${pairName4(s2.top)}-${pairName4(s2.bottom)}-backdrill${suffix}` }
           });
         }
         if (!(merge2 && !gerber)) out2.push({ name: `${base22}-NPTH${suffix}`, holes: through.filter((h3) => !h3.plated), npth: true, mixed: false, from: first2, to: last3 });
@@ -58505,8 +58505,8 @@ ${xref}
         if (pat & 8) out2.push({ k: "line", pts: [[x - r, y], [x + r, y]] });
         if (pat & 16) out2.push({ k: "line", pts: [[x, y + r], [x + r, y], [x, y - r], [x - r, y], [x, y + r]] });
         if (pat & 32) {
-          const q6 = Math.round(r / 1.4142 * 1e6) / 1e6;
-          out2.push({ k: "line", pts: [[x + q6, y + q6], [x + q6, y - q6], [x - q6, y - q6], [x - q6, y + q6], [x + q6, y + q6]] });
+          const q22 = Math.round(r / 1.4142 * 1e6) / 1e6;
+          out2.push({ k: "line", pts: [[x + q22, y + q22], [x + q22, y - q22], [x - q22, y - q22], [x - q22, y + q22], [x + q22, y + q22]] });
         }
         if (pat & 64) out2.push({ k: "circle", r });
         return out2;
@@ -58518,7 +58518,7 @@ ${xref}
         const W12 = doc2.page[0], H2 = doc2.page[1];
         const edge = plotFile2(m, "Edge.Cuts", { plotReference: false, plotValue: false, subtractMaskFromSilk: false }, log3);
         let bb = null;
-        for (const p of edge) for (const poly of primPolys2(p)) for (const q6 of poly) bb = bb ? [Math.min(bb[0], q6[0]), Math.min(bb[1], q6[1]), Math.max(bb[2], q6[0]), Math.max(bb[3], q6[1])] : [q6[0], q6[1], q6[0], q6[1]];
+        for (const p of edge) for (const poly of primPolys2(p)) for (const q22 of poly) bb = bb ? [Math.min(bb[0], q22[0]), Math.min(bb[1], q22[1]), Math.max(bb[2], q22[0]), Math.max(bb[3], q22[1])] : [q22[0], q22[1], q22[0], q22[1]];
         if (!bb) bb = doc2.bbox && doc2.bbox.length === 4 ? doc2.bbox : [0, 0, W12, H2];
         const bw = Math.max(bb[2] - bb[0], 1e-6), bh = Math.max(bb[3] - bb[1], 1e-6), cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
         let scale = 1, off = offset, bottomLimit = 0;
@@ -58530,7 +58530,7 @@ ${xref}
         }
         const vp = { offset: off, scale, mirror: false, pageW: W12 };
         const items = [];
-        const P7 = (q6) => toPage2(vp, q6[0], q6[1]);
+        const P7 = (q22) => toPage2(vp, q22[0], q22[1]);
         const black = "#000000";
         const marker2 = (x, y, d, id, pen) => {
           for (const part of markerParts3(x, y, d / 2, id)) {
@@ -58764,8 +58764,8 @@ ${xref}
           if (hide && str11(hide[1]) !== "no") continue;
           if (t.includes("hide")) continue;
           const name = str11(t[1]);
-          const val = str11(t[2]);
-          if (name === "Reference" || name === "reference" || /\$\{REFERENCE\}/.test(val)) return true;
+          const val2 = str11(t[2]);
+          if (name === "Reference" || name === "reference" || /\$\{REFERENCE\}/.test(val2)) return true;
         }
         return false;
       }
@@ -58790,11 +58790,11 @@ ${xref}
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const p of plotFile2(m, "Edge.Cuts", { plotReference: false, plotValue: false, subtractMaskFromSilk: false }, log3)) {
           const pts = p.k === "seg" ? [[p.x1, p.y1], [p.x2, p.y2]] : p.k === "arc" ? [[p.cx - p.r, p.cy - p.r], [p.cx + p.r, p.cy + p.r]] : p.k === "region" ? p.pts : p.k === "circle" ? [[p.x - p.d / 2, p.y - p.d / 2], [p.x + p.d / 2, p.y + p.d / 2]] : [];
-          for (const q6 of pts) {
-            x0 = Math.min(x0, q6[0]);
-            y0 = Math.min(y0, q6[1]);
-            x1 = Math.max(x1, q6[0]);
-            y1 = Math.max(y1, q6[1]);
+          for (const q22 of pts) {
+            x0 = Math.min(x0, q22[0]);
+            y0 = Math.min(y0, q22[1]);
+            x1 = Math.max(x1, q22[0]);
+            y1 = Math.max(y1, q22[1]);
           }
         }
         return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : boardBox2(m.doc);
@@ -58880,12 +58880,12 @@ ${xref}
           queue3.push({ ...b, cont: false });
           for (let from = rowsPerPage; from < b.lines.length; from += rowsPerPage) queue3.push({ page: { w: paper[0], h: paper[1], name: `${b.page.name} (parts, continued)`, items: [] }, side: b.side, lines: b.lines, from, cont: true });
         }
-        queue3.forEach((q6, i) => {
-          const it = q6.page.items;
+        queue3.forEach((q22, i) => {
+          const it = q22.page.items;
           rect22(it, M, M, paper[0] - M, paper[1] - M, 0.35);
           line22(it, [[colX0 - 4, M], [colX0 - 4, paper[1] - M]], 0.25);
-          const side = q6.side === "B.Cu" ? "Bottom" : "Top";
-          text5(it, `${side} side parts${q6.cont ? " (continued)" : ""}`, colX0, M + 4, 3, "left", "top", INK2, true);
+          const side = q22.side === "B.Cu" ? "Bottom" : "Top";
+          text5(it, `${side} side parts${q22.cont ? " (continued)" : ""}`, colX0, M + 4, 3, "left", "top", INK2, true);
           const cols = [{ t: "Qty", w: 9, a: "right" }, { t: "References", w: colW * 0.36 }, { t: "Value", w: colW * 0.26 }, { t: "Footprint", w: colW - 9 - colW * 0.62 }];
           let x = colX0, y = tableTop;
           line22(it, [[colX0, y], [colX1, y]], 0.25);
@@ -58895,7 +58895,7 @@ ${xref}
           }
           y += rowH;
           line22(it, [[colX0, y], [colX1, y]], 0.2);
-          const rows3 = q6.lines.slice(q6.from, q6.from + rowsPerPage);
+          const rows3 = q22.lines.slice(q22.from, q22.from + rowsPerPage);
           for (const r of rows3) {
             x = colX0;
             const cells2 = [String(r.qty), r.refs.join(","), (r.dnp ? "DNP " : "") + r.value, r.footprint];
@@ -58906,8 +58906,8 @@ ${xref}
             y += rowH;
             line22(it, [[colX0, y], [colX1, y]], 0.1, PAD2);
           }
-          if (!q6.lines.length) text5(it, "No parts on this side.", colX0 + 1, y + 1, fs2, "left", "top", FAINT2);
-          const more = q6.lines.length - q6.from - rows3.length;
+          if (!q22.lines.length) text5(it, "No parts on this side.", colX0 + 1, y + 1, fs2, "left", "top", FAINT2);
+          const more = q22.lines.length - q22.from - rows3.length;
           if (more > 0) text5(it, `${more} more line${more === 1 ? "" : "s"} on the next page`, colX0 + 1, y + 1.5, fs2, "left", "top", FAINT2);
           let ny = paper[1] - M - tbH - notesH;
           text5(it, "Notes", colX0, ny, 2.6, "left", "top", INK2, true);
@@ -58931,7 +58931,7 @@ ${xref}
           text5(it, fit2(company || " ", colW / 2, 2.4), colX0 - 1, t0 + 25.5, 2.4);
           text5(it, `Page ${i + 1} of ${queue3.length}`, mid2 + 3, t0 + 25.5, 2.4);
           text5(it, "Made with Junction", colX1 - 1, t0 + 30, 1.8, "right", "top", FAINT2);
-          pages.push(q6.page);
+          pages.push(q22.page);
         });
         return pages;
       }
@@ -59038,7 +59038,7 @@ ${xref}
             for (const [layer4, list] of [["F.Cu", fc], ["B.Cu", bc2]]) {
               const prims = [];
               padPrims3(p, layer4, m, prims, 2 * cl);
-              for (const pr of prims) list.push(...primPolys2(pr).filter((q6) => q6.length > 2));
+              for (const pr of prims) list.push(...primPolys2(pr).filter((q22) => q22.length > 2));
             }
           } else {
             const pts = padHolePts2(p);
@@ -59336,11 +59336,11 @@ ${xref}
           p += 6;
           const s4 = stop - p - s1 - s2 - s3;
           if (s4 < 1) throw new Error("zstd: bad jump table");
-          const q6 = regen + 3 >> 2;
-          huffStream2(src, p, s1, h3, q6, out2, 0);
-          huffStream2(src, p + s1, s2, h3, q6, out2, q6);
-          huffStream2(src, p + s1 + s2, s3, h3, q6, out2, 2 * q6);
-          huffStream2(src, p + s1 + s2 + s3, s4, h3, regen - 3 * q6, out2, 3 * q6);
+          const q22 = regen + 3 >> 2;
+          huffStream2(src, p, s1, h3, q22, out2, 0);
+          huffStream2(src, p + s1, s2, h3, q22, out2, q22);
+          huffStream2(src, p + s1 + s2, s3, h3, q22, out2, 2 * q22);
+          huffStream2(src, p + s1 + s2 + s3, s4, h3, regen - 3 * q22, out2, 3 * q22);
         }
         return [out2, stop - at6];
       }
@@ -63296,8 +63296,8 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
         return sgVector2(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
       }
       function degenerate2(a, b, c) {
-        const d = (p, q6) => {
-          const dx = q6[0] - p[0], dy = q6[1] - p[1], dz = q6[2] - p[2];
+        const d = (p, q22) => {
+          const dx = q22[0] - p[0], dy = q22[1] - p[1], dz = q22[2] - p[2];
           return dx * dx + dy * dy + dz * dz;
         };
         return d(a, b) < 1e-15 || d(a, c) < 1e-15 || d(b, c) < 1e-15;
@@ -63456,8 +63456,8 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
         poly.push([segLen, -radius], [0, -radius]);
         for (let a = delta / 2; a < 180; a += delta) poly.push(rotateIU2(0, -radius, a));
         poly.push([0, radius]);
-        return poly.map((q6) => {
-          const r = rotateIU2(q6[0], q6[1], -deltaAngle);
+        return poly.map((q22) => {
+          const r = rotateIU2(q22[0], q22[1], -deltaAngle);
           return [r[0] + ox, r[1] + oy];
         });
       }
@@ -63584,8 +63584,8 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
         return out2;
       }
       var placeIU2 = (pts, deg3, x, y) => pts.map((p) => {
-        const q6 = deg3 ? rotateIU2(p[0], p[1], deg3) : p;
-        return [q6[0] + x, q6[1] + y];
+        const q22 = deg3 ? rotateIU2(p[0], p[1], deg3) : p;
+        return [q22[0] + x, q22[1] + y];
       });
       function trapezoidInsideIU2(x, y, sw, sh, deg3, aDeltaX, aDeltaY, aInflate, aError) {
         const sx = trunc2(sw / 2), sy = trunc2(sh / 2);
@@ -63915,7 +63915,7 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
         const log3 = new PlotLog2();
         const trackSet = new Set(m.tracks), padSet = new Set(m.footprints.flatMap((fp) => fp.pads));
         const maxErrIU = mmToIU3(BOARD_MAX_ERROR_MM2);
-        const mm7 = (pts) => pts.map((q6) => [q6[0] * MM_PER_IU2, q6[1] * MM_PER_IU2]);
+        const mm7 = (pts) => pts.map((q22) => [q22[0] * MM_PER_IU2, q22[1] * MM_PER_IU2]);
         const strokeIU = (v) => {
           const n22 = v * IU_PER_MM4, r = Math.round(n22);
           return Math.abs(n22 - r) < 1e-4 ? r : trunc2(n22);
@@ -63950,8 +63950,8 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
               if (textsDone.has(g2)) continue;
               textsDone.add(g2);
               const pen = toIU32(textSegs.get(g2)[0].w);
-              const segs2 = strokeTextIU2(g2) || textSegs.get(g2).map((q6) => [strokeIU(q6.x1), strokeIU(q6.y1), strokeIU(q6.x2), strokeIU(q6.y2)]);
-              add5.push(...union22(segs2.map((q6) => asOutline(mm7(ovalInsideIU2(q6[0], q6[1], q6[2], q6[3], pen, maxErrIU))))));
+              const segs2 = strokeTextIU2(g2) || textSegs.get(g2).map((q22) => [strokeIU(q22.x1), strokeIU(q22.y1), strokeIU(q22.x2), strokeIU(q22.y2)]);
+              add5.push(...union22(segs2.map((q22) => asOutline(mm7(ovalInsideIU2(q22[0], q22[1], q22[2], q22[3], pen, maxErrIU))))));
               continue;
             }
             if (src && padSet.has(src)) {
@@ -64932,23 +64932,23 @@ ECHAR
           out2.conflicts.push("No IPC-2581 content selected.");
           return out2;
         }
-        const has22 = (k) => out2.included.has(k);
-        if (has22("A") && !has22("O")) out2.conflicts.push("Cannot export assembly data without outer copper layers.");
-        if (has22("Y") && !has22("O")) out2.conflicts.push("Cannot export physical netlist without outer copper layers.");
-        if (!has22("K")) out2.suppress.add("PAD_PADSTACKDEFREF");
-        if (has22("B") && !has22("C")) out2.suppress.add("BOM_REFDES_PACKAGEREF");
-        if (has22("B") && !has22("O")) out2.suppress.add("BOM_REFDES_LAYERREF");
+        const has3 = (k) => out2.included.has(k);
+        if (has3("A") && !has3("O")) out2.conflicts.push("Cannot export assembly data without outer copper layers.");
+        if (has3("Y") && !has3("O")) out2.conflicts.push("Cannot export physical netlist without outer copper layers.");
+        if (!has3("K")) out2.suppress.add("PAD_PADSTACKDEFREF");
+        if (has3("B") && !has3("C")) out2.suppress.add("BOM_REFDES_PACKAGEREF");
+        if (has3("B") && !has3("O")) out2.suppress.add("BOM_REFDES_LAYERREF");
         if (rev === "C") {
-          if (!has22("B")) {
+          if (!has3("B")) {
             out2.suppress.add("COMPONENT_REFDES");
             out2.suppress.add("PINREF_COMPONENTREF");
           }
-          if (!has22("C")) out2.suppress.add("COMPONENT_PACKAGEREF");
+          if (!has3("C")) out2.suppress.add("COMPONENT_PACKAGEREF");
         } else {
-          if (has22("A") && !has22("C")) out2.conflicts.push("Component assembly data cannot be exported without component packages in IPC-2581B.");
-          if (!has22("A")) {
+          if (has3("A") && !has3("C")) out2.conflicts.push("Component assembly data cannot be exported without component packages in IPC-2581B.");
+          if (!has3("A")) {
             out2.suppress.add("PINREF_COMPONENTREF");
-            if (has22("B")) out2.suppress.add("BOM_REFDES");
+            if (has3("B")) out2.suppress.add("BOM_REFDES");
           }
         }
         return out2;
@@ -65160,8 +65160,8 @@ ECHAR
             let a = 0;
             const p = ol.contour;
             for (let j = 0; j < p.length; j++) {
-              const q6 = p[(j + 1) % p.length];
-              a += p[j][0] * q6[1] - q6[0] * p[j][1];
+              const q22 = p[(j + 1) % p.length];
+              a += p[j][0] * q22[1] - q22[0] * p[j][1];
             }
             if (Math.abs(a) > bestA) {
               bestA = Math.abs(a);
@@ -65240,14 +65240,14 @@ ECHAR
         const userShapes = /* @__PURE__ */ new Map();
         const userRef = (parent, p, unrot = 0) => {
           const px = p.x || 0, py = p.y || 0;
-          const polys = primPolys2(p).map((q6) => q6.map(([x, y]) => rot3(x - px, y - py, -unrot)));
-          const key3 = "P" + JSON.stringify(polys.map((q6) => q6.map(([x, y]) => `${fv22(x)},${fv22(y)}`)));
+          const polys = primPolys2(p).map((q22) => q22.map(([x, y]) => rot3(x - px, y - py, -unrot)));
+          const key3 = "P" + JSON.stringify(polys.map((q22) => q22.map(([x, y]) => `${fv22(x)},${fv22(y)}`)));
           let id = userShapes.get(key3);
           if (!id) {
             id = `SHAPE_${userShapes.size + 1}`;
             userShapes.set(key3, id);
             const sp = userD.add("EntryUser").a("id", id).add("UserSpecial");
-            for (const q6 of polys) polygon2(sp, q6);
+            for (const q22 of polys) polygon2(sp, q22);
           }
           parent.add("UserPrimitiveRef").a("id", id);
         };
@@ -65347,8 +65347,8 @@ ECHAR
           if (!pkg) {
             pkg = gen2(fp.lib || fp.name || "PKG", "PKG");
             pkgSeen.set(sig2, pkg);
-            const local = (q6) => {
-              const r = rot3(q6[0] - fp.x, q6[1] - fp.y, -fp.rot);
+            const local = (q22) => {
+              const r = rot3(q22[0] - fp.x, q22[1] - fp.y, -fp.rot);
               return fp.side === "B.Cu" ? [-r[0], r[1]] : r;
             };
             let outline = null;
@@ -65561,10 +65561,10 @@ ECHAR
               const it = bom22.add("BomItem").a("OEMDesignNumberRef", e.oem).a("quantity", e.count).a("pinCount", e.pads).a("category", e.type);
               if (e.desc) it.a("description", e.desc);
               if (!sup("BOM_REFDES") && refDesOut) for (const r of e.refs) {
-                const rn = it.add("RefDes").a("name", r.name);
-                if (!sup("BOM_REFDES_PACKAGEREF") && r.pkg) rn.a("packageRef", r.pkg);
-                rn.a("populate", r.populate ? "true" : "false");
-                if (!sup("BOM_REFDES_LAYERREF")) rn.a("layerRef", r.layer);
+                const rn2 = it.add("RefDes").a("name", r.name);
+                if (!sup("BOM_REFDES_PACKAGEREF") && r.pkg) rn2.a("packageRef", r.pkg);
+                rn2.a("populate", r.populate ? "true" : "false");
+                if (!sup("BOM_REFDES_LAYERREF")) rn2.a("layerRef", r.layer);
               }
               const ch = it.add("Characteristics").a("category", e.type);
               for (const [k, v] of e.props) ch.add("Textual").a("definitionSource", "KICAD").a("textualCharacteristicName", k).a("textualCharacteristicValue", v);
@@ -65575,11 +65575,11 @@ ECHAR
         }
         if (!ecad.kids.some((k) => k.name === "CadData") && !inc("S") && !inc("E")) {
         }
-        const has22 = (name) => {
+        const has3 = (name) => {
           const walk2 = (x) => x.name === name || x.kids.some(walk2);
           return walk2(root32);
         };
-        const emitted = new Set([...res.included].filter((k) => (k !== "B" || root32.kids.some((x) => x.name === "Bom")) && (k !== "Y" || has22("PhyNetGroup"))));
+        const emitted = new Set([...res.included].filter((k) => (k !== "B" || root32.kids.some((x) => x.name === "Bom")) && (k !== "Y" || has3("PhyNetGroup"))));
         fm.a("sectionKey", sectionKeyString3(emitted));
         const out2 = ['<?xml version="1.0" encoding="UTF-8"?>'];
         root32.write(0, out2);
@@ -65661,8 +65661,8 @@ ECHAR
           }
           return c;
         };
-        const cross4 = (o, p, q6) => (p[0] - o[0]) * (q6[1] - o[1]) - (p[1] - o[1]) * (q6[0] - o[0]);
-        const onSeg3 = (p, q6, r) => Math.min(p[0], q6[0]) - 1e-9 <= r[0] && r[0] <= Math.max(p[0], q6[0]) + 1e-9 && Math.min(p[1], q6[1]) - 1e-9 <= r[1] && r[1] <= Math.max(p[1], q6[1]) + 1e-9;
+        const cross4 = (o, p, q22) => (p[0] - o[0]) * (q22[1] - o[1]) - (p[1] - o[1]) * (q22[0] - o[0]);
+        const onSeg3 = (p, q22, r) => Math.min(p[0], q22[0]) - 1e-9 <= r[0] && r[0] <= Math.max(p[0], q22[0]) + 1e-9 && Math.min(p[1], q22[1]) - 1e-9 <= r[1] && r[1] <= Math.max(p[1], q22[1]) + 1e-9;
         const segs2 = (p1, p2, q1, q22) => {
           const d1 = cross4(q1, q22, p1), d22 = cross4(q1, q22, p2), d3 = cross4(p1, p2, q1), d4 = cross4(p1, p2, q22);
           if ((d1 > 0 && d22 < 0 || d1 < 0 && d22 > 0) && (d3 > 0 && d4 < 0 || d3 < 0 && d4 > 0)) return true;
@@ -66502,9 +66502,9 @@ F ${this.recs.length}
           };
           const hullPts = [];
           const hullAdd = (poly) => {
-            for (const q6 of poly) hullPts.push([Math.round(q6[0] * 1e6), Math.round(q6[1] * 1e6)]);
+            for (const q22 of poly) hullPts.push([Math.round(q22[0] * 1e6), Math.round(q22[1] * 1e6)]);
           };
-          const Lp = (q6) => local(fp, q6);
+          const Lp = (q22) => local(fp, q22);
           const K72 = globalThis.KiCadCanvas;
           for (const g0 of fp.item.geom) {
             const g2 = g0;
@@ -66556,7 +66556,7 @@ F ${this.recs.length}
               const ps2 = [];
               padPrims3(pad3, mount, m, ps2);
               const poly = ps2.length ? primPolys2(ps2[0])[0] : void 0;
-              if (poly) outline = pkgData(poly.map((q6) => local(fp, q6)));
+              if (poly) outline = pkgData(poly.map((q22) => local(fp, q22)));
             }
             for (const layer4 of pad3.layers) {
               if (!isCopper2(layer4)) continue;
@@ -66564,7 +66564,7 @@ F ${this.recs.length}
               padPrims3(pad3, layer4, m, ps2);
               for (const p of ps2) {
                 for (const poly of primPolys2(p)) {
-                  const lp = poly.map((q6) => local(fp, q6));
+                  const lp = poly.map((q22) => local(fp, q22));
                   hullAdd(lp);
                   if (p.k !== "circle" && p.k !== "oval" && p.k !== "rect" && p.k !== "roundrect") grow42(lp);
                 }
@@ -66591,8 +66591,8 @@ F ${this.recs.length}
               const hole2 = [];
               for (let k = 0; k < 32; k++) {
                 const a = k / 32 * 2 * Math.PI, sx = Math.cos(a) >= 0 ? 1 : -1, sy = Math.sin(a) >= 0 ? 1 : -1;
-                const q6 = [r * Math.cos(a) + (along2 ? sx * half2 : 0), r * Math.sin(a) + (along2 ? 0 : sy * half2)];
-                const d3 = rot3(q6[0], q6[1], pad3.rot);
+                const q22 = [r * Math.cos(a) + (along2 ? sx * half2 : 0), r * Math.sin(a) + (along2 ? 0 : sy * half2)];
+                const d3 = rot3(q22[0], q22[1], pad3.rot);
                 hole2.push(local(fp, [pad3.x + d3[0], pad3.y + d3[1]]));
               }
               hullAdd(hole2);
@@ -66608,11 +66608,11 @@ ${outline}`);
           let outlines2 = [];
           for (const side of ["F.CrtYd", "B.CrtYd"]) {
             const loops = courtyardLoops2(fp, side);
-            if (loops && loops.length) outlines2 = loops.map((l) => l.map((q6) => local(fp, q6)));
+            if (loops && loops.length) outlines2 = loops.map((l) => l.map((q22) => local(fp, q22)));
           }
           if (!outlines2.length) {
             if (hullPts.length < 3) hullPts.splice(0, hullPts.length, [-1e6, -1e6], [1e6, -1e6], [1e6, 1e6], [-1e6, 1e6]);
-            outlines2 = [buildConvexHull2(hullPts).map((q6) => [q6[0] / 1e6, q6[1] / 1e6])];
+            outlines2 = [buildConvexHull2(hullPts).map((q22) => [q22[0] / 1e6, q22[1] / 1e6])];
           }
           let pitch = Infinity;
           for (let i = 0; i < centres.length; i++) for (let j = i + 1; j < centres.length; j++) pitch = Math.min(pitch, Math.hypot(centres[i][0] - centres[j][0], centres[i][1] - centres[j][1]));
@@ -66917,17 +66917,17 @@ USER_PARAMS=
             const loop = (pts0) => {
               const at6 = F3.recs.length;
               const n22 = pts0.length;
-              const arcAt = (p, q6) => {
-                let a = edgeArcOf2(p), b = edgeArcOf2(q6);
+              const arcAt = (p, q22) => {
+                let a = edgeArcOf2(p), b = edgeArcOf2(q22);
                 const end = (x, other) => {
                   const last32 = x.arc.pts.length - 1;
                   for (const k of [0, last32]) if (Math.abs(x.i - k) === 1 && Math.hypot(x.arc.pts[k][0] - other[0], x.arc.pts[k][1] - other[1]) <= 0.01) return { arc: x.arc, i: k };
                   return void 0;
                 };
                 if (!a && b) a = end(b, p);
-                else if (a && !b) b = end(a, q6);
+                else if (a && !b) b = end(a, q22);
                 else if (a && b && a.arc !== b.arc) {
-                  const a2 = end(b, p), b2 = end(a, q6);
+                  const a2 = end(b, p), b2 = end(a, q22);
                   if (a2) a = a2;
                   else if (b2) b = b2;
                 }
@@ -68149,11 +68149,11 @@ $EndPAD
         if (rows3.length) stackup = rows3.filter((r) => !r.sub).map((r) => ({ kind: kindOf22(r.layer, r.id !== ""), layer: r.layer, color: ns(r.color) }));
         else {
           const m = modelOf42(ctx);
-          const has22 = (l) => m.doc.layers.has(l);
+          const has3 = (l) => m.doc.layers.has(l);
           stackup = [];
-          for (const l of ["F.SilkS", "F.Mask"]) if (has22(l)) stackup.push({ kind: kindOf22(l, false), layer: l, color: "Not specified" });
+          for (const l of ["F.SilkS", "F.Mask"]) if (has3(l)) stackup.push({ kind: kindOf22(l, false), layer: l, color: "Not specified" });
           for (let i = 0; i < Math.max(1, m.copper.length - 1); i++) stackup.push({ kind: "dielectric", layer: "", color: "Not specified" });
-          for (const l of ["B.Mask", "B.SilkS"]) if (has22(l)) stackup.push({ kind: kindOf22(l, false), layer: l, color: "Not specified" });
+          for (const l of ["B.Mask", "B.SilkS"]) if (has3(l)) stackup.push({ kind: kindOf22(l, false), layer: l, color: "Not specified" });
         }
         return { stackup, finish: boardFinish2(setup).copperFinish || "None" };
       }
@@ -68359,7 +68359,7 @@ $EndPAD
             const arc = arcFrom32(a, m, b);
             open4.push(arc ? arcPoints2(arc.x, arc.y, arc.r, arc.a0, arc.a1, arc.anticlockwise, MAX_ERROR4) : [a, b]);
           } else {
-            const pts = ptsOf3(g2).map((q6) => fp.tf(q6[0], q6[1]));
+            const pts = ptsOf3(g2).map((q22) => fp.tf(q22[0], q22[1]));
             if (pts.length > 2) loops.push(pts);
           }
         }
@@ -68390,8 +68390,8 @@ $EndPAD
           const [px, py, prot] = atOf3(p.node);
           const s2 = p.base, local = (prot || 0) - fp.rot;
           const corners2 = s2.shape === "circle" ? [[-s2.w / 2, -s2.w / 2], [s2.w / 2, s2.w / 2]].map((c) => [c[0] + s2.offset[0], c[1] + s2.offset[1]]).map((c) => [px + c[0], py + c[1]]) : [[-s2.w / 2, -s2.h / 2], [s2.w / 2, -s2.h / 2], [s2.w / 2, s2.h / 2], [-s2.w / 2, s2.h / 2]].map((c) => {
-            const q6 = rot3(c[0] + s2.offset[0], c[1] + s2.offset[1], local);
-            return [px + q6[0], py + q6[1]];
+            const q22 = rot3(c[0] + s2.offset[0], c[1] + s2.offset[1], local);
+            return [px + q22[0], py + q22[1]];
           });
           for (const c of corners2) b = b ? [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])] : [c[0], c[1], c[0], c[1]];
         }
@@ -68506,11 +68506,11 @@ $EndPAD
       var polyArea22 = (a) => a.reduce((s2, p) => s2 + signedArea2(p), 0);
       function bboxOf4(a) {
         const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-        for (const p of a) for (const q6 of p) {
-          if (q6.x < b.x0) b.x0 = q6.x;
-          if (q6.y < b.y0) b.y0 = q6.y;
-          if (q6.x > b.x1) b.x1 = q6.x;
-          if (q6.y > b.y1) b.y1 = q6.y;
+        for (const p of a) for (const q22 of p) {
+          if (q22.x < b.x0) b.x0 = q22.x;
+          if (q22.y < b.y0) b.y0 = q22.y;
+          if (q22.x > b.x1) b.x1 = q22.x;
+          if (q22.y > b.y1) b.y1 = q22.y;
         }
         return b;
       }
@@ -68569,7 +68569,7 @@ $EndPAD
       function fractured2(a) {
         const out2 = [];
         for (const pg of polygonsOf2(a)) {
-          const pts = pg.map((p) => p.map((q6) => [q6.x, q6.y]));
+          const pts = pg.map((p) => p.map((q22) => [q22.x, q22.y]));
           if (pts.length === 1) out2.push(pts[0]);
           else for (const f52 of fracture2(pts)) out2.push(f52);
         }
@@ -68584,8 +68584,8 @@ $EndPAD
         if (!(dist6 > 0)) return contour;
         const c = [];
         for (const p of contour) {
-          const q6 = c[c.length - 1];
-          if (!q6 || Math.abs(q6[0] - p[0]) > 1e-9 || Math.abs(q6[1] - p[1]) > 1e-9) c.push(p);
+          const q22 = c[c.length - 1];
+          if (!q22 || Math.abs(q22[0] - p[0]) > 1e-9 || Math.abs(q22[1] - p[1]) > 1e-9) c.push(p);
         }
         if (c.length > 1 && Math.abs(c[0][0] - c[c.length - 1][0]) < 1e-9 && Math.abs(c[0][1] - c[c.length - 1][1]) < 1e-9) c.pop();
         const out2 = [];
@@ -68909,7 +68909,7 @@ $EndPAD
           const out2 = [];
           padPrims3(pad22, layer4, this.m, out2);
           const polys = [];
-          for (const p of out2) for (const q6 of primPolys2(p)) polys.push(q6);
+          for (const p of out2) for (const q22 of primPolys2(p)) polys.push(q22);
           const base22 = union32(shapes2(polys));
           return gap > 0 ? inflate22(base22, gap, true, this.maxError / 20) : base22;
         }
@@ -68933,7 +68933,7 @@ $EndPAD
           if (!(t.arc && Math.hypot(t.x2 - t.x1, t.y2 - t.y1) > 1e-5)) return [shape2(stadiumOutside2(t.x1, t.y1, t.x2, t.y2, w, this.maxError))];
           const prims = [{ k: "arc", cx: t.arc.cx, cy: t.arc.cy, r: t.arc.r, a0: t.arc.a0, a1: t.arc.a1, acw: t.arc.acw, w }];
           const polys = [];
-          for (const p of prims) for (const q6 of primPolys2(p)) polys.push(q6);
+          for (const p of prims) for (const q22 of primPolys2(p)) polys.push(q22);
           return shapes2(polys);
         }
         padShapeName(pad22, layer4) {
@@ -69173,7 +69173,7 @@ $EndPAD
         }
         /** ZONE::BuildHashValue for the convergence test: the outlines' vertices to the nanometre. */
         fillHash(z22, layer4) {
-          return this.fillOutlines(z22, layer4).map((o) => o.map((q6) => Math.round(q6[0] * 1e6) + "," + Math.round(q6[1] * 1e6)).join(" ")).join("|");
+          return this.fillOutlines(z22, layer4).map((o) => o.map((q22) => Math.round(q22[0] * 1e6) + "," + Math.round(q22[1] * 1e6)).join(" ")).join("|");
         }
         /** zoneKnockoutMayInteract: the other zone is within reach of this one's clearance knockout and apron. */
         knockoutMayInteract(z22, k) {
@@ -69328,12 +69328,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const fp = snapshot2.get(k)?.get(layer4);
             if (!fp || !fp.length) continue;
             if (same5) {
-              if (k.hatch && k.priority > z22.priority) for (const q6 of k.outline) sameNet22.push(q6);
-              else for (const q6 of fp) sameNet22.push(q6);
+              if (k.hatch && k.priority > z22.priority) for (const q22 of k.outline) sameNet22.push(q22);
+              else for (const q22 of fp) sameNet22.push(q22);
             } else {
               const gap = this.zoneGap(z22, k, layer4);
               if (gap < 0) continue;
-              for (const q6 of inflate22(fp, gap + EXTRA_MARGIN2 + this.maxError, true, this.maxError)) diffNet.push(q6);
+              for (const q22 of inflate22(fp, gap + EXTRA_MARGIN2 + this.maxError, true, this.maxError)) diffNet.push(q22);
               applied = true;
             }
           }
@@ -69437,7 +69437,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (!z22.smoothing || !(z22.radius > 0) || z22.teardrop) return a;
           const out2 = [];
           for (const p of a) {
-            const pts = p.map((q6) => [q6.x, q6.y]);
+            const pts = p.map((q22) => [q22.x, q22.y]);
             const s2 = chamferFillet2(pts, z22.smoothing === "fillet", z22.radius, this.maxError);
             if (s2.length >= 3) out2.push(s2);
           }
@@ -69621,7 +69621,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const prims = [], knock = [];
             geomPrims2(Object.assign({}, g2, { dash: false }), prims, knock, this.log, gap + extra2);
             const polys = [];
-            for (const p of prims) for (const q6 of primPolys2(p)) polys.push(q6);
+            for (const p of prims) for (const q22 of primPolys2(p)) polys.push(q22);
             if (polys.length) out2.push(union32(shapes2(polys)));
           };
           for (const it of this.m.doc.items.values()) {
@@ -69720,8 +69720,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               const sh = padShapeOn2(pad22, layer4, this.m.copper);
               if (sh.shape === "custom") {
                 const polys = this.padShape(pad22, layer4, 0);
-                const b = bboxOf4(polys.map((p) => p.map((q6) => {
-                  const [x, y] = rot3(q6.x - pad22.x, q6.y - pad22.y, -pad22.rot);
+                const b = bboxOf4(polys.map((p) => p.map((q22) => {
+                  const [x, y] = rot3(q22.x - pad22.x, q22.y - pad22.y, -pad22.rot);
                   return { x, y };
                 })));
                 bw = Math.max(Math.abs(b.x0 - sh.offset[0]), Math.abs(b.x1 - sh.offset[0])) * 2;
@@ -69913,8 +69913,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const grid2 = thickness + h3.gap;
           let maxError = this.maxError;
           const orient = h3.orientation;
-          const rotP = (a, deg3) => a.map((p) => p.map((q6) => {
-            const [x, y] = rot3(q6.x, q6.y, deg3);
+          const rotP = (a, deg3) => a.map((p) => p.map((q22) => {
+            const [x, y] = rot3(q22.x, q22.y, deg3);
             return { x, y };
           }));
           const filled = orient ? rotP(fill22, -orient) : fill22;
@@ -69987,8 +69987,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (t.gap <= 0 || needsSize && t.size <= 0 || needsWidth && t.width <= 0) return [];
           if (!fill22.length) return [];
           const orient = t.orientation;
-          const rotP = (a, deg3) => a.map((p) => p.map((q6) => {
-            const [x, y] = rot3(q6.x, q6.y, deg3);
+          const rotP = (a, deg3) => a.map((p) => p.map((q22) => {
+            const [x, y] = rot3(q22.x, q22.y, deg3);
             return { x, y };
           }));
           let region = orient ? rotP(fill22, -orient) : fill22;
@@ -70063,7 +70063,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const prims = [], knock = [];
             geomPrims2(g2, prims, knock, this.log, 0);
             const polys = [];
-            for (const p of prims) for (const q6 of primPolys2(p)) polys.push(q6);
+            for (const p of prims) for (const q22 of primPolys2(p)) polys.push(q22);
             if (polys.length) holes.push(shapes2(polys));
           };
           for (const fp of this.m.footprints) for (const g2 of fp.item.geom) take(g2);
@@ -70424,10 +70424,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const s2 = K21.kid(v, "drill");
         return s2 ? iu32(K21.num(s2[1])) : 0;
       };
-      function setKid22(n22, key3, val) {
+      function setKid22(n22, key3, val2) {
         const i = n22.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key3);
-        if (i > 0) n22[i] = val;
-        else n22.push(val);
+        if (i > 0) n22[i] = val2;
+        else n22.push(val2);
       }
       function initializeDefaults(st2, cur2) {
         if (viaSizeOf(st2.via) <= 0) setKid22(st2.via, "size", ["size", cur2.viaSize && cur2.viaSize > 0 ? cur2.viaSize : 0.6]);
@@ -70497,8 +70497,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       };
       var polyBox = (a) => {
         const b = [Infinity, Infinity, -Infinity, -Infinity];
-        for (const p of a) for (const q6 of p) {
-          const x = iu32(q6.x), y = iu32(q6.y);
+        for (const p of a) for (const q22 of p) {
+          const x = iu32(q22.x), y = iu32(q22.y);
           b[0] = Math.min(b[0], x);
           b[1] = Math.min(b[1], y);
           b[2] = Math.max(b[2], x);
@@ -70804,17 +70804,17 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           return false;
         };
         const far = (p) => {
-          for (const q6 of acc) {
-            const dx = q6[0] - p[0], dy = q6[1] - p[1];
+          for (const q22 of acc) {
+            const dx = q22[0] - p[0], dy = q22[1] - p[1];
             if (dx * dx + dy * dy >= minSq) continue;
-            if (crossesGuarded(p, q6)) continue;
+            if (crossesGuarded(p, q22)) continue;
             return false;
           }
           return true;
         };
         for (const path2 of env) {
           if (areaOf(path2) < 0) continue;
-          const pts = path2.map((q6) => [iu32(q6.x), iu32(q6.y)]);
+          const pts = path2.map((q22) => [iu32(q22.x), iu32(q22.y)]);
           let cursor = 0, next = pitchIU / 2;
           for (let i = 0; i < pts.length; i++) {
             const a = pts[i], b = pts[(i + 1) % pts.length];
@@ -70832,7 +70832,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return acc;
       }
       function segX(a, b, c, d) {
-        const o = (p, q6, r) => (q6.x - p.x) * (r.y - p.y) - (q6.y - p.y) * (r.x - p.x);
+        const o = (p, q22, r) => (q22.x - p.x) * (r.y - p.y) - (q22.y - p.y) * (r.x - p.x);
         const d1 = o(a, b, c), d22 = o(a, b, d), d3 = o(c, d, a), d4 = o(c, d, b);
         return (d1 > 0 !== d22 > 0 || d1 === 0 || d22 === 0) && (d3 > 0 !== d4 > 0 || d3 === 0 || d4 === 0) && Math.min(a.x, b.x) <= Math.max(c.x, d.x) + 1e-12 && Math.min(c.x, d.x) <= Math.max(a.x, b.x) + 1e-12 && Math.min(a.y, b.y) <= Math.max(c.y, d.y) + 1e-12 && Math.min(c.y, d.y) <= Math.max(a.y, b.y) + 1e-12;
       }
@@ -71118,8 +71118,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         const dedup = [];
         for (const p of out2) {
-          const q6 = dedup[dedup.length - 1];
-          if (!q6 || q6[0] !== p[0] || q6[1] !== p[1]) dedup.push(p);
+          const q22 = dedup[dedup.length - 1];
+          if (!q22 || q22[0] !== p[0] || q22[1] !== p[1]) dedup.push(p);
         }
         while (dedup.length > 1 && dedup[0][0] === dedup[dedup.length - 1][0] && dedup[0][1] === dedup[dedup.length - 1][1]) dedup.pop();
         return dedup;
@@ -71141,8 +71141,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return c;
       }
       function subtractOutline(chains, cut22) {
-        const toPath4 = (p) => p.map((q6) => ({ x: q6[0], y: q6[1] }));
-        const res = differenceD2(chains.map(toPath4), [toPath4(cut22)], FillRule2.EvenOdd, 6).map((p) => p.map((q6) => [r66(q6.x), r66(q6.y)])).filter((p) => p.length >= 3);
+        const toPath4 = (p) => p.map((q22) => ({ x: q22[0], y: q22[1] }));
+        const res = differenceD2(chains.map(toPath4), [toPath4(cut22)], FillRule2.EvenOdd, 6).map((p) => p.map((q22) => [r66(q22.x), r66(q22.y)])).filter((p) => p.length >= 3);
         if (!res.length) return [];
         const outers = res.filter((p) => area32(p) > 0), holes = res.filter((p) => area32(p) < 0);
         const [O22, H2] = outers.length >= 1 && (holes.length === 0 || Math.max(...outers.map((p) => Math.abs(area32(p)))) >= Math.max(...holes.map((p) => Math.abs(area32(p))))) ? [outers, holes] : [holes, outers];
@@ -71220,7 +71220,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       var ZONE_MERGE_MSG = "Zones have insufficient overlap for merging.";
       function zonesIntersect(a, b) {
         if (!a.length || !b.length) return false;
-        const paths2 = (c) => c.map((p) => p.map((q6) => ({ x: q6[0], y: q6[1] })));
+        const paths2 = (c) => c.map((p) => p.map((q22) => ({ x: q22[0], y: q22[1] })));
         return areaPathsD2(intersectD2(paths2(a), paths2(b), FillRule2.EvenOdd, 6)) !== 0 || inside22(b[0][0], a[0]) || inside22(a[0][0], b[0]);
       }
       function zoneMergeChanges(doc2, ids) {
@@ -71248,10 +71248,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         if (!first2 || !toMerge.length) return none;
         if (toMerge.length < 2) return { changes: [], merged: toMerge[0].id };
-        const toPath4 = (p2) => p2.map((q6) => ({ x: q6[0], y: q6[1] }));
+        const toPath4 = (p2) => p2.map((q22) => ({ x: q22[0], y: q22[1] }));
         let acc = zoneChains(toMerge[0].node).map(toPath4);
         for (let i = 1; i < toMerge.length; i++) acc = unionD2(acc, zoneChains(toMerge[i].node).map(toPath4), FillRule2.EvenOdd, 6);
-        const res = acc.map((p2) => p2.map((q6) => [r66(q6.x), r66(q6.y)])).filter((p2) => p2.length >= 3);
+        const res = acc.map((p2) => p2.map((q22) => [r66(q22.x), r66(q22.y)])).filter((p2) => p2.length >= 3);
         const pos2 = res.filter((p2) => area32(p2) > 0), neg = res.filter((p2) => area32(p2) < 0);
         const [O22, H2] = pos2.length >= 1 && (neg.length === 0 || Math.max(...pos2.map((p2) => Math.abs(area32(p2)))) >= Math.max(...neg.map((p2) => Math.abs(area32(p2))))) ? [pos2, neg] : [neg, pos2];
         if (O22.length !== 1) return { changes: [], merged: null, error: ZONE_MERGE_MSG };
@@ -71298,10 +71298,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             c[1] = r66(K21.num(c[1]) + dx);
             c[2] = r66(K21.num(c[2]) + dy);
           } else if (c[0] === "arc") for (const k of ["start", "mid", "end"]) {
-            const q6 = K21.kid(c, k);
-            if (q6) {
-              q6[1] = r66(K21.num(q6[1]) + dx);
-              q6[2] = r66(K21.num(q6[2]) + dy);
+            const q22 = K21.kid(c, k);
+            if (q22) {
+              q22[1] = r66(K21.num(q22[1]) + dx);
+              q22[2] = r66(K21.num(q22[2]) + dy);
             }
           }
         }
@@ -72781,8 +72781,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const p = pt4(n22, "at") || pt4(n22, "start") || pt4(n22, "center");
             if (!p) return U;
             if (isPad && it.parent) {
-              const q6 = padsOf(it.parent).find((x) => x.node === n22);
-              if (q6) return numv(key3 === "positionx" ? q6.x : q6.y);
+              const q22 = padsOf(it.parent).find((x) => x.node === n22);
+              if (q22) return numv(key3 === "positionx" ? q22.x : q22.y);
             }
             return numv(key3 === "positionx" ? p[0] : p[1]);
           }
@@ -72945,7 +72945,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           return a ? { t: "circle", x: a[0], y: a[1], r: K21.num(kidv(n22, "size") ?? 0.6) / 2 } : null;
         }
         if (it.kind === "pad" && it.parent) {
-          const p = padsOf(it.parent).find((q6) => q6.node === n22);
+          const p = padsOf(it.parent).find((q22) => q22.node === n22);
           return p ? padShape(p) : null;
         }
         if (it.kind === "zone") {
@@ -73063,8 +73063,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (!p) return bool(false);
             for (const o of doc2.items.values()) {
               if (o.kind !== "via" || o.node === it.node || viaTypeOf(o.node) !== "micro") continue;
-              const q6 = pt4(o.node, "at");
-              if (q6 && Math.hypot(q6[0] - p[0], q6[1] - p[1]) < 1e-6) return bool(true);
+              const q22 = pt4(o.node, "at");
+              if (q22 && Math.hypot(q22[0] - p[0], q22[1] - p[1]) < 1e-6) return bool(true);
             }
             return bool(false);
           }
@@ -73235,10 +73235,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const starts = nodes.filter((n22) => n22.name && wxm(from, n22.name)), ends = new Set(nodes.filter((n22) => n22.name && wxm(to, n22.name)));
         for (const s0 of starts) {
           const prev = /* @__PURE__ */ new Map([[s0, null]]);
-          const q6 = [s0];
+          const q22 = [s0];
           let hit5 = null;
-          while (q6.length && !hit5) {
-            const a = q6.shift();
+          while (q22.length && !hit5) {
+            const a = q22.shift();
             for (const b of nodes) {
               if (prev.has(b) || b.net !== s0.net || b.name && !ends.has(b)) continue;
               if (!b.layers.some((l) => a.layers.includes(l)) || shapeGap(a.shape, b.shape) > 1e-6) continue;
@@ -73247,7 +73247,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
                 hit5 = b;
                 break;
               }
-              q6.push(b);
+              q22.push(b);
             }
           }
           for (let n22 = hit5; n22; n22 = prev.get(n22)) out2.add(n22.node);
@@ -73319,29 +73319,29 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         return out2;
       }
-      function builtinOutline(q6) {
-        if (q6.shape === "custom") return null;
-        const [ox, oy] = rotator2(q6.rot)(q6.off[0], q6.off[1]);
-        return [padShapePolygon(q6.node, [q6.x + ox, q6.y + oy])];
+      function builtinOutline(q22) {
+        if (q22.shape === "custom") return null;
+        const [ox, oy] = rotator2(q22.rot)(q22.off[0], q22.off[1]);
+        return [padShapePolygon(q22.node, [q22.x + ox, q22.y + oy])];
       }
-      function holeSlot(q6) {
-        const d = K21.kid(q6.node, "drill");
+      function holeSlot(q22) {
+        const d = K21.kid(q22.node, "drill");
         if (!d) return null;
         const oval = K21.str(d[1]) === "oval";
         const dx = oval ? K21.num(d[2]) : K21.num(d[1]), dy = oval ? K21.num(d[3], dx) : dx;
         if (!(Math.min(dx, dy) > 0)) return null;
-        const half2 = Math.abs(dx - dy) / 2, [hx, hy] = dx >= dy ? rotator2(q6.rot)(half2, 0) : rotator2(q6.rot)(0, half2);
-        return { a: [q6.x - hx, q6.y - hy], b: [q6.x + hx, q6.y + hy], r: Math.min(dx, dy) / 2 };
+        const half2 = Math.abs(dx - dy) / 2, [hx, hy] = dx >= dy ? rotator2(q22.rot)(half2, 0) : rotator2(q22.rot)(0, half2);
+        return { a: [q22.x - hx, q22.y - hy], b: [q22.x + hx, q22.y + hy], r: Math.min(dx, dy) / 2 };
       }
       function bboxOfPolys(polys) {
         let b = [Infinity, Infinity, -Infinity, -Infinity];
-        for (const p of polys) for (const q6 of p) b = [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])];
+        for (const p of polys) for (const q22 of p) b = [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])];
         return b;
       }
       var boxHit = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
       var boxIn = (outer2, inner) => outer2[0] <= inner[0] && outer2[1] <= inner[1] && outer2[2] >= inner[2] && outer2[3] >= inner[3];
       function segSegDist2(a, b, c, d) {
-        const cross4 = (o, p, q6) => (p[0] - o[0]) * (q6[1] - o[1]) - (p[1] - o[1]) * (q6[0] - o[0]);
+        const cross4 = (o, p, q22) => (p[0] - o[0]) * (q22[1] - o[1]) - (p[1] - o[1]) * (q22[0] - o[0]);
         const d1 = cross4(c, d, a), d22 = cross4(c, d, b), d3 = cross4(a, b, c), d4 = cross4(a, b, d);
         if ((d1 > 0 && d22 < 0 || d1 < 0 && d22 > 0) && (d3 > 0 && d4 < 0 || d3 < 0 && d4 > 0)) return 0;
         return Math.min(dPS(a, c, d), dPS(b, c, d), dPS(c, a, b), dPS(d, a, b));
@@ -73360,18 +73360,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const offset = Math.abs(p.off[0]) > 1e-9 || Math.abs(p.off[1]) > 1e-9;
         const handled = !offset && (["circle", "oval", "rect", "roundrect"].includes(p.shape) && (!chamfered || K21.num(cr[1]) <= 0.3));
         const fast = offset ? null : Math.abs(Math.min((p.w - dx) / 2, (p.h - dy) / 2));
-        const outline = (q6) => builtinOutline(q6) || (custom ? custom(q6) : null);
+        const outline = (q22) => builtinOutline(q22) || (custom ? custom(q22) : null);
         const mine = outline(p);
         if (!mine) return handled ? fast : null;
         const box3 = bboxOfPolys(mine);
-        const overlapping = sameNum2.filter((q6) => {
-          const o = outline(q6);
+        const overlapping = sameNum2.filter((q22) => {
+          const o = outline(q22);
           return !!o && boxHit(bboxOfPolys(o), box3);
         });
         let covers2 = false, holeCuts = false;
-        for (const q6 of overlapping) {
-          if (boxIn(bboxOfPolys(outline(q6)), box3)) covers2 = true;
-          const h3 = holeSlot(q6);
+        for (const q22 of overlapping) {
+          if (boxIn(bboxOfPolys(outline(q22)), box3)) covers2 = true;
+          const h3 = holeSlot(q22);
           if (h3) {
             const hb = [Math.min(h3.a[0], h3.b[0]) - h3.r, Math.min(h3.a[1], h3.b[1]) - h3.r, Math.max(h3.a[0], h3.b[0]) + h3.r, Math.max(h3.a[1], h3.b[1]) + h3.r];
             if (boxHit(hb, box3)) holeCuts = true;
@@ -73385,18 +73385,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (handled && !overlapping.length) return fast;
         const slot22 = holeSlot(p);
         if (!slot22) return fast;
-        if (!sameNum2.length) return pointInPoly4(mine[0], p.x, p.y) || mine.some((q6) => pointInPoly4(q6, p.x, p.y)) ? slotToOutline(mine, slot22) : 0;
+        if (!sameNum2.length) return pointInPoly4(mine[0], p.x, p.y) || mine.some((q22) => pointInPoly4(q22, p.x, p.y)) ? slotToOutline(mine, slot22) : 0;
         if (!hasMin) return fast;
         let agg = mine.slice();
         const holes = [];
-        for (const q6 of sameNum2) {
-          const o = outline(q6);
+        for (const q22 of sameNum2) {
+          const o = outline(q22);
           if (o) agg.push(...o);
-          const h3 = holeSlot(q6);
+          const h3 = holeSlot(q22);
           if (h3) holes.push(stadiumPts(h3.a, h3.b, h3.r));
         }
         agg = subtract3(union22(agg), holes);
-        if (!agg.some((q6) => clipperArea(q6) > 0 && pointInPoly4(q6, p.x, p.y)) || agg.some((q6) => clipperArea(q6) < 0 && pointInPoly4(q6, p.x, p.y))) return 0;
+        if (!agg.some((q22) => clipperArea(q22) > 0 && pointInPoly4(q22, p.x, p.y)) || agg.some((q22) => clipperArea(q22) < 0 && pointInPoly4(q22, p.x, p.y))) return 0;
         return slotToOutline(agg, slot22);
       }
       function stadiumPts(a, b, r) {
@@ -73406,8 +73406,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const out2 = [];
         if (!((s2.minViaAnnular || 0) > 0) && !rules.some((r) => r.constraints.some((c) => c.type === "annular_width"))) return out2;
         let cc = null;
-        const custom = (q6) => {
-          const fp = (cc = cc || copperCtx(doc2)).pads.get(q6.node);
+        const custom = (q22) => {
+          const fp = (cc = cc || copperCtx(doc2)).pads.get(q22.node);
           if (!fp) return null;
           const prims = [];
           padPrims3(fp, "F.Cu", cc.m, prims);
@@ -73419,7 +73419,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const pads = padsOf(it);
           for (const p of pads) {
             if (p.type !== "thru_hole" || !K21.kid(p.node, "drill")) continue;
-            const sameNum2 = p.number ? pads.filter((q6) => q6 !== p && q6.number === p.number) : [];
+            const sameNum2 = p.number ? pads.filter((q22) => q22 !== p && q22.number === p.number) : [];
             const A = { kind: "pad", node: p.node, parent: it, layer: "F.Cu" };
             const r = resolve2(rules, "annular_width", doc2, s2, A, null, s2.minViaAnnular || 0);
             if (!r) continue;
@@ -73458,7 +73458,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!rules.some((r) => r.constraints.some((c) => c.type === "track_angle"))) return out2;
         const segs2 = conds.filter((c) => c.kind === "segment");
         const pads = conds.filter((c) => c.kind === "pad");
-        const same5 = (p, q6) => Math.abs(p[0] - q6[0]) < 5e-7 && Math.abs(p[1] - q6[1]) < 5e-7;
+        const same5 = (p, q22) => Math.abs(p[0] - q22[0]) < 5e-7 && Math.abs(p[1] - q22[1]) < 5e-7;
         const touches = (a, b) => a.anchors.some((p) => dPS(p, b.anchors[0], b.anchors[1]) <= b.width / 2 + 1e-9);
         for (const a of segs2) {
           const la = layerOf2(a.item.node);
@@ -73515,7 +73515,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       var anchorOf2 = (it) => {
         if (it.kind === "pad" && it.parent) {
-          const p2 = padsOf(it.parent).find((q6) => q6.node === it.node);
+          const p2 = padsOf(it.parent).find((q22) => q22.node === it.node);
           if (p2) return [p2.x, p2.y];
         }
         const p = pt4(it.node, "at") || pt4(it.node, "start") || pt4(it.node, "center");
@@ -73804,22 +73804,22 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (type === "physical_clearance") out2.push({ name: "barcode visual separation default", type, v: { min: 1 }, implicit: "barcode", cond: "A.Type == 'Barcode'" });
         const names2 = ["Default", ...Object.keys(s2.netclasses).filter((n22) => n22 !== "Default")].filter((n22) => !n22.endsWith("\\"));
         const raw2 = (n22) => s2.netclasses[n22] || {};
-        const has22 = (v) => typeof v === "number" && v > 0;
+        const has3 = (v) => typeof v === "number" && v > 0;
         const NC2 = (n22, v, cond, suffix = "") => ({ name: `netclass '${n22}'${suffix}`, type, v, implicit: "netclass", cond, netclass: n22 });
         if (type === "clearance") {
-          const cl = names2.filter((n22) => has22(raw2(n22).clearance)).map((n22) => NC2(n22, { min: raw2(n22).clearance }, `A.hasExactNetclass('${n22}')`));
+          const cl = names2.filter((n22) => has3(raw2(n22).clearance)).map((n22) => NC2(n22, { min: raw2(n22).clearance }, `A.hasExactNetclass('${n22}')`));
           cl.sort((a, b) => a.v.min - b.v.min);
           out2.push(...cl);
         }
         for (const n22 of names2) {
           const r = raw2(n22);
-          if (type === "track_width" && has22(r.track_width)) out2.push(NC2(n22, { min: s2.minTrackWidth || 0, opt: r.track_width }, `A.hasExactNetclass('${n22}')`));
-          if (type === "track_width" && has22(r.diff_pair_width)) out2.push(NC2(n22, { min: s2.minTrackWidth || 0, opt: r.diff_pair_width }, `A.hasExactNetclass('${n22}') && A.inDiffPair('*')`, " diff pair"));
-          if (type === "diff_pair_gap" && has22(r.diff_pair_gap)) out2.push(NC2(n22, { min: s2.minClearance || 0, opt: r.diff_pair_gap }, `A.hasExactNetclass('${n22}')`));
-          if (type === "via_diameter" && has22(r.via_diameter)) out2.push(NC2(n22, { min: s2.minViaDiameter || 0, opt: r.via_diameter }, `A.hasExactNetclass('${n22}') && A.Via_Type != 'Micro'`));
-          if (type === "hole_size" && has22(r.via_drill)) out2.push(NC2(n22, { min: s2.minThroughDrill || 0, opt: r.via_drill }, `A.hasExactNetclass('${n22}') && A.Via_Type != 'Micro'`));
-          if (type === "via_diameter" && has22(r.microvia_diameter)) out2.push(NC2(n22, { min: s2.minMicroViaDiameter || 0, opt: r.microvia_diameter }, `A.hasExactNetclass('${n22}') && A.Via_Type == 'Micro'`, " uvia"));
-          if (type === "hole_size" && has22(r.microvia_drill)) out2.push(NC2(n22, { min: s2.minMicroViaDrill || 0, opt: r.microvia_drill }, `A.hasExactNetclass('${n22}') && A.Via_Type == 'Micro'`, " uvia"));
+          if (type === "track_width" && has3(r.track_width)) out2.push(NC2(n22, { min: s2.minTrackWidth || 0, opt: r.track_width }, `A.hasExactNetclass('${n22}')`));
+          if (type === "track_width" && has3(r.diff_pair_width)) out2.push(NC2(n22, { min: s2.minTrackWidth || 0, opt: r.diff_pair_width }, `A.hasExactNetclass('${n22}') && A.inDiffPair('*')`, " diff pair"));
+          if (type === "diff_pair_gap" && has3(r.diff_pair_gap)) out2.push(NC2(n22, { min: s2.minClearance || 0, opt: r.diff_pair_gap }, `A.hasExactNetclass('${n22}')`));
+          if (type === "via_diameter" && has3(r.via_diameter)) out2.push(NC2(n22, { min: s2.minViaDiameter || 0, opt: r.via_diameter }, `A.hasExactNetclass('${n22}') && A.Via_Type != 'Micro'`));
+          if (type === "hole_size" && has3(r.via_drill)) out2.push(NC2(n22, { min: s2.minThroughDrill || 0, opt: r.via_drill }, `A.hasExactNetclass('${n22}') && A.Via_Type != 'Micro'`));
+          if (type === "via_diameter" && has3(r.microvia_diameter)) out2.push(NC2(n22, { min: s2.minMicroViaDiameter || 0, opt: r.microvia_diameter }, `A.hasExactNetclass('${n22}') && A.Via_Type == 'Micro'`, " uvia"));
+          if (type === "hole_size" && has3(r.microvia_drill)) out2.push(NC2(n22, { min: s2.minMicroViaDrill || 0, opt: r.microvia_drill }, `A.hasExactNetclass('${n22}') && A.Via_Type == 'Micro'`, " uvia"));
         }
         if (type === "disallow") {
           const add5 = (z22, fp, id) => {
@@ -73974,36 +73974,36 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           };
           const oa = ac && !bNonCu ? ov(ac) : null, ob = bc2 && !aNonCu ? ov(bc2) : null;
           if (oa !== null || ob !== null) {
-            let val = 0, msg = "";
+            let val2 = 0, msg = "";
             const nameOf3 = (it) => kidNum4(it.node, "clearance") !== null ? "pad" : `footprint ${it.parent ? it.parent.ref || "" : ""}`;
             if (oa !== null) {
               R22("");
               R22(`Local override on ${esc22(describe4(ctx, a))}; clearance: ${fmt32(oa)}.`);
-              val = oa;
+              val2 = oa;
               msg = nameOf3(a);
             }
             if (ob !== null) {
               R22("");
               R22(`Local override on ${esc22(describe4(ctx, b))}; clearance: ${fmt32(ob)}.`);
-              if (ob > val) {
-                val = ob;
+              if (ob > val2) {
+                val2 = ob;
                 msg = nameOf3(b);
               }
             }
-            if (val) {
-              if (type === "clearance" && val < (s2.minClearance || 0)) {
-                val = s2.minClearance || 0;
+            if (val2) {
+              if (type === "clearance" && val2 < (s2.minClearance || 0)) {
+                val2 = s2.minClearance || 0;
                 msg = "board minimum";
                 R22("");
-                R22(`Board minimum clearance: ${fmt32(val)}.`);
+                R22(`Board minimum clearance: ${fmt32(val2)}.`);
               }
-              if (type === "hole_clearance" && val < (s2.holeClearance || 0)) {
-                val = s2.holeClearance || 0;
+              if (type === "hole_clearance" && val2 < (s2.holeClearance || 0)) {
+                val2 = s2.holeClearance || 0;
                 msg = "board minimum hole";
                 R22("");
-                R22(`Board minimum hole clearance: ${fmt32(val)}.`);
+                R22(`Board minimum hole clearance: ${fmt32(val2)}.`);
               }
-              return { ...res, min: val, name: msg, ruled: true };
+              return { ...res, min: val2, name: msg, ruled: true };
             }
           }
         }
@@ -74799,9 +74799,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (![...sa].some((l) => sb.has(l))) return;
           }
           const ca = holeCentre(a), cb = holeCentre(b);
-          const [p, q6] = a.uuid > b.uuid ? [b, a] : [a, b];
+          const [p, q22] = a.uuid > b.uuid ? [b, a] : [a, b];
           if (Math.hypot(ca[0] - cb[0], ca[1] - cb[1]) < DRC_EPS) {
-            out2.push(withKiids(marker("holes_co_located", defaultSeverity2("holes_co_located"), ca[0], ca[1], "Drilled holes co-located", [p.id, q6.id]), [holeKiid(doc2, p), holeKiid(doc2, q6)]));
+            out2.push(withKiids(marker("holes_co_located", defaultSeverity2("holes_co_located"), ca[0], ca[1], "Drilled holes co-located", [p.id, q22.id]), [holeKiid(doc2, p), holeKiid(doc2, q22)]));
             return;
           }
           const actual = Math.max(0, coreDist(holeShape(a), holeShape(b)) - a.w / 2 - b.w / 2);
@@ -74810,7 +74810,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const min = hit5 && hit5.min != null ? hit5.min : min0, name = hit5 ? hit5.name : "board setup constraints";
           if (min >= 0 && actual < Math.max(0, min - DRC_EPS)) {
             const [tn, ta] = mmPair(min, actual);
-            out2.push(ruled(withKiids(marker("hole_to_hole", defaultSeverity2("hole_to_hole"), ca[0], ca[1], `Drilled hole too close to other hole (${name} min ${tn}; actual ${ta})`, [p.id, q6.id]), [holeKiid(doc2, p), holeKiid(doc2, q6)]), hit5 && hit5.severity));
+            out2.push(ruled(withKiids(marker("hole_to_hole", defaultSeverity2("hole_to_hole"), ca[0], ca[1], `Drilled hole too close to other hole (${name} min ${tn}; actual ${ta})`, [p.id, q22.id]), [holeKiid(doc2, p), holeKiid(doc2, q22)]), hit5 && hit5.severity));
           }
         };
         const reach = Math.max(min0, worstRule, 0.01);
@@ -75308,8 +75308,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const c = a && m && e ? K21.arcFrom3(a, m, e) : null;
             p0 = c ? [c.x, c.y] : a;
           } else if (/_(poly|curve)$/.test(kind)) {
-            const q6 = K21.ptsOf(g2);
-            p0 = q6.length ? q6[0] : null;
+            const q22 = K21.ptsOf(g2);
+            p0 = q22.length ? q22[0] : null;
           } else p0 = pt4(g2, "start") || pt4(g2, "center") || (K21.ptsOf(g2)[0] || null);
           const P7 = p0 ? tf2(p0[0], p0[1]) : [0, 0];
           if (min != null && min > 0 && w < min - 1e-9) {
@@ -75440,9 +75440,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return [s2.A[0] + d[0] * t, s2.A[1] + d[1] * t];
       }
       function approxParallel(s2, o) {
-        const p = s2.A[1] - s2.B[1], q6 = s2.B[0] - s2.A[0], r = -p * s2.A[0] - q6 * s2.A[1], n22 = Math.hypot(p, q6);
+        const p = s2.A[1] - s2.B[1], q22 = s2.B[0] - s2.A[0], r = -p * s2.A[0] - q22 * s2.A[1], n22 = Math.hypot(p, q22);
         if (!n22) return true;
-        return Math.abs((p * o.A[0] + q6 * o.A[1] + r) / n22 - (p * o.B[0] + q6 * o.B[1] + r) / n22) <= 1;
+        return Math.abs((p * o.A[0] + q22 * o.A[1] + r) / n22 - (p * o.B[0] + q22 * o.B[1] + r) / n22) <= 1;
       }
       function chAppend(ch, p) {
         if (ch.length && veq(ch[ch.length - 1].p, p)) return;
@@ -75491,8 +75491,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       function chMirror(ch, P7, dir) {
         const s2 = { A: P7, B: vadd(P7, dir) };
         const m = (p) => {
-          const q6 = lineProject2(s2, p);
-          return [2 * q6[0] - p[0], 2 * q6[1] - p[1]];
+          const q22 = lineProject2(s2, p);
+          return [2 * q22[0] - p[0], 2 * q22[1] - p[1]];
         };
         return ch.map((n22) => n22.m ? { p: m(n22.p), m: m(n22.m) } : { p: m(n22.p) });
       }
@@ -75880,8 +75880,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const tmp = newShape(L.pl, L.width, L.dual, L.offset);
             const nextP = shapeSpacing(tmp) - 2 * cornerRadius(tmp) + st2.step;
             const pn = vadd(L.last, vresize(dir, nextP));
-            const q6 = lineProject2(base22, pn), t = ((pn[0] - base22.A[0]) * dir[0] + (pn[1] - base22.A[1]) * dir[1]) / (baseLen * baseLen || 1);
-            if (t >= 0 && t <= 1 && vlen(vsubI(q6, pn)) <= 1.8 && !L.dual) mlAddCorner(L, pn);
+            const q22 = lineProject2(base22, pn), t = ((pn[0] - base22.A[0]) * dir[0] + (pn[1] - base22.A[1]) * dir[1]) / (baseLen * baseLen || 1);
+            if (t >= 0 && t <= 1 && vlen(vsubI(q22, pn)) <= 1.8 && !L.dual) mlAddCorner(L, pn);
             else break;
           }
         }
@@ -75955,9 +75955,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const near4 = (p) => {
           let best = null;
           for (let i = 0; i + 1 < pts.length; i++) {
-            const q6 = closestOnSeg(p, pts[i], pts[i + 1]);
-            const d = Math.hypot(q6[0] - p[0], q6[1] - p[1]);
-            if (!best || d < best.d - 1e-9) best = { d, i, q: q6 };
+            const q22 = closestOnSeg(p, pts[i], pts[i + 1]);
+            const d = Math.hypot(q22[0] - p[0], q22[1] - p[1]);
+            if (!best || d < best.d - 1e-9) best = { d, i, q: q22 };
           }
           return best;
         };
@@ -76044,9 +76044,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       function approxParallelT(s2, o, thr) {
         const l2 = (x) => (x.B[0] - x.A[0]) ** 2 + (x.B[1] - x.A[1]) ** 2;
         const [a, b] = l2(s2) < l2(o) ? [o, s2] : [s2, o];
-        const p = a.A[1] - a.B[1], q6 = a.B[0] - a.A[0], l = p * p + q6 * q6;
+        const p = a.A[1] - a.B[1], q22 = a.B[0] - a.A[0], l = p * p + q22 * q22;
         if (!l) return false;
-        const d1 = p * (b.A[0] - a.A[0]) + q6 * (b.A[1] - a.A[1]), d22 = p * (b.B[0] - a.A[0]) + q6 * (b.B[1] - a.A[1]);
+        const d1 = p * (b.A[0] - a.A[0]) + q22 * (b.A[1] - a.A[1]), d22 = p * (b.B[0] - a.A[0]) + q22 * (b.B[1] - a.A[1]);
         return Math.abs(Math.sign(d1) * d1 * d1 / l - Math.sign(d22) * d22 * d22 / l) <= thr * thr;
       }
       function commonParallelProjection(p, n22) {
@@ -76279,15 +76279,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const l = [...t.layers][0], [a, b] = t.anchors;
             let len3 = t.length;
             if (t.kind === "segment") {
-              for (const [p, q6] of [[a, b], [b, a]]) {
+              for (const [p, q22] of [[a, b], [b, a]]) {
                 if ((ends.get(key3(p, l)) || 0) > 1) continue;
                 const via = net.vias.find((v) => v.layers.has(l) && inside32(p, v));
                 if (via) {
-                  len3 -= insideRun(p, q6, via);
+                  len3 -= insideRun(p, q22, via);
                   continue;
                 }
                 const pad22 = net.pads.find((c) => c.kind === "pad" && c.layers.has(l) && samePt2([c.pad.x, c.pad.y], p) && inside32(p, c));
-                if (pad22) len3 -= insideRun(p, q6, pad22);
+                if (pad22) len3 -= insideRun(p, q22, pad22);
               }
             }
             len3 = Math.max(0, len3);
@@ -76449,7 +76449,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const out2 = [{ p: centre3.slice() }];
             if (!samePt3(x, centre3)) out2.push({ p: x });
             out2.push(pieceRest(ch, i, lo));
-            for (let q6 = i + 1; q6 < ch.length; q6++) out2.push(ch[q6].m ? { p: ch[q6].p.slice(), m: ch[q6].m.slice() } : { p: ch[q6].p.slice() });
+            for (let q22 = i + 1; q22 < ch.length; q22++) out2.push(ch[q22].m ? { p: ch[q22].p.slice(), m: ch[q22].m.slice() } : { p: ch[q22].p.slice() });
             return out2;
           }
         }
@@ -76757,9 +76757,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const ids = [seg2.id];
         let ch = chainOfTrack(seg2);
         const walk2 = (p, atEnd) => {
-          let cur2 = seg2, q6 = p;
+          let cur2 = seg2, q22 = p;
           for (let guard = 0; guard < 1e4; guard++) {
-            const k = ptKey(q6);
+            const k = ptKey(q22);
             if ((J.vias.get(k) || []).some((v) => v.layers.has(L))) return;
             if ((J.pads.get(k) || []).some((x) => x.layers.has(L))) return;
             const links = (J.ends.get(L + "|" + k) || []).filter((o2) => J.NT.key(netOf3(o2.node)) === key3);
@@ -76768,7 +76768,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (ids.includes(o.id)) return;
             if (!followLocked && isLocked3(o.node)) return;
             let oc = chainOfTrack(o);
-            if (!samePt3(oc[0].p, q6)) oc = chReverse(oc);
+            if (!samePt3(oc[0].p, q22)) oc = chReverse(oc);
             if (atEnd) {
               ids.push(o.id);
               ch = chJoin(ch, oc);
@@ -76777,7 +76777,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               ch = chJoin(chReverse(oc), ch);
             }
             cur2 = o;
-            q6 = oc[oc.length - 1].p;
+            q22 = oc[oc.length - 1].p;
           }
         };
         walk2(B3, true);
@@ -76890,8 +76890,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         for (const it of items) {
           if (it.kind !== "line") continue;
-          for (const q6 of [it.ch[0].p, it.ch[it.ch.length - 1].p]) {
-            const pad22 = hitTest2(ctx, it.ln.net, q6).pads[0];
+          for (const q22 of [it.ch[0].p, it.ch[it.ch.length - 1].p]) {
+            const pad22 = hitTest2(ctx, it.ln.net, q22).pads[0];
             if (pad22 && !processed.has(padKey(pad22))) {
               processPad(pad22);
               processed.add(padKey(pad22));
@@ -77227,9 +77227,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (!visited[start] || trunkNodeSet.has(start) || inStub[start]) continue;
           const compNodes = /* @__PURE__ */ new Set([start]), compEdges = /* @__PURE__ */ new Set(), touches = /* @__PURE__ */ new Set(), its = [];
           let length = 0, delay = 0, anyLayer = null;
-          const q6 = [start];
-          while (q6.length) {
-            const nd = q6.shift();
+          const q22 = [start];
+          while (q22.length) {
+            const nd = q22.shift();
             for (const ei of adj[nd]) {
               const e = edges[ei], other = e.a === nd ? e.b : e.a;
               if (trunkEdgeSet.has(ei)) {
@@ -77249,7 +77249,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               }
               if (!compNodes.has(other)) {
                 compNodes.add(other);
-                q6.push(other);
+                q22.push(other);
               }
             }
           }
@@ -77443,23 +77443,23 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!it) return "";
         const n22 = it.node;
         if (it.kind === "pad") {
-          const type = K21.str(n22[2]), num16 = K21.str(n22[1]);
+          const type = K21.str(n22[2]), num17 = K21.str(n22[1]);
           if (type === "np_thru_hole") return "NPTH pad";
           if (type === "smd" || type === "connect") {
             const ls = K21.kid(n22, "layers");
             const pl = { layers: ls ? ls.slice(1).map(K21.str) : [] };
-            return num16 ? `Pad ${num16} on ${padLayerDescribe(doc2, pl)}` : `Pad on ${padLayerDescribe(doc2, pl)}`;
+            return num17 ? `Pad ${num17} on ${padLayerDescribe(doc2, pl)}` : `Pad on ${padLayerDescribe(doc2, pl)}`;
           }
-          return num16 ? `PTH pad ${num16}` : "PTH pad";
+          return num17 ? `PTH pad ${num17}` : "PTH pad";
         }
         if (hash > 0 && it.kind === "footprint") {
           const p = padsOf(it)[+String(id).slice(hash + 1)];
           if (!p) return "";
           const ref = it.ref || "";
           if (p.type === "np_thru_hole") return `NPTH pad of ${ref}`;
-          const num16 = p.number ? p.number + " " : "";
-          if (p.type === "smd" || p.type === "connect") return `Pad ${num16}${netnameMsg(p.net)} of ${ref} on ${padLayerDescribe(doc2, p)}`;
-          return `PTH pad ${num16}${netnameMsg(p.net)} of ${ref}`;
+          const num17 = p.number ? p.number + " " : "";
+          if (p.type === "smd" || p.type === "connect") return `Pad ${num17}${netnameMsg(p.net)} of ${ref} on ${padLayerDescribe(doc2, p)}`;
+          return `PTH pad ${num17}${netnameMsg(p.net)} of ${ref}`;
         }
         if (it.kind === "segment" || it.kind === "arc") {
           const a = pt4(n22, "start"), b = pt4(n22, "end");
@@ -77834,8 +77834,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
           if (it && it.kind === "footprint") {
             const n22 = it.node;
-            const val = K21.kids(n22, "property").find((q6) => K21.str(q6[1]) === "Value");
-            add5(it.ref || "", it.value !== void 0 ? it.value : val ? K21.str(val[2]) : "");
+            const val2 = K21.kids(n22, "property").find((q22) => K21.str(q22[1]) === "Value");
+            add5(it.ref || "", it.value !== void 0 ? it.value : val2 ? K21.str(val2[2]) : "");
             add5("Board Side", it.layer === "B.Cu" ? "Back (Flipped)" : "Front");
             add5("Rotation", msgAngle(K21.atOf(n22)[2] || 0));
             const status = [], attrs2 = [];
@@ -77892,9 +77892,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               add5("Fill Mode", fm === "hatch" ? "Hatched" : fm ? "Unknown" : "Solid");
               let area5 = 0;
               for (const fp of K21.kids(n22, "filled_polygon")) {
-                const q6 = K21.ptsOf(fp);
-                for (let i = 0; i < q6.length; i++) {
-                  const a = q6[i], b = q6[(i + 1) % q6.length];
+                const q22 = K21.ptsOf(fp);
+                for (let i = 0; i < q22.length; i++) {
+                  const a = q22[i], b = q22[(i + 1) % q22.length];
                   area5 += a[0] * b[1] - b[0] * a[1];
                 }
               }
@@ -77910,11 +77910,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (keep) {
               let oa = 0;
               for (const pg of K21.kids(n22, "polygon")) {
-                const q6 = K21.ptsOf(pg);
-                count2 += q6.length;
+                const q22 = K21.ptsOf(pg);
+                count2 += q22.length;
                 let a2 = 0;
-                for (let i = 0; i < q6.length; i++) {
-                  const a = q6[i], b = q6[(i + 1) % q6.length];
+                for (let i = 0; i < q22.length; i++) {
+                  const a = q22[i], b = q22[(i + 1) % q22.length];
                   a2 += a[0] * b[1] - b[0] * a[1];
                 }
                 oa += Math.abs(a2) / 2;
@@ -77942,9 +77942,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
                 add5("Radius", V(arc.r));
               }
             } else if (kind === "curve") {
-              const q6 = K21.bezierPts(K21.ptsOf(n22));
+              const q22 = K21.bezierPts(K21.ptsOf(n22));
               let L = 0;
-              for (let i = 1; i < q6.length; i++) L += Math.hypot(q6[i][0] - q6[i - 1][0], q6[i][1] - q6[i - 1][1]);
+              for (let i = 1; i < q22.length; i++) L += Math.hypot(q22[i][0] - q22[i - 1][0], q22[i][1] - q22[i - 1][1]);
               add5("Length", V(L));
             } else if (kind === "ellipse" || kind === "ellipse_arc") {
               const deg3 = (k) => `${K21.num((K21.kid(n22, k) || [])[1] ?? 0).toFixed(1)}\xB0`;
@@ -78005,15 +78005,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               bw = Math.abs(b[0] - a[0]);
               bh = Math.abs(b[1] - a[1]);
             } else {
-              const q6 = K21.ptsOf(n22);
-              if (q6.length) {
-                const bb = bboxOfPts(q6);
-                if (q6.length === 4 && !(ang && K21.num(ang[1]))) {
+              const q22 = K21.ptsOf(n22);
+              if (q22.length) {
+                const bb = bboxOfPts(q22);
+                if (q22.length === 4 && !(ang && K21.num(ang[1]))) {
                   bw = bb[2] - bb[0];
                   bh = bb[3] - bb[1];
                 } else {
-                  bw = Math.abs(q6[2][0] - q6[0][0]);
-                  bh = Math.abs(q6[2][1] - q6[0][1]);
+                  bw = Math.abs(q22[2][0] - q22[0][0]);
+                  bh = Math.abs(q22[2][1] - q22[0][1]);
                 }
               }
             }
@@ -78435,8 +78435,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               length += arc ? arcLength(arc) : Math.hypot(b[0] - a[0], b[1] - a[1]);
             } else length += Math.hypot(b[0] - a[0], b[1] - a[1]);
           } else if (it.kind === "gr_curve") {
-            const q6 = K21.bezierPts(K21.ptsOf(n22));
-            for (let i = 1; i < q6.length; i++) length += Math.hypot(q6[i][0] - q6[i - 1][0], q6[i][1] - q6[i - 1][1]);
+            const q22 = K21.bezierPts(K21.ptsOf(n22));
+            for (let i = 1; i < q22.length; i++) length += Math.hypot(q22[i][0] - q22[i - 1][0], q22[i][1] - q22[i - 1][1]);
           } else if (it.kind === "via") {
           } else if (it.kind === "group" || it.kind === "generated") for (const m of K21.groupMemberIds(n22)) accLen(m);
           else lenOk = false;
@@ -78477,15 +78477,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             let ps2;
             if (fi > 0) ps2 = geomShapes(it.geom.filter((g2) => g2.field === id.slice(fi + 7)), l).flatMap(shapePolys);
             else if (r.kind === "pad") {
-              const c = cs.find((q6) => q6.layers.has(l));
+              const c = cs.find((q22) => q22.layers.has(l));
               const p = padOfId(id);
               if (c) {
                 if (!cc) cc = copperCtx(doc2);
                 ps2 = conductorPolys(c, l, cc, "low");
               } else ps2 = p ? shapePolys(padShape(p)) : [];
             } else if (cs.length) {
-              const c = cs.find((q6) => q6.layers.has(l));
-              ps2 = !c ? [] : c.kind === "zone" ? cs.filter((q6) => q6.layers.has(l)).flatMap((q6) => shapePolys(q6.shape)) : conductorPolys(c, l, cc, "low");
+              const c = cs.find((q22) => q22.layers.has(l));
+              ps2 = !c ? [] : c.kind === "zone" ? cs.filter((q22) => q22.layers.has(l)).flatMap((q22) => shapePolys(q22.shape)) : conductorPolys(c, l, cc, "low");
             } else ps2 = geomShapes(it.geom, l).flatMap(shapePolys);
             put22(l, ps2);
           }
@@ -78788,7 +78788,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               put22({ arc: samePt(anchor2, s2) ? [s2, m, e] : [e, m, s2] }, right);
             } else if (it.kind === "gr_curve") {
               const ps2 = K21.bezierPts(K21.ptsOf(n22)), seq2 = samePt(anchor2, K21.ptsOf(n22)[0]) ? ps2 : ps2.slice().reverse();
-              for (const q6 of seq2) put22(q6, right);
+              for (const q22 of seq2) put22(q22, right);
             } else {
               const se2 = convStartEnd(it);
               put22(samePt(anchor2, se2[0]) ? se2[1] : se2[0], right);
@@ -78830,9 +78830,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           return a / 2;
         };
         const total22 = paths2.reduce((s2, p) => s2 + area5(p), 0), outer2 = (p) => Math.sign(area5(p)) === Math.sign(total22 || 1);
-        const inside5 = (q6, p) => {
+        const inside5 = (q22, p) => {
           let c = false;
-          for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > q6[1] !== p[j][1] > q6[1] && q6[0] < (p[j][0] - p[i][0]) * (q6[1] - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+          for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > q22[1] !== p[j][1] > q22[1] && q22[0] < (p[j][0] - p[i][0]) * (q22[1] - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
           return c;
         };
         const outs = paths2.filter(outer2).map((p) => ({ outline: p.map(([x, y]) => [r66(x), r66(y)]), holes: [] }));
@@ -78971,9 +78971,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (on2 === i >= 0) return;
           if (i >= 0) toks.splice(i, 1);
           else toks.push(flag22);
-          const ORDER = ["smd", "through_hole", "board_only", "exclude_from_pos_files", "exclude_from_bom", "exclude_from_sim", "allow_missing_courtyard", "dnp", "allow_soldermask_bridges"];
+          const ORDER2 = ["smd", "through_hole", "board_only", "exclude_from_pos_files", "exclude_from_bom", "exclude_from_sim", "allow_missing_courtyard", "dnp", "allow_soldermask_bridges"];
           toks.sort((x, y) => {
-            const a1 = ORDER.indexOf(x), b1 = ORDER.indexOf(y);
+            const a1 = ORDER2.indexOf(x), b1 = ORDER2.indexOf(y);
             return (a1 < 0 ? 99 : a1) - (b1 < 0 ? 99 : b1);
           });
           if (!toks.length) {
@@ -79099,7 +79099,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const pads = padsOf(fp);
             if (pads.length) {
               const on2 = !localRatsnestVisible(fp.id + "#" + pads[0].index);
-              for (const q6 of pads) setVisible(fp.id + "#" + q6.index, on2);
+              for (const q22 of pads) setVisible(fp.id + "#" + q22.index, on2);
             }
           }
         }
@@ -79489,9 +79489,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           for (let k = i + 1; k < rank; k++) s2 -= lu.get(i, k) * c[k];
           c[i] = s2 / lu.get(i, i);
         }
-        const q6 = permIndices(cols, colT, size2);
-        for (let i = 0; i < rank; i++) dst[q6[i]] = c[i];
-        for (let i = rank; i < cols; i++) dst[q6[i]] = 0;
+        const q22 = permIndices(cols, colT, size2);
+        for (let i = 0; i < rank; i++) dst[q22[i]] = c[i];
+        for (let i = rank; i < cols; i++) dst[q22[i]] = 0;
         return dst;
       }
       var FullPivHouseholderQR = class {
@@ -79691,8 +79691,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         subtr(v) {
           return new _DV(this.x - v.x, this.y - v.y, this.dx - v.dx, this.dy - v.dy);
         }
-        multD(val, dval) {
-          return new _DV(this.x * val, this.y * val, this.dx * val + this.x * dval, this.dy * val + this.y * dval);
+        multD(val2, dval) {
+          return new _DV(this.x * val2, this.y * val2, this.dx * val2 + this.x * dval, this.dy * val2 + this.y * dval);
         }
         rotate90ccw() {
           return new _DV(-this.y, this.x, -this.dy, this.dx);
@@ -79989,10 +79989,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           this.pvec[4].v = this.value();
         }
       };
-      function lineDistGrad(v, q6, p) {
+      function lineDistGrad(v, q22, p) {
         let deriv = 0;
         if (p === v[0] || p === v[1] || p === v[2] || p === v[3] || p === v[4] || p === v[5]) {
-          const x0 = q6(0), y0 = q6(1), x1 = q6(2), y1 = q6(3), x2 = q6(4), y2 = q6(5);
+          const x0 = q22(0), y0 = q22(1), x1 = q22(2), y1 = q22(3), x2 = q22(4), y2 = q22(5);
           const dx = x2 - x1, dy = y2 - y1, d22 = dx * dx + dy * dy, d = Math.sqrt(d22), area5 = -x0 * dy + y0 * dx + x1 * y2 - x2 * y1;
           if (p === v[0]) deriv += (y1 - y2) / d;
           if (p === v[1]) deriv += (x2 - x1) / d;
@@ -80866,7 +80866,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             }
             const xnew = Float64Array.from(x, (v, i) => v + hdl[i]);
             subsys.setParams(xnew);
-            const rn = subsys.calcResidual(), fxnew = rn.r, errnew = rn.err;
+            const rn2 = subsys.calcResidual(), fxnew = rn2.r, errnew = rn2.err;
             const Jnew = subsys.calcJacobi();
             const lin = Jx.mulv(hdl);
             for (let i = 0; i < lin.length; i++) lin[i] += fx[i];
@@ -81224,9 +81224,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const dx = p[0] - e.c[0], dy = p[1] - e.c[1], c = Math.cos(e.rot), s2 = Math.sin(e.rot);
         return [dx * c + dy * s2, -dx * s2 + dy * c];
       };
-      var elWorld = (e, q6) => {
+      var elWorld = (e, q22) => {
         const c = Math.cos(e.rot), s2 = Math.sin(e.rot);
-        return [Math.round(e.c[0] + q6[0] * c - q6[1] * s2), Math.round(e.c[1] + q6[0] * s2 + q6[1] * c)];
+        return [Math.round(e.c[0] + q22[0] * c - q22[1] * s2), Math.round(e.c[1] + q22[0] * s2 + q22[1] * c)];
       };
       var elParam = (e, t) => [e.major * Math.cos(t), e.minor * Math.sin(t)];
       var elPointAt = (e, t) => {
@@ -81234,8 +81234,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return [e.c[0] + kiRound32(ex * c - ey * s2), e.c[1] + kiRound32(ex * s2 + ey * c)];
       };
       var elAngleAt = (e, p) => {
-        const q6 = elLocal(e, p);
-        return Math.atan2(q6[1] / Math.max(1, e.minor), q6[0] / Math.max(1, e.major));
+        const q22 = elLocal(e, p);
+        return Math.atan2(q22[1] / Math.max(1, e.minor), q22[0] / Math.max(1, e.major));
       };
       function elSweep(e) {
         if (!e.arc) return [0, 2 * Math.PI];
@@ -81301,28 +81301,28 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (Math.abs(A) < ROOT_EPS) return Math.abs(B3) >= ROOT_EPS ? [-C3 / B3] : [];
         const disc = B3 * B3 - 4 * A * C3;
         if (disc < 0) return [];
-        const sq2 = Math.sqrt(disc), q6 = -0.5 * (B3 + (B3 >= 0 ? sq2 : -sq2)), out2 = [q6 / A];
-        if (Math.abs(q6) >= ROOT_EPS) out2.push(C3 / q6);
+        const sq2 = Math.sqrt(disc), q22 = -0.5 * (B3 + (B3 >= 0 ? sq2 : -sq2)), out2 = [q22 / A];
+        if (Math.abs(q22) >= ROOT_EPS) out2.push(C3 / q22);
         return out2;
       }
       function cubicRoots(A, B3, C3, D2) {
         if (Math.abs(A) < ROOT_EPS) return quadraticRoots(B3, C3, D2);
-        const b = B3 / A, c = C3 / A, d = D2 / A, shift2 = b / 3, p = c - b * b / 3, q6 = 2 * b * b * b / 27 - b * c / 3 + d;
-        const disc = q6 * q6 / 4 + p * p * p / 27;
-        if (Math.abs(p) < ROOT_EPS && Math.abs(q6) < ROOT_EPS) return [-shift2];
+        const b = B3 / A, c = C3 / A, d = D2 / A, shift2 = b / 3, p = c - b * b / 3, q22 = 2 * b * b * b / 27 - b * c / 3 + d;
+        const disc = q22 * q22 / 4 + p * p * p / 27;
+        if (Math.abs(p) < ROOT_EPS && Math.abs(q22) < ROOT_EPS) return [-shift2];
         if (disc > 0) {
           const sq2 = Math.sqrt(disc);
-          return [Math.cbrt(-q6 / 2 + sq2) + Math.cbrt(-q6 / 2 - sq2) - shift2];
+          return [Math.cbrt(-q22 / 2 + sq2) + Math.cbrt(-q22 / 2 - sq2) - shift2];
         }
-        const r = 2 * Math.sqrt(-p / 3), arg = Math.min(1, Math.max(-1, 3 * q6 / (p * r))), phi = Math.acos(arg) / 3;
+        const r = 2 * Math.sqrt(-p / 3), arg = Math.min(1, Math.max(-1, 3 * q22 / (p * r))), phi = Math.acos(arg) / 3;
         return [0, 1, 2].map((k) => r * Math.cos(phi - 2 * Math.PI * k / 3) - shift2);
       }
       function quarticRoots(A, B3, C3, D2, E3) {
         if (Math.abs(A) < ROOT_EPS) return cubicRoots(B3, C3, D2, E3);
         const b = B3 / A, c = C3 / A, d = D2 / A, e = E3 / A, shift2 = b / 4;
-        const p = c - 3 * b * b / 8, q6 = d - b * c / 2 + b * b * b / 8, r = e - b * d / 4 + b * b * c / 16 - 3 * b * b * b * b / 256;
+        const p = c - 3 * b * b / 8, q22 = d - b * c / 2 + b * b * b / 8, r = e - b * d / 4 + b * b * c / 16 - 3 * b * b * b * b / 256;
         const out2 = [];
-        if (Math.abs(q6) < ROOT_EPS) {
+        if (Math.abs(q22) < ROOT_EPS) {
           for (const y2 of quadraticRoots(1, p, r)) if (y2 >= 0) {
             const y = Math.sqrt(y2);
             out2.push(y - shift2, -y - shift2);
@@ -81330,17 +81330,17 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           return out2;
         }
         let al2 = 0;
-        for (const z22 of cubicRoots(1, 2 * p, p * p - 4 * r, -q6 * q6)) if (z22 > al2) al2 = z22;
+        for (const z22 of cubicRoots(1, 2 * p, p * p - 4 * r, -q22 * q22)) if (z22 > al2) al2 = z22;
         if (al2 <= 0) return out2;
-        const al = Math.sqrt(al2), beta = (p + al2 - q6 / al) / 2, gamma = (p + al2 + q6 / al) / 2;
+        const al = Math.sqrt(al2), beta = (p + al2 - q22 / al) / 2, gamma = (p + al2 + q22 / al) / 2;
         for (const y of quadraticRoots(1, al, beta)) out2.push(y - shift2);
         for (const y of quadraticRoots(1, -al, gamma)) out2.push(y - shift2);
         return out2;
       }
       function conicOf(e, c, A, B3, rot32) {
         const dl = e.rot - rot32, cd = Math.cos(dl), sd = Math.sin(dl), cr = Math.cos(rot32), sr = Math.sin(rot32);
-        const wx = e.c[0] - c[0], wy = e.c[1] - c[1], dx = wx * cr + wy * sr, dy = -wx * sr + wy * cr, p = 1 / (A * A), q6 = 1 / (B3 * B3);
-        return { Axx: p * cd * cd + q6 * sd * sd, Axy: 2 * sd * cd * (q6 - p), Ayy: p * sd * sd + q6 * cd * cd, Bx: 2 * (p * dx * cd + q6 * dy * sd), By: 2 * (q6 * dy * cd - p * dx * sd), C: p * dx * dx + q6 * dy * dy - 1 };
+        const wx = e.c[0] - c[0], wy = e.c[1] - c[1], dx = wx * cr + wy * sr, dy = -wx * sr + wy * cr, p = 1 / (A * A), q22 = 1 / (B3 * B3);
+        return { Axx: p * cd * cd + q22 * sd * sd, Axy: 2 * sd * cd * (q22 - p), Ayy: p * sd * sd + q22 * cd * cd, Bx: 2 * (p * dx * cd + q22 * dy * sd), By: 2 * (q22 * dy * cd - p * dx * sd), C: p * dx * dx + q22 * dy * dy - 1 };
       }
       function conicRoots(e, k) {
         const a = e.major, b = e.minor, cA = k.Axx * a * a, cB = k.Axy * a * b, cC = k.Ayy * b * b, cD = k.Bx * a, cE = k.By * b, cF = k.C;
@@ -81373,7 +81373,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return out2;
       }
       var dedupe = (pts) => {
-        const s2 = pts.slice().sort((p, q6) => p[0] !== q6[0] ? p[0] - q6[0] : p[1] - q6[1]);
+        const s2 = pts.slice().sort((p, q22) => p[0] !== q22[0] ? p[0] - q22[0] : p[1] - q22[1]);
         return s2.filter((p, i) => i === 0 || !eq22(p, s2[i - 1]));
       };
       function elIntersectEllipse(e, o) {
@@ -81494,9 +81494,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           case "box": {
             let best = g2.a, bd = Infinity;
             for (const [a, b] of boxSegs2(g2)) {
-              const q6 = segNearest2(a, b, p), d = dist3(q6, p);
+              const q22 = segNearest2(a, b, p), d = dist3(q22, p);
               if (d <= bd) {
-                best = q6;
+                best = q22;
                 bd = d;
               }
             }
@@ -81520,8 +81520,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       function squaredDistanceTo(g2, pt32) {
         const p = pt32;
         if (g2.t === "half" || g2.t === "arc") {
-          const q6 = nearestPointOn(g2, p);
-          return (q6[0] - p[0]) ** 2 + (q6[1] - p[1]) ** 2;
+          const q22 = nearestPointOn(g2, p);
+          return (q22[0] - p[0]) ** 2 + (q22[1] - p[1]) ** 2;
         }
         if (g2.t === "seg") return segSqDist(g2.a, g2.b, p);
         const d = snapManifoldDistance(g2, p);
@@ -81676,7 +81676,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
         } else out2 = intersectGeom(first2, second);
         const d22 = (p) => (p[0] - src[0]) ** 2 + (p[1] - src[1]) ** 2;
-        out2.sort((p, q6) => d22(p) - d22(q6) || p[0] - q6[0] || p[1] - q6[1]);
+        out2.sort((p, q22) => d22(p) - d22(q22) || p[0] - q22[0] || p[1] - q22[1]);
         return out2.filter((p, i) => i === 0 || p[0] !== out2[i - 1][0] || p[1] !== out2[i - 1][1]);
       }
       function equationLine(e) {
@@ -82028,7 +82028,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           it.center = arcCenterIU(it.start, it.mid, it.end);
           it.radius = Math.max(1, Math.round(dist4(it.center, it.start)));
         } else if (it.shape === "bezier") {
-          const pts = K21.ptsOf(n22).map((q6) => xf(q6));
+          const pts = K21.ptsOf(n22).map((q22) => xf(q22));
           if (pts.length === 4) {
             it.start = pts[0];
             it.c1 = pts[1];
@@ -82113,7 +82113,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const k = K21.str(n22[0]);
             if (GFX.test(k)) {
               const c = blank(it.id, it.id, n22);
-              readShape22(c, n22, (q6) => [iu42(q6[0]), iu42(q6[1])]);
+              readShape22(c, n22, (q22) => [iu42(q22[0]), iu42(q22[1])]);
               c.layer = K21.str((K21.kid(n22, "layer") || [])[1]);
               c.layers = [c.layer];
               c.locked = isLocked3(n22);
@@ -82144,8 +82144,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               const [fx, fy, frot] = K21.atOf(n22);
               const R22 = rotator2(frot);
               const fpLocked = isLocked3(n22);
-              const xf = (q6) => {
-                const r = R22(q6[0], q6[1]);
+              const xf = (q22) => {
+                const r = R22(q22[0], q22[1]);
                 return [iu42(fx + r[0]), iu42(fy + r[1])];
               };
               for (const ch of n22) {
@@ -82250,7 +82250,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return ea - sa;
       }
       function segAngle(a0, a1, b0, b1) {
-        const ang = (p, q6) => Math.atan2(q6[1] - p[1], q6[0] - p[0]) * 180 / Math.PI;
+        const ang = (p, q22) => Math.atan2(q22[1] - p[1], q22[0] - p[0]) * 180 / Math.PI;
         let d = Math.abs(ang(a0, a1) - ang(b0, b1)) % 360;
         if (d > 180) d = 360 - d;
         return d;
@@ -82456,8 +82456,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       function arcHit(it, p, tol) {
         if (Math.abs(dist4(p, it.center) - it.radius) > tol) return false;
-        const a = (q6) => {
-          let d = Math.atan2(q6[1] - it.center[1], q6[0] - it.center[0]) * 180 / Math.PI;
+        const a = (q22) => {
+          let d = Math.atan2(q22[1] - it.center[1], q22[0] - it.center[0]) * 180 / Math.PI;
           if (d < 0) d += 360;
           return d;
         };
@@ -82534,8 +82534,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       var NONE22 = { x: -1, y: -1 };
       var isDegenerateLine = (l) => Math.hypot(l.p2.x.v - l.p1.x.v, l.p2.y.v - l.p1.y.v) < 1e-9;
       function remainder(x, y) {
-        const q6 = x / y;
-        const n22 = Math.abs(q6 - Math.trunc(q6)) === 0.5 ? 2 * Math.round(q6 / 2) : Math.round(q6);
+        const q22 = x / y;
+        const n22 = Math.abs(q22 - Math.trunc(q22)) === 0.5 ? 2 * Math.round(q22 / 2) : Math.round(q22);
         return x - n22 * y;
       }
       function directedAngleForCorner(l1, l2, cornerDeg) {
@@ -84525,13 +84525,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           c = lineCandidate(path2.id, TIER.OBJECT, "ACTIVE_EXTENSION", g2.a, [g2.b[0] - g2.a[0], g2.b[1] - g2.a[1]], snapManifoldDistance(g2, src) / R22);
           c.manifold = g2;
         } else if (g2.t === "half") {
-          const q6 = nearestPointOn(g2, src);
-          c = lineCandidate(path2.id, TIER.OBJECT, "ACTIVE_EXTENSION", g2.a, [g2.b[0] - g2.a[0], g2.b[1] - g2.a[1]], dist5(q6, src) / R22);
+          const q22 = nearestPointOn(g2, src);
+          c = lineCandidate(path2.id, TIER.OBJECT, "ACTIVE_EXTENSION", g2.a, [g2.b[0] - g2.a[0], g2.b[1] - g2.a[1]], dist5(q22, src) / R22);
           c.relation = "POINT_ON_RAY";
           c.manifold = g2;
         } else {
-          const q6 = nearestPointOn(g2, src);
-          c = pointCandidate(path2.id, TIER.OBJECT, "FINITE_MANIFOLD", q6, dist5(q6, src) / R22);
+          const q22 = nearestPointOn(g2, src);
+          c = pointCandidate(path2.id, TIER.OBJECT, "FINITE_MANIFOLD", q22, dist5(q22, src) / R22);
           c.consumedDof = 1;
           c.manifold = g2;
           if (g2.t === "circle") c.relation = "POINT_ON_CIRCLE";
@@ -84614,9 +84614,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           for (let i = 0; i < nx; ++i) for (let j = i + 1; j < nx; ++j) {
             if (parallelLinear(geo[i], geo[j])) continue;
             const pts = intersectAll(geo[i], geo[j]);
-            pts.forEach((q6, branch) => {
-              if (dist5(q6, src) > radius) return;
-              out2.push(pointCandidate(makeIntersectionSnapId(paths2[i].path.id, paths2[j].path.id, branch), TIER.OBJECT, "INTERSECTION", q6, dist5(q6, src) / R22));
+            pts.forEach((q22, branch) => {
+              if (dist5(q22, src) > radius) return;
+              out2.push(pointCandidate(makeIntersectionSnapId(paths2[i].path.id, paths2[j].path.id, branch), TIER.OBJECT, "INTERSECTION", q22, dist5(q22, src) / R22));
             });
           }
           return out2;
@@ -84633,11 +84633,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (d22 === 0) continue;
             const featureIndex = +(path2.id.split("|")[2] || 0) || 0;
             const addContact = (contact, relation, branch) => {
-              const q6 = [kiRound52(contact[0]), kiRound52(contact[1])];
-              if (dist5(q6, ctx.sourcePoint) > radius || g2.t === "arc" && !arcCollide2(g2, q6, 2)) return;
-              const c = pointCandidate(makeDerivedSnapId(relation, path2.id, featureIndex, branch), TIER.OBJECT, "TANGENT_NORMAL", q6, dist5(q6, ctx.sourcePoint) / R22);
+              const q22 = [kiRound52(contact[0]), kiRound52(contact[1])];
+              if (dist5(q22, ctx.sourcePoint) > radius || g2.t === "arc" && !arcCollide2(g2, q22, 2)) return;
+              const c = pointCandidate(makeDerivedSnapId(relation, path2.id, featureIndex, branch), TIER.OBJECT, "TANGENT_NORMAL", q22, dist5(q22, ctx.sourcePoint) / R22);
               c.relation = relation;
-              c.guides.push({ start: [leg[0], leg[1]], end: q6, style: "SNAP_LINE" });
+              c.guides.push({ start: [leg[0], leg[1]], end: q22, style: "SNAP_LINE" });
               out2.push(c);
             };
             if (tangentEnabled && d22 >= rad3 * rad3) {
@@ -84766,7 +84766,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
       };
       function intersectAll(a, b) {
-        const pts = intersectGeom(a, b).slice().sort((p, q6) => p[0] - q6[0] || p[1] - q6[1]);
+        const pts = intersectGeom(a, b).slice().sort((p, q22) => p[0] - q22[0] || p[1] - q22[1]);
         return pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
       }
       var multichannel_exports = {};
@@ -84897,11 +84897,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       function segIntersect3(a0, a1, b0, b1) {
         const e = sub32(a1, a0), f52 = sub32(b1, b0), ac = sub32(b0, a0);
-        const d = f52[0] * e[1] - f52[1] * e[0], p = f52[0] * ac[1] - f52[1] * ac[0], q6 = e[0] * ac[1] - e[1] * ac[0];
+        const d = f52[0] * e[1] - f52[1] * e[0], p = f52[0] * ac[1] - f52[1] * ac[0], q22 = e[0] * ac[1] - e[1] * ac[0];
         if (d === 0) return null;
-        if (d > 0 && (q6 < 0 || q6 > d || p < 0 || p > d)) return null;
-        if (d < 0 && (q6 < d || p < d || p > 0 || q6 > 0)) return null;
-        return [b0[0] + KR3(q6 * f52[0] / d), b0[1] + KR3(q6 * f52[1] / d)];
+        if (d > 0 && (q22 < 0 || q22 > d || p < 0 || p > d)) return null;
+        if (d < 0 && (q22 < d || p < d || p > 0 || q22 > 0)) return null;
+        return [b0[0] + KR3(q22 * f52[0] / d), b0[1] + KR3(q22 * f52[1] / d)];
       }
       function chainSegHits(out2, s0, s1, hits22) {
         for (let i = 0; i < out2.length; i++) {
@@ -84957,7 +84957,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       var containsAny = (polys, p) => {
         let n22 = 0;
-        for (const q6 of polys) if (pip(q6, p)) n22++;
+        for (const q22 of polys) if (pip(q22, p)) n22++;
         return n22 % 2 === 1;
       };
       var areaAbs = (pts) => {
@@ -85128,15 +85128,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
         });
         return { query(b, slop) {
-          const q6 = grow32(b, slop);
+          const q22 = grow32(b, slop);
           const hit5 = new Set(big2);
-          const x0 = Math.floor(q6[0] / cell), x1 = Math.floor(q6[2] / cell), y0 = Math.floor(q6[1] / cell), y1 = Math.floor(q6[3] / cell);
-          if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return items.filter((_t, i) => boxHit2(boxes[i], q6));
+          const x0 = Math.floor(q22[0] / cell), x1 = Math.floor(q22[2] / cell), y0 = Math.floor(q22[1] / cell), y1 = Math.floor(q22[3] / cell);
+          if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return items.filter((_t, i) => boxHit2(boxes[i], q22));
           for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
             const l = cells2.get(x + "," + y);
             if (l) for (const i of l) hit5.add(i);
           }
-          return [...hit5].sort((a, c) => a - c).filter((i) => boxHit2(boxes[i], q6)).map((i) => items[i]);
+          return [...hit5].sort((a, c) => a - c).filter((i) => boxHit2(boxes[i], q22)).map((i) => items[i]);
         } };
       }
       function polyOfPts(node2) {
@@ -85245,8 +85245,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const g2 = arcGeom(s2, m, e);
         const v = [p[0] - g2.c[0], p[1] - g2.c[1]];
         if ((v[0] || v[1]) && inSweep2(g2, Math.atan2(v[1], v[0]))) {
-          const q6 = resize22(v, KR3(g2.r));
-          return [g2.c[0] + q6[0], g2.c[1] + q6[1]];
+          const q22 = resize22(v, KR3(g2.r));
+          return [g2.c[0] + q22[0], g2.c[1] + q22[1]];
         }
         return normD(sub32(p, s2)) <= normD(sub32(p, e)) ? s2 : e;
       }
@@ -85316,10 +85316,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const fp = w.cc.pads.get(pad22.node);
           const out2 = [];
           if (fp) padPrims3(fp, layer4, w.cc.m, out2);
-          polys = union22(out2.flatMap((p) => primPolys2(p))).map((q6) => q6.map((p) => [iu52(p[0]), iu52(p[1])]));
+          polys = union22(out2.flatMap((p) => primPolys2(p))).map((q22) => q22.map((p) => [iu52(p[0]), iu52(p[1])]));
         } else polys = [padShapePolygon(n22, [mm52(pad22.shapePos[0]), mm52(pad22.shapePos[1])], w.maxErr).map((p) => [iu52(p[0]), iu52(p[1])])];
         let boundR = 0;
-        for (const q6 of polys) for (const p of q6) boundR = Math.max(boundR, normD(sub32(p, pad22.pos)));
+        for (const q22 of polys) for (const p of q22) boundR = Math.max(boundR, normD(sub32(p, pad22.pos)));
         got = { shape: shape22, size: size2, rr: radius, polys, boundR };
         pad22.cache.set(layer4, got);
         return got;
@@ -85375,7 +85375,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         return out2;
       }
-      var distPolyPoint = (f52, p) => pip(f52, p) ? 0 : f52.reduce((d, q6, i) => Math.min(d, distPS(p, q6, f52[(i + 1) % f52.length])), Infinity);
+      var distPolyPoint = (f52, p) => pip(f52, p) ? 0 : f52.reduce((d, q22, i) => Math.min(d, distPS(p, q22, f52[(i + 1) % f52.length])), Infinity);
       function islandsOf(w, z22, layer4) {
         const key3 = z22.id + "|" + layer4;
         let got = w.zoneIslands.get(key3);
@@ -85400,7 +85400,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           for (const isl of islands) {
             const f52 = isl[0];
             const hasA = a.k === "via" ? distPolyPoint(f52, a.pos) <= a.width / 2 : padShape2(w, a, layer4).polys.some((pp2) => polyPolyDist(pp2, f52) === 0);
-            const hasT = pip(f52, t.start) || pip(f52, t.end) || trackSegs(t, w.maxErr).some(([p, q6]) => polySegDist(f52, p, q6) <= t.width / 2);
+            const hasT = pip(f52, t.start) || pip(f52, t.end) || trackSegs(t, w.maxErr).some(([p, q22]) => polySegDist(f52, p, q22) <= t.width / 2);
             if (hasA && hasT) return true;
           }
         }
@@ -85421,8 +85421,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         if (s2.circle) d = Math.min(d, Math.max(0, distPolyPoint(P7, s2.circle.c) - s2.circle.r));
         if (s2.polys) {
-          for (const q6 of s2.polys) if (q6.length >= 3) {
-            d = Math.min(d, polyPolyDist(P7, q6));
+          for (const q22 of s2.polys) if (q22.length >= 3) {
+            d = Math.min(d, polyPolyDist(P7, q22));
             if (d === 0) return 0;
           }
         }
@@ -85500,7 +85500,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const len3 = normI(axis);
           const c = Math.cos(orient), s2 = Math.sin(orient);
           const rect42 = [[0, -hs], [0, hs], [len3, hs], [len3, -hs]].map((p) => [KR3(p[0] * c - p[1] * s2) + ref[0], KR3(p[0] * s2 + p[1] * c) + ref[1]]);
-          const res = intersect32(buf.map((q6) => q6.map((p) => ({ x: mm52(p[0]), y: mm52(p[1]) }))), [rect42.map((p) => ({ x: mm52(p[0]), y: mm52(p[1]) }))]);
+          const res = intersect32(buf.map((q22) => q22.map((p) => ({ x: mm52(p[0]), y: mm52(p[1]) }))), [rect42.map((p) => ({ x: mm52(p[0]), y: mm52(p[1]) }))]);
           buf = res.map((path2) => path2.map((p) => [iu52(p.x), iu52(p.y)]));
         }
         if (!buf.length) return false;
@@ -85553,9 +85553,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       function tracksCollide(w, a, b) {
         const lim = (a.width + b.width) / 2;
-        for (const [p, q6] of trackSegs(a, w.maxErr)) for (const [r, s2] of trackSegs(b, w.maxErr)) {
-          if (segIntersect3(p, q6, r, s2)) return true;
-          if (Math.min(distPS(p, r, s2), distPS(q6, r, s2), distPS(r, p, q6), distPS(s2, p, q6)) <= lim) return true;
+        for (const [p, q22] of trackSegs(a, w.maxErr)) for (const [r, s2] of trackSegs(b, w.maxErr)) {
+          if (segIntersect3(p, q22, r, s2)) return true;
+          if (Math.min(distPS(p, r, s2), distPS(q22, r, s2), distPS(r, p, q22), distPS(s2, p, q22)) <= lim) return true;
         }
         return false;
       }
@@ -86407,20 +86407,20 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         const adds = /* @__PURE__ */ new Map();
         for (let i = 0; i < ref.pins.length; i++) {
-          const rn = ref.pins[i].net, tn = tgt.pins[i].net;
-          if (external.has(rn) || external.has(tn)) continue;
-          if (base22.has(rn)) {
-            if (base22.get(rn) !== tn) {
+          const rn2 = ref.pins[i].net, tn = tgt.pins[i].net;
+          if (external.has(rn2) || external.has(tn)) continue;
+          if (base22.has(rn2)) {
+            if (base22.get(rn2) !== tn) {
               reason.reference = ref.fp.ref;
               reason.candidate = tgt.fp.ref;
-              const rName = shownNet(ref.fp, rn) || "net 0", tName = shownNet(tgt.fp, tn) || "net 0";
+              const rName = shownNet(ref.fp, rn2) || "net 0", tName = shownNet(tgt.fp, tn) || "net 0";
               reason.reason = `Pad ${ref.pins[i].ref} of ${reason.reference} is on net ${rName} but its match in candidate ${reason.candidate} is on net ${tName}.`;
               return false;
             }
             continue;
           }
-          if (adds.has(rn)) {
-            if (adds.get(rn) !== tn) {
+          if (adds.has(rn2)) {
+            if (adds.get(rn2) !== tn) {
               reason.reference = ref.fp.ref;
               reason.candidate = tgt.fp.ref;
               reason.reason = `Pad ${ref.pins[i].ref} of ${reason.reference} has inconsistent net mapping in candidate ${reason.candidate}.`;
@@ -86428,7 +86428,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             }
             continue;
           }
-          adds.set(rn, tn);
+          adds.set(rn2, tn);
         }
         return true;
       }
@@ -86867,8 +86867,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
           return c;
         };
-        const onEdge2 = (P7, p) => P7.some((q6, i) => onSeg2(p.map((v) => Math.round(v * NM22)), q6.map((v) => Math.round(v * NM22)), P7[(i + 1) % P7.length].map((v) => Math.round(v * NM22))));
-        const cross4 = (o, p, q6) => (p[0] - o[0]) * (q6[1] - o[1]) - (p[1] - o[1]) * (q6[0] - o[0]);
+        const onEdge2 = (P7, p) => P7.some((q22, i) => onSeg2(p.map((v) => Math.round(v * NM22)), q22.map((v) => Math.round(v * NM22)), P7[(i + 1) % P7.length].map((v) => Math.round(v * NM22))));
+        const cross4 = (o, p, q22) => (p[0] - o[0]) * (q22[1] - o[1]) - (p[1] - o[1]) * (q22[0] - o[0]);
         for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
           const a0 = a[i], a1 = a[(i + 1) % a.length], b0 = b[j], b1 = b[(j + 1) % b.length];
           const d1 = cross4(b0, b1, a0), d22 = cross4(b0, b1, a1), d3 = cross4(a0, a1, b0), d4 = cross4(a0, a1, b1);
@@ -87846,7 +87846,7 @@ ${formatComponentList(target2.components)}`);
           };
           const touch2 = (x, y) => {
             const ex = ends(x), ey = ends(y);
-            return shareLayer2(x, y) && ex.some((p) => ey.some((q6) => Math.abs(p[0] - q6[0]) < 1e-6 && Math.abs(p[1] - q6[1]) < 1e-6));
+            return shareLayer2(x, y) && ex.some((p) => ey.some((q22) => Math.abs(p[0] - q22[0]) < 1e-6 && Math.abs(p[1] - q22[1]) < 1e-6));
           };
           for (const it of inside5) {
             const net = netName22(this.doc, it.node);
@@ -88715,8 +88715,8 @@ ${formatComponentList(target2.components)}`);
           for (const sg of ctx.doc.items.values()) {
             if (sg.kind !== "segment" && sg.kind !== "arc") continue;
             for (const key3 of ["start", "end"]) {
-              const q6 = pt4(sg.node, key3);
-              if (q6 && at6 && samePt(q6, at6)) {
+              const q22 = pt4(sg.node, key3);
+              if (q22 && at6 && samePt(q22, at6)) {
                 m.ends.push({ id: sg.id, key: key3 });
                 if (!m.orig.has(sg.id)) m.orig.set(sg.id, clone6(sg.node));
               }
@@ -88749,10 +88749,10 @@ ${formatComponentList(target2.components)}`);
           const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
           let t = l2 ? ((ref[0] - a[0]) * dx + (ref[1] - a[1]) * dy) / l2 : 0;
           t = Math.max(0, Math.min(1, t));
-          const q6 = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(q6[0] - ref[0], q6[1] - ref[1]);
+          const q22 = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(q22[0] - ref[0], q22[1] - ref[1]);
           if (d < bd) {
             bd = d;
-            best = q6;
+            best = q22;
           }
         }
         return best;
@@ -88841,7 +88841,7 @@ ${formatComponentList(target2.components)}`);
               for (const [dx, dy] of [[0, -hw], [hw, 0], [0, hw], [-hw, 0]]) add5([p.x + p.off[0] + dx, p.y + p.off[1] + dy], O2 | SN2, "quadrant");
             } else if (p.shape === "oval") {
               add5(at6(0, 0), O2 | SN2, "center");
-              for (const q6 of [[-hw, 0], [hw, 0], [0, -hh], [0, hh]]) add5(at6(q6[0], q6[1]), O2 | SN2, "quadrant");
+              for (const q22 of [[-hw, 0], [hw, 0], [0, -hh], [0, hh]]) add5(at6(q22[0], q22[1]), O2 | SN2, "quadrant");
             } else {
               const cs = [at6(-hw, hh), at6(hw, hh), at6(hw, -hh), at6(-hw, -hh)];
               for (let i = 0; i < 4; i++) {
@@ -89061,12 +89061,12 @@ ${formatComponentList(target2.components)}`);
           })() : null;
           for (const p of itemAnchors2({ id: it.id, kind, node: c, layer: layer4, geom: [] }, false, local, gridPitch, opts2)) {
             const [x, y] = R22(p[0], p[1]);
-            const q6 = [fx + x, fy + y];
-            q6.t = p.t;
-            q6.f = p.f;
-            q6.id = it.id;
-            if (p.shape) q6.shape = true;
-            out2.push(q6);
+            const q22 = [fx + x, fy + y];
+            q22.t = p.t;
+            q22.f = p.f;
+            q22.id = it.id;
+            if (p.shape) q22.shape = true;
+            out2.push(q22);
           }
         }
         return out2;
@@ -89274,11 +89274,11 @@ ${formatComponentList(target2.components)}`);
         const batches = (constructionEnabled ? constructionBatches() : []).concat(useLines ? [snapLineConstruction()] : []);
         for (const bt of batches) for (const ci of bt) for (const e of ci.drawables) {
           if (e.d.t === "pt") {
-            const q6 = [e.d.p[0], e.d.p[1]];
-            q6.t = "none";
-            q6.f = SN2 | CO;
-            if (ci.item) q6.id = ci.item.split("#")[0];
-            anchors.push(q6);
+            const q22 = [e.d.p[0], e.d.p[1]];
+            q22.t = "none";
+            q22.f = SN2 | CO;
+            if (ci.item) q22.id = ci.item.split("#")[0];
+            anchors.push(q22);
             continue;
           }
           if (e.d.t === "seg") continue;
@@ -89288,8 +89288,8 @@ ${formatComponentList(target2.components)}`);
         if (enableSnap) for (let i = 0; i < intersectables.length; ++i) for (let j = i + 1; j < intersectables.length; ++j) {
           const A = intersectables[i], B3 = intersectables[j];
           if (A.item === B3.item) continue;
-          for (const q6 of intersectGeom(B3.geom, A.geom)) {
-            const a = toMm2(q6);
+          for (const q22 of intersectGeom(B3.geom, A.geom)) {
+            const a = toMm2(q22);
             a.t = "intersection";
             a.f = SN2 | CO;
             const ids = [A.item, B3.item].filter((x) => !!x).map((x) => x.split("#")[0]);
@@ -89391,14 +89391,14 @@ ${formatComponentList(target2.components)}`);
         const leg = ctxS.stationarySourceLeg;
         if (pointEdit && leg && Math.hypot(leg[0] - src[0], leg[1] - src[1]) <= snapRange)
           cands.push(pointCandidate(makeDerivedSnapId("SELF_ENDPOINT", ctxS.movingItem), TIER.OBJECT, "INTRINSIC_ANCHOR", leg, Math.hypot(leg[0] - src[0], leg[1] - src[1]) / snapScale));
-        if (pointEdit) GH.selfPoints.forEach((q6, i) => {
-          const p2 = toIU42(q6), d = Math.hypot(p2[0] - src[0], p2[1] - src[1]);
+        if (pointEdit) GH.selfPoints.forEach((q22, i) => {
+          const p2 = toIU42(q22), d = Math.hypot(p2[0] - src[0], p2[1] - src[1]);
           if (d > snapRange) return;
           cands.push(pointCandidate(makeDerivedSnapId("SELF_POINT", ctxS.movingItem, i), TIER.OBJECT, "INTRINSIC_ANCHOR", p2, d / snapScale));
         });
         if (gridOn) cands.push(axisXCandidate(snapId("GRID_X"), TIER.GRID, "GRID_AXIS", nearestGrid[0], Math.abs(nearestGrid[0] - src[0]) / snapScale), axisYCandidate(snapId("GRID_Y"), TIER.GRID, "GRID_AXIS", nearestGrid[1], Math.abs(nearestGrid[1] - src[1]) / snapScale));
-        const residual = (q6) => {
-          const a = toIU42(q6);
+        const residual = (q22) => {
+          const a = toIU42(q22);
           return Math.hypot(a[0] - src[0], a[1] - src[1]) / snapScale;
         };
         const held = enableSnap && S6.snapItem && (!S6.snapItem.id || doc2.items.has(S6.snapItem.id) && !(skip2 && skip2.has(S6.snapItem.id))) ? S6.snapItem : null;
@@ -89426,13 +89426,13 @@ ${formatComponentList(target2.components)}`);
           allowHoverActivation = !nearestCaptured;
           const sl = useLines ? snapLineState() : null;
           if (sl && sl.origin) {
-            const pitch = ctx.gridPitch || 0, gridAt = (q6) => ctx.snap ? ctx.snap(q6.slice()) : q6;
+            const pitch = ctx.gridPitch || 0, gridAt = (q22) => ctx.snap ? ctx.snap(q22.slice()) : q22;
             let lineSnap = nearestSnapLinePoint(sl.origin, sl.dirs, mm7, g2, range, pitch > 0 ? pitch : 0, gridAt, Math.min(nd, hd));
             if (!lineSnap && constructionEnabled) lineSnap = snapToConstructionLines(sl.origin, sl.dirs, sl.active, mm7, g2, range, gridOn && pitch > 0 ? pitch : 0, gridAt);
             if (lineSnap && !nearestCaptured) {
               if (!isReferenceOnly(lineSnap)) {
-                const q6 = [r66(lineSnap[0]), r66(lineSnap[1])], id = makePointSnapId("CONSTRUCTION", toIU42(q6));
-                cands.push(pointCandidate(id, TIER.OBJECT, "CONSTRUCTED_POINT", toIU42(q6), residual(q6)));
+                const q22 = [r66(lineSnap[0]), r66(lineSnap[1])], id = makePointSnapId("CONSTRUCTION", toIU42(q22));
+                cands.push(pointCandidate(id, TIER.OBJECT, "CONSTRUCTED_POINT", toIU42(q22), residual(q22)));
                 shown2.set(id, { kind: "guide" });
               } else keepConstructionProposal = true;
             }
@@ -89450,10 +89450,10 @@ ${formatComponentList(target2.components)}`);
           if (!gridOn && intersectables.length) {
             let best = null, bd = Infinity;
             for (const x of intersectables) {
-              const q6 = nearestPointOn(x.geom, src), d = Math.hypot(q6[0] - src[0], q6[1] - src[1]);
+              const q22 = nearestPointOn(x.geom, src), d = Math.hypot(q22[0] - src[0], q22[1] - src[1]);
               if (d < bd) {
                 bd = d;
-                best = q6;
+                best = q22;
               }
             }
             if (best && bd <= snapRange) {
@@ -89691,9 +89691,9 @@ ${formatComponentList(target2.components)}`);
         const used = new Set(fpPads(doc2).map((p) => str62(p[1])));
         if (extraUsed) for (const u of extraUsed) used.add(u);
         const prefix = refDesPrefix3(last3);
-        let num16 = trailingInt2(last3);
-        while (used.has(prefix + num16)) num16++;
-        return prefix + num16;
+        let num17 = trailingInt2(last3);
+        while (used.has(prefix + num17)) num17++;
+        return prefix + num17;
       }
       var layerSet = (pad22) => (K21.kid(pad22, "layers") || []).slice(1).map(str62);
       var isAperture = (pad22) => str62(pad22[2]) === "smd" && !layerSet(pad22).some((l) => /\.Cu$/.test(l));
@@ -90584,10 +90584,10 @@ Press <esc> to cancel all; double-click to finish`;
             if (xOffset !== this.stateX || yOffset !== this.stateY) {
               this.stateX = xOffset;
               this.stateY = yOffset;
-              const [r, q6] = _OffsetItemState.toPolar(xOffset, yOffset);
+              const [r, q22] = _OffsetItemState.toPolar(xOffset, yOffset);
               this.x = this.showLen(r);
               this.stateRadius = this.readLen(this.x);
-              this.y = this.showDeg(q6);
+              this.y = this.showDeg(q22);
               this.stateTheta = this.readDeg(this.y);
             } else {
               this.x = this.showLen(this.stateRadius);
@@ -90608,14 +90608,14 @@ Press <esc> to cancel all; double-click to finish`;
         }
         /** OnClear: the Reset button beside an entry */
         clear(which) {
-          const [r, q6] = _OffsetItemState.toPolar(this.original[0], this.original[1]);
+          const [r, q22] = _OffsetItemState.toPolar(this.original[0], this.original[1]);
           if (which === "x") {
             this.stateX = this.original[0];
             this.stateRadius = this.readLen(this.showLen(r));
             this.x = this.polar ? this.showLen(this.stateRadius) : this.showLen(this.stateX);
           } else {
             this.stateY = this.original[1];
-            this.stateTheta = this.readDeg(this.showDeg(q6));
+            this.stateTheta = this.readDeg(this.showDeg(q22));
             this.y = this.polar ? this.showDeg(this.stateTheta) : this.showLen(this.stateY);
           }
         }
@@ -90812,15 +90812,15 @@ Press <esc> to cancel all; double-click to finish`;
         if (!A || !B3) return null;
         const ids = [it.id], pts = [A.slice(), B3.slice()];
         const corner = (j) => !j.solid && j.links.length === 2 && j.links.every((o) => !isLocked3(o.node)) && Math.abs(widthOf3(j.links[0].node, 0.25) - widthOf3(j.links[1].node, 0.25)) < 1e-9;
-        const walk2 = (q6, atEnd) => {
+        const walk2 = (q22, atEnd) => {
           let cur2 = it;
           for (let guard = 0; guard < 1e4; guard++) {
-            const j = jointAt(doc2, L, q6, key3);
+            const j = jointAt(doc2, L, q22, key3);
             if (!corner(j)) return;
             const o = j.links[0] === cur2 ? j.links[1] : j.links[0];
             if (ids.includes(o.id)) return;
             const [a, b] = trackEnds(o);
-            const nq = samePt(a, q6) ? b : a;
+            const nq = samePt(a, q22) ? b : a;
             if (atEnd) {
               ids.push(o.id);
               pts.push(nq.slice());
@@ -90829,7 +90829,7 @@ Press <esc> to cancel all; double-click to finish`;
               pts.unshift(nq.slice());
             }
             cur2 = o;
-            q6 = nq;
+            q22 = nq;
           }
         };
         if (!isLocked3(it.node)) {
@@ -90871,15 +90871,15 @@ Press <esc> to cancel all; double-click to finish`;
         const reachesAnchor = (start, includeNew, skipTarget) => {
           const pending22 = [start], seen = /* @__PURE__ */ new Set();
           while (pending22.length) {
-            const q6 = pending22.pop();
-            const k = ptKey(q6);
-            if (samePt(q6, ant.p) || seen.has(k)) continue;
+            const q22 = pending22.pop();
+            const k = ptKey(q22);
+            if (samePt(q22, ant.p) || seen.has(k)) continue;
             seen.add(k);
-            const j = jointAt(b, ant.layer, q6, netKey3);
+            const j = jointAt(b, ant.layer, q22, netKey3);
             if (j.solid) return true;
             for (const o of j.links) {
               if (!includeNew && isNew(o) || skipTarget && isTarget(o)) continue;
-              for (const e of trackEnds(o)) if (!samePt(e, q6)) pending22.push(e);
+              for (const e of trackEnds(o)) if (!samePt(e, q22)) pending22.push(e);
             }
           }
           return false;
@@ -91309,7 +91309,7 @@ Press <esc> to cancel all; double-click to finish`;
         S6.tune.pattern.chainEx = chainExtras(ld, nets2, S6.tune.pattern.lineLength * TUNE_IU);
       }
       function nearestOnChain2(ch, p) {
-        const I = (q6) => [q6[0] * TUNE_IU, q6[1] * TUNE_IU], M = (q6) => [q6[0] / TUNE_IU, q6[1] / TUNE_IU];
+        const I = (q22) => [q22[0] * TUNE_IU, q22[1] * TUNE_IU], M = (q22) => [q22[0] / TUNE_IU, q22[1] / TUNE_IU];
         const sp = splitChain(ch.map((n22) => n22.m ? { p: I(n22.p), m: I(n22.m) } : { p: I(n22.p) }), I(p), I(p));
         return { q: M(sp.start) };
       }
@@ -91679,7 +91679,7 @@ Press <esc> to cancel all; double-click to finish`;
             capped: bool2(o, "capped", false),
             pitch: typeof o.pitch === "number" && isFinite(o.pitch) ? Math.min(Math.max(o.pitch, 0), MAX_MICROVIA_STACK_PITCH_MM) : 0
           };
-          if (!out2.some((q6) => q6.name.toLowerCase() === p.name.toLowerCase())) out2.push(p);
+          if (!out2.some((q22) => q22.name.toLowerCase() === p.name.toLowerCase())) out2.push(p);
         }
         return out2;
       }
@@ -91824,7 +91824,7 @@ Press <esc> to cancel all; double-click to finish`;
           const c = K21.kid(node2, k);
           return c ? K21.str(c[1]) : null;
         };
-        const num16 = (k) => {
+        const num17 = (k) => {
           const c = K21.kid(node2, k);
           return c ? K21.num(c[1], 0) : null;
         };
@@ -91843,7 +91843,7 @@ Press <esc> to cancel all; double-click to finish`;
         const pr = str16("preset");
         if (pr !== null) st2.presetName = pr;
         for (const [k, f52] of [["pitch", "pitch"], ["via_size", "viaSize"], ["via_drill", "viaDrill"]]) {
-          const v = num16(k);
+          const v = num17(k);
           if (v !== null) st2[f52] = v;
         }
         const o = K21.kid(node2, "origin"), oxy = o && K21.kid(o, "xy");
@@ -91943,8 +91943,8 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var padNpth = (p) => K21.str(p.node[2]) === "np_thru_hole";
       var padOn = (ls, layer4) => ls.some((l) => l === layer4 || l === "*.Cu" || l === "F&B.Cu" || l === "In*.Cu" && /^In\d+\.Cu$/.test(layer4));
-      function padHit(p, q6) {
-        const a = -p.rot * Math.PI / 180, dx = q6[0] - p.x, dy = q6[1] - p.y;
+      function padHit(p, q22) {
+        const a = -p.rot * Math.PI / 180, dx = q22[0] - p.x, dy = q22[1] - p.y;
         const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
         return Math.abs(lx) <= p.w / 2 + 1e-9 && Math.abs(ly) <= p.h / 2 + 1e-9;
       }
@@ -92916,21 +92916,21 @@ Press <esc> to cancel all; double-click to finish`;
           }
           return snap2.onLayer || null;
         }
-        const q6 = mm7 || [hv.x, hv.y];
-        if (trackUnder(ctx.doc, q6[0], q6[1], S6.layer)) return S6.layer;
-        for (const l of otherCopperLayers(ctx, S6.layer)) if (trackUnder(ctx.doc, q6[0], q6[1], l)) return l;
+        const q22 = mm7 || [hv.x, hv.y];
+        if (trackUnder(ctx.doc, q22[0], q22[1], S6.layer)) return S6.layer;
+        for (const l of otherCopperLayers(ctx, S6.layer)) if (trackUnder(ctx.doc, q22[0], q22[1], l)) return l;
         return null;
       }
       function showViolations(obs, at6) {
         S6.violations = obs.length ? { obs, at: at6.slice() } : null;
       }
-      function startItemRefusal(doc2, p, q6, layer4) {
-        const pad22 = padAt2(doc2, q6[0], q6[1], layer4);
+      function startItemRefusal(doc2, p, q22, layer4) {
+        const pad22 = padAt2(doc2, q22[0], q22[1], layer4);
         if (pad22 && pad22.pad.type !== "np_thru_hole") return null;
         const cu = copperOf2(doc2);
-        if (hitTestItem(doc2, q6[0], q6[1], HIT_MM, (c) => (c.kind === "segment" || c.kind === "arc") && layerOf2(c.node) === layer4 || c.kind === "via" && viaLayers(c.node, cu).has(layer4))) return null;
+        if (hitTestItem(doc2, q22[0], q22[1], HIT_MM, (c) => (c.kind === "segment" || c.kind === "arc") && layerOf2(c.node) === layer4 || c.kind === "via" && viaLayers(c.node, cu).has(layer4))) return null;
         let reason = null;
-        const hole = pad22 || padAt2(doc2, q6[0], q6[1], null);
+        const hole = pad22 || padAt2(doc2, q22[0], q22[1], null);
         if (hole && hole.pad.type === "np_thru_hole") reason = "Cannot start routing from a non-plated hole.";
         for (const k of routerWorld(doc2).keepouts) {
           if (!k.layers.has(layer4) || !pointInPoly4(k.shape.pts, p[0], p[1])) continue;
@@ -92939,13 +92939,13 @@ Press <esc> to cancel all; double-click to finish`;
           const name = nm5 ? K21.str(nm5[1]) : "";
           reason = name ? `Rule area '${name}' disallows tracks.` : "Rule area disallows tracks.";
         }
-        const t = hitTestItem(doc2, q6[0], q6[1], HIT_MM, (c) => (c.kind === "gr_text" || c.kind === "gr_text_box") && layerOf2(c.node) === layer4);
+        const t = hitTestItem(doc2, q22[0], q22[1], HIT_MM, (c) => (c.kind === "gr_text" || c.kind === "gr_text_box") && layerOf2(c.node) === layer4);
         if (t) reason = "Cannot start routing from a text item.";
         else for (const it of doc2.items.values()) {
           if (it.kind !== "footprint") continue;
           const b = it.bbox;
-          if (b && (q6[0] < b[0] - 5 || q6[0] > b[2] + 5 || q6[1] < b[1] - 5 || q6[1] > b[3] + 5)) continue;
-          if (K21.fieldBoxes(it).some((f52) => f52.geom.layer === layer4 && pointInPoly4(f52.pts, q6[0], q6[1]))) {
+          if (b && (q22[0] < b[0] - 5 || q22[0] > b[2] + 5 || q22[1] < b[1] - 5 || q22[1] > b[3] + 5)) continue;
+          if (K21.fieldBoxes(it).some((f52) => f52.geom.layer === layer4 && pointInPoly4(f52.pts, q22[0], q22[1]))) {
             reason = "Cannot start routing from a text item.";
             break;
           }
@@ -92954,10 +92954,10 @@ Press <esc> to cancel all; double-click to finish`;
       }
       function startRefusal(ctx, p, mm7, net, width, layer4, own, snapped) {
         const doc2 = ctx.doc;
-        const q6 = mm7 || p;
+        const q22 = mm7 || p;
         if (!/\.Cu$/.test(layer4)) return "Tracks on Copper layers only.";
         if (S6.rs.mode === RM_MARK && S6.rs.can_violate_drc) return null;
-        const item = startItemRefusal(doc2, p, q6, layer4);
+        const item = startItemRefusal(doc2, p, q22, layer4);
         if (item) return item;
         const s2 = settingsOf2(ctx);
         const key3 = netTable(doc2).key(net);
@@ -93247,7 +93247,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const it of doc2.items.values()) {
           if (!/^gr_(line|rect|circle|arc|poly|curve)$/.test(it.kind) || !span.has(layerOf2(it.node))) continue;
           if (!it.geom.some((g2) => K21.geomHit(g2, p[0], p[1], diameter / 2))) continue;
-          const q6 = shapePosition(it), d = q6 ? Math.hypot(q6[0] - p[0], q6[1] - p[1]) : Infinity;
+          const q22 = shapePosition(it), d = q22 ? Math.hypot(q22[0] - p[0], q22[1] - p[1]) : Infinity;
           if (d < bd || !best) {
             bd = d;
             best = it;
@@ -93263,22 +93263,22 @@ Press <esc> to cancel all; double-click to finish`;
           const den = d[0] * dir[1] - d[1] * dir[0];
           if (Math.abs(den) < 1e-12) continue;
           const t = ((g2[0] - a[0]) * dir[1] - (g2[1] - a[1]) * dir[0]) / den;
-          const q6 = [a[0] + d[0] * t, a[1] + d[1] * t];
-          if (distToSeg(q6, a, b) <= 2e-6) cand.push(q6);
+          const q22 = [a[0] + d[0] * t, a[1] + d[1] * t];
+          if (distToSeg(q22, a, b) <= 2e-6) cand.push(q22);
         }
         let nearest = g2, best = Infinity;
-        for (const q6 of [a, b]) {
-          const dd = Math.hypot(q6[0] - p[0], q6[1] - p[1]);
+        for (const q22 of [a, b]) {
+          const dd = Math.hypot(q22[0] - p[0], q22[1] - p[1]);
           if (dd < best) {
             best = dd;
-            nearest = q6.slice();
+            nearest = q22.slice();
           }
         }
-        for (const q6 of cand) {
-          const dd = Math.hypot(q6[0] - g2[0], q6[1] - g2[1]);
+        for (const q22 of cand) {
+          const dd = Math.hypot(q22[0] - g2[0], q22[1] - g2[1]);
           if (dd < best) {
             best = dd;
-            nearest = q6;
+            nearest = q22;
           }
         }
         return [r66(nearest[0]), r66(nearest[1])];
@@ -93576,7 +93576,7 @@ Press <esc> to cancel all; double-click to finish`;
         });
         let bw = 0, bh = 0;
         {
-          const xs = poly.map((q6) => q6[0]), ys = poly.map((q6) => q6[1]);
+          const xs = poly.map((q22) => q22[0]), ys = poly.map((q22) => q22[1]);
           bw = Math.max(...xs) - Math.min(...xs);
           bh = Math.max(...ys) - Math.min(...ys);
         }
@@ -93586,9 +93586,9 @@ Press <esc> to cancel all; double-click to finish`;
           const v = [c[0] + len3 * Math.cos(t), c[1] - len3 * Math.sin(t)];
           let hit5 = null;
           for (let i = 0; i < poly.length; i++) {
-            const q6 = segIntersect4(c, v, poly[i], poly[(i + 1) % poly.length]);
-            if (q6) {
-              hit5 = q6.p;
+            const q22 = segIntersect4(c, v, poly[i], poly[(i + 1) % poly.length]);
+            if (q22) {
+              hit5 = q22.p;
               break;
             }
           }
@@ -93653,7 +93653,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       function runSmartPads(doc2, pts, width, layer4, netKey3, clear) {
         if (!netKey3 || pts.length < 3) return null;
-        let line4 = pts.map((q6) => q6.slice()), changed2 = false, vtx = -1;
+        let line4 = pts.map((q22) => q22.slice()), changed2 = false, vtx = -1;
         const sp = padOrViaAt(doc2, layer4, netKey3, line4[0]);
         if (sp) {
           const r = smartPadsSingle(line4, solidOf(sp), width, false, 3, clear);
@@ -93761,7 +93761,7 @@ Press <esc> to cancel all; double-click to finish`;
         let pts = mergeFull(O22, l.pts, r);
         pts = mergeObtuse(O22, pts, r);
         pts = simplifyPts(pts);
-        const sp = runSmartPads(ctx.doc, pts, l.width, l.layer, l.netKey, (q6) => pathClear(O22, q6, r));
+        const sp = runSmartPads(ctx.doc, pts, l.width, l.layer, l.netKey, (q22) => pathClear(O22, q22, r));
         if (sp) pts = sp;
         const fo = fanoutCleanup(ctx.doc, O22, l, pts);
         if (fo) pts = fo;
@@ -94045,9 +94045,9 @@ Press <esc> to cancel all; double-click to finish`;
         const p = probe2.t === "seg" ? { t: "seg", a: probe2.a, b: probe2.b, r } : { t: "circle", x: probe2.x, y: probe2.y, r };
         return shapeGap(p, shape22);
       }
-      function probeDist(probe2, q6) {
+      function probeDist(probe2, q22) {
         const a = probe2.t === "seg" ? probe2.a : [probe2.x, probe2.y];
-        return Math.min(9999, Math.hypot(q6[0] - a[0], q6[1] - a[1]));
+        return Math.min(9999, Math.hypot(q22[0] - a[0], q22[1] - a[1]));
       }
       function shoveLineOf(SW, st2, o) {
         if (st2.lineOf.has(o.id)) return st2.lineOf.get(o.id);
@@ -94076,7 +94076,7 @@ Press <esc> to cancel all; double-click to finish`;
         const c = pairClr(s2, P7.net, V.net) - ROUTE_EPS;
         for (const [a, b] of lineSegs(V)) {
           const sv = { t: "seg", a, b, r: V.w / 2 };
-          for (const [p, q6] of lineSegs(P7)) if (shapeGap(sv, { t: "seg", a: p, b: q6, r: P7.w / 2 }) < c) return false;
+          for (const [p, q22] of lineSegs(P7)) if (shapeGap(sv, { t: "seg", a: p, b: q22, r: P7.w / 2 }) < c) return false;
           if (P7.via && shapeGap(sv, { t: "circle", x: P7.via.at[0], y: P7.via.at[1], r: P7.via.r }) < c) return false;
         }
         return true;
@@ -94129,11 +94129,11 @@ Press <esc> to cancel all; double-click to finish`;
         for (let k = 0; k < 24; k++) {
           let moved = false;
           for (const [a, b] of lineSegs(L)) {
-            const q6 = closestOnSeg(at6, a, b);
-            let d = Math.hypot(at6[0] - q6[0], at6[1] - q6[1]);
+            const q22 = closestOnSeg(at6, a, b);
+            let d = Math.hypot(at6[0] - q22[0], at6[1] - q22[1]);
             const need = R22 + L.w / 2;
             if (d >= need - 1e-9) continue;
-            let n22 = d > 1e-9 ? [(at6[0] - q6[0]) / d, (at6[1] - q6[1]) / d] : vunit([-(b[1] - a[1]), b[0] - a[0]]);
+            let n22 = d > 1e-9 ? [(at6[0] - q22[0]) / d, (at6[1] - q22[1]) / d] : vunit([-(b[1] - a[1]), b[0] - a[0]]);
             if (d <= 1e-9 && !n22[0] && !n22[1]) n22 = [1, 0];
             at6 = [at6[0] + n22[0] * (need - d), at6[1] + n22[1] * (need - d)];
             moved = true;
@@ -94248,8 +94248,8 @@ Press <esc> to cancel all; double-click to finish`;
         if (!st2 || typeof st2.getBoundingClientRect !== "function" || typeof ctx.worldMm !== "function") return null;
         const b = st2.getBoundingClientRect();
         if (!(b.width > 0 && b.height > 0)) return null;
-        const p = ctx.worldMm({ clientX: b.left, clientY: b.top }), q6 = ctx.worldMm({ clientX: b.right, clientY: b.bottom });
-        return [Math.min(p[0], q6[0]), Math.min(p[1], q6[1]), Math.max(p[0], q6[0]), Math.max(p[1], q6[1])];
+        const p = ctx.worldMm({ clientX: b.left, clientY: b.top }), q22 = ctx.worldMm({ clientX: b.right, clientY: b.bottom });
+        return [Math.min(p[0], q22[0]), Math.min(p[1], q22[1]), Math.max(p[0], q22[0]), Math.max(p[1], q22[1])];
       }
       function areaAllows(area5, path2, v1, v2, bypass) {
         const inA = (p) => p[0] >= area5[0] && p[0] <= area5[2] && p[1] >= area5[1] && p[1] <= area5[3];
@@ -94326,7 +94326,7 @@ Press <esc> to cancel all; double-click to finish`;
             const r = L.w / 2;
             let pts = low ? mergeObtuse(O22, L.pts, r, { check: check22, obtuse: false }) : mergeFull(O22, L.pts, r, { check: check22, obtuse: false });
             if (smart) {
-              const sp = runSmartPads(SW.doc, pts, L.w, L.layer, L.net, (q6) => pathClear(O22, q6, r));
+              const sp = runSmartPads(SW.doc, pts, L.w, L.layer, L.net, (q22) => pathClear(O22, q22, r));
               if (sp) pts = sp;
             }
             if (pts.length !== L.pts.length || pts.some((p, i) => !peq(p, L.pts[i]))) setLine(st2, L, pts);
@@ -94480,17 +94480,17 @@ Press <esc> to cancel all; double-click to finish`;
       function polyNearest(P7, p) {
         let best = P7[0], bd = Infinity;
         for (let i = 0; i < P7.length; i++) {
-          const q6 = closestOnSeg(p, P7[i], P7[(i + 1) % P7.length]);
-          const d = Math.hypot(q6[0] - p[0], q6[1] - p[1]);
+          const q22 = closestOnSeg(p, P7[i], P7[(i + 1) % P7.length]);
+          const d = Math.hypot(q22[0] - p[0], q22[1] - p[1]);
           if (d < bd) {
             bd = d;
-            best = q6;
+            best = q22;
           }
         }
         return best;
       }
       function boxNearest(P7, p) {
-        const xs = P7.map((q6) => q6[0]), ys = P7.map((q6) => q6[1]);
+        const xs = P7.map((q22) => q22[0]), ys = P7.map((q22) => q22[1]);
         return [Math.max(Math.min(...xs), Math.min(Math.max(...xs), p[0])), Math.max(Math.min(...ys), Math.min(Math.max(...ys), p[1]))];
       }
       function leadingRatline(ctx, rt) {
@@ -94505,7 +94505,7 @@ Press <esc> to cancel all; double-click to finish`;
         const isThrough = (c) => c.kind === "pad" ? c.pad.type === "thru_hole" : c.kind === "via" ? c.layers.size >= copperOf2(ctx.doc).length : false;
         const joined = [];
         if (!samePt(end, rt.last)) {
-          for (const cl of net.clusters) for (const c of cl.items) if (c.kind !== "zone" && c.layers.has(rt.layer) && c.anchors.some((q6) => samePt(q6, end))) joined.push(c);
+          for (const cl of net.clusters) for (const c of cl.items) if (c.kind !== "zone" && c.layers.has(rt.layer) && c.anchors.some((q22) => samePt(q22, end))) joined.push(c);
         }
         if (joined.length) {
           const layers = /* @__PURE__ */ new Set();
@@ -94527,7 +94527,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         rt.ratAnchor = null;
         if (!best) return null;
-        const b0 = best, cond = bcl.items.find((c) => c.id === b0.id && c.anchors.some((q6) => samePt(q6, b0.p))) || bcl.items.find((c) => c.id === b0.id);
+        const b0 = best, cond = bcl.items.find((c) => c.id === b0.id && c.anchors.some((q22) => samePt(q22, b0.p))) || bcl.items.find((c) => c.id === b0.id);
         rt.ratAnchor = { p: best.p.slice(), layers: cond ? Array.from(cond.layers) : [], through: !!cond && isThrough(cond) };
         return [end.slice(), best.p.slice()];
       }
@@ -94924,11 +94924,405 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return out2;
       }
+      var constraint_manager_exports = {};
+      __export2(constraint_manager_exports, {
+        CM_BEGIN: () => CM_BEGIN,
+        CM_END: () => CM_END,
+        boardActuals: () => boardActuals,
+        boardPairs: () => boardPairs,
+        cmMarkers: () => cmMarkers,
+        emptyModel: () => emptyModel,
+        groupIsNative: () => groupIsNative,
+        groupStatus: () => groupStatus,
+        measureChain: () => measureChain,
+        measureNets: () => measureNets,
+        modelRules: () => modelRules,
+        objectCondition: () => objectCondition,
+        objectSet: () => objectSet,
+        pairLabel: () => pairLabel2,
+        pairName: () => pairName32,
+        pairNets: () => pairNets,
+        phaseIsNative: () => phaseIsNative,
+        pruneModel: () => pruneModel,
+        readModel: () => readModel,
+        windowCheck: () => windowCheck,
+        withModel: () => withModel
+      });
+      var CM_BEGIN = "# --- Junction constraint manager: begin (written by Constraint Manager; edit there, not here) ---";
+      var CM_END = "# --- Junction constraint manager: end ---";
+      var CM_JSON = "# cm-model ";
+      var emptyModel = () => ({ v: 1, objects: [], groups: [] });
+      function readModel(dru) {
+        const t = dru || "";
+        const b = t.indexOf(CM_BEGIN);
+        if (b < 0) return emptyModel();
+        const e = t.indexOf(CM_END, b);
+        const block = t.slice(b, e < 0 ? t.length : e);
+        const line4 = block.split(/\r?\n/).find((l) => l.startsWith(CM_JSON));
+        if (!line4) return emptyModel();
+        try {
+          const m = JSON.parse(line4.slice(CM_JSON.length));
+          return { v: 1, objects: Array.isArray(m.objects) ? m.objects.filter((o) => o && o.name && o.kind) : [], groups: Array.isArray(m.groups) ? m.groups.filter((g2) => g2 && g2.name) : [] };
+        } catch {
+          return emptyModel();
+        }
+      }
+      function withModel(dru, model2) {
+        let text32 = dru || "";
+        const b = text32.indexOf(CM_BEGIN), e = b >= 0 ? text32.indexOf(CM_END, b) : -1;
+        if (b >= 0 && e >= 0) text32 = (text32.slice(0, b).replace(/\n+$/, "\n") + text32.slice(e + CM_END.length).replace(/^\n+/, "")).replace(/\n{3,}/g, "\n\n");
+        const clean = pruneModel(model2);
+        if (!/^\s*\(version\s+\d+\)/.test(text32)) text32 = "(version 1)\n" + text32.replace(/^\s+/, "");
+        if (!clean.objects.length && !clean.groups.length) return text32.replace(/\s+$/, "") + "\n";
+        const rules = modelRules(clean);
+        return text32.replace(/\s+$/, "") + "\n\n" + CM_BEGIN + "\n" + CM_JSON + JSON.stringify(clean) + "\n" + rules + (rules ? "\n" : "") + CM_END + "\n";
+      }
+      var has22 = (v) => typeof v === "number" && isFinite(v);
+      var momSet = (m) => !!m && (has22(m.min) || has22(m.opt) || has22(m.max));
+      function objectSet(o) {
+        return momSet(o.width) || has22(o.clearance) || has22(o.viaDiameter) || has22(o.viaDrill) || momSet(o.gap) || has22(o.uncoupled) || momSet(o.length) || has22(o.viaCount) || has22(o.stub) || has22(o.phase);
+      }
+      function pruneModel(m) {
+        const objects = [];
+        for (const o of m.objects) {
+          const c = { kind: o.kind, name: o.name };
+          const mom = (v) => {
+            if (!momSet(v)) return null;
+            const r = {};
+            if (has22(v.min)) r.min = v.min;
+            if (has22(v.opt)) r.opt = v.opt;
+            if (has22(v.max)) r.max = v.max;
+            return r;
+          };
+          if (o.kind !== "chain") {
+            const w = mom(o.width);
+            if (w) c.width = w;
+            if (has22(o.clearance)) c.clearance = o.clearance;
+            if (has22(o.viaDiameter)) c.viaDiameter = o.viaDiameter;
+            if (has22(o.viaDrill)) c.viaDrill = o.viaDrill;
+          } else {
+            const w = mom(o.width);
+            if (w) c.width = w;
+            if (has22(o.clearance)) c.clearance = o.clearance;
+          }
+          if (o.kind === "pair" || o.kind === "class") {
+            const g2 = mom(o.gap);
+            if (g2) c.gap = g2;
+            if (has22(o.uncoupled)) c.uncoupled = o.uncoupled;
+          }
+          const l = mom(o.length);
+          if (l) {
+            c.length = l;
+            c.lengthUnit = o.lengthUnit === "ps" ? "ps" : "mm";
+          }
+          if (has22(o.viaCount)) c.viaCount = Math.max(0, Math.trunc(o.viaCount));
+          if (o.kind === "chain" && has22(o.stub)) c.stub = o.stub;
+          if (o.kind === "pair" && has22(o.phase)) {
+            c.phase = o.phase;
+            c.phaseUnit = o.phaseUnit === "ps" ? "ps" : "mm";
+          }
+          if (objectSet(c)) objects.push(c);
+        }
+        const groups2 = m.groups.filter((g2) => g2.name && g2.members && g2.members.length >= 1).map((g2) => {
+          const t = g2.target && g2.target.kind === "member" ? { kind: "member", name: g2.target.name } : g2.target && g2.target.kind === "value" && has22(g2.target.value) ? { kind: "value", value: g2.target.value } : null;
+          const out2 = { name: g2.name, members: g2.members.map((x) => ({ kind: x.kind, name: x.name })), tolerance: has22(g2.tolerance) ? Math.max(0, g2.tolerance) : 0, unit: g2.unit === "ps" ? "ps" : "mm" };
+          if (t) out2.target = t;
+          return out2;
+        });
+        return { v: 1, objects, groups: groups2 };
+      }
+      var q6 = (s2) => s2.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, '\\"');
+      var rn = (s2) => s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      var num102 = (v) => String(Math.round(v * 1e6) / 1e6);
+      var val = (v, unit3 = "mm") => num102(v) + unit3;
+      function momText(m, unit3 = "mm") {
+        const p = [];
+        if (has22(m.min)) p.push(`(min ${val(m.min, unit3)})`);
+        if (has22(m.opt)) p.push(`(opt ${val(m.opt, unit3)})`);
+        if (has22(m.max)) p.push(`(max ${val(m.max, unit3)})`);
+        return p.join(" ");
+      }
+      function pairNets(base22, nets2) {
+        let P7 = "", N22 = "";
+        for (const n22 of nets2) {
+          const m = matchDpSuffix(n22);
+          if (!m.rv || m.base !== base22) continue;
+          if (m.rv > 0) P7 = n22;
+          else N22 = n22;
+        }
+        return P7 && N22 ? { P: P7, N: N22 } : null;
+      }
+      function boardPairs(nets2) {
+        const all2 = [...nets2], set2 = new Set(all2), out2 = /* @__PURE__ */ new Map();
+        for (const n22 of all2) {
+          const m = matchDpSuffix(n22);
+          if (!m.rv || !set2.has(m.complement) || out2.has(m.base)) continue;
+          out2.set(m.base, m.rv > 0 ? { base: m.base, P: n22, N: m.complement } : { base: m.base, P: m.complement, N: n22 });
+        }
+        return [...out2.values()].sort((a, b) => a.base < b.base ? -1 : a.base > b.base ? 1 : 0);
+      }
+      var pairKey = (o) => {
+        const [base22, P7, N22] = o.name.split("|");
+        return { base: base22, P: P7 || base22 + "P", N: N22 || base22 + "N" };
+      };
+      var pairName32 = (p) => `${p.base}|${p.P}|${p.N}`;
+      var pairLabel2 = (name) => {
+        const k = pairKey({ name });
+        return k.base.replace(/_$/, "") || k.base;
+      };
+      function objectCondition(o) {
+        if (o.kind === "net") return `A.NetName == '${q6(o.name)}'`;
+        if (o.kind === "class") return `A.hasNetclass('${q6(o.name)}')`;
+        if (o.kind === "chain") return `A.inNetChain('${q6(o.name)}')`;
+        const p = pairKey(o);
+        return `A.NetName == '${q6(p.P)}' || A.NetName == '${q6(p.N)}'`;
+      }
+      var ORDER = { class: 0, chain: 1, pair: 2, net: 3 };
+      var memberNets = (m) => m.kind === "pair" ? [pairKey(m).P, pairKey(m).N] : [m.name];
+      function groupIsNative(m, g2) {
+        if (g2.target && g2.target.kind !== "longest") return false;
+        if (g2.members.some((x) => x.kind === "chain")) return false;
+        const nets2 = new Set(g2.members.flatMap(memberNets));
+        for (const o of m.groups) if (o !== g2 && o.members.flatMap(memberNets).some((n22) => nets2.has(n22))) return false;
+        return true;
+      }
+      function phaseIsNative(m, o) {
+        const p = pairKey(o);
+        return !m.groups.some((g2) => g2.members.some((x) => memberNets(x).includes(p.P) || memberNets(x).includes(p.N)));
+      }
+      function modelRules(model2) {
+        const m = pruneModel(model2);
+        const out2 = [];
+        const objs = m.objects.slice().sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
+        for (const o of objs) {
+          const label = o.kind === "pair" ? pairLabel2(o.name) : o.name;
+          const cond = objectCondition(o), cs = [];
+          if (o.width && momSet(o.width)) cs.push(`(constraint track_width ${momText(o.width)})`);
+          if (has22(o.clearance)) cs.push(`(constraint clearance (min ${val(o.clearance)}))`);
+          if (o.gap && momSet(o.gap)) cs.push(`(constraint diff_pair_gap ${momText(o.gap)})`);
+          if (has22(o.uncoupled)) cs.push(`(constraint diff_pair_uncoupled (max ${val(o.uncoupled)}))`);
+          if (o.length && momSet(o.length)) cs.push(`(constraint ${o.kind === "chain" ? "net_chain_length" : "length"} ${momText(o.length, o.lengthUnit || "mm")})`);
+          if (has22(o.viaCount)) cs.push(`(constraint via_count (max ${Math.trunc(o.viaCount)}))`);
+          if (o.kind === "chain" && has22(o.stub)) cs.push(`(constraint stub_length (max ${val(o.stub)}))`);
+          if (cs.length) out2.push(`(rule "CM ${o.kind} ${rn(label)}"
+	${cs.join("\n	")}
+	(condition "${cond}"))`);
+          const vs = [];
+          if (has22(o.viaDiameter)) vs.push(`(constraint via_diameter (min ${val(o.viaDiameter)}))`);
+          if (has22(o.viaDrill)) vs.push(`(constraint hole_size (min ${val(o.viaDrill)}))`);
+          if (vs.length) out2.push(`(rule "CM ${o.kind} ${rn(label)} vias"
+	${vs.join("\n	")}
+	(condition "A.Type == 'Via' && (${cond})"))`);
+        }
+        for (const o of objs) if (o.kind === "pair" && has22(o.phase) && phaseIsNative(m, o))
+          out2.push(`(rule "CM pair ${rn(pairLabel2(o.name))} phase"
+	(constraint skew (max ${val(o.phase, o.phaseUnit || "mm")}) (within_diff_pairs))
+	(condition "${objectCondition(o)}"))`);
+        for (const g2 of m.groups) {
+          if (!groupIsNative(m, g2)) {
+            out2.push(`# match group "${g2.name.replace(/\n/g, " ")}": checked by Junction (a net chain, a named target or a value is no KiCad skew rule)`);
+            continue;
+          }
+          const cond = g2.members.map((x) => objectCondition(x)).join(" || ");
+          out2.push(`(rule "CM group ${rn(g2.name)}"
+	(constraint skew (max ${val(g2.tolerance, g2.unit)}))
+	(condition "${cond}"))`);
+        }
+        return out2.join("\n");
+      }
+      var OPTS = { optimiseVias: true, mergeTracks: true, optimiseTracesInPads: true, inferViaInPad: false };
+      function measureNets(ld) {
+        const by = /* @__PURE__ */ new Map();
+        for (const c of ld.conds) {
+          if (c.kind === "zone" || !c.net) continue;
+          let l = by.get(c.net);
+          if (!l) by.set(c.net, l = []);
+          l.push(c);
+        }
+        const out2 = /* @__PURE__ */ new Map();
+        for (const [net, items] of by) {
+          const d = calculateLengthDetails(ld, items.map((c) => lengthItemOf(ld, c)).filter((it) => it.type !== "unknown"), OPTS, null, null, false, true);
+          out2.set(net, { length: d.trackLength + d.viaLength + d.padToDieLength, delay: (d.trackDelay + d.viaDelay + d.padToDieDelay) / IU_PER_PS, vias: d.numVias, items });
+        }
+        return out2;
+      }
+      function measureChain(doc2, ld, chain2, nets2) {
+        const members = [...new Set(chainNets(doc2, chain2))];
+        let length = 0, delay = 0, vias2 = 0;
+        const items = [];
+        for (const n22 of members) {
+          const m = nets2.get(n22);
+          if (!m) continue;
+          length += m.length;
+          delay += m.delay;
+          vias2 += m.vias;
+          items.push(...m.items);
+        }
+        const chainOf3 = (net) => {
+          const b = boardChains(doc2).get(net);
+          return b ? b.chain : "";
+        };
+        const topo = chainTopology(doc2, ld, chain2, ld.conds.filter((c) => c.kind !== "zone" && chainOf3(c.net) === chain2));
+        if (topo.status === "OK") {
+          length = topo.trunkLength;
+          delay = topo.trunkDelay / IU_PER_PS;
+        } else {
+          const [bl, bd] = boardChainBridging(doc2, ld, chain2);
+          length += bl;
+          delay += bd / IU_PER_PS;
+        }
+        return { length, delay, vias: vias2, items, status: topo.status, maxStub: topo.stubs.reduce((a, s2) => Math.max(a, s2.length), 0), stubs: topo.stubs.length, nets: members };
+      }
+      function groupStatus(doc2, ld, model2, g2, nets2, chains) {
+        const ps2 = g2.unit === "ps";
+        const entries = [], missing = [];
+        const pick = (m) => ps2 ? m.delay : m.length;
+        for (const x of g2.members) {
+          if (x.kind === "chain") {
+            let c = chains && chains.get(x.name);
+            if (!c) {
+              c = measureChain(doc2, ld, x.name, nets2);
+              if (chains) chains.set(x.name, c);
+            }
+            if (!c.items.length) {
+              missing.push(x.name);
+              continue;
+            }
+            entries.push({ member: x, label: x.name, net: x.name, value: pick(c), items: c.items });
+          } else for (const n22 of memberNets(x)) {
+            const m = nets2.get(n22);
+            if (!m) {
+              missing.push(n22);
+              continue;
+            }
+            entries.push({ member: x, label: n22, net: n22, value: pick(m), items: m.items });
+          }
+        }
+        let target2 = 0, from = "";
+        const t = g2.target || { kind: "longest" };
+        if (t.kind === "value") {
+          target2 = t.value;
+          from = "value";
+        } else if (t.kind === "member") {
+          const e = entries.filter((e2) => e2.member.name === t.name || e2.label === t.name);
+          target2 = e.reduce((a, b) => Math.max(a, b.value), 0);
+          from = e.length ? e.reduce((a, b) => b.value > a.value ? b : a).label : t.name;
+        } else for (const e of entries) if (e.value > target2 || !from) {
+          target2 = e.value;
+          from = e.label;
+        }
+        const tol = g2.tolerance + (ps2 ? 1e-6 : 1e-6);
+        const out2 = entries.map((e) => {
+          const delta = e.value - target2;
+          return Object.assign(e, { delta, ok: Math.abs(delta) <= tol });
+        });
+        return { group: g2, native: groupIsNative(model2, g2), target: target2, targetFrom: from, entries: out2, ok: out2.every((e) => e.ok) && !missing.length, missing };
+      }
+      var uidOf = (c) => (c.kind === "pad" ? K21.uuidOf(c.pad.node) : K21.uuidOf(c.item.node)) || c.id;
+      function posOf2(c) {
+        if (c.kind === "pad") return [c.pad.x, c.pad.y];
+        const p = pt4(c.item.node, c.kind === "via" ? "at" : "start");
+        return p || [0, 0];
+      }
+      var layerOfC = (c) => c.kind === "segment" || c.kind === "arc" ? layerOf2(c.item.node) : "F.Cu";
+      var fmtV = (v, unit3) => unit3 === "ps" ? v.toFixed(2) + " ps" : (Math.round(v * 1e4) / 1e4).toFixed(4) + " mm";
+      function skewMarker(rule22, e, delta, tol, target2, from, unit3) {
+        const it = e.items[0];
+        const m = withKiids(marker(
+          "skew_out_of_range",
+          "error",
+          posOf2(it)[0],
+          posOf2(it)[1],
+          `Skew between tracks out of range (rule '${rule22}' max skew ${fmtV(tol, unit3)}; actual ${fmtV(delta, unit3)}; target ${from === "value" ? "value" : "net length"} ${fmtV(target2, unit3)}${from && from !== "value" ? ` (from ${from})` : ""}; actual ${fmtV(e.value, unit3)})`,
+          Array.from(new Set(e.items.map((c) => c.id)))
+        ), e.items.map(uidOf));
+        m.layer = layerOfC(it);
+        m.rule = rule22;
+        return m;
+      }
+      function cmMarkers(doc2, s2, model2) {
+        if (!model2 || !model2.groups.length && !model2.objects.some((o) => o.kind === "pair" && has22(o.phase))) return [];
+        const m = pruneModel(model2);
+        const out2 = [];
+        const todo = m.groups.filter((g2) => !groupIsNative(m, g2)), phases = m.objects.filter((o) => o.kind === "pair" && has22(o.phase) && !phaseIsNative(m, o));
+        if (!todo.length && !phases.length) return out2;
+        const ld = ldContext(doc2, s2);
+        const nets2 = measureNets(ld);
+        const chains = /* @__PURE__ */ new Map();
+        for (const g2 of todo) {
+          const st2 = groupStatus(doc2, ld, m, g2, nets2, chains);
+          for (const e of st2.entries) if (!e.ok && e.items.length) out2.push(skewMarker(`CM group ${g2.name}`, e, e.delta, g2.tolerance, st2.target, st2.targetFrom, g2.unit));
+        }
+        for (const o of phases) {
+          const p = pairKey(o), a = nets2.get(p.P), b = nets2.get(p.N);
+          if (!a || !b) continue;
+          const unit3 = o.phaseUnit || "mm", va = unit3 === "ps" ? a.delay : a.length, vb = unit3 === "ps" ? b.delay : b.length;
+          const longer = va >= vb ? { label: p.P, value: va } : { label: p.N, value: vb }, shorter = va >= vb ? { items: b.items, label: p.N, value: vb } : { items: a.items, label: p.P, value: va };
+          if (Math.abs(va - vb) > o.phase + 1e-6 && shorter.items.length) out2.push(skewMarker(`CM pair ${pairLabel2(o.name)} phase`, shorter, shorter.value - longer.value, o.phase, longer.value, longer.label, unit3));
+        }
+        return out2;
+      }
+      function padLabels(doc2) {
+        const out2 = /* @__PURE__ */ new Map();
+        for (const it of doc2.items.values()) {
+          if (it.kind !== "footprint") continue;
+          let ref = "";
+          for (const p of K21.kids(it.node, "property")) if (K21.str(p[1]) === "Reference") ref = K21.str(p[2]);
+          if (!ref) {
+            const t = K21.kids(it.node, "fp_text").find((x) => K21.str(x[1]) === "reference");
+            if (t) ref = K21.str(t[2]);
+          }
+          for (const pad22 of K21.kids(it.node, "pad")) {
+            const u = K21.uuidOf(pad22);
+            if (u) out2.set(u, `${ref || "?"}.${K21.str(pad22[1])}`);
+          }
+        }
+        return out2;
+      }
+      function boardActuals(doc2, s2) {
+        const ld = ldContext(doc2, s2);
+        const nets2 = measureNets(ld);
+        const chains = /* @__PURE__ */ new Map();
+        const names2 = [...new Set((doc2.nets || /* @__PURE__ */ new Map()).values())].filter((n22) => n22);
+        const chainNames = [...new Set([...boardChains(doc2).values()].map((c) => c.chain).filter(Boolean))].sort();
+        for (const c of chainNames) chains.set(c, measureChain(doc2, ld, c, nets2));
+        const net = (n22) => {
+          const m = nets2.get(n22);
+          return m ? { length: m.length, delay: m.delay, vias: m.vias, routed: m.items.some((c) => c.kind !== "pad") } : { length: 0, delay: 0, vias: 0, routed: false };
+        };
+        const pairs = boardPairs(names2).map((p) => {
+          const a = net(p.P), b = net(p.N);
+          return { ...p, actual: { length: Math.max(a.length, b.length), delay: Math.max(a.delay, b.delay), vias: Math.max(a.vias, b.vias), routed: a.routed || b.routed, phase: Math.abs(a.length - b.length), phaseDelay: Math.abs(a.delay - b.delay) } };
+        });
+        const bc2 = boardChains(doc2);
+        let labels = null;
+        const chainRows = chainNames.map((c) => {
+          const m = chains.get(c);
+          const terms = [];
+          for (const n22 of m.nets) {
+            const b = bc2.get(n22);
+            if (!b) continue;
+            for (const u of b.pads) if (u) {
+              labels = labels || padLabels(doc2);
+              terms.push(labels.get(u) || u);
+            }
+          }
+          return { name: c, actual: { length: m.length, delay: m.delay, vias: m.vias, routed: m.items.some((x) => x.kind !== "pad"), status: m.status, maxStub: m.maxStub, nets: m.nets, terminals: [...new Set(terms)] } };
+        });
+        return { ld, nets: nets2, chains, names: names2.sort(), net, pairs, chainRows };
+      }
+      function windowCheck(v, w, unit3 = "mm") {
+        if (!w) return "";
+        const eps = 1e-6;
+        if (has22(w.min) && v < w.min - eps) return `${fmtV(v, unit3)} is under the minimum ${fmtV(w.min, unit3)}`;
+        if (has22(w.max) && v > w.max + eps) return `${fmtV(v, unit3)} is over the maximum ${fmtV(w.max, unit3)}`;
+        return "";
+      }
       var isTuningPattern = (it) => !!it && it.kind === "generated" && K21.str((K21.kid(it.node, "type") || [])[1]) === "tuning_pattern";
       function tuningPatternInfo(gen2) {
         const n22 = gen2.node;
         const kid62 = (k) => K21.kid(n22, k);
-        const num16 = ((k, d) => {
+        const num17 = ((k, d) => {
           const c = kid62(k);
           return c ? K21.num(c[1]) : d;
         });
@@ -94965,22 +95359,22 @@ Press <esc> to cancel all; double-click to finish`;
         };
         const st2 = meanderDefaults();
         const I = (v) => Math.round(v * TUNE_IU);
-        st2.minAmp = I(num16("min_amplitude", 0.2));
-        st2.maxAmp = I(num16("max_amplitude", 1));
-        st2.spacing = I(num16("min_spacing", 0.6));
-        st2.crPct = num16("corner_radius_percent", 80);
+        st2.minAmp = I(num17("min_amplitude", 0.2));
+        st2.maxAmp = I(num17("max_amplitude", 1));
+        st2.spacing = I(num17("min_spacing", 0.6));
+        st2.crPct = num17("corner_radius_percent", 80);
         st2.round = bool2("rounded", true);
         st2.singleSided = bool2("single_sided", false);
         st2.overrideCustomRules = bool2("override_custom_rules", false);
         const side = str16("initial_side");
         st2.initialSide = side === "left" ? -1 : side === "right" ? 1 : 0;
-        const opt = num16("target_length", null);
-        if (opt != null) st2.target = { min: I(num16("target_length_min", opt - 0.1)), opt: I(opt), max: I(num16("target_length_max", opt + 0.1)) };
-        const so = num16("target_skew", null);
-        if (so != null) st2.skew = { min: I(num16("target_skew_min", so - 0.1)), opt: I(so), max: I(num16("target_skew_max", so + 0.1)) };
+        const opt = num17("target_length", null);
+        if (opt != null) st2.target = { min: I(num17("target_length_min", opt - 0.1)), opt: I(opt), max: I(num17("target_length_max", opt + 0.1)) };
+        const so = num17("target_skew", null);
+        if (so != null) st2.skew = { min: I(num17("target_skew_min", so - 0.1)), opt: I(so), max: I(num17("target_skew_max", so + 0.1)) };
         st2.isTimeDomain = bool2("is_time_domain", false);
-        const D2 = (v) => Math.round(v * IU_PER_PS), dOpt = num16("target_delay", null);
-        if (dOpt != null) st2.targetDelay = { min: D2(num16("target_delay_min", dOpt)), opt: D2(dOpt), max: D2(num16("target_delay_max", dOpt)) };
+        const D2 = (v) => Math.round(v * IU_PER_PS), dOpt = num17("target_delay", null);
+        if (dOpt != null) st2.targetDelay = { min: D2(num17("target_delay_min", dOpt)), opt: D2(dOpt), max: D2(num17("target_delay_max", dOpt)) };
         const lay = kid62("layer");
         const xyOf = (k) => {
           const c = kid62(k);
@@ -94998,10 +95392,10 @@ Press <esc> to cancel all; double-click to finish`;
           origin: xyOf("origin"),
           end: xyOf("end"),
           status: str16("last_status"),
-          tuningLength: num16("last_tuning_length", null),
+          tuningLength: num17("last_tuning_length", null),
           netName: str16("last_netname"),
-          width: num16("last_track_width", 0.25),
-          gap: num16("last_diff_pair_gap", 0),
+          width: num17("last_track_width", 0.25),
+          gap: num17("last_diff_pair_gap", 0),
           members: K21.groupMemberIds(n22)
         };
       }
@@ -95021,7 +95415,7 @@ Press <esc> to cancel all; double-click to finish`;
           const base22 = baseCh.map((n22) => n22.p);
           const near4 = (it) => {
             const a = pt4(it.node, "start");
-            return a && base22.some((q6, i) => i + 1 < base22.length && distSeg3(a[0], a[1], q6[0], q6[1], base22[i + 1][0], base22[i + 1][1]) < Math.max(T.width, 0.01) * 4 + 1.2);
+            return a && base22.some((q22, i) => i + 1 < base22.length && distSeg3(a[0], a[1], q22[0], q22[1], base22[i + 1][0], base22[i + 1][1]) < Math.max(T.width, 0.01) * 4 + 1.2);
           };
           let net = null;
           if (li === 0) net = mainNet;
@@ -95090,8 +95484,8 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (ist.isTimeDomain && !canCalculateLengthForDelay(ld, { net: line4.netKey, layer: line4.layer })) return null;
         const nearOnLine = (p) => {
-          const q6 = nearestOnChain2(line4.ch, p).q;
-          return [r66(q6[0]), r66(q6[1])];
+          const q22 = nearestOnChain2(line4.ch, p).q;
+          return [r66(q22[0]), r66(q22[1])];
         };
         let origin = nearOnLine(info.origin || info.base[0]), end = nearOnLine(info.end || info.base[info.base.length - 1]);
         if (Math.hypot(end[0] - origin[0], end[1] - origin[1]) < 0.1) {
@@ -95487,6 +95881,7 @@ Press <esc> to cancel all; double-click to finish`;
       function setCustomRules(text32) {
         const d = text32 ? parseDru(text32) : null;
         S6.dru = d;
+        S6.cmModel = text32 ? readModel(text32) : null;
         S6.ruleConstraint = d && d.rules.length ? (doc2, what, a, b) => evalRuleConstraint(d.rules, what, doc2, S6.settingsCache || S6.settings || designSettings(null), a, b, (v) => msgValue(v, sizeUnits())) : null;
         const st2 = K21.pcbSizes && K21.pcbSizes.state;
         if (st2) st2.ruleSizes = d && d.rules.some((r) => r.constraints.some((c) => c.type === "track_width" || c.type === "via_diameter" || c.type === "hole_size" || c.type === "diff_pair_gap")) ? (net) => {
@@ -96082,27 +96477,27 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (!pads.length && !vias2.length) return;
         const onLayer4 = (layers, l) => layers.some((x) => x === l || x === "*.Cu" && /\.Cu$/.test(l) || x === "F&B.Cu" && (l === "F.Cu" || l === "B.Cu"));
-        const padAtEnd = (q6, l) => pads.some((p) => onLayer4(p.layers, l) && (samePt(q6, [p.x, p.y]) || padCovers(p, q6[0], q6[1])));
+        const padAtEnd = (q22, l) => pads.some((p) => onLayer4(p.layers, l) && (samePt(q22, [p.x, p.y]) || padCovers(p, q22[0], q22[1])));
         const seen = /* @__PURE__ */ new Set();
         m.conns = [];
         for (const sg of Array.from(doc2.items.values())) {
           if (sg.kind !== "segment" && sg.kind !== "arc" || m.ids.includes(sg.id) || seen.has(sg.id)) continue;
           const l = layerOf2(sg.node);
           for (const key3 of ["start", "end"]) {
-            const q6 = pt4(sg.node, key3);
-            if (!q6) continue;
-            if (sg.kind === "segment" && vias2.some((v) => samePt(q6, v))) {
+            const q22 = pt4(sg.node, key3);
+            if (!q22) continue;
+            if (sg.kind === "segment" && vias2.some((v) => samePt(q22, v))) {
               m.ends.push({ id: sg.id, key: key3 });
               if (!m.orig.has(sg.id)) m.orig.set(sg.id, clone6(sg.node));
               continue;
             }
-            if (!padAtEnd(q6, l) || seen.has(sg.id)) continue;
+            if (!padAtEnd(q22, l) || seen.has(sg.id)) continue;
             const al = assembleArcLine(doc2, sg);
             const ln = al && al.arcs && al.arcs.seg.some((k) => k >= 0) ? al : sg.kind === "segment" ? assembleLine(doc2, sg) : al;
             if (!ln) continue;
             ln.ids.forEach((id) => seen.add(id));
             const first2 = ln.pts[0], last3 = ln.pts[ln.pts.length - 1];
-            const atFirst = Math.hypot(first2[0] - q6[0], first2[1] - q6[1]) <= Math.hypot(last3[0] - q6[0], last3[1] - q6[1]);
+            const atFirst = Math.hypot(first2[0] - q22[0], first2[1] - q22[1]) <= Math.hypot(last3[0] - q22[0], last3[1] - q22[1]);
             if (padAtEnd(first2, l) && padAtEnd(last3, l)) {
               for (const id of ln.ids) {
                 if (!m.ids.includes(id)) m.ids.push(id);
@@ -96632,7 +97027,7 @@ Press <esc> to cancel all; double-click to finish`;
         const [outline, ...holes] = loops;
         if (outline.length < 3) return false;
         for (const h3 of holes) if (h3.length < 3 || !pointInside(outline, h3[0])) return false;
-        for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) if (holes[i].some((p) => holes[j].some((q6) => samePt(p, q6)))) return false;
+        for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) if (holes[i].some((p) => holes[j].some((q22) => samePt(p, q22)))) return false;
         return !loopsSelfIntersecting(loops);
       }
       function boardOutlineIsValid(doc2) {
@@ -96857,11 +97252,11 @@ Press <esc> to cancel all; double-click to finish`;
         };
         const lineOf2 = (items, from, w, L, net) => {
           const els = [];
-          let q6 = from;
+          let q22 = from;
           for (const it of items) {
-            const e = elOf(it, q6);
+            const e = elOf(it, q22);
             els.push(e);
-            q6 = e.b;
+            q22 = e.b;
           }
           const { pts, arcs } = elemsLine(els, w);
           return { ids: items.map((x) => x.id), pts, index: 0, width: w, layer: L, net, netKey: netKey3(items[0].node), arcs: arcs.list.length ? arcs : void 0 };
@@ -96888,12 +97283,12 @@ Press <esc> to cancel all; double-click to finish`;
           const V = [];
           {
             const f52 = trackEnds(items[0]);
-            let q6 = items.length > 1 ? trackEnds(items[1]).some((x) => samePt(x, f52[0])) ? f52[1] : f52[0] : f52[0];
-            V.push(q6);
+            let q22 = items.length > 1 ? trackEnds(items[1]).some((x) => samePt(x, f52[0])) ? f52[1] : f52[0] : f52[0];
+            V.push(q22);
             for (const it of items) {
               const [x, y] = trackEnds(it);
-              q6 = samePt(x, q6) ? y : x;
-              V.push(q6);
+              q22 = samePt(x, q22) ? y : x;
+              V.push(q22);
             }
           }
           const e = V.findIndex((v) => samePt(v, p));
@@ -96920,7 +97315,7 @@ Press <esc> to cancel all; double-click to finish`;
           if (a) for (const L of viaLayers(v.node, copper)) scanJoint(L, a, netKey3(v.node));
         }
         for (const { fp, p } of footprints2.flatMap((f52) => padsOf(f52).map((p2) => ({ fp: f52, p: p2 }))).concat(lonePads)) {
-          const x = allPads.find((q6) => q6.fp === fp && q6.pad.index === p.index);
+          const x = allPads.find((q22) => q22.fp === fp && q22.pad.index === p.index);
           if (!x || !padNet(x)) continue;
           const net = padNet(x);
           for (const L of x.layers) {
@@ -96929,7 +97324,7 @@ Press <esc> to cancel all; double-click to finish`;
               if (!k.startsWith(L + "|") || list.length !== 1) continue;
               const t = list[0];
               if (netKey3(t.node) !== net) continue;
-              for (const q6 of trackEnds(t)) if (L + "|" + ptKey(q6) === k && padCovers(p, q6[0], q6[1])) classifyNeighbour(L, q6, net, t);
+              for (const q22 of trackEnds(t)) if (L + "|" + ptKey(q22) === k && padCovers(p, q22[0], q22[1])) classifyNeighbour(L, q22, net, t);
             }
           }
         }
@@ -96937,8 +97332,8 @@ Press <esc> to cancel all; double-click to finish`;
           const [L, xy3, net] = k.split("|");
           const [x, y] = xy3.split(",").map((n22) => +n22 / 1e3);
           for (const t of tracksAt(L, [x, y], net)) {
-            const q6 = trackEnds(t).find((e) => ptKey(e) === xy3);
-            if (q6) classifyNeighbour(L, q6, net, t);
+            const q22 = trackEnds(t).find((e) => ptKey(e) === xy3);
+            if (q22) classifyNeighbour(L, q22, net, t);
           }
         }
         return R22;
@@ -96946,7 +97341,7 @@ Press <esc> to cancel all; double-click to finish`;
       function blockConnLines(R22, dx, dy) {
         return R22.conns.map((c) => {
           const at6 = rp([c.at[0] + dx, c.at[1] + dy]);
-          const pts = c.body ? dragSegment45(c.l.pts, 0, at6, 0) : dragCorner45(c.l.pts, Math.max(0, c.l.pts.findIndex((q6) => peq(q6, c.at))), at6, 0);
+          const pts = c.body ? dragSegment45(c.l.pts, 0, at6, 0) : dragCorner45(c.l.pts, Math.max(0, c.l.pts.findIndex((q22) => peq(q22, c.at))), at6, 0);
           return c.l.arcs ? { l: c.l, pts, arcs: restoreArcTags(pts, c.l.pts, c.l.arcs) } : { l: c.l, pts };
         });
       }
@@ -97223,7 +97618,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const [fpId, indexes3] of B3.freePads) {
           const n22 = clone6(B3.base.get(fpId)), [, , a0] = K21.atOf(n22), [ldx, ldy] = rotator2(-a0)(dx, dy), pads = padsOf({ node: n22 });
           for (const i of indexes3) {
-            const p = pads.find((q6) => q6.index === i), at6 = p && K21.kid(p.node, "at");
+            const p = pads.find((q22) => q22.index === i), at6 = p && K21.kid(p.node, "at");
             if (at6) {
               at6[1] = r66(K21.num(at6[1]) + ldx);
               at6[2] = r66(K21.num(at6[2]) + ldy);
@@ -97566,7 +97961,7 @@ Press <esc> to cancel all; double-click to finish`;
           for (const h3 of col.pts) if (h3.lines) {
             c.lineWidth = EDIT_BORDER_PX / 4 * px;
             c.strokeStyle = border;
-            for (const q6 of h3.lines) line3(c, h3.p, q6);
+            for (const q22 of h3.lines) line3(c, h3.p, q22);
           }
           for (const h3 of col.pts) {
             const k = col.id + "|" + h3.key, sel = st.picked.has(k), on2 = !!hov && hov.key === k;
@@ -97863,7 +98258,7 @@ Press <esc> to cancel all; double-click to finish`;
               });
               if (spokes === 0 && ignored === 0) continue;
               if (spokes < minCount) {
-                const inFill = (q6) => outlines2.some((fo) => pointInPoly4(fo, q6[0], q6[1]));
+                const inFill = (q22) => outlines2.some((fo) => pointInPoly4(fo, q22[0], q22[1]));
                 for (const c of all2) {
                   if (c.kind !== "segment" && c.kind !== "arc" || c.net !== zNet || !c.layers.has(layer4)) continue;
                   const [a0, a1] = c.anchors;
@@ -98007,8 +98402,8 @@ Press <esc> to cancel all; double-click to finish`;
       function appendPts(pts) {
         const out2 = [];
         for (const p of pts) {
-          const q6 = out2[out2.length - 1];
-          if (!q6 || q6[0] !== p[0] || q6[1] !== p[1]) out2.push(p);
+          const q22 = out2[out2.length - 1];
+          if (!q22 || q22[0] !== p[0] || q22[1] !== p[1]) out2.push(p);
         }
         return out2;
       }
@@ -98030,7 +98425,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         const [px, py] = f52.pos;
         const ref = f52.refPos ? [mm6(f52.refPos[0] - px), mm6(f52.refPos[1] - py)] : [0, r66(refY)];
-        const val = f52.valPos ? [mm6(f52.valPos[0] - px), mm6(f52.valPos[1] - py)] : [0, r66(valY)];
+        const val2 = f52.valPos ? [mm6(f52.valPos[0] - px), mm6(f52.valPos[1] - py)] : [0, r66(valY)];
         const node2 = [
           "footprint",
           f52.fpid,
@@ -98038,7 +98433,7 @@ Press <esc> to cancel all; double-click to finish`;
           ["uuid", uuid()],
           ["at", mm6(px), mm6(py)],
           ["property", "Reference", "REF**", ["at", ref[0], ref[1], 0], ["layer", "F.SilkS"], ["uuid", uuid()], effects(refSize, refThick)],
-          ["property", "Value", f52.value, ["at", val[0], val[1], 0], ["layer", "F.Fab"], ["uuid", uuid()], effects(valSize, valThick)],
+          ["property", "Value", f52.value, ["at", val2[0], val2[1], 0], ["layer", "F.Fab"], ["uuid", uuid()], effects(valSize, valThick)],
           ["property", "Datasheet", "", ["at", 0, 0, 0], ["layer", "F.Fab"], ["hide", "yes"], ["uuid", uuid()], effects(fab.size, fab.thick)],
           ["property", "Description", "", ["at", 0, 0, 0], ["layer", "F.Fab"], ["hide", "yes"], ["uuid", uuid()], effects(fab.size, fab.thick)],
           ["attr", "exclude_from_pos_files", "exclude_from_bom"],
@@ -98046,12 +98441,12 @@ Press <esc> to cancel all; double-click to finish`;
         ];
         const loc = (p) => [mm6(p[0] - px), mm6(p[1] - py)];
         for (const l of f52.lines) node2.push(["fp_line", ["start", ...loc(l.a)], ["end", ...loc(l.b)], ["stroke", ["width", mm6(l.w)], ["type", "solid"]], ["layer", "F.Cu"], ["uuid", uuid()]]);
-        for (const p of f52.polys) node2.push(["fp_poly", ["pts", ...appendPts(p).map((q6) => ["xy", ...loc(q6)])], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", "F.Cu"], ["uuid", uuid()]]);
+        for (const p of f52.polys) node2.push(["fp_poly", ["pts", ...appendPts(p).map((q22) => ["xy", ...loc(q22)])], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", "F.Cu"], ["uuid", uuid()]]);
         for (const p of f52.pads) {
           const pad22 = ["pad", p.number, "smd", p.shape, ["at", ...loc([p.x, p.y])], ["size", mm6(p.w), mm6(p.h)], ["layers", "F.Cu"]];
           if (p.shape === "custom") {
             pad22.push(["options", ["clearance", "outline"], ["anchor", "rect"]]);
-            pad22.push(["primitives", ["gr_poly", ["pts", ...appendPts(p.prim || []).map((q6) => ["xy", mm6(q6[0]), mm6(q6[1])])], ["width", 0], ["fill", "yes"]]]);
+            pad22.push(["primitives", ["gr_poly", ["pts", ...appendPts(p.prim || []).map((q22) => ["xy", mm6(q22[0]), mm6(q22[1])])], ["width", 0], ["fill", "yes"]]]);
           }
           pad22.push(["uuid", uuid()]);
           node2.push(pad22);
@@ -98752,8 +99147,8 @@ Press <esc> to cancel all; double-click to finish`;
           const v = parseInt(m[1], 16);
           return [v >> 16, v >> 8 & 255, v & 255, m[2] ? parseInt(m[2], 16) / 255 : 1];
         }
-        const q6 = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)/i.exec(col);
-        return q6 ? [+q6[1], +q6[2], +q6[3], q6[4] === void 0 ? 1 : +q6[4]] : [255, 255, 255, 1];
+        const q22 = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)/i.exec(col);
+        return q22 ? [+q22[1], +q22[2], +q22[3], q22[4] === void 0 ? 1 : +q22[4]] : [255, 255, 255, 1];
       }
       var alphaOf = (col) => rgbaOf2(col)[3];
       function brightness3(col) {
@@ -98880,9 +99275,9 @@ Press <esc> to cancel all; double-click to finish`;
         line3(c, [p[0] - r, p[1]], [p[0] + r, p[1]]);
         line3(c, [p[0], p[1] - r], [p[0], p[1] + r]);
         const at6 = [p[0] + 24 * cpx, p[1] + 10 * cpx], size2 = SNAP_INDICATOR_SIZE * cpx, node2 = size2 / 8;
-        const dot22 = (q6) => {
+        const dot22 = (q22) => {
           c.beginPath();
-          c.arc(q6[0], q6[1], node2, 0, Math.PI * 2);
+          c.arc(q22[0], q22[1], node2, 0, Math.PI * 2);
           c.fill();
         };
         switch (type) {
@@ -98909,11 +99304,11 @@ Press <esc> to cancel all; double-click to finish`;
             line3(c, [at6[0], at6[1] - size2 / 2], [at6[0], at6[1] + size2 / 2]);
             break;
           case "quadrant": {
-            const q6 = [at6[0], at6[1] - (size2 / 2 - node2)], ar = size2 - node2 * 2;
-            dot22(q6);
+            const q22 = [at6[0], at6[1] - (size2 / 2 - node2)], ar = size2 - node2 * 2;
+            dot22(q22);
             const a0 = -160 * Math.PI / 180;
             c.beginPath();
-            c.arc(q6[0], q6[1] + ar, ar, a0, a0 + 140 * Math.PI / 180);
+            c.arc(q22[0], q22[1] + ar, ar, a0, a0 + 140 * Math.PI / 180);
             c.stroke();
             break;
           }
@@ -99320,12 +99715,12 @@ Press <esc> to cancel all; double-click to finish`;
       function clipLineToBox(a, b, box3, half2 = false) {
         const d = [b[0] - a[0], b[1] - a[1]];
         let t0 = half2 ? 0 : -Infinity, t1 = Infinity;
-        for (const [p, q6] of [[-d[0], a[0] - box3[0]], [d[0], box3[2] - a[0]], [-d[1], a[1] - box3[1]], [d[1], box3[3] - a[1]]]) {
+        for (const [p, q22] of [[-d[0], a[0] - box3[0]], [d[0], box3[2] - a[0]], [-d[1], a[1] - box3[1]], [d[1], box3[3] - a[1]]]) {
           if (Math.abs(p) < 1e-15) {
-            if (q6 < 0) return null;
+            if (q22 < 0) return null;
             continue;
           }
-          const r = q6 / p;
+          const r = q22 / p;
           if (p < 0) t0 = Math.max(t0, r);
           else t1 = Math.min(t1, r);
         }
@@ -99350,8 +99745,8 @@ Press <esc> to cancel all; double-click to finish`;
         const sl = snapLineState(), snapSeg = snapLineSegment();
         const collinear3 = (a, b) => {
           if (!snapSeg) return false;
-          const [p, q6] = snapSeg, L = Math.hypot(q6[0] - p[0], q6[1] - p[1]) || 1;
-          const off = (r) => Math.abs((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0])) / L;
+          const [p, q22] = snapSeg, L = Math.hypot(q22[0] - p[0], q22[1] - p[1]) || 1;
+          const off = (r) => Math.abs((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0])) / L;
           return off(a) <= 1e-6 && off(b) <= 1e-6;
         };
         c.save();
@@ -99523,12 +99918,12 @@ Press <esc> to cancel all; double-click to finish`;
           } else if (it.kind === "segment" && layerOf2(it.node) === layer4 && J.NT.key(netOf3(it.node)) === netKey3) {
             const [a, b] = trackEnds(it);
             if (!a || !b || samePt(a, b)) continue;
-            for (const [q6, o] of [[a, b], [b, a]]) {
-              const k = ptKey(q6);
-              if ((J.vias.get(k) || []).some((v) => v.layers.has(layer4)) || (J.pads.get(k) || []).some((x) => x.layers.has(layer4) && samePt([x.pad.x, x.pad.y], q6))) continue;
+            for (const [q22, o] of [[a, b], [b, a]]) {
+              const k = ptKey(q22);
+              if ((J.vias.get(k) || []).some((v) => v.layers.has(layer4)) || (J.pads.get(k) || []).some((x) => x.layers.has(layer4) && samePt([x.pad.x, x.pad.y], q22))) continue;
               const links = (J.ends.get(layer4 + "|" + k) || []).filter((x) => J.NT.key(netOf3(x.node)) === netKey3);
               if (links.length !== 1) continue;
-              out2.push({ kind: "track", p: q6.slice(), dir: vunit(vsub(q6, o)), id: it.id, layers: layer4, width: widthOf3(it.node, 0.25) });
+              out2.push({ kind: "track", p: q22.slice(), dir: vunit(vsub(q22, o)), id: it.id, layers: layer4, width: widthOf3(it.node, 0.25) });
             }
           }
         }
@@ -99536,14 +99931,14 @@ Press <esc> to cancel all; double-click to finish`;
       }
       function dpClickedPrimitive(doc2, snap2, p, netKey3, layer4) {
         const prims = dpPrimitives(doc2, netKey3, layer4);
-        if (snap2 && (snap2.kind === "pad" || snap2.kind === "via")) return prims.find((q6) => q6.kind === snap2.kind && samePt(q6.p, [snap2.x, snap2.y])) || null;
+        if (snap2 && (snap2.kind === "pad" || snap2.kind === "via")) return prims.find((q22) => q22.kind === snap2.kind && samePt(q22.p, [snap2.x, snap2.y])) || null;
         let best = null, bd = Infinity;
-        for (const q6 of prims) {
-          if (q6.kind !== "track") continue;
-          const d = Math.hypot(q6.p[0] - p[0], q6.p[1] - p[1]);
-          if (d <= q6.width / 2 + 1e-6 && d < bd) {
+        for (const q22 of prims) {
+          if (q22.kind !== "track") continue;
+          const d = Math.hypot(q22.p[0] - p[0], q22.p[1] - p[1]);
+          if (d <= q22.width / 2 + 1e-6 && d < bd) {
             bd = d;
-            best = q6;
+            best = q22;
           }
         }
         return best;
@@ -99556,12 +99951,12 @@ Press <esc> to cancel all; double-click to finish`;
         const ref = dpClickedPrimitive(doc2, snap2, p, refKey2, layer4);
         const coupledKey = refKey2 === keyP ? keyN : keyP;
         let best = null, bd = Infinity;
-        if (ref) for (const q6 of dpPrimitives(doc2, coupledKey, layer4)) {
-          if (q6.kind !== ref.kind || q6.kind !== "track" && q6.layers !== ref.layers) continue;
-          const d = Math.hypot(q6.p[0] - ref.p[0], q6.p[1] - ref.p[1]);
+        if (ref) for (const q22 of dpPrimitives(doc2, coupledKey, layer4)) {
+          if (q22.kind !== ref.kind || q22.kind !== "track" && q22.layers !== ref.layers) continue;
+          const d = Math.hypot(q22.p[0] - ref.p[0], q22.p[1] - ref.p[1]);
           if (d < bd) {
             bd = d;
-            best = q6;
+            best = q22;
           }
         }
         if (ref && best) return { pair: refKey2 === keyP ? { P: ref, N: best } : { P: best, N: ref }, nets: nets2, keys: { P: keyP, N: keyN } };
@@ -99569,7 +99964,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (mid2) return { pair: mid2, nets: nets2, keys: { P: keyP, N: keyN } };
         return { error: DP_MSG_START_FINAL };
       }
-      var segContains3 = (s2, q6) => distSeg3(q6[0], q6[1], s2.A[0], s2.A[1], s2.B[0], s2.B[1]) < 1;
+      var segContains3 = (s2, q22) => distSeg3(q22[0], q22[1], s2.A[0], s2.A[1], s2.B[0], s2.B[1]) < 1;
       function dpMidtracePair(doc2, p, layer4, refKey2, keyP) {
         const on2 = trackUnder(doc2, p[0], p[1], layer4);
         if (!on2) return null;
@@ -99581,12 +99976,12 @@ Press <esc> to cancel all; double-click to finish`;
         if (!ad) return null;
         const refIsP = refKey2 === keyP, ref = line4, cpl = ad.line;
         const Pl = refIsP ? ref : cpl, Nl = refIsP ? cpl : ref;
-        const IU9 = 1e6, toI = (q6) => [q6[0] * IU9, q6[1] * IU9], toMm4 = (q6) => rp([q6[0] / IU9, q6[1] / IU9]);
-        const nearest = (pts, q6) => {
+        const IU9 = 1e6, toI = (q22) => [q22[0] * IU9, q22[1] * IU9], toMm4 = (q22) => rp([q22[0] / IU9, q22[1] / IU9]);
+        const nearest = (pts, q22) => {
           let bp = pts[0], bi = 0, bdd = Infinity;
           for (let i = 0; i + 1 < pts.length; i++) {
-            const c = closestOnSeg(q6, pts[i], pts[i + 1]);
-            const d = Math.hypot(c[0] - q6[0], c[1] - q6[1]);
+            const c = closestOnSeg(q22, pts[i], pts[i + 1]);
+            const d = Math.hypot(c[0] - q22[0], c[1] - q22[1]);
             if (d < bdd) {
               bdd = d;
               bp = c;
@@ -99654,9 +100049,9 @@ Press <esc> to cancel all; double-click to finish`;
           if (!it) return null;
           const [s0, s1] = trackEnds(it);
           if (!s0 || !s1) return null;
-          const q6 = toMm4(a);
-          const dir = samePt(s0, q6) ? vunit(vsub(s0, s1)) : vunit(vsub(s1, s0));
-          return { kind: "track", p: q6, dir, id, layers: layer4, width: l.width, mid: true };
+          const q22 = toMm4(a);
+          const dir = samePt(s0, q22) ? vunit(vsub(s0, s1)) : vunit(vsub(s1, s0));
+          return { kind: "track", p: q22, dir, id, layers: layer4, width: l.width, mid: true };
         };
         const eP = end(Pl, iP, aP), eN = end(Nl, iN, aN);
         if (!eP || !eN) return null;
@@ -99796,8 +100191,8 @@ Press <esc> to cancel all; double-click to finish`;
         }
         while (!tail && centre3.length > 2 && Math.hypot(centre3[centre3.length - 1][0] - centre3[centre3.length - 2][0], centre3[centre3.length - 1][1] - centre3[centre3.length - 2][1]) < 2 * h3 * TAN_22_5 + 1e-3) centre3 = centre3.slice(0, -1);
         const lastDir2 = centre3.length > 1 ? vunit(vsub(centre3[centre3.length - 1], centre3[centre3.length - 2])) : gw.d;
-        let P7 = chainAppend(gw.entryP.map((q6) => q6.slice()), offsetPts(centre3, gw.sideP * h3, gw.d));
-        let N22 = chainAppend(gw.entryN.map((q6) => q6.slice()), offsetPts(centre3, -gw.sideP * h3, gw.d));
+        let P7 = chainAppend(gw.entryP.map((q22) => q22.slice()), offsetPts(centre3, gw.sideP * h3, gw.d));
+        let N22 = chainAppend(gw.entryN.map((q22) => q22.slice()), offsetPts(centre3, -gw.sideP * h3, gw.d));
         if (tail) {
           chainAppend(P7, tail.entryP.slice().reverse());
           chainAppend(N22, tail.entryN.slice().reverse());
@@ -99863,9 +100258,9 @@ Press <esc> to cancel all; double-click to finish`;
           return;
         }
         const allow = S6.rs.mode === RM_MARK && S6.rs.can_violate_drc;
-        const pairNets = s2 && hasNet(net) ? dpNetPair(doc2, net) : null;
+        const pairNets2 = s2 && hasNet(net) ? dpNetPair(doc2, net) : null;
         if (!allow) {
-          if (pairNets && dpSizes(ctx, pairNets).gap < (settingsOf2(ctx).minClearance || 0) - 1e-9) {
+          if (pairNets2 && dpSizes(ctx, pairNets2).gap < (settingsOf2(ctx).minClearance || 0) - 1e-9) {
             ctx.toast(DP_MSG_GAP);
             return;
           }
@@ -99879,7 +100274,7 @@ Press <esc> to cancel all; double-click to finish`;
           ctx.toast(DP_MSG_NOWHERE);
           return;
         }
-        const nets2 = pairNets;
+        const nets2 = pairNets2;
         if (!nets2) {
           ctx.toast(DP_MSG_NETS);
           return;
@@ -100071,7 +100466,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (layer4 === rt.layer) return;
         const st2 = rt.dpStart;
         const doc2 = routeDoc(ctx, rt);
-        const reaches = (q6) => q6.kind === "pad" || q6.kind === "via" ? dpPrimitives(doc2, q6 === st2.P ? rt.netKey : rt.netKeyN, layer4).some((x) => x.kind === q6.kind && samePt(x.p, q6.p)) : false;
+        const reaches = (q22) => q22.kind === "pad" || q22.kind === "via" ? dpPrimitives(doc2, q22 === st2.P ? rt.netKey : rt.netKeyN, layer4).some((x) => x.kind === q22.kind && samePt(x.p, q22.p)) : false;
         if (!rt.placingVia && (!rt.stages.length && reaches(st2.P) && reaches(st2.N) || rt.stages.length && !rt.chained)) {
           rt.layer = layer4;
           S6.layer = layer4;
@@ -100136,8 +100531,8 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var TYPES2 = ["length", "net_chain_length", "stub_length", "return_path", "skew", "via_count"];
       var ps = (as) => (as / IU_PER_PS).toFixed(2) + " ps";
-      var uidOf = (c) => (c.kind === "pad" ? K21.uuidOf(c.pad.node) : K21.uuidOf(c.item.node)) || c.id;
-      function posOf2(c) {
+      var uidOf2 = (c) => (c.kind === "pad" ? K21.uuidOf(c.pad.node) : K21.uuidOf(c.item.node)) || c.id;
+      function posOf3(c) {
         if (c.kind === "pad") return [c.pad.x, c.pad.y];
         const p = pt4(c.item.node, c.kind === "via" ? "at" : "start");
         return p || [0, 0];
@@ -100151,7 +100546,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var ruleItem = (c) => c.kind === "pad" ? { kind: "pad", node: c.pad.node, parent: c.item, layer: itemLayer2(c), shape: c.shape } : { kind: c.kind, node: c.item.node, item: c.item, layer: itemLayer2(c), shape: c.shape };
       var report3 = (code, at6, layer4, text32, items, rule22) => {
-        const m = withKiids(marker(code, "error", at6[0], at6[1], text32, Array.from(new Set(items.map((c) => c.id)))), items.map(uidOf));
+        const m = withKiids(marker(code, "error", at6[0], at6[1], text32, Array.from(new Set(items.map((c) => c.id)))), items.map(uidOf2));
         m.layer = layer4;
         m.rule = rule22.name;
         return ruled(m, rule22.severity);
@@ -100293,7 +100688,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
           if (!kind || !e.items.length) continue;
           const [a, b] = time ? [ps(lim * IU_PER_PS), ps(v)] : mmPair(lim, v);
-          out2.push(report3("length_out_of_range", posOf2(e.items[0]), itemLayer2(e.items[0]), `Track length out of range (${name} ${kind} length ${a}; actual ${b})`, e.items, rule22));
+          out2.push(report3("length_out_of_range", posOf3(e.items[0]), itemLayer2(e.items[0]), `Track length out of range (${name} ${kind} length ${a}; actual ${b})`, e.items, rule22));
         }
       }
       function checkSkews(out2, rule22, c, conns) {
@@ -100315,7 +100710,7 @@ Press <esc> to cancel all; double-click to finish`;
             else if (c.min != null && e !== ref && Math.abs(skew) < bound2(c.min, time)) kind = "min";
             if (!kind || !e.items.length) continue;
             const lim = bound2(kind === "max" ? c.max : c.min, time), last3 = e.items[e.items.length - 1];
-            out2.push(report3("skew_out_of_range", posOf2(e.items[0]), itemLayer2(e.items[0]), `Skew between tracks out of range (${name} ${kind} skew ${fmt32(lim)}; actual ${fmt32(skew)}; target net length ${fmt32(max)} (from ${maxName}); actual ${fmt32(total22)})`, [last3], rule22));
+            out2.push(report3("skew_out_of_range", posOf3(e.items[0]), itemLayer2(e.items[0]), `Skew between tracks out of range (${name} ${kind} skew ${fmt32(lim)}; actual ${fmt32(skew)}; target net length ${fmt32(max)} (from ${maxName}); actual ${fmt32(total22)})`, [last3], rule22));
           }
         };
         if (c.options && c.options.includes("within_diff_pairs")) {
@@ -100340,7 +100735,7 @@ Press <esc> to cancel all; double-click to finish`;
           let text32 = "";
           if (c.max != null && e.viaCount > c.max) text32 = `Too many vias on a connection (${name} max count ${Math.trunc(c.max)}; actual ${e.viaCount})`;
           else if (c.min != null && e.viaCount < c.min) text32 = `Too few vias on a connection (${name} min count ${Math.trunc(c.min)}; actual ${e.viaCount})`;
-          if (text32 && e.items.length) out2.push(report3("too_many_vias", posOf2(e.items[0]), itemLayer2(e.items[0]), text32, [e.items[e.items.length - 1]], rule22));
+          if (text32 && e.items.length) out2.push(report3("too_many_vias", posOf3(e.items[0]), itemLayer2(e.items[0]), text32, [e.items[e.items.length - 1]], rule22));
         }
       }
       function checkStubLengths(out2, doc2, rule22, c, conns, topologyFor, all2) {
@@ -100380,13 +100775,13 @@ Press <esc> to cancel all; double-click to finish`;
           if (termNet(b.pads[0]) === e.net || termNet(b.pads[1]) === e.net) continue;
           const v = time ? e.totalDelay : e.total;
           if (!outOfRange(v)) continue;
-          const at6 = e.items.length ? posOf2(e.items[0]) : [0, 0], layer4 = e.items.length ? itemLayer2(e.items[0]) : "";
+          const at6 = e.items.length ? posOf3(e.items[0]) : [0, 0], layer4 = e.items.length ? itemLayer2(e.items[0]) : "";
           out2.push(report3("net_chain_stub_length", at6, layer4, `Stub length (${fmt32(v)}) out of range for net chain '${b.chain}' on net '${e.net}'.`, e.items, rule22));
         }
       }
       var P6 = 6;
-      var toD = (ps2) => ps2.map((p) => p.map((q6) => ({ x: q6[0], y: q6[1] })));
-      var fromD = (ps2) => ps2.map((p) => p.map((q6) => [q6.x, q6.y])).filter((p) => p.length >= 3);
+      var toD = (ps2) => ps2.map((p) => p.map((q22) => ({ x: q22[0], y: q22[1] })));
+      var fromD = (ps2) => ps2.map((p) => p.map((q22) => [q22.x, q22.y])).filter((p) => p.length >= 3);
       var unionPolys = (a) => a.length ? fromD(unionD2(toD(a), [], FillRule2.NonZero, P6)) : [];
       var subtractPolys = (a, b) => a.length && b.length ? fromD(differenceD2(toD(a), toD(b), FillRule2.NonZero, P6)) : a;
       var area4 = (p) => {
@@ -100402,7 +100797,7 @@ Press <esc> to cancel all; double-click to finish`;
           const arc = m && K21.arcFrom3(a, m, b);
           if (arc) line4 = arcPoints22(arc, a, b);
         }
-        return fromD(inflatePathsD2([line4.map((q6) => ({ x: q6[0], y: q6[1] }))], w / 2, JoinType2.Round, EndType2.Round, 2, P6, 5e-3));
+        return fromD(inflatePathsD2([line4.map((q22) => ({ x: q22[0], y: q22[1] }))], w / 2, JoinType2.Round, EndType2.Round, 2, P6, 5e-3));
       }
       var bboxOf32 = (ps2) => {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -100520,7 +100915,7 @@ Press <esc> to cancel all; double-click to finish`;
             if (u.length) {
               const b = bboxOf32(u);
               at6 = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-            } else at6 = items.length ? posOf2(items[0]) : [0, 0];
+            } else at6 = items.length ? posOf3(items[0]) : [0, 0];
             let text32 = `Net chain '${agg.net}' has no copper return path on reference layer '${refLayer}'.`;
             if (refNet) text32 += ` (net '${refNet}')`;
             out2.push(report3("net_chain_return_path", at6, layer4, text32, items, rule22));
@@ -100702,7 +101097,7 @@ Press <esc> to cancel all; double-click to finish`;
         return TYPE_NAME[it.kind] || it.kind;
       }
       var truth = (v) => v.t === "n" ? v.v !== 0 : v.t === "s" ? v.v !== "" : false;
-      var num102 = (b) => ({ t: "n", v: b ? 1 : 0 });
+      var num112 = (b) => ({ t: "n", v: b ? 1 : 0 });
       function evalExpr2(e, doc2, s2, A, B3) {
         switch (e.k) {
           case "lit":
@@ -100715,21 +101110,21 @@ Press <esc> to cancel all; double-click to finish`;
             return propOf(doc2, s2, navigate2(e.who === "A" ? A : B3, e.nav), e.name, typeName);
           }
           case "not":
-            return num102(!truth(evalExpr2(e.e, doc2, s2, A, B3)));
+            return num112(!truth(evalExpr2(e.e, doc2, s2, A, B3)));
           case "bin": {
-            if (e.op === "&&") return num102(truth(evalExpr2(e.a, doc2, s2, A, B3)) && truth(evalExpr2(e.b, doc2, s2, A, B3)));
-            if (e.op === "||") return num102(truth(evalExpr2(e.a, doc2, s2, A, B3)) || truth(evalExpr2(e.b, doc2, s2, A, B3)));
+            if (e.op === "&&") return num112(truth(evalExpr2(e.a, doc2, s2, A, B3)) && truth(evalExpr2(e.b, doc2, s2, A, B3)));
+            if (e.op === "||") return num112(truth(evalExpr2(e.a, doc2, s2, A, B3)) || truth(evalExpr2(e.b, doc2, s2, A, B3)));
             const a = evalExpr2(e.a, doc2, s2, A, B3), b = evalExpr2(e.b, doc2, s2, A, B3);
             if (e.op === "==" || e.op === "!=") {
               let eq5 = false;
-              if (a.t === "u" || b.t === "u") return num102(false);
+              if (a.t === "u" || b.t === "u") return num112(false);
               if (a.t === "null" && b.t === "null") eq5 = true;
               else if (a.t === "n" && b.t === "n") eq5 = a.v === b.v;
               else if (a.t === "s" && b.t === "s") eq5 = b.wild ? wildMatch(b.v, a.v) : a.v.toLowerCase() === b.v.toLowerCase();
-              return num102(e.op === "==" ? eq5 : !eq5);
+              return num112(e.op === "==" ? eq5 : !eq5);
             }
-            if (a.t !== "n" || b.t !== "n") return num102(false);
-            return num102(e.op === "<" ? a.v < b.v : e.op === ">" ? a.v > b.v : e.op === "<=" ? a.v <= b.v : a.v >= b.v);
+            if (a.t !== "n" || b.t !== "n") return num112(false);
+            return num112(e.op === "<" ? a.v < b.v : e.op === ">" ? a.v > b.v : e.op === "<=" ? a.v <= b.v : a.v >= b.v);
           }
           case "call": {
             const it = navigate2(e.who === "B" ? B3 : A, e.nav);
@@ -101544,7 +101939,7 @@ Press <esc> to cancel all; double-click to finish`;
           case "oval":
             return [padShape({ shape: "oval", x: p.x, y: p.y, w: p.w, h: p.h, rot: p.rot })];
           case "poly":
-            return p.pts.length >= 3 ? [{ t: "poly", pts: p.pts.map((q6) => [p.x + q6[0], p.y + q6[1]]) }] : [];
+            return p.pts.length >= 3 ? [{ t: "poly", pts: p.pts.map((q22) => [p.x + q22[0], p.y + q22[1]]) }] : [];
           case "region":
             return p.pts.length >= 3 ? [{ t: "poly", pts: p.pts }] : [];
         }
@@ -101565,8 +101960,8 @@ Press <esc> to cancel all; double-click to finish`;
       function bboxOf42(shapes22, grow42) {
         let b = [Infinity, Infinity, -Infinity, -Infinity];
         for (const s2 of shapes22) {
-          const q6 = shapeBBox(s2);
-          b = [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])];
+          const q22 = shapeBBox(s2);
+          b = [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])];
         }
         return [b[0] - grow42, b[1] - grow42, b[2] + grow42, b[3] + grow42];
       }
@@ -101898,8 +102293,8 @@ Press <esc> to cancel all; double-click to finish`;
           const cx = (e.bbox[0] + e.bbox[2]) / 2, cy = (e.bbox[1] + e.bbox[3]) / 2;
           let best = ol.outline[0], bd = Infinity, bi = -1;
           for (let i = 0; i < ol.outline.length; i++) {
-            const p = ol.outline[i], q6 = ol.outline[(i + 1) % ol.outline.length];
-            const dx = q6[0] - p[0], dy = q6[1] - p[1], l2 = dx * dx + dy * dy;
+            const p = ol.outline[i], q22 = ol.outline[(i + 1) % ol.outline.length];
+            const dx = q22[0] - p[0], dy = q22[1] - p[1], l2 = dx * dx + dy * dy;
             const t = l2 ? Math.max(0, Math.min(1, ((cx - p[0]) * dx + (cy - p[1]) * dy) / l2)) : 0;
             const n22 = [p[0] + t * dx, p[1] + t * dy];
             const d = Math.hypot(n22[0] - cx, n22[1] - cy);
@@ -102287,15 +102682,15 @@ Press <esc> to cancel all; double-click to finish`;
         const polys = [];
         for (const merged of netCopper22(layer4, conds, cc, "low").values()) for (const p of merged) polys.push(p);
         for (const it of doc2.items.values()) if (!CONDUCTOR_KINDS.has(it.kind)) for (const s2 of geomShapes(it.geom, layer4)) for (const p of splitCollinearOutlines(approxShapePolys(s2, ARC_LOW_DEF, "inside"))) polys.push(p);
-        return union22(polys).filter((p) => clipperArea(p) > 0).map((p) => p.map((q6) => [Math.round(q6[0] * 1e6), Math.round(q6[1] * 1e6)]));
+        return union22(polys).filter((p) => clipperArea(p) > 0).map((p) => p.map((q22) => [Math.round(q22[0] * 1e6), Math.round(q22[1] * 1e6)]));
       }
       function approxCollinear(s1, s2, th) {
         let a = s1, b = s2;
         const sq2 = (s3) => (s3[1][0] - s3[0][0]) ** 2 + (s3[1][1] - s3[0][1]) ** 2;
         if (sq2(a) < sq2(b)) [a, b] = [b, a];
-        const p = a[0][1] - a[1][1], q6 = a[1][0] - a[0][0], r = -p * a[0][0] - q6 * a[0][1], l = p * p + q6 * q6;
+        const p = a[0][1] - a[1][1], q22 = a[1][0] - a[0][0], r = -p * a[0][0] - q22 * a[0][1], l = p * p + q22 * q22;
         if (l === 0) return false;
-        const d1 = p * b[0][0] + q6 * b[0][1] + r, d22 = p * b[1][0] + q6 * b[1][1] + r;
+        const d1 = p * b[0][0] + q22 * b[0][1] + r, d22 = p * b[1][0] + q22 * b[1][1] + r;
         return d1 * d1 / l <= th * th && d22 * d22 / l <= th * th;
       }
       function insideAny(polys, x, y) {
@@ -102312,7 +102707,7 @@ Press <esc> to cancel all; double-click to finish`;
       function isExteriorWaist(a, b, polys) {
         const dx = a[1][0] - a[0][0], dy = a[1][1] - a[0][1];
         const axis = Math.abs(dx) >= Math.abs(dy) ? 0 : 1;
-        const pts = [a[0], a[1], b[0], b[1]].slice().sort((p, q6) => p[axis] - q6[axis] || p[1 - axis] - q6[1 - axis]);
+        const pts = [a[0], a[1], b[0], b[1]].slice().sort((p, q22) => p[axis] - q22[axis] || p[1 - axis] - q22[1 - axis]);
         const s0 = pts[1], e0 = pts[2];
         const mx = Math.trunc((s0[0] + e0[0]) / 2), my = Math.trunc((s0[1] + e0[1]) / 2);
         const sx = e0[0] - s0[0], sy = e0[1] - s0[1];
@@ -102322,7 +102717,7 @@ Press <esc> to cancel all; double-click to finish`;
         return !insideAny(polys, mx + px, my + py) && !insideAny(polys, mx - px, my - py);
       }
       function splitCollinearOutlines(polysMm) {
-        const polys = polysMm.map((p) => p.map((q6) => [Math.round(q6[0] * 1e6), Math.round(q6[1] * 1e6)]));
+        const polys = polysMm.map((p) => p.map((q22) => [Math.round(q22[0] * 1e6), Math.round(q22[1] * 1e6)]));
         let changedAny = false;
         for (let pi2 = 0; pi2 < polys.length; pi2++) {
           for (let guard = 0; guard < 1e4; guard++) {
@@ -102382,7 +102777,7 @@ Press <esc> to cancel all; double-click to finish`;
             changedAny = true;
           }
         }
-        return changedAny ? polys.map((p) => p.map((q6) => [q6[0] / 1e6, q6[1] / 1e6])) : polysMm;
+        return changedAny ? polys.map((p) => p.map((q22) => [q22[0] / 1e6, q22[1] / 1e6])) : polysMm;
       }
       function sliverPoints(pts, opt = SLIVER) {
         const out2 = [];
@@ -102391,7 +102786,7 @@ Press <esc> to cancel all; double-click to finish`;
         const widthTol = Math.round(opt.widthTolerance * 1e6), sqW = widthTol * widthTol;
         const cosTol = 2 * Math.cos(opt.angleTolerance * Math.PI / 180);
         const minLen = Math.round(opt.minimumLength * 1e6);
-        const area5 = (p, q6, r) => (q6[1] - p[1]) * (r[0] - q6[0]) - (q6[0] - p[0]) * (r[1] - q6[1]);
+        const area5 = (p, q22, r) => (q22[1] - p[1]) * (r[0] - q22[0]) - (q22[0] - p[0]) * (r[1] - q22[1]);
         const locallyInside = (a, b) => {
           const prev = (n22 + a - 1) % n22, next = (a + 1) % n22;
           if (area5(pts[prev], pts[a], pts[next]) < 0) return area5(pts[a], pts[b], pts[next]) >= 0 && area5(pts[a], pts[prev], pts[b]) >= 0;
@@ -102469,8 +102864,8 @@ Press <esc> to cancel all; double-click to finish`;
           Y = (Y | Y << 1) & 1431655765;
           return (X22 | Y << 1) >>> 0;
         }
-        area(p, q6, r) {
-          return (q6.y - p.y) * (r.x - q6.x) - (q6.x - p.x) * (r.y - q6.y);
+        area(p, q22, r) {
+          return (q22.y - p.y) * (r.x - q22.x) - (q22.x - p.x) * (r.y - q22.y);
         }
         same(a, b) {
           return !!a && !!b && a.x === b.x && a.y === b.y;
@@ -102531,11 +102926,11 @@ Press <esc> to cancel all; double-click to finish`;
             p = p.next;
           }
           if (!head22.z) head22.z = this.zOrder(head22.x, head22.y);
-          const q6 = [head22];
-          for (let r = head22.next; r && r !== head22; r = r.next) q6.push(r);
-          q6.sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y || a.i - b.i);
+          const q22 = [head22];
+          for (let r = head22.next; r && r !== head22; r = r.next) q22.push(r);
+          q22.sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y || a.i - b.i);
           let prev = null;
-          for (const e of q6) {
+          for (const e of q22) {
             if (prev) {
               prev.nextZ = e;
               e.prevZ = prev;
@@ -102652,7 +103047,7 @@ Press <esc> to cancel all; double-click to finish`;
           const onLayer4 = conductors2.filter((c) => c.layers.has(layer4));
           const ordered = [...onLayer4.filter((c) => c.kind !== "zone"), ...onLayer4.filter((c) => c.kind === "zone")];
           for (const merged of netCopper22(layer4, conductors2, ctx, true).values()) {
-            const polys = fracture2(merged).map((p) => p.map((q6) => [Math.round(q6[0] * 1e6), Math.round(q6[1] * 1e6)]));
+            const polys = fracture2(merged).map((p) => p.map((q22) => [Math.round(q22[0] * 1e6), Math.round(q22[1] * 1e6)]));
             for (const minW of widths) {
               const test = new PolygonTest(Math.round((minW - eps) * 1e6));
               for (const chain2 of polys) for (const [ia, ib] of test.findPairs(chain2)) {
@@ -102682,12 +103077,12 @@ Press <esc> to cancel all; double-click to finish`;
         return out2;
       }
       var str72 = (v) => v === void 0 || v === null ? "" : String(v);
-      var num112 = (v, d = 0) => typeof v === "number" ? v : d;
+      var num122 = (v, d = 0) => typeof v === "number" ? v : d;
       var padItems = (doc2) => Array.from(doc2.items.values()).filter((i) => i.kind === "pad");
       var layersOf2 = (n22) => (K21.kid(n22, "layers") || []).slice(1).map(str72);
       var atOf22 = (n22) => {
         const a = K21.kid(n22, "at") || [];
-        return [num112(a[1]), num112(a[2]), num112(a[3])];
+        return [num122(a[1]), num122(a[2]), num122(a[3])];
       };
       function setKid4(n22, key3, vals, after22 = []) {
         const cur2 = K21.kid(n22, key3);
@@ -102734,7 +103129,7 @@ Press <esc> to cancel all; double-click to finish`;
         ma[1] = x;
         ma[2] = y;
         if (rot32) {
-          const a = r66(norm3604(num112(ma[3]) - rot32.master + rot32.target));
+          const a = r66(norm3604(num122(ma[3]) - rot32.master + rot32.target));
           if (a) ma[3] = a;
           else if (ma.length > 3) ma.splice(3);
         }
@@ -102783,7 +103178,7 @@ Press <esc> to cancel all; double-click to finish`;
         const node2 = K21.kids(fp.node, "pad")[index];
         return node2 ? { fp, index, node: node2 } : null;
       };
-      var fpRot2 = (fp) => num112((K21.kid(fp.node, "at") || [])[3]);
+      var fpRot2 = (fp) => num122((K21.kid(fp.node, "at") || [])[3]);
       function copyBoardPadSettings(doc2, ids, padKeys) {
         if (ids.length + padKeys.length !== 1 || padKeys.length !== 1) return false;
         const p = boardPad(doc2, padKeys[0]);
@@ -102872,14 +103267,14 @@ Press <esc> to cancel all; double-click to finish`;
         const d = K21.kid(pad22, "drill");
         const o = d ? K21.kid(d, "offset") : null;
         if (!o) return [x, y];
-        const [ox, oy] = rotator2(a)(num112(o[1]), num112(o[2]));
+        const [ox, oy] = rotator2(a)(num122(o[1]), num122(o[2]));
         return [x + ox, y + oy];
       }
       function primitiveToShape(g2, pad22, layer4) {
         const n22 = clone6(g2);
         const k = str72(n22[0]);
         const w = K21.kid(n22, "width");
-        const width = w ? num112(w[1]) : 0;
+        const width = w ? num122(w[1]) : 0;
         if (w) n22.splice(n22.indexOf(w), 1);
         const fill22 = K21.kid(n22, "fill");
         if (fill22) n22.splice(n22.indexOf(fill22), 1);
@@ -102931,9 +103326,9 @@ Press <esc> to cancel all; double-click to finish`;
         const k = str72(n22[0]);
         const p = (key3) => {
           const c = K21.kid(n22, key3);
-          return c ? [num112(c[1]), num112(c[2])] : null;
+          return c ? [num122(c[1]), num122(c[2])] : null;
         };
-        if (k === "gr_poly" || k === "gr_curve") return (K21.kid(n22, "pts") || []).slice(1).filter((xy3) => isList13(xy3) && xy3[0] === "xy").map((xy3) => [num112(xy3[1]), num112(xy3[2])]);
+        if (k === "gr_poly" || k === "gr_curve") return (K21.kid(n22, "pts") || []).slice(1).filter((xy3) => isList13(xy3) && xy3[0] === "xy").map((xy3) => [num122(xy3[1]), num122(xy3[2])]);
         if (k === "gr_rect") {
           const a = p("start"), b = p("end");
           return a && b ? [a, [b[0], a[1]], b, [a[0], b[1]]] : [];
@@ -102957,10 +103352,10 @@ Press <esc> to cancel all; double-click to finish`;
         const pts = shapePoints(n22);
         if (!pts.length) return false;
         const w = K21.kid(n22, "stroke");
-        const sw = w ? num112((K21.kid(w, "width") || [])[1]) : num112((K21.kid(n22, "width") || [])[1]);
+        const sw = w ? num122((K21.kid(w, "width") || [])[1]) : num122((K21.kid(n22, "width") || [])[1]);
         const closed = ["gr_poly", "gr_rect", "gr_circle"].includes(str72(n22[0]));
-        if (pts.some((q6) => pointInPoly5(q6, outline))) return true;
-        if (closed && outline.some((q6) => pointInPoly5(q6, pts))) return true;
+        if (pts.some((q22) => pointInPoly5(q22, outline))) return true;
+        if (closed && outline.some((q22) => pointInPoly5(q22, pts))) return true;
         const segs2 = [];
         for (let i = 0; i + 1 < pts.length; i++) segs2.push([pts[i], pts[i + 1]]);
         if (closed && pts.length > 2) segs2.push([pts[pts.length - 1], pts[0]]);
@@ -102971,7 +103366,7 @@ Press <esc> to cancel all; double-click to finish`;
         return false;
       }
       function crosses2(a, b, c, d) {
-        const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
+        const o = (p, q22, r) => Math.sign((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0]));
         return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
       }
       function shapeToPrimitive(n22, pad22) {
@@ -102981,7 +103376,7 @@ Press <esc> to cancel all; double-click to finish`;
         translateNode(g2, -px, -py);
         if (a) rotateNode(g2, 0, 0, -a);
         const st2 = K21.kid(g2, "stroke");
-        const width = st2 ? num112((K21.kid(st2, "width") || [])[1]) : 0;
+        const width = st2 ? num122((K21.kid(st2, "width") || [])[1]) : 0;
         const fill22 = K21.kid(g2, "fill");
         const filled = !!fill22 && !["no", "none"].includes(str72(fill22[1]));
         for (const k of ["stroke", "fill", "layer", "uuid", "tstamp", "locked", "net"]) setKid4(g2, k, null);
@@ -103045,10 +103440,10 @@ Press <esc> to cancel all; double-click to finish`;
       function shapesTouch(a, b) {
         const pa = shapePoints(a), pb = shapePoints(b);
         if (!pa.length || !pb.length) return false;
-        const wa = num112((K21.kid(K21.kid(a, "stroke") || [], "width") || [])[1]), wb = num112((K21.kid(K21.kid(b, "stroke") || [], "width") || [])[1]);
+        const wa = num122((K21.kid(K21.kid(a, "stroke") || [], "width") || [])[1]), wb = num122((K21.kid(K21.kid(b, "stroke") || [], "width") || [])[1]);
         const ca = ["gr_poly", "gr_rect", "gr_circle"].includes(str72(a[0])), cb = ["gr_poly", "gr_rect", "gr_circle"].includes(str72(b[0]));
-        if (ca && pb.some((q6) => pointInPoly5(q6, pa))) return true;
-        if (cb && pa.some((q6) => pointInPoly5(q6, pb))) return true;
+        if (ca && pb.some((q22) => pointInPoly5(q22, pa))) return true;
+        if (cb && pa.some((q22) => pointInPoly5(q22, pb))) return true;
         const segs2 = (p, closed) => {
           const s2 = [];
           for (let i = 0; i + 1 < p.length; i++) s2.push([p[i], p[i + 1]]);
@@ -103084,12 +103479,12 @@ Press <esc> to cancel all; double-click to finish`;
           shape: padShapeKey(n22),
           x,
           y,
-          w: num112(s2 && s2[1]),
-          h: num112(s2 && s2[2]),
+          w: num122(s2 && s2[1]),
+          h: num122(s2 && s2[2]),
           dx: dv.length ? dv[0] : NaN,
           dy: dv.length ? dv[1] ?? dv[0] : NaN,
-          dieLen: dl ? num112(dl[1]) : NaN,
-          dieDelay: dd ? num112(dd[1]) : NaN,
+          dieLen: dl ? num122(dl[1]) : NaN,
+          dieDelay: dd ? num122(dd[1]) : NaN,
           complex: !!K21.kid(n22, "padstack")
         };
       }
@@ -103207,19 +103602,19 @@ Press <esc> to cancel all; double-click to finish`;
         const first2 = text32.split(/\r?\n/)[0] || "";
         const delim = (first2.match(/\t/g) || []).length > (first2.match(/,/g) || []).length ? "	" : (first2.match(/;/g) || []).length > (first2.match(/,/g) || []).length ? ";" : ",";
         const rows3 = [];
-        let row3 = [], cell = "", q6 = false;
+        let row3 = [], cell = "", q22 = false;
         for (let i = 0; i < text32.length; i++) {
           const c = text32[i];
-          if (q6) {
+          if (q22) {
             if (c === '"') {
               if (text32[i + 1] === '"') {
                 cell += '"';
                 i++;
-              } else q6 = false;
+              } else q22 = false;
             } else cell += c;
             continue;
           }
-          if (c === '"') q6 = true;
+          if (c === '"') q22 = true;
           else if (c === delim) {
             row3.push(cell);
             cell = "";
@@ -103256,9 +103651,9 @@ Press <esc> to cancel all; double-click to finish`;
         let any = false;
         for (const it of pads) {
           if (!st2.picked.has(it.id)) {
-            const val = st2.stored.length ? st2.stored.shift() : (st2.next += st2.step, st2.next - st2.step);
-            const label = enumLabel(st2, val);
-            st2.old.set(it.id, { val, was: st2.numbers.has(it.id) ? st2.numbers.get(it.id) : str72(it.node[1]) });
+            const val2 = st2.stored.length ? st2.stored.shift() : (st2.next += st2.step, st2.next - st2.step);
+            const label = enumLabel(st2, val2);
+            st2.old.set(it.id, { val: val2, was: st2.numbers.has(it.id) ? st2.numbers.get(it.id) : str72(it.node[1]) });
             st2.numbers.set(it.id, label);
             st2.picked.add(it.id);
             any = true;
@@ -103334,7 +103729,7 @@ Press <esc> to cancel all; double-click to finish`;
         setKid: setKid4
       };
       var str82 = (v) => v === void 0 || v === null ? "" : String(v);
-      var num122 = (v, d = 0) => typeof v === "number" ? v : d;
+      var num132 = (v, d = 0) => typeof v === "number" ? v : d;
       var FP_CHECK_TITLES = {
         malformed_courtyard: "Footprint has malformed courtyard",
         missing_courtyard: "Footprint has no courtyard defined",
@@ -103353,7 +103748,7 @@ Press <esc> to cancel all; double-click to finish`;
       var onLayer3 = (ls, l) => ls.includes(l) || ls.includes("*." + l.split(".")[1]) || l.endsWith(".Cu") && (ls.includes("*.Cu") || ls.includes("F&B.Cu") && (l === "F.Cu" || l === "B.Cu"));
       var atOf32 = (n22) => {
         const a = K21.kid(n22, "at") || [];
-        return [num122(a[1]), num122(a[2]), num122(a[3])];
+        return [num132(a[1]), num132(a[2]), num132(a[3])];
       };
       function drill22(n22) {
         const d = K21.kid(n22, "drill");
@@ -103369,15 +103764,15 @@ Press <esc> to cancel all; double-click to finish`;
         const t = PAD_TYPE2[attr] || attr;
         const ls = layersOf22(n22);
         const d = drill22(n22);
-        const has22 = (l) => onLayer3(ls, l);
+        const has3 = (l) => onLayer3(ls, l);
         const P7 = (msg) => out2.push({ code: "padstack", msg });
         const techSide = () => {
-          if (has22("F.Cu") && has22("B.Mask") || has22("B.Cu") && has22("F.Mask")) P7(`${t} pad has copper and mask layers on different sides of the board`);
-          if (has22("F.Cu") && has22("B.Paste") || has22("B.Cu") && has22("F.Paste")) P7(`${t} pad has copper and paste layers on different sides of the board`);
+          if (has3("F.Cu") && has3("B.Mask") || has3("B.Cu") && has3("F.Mask")) P7(`${t} pad has copper and mask layers on different sides of the board`);
+          if (has3("F.Cu") && has3("B.Paste") || has3("B.Cu") && has3("F.Paste")) P7(`${t} pad has copper and paste layers on different sides of the board`);
         };
         const s2 = K21.kid(n22, "size");
-        if (s2 && (num122(s2[1]) <= 0 || num122(s2[2]) <= 0) && str82(n22[3]) !== "custom") P7("Pad size must be greater than zero");
-        if (!has22("F.Cu") && !has22("B.Cu") && (d.w || d.h) && attr !== "np_thru_hole") P7("plated through holes normally have a copper pad on at least one outer layer");
+        if (s2 && (num132(s2[1]) <= 0 || num132(s2[2]) <= 0) && str82(n22[3]) !== "custom") P7("Pad size must be greater than zero");
+        if (!has3("F.Cu") && !has3("B.Cu") && (d.w || d.h) && attr !== "np_thru_hole") P7("plated through holes normally have a copper pad on at least one outer layer");
         const pr = prop22(n22);
         if ((pr === "pad_prop_fiducial_glob" || pr === "pad_prop_fiducial_loc") && attr === "np_thru_hole") P7("'fiducial' pads are normally plated");
         if (pr === "pad_prop_testpoint" && attr === "np_thru_hole") P7("'testpoint' pads are normally plated");
@@ -103391,11 +103786,11 @@ Press <esc> to cancel all; double-click to finish`;
         if (attr === "np_thru_hole" || attr === "thru_hole") {
           if (d.w <= 0 || d.h <= 0 && d.oval) out2.push({ code: "through_hole_pad_without_hole", msg: "" });
         } else if (attr === "connect" || attr === "smd") {
-          if (attr === "connect" && (has22("F.Paste") || has22("B.Paste"))) P7("connector pads normally have no solder paste; use a SMD pad instead");
+          if (attr === "connect" && (has3("F.Paste") || has3("B.Paste"))) P7("connector pads normally have no solder paste; use a SMD pad instead");
           if (d.w > 0 || d.h > 0) P7(`${t} pad has a hole`);
           if (cuCount > 1) P7(`${t} pad has more than one copper layer`);
           if (cuCount) {
-            if (!has22("F.Cu") && !has22("B.Cu")) P7(`${t} pad has no outer layers`);
+            if (!has3("F.Cu") && !has3("B.Cu")) P7(`${t} pad has no outer layers`);
             techSide();
           }
         } else if (attr === "non_component") {
@@ -103413,7 +103808,7 @@ Press <esc> to cancel all; double-click to finish`;
         return c;
       };
       var cross2 = (a, b, c, d) => {
-        const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
+        const o = (p, q22, r) => Math.sign((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0]));
         return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
       };
       function polysTouch22(a, b) {
@@ -103447,9 +103842,9 @@ Press <esc> to cancel all; double-click to finish`;
         const k = str82(n22[0]);
         const p = (key3) => {
           const c = K21.kid(n22, key3);
-          return c ? [num122(c[1]), num122(c[2])] : null;
+          return c ? [num132(c[1]), num132(c[2])] : null;
         };
-        if (k === "gr_poly" || k === "gr_curve") return (K21.kid(n22, "pts") || []).slice(1).filter((xy3) => Array.isArray(xy3) && xy3[0] === "xy").map((xy3) => [num122(xy3[1]), num122(xy3[2])]);
+        if (k === "gr_poly" || k === "gr_curve") return (K21.kid(n22, "pts") || []).slice(1).filter((xy3) => Array.isArray(xy3) && xy3[0] === "xy").map((xy3) => [num132(xy3[1]), num132(xy3[2])]);
         if (k === "gr_rect") {
           const a = p("start"), b = p("end");
           return a && b ? [a, [b[0], a[1]], b, [a[0], b[1]]] : [];
@@ -103464,19 +103859,19 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (k === "gr_text" || k === "property") {
           const a = K21.kid(n22, "at");
-          return a ? [[num122(a[1]), num122(a[2])]] : [];
+          return a ? [[num132(a[1]), num132(a[2])]] : [];
         }
         return ["start", "mid", "end"].map(p).filter(Boolean);
       }
       function maskOutline(pad22, fpMargin) {
         const m = K21.kid(pad22, "solder_mask_margin");
-        const g2 = m ? num122(m[1]) : fpMargin;
+        const g2 = m ? num132(m[1]) : fpMargin;
         if (!g2) return padOutline2(pad22);
         const n22 = K21.cloneNode(pad22);
         const s2 = K21.kid(n22, "size");
         if (s2) {
-          s2[1] = num122(s2[1]) + 2 * g2;
-          s2[2] = num122(s2[2]) + 2 * g2;
+          s2[1] = num132(s2[1]) + 2 * g2;
+          s2[2] = num132(s2[2]) + 2 * g2;
         }
         return padOutline2(n22);
       }
@@ -103539,7 +103934,7 @@ Press <esc> to cancel all; double-click to finish`;
             else seen.add(n22);
           }
         }
-        const fpMask = num122((K21.kid(header3, "solder_mask_margin") || [])[1]);
+        const fpMask = num132((K21.kid(header3, "solder_mask_margin") || [])[1]);
         for (const g2 of items) {
           if (!/^gr_(line|rect|circle|arc|poly|curve)$/.test(g2.kind)) continue;
           const gl = str82((K21.kid(g2.node, "layer") || [])[1]);
@@ -103549,13 +103944,13 @@ Press <esc> to cancel all; double-click to finish`;
           if (!pts.length) continue;
           const closed = /^gr_(rect|circle|poly)$/.test(g2.kind);
           const st2 = K21.kid(g2.node, "stroke");
-          const w = st2 ? num122((K21.kid(st2, "width") || [])[1]) : 0;
+          const w = st2 ? num132((K21.kid(st2, "width") || [])[1]) : 0;
           for (const p of pads) {
             if (!onLayer3(layersOf22(p.node), mask)) continue;
             const mo = maskOutline(p.node, fpMask);
             let hit5 = null;
-            for (const q6 of pts) if (pip2(q6, mo)) {
-              hit5 = q6;
+            for (const q22 of pts) if (pip2(q22, mo)) {
+              hit5 = q22;
               break;
             }
             if (!hit5) for (let i = 0; i + (closed ? 0 : 1) < pts.length && !hit5; i++) {
@@ -103625,7 +104020,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
           if (groups2.length && on2("footprint")) {
             const numbers = Array.from(new Set([].concat(...groups2))).sort();
-            for (const num16 of numbers) if (!pads.some((p) => p.number === num16)) fpMarker("footprint", `(net-tie pad group contains unknown pad number ${num16})`);
+            for (const num17 of numbers) if (!pads.some((p) => p.number === num17)) fpMarker("footprint", `(net-tie pad group contains unknown pad number ${num17})`);
           }
         }
         return out2;
@@ -103673,11 +104068,11 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (kind === "poly") {
           const ps2 = K21.kid(g2, "pts");
-          return closed(ps2 ? K21.ptsOf(g2).map((q6) => tf2(q6[0], q6[1])) : []);
+          return closed(ps2 ? K21.ptsOf(g2).map((q22) => tf2(q22[0], q22[1])) : []);
         }
         if (kind === "curve") {
-          const q6 = K21.bezierPts(K21.ptsOf(g2)).map((v) => tf2(v[0], v[1]));
-          return q6.length > 1 ? [{ t: "path", pts: q6, r }] : [];
+          const q22 = K21.bezierPts(K21.ptsOf(g2)).map((v) => tf2(v[0], v[1]));
+          return q22.length > 1 ? [{ t: "path", pts: q22, r }] : [];
         }
         return [];
       }
@@ -103717,12 +104112,12 @@ Press <esc> to cancel all; double-click to finish`;
             const zl = K21.kid(g2, "layers") || K21.kid(g2, "layer");
             if (zl) cuOf22(zl.slice(1).map(K21.str)).forEach((l) => lays.add(l));
             if (!lays.size) continue;
-            items.push({ uuid: K21.uuidOf(g2) || "", layers: lays, polys: (l) => K21.kids(g2, "filled_polygon").filter((f52) => layerOf2(f52, "") === l).map((f52) => K21.ptsOf(f52)).filter((q6) => q6.length > 2) });
+            items.push({ uuid: K21.uuidOf(g2) || "", layers: lays, polys: (l) => K21.kids(g2, "filled_polygon").filter((f52) => layerOf2(f52, "") === l).map((f52) => K21.ptsOf(f52)).filter((q22) => q22.length > 2) });
           } else if (gk === "property") {
             const l = layerOf2(g2, "");
             if (!copper.includes(l)) continue;
             const name = K21.str(g2[1]);
-            items.push({ uuid: K21.uuidOf(g2) || "", layers: /* @__PURE__ */ new Set([l]), polys: (L) => geomShapes(fp.geom.filter((q6) => q6.field === name), L).flatMap(shapePolys) });
+            items.push({ uuid: K21.uuidOf(g2) || "", layers: /* @__PURE__ */ new Set([l]), polys: (L) => geomShapes(fp.geom.filter((q22) => q22.field === name), L).flatMap(shapePolys) });
           }
         }
         const layers = /* @__PURE__ */ new Set();
@@ -103755,15 +104150,15 @@ Press <esc> to cancel all; double-click to finish`;
               const O22 = outlines2[ii];
               let pos2 = O22[0], best = Infinity;
               for (let e = 0; e < O22.length; e++) {
-                const q6 = nearestOnSeg(mid2, O22[e], O22[(e + 1) % O22.length]);
-                const d = Math.hypot(q6[0] - mid2[0], q6[1] - mid2[1]);
+                const q22 = nearestOnSeg(mid2, O22[e], O22[(e + 1) % O22.length]);
+                const d = Math.hypot(q22[0] - mid2[0], q22[1] - mid2[1]);
                 if (d < best) {
                   best = d;
-                  pos2 = q6;
+                  pos2 = q22;
                 }
               }
               const shorting = items.find((it) => it.layers.has(layer4) && it.polys(layer4).some((P7) => polyPointDist(P7, pos2) <= 1e-6));
-              const pk2 = (q6) => K21.uuidOf(q6.node) || "";
+              const pk2 = (q22) => K21.uuidOf(q22.node) || "";
               out2.push({ pos: [pos2[0], pos2[1]], kiids: shorting ? [shorting.uuid, pk2(first2), pk2(pad22)] : [pk2(first2), pk2(pad22)] });
             }
           }
@@ -103778,8 +104173,8 @@ Press <esc> to cancel all; double-click to finish`;
       var boxOfShapes = (ss) => {
         let b = [Infinity, Infinity, -Infinity, -Infinity];
         for (const s2 of ss) {
-          const q6 = shapeBBox(s2);
-          b = [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])];
+          const q22 = shapeBBox(s2);
+          b = [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])];
         }
         return b;
       };
@@ -103827,7 +104222,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const it of doc2.items.values()) {
           const n22 = it.node;
           if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") {
-            const c = conds.find((q6) => q6.item === it);
+            const c = conds.find((q22) => q22.item === it);
             if (!c) continue;
             const u = unfl.get(c);
             const hole = it.kind === "via" ? viaHole(it) : null;
@@ -103852,7 +104247,7 @@ Press <esc> to cancel all; double-click to finish`;
               if (!ri) return;
               const hole = padHole(it, p);
               const layers = [...itemLayerSet(doc2, ri)];
-              const c = conds.find((q6) => q6.kind === "pad" && q6.id === it.id && q6.index === i);
+              const c = conds.find((q22) => q22.kind === "pad" && q22.id === it.id && q22.index === i);
               const u = c && unfl.get(c);
               push({
                 kiid: K21.uuidOf(p.node) || id,
@@ -103890,7 +104285,7 @@ Press <esc> to cancel all; double-click to finish`;
                 const l = layerOf2(g2, "");
                 const name = K21.str(g2[1]);
                 if (!l) continue;
-                const sh = geomShapes(it.geom.filter((q6) => q6.field === name), l).map(solid);
+                const sh = geomShapes(it.geom.filter((q22) => q22.field === name), l).map(solid);
                 push({ kiid: K21.uuidOf(g2) || "", ids: [it.id], ri: resolveItem(doc2, it.id + "@field:" + name), layers: [l], hole: null, barcode: false, shapes: (L) => L === l ? sh : [] });
               }
             }
@@ -104097,10 +104492,10 @@ Press <esc> to cancel all; double-click to finish`;
           for (const layer4 of it.layers.filter((l) => copper.includes(l))) {
             const c = evalRules(ctx, "physical_clearance", it.ri, null, layer4, null);
             if (m[1] === "poly") {
-              const pts = K21.ptsOf(n22).map((q6) => tf2(q6[0], q6[1]));
+              const pts = K21.ptsOf(n22).map((q22) => tf2(q22[0], q22[1]));
               if (pts.length) testChain(pts, true, w, layer4, it, c, off);
             } else if (m[1] === "curve") {
-              const pts = K21.bezierPts(K21.ptsOf(n22)).map((q6) => tf2(q6[0], q6[1]));
+              const pts = K21.bezierPts(K21.ptsOf(n22)).map((q22) => tf2(q22[0], q22[1]));
               testChain(pts, false, w, layer4, it, c, off);
             } else {
               const a = K21.kid(n22, "start"), mid2 = K21.kid(n22, "mid"), b = K21.kid(n22, "end");
@@ -104124,7 +104519,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const z22 of zones) {
           const zk = { kiid: K21.uuidOf(z22.node) || z22.id, ids: [z22.id], ri: resolveItem(doc2, z22.id) };
           for (const layer4 of copper) {
-            const fills = K21.kids(z22.node, "filled_polygon").filter((f52) => layerOf2(f52, "") === layer4).map((f52) => K21.ptsOf(f52)).filter((q6) => q6.length > 2);
+            const fills = K21.kids(z22.node, "filled_polygon").filter((f52) => layerOf2(f52, "") === layer4).map((f52) => K21.ptsOf(f52)).filter((q22) => q22.length > 2);
             if (!fills.length) continue;
             const c = evalRules(ctx, "physical_clearance", zk.ri, null, layer4, null);
             const clr = c.min || 0;
@@ -104423,12 +104818,12 @@ Press <esc> to cancel all; double-click to finish`;
       }
       function segContains4(A, B3, P7) {
         const d = sub42(B3, A), l2 = dot3(d, d);
-        let q6 = A;
+        let q22 = A;
         if (l2) {
           const t = dot3(d, sub42(P7, A));
-          q6 = t < 0 ? A : t > l2 ? B3 : [A[0] + Math.round(t * d[0] / l2), A[1] + Math.round(t * d[1] / l2)];
+          q22 = t < 0 ? A : t > l2 ? B3 : [A[0] + Math.round(t * d[0] / l2), A[1] + Math.round(t * d[1] / l2)];
         }
-        return sq(sub42(P7, q6)) <= 3;
+        return sq(sub42(P7, q22)) <= 3;
       }
       function circleLine2(A, B3, c, radius) {
         const R22 = Math.trunc(radius), m = lineProject3(A, B3, c), om = Math.trunc(norm22(sub42(m, c)));
@@ -104519,7 +104914,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (norm22(sub42(a.pos, b.pos)) + b.radius < a.radius) return out2;
         for (const p of bcc(a, beCircle(b.pos, b.radius), mw, mw2)) if (angleIn(b, p.a2) <= b.ea) out2.push(p);
         if (out2.length === 4) return out2;
-        for (const q6 of [bePoint(b.sp), bePoint(b.ep)]) for (const p of paths(a, q6, mw, mw2)) if (!segmentIntersectsArc(p.a1, p.a2, b.pos, b.radius, b.sa, b.ea)) out2.push(p);
+        for (const q22 of [bePoint(b.sp), bePoint(b.ep)]) for (const p of paths(a, q22, mw, mw2)) if (!segmentIntersectsArc(p.a1, p.a2, b.pos, b.radius, b.sa, b.ea)) out2.push(p);
         return out2;
       }
       function baa(a, b, mw, mw2) {
@@ -104603,7 +104998,7 @@ Press <esc> to cancel all; double-click to finish`;
         const out2 = [];
         for (const p of viaCircle(beCircle(b.pos, b.radius))) if (angleIn(b, p.a2) < b.ea) out2.push(p);
         if (out2.length < 2) {
-          for (const q6 of [bePoint(b.sp), bePoint(b.ep)]) for (const p of paths(a, q6, mw, mw2)) if (!segmentIntersectsArc(p.a1, p.a2, b.pos, b.radius, b.sa, b.ea)) out2.push(p);
+          for (const q22 of [bePoint(b.sp), bePoint(b.ep)]) for (const p of paths(a, q22, mw, mw2)) if (!segmentIntersectsArc(p.a1, p.a2, b.pos, b.radius, b.sa, b.ea)) out2.push(p);
         }
         return out2;
       }
@@ -104813,8 +105208,8 @@ Press <esc> to cancel all; double-click to finish`;
             }
           } else if (kind === "curve") {
             const pts = K21.bezierPts(K21.ptsOf(node2).map((p) => {
-              const q6 = tf2(p);
-              return [q6[0] / IU6, q6[1] / IU6];
+              const q22 = tf2(p);
+              return [q22[0] / IU6, q22[1] / IU6];
             })).map((p) => toIU5(p));
             for (let i = 1; i < pts.length; i++) if (!eq4(pts[i - 1], pts[i])) out2.push(Object.assign({ ...blank2(), shape: "segment", start: pts[i - 1], end: pts[i] }, { parent: newParent("", "", boxOfPts([pts[i - 1], pts[i]], 0)) }));
             return;
@@ -105121,11 +105516,11 @@ Press <esc> to cancel all; double-click to finish`;
           if (!this.outline.contains(mid2, 100)) return false;
           if (layer4 !== "Edge.Cuts") {
             const box3 = [Math.min(p.a1[0], p.a2[0]), Math.min(p.a1[1], p.a2[1]), Math.max(p.a1[0], p.a2[0]), Math.max(p.a1[1], p.a2[1])];
-            const segDist6 = (a, b, q6) => {
+            const segDist6 = (a, b, q22) => {
               const ab = sub42(b, a), L = sq(ab);
-              let t = L ? dot3(sub42(q6, a), ab) / L : 0;
+              let t = L ? dot3(sub42(q22, a), ab) / L : 0;
               t = Math.max(0, Math.min(1, t));
-              return norm22(sub42(q6, add22(a, mul2(ab, t))));
+              return norm22(sub42(q22, add22(a, mul2(ab, t))));
             };
             for (const t of tracks) {
               if (t.box[0] > box3[2] || t.box[2] < box3[0] || t.box[1] > box3[3] || t.box[3] < box3[1]) continue;
@@ -105442,7 +105837,7 @@ Press <esc> to cancel all; double-click to finish`;
             const hl = [Math.round(t[0]), Math.round(t[1])];
             shapes22.push({ t: "seg", a: sub42(sp, hl), b: add22(sp, hl), w: hw * 2 });
           }
-        } else if (isChamfered) shapes22.push({ t: "simple", pts: padShapePolygon(node2, [p.x + off[0], p.y + off[1]]).map((q6) => toIU5(q6)) });
+        } else if (isChamfered) shapes22.push({ t: "simple", pts: padShapePolygon(node2, [p.x + off[0], p.y + off[1]]).map((q22) => toIU5(q22)) });
         else if (shape22 === "rect" || shape22 === "trapezoid" || shape22 === "roundrect") {
           const rr = K21.kid(node2, "roundrect_rratio"), r = shape22 === "roundrect" ? Math.round(Math.min(size2[0], size2[1]) * (rr ? K21.num(rr[1], 0.25) : 0.25)) : 0;
           let hs = [Math.trunc(size2[0] / 2), Math.trunc(size2[1] / 2)];
@@ -105458,8 +105853,8 @@ Press <esc> to cancel all; double-click to finish`;
             if (d) td = [Math.trunc(Math.round(K21.num(d[1], 0) * IU6) / 2), Math.trunc(Math.round(K21.num(d[2], 0) * IU6) / 2)];
           }
           const local = [[-hs[0] - td[1], hs[1] + td[0]], [hs[0] + td[1], hs[1] - td[0]], [hs[0] - td[1], -hs[1] + td[0]], [-hs[0] + td[1], -hs[1] - td[0]]];
-          const cs = local.map((q6) => {
-            const t = R22(q6[0], q6[1]);
+          const cs = local.map((q22) => {
+            const t = R22(q22[0], q22[1]);
             return add22(rI(t), sp);
           });
           const isRect = cs[0][1] === cs[1][1] && cs[1][0] === cs[2][0] && cs[2][1] === cs[3][1] && cs[3][0] === cs[0][0] || cs[0][0] === cs[1][0] && cs[1][1] === cs[2][1] && cs[2][0] === cs[3][0] && cs[3][1] === cs[0][1];
@@ -105473,8 +105868,8 @@ Press <esc> to cancel all; double-click to finish`;
             if (!isList13(g2)) continue;
             const m = /^gr_(line|arc|circle|rect|poly|curve)$/.exec(g2[0]);
             if (!m) continue;
-            shapes22.push(...drawingShapes(m[1], g2, (q6) => {
-              const t = R22(q6[0], q6[1]);
+            shapes22.push(...drawingShapes(m[1], g2, (q22) => {
+              const t = R22(q22[0], q22[1]);
               return add22(rI([Math.round(t[0] * IU6), Math.round(t[1] * IU6)]), sp);
             }));
           }
@@ -105556,7 +105951,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
           for (const c of conds) {
             if (c.kind !== "zone" || c.net !== net.name || !c.layers.has(layer4) || c.shape.t !== "poly") continue;
-            const pts = c.shape.pts.map((q6) => toIU5(q6));
+            const pts = c.shape.pts.map((q22) => toIU5(q22));
             const segs2 = [];
             for (let i = 0; i < pts.length; i++) segs2.push([pts[i], pts[(i + 1) % pts.length]]);
             const key3 = c.id;
@@ -105798,15 +106193,15 @@ Press <esc> to cancel all; double-click to finish`;
         if (ns && isList13(ns.classes)) {
           const classes = ns.classes.filter((c) => !!c && !!c.name);
           const dc = classes.find((c) => c.name === "Default");
-          const num16 = (v) => typeof v === "number";
-          const base22 = { clearance: dc && num16(dc.clearance) ? dc.clearance : s2.clearance, track_width: dc && num16(dc.track_width) ? dc.track_width : s2.trackWidth, via_diameter: dc && num16(dc.via_diameter) ? dc.via_diameter : s2.viaDiameter, via_drill: dc && num16(dc.via_drill) ? dc.via_drill : s2.viaDrill };
-          const dpGap = dc && num16(dc.diff_pair_gap) ? dc.diff_pair_gap : void 0;
+          const num17 = (v) => typeof v === "number";
+          const base22 = { clearance: dc && num17(dc.clearance) ? dc.clearance : s2.clearance, track_width: dc && num17(dc.track_width) ? dc.track_width : s2.trackWidth, via_diameter: dc && num17(dc.via_diameter) ? dc.via_diameter : s2.viaDiameter, via_drill: dc && num17(dc.via_drill) ? dc.via_drill : s2.viaDrill };
+          const dpGap = dc && num17(dc.diff_pair_gap) ? dc.diff_pair_gap : void 0;
           for (const c of classes) s2.netclasses[c.name] = {
-            clearance: num16(c.clearance) ? c.clearance : base22.clearance,
-            track_width: num16(c.track_width) ? c.track_width : base22.track_width,
-            via_diameter: num16(c.via_diameter) ? c.via_diameter : base22.via_diameter,
-            via_drill: num16(c.via_drill) ? c.via_drill : base22.via_drill,
-            ...num16(c.diff_pair_gap) ? { diff_pair_gap: c.diff_pair_gap } : num16(dpGap) ? { diff_pair_gap: dpGap } : {},
+            clearance: num17(c.clearance) ? c.clearance : base22.clearance,
+            track_width: num17(c.track_width) ? c.track_width : base22.track_width,
+            via_diameter: num17(c.via_diameter) ? c.via_diameter : base22.via_diameter,
+            via_drill: num17(c.via_drill) ? c.via_drill : base22.via_drill,
+            ...num17(c.diff_pair_gap) ? { diff_pair_gap: c.diff_pair_gap } : num17(dpGap) ? { diff_pair_gap: dpGap } : {},
             ...typeof c.microvia_diameter === "number" ? { microvia_diameter: c.microvia_diameter } : {},
             ...typeof c.microvia_drill === "number" ? { microvia_drill: c.microvia_drill } : {}
           };
@@ -105844,12 +106239,12 @@ Press <esc> to cancel all; double-click to finish`;
         };
         const out2 = Array.from(names2).sort((x, y) => prio(x) !== prio(y) ? prio(x) - prio(y) : x < y ? -1 : x > y ? 1 : 0);
         if (out2.length > 1 && !out2.includes("Default")) {
-          const has22 = (k) => out2.some((n22) => {
+          const has3 = (k) => out2.some((n22) => {
             const r = raw2[n22];
             return r ? typeof r[k] === "number" : !!s2.netclasses[n22] && !s2.netclassRaw;
           });
           const dr = raw2.Default;
-          if (NETCLASS_PARAMS.some((k) => !has22(k)) || dr && dr.tuning_profile && !out2.some((n22) => raw2[n22] && raw2[n22].tuning_profile)) out2.push("Default");
+          if (NETCLASS_PARAMS.some((k) => !has3(k)) || dr && dr.tuning_profile && !out2.some((n22) => raw2[n22] && raw2[n22].tuning_profile)) out2.push("Default");
         }
         return out2;
       }
@@ -106003,7 +106398,7 @@ Press <esc> to cancel all; double-click to finish`;
       function chainLoops22(chains, tol) {
         tol = tol || 0.01;
         const same5 = (a, b) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol;
-        const loops = [], open4 = chains.filter((c) => c.some((q6) => !same5(q6, c[0]))).map((c) => c.slice());
+        const loops = [], open4 = chains.filter((c) => c.some((q22) => !same5(q22, c[0]))).map((c) => c.slice());
         let dangling = false;
         while (open4.length) {
           let cur2 = open4.pop();
@@ -106039,8 +106434,8 @@ Press <esc> to cancel all; double-click to finish`;
       var polyArea42 = (pts) => {
         let a = 0;
         for (let i = 0; i < pts.length; i++) {
-          const p = pts[i], q6 = pts[(i + 1) % pts.length];
-          a += p[0] * q6[1] - q6[0] * p[1];
+          const p = pts[i], q22 = pts[(i + 1) % pts.length];
+          a += p[0] * q22[1] - q22[0] * p[1];
         }
         return a / 2;
       };
@@ -106063,14 +106458,14 @@ Press <esc> to cancel all; double-click to finish`;
         if (n22 < 3) return P7;
         let a2 = 0;
         for (let i = 0; i < n22; i++) {
-          const p = P7[i], q6 = P7[(i + 1) % n22];
-          a2 += p[0] * q6[1] - q6[0] * p[1];
+          const p = P7[i], q22 = P7[(i + 1) % n22];
+          a2 += p[0] * q22[1] - q22[0] * p[1];
         }
         const sg = a2 > 0 ? 1 : -1;
         const out2 = [];
         const nrm2 = (i) => {
-          const p = P7[i], q6 = P7[(i + 1) % n22];
-          const dx = q6[0] - p[0], dy = q6[1] - p[1], l = Math.hypot(dx, dy) || 1;
+          const p = P7[i], q22 = P7[(i + 1) % n22];
+          const dx = q22[0] - p[0], dy = q22[1] - p[1], l = Math.hypot(dx, dy) || 1;
           return [-dy / l * sg, dx / l * sg];
         };
         for (let i = 0; i < n22; i++) {
@@ -106183,8 +106578,8 @@ Press <esc> to cancel all; double-click to finish`;
         if (m.code === "tracks_crossing" || m.code === "shorting_items") return [pos2, pos2];
         if (m.code !== "clearance" || !m.kiids || m.kiids.length !== 2 || !m.layer) return null;
         const nl = netlist(doc2);
-        const uidOf2 = (c) => c.kind === "pad" ? K21.uuidOf(c.pad.node) || c.id : K21.uuidOf(c.item.node) || c.id;
-        const find = (u) => nl.conductors.find((c) => c.kind !== "zone" && uidOf2(c) === u && c.layers.has(m.layer));
+        const uidOf3 = (c) => c.kind === "pad" ? K21.uuidOf(c.pad.node) || c.id : K21.uuidOf(c.item.node) || c.id;
+        const find = (u) => nl.conductors.find((c) => c.kind !== "zone" && uidOf3(c) === u && c.layers.has(m.layer));
         const a = find(m.kiids[0]), b = find(m.kiids[1]);
         if (!a || !b) return null;
         const unfl = unflashedLayers(nl.conductors, doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"]);
@@ -106311,11 +106706,11 @@ Press <esc> to cancel all; double-click to finish`;
               }
               if (gap <= 0) {
                 const pad22 = a.kind === "pad" || b.kind === "pad";
-                const [p, q6] = a.id <= b.id ? [a, b] : [b, a];
-                if (pad22 ? !!(a.net && b.net) : !!q6.net) {
+                const [p, q22] = a.id <= b.id ? [a, b] : [b, a];
+                if (pad22 ? !!(a.net && b.net) : !!q22.net) {
                   const [T, O22] = firstOf(a, b);
                   const [x2, y2] = collisionPoint(shapeOn2(T, layer4), shapeOn2(O22, layer4));
-                  out2.push(withKiids(marker("shorting_items", "error", x2, y2, `Items shorting two nets (nets ${p.net || "<no net>"} and ${q6.net || "<no net>"})`, Array.from(/* @__PURE__ */ new Set([a.id, b.id]))), [uid(a), uid(b)]));
+                  out2.push(withKiids(marker("shorting_items", "error", x2, y2, `Items shorting two nets (nets ${p.net || "<no net>"} and ${q22.net || "<no net>"})`, Array.from(/* @__PURE__ */ new Set([a.id, b.id]))), [uid(a), uid(b)]));
                   continue;
                 }
               }
@@ -106470,11 +106865,11 @@ Press <esc> to cancel all; double-click to finish`;
             const seenG = /* @__PURE__ */ new Set();
             const hitAt = (first2, other) => {
               let best = null, g2 = Infinity;
-              for (const p of first2) for (const q6 of other) {
-                const d = shapeGap(p, q6);
+              for (const p of first2) for (const q22 of other) {
+                const d = shapeGap(p, q22);
                 if (d < g2) {
                   g2 = d;
-                  best = [p, q6];
+                  best = [p, q22];
                 }
               }
               return best ? collisionPoint(best[0], best[1]) : [0, 0];
@@ -106557,7 +106952,7 @@ Press <esc> to cancel all; double-click to finish`;
                   continue;
                 }
                 if (zNet && eNet === zNet) continue;
-                if (e.fp && zNet && tiePads(e.fp).some((p) => p.layers.has(layer4) && (p.net === zNet || tiePads(e.fp).some((q6) => q6.net === zNet && tiedPads(e.fp, padNo(p), padNo(q6)))) && gapTo(e, shapeOn2(p, layer4)) <= DRC_EPS)) continue;
+                if (e.fp && zNet && tiePads(e.fp).some((p) => p.layers.has(layer4) && (p.net === zNet || tiePads(e.fp).some((q22) => q22.net === zNet && tiedPads(e.fp, padNo(p), padNo(q22)))) && gapTo(e, shapeOn2(p, layer4)) <= DRC_EPS)) continue;
                 const { need, name } = gNeed(eNet, zNet, fills[0]);
                 if (!(need > 0) || !(gap < need - DRC_EPS)) continue;
                 report22(e.id, gkiid(e), eNet, e.bbox, zi.id, uid(fills[0]), zNet, fills[0].bbox, gap, need, name, layer4, true, hitAt(shp(e), fills.map((z22) => z22.shape)));
@@ -106650,7 +107045,7 @@ Press <esc> to cancel all; double-click to finish`;
               }
               if (hs && he) {
                 if (o.kind === "zone" || o.kind === "pad" || o.kind === "via") return true;
-                const md = (p) => Math.min(...o.anchors.map((q6) => Math.hypot(q6[0] - p[0], q6[1] - p[1])));
+                const md = (p) => Math.min(...o.anchors.map((q22) => Math.hypot(q22[0] - p[0], q22[1] - p[1])));
                 if (md(a) < md(b)) sc++;
                 else ec++;
               } else if (hs) sc++;
@@ -106765,7 +107160,7 @@ Press <esc> to cancel all; double-click to finish`;
             return at6 ? { it, at: at6, r: (sz ? K21.num(sz[1], 0.8) : 0.8) / 2, layers: viaLayers(it.node, copper), net: netKey3(it.node) } : null;
           }).filter(Boolean);
           const tracks = [...doc2.items.values()].filter((it) => (it.kind === "segment" || it.kind === "arc") && pt4(it.node, "start") && pt4(it.node, "end"));
-          const same5 = (p, q6) => Math.round(p[0] * 1e6) === Math.round(q6[0] * 1e6) && Math.round(p[1] * 1e6) === Math.round(q6[1] * 1e6);
+          const same5 = (p, q22) => Math.round(p[0] * 1e6) === Math.round(q22[0] * 1e6) && Math.round(p[1] * 1e6) === Math.round(q22[1] * 1e6);
           const inVia = (v, p) => Math.hypot(p[0] - v.at[0], p[1] - v.at[1]) <= v.r;
           const linked = (t, v) => netKey3(t.node) === v.net && v.layers.has(layerOf2(t.node)) && (inVia(v, pt4(t.node, "start")) || inVia(v, pt4(t.node, "end")));
           for (const t of tracks) {
@@ -106810,9 +107205,9 @@ Press <esc> to cancel all; double-click to finish`;
         if (!ol.hasEdges && opts2.outline !== false) {
           let b = null;
           for (const it of doc2.items.values()) {
-            const q6 = it.bbox;
-            if (!q6 || !isFinite(q6[0])) continue;
-            b = b ? [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])] : [q6[0], q6[1], q6[2], q6[3]];
+            const q22 = it.bbox;
+            if (!q22 || !isFinite(q22[0])) continue;
+            b = b ? [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])] : [q22[0], q22[1], q22[2], q22[3]];
           }
           out2.push(marker("invalid_outline", "error", b ? (b[0] + b[2]) / 2 : 0, b ? (b[1] + b[3]) / 2 : 0, "Board has malformed outline (no edges found on Edge.Cuts layer)", []));
         } else if (ol.hasEdges && !ol.outline) {
@@ -107277,7 +107672,7 @@ Press <esc> to cancel all; double-click to finish`;
             d22.push(line4[p.their], line4[p.their + 1]);
           }
           let valid2 = false;
-          for (const [a, b] of d1) for (const q6 of d22) if (segSide2(a, b, q6) > 0) valid2 = true;
+          for (const [a, b] of d1) for (const q22 of d22) if (segSide2(a, b, q22) > 0) valid2 = true;
           if (valid2) ips.push(p0);
         }
         return ips;
@@ -107474,7 +107869,7 @@ Press <esc> to cancel all; double-click to finish`;
         const res = { status: [ST_NONE, ST_NONE, ST_NONE], lines: [[], [], []] };
         for (let p = 0; p < 3; p++) {
           res.status[p] = ST_IN_PROGRESS;
-          res.lines[p] = init.map((q6) => q6.slice());
+          res.lines[p] = init.map((q22) => q22.slice());
         }
         const initLen = chainLength(init);
         const processed = /* @__PURE__ */ new Set();
@@ -107762,7 +108157,7 @@ Press <esc> to cancel all; double-click to finish`;
             break;
           }
         }
-        if (picked) return chainAppend(origin.slice(0, i + 1).map((q6) => q6.slice()), picked);
+        if (picked) return chainAppend(origin.slice(0, i + 1).map((q22) => q22.slice()), picked);
         return initialTrace(origin[0], p, -1, isDiagDir(dir8(origin[origin.length - 2], origin[origin.length - 1])));
       }
       function snapDraggedCorner(pts, p, idx, thresh) {
@@ -107791,7 +108186,7 @@ Press <esc> to cancel all; double-click to finish`;
         return chainSimplify(path2);
       }
       function dragCornerFree(pts, idx, p) {
-        const out2 = pts.map((q6) => q6.slice());
+        const out2 = pts.map((q22) => q22.slice());
         out2[idx] = p.slice();
         return chainSimplify(out2);
       }
@@ -107812,7 +108207,7 @@ Press <esc> to cancel all; double-click to finish`;
         return best;
       }
       function dragSegment45(line4, aIndex, aP, thresh) {
-        const path2 = line4.map((q6) => q6.slice());
+        const path2 = line4.map((q22) => q22.slice());
         let index = aIndex;
         const segs0 = line4.length - 1;
         const target2 = snapToNeighbourSegments(path2, aP, aIndex, thresh);
@@ -107911,18 +108306,18 @@ Press <esc> to cancel all; double-click to finish`;
         if (!A || !B3) return null;
         const ids = [seg2.id], pts = [A.slice(), B3.slice()];
         const walk2 = (from, p, atEnd) => {
-          let cur2 = from, q6 = p;
+          let cur2 = from, q22 = p;
           for (let guard = 0; guard < 1e4; guard++) {
-            const k = ptKey(q6);
+            const k = ptKey(q22);
             if ((J.vias.get(k) || []).some((v) => v.layers.has(L))) return;
-            if ((J.pads.get(k) || []).some((x) => x.layers.has(L) && samePt([x.pad.x, x.pad.y], q6))) return;
+            if ((J.pads.get(k) || []).some((x) => x.layers.has(L) && samePt([x.pad.x, x.pad.y], q22))) return;
             const links = (J.ends.get(L + "|" + k) || []).filter((o2) => J.NT.key(netOf3(o2.node)) === key3);
             if (links.length !== 2) return;
             const o = links[0] === cur2 ? links[1] : links[0];
             if (o.kind !== "segment" || ids.includes(o.id) || Math.abs(widthOf3(o.node, 0.25) - w) > 1e-9) return;
             if (isLocked3(o.node)) return;
             const [a, b] = trackEnds(o);
-            const nq = samePt(a, q6) ? b : a;
+            const nq = samePt(a, q22) ? b : a;
             if (atEnd) {
               ids.push(o.id);
               pts.push(nq.slice());
@@ -107931,7 +108326,7 @@ Press <esc> to cancel all; double-click to finish`;
               pts.unshift(nq.slice());
             }
             cur2 = o;
-            q6 = nq;
+            q22 = nq;
           }
         };
         walk2(seg2, B3, true);
@@ -108132,8 +108527,8 @@ Press <esc> to cancel all; double-click to finish`;
         out2.push(b.slice());
         return out2;
       }
-      function calcArcMid(p, q6, c, minArc = true) {
-        const sa = Math.atan2(p[1] - c[1], p[0] - c[0]), ea = Math.atan2(q6[1] - c[1], q6[0] - c[0]);
+      function calcArcMid(p, q22, c, minArc = true) {
+        const sa = Math.atan2(p[1] - c[1], p[0] - c[0]), ea = Math.atan2(q22[1] - c[1], q22[0] - c[0]);
         let rot32 = sa - ea;
         while (rot32 <= -Math.PI) rot32 += 2 * Math.PI;
         while (rot32 > Math.PI) rot32 -= 2 * Math.PI;
@@ -108154,22 +108549,22 @@ Press <esc> to cancel all; double-click to finish`;
           let j = i;
           while (j + 1 < pts.length && arcs.seg[j] === k) j++;
           const A = arcs.list[k];
-          const p = pts[i], q6 = pts[j];
-          if (peq(p, A.a) && peq(q6, A.b)) out2.push({ t: "arc", a: A.a.slice(), m: A.m.slice(), b: A.b.slice() });
-          else if (peq(p, A.b) && peq(q6, A.a)) out2.push({ t: "arc", a: A.b.slice(), m: A.m.slice(), b: A.a.slice() });
-          else if (!peq(p, q6)) {
+          const p = pts[i], q22 = pts[j];
+          if (peq(p, A.a) && peq(q22, A.b)) out2.push({ t: "arc", a: A.a.slice(), m: A.m.slice(), b: A.b.slice() });
+          else if (peq(p, A.b) && peq(q22, A.a)) out2.push({ t: "arc", a: A.b.slice(), m: A.m.slice(), b: A.a.slice() });
+          else if (!peq(p, q22)) {
             const g2 = arcGeom3(A.a, A.m, A.b);
             if (g2) {
               const pa = Math.atan2(p[1] - g2.c[1], p[0] - g2.c[0]);
-              let sw = Math.atan2(q6[1] - g2.c[1], q6[0] - g2.c[0]) - pa;
+              let sw = Math.atan2(q22[1] - g2.c[1], q22[0] - g2.c[0]) - pa;
               if (g2.ca > 0) {
                 while (sw < 0) sw += 2 * Math.PI;
               } else {
                 while (sw > 0) sw -= 2 * Math.PI;
               }
               const ma = pa + sw / 2;
-              out2.push({ t: "arc", a: p.slice(), m: rp([g2.c[0] + g2.r * Math.cos(ma), g2.c[1] + g2.r * Math.sin(ma)]), b: q6.slice() });
-            } else out2.push({ t: "seg", a: p.slice(), b: q6.slice() });
+              out2.push({ t: "arc", a: p.slice(), m: rp([g2.c[0] + g2.r * Math.cos(ma), g2.c[1] + g2.r * Math.sin(ma)]), b: q22.slice() });
+            } else out2.push({ t: "seg", a: p.slice(), b: q22.slice() });
           }
           i = j;
         }
@@ -108218,21 +108613,21 @@ Press <esc> to cancel all; double-click to finish`;
         if (!A || !B3) return null;
         const items = [{ it: seed2, rev: false }];
         const walk2 = (from, p, atEnd) => {
-          let cur2 = from, q6 = p;
+          let cur2 = from, q22 = p;
           for (let guard = 0; guard < 1e4; guard++) {
-            const k = ptKey(q6);
+            const k = ptKey(q22);
             if ((J.vias.get(k) || []).some((v) => v.layers.has(L))) return;
-            if ((J.pads.get(k) || []).some((x) => x.layers.has(L) && samePt([x.pad.x, x.pad.y], q6))) return;
+            if ((J.pads.get(k) || []).some((x) => x.layers.has(L) && samePt([x.pad.x, x.pad.y], q22))) return;
             const links = (J.ends.get(L + "|" + k) || []).filter((o2) => J.NT.key(netOf3(o2.node)) === key3);
             if (links.length !== 2) return;
             const o = links[0] === cur2 ? links[1] : links[0];
             if (o.kind !== "segment" && o.kind !== "arc" || items.some((x) => x.it === o) || Math.abs(widthOf3(o.node, 0.25) - w) > 1e-9 || isLocked3(o.node)) return;
             const [a, b] = trackEnds(o);
-            const nq = samePt(a, q6) ? b : a;
-            if (atEnd) items.push({ it: o, rev: !samePt(a, q6) });
-            else items.unshift({ it: o, rev: samePt(a, q6) });
+            const nq = samePt(a, q22) ? b : a;
+            if (atEnd) items.push({ it: o, rev: !samePt(a, q22) });
+            else items.unshift({ it: o, rev: samePt(a, q22) });
             cur2 = o;
-            q6 = nq;
+            q22 = nq;
           }
         };
         walk2(seed2, B3, true);
@@ -108393,7 +108788,7 @@ Press <esc> to cancel all; double-click to finish`;
         const I = lineX(sS[0], sS[1], sE[0], sE[1]);
         if (!I) return same5;
         const fromI0 = [I, P0], fromI1 = [I, P1];
-        const far = (p, q6) => Math.hypot(p[0] - I[0], p[1] - I[1]) > Math.hypot(q6[0] - I[0], q6[1] - I[1]) ? p : q6;
+        const far = (p, q22) => Math.hypot(p[0] - I[0], p[1] - I[1]) > Math.hypot(q22[0] - I[0], q22[1] - I[1]) ? p : q22;
         const sFar = far(sS[0], sS[1]), eFar = far(sE[0], sE[1]);
         const temp = far(sFar, eFar) === eFar ? sFar : eFar;
         const maxC = tanTanPt(fromI0, fromI1, temp);
@@ -108585,8 +108980,8 @@ Press <esc> to cancel all; double-click to finish`;
           for (const p of (K21.kid(polys[i], "pts") || []).slice(1)) if (isList13(p)) {
             if (p[0] === "xy") pts.push([K21.num(p[1]), K21.num(p[2])]);
             else for (const k of ["start", "mid", "end"]) {
-              const q6 = pt4(p, k);
-              if (q6) pts.push(q6);
+              const q22 = pt4(p, k);
+              if (q22) pts.push(q22);
             }
           }
           if (pts.length < 3 || !pointInPoly4(pts, cursor[0], cursor[1])) continue;
@@ -108748,12 +109143,12 @@ Press <esc> to cancel all; double-click to finish`;
         return changes.length;
       }
       function constraintRemapChanges(doc2, poly, steps) {
-        let has22 = false;
+        let has3 = false;
         for (const it of doc2.items.values()) if (it.kind === "constraint") {
-          has22 = true;
+          has3 = true;
           break;
         }
-        if (!has22) return [];
+        if (!has3) return [];
         const board3 = new CBoard(doc2);
         for (const [i, d] of steps) remapPolygonVertexMembers(board3, poly, i, d);
         const out2 = [];
@@ -108847,26 +109242,26 @@ Press <esc> to cancel all; double-click to finish`;
           apply(v) {
             const drv = !!v.driving;
             const text32 = drv ? String(v.value) : shown2;
-            const num16 = isAngle ? parseFloat(text32.replace(",", ".")) : valueFromString2(text32, units22);
+            const num17 = isAngle ? parseFloat(text32.replace(",", ".")) : valueFromString2(text32, units22);
             if (isAngle && drv) {
               if (type === "arc_angle") {
-                if (!(num16 > 0 && num16 < 360)) {
+                if (!(num17 > 0 && num17 < 360)) {
                   warn(ctx, "Enter an arc angle between 0 and 360 degrees.");
                   return false;
                 }
-              } else if (!(num16 >= 0)) {
+              } else if (!(num17 >= 0)) {
                 warn(ctx, "Value must be greater than or equal to 0 \xB0.");
                 return false;
-              } else if (num16 > 180) {
+              } else if (num17 > 180) {
                 warn(ctx, "Value must be less than or equal to 180 \xB0.");
                 return false;
               }
             }
-            if (!isAngle && drv && !(Math.round(num16) > 0)) {
+            if (!isAngle && drv && !(Math.round(num17) > 0)) {
               warn(ctx, "Enter a value greater than zero.");
               return false;
             }
-            done(isAngle ? num16 : Math.round(Number.isFinite(num16) ? num16 : value), drv);
+            done(isAngle ? num17 : Math.round(Number.isFinite(num17) ? num17 : value), drv);
             return true;
           }
         });
@@ -109684,7 +110079,7 @@ Press <esc> to cancel all; double-click to finish`;
           const clearance = (p) => {
             let d = Number.MAX_VALUE;
             for (const [s2, e] of b.avoid) d = Math.min(d, segDistance22(s2, e, p) - shapeClear);
-            for (const q6 of out2) d = Math.min(d, hyp22(q6, p) - badgeClear);
+            for (const q22 of out2) d = Math.min(d, hyp22(q22, p) - badgeClear);
             return d;
           };
           let best = [b.pos[0] + pref[0] * wpp, b.pos[1] + pref[1] * wpp], bestScore = -Number.MAX_VALUE, placed = false;
@@ -109815,7 +110210,7 @@ Press <esc> to cancel all; double-click to finish`;
             const lay = layoutBadges(hb, wpp);
             const segs2 = [];
             shapeSegs2(board3.resolve(overlayState.hover), segs2);
-            if (lay.some((q6) => hyp22(q6, cur2) <= BADGE_HIT_PX * wpp) || segs2.some(([a, b]) => segDistance22(a, b, cur2) <= tol)) focus = overlayState.hover;
+            if (lay.some((q22) => hyp22(q22, cur2) <= BADGE_HIT_PX * wpp) || segs2.some(([a, b]) => segDistance22(a, b, cur2) <= tol)) focus = overlayState.hover;
           }
           if (!focus && cur2) focus = hoverShape(board3, cs, cur2, tol);
           overlayState.hover = focus;
@@ -110121,8 +110516,8 @@ Press <esc> to cancel all; double-click to finish`;
         for (const m of items) {
           const r = K21.boardItemBox ? K21.boardItemBox(m, 1e6) : null;
           if (!r) continue;
-          const q6 = [r[0] / 1e6, r[1] / 1e6, (r[0] + r[2]) / 1e6, (r[1] + r[3]) / 1e6];
-          b = b ? [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])] : q6;
+          const q22 = [r[0] / 1e6, r[1] / 1e6, (r[0] + r[2]) / 1e6, (r[1] + r[3]) / 1e6];
+          b = b ? [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])] : q22;
         }
         return b;
       }
@@ -110314,8 +110709,8 @@ Press <esc> to cancel all; double-click to finish`;
             const pts = ptsOfList(pn);
             pts.forEach((p, i) => out2.push({ key: "c" + (base22 + i), p }));
             if (pts.length > 1) pts.forEach((p, i) => {
-              const q6 = pts[(i + 1) % pts.length];
-              mids.push({ key: "m" + (base22 + i), p: [(p[0] + q6[0]) / 2, (p[1] + q6[1]) / 2], circle: true });
+              const q22 = pts[(i + 1) % pts.length];
+              mids.push({ key: "m" + (base22 + i), p: [(p[0] + q22[0]) / 2, (p[1] + q22[1]) / 2], circle: true });
             });
             base22 += pts.length;
           }
@@ -110338,8 +110733,8 @@ Press <esc> to cancel all; double-click to finish`;
           out2.push({ key: "rc", p: [(x0 + x1) / 2, (y0 + y1) / 2] });
           if (it.kind === "gr_rect") out2.push({ key: "rr", p: [x1 - rectRadius(n22), y0], circle: true });
           c.forEach((p, i) => {
-            const q6 = c[(i + 1) % 4];
-            out2.push({ key: "e" + i, p: [(p[0] + q6[0]) / 2, (p[1] + q6[1]) / 2], circle: true });
+            const q22 = c[(i + 1) % 4];
+            out2.push({ key: "e" + i, p: [(p[0] + q22[0]) / 2, (p[1] + q22[1]) / 2], circle: true });
           });
         } else if (it.kind === "gr_circle") {
           const c = pt4(n22, "center"), e = pt4(n22, "end");
@@ -110506,8 +110901,8 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (originCollinear && endCollinear) {
           const l = Math.hypot(originDir[0], originDir[1]) || 1, d = [originDir[0] / l, originDir[1] / l];
-          const proj2 = (q6) => {
-            const t = (q6[0] - prev[0]) * d[0] + (q6[1] - prev[1]) * d[1];
+          const proj2 = (q22) => {
+            const t = (q22[0] - prev[0]) * d[0] + (q22[1] - prev[1]) * d[1];
             return [prev[0] + d[0] * t, prev[1] + d[1] * t];
           };
           return [proj2(origin), proj2(end)];
@@ -110551,23 +110946,23 @@ Press <esc> to cancel all; double-click to finish`;
           let base22 = 0;
           for (const pn of peContours(it.node)) {
             const ps2 = ptsOfList(pn);
-            ps2.forEach((q6, i) => {
-              corners2.push(q6);
+            ps2.forEach((q22, i) => {
+              corners2.push(q22);
               next.push(base22 + (i + 1) % ps2.length);
             });
             base22 += ps2.length;
           }
           const mc = /^c(\d+)$/.exec(key3), ml = /^m(\d+)$/.exec(key3), point = mc ? +mc[1] : -1, edited = ml ? +ml[1] : -1;
           const lineEnds = edited >= 0 ? [edited, next[edited]] : [];
-          corners2.forEach((q6, i) => {
-            if (i !== point && !lineEnds.includes(i)) points2.push(q6);
+          corners2.forEach((q22, i) => {
+            if (i !== point && !lineEnds.includes(i)) points2.push(q22);
           });
-          corners2.forEach((q6, i) => {
+          corners2.forEach((q22, i) => {
             if (corners2.length < 2 || i === edited) return;
             const o = i, e = next[i];
             if (o === point || e === point) return;
             if (lineEnds.length && (lineEnds.includes(o) || lineEnds.includes(e))) return;
-            segments.push([q6, corners2[e]]);
+            segments.push([q22, corners2[e]]);
           });
         } else if (it.kind === "gr_rect") {
           const mr = /^r([0-3])$/.exec(key3), me3 = /^e([0-3])$/.exec(key3);
@@ -110697,11 +111092,11 @@ Press <esc> to cancel all; double-click to finish`;
           setXY(node2, "start", [sx ? R22 : L, sy ? B3 : T]);
           setXY(node2, "end", [sx ? L : R22, sy ? T : B3]);
           if (key3 === "rr") {
-            const rn = K21.kid(node2, "radius");
+            const rn2 = K21.kid(node2, "radius");
             if (radius > 0) {
-              if (rn) rn[1] = r66(radius);
+              if (rn2) rn2[1] = r66(radius);
               else node2.splice(node2.indexOf(K21.kid(node2, "end")) + 1, 0, ["radius", r66(radius)]);
-            } else if (rn) node2.splice(node2.indexOf(rn), 1);
+            } else if (rn2) node2.splice(node2.indexOf(rn2), 1);
           }
         } else if (kind === "gr_circle") {
           if (key3 === "center") {
@@ -110744,8 +111139,8 @@ Press <esc> to cancel all; double-click to finish`;
             if (pts.length < 2) continue;
             for (let i = 0; i < pts.length; i++) {
               const a = pts[i], b = pts[(i + 1) % pts.length];
-              const q22 = closestOnSeg(at6, a, b);
-              const d = Math.hypot(q22[0] - at6[0], q22[1] - at6[1]);
+              const q32 = closestOnSeg(at6, a, b);
+              const d = Math.hypot(q32[0] - at6[0], q32[1] - at6[1]);
               if (d < bd) {
                 bd = d;
                 best = { pn, i, a, b };
@@ -110753,21 +111148,21 @@ Press <esc> to cancel all; double-click to finish`;
             }
           }
           if (!best) return [];
-          let q6 = closestOnSeg(at6, best.a, best.b).map(r66);
-          if (samePt(q6, best.a) || samePt(q6, best.b)) q6 = [r66((best.a[0] + best.b[0]) / 2), r66((best.a[1] + best.b[1]) / 2)];
+          let q22 = closestOnSeg(at6, best.a, best.b).map(r66);
+          if (samePt(q22, best.a) || samePt(q22, best.b)) q22 = [r66((best.a[0] + best.b[0]) / 2), r66((best.a[1] + best.b[1]) / 2)];
           const xs = K21.kids(best.pn, "xy"), next = best.i + 1 < xs.length ? best.i + 1 : 0;
-          best.pn.splice(next ? best.pn.indexOf(xs[best.i]) + 1 : best.pn.indexOf(xs[0]), 0, ["xy", q6[0], q6[1]]);
+          best.pn.splice(next ? best.pn.indexOf(xs[best.i]) + 1 : best.pn.indexOf(xs[0]), 0, ["xy", q22[0], q22[1]]);
           const remap = it.kind === "gr_poly" && best.pn === peContours(node2)[0] ? constraintRemapChanges(doc2, id, [[next, 1]]) : [];
           return [replacedChange(it, node2), ...remap];
         }
         if (it.kind === "gr_line") {
           const a = pt4(it.node, "start"), b = pt4(it.node, "end");
-          const q6 = closestOnSeg(at6, a, b);
-          if (samePt(q6, a) || samePt(q6, b)) return [];
+          const q22 = closestOnSeg(at6, a, b);
+          if (samePt(q22, a) || samePt(q22, b)) return [];
           const first2 = clone6(it.node);
-          setXY(first2, "end", q6);
+          setXY(first2, "end", q22);
           const second = clone6(it.node);
-          setXY(second, "start", q6);
+          setXY(second, "start", q22);
           const u = K21.kid(second, "uuid");
           if (u) u[1] = K21.newUuid ? K21.newUuid() : u[1] + "-1";
           return [replacedChange(it, first2), addedChange(doc2, second)];
@@ -110775,7 +111170,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (it.kind === "gr_arc") {
           const s2 = pt4(it.node, "start"), m = pt4(it.node, "mid"), e = pt4(it.node, "end"), a = s2 && m && e ? K21.arcFrom3(s2, m, e) : null;
           if (!a) return [];
-          const c = [a.x, a.y], ang = (q22) => Math.atan2(q22[1] - c[1], q22[0] - c[0]);
+          const c = [a.x, a.y], ang = (q32) => Math.atan2(q32[1] - c[1], q32[0] - c[0]);
           const norm4 = (x) => {
             while (x <= -Math.PI) x += 2 * Math.PI;
             while (x > Math.PI) x -= 2 * Math.PI;
@@ -110790,11 +111185,11 @@ Press <esc> to cancel all; double-click to finish`;
           }
           if (Math.abs(t) < 1e-9 || Math.abs(t - sweep) < 1e-9) return [];
           const on2 = (x) => [r66(c[0] + a.r * Math.cos(a0 + x)), r66(c[1] + a.r * Math.sin(a0 + x))];
-          const q6 = on2(t), first2 = clone6(it.node), second = clone6(it.node);
+          const q22 = on2(t), first2 = clone6(it.node), second = clone6(it.node);
           setXY(first2, "start", s2);
           setXY(first2, "mid", on2(t / 2));
-          setXY(first2, "end", q6);
-          setXY(second, "start", q6);
+          setXY(first2, "end", q22);
+          setXY(second, "start", q22);
           setXY(second, "mid", on2((t + sweep) / 2));
           setXY(second, "end", e);
           const u = K21.kid(second, "uuid");
@@ -111124,7 +111519,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const h3 of hs) if (h3.lines) {
           c.lineWidth = EDIT_BORDER_PX / 4 * px;
           c.strokeStyle = border;
-          for (const q6 of h3.lines) line3(c, h3.p, q6);
+          for (const q22 of h3.lines) line3(c, h3.p, q22);
         }
         for (const h3 of hs) {
           const showState = lineState || !isEditLine2(h3.key), sel = showState && picked.has(h3.key), on2 = showState && h3.key === hotKey;
@@ -111243,24 +111638,24 @@ Press <esc> to cancel all; double-click to finish`;
         const off = shapeOffset(sh);
         const core2 = shapeCorePts(sh);
         const need = R22 + off;
-        let q6 = core2[0], bd = Infinity;
+        let q22 = core2[0], bd = Infinity;
         const segs2 = core2.length === 1 ? [[core2[0], core2[0]]] : sh.t === "seg" || sh.t === "path" ? core2.slice(0, -1).map((p, i) => [p, core2[i + 1]]) : core2.map((p, i) => [p, core2[(i + 1) % core2.length]]);
         for (const [a, b] of segs2) {
           const z22 = closestOnSeg(c, a, b);
           const d = Math.hypot(z22[0] - c[0], z22[1] - c[1]);
           if (d < bd) {
             bd = d;
-            q6 = z22;
+            q22 = z22;
           }
         }
         const inside5 = (sh.t === "rect" || sh.t === "poly") && core2.length >= 3 && pointInPoly4(core2, c[0], c[1]);
         if (inside5) {
           const d = bd;
-          const n3 = d > 1e-12 ? [(q6[0] - c[0]) / d, (q6[1] - c[1]) / d] : [1, 0];
+          const n3 = d > 1e-12 ? [(q22[0] - c[0]) / d, (q22[1] - c[1]) / d] : [1, 0];
           return [n3[0] * (d + need), n3[1] * (d + need)];
         }
         if (bd >= need) return null;
-        const n22 = bd > 1e-12 ? [(c[0] - q6[0]) / bd, (c[1] - q6[1]) / bd] : [1, 0];
+        const n22 = bd > 1e-12 ? [(c[0] - q22[0]) / bd, (c[1] - q22[1]) / bd] : [1, 0];
         return [n22[0] * (need - bd), n22[1] * (need - bd)];
       }
       function viaPushout(ctx, rt, via, lead, solidsOnly) {
@@ -111517,7 +111912,7 @@ Press <esc> to cancel all; double-click to finish`;
         const optimizeHead = (pts, OB) => {
           let out2 = rs.effort === 0 ? pts : mergeFull(OB, pts, r, { obtuse: false });
           if (smart && out2.length >= 3) {
-            const sp = runSmartPads(rc.doc, out2, rt.width, rt.layer, rt.netKey, (q6) => pathClear(OB, q6, r));
+            const sp = runSmartPads(rc.doc, out2, rt.width, rt.layer, rt.netKey, (q22) => pathClear(OB, q22, r));
             if (sp) out2 = sp;
           }
           return out2;
@@ -111677,16 +112072,16 @@ Press <esc> to cancel all; double-click to finish`;
           const a = pts[i], b = pts[i + 1];
           const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
           const k = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
-          const q6 = rp([a[0] + k * dx, a[1] + k * dy]);
-          const d = Math.hypot(q6[0] - p[0], q6[1] - p[1]);
+          const q22 = rp([a[0] + k * dx, a[1] + k * dy]);
+          const d = Math.hypot(q22[0] - p[0], q22[1] - p[1]);
           if (d < bd) {
             bd = d;
-            anchor2 = q6;
+            anchor2 = q22;
             at6 = i;
           }
         }
-        let path2 = pts.map((q6) => q6.slice());
-        if (!path2.some((q6) => peq(q6, anchor2))) path2.splice(at6 + 1, 0, anchor2);
+        let path2 = pts.map((q22) => q22.slice());
+        if (!path2.some((q22) => peq(q22, anchor2))) path2.splice(at6 + 1, 0, anchor2);
         const area5 = S6.rs.optimize_dragged_track ? null : changedArea(pts, orig, w) || [p[0], p[1], p[0], p[1]];
         const smooth = !!S6.rs.smooth_dragged_segments;
         const r = w / 2;
@@ -111839,12 +112234,12 @@ Press <esc> to cancel all; double-click to finish`;
           for (const { a, b, m } of pieces3) {
             if (peq(a, b)) continue;
             const same5 = olds.find((o) => !kept.has(o.id) && o.kind === "arc" === !!m && (() => {
-              const [p, q6] = trackEnds(o);
+              const [p, q22] = trackEnds(o);
               if (m) {
                 const om = pt4(o.node, "mid");
                 if (!om || !peq(om, m)) return false;
               }
-              return peq(p, a) && peq(q6, b) || peq(p, b) && peq(q6, a);
+              return peq(p, a) && peq(q22, b) || peq(p, b) && peq(q22, a);
             })());
             if (same5) kept.add(same5.id);
             else fresh2.push({ a, b, m });
@@ -111884,10 +112279,10 @@ Press <esc> to cancel all; double-click to finish`;
         for (let i = 0; i + 1 < pts.length; i++) {
           const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy, L = Math.sqrt(l2);
           const k = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
-          const q6 = [a[0] + k * dx, a[1] + k * dy], d = Math.hypot(p[0] - q6[0], p[1] - q6[1]);
+          const q22 = [a[0] + k * dx, a[1] + k * dy], d = Math.hypot(p[0] - q22[0], p[1] - q22[1]);
           if (d < bd - 1e-12) {
             bd = d;
-            best = rp(q6);
+            best = rp(q22);
             bl = acc + k * L;
           }
           acc += L;
@@ -111962,9 +112357,9 @@ Press <esc> to cancel all; double-click to finish`;
       function approxCollinear2(s2, o, thr) {
         const l2 = (x) => (x[1][0] - x[0][0]) ** 2 + (x[1][1] - x[0][1]) ** 2;
         const [a, b] = l2(s2) < l2(o) ? [o, s2] : [s2, o];
-        const p = a[0][1] - a[1][1], q6 = a[1][0] - a[0][0], L = Math.hypot(p, q6);
+        const p = a[0][1] - a[1][1], q22 = a[1][0] - a[0][0], L = Math.hypot(p, q22);
         if (!L) return false;
-        const d = (pt32) => Math.abs(p * (pt32[0] - a[0][0]) + q6 * (pt32[1] - a[0][1])) / L;
+        const d = (pt32) => Math.abs(p * (pt32[0] - a[0][0]) + q22 * (pt32[1] - a[0][1])) / L;
         return d(b[0]) <= thr && d(b[1]) <= thr;
       }
       function approxOverlaps(s2, o) {
@@ -112009,8 +112404,8 @@ Press <esc> to cancel all; double-click to finish`;
           l.post = l1 < L ? subChainT(whole2, list, l1, L) : EMPTY2;
         }
         const d22 = (l) => {
-          const q6 = nearestOnChain3(l.origin.pts, st2.anchor).p;
-          return (q6[0] - st2.anchor[0]) ** 2 + (q6[1] - st2.anchor[1]) ** 2;
+          const q22 = nearestOnChain3(l.origin.pts, st2.anchor).p;
+          return (q22[0] - st2.anchor[0]) ** 2 + (q22[1] - st2.anchor[1]) ** 2;
         };
         st2.lines.sort((a, b) => d22(a) - d22(b));
       }
@@ -112096,8 +112491,8 @@ Press <esc> to cancel all; double-click to finish`;
           const loop = [s1a, path2[v], s2b, ...bypass.slice().reverse()];
           let a = 0;
           for (let i = 0; i < loop.length; i++) {
-            const p = loop[i], q6 = loop[(i + 1) % loop.length];
-            a += p[0] * q6[1] - q6[0] * p[1];
+            const p = loop[i], q22 = loop[(i + 1) % loop.length];
+            a += p[0] * q22[1] - q22[0] * p[1];
           }
           if (Math.abs(a / 2) < bestArea) {
             bestArea = Math.abs(a / 2);
@@ -112310,8 +112705,8 @@ Press <esc> to cancel all; double-click to finish`;
             if (peq(e.a, e.b)) continue;
             const same5 = olds.find((o) => {
               if (kept.has(o.id) || o.kind === "arc" !== (e.t === "arc")) return false;
-              const [p, q6] = trackEnds(o);
-              if (!(peq(p, e.a) && peq(q6, e.b) || peq(p, e.b) && peq(q6, e.a))) return false;
+              const [p, q22] = trackEnds(o);
+              if (!(peq(p, e.a) && peq(q22, e.b) || peq(p, e.b) && peq(q22, e.a))) return false;
               const m = midOf(o);
               return e.t !== "arc" || !!m && peq(m, e.m);
             });
@@ -113236,7 +113631,7 @@ Press <esc> to cancel all; double-click to finish`;
         const hidpi = typeof devicePixelRatio === "number" && devicePixelRatio > 1;
         return hidpi ? { height: 11, stroke: 0.15, shadow: 0.1, pitch: 1.7 } : { height: 14, stroke: 0.2, shadow: 0.15, pitch: 1.9 };
       }
-      function textNextToCursor2(c, e, q6, strs, px, colour) {
+      function textNextToCursor2(c, e, q22, strs, px, colour) {
         void colour;
         const stroke = K21.drawStrokeText;
         const m = c.getTransform(), base22 = [m.a, m.b, m.c, m.d, m.e, m.f], flipped = m.a < 0;
@@ -113246,9 +113641,9 @@ Press <esc> to cancel all; double-click to finish`;
         c.setLineDash([]);
         for (const shadow of [true, false]) {
           let x = e[0], y = e[1];
-          if (q6[1] > 0) y -= pitch * (strs.length + 1);
+          if (q22[1] > 0) y -= pitch * (strs.length + 1);
           let h3;
-          if (q6[0] < 0) {
+          if (q22[0] < 0) {
             h3 = flipped ? "right" : "left";
             x += 15 * px;
           } else {
@@ -113555,8 +113950,8 @@ Press <esc> to cancel all; double-click to finish`;
         return deg3 * Math.PI / 180;
       }
       function angleIsSpecial(v) {
-        const a = edaRadians(v[0], v[1]), q6 = Math.PI / 4;
-        return Math.abs(a - Math.round(a / q6) * q6) < 1e-9;
+        const a = edaRadians(v[0], v[1]), q22 = Math.PI / 4;
+        return Math.abs(a - Math.round(a / q22) * q22) < 1e-9;
       }
       function specialAngleColour() {
         const bg = String(K21.PCB_BG || "#001023"), n22 = parseInt(bg.replace("#", "").slice(0, 6), 16);
@@ -113820,7 +114215,7 @@ Press <esc> to cancel all; double-click to finish`;
       var ksub = (a, b) => [a[0] - b[0], a[1] - b[1]];
       var kadd = (a, b) => [a[0] + b[0], a[1] + b[1]];
       function dimRead(node2) {
-        const kid62 = (p, k) => p ? K21.kid(p, k) : null, val = (p, k, d) => {
+        const kid62 = (p, k) => p ? K21.kid(p, k) : null, val2 = (p, k, d) => {
           const n22 = kid62(p, k);
           return n22 && n22.length > 1 ? n22[1] : d;
         };
@@ -113835,27 +114230,27 @@ Press <esc> to cancel all; double-click to finish`;
         };
         const ov = kid62(fmt32, "override_value");
         return {
-          type: K21.str(val(node2, "type", "aligned")),
+          type: K21.str(val2(node2, "type", "aligned")),
           start: xs[0] || [0, 0],
           end: xs[1] || xs[0] || [0, 0],
-          height: Math.round(K21.num(val(node2, "height", 0)) * NM2),
-          orientation: K21.num(val(node2, "orientation", 0)) ? 1 : 0,
-          leaderLength: Math.round(K21.num(val(node2, "leader_length", 0)) * NM2),
-          prefix: K21.str(val(fmt32, "prefix", "")),
-          suffix: K21.str(val(fmt32, "suffix", "")),
-          unitsMode: Math.max(0, Math.min(3, K21.num(val(fmt32, "units", 3)))),
-          unitsFormat: Math.max(0, Math.min(2, K21.num(val(fmt32, "units_format", 0)))),
-          precision: K21.num(val(fmt32, "precision", 4)),
+          height: Math.round(K21.num(val2(node2, "height", 0)) * NM2),
+          orientation: K21.num(val2(node2, "orientation", 0)) ? 1 : 0,
+          leaderLength: Math.round(K21.num(val2(node2, "leader_length", 0)) * NM2),
+          prefix: K21.str(val2(fmt32, "prefix", "")),
+          suffix: K21.str(val2(fmt32, "suffix", "")),
+          unitsMode: Math.max(0, Math.min(3, K21.num(val2(fmt32, "units", 3)))),
+          unitsFormat: Math.max(0, Math.min(2, K21.num(val2(fmt32, "units_format", 0)))),
+          precision: K21.num(val2(fmt32, "precision", 4)),
           override: ov ? K21.str(ov[1] == null ? "" : ov[1]) : null,
           suppressZeroes: yesno(fmt32, "suppress_zeroes", false),
-          thickness: K21.num(val(st2, "thickness", 0.15)),
-          arrowLength: Math.round(K21.num(val(st2, "arrow_length", 1.27)) * NM2),
-          posMode: Math.max(0, Math.min(2, K21.num(val(st2, "text_position_mode", 0)))),
-          arrowInward: K21.str(val(st2, "arrow_direction", "outward")) === "inward",
-          extHeight: Math.round(K21.num(val(st2, "extension_height", 0.58642)) * NM2),
-          extOffset: Math.round(K21.num(val(st2, "extension_offset", 0.5)) * NM2),
+          thickness: K21.num(val2(st2, "thickness", 0.15)),
+          arrowLength: Math.round(K21.num(val2(st2, "arrow_length", 1.27)) * NM2),
+          posMode: Math.max(0, Math.min(2, K21.num(val2(st2, "text_position_mode", 0)))),
+          arrowInward: K21.str(val2(st2, "arrow_direction", "outward")) === "inward",
+          extHeight: Math.round(K21.num(val2(st2, "extension_height", 0.58642)) * NM2),
+          extOffset: Math.round(K21.num(val2(st2, "extension_offset", 0.5)) * NM2),
           keepAligned: yesno(st2, "keep_text_aligned", false),
-          textFrame: K21.num(val(st2, "text_frame", 0)),
+          textFrame: K21.num(val2(st2, "text_frame", 0)),
           text: gt ? K21.str(gt[1]) : "",
           textPos: at6 ? toNm([K21.num(at6[1]), K21.num(at6[2])]) : xs[0] || [0, 0],
           textAngle: at6 && at6.length > 3 ? K21.num(at6[3]) : 0,
@@ -114055,8 +114450,8 @@ Press <esc> to cancel all; double-click to finish`;
             if (type === "aligned") {
               const base22 = key3 === "cbstart" ? m.start : m.end, d = ksub(m.end, m.start), L = Math.hypot(d[0], d[1]);
               if (!L) return clone6(orig);
-              const q6 = N22(p), n22 = [-d[1] / L, d[0] / L];
-              const t = (q6[0] - base22[0]) * n22[0] + (q6[1] - base22[1]) * n22[1];
+              const q22 = N22(p), n22 = [-d[1] / L, d[0] / L];
+              const t = (q22[0] - base22[0]) * n22[0] + (q22[1] - base22[1]) * n22[1];
               const fl = [kiRound8(n22[0] * t), kiRound8(n22[1] * t)];
               m.height = crossZ(fl[0], fl[1], d[0], d[1]) > 0 ? -kiRound8(Math.hypot(fl[0], fl[1])) : kiRound8(Math.hypot(fl[0], fl[1]));
             } else {
@@ -114095,9 +114490,9 @@ Press <esc> to cancel all; double-click to finish`;
             const k1 = dimKnee(m);
             m.textPos = kadd(m.textPos, ksub(k1, k0));
           } else if (key3 === "knee") {
-            const k0 = dimKnee(m), q6 = N22(raw2 || p), d = ksub(m.start, m.end), L2 = d[0] * d[0] + d[1] * d[1];
+            const k0 = dimKnee(m), q22 = N22(raw2 || p), d = ksub(m.start, m.end), L2 = d[0] * d[0] + d[1] * d[1];
             if (!L2) return clone6(orig);
-            const t = ((q6[0] - m.end[0]) * d[0] + (q6[1] - m.end[1]) * d[1]) / L2, kp = [kiRound8(m.end[0] + d[0] * t), kiRound8(m.end[1] + d[1] * t)];
+            const t = ((q22[0] - m.end[0]) * d[0] + (q22[1] - m.end[1]) * d[1]) / L2, kp = [kiRound8(m.end[0] + d[0] * t), kiRound8(m.end[1] + d[1] * t)];
             m.leaderLength = kiRound8(Math.hypot(kp[0] - m.end[0], kp[1] - m.end[1]));
             const k1 = dimKnee(m);
             m.textPos = kadd(m.textPos, ksub(k1, k0));
@@ -114106,9 +114501,9 @@ Press <esc> to cancel all; double-click to finish`;
         } else if (type === "leader") {
           if (key3 === "start") m.start = N22(p);
           else if (key3 === "end") {
-            const q6 = N22(p);
-            m.textPos = kadd(m.textPos, ksub(q6, m.end));
-            m.end = q6;
+            const q22 = N22(p);
+            m.textPos = kadd(m.textPos, ksub(q22, m.end));
+            m.end = q22;
           } else if (key3 === "text") m.textPos = N22(angle45From(fromNm(m.end), raw2 || p, grid2));
           dimUpdate(m);
         }
@@ -114905,8 +115300,8 @@ Press <esc> to cancel all; double-click to finish`;
             const now2 = Date.now();
             this.typed = now2 - this.typedAt > 800 ? ch : this.typed + ch;
             this.typedAt = now2;
-            const os3 = this.options, q6 = this.typed.toLowerCase(), repeat = this.typed.length > 1 && [...this.typed].every((c) => c === this.typed[0]);
-            const needle = repeat ? q6[0] : q6, start = this.typed.length === 1 || repeat ? from + 1 : from;
+            const os3 = this.options, q22 = this.typed.toLowerCase(), repeat = this.typed.length > 1 && [...this.typed].every((c) => c === this.typed[0]);
+            const needle = repeat ? q22[0] : q22, start = this.typed.length === 1 || repeat ? from + 1 : from;
             for (let k = 0; k < os3.length; k++) {
               const i = (Math.max(0, start) + k) % os3.length, o = os3[i];
               if (this.pickable(o) && !this.isSep(o) && (o.label || o.text).trim().toLowerCase().startsWith(needle)) return i;
@@ -115307,7 +115702,7 @@ Press <esc> to cancel all; double-click to finish`;
         const ctrl = !!(mods2 && (mods2.ctrlKey || mods2.metaKey)), shift2 = !!(mods2 && mods2.shiftKey);
         const rt = S6.route;
         if (!rt && ctrl && shift2) return { x: mm7[0], y: mm7[1], snap: null };
-        const align = (q6) => ctrl ? q6 : ctx.snap(q6);
+        const align = (q22) => ctrl ? q22 : ctx.snap(q22);
         const g2 = align(mm7.slice());
         const out2 = { x: g2[0], y: g2[1], snap: null };
         const hidden22 = appGlobal(() => editorState().hiddenLayers, null);
@@ -115319,7 +115714,7 @@ Press <esc> to cancel all; double-click to finish`;
           let c2 = pickSingleItem(ctx.doc, mm7[0], mm7[1], slop, null, null, o);
           if (ctrl && c2 && !c2.layers.includes(top2)) c2 = null;
           if (!c2) return out2;
-          const s22 = snapToItem(c2, mm7, top2, shift2 ? (q6) => q6 : align);
+          const s22 = snapToItem(c2, mm7, top2, shift2 ? (q22) => q22 : align);
           if (s22.kind === "trackMid") return out2;
           out2.x = s22.x;
           out2.y = s22.y;
@@ -115474,12 +115869,12 @@ Press <esc> to cancel all; double-click to finish`;
         const reserved = new Set(o.shouldNumber && o.numberingStartSpecified ? [] : existing);
         let index = 0;
         return { next() {
-          let num16;
+          let num17;
           do {
-            num16 = arrayItemNumber(o, index);
+            num17 = arrayItemNumber(o, index);
             index++;
-          } while (reserved.has(num16));
-          return num16;
+          } while (reserved.has(num17));
+          return num17;
         } };
       }
       function arrayOrigin(doc2, ids) {
@@ -115516,7 +115911,7 @@ Press <esc> to cancel all; double-click to finish`;
         };
         for (const b of blocks2) {
           if (!b.skip) {
-            const fps = b.fps.slice().sort((p, q6) => strNumCmp42(p.ref, q6.ref) || (p.pos[1] === q6.pos[1] ? p.pos[0] - q6.pos[0] : q6.pos[1] - p.pos[1]));
+            const fps = b.fps.slice().sort((p, q22) => strNumCmp42(p.ref, q22.ref) || (p.pos[1] === q22.pos[1] ? p.pos[0] - q22.pos[0] : q22.pos[1] - p.pos[1]));
             for (const fp of fps) {
               const m = /^(.*?)(\d*)$/.exec(fp.ref);
               const stem3 = m[1];
@@ -115570,7 +115965,7 @@ Press <esc> to cancel all; double-click to finish`;
           out2.ids = roots.map((it) => it.id);
           return out2;
         }
-        const posOf3 = new Map(roots.map((it) => [it.id, anchorOf(it)]));
+        const posOf4 = new Map(roots.map((it) => [it.id, anchorOf(it)]));
         const fpsOf = (it, acc, root32) => {
           if (it.kind === "footprint") acc.push({ fp: it, root: root32 });
           else if (it.kind === "group" || it.kind === "generated") for (const m of groupMembers2(it.node)) {
@@ -115588,7 +115983,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         const blocks2 = [];
         for (let k = 0; k < N22; k++) blocks2.push({ skip: !!o.keepRefs || k === 0, fps: fps.map(({ fp, root: root32 }) => {
-          const rp2 = posOf3.get(root32.id), t = arrayTransform(o, k, rp2), a = anchorOf(fp);
+          const rp2 = posOf4.get(root32.id), t = arrayTransform(o, k, rp2), a = anchorOf(fp);
           let p = [a[0] + t.offset[0], a[1] + t.offset[1]];
           if (t.rot && fp !== root32) {
             const [rx, ry] = rotator2(t.rot)(p[0] - rp2[0] - t.offset[0], p[1] - rp2[1] - t.offset[1]);
@@ -115604,8 +115999,8 @@ Press <esc> to cancel all; double-click to finish`;
           const provider = arrayPadNumberProvider(unchanging, o);
           for (let k = 0; k < N22; k++) for (const it of roots) if (it.kind === "pad" && canHaveNumber(it.node)) padNums.set(k === N22 - 1 ? it.id : `${k}:${it.id}`, provider.next());
         }
-        const setPadNum = (n22, num16) => {
-          if (num16 !== void 0 && n22[0] === "pad") n22[1] = num16;
+        const setPadNum = (n22, num17) => {
+          if (num17 !== void 0 && n22[0] === "pad") n22[1] = num17;
         };
         const setRef = (n22, ref) => {
           if (ref === void 0 || n22[0] !== "footprint") return;
@@ -115616,7 +116011,7 @@ Press <esc> to cancel all; double-click to finish`;
           const r = duplicateChanges(doc2, roots.map((it) => it.id), null, {
             annotations: "keep",
             xform: (n22, root32, src) => {
-              const pos2 = posOf3.get(root32.id);
+              const pos2 = posOf4.get(root32.id);
               arrayApply(n22, arrayTransform(o, k, pos2), pos2);
               if (src && src.kind === "footprint") setRef(n22, refs.get(`${k}:${src.id}`));
               if (src === root32) setPadNum(n22, padNums.get(`${k}:${root32.id}`));
@@ -115626,13 +116021,13 @@ Press <esc> to cancel all; double-click to finish`;
           out2.ids.push(...r.ids);
         }
         if (N22 >= 1) for (const it of roots) {
-          const pos2 = posOf3.get(it.id), t = arrayTransform(o, N22 - 1, pos2);
+          const pos2 = posOf4.get(it.id), t = arrayTransform(o, N22 - 1, pos2);
           const renamed = fpsOf(it, [], it).some(({ fp }) => refs.get(fp.id) !== (fp.ref || ""));
-          const num16 = padNums.get(it.id), renumbered = num16 !== void 0 && num16 !== String(it.node[1] ?? "");
+          const num17 = padNums.get(it.id), renumbered = num17 !== void 0 && num17 !== String(it.node[1] ?? "");
           if (t.offset[0] || t.offset[1] || t.rot || renamed || renumbered) moveRoot(it, (n22, m) => {
             arrayApply(n22, t, pos2);
             if (m.kind === "footprint") setRef(n22, refs.get(m.id));
-            if (m === it) setPadNum(n22, num16);
+            if (m === it) setPadNum(n22, num17);
           });
         }
         out2.ids.push(...roots.map((it) => it.id));
@@ -115849,7 +116244,7 @@ Press <esc> to cancel all; double-click to finish`;
                 if (!selected.has(s2.id) && inScope(s2.it)) selected.add(s2.id);
                 if (!visited.has(s2.id)) {
                   visited.add(s2.id);
-                  for (const q6 of s2.pts) if (pk(q6) !== key3) active.push({ p: q6, layers: /* @__PURE__ */ new Set([s2.layer]) });
+                  for (const q22 of s2.pts) if (pk(q22) !== key3) active.push({ p: q22, layers: /* @__PURE__ */ new Set([s2.layer]) });
                   if (stop !== "segment") expand2 = true;
                 }
               }
@@ -115860,7 +116255,7 @@ Press <esc> to cancel all; double-click to finish`;
                   visited.add(v.id);
                   for (const t of M.tracks.values()) {
                     if (!v.layers.has(t.layer)) continue;
-                    for (const q6 of [t.a, t.b]) if ((q6[0] - v.at[0]) ** 2 + (q6[1] - v.at[1]) ** 2 <= v.r * v.r) active.push({ p: q6, layers: v.layers });
+                    for (const q22 of [t.a, t.b]) if ((q22[0] - v.at[0]) ** 2 + (q22[1] - v.at[1]) ** 2 <= v.r * v.r) active.push({ p: q22, layers: v.layers });
                   }
                   active.push({ p: v.at, layers: v.layers });
                   if (stop !== "segment") expand2 = true;
@@ -116084,7 +116479,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var footprintPadAt = (doc2, id, p) => {
         const it = doc2.items.get(id);
-        return !!it && it.kind === "footprint" && padsOf(it).some((q6) => pk([q6.x, q6.y]) === pk(p));
+        return !!it && it.kind === "footprint" && padsOf(it).some((q22) => pk([q22.x, q22.y]) === pk(p));
       };
       function unconnectedFootprints(doc2, ids, lines) {
         const out2 = /* @__PURE__ */ new Set();
@@ -116241,8 +116636,8 @@ Press <esc> to cancel all; double-click to finish`;
         let conds = conductors(doc2);
         const tracks = () => conds.filter((c) => (c.kind === "segment" || c.kind === "arc") && alive(c));
         const nodeOf = (c) => replace.get(c.id) || c.item.node;
-        const layerOfC = (c) => c.layers.values().next().value;
-        const near4 = (p, q6) => Math.abs(p[0] - q6[0]) < EPS2 && Math.abs(p[1] - q6[1]) < EPS2;
+        const layerOfC2 = (c) => c.layers.values().next().value;
+        const near4 = (p, q22) => Math.abs(p[0] - q22[0]) < EPS2 && Math.abs(p[1] - q22[1]) < EPS2;
         const touchesPt = (p, layer4, self2) => conds.filter(alive).some((c) => c !== self2 && c.layers.has(layer4) && boxesTouch(c.bbox, [p[0], p[1], p[0], p[1]], EPS2) && shapeGap(c.shape, { t: "circle", x: p[0], y: p[1], r: 0 }) <= EPS2);
         for (const c of tracks()) if (c.kind === "segment" && c.length < EPS2 && !keep(c)) {
           remove.add(c.id);
@@ -116267,7 +116662,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (opts2.inPads) {
           for (const c of tracks()) if (c.kind === "segment" && !keep(c)) {
             const [a, b] = c.anchors;
-            const layer4 = layerOfC(c);
+            const layer4 = layerOfC2(c);
             const inside5 = (p) => conds.find((o) => o.kind === "pad" && o.layers.has(layer4) && boxesTouch(o.bbox, [p[0], p[1], p[0], p[1]], 0) && coreDist(o.shape, { t: "circle", x: p[0], y: p[1], r: 0 }) <= shapeOffset(o.shape) + 1e-9);
             const pa = inside5(a), pb = inside5(b);
             if (pa && pb && pa === pb) {
@@ -116283,10 +116678,10 @@ Press <esc> to cancel all; double-click to finish`;
             const segs2 = tracks().filter((c) => c.kind === "segment");
             outer: for (let i = 0; i < segs2.length; i++) for (let j = 0; j < segs2.length; j++) {
               if (i === j) continue;
-              const p = segs2[i], q6 = segs2[j];
-              if (keep(p) || keep(q6)) continue;
-              if (layerOfC(p) !== layerOfC(q6) || p.net && q6.net && p.net !== q6.net) continue;
-              const pn = nodeOf(p), qn = nodeOf(q6);
+              const p = segs2[i], q22 = segs2[j];
+              if (keep(p) || keep(q22)) continue;
+              if (layerOfC2(p) !== layerOfC2(q22) || p.net && q22.net && p.net !== q22.net) continue;
+              const pn = nodeOf(p), qn = nodeOf(q22);
               const a = pt4(pn, "start"), b = pt4(pn, "end"), c = pt4(qn, "start"), d = pt4(qn, "end");
               const dir = [b[0] - a[0], b[1] - a[1]];
               const L = Math.hypot(dir[0], dir[1]);
@@ -116296,8 +116691,8 @@ Press <esc> to cancel all; double-click to finish`;
               if (cross4(c) > EPS2 || cross4(d) > EPS2) continue;
               const tc = along2(c), td = along2(d), lo = Math.min(tc, td), hi = Math.max(tc, td);
               if (lo >= -EPS2 && hi <= L + EPS2 && widthOf3(qn, 0.25) <= widthOf3(pn, 0.25) + 1e-9) {
-                remove.add(q6.id);
-                report22(Math.abs(lo) < EPS2 && Math.abs(hi - L) < EPS2 ? "duplicate_track" : "contained_track", "Remove duplicate track", [q6.id]);
+                remove.add(q22.id);
+                report22(Math.abs(lo) < EPS2 && Math.abs(hi - L) < EPS2 ? "duplicate_track" : "contained_track", "Remove duplicate track", [q22.id]);
                 changed2 = true;
                 break outer;
               }
@@ -116305,13 +116700,13 @@ Press <esc> to cancel all; double-click to finish`;
               const joint = near4(b, c) ? [b, a, d] : near4(b, d) ? [b, a, c] : near4(a, c) ? [a, b, d] : near4(a, d) ? [a, b, c] : null;
               if (!joint) continue;
               if (Math.abs(along2(joint[2]) - along2(joint[1])) <= Math.abs(along2(joint[0]) - along2(joint[1])) + EPS2 && lo > -EPS2 && hi < L + EPS2) continue;
-              if (touchesPt(joint[0], layerOfC(p), p) && conds.filter(alive).some((o) => o !== p && o !== q6 && o.layers.has(layerOfC(p)) && (o.kind !== "segment" ? shapeGap(o.shape, { t: "circle", x: joint[0][0], y: joint[0][1], r: 0 }) <= EPS2 : o.anchors.some((r) => near4(r, joint[0]))))) continue;
+              if (touchesPt(joint[0], layerOfC2(p), p) && conds.filter(alive).some((o) => o !== p && o !== q22 && o.layers.has(layerOfC2(p)) && (o.kind !== "segment" ? shapeGap(o.shape, { t: "circle", x: joint[0][0], y: joint[0][1], r: 0 }) <= EPS2 : o.anchors.some((r) => near4(r, joint[0]))))) continue;
               const merged = clone6(pn);
               K21.kid(merged, "start").splice(1, 2, r66(joint[1][0]), r66(joint[1][1]));
               K21.kid(merged, "end").splice(1, 2, r66(joint[2][0]), r66(joint[2][1]));
               replace.set(p.id, merged);
-              remove.add(q6.id);
-              report22("merge_collinear", "Merge co-linear tracks", [p.id, q6.id]);
+              remove.add(q22.id);
+              report22("merge_collinear", "Merge co-linear tracks", [p.id, q22.id]);
               p.shape = { t: "seg", a: joint[1], b: joint[2], r: p.shape.r };
               p.anchors = [joint[1], joint[2]];
               p.bbox = shapeBBox(p.shape);
@@ -116327,7 +116722,7 @@ Press <esc> to cancel all; double-click to finish`;
             again2 = false;
             if (opts2.dangling) for (const c of tracks()) {
               if (keep(c)) continue;
-              const layer4 = layerOfC(c);
+              const layer4 = layerOfC2(c);
               if (c.anchors.some((p) => !touchesPt(p, layer4, c))) {
                 remove.add(c.id);
                 report22("dangling_track", "Remove track not connected at both ends", [c.id]);
@@ -116485,7 +116880,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const d of drills) if (d.shape === "Round") minDrill = Math.min(minDrill, d.x);
         const ol = boardOutline(doc2);
         const pts = ol.outline;
-        const xs = pts ? pts.map((q6) => q6[0]) : [], ys = pts ? pts.map((q6) => q6[1]) : [];
+        const xs = pts ? pts.map((q22) => q22[0]) : [], ys = pts ? pts.map((q22) => q22[1]) : [];
         return {
           footprints: footprints2,
           pads,
@@ -116522,39 +116917,39 @@ Press <esc> to cancel all; double-click to finish`;
         return true;
       }
       function routeNext(ctx) {
-        const q6 = S6.routeQueue;
-        if (!q6 || S6.route) return false;
+        const q22 = S6.routeQueue;
+        if (!q22 || S6.route) return false;
         for (; ; ) {
-          if (!q6.anchors.length) {
-            if (q6.idx >= q6.items.length) {
+          if (!q22.anchors.length) {
+            if (q22.idx >= q22.items.length) {
               S6.routeQueue = null;
               return false;
             }
-            const id = q6.items[q6.idx++];
+            const id = q22.items[q22.idx++];
             if (!ctx.doc.items.has(id)) continue;
-            q6.anchors = itemRatsnestAnchors(ctx.doc, id);
+            q22.anchors = itemRatsnestAnchors(ctx.doc, id);
             continue;
           }
-          const p = q6.anchors.shift();
+          const p = q22.anchors.shift();
           if (!ratsnest(ctx.doc, netlist(ctx.doc)).some((l) => samePt(l.a, p) || samePt(l.b, p))) continue;
-          if (S6.layer !== q6.layer) setLayer(ctx, q6.layer);
+          if (S6.layer !== q22.layer) setLayer(ctx, q22.layer);
           const hv = hoverPoint(ctx, p, true);
           routeClick(ctx, { x: p[0], y: p[1], snap: hv.snap }, p);
           if (!S6.route) continue;
-          if (q6.mode === "auto") {
+          if (q22.mode === "auto") {
             attemptFinish(ctx);
             if (S6.route) return true;
             continue;
           }
-          if (q6.mode === "otherEnd") continueFromEnd(ctx);
+          if (q22.mode === "otherEnd") continueFromEnd(ctx);
           return true;
         }
       }
       function cancelCurrentItem(ctx) {
-        const q6 = S6.routeQueue;
-        if (!q6 || !S6.route) return false;
+        const q22 = S6.routeQueue;
+        if (!q22 || !S6.route) return false;
         abortRoute(ctx);
-        S6.routeQueue = q6;
+        S6.routeQueue = q22;
         routeNext(ctx);
         return true;
       }
@@ -116573,8 +116968,8 @@ Press <esc> to cancel all; double-click to finish`;
           const l = it.layer || null;
           const out22 = [];
           for (const k of ["start", "end"]) {
-            const q6 = pt4(it.node, k);
-            if (q6) out22.push({ p: q6, layer: l });
+            const q22 = pt4(it.node, k);
+            if (q22) out22.push({ p: q22, layer: l });
           }
           return out22;
         };
@@ -117392,7 +117787,7 @@ Press <esc> to cancel all; double-click to finish`;
           routingDialogs.positionRelative({ ctx, selAnchor: [a[0], a[1]] }, run22);
           return true;
         }
-        const fps = Array.from(ctx.doc.items.values()).filter((it) => it.kind === "footprint" && !ids.includes(it.id)).sort((p, q6) => (p.ref || "").localeCompare(q6.ref || "", void 0, { numeric: true }));
+        const fps = Array.from(ctx.doc.items.values()).filter((it) => it.kind === "footprint" && !ids.includes(it.id)).sort((p, q22) => (p.ref || "").localeCompare(q22.ref || "", void 0, { numeric: true }));
         return openForm({
           title: "Position Relative To Reference Item",
           fields: [
@@ -118224,7 +118619,7 @@ Press <esc> to cancel all; double-click to finish`;
       act2("runDRC", "Design Rules Checker\u2026", "", (ctx) => {
         bind(ctx);
         const s2 = settingsOf2(ctx);
-        S6.markers = drc(ctx.doc, s2, { rules: S6.dru ? S6.dru.rules : null }).concat(S6.dru ? matchedLengthMarkers(ctx.doc, s2, S6.dru.rules).concat(diffPairMarkers(ctx.doc, s2, S6.dru.rules)) : []);
+        S6.markers = drc(ctx.doc, s2, { rules: S6.dru ? S6.dru.rules : null }).concat(S6.dru ? matchedLengthMarkers(ctx.doc, s2, S6.dru.rules).concat(diffPairMarkers(ctx.doc, s2, S6.dru.rules)) : []).concat(cmMarkers(ctx.doc, s2, S6.cmModel).filter((m) => s2.severities[m.code] !== "ignore"));
         ctx.requestRender();
         const errors = S6.markers.filter((m) => m.severity === "error").length, warnings = S6.markers.length - errors;
         openForm({ title: "DRC Control", width: 620, fields: [{ type: "note", value: `${plural3(errors, "error")}, ${plural3(warnings, "warning")} \u2014 click a row to highlight it.` }, { k: "list", type: "table", columns: [{ label: "Severity", width: "70px" }, { label: "Violation", width: "1fr" }], rows: S6.markers.map((m) => [m.severity, m.text]), empty: "No violations found.", onRow: (i) => {
@@ -118407,8 +118802,8 @@ Press <esc> to cancel all; double-click to finish`;
         if (!found.length) return null;
         const net = nl.nets.get(found[0]);
         let b = null;
-        const merge2 = (q6) => {
-          if (q6) b = b ? [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[2]), Math.max(b[3], q6[3])] : [q6[0], q6[1], q6[2], q6[3]];
+        const merge2 = (q22) => {
+          if (q22) b = b ? [Math.min(b[0], q22[0]), Math.min(b[1], q22[1]), Math.max(b[2], q22[2]), Math.max(b[3], q22[3])] : [q22[0], q22[1], q22[2], q22[3]];
         };
         for (const z22 of new Set(net.zones.map((c) => c.item))) merge2(z22.bbox);
         for (const c of [...net.tracks, ...net.vias, ...net.pads]) merge2(c.bbox);
@@ -119422,12 +119817,12 @@ Press <esc> to cancel all; double-click to finish`;
       function segTouchesRect2(a, b, r) {
         let t0 = 0, t1 = 1;
         const dx = b[0] - a[0], dy = b[1] - a[1];
-        for (const [p, q6] of [[-dx, a[0] - r[0]], [dx, r[2] - a[0]], [-dy, a[1] - r[1]], [dy, r[3] - a[1]]]) {
+        for (const [p, q22] of [[-dx, a[0] - r[0]], [dx, r[2] - a[0]], [-dy, a[1] - r[1]], [dy, r[3] - a[1]]]) {
           if (p === 0) {
-            if (q6 < 0) return false;
+            if (q22 < 0) return false;
             continue;
           }
-          const t = q6 / p;
+          const t = q22 / p;
           if (p < 0) {
             if (t > t1) return false;
             if (t > t0) t0 = t;
@@ -119447,8 +119842,8 @@ Press <esc> to cancel all; double-click to finish`;
         return c;
       }
       function segsCross22(a, b, c, d) {
-        const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
-        const on2 = (p, q6, r) => Math.min(p[0], q6[0]) <= r[0] && r[0] <= Math.max(p[0], q6[0]) && Math.min(p[1], q6[1]) <= r[1] && r[1] <= Math.max(p[1], q6[1]);
+        const o = (p, q22, r) => Math.sign((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0]));
+        const on2 = (p, q22, r) => Math.min(p[0], q22[0]) <= r[0] && r[0] <= Math.max(p[0], q22[0]) && Math.min(p[1], q22[1]) <= r[1] && r[1] <= Math.max(p[1], q22[1]);
         const o1 = o(a, b, c), o2 = o(a, b, d), o3 = o(c, d, a), o4 = o(c, d, b);
         if (o1 !== o2 && o3 !== o4) return true;
         return o1 === 0 && on2(a, b, c) || o2 === 0 && on2(a, b, d) || o3 === 0 && on2(c, d, a) || o4 === 0 && on2(c, d, b);
@@ -119517,15 +119912,15 @@ Press <esc> to cancel all; double-click to finish`;
           }
         });
       }
-      function quadInArea(q6, area5) {
+      function quadInArea(q22, area5) {
         if (area5.box) {
           const r = area5.box;
-          if (area5.contained) return q6.every((p) => inBox22(r, p[0], p[1]));
-          const xs = q6.map((p) => p[0]), ys = q6.map((p) => p[1]);
+          if (area5.contained) return q22.every((p) => inBox22(r, p[0], p[1]));
+          const xs = q22.map((p) => p[0]), ys = q22.map((p) => p[1]);
           if (!boxMeets(r, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)])) return false;
-          return q6.some((p) => inBox22(r, p[0], p[1])) || pathHit([[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]], { pts: q6, closed: true }, false, (x, y) => pointInPoly6(q6, x, y));
+          return q22.some((p) => inBox22(r, p[0], p[1])) || pathHit([[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]], { pts: q22, closed: true }, false, (x, y) => pointInPoly6(q22, x, y));
         }
-        return pathHit(area5.poly, { pts: q6, closed: true }, area5.contained, (x, y) => pointInPoly6(q6, x, y));
+        return pathHit(area5.poly, { pts: q22, closed: true }, area5.contained, (x, y) => pointInPoly6(q22, x, y));
       }
       function boxInArea(b, area5) {
         return quadInArea([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], area5);
@@ -119589,11 +119984,11 @@ Press <esc> to cancel all; double-click to finish`;
         const it = doc2.items.get(h3 > 0 ? id.slice(0, h3) : f52 > 0 ? id.slice(0, f52) : id);
         if (!it) return [0, 0];
         if (f52 > 0) {
-          const fb = K21.fieldBoxes(it, null).find((q6) => q6.name === id.slice(f52 + 7));
+          const fb = K21.fieldBoxes(it, null).find((q22) => q22.name === id.slice(f52 + 7));
           if (fb) return [fb.geom.x, fb.geom.y];
         }
         if (h3 > 0) {
-          const g2 = (it.geom || []).find((q6) => q6.padIndex === +id.slice(h3 + 1) && !q6.hole && drawn(q6));
+          const g2 = (it.geom || []).find((q22) => q22.padIndex === +id.slice(h3 + 1) && !q22.hole && drawn(q22));
           if (g2) {
             const b2 = K21.geomBox(g2);
             if (b2) return [(b2[0] + b2[2]) / 2, (b2[1] + b2[3]) / 2];
@@ -119673,8 +120068,8 @@ Press <esc> to cancel all; double-click to finish`;
         for (const id of result) pos2.set(id, positionOf(doc2, id));
         const key3 = (v) => Math.round(v * 1e6);
         return result.map((id, i) => ({ id, i })).sort((a, b) => {
-          const p = pos2.get(a.id), q6 = pos2.get(b.id);
-          return key3(p[1]) - key3(q6[1]) || key3(p[0]) - key3(q6[0]) || a.i - b.i;
+          const p = pos2.get(a.id), q22 = pos2.get(b.id);
+          return key3(p[1]) - key3(q22[1]) || key3(p[0]) - key3(q22[0]) || a.i - b.i;
         }).map((e) => e.id);
       }
       function unescapeKiCad(s2) {
@@ -119737,10 +120132,10 @@ Press <esc> to cancel all; double-click to finish`;
           for (const it of items) {
             if (it.kind !== "footprint") continue;
             const fields = fieldsOf3(it.node);
-            const ref = fields.find((f52) => f52.name === "Reference"), val = fields.find((f52) => f52.name === "Value");
+            const ref = fields.find((f52) => f52.name === "Reference"), val2 = fields.find((f52) => f52.name === "Value");
             let found = false;
             if (on2(o.references) && ref && fieldMatches(ref, o)) found = true;
-            if (!found && on2(o.values) && val && fieldMatches(val, o)) found = true;
+            if (!found && on2(o.values) && val2 && fieldMatches(val2, o)) found = true;
             if (!found && on2(o.texts)) for (const t of K21.kids(it.node, "fp_text")) {
               const k = K21.str(t[1]);
               if (k !== "reference" && k !== "value" && edaMatches(unescapeKiCad(K21.str(t[2])), o)) {
@@ -119978,26 +120373,26 @@ Press <esc> to cancel all; double-click to finish`;
       function uniquePads(fp) {
         const out2 = /* @__PURE__ */ new Map(), dup2 = /* @__PURE__ */ new Set();
         for (const p of K21.kids(fp, "pad")) {
-          const num16 = str92(p[1]);
-          if (dup2.has(num16)) continue;
-          if (out2.has(num16)) {
-            out2.delete(num16);
-            dup2.add(num16);
+          const num17 = str92(p[1]);
+          if (dup2.has(num17)) continue;
+          if (out2.has(num17)) {
+            out2.delete(num17);
+            dup2.add(num17);
             continue;
           }
           const at6 = K21.kid(p, "at");
-          out2.set(num16, [K21.num(at6 && at6[1]), K21.num(at6 && at6[2])]);
+          out2.set(num17, [K21.num(at6 && at6[1]), K21.num(at6 && at6[2])]);
         }
         return out2;
       }
       function footprintShift(existing, aNew) {
         const a = uniquePads(existing), b = uniquePads(aNew);
         const ex = [], nw = [];
-        for (const [num16, p] of a) {
-          const q6 = b.get(num16);
-          if (q6) {
+        for (const [num17, p] of a) {
+          const q22 = b.get(num17);
+          if (q22) {
             ex.push(p);
-            nw.push(q6);
+            nw.push(q22);
           }
         }
         const tr = orthoAlign(ex, nw);
@@ -120881,10 +121276,10 @@ Press <esc> to cancel all; double-click to finish`;
           setLineWidth(dim, st2.line);
           const fmt32 = K21.kid(dim, "format");
           if (fmt32) {
-            const put22 = (k, val) => {
+            const put22 = (k, val2) => {
               const c = K21.kid(fmt32, k);
-              if (c) c[1] = val;
-              else fmt32.push([k, val]);
+              if (c) c[1] = val2;
+              else fmt32.push([k, val2]);
             };
             put22("units", DIM_DEFAULTS.units);
             put22("units_format", DIM_DEFAULTS.unitsFormat);
@@ -121054,20 +121449,20 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var textGraphicsApi = { editTextAndGraphics, fontFlag };
       var str102 = (v) => v === void 0 || v === null ? "" : String(v);
-      var num132 = (v, d) => typeof v === "number" && isFinite(v) ? v : d;
+      var num142 = (v, d) => typeof v === "number" && isFinite(v) ? v : d;
       var yes42 = (n22) => !!n22 && (n22.length < 2 || str102(n22[1]) !== "no");
       var qs2 = (s2) => '"' + s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
       function xyz2(n22, key3, d) {
         const k = n22 ? K21.kid(n22, key3) : null;
         const v = k ? K21.kid(k, "xyz") : null;
-        return v ? [num132(v[1], d), num132(v[2], d), num132(v[3], d)] : [d, d, d];
+        return v ? [num142(v[1], d), num142(v[2], d), num142(v[3], d)] : [d, d, d];
       }
       var isFileModel2 = (c) => isList13(c) && c[0] === "model" && typeof c[1] === "string";
       var isExtruded = (c) => isList13(c) && c[0] === "model" && isList13(c[1]) && c[1][0] === "type" && str102(c[1][1]) === "extruded";
       function readModels(fp) {
         return fp.filter(isFileModel2).map((m) => {
           const hide = K21.kid(m, "hide"), op = K21.kid(m, "opacity");
-          return { file: str102(m[1]), show: !(hide ? yes42(hide) : m.includes("hide")), opacity: op ? num132(op[1], 1) : 1, offset: xyz2(m, "offset", 0), scale: xyz2(m, "scale", 1), rotate: xyz2(m, "rotate", 0) };
+          return { file: str102(m[1]), show: !(hide ? yes42(hide) : m.includes("hide")), opacity: op ? num142(op[1], 1) : 1, offset: xyz2(m, "offset", 0), scale: xyz2(m, "scale", 1), rotate: xyz2(m, "rotate", 0) };
         });
       }
       function readExtruded(fp) {
@@ -121076,11 +121471,11 @@ Press <esc> to cancel all; double-click to finish`;
         const c = K21.kid(m, "color"), l = K21.kid(m, "layer"), mat = str102((K21.kid(m, "material") || [])[1]);
         return {
           show: !yes42(K21.kid(m, "hide")),
-          height: num132((K21.kid(m, "overall_height") || [])[1], 0),
-          standoff: num132((K21.kid(m, "body_pcb_gap") || [])[1], 0),
+          height: num142((K21.kid(m, "overall_height") || [])[1], 0),
+          standoff: num142((K21.kid(m, "body_pcb_gap") || [])[1], 0),
           layer: l ? str102(l[1]) : "auto",
           material: mat === "matte" || mat === "metal" || mat === "copper" ? mat : "plastic",
-          color: c && typeof c[1] === "number" ? [num132(c[1], 0), num132(c[2], 0), num132(c[3], 0), num132(c[4], 1)] : null,
+          color: c && typeof c[1] === "number" ? [num142(c[1], 0), num142(c[2], 0), num142(c[3], 0), num142(c[4], 1)] : null,
           uuid: str102((K21.kid(m, "uuid") || [])[1]) || void 0,
           offset: xyz2(m, "offset", 0),
           scale: xyz2(m, "scale", 1),
@@ -121182,7 +121577,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       var fpModelsApi = { readModels, readExtruded, writeModels, modelText, extrudedText, embeddedFileNames: embeddedFileNames3, keepEmbeddedFiles, addEmbeddedFiles };
       var str112 = (v) => v === void 0 || v === null ? "" : String(v);
-      var num142 = (v, d = 0) => typeof v === "number" ? v : v !== void 0 && v !== null && v !== "" && isFinite(Number(v)) ? Number(v) : d;
+      var num15 = (v, d = 0) => typeof v === "number" ? v : v !== void 0 && v !== null && v !== "" && isFinite(Number(v)) ? Number(v) : d;
       var yes52 = (n22) => !!n22 && (n22.length < 2 || str112(n22[1]) !== "no");
       var TEXT_MIN_SIZE_MM = 1e-3;
       var TEXT_MAX_SIZE_MM = 250;
@@ -121220,15 +121615,15 @@ Press <esc> to cancel all; double-click to finish`;
           name: fieldName32(p),
           value: str112(p[2]),
           show: !hidden22,
-          w: num142(sz && sz[2], 1),
-          h: num142(sz && sz[1], 1),
-          thick: num142(th && th[1], 0.15),
+          w: num15(sz && sz[2], 1),
+          h: num15(sz && sz[1], 1),
+          thick: num15(th && th[1], 0.15),
           italic,
           layer: str112((K21.kid(p, "layer") || [])[1]) || "F.Fab",
-          rot: num142(at6[3], 0),
+          rot: num15(at6[3], 0),
           unconstrained: unl,
-          x: num142(at6[1]),
-          y: num142(at6[2])
+          x: num15(at6[1]),
+          y: num15(at6[2])
         };
       }
       var readModels2 = (h3) => readModels(h3);
@@ -121241,7 +121636,7 @@ Press <esc> to cancel all; double-click to finish`;
         const attrs2 = (one2("attr") || []).slice(1).map(str112);
         const opt = (key3) => {
           const k = one2(key3);
-          return k ? num142(k[1], NaN) : NaN;
+          return k ? num15(k[1], NaN) : NaN;
         };
         const zc = one2("zone_connect");
         const stack2 = one2("stackup");
@@ -121400,7 +121795,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       var optNum22 = (h3, key3, v) => {
         const cur2 = K21.kid(h3, key3);
         if (isFinite(v)) {
-          if (!cur2 || num142(cur2[1], NaN) !== r66(v)) setHeader(h3, key3, [r66(v)]);
+          if (!cur2 || num15(cur2[1], NaN) !== r66(v)) setHeader(h3, key3, [r66(v)]);
         } else if (cur2) setHeader(h3, key3, null);
       };
       function newFieldNode(r) {
@@ -121643,8 +122038,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         return i < 0 ? ["", id] : [id.slice(0, i), id.slice(i + 1)];
       };
       function referenceMatches(ref, lib, name) {
-        const [rl2, rn] = splitId2(ref);
-        if (!rn || rn.toLowerCase() !== name.toLowerCase()) return false;
+        const [rl2, rn2] = splitId2(ref);
+        if (!rn2 || rn2.toLowerCase() !== name.toLowerCase()) return false;
         return !rl2 || !lib || rl2.toLowerCase() === lib.toLowerCase();
       }
       function filterMatches2(filter, lib, name) {
@@ -121668,8 +122063,8 @@ Please remove the objects that use these layers first.`, page: 1 };
             if (!Array.isArray(c)) continue;
             if (c[0] === "pin") {
               if (body === 0 || body === 1) {
-                const num16 = K21.kid(c, "number");
-                n22 += stackedPinCount(num16 ? str13(num16[1]) : "");
+                const num17 = K21.kid(c, "number");
+                n22 += stackedPinCount(num17 ? str13(num17[1]) : "");
               }
             } else if (c[0] === "symbol") {
               const m = /_(\d+)_(\d+)$/.exec(str13(c[1]));
@@ -121680,11 +122075,11 @@ Please remove the objects that use these layers first.`, page: 1 };
         walk2(s2, 0);
         return n22;
       }
-      function footprintUsers(libs2, q6) {
-        const wantFilter = q6.filters !== false, wantField = q6.field !== false, wantMap = q6.pinMaps !== false, max = q6.max === void 0 ? MAX_USER_RESULTS : q6.max;
+      function footprintUsers(libs2, q22) {
+        const wantFilter = q22.filters !== false, wantField = q22.field !== false, wantMap = q22.pinMaps !== false, max = q22.max === void 0 ? MAX_USER_RESULTS : q22.max;
         const out2 = [];
         let limited = false;
-        if (!q6.name || !wantFilter && !wantField && !wantMap) return { matches: out2, limited };
+        if (!q22.name || !wantFilter && !wantField && !wantMap) return { matches: out2, limited };
         for (const lib of libs2) {
           const syms = K21.kids(lib.tree, "symbol");
           const byName3 = new Map(syms.map((s2) => [str13(s2[1]), s2]));
@@ -121708,13 +122103,13 @@ Please remove the objects that use these layers first.`, page: 1 };
             const m = { lib: lib.nickname, symbol: str13(s2[1]), pins: 0, derived: !!K21.kid(s2, "extends"), filter: "", field: false, pinMaps: [] };
             let filt = prop3(s2, "ki_fp_filters");
             for (let p = parentOf22(s2), i = 0; !filt && p && i < 16; p = parentOf22(p), i++) filt = prop3(p, "ki_fp_filters");
-            for (const f52 of filt.split(/\s+/)) if (f52 && filterMatches2(f52, q6.lib, q6.name)) {
+            for (const f52 of filt.split(/\s+/)) if (f52 && filterMatches2(f52, q22.lib, q22.name)) {
               m.filter = f52;
               break;
             }
             const fpText = effFootprint(s2);
-            if (fpText && referenceMatches(fpText, q6.lib, q6.name)) m.field = true;
-            for (const a of effAssoc(s2)) if (referenceMatches(str13(a[1]), q6.lib, q6.name)) {
+            if (fpText && referenceMatches(fpText, q22.lib, q22.name)) m.field = true;
+            for (const a of effAssoc(s2)) if (referenceMatches(str13(a[1]), q22.lib, q22.name)) {
               const mp = K21.kid(a, "map");
               m.pinMaps.push(mp ? str13(mp[1]) : "");
             }
@@ -121951,8 +122346,8 @@ Please remove the objects that use these layers first.`, page: 1 };
           case "arc":
             return equivalent(P5(a.node, "mid"), P5(b.node, "mid")) && equivalent(startOf(a), startOf(b)) && equivalent(endOf(a), endOf(b));
           case "curve": {
-            const p = ptsOf32(a.node), q6 = ptsOf32(b.node);
-            return p.length === 4 && q6.length === 4 && p.every((x, i) => equivalent(x, q6[i]));
+            const p = ptsOf32(a.node), q22 = ptsOf32(b.node);
+            return p.length === 4 && q22.length === 4 && p.every((x, i) => equivalent(x, q22[i]));
           }
           case "ellipse":
           case "ellipse_arc": {
@@ -122013,7 +122408,7 @@ Please remove the objects that use these layers first.`, page: 1 };
             const dirOf3 = (x, y) => n180(Math.atan2(y, x) * 180 / Math.PI);
             const angle = Math.abs(n180(dirOf3(-ux, -uy) - dirOf3(-vx, -vy))) * Math.PI / 180;
             const segsCross32 = () => {
-              const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
+              const o = (p, q22, r) => Math.sign((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0]));
               return o(pa[0], pa[1], pb[0]) * o(pa[0], pa[1], pb[1]) <= 0 && o(pb[0], pb[1], pa[0]) * o(pb[0], pb[1], pa[1]) <= 0;
             };
             let ok2 = false;
@@ -122727,8 +123122,8 @@ Please remove the objects that use these layers first.`, page: 1 };
       var MIN_PRECISION_IU2 = 4;
       var B = (v) => BigInt(Math.round(v));
       function rescale2(n22, v, d) {
-        const num16 = n22 * v, half2 = d / 2n;
-        return num16 < 0n !== d < 0n ? (num16 - half2) / d : (num16 + half2) / d;
+        const num17 = n22 * v, half2 = d / 2n;
+        return num17 < 0n !== d < 0n ? (num17 - half2) / d : (num17 + half2) / d;
       }
       var same3 = (a, b) => a[0] === b[0] && a[1] === b[1];
       var sub5 = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -122815,16 +123210,16 @@ Please remove the objects that use these layers first.`, page: 1 };
       }
       function approxCollinear3(a0, a1, b0, b1, thr = 1) {
         let A0 = a0, A1 = a1, B032 = b0, B1 = b1;
-        const l2 = (p2, q22) => {
-          const x = B(q22[0] - p2[0]), y = B(q22[1] - p2[1]);
+        const l2 = (p2, q32) => {
+          const x = B(q32[0] - p2[0]), y = B(q32[1] - p2[1]);
           return x * x + y * y;
         };
         if (l2(A0, A1) < l2(B032, B1)) {
           [A0, A1, B032, B1] = [B032, B1, A0, A1];
         }
-        const p = B(A0[1] - A1[1]), q6 = B(A1[0] - A0[0]), r = -p * B(A0[0]) - q6 * B(A0[1]), l = p * p + q6 * q6;
+        const p = B(A0[1] - A1[1]), q22 = B(A1[0] - A0[0]), r = -p * B(A0[0]) - q22 * B(A0[1]), l = p * p + q22 * q22;
         if (l === 0n) return false;
-        const det1 = p * B(B032[0]) + q6 * B(B032[1]) + r, det2 = p * B(B1[0]) + q6 * B(B1[1]) + r;
+        const det1 = p * B(B032[0]) + q22 * B(B032[1]) + r, det2 = p * B(B1[0]) + q22 * B(B1[1]) + r;
         const d1 = rescale2(det1, det1, l), d22 = rescale2(det2, det2, l), t = B(thr) * B(thr);
         return (d1 < 0n ? -d1 : d1) <= t && (d22 < 0n ? -d22 : d22) <= t;
       }
@@ -122972,9 +123367,9 @@ Please remove the objects that use these layers first.`, page: 1 };
         return true;
       }
       function extendPair(A, B3) {
-        const r = sub6(A.b, A.a), q6 = sub6(B3.b, B3.a), den = r[0] * q6[1] - r[1] * q6[0];
+        const r = sub6(A.b, A.a), q22 = sub6(B3.b, B3.a), den = r[0] * q22[1] - r[1] * q22[0];
         if (Math.abs(den) < 1e-12) return null;
-        const w = sub6(B3.a, A.a), t = (w[0] * q6[1] - w[1] * q6[0]) / den, u = (w[0] * r[1] - w[1] * r[0]) / den;
+        const w = sub6(B3.a, A.a), t = (w[0] * q22[1] - w[1] * q22[0]) / den, u = (w[0] * r[1] - w[1] * r[0]) / den;
         if (t >= -EPS4 && t <= 1 + EPS4 && u >= -EPS4 && u <= 1 + EPS4) return null;
         const X22 = [A.a[0] + r[0] * t, A.a[1] + r[1] * t];
         const extend = (L, k) => {
@@ -122997,8 +123392,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         const r = computeDogbone(a0, a1, b0, b1, Math.round(radius * 1e6), addSlots);
         if (!r) return false;
         if (r.smallMouth) narrow.on = true;
-        const slot22 = (p, q6) => {
-          if (p[0] !== q6[0] || p[1] !== q6[1]) out2.push(lineOf(mm7(p), mm7(q6), A.like));
+        const slot22 = (p, q22) => {
+          if (p[0] !== q22[0] || p[1] !== q22[1]) out2.push(lineOf(mm7(p), mm7(q22), A.like));
         };
         if (r.segA) slot22(r.arc.start, r.segA[1]);
         if (r.segB) slot22(r.arc.end, r.segB[1]);
@@ -123106,9 +123501,9 @@ Please remove the objects that use these layers first.`, page: 1 };
             nx = b[0];
             ny = b[1];
           } else if (t >= 0n) {
-            const rescale3 = (num16) => {
-              const neg = num16 < 0n, q6 = ((neg ? -num16 : num16) * 2n + l2) / (2n * l2);
-              return Number(neg ? -q6 : q6);
+            const rescale3 = (num17) => {
+              const neg = num17 < 0n, q22 = ((neg ? -num17 : num17) * 2n + l2) / (2n * l2);
+              return Number(neg ? -q22 : q22);
             };
             nx = a[0] + rescale3(t * dx);
             ny = a[1] + rescale3(t * dy);
@@ -123163,21 +123558,21 @@ Please remove the objects that use these layers first.`, page: 1 };
                 fixed2.push(false);
                 owner.push([c]);
               } else if (c[0] === "arc") {
-                const q6 = ["start", "mid", "end"].map((k) => pt4(c, k));
-                if (q6.some((v) => !v)) return;
+                const q22 = ["start", "mid", "end"].map((k) => pt4(c, k));
+                if (q22.some((v) => !v)) return;
                 const last3 = pts.length ? pts[pts.length - 1] : null;
-                if (last3 && same4(last3, q6[0])) {
+                if (last3 && same4(last3, q22[0])) {
                   fixed2[pts.length - 1] = true;
                   owner[pts.length - 1].push(c);
                 } else {
-                  pts.push(q6[0]);
+                  pts.push(q22[0]);
                   fixed2.push(true);
                   owner.push([c]);
                 }
-                pts.push(q6[1]);
+                pts.push(q22[1]);
                 fixed2.push(true);
                 owner.push([]);
-                pts.push(q6[2]);
+                pts.push(q22[2]);
                 fixed2.push(true);
                 owner.push([]);
               }
@@ -123254,9 +123649,9 @@ Please remove the objects that use these layers first.`, page: 1 };
           r = run22(order.slice().sort((a, b) => area5(b) - area5(a)));
         }
         const changes = r.gone.map((it) => removedChange(it)), select2 = [];
-        if (r.donor) for (const p of fracture2(r.work.map((c) => c.map((q6) => [q6.x, q6.y])))) {
+        if (r.donor) for (const p of fracture2(r.work.map((c) => c.map((q22) => [q22.x, q22.y])))) {
           if (p.length < 3) continue;
-          const n22 = ["gr_poly", ["pts", ...p.map((q6) => ["xy", r66(q6[0]), r66(q6[1])])], strokeOf22(r.donor), clone6(K21.kid(r.donor, "fill") || ["fill", "no"]), ["layer", layerOf2(r.donor)], ["uuid", K21.newUuid()]];
+          const n22 = ["gr_poly", ["pts", ...p.map((q22) => ["xy", r66(q22[0]), r66(q22[1])])], strokeOf22(r.donor), clone6(K21.kid(r.donor, "fill") || ["fill", "no"]), ["layer", layerOf2(r.donor)], ["uuid", K21.newUuid()]];
           const c = addedChange(doc2, n22);
           changes.push(c);
           select2.push(c.id);
@@ -123404,9 +123799,9 @@ Please remove the objects that use these layers first.`, page: 1 };
       };
       var padNumber22 = (n22) => K21.str(n22[1]);
       var refOf3 = (fp) => {
-        const p = K21.kids(fp.node, "property").find((q6) => K21.str(q6[1]) === "Reference");
+        const p = K21.kids(fp.node, "property").find((q22) => K21.str(q22[1]) === "Reference");
         if (p) return K21.str(p[2]);
-        const t = K21.kids(fp.node, "fp_text").find((q6) => K21.str(q6[1]) === "reference");
+        const t = K21.kids(fp.node, "fp_text").find((q22) => K21.str(q22[1]) === "reference");
         return t ? K21.str(t[2]) : "";
       };
       function netRefOf2(doc2, id) {
@@ -123480,8 +123875,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         if (!fp || units22.length < 2) return { error: GATE_ERROR };
         const hit5 = units22.map(() => false), order = [];
         for (const key3 of padKeys) {
-          const num16 = padNumber22(padOf(doc2, key3).node);
-          const i = units22.findIndex((u) => u.pins.includes(num16));
+          const num17 = padNumber22(padOf(doc2, key3).node);
+          const i = units22.findIndex((u) => u.pins.includes(num17));
           if (i >= 0) {
             if (!hit5[i]) order.push(i);
             hit5[i] = true;
@@ -123701,7 +124096,7 @@ Please remove the objects that use these layers first.`, page: 1 };
             if (w && isFinite(K21.num(w[1]))) width = K21.num(w[1]);
           }
           const tail = () => [strokeNode(width), ["fill", "no"], ["layer", layer4]];
-          const addPolyChain = (pts) => emit2(["gr_poly", ["pts", ...pts.map((q6) => ["xy", r66(q6[0]), r66(q6[1])])], ...tail()]);
+          const addPolyChain = (pts) => emit2(["gr_poly", ["pts", ...pts.map((q22) => ["xy", r66(q22[0]), r66(q22[1])])], ...tail()]);
           const addSegs = (segs2) => {
             if (!segs2.some((s2) => s2.kind === "arc")) {
               addPolyChain(segs2.map((s2) => s2.a));
@@ -123716,8 +124111,8 @@ Please remove the objects that use these layers first.`, page: 1 };
             }
           };
           const addRect = (r) => {
-            const q6 = p.gridRounding ? rectRoundedToGridOutwards(r, p.gridRounding) : r;
-            emit2(["gr_rect", ["start", r66(q6[0]), r66(q6[1])], ["end", r66(q6[2]), r66(q6[3])], ...tail()]);
+            const q22 = p.gridRounding ? rectRoundedToGridOutwards(r, p.gridRounding) : r;
+            emit2(["gr_rect", ["start", r66(q22[0]), r66(q22[1])], ["end", r66(q22[2]), r66(q22[3])], ...tail()]);
           };
           const addCircleOrRect = (c, r) => {
             if (p.roundCorners) emit2(["gr_circle", ["center", r66(c[0]), r66(c[1])], ["end", r66(c[0] + r), r66(c[1])], ...tail()]);
@@ -123745,7 +124140,7 @@ Please remove the objects that use these layers first.`, page: 1 };
                 if (shape22 === "roundrect") radius += L.rratio * Math.min(sz[0], sz[1]);
                 else if (shape22 === "oval") radius += Math.min(sz[0], sz[1]) / 2;
                 radius = p.roundCorners ? Math.max(radius, 0) : 0;
-                chainOrRect(roundRectChain(x0, y0, x1, y1, Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2)), (q6) => rotAbout(q6, pos2, rot32));
+                chainOrRect(roundRectChain(x0, y0, x1, y1, Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2)), (q22) => rotAbout(q22, pos2, rot32));
                 ok2++;
               } else if (shape22 === "circle") {
                 const r = sz[0] / 2 + p.outset;
@@ -123767,7 +124162,7 @@ Please remove the objects that use these layers first.`, page: 1 };
               let corner = cr ? K21.num(cr[1]) || 0 : 0;
               if (p.roundCorners) corner = Math.max(corner + p.outset, 0);
               if (p.gridRounding) r = rectRoundedToGridOutwards(r, p.gridRounding);
-              if (corner > 0) chainOrRect(roundRectChain(r[0], r[1], r[2], r[3], Math.min(corner, (r[2] - r[0]) / 2, (r[3] - r[1]) / 2)), (q6) => q6);
+              if (corner > 0) chainOrRect(roundRectChain(r[0], r[1], r[2], r[3], Math.min(corner, (r[2] - r[0]) / 2, (r[3] - r[1]) / 2)), (q22) => q22);
               else emit2(["gr_rect", ["start", r66(r[0]), r66(r[1])], ["end", r66(r[2]), r66(r[3])], ...tail()]);
               ok2++;
             }
@@ -124556,18 +124951,18 @@ ${i + 1} ${f52.ref || "unannotated footprint"} at ${coord(f52.x, f52.y)} (rounde
               if (add5 && !present) p = prefix + p;
               if (remove && present) p = p.slice(prefix.length);
               const info = prefixInfo(p, start);
-              let num16 = info.last + 1;
+              let num17 = info.last + 1;
               const suffixes = groupSuffixes.get(f52.id) || [f52.suffix];
               const clashes = (b) => suffixes.some((sfx) => (sfx ? takenRefs : suffixedRefs).has(b + sfx));
-              while (info.unavailable.has(num16) || clashes(info.prefix + num16)) num16++;
-              const base22 = info.prefix + num16;
+              while (info.unavailable.has(num17) || clashes(info.prefix + num17)) num17++;
+              const base22 = info.prefix + num17;
               for (const sfx of suffixes) {
                 takenRefs.add(base22 + sfx);
                 if (sfx) suffixedRefs.add(base22 + sfx);
               }
               newBases.set(f52.id, base22);
               c.to = base22 + f52.suffix;
-              info.last = num16;
+              info.last = num17;
             }
             changes.push(c);
           }
@@ -124649,15 +125044,15 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
       };
       var cross3 = (a, b, c, d) => {
-        const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
+        const o = (p, q22, r) => Math.sign((q22[0] - p[0]) * (r[1] - p[1]) - (q22[1] - p[1]) * (r[0] - p[0]));
         return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
       };
-      function polyGap(p, q6) {
+      function polyGap(p, q22) {
         let d = Infinity, at6 = p[0] || [0, 0], crosses22 = false;
         for (let i = 0; i < p.length; i++) {
           const a = p[i], b = p[(i + 1) % p.length];
-          for (let j = 0; j < q6.length; j++) {
-            const c = q6[j], e = q6[(j + 1) % q6.length];
+          for (let j = 0; j < q22.length; j++) {
+            const c = q22[j], e = q22[(j + 1) % q22.length];
             if (!crosses22 && cross3(a, b, c, e)) crosses22 = true;
             for (const [s0, s1, pt32] of [[a, b, c], [c, e, a]]) {
               const v = segDist5(s0, s1, pt32);
@@ -124856,6 +125251,233 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         }
         return out2;
       }
+      function runsOf(doc2, net) {
+        const NT = netTable(doc2);
+        const key3 = NT.key({ name: net, code: 0 });
+        const out2 = [];
+        for (const it of doc2.items.values()) {
+          if (it.kind !== "segment") continue;
+          if (NT.key(netOf3(it.node)) !== key3) continue;
+          const a = pt4(it.node, "start"), b = pt4(it.node, "end");
+          if (!a || !b) continue;
+          const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (len3 < 0.5) continue;
+          if (tuningPatternOf(doc2, it.id)) continue;
+          out2.push({ item: it, len: len3, a, b });
+        }
+        return out2.sort((x, y) => y.len - x.len);
+      }
+      var TOOL = { single: "tunesingle", diffpair: "tunediff", skew: "tuneskew" };
+      function tryRun(ctx, mode2, run22, side, goal, st0, commit, span = [0, 1]) {
+        const was = S6.modTool;
+        S6.modTool = TOOL[mode2];
+        try {
+          const u = [(run22.b[0] - run22.a[0]) / run22.len, (run22.b[1] - run22.a[1]) / run22.len], n22 = [-u[1] * side, u[0] * side];
+          const inset = Math.min(1, run22.len * 0.08);
+          const d0 = run22.len * span[0] + inset, d1 = run22.len * span[1] - inset;
+          if (d1 - d0 < 1) return null;
+          const A = [run22.a[0] + u[0] * d0, run22.a[1] + u[1] * d0], B3 = [run22.a[0] + u[0] * d1, run22.a[1] + u[1] * d1];
+          S6.tune.pattern = null;
+          tuneBegin(ctx, run22.item, A);
+          const T = S6.tune.pattern;
+          if (!T) return null;
+          const st2 = T.st;
+          st2.overrideCustomRules = true;
+          st2.isTimeDomain = false;
+          st2.singleSided = false;
+          if (st0.maxAmp) st2.maxAmp = Math.round(st0.maxAmp * TUNE_IU);
+          if (st0.minAmp) st2.minAmp = Math.round(st0.minAmp * TUNE_IU);
+          if (st0.spacing) st2.spacing = Math.round(st0.spacing * TUNE_IU);
+          setTargetSignalLength(st2, LENGTH_UNCONSTRAINED);
+          const g2 = goal(T.coupled != null ? (T.lastLength ?? T.lineLength) - T.coupled : T.lineLength);
+          if (mode2 === "skew") {
+            setTargetSkew(st2, Math.round(g2.opt * TUNE_IU));
+            st2.skew.min = Math.round(g2.min * TUNE_IU);
+            st2.skew.max = Math.round(g2.max * TUNE_IU);
+            setTargetSkewDelay(st2, 0);
+          } else {
+            setTargetLength(st2, Math.round(g2.opt * TUNE_IU));
+            st2.target.min = Math.round(g2.min * TUNE_IU);
+            st2.target.max = Math.round(g2.max * TUNE_IU);
+          }
+          T.hasRuleTarget = true;
+          const amp = st2.maxAmp / TUNE_IU;
+          T.cursor = [B3[0] + n22[0] * amp, B3[1] + n22[1] * amp];
+          const before = T.coupled != null ? T.lineLength - T.coupled : T.lineLength;
+          tuneUpdate(ctx);
+          const res = T.res;
+          if (!res || !res.hasMeanders) {
+            S6.tune.pattern = null;
+            return { gain: 0, tuned: false, committed: false };
+          }
+          const now2 = res.length / TUNE_IU - (T.coupled != null ? T.coupled : 0);
+          const out2 = { gain: now2 - before, tuned: res.status === TUNED, committed: false };
+          if (commit) {
+            tuneFinish(ctx);
+            out2.committed = true;
+          } else S6.tune.pattern = null;
+          return out2;
+        } finally {
+          S6.modTool = was;
+          if (!commit) S6.tune.pattern = null;
+        }
+      }
+      function lengthen(ctx, mode2, net, add5, lo, hi, st0, span) {
+        let left = add5, patterns = 0;
+        const ov = { maxAmp: st0.maxAmplitude, minAmp: st0.minAmplitude, spacing: st0.spacing };
+        for (let round = 0; round < 6 && left > lo * 0.5 && left > 0.01; round++) {
+          const runs22 = runsOf(ctx.doc, net).slice(0, 8);
+          if (!runs22.length) break;
+          let best = null;
+          for (const run22 of runs22) {
+            for (const side of [1, -1]) {
+              const want22 = left;
+              const r46 = tryRun(ctx, mode2, run22, side, (L) => ({ min: L + want22 - lo, opt: L + want22, max: L + want22 + hi }), ov, false, span);
+              if (!r46 || r46.gain <= 1e-3) continue;
+              if (!best || r46.tuned && !best.tuned || r46.tuned === best.tuned && r46.gain > best.gain) best = { run: run22, side, gain: r46.gain, tuned: r46.tuned };
+              if (r46.tuned) break;
+            }
+            if (best && best.tuned) break;
+          }
+          if (!best) break;
+          const want2 = left;
+          const r = tryRun(ctx, mode2, best.run, best.side, (L) => ({ min: L + want2 - lo, opt: L + want2, max: L + want2 + hi }), ov, true, span);
+          if (!r || !r.committed) break;
+          patterns++;
+          left -= r.gain;
+          if (r.tuned) break;
+        }
+        return { gain: add5 - left, patterns };
+      }
+      function phaseTune(ctx, shorter, tol, st0, span) {
+        const ov = { maxAmp: st0.maxAmplitude, minAmp: st0.minAmplitude, spacing: st0.spacing };
+        let patterns = 0;
+        for (let round = 0; round < 3; round++) {
+          const runs22 = runsOf(ctx.doc, shorter).slice(0, 8);
+          let done = false, any = false;
+          for (const run22 of runs22) {
+            for (const side of [1, -1]) {
+              const r = tryRun(ctx, "skew", run22, side, () => ({ min: -tol * 0.9, opt: 0, max: tol * 0.9 }), ov, false, span);
+              if (!r || r.gain <= 1e-3) continue;
+              const c = tryRun(ctx, "skew", run22, side, () => ({ min: -tol * 0.9, opt: 0, max: tol * 0.9 }), ov, true, span);
+              if (c && c.committed) {
+                patterns++;
+                any = true;
+                done = c.tuned;
+              }
+              break;
+            }
+            if (any) break;
+          }
+          if (done || !any) break;
+        }
+        return patterns;
+      }
+      function tuneGroup(ctx, groupName, model2, opts2 = {}) {
+        const m = pruneModel(model2 || readModel(ctx.customRules || null));
+        const g2 = m.groups.find((x) => x.name === groupName);
+        if (!g2) throw new Error(`No match group named "${groupName}"`);
+        const s2 = settingsOf2(ctx);
+        let commits = 0;
+        const base22 = ctx;
+        const wctx = Object.create(base22);
+        wctx.commit = (changes, _label, o) => {
+          base22.commit(changes, "Tune Match Group", Object.assign({}, o || {}, commits++ ? { amend: true } : {}));
+        };
+        const measure2 = () => {
+          const ld = ldContext(ctx.doc, s2);
+          return { ld, st: groupStatus(ctx.doc, ld, m, g2, measureNets(ld)) };
+        };
+        const first2 = measure2().st;
+        const tol = g2.tolerance, ps2 = g2.unit === "ps";
+        let patterns = 0;
+        const pairPhase = /* @__PURE__ */ new Map();
+        for (const o of m.objects) if (o.kind === "pair" && typeof o.phase === "number") pairPhase.set(o.name, o.phase);
+        const phased = /* @__PURE__ */ new Set();
+        const passes = Math.max(1, Math.min(4, opts2.passes ?? 3));
+        for (let pass = 0; pass < passes; pass++) {
+          const { ld } = measure2();
+          let work2 = false;
+          for (const x of g2.members) if (x.kind === "pair") {
+            const { st: now2 } = measure2();
+            const two = now2.entries.filter((y) => y.member.kind === "pair" && y.member.name === x.name);
+            if (two.length !== 2) continue;
+            const ptol = pairPhase.get(x.name) ?? opts2.phase ?? Math.max(0.05, tol * 0.1);
+            const [a, b] = two[0].value <= two[1].value ? [two[0], two[1]] : [two[1], two[0]];
+            if (b.value - a.value <= ptol) continue;
+            const lenTol = ps2 ? (() => {
+              const L = (v) => {
+                const rep = runsOf(ctx.doc, a.net)[0];
+                const gctx = { net: a.net, layer: rep ? layerOf2(rep.item.node) : "F.Cu", width: rep ? widthOf3(rep.item.node, 0.2) : 0.2, coupled: true, gap: 0 };
+                const ld2 = ldContext(ctx.doc, s2);
+                return canCalculateLengthForDelay(ld2, gctx) ? lengthForDelay(ld2, v * IU_PER_PS, gctx) : v;
+              };
+              return L(ptol);
+            })() : ptol;
+            const np = phaseTune(wctx, a.net, lenTol, opts2, [0.62, 1]);
+            patterns += np;
+            if (np) {
+              work2 = true;
+              phased.add(x.name);
+            }
+          }
+          const { st: st2 } = measure2();
+          const target2 = !g2.target || g2.target.kind === "longest" ? Math.max(first2.target, Math.min(st2.target, first2.target + tol * 0.5)) : st2.target;
+          const seenPairs = /* @__PURE__ */ new Set();
+          for (const e of st2.entries) {
+            const short2 = target2 - e.value;
+            if (short2 <= tol * 0.5) continue;
+            const aim = short2 - tol * 0.25, lo = tol * 0.7, hi = Math.max(1e-3, tol * 0.2);
+            const toLen = (v, net2) => {
+              if (!ps2) return v;
+              const rep = runsOf(ctx.doc, net2)[0];
+              const layer4 = rep ? layerOf2(rep.item.node) : "F.Cu", width = rep ? widthOf3(rep.item.node, 0.2) : 0.2;
+              const gctx = { net: net2, layer: layer4, width, coupled: e.member.kind === "pair", gap: 0 };
+              return canCalculateLengthForDelay(ld, gctx) ? lengthForDelay(ld, v * IU_PER_PS, gctx) : 0;
+            };
+            if (e.member.kind === "pair") {
+              if (seenPairs.has(e.member.name)) continue;
+              seenPairs.add(e.member.name);
+              const both = st2.entries.filter((x) => x.member === e.member || x.member.kind === "pair" && x.member.name === e.member.name);
+              const longer = both.reduce((a, b) => b.value > a.value ? b : a);
+              const shortP = target2 - longer.value;
+              if (shortP > tol * 0.5) {
+                const r46 = lengthen(wctx, "diffpair", longer.net, toLen(shortP - tol * 0.25, longer.net), toLen(lo, longer.net), toLen(hi, longer.net), opts2, phased.has(e.member.name) ? [0, 0.6] : void 0);
+                patterns += r46.patterns;
+                if (r46.patterns) work2 = true;
+              }
+              continue;
+            }
+            let net = e.net;
+            if (e.member.kind === "chain") {
+              const ranked = chainMembers(ctx, e.member.name).map((n22) => ({ n: n22, room: runsOf(ctx.doc, n22).reduce((a, r46) => a + r46.len, 0) })).sort((a, b) => b.room - a.room);
+              if (!ranked.length || !ranked[0].room) continue;
+              net = ranked[0].n;
+            }
+            const r = lengthen(wctx, "single", net, toLen(aim, net), toLen(lo, net), toLen(hi, net), opts2);
+            patterns += r.patterns;
+            if (r.patterns) work2 = true;
+          }
+          if (!work2) break;
+        }
+        const end = measure2().st;
+        const lines = end.entries.map((e) => {
+          const was = first2.entries.find((f52) => f52.label === e.label);
+          const over = e.delta > g2.tolerance + 1e-6;
+          return {
+            member: e.member.kind === "pair" ? e.member.name.split("|")[0] : e.member.name,
+            net: e.label,
+            before: was ? was.value : e.value,
+            after: e.value,
+            target: end.target,
+            ok: e.ok,
+            note: e.ok ? void 0 : over ? "longer than the target: meanders cannot shorten it (reroute it shorter, or pick it as the target)" : "not enough free room beside its tracks for the meanders it needs"
+          };
+        });
+        for (const n22 of end.missing) lines.push({ member: n22, net: n22, before: 0, after: 0, target: end.target, ok: false, note: "not on the board or not routed" });
+        return { group: g2.name, unit: g2.unit, target: end.target, targetFrom: end.targetFrom, tolerance: g2.tolerance, lines, patterns, ok: lines.every((l) => l.ok) };
+      }
+      var chainMembers = (ctx, chain2) => chainNets(ctx.doc, chain2);
       var DRCET = { unconnected_items: "UNCONNECTED_ITEMS", shorting_items: "SHORTING_ITEMS", items_not_allowed: "ALLOWED_ITEMS", text_on_edge_cuts: "TEXT_ON_EDGECUTS", clearance: "CLEARANCE", creepage: "CREEPAGE", tracks_crossing: "TRACKS_CROSSING", copper_edge_clearance: "EDGE_CLEARANCE", copper_outside_board: "COPPER_OUTSIDE_BOARD", isolated_copper: "ISOLATED_COPPER", starved_thermal: "STARVED_THERMAL", via_dangling: "DANGLING_VIA", track_dangling: "DANGLING_TRACK", hole_clearance: "HOLE_CLEARANCE", hole_to_hole: "DRILLED_HOLES_TOO_CLOSE", holes_co_located: "DRILLED_HOLES_COLOCATED", connection_width: "CONNECTION_WIDTH", track_width: "TRACK_WIDTH", track_angle: "TRACK_ANGLE", track_segment_length: "TRACK_SEGMENT_LENGTH", annular_width: "ANNULAR_WIDTH", drill_out_of_range: "DRILL_OUT_OF_RANGE", via_diameter: "VIA_DIAMETER", padstack: "PADSTACK", padstack_invalid: "PADSTACK_INVALID", microvia_drill_out_of_range: "MICROVIA_DRILL_OUT_OF_RANGE", malformed_microvia_stack_span: "MALFORMED_MICROVIA_STACK_SPAN", microvia_stack_not_filled: "MICROVIA_STACK_NOT_FILLED", microvia_stack_depth: "MICROVIA_STACK_DEPTH", hole_aspect_ratio: "HOLE_ASPECT_RATIO", microvia_crosses_core: "MICROVIA_CROSSES_CORE", microvia_spans_dielectrics: "MICROVIA_SPANS_DIELECTRICS", courtyards_overlap: "OVERLAPPING_FOOTPRINTS", missing_courtyard: "MISSING_COURTYARD", malformed_courtyard: "MALFORMED_COURTYARD", pth_inside_courtyard: "PTH_IN_COURTYARD", npth_inside_courtyard: "NPTH_IN_COURTYARD", item_on_disabled_layer: "DISABLED_LAYER_ITEM", invalid_outline: "INVALID_OUTLINE", duplicate_footprints: "DUPLICATE_FOOTPRINT", missing_footprint: "MISSING_FOOTPRINT", extra_footprint: "EXTRA_FOOTPRINT", net_conflict: "NET_CONFLICT", footprint_symbol_mismatch: "SCHEMATIC_PARITY", footprint_filters_mismatch: "FOOTPRINT_FILTERS", footprint_symbol_field_mismatch: "SCHEMATIC_FIELDS_PARITY", lib_footprint_issues: "LIB_FOOTPRINT_ISSUES", lib_footprint_mismatch: "LIB_FOOTPRINT_MISMATCH", unresolved_variable: "UNRESOLVED_VARIABLE", assertion_failure: "ASSERTION_FAILURE", generic_warning: "GENERIC_WARNING", generic_error: "GENERIC_ERROR", copper_sliver: "COPPER_SLIVER", solder_mask_bridge: "SOLDERMASK_BRIDGE", silk_over_copper: "SILK_MASK_CLEARANCE", silk_edge_clearance: "SILK_EDGE_CLEARANCE", silk_overlap: "SILK_CLEARANCE", text_height: "TEXT_HEIGHT", text_thickness: "LINE_WIDTH", line_width: "LINE_WIDTH", length_out_of_range: "LENGTH_OUT_OF_RANGE", net_chain_stub_length: "NET_CHAIN_STUB_TOO_LONG", net_chain_return_path: "NET_CHAIN_RETURN_PATH_BREAK", net_chain_tuning_profiles: "NET_CHAIN_TUNING_PROFILES", skew_out_of_range: "SKEW_OUT_OF_RANGE", too_many_vias: "VIA_COUNT_OUT_OF_RANGE", diff_pair_gap_out_of_range: "DIFF_PAIR_GAP_OUT_OF_RANGE", diff_pair_uncoupled_length_too_long: "DIFF_PAIR_UNCOUPLED_LENGTH_TOO_LONG", footprint: "FOOTPRINT", footprint_type_mismatch: "FOOTPRINT_TYPE_MISMATCH", through_hole_pad_without_hole: "PAD_TH_WITH_NO_HOLE", footprint_scaled_with_pads: "FOOTPRINT_SCALED_WITH_PADS", mirrored_text_on_front_layer: "MIRRORED_TEXT_ON_FRONT_LAYER", nonmirrored_text_on_back_layer: "NONMIRRORED_TEXT_ON_BACK_LAYER", missing_tuning_profile: "MISSING_TUNING_PROFILE", tuning_profile_track_geometries: "TUNING_PROFILE_IMPLICIT_RULES", track_on_post_machined_layer: "TRACK_ON_POST_MACHINED_LAYER", track_not_centered_on_via: "TRACK_NOT_CENTERED_ON_VIA" };
       var LAYER_STORED = /* @__PURE__ */ new Set(["copper_sliver", "generic_warning", "generic_error", "unconnected_items", "starved_thermal"]);
       var LEGACY_LAYER_FIELD = /* @__PURE__ */ new Set(["copper_sliver", "generic_warning", "generic_error"]);
@@ -126495,7 +127117,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           if (!text32) return [];
           const was = setDrcUnits(units22);
           try {
-            return ((r) => matchedLengthMarkers(doc2, s2, r).concat(diffPairMarkers(doc2, s2, r)))(parseDru(text32).rules);
+            return ((r) => matchedLengthMarkers(doc2, s2, r).concat(diffPairMarkers(doc2, s2, r)))(parseDru(text32).rules).concat(cmMarkers(doc2, s2, readModel(text32)).filter((m) => s2.severities[m.code] !== "ignore"));
           } finally {
             setDrcUnits(was);
           }
@@ -126970,6 +127592,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         groupProps,
         groupAddMember,
         groupPropsChanges,
+        // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
+        constraintManager: Object.assign({}, constraint_manager_exports, { tuneGroup }),
         localRatsnestPicker: { click: localRatsnestClick, edgeShown: ratsnestEdgeShown, reset: resetLocalRatsnest }
       };
     })();
@@ -150887,8 +151511,8 @@ var init_tables = __esm({
           "-",
           ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]
         ]],
-        ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "-", "routerSettingsDialog"]],
-        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix"]],
+        ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "routerSettingsDialog"]],
+        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager"]],
         ["&Tools", [
           "updatePcbFromSchematic",
           "showEeschema",

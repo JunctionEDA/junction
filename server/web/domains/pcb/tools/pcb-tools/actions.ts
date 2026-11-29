@@ -95,6 +95,7 @@ import { optimizeSelected } from "./optimize-selected";
 import { cycleLayerPairPresets, setSnapMode } from "./snap-pairs";
 import { copyWithReference, interactiveOffset, moveIndividually, moveWithReference, skipMoveItem } from "./ref-move";
 import { addConstraint, addPointConstraint, getAutoConstraints, manageConstraints, removeConstraints, constraintsAlwaysShown, selectionIsConstrained, showConstraints, solveAfterTransform, toggleAutoConstraints } from "./constraint-tool";
+import { cmMarkers } from "./constraint-manager";
 
 // ---------------------------------------------------------------- actions: pcbnew's non-tool commands
 export const VIA_SIZES = [[0.6, 0.3], [0.8, 0.4], [1.0, 0.5], [1.2, 0.6], [1.6, 0.8]];
@@ -1125,7 +1126,7 @@ act("deleteFull", "Delete Full Track", "Shift+Delete", (ctx: PcbCtx) => {
 });
 // inspection
 act("runDRC", "Design Rules Checker…", "", (ctx: PcbCtx) => {
-  bind(ctx); const s = settingsOf(ctx); S.markers = drc(ctx.doc, s, { rules: S.dru ? S.dru.rules : null }).concat(S.dru ? matchedLengthMarkers(ctx.doc, s, S.dru.rules).concat(diffPairMarkers(ctx.doc, s, S.dru.rules)) : []); ctx.requestRender();
+  bind(ctx); const s = settingsOf(ctx); S.markers = drc(ctx.doc, s, { rules: S.dru ? S.dru.rules : null }).concat(S.dru ? matchedLengthMarkers(ctx.doc, s, S.dru.rules).concat(diffPairMarkers(ctx.doc, s, S.dru.rules)) : []).concat(cmMarkers(ctx.doc, s, S.cmModel).filter((m) => s.severities[m.code] !== "ignore")); ctx.requestRender();
   const errors = S.markers.filter((m) => m.severity === "error").length, warnings = S.markers.length - errors;
   openForm({ title: "DRC Control", width: 620, fields: [{ type: "note", value: `${plural(errors, "error")}, ${plural(warnings, "warning")} — click a row to highlight it.` }, { k: "list", type: "table", columns: [{ label: "Severity", width: "70px" }, { label: "Violation", width: "1fr" }], rows: S.markers.map((m) => [m.severity, m.text]), empty: "No violations found.", onRow: (i: number) => { highlightIds(ctx, new Set(S.markers[i].ids)); if (ctx.setSelection && S.markers[i].ids.length) applySelection(ctx, S.markers[i].ids); } }], apply: () => { highlightIds(ctx, null); } });
   return true;

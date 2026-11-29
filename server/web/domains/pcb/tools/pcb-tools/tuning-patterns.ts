@@ -29,6 +29,7 @@ import { applyRuleTarget, chainDelayIU, chainExtras, netRepTrack, placerPathDela
 import { clone, color, pt, r6, widthOf } from "./util";
 import { closestOnSeg } from "./point-editor";
 import { pathHits, routeObstacles, simplifyPts } from "./walkaround";
+import { readModel } from "./constraint-manager";
 
 // ---- tuning patterns on the board (PCB_TUNING_PATTERN as a PCB_GENERATOR: SetProperties, removeToBaseline, Update)
 export const isTuningPattern = (it: KItem | undefined): it is KItem => !!it && it.kind === "generated" && K.str((K.kid(it.node, "type") || [])[1]) === "tuning_pattern";
@@ -369,7 +370,7 @@ export function tuneHiddenIds() { const T = S.tune && S.tune.pattern; return T &
  * an item pair from them (DRC_ENGINE::EvalRules), its values in the user's units for the message panel.
  */
 export function setCustomRules(text: string | null) {
-  const d = text ? parseDru(text) : null; S.dru = d;
+  const d = text ? parseDru(text) : null; S.dru = d; S.cmModel = text ? readModel(text) : null;
   S.ruleConstraint = d && d.rules.length ? (doc, what, a, b) => evalRuleConstraint(d.rules, what, doc, S.settingsCache || S.settings || designSettings(null), a, b, (v) => msgValue(v, sizeUnits())) : null;
   // the router's sizes follow the rules too while the toolbar uses the netclass values (ImportSizes)
   const st = K.pcbSizes && K.pcbSizes.state as { ruleSizes?: unknown } | undefined;
