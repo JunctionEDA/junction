@@ -63,6 +63,9 @@
 #include <undo_redo_container.h>
 #include <view/view.h>
 #include <sch_draw_panel.h>
+#include <sch_file_versions.h>
+#include <page_info.h>
+#include <title_block.h>
 
 #include <reporter.h>
 #include <wx/app.h>
@@ -202,6 +205,79 @@ bool SCH_COLLAB::ParseIntoScreen( const std::string& aText, SCH_SHEET& aSheet, w
 
         return false;
     }
+
+    return true;
+}
+
+
+const char* const SCH_COLLAB::DOC_PROPS_ID = "00000000-0000-0000-0000-0000000d0c00";
+
+
+bool SCH_COLLAB::IsDocPropsChange( const nlohmann::json& aChange )
+{
+    return aChange.is_object() && aChange.contains( "docProps" )
+           && aChange[ "docProps" ].is_object();
+}
+
+
+nlohmann::json SCH_COLLAB::DocPropsOf( SCH_SCREEN* aScreen )
+{
+    STRING_FORMATTER paper;
+    STRING_FORMATTER titleBlock;
+
+    aScreen->GetPageSettings().Format( &paper );
+    aScreen->GetTitleBlock().Format( &titleBlock );
+
+    return { { "paper", paper.GetString() }, { "titleBlock", titleBlock.GetString() } };
+}
+
+
+nlohmann::json SCH_COLLAB::DocPropsChange( const nlohmann::json& aDocProps )
+{
+    return { { "id", DOC_PROPS_ID }, { "kind", "MODIFIED" }, { "typeName", "PAGE_SETTINGS" },
+             { "docProps", aDocProps } };
+}
+
+
+bool SCH_COLLAB::ApplyDocProps( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen,
+                                const nlohmann::json& aDocProps )
+{
+    if( !aScreen || !aDocProps.is_object() )
+        return false;
+
+    const std::string paper = aDocProps.value( "paper", "" );
+    const bool hasTitleBlock = aDocProps.contains( "titleBlock" )
+                               && aDocProps[ "titleBlock" ].is_string();
+
+    if( paper.empty() && !hasTitleBlock )
+        return false;   // the root page number or embedded files: not page settings
+
+    // The file's own parser reads both, from a document holding nothing else.
+    std::string text = "(kicad_sch (version " + std::to_string( SEXPR_SCHEMATIC_FILE_VERSION )
+                       + ") (generator \"eeschema\") " + paper;
+
+    if( hasTitleBlock )
+        text += aDocProps[ "titleBlock" ].get<std::string>();
+
+    text += ")";
+
+    SCH_SHEET   sheet;
+    SCH_SCREEN* parsed = new SCH_SCREEN( &aSchematic );
+    sheet.SetScreen( parsed );
+
+    wxString error;
+
+    if( !ParseIntoScreen( text, sheet, &error ) )
+    {
+        wxLogTrace( traceCollab, wxS( "docProps: parse failed: %s" ), error );
+        return false;
+    }
+
+    if( !paper.empty() )
+        aScreen->SetPageSettings( parsed->GetPageSettings() );
+
+    if( hasTitleBlock )
+        aScreen->SetTitleBlock( parsed->GetTitleBlock() );
 
     return true;
 }
@@ -1459,6 +1535,16 @@ void SCH_COLLAB_SYNC::CaptureUndoRedo( PICKED_ITEMS_LIST* aList )
     if( !aList || m_applyingRemote )
         return;
 
+    // Undoing Page Settings (or a cancelled dialog rolling back): the restored settings.
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        if( aList->GetPickedItemStatus( ii ) == UNDO_REDO::PAGESETTINGS )
+        {
+            if( SCH_SCREEN* screen = dynamic_cast<SCH_SCREEN*>( aList->GetScreenForItem( ii ) ) )
+                SendDocProps( screen );
+        }
+    }
+
     for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
     {
         UNDO_REDO   status = aList->GetPickedItemStatus( ii );
@@ -1493,6 +1579,28 @@ void SCH_COLLAB_SYNC::CaptureUndoRedo( PICKED_ITEMS_LIST* aList )
         }
     }
 
+    flushBatch();
+}
+
+
+void SCH_COLLAB_SYNC::SendDocProps( SCH_SCREEN* aScreen )
+{
+    if( !aScreen || m_applyingRemote )
+        return;
+
+    wxString docId = docIdForScreen( aScreen );
+
+    if( docId.IsEmpty() )
+        return;
+
+    nlohmann::json props = SCH_COLLAB::DocPropsOf( aScreen );
+
+    // A cancelled Page Settings dialog rolls back through undo: nothing to tell anyone.
+    if( m_docProps.count( docId ) && m_docProps[ docId ] == props )
+        return;
+
+    m_docProps[ docId ] = props;
+    m_batch[ docId ].push_back( SCH_COLLAB::DocPropsChange( props ) );
     flushBatch();
 }
 
@@ -1793,8 +1901,16 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
             for( const nlohmann::json& change :
                  opJson.value( "changes", nlohmann::json::array() ) )
             {
-                SCH_COLLAB::ApplyItemChange( m_frame->Schematic(), serverScreen, change, nullptr,
-                                             true );
+                if( SCH_COLLAB::IsDocPropsChange( change ) )
+                {
+                    SCH_COLLAB::ApplyDocProps( m_frame->Schematic(), serverScreen,
+                                               change[ "docProps" ] );
+                }
+                else
+                {
+                    SCH_COLLAB::ApplyItemChange( m_frame->Schematic(), serverScreen, change,
+                                                 nullptr, true );
+                }
             }
         }
     }
@@ -2029,6 +2145,32 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
         }
     }
 
+    // The page settings and title block, by the same rules as an item.
+    {
+        nlohmann::json lp = SCH_COLLAB::DocPropsOf( screen );
+        nlohmann::json rp = SCH_COLLAB::DocPropsOf( serverScreen );
+
+        if( lp != rp )
+        {
+            const bool localChanged = haveBase && !localIsStale
+                                      && lp != SCH_COLLAB::DocPropsOf( baseScreen );
+            const bool remoteChanged = !haveBase || rp != SCH_COLLAB::DocPropsOf( baseScreen );
+
+            if( localChanged && remoteChanged )
+                conflicts++;
+
+            if( localChanged )
+            {
+                toOnline.push_back( SCH_COLLAB::DocPropsChange( lp ) );
+                kept += remoteChanged ? 0 : 1;
+            }
+            else if( remoteChanged )
+            {
+                fromOnline.push_back( SCH_COLLAB::DocPropsChange( rp ) );
+            }
+        }
+    }
+
     const size_t updated = fromOnline.size();
 
     if( !fromOnline.empty() )
@@ -2061,6 +2203,8 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
         refreshBaseAfterMerge( aDocId );
     else
         m_baseRefreshAfterMerge.insert( aDocId );
+
+    m_docProps[ aDocId ] = SCH_COLLAB::DocPropsOf( screen );
 
     if( kept || conflicts )
     {
@@ -2590,6 +2734,34 @@ bool SCH_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
 
     APPLYING_REMOTE_SCOPE applying( m_applyingRemote );
 
+    // Page settings and title block travel as a document-settings change, not as an item.
+    nlohmann::json itemChanges = nlohmann::json::array();
+    bool           pageChanged = false;
+
+    for( const nlohmann::json& change : aOp.changes )
+    {
+        if( SCH_COLLAB::IsDocPropsChange( change ) )
+        {
+            pageChanged |= SCH_COLLAB::ApplyDocProps( m_frame->Schematic(), screen,
+                                                      change[ "docProps" ] );
+        }
+        else
+        {
+            itemChanges.push_back( change );
+        }
+    }
+
+    if( pageChanged )
+    {
+        m_docProps[ aOp.docId ] = SCH_COLLAB::DocPropsOf( screen );
+
+        if( screen == m_frame->GetScreen() )
+            m_frame->HardRedraw();
+    }
+
+    if( itemChanges.empty() )
+        return true;
+
     // Acks and broadcasts share one in-order stream, so any own op acked with a seq above
     // this op's -- and any still unacked -- is provably NEWER than this remote op.  Those
     // are re-asserted over what it touches (see ApplyRemoteOp), oldest first.
@@ -2611,7 +2783,7 @@ bool SCH_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
     // A sheet that is about to be removed may be the one on display, or above it: step
     // out to its parent first.  The removal frees the sheet, and a frame left showing a
     // screen that is no longer in the hierarchy crashes on its next repaint.
-    for( const nlohmann::json& change : aOp.changes )
+    for( const nlohmann::json& change : itemChanges )
     {
         if( !change.is_object() || change.value( "kind", "" ) != "REMOVED" )
             continue;
@@ -2654,7 +2826,7 @@ bool SCH_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
     if( collabTool )
         collabTool->ForgetGhostItems();
 
-    SCH_COLLAB::ApplyRemoteOp( m_frame->Schematic(), screen, aOp.changes, newerOwn,
+    SCH_COLLAB::ApplyRemoteOp( m_frame->Schematic(), screen, itemChanges, newerOwn,
                                m_frame->GetToolManager(),
                                [this]( SCH_ITEM* aItem )
                                {
@@ -2680,8 +2852,8 @@ bool SCH_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
         screen->TestDanglingEnds( path.size() > 0 ? &path : nullptr, &repaint );
     }
 
-    saveMissingLibraries( aOp.changes );
-    ensureSheetDocs( aOp.docId, aOp.changes, false );
+    saveMissingLibraries( itemChanges );
+    ensureSheetDocs( aOp.docId, itemChanges, false );
 
     return true;
 }

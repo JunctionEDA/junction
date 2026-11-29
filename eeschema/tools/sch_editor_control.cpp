@@ -18,6 +18,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <collab/sch_collab_sync.h>
+#include <collab/sch_collab_tool.h>
 #include <dialogs/dialog_export_older_version.h>
 #include <jobs/job_sch_downgrade.h>
 #include <advanced_config.h>
@@ -465,6 +467,13 @@ int SCH_EDITOR_CONTROL::PageSetup( const TOOL_EVENT& aEvent )
         m_frame->GetCanvas()->Refresh();
 
         m_frame->OnModify();
+
+        // The page settings are document content: send them to a live session.
+        if( SCH_COLLAB_TOOL* collabTool = m_toolMgr->GetTool<SCH_COLLAB_TOOL>() )
+        {
+            if( SCH_COLLAB_SYNC* sync = collabTool->GetSync() )
+                sync->SendDocProps( m_frame->GetScreen() );
+        }
     }
     else
     {

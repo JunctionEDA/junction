@@ -1519,4 +1519,35 @@ BOOST_AUTO_TEST_CASE( SnapshotOpsFoldIntoTheScratchScreenOnly )
 }
 
 
+BOOST_AUTO_TEST_CASE( PageSettingsTravel )
+{
+    // The Page Settings dialog's edit travels as a document-settings change: the receiver's
+    // sheet takes the author's paper and title block.
+    SCH_SCREEN* from = m_authoring->RootScreen();
+    SCH_SCREEN* to = m_receiving->RootScreen();
+
+    TITLE_BLOCK tb;
+    tb.SetTitle( wxS( "Rev B board" ) );
+    tb.SetComment( 2, wxS( "a \"quoted\" note" ) );
+    from->SetTitleBlock( tb );
+    from->SetPageSettings( PAGE_INFO( PAGE_SIZE_TYPE::A3, true ) );
+
+    nlohmann::json change = SCH_COLLAB::DocPropsChange( SCH_COLLAB::DocPropsOf( from ) );
+    BOOST_REQUIRE( SCH_COLLAB::IsDocPropsChange( change ) );
+    BOOST_REQUIRE( SCH_COLLAB::ApplyDocProps( *m_receiving, to, change[ "docProps" ] ) );
+
+    BOOST_CHECK( to->GetTitleBlock().GetTitle() == wxS( "Rev B board" ) );
+    BOOST_CHECK( to->GetTitleBlock().GetComment( 2 ) == wxS( "a \"quoted\" note" ) );
+    BOOST_CHECK( to->GetPageSettings().GetType() == PAGE_SIZE_TYPE::A3 );
+    BOOST_CHECK( to->GetPageSettings().IsPortrait() );
+    BOOST_CHECK( SCH_COLLAB::DocPropsOf( to ) == SCH_COLLAB::DocPropsOf( from ) );
+
+    // An empty title block clears it; a change carrying only the root page number is not
+    // page settings at all.
+    BOOST_REQUIRE( SCH_COLLAB::ApplyDocProps( *m_receiving, to, { { "titleBlock", "" } } ) );
+    BOOST_CHECK( to->GetTitleBlock().GetTitle().IsEmpty() );
+    BOOST_CHECK( !SCH_COLLAB::ApplyDocProps( *m_receiving, to, { { "pageNumber", "2" } } ) );
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -46,6 +46,9 @@ class PCB_VIEW;
 }
 
 
+class PAGE_INFO;
+class TITLE_BLOCK;
+
 namespace PCB_COLLAB
 {
 
@@ -86,6 +89,27 @@ std::string FormatItemSexpr( const BOARD_ITEM* aItem );
  */
 bool ApplyItemChange( BOARD* aBoard, const nlohmann::json& aChange, BOARD_COMMIT* aCommit,
                       KIGFX::PCB_VIEW* aView = nullptr );
+
+/// The reserved id of a document-settings change (the web's DOC_PROPS_ID).
+extern const char* const DOC_PROPS_ID;
+
+/// Whether @p aChange is a document-settings change: { docProps: { paper, titleBlock } }.
+bool IsDocPropsChange( const nlohmann::json& aChange );
+
+/// The board's page settings and title block as a docProps object, formatted the way the
+/// file holds them ("(paper …)", "(title_block …)"; an empty title block is "").
+nlohmann::json DocPropsOf( const PAGE_INFO& aPage, const TITLE_BLOCK& aTitleBlock );
+
+/// The change that sets a document's settings to @p aDocProps.
+nlohmann::json DocPropsChange( const nlohmann::json& aDocProps );
+
+/**
+ * Read the paper and title block of a docProps object into @p aPage and @p aTitleBlock
+ * (what it does not carry is left as it was; an empty titleBlock clears it).
+ *
+ * @return true when it carried either.
+ */
+bool ReadDocProps( const nlohmann::json& aDocProps, PAGE_INFO& aPage, TITLE_BLOCK& aTitleBlock );
 
 /**
  * Apply one remote op to the board in a single commit and free what it removed.
@@ -168,6 +192,9 @@ public:
      * data and the picker link holds the pre-undo image.
      */
     void CaptureUndoRedo( PICKED_ITEMS_LIST* aList );
+
+    /// Send the board's page settings and title block (Page Settings dialog, undo of it).
+    void SendDocProps();
 
     // COLLAB_DOC_ADAPTER forwards from PCB_COLLAB_TOOL; all arrive on the UI thread.
     void OnRemoteOp( const nlohmann::json& aOpMsg );
@@ -283,6 +310,9 @@ private:
     ///< KIIDs already staged in m_batch, to dedupe child edits promoted to their
     ///< parent footprint.
     std::set<KIID>  m_batchIds;
+
+    /// The page settings and title block as last sent or received.
+    nlohmann::json  m_docProps;
 
     ///< The commit being captured is a zone fill: its zones ship whole, fill included.
     bool            m_capturingFill = false;

@@ -60,6 +60,8 @@
 #include <tools/pcb_selection_tool.h>
 #include <undo_redo_container.h>
 #include <zone.h>
+#include <page_info.h>
+#include <title_block.h>
 
 #include <wx/app.h>
 #include <wx/filename.h>
@@ -395,6 +397,83 @@ const COMMIT::COMMIT_LINE* stagedAddOf( const BOARD_COMMIT& aCommit, const KIID&
 }
 
 } // namespace
+
+
+const char* const PCB_COLLAB::DOC_PROPS_ID = "00000000-0000-0000-0000-0000000d0c00";
+
+
+bool PCB_COLLAB::IsDocPropsChange( const nlohmann::json& aChange )
+{
+    return aChange.is_object() && aChange.contains( "docProps" )
+           && aChange[ "docProps" ].is_object();
+}
+
+
+nlohmann::json PCB_COLLAB::DocPropsOf( const PAGE_INFO& aPage, const TITLE_BLOCK& aTitleBlock )
+{
+    STRING_FORMATTER paper;
+    STRING_FORMATTER titleBlock;
+
+    aPage.Format( &paper );
+    aTitleBlock.Format( &titleBlock );
+
+    return { { "paper", paper.GetString() }, { "titleBlock", titleBlock.GetString() } };
+}
+
+
+nlohmann::json PCB_COLLAB::DocPropsChange( const nlohmann::json& aDocProps )
+{
+    return { { "id", DOC_PROPS_ID }, { "kind", "MODIFIED" }, { "typeName", "PAGE_SETTINGS" },
+             { "docProps", aDocProps } };
+}
+
+
+bool PCB_COLLAB::ReadDocProps( const nlohmann::json& aDocProps, PAGE_INFO& aPage,
+                               TITLE_BLOCK& aTitleBlock )
+{
+    if( !aDocProps.is_object() )
+        return false;
+
+    const std::string paper = aDocProps.value( "paper", "" );
+    const bool hasTitleBlock = aDocProps.contains( "titleBlock" )
+                               && aDocProps[ "titleBlock" ].is_string();
+
+    if( paper.empty() && !hasTitleBlock )
+        return false;
+
+    // The board file's own parser reads both, from a document holding nothing else.
+    std::string text = "(kicad_pcb (version " + std::to_string( SEXPR_BOARD_FILE_VERSION )
+                       + ") (generator \"pcbnew\") " + paper;
+
+    if( hasTitleBlock )
+        text += aDocProps[ "titleBlock" ].get<std::string>();
+
+    text += ")";
+
+    try
+    {
+        PCB_IO_KICAD_SEXPR     io;
+        std::unique_ptr<BOARD_ITEM> parsed( io.Parse( wxString::FromUTF8( text ) ) );
+
+        if( !parsed || parsed->Type() != PCB_T )
+            return false;
+
+        BOARD* board = static_cast<BOARD*>( parsed.get() );
+
+        if( !paper.empty() )
+            aPage = board->GetPageSettings();
+
+        if( hasTitleBlock )
+            aTitleBlock = board->GetTitleBlock();
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        wxLogTrace( traceCollab, wxS( "docProps: parse failed: %s" ), ioe.What() );
+        return false;
+    }
+
+    return true;
+}
 
 
 bool PCB_COLLAB::ApplyItemChange( BOARD* aBoard, const nlohmann::json& aChange,
@@ -1260,10 +1339,41 @@ void PCB_COLLAB_SYNC::OnConnectionChanged( bool aLive )
 }
 
 
+void PCB_COLLAB_SYNC::SendDocProps()
+{
+    BOARD* board = m_frame->GetBoard();
+
+    if( !board || m_applyingRemote )
+        return;
+
+    nlohmann::json props = PCB_COLLAB::DocPropsOf( board->GetPageSettings(),
+                                                   board->GetTitleBlock() );
+
+    // A cancelled Page Settings dialog rolls back through undo: nothing to tell anyone.
+    if( props == m_docProps )
+        return;
+
+    m_docProps = props;
+
+    if( !m_batch.is_array() )
+        m_batch = nlohmann::json::array();
+
+    m_batch.push_back( PCB_COLLAB::DocPropsChange( props ) );
+    flushBatch();
+}
+
+
 void PCB_COLLAB_SYNC::CaptureUndoRedo( PICKED_ITEMS_LIST* aList )
 {
     if( !aList || m_applyingRemote )
         return;
+
+    // Undoing Page Settings (or a cancelled dialog rolling back): the restored settings.
+    for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
+    {
+        if( aList->GetPickedItemStatus( ii ) == UNDO_REDO::PAGESETTINGS )
+            SendDocProps();
+    }
 
     for( unsigned ii = 0; ii < aList->GetCount(); ++ii )
     {
@@ -1511,7 +1621,21 @@ void PCB_COLLAB_SYNC::reconcileFromSnapshot( const std::string& aFileText,
             for( const nlohmann::json& change :
                  opJson.value( "changes", nlohmann::json::array() ) )
             {
-                PCB_COLLAB::ApplyItemChange( server.get(), change, nullptr );
+                if( PCB_COLLAB::IsDocPropsChange( change ) )
+                {
+                    PAGE_INFO   page = server->GetPageSettings();
+                    TITLE_BLOCK titleBlock = server->GetTitleBlock();
+
+                    if( PCB_COLLAB::ReadDocProps( change[ "docProps" ], page, titleBlock ) )
+                    {
+                        server->SetPageSettings( page );
+                        server->SetTitleBlock( titleBlock );
+                    }
+                }
+                else
+                {
+                    PCB_COLLAB::ApplyItemChange( server.get(), change, nullptr );
+                }
             }
         }
     }
@@ -1744,6 +1868,36 @@ void PCB_COLLAB_SYNC::reconcileFromSnapshot( const std::string& aFileText,
         }
     }
 
+    // The page settings and title block, by the same rules as an item.
+    {
+        nlohmann::json lp = PCB_COLLAB::DocPropsOf( board->GetPageSettings(),
+                                                    board->GetTitleBlock() );
+        nlohmann::json rp = PCB_COLLAB::DocPropsOf( server->GetPageSettings(),
+                                                    server->GetTitleBlock() );
+
+        if( lp != rp )
+        {
+            nlohmann::json bp = base ? PCB_COLLAB::DocPropsOf( base->GetPageSettings(),
+                                                               base->GetTitleBlock() )
+                                     : nlohmann::json();
+            const bool localChanged = haveBase && lp != bp;
+            const bool remoteChanged = !haveBase || rp != bp;
+
+            if( localChanged && remoteChanged )
+                conflicts++;
+
+            if( localChanged )
+            {
+                toOnline.push_back( PCB_COLLAB::DocPropsChange( lp ) );
+                kept += remoteChanged ? 0 : 1;
+            }
+            else if( remoteChanged )
+            {
+                fromOnline.push_back( PCB_COLLAB::DocPropsChange( rp ) );
+            }
+        }
+    }
+
     const size_t updated = fromOnline.size();
 
     if( wxGetEnv( wxS( "KICAD_LOG_TO_STDERR" ), nullptr ) )
@@ -1784,6 +1938,8 @@ void PCB_COLLAB_SYNC::reconcileFromSnapshot( const std::string& aFileText,
         refreshBaseAfterMerge();
     else
         m_baseRefreshAfterMerge = true;
+
+    m_docProps = PCB_COLLAB::DocPropsOf( board->GetPageSettings(), board->GetTitleBlock() );
 
     if( kept || conflicts )
     {
@@ -2309,6 +2465,31 @@ void PCB_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
 
     APPLYING_REMOTE_SCOPE applying( m_applyingRemote );
 
+    // Page settings and title block travel as a document-settings change, not as an item.
+    nlohmann::json itemChanges = nlohmann::json::array();
+    PAGE_INFO      page = board->GetPageSettings();
+    TITLE_BLOCK    titleBlock = board->GetTitleBlock();
+    bool           pageChanged = false;
+
+    for( const nlohmann::json& change : aOp.changes )
+    {
+        if( PCB_COLLAB::IsDocPropsChange( change ) )
+            pageChanged |= PCB_COLLAB::ReadDocProps( change[ "docProps" ], page, titleBlock );
+        else
+            itemChanges.push_back( change );
+    }
+
+    if( pageChanged )
+    {
+        m_frame->SetPageSettings( page );
+        m_frame->SetTitleBlock( titleBlock );
+        m_docProps = PCB_COLLAB::DocPropsOf( page, titleBlock );
+        m_frame->HardRedraw();
+    }
+
+    if( itemChanges.empty() )
+        return;
+
     KIGFX::PCB_VIEW* view = nullptr;
 
     if( m_frame->GetCanvas() )
@@ -2340,7 +2521,7 @@ void PCB_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
     if( collabTool )
         collabTool->ForgetGhostItems();
 
-    PCB_COLLAB::ApplyRemoteOp( board, aOp.changes, newerOwn, m_frame->GetToolManager(), view,
+    PCB_COLLAB::ApplyRemoteOp( board, itemChanges, newerOwn, m_frame->GetToolManager(), view,
                                [this]( BOARD_ITEM* aItem )
                                {
                                    // Scrub the undo/redo stacks before the item is freed,
@@ -2351,7 +2532,7 @@ void PCB_COLLAB_SYNC::applyOp( const PENDING_OP& aOp )
     if( collabTool )
         collabTool->RefreshOverlay();
 
-    saveMissingLibraries( aOp.changes );
+    saveMissingLibraries( itemChanges );
 }
 
 
