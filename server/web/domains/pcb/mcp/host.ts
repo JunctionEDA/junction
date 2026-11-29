@@ -227,14 +227,16 @@ function needWrite(req: Request, p: Project): void {
 
 const RULE_PATHS = ["min_track_width", "min_clearance", "min_copper_edge_clearance", "min_hole_clearance", "min_text_height"];
 /** The parts of the project file a set_rules edit writes, as they were, so the edit can be taken back. */
-function rulesBefore(text: string): { classes: unknown; rules: Record<string, unknown> } {
+function rulesBefore(text: string): { classes: unknown; rules: Record<string, unknown>; rigidFlex: unknown } {
   const pro = JSON.parse(text); const rules: Record<string, unknown> = {};
   const now = (((pro.board || {}).design_settings || {}).rules || {}) as Record<string, unknown>;
   const defaults = (K().projectFile && K().projectFile.RULE_DEFAULTS) || {};
   for (const k of RULE_PATHS) rules[k] = now[k] !== undefined ? now[k] : defaults[k];
-  return { classes: JSON.parse(JSON.stringify(((pro.net_settings || {}).classes) || [])), rules };
+  const rf = pro.junction && pro.junction.rigid_flex !== undefined ? JSON.parse(JSON.stringify(pro.junction.rigid_flex)) : null;
+  return { classes: JSON.parse(JSON.stringify(((pro.net_settings || {}).classes) || [])), rules, rigidFlex: rf };
 }
-function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown> }): void {
+function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown>; rigidFlex?: unknown }): void {
+  if (was.rigidFlex !== undefined) { if (was.rigidFlex === null) { if (pro.junction) delete pro.junction.rigid_flex; } else { pro.junction = pro.junction || {}; pro.junction.rigid_flex = was.rigidFlex; } }
   const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; ns.classes = was.classes;
   const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {}; const rules = ds.rules = ds.rules || {};
   for (const [k, v] of Object.entries(was.rules)) if (v !== undefined) rules[k] = v;
@@ -888,7 +890,8 @@ async function exportFab(req: Request): Promise<Reply> {
     const preset = ["jlcpcb", "pcbway", "kicad"].includes(a.preset) ? a.preset : "jlcpcb";
     const checks: any = await design.runChecks({}); const P = W.PcbTools;
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
-    const pkg = await buildPackage({ doc, setup: sess.file, projectName: p.name } as any, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
+    let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
+    const pkg = await buildPackage({ doc, setup: sess.file, projectName: p.name, rigidFlex } as any, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
     const zipped = await packageZip(pkg);
     let stored: any;
     try {

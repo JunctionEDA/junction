@@ -1,4 +1,5 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
+import { bendLine, flexAreas, zoneName } from "./rigid-flex";
 import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapAnchor, SnapType } from "./types";
 import { appGlobal, editorState, netlistCached, netNameOf, sizesOf } from "./app-state";
 import { drawArcPreview } from "./arcs";
@@ -382,6 +383,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
     const shown = S.hiddenSeverities && S.hiddenSeverities.size ? S.markers.filter((m) => !S.hiddenSeverities!.has(m.severity)) : S.markers;
     if (shown.length) K.drawMarkers(c, shown, "pcb", K.markerScale("pcb", view), K.PCB_BG);
   }
+  // rigid-flex areas (rigid-flex.ts): the flex tinted, stiffeners shaded, and each bend's fold line dashed across it
+  drawRigidFlex(c, doc, px);
   // PCB_PAINTER::draw(FOOTPRINT) on LAYER_CONFLICTS_SHADOW: the courtyards of footprints flagged COURTYARD_CONFLICT.  The
   // flags come from DRC_INTERACTIVE_COURTYARD_CLEARANCE, which the move runs only with m_ShowCourtyardCollisions; the
   // shadow layer has its own eye in the Appearance panel
@@ -614,5 +617,24 @@ function drawPadPreview(c: CanvasRenderingContext2D, doc: BoardDoc, type: (typeo
   else c.rect(-w / 2, -h / 2, w, h);
   c.stroke();
   const drill = K.kid(pad, "drill"); if (drill) { const d = K.num(drill.find((x: unknown) => typeof x === "number" || /^[\d.]+$/.test(String(x)))); if (d > 0) { c.beginPath(); c.arc(0, 0, d / 2, 0, Math.PI * 2); c.stroke(); } }
+  c.restore();
+}
+
+/** The rigid-flex areas over the board: a faint tint on flex and stiffeners, the fold line of each bend, dashed. */
+function drawRigidFlex(c: CanvasRenderingContext2D, doc: BoardDoc, px: number): void {
+  let any = false; for (const it of doc.items.values()) if (it.kind === "zone" && /^(flex|bend|stiffener)\b/i.test(zoneName(it.node))) { any = true; break; }
+  if (!any) return;
+  const areas = flexAreas(doc); c.save();
+  const path = (P: Pt[]): void => { c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath(); };
+  for (const a of areas) {
+    if (a.poly.length < 3) continue;
+    if (a.kind === "flex") { c.globalAlpha = 0.10; c.fillStyle = "#E8A23A"; path(a.poly); c.fill(); }
+    else if (a.kind === "stiffener") { c.globalAlpha = 0.14; c.fillStyle = "#9AA4B2"; path(a.poly); c.fill(); }
+    else {
+      const l = bendLine(a.poly); if (!l) continue;
+      c.globalAlpha = 0.9; c.strokeStyle = "#E8A23A"; c.lineWidth = 1.5 * px; c.setLineDash([8 * px, 5 * px]);
+      c.beginPath(); c.moveTo(l.a[0], l.a[1]); c.lineTo(l.b[0], l.b[1]); c.stroke(); c.setLineDash([]);
+    }
+  }
   c.restore();
 }

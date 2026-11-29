@@ -1781,6 +1781,101 @@ class Board(_Doc):
             self.project.note(f"board: {me['ref']}: {len(change)} pins reassigned so their nets leave towards their parts ({out['before_mm']} to {out['after_mm']} mm)")
         return out
 
+    def optimize_swaps(self, refs: list | None = None, pins: bool = True, gates: bool = True, apply: bool = True, sheet: str | None = None) -> dict:
+        """Let the parts that declare it trade nets between interchangeable pins and gates so every connection is as
+        short as it can be: the shortest assignment of straight connections never has two of them crossing, and a
+        crossing is what costs a via.  A part declares its interchangeable pins in its "Swap Groups" field ("IO: 1-8,
+        11; ADC: A1-A4"; pins in one group may trade nets); its gates are its units with the same pin count (an op amp's
+        A and B).  Pads that already have a track keep their net.  The same method as the editor's Tools > Optimize
+        Pin and Gate Swaps.  Call it after placement and before routing; `board.design()` calls it on its own.
+
+        apply=True carries every change back to the schematic (the labels on those pins are renamed,
+        `sch.assign_pins`), takes up any copper of the nets that moved and syncs the board.  A part whose pins are wired
+        straight to another part (no label to rename) is left as it is and listed under "kept".
+        Returns {"parts": {ref: {pin: net}}, "before_mm", "after_mm", "kept": {ref: reason}}."""
+        import math
+        g = self.geometry(); parts = g["parts"]
+        want = {r.lower() for r in refs} if refs else None
+        reach: dict = {}
+        for p in parts:
+            for q in p["pads"]:
+                n = (q[3] or "").lstrip("/")
+                if n:
+                    reach.setdefault(n, []).append((p["ref"], q[1], q[2]))
+        routed = {(p["ref"], n) for p in parts for n in (p.get("routed_pads") or [])}
+
+        def cost(ref, q, net):
+            d = [math.hypot(x - q[1], y - q[2]) for r, x, y in reach.get(net, []) if r != ref]
+            return min(d) if d else 0.0
+
+        out = {"parts": {}, "before_mm": 0.0, "after_mm": 0.0, "kept": {}}
+        for p in parts:
+            ref = p["ref"]
+            if want is not None and ref.lower() not in want:
+                continue
+            groups = p.get("swap_groups") or []; units = p.get("units") or []
+            if not (groups and pins) and not (units and gates):
+                continue
+            pads = {}
+            for q in p["pads"]:
+                pads.setdefault(q[0], q)
+            net_now = {num: (q[3] or "").lstrip("/") for num, q in pads.items()}
+            free = lambda num: num in pads and (ref, num) not in routed
+            if gates and len(units) > 1:
+                by_size: dict = {}
+                for u in units:
+                    by_size.setdefault(len(u["pins"]), []).append(u)
+                for n, us in by_size.items():
+                    us = [u for u in us if n and all(free(x) for x in u["pins"])]
+                    if len(us) < 2:
+                        continue
+                    sig = [[net_now[x] for x in u["pins"]] for u in us]
+                    if all(s == sig[0] for s in sig):
+                        continue
+                    c = [[sum(cost(ref, pads[x], sig[j][i]) for i, x in enumerate(u["pins"])) for j in range(len(us))] for u in us]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(us))); now = sum(c[i][pick[i]] for i in range(len(us)))
+                    if was - now < 0.05:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, u in enumerate(us):
+                        for k, x in enumerate(u["pins"]):
+                            net_now[x] = sig[pick[i]][k]
+            if pins:
+                for grp in groups:
+                    mem = [x for x in grp["pins"] if free(x) and net_now.get(x) and not net_now[x].startswith("unconnected-")]
+                    if len(mem) < 2:
+                        continue
+                    nets = [net_now[x] for x in mem]
+                    c = [[cost(ref, pads[x], nets[j]) for j in range(len(mem))] for x in mem]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(mem))); now = sum(c[i][pick[i]] for i in range(len(mem)))
+                    if was - now <= 1e-6:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, x in enumerate(mem):
+                        net_now[x] = nets[pick[i]]
+            change = {num: net for num, net in net_now.items() if net != (pads[num][3] or "").lstrip("/")}
+            if change:
+                out["parts"][ref] = change
+        out["before_mm"] = round(out["before_mm"], 1); out["after_mm"] = round(out["after_mm"], 1)
+        if apply and out["parts"]:
+            sch = self.project.schematic(sheet) if sheet else self.project.schematic()
+            done = {}
+            for ref, change in list(out["parts"].items()):
+                try:
+                    sch.assign_pins(ref, change)
+                    done[ref] = change
+                except HarnessError as e:
+                    out["kept"][ref] = str(e).split("\n")[0][:200]
+            out["parts"] = done
+            if done:
+                try:
+                    self.unroute(*sorted({n for c in done.values() for n in c.values()}))
+                except HarnessError:
+                    pass
+                self.sync(); self._geom = None
+                self.project.note(f"board: pins and gates swapped on {', '.join(done)} ({out['before_mm']} to {out['after_mm']} mm of connections)")
+        return out
+
     def place_bypass(self, ref: str | None = None, caps: list | None = None, reach: float = 7.0, apply: bool = True, skip=()) -> dict:
         """Put each bypass capacitor of a chip beside the supply pin it serves, at a spot that leaves the chip's signal
         pins a clear way to the parts they go to: a capacitor standing in front of I/O pins sends every one of those
@@ -1919,7 +2014,8 @@ class Board(_Doc):
         return {"size_mm": r.get("size_mm"), "copper_layers": r.get("copper_layers"), "footprints": (r.get("statistics") or {}).get("footprints", {}).get("total"),
                 "nets": r.get("nets"), "unrouted_connections": r.get("unrouted_connections"), "ratsnest_mm": lay.get("ratsnest_mm"), "vias": lay.get("vias"),
                 "ground_vias": lay.get("ground_vias"), "signal_and_supply_vias": lay.get("other_vias"),
-                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width")}
+                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width"),
+                **({"rigid_flex": r["rigid_flex"]} if r.get("rigid_flex") else {})}
 
     def models(self) -> dict:
         """Which parts show as their real 3D model: {"parts", "from_kicad_library", "from_vendor", "replaced": [{"ref", "footprint",
@@ -2093,6 +2189,49 @@ class Board(_Doc):
         lay = f'(layer "{ls[0]}")' if len(ls) == 1 else "(layers " + " ".join(f'"{l}"' for l in ls) + ")"
         self.add_item(f'(zone (net 0) (net_name "") {lay} (uuid "{_uuid.uuid4()}")' + (f' (name "{name}")' if name else "") + ' (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) '
                       f'(keepout (tracks {ok(tracks)}) (vias {ok(vias)}) (pads allowed) (copperpour {ok(copper)}) (footprints {ok(footprints)})) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {pts})))')
+
+    def flex_stackup(self, name: str, layers=None, copper: float = 0.018, core: float = 0.025, coverlay: float = 0.0275,
+                     core_material: str = "Polyimide", dynamic: bool = False, transition_clearance: float | None = None) -> None:
+        """Add or replace a flex stackup of a rigid-flex board (Place > Rigid-Flex > Rigid-Flex Setup), in mm.
+
+        layers: the board's copper layers that run through the flex (default the outer two).  copper / core /
+        coverlay: each copper foil, each polyimide core between them, and the coverlay on each side.  dynamic: the
+        flex bends in use (a hinge), which raises the minimum bend radius from 12 to 100 times the flex thickness.
+        The rigid parts keep the board's own stackup; flex_region then marks where this one applies."""
+        cu = list(self.info().get("copper_layers") or ["F.Cu", "B.Cu"])
+        ls = list(layers) if layers else [cu[0], cu[-1]]
+        self.flush()
+        rf = (self._call("get_board_info").get("rigid_flex") or {}).get("stackups") or []
+        rows = [t for t in rf if t.get("name") != name] + [{"name": name, "layers": ls, "copper_thickness": copper, "core_thickness": core, "core_material": core_material,
+                                                            "coverlay_top": coverlay, "coverlay_bottom": coverlay, "dynamic": bool(dynamic)}]
+        e = {"op": "set_rigid_flex", "stackups": rows}
+        if transition_clearance is not None:
+            e["transition_clearance"] = transition_clearance
+        self._edit(e)
+        self.flush()
+
+    def flex_region(self, box, stackup: str | None = None) -> None:
+        """Mark a flex region: a rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] that is made with a flex stackup
+        (the first one unless named).  Copper stays off the layers the flex lacks, and the rules check and the
+        fabrication files (IPC-2581C StackupZone, the RigidFlex Gerber and notes) know it.  Parts on a flex region
+        need a stiffener under them."""
+        e = {"op": "add_flex_area", "area": "flex", "points": _poly(box)}
+        if stackup:
+            e["stackup"] = stackup
+        self._edit(e)
+        self.flush()
+
+    def bend(self, box, radius: float, angle: float = 90, inner: str = "top") -> None:
+        """Mark where a flex region bends: the area inside a flex region, the inner bend radius in mm, the angle in
+        degrees and the side on the inside of the bend.  Nothing but tracks may cross it, tracks must cross it square
+        to the bend line, and the radius is checked against the flex stackup's minimum."""
+        self._edit({"op": "add_flex_area", "area": "bend", "points": _poly(box), "radius": radius, "angle": angle, "inner": "bottom" if inner == "bottom" else "top"})
+        self.flush()
+
+    def stiffener(self, box, material: str = "FR4", thickness: float = 0.2, side: str = "bottom") -> None:
+        """A stiffener bonded to a flex region (under its connector or parts): material, thickness in mm, and the side."""
+        self._edit({"op": "add_flex_area", "area": "stiffener", "points": _poly(box), "material": material, "thickness": thickness, "side": "top" if side == "top" else "bottom"})
+        self.flush()
 
     def _fresh_checks(self) -> dict:
         """The rules check on freshly filled pours, as KiCad's DRC refills first: on the stored fills every via or track
@@ -3070,3 +3209,47 @@ class Board(_Doc):
         if len(nets) > 1:
             raise HarnessError(f"These pads are on different nets ({', '.join(nets)}); a track cannot join them. Change the schematic and sync.")
         return self.route(nets=nets, widths={nets[0]: width} if width else None, time_s=time_s)
+
+
+def _assign(cost: list) -> list:
+    """Minimum-cost assignment of a square matrix (the Hungarian method): row i gets column result[i]."""
+    n = len(cost)
+    if not n:
+        return []
+    INF = float("inf"); u = [0.0] * (n + 1); v = [0.0] * (n + 1); p = [0] * (n + 1); way = [0] * (n + 1)
+    for i in range(1, n + 1):
+        p[0] = i; j0 = 0; minv = [INF] * (n + 1); used = [False] * (n + 1)
+        while True:
+            used[j0] = True; i0 = p[j0]; delta = INF; j1 = 0
+            for j in range(1, n + 1):
+                if not used[j]:
+                    cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur; way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]; j1 = j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta; v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]; p[j0] = p[j1]; j0 = j1
+            if not j0:
+                break
+    out = [0] * n
+    for j in range(1, n + 1):
+        if p[j]:
+            out[p[j] - 1] = j - 1
+    return out
+
+
+def _poly(box) -> list:
+    """A rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] as a list of corners."""
+    if box and isinstance(box[0], (list, tuple)):
+        return [[float(x), float(y)] for x, y in box]
+    x0, y0, x1, y1 = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]

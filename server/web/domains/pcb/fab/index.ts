@@ -44,7 +44,7 @@ import { meshVrml, vrmlModels, writeVrml, type VrmlOptions, type VrmlStackItem }
 import { type OdbLayerOverride, type OdbMatrixRow, type OdbResult, legalEntityName, odbDefaultSections, odbJobSections, odbPreviewReferenceName, odbSectionKeyForSelection, odbVariantNames, overridableLayerTypes, sectionSetFromKey, writeOdb } from "./odb";
 import { cmpFile, d356, footprintReport, legacyBom } from "./reports";
 import { writeHyperlynx } from "./hyperlynx";
-import { type Ipc2581Options, type Ipc2581Result, MODES as IPC_MODES, SECTION_KEYS as IPC_SECTION_KEYS, optionalSections as ipcOptionalSections, recommendedSections as ipcRecommendedSections, requiredSections as ipcRequiredSections, resolveSections as ipcResolveSections, writeIpc2581 } from "./ipc2581";
+import { type Ipc2581Options, type Ipc2581Result, type RigidFlexOut, MODES as IPC_MODES, SECTION_KEYS as IPC_SECTION_KEYS, optionalSections as ipcOptionalSections, recommendedSections as ipcRecommendedSections, requiredSections as ipcRequiredSections, resolveSections as ipcResolveSections, writeIpc2581 } from "./ipc2581";
 export const VERSION_SUFFIX = "-web";
 
 // ---------------------------------------------------------------- layer names
@@ -103,6 +103,8 @@ export interface FabContext {
   date?: Date;
   /** The design variant the outputs are made for (the dialogs' Design variant); empty or "< Default >" for none. */
   variant?: string;
+  /** A rigid-flex board's regions, bends and stiffeners (pcb-tools rigidFlexModel); null or absent for a rigid board. */
+  rigidFlex?: RigidFlexOut | null;
 }
 export interface OutFile { name: string; text: string; layer?: string }
 
@@ -224,6 +226,23 @@ export async function buildPackage(ctx: FabContext, o: PackageOptions = {}): Pro
   const files: PackageFile[] = [];
   for (const f of g.files) files.push({ name: f.name, data: f.text, kind: "gerber", layer: f.layer });
   for (const f of d) { if (!f.holes && /-NPTH\./.test(f.name) && preset.id !== "kicad") continue; files.push({ name: f.name, data: f.text, kind: "drill", note: `${f.holes} hole${f.holes === 1 ? "" : "s"}, ${f.tools.length} tool${f.tools.length === 1 ? "" : "s"}` }); }
+  // a rigid-flex board: its regions as a drawing Gerber, the fab notes, and the IPC-2581 (revision C) that carries the
+  // flex stackups, stiffeners and bends in a form a CAM tool reads
+  if (ctx.rigidFlex && (ctx.rigidFlex.zones.length || ctx.rigidFlex.bends.length)) {
+    const rf = ctx.rigidFlex, prims: Prim[] = [], ring = (P: Pt[]): void => { for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; prims.push({ k: "seg", x1: a[0], y1: a[1], x2: b[0], y2: b[1], w: 0.1 }); } };
+    for (const z of rf.zones) ring(z.poly);
+    for (const t of rf.stiffeners) ring(t.poly);
+    for (const b of rf.bends) { ring(b.poly); if (b.line) prims.push({ k: "seg", x1: b.line.a[0], y1: b.line.a[1], x2: b.line.b[0], y2: b.line.b[1], w: 0.2 }); }
+    const date = isoDate(ctx.date || new Date());
+    files.push({ name: `${name}-RigidFlex.gbr`, data: writeGerber(prims, { fileFunction: "Other,Rigid-flex regions bends and stiffeners", polarity: "Positive" }, { x2: preset.x2, origin: useAux ? m.settings.auxOrigin : [0, 0], software: `KiCad,Pcbnew,${kicadVersion(ctx.doc)}`, date, project: { name, guid: projectGuid(name + ".kicad_pcb"), rev: revisionOf(ctx) }, sameCoordinates: sameCoordinatesKey(useAux, m.settings.auxOrigin) }), kind: "gerber", note: "Flex regions, stiffeners and bend lines" });
+    files.push({ name: `${name}-RigidFlex.txt`, data: rigidFlexReadme(rf).join("\n") + "\n", kind: "gerber", note: "Rigid-flex stackups and bends, for the order form" });
+    try {
+      const x = ipc2581(ctx, { rev: "C", inch: false, precision: 6, mode: "USERDEF", sections: new Set(IPC_SECTION_KEYS.split("")), anonymizeNets: false, omitRefDes: false, internalId: "", mpn: "MPN", mfg: "Manufacturer", distPn: "", dist: "", bomRev: "" });
+      if (!x.errors.length) files.push({ name: `${name}-IPC2581.xml`, data: x.xml, kind: "gerber", note: "IPC-2581C with the flex stackup zones and bend areas" });
+      else warnings.push(...x.errors);
+    } catch (e) { warnings.push(`The IPC-2581 file could not be written: ${(e as Error).message}`); }
+    warnings.push(`Rigid-flex board: order it as rigid-flex and send ${name}-IPC2581.xml and ${name}-RigidFlex.txt with the Gerbers (${rf.zones.length} flex region${rf.zones.length === 1 ? "" : "s"}, ${rf.bends.length} bend${rf.bends.length === 1 ? "" : "s"}).`);
+  }
   const excludeDnp = o.excludeDnp ?? preset.excludeDnp;
   const rows = placements(m, { side: "both", smdOnly: false, excludeThroughHole: false, excludeDnp, useAuxOrigin: useAux, negateBottomX: false });
   const lines = bom(m, { excludeDnp });
@@ -338,7 +357,7 @@ export function odbMatrix(ctx: FabContext, o: OdbJobOptions = {}): OdbMatrixRow[
 
 /** The board as an IPC-2581 file (PCB_IO_IPC2581). */
 export function ipc2581(ctx: FabContext, o: Omit<Ipc2581Options, "layers" | "nameOf" | "boardName" | "version" | "date">): Ipc2581Result {
-  return writeIpc2581(modelOf(ctx), setupNode(ctx.setup), { ...o, layers: plottableLayers(ctx.doc), nameOf: (l) => layerDisplayName(ctx.doc, l), boardName: projectNameOf(ctx), version: kicadVersion(ctx.doc), date: ctx.date || new Date() });
+  return writeIpc2581(modelOf(ctx), setupNode(ctx.setup), { rigidFlex: ctx.rigidFlex || null, ...o, layers: plottableLayers(ctx.doc), nameOf: (l) => layerDisplayName(ctx.doc, l), boardName: projectNameOf(ctx), version: kicadVersion(ctx.doc), date: ctx.date || new Date() });
 }
 export const odbSections = { legalEntityName, defaults: odbDefaultSections, jobSections: odbJobSections, keyForSelection: odbSectionKeyForSelection, fromKey: sectionSetFromKey, overridableTypes: overridableLayerTypes, referenceName: odbPreviewReferenceName, variantNames: odbVariantNames };
 export const ipc2581Sections = { MODES: IPC_MODES, KEYS: IPC_SECTION_KEYS, optional: ipcOptionalSections, required: ipcRequiredSections, recommended: ipcRecommendedSections, resolve: ipcResolveSections };
@@ -367,3 +386,19 @@ export type KiCadFabApi = typeof api & { open?: () => void };
 (globalThis as unknown as { KiCadFab: KiCadFabApi }).KiCadFab = Object.assign((globalThis as unknown as { KiCadFab?: KiCadFabApi }).KiCadFab || {}, api);
 // FreeType for the outline fonts' hinting (fab/freetype.ts): fetched as soon as the writers are, in a page
 if (typeof document !== "undefined") void preloadHinter();
+
+/** The rigid-flex notes a fab's order form asks for: each flex stackup, region, stiffener and bend. */
+export function rigidFlexReadme(rf: RigidFlexOut): string[] {
+  const f = (v: number): string => String(Math.round(v * 1000) / 1000), um = (v: number): string => String(Math.round(v * 1e4) / 10);
+  const out = ["RIGID-FLEX FABRICATION NOTES", "", "Rigid areas: the board stackup (see the Gerber job file / IPC-2581 Primary_Stackup).", "Flex regions, stiffeners and bend lines: the RigidFlex Gerber drawing; full stackups in IPC-2581 (StackupZone, BendArea).", ""];
+  const seen = new Set<string>();
+  for (const z of rf.zones) {
+    const t = z.stackup;
+    if (!seen.has(t.name)) { seen.add(t.name); out.push(`Flex stackup "${t.name}"${t.dynamic ? " (dynamic flex)" : ""}: copper ${t.layers.join(", ")} at ${um(t.copper)} um each, ${t.coreMaterial} core ${um(t.core)} um (Er ${t.epsilonR}), ${t.coverlayMaterial} ${um(t.coverlayTop)} um top / ${um(t.coverlayBottom)} um bottom; total ${f(z.thickness)} mm.`); }
+  }
+  for (const z of rf.zones) out.push(`Flex region "${z.name}": ${z.poly.length} corners, from (${f(z.poly[0][0])}, ${f(z.poly[0][1])}) mm.`);
+  for (const t of rf.stiffeners) out.push(`Stiffener: ${t.spec.material} ${f(t.spec.thickness)} mm on the ${t.spec.side}.`);
+  rf.bends.forEach((b, i) => out.push(`Bend ${i + 1}: inner radius ${f(b.spec.radius)} mm, ${f(b.spec.angle)} degrees, inside of the bend on the ${b.spec.inner}${b.line ? `, bend line (${f(b.line.a[0])}, ${f(b.line.a[1])}) to (${f(b.line.b[0])}, ${f(b.line.b[1])}) mm` : ""}.`));
+  out.push("", "Coordinates are board coordinates in mm (Y down), as in the design files.");
+  return out;
+}

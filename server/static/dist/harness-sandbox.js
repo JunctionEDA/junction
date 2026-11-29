@@ -1886,6 +1886,101 @@ class Board(_Doc):
             self.project.note(f"board: {me['ref']}: {len(change)} pins reassigned so their nets leave towards their parts ({out['before_mm']} to {out['after_mm']} mm)")
         return out
 
+    def optimize_swaps(self, refs: list | None = None, pins: bool = True, gates: bool = True, apply: bool = True, sheet: str | None = None) -> dict:
+        """Let the parts that declare it trade nets between interchangeable pins and gates so every connection is as
+        short as it can be: the shortest assignment of straight connections never has two of them crossing, and a
+        crossing is what costs a via.  A part declares its interchangeable pins in its "Swap Groups" field ("IO: 1-8,
+        11; ADC: A1-A4"; pins in one group may trade nets); its gates are its units with the same pin count (an op amp's
+        A and B).  Pads that already have a track keep their net.  The same method as the editor's Tools > Optimize
+        Pin and Gate Swaps.  Call it after placement and before routing; \`board.design()\` calls it on its own.
+
+        apply=True carries every change back to the schematic (the labels on those pins are renamed,
+        \`sch.assign_pins\`), takes up any copper of the nets that moved and syncs the board.  A part whose pins are wired
+        straight to another part (no label to rename) is left as it is and listed under "kept".
+        Returns {"parts": {ref: {pin: net}}, "before_mm", "after_mm", "kept": {ref: reason}}."""
+        import math
+        g = self.geometry(); parts = g["parts"]
+        want = {r.lower() for r in refs} if refs else None
+        reach: dict = {}
+        for p in parts:
+            for q in p["pads"]:
+                n = (q[3] or "").lstrip("/")
+                if n:
+                    reach.setdefault(n, []).append((p["ref"], q[1], q[2]))
+        routed = {(p["ref"], n) for p in parts for n in (p.get("routed_pads") or [])}
+
+        def cost(ref, q, net):
+            d = [math.hypot(x - q[1], y - q[2]) for r, x, y in reach.get(net, []) if r != ref]
+            return min(d) if d else 0.0
+
+        out = {"parts": {}, "before_mm": 0.0, "after_mm": 0.0, "kept": {}}
+        for p in parts:
+            ref = p["ref"]
+            if want is not None and ref.lower() not in want:
+                continue
+            groups = p.get("swap_groups") or []; units = p.get("units") or []
+            if not (groups and pins) and not (units and gates):
+                continue
+            pads = {}
+            for q in p["pads"]:
+                pads.setdefault(q[0], q)
+            net_now = {num: (q[3] or "").lstrip("/") for num, q in pads.items()}
+            free = lambda num: num in pads and (ref, num) not in routed
+            if gates and len(units) > 1:
+                by_size: dict = {}
+                for u in units:
+                    by_size.setdefault(len(u["pins"]), []).append(u)
+                for n, us in by_size.items():
+                    us = [u for u in us if n and all(free(x) for x in u["pins"])]
+                    if len(us) < 2:
+                        continue
+                    sig = [[net_now[x] for x in u["pins"]] for u in us]
+                    if all(s == sig[0] for s in sig):
+                        continue
+                    c = [[sum(cost(ref, pads[x], sig[j][i]) for i, x in enumerate(u["pins"])) for j in range(len(us))] for u in us]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(us))); now = sum(c[i][pick[i]] for i in range(len(us)))
+                    if was - now < 0.05:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, u in enumerate(us):
+                        for k, x in enumerate(u["pins"]):
+                            net_now[x] = sig[pick[i]][k]
+            if pins:
+                for grp in groups:
+                    mem = [x for x in grp["pins"] if free(x) and net_now.get(x) and not net_now[x].startswith("unconnected-")]
+                    if len(mem) < 2:
+                        continue
+                    nets = [net_now[x] for x in mem]
+                    c = [[cost(ref, pads[x], nets[j]) for j in range(len(mem))] for x in mem]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(mem))); now = sum(c[i][pick[i]] for i in range(len(mem)))
+                    if was - now <= 1e-6:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, x in enumerate(mem):
+                        net_now[x] = nets[pick[i]]
+            change = {num: net for num, net in net_now.items() if net != (pads[num][3] or "").lstrip("/")}
+            if change:
+                out["parts"][ref] = change
+        out["before_mm"] = round(out["before_mm"], 1); out["after_mm"] = round(out["after_mm"], 1)
+        if apply and out["parts"]:
+            sch = self.project.schematic(sheet) if sheet else self.project.schematic()
+            done = {}
+            for ref, change in list(out["parts"].items()):
+                try:
+                    sch.assign_pins(ref, change)
+                    done[ref] = change
+                except HarnessError as e:
+                    out["kept"][ref] = str(e).split("\\n")[0][:200]
+            out["parts"] = done
+            if done:
+                try:
+                    self.unroute(*sorted({n for c in done.values() for n in c.values()}))
+                except HarnessError:
+                    pass
+                self.sync(); self._geom = None
+                self.project.note(f"board: pins and gates swapped on {', '.join(done)} ({out['before_mm']} to {out['after_mm']} mm of connections)")
+        return out
+
     def place_bypass(self, ref: str | None = None, caps: list | None = None, reach: float = 7.0, apply: bool = True, skip=()) -> dict:
         """Put each bypass capacitor of a chip beside the supply pin it serves, at a spot that leaves the chip's signal
         pins a clear way to the parts they go to: a capacitor standing in front of I/O pins sends every one of those
@@ -2024,7 +2119,8 @@ class Board(_Doc):
         return {"size_mm": r.get("size_mm"), "copper_layers": r.get("copper_layers"), "footprints": (r.get("statistics") or {}).get("footprints", {}).get("total"),
                 "nets": r.get("nets"), "unrouted_connections": r.get("unrouted_connections"), "ratsnest_mm": lay.get("ratsnest_mm"), "vias": lay.get("vias"),
                 "ground_vias": lay.get("ground_vias"), "signal_and_supply_vias": lay.get("other_vias"),
-                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width")}
+                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width"),
+                **({"rigid_flex": r["rigid_flex"]} if r.get("rigid_flex") else {})}
 
     def models(self) -> dict:
         """Which parts show as their real 3D model: {"parts", "from_kicad_library", "from_vendor", "replaced": [{"ref", "footprint",
@@ -2198,6 +2294,49 @@ class Board(_Doc):
         lay = f'(layer "{ls[0]}")' if len(ls) == 1 else "(layers " + " ".join(f'"{l}"' for l in ls) + ")"
         self.add_item(f'(zone (net 0) (net_name "") {lay} (uuid "{_uuid.uuid4()}")' + (f' (name "{name}")' if name else "") + ' (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) '
                       f'(keepout (tracks {ok(tracks)}) (vias {ok(vias)}) (pads allowed) (copperpour {ok(copper)}) (footprints {ok(footprints)})) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {pts})))')
+
+    def flex_stackup(self, name: str, layers=None, copper: float = 0.018, core: float = 0.025, coverlay: float = 0.0275,
+                     core_material: str = "Polyimide", dynamic: bool = False, transition_clearance: float | None = None) -> None:
+        """Add or replace a flex stackup of a rigid-flex board (Place > Rigid-Flex > Rigid-Flex Setup), in mm.
+
+        layers: the board's copper layers that run through the flex (default the outer two).  copper / core /
+        coverlay: each copper foil, each polyimide core between them, and the coverlay on each side.  dynamic: the
+        flex bends in use (a hinge), which raises the minimum bend radius from 12 to 100 times the flex thickness.
+        The rigid parts keep the board's own stackup; flex_region then marks where this one applies."""
+        cu = list(self.info().get("copper_layers") or ["F.Cu", "B.Cu"])
+        ls = list(layers) if layers else [cu[0], cu[-1]]
+        self.flush()
+        rf = (self._call("get_board_info").get("rigid_flex") or {}).get("stackups") or []
+        rows = [t for t in rf if t.get("name") != name] + [{"name": name, "layers": ls, "copper_thickness": copper, "core_thickness": core, "core_material": core_material,
+                                                            "coverlay_top": coverlay, "coverlay_bottom": coverlay, "dynamic": bool(dynamic)}]
+        e = {"op": "set_rigid_flex", "stackups": rows}
+        if transition_clearance is not None:
+            e["transition_clearance"] = transition_clearance
+        self._edit(e)
+        self.flush()
+
+    def flex_region(self, box, stackup: str | None = None) -> None:
+        """Mark a flex region: a rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] that is made with a flex stackup
+        (the first one unless named).  Copper stays off the layers the flex lacks, and the rules check and the
+        fabrication files (IPC-2581C StackupZone, the RigidFlex Gerber and notes) know it.  Parts on a flex region
+        need a stiffener under them."""
+        e = {"op": "add_flex_area", "area": "flex", "points": _poly(box)}
+        if stackup:
+            e["stackup"] = stackup
+        self._edit(e)
+        self.flush()
+
+    def bend(self, box, radius: float, angle: float = 90, inner: str = "top") -> None:
+        """Mark where a flex region bends: the area inside a flex region, the inner bend radius in mm, the angle in
+        degrees and the side on the inside of the bend.  Nothing but tracks may cross it, tracks must cross it square
+        to the bend line, and the radius is checked against the flex stackup's minimum."""
+        self._edit({"op": "add_flex_area", "area": "bend", "points": _poly(box), "radius": radius, "angle": angle, "inner": "bottom" if inner == "bottom" else "top"})
+        self.flush()
+
+    def stiffener(self, box, material: str = "FR4", thickness: float = 0.2, side: str = "bottom") -> None:
+        """A stiffener bonded to a flex region (under its connector or parts): material, thickness in mm, and the side."""
+        self._edit({"op": "add_flex_area", "area": "stiffener", "points": _poly(box), "material": material, "thickness": thickness, "side": "top" if side == "top" else "bottom"})
+        self.flush()
 
     def _fresh_checks(self) -> dict:
         """The rules check on freshly filled pours, as KiCad's DRC refills first: on the stored fills every via or track
@@ -3175,6 +3314,50 @@ class Board(_Doc):
         if len(nets) > 1:
             raise HarnessError(f"These pads are on different nets ({', '.join(nets)}); a track cannot join them. Change the schematic and sync.")
         return self.route(nets=nets, widths={nets[0]: width} if width else None, time_s=time_s)
+
+
+def _assign(cost: list) -> list:
+    """Minimum-cost assignment of a square matrix (the Hungarian method): row i gets column result[i]."""
+    n = len(cost)
+    if not n:
+        return []
+    INF = float("inf"); u = [0.0] * (n + 1); v = [0.0] * (n + 1); p = [0] * (n + 1); way = [0] * (n + 1)
+    for i in range(1, n + 1):
+        p[0] = i; j0 = 0; minv = [INF] * (n + 1); used = [False] * (n + 1)
+        while True:
+            used[j0] = True; i0 = p[j0]; delta = INF; j1 = 0
+            for j in range(1, n + 1):
+                if not used[j]:
+                    cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur; way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]; j1 = j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta; v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]; p[j0] = p[j1]; j0 = j1
+            if not j0:
+                break
+    out = [0] * n
+    for j in range(1, n + 1):
+        if p[j]:
+            out[p[j] - 1] = j - 1
+    return out
+
+
+def _poly(box) -> list:
+    """A rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] as a list of corners."""
+    if box and isinstance(box[0], (list, tuple)):
+        return [[float(x), float(y)] for x, y in box]
+    x0, y0, x1, y1 = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 `;var u=`"""How the harness reaches a design.
 
 Every transport answers the same small set of calls (\`list_components\`, \`get_geometry\`,
@@ -6451,7 +6634,7 @@ def _rf_feeds(self, net: str | None = None, impedance: float = 50, min_width: fl
     self.fill()
     self.project.note("board: RF feeds " + "; ".join(f"{r['net']} {r.get('width')} mm, {r.get('impedance')} ohm" for r in out if r.get("width")))
     return {"feeds": out}
-`;var y=`"""Board stackups, materials, finishes and what each fabricator can build.
+`;var _=`"""Board stackups, materials, finishes and what each fabricator can build.
 
     board.stackup(fab="jlcpcb", layers=4)                  # JLC04161H-7628, their 1.6 mm four-layer build, plus their limits as rules
     board.stackup(fab="jlcpcb", layers=4, build="JLC04161H-3313")
@@ -6831,7 +7014,7 @@ def _bend_area(self, box, name: str = "bend") -> None:
 def install(Board) -> None:
     Board.stackup = _stackup
     Board.bend_area = _bend_area
-`;var _=`"""The whole board in one call, and a review that costs few tokens.
+`;var y=`"""The whole board in one call, and a review that costs few tokens.
 
 \`board.design(...)\` runs a layout in the order a careful designer works (Phil's Lab's board walk-throughs, and the
 order of work in server/docs/pcb-design-rules.md): plan from the netlist, stackup, placement by how critical each
@@ -6874,7 +7057,7 @@ def _brief(self, level: str | None = "warning", limit: int = 12, rule: str | Non
 
 
 def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, edge: str = "top", edges: dict | None = None, near: dict | None = None,
-            groups: dict | None = None, fixed: dict | None = None, rotations: dict | None = None, swap: dict | None = None, fit: bool | None = None,
+            groups: dict | None = None, fixed: dict | None = None, rotations: dict | None = None, swap: dict | None = None, swap_groups: bool = True, fit: bool | None = None,
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
@@ -6964,7 +7147,8 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     outline: (x0, y0, x1, y1), the largest the board may be (fit=True, the default when an outline is given, pulls it in
     round the parts); leave it out to keep the outline the board has.  edges: {ref: "left"|"right"|"top"|"bottom"} for
     the connectors; near, groups, fixed, rotations go to autoplace on top of what the plan works out; swap: {"U1":
-    [nets]} lets those nets trade pins on that chip so they leave side by side (board.swap_pins).  order, widths and
+    [nets]} lets those nets trade pins on that chip so they leave side by side (board.swap_pins); swap_groups=True (the
+    default) also lets every part with a Swap Groups field or interchangeable gates trade them (board.optimize_swaps).  order, widths and
     kinds add to the plan's routing order, widths and net kinds.  place=False keeps the placement, route=False stops
     before routing.  A step that cannot run is listed under "skipped" with the reason and the rest still runs.
 
@@ -7079,6 +7263,15 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             got = step(f"swap {ref}", lambda ref=ref, nets=nets: self.swap_pins(ref, list(nets)))
             if got:
                 out.setdefault("swapped", {})[ref] = len(got.get("pins") or {})
+        # the parts that say which of their pins and gates are interchangeable (a Swap Groups field, units of the same
+        # pin count) trade nets so their connections leave uncrossed: a crossing costs a via
+        if swap_groups:
+            got = step("optimize swaps", lambda: self.optimize_swaps(refs=[r for r in _swappable(self) if r not in (swap or {})]) if _swappable(self) else None)
+            if got and got.get("parts"):
+                for ref, change in got["parts"].items():
+                    out.setdefault("swapped", {})[ref] = len(change)
+            if got and got.get("kept"):
+                out.setdefault("swaps_kept", {}).update(got["kept"])
     # ground on every layer that carries it, before anything is routed: the outer layers, and both inner layers of four
     if not _has_ground(self):
         copper = self.info().get("copper_layers") or ["F.Cu", "B.Cu"]
@@ -10377,6 +10570,18 @@ def install(Board) -> None:
     Board.cross_grow = _cross_grow
     Board.shorten = _shorten
     Board.straight_paths = _straight_paths
+
+
+def _swappable(board) -> list:
+    """The refs of the parts that declare interchangeable pins (Swap Groups) or gates (two units of one pin count)."""
+    out = []
+    for p in board.geometry()["parts"]:
+        sizes: dict = {}
+        for u in p.get("units") or []:
+            sizes[len(u["pins"])] = sizes.get(len(u["pins"]), 0) + 1
+        if p.get("swap_groups") or any(n and c > 1 for n, c in sizes.items()):
+            out.append(p["ref"])
+    return out
 `;var w=`"""Small parts in front of the pins they serve.
 
 A resistor, capacitor, inductor or diode with two pads that hangs on one pin of a chip or a connector (a pull-down on a
@@ -11076,7 +11281,7 @@ def _twin_order(self, S, a: str, b: str, r, mid) -> float:
 def install(Board) -> None:
     Board.bridge_twins = _bridge_twins
     Board._twin_order = _twin_order
-`;var v=`"""Parts made without a model: symbols and footprints from datasheets and package dimensions.
+`;var x=`"""Parts made without a model: symbols and footprints from datasheets and package dimensions.
 
     from kicad_harness import parts
     part = parts.from_datasheet("W25Q64JV.pdf", name="W25Q64JV", package="SOIC-8")
@@ -11538,7 +11743,7 @@ def _same_family(header: str, want: dict) -> bool:
 def _title_matches(title: str, pk: dict) -> bool:
     got = ds.packages(title + " ")
     return any(g["family"] == pk["family"] and g["pins"] == pk["pins"] for g in got)
-`;var x=`"""Reading a datasheet without a model: page text, the pin table and the package drawing's numbers.
+`;var v=`"""Reading a datasheet without a model: page text, the pin table and the package drawing's numbers.
 
 Datasheets are laid out for people, so this is a set of careful heuristics, and it says how sure
 it is.  What it cannot read is reported as missing, and only that small remainder needs a
@@ -12709,7 +12914,7 @@ def library(symbols: list) -> str:
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
 `;var p=require("node:fs"),W=globalThis,K=p.constants;process.binding=e=>{if(e==="constants")return{fs:K};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete W[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
 `);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",y],["kicad_harness/craft.py",_],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",v],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh

@@ -10,6 +10,7 @@ import { netNode, netOf } from "./nets";
 import { K } from "./state";
 import { clone } from "./util";
 import { isLocked } from "./groups";
+import { swapGroupRefusal } from "./pin-swap";
 
 /** FOOTPRINT::FP_UNIT_INFO: a unit's name and its pin (pad) numbers. */
 export interface FpUnit { name: string; pins: string[] }
@@ -68,6 +69,7 @@ export function swapPadNetsPlan(doc: BoardDoc, padKeys: string[]): PlanResult {
   if (pads.length < 2 || pads.length !== padKeys.length) return null;
   const NT = netTable(doc), nets = pads.map((key) => netRefOf(doc, key));
   if (nets.every((n) => NT.key(n) === NT.key(nets[0]))) return null;
+  const refused = swapGroupRefusal(doc, pads); if (refused) return { error: refused };   // the footprint's Swap Groups field (pin-swap.ts)
   return schedule(doc, "Swap Pad Nets", pads.map((key, i) => ({ key, to: nets[(i + 1) % pads.length] })));
 }
 

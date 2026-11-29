@@ -1,4 +1,5 @@
 // pcb-tools/drc.ts — design settings and the DRC subset.
+import { rigidFlexMarkers, rigidFlexSettings } from "./rigid-flex";
 import { copperCtx, sliverMarkers } from "./drc-sliver";
 import { viaStitchOverlapMarkers } from "./via-stitch";
 import { connectionWidthMarkers } from "./drc-connwidth";
@@ -49,6 +50,7 @@ export function designSettings(src: string | DesignSource | DesignSettings | nul
   src = src as DesignSource;
   const rules = src.board && src.board.design_settings && src.board.design_settings.rules;   // a .kicad_pro
   const sev = src.board && src.board.design_settings && src.board.design_settings.rule_severities; if (sev) for (const [k, v] of Object.entries(sev)) s.severities[k] = String(v);
+  (s as DesignSettings & { rigidFlex?: unknown }).rigidFlex = rigidFlexSettings(src);   // junction.rigid_flex (rigid-flex.ts)
   if (rules) {
     const take = (key: string, prop: string) => { const v = rules[key]; if (typeof v === "number") s[prop] = v; };   // absent: the default stays (?? default)
     for (const [key, prop] of [["min_clearance", "minClearance"], ["min_connection", "minConn"], ["min_track_width", "minTrackWidth"], ["min_via_diameter", "minViaDiameter"],
@@ -810,6 +812,8 @@ function drcRun(doc: BoardDoc, settings: DesignSettings | DesignSource | string 
   out.push(...viaStackMarkers(doc, s, rules, setupOf(doc, s), (doc as { generalNode?: SNode | null }).generalNode || ((doc as { boardSetup?: { general?: SNode | null } }).boardSetup || {}).general || null));
   // net chains whose nets have different tuning profiles
   out.push(...netChainTuningProfileMarkers(doc, s));
+  // rigid-flex: stackups, bends, transitions (rigid-flex.ts; Junction's, KiCad's keep-outs cover the rest)
+  out.push(...rigidFlexMarkers(doc, s));
   // Junction's rule: a footprint is drawn the way its maker wants it, so what lies wholly inside one footprint (its own pads,
   // holes, mask and silk, its courtyard) is not reported.  Anything the layout causes (another item, the edge, a keep-out) still is.
   const inOne = (m: DrcMarker) => m.ids.length > 0 && m.ids.every((id) => id === m.ids[0]) && (doc.items.get(m.ids[0]) as KItem | undefined)?.kind === "footprint";

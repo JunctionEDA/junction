@@ -111,6 +111,12 @@ export function drawClick(ctx: PcbCtx, hv: Hover, t: string, ev: PtrEvent) {
     S.draw = { shape: t, start: p, cur: p.slice(), pts: [p], template: src.node, layer: S.zoneMode.mode === "similar" && !layers.includes(active) ? layers[0] : active, zoneMode: S.zoneMode.mode };
     drawBegin(ctx, S.draw.layer); ctx.requestRender(); return;
   }
+  if (!S.draw && t === "rulearea" && S.flexTemplate) {
+    // a rigid-flex area (Place > Rigid-Flex): its layers, keep-outs and name are set already, so no dialog
+    const tpl = K.cloneNode(S.flexTemplate) as SNode;
+    S.draw = { shape: t, start: p, cur: p.slice(), pts: [p], template: tpl, layer: zoneLayers(tpl)[0] }; drawBegin(ctx, S.draw.layer); ctx.requestRender();
+    return;
+  }
   if (!S.draw && (t === "zone" || t === "rulearea") && newItemDialogs.zone) {
     // ZONE_CREATE_HELPER::OnFirstPoint → createNewZone: the properties dialog on a template first; Cancel ends it
     const tpl = zoneTemplate(ctx, t === "rulearea"), d: DrawState = { shape: t, start: p, cur: p.slice(), pts: [p], pending: true, template: null, layer: zoneLayers(tpl)[0] };
@@ -309,8 +315,9 @@ export function finishPoly(ctx: PcbCtx) {
     const node = JSON.parse(JSON.stringify(d.template)), poly = K.kid(node, "polygon");
     const pts = ["pts", ...d.pts.map(xy)];
     if (poly) poly.splice(1, poly.length - 1, pts); else node.push(["polygon", pts]);
+    if (S.flexTemplate && d.shape === "rulearea") { const u = K.kid(node, "uuid"); if (u) u[1] = K.newUuid(); }   // the next area drawn with the same template is another item
     const c = addedChange(ctx.doc, node, netOf(node));
-    ctx.commit([c], "Draw Zone"); applySelection(ctx, [c.id]); return;   // commitZone: "Draw Zone", ACTIONS::selectItem
+    ctx.commit([c], S.flexTemplate && d.shape === "rulearea" ? "Draw Rigid-Flex Area" : "Draw Zone"); applySelection(ctx, [c.id]); return;   // commitZone: "Draw Zone", ACTIONS::selectItem
   }
   if (d.pts.length < 3) return;
   if (d.shape === "viastitch") { createViaStitch(ctx, d.pts); return; }

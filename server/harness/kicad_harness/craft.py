@@ -41,7 +41,7 @@ def _brief(self, level: str | None = "warning", limit: int = 12, rule: str | Non
 
 
 def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, edge: str = "top", edges: dict | None = None, near: dict | None = None,
-            groups: dict | None = None, fixed: dict | None = None, rotations: dict | None = None, swap: dict | None = None, fit: bool | None = None,
+            groups: dict | None = None, fixed: dict | None = None, rotations: dict | None = None, swap: dict | None = None, swap_groups: bool = True, fit: bool | None = None,
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
@@ -131,7 +131,8 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     outline: (x0, y0, x1, y1), the largest the board may be (fit=True, the default when an outline is given, pulls it in
     round the parts); leave it out to keep the outline the board has.  edges: {ref: "left"|"right"|"top"|"bottom"} for
     the connectors; near, groups, fixed, rotations go to autoplace on top of what the plan works out; swap: {"U1":
-    [nets]} lets those nets trade pins on that chip so they leave side by side (board.swap_pins).  order, widths and
+    [nets]} lets those nets trade pins on that chip so they leave side by side (board.swap_pins); swap_groups=True (the
+    default) also lets every part with a Swap Groups field or interchangeable gates trade them (board.optimize_swaps).  order, widths and
     kinds add to the plan's routing order, widths and net kinds.  place=False keeps the placement, route=False stops
     before routing.  A step that cannot run is listed under "skipped" with the reason and the rest still runs.
 
@@ -246,6 +247,15 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             got = step(f"swap {ref}", lambda ref=ref, nets=nets: self.swap_pins(ref, list(nets)))
             if got:
                 out.setdefault("swapped", {})[ref] = len(got.get("pins") or {})
+        # the parts that say which of their pins and gates are interchangeable (a Swap Groups field, units of the same
+        # pin count) trade nets so their connections leave uncrossed: a crossing costs a via
+        if swap_groups:
+            got = step("optimize swaps", lambda: self.optimize_swaps(refs=[r for r in _swappable(self) if r not in (swap or {})]) if _swappable(self) else None)
+            if got and got.get("parts"):
+                for ref, change in got["parts"].items():
+                    out.setdefault("swapped", {})[ref] = len(change)
+            if got and got.get("kept"):
+                out.setdefault("swaps_kept", {}).update(got["kept"])
     # ground on every layer that carries it, before anything is routed: the outer layers, and both inner layers of four
     if not _has_ground(self):
         copper = self.info().get("copper_layers") or ["F.Cu", "B.Cu"]
@@ -3544,3 +3554,15 @@ def install(Board) -> None:
     Board.cross_grow = _cross_grow
     Board.shorten = _shorten
     Board.straight_paths = _straight_paths
+
+
+def _swappable(board) -> list:
+    """The refs of the parts that declare interchangeable pins (Swap Groups) or gates (two units of one pin count)."""
+    out = []
+    for p in board.geometry()["parts"]:
+        sizes: dict = {}
+        for u in p.get("units") or []:
+            sizes[len(u["pins"])] = sizes.get(len(u["pins"]), 0) + 1
+        if p.get("swap_groups") or any(n and c > 1 for n, c in sizes.items()):
+            out.append(p["ref"])
+    return out

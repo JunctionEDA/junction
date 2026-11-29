@@ -6,6 +6,8 @@ import { openBomLegacy } from "./bom-legacy";
 import { openSimulator } from "../sim/frame";
 import { openEditSymbolsLibId } from "./edit-libid";
 import { openUpdateFromPcb } from "./update-from-pcb";
+import { state as appState } from "../editor/appstore";
+import { openDocId } from "../editor/doc";
 import { openImportSheet } from "./import-sheet";
 import { openDiffSymbol } from "./diff-symbol";
 import { E, isSch, requestRender, setToggle, store, toast, toolCtx } from "./editor";
@@ -147,7 +149,8 @@ export function installDialogs(HANDLERS: Record<string, Handler>): void {
     // SCH_DRAWING_TOOLS::ImportSheet: Place > Import Sheet... (dialogs/import-sheet.ts)
     importSheet: needDoc(() => openImportSheet(), true), diffSymbol: needDoc(() => openDiffSymbol(), true),
     // SCH_EDITOR_CONTROL::UpdateFromPCB (DIALOG_UPDATE_FROM_PCB); the board editor's entry is its own module's
-    updateSchematicFromPcb: (() => { if (E.kdoc && isSch()) openUpdateFromPcb(); else if (prevUpdateSch) prevUpdateSch(); else toast("Open the schematic to update it from the PCB"); }) as Handler,
+    // from the board editor (as pcbnew's Tools menu has it): open the project's root schematic, then the dialog there
+    updateSchematicFromPcb: (() => { if (E.kdoc && isSch()) openUpdateFromPcb(); else if (!openSchematicThen(openUpdateFromPcb)) { if (prevUpdateSch) prevUpdateSch(); else toast("This project has no schematic to update from the PCB"); } }) as Handler,
     // ACTIONS::gridProperties ("Edit Grids..."): COMMON_TOOLS::GridProperties opens Preferences on the editor's Grids page
     gridProperties: (() => openPreferences(GRID_PAGE[editorId()])) as Handler,
     gridFast1: (() => { fastGrid(1); }) as Handler, gridFast2: (() => { fastGrid(2); }) as Handler, gridFastCycle: (() => { fastGrid("cycle"); }) as Handler,
@@ -200,4 +203,14 @@ export function installDialogs(HANDLERS: Record<string, Handler>): void {
   setToggle("toggleGridOverrides", prefs().grids[editorId()].overrides.enabled);
   // for tests and other modules
   E.dialogs = { logic, openPageSettings, commitPageSettings, openFind, openFieldsTable, openAssignFootprints, openSchematicSetup, openSyncSheetPins, openPreferences, prefs, readDoc, submitDocOp, saveProject, applyProjectSettings, toolCtx };
+}
+
+/** Switch to the project's root schematic (the one named like the board, else the first) and run `fn` once it is open. */
+function openSchematicThen(fn: () => void): boolean {
+  const docs = (appState.docs || []) as { docId: string; docType: string; path: string }[]; const schs = docs.filter((d) => d.docType === "kicad_sch"); if (!schs.length) return false;
+  const stem = String((appState.doc && appState.doc.path) || "").replace(/\.kicad_pcb$/, "");
+  const root = schs.find((d) => d.path.replace(/\.kicad_sch$/, "") === stem) || schs.slice().sort((a, b) => a.path.split("/").length - b.path.split("/").length)[0];
+  openDocId(root.docId);
+  const t0 = Date.now(); const wait = (): void => { if (E.kdoc && isSch()) { setTimeout(fn, 300); return; } if (Date.now() - t0 < 30000) setTimeout(wait, 200); else toast("The schematic did not open"); };
+  setTimeout(wait, 200); return true;
 }

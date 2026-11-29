@@ -101,6 +101,9 @@ a net leaves its block. A net wired inside its block has no label (KiCad names i
 
 Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `place`, `move`, `rotate`,
 `flip`, `group`, `layers`, `route`, `fill`, `fix_thermals`, `pad_connection`, `connect`, `track`, `via`,
+`swap_pins`, `optimize_swaps` (pins in a part's `Swap Groups` field and its same-sized gates trade nets so connections do not
+cross; the schematic follows), `flex_stackup`, `flex_region`, `bend`, `stiffener` (rigid-flex: a flex stackup, where it
+applies, where it bends and where it is stiffened; the checks and the fabrication files follow),
 and to read: `refs`, `parts`, `pads`, `pad`, `nets`, `unrouted`, `info`, `check`. `layers(4, planes=["In1.Cu"])`
 makes a four layer board. `courtyards()` gives each part's size as placed and `clashes()` lists the pairs that sit on top of each other (with by how much), so a floorplan is checked in seconds before `route()`, the slow step. `route()` reports `left` (connections still open by net) instead of failing on a
 blocked net, lays tracks where the filled pour leaves a pad open, and joins a pad with a starved thermal

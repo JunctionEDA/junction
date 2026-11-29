@@ -179,6 +179,55 @@ class Rules(unittest.TestCase):
         with self.assertRaises(kh.HarnessError):
             sch.assign_pins("J1", {"1": "A", "9": "B"})
 
+    def test_swap_groups_let_the_board_uncross_a_part_and_the_schematic_follows(self):
+        sch = self.project.schematic()
+        H = "Connector_PinHeader_2.54mm:PinHeader_1x05_P2.54mm_Vertical"
+        sch.place("Connector_Generic:Conn_01x05", ref="J1", at=(101.6, 76.2), footprint=H)
+        sch.place("Connector_Generic:Conn_01x05", ref="J2", at=(152.4, 76.2), footprint=H)
+        for i, n in enumerate(("A", "B", "C", "D")):       # wired crossed: J1.1 to J2.4, J1.2 to J2.3, ...
+            sch.net(n, f"J1.{i + 1}", f"J2.{4 - i}")
+        sch.net("E", "J1.5", "J2.5")
+        sch.set("J1", **{"Swap Groups": "IO: 1-4"})          # pin 5 is not interchangeable
+        sch.flush()
+        board = self.project.board()
+        board.sync()
+        board.outline(100, 100, 130, 125)
+        board.autoplace(outline=(100, 100, 130, 125), fixed={"J1": (105, 105, 0), "J2": (120, 105, 0)})
+        part = next(p for p in board.geometry()["parts"] if p["ref"] == "J1")
+        self.assertEqual(part.get("swap_groups"), [{"name": "IO", "pins": ["1", "2", "3", "4"]}])
+        got = board.optimize_swaps()
+        self.assertEqual(got["parts"], {"J1": {"1": "D", "2": "C", "3": "B", "4": "A"}}, got)
+        self.assertLess(got["after_mm"], got["before_mm"])
+        self.assertEqual([sch.net_of(f"J1.{i}") for i in (1, 2, 3, 4, 5)], ["D", "C", "B", "A", "E"])     # the schematic follows
+        self.assertEqual({p["number"]: p["net"].lstrip("/") for p in board.pads("J1")}, {"1": "D", "2": "C", "3": "B", "4": "A", "5": "E"})
+        self.assertEqual(board.optimize_swaps()["parts"], {})       # already the best
+
+    def test_a_rigid_flex_board_keeps_its_flex_stackup_regions_and_bend_checks(self):
+        board = self.project.board()
+        board.outline(100, 100, 160, 120)
+        board.flex_stackup("Flex 2L")
+        board.flex_region((120, 100, 140, 120))
+        board.bend((126, 100, 134, 120), radius=0.3)            # under 12 x 0.116 mm: too tight
+        board.stiffener((101, 101, 110, 110), material="FR4", thickness=0.3)
+        rf = board.info()["rigid_flex"]
+        self.assertEqual([t["name"] for t in rf["stackups"]], ["Flex 2L"])
+        self.assertAlmostEqual(rf["stackups"][0]["min_bend_radius_mm"], 1.392, places=3)
+        self.assertEqual(sorted(a["kind"] for a in rf["areas"]), ["bend", "flex", "stiffener"])
+        codes = {m.get("code") or m.get("type") for m in self._markers(board)}
+        self.assertIn("bend_radius_too_small", codes)
+        with self.assertRaises(kh.HarnessError):
+            board.flex_region((140, 100, 150, 120), stackup="Nope")
+
+    @staticmethod
+    def _markers(board):
+        got = board._call("run_checks")
+        out = []
+        for k in ("violations", "errors", "warnings", "markers", "items"):
+            v = got.get(k)
+            if isinstance(v, list):
+                out += [m for m in v if isinstance(m, dict)]
+        return out
+
     def test_bypass_capacitors_sit_by_their_supply_pin_and_off_the_way_of_the_signal_pins(self):
         sch = self.project.schematic()
         H = "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"

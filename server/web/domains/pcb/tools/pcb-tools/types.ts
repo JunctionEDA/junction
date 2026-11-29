@@ -200,6 +200,8 @@ export type PcbState = {
   /** TOOLS_HOLDER::GetMoveWarpsCursor (Preferences > Common) */ moveWarpsCursor?: boolean;
   /** SNAP_INFERENCE_SETTINGS of the editor (Preferences > Snapping) */ snapInference?: Partial<import("./grid-helper").SnapInferenceSettings> | null;
   zoneMode?: { mode: "cutout" | "similar"; src: string } | null; zoneModeNext?: { mode: "cutout" | "similar"; src: string } | null;
+  /** a rigid-flex area being drawn with the rule area tool (rigid-flex.ts): its template, with no properties dialog */
+  flexTemplate?: SNode | null; flexNext?: SNode | null;
   /** GRAPHIC_EDIT_TOOL (Extend Line or Arc / Trim Shape): what the hover planned (graphic-edit.ts) */
   gedit?: import("./graphic-edit").GeHover | null;
 };

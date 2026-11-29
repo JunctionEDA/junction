@@ -247,6 +247,11 @@ export async function geometry(input: { doc?: string; silk?: boolean }): Promise
   }
   const P = PCB(); if (!P) throw new ToolError("The board tools are not loaded."); const NT = P.netTable(doc);
   const parts: any[] = []; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  let routed: Set<string> | null = null; const routedOf = (it: any): string[] | undefined => {
+    if (!P.pinSwap || !(P.pinSwap.swapGroupsOf(it).length || P.swapNets.footprintUnits(it).length > 1)) return undefined;
+    routed = routed || P.pinSwap.routedPads(doc);
+    const nums = P.padsOf(it).filter((p: any) => routed!.has(it.id + "#" + p.index)).map((p: any) => p.number); return nums.length ? nums : undefined;
+  };
   for (const it of doc.items.values() as Iterable<any>) {
     if (it.edge && it.bbox) {      // the outline is the middle of the stroke: a line's or an arc's box includes its width
       const sw = it.kind === "gr_line" || it.kind === "gr_arc" ? k.kid(k.kid(it.node, "stroke") || [], "width") : null; const h = sw ? k.num(sw[1]) / 2 : 0;
@@ -256,7 +261,9 @@ export async function geometry(input: { doc?: string; silk?: boolean }): Promise
     // the courtyard's box, as placed: what has to stay clear of the next part
     let cb: number[] | undefined; try { const cy = P.courtyards({ node: it.node }); let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const k of Object.keys(cy)) for (const loop of cy[k]) for (const q of loop) { a = Math.min(a, q[0]); b = Math.min(b, q[1]); c = Math.max(c, q[0]); d = Math.max(d, q[1]); } if (a <= c) cb = [r3(a), r3(b), r3(c), r3(d)]; } catch { /* no courtyard maths */ }
     parts.push({ ref: it.ref || "", id: it.id, value: it.value || "", footprint: it.lib || "", x: r3(it.x), y: r3(it.y), rotation: it.rot || 0, side: it.layer === "B.Cu" ? "back" : "front", box: it.bbox ? it.bbox.map(r3) : undefined, courtyard: cb,
-      pads: P.padsOf(it).map((p: any) => [p.number, r3(p.x), r3(p.y), NT.key(p.net) || "", r3(p.w || 0), r3(p.h || 0), r3(p.rot || 0)]) });
+      pads: P.padsOf(it).map((p: any) => [p.number, r3(p.x), r3(p.y), NT.key(p.net) || "", r3(p.w || 0), r3(p.h || 0), r3(p.rot || 0)]),
+      // the interchangeable pins (the Swap Groups field) and the gates (the footprint's units), for board.optimize_swaps()
+      ...(() => { const g = P.pinSwap ? P.pinSwap.swapGroupsOf(it) : [], u = P.swapNets ? P.swapNets.footprintUnits(it) : []; return { swap_groups: g.length ? g : undefined, units: u.length > 1 ? u : undefined, routed_pads: routedOf(it) }; })() });
   }
   return { document: path, type: "board", outline: isFinite(x0) ? [r3(x0), r3(y0), r3(x1), r3(y1)] : null, copper_layers: doc.copper.slice(), parts, silk: input.silk ? silkBoxes(doc) : undefined };
 }
@@ -351,7 +358,17 @@ export async function boardInfo(): Promise<unknown> {
     track_widths_in_use_mm: Object.fromEntries(Array.from(widths.entries()).sort((a, b) => a[0] - b[0]).map(([w, n]) => [String(w), n])),
     via_sizes_in_use_mm: Object.fromEntries(vias), nets: nl.nets.size, unrouted_connections: unrouted,
     models_3d: await boardModels(doc),
-    design_rules: { clearance: s.clearance, edge_clearance: s.edgeClearance, min_track_width: s.minTrackWidth, min_via_diameter: s.minViaDiameter, min_via_drill: s.minThroughDrill, net_classes: s.netclasses } };
+    design_rules: { clearance: s.clearance, edge_clearance: s.edgeClearance, min_track_width: s.minTrackWidth, min_via_diameter: s.minViaDiameter, min_via_drill: s.minThroughDrill, net_classes: s.netclasses },
+    rigid_flex: rigidFlexInfo(doc, s) };
+}
+
+/** A rigid-flex board's flex stackups and areas (Place > Rigid-Flex); undefined for a rigid board. */
+function rigidFlexInfo(doc: any, s: any): unknown {
+  const RF = PCB().rigidFlex; const rf = s && s.rigidFlex; if (!RF || !rf) return undefined;
+  const areas = RF.flexAreas(doc); if (!rf.stackups.length && !areas.length) return undefined;
+  const j = RF.rigidFlexJson(rf);
+  return { stackups: j.stackups.map((t: any, i: number) => Object.assign({}, t, { thickness_mm: r3(RF.flexThickness(rf.stackups[i])), min_bend_radius_mm: r3(RF.minBendRadius(rf.stackups[i], rf)) })),
+    transition_clearance: j.transition_clearance, areas: areas.map((a: any) => ({ id: a.id, kind: a.kind, name: a.name, points: a.poly.map((p: number[]) => [r3(p[0]), r3(p[1])]) })) };
 }
 
 /** One part of the board and how the 3D view shows it. */

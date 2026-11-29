@@ -33,6 +33,9 @@ import { openGlobalEditTracks } from "./global-tracks";
 import { openFilterSelection } from "./filter-selection";
 import { booleanPolygons, chamferLines, dogboneCorners, extendLines, filletLines, filletTracks, healShapes, outsetItems, simplifyPolygons } from "./shape-modify";
 import { swapGateNets, swapPadNets } from "./swap-nets";
+import { openPinSwaps } from "./pin-swaps";
+import { importIdx, openMcadExchange } from "./mcad-exchange";
+import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
 import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
 import { repairBoard } from "./repair";
 import { groupPropertiesDialog } from "./group-props";
@@ -113,6 +116,13 @@ export function installPcbDialogs(): void {
   action("filletTracks", "Fillet Tracks", "", filletTracks);   // EDIT_TOOL::FilletTracks
   action("swapPadNets", "Swap Pad Nets", "", swapPadNets);   // EDIT_TOOL::SwapPadNets
   action("swapGateNets", "Swap Gate Nets", "", (ctx) => swapGateNets(ctx));   // EDIT_TOOL::SwapGateNets
+  action("rigidFlexSetup", "Rigid-Flex Setup...", "", (ctx) => { void openRigidFlexSetup(ctx); });   // flex stackups and the areas that use them (rigid-flex.ts)
+  action("drawFlexRegion", "Draw Flex Region", "", (ctx) => { void drawFlexArea(ctx, "flex"); });
+  action("drawBendArea", "Draw Bend Area", "", (ctx) => { void drawFlexArea(ctx, "bend"); });
+  action("drawStiffener", "Draw Stiffener", "", (ctx) => { void drawFlexArea(ctx, "stiffener"); });
+  action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)
+  action("mcadExchange", "MCAD Exchange (IDX)...", "", (ctx) => { void openMcadExchange(ctx); });   // incremental ECAD/MCAD exchange (mcad-exchange.ts)
+  action("mcadImport", "IDX from MCAD...", "", (ctx) => { void importIdx(ctx); });
   action("simplifyPolygons", "Simplify Polygons", "", simplifyPolygons);
   action("mergePolygons", "Merge Polygons", "", booleanPolygons("mergePolygons"));
   action("subtractPolygons", "Subtract Polygons", "", booleanPolygons("subtractPolygons"));

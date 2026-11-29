@@ -411,7 +411,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
   const edits = input.edits; if (!Array.isArray(edits) || !edits.length) throw new ToolError("edits must be a non-empty list.");
   if (edits.length > 400) throw new ToolError("That is too many edits for one proposal; split it into steps a person can review.");
   const isSch = doc.type === "sch"; const k = K();
-  const changes: any[] = [], lines: EditLine[] = [], basis: Record<string, string> = {}, problems: string[] = []; const details: unknown[] = []; let rules: Record<string, number | string> | undefined;
+  const changes: any[] = [], lines: EditLine[] = [], basis: Record<string, string> = {}, problems: string[] = []; const details: unknown[] = []; let rules: Record<string, number | string> | undefined; let rfPro: any;
   const touched = new Map<string, string>(); const taken = new Set<string>();
   const touch = (it: any, op: string) => { const prev = touched.get(it.id); if (prev) throw new ToolError(`${nameOf(it)} is already changed by an earlier edit (${prev}); combine them or split the proposal`); touched.set(it.id, op); basis[it.id] = k.serialize(it.node); };
   const schOnly = (op: string) => { if (!isSch) throw new ToolError(`${op} is a schematic edit and the board is open`); };
@@ -656,6 +656,50 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const cls = typeof e.net_class === "string" && e.net_class ? e.net_class : "Default"; out.net_class = cls;
           rules = Object.assign(rules || {}, out);
           lines.push({ kind: "modify", text: `Board rules (net class ${cls}): ${said.join(", ")}`, ids: [] });
+          break;
+        }
+        case "set_rigid_flex": {
+          // Place > Rigid-Flex > Rigid-Flex Setup: the flex stackups (copper layers, thicknesses, coverlay) and the checks'
+          // settings, written to the project file (junction.rigid_flex) when accepted
+          pcbOnly(e.op); const RF = PCB().rigidFlex; if (!RF) throw new ToolError("the rigid-flex tools are not loaded in this editor");
+          const rows: any[] = Array.isArray(e.stackups) ? e.stackups : []; if (!rows.length) throw new ToolError("stackups is a list of {name, layers: copper layers of the board, copper_thickness?, core_thickness?, core_material?, coverlay_top?, coverlay_bottom?, dynamic?} in mm");
+          for (const r of rows) {
+            if (!r || typeof r.name !== "string" || !r.name.trim()) throw new ToolError("every flex stackup needs a name");
+            const ls: unknown[] = Array.isArray(r.layers) ? r.layers : []; if (!ls.length) throw new ToolError(`flex stackup ${r.name}: layers are the copper layers that run through the flex`);
+            for (const l of ls) if (!doc.copper.includes(l)) throw new ToolError(`flex stackup ${r.name}: ${l} is not a copper layer of this board (${doc.copper.join(", ")})`);
+          }
+          const was = RF.rigidFlexSettings(rfPro ?? (ed.proSettings || null));
+          const merged = RF.rigidFlexSettings({ junction: { rigid_flex: Object.assign(RF.rigidFlexJson(was), { stackups: rows }, e.transition_clearance === undefined ? {} : { transition_clearance: num(e.transition_clearance, "transition_clearance") }) } });
+          rfPro = { junction: { rigid_flex: RF.rigidFlexJson(merged) } };
+          rules = Object.assign(rules || {}, { rigid_flex: JSON.stringify(rfPro.junction.rigid_flex) });
+          for (const c of RF.syncFlexAreaChanges(doc, merged, new Map())) { changes.push(c); }
+          lines.push({ kind: "modify", text: `Rigid-flex stackups: ${merged.stackups.map((t: any) => `${t.name} (${t.layers.join(", ")}, ${fmt(RF.flexThickness(t))} mm)`).join("; ")}`, ids: [] });
+          break;
+        }
+        case "add_flex_area": {
+          // a flex region, bend area or stiffener: a named rule area (KiCad keeps its copper rules; the rigid-flex
+          // checks and outputs read the name), as Place > Rigid-Flex draws it
+          pcbOnly(e.op); const RF = PCB().rigidFlex; if (!RF) throw new ToolError("the rigid-flex tools are not loaded in this editor");
+          const area = String(e.area || ""); if (!["flex", "bend", "stiffener"].includes(area)) throw new ToolError("area is flex, bend or stiffener");
+          const pts = points(e); if (pts.length < 3) throw new ToolError("points is the area's outline, three or more corners");
+          const st = RF.rigidFlexSettings(rfPro ?? (ed.proSettings || null)); let name = "", stack: any = null, side: string | undefined;
+          if (area === "flex") {
+            const want = e.stackup === undefined ? (st.stackups[0] && st.stackups[0].name) : String(e.stackup);
+            stack = st.stackups.find((t: any) => t.name === want) || null;
+            if (!stack) throw new ToolError(st.stackups.length ? `there is no flex stackup "${want}" (the stackups are ${st.stackups.map((t: any) => t.name).join(", ")})` : "the board has no flex stackup yet: set_rigid_flex first, in the same or an earlier change");
+            name = RF.flexName(stack.name);
+          } else if (area === "bend") {
+            const radius = num(e.radius, "radius"), angle = e.angle === undefined ? 90 : num(e.angle, "angle"), inner = e.inner === "bottom" ? "bottom" : "top";
+            if (!(radius > 0) || !(angle > 0 && angle <= 360)) throw new ToolError("a bend needs radius > 0 mm and angle in (0, 360] degrees");
+            name = RF.bendName({ radius, angle, inner });
+          } else {
+            side = e.side === "top" || e.side === "front" ? "top" : "bottom";
+            const thickness = e.thickness === undefined ? 0.2 : num(e.thickness, "thickness"); if (!(thickness > 0)) throw new ToolError("thickness must be positive");
+            name = RF.stiffenerName({ material: typeof e.material === "string" && e.material ? e.material : "FR4", thickness, side });
+          }
+          const node = RF.flexAreaNode(doc, pts.map((q) => [q[0], q[1]]), area, name, stack, side);
+          const c = added(doc, node); changes.push(c);
+          lines.push({ kind: "add", text: `Add ${area === "flex" ? "flex region" : area === "bend" ? "bend area" : "stiffener"} "${name}"`, ids: [c.id] });
           break;
         }
         case "add_item": {
@@ -996,6 +1040,7 @@ export function writeRules(pro: any, r: Record<string, number | string>): void {
   if (typeof r.edge_clearance === "number") rules.min_copper_edge_clearance = r.edge_clearance;
   if (typeof r.hole_clearance === "number") rules.min_hole_clearance = r.hole_clearance;
   if (typeof r.min_text_height === "number") rules.min_text_height = r.min_text_height;
+  if (typeof r.rigid_flex === "string") { const j = pro.junction = pro.junction && typeof pro.junction === "object" ? pro.junction : {}; j.rigid_flex = JSON.parse(r.rigid_flex); }
   // a via the net class asks for is one the board's minimums allow: lower them to it (KiCad's stock minimums are a 0.5 mm via on a 0.3 mm hole)
   const vd = typeof c.via_diameter === "number" ? c.via_diameter : 0, vh = typeof c.via_drill === "number" ? c.via_drill : 0;
   if (vd > 0 && (rules.min_via_diameter === undefined ? 0.5 : rules.min_via_diameter) > vd) rules.min_via_diameter = vd;

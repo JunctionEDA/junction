@@ -145,6 +145,9 @@ import { dfaFindings, DEFAULT_DFA } from "./dfa";
 import * as constraintManager from "./constraint-manager";
 import { cmMarkers, readModel } from "./constraint-manager";
 import { tuneGroup } from "./bus-tune";
+import * as mcadIdxApi from "./mcad-idx";
+import * as pinSwapApi from "./pin-swap";
+import * as rigidFlexApi from "./rigid-flex";
 import { DRCET, DRC_RUN_TEXT, fixDrcEntry, inspectDrcAction, violatingRuleName, applyExclusions, exclusionKey, exclusionOf, legacyExclusion, projectExclusions, readExclusion, withExclusion, withoutExclusions, resolveStaleExclusions, markerTypeOf } from "./drc-exclusions";
 import { starvedThermalMarkers, isolatedCopperMarkers, padZoneConnection, thermalGap, padOutline } from "./drc-zones";
 import { silkClearanceMarkers, silkEdgeMarkers, silkToMaskMarkers, maskBridgeMarkers, silkMaskMarkers, boardElements, maskSetup, primShapes, geomShapes, elementGap } from "./drc-silk";
@@ -280,6 +283,7 @@ export const pcb = {
     if (!isTuneTool(t) || t !== S.modTool) { S.tune.pattern = null; S.tune.picker = null; }
     if (S.drag && t !== "drag") { const D = S.drag; S.drag = null; routeUnhighlight(ctx, D.subs[0]); }
     S.zoneMode = t === "zone" ? S.zoneModeNext || null : null; S.zoneModeNext = null;
+    S.flexTemplate = t === "rulearea" ? S.flexNext || null : null; S.flexNext = null;
     S.gedit = null; if (GE_OPS[t] && mine) applySelection(ctx, []);   // GRAPHIC_EDIT_TOOL: ACTIONS::selectionClear
     S.draw = null; S.subGrid = null; S.strokeW = null; S.strokeStyle = null; S.strokeLayer = S.gfxLayer; S.lastDown = null; drawOriginSync(ctx); closeTextPrompt(); S.hover = null; if (t !== "image") S.image = null;
     if (enumRunning() && t !== "enumpads") enumLeave(ctx, true);   // EnumeratePads: another tool pushes the step (Esc reverted it already)
@@ -802,7 +806,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
   constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
-  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits },
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } },
   groupProps, groupAddMember, groupPropsChanges,
   // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
   constraintManager: Object.assign({}, constraintManager, { tuneGroup }),

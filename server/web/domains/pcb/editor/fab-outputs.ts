@@ -51,7 +51,10 @@ export async function fabContext(): Promise<FabContext | null> {
   const doc = boardDoc(); if (!doc) return null;
   let setup: FabContext["setup"] = null;
   try { const header = await loadBoardHeader(); setup = (header && header.setup) as FabContext["setup"]; } catch (e) { setup = null; }
-  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem };
+  // a rigid-flex board (Place > Rigid-Flex) adds its regions, bends and flex stackups to the package
+  let rigidFlex: FabContext["rigidFlex"] = null;
+  try { const rf = (window as unknown as { PcbTools?: { rigidFlex?: { rigidFlexModel(d: unknown, pro: unknown): FabContext["rigidFlex"] } } }).PcbTools?.rigidFlex; rigidFlex = rf ? rf.rigidFlexModel(doc, E.proSettings) : null; } catch (e) { rigidFlex = null; }
+  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem, rigidFlex };
 }
 
 const PRESET_KEY = "kicad.fab.preset";
