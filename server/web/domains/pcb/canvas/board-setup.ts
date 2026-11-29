@@ -279,7 +279,7 @@ function replaceOrInsert(setup: SNode, key: string, text: string | null, before:
   setup.splice(at, 0, node);
 }
 const AFTER_MASK = ["solder_mask_min_width", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio", "allow_soldermask_bridges_in_footprints", "tenting", "covering", "plugging", "capping", "filling", "zone_defaults", "aux_axis_origin", "grid_origin", "pcbplotparams"];
-export interface SetupEdit { maskPaste?: MaskPaste; finish?: BoardFinish; dash?: DashRatios; copper?: string[]; boardThickness?: number; drillProfile?: DrillProfile; stackup?: string; vias?: ViaProtection; /** (zone_defaults …), null to drop it */ zoneDefaults?: string | null }
+export interface SetupEdit { maskPaste?: MaskPaste; finish?: BoardFinish; dash?: DashRatios; copper?: string[]; boardThickness?: number; drillProfile?: DrillProfile; stackup?: string; vias?: ViaProtection; /** DoSetDrillOrigin / DoSetGridOrigin: formatSetup writes an origin only when it is not 0, 0 */ origins?: { aux?: [number, number]; grid?: [number, number] }; /** (zone_defaults …), null to drop it */ zoneDefaults?: string | null }
 /**
  * A copy of the (setup …) node with the edits laid in, in formatSetup's order and omission rules (a zero
  * minimum web width, paste clearance or ratio is not written).  `copper` re-syncs the stackup's copper and
@@ -308,6 +308,11 @@ export function editSetup(setup: SNode | null, e: SetupEdit): SNode {
   }
   // formatSetup: (zone_defaults (property (layer …) (hatch_position (xy …))) …) after the via protection, before aux_axis_origin
   if (e.zoneDefaults !== undefined) replaceOrInsert(out, "zone_defaults", e.zoneDefaults, AFTER_MASK.slice(10));
+  if (e.origins) {
+    const o = e.origins, at = (key: string, p: [number, number]): string | null => (p[0] || p[1] ? `(${key} ${fmt(p[0])} ${fmt(p[1])})` : null);
+    if (o.aux) replaceOrInsert(out, "aux_axis_origin", at("aux_axis_origin", o.aux), ["grid_origin", "drill_symbol_profile", "pcbplotparams"]);
+    if (o.grid) replaceOrInsert(out, "grid_origin", at("grid_origin", o.grid), ["drill_symbol_profile", "pcbplotparams"]);
+  }
   if (e.drillProfile) {
     // formatDrillSymbolProfile: written after grid_origin, before the plot parameters; a default profile writes nothing
     const old = kid(out, "drill_symbol_profile") as SNode | null;
@@ -467,7 +472,12 @@ export function applyBoardSetup(doc: KDoc, change: KChange): boolean {
   if ((change.properties || []).some((p) => p.name === VARIANTS_PROP)) (doc as KDoc & { variantsNode?: SNode | null }).variantsNode = d.boardSetup.variants || null;
   for (const p of change.properties || []) {
     // the physical stackup and the board thickness follow the sections (impedance work and the 3D view read them)
-    if (p.name === "setup" && d.boardSetup.setup) { d.setupNode = d.boardSetup.setup; d.stackup = (kid(d.boardSetup.setup, "stackup") as SNode | null) || null; }
+    if (p.name === "setup" && d.boardSetup.setup) {
+      d.setupNode = d.boardSetup.setup; d.stackup = (kid(d.boardSetup.setup, "stackup") as SNode | null) || null;
+      // BOARD_DESIGN_SETTINGS' aux and grid origins (the drill / place file origin, the grid origin), 0, 0 when absent
+      const o = d as { auxOrigin?: [number, number]; gridOrigin?: [number, number] }, xy = (key: string): [number, number] => { const n = kid(d.setupNode!, key) as SNode | null; return n ? [num(n[1], 0), num(n[2], 0)] : [0, 0]; };
+      o.auxOrigin = xy("aux_axis_origin"); o.gridOrigin = xy("grid_origin");
+    }
     if (p.name === "general" && d.boardSetup.general) { d.generalNode = d.boardSetup.general; const t = kid(d.boardSetup.general, "thickness") as SNode | null; if (t) doc.thickness = num(t[1], 1.6); }
   }
   return true;
@@ -614,5 +624,33 @@ export function adjustDielectrics(layers: StackupLayer[], target: number): strin
   return null;
 }
 
-export const boardSetup = { boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, viaProtection, dashRatios,
+/**
+ * PCB_CONTROL::AppendBoard's layer synchronisation, as one BOARD_SETUP change (null when nothing changes): the copper
+ * layer count grows to the appended board's when that has more (SetCopperLayerCount, the stackup re-synced by
+ * BOARD_STACKUP::SynchronizeWithBoard), and every layer the appended board enables is enabled here too (a user layer it
+ * defines is added with its type and name).  `from` / `to` are the copper counts for the info-bar message.
+ */
+export function appendBoardLayers(ours: { layers: SNode | null; setup: SNode | null }, appended: string): { change: KChange; from: number; to: number } | null {
+  const theirs = boardHeader(appended); if (!theirs.layers) return null;
+  let rows = layerRows(ours.layers);
+  const from = rows.filter((r) => r.copper).length, other = layerRows(theirs.layers), to0 = other.filter((r) => r.copper).length;
+  const to = Math.max(from, to0);
+  let changed = false;
+  if (to > from) { rows = setCopperCount(rows, to); changed = true; }
+  for (const r of other) {
+    if (r.copper || !r.enabled) continue;
+    const mine = rows.find((x) => x.name === r.name);
+    if (!mine) { rows.push({ ...r }); changed = true; }
+    else if (!mine.enabled) { mine.enabled = true; changed = true; }
+  }
+  if (!changed) return null;
+  // the user layers stay in their number order (formatBoardLayers)
+  const user = rows.filter((r) => r.userDefined).sort((a, b) => a.id - b.id);
+  rows = [...rows.filter((r) => !r.userDefined), ...user];
+  const sections: { layers: string; setup?: string } = { layers: layersText(rows) };
+  if (to > from) sections.setup = sectionText(editSetup(ours.setup, { copper: rows.filter((r) => r.copper).map((r) => r.name) }));
+  return { change: boardSetupChange(sections), from, to };
+}
+
+export const boardSetup = { appendBoardLayers, boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, viaProtection, dashRatios,
   editSetup, sectionText, setupWithPlotParams, validateDesignRules, designRuleWarnings, validateViaParameters, unitText, stackupLayers, stackupText, setupWithStackup, stackupLayersThickness, stackupFixedThickness, adjustDielectrics, drillProfile, DRILL_GROUP_KEYS, DRILL_MARK_POLICIES, DRILL_PROFILE_DEFAULT, readPlotParams, plotParamsText, boardSetupChange, embeddedFilesChange, putEmbeddedFile, EMBEDDED_FILE_PROP, EMBEDDED_FILE_REMOVE_PROP, EMBEDDED_FONTS_PROP, netChainsChange, NET_CHAINS_PROP, variantsChange, variantsSection, VARIANTS_PROP, applyHeaderChange, applyBoardSetup, COPPER_FINISHES, COPPER_TYPES, USER_TYPES, BOARD_SETUP_TYPE };

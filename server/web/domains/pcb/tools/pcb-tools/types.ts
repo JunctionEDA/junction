@@ -35,7 +35,7 @@ export interface PcbCtx extends ToolCtx {
   cursor?: Pt | null;
   /** the clipboard bridge app.js may hand over */
   /** commit with the editor's options (tentative: a paste or duplicate that rides the cursor until placed; discard: an amend that drops it again) */
-  commit(changes: KChange[], label?: string, opts?: { amend?: boolean; tentative?: boolean; discard?: boolean }): void;
+  commit(changes: KChange[], label?: string, opts?: { amend?: boolean; tentative?: boolean; discard?: boolean; /** applied and sent with no undo step */ noUndo?: boolean }): void;
   clipboard?: { set?(text: string): void; get?(): string | null | undefined | Promise<string | null | undefined>; /** the system clipboard: its text, "" when it holds none (an image, perhaps) */ read?(): Promise<string | null | undefined> };
   /** the editor's selection seam (app.js owns the whole selection when it hands this over) */
   setSelection?(ids: Iterable<string>): void;
@@ -155,7 +155,7 @@ export type PcbState = {
   client: Pt | null;
   /** the last DRC run's markers */
   markers: DrcMarker[];
-  showRatsnest: boolean; /** the Appearance panel's ratsnest mode: "all", "visible" (only between visible copper layers), "none" */ ratsnestMode?: string; localRatsnest: boolean; hiddenNets: Set<string>; rats: { doc: BoardDoc; lines: RatsnestLine[] } | null; ratsDirty: boolean;
+  showRatsnest: boolean; /** the Appearance panel's ratsnest mode: "all", "visible" (only between visible copper layers), "none" */ ratsnestMode?: string; /** the pads whose LocalRatsnestVisible differs from `ratsLocalFor`, the global setting they were set under (Local Ratsnest tool) */ ratsLocal: Map<string, boolean>; ratsLocalFor: boolean; hiddenNets: Set<string>; rats: { doc: BoardDoc; lines: RatsnestLine[] } | null; ratsDirty: boolean;
   settings: DesignSettings | null; settingsSrc: unknown; settingsCache: DesignSettings | null; druSrc?: string | null; highlightNet: string | null;
   /** the nets the canvas highlights (RENDER_SETTINGS::GetHighlightNetCodes), BOARD_INSPECTION_TOOL::m_currentlyHighlighted and m_lastHighlighted, as net keys */
   hlShown: string[]; hlCurrent: string[]; hlLast: string[];

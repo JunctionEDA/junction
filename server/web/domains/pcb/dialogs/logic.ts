@@ -254,7 +254,19 @@ export interface SymRow { id: string; ids: string[]; ref: string; values: Record
   refBase?: string; refSuffix?: string }
 const yes = (n: SNode, key: string, def: boolean) => { const k = kid(n, key); return k ? str(k[1]) === "yes" : def; };
 /** One row per reference designator on a sheet (the units of a multi-unit symbol share a row); power symbols (#PWR…) are left out. */
-export function symbolRows(doc: Pick<KDoc, "items">, sheet = "", editable = true, isPower?: (it: KItem) => boolean): SymRow[] {
+/** SCH_SYMBOL::GetRef( sheet ): the reference its (instances …) entry gives the sheet path (the project's own entry
+ *  first), else its Reference field. */
+export function instanceReference(node: SNode, path: string | null | undefined, project = ""): string {
+  const own = kids(node, "property").find((p) => str(p[1]) === "Reference"), fallback = own ? str(own[2]) : "";
+  if (!path) return fallback;
+  const inst = kid(node, "instances"); if (!inst) return fallback;
+  const projects = kids(inst, "project").slice().sort((a, b) => Number(str(b[1]) === project) - Number(str(a[1]) === project));
+  for (const pr of projects) for (const pa of kids(pr, "path")) { if (str(pa[1]) !== path) continue; const r = kid(pa, "reference"); if (r) return str(r[1]); }
+  return fallback;
+}
+/** `refOf`: the reference of a symbol on the sheet instance the rows are for (one row set per sheet path, as
+ *  SCH_REFERENCE_LIST holds them); the Reference value shown is that one. */
+export function symbolRows(doc: Pick<KDoc, "items">, sheet = "", editable = true, isPower?: (it: KItem) => boolean, refOf?: (it: KItem) => string): SymRow[] {
   const byRef = new Map<string, SymRow>(), rows: SymRow[] = [];
   for (const it of doc.items.values()) {
     if (it.kind !== "symbol") continue;
@@ -262,6 +274,7 @@ export function symbolRows(doc: Pick<KDoc, "items">, sheet = "", editable = true
     // private fields ((property private "Name" "Value" …)) stay out of the table (SCH_FIELD::IsPrivate)
     for (const p of kids(it.node, "property")) { if (p[1] === "private" && typeof p[2] === "string" && typeof p[3] === "string") continue; const nm = str(p[1]); if (!nm.startsWith("ki_")) values[nm] = str(p[2]); }
     // "Don't add power symbols": SCH_SYMBOL::IsPower of its library symbol when the caller can tell, else the "#" reference
+    if (refOf) values.Reference = refOf(it);
     const ref = values.Reference || ""; if (isPower ? isPower(it) : ref.startsWith("#")) continue;
     const prev = ref && !/\?$/.test(ref) ? byRef.get(ref) : undefined;
     if (prev) { prev.ids.push(it.id); continue; }

@@ -238,7 +238,7 @@ interface ToolCtx {
   setHighlight(ids: Set<string> | null, nets?: Iterable<string>): void;
   setSelected(fp: { id: string } | null): void;
   /** opts.others: the same commit's changes to other documents of the project (each with its inverse), journalled with it in one transaction */
-  commit(changes: KChange[], label?: string, opts?: { amend?: boolean; newSheet?: boolean; others?: { docId: string; changes: KChange[]; inverse: KChange[]; path?: string }[] }): void;
+  commit(changes: KChange[], label?: string, opts?: { amend?: boolean; newSheet?: boolean; /** applied and sent with no undo step */ noUndo?: boolean; others?: { docId: string; changes: KChange[]; inverse: KChange[]; path?: string }[] }): void;
   undo?(): void;
   applyLocal(changes: KChange[]): void;
   requestRender(): void; toast(msg: string, ms?: number): void; enterSheet(file: string): void; setTool(t: string): void; setStatus(text: string): void;
@@ -276,6 +276,8 @@ interface ToolModule {
   enteredGroupIds?(doc: KDoc): Set<string> | null;
   withinEnteredGroup?(doc: KDoc, ids: string[]): string[];
   selectedTopGroup?(ctx: ToolCtx): string | null;
+  /** EDIT_TOOL::Properties on a group: Group Properties (false when the selection is not one group) */
+  groupProperties?(ctx: ToolCtx): boolean;
   /** what the board's context menus ask of the selection: GROUP_CONTEXT_MENU::update's counts and ZONE_PRIORITY_CONTEXT_MENU::update's canRaise / canLower */
   menuState?(ctx: ToolCtx): { grouping: { count: number; hasGroup: boolean; onlyOneGroup: boolean; hasNonGroup: boolean; hasMember: boolean }; zoneCanRaise: boolean; zoneCanLower: boolean; constrained?: boolean; constraintsAlways?: boolean };
   enterGroupAt?(ctx: ToolCtx, id: string): boolean;

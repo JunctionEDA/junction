@@ -406,6 +406,6 @@ export function newSchTableDialog(ctx: ToolCtx, node: SNode, done: (node: SNode 
 /** The table's own dialog for either editor (OnEditItemRequest on a table). */
 /** DIALOG_TABLE_PROPERTIES' CallAfter scans rows then columns for the first selected cell: the lowest index. */
 export function firstSelectedCell(cells: Iterable<number> | null | undefined): number | null { let best: number | null = null; for (const i of cells || []) if (i >= 0 && (best === null || i < best)) best = i; return best; }
-export function tablePropsDialog(ctx: ToolCtx, item: KItem, isPcb: boolean, focusCell?: number | null): boolean { return isPcb ? tableDialog(ctx, item) : schTableDialog(ctx, item, undefined, { focusCell }); }
+export function tablePropsDialog(ctx: ToolCtx, item: KItem, isPcb: boolean, focusCell?: number | null): boolean { return isPcb ? tableDialog(ctx, item, undefined, focusCell) : schTableDialog(ctx, item, undefined, { focusCell }); }
 
 export { errorMessage };

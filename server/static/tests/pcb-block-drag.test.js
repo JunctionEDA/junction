@@ -161,3 +161,52 @@ test("geometric constraints ride the block drag: the solver keeps them every fra
   assert.ok(log.commits.at(-1).changes.some((c) => c.id === "ga"));
   assert.ok(Math.abs(xy(doc, "ga", "start")[1] - 2) < 1e-3, "the solved neighbour is committed with the drag");
 });
+
+test("the neighbours the block drag's solve pulls along are brightened while it runs (BLOCK_DRAG_SESSION m_solverBrightened)", () => {
+  const doc = K.parseDoc(BOARD.replace(/\)\s*$/, `  (gr_line (start 0 20) (end 10 20) (stroke (width 0.1) (type default)) (layer "F.SilkS") (uuid "gd"))\n  (constraint (type parallel) (uuid "kp") (members (member "ga" whole) (member "gd" whole)))\n)`), "kicad_pcb");
+  const { ctx } = fakeCtx(doc); pcb.onDocChanged(ctx);
+  P.state.sel.clear(); P.state.mmPerPx = 0.05; P.state.areaAnchorPointSelection = true; P.state.blockDrag = null;
+  ctx.selection = new Set(["ga", "c-1"]); B.cancel(ctx); B.cancel(ctx);
+  B.click(ctx, [30, 0], false); assert.equal(B.begin(ctx, [30, 0], true), "start");
+  assert.deepEqual(B.solverBrightened(), []);
+  B.move(ctx, [30, 3], {});
+  const gd = doc.items.get("gd").node, s0 = K.kid(gd, "start"), e0 = K.kid(gd, "end");
+  assert.ok(Math.abs((K.num(e0[2]) - K.num(s0[2])) - 0) > 1e-3, "the parallel line turned with the dragged one");
+  assert.deepEqual(B.solverBrightened(), ["gd"], "only the pulled neighbour, not the block's own lines");
+  assert.ok(pcb.brightenedIds().includes("gd"), "the document pass repaints it brightened");
+  assert.equal(B.cancel(ctx), true);
+  assert.deepEqual(B.solverBrightened(), [], "nothing stays lit once the gesture ends");
+});
+
+test("a pad selected on its own joins the block with Allow free pads (BLOCK_DRAG_SESSION's lone-pad router branch)", () => {
+  const FP = BOARD.replace(/\)\s*$/, `  (footprint "R" (layer "F.Cu") (uuid "fp-1") (at 130 50 90) (property "Reference" "R1" (at 0 0) (layer "F.SilkS") (uuid "fr") (effects (font (size 1 1) (thickness 0.15))))
+    (pad "1" smd rect (at -1 0 90) (size 1 1) (layers "F.Cu") (net 1) (uuid "pad-1"))
+    (pad "2" smd rect (at 1 0 90) (size 1 1) (layers "F.Cu") (net 0) (uuid "pad-2")))
+)`);
+  const doc = K.parseDoc(FP, "kicad_pcb"); const { ctx, log } = fakeCtx(doc); pcb.onDocChanged(ctx);
+  P.state.sel.clear(); P.state.mmPerPx = 0.05; P.state.areaAnchorPointSelection = true; P.state.blockDrag = null;
+  ctx.selection = new Set(["z-1"]); B.cancel(ctx); B.cancel(ctx);
+  P.state.padSel = "fp-1#0"; P.state.padAlso = null;
+  const padAt = (n) => { const p = K.kids(doc.items.get("fp-1").node, "pad")[n]; const a = K.kid(p, "at"); return [K.num(a[1]), K.num(a[2])]; };
+  assert.equal(B.collections(ctx).colls[0].single, false, "the zone and the pad are a multi-selection: the zone's handles are block handles");
+  B.click(ctx, [60, 50], false); B.click(ctx, [60, 60], true);
+  P.state.allowFreePads = false;
+  assert.equal(B.begin(ctx, [60, 50], true), "refused"); assert.match(log.toasts.at(-1), /^Pad 1 .*cannot be dragged\.$/);
+  P.state.allowFreePads = true;
+  assert.equal(B.begin(ctx, [60, 50], true), "start");
+  B.move(ctx, [61, 50], {});
+  assert.deepEqual(padAt(0), [-1, 1], "the pad moves +1 mm in x on the board: +1 in y in the footprint's 90° frame");
+  assert.deepEqual(padAt(1), [1, 0], "the other pad stays"); assert.deepEqual(xy(doc, "fp-1", "at").slice(0, 2), [130, 50], "the footprint stays");
+  assert.equal(B.release(ctx, true), true); assert.equal(log.commits.at(-1).label, "Drag block");
+  assert.deepEqual(padAt(0), [-1, 1]);
+  // a pad named by a constraint cannot leave its footprint
+  doc.items.set("k-1", { id: "k-1", kind: "constraint", node: ["constraint", ["type", "fixed_position"], ["uuid", "k-1"], ["members", ["member", "pad-1", "whole"]]] });
+  B.click(ctx, [61, 50], false); assert.equal(B.begin(ctx, [61, 50], true), "refused"); assert.match(log.toasts.at(-1), /cannot be dragged\.$/);
+  doc.items.delete("k-1");
+  // a pad of a footprint the block carries goes with it
+  ctx.selection = new Set(["z-1", "fp-1"]); P.state.padSel = "fp-1#0"; B.collections(ctx);
+  B.click(ctx, [61, 50], false); assert.equal(B.begin(ctx, [61, 50], true), "start"); B.move(ctx, [62, 50], {});
+  assert.deepEqual(xy(doc, "fp-1", "at").slice(0, 2), [131, 50]); assert.deepEqual(padAt(0), [-1, 1]);
+  B.cancel(ctx); P.state.padSel = null; P.state.allowFreePads = false;
+  assert.equal(pcb.blockPicks(), B.picked().length, "the editor asks the module whether picks are pending (Footprint Editor click on nothing)");
+});

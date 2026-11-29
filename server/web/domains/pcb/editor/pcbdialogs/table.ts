@@ -123,8 +123,12 @@ export function applyTableEdit(node0: SNode, base: SNode, v0: TableValues, v: Ta
   return K().serialize(node) === K().serialize(base) ? null : node;
 }
 
-/** DIALOG_TABLE_PROPERTIES.  `create`: the dialog of a table being drawn (OK hands the node over, Cancel null). */
-export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | null) => void): boolean {
+/**
+ * DIALOG_TABLE_PROPERTIES.  `create`: the dialog of a table being drawn (OK hands the node over, Cancel null).
+ * `focusCell`: the selected cell (row * columns + column), whose editor opens first (the CallAfter's SetGridCursor /
+ * EnableCellEditControl on the first selected PCB_TABLECELL).
+ */
+export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | null) => void, focusCell?: number | null): boolean {
   const doc = ctx.doc as KDoc; if (!doc) return false;
   const node0 = item.node, ro = !!ctx.viewOnly, T = tableCells(node0), xref = boardXref(doc);
   // show text variable cross-references in a human-readable format (ConvertKIIDsToCrossReferences)
@@ -160,10 +164,14 @@ export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | n
         }
         inputs.push(row);
       }
-      if (first) { const fc = first; setTimeout(() => fc.focus(), 0); }
+      // the selected cell's editor, else the first cell's
+      const sel = typeof focusCell === "number" && focusCell >= 0 && focusCell < T.rows * T.cols ? (() => { const r = Math.floor(focusCell / T.cols), tc = focusCell % T.cols; return inputs[r] ? inputs[r][back ? T.cols - 1 - tc : tc] : null; })() : null;
+      const fc0 = sel || first; if (fc0) { const fc = fc0; setTimeout(() => fc.focus(), 0); }
       const lineW = (): number => { const lw = PT().gfxWidth ? (PT().gfxWidth as (l: string) => number)(String(f.layer.get())) : 0.1; return lw; };
       const layer = selectField<string>(v0.layer, layerOptions(doc, v0.layer), { ro, key: "layer" });
       const locked = checkField(v0.locked, "Locked", { ro, key: "locked" });
+      // a table of a footprint: "Do not allow locking items in the footprint editor" (m_cbLocked->Show( false ))
+      if ((doc as { fpEditor?: boolean }).fpEditor) locked.el.style.display = "none";
       const bw = lenField(v0.borderWidth >= 0 ? v0.borderWidth : NaN, { ro: ro || !(v0.external || v0.header), key: "borderWidth", allowEmpty: true });
       const bstyle = selectField<string>(v0.borderStyle, LINE_STYLES, { ro: ro || !(v0.external || v0.header), key: "borderStyle", icons: LINE_STYLE_ICONS });
       const sw = lenField(v0.sepWidth >= 0 ? v0.sepWidth : NaN, { ro: ro || !(v0.rows || v0.cols), key: "sepWidth", allowEmpty: true });

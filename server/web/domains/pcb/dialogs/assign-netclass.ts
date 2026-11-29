@@ -43,8 +43,15 @@ export function assignNetclass(): void {
   }
   if (!names.length) { toast("No nets selected.", 8000, undefined, "error"); return; }
   toolCtx().setSelection([]);
+  openAssignNetclassDialog(names, allNetNames(), previewNets, clearHighlight);
+}
+/**
+ * DIALOG_ASSIGN_NETCLASS over `names` (one pattern, GetNetclassPatternForSet) and the editor's assignment candidates:
+ * `preview` gets the nets the pattern matches as it is typed (the schematic brightens them, the board selects their
+ * copper), `done` runs when the dialog closes either way.
+ */
+export function openAssignNetclassDialog(names: string[], candidates: string[], preview: (nets: string[]) => void, done: () => void): void {
   const pro = projectJson(), classes = (Array.isArray(obj(pro.net_settings).classes) ? obj(pro.net_settings).classes as unknown[] : []).map((c) => String(obj(c as never).name || "")).filter((n) => n && n !== "Default");
-  const candidates = allNetNames();
   let last: string | null = null;
   KD().open({ title: "Add Netclass Assignment", width: 560,
     build(body) {
@@ -56,7 +63,7 @@ export function assignNetclass(): void {
         const p = pat.value; if (p === last) return; last = p; list.replaceChildren();
         const hit: string[] = [];
         if (p) { list.append(h("div", { style: "font-weight:600" }, "Currently matching nets:")); for (const n of candidates) if (matches(p, n)) { hit.push(n); list.append(h("div", null, unescape(n))); } }
-        previewNets(hit);
+        preview(hit);
       };
       pat.addEventListener("input", update);
       body.append(h("div", { class: "kd-row", style: "align-items:center;gap:6px;margin-bottom:8px" }, h("label", { for: "kd-anc-pattern", style: "white-space:nowrap" }, "Pattern:"), pat, h("label", { style: "margin-left:24px;white-space:nowrap" }, "Net class:"), sel),
@@ -65,14 +72,14 @@ export function assignNetclass(): void {
     },
     ok() {
       const p = (document.getElementById("kd-anc-pattern") as HTMLInputElement).value, cls = (document.getElementById("kd-anc-class") as unknown as { value: string }).value || "Default";
-      clearHighlight();
+      done();
       if (!p) return;
       void saveProject((proj) => {
         const ns = sub(proj, "net_settings"); const list = Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns as { pattern: string; netclass: string }[] : (ns.netclass_patterns = [] as never) as { pattern: string; netclass: string }[];
         for (const m of busMemberPatterns(p)) if (!list.some((x) => x.pattern === m && x.netclass === cls)) list.push({ netclass: cls, pattern: m });
       }, "assign netclass");
     },
-    cancel() { clearHighlight(); } });
+    cancel() { done(); } });
 }
 // NET_SETTINGS::ParseBusVector / ParseBusGroup with their member lists (common/project/net_settings.cpp).
 const isSuperSubOverbar = (c: string): boolean => c === "_" || c === "^" || c === "~";

@@ -207,6 +207,17 @@ test("fields table: user fields sorted, private fields skipped, power symbols by
   const byLib = L.symbolRows(d, "", true, (it) => it.id === "s3");
   assert.deepStrictEqual(byLib.map((r) => r.ref), ["R1", "#FLG01"], "IsPower() decides, not the reference");
 });
+test("fields table: one row set per sheet path, each with that instance's reference (SCH_SHEET_LIST::GetSymbols)", () => {
+  const inst = '(instances (project "other" (path "/root/sA" (reference "R9") (unit 1))) (project "demo" (path "/root/sA" (reference "R1") (unit 1)) (path "/root/sB" (reference "R2") (unit 1))))';
+  const d = docOf(sym("s1", "R1", "10k", "10 10", null, inst));
+  const node = d.items.get("s1").node;
+  assert.strictEqual(L.instanceReference(node, "/root/sA", "demo"), "R1", "the project's own entry first");
+  assert.strictEqual(L.instanceReference(node, "/root/sB", "demo"), "R2");
+  assert.strictEqual(L.instanceReference(node, "/root/sC", "demo"), "R1", "no entry for the path: the Reference field");
+  assert.strictEqual(L.instanceReference(node, null, "demo"), "R1");
+  const rows = ["/root/sA", "/root/sB"].flatMap((p) => L.symbolRows(d, "", true, () => false, (it) => L.instanceReference(it.node, p, "demo")));
+  assert.deepStrictEqual(rows.map((r) => [r.ref, r.values.Reference, r.id]), [["R1", "R1", "s1"], ["R2", "R2", "s1"]], "the reused sheet's symbol is two rows");
+});
 test("fields table: Apply removes, creates and renames fields on the symbol (ApplyData)", () => {
   const d = docOf(sym("s1", "R1", "10k", "10 10", null, '(property "MPN" "RC0603" (at 0 0 0) (effects (font (size 1.27 1.27)))) (property private "Secret" "s" (at 0 0 0) (effects (font (size 1.27 1.27))))'));
   const names = (ch) => { const n = K.parseAll(ch.sexpr).find((x) => x[0] === "symbol"); return n.filter((p) => Array.isArray(p) && p[0] === "property").map((p) => p[1] === "private" ? "private:" + p[2] : p[1] + "=" + p[2]); };

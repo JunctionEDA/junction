@@ -78,12 +78,32 @@ export function setLocked(node: SNode, on: boolean) {
   if (/^gr_(line|rect|circle|arc|poly|curve)$/.test(k)) { const f = K.kid(node, "fill") || K.kid(node, "stroke"); if (f) at = node.indexOf(f) + 1; }
   node.splice(at, 0, ["locked", "yes"]); return node;
 }
+/** BOARD_ITEM::IsLocked: the item's own lock, or its parent group's (a group's lock is kept on the group alone). */
+export function itemLocked(doc: BoardDoc, id: string): boolean {
+  const it = doc.items.get(id); if (!it) return false;
+  for (let g: KItem | null = it, guard = 0; g && guard++ < 32; g = parentOf(doc, g.id)) if (isLocked(g.node)) return true;
+  return false;
+}
+/**
+ * The selected units: KiCad's selection holds a group, not its members, so a member whose group (at any depth) is in
+ * `ids` as well is left out.
+ */
+export function selectionUnitIds(doc: BoardDoc, ids: Iterable<string>): string[] {
+  const set = new Set(ids), out: string[] = [];
+  for (const id of set) {
+    let inner = false;
+    for (let g = parentOf(doc, id), guard = 0; g && guard++ < 32; g = parentOf(doc, g.id)) if (g.kind === "group" && set.has(g.id)) { inner = true; break; }
+    if (!inner) out.push(id);
+  }
+  return out;
+}
 /**
  * BOARD_EDITOR_CONTROL::modifyLockSelected over the items: a pad is never locked on its own; a member of a generator
- * (a tuning pattern) locks / unlocks the generator too; unlocking a footprint unlocks all its children.
+ * (a tuning pattern) locks / unlocks the generator too; unlocking a footprint unlocks all its children.  A selected
+ * group takes the lock itself: its members are not written (BOARD_ITEM::IsLocked reads the group's).
  */
 export function lockChanges(doc: BoardDoc, ids: Iterable<string>, on: boolean) {
-  const all = new Set<string>(); for (const id of ids) { all.add(id); const p = parentOf(doc, id); if (p && p.kind === "generated") all.add(p.id); }
+  const all = new Set<string>(); for (const id of selectionUnitIds(doc, ids)) { all.add(id); const p = parentOf(doc, id); if (p && p.kind === "generated") all.add(p.id); }
   const out: PcbChange[] = [];
   for (const id of all) {
     const it = doc.items.get(id); if (!it || it.kind === "pad") continue;

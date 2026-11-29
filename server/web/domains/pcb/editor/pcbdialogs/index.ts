@@ -28,8 +28,12 @@ import { openCleanupGraphics } from "./cleanup-graphics";
 import { openEditTeardrops } from "./teardrops";
 import { openGlobalEditTracks } from "./global-tracks";
 import { openFilterSelection } from "./filter-selection";
-import { booleanPolygons, chamferLines, extendLines, filletLines, outsetItems, simplifyPolygons } from "./shape-modify";
+import { booleanPolygons, chamferLines, dogboneCorners, extendLines, filletLines, filletTracks, healShapes, outsetItems, simplifyPolygons } from "./shape-modify";
+import { swapGateNets, swapPadNets } from "./swap-nets";
+import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
 import { repairBoard } from "./repair";
+import { groupPropertiesDialog } from "./group-props";
+import { appendBoardFromFile } from "./append-board";
 import { collectAndEmbed3DModels, embeddedCountMessage } from "./embed-models";
 import { E } from "../state";
 import { sendOp } from "../net";
@@ -62,7 +66,11 @@ export function installPcbDialogs(): void {
   if (typeof KDialogs !== "undefined" && KDialogs) { const kd = KDialogs as KDialogsApi & { pcbItemDialog?: typeof pcbItemDialog; pcbFieldDialog?: typeof fpFieldDialog }; kd.pcbItemDialog = pcbItemDialog; kd.pcbFieldDialog = fpFieldDialog; }   // KDialogs.openItem / openField ask them first
   if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.pcbSelectionDialog = (ctx, items) => tracksOnly(items) && trackViaDialog(ctx, items);
   (CollabTools.pcb as ToolModule & { padProperties?: unknown }).padProperties = padPropertiesDialog;
-  installTransformDialogs();   // Move Item, Position Relative, Swap Layers, Cleanup Tracks and Vias   // DIALOG_PAD_PROPERTIES in place of the module's short form
+  installTransformDialogs();
+  // BOARD_EDITOR_CONTROL::AssignNetclass's DIALOG_ASSIGN_NETCLASS, its preview selecting the matched nets' copper
+  const rd = (CollabTools.pcb as ToolModule & { setRoutingDialogs?(d: Record<string, unknown>): void }).setRoutingDialogs;
+  if (rd) rd({ assignNetclass: (req: { names: string[]; candidates: string[]; preview(nets: string[]): void }) => openAssignNetclassDialog(req.names, req.candidates, req.preview, () => { /* the selection stays */ }),
+    groupProperties: (ctx: ToolCtx, id: string) => groupPropertiesDialog(ctx, id) });   // GROUP_TOOL::GroupProperties (DIALOG_GROUP_PROPERTIES)   // Move Item, Position Relative, Swap Layers, Cleanup Tracks and Vias   // DIALOG_PAD_PROPERTIES in place of the module's short form
   Object.assign(CollabTools.pcb as object, { drcReport, projectNetlist });   // the DRC dialog's run and the project's netlist as data (plugins' kicad-cli)
   const nd = (CollabTools.pcb as ToolModule & { setNewItemDialogs?(d: Record<string, unknown>): void }).setNewItemDialogs;
   // CONVERT_TOOL's Conversion Settings dialog
@@ -90,6 +98,11 @@ export function installPcbDialogs(): void {
   action("filletLines", "Fillet Lines...", "", filletLines);
   action("chamferLines", "Chamfer Lines...", "", chamferLines);
   action("extendLines", "Extend Lines to Meet", "", extendLines);
+  action("dogboneCorners", "Dogbone Corners...", "", dogboneCorners);   // EDIT_TOOL::ModifyLines (DOGBONE_CORNER_ROUTINE)
+  action("healShapes", "Heal Shapes", "", healShapes);   // EDIT_TOOL::HealShapes
+  action("filletTracks", "Fillet Tracks", "", filletTracks);   // EDIT_TOOL::FilletTracks
+  action("swapPadNets", "Swap Pad Nets", "", swapPadNets);   // EDIT_TOOL::SwapPadNets
+  action("swapGateNets", "Swap Gate Nets", "", (ctx) => swapGateNets(ctx));   // EDIT_TOOL::SwapGateNets
   action("simplifyPolygons", "Simplify Polygons", "", simplifyPolygons);
   action("mergePolygons", "Merge Polygons", "", booleanPolygons("mergePolygons"));
   action("subtractPolygons", "Subtract Polygons", "", booleanPolygons("subtractPolygons"));
@@ -109,6 +122,7 @@ export function installPcbDialogs(): void {
   action("expandToLargestTopology", "Expand Selection to Largest Matching Topology", "", (ctx) => expandSelection(ctx, true));
   action("applyDesignBlockLayout", "Apply Design Block Layout", "", (ctx) => { void applyDesignBlockLayout(ctx); });
   installMultichannel();
+  action("appendBoard", "Append Board...", "", (ctx) => { void appendBoardFromFile(ctx); });   // PCB_CONTROL::AppendBoardFromFile
   action("importNetlist", "Netlist...", "", (ctx) => { openImportNetlist(ctx); });
   action("importSpecctraSession", "Specctra Session...", "", (ctx) => { void importSpecctraSession(ctx); });
   action("migrate3DModels", "Migrate 3D Models...", "", (ctx) => { void migrate3DModels(ctx); });

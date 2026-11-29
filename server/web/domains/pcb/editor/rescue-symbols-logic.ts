@@ -614,3 +614,271 @@ export function instanceRows(symbols: RescueSymbol[], requestedId: string, instP
   }
   return out;
 }
+
+// ---------------------------------------------------------------- the legacy symbol library writer
+// SCH_IO_KICAD_LEGACY_LIB_CACHE::Save / SaveSymbol / saveArc / saveBezier / saveCircle / saveField / savePin /
+// savePolyLine / saveRectangle / saveText (sch_io_kicad_legacy_lib_cache.cpp), written from the flattened s-expression
+// symbols the editor holds (LIB_SYMBOL).  The rescue writes the library without its .dcm (PropNoDocFile).
+/** schIUScale.IUToMils: KiROUND( iu / 254 ). */
+const toMils = (iu: number): number => kiRound(iu / 254);
+/** An s-expression millimetre value in internal units (100 nm). */
+const iuOf = (v: unknown): number => kiRound(Number(v || 0) * 10000);
+/** EscapedUTF8: wrapped in quotes, '"' and '\' escaped (ReadDelimitedText's convention). */
+const escapedUTF8 = (s: string): string => '"' + s.replace(/[\\"]/g, (c) => "\\" + c) + '"';
+/** StrNumCmp( a, b, CMP_T::CASE_SENSITIVE ). */
+export function strNumCmpCase(a: string, b: string): number {
+  let i = 0, j = 0;
+  const dig = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
+  while (i < a.length && j < b.length) {
+    let c1 = a[i], c2 = b[j];
+    if (dig(c1) && dig(c2)) {
+      let n1 = 0, n2 = 0;
+      do { n1 = n1 * 10 + (a.charCodeAt(i) - 48); i++; } while (i < a.length && dig(a[i]));
+      do { n2 = n2 * 10 + (b.charCodeAt(j) - 48); j++; } while (j < b.length && dig(b[j]));
+      if (n1 < n2) return -1;
+      if (n1 > n2) return 1;
+      c1 = i < a.length ? a[i] : "\0"; c2 = j < b.length ? b[j] : "\0";
+    }
+    if (c1 < c2) return -1;
+    if (c1 > c2) return 1;
+    if (i < a.length) i++;
+    if (j < b.length) j++;
+  }
+  if (i >= a.length && j < b.length) return -1;
+  if (i < a.length && j >= b.length) return 1;
+  return 0;
+}
+const hasToken = (n: N, tok: string): boolean => n.some((x) => x === tok);
+/** A yes/no flag: (key yes) / (key) / a bare token. */
+const flagOn = (n: N, key: string): boolean => { const k = K().kid(n, key); return k ? (k.length < 2 || str(k[1]) !== "no") : hasToken(n, key); };
+interface TextFx { size: number; italic: boolean; bold: boolean; h: string; v: string; hidden: boolean }
+function textFx(n: N): TextFx {
+  const fx = K().kid(n, "effects"), font = fx ? K().kid(fx, "font") : null, sz = font ? K().kid(font, "size") : null, j = fx ? K().kid(fx, "justify") : null;
+  const js = j ? j.slice(1).map(str) : [];
+  return { size: sz ? iuOf(sz[2] !== undefined ? sz[2] : sz[1]) : 500, italic: !!font && flagOn(font, "italic"), bold: !!font && flagOn(font, "bold"),
+    h: js.includes("left") ? "L" : js.includes("right") ? "R" : "C", v: js.includes("bottom") ? "B" : js.includes("top") ? "T" : "C",
+    hidden: flagOn(n, "hide") || (!!fx && flagOn(fx, "hide")) };
+}
+const FILL_TAB: Record<string, string> = { none: "N", outline: "F", background: "f" };
+/** fill_tab[ GetFillMode() - 1 ]: NO_FILL N, FILLED_SHAPE F, FILLED_WITH_BG_BODYCOLOR f (the other modes have no legacy letter). */
+const fillChar = (n: N): string => { const f = K().kid(n, "fill"), t = f ? K().kid(f, "type") : null; return FILL_TAB[t ? str(t[1]) : "none"] || "N"; };
+const widthIU = (n: N): number => { const s = K().kid(n, "stroke"), w = s ? K().kid(s, "width") : null; return w ? iuOf(w[1]) : 0; };
+/** parseXY( true ): an s-expression point in internal units, Y down. */
+const xyIU = (p: N | null): [number, number] => (p ? [iuOf(p[1]), -iuOf(p[2])] : [0, 0]);
+/** CalcArcCenter( start, mid, end ) rounded to internal units. */
+function arcCenterOf(s: [number, number], m: [number, number], e: [number, number]): [number, number] {
+  const ax = s[0], ay = s[1], bx = m[0], by = m[1], cx = e[0], cy = e[1];
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (!d) return [kiRound((ax + cx) / 2), kiRound((ay + cy) / 2)];
+  const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+  return [kiRound((a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d), kiRound((a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d)];
+}
+/** EDA_ANGLE( VECTOR2D ) in degrees. */
+function vecAngle(x: number, y: number): number {
+  if (x === 0 && y === 0) return 0;
+  if (y === 0) return x >= 0 ? 0 : -180;
+  if (x === 0) return y >= 0 ? 90 : -90;
+  if (x === y) return x >= 0 ? 45 : -135;
+  if (x === -y) return x >= 0 ? -45 : 135;
+  return (Math.atan2(y, x) * 180) / Math.PI;
+}
+const normalize180 = (a: number): number => { let v = a % 720; while (v <= -180) v += 360; while (v > 180) v -= 360; return v; };
+const tenths = (deg: number): number => kiRound(deg * 10);
+interface DrawItem { kind: "shape" | "text" | "pin"; shape: number; unit: number; body: number; pos: [number, number]; start: [number, number]; end: [number, number]; extra: number[]; line: string; text?: string; pin?: { number: string; name: string; length: number; orient: number; shape: number; type: number; hidden: boolean; numSize: number; nameSize: number } }
+const SHAPE_ORDER: Record<string, number> = { rectangle: 1, arc: 2, circle: 3, polyline: 4, bezier: 5 };
+const PIN_ORIENT: Record<number, [string, number]> = { 0: ["R", 0], 90: ["U", 2], 180: ["L", 1], 270: ["D", 3] };   // PIN_ORIENTATION: RIGHT, LEFT, UP, DOWN
+const PIN_SHAPE: [string, string][] = [["line", ""], ["inverted", "I"], ["clock", "C"], ["inverted_clock", "IC"], ["input_low", "L"], ["clock_low", "CL"], ["output_low", "V"], ["edge_clock_high", "F"], ["non_logic", "X"]];
+const PIN_ETYPE: [string, string][] = [["input", "I"], ["output", "O"], ["bidirectional", "B"], ["tri_state", "T"], ["passive", "P"], ["free", "I"], ["unspecified", "U"], ["power_in", "W"], ["power_out", "w"], ["open_collector", "C"], ["open_emitter", "E"], ["no_connect", "N"]];
+/** The draw items of one unit / body style sub-symbol, each with its legacy line. */
+function drawItems(sub: N, unit: number, body: number): DrawItem[] {
+  const out: DrawItem[] = [];
+  for (const it of sub.slice(2)) {
+    if (!Array.isArray(it)) continue;
+    const kind = str(it[0]), w = toMils(widthIU(it)), fill = fillChar(it);
+    const base = { unit, body, shape: SHAPE_ORDER[kind] ?? -1, extra: [] as number[] };
+    if (kind === "rectangle") {
+      const s = xyIU(K().kid(it, "start")), e = xyIU(K().kid(it, "end"));
+      out.push({ ...base, kind: "shape", pos: s, start: s, end: e, line: `S ${toMils(s[0])} ${toMils(-s[1])} ${toMils(e[0])} ${toMils(-e[1])} ${unit} ${body} ${w} ${fill}` });
+    } else if (kind === "circle") {
+      const c = xyIU(K().kid(it, "center")), r = iuOf((K().kid(it, "radius") || [])[1]);
+      out.push({ ...base, kind: "shape", pos: c, start: c, end: [c[0] + r, c[1]], line: `C ${toMils(c[0])} ${toMils(-c[1])} ${toMils(r)} ${unit} ${body} ${w} ${fill}` });
+    } else if (kind === "arc") {
+      const s = xyIU(K().kid(it, "start")), e = xyIU(K().kid(it, "end")), mid = K().kid(it, "mid");
+      let c: [number, number];
+      if (mid) c = arcCenterOf(s, xyIU(mid), e);
+      else { const rad = K().kid(it, "radius"); c = xyIU(rad ? K().kid(rad, "at") : null); }
+      const r = kiRound(Math.hypot(s[0] - c[0], s[1] - c[1]));
+      // CalcArcAngles( endAngle, startAngle ): the angles are taken the other way round, then Normalize180
+      let a1 = vecAngle(s[0] - c[0], s[1] - c[1]), a2 = vecAngle(e[0] - c[0], e[1] - c[1]);
+      if (a2 === a1) a2 = a1 + 360;
+      while (a2 < a1) a2 += 360;
+      const endAngle = normalize180(a1), startAngle = normalize180(a2);
+      const m = mid ? xyIU(mid) : c;
+      out.push({ ...base, kind: "shape", pos: c, start: s, end: e, extra: [m[0], m[1]], line: `A ${toMils(c[0])} ${toMils(-c[1])} ${toMils(r)} ${tenths(startAngle)} ${tenths(endAngle)} ${unit} ${body} ${w} ${fill} ${toMils(s[0])} ${toMils(-s[1])} ${toMils(e[0])} ${toMils(-e[1])}` });
+    } else if (kind === "polyline" || kind === "bezier") {
+      const pts = K().kids(K().kid(it, "pts") || ["pts"], "xy").map((p) => xyIU(p));
+      if (!pts.length) continue;
+      if (kind === "polyline") {
+        out.push({ ...base, kind: "shape", pos: pts[0], start: pts[0], end: pts[pts.length - 1], line: `P ${pts.length} ${unit} ${body} ${w}${pts.map((p) => ` ${toMils(p[0])} ${-toMils(p[1])}`).join("")} ${fill}` });
+      } else {
+        const q = [0, 1, 2, 3].map((k) => pts[k] || pts[pts.length - 1]);
+        out.push({ ...base, kind: "shape", pos: q[0], start: q[0], end: q[3], extra: [q[1][0], q[1][1], q[2][0], q[2][1]], line: `B 4 ${unit} ${body} ${w} ${q.map((p) => `${toMils(p[0])} ${toMils(-p[1])}`).join(" ")} ${fill}` });
+      }
+    } else if (kind === "text") {
+      const own = it[1] === "private" ? 2 : 1;
+      let text = str(it[own]);
+      const at = K().kid(it, "at") || [], p = xyIU(at), angle = kiRound(Number(at[3] || 0)), fx = textFx(it);
+      if (/[ ~"]/.test(text)) text = '"' + text.replace(/"/g, "''") + '"';
+      out.push({ ...base, kind: "text", pos: p, start: p, end: p, text: str(it[own]),
+        line: `T ${angle} ${toMils(p[0])} ${toMils(-p[1])} ${toMils(fx.size)} ${fx.hidden ? 1 : 0} ${unit} ${body} ${text} ${fx.italic ? "Italic" : "Normal"} ${fx.bold ? 1 : 0} ${fx.h} ${fx.v}` });
+    } else if (kind === "pin") {
+      const at = K().kid(it, "at") || [], p = xyIU(at), deg = ((kiRound(Number(at[3] || 0)) % 360) + 360) % 360, len = iuOf((K().kid(it, "length") || [])[1]);
+      const nm = K().kid(it, "name"), nb = K().kid(it, "number"), name = nm ? str(nm[1]) : "", number = nb ? str(nb[1]) : "";
+      const hidden = flagOn(it, "hide"), etype = Math.max(0, PIN_ETYPE.findIndex((x) => x[0] === str(it[1]))), shp = Math.max(0, PIN_SHAPE.findIndex((x) => x[0] === str(it[2])));
+      const [oc, oi] = PIN_ORIENT[deg] || ["L", 1];
+      const numSize = nb ? textFx(nb).size : 500, nameSize = nm ? textFx(nm).size : 500;
+      let line = `X ${name ? name : "~"} ${number ? number : "~"} ${toMils(p[0])} ${toMils(-p[1])} ${toMils(len)} ${oc} ${toMils(numSize)} ${toMils(nameSize)} ${unit} ${body} ${PIN_ETYPE[etype][1]}`;
+      if (shp !== 0 || hidden) line += " ";
+      if (hidden) line += "N";
+      line += PIN_SHAPE[shp][1];
+      out.push({ ...base, kind: "pin", pos: p, start: p, end: p, line, pin: { number, name, length: len, orient: oi, shape: shp, type: etype, hidden, numSize, nameSize } });
+    }
+  }
+  return out;
+}
+/** LIB_ITEMS_CONTAINER::sort: shapes (SCH_SHAPE::compare), then texts (SCH_TEXT::operator<), then pins (SCH_PIN::compare). */
+function sortDrawItems(items: DrawItem[]): DrawItem[] {
+  const cmpShape = (a: DrawItem, b: DrawItem): number => {
+    if (a.pos[0] !== b.pos[0]) return a.pos[0] - b.pos[0];
+    if (a.pos[1] !== b.pos[1]) return a.pos[1] - b.pos[1];
+    const e = (x: number, y: number): number => (Math.abs(x - y) > 2 ? x - y : 0);
+    return e(a.start[0], b.start[0]) || e(a.start[1], b.start[1]) || e(a.end[0], b.end[0]) || e(a.end[1], b.end[1]) || (a.shape - b.shape)
+      || a.extra.reduce((r, v, k) => r || e(v, b.extra[k] ?? v), 0);
+  };
+  const cmpText = (a: DrawItem, b: DrawItem): number => (a.pos[0] !== b.pos[0] ? a.pos[0] - b.pos[0] : a.pos[1] !== b.pos[1] ? a.pos[1] - b.pos[1] : (a.text! < b.text! ? -1 : a.text! > b.text! ? 1 : 0));
+  const cmpPin = (a: DrawItem, b: DrawItem): number => {
+    const p = a.pin!, q = b.pin!;
+    if (p.number !== q.number) return strNumCmpCase(p.number, q.number);
+    if (a.pos[0] !== b.pos[0]) return a.pos[0] - b.pos[0];
+    if (a.pos[1] !== b.pos[1]) return a.pos[1] - b.pos[1];
+    return (p.length - q.length) || (p.orient - q.orient) || (p.shape - q.shape) || (p.type - q.type) || (Number(p.hidden) - Number(q.hidden)) || (p.numSize - q.numSize) || (p.nameSize - q.nameSize);
+  };
+  const by = (k: DrawItem["kind"], f: (a: DrawItem, b: DrawItem) => number): DrawItem[] => items.filter((x) => x.kind === k).sort(f);
+  return [...by("shape", cmpShape), ...by("text", cmpText), ...by("pin", cmpPin)];
+}
+const MANDATORY_ORDER = ["Reference", "Value", "Footprint", "Datasheet", "Description"];
+/** SaveSymbol: one root symbol (already flattened) with its alias names. */
+export function legacySymbolText(sym: N, aliasNames: string[] = []): string {
+  const props = K().kids(sym, "property").filter((p) => p[1] !== "private" || typeof p[3] !== "string");
+  const propName = (p: N): string => str(p[1] === "private" ? p[2] : p[1]), propText = (p: N): string => str(p[1] === "private" ? p[3] : p[2]);
+  const prop = (name: string): N | undefined => props.find((p) => propName(p) === name);
+  const value = prop("Value"), reference = prop("Reference");
+  const valueText = value ? propText(value) : "", refText = reference ? propText(reference) : "";
+  const subs = K().kids(sym, "symbol");
+  let unitCount = 1;
+  for (const u of subs) { const m = /_(\d+)_(\d+)$/.exec(str(u[1])); if (m) unitCount = Math.max(unitCount, +m[1]); }
+  const pn = K().kid(sym, "pin_names"), off = pn ? K().kid(pn, "offset") : null;
+  const pinNameOffset = off ? iuOf(off[1]) : 200 * 254 / 10;   // DEFAULT_PIN_NAME_OFFSET, 20 mils
+  const showNames = !(pn && flagOn(pn, "hide")), pnum = K().kid(sym, "pin_numbers"), showNumbers = !(pnum && flagOn(pnum, "hide"));
+  const pw = K().kid(sym, "power"), globalPower = !!pw && str(pw[1]) !== "local";
+  const locked = !!prop("ki_locked");
+  let s = `#\n# ${valueText}\n#\n`;
+  s += `DEF ${valueText} ${refText ? refText : "~"} 0 ${toMils(pinNameOffset)} ${showNumbers ? "Y" : "N"} ${showNames ? "Y" : "N"} ${unitCount} ${locked ? "L" : "F"} ${globalPower ? "P" : "N"}\n`;
+  // GetFields sorted by ordinal: the mandatory fields by id (each one exists), then the user fields in their order
+  const fields: { name: string; node: N | null; mandatory: boolean; defVisible: boolean }[] = MANDATORY_ORDER.map((n, i) => ({ name: n, node: prop(n) || null, mandatory: true, defVisible: i < 2 }));
+  for (const p of props) { const n = propName(p); if (!MANDATORY_ORDER.includes(n) && !n.startsWith("ki_")) fields.push({ name: n, node: p, mandatory: false, defVisible: true }); }
+  fields.forEach((f, idx) => {
+    const p = f.node, text = p ? propText(p) : "", at = p ? K().kid(p, "at") || [] : [], pos = xyIU(at.length ? at : null), fx = p ? textFx(p) : { size: 500, italic: false, bold: false, h: "C", v: "C", hidden: !f.defVisible };
+    const ang = ((kiRound(Number(at[3] || 0)) % 360) + 360) % 360;
+    let line = `F${idx} ${escapedUTF8(text)} ${toMils(pos[0])} ${toMils(-pos[1])} ${toMils(fx.size)} ${ang === 0 || ang === 180 ? "H" : "V"} ${fx.hidden ? "I" : "V"} ${fx.h} ${fx.v}${fx.italic ? "I" : "N"}${fx.bold ? "B" : "N"}`;
+    if (!f.mandatory && f.name && f.name !== `Field${idx}`) line += " " + escapedUTF8(f.name);
+    s += line + "\n";
+  });
+  if (aliasNames.length) s += "ALIAS" + aliasNames.map((a) => " " + a).join("") + "\n";
+  const filt = prop("ki_fp_filters"), filters = filt ? propText(filt).split(/\s+/).filter(Boolean) : [];
+  if (filters.length) s += "$FPLIST\n" + filters.map((f) => ` ${f}\n`).join("") + "$ENDFPLIST\n";
+  const items: DrawItem[] = [];
+  for (const u of subs) { const m = /_(\d+)_(\d+)$/.exec(str(u[1])); items.push(...drawItems(u, m ? +m[1] : 0, m ? +m[2] : 0)); }
+  if (items.length) s += "DRAW\n" + sortDrawItems(items).map((d) => d.line + "\n").join("") + "ENDDRAW\n";
+  return s + "ENDDEF\n";
+}
+/** SCH_IO_KICAD_LEGACY_LIB_CACHE::Save: the header, every root symbol by name (LIB_SYMBOL_MAP order), the footer. */
+export function legacyLibraryText(symbols: N[]): string {
+  const byName = new Map<string, N>(); for (const n of symbols) byName.set(str(n[1]), n);
+  const names = Array.from(byName.keys()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let s = "EESchema-LIBRARY Version 2.4\n#encoding utf-8\n";
+  for (const n of names) { const sym = byName.get(n)!; if (K().kid(sym, "extends")) continue; s += legacySymbolText(sym, names.filter((a) => { const d = byName.get(a)!, ex = K().kid(d, "extends"); return !!ex && str(ex[1]) === n; })); }
+  return s + "#\n#End Library\n";
+}
+
+// ---------------------------------------------------------------- LEGACY_RESCUER
+/** One library of LEGACY_SYMBOL_LIBS: its name (the file's stem), whether it is the project cache, its symbols. */
+export interface LegacyLib { name: string; cache: boolean; symbols: Map<string, LSymbol> }
+/** RESCUE_CASE_CANDIDATE / RESCUE_CACHE_CANDIDATE (`kind`), in the shape the dialog shows. */
+export interface LegacyCandidate extends RescueCandidate { kind: "case" | "cache" }
+/** findSymbol( name, libs, aCached ): the first library of that kind holding the name. */
+function findLegacySymbol(libs: LegacyLib[], name: string, cached: boolean): LSymbol | null {
+  for (const l of libs) { if (l.cache !== cached) continue; const s = l.symbols.get(name); if (s) return s; }
+  return null;
+}
+/** LEGACY_RESCUER::FindCandidates: RESCUE_CASE_CANDIDATE::FindRescues, then RESCUE_CACHE_CANDIDATE::FindRescues,
+ *  each grouped by the symbols' item names and kept in a map by name. */
+export function findLegacyRescues(symbols: RescueSymbol[], libs: LegacyLib[]): LegacyCandidate[] {
+  const node = (s: LSymbol | null, name?: string): N | null => (s ? legacySymbolNode(s, name) : null);
+  const caseMap = new Map<string, LegacyCandidate>(), cacheMap = new Map<string, LegacyCandidate>();
+  let last: string | null = null;
+  for (const s of symbols) {
+    const name = splitLibId(s.libId).item;
+    if (last === name) continue;
+    last = name;
+    // LEGACY_SYMBOL_LIBS::FindLibSymbol over every library, the cache too
+    if (libs.some((l) => l.symbols.has(name))) continue;
+    // FindLibraryNearEntries: each library's names (sorted) equal without case
+    const near: LSymbol[] = [];
+    for (const l of libs) { for (const n of Array.from(l.symbols.keys()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) if (n.toLowerCase() === name.toLowerCase()) near.push(l.symbols.get(n)!); }
+    if (!near.length) continue;
+    caseMap.set(name, { kind: "case", requestedId: name, newId: near[0].name, cache: null, lib: node(near[0]), unit: s.unit, bodyStyle: s.bodyStyle });
+  }
+  last = null;
+  for (const s of symbols) {
+    const name = splitLibId(s.libId).item;
+    if (last === name) continue;
+    last = name;
+    let cache = findLegacySymbol(libs, name, true);
+    const lib = findLegacySymbol(libs, name, false);
+    const { nick, item } = splitLibId(s.libId);
+    if (!cache && nick && item) cache = findLegacySymbol(libs, `${nick}-${item}`, true);
+    const cacheN = node(cache), libN = node(lib);
+    if (cacheN && libN && !pinsConflictWith(cacheN, libN, true, true, true, true, false)) continue;
+    if (!cacheN && libN) continue;
+    cacheMap.set(name, { kind: "cache", requestedId: name, newId: name, cache: cacheN, lib: libN, unit: s.unit, bodyStyle: s.bodyStyle });
+  }
+  const byName = (m: Map<string, LegacyCandidate>): LegacyCandidate[] => Array.from(m.keys()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((k) => m.get(k)!);
+  return [...byName(caseMap), ...byName(cacheMap)];
+}
+/** RESCUE_CASE_CANDIDATE / RESCUE_CACHE_CANDIDATE::GetActionDescription */
+export function legacyActionDescription(c: LegacyCandidate): string {
+  if (c.kind === "case") return `Rename ${c.requestedId} to ${c.newId}`;
+  if (!c.cache && !c.lib) return `Cannot rescue symbol ${c.requestedId} which is not available in any library or the cache.`;
+  if (c.cache && !c.lib) return `Rescue symbol ${c.requestedId} found only in cache library to ${c.newId}.`;
+  return `Rescue modified symbol ${c.requestedId} to ${c.newId}`;
+}
+/** PerformAction's symbol: ( cache ?: lib )->Flatten() renamed to the new name; null for one found nowhere (a valid case: nothing is added). */
+export function legacyRescuedSymbol(c: LegacyCandidate): N | null {
+  const src = c.cache || c.lib; if (!src) return null;
+  const n = K().cloneNode(src) as N;
+  const was = str(n[1]); n[1] = c.newId;
+  for (const sub of K().kids(n, "symbol")) { const s = str(sub[1]); if (s.startsWith(was + "_")) sub[1] = c.newId + s.slice(was.length); }
+  return n;
+}
+/** WriteRescueLibrary's library list: the rescue library first, once (LEGACY_SYMBOL_LIBS::SetLibNamesAndPaths). */
+export function legacyLibNamesWithRescue(names: string[], rescue: string): string[] { return [rescue, ...names.filter((n) => n !== rescue)]; }
+/** LoadAllLibraries' file for a listed name: "<name>.lib" relative to the project, else in the search stack's
+ *  directories (the project's, then each legacy_lib_dir entry); null when none holds it. */
+export function legacyLibPath(name: string, projectDir: string, libDirs: string[], exists: (path: string) => boolean): string | null {
+  const join = (d: string, f: string): string => (d ? d.replace(/\/+$/, "") + "/" + f : f).replace(/^\.\//, "");
+  const file = name + ".lib";
+  if (exists(join(projectDir, file))) return join(projectDir, file);
+  for (const d of [projectDir, ...libDirs.map((x) => (/^(\/|[A-Za-z]:)/.test(x) ? x : join(projectDir, x)))]) { const p = join(d, file.split("/").pop()!); if (exists(p)) return p; }
+  return null;
+}

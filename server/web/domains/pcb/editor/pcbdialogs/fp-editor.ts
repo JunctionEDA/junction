@@ -263,22 +263,22 @@ export function padTableDialog(ctx: ToolCtx): boolean {
 }
 
 // ---------------------------------------------------------------- Push Pad Properties
-export function pushPadDialog(ctx: ToolCtx, srcId: string): boolean {
+export function pushPadDialog(ctx: ToolCtx, srcId: string, boardPush?: (filters: { shape: boolean; size: boolean; layers: boolean; orient: boolean; type: boolean }, sameFootprints: boolean) => KChange[]): boolean {
   const doc = ctx.doc as KDoc | null; if (!doc || ctx.viewOnly) return false;
   const st = (window as unknown as { __kcPushPad?: Record<string, boolean> }).__kcPushPad || { shape: false, size: false, layers: false, orient: false, type: false };
   const f = { shape: checkField(st.shape, "Do not modify pads having a different shape", { key: "shape" }), size: checkField(st.size, "Do not modify pads having a different size", { key: "size" }),
     layers: checkField(st.layers, "Do not modify pads having different layers", { key: "layers" }), orient: checkField(st.orient, "Do not modify pads having a different orientation", { key: "orient" }),
     type: checkField(st.type, "Do not modify pads having a different type", { key: "type" }) };
-  const run = (): void => {
+  const run = (same: boolean): void => {
     const filters = { shape: f.shape.get(), size: f.size.get(), layers: f.layers.get(), orient: f.orient.get(), type: f.type.get() };
     (window as unknown as { __kcPushPad?: Record<string, boolean> }).__kcPushPad = filters;
-    const ch = PADS().pushPadChanges(doc, srcId, filters); if (ch.length) ctx.commit(ch, "Push Pad Settings");
+    const ch = boardPush ? boardPush(filters, same) : PADS().pushPadChanges(doc, srcId, filters); if (ch.length) ctx.commit(ch, "Push Pad Settings");
   };
   let api: Any = null;
   api = openDialog({ title: "Push Pad Properties", width: 620, okLabel: "Change Pads on Current Footprint",
-    extra: [{ label: "Change Pads on Identical Footprints", fn: () => { run(); if (api) api.close(); } }],
+    extra: [{ label: "Change Pads on Identical Footprints", fn: () => { run(true); if (api) api.close(); } }],
     build(body) { body.append(box("Options", f.shape.el, f.size.el, f.layers.el, f.orient.el, f.type.el)); },
-    ok() { run(); return true; } });
+    ok() { run(false); return true; } });
   return !!api;
 }
 

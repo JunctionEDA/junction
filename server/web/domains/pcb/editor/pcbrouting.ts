@@ -30,8 +30,6 @@ let seenDoc: unknown = null;
 let seenProject: string | null = null;
 let published = "";
 let lastToggles = "";
-/** The origins as the open board's file has them: a difference is what this browser remembers. */
-let docOrigins: { grid: [number, number]; aux: [number, number] } = { grid: [0, 0], aux: [0, 0] };
 
 interface ProjectDoc { docId: string; docType: string; path: string }
 const projectDocs = (): ProjectDoc[] => (state.project && Array.isArray((state.project as { docs?: ProjectDoc[] }).docs) ? (state.project as { docs: ProjectDoc[] }).docs : []);
@@ -70,16 +68,6 @@ function publish(): void {
   if (tsig !== lastToggles) { lastToggles = tsig; setToggles(toggles); }
 }
 
-const originKey = (): string | null => (state.docId ? "kc.pcbOrigins." + state.docId : null);
-function rememberOrigins(): void {
-  const key = originKey(); if (!key || !isBoard()) return;
-  const st = R(); const same = (a: [number, number], b: [number, number]) => a[0] === b[0] && a[1] === b[1];
-  try {
-    if (same(st.gridOrigin, docOrigins.grid) && same(st.auxOrigin, docOrigins.aux)) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify({ grid: st.gridOrigin, aux: st.auxOrigin }));
-  } catch (e) { /* private mode: the origins last for the session */ }
-}
-
 /** The sizes object changed (a hotkey, the router, a dialog): mirror the active layer and the grid origin, then republish. */
 function onSizesChanged(): void {
   const st = R();
@@ -87,7 +75,6 @@ function onSizesChanged(): void {
     if (st.activeLayer && st.activeLayer !== E.activeLayer) { E.activeLayer = st.activeLayer; E.renderOpts.activeLayer = st.activeLayer; store.slice("viewport", { activeLayer: st.activeLayer }); }
     const go = st.gridOrigin[0] || st.gridOrigin[1] ? [st.gridOrigin[0], st.gridOrigin[1]] : undefined;
     if (JSON.stringify(E.renderOpts.gridOrigin) !== JSON.stringify(go)) { E.renderOpts.gridOrigin = go; requestRender(); }
-    rememberOrigins();
     E.pcbOrigins = { grid: [st.gridOrigin[0], st.gridOrigin[1]], aux: [st.auxOrigin[0], st.auxOrigin[1]] }; publishUserOrigin();
   }
   publish();
@@ -110,9 +97,8 @@ function onDocument(): void {
   const st = R();
   if (!isBoard()) { publish(); return; }
   const doc = E.kdoc as { gridOrigin?: unknown; auxOrigin?: unknown; copper?: string[] };
-  docOrigins = { grid: pair(doc.gridOrigin) || [0, 0], aux: pair(doc.auxOrigin) || [0, 0] };
-  let grid = docOrigins.grid, aux = docOrigins.aux;
-  try { const key = originKey(); const saved = key ? JSON.parse(localStorage.getItem(key) || "null") : null; if (saved) { grid = pair(saved.grid) || grid; aux = pair(saved.aux) || aux; } } catch (e) { /* no storage */ }
+  // BOARD_DESIGN_SETTINGS' origins, as the board's (setup …) has them (Grid Origin / Drill Origin change it, with undo)
+  const grid = pair(doc.gridOrigin) || [0, 0], aux = pair(doc.auxOrigin) || [0, 0];
   st.gridOrigin = [grid[0], grid[1]]; st.auxOrigin = [aux[0], aux[1]];
   E.pcbOrigins = { grid: [grid[0], grid[1]], aux: [aux[0], aux[1]] }; publishUserOrigin();
   const cu = PS().copperStack(doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]);

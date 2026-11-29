@@ -945,15 +945,28 @@ function selectedIds(): string[] {
   return Array.from(new Set<string>([...(E.selection as Set<string>), ...(pcbSel ? Array.from(pcbSel) : [])]));
 }
 /** PAD_TOOL::copyPadSettings: the one selected pad becomes the default (the buffer pad and the master pad of its type). */
-function copyPadSettings(): void { const doc = E.kdoc as KDoc | null; if (doc) PT().fpPads.copyPadSettings(doc, selectedIds()); }
+function copyPadSettings(): void {
+  const doc = E.kdoc as KDoc | null; if (!doc) return;
+  if (isFpEdit()) PT().fpPads.copyPadSettings(doc, selectedIds());
+  else PT().fpPads.copyBoardPadSettings(doc, selectedIds(), boardPadKeys());   // the board editor: a footprint's pad picked on its own
+}
+/** The board's pads picked on their own ("footprintId#index"). */
+function boardPadKeys(): string[] { const P = CollabTools.pcb as unknown as { selectedPadKeys?: () => string[] } | undefined; return P && P.selectedPadKeys ? P.selectedPadKeys() : []; }
 /** PAD_TOOL::pastePadProperties: the selected pads take the default pad's properties. */
 function applyPadSettings(): void {
   const doc = E.kdoc as KDoc | null; if (!doc || E.viewOnly) return;
-  const ch = PT().fpPads.pastePadChanges(doc, selectedIds()) as KChange[];
+  const ch = (isFpEdit() ? PT().fpPads.pastePadChanges(doc, selectedIds()) : PT().fpPads.pasteBoardPadChanges(doc, boardPadKeys())) as KChange[];
   if (ch.length) toolCtx().commit(ch, "Paste Pad Properties");
 }
-/** PAD_TOOL::pushPadSettings. */
+/** PAD_TOOL::pushPadSettings: one selected pad (on a board: one footprint's pad; "Change Pads on Identical Footprints"
+ *  reaches every footprint of its FPID). */
 function pushPadSettings(): void {
+  if (!isFpEdit()) {
+    const keys = boardPadKeys(), doc = E.kdoc as KDoc | null;
+    if (!doc || keys.length !== 1 || selectedIds().length) return;
+    pushPadDialog(toolCtx() as unknown as ToolCtx, keys[0], (filters, same) => PT().fpPads.pushBoardPadChanges(doc, keys[0], filters, same) as KChange[]);
+    return;
+  }
   const id = selectedPadId(); if (!id) { toast("Select a pad first"); return; }
   setStatusBar({ message: "" }); pushPadDialog(toolCtx() as unknown as ToolCtx, id);
 }
@@ -1193,8 +1206,8 @@ export function installFpEditHandlers(HANDLERS: Record<string, ActionHandler>): 
   save: ((a) => { if (isFpEdit()) { saveFootprint(); return; } prevSave(a); }) as ActionHandler,
   revert: ((a) => { if (isFpEdit()) { revertFootprint(); return; } if (prevRevert) prevRevert(a); }) as ActionHandler,
   saveAs: fpOnly(saveAs), newFootprint: fpOnly(() => newFootprint()), createFootprint: fpOnly(() => createFootprint()), newLibrary: fpOnly(newLibrary), footprintProperties: fpOnly(footprintProperties),
-  enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), pushPadSettings: fpOnly(pushPadSettings),
-  copyPadSettings: fpOnly(copyPadSettings), applyPadSettings: fpOnly(applyPadSettings),
+  enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), pushPadSettings,
+  copyPadSettings, applyPadSettings,
   explodePad: fpOnly(editPad), recombinePad: fpOnly(editPad), exportFootprint: fpOnly(exportFootprint), exportFootprintAsSVG: fpOnly(exportFootprintAsSVG), exportFootprintAsPNG: fpOnly(exportFootprintAsPNG),
   importFootprint: fpOnly(importFootprint), showFootprintUsers: fpOnly(showFootprintUsers), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),
   setAnchor: fpOnly(() => setTool("anchor")),

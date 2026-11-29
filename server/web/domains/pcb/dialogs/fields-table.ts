@@ -12,14 +12,14 @@ import { datasheetButton, docFiles, footprintButton } from "./browse-cells";
 import { commonChooserFilters, type FpChooserFilters } from "../library/fpchoice";
 import { fieldNamesAreDuplicates } from "./sch-items-logic";
 import { resolvedFieldTemplates } from "./field-templates";
-import { ATTR_FIELDS, BOM_FMT_PRESETS, BOM_PRESETS, ITEM_NO, QTY, bomExport, bomRows, canSortBy, cursorColumn, moveColumn, fieldDisplayName, fieldNames, groupByError, removeFieldError, renameFieldCheck, renameFieldError, renameRowField, str, symbolRows, withAllFields, type BomField, type BomFilterScope, type BomFmt, type BomPreset, type BomRow, type SymRow } from "./logic";
+import { ATTR_FIELDS, BOM_FMT_PRESETS, BOM_PRESETS, ITEM_NO, QTY, bomExport, bomRows, canSortBy, cursorColumn, moveColumn, fieldDisplayName, fieldNames, groupByError, instanceReference, removeFieldError, renameFieldCheck, renameFieldError, renameRowField, str, symbolRows, withAllFields, type BomField, type BomFilterScope, type BomFmt, type BomPreset, type BomRow, type SymRow } from "./logic";
 import { loadProject, obj, projectDocs, projectName, readDoc, saveProject, sub, submitDocOp, type Json, type JsonObj } from "./project";
 import { listDialog, messageBox as buttonBox } from "../editor/pcbdialogs/ui";
 import { openDocId, pushUndoFor, store } from "./editor";
 import { variantDocView, variantEditNode } from "./variant-edits";
 import * as VM from "../canvas/variant-model";
 import { currentSheetPath, setCurrentVariant, variantNamesForUI } from "../editor/variant";
-import { suffixRefEditing } from "../editor/schnets";
+import { loadSheets, suffixRefEditing, suffixSheets, type SuffixSheet } from "../editor/schnets";
 import { addVariant, type VariantPrompts, fieldsTableCopyVariant, fieldsTableDeleteVariant, fieldsTableEditVariantDescription, fieldsTableRenameVariant } from "../editor/variant-ops";
 /** DIALOG_SYMBOL_FIELDS_TABLE::SetupColumnProperties: the symbols' fields, then "any templateFieldNames which aren't
  *  already present" (hidden, not grouped: withAllFields adds new names that way). */
@@ -40,7 +40,8 @@ const stackedPrompts: VariantPrompts = {
 // DIALOG_FIELDS_TABLE's variant buttons: KiCad's small_plus / small_edit / copy / text / small_trash bitmaps
 const V_ICONS: Record<string, string> = { plus: "small_plus", edit: "small_edit", copy: "copy", text: "text", trash: "small_trash" };
 
-interface Member { docId: string; id: string }
+/** A symbol of a row: its document, its id and the sheet instance (KIID path) it is on (SCH_REFERENCE::GetSheetPath). */
+interface Member { docId: string; id: string; path?: string | null }
 interface Row extends SymRow { members: Member[] }
 type GRow = Record<string, string | boolean | BomRow> & { _g: BomRow };
 const S = appState;
@@ -108,7 +109,8 @@ export function openFieldsTable(exportTab = false): void {
   // the table's variant follows the schematic's current one; edits are staged per variant and Apply writes them all
   let variant = String((E as { currentVariant?: string }).currentVariant || "");
   const edits = new Map<string, { m: Member; variant: string; values: Record<string, string>; flags: Record<string, boolean>; remove?: Set<string>; present?: Set<string> }>();
-  const editKey = (m: Member, v = variant): string => v + "\u0001" + m.docId + "\u0000" + m.id;
+  // getDataStoreKey: the sheet path and the symbol's uuid
+  const editKey = (m: Member, v = variant): string => v + "\u0001" + m.docId + "\u0000" + (m.path || "") + "\u0000" + m.id;
   const editOf = (m: Member) => { const k = editKey(m); let e = edits.get(k); if (!e) { e = { m, variant, values: {}, flags: {} }; edits.set(k, e); } return e; };
   let fieldGrid: GridApi<BomField> | null = null, grid: GridApi<GRow> | null = null, gridHost: HTMLElement | null = null, previewEl: HTMLTextAreaElement | null = null, presetSel: HTMLSelectElement | null = null, fmtSel: HTMLSelectElement | null = null, countEl: HTMLElement | null = null;
   const fmtInputs: Record<string, HTMLInputElement> = {}; let syncBar: () => void = () => {};
@@ -116,6 +118,8 @@ export function openFieldsTable(exportTab = false): void {
   // the open sheet's symbols read and write the instance on screen (GetCurrentSheet()); another sheet's, its first
   const herePath = currentSheetPath();
   const pathOf = (docId: string): string | null => (docId === here ? herePath : null);
+  /** The sheet path a member's fields and variant are read and written on. */
+  const mPath = (m: Member): string | null => (m.path !== undefined ? m.path : pathOf(m.docId));
   const buildRows = () => {
     // Selection: the selected symbols, and every symbol of the sheets a selected sheet reaches (getSheetSymbolReferences)
     const selSheets = new Set<string>();
@@ -136,18 +140,30 @@ export function openFieldsTable(exportTab = false): void {
       if (!hp || !hp.isPowerSymbol || !name || !KiCadCanvas.resolveLib(d, name)) return false;
       return hp.isPowerSymbol(d, name);
     };
+    // SCH_SHEET_LIST::GetSymbols: one reference per symbol per sheet path, so a sheet used twice gives its symbols twice,
+    // each with that instance's reference (the hierarchy as the net map reads it; a file alone until it is read)
+    const raw = suffixSheets(), project = projectName();
+    const instancesOf = (docId: string): (SuffixSheet | null)[] => {
+      const entry = projectDocs().find((x) => x.docId === docId), list = raw && entry ? raw.sheets.filter((x) => x.file === entry.path) : [];
+      return list.length ? list : [null];
+    };
     for (const [docId, d] of docs) {
       if (!use.has(docId)) continue;
       // SCH_REFERENCE::GetRefSuffix with reused-sheet suffixes: each row's base and its package's suffix, so units of one
       // channel group together and ranges keep to one channel (FormatRefDesRanges)
       const entry = projectDocs().find((x) => x.docId === docId), se = suffixRefEditing(docId === here && E.kdoc ? E.kdoc as KDoc : d, entry ? entry.path : undefined);
-      for (const r of symbolRows(variantDocView(d, variant, pathOf(docId)), docId, !ro, powerIn(d))) {
-        const it = d.items.get(r.id), path = se ? se.sheet.path || "" : "";
-        if (se && it && se.sc.rs.has) { const b = se.S.baseRefOn(se.sc, se.sheet, it.node), sfx = b.endsWith("?") ? "" : se.sc.rs.packageSuffix(r.id, path); if (r.ref === b + sfx || r.ref === b + se.sc.rs.suffix(path)) { r.refBase = b; r.refSuffix = sfx; } }
-        if (scope === "Selection" && !selSheets.has(docId) && !r.ids.some((id) => selection.has(id))) continue;
-        const prev = r.ref && !/\?$/.test(r.ref) ? byRef.get(r.ref) : undefined; const members = r.ids.map((id) => ({ docId, id }));
-        if (prev) { prev.members.push(...members); continue; }
-        const row: Row = Object.assign(r, { members }); out.push(row); if (r.ref) byRef.set(r.ref, row);
+      for (const inst of instancesOf(docId)) {
+        const ipath = inst ? inst.path : pathOf(docId), sheetOf = inst || (se ? se.sheet : null);
+        // the open sheet's instance on screen keeps its live reference; another instance takes its own (GetRef( sheet ))
+        const refOf = inst ? (it: KItem): string => instanceReference(it.node, ipath, project) : undefined;
+        for (const r of symbolRows(variantDocView(d, variant, ipath), docId, !ro, powerIn(d), refOf)) {
+          const it = d.items.get(r.id), path = sheetOf ? sheetOf.path || "" : "";
+          if (se && sheetOf && it && se.sc.rs.has) { const b = se.S.baseRefOn(se.sc, sheetOf, it.node), sfx = b.endsWith("?") ? "" : se.sc.rs.packageSuffix(r.id, path); if (r.ref === b + sfx || r.ref === b + se.sc.rs.suffix(path)) { r.refBase = b; r.refSuffix = sfx; } }
+          if (scope === "Selection" && !selSheets.has(docId) && !r.ids.some((id) => selection.has(id))) continue;
+          const prev = r.ref && !/\?$/.test(r.ref) ? byRef.get(r.ref) : undefined; const members: Member[] = r.ids.map((id) => (inst ? { docId, id, path: ipath } : { docId, id }));
+          if (prev) { prev.members.push(...members); continue; }
+          const row: Row = Object.assign(r, { members }); out.push(row); if (r.ref) byRef.set(r.ref, row);
+        }
       }
     }
     // edits made before a rescope / reload stay on screen
@@ -166,7 +182,7 @@ export function openFieldsTable(exportTab = false): void {
   const memberLib = (m: Member): SNode | null => {
     const d = docs.get(m.docId), it = d && d.items.get(m.id); if (!d || !it) return null;
     const ln = KiCadCanvas.kid(it.node, "lib_name") || KiCadCanvas.kid(it.node, "lib_id"), own = ln ? KiCadCanvas.str(ln[1]) : "";
-    const libId = KiCadCanvas.kid(it.node, "lib_id"), alt = VM.symbolVariantOverride(it.node, variant, pathOf(m.docId));
+    const libId = KiCadCanvas.kid(it.node, "lib_id"), alt = VM.symbolVariantOverride(it.node, variant, mPath(m));
     if (alt && alt !== (libId ? KiCadCanvas.str(libId[1]) : "")) { const a = KiCadCanvas.resolveLib(d, alt); if (a) return a; }
     return own ? KiCadCanvas.resolveLib(d, own) : null;
   };
@@ -183,7 +199,7 @@ export function openFieldsTable(exportTab = false): void {
       // DIALOG_SYMBOL_FIELDS_TABLE: the Footprint column's GRID_CELL_FPID_EDITOR (filters only when every symbol of the
       // row has the same ones), the Datasheet column's GRID_CELL_URL_EDITOR
       const button = f.name === "Footprint" ? (r: GRow) => footprintButton(() => rowFilters(r)) : f.name === "Datasheet" ? () => dsButton : undefined;
-      return Object.assign(base, { type: "text" as const, ro: (r: GRow) => (f.name === "Reference" && r._g.rows.length > 1) || !r._g.rows.every((x) => x.editable), button });
+      return Object.assign(base, { type: "text" as const, ro: (r: GRow) => f.name === "Reference" || !r._g.rows.every((x) => x.editable), button });
     });
     const groups = bomRows(rows, preset);
     const data: GRow[] = groups.map((g) => { const r: GRow = { _g: g }; for (const f of preset.fields_ordered) { const a = ATTR_FIELDS[f.name]; r[f.name] = a ? g.rows.every((x) => x[a.flag]) : g.cells[f.name]; } return r; });
@@ -226,7 +242,7 @@ export function openFieldsTable(exportTab = false): void {
         if (curVariant && members.length === 1) {
           const m = members[0], d = docs.get(m.docId), it = d && d.items.get(m.id);
           if (d && it && it.kind === "symbol") {
-            const sheet = { docId: m.docId, doc: d, path: pathOf(m.docId) };
+            const sheet = { docId: m.docId, doc: d, path: mPath(m) };
             const sync = (): void => { if (m.docId === S.docId) { try { toolCtx().setSelection([m.id]); } catch (e) { /* the selection is best effort */ } } };
             items.push({ sep: true }, { label: "Set Variant Symbol...", run: () => { sync(); void setVariantSymbol(m.id, sheet); } });
             if (VM.symbolVariantOverride(it.node, curVariant, sheet.path)) items.push({ label: "Clear Variant Symbol", run: () => { sync(); void clearVariantSymbol(m.id, sheet); } });
@@ -239,7 +255,7 @@ export function openFieldsTable(exportTab = false): void {
           items.push({ label: "Copy from Variant", disabled: !canCopy, sub: names.map((n, i) => { const v = i === 0 ? "" : n; return { label: n, disabled: !canCopy || v === variant, run: () => {
             for (const x of rowsOf) for (const m of x.members) {
               const d = docs.get(m.docId); if (!d) continue;
-              const src = symbolRows(variantDocView(d, v, pathOf(m.docId)), m.docId, false, () => false).find((y) => y.ids.includes(m.id)); if (!src) continue;
+              const src = symbolRows(variantDocView(d, v, mPath(m)), m.docId, false, () => false).find((y) => y.ids.includes(m.id)); if (!src) continue;
               const val = str(src.values[c.key]); x.values[c.key] = val; const e = editOf(m); e.values[c.key] = val;
             }
             refreshGrid(); refreshPreview(); } }; }) }, { sep: true });
@@ -262,14 +278,20 @@ export function openFieldsTable(exportTab = false): void {
   const changesByDoc = (): Map<string, KChange[]> => {
     const sch = CollabTools.sch as SchToolModule & { fieldsTableChanges(doc: KDoc, edits: { id: string; values: Record<string, string>; remove?: string[]; present?: string[] }[]): KChange[] };
     const out = new Map<string, KChange[]>(), byDoc = new Map<string, { id: string; values: Record<string, string>; flags: Record<string, boolean>; remove?: string[]; present?: string[] }[]>();
-    const variantEdits = new Map<string, { id: string; variant: string; values: Record<string, string>; flags: Record<string, boolean> }[]>();
+    const variantEdits = new Map<string, { id: string; variant: string; values: Record<string, string>; flags: Record<string, boolean>; path: string | null }[]>();
     for (const e of edits.values()) {
       // with a variant, the Reference is still the symbol's own; the rest goes to the variant below
       // field presence is the symbol's own, whatever the variant shown (removed fields go, renamed ones are created)
       const remove = e.remove && e.remove.size ? [...e.remove] : undefined, present = e.present && e.present.size ? [...e.present] : undefined;
       const base = e.variant ? { id: e.m.id, values: Object.assign({}, e.values.Reference !== undefined ? { Reference: e.values.Reference } : {}, ...(present || []).filter((k) => e.values[k] !== undefined).map((k) => ({ [k]: e.values[k] }))), flags: {}, remove, present } : { id: e.m.id, values: e.values, flags: e.flags, remove, present };
-      const l = byDoc.get(e.m.docId) || []; l.push(base); byDoc.set(e.m.docId, l);
-      if (e.variant) { const v = variantEdits.get(e.m.docId) || []; v.push({ id: e.m.id, variant: e.variant, values: e.values, flags: e.flags }); variantEdits.set(e.m.docId, v); }
+      // ApplyData walks the references in order: a symbol on several sheet paths takes each path's stored fields in turn
+      const l = byDoc.get(e.m.docId) || [], had = l.find((x) => x.id === e.m.id);
+      if (had) {
+        Object.assign(had.values, base.values); Object.assign(had.flags, base.flags);
+        if (base.remove) had.remove = [...new Set([...(had.remove || []), ...base.remove])];
+        if (base.present) had.present = [...new Set([...(had.present || []), ...base.present])];
+      } else { l.push(Object.assign({}, base, { values: Object.assign({}, base.values), flags: Object.assign({}, base.flags) })); byDoc.set(e.m.docId, l); }
+      if (e.variant) { const v = variantEdits.get(e.m.docId) || []; v.push({ id: e.m.id, variant: e.variant, values: e.values, flags: e.flags, path: mPath(e.m) }); variantEdits.set(e.m.docId, v); }
     }
     for (const [docId, list] of byDoc) {
       const d = docs.get(docId); if (!d) continue;
@@ -277,7 +299,7 @@ export function openFieldsTable(exportTab = false): void {
       for (const x of variantEdits.get(docId) || []) {
         const it = d.items.get(x.id); if (!it) continue;
         const prior = ch.get(x.id); const node = (prior && prior.sexpr ? KiCadCanvas.parse(prior.sexpr) : cloneNode(it.node)) as SNode;
-        const nn = variantEditNode(node, x.variant, x.values, x.flags, pathOf(docId), d.version);
+        const nn = variantEditNode(node, x.variant, x.values, x.flags, x.path, d.version);
         if (nn) ch.set(x.id, KiCadCanvas.replaceChange(d, Object.assign({}, it, { node: nn, geom: [], bbox: null })));
       }
       for (const x of list) {
@@ -493,6 +515,8 @@ export function openFieldsTable(exportTab = false): void {
     const out = document.querySelector<HTMLInputElement>("#kd-sft-out"); if (out) out.value = outFile;
     fillPresetSel(); fillFmtSel(); syncFmtInputs(); syncBar(); refreshFields(); refreshGrid(); refreshPreview();
   });
+  // the hierarchy's sheet paths (the net map's sheets), for one row set per sheet instance
+  void loadSheets().then(() => { if (KD().isOpen() && api.body.isConnected) refreshAll(); }, () => { /* the files alone */ });
   const others = projectDocs().filter((d) => d.docType === "kicad_sch" && d.docId !== here);
   if (others.length) {
     loading = true; refreshGrid();

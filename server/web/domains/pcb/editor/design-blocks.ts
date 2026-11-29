@@ -72,6 +72,8 @@ const OPTS_KEY = (ed: Ed): string => "kui.designBlocks." + ed;
 function loadOpts(ed: Ed): DbPlaceOpts {
   try { const v = JSON.parse(localStorage.getItem(OPTS_KEY(ed)) || "{}") as Partial<DbPlaceOpts>; return { ...DB_PLACE_DEFAULTS, ...v }; } catch { return { ...DB_PLACE_DEFAULTS }; }
 }
+/** m_DesignBlockChooserPanel.place_as_group of the board editor (PCB_CONTROL::AppendBoard groups what it places by it). */
+export function boardPlaceAsGroup(): boolean { return !!(model.editor === "pcb" ? model.opts : loadOpts("pcb")).group; }
 const histories: Record<Ed, string[]> = { sch: [], pcb: [] };
 let model: DbPaneState = { editor: "sch", libs: [], history: [], current: null, opts: loadOpts("sch"), loading: false, info: "", version: 0 };
 const listeners = new Set<() => void>();

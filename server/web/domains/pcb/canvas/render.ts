@@ -463,6 +463,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
    padNetNames = netNames && (nnMode === 1 || nnMode === 3), trackNetNames = netNames && nnMode >= 2, viaNetNames = netNames && nnMode !== 0,
    zoneFill = isPcb && !!opts.zoneFill, flip = isPcb && !!opts.flip;
   const rats = isPcb && opts.ratsnest && opts.ratsnest.length ? opts.ratsnest : null, ratsNets = opts.ratsnestNets || null;
+  const liveRats = isPcb && opts.liveRatsnest && opts.liveRatsnest.batches.length ? opts.liveRatsnest : null;
   // eeschema's show_erc_errors / show_erc_warnings (on by default) and show_erc_exclusions (off) filter the markers
   let markers = opts.markers && opts.markers.length ? opts.markers : null;
   if (markers && !isPcb) {
@@ -815,7 +816,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   ZS.length = 0;
   for (const [z, arr] of BUCKETS) if (arr.length) ZS.push(z);
   for (const [z, arr] of NAME_BUCKETS) if (arr.length && !BUCKETS.has(z)) ZS.push(z);
-  if (rats) ZS.push(zRats);
+  if (rats || liveRats) ZS.push(zRats);
   const objPass = !!(obj && obj.show);
   if (objPass && ZS.indexOf(zObj) < 0) ZS.push(zObj);
   if (previews && previews.length) { previews.sort((a, b) => zOf(a) - zOf(b)); for (const g of previews) { const z = zOf(g) - 1.5 - 0.01; if (ZS.indexOf(z) < 0) ZS.push(z); } }
@@ -834,7 +835,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const fillG = (g: Geom) => { const p = rec ? null : pathOf(g); if (p) ctx.fill(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.fill(); } };
   const base = [A, 0, 0, s, E, ty]; const viewRect = [fx0, fy0, fx1, fy1];
   const dirty = () => { curStroke = curFill = null; curWidth = -1; curCap = "round"; curAlpha = -1; };
-  let ratsDone = !rats, previewIdx = 0, ncDone = false, objDone = !objPass;
+  let ratsDone = !rats && !liveRats, previewIdx = 0, ncDone = false, objDone = !objPass;
   // an unfilled zone's preview takes the colour rules of the fills (net highlight darkening, high-contrast mix)
   const previewXf = (pg: Geom): ((c: string) => string) | null => {
     const dark = !!hl && !hlGeoms!.has(pg), lit = !!hl && hlGeoms!.has(pg), dim = !!hcLayer && pg.layer !== hcLayer && !lit && !(selGeoms && selGeoms.has(pg));
@@ -1004,7 +1005,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   for (const z of ZS) {
     // overlay passes that sit at this depth
     if (!objDone && zObj <= z) { ctx.globalAlpha = 1; drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss); objDone = true; dirty(); }
-    if (!ratsDone && zRats <= z) { drawRatsnest(ctx, rats!, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); ratsDone = true; dirty(); }
+    if (!ratsDone && zRats <= z) { if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); ratsDone = true; dirty(); }
     if (previews) while (previewIdx < previews.length && zOf(previews[previewIdx]) - 1.5 - 0.01 <= z) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); dirty(); }
     if (ncPass && ncPass.length && !ncDone && z >= SCH_Z.bus) {
       // LAYER_NET_COLOR_HIGHLIGHT: each coloured wire, bus and bus entry stroked highlight_netclass_colors_thickness
@@ -1032,7 +1033,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       dirty();
     }
   }
-  if (!ratsDone) { drawRatsnest(ctx, rats!, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); }
+  if (!ratsDone) { if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); }
   if (previews) while (previewIdx < previews.length) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); }
   ctx.globalAlpha = 1;
   if (!objDone) drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss);
@@ -1503,9 +1504,23 @@ export function drawConstraintShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, hig
   const oc = opts.objectColors && opts.objectColors.constraintShadow;
   const [r, g, b] = oc ? parseColor(oc) : [80, 160, 240];
   const plain = highlighted && highlighted.size ? new Set([...ids].filter((id) => !highlighted.has(id))) : ids;
-  if (plain.size) drawLockedShadow(ctx, doc, plain, opts, hidden, vr, rgba(r, g, b));
+  if (plain.size) drawLockedShadow(ctx, doc, plain, opts, hidden, vr, rgba(r, g, b), 1, true);
   // COLOR4D::Brightened( 0.5 ): each channel halfway to white
-  if (highlighted && highlighted.size) drawLockedShadow(ctx, doc, highlighted, opts, hidden, vr, rgba(Math.round(r + (255 - r) * 0.5), Math.round(g + (255 - g) * 0.5), Math.round(b + (255 - b) * 0.5)), 2);
+  if (highlighted && highlighted.size) drawLockedShadow(ctx, doc, highlighted, opts, hidden, vr, rgba(Math.round(r + (255 - r) * 0.5), Math.round(g + (255 - g) * 0.5), Math.round(b + (255 - b) * 0.5)), 2, true);
+}
+/**
+ * The ids that are no board item but a footprint graphic's uuid (a PCB_SHAPE child is a view item of its own), as
+ * footprint id → those children, for the footprints whose drawn geometry holds one.
+ */
+export function footprintChildIds(doc: Doc, ids: Set<string>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const want = [...ids].filter((id) => !doc.items.has(id)); if (!want.length) return out;
+  const left = new Set(want);
+  for (const it of doc.items.values()) {
+    if (it.kind !== "footprint" || !it.geom) continue;
+    for (const g of it.geom) if (g.fpChild && left.has(g.fpChild)) { let s = out.get(it.id); if (!s) out.set(it.id, (s = new Set())); s.add(g.fpChild); }
+  }
+  return out;
 }
 /** PCB_PAINTER m_lockedShadowMargin: four F.SilkS default line widths (mm). */
 export function lockedShadowMargin(silkLineWidth?: number | null): number { return 4 * (silkLineWidth && silkLineWidth > 0 ? silkLineWidth : DEFAULT_SILK_LINE_WIDTH); }
@@ -1529,8 +1544,10 @@ export function footprintBodyBox(it: { geom: Geom[]; bbox?: Box | null }): Box |
  * shapes are painted opaque on a scratch canvas and composited once at the layer colour's alpha (0.5), so
  * overlapping shadows (segment joints, pads inside a footprint) read as one.
  */
-export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: RenderOpts, hidden: Set<string> | null, vr: number[], color?: string, marginScale = 1): void {
+export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: RenderOpts, hidden: Set<string> | null, vr: number[], color?: string, marginScale = 1, children = false): void {
   const margin = lockedShadowMargin(opts.silkLineWidth) * marginScale;
+  // `children`: an id may name a footprint's graphic, whose own primitives get the shadow (drawConstraintShadow)
+  const kids = children ? footprintChildIds(doc, ids) : null;
   const hc = opts.highContrast && opts.activeLayer ? String(opts.activeLayer) : null;
   const m = typeof (ctx as CanvasRenderingContext2D).getTransform === "function" ? (ctx as CanvasRenderingContext2D).getTransform() : null;
   const base: Mat | null = m ? [m.a, m.b, m.c, m.d, m.e, m.f] as unknown as Mat : null;
@@ -1546,6 +1563,12 @@ export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: R
   color = rgba(lr, lg, lb).toUpperCase();   // the colour opaque, "#RRGGBB" as the canvas constants write it
   t.fillStyle = color; t.strokeStyle = color; t.lineJoin = "round"; t.lineCap = "round"; t.setLineDash([]);
   const fpHide = opts.objects && opts.objects.hide;
+  if (kids) for (const [fpId, set] of kids) {
+    const it = doc.items.get(fpId)!; const b = it.bbox;
+    if (b && (b[2] < vr[0] - margin || b[0] > vr[2] + margin || b[3] < vr[1] - margin || b[1] > vr[3] + margin)) continue;
+    if (fpHide && fpHide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront")) continue;
+    for (const g of it.geom) if (g.fpChild && set.has(g.fpChild) && !(hidden && hidden.has(g.layer))) shadowGeom(t, g, margin, base);
+  }
   for (const id of ids) {
     const it = doc.items.get(id); if (!it) continue;
     const b = it.bbox; if (b && (b[2] < vr[0] - margin || b[0] > vr[2] + margin || b[3] < vr[1] - margin || b[1] > vr[3] + margin)) continue;
@@ -1606,6 +1629,28 @@ export function drawRatsnest(ctx: Ctx2D, lines: RatsLine[], nets: Set<number> | 
     else { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
   }
   flush(); ctx.restore();
+}
+
+/**
+ * The board editor's live ratsnest (RATSNEST_VIEW_ITEM::ViewDraw), in its LAYER_RATSNEST slot: each colour's lines
+ * `thickness` pixels wide, a curved line a Bezier whose two control points sit 10% off the midpoint, a zero-length
+ * connection a CROSS_SIZE cross.
+ */
+export function drawLiveRatsnest(ctx: Ctx2D, live: NonNullable<RenderOpts["liveRatsnest"]>, s: number, dpr: number): void {
+  ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = live.thickness * Math.max(1, dpr) / s;
+  const c = RATSNEST_CROSS;
+  for (const b of live.batches) {
+    ctx.strokeStyle = b.color; ctx.beginPath();
+    for (const l of b.lines) {
+      const a = l.a, e = l.b;
+      if (a[0] === e[0] && a[1] === e[1]) { ctx.moveTo(a[0] - c, a[1] - c); ctx.lineTo(a[0] + c, a[1] + c); ctx.moveTo(a[0] - c, a[1] + c); ctx.lineTo(a[0] + c, a[1] - c); continue; }
+      ctx.moveTo(a[0], a[1]);
+      if (live.curved) { const dx = e[0] - a[0], dy = e[1] - a[1], mx = a[0] + 0.5 * dx - 0.1 * dy, my = a[1] + 0.5 * dy + 0.1 * dx; ctx.bezierCurveTo(mx, my, mx, my, e[0], e[1]); }
+      else ctx.lineTo(e[0], e[1]);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** MARKER_BASE::ShapeToPolygon at a position: the corners × scale (mm), closed. */

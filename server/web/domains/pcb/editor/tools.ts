@@ -169,9 +169,13 @@ export function commitChanges(changes: KChange[] | null | undefined, label?: str
   if (!changes || !changes.length) return;
   for (const f of commitRewriters || []) { try { changes = f(changes); } catch (e) { console.error(e); } }
   for (const f of commitObservers) { try { f("before", changes, label, opts); } catch (e) { console.error(e); } }
+  if (opts && opts.noUndo) { applyChanges(changes); sendOp(changes); for (const f of commitObservers) { try { f("after", changes, label, opts); } catch (e) { console.error(e); } } return; }
   const inverse: KChange[] = [];
   for (const c of changes) {
     const it = E.kdoc && E.kdoc.items.get(c.id);
+    // a BOARD_SETUP change carries the sections it replaces (`was`): its undo puts them back
+    const was = c.typeName === "BOARD_SETUP" ? (c as KChange & { was?: Record<string, string> }).was : undefined;
+    if (was) { inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, properties: Object.keys(was).map((name) => ({ name, after: { type: "sexpr", v: was[name] } })) }); continue; }
     if (c.kind === "ADDED") inverse.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
     else if (c.kind === "REMOVED" && it) inverse.push({ id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
     else if (c.kind === "MODIFIED" && c.id === "footprint" && E.kdoc && E.kdoc.fpEditor) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.footprintDoc.footprintHeaderSexpr(E.kdoc) });   // the Footprint Editor's own footprint

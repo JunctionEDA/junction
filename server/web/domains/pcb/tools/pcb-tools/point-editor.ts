@@ -1,5 +1,5 @@
 // pcb-tools/point-editor.ts — the point editor (PCB_POINT_EDITOR): edit points, arcs, corners.
-import { LiveConstraintEdit, beginPointEditConstraints, constraintRemapChanges, groupEditSolveFrame, pointEditSolveFrame } from "./constraint-tool";
+import { LiveConstraintEdit, beginPointEditConstraints, constraintRemapChanges, groupEditSolveFrame, pointEditSnapFeasibility, pointEditSolveFrame } from "./constraint-tool";
 import type { BoardDoc, PcbCtx, Pt } from "./types";
 
 /** A handle of the point editor: its key, where it sits, round or square, and the indicator lines it draws. */
@@ -749,7 +749,7 @@ export function editHandleMove(ctx: PcbCtx, mm: Pt, ev?: { ctrlKey?: boolean; me
     // the sticky 45 degree corner of a polygon or zone: held while the cursor stays within 5 px of it, else found again
     const st = stickyCornerSnap(ctx, pe, mm, mods);
     if (st) { p = st; pe.snapAt = null; }
-    else { const sn = snapCursor(ctx, [mm[0], mm[1]], new Set([pe.id]), mods, null); p = sn.p; pe.snapAt = sn.anchor; }   // grid.ResolveSnap( pos, snapLayers, grid, { item } )
+    else { const sn = snapCursor(ctx, [mm[0], mm[1]], new Set([pe.id]), mods, null, pointEditSnapFeasibility(pe.live as LiveConstraintEdit | null, pe.key)); p = sn.p; pe.snapAt = sn.anchor; }   // grid.ResolveSnap( pos, snapLayers, grid, { item } ), the drag session judging each candidate
   }
   if (pe.kind === "generated") { pe.moved = true; pe.node = tuningEditNode(pe.orig, pe.key, p); genUpdateEdit(ctx, pe.node); return; }   // genUpdateEdit: re-tuned live
   if (pe.kind === "group") {   // the shapes follow live

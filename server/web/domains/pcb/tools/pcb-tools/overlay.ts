@@ -15,6 +15,7 @@ import { drawGroupFrames, enteredGroupIds } from "./group-edit";
 import { netTable, ratsnest, ratsnestLineVisible } from "./netlist";
 import { netOf } from "./nets";
 import { tableGrid } from "./nodes";
+import { anyRatsnestShown, ratsnestEdgeShown } from "./local-ratsnest";
 import { drawEditPoints } from "./point-editor";
 import { drawBlock } from "./block-drag";
 import { ellipseArcGeom } from "./draw-tools";
@@ -308,58 +309,68 @@ export function drawDimPreview(c: CanvasRenderingContext2D, d: DrawState, px: nu
     else if (g.t === "text" && base && K.drawTextStroke) { c.save(); K.drawTextStroke(c, g, px, c.strokeStyle, base, base[0] < 0 /* the flipped board view */); c.restore(); }
   }
 }
+/** One colour's ratsnest lines, as the document pass strokes them (RenderOpts.liveRatsnest). */
+export interface RatsnestBatch { color: string; lines: { a: Pt; b: Pt }[] }
+export interface RatsnestPaint { batches: RatsnestBatch[]; curved: boolean; thickness: number }
+let lastPaint: RatsnestPaint | null = null;
+const samePaint = (a: RatsnestPaint, b: RatsnestPaint): boolean => a.curved === b.curved && a.thickness === b.thickness && a.batches.length === b.batches.length
+  && a.batches.every((x, i) => { const y = b.batches[i]; return x.color === y.color && x.lines.length === y.lines.length && x.lines.every((l, j) => l === y.lines[j]); });
+/**
+ * RATSNEST_VIEW_ITEM::ViewDraw for the board: the lines it would stroke, by colour, for the document pass to draw in
+ * the LAYER_RATSNEST slot (null when no edge shows).  The same object comes back while nothing changed, so the
+ * painter's cached frame stays valid.
+ */
+export function ratsnestPaint(ctx: PcbCtx): RatsnestPaint | null {
+  bind(ctx); const doc = ctx.doc; if (!doc || !anyRatsnestShown()) { lastPaint = null; return null; }
+  const lines = ratsnestLines(doc);
+  // RATSNEST_VIEW_ITEM::ViewDraw: the line m_RatsnestThickness pixels wide (0.5 by default)
+  const ro = appGlobal(() => (editorState() as unknown as { renderOpts?: { ratsnestThickness?: number; highContrast?: boolean; inactiveHide?: boolean } }).renderOpts || null, null);
+  const thickness = ro && ro.ratsnestThickness! > 0 ? ro.ratsnestThickness! : 0.5;
+  // RATSNEST_MODE::VISIBLE: only the lines whose two ends are on a visible copper layer (in high contrast with the
+  // inactive layers hidden, the active one alone)
+  let visCu: ((l: RatsnestLine) => boolean) | null = null;
+  if (S.ratsnestMode === "visible") {
+    const hiddenL = appGlobal(() => editorState()!.hiddenLayers as Set<string> | null, null);
+    const only = ro && ro.highContrast && ro.inactiveHide ? S.layer || "" : null;
+    visCu = (l) => ratsnestLineVisible(l, hiddenL, only);
+  }
+  const curved = !!K.pcbSizes.state.curvedRatsnest;   // RATSNEST_VIEW_ITEM: a Bezier whose two control points sit 10% off the midpoint
+  // RATSNEST_VIEW_ITEM::ViewDraw: while anything moves or a net is highlighted every static line is drawn at half its
+  // alpha; the lines of highlighted nets (a ` highlight, the routed net) are adjustColor( c, 0.8, a + 0.4 ), and the
+  // dynamic lines of what is moving adjustColor( c, 0.5, a + 0.3 )
+  const moving = movingIds();   // the static lines of moving items give way to the dynamic ones
+  const hlNets = new Set<string>(); if (S.route && S.route.netKey) hlNets.add(S.route.netKey); if (S.route && S.route.netKeyN) hlNets.add(S.route.netKeyN); if (S.highlightNet) hlNets.add(S.highlightNet);
+  if (S.drag) for (const d of S.drag.subs) if (d.netKey) hlNets.add(d.netKey);
+  const dimStatic = moving.size > 0 || hlNets.size > 0;
+  const lightBg = brightness(K.PCB_BG) >= 0.5;
+  const baseOf = (net: string) => (S.ratsnestColors && S.ratsnestColors.get(net)) || S.ratsnestBase || ratsnestColor();
+  const byColor = new Map<string, { a: Pt; b: Pt }[]>();
+  for (const l of lines) {
+    if (S.hiddenNets.has(l.net)) continue; if (visCu && !visCu(l)) continue; if (!ratsnestEdgeShown(l.keys)) continue; if (moving.size && l.ids.some((id: string) => moving.has(id))) continue;
+    let col = baseOf(l.net), a = alphaOf(col);
+    if (dimStatic) { a = a / 2; col = adjustColor(col, 0, a, lightBg); }
+    if (hlNets.has(l.net)) col = adjustColor(col, 0.8, a + 0.4, lightBg);
+    let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
+  }
+  const batches: RatsnestBatch[] = [...byColor].map(([color, ls]) => ({ color, lines: ls }));
+  if (moving.size) {
+    const dyn = new Map<string, { a: Pt; b: Pt }[]>();
+    for (const l of dynamicRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
+    for (const [color, ls] of dyn) batches.push({ color, lines: ls });
+  }
+  if (!batches.length) { lastPaint = null; return null; }
+  const out: RatsnestPaint = { batches, curved, thickness };
+  if (lastPaint && samePaint(lastPaint, out)) return lastPaint;
+  return (lastPaint = out);
+}
 export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCtx) {
   bind(ctx); const doc = ctx.doc; if (!doc) return;
   const px = 1 / (view.ppm * view.zoom * (view.dpr || 1)); S.mmPerPx = px * (view.dpr || 1);
   c.lineCap = "round"; c.lineJoin = "round";
   // the selection is not drawn here: the document pass repaints selected items in their layer's selected colour
   // (PCB_PAINTER::getColor, m_layerColorsSel), with no outline
-  // ratsnest (KiCad's default colour), the whole board or only the lines reaching the selected footprints
-  if (S.showRatsnest) {
-    const lines = ratsnestLines(doc); const sel = S.localRatsnest ? selectionIds(ctx) : null;
-    // RATSNEST_VIEW_ITEM::ViewDraw: the line m_RatsnestThickness pixels wide (0.5 by default)
-    const ro = appGlobal(() => (editorState() as unknown as { renderOpts?: { ratsnestThickness?: number; highContrast?: boolean; inactiveHide?: boolean } }).renderOpts || null, null);
-    c.globalAlpha = 1; c.lineWidth = (ro && ro.ratsnestThickness! > 0 ? ro.ratsnestThickness! : 0.5) * px;
-    // RATSNEST_MODE::VISIBLE: only the lines whose two ends are on a visible copper layer (in high contrast with the
-    // inactive layers hidden, the active one alone)
-    let visCu: ((l: RatsnestLine) => boolean) | null = null;
-    if (S.ratsnestMode === "visible") {
-      const hiddenL = appGlobal(() => editorState()!.hiddenLayers as Set<string> | null, null);
-      const only = ro && ro.highContrast && ro.inactiveHide ? S.layer || "" : null;
-      visCu = (l) => ratsnestLineVisible(l, hiddenL, only);
-    }
-    const curved = K.pcbSizes.state.curvedRatsnest;   // RATSNEST_VIEW_ITEM: a Bezier whose two control points sit 10% off the midpoint
-    const trace = (l: { a: Pt; b: Pt }) => {
-      // a zero-length connection (items at one point sharing no layer) is a cross, CROSS_SIZE 0.2 mm (drawCross)
-      if (l.a[0] === l.b[0] && l.a[1] === l.b[1]) { const x = l.a[0], y = l.a[1], k = 0.2; c.moveTo(x - k, y - k); c.lineTo(x + k, y + k); c.moveTo(x - k, y + k); c.lineTo(x + k, y - k); return; }
-      c.moveTo(l.a[0], l.a[1]);
-      if (curved) { const dx = l.b[0] - l.a[0], dy = l.b[1] - l.a[1], mx = l.a[0] + 0.5 * dx - 0.1 * dy, my = l.a[1] + 0.5 * dy + 0.1 * dx; c.bezierCurveTo(mx, my, mx, my, l.b[0], l.b[1]); }
-      else c.lineTo(l.b[0], l.b[1]);
-    };
-    // RATSNEST_VIEW_ITEM::ViewDraw: while anything moves or a net is highlighted every static line is drawn at half its
-    // alpha; the lines of highlighted nets (a ` highlight, the routed net) are adjustColor( c, 0.8, a + 0.4 ), and the
-    // dynamic lines of what is moving adjustColor( c, 0.5, a + 0.3 )
-    const moving = movingIds();   // the static lines of moving items give way to the dynamic ones
-    const hlNets = new Set<string>(); if (S.route && S.route.netKey) hlNets.add(S.route.netKey); if (S.route && S.route.netKeyN) hlNets.add(S.route.netKeyN); if (S.highlightNet) hlNets.add(S.highlightNet);
-    if (S.drag) for (const d of S.drag.subs) if (d.netKey) hlNets.add(d.netKey);
-    const dimStatic = moving.size > 0 || hlNets.size > 0;
-    const lightBg = brightness(K.PCB_BG) >= 0.5;
-    const baseOf = (net: string) => (S.ratsnestColors && S.ratsnestColors.get(net)) || S.ratsnestBase || ratsnestColor();
-    const byColor = new Map<string, RatsnestLine[]>();
-    for (const l of lines) {
-      if (S.hiddenNets.has(l.net)) continue; if (visCu && !visCu(l)) continue; if (sel && !l.ids.some((id: string) => sel.has(id))) continue; if (moving.size && l.ids.some((id: string) => moving.has(id))) continue;
-      let col = baseOf(l.net), a = alphaOf(col);
-      if (dimStatic) { a = a / 2; col = adjustColor(col, 0, a, lightBg); }
-      if (hlNets.has(l.net)) col = adjustColor(col, 0.8, a + 0.4, lightBg);
-      let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
-    }
-    for (const [col, arr] of byColor) { c.strokeStyle = col; c.beginPath(); for (const l of arr) trace(l); c.stroke(); }
-    if (moving.size) {
-      const dyn = new Map<string, { a: Pt; b: Pt }[]>();
-      for (const l of dynamicRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
-      for (const [col, arr] of dyn) { c.strokeStyle = col; c.beginPath(); for (const l of arr) trace(l); c.stroke(); }
-    }
-  }
+  // the live ratsnest is not drawn here: the document pass draws it in LAYER_RATSNEST's slot of GAL_LAYER_ORDER (under
+  // the drawing, user and Edge.Cuts layers, over the copper and the holes) from ratsnestPaint()
   // the grid origin (circle + X) and the drill / place file origin (circle + cross, red): ORIGIN_VIEWITEM, 16 px, hidden at 0,0
   { const R = K.pcbSizes.state; const r = 16 * px; c.globalAlpha = 1; c.lineWidth = 1 * px;
     const g = S.modTool === "gridorigin" && S.hover ? [S.hover.x, S.hover.y] : R.gridOrigin, d = S.modTool === "drillorigin" && S.hover ? [S.hover.x, S.hover.y] : R.auxOrigin;

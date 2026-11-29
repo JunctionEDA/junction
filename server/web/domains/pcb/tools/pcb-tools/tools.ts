@@ -63,6 +63,8 @@ export const TOOLS = [
   { id: "drillorigin", label: "Drill/Place File Origin", key: "", cursor: "PLACE", icon: '<circle cx="12" cy="12" r="7"/><path d="M12 3v18M3 12h18"/>' },
   // PCB_PICKER_TOOL (selectPointInteractively / selectItemInteractively) for a dialog that asks for a point or an item
   { id: "pickpoint", label: "Select Point", key: "", cursor: "PLACE", hidden: true, icon: '<circle cx="12" cy="12" r="3"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/>' },
+  // BOARD_INSPECTION_TOOL::LocalRatsnestTool's picker
+  { id: "localratsnest", label: "Local Ratsnest", key: "", cursor: "BULLSEYE", hidden: true, icon: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 8l8 8" stroke-dasharray="2 2"/>' },
   // GRAPHIC_EDIT_TOOL's hover pickers (Edit > Extend Line or Arc, Edit > Trim Shape): KICURSOR::BULLSEYE
   { id: "extendgraphic", label: "Extend Line or Arc", key: "", cursor: "BULLSEYE", hidden: true, icon: '<path d="M4 18L13 9"/><path d="M13 9l6-6" stroke-dasharray="2 2"/><path d="M15 3h6v6"/>' },
   { id: "trimgraphic", label: "Trim Shape", key: "", cursor: "BULLSEYE", hidden: true, icon: '<path d="M4 12h5M15 12h5"/><path d="M9 12h6" stroke-dasharray="2 2"/><path d="M12 4v16"/>' },

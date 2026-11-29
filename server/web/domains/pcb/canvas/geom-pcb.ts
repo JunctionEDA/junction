@@ -4,7 +4,7 @@ import { G, bboxAdd, textLines } from "./geom";
 import { hatchGeom, roundRectPts } from "./geom-sch";
 import { expandTextVars, hasTextVars } from "./sheet";
 import { pcbTextShown } from "./pcb-textvars";
-import { arcFrom3, atOf, bezierPts, dashOf, effectsOf, faceOf, ellipsePts, fillOf, has, isList, justOf, kid, kids, netOf, num, pointInPoly, polyPtsOf, rotPt, rotator, str, widthOf, yesNo } from "./sexpr";
+import { arcFrom3, atOf, bezierPts, dashOf, effectsOf, faceOf, ellipsePts, fillOf, has, isList, justOf, kid, kids, netOf, num, pointInPoly, polyPtsOf, rotPt, rotator, str, uuidOf, widthOf, yesNo } from "./sexpr";
 import { buildImageGeom, buildTableGeom } from "./tables-images";
 import { buildDrillMapGeom } from "./drill-model";
 import { inflate, stadium, subtract, union } from "../fab/poly";
@@ -822,7 +822,10 @@ export function buildFootprintGeom(doc: Doc, item: Item): void {
     const g = n[j]; if (!isList(g)) continue; const gk = g[0];
     if (gk === "fp_line" || gk === "fp_rect" || gk === "fp_circle" || gk === "fp_arc" || gk === "fp_poly" || gk === "fp_curve" || gk === "fp_ellipse" || gk === "fp_ellipse_arc") {
       if (priv && priv.has(layerOf(g, "F.SilkS"))) continue;
+      const at = item.geom ? item.geom.length : 0;
       graphicGeom(item, g, gk.replace("fp_", ""), tf, layerOf(g, "F.SilkS"));
+      // the child's own view item: what is drawn for that PCB_SHAPE alone (its constraint shadow)
+      const cid = uuidOf(g); if (cid && item.geom) for (let i = at; i < item.geom.length; i++) item.geom[i].fpChild = cid;
     } else if (gk === "point") {
       // files before FIRST_FP_AFFINE_TRANSFORM (20260616) kept a footprint's points in the board frame
       pointGeom(item, g, doc && doc.version > 0 && doc.version < 20260616 ? (x: number, y: number) => [x, y] : tf);

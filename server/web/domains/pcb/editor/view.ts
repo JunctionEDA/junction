@@ -141,6 +141,11 @@ function boardEnteredGroup(): Set<string> | null {
   if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb;
   try { return pcb && pcb.enteredGroupIds ? pcb.enteredGroupIds(E.kdoc) || null : null; } catch (e) { return null; }
 }
+/** The board's live ratsnest for the document pass (LAYER_RATSNEST's slot): the board module's RATSNEST_VIEW_ITEM lines. */
+function boardRatsnest(): unknown {
+  if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb as (ToolModule & { ratsnestPaint?(ctx: ToolCtx): unknown }) | undefined;
+  try { return pcb && pcb.ratsnestPaint ? pcb.ratsnestPaint(toolCtx()) : null; } catch (e) { console.warn(e); return null; }
+}
 export function drawCanvas() {
   if (!E.kdoc) return; sizeCanvas();
   const ppm = stage.clientWidth / mmW();
@@ -161,7 +166,7 @@ export function drawCanvas() {
   const peers = peerPaintIds(E.kdoc);
   const selected = peers.selected.size ? new Set([...(localSelection || []), ...peers.selected]) : localSelection;
   const highlight = E.highlightIds || (peers.highlight.size ? peers.highlight : null);
-  paintDocument(variantView(E.kdoc) as KDoc, cctx, view, Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts), force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  paintDocument(variantView(E.kdoc) as KDoc, cctx, view, Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: boardRatsnest(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts), force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
   // A peer's items mid-drag: drawn where the peer has them (presence `at`), translucent, over everything else.
   if (ghosts.length) {
     const off: HTMLCanvasElement = E.ghostCanvas || (E.ghostCanvas = document.createElement("canvas"));

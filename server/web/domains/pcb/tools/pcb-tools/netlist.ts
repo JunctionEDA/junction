@@ -103,7 +103,9 @@ export function nearestAnchors(c1: Cluster, c2: Cluster) {
 }
 /** KiCad's ratsnest: per net, the minimum spanning tree over its clusters through their nearest anchors. */
 export function ratsnest(doc: BoardDoc, nl?: Netlist | null) {
-  nl = nl || netlist(doc); const lines: { net: string; code: number; name: string; a: Pt; b: Pt; ids: string[]; length: number; layersA: string[]; layersB: string[] }[] = [];
+  nl = nl || netlist(doc); const lines: { net: string; code: number; name: string; a: Pt; b: Pt; ids: string[]; keys: string[]; length: number; layersA: string[]; layersB: string[] }[] = [];
+  // each end's BOARD_CONNECTED_ITEM: a pad as "fpId#index", anything else by its id (the local ratsnest flags)
+  const keyOf = (a: Anchor): string => a.c && a.c.kind === "pad" ? a.id + "#" + a.c.index : a.id;
   for (const net of nl.nets.values()) {
     const cls = net.clusters.filter((c) => c.anchors.length); if (cls.length < 2) continue;
     const inTree = cls.map(() => false), best = cls.map((): { d: number; a: Anchor | null; b: Anchor | null; k: number } => ({ d: Infinity, a: null, b: null, k: -1 }));
@@ -113,7 +115,7 @@ export function ratsnest(doc: BoardDoc, nl?: Netlist | null) {
       let j = -1; for (let i = 0; i < cls.length; i++) if (!inTree[i] && (j < 0 || best[i].d < best[j].d)) j = i;
       inTree[j] = true; const e = best[j];
       const [pa, pb, la, lb] = optimizeZoneEnds(e.a!, cls[e.k], e.b!, cls[j]);
-      lines.push({ net: net.key, code: net.code, name: net.name, a: pa.slice(), b: pb.slice(), ids: [e.a!.id, e.b!.id], length: Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), layersA: la, layersB: lb }); update(j);
+      lines.push({ net: net.key, code: net.code, name: net.name, a: pa.slice(), b: pb.slice(), ids: [e.a!.id, e.b!.id], keys: [keyOf(e.a!), keyOf(e.b!)], length: Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), layersA: la, layersB: lb }); update(j);
     }
   }
   return lines;

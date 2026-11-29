@@ -13,6 +13,8 @@ import { FillRule, differenceD, intersectD, unionD, type PathsD } from "clipper2
 import type { BoardDoc, PcbChange, Pt } from "./types";
 import { addedChange, removedChange, replacedChange } from "./changes";
 import { closedShapeLoop } from "./convert";
+import { computeDogbone, segsParallel } from "./corner-geom";
+import { connectBoardShapes } from "./graphics-cleaner";
 import { fracture } from "../../fab/poly";
 import { K } from "./state";
 import { clone, isList, layerOf, pt, r6 } from "./util";
@@ -80,6 +82,27 @@ function extendPair(A: Line, B: Line): boolean | null {
   return true;
 }
 
+/** DOGBONE_CORNER_ROUTINE::ProcessLinePair (ComputeDogbone in nm): the arc and, on a narrow mouth with slots, the two
+ *  slot segments; each line runs from its far end to where the dogbone meets it, or goes when it was consumed. */
+function dogbonePair(A: Line, B: Line, radius: number, addSlots: boolean, out: SNode[], narrow: { on: boolean }): boolean | null {
+  const nm = (p: Pt): Pt => [Math.round(p[0] * 1e6), Math.round(p[1] * 1e6)], mm = (p: Pt): Pt => [p[0] / 1e6, p[1] / 1e6];
+  const a0 = nm(A.a), a1 = nm(A.b), b0 = nm(B.a), b1 = nm(B.b);
+  if ((a0[0] === a1[0] && a0[1] === a1[1]) || (b0[0] === b1[0] && b0[1] === b1[1])) return null;
+  if (!shared(A, B)) return null;
+  if (segsParallel(a0, a1, b0, b1)) return false;   // cannot handle parallel lines
+  const r = computeDogbone(a0, a1, b0, b1, Math.round(radius * 1e6), addSlots);
+  if (!r) return false;
+  if (r.smallMouth) narrow.on = true;
+  const slot = (p: Pt, q: Pt): void => { if (p[0] !== q[0] || p[1] !== q[1]) out.push(lineOf(mm(p), mm(q), A.like)); };
+  if (r.segA) slot(r.arc.start, r.segA[1]);
+  if (r.segB) slot(r.arc.end, r.segB[1]);
+  const s = mm(r.arc.start), m = mm(r.arc.mid), e = mm(r.arc.end);
+  out.push(["gr_arc", ["start", r6(s[0]), r6(s[1])], ["mid", r6(m[0]), r6(m[1])], ["end", r6(e[0]), r6(e[1])], strokeOf(A.like), ["layer", layerOf(A.like)], ["uuid", K.newUuid()]]);
+  const set = (L: Line, seg: [Pt, Pt] | null): void => { L.changed = true; if (!seg || (seg[0][0] === seg[1][0] && seg[0][1] === seg[1][1])) { L.deleted = true; return; } L.a = mm(seg[0]); L.b = mm(seg[1]); };
+  set(A, r.segA); set(B, r.segB);
+  return true;
+}
+
 /** The lines the routines work on: the selected lines, and rectangles and polygons broken into theirs. */
 function linesOf(doc: BoardDoc, ids: string[], changes: PcbChange[]): Line[] {
   const lines: Line[] = [];
@@ -98,21 +121,26 @@ const LINE_MSG: Record<string, [string, string, string]> = {
   filletLines: ["Fillet Lines", "Unable to fillet the selected lines.", "Some of the lines could not be filleted."],
   chamferLines: ["Chamfer Lines", "Unable to chamfer the selected lines.", "Some of the lines could not be chamfered."],
   extendLines: ["Extend Lines to Meet", "Unable to extend the selected lines to meet.", "Some of the lines could not be extended to meet."],
+  dogboneCorners: ["Dogbone Corners", "Unable to add dogbone corners to the selected lines.", "Some of the lines could not have dogbone corners added."],
 };
+/** DOGBONE_CORNER_ROUTINE::PARAMETERS: the arc radius (mm) and whether acute corners get slots. */
+export interface DogboneParams { radius: number; addSlots: boolean }
 /**
  * EDIT_TOOL::ModifyLines for filletLines (value: radius), chamferLines (value: setback) and extendLines.  null with
  * `error` when the selection does not qualify (the info-bar message KiCad shows).
  */
-export function modifyLines(doc: BoardDoc, ids: string[], op: "filletLines" | "chamferLines" | "extendLines", value: number): ShapeModifyResult | { error: string } {
+export function modifyLines(doc: BoardDoc, ids: string[], op: "filletLines" | "chamferLines" | "extendLines" | "dogboneCorners", value: number, dogbone?: DogboneParams): ShapeModifyResult | { error: string } {
   const changes: PcbChange[] = [];
   const lines = linesOf(doc, ids, changes);
   if (op === "extendLines" && lines.length !== 2) return { error: "Exactly two lines must be selected to extend them." };
   if (lines.length < 2) return { error: "A shape with at least two lines must be selected." };
   const added: SNode[] = [];
   let ok = 0, fail = 0;
+  const narrow = { on: false };
   for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
     const A = lines[i], B = lines[j]; if (A.deleted || B.deleted) continue;
-    const r = op === "filletLines" ? filletPair(A, B, value, added) : op === "chamferLines" ? chamferPair(A, B, value, added) : extendPair(A, B);
+    const r = op === "filletLines" ? filletPair(A, B, value, added) : op === "chamferLines" ? chamferPair(A, B, value, added)
+      : op === "dogboneCorners" ? dogbonePair(A, B, dogbone ? dogbone.radius : value, dogbone ? dogbone.addSlots : true, added, narrow) : extendPair(A, B);
     if (r === true) ok++; else if (r === false) fail++;
   }
   const select: string[] = [];
@@ -125,7 +153,11 @@ export function modifyLines(doc: BoardDoc, ids: string[], op: "filletLines" | "c
   }
   for (const n of added) { const c = addedChange(doc, n); changes.push(c); select.push(c.id); }
   const [label, none, some] = LINE_MSG[op];
-  const message = ok === 0 ? none : fail > 0 || ok < lines.length - 1 ? some : null;
+  let message = ok === 0 ? none : fail > 0 || ok < lines.length - 1 ? some : null;
+  if (op === "dogboneCorners" && narrow.on) {   // DOGBONE_CORNER_ROUTINE::GetStatusMessage
+    message = (message ? message + " " : "") + "Some of the dogbone corners are too narrow to fit a cutter of the specified radius."
+      + (dogbone && !dogbone.addSlots ? " Consider enabling the 'Add Slots' option." : " Slots were added.");
+  }
   // the commit is pushed whatever the routine did: rectangles and polygons stay taken apart into their lines (and
   // those lines selected) even when no pair could be handled
   return { changes, label, message, select: changes.length ? select : [] };
@@ -274,4 +306,16 @@ export function booleanPolygons(doc: BoardDoc, ids: string[], op: "mergePolygons
   }
   return { changes, label, message: r.ok === 0 ? none : r.fail > 0 ? some : null, select };
 }
-export const shapeModifyApi = { modifyLines, lineCheck, simplifyPolygons, booleanPolygons, simplifyLoop, simplifyIndices };
+/**
+ * EDIT_TOOL::HealShapes: ConnectBoardShapes( shapes, tolerance ) over the selected lines, arcs and curves (the
+ * request's PCB_SHAPE_LOCATE_SEGMENT_T / ARC_T / BEZIER_T filter), so the ends of each chain meet; "Heal Shapes".
+ */
+export function healShapes(doc: BoardDoc, ids: string[], tol: number): ShapeModifyResult {
+  const shapes = ids.map((id) => doc.items.get(id)).filter((it): it is KItem => !!it && (it.kind === "gr_line" || it.kind === "gr_arc" || it.kind === "gr_curve"))
+    .map((it) => ({ id: it.id, item: it, node: clone(it.node), kind: it.kind.slice(3), dirty: false }));
+  connectBoardShapes(shapes, tol);
+  const changes: PcbChange[] = [];
+  for (const s of shapes) if (s.dirty && K.serialize(s.node) !== K.serialize(s.item.node)) changes.push(replacedChange(s.item, s.node));
+  return { changes, label: "Heal Shapes", message: null, select: [] };
+}
+export const shapeModifyApi = { modifyLines, lineCheck, simplifyPolygons, booleanPolygons, simplifyLoop, simplifyIndices, healShapes };

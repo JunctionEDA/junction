@@ -107,6 +107,20 @@ function compute(): Computed | null {
   computed = { map, instances, index: SN().nameIndex(map), rootName: stem, docs, key, netclassLabels: nl.netclassLabels };
   return computed;
 }
+/** A sheet checked alone (outside the hierarchy): its own net map, as GetConnectionName answers for its items
+ *  (the ERC's BusEntryConflicts compares a bus entry's net with its bus's members). */
+export function sheetNetOfItem(doc: KDoc): ((id: string) => { name: string; bus: boolean; prio: number; members: string[] } | undefined) | undefined {
+  const h = helpers(), cur = curEntry(); if (!h || doc.type !== "sch") return undefined;
+  const file = cur ? cur.path : "sheet.kicad_sch";
+  try {
+    const sf: SheetFile = { doc, uuid: String((doc as KDoc & { uuid?: string }).uuid || ""), file };
+    const stem = file.split("/").pop()!.replace(/\.kicad_sch$/, "");
+    const nl = NL().buildNetlist(sf, () => null, { symbolPins: h.symbolPins, isPower: (d, it) => h.isPowerSymbol(d, String(((KiCadCanvas.kid(it.node, "lib_id") as SNode | null) || [])[1])) }, stem, NL().netlistOptions(E.proSettings || null));
+    const map = nl.netMap || new Map<string, NetEntry>(), inst = (nl.instances || []).find((x) => x.file === file), index = SN().nameIndex(map);
+    if (!inst) return undefined;
+    return (id) => { const name = index.get(inst.index + "|" + id), e = name ? map.get(name) : undefined; return e ? { name: e.name, bus: e.bus, prio: e.driver ? e.driver.prio : 0, members: e.busMembers } : undefined; };
+  } catch (e) { return undefined; }
+}
 /** The net map of the whole hierarchy as it stands (null outside a schematic). */
 export function netMap(): Computed | null { try { return compute(); } catch (e) { console.warn(e); return null; } }
 /** The sheet instance on screen. */

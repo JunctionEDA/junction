@@ -29,6 +29,7 @@ import { closeHostedDoc, isHostedDoc, isShellView, openHostedDoc } from "./docho
 import { bindPcb, boundPcb, installPathScope, pcbBoundBefore, unbindPcb, viewOf } from "./pcbscope";
 import { cadEnabled } from "../../../shared/cad";
 import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/pcbs";
+import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
 import { ensurePcbTools, noteBoardOpened, preloadPcbToolsWhenIdle } from "./pcbtools-loader";
 import type { Boot } from "./boot";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
@@ -240,6 +241,13 @@ export function setLayerVisible(key: string, visible: boolean) {
 /** Every applied change bumps the document version (the Properties island re-reads on it). */
 export function bumpDoc() { notePreviewDirty(); store.slice("document", { version: store.get().document.version + 1 }); if (E.comments.length) drawComments(); }   // pins follow the items they are on
 
+/** The grid and drill / place file origins of the board's (setup …) into the view's state (an undo, another client's change). */
+function adoptBoardOrigins(): void {
+  const d = E.kdoc as (KDoc & { gridOrigin?: [number, number] | null; auxOrigin?: [number, number] | null }) | null; if (!d) return;
+  const st = KiCadCanvas.pcbSizes.state, g = d.gridOrigin || [0, 0], a = d.auxOrigin || [0, 0];
+  if (st.gridOrigin[0] !== g[0] || st.gridOrigin[1] !== g[1]) st.setGridOrigin([g[0], g[1]]);
+  if (st.auxOrigin[0] !== a[0] || st.auxOrigin[1] !== a[1]) st.setAuxOrigin([a[0], a[1]]);
+}
 /** Put the changes into the document.  True when it changed; what follows from that is afterDocChange(). */
 function mutateDoc(changes: WireChange[] | null | undefined): boolean {
   if (!E.kdoc) return false;
@@ -247,7 +255,7 @@ function mutateDoc(changes: WireChange[] | null | undefined): boolean {
   for (const c of changes || []) {
     // a document-level change (Page Settings: paper and title block) addresses no item — web/domains/pcb/dialogs/project.ts
     if (c && c.docProps) { if (KiCadCanvas.applyDocProps(E.kdoc, c.docProps)) { any = true; if (isSch()) { E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]]; base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" ")); applyView(); } } continue; }
-    if (c && c.typeName === "BOARD_SETUP") { if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); } continue; }   // board-level sections (canvas/board-setup.ts)
+    if (c && c.typeName === "BOARD_SETUP") { if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); adoptBoardOrigins(); } continue; }   // board-level sections (canvas/board-setup.ts)
     let ok = false;
     try { ok = KiCadCanvas.applyChange(E.kdoc, c, E.IU); } catch (e) { console.warn("change not applied", e); }
     if (ok) { any = true; continue; }
@@ -845,6 +853,8 @@ export async function openDoc(doc: DocEntry) {
         ok = setDocFromText(got.text, late ? late.changes : null);
         if (ok) { E.loadedText = got.text; E.loadedOpN = E.opN; E.loadedSeq = late ? late.head : got.seq; }
         if (ok && doc.docType === "footprint") onFootprintOpened(got.seq);
+        // OpenProjectFiles' 3D model migration notice: offered on the info bar, nothing rewritten unasked
+        if (ok && doc.docType === "kicad_pcb" && !E.history && !E.viewOnly) void offerWrlMigrationOnLoad(toolCtx()).catch((e) => { console.warn(e); });
       }
       // DevTools' Performance panel shows these three (text here, parsed, on screen); scripts/load-timing.mjs reads them
       if (ok) { performance.mark("kc:doc-parsed"); requestAnimationFrame(() => { performance.mark("kc:first-paint"); if (isSch()) preloadPcbToolsWhenIdle(); }); }

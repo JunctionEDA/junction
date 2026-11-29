@@ -43,9 +43,9 @@ export interface PushFilters { shape: boolean; size: boolean; orient: boolean; l
 const isAperture = (n: SNode) => str(n[2]) === "smd" && !layersOf(n).some((l) => /\.Cu$/.test(l));
 const sizeSig = (n: SNode) => K.serialize(["s", K.kid(n, "size") || [], K.kid(n, "rect_delta") || [], K.kid(n, "drill") || [], K.kid(n, "roundrect_rratio") || [], K.kid(n, "chamfer_ratio") || [], K.kid(n, "primitives") || []] as SNode);
 /** PAD::ImportSettingsFrom( master ): everything but the number, position, uuid, net, pin function / type and pad-to-die values. */
-export function importPadSettings(target: SNode, master: SNode): SNode {
+export function importPadSettings(target: SNode, master: SNode, rot?: { master: number; target: number }): SNode {
   const n = clone(master);
-  const keep = ["net", "pinfunction", "pintype", "die_length", "die_delay", "uuid", "tstamp"];
+  const keep = ["net", "pinfunction", "pintype", "die_length", "die_delay", "uuid", "tstamp", "locked"];
   for (const k of keep) {
     const t = K.kid(target, k), m = K.kid(n, k);
     if (t && m) n[n.indexOf(m)] = clone(t);
@@ -54,19 +54,23 @@ export function importPadSettings(target: SNode, master: SNode): SNode {
   }
   n[1] = canHaveNumber(n) ? target[1] : "";
   const [x, y] = atOf(target); const ma = K.kid(n, "at")!; ma[1] = x; ma[2] = y;
+  // the pad orientation is the pad rotation plus its footprint's: the master's own rotation goes to the target's footprint
+  if (rot) { const a = r6(norm360(num(ma[3]) - rot.master + rot.target)); if (a) ma[3] = a; else if (ma.length > 3) ma.splice(3); }
   // circles are circles (the master's x size both ways)
   if (str(n[3]) === "circle") { const s = K.kid(n, "size"); if (s) s[2] = s[1]; }
   if (["smd", "connect", "non_component"].includes(str(n[2]))) setKid(n, "drill", null);
   return n;
 }
-/** PAD_TOOL::m_bufferPad: the pad properties Copy Pad Properties to Default took (MakeDefaultPad( THT ) at first). */
-let bufferPad: SNode | null = null;
+/** PAD_TOOL::m_bufferPad: the pad properties Copy Pad Properties to Default took (MakeDefaultPad( THT ) at first), and the
+ *  orientation of the footprint it came from on a board (its pad angle there includes it). */
+let bufferPad: SNode | null = null, bufferPadFpRot = 0;
+const norm360 = (a: number): number => ((a % 360) + 360) % 360;
 export function bufferPadNode(): SNode { return clone(bufferPad || defaultPad("tht")); }
 /** PAD_TOOL::copyPadSettings: one selected pad's settings go to the buffer and become the master pad of their type. */
 export function copyPadSettings(doc: BoardDoc, ids: string[]): boolean {
   if (ids.length !== 1) return false;
   const it = doc.items.get(ids[0]); if (!it || it.kind !== "pad") return false;
-  bufferPad = clone(it.node);
+  bufferPad = clone(it.node); bufferPadFpRot = 0;
   const t = typeFromPad(it.node); if (t) { padMemory.lastType = t; padMemory.lastByType[t] = it.id; }   // RecordNewMasterPad
   return true;
 }
@@ -75,8 +79,61 @@ export function pastePadChanges(doc: BoardDoc, ids: string[]): PcbChange[] {
   const out: PcbChange[] = []; const master = bufferPadNode();
   for (const id of ids) {
     const it = doc.items.get(id); if (!it || it.kind !== "pad") continue;
-    const n = importPadSettings(it.node, master);
+    const n = importPadSettings(it.node, master, bufferPad && bufferPadFpRot ? { master: bufferPadFpRot, target: 0 } : undefined);
     if (K.serialize(n) !== K.serialize(it.node)) out.push(replacedChange(it, n));
+  }
+  return out;
+}
+// ---------------------------------------------------------------- the same on a board: pads are footprint children ("footprintId#index")
+const boardPad = (doc: BoardDoc, key: string): { fp: KItem; index: number; node: SNode } | null => {
+  const h = key.lastIndexOf("#"); if (h < 0) return null;
+  const fp = doc.items.get(key.slice(0, h)), index = +key.slice(h + 1); if (!fp || fp.kind !== "footprint") return null;
+  const node = K.kids(fp.node, "pad")[index]; return node ? { fp, index, node } : null;
+};
+const fpRot = (fp: KItem): number => num((K.kid(fp.node, "at") || [])[3]);
+/** PAD_TOOL::copyPadSettings in the board editor: the one selected item is a pad of a footprint. */
+export function copyBoardPadSettings(doc: BoardDoc, ids: string[], padKeys: string[]): boolean {
+  if (ids.length + padKeys.length !== 1 || padKeys.length !== 1) return false;
+  const p = boardPad(doc, padKeys[0]); if (!p) return false;
+  bufferPad = clone(p.node); bufferPadFpRot = fpRot(p.fp);
+  const t = typeFromPad(p.node); if (t) padMemory.lastType = t;   // RecordNewMasterPad
+  return true;
+}
+/** PAD_TOOL::pastePadProperties on a board: each selected pad imports the buffer pad (its orientation relative to its footprint). */
+export function pasteBoardPadChanges(doc: BoardDoc, padKeys: string[]): PcbChange[] {
+  const master = bufferPadNode(), nodes = new Map<string, SNode>(), fps = new Map<string, KItem>();
+  for (const key of padKeys) {
+    const p = boardPad(doc, key); if (!p) continue;
+    let fn = nodes.get(p.fp.id); if (!fn) { nodes.set(p.fp.id, (fn = clone(p.fp.node))); fps.set(p.fp.id, p.fp); }
+    const pads = K.kids(fn, "pad"), cur = pads[p.index];
+    fn[fn.indexOf(cur)] = importPadSettings(cur, master, { master: bufferPad ? bufferPadFpRot : 0, target: fpRot(p.fp) });
+  }
+  const out: PcbChange[] = [];
+  for (const [id, n] of nodes) { const it = fps.get(id)!; if (K.serialize(n) !== K.serialize(it.node)) out.push(replacedChange(it, n)); }
+  return out;
+}
+/** doPushPadProperties on a board: the source pad's footprint, or with `sameFootprints` every footprint of its FPID;
+ *  orientations compare relative to each footprint. */
+export function pushBoardPadChanges(doc: BoardDoc, srcKey: string, f: PushFilters, sameFootprints: boolean): PcbChange[] {
+  const src = boardPad(doc, srcKey); if (!src) return [];
+  const s = src.node, ref = src.fp, srcAngle = norm360(atOf(s)[2] - fpRot(ref)), fpid = str(ref.node[1]);
+  const out: PcbChange[] = [];
+  for (const fp of doc.items.values()) {
+    if (fp.kind !== "footprint") continue;
+    if (!sameFootprints && fp !== ref) continue;
+    if (str(fp.node[1]) !== fpid) continue;
+    const n = clone(fp.node); let changed = false;
+    for (const p of K.kids(n, "pad")) {
+      if (f.shape && (str(p[3]) !== str(s[3]) || K.serialize(K.kid(p, "padstack") || []) !== K.serialize(K.kid(s, "padstack") || []))) continue;
+      if (f.size && sizeSig(p) !== sizeSig(s)) continue;
+      if (f.orient && r6(norm360(atOf(p)[2] - fpRot(fp))) !== r6(srcAngle)) continue;
+      if (f.layers && layersOf(p).join() !== layersOf(s).join()) continue;
+      if (f.type && str(p[2]) !== str(s[2])) continue;
+      if (f.type && str(p[2]) === "connect" && isAperture(p) !== isAperture(s)) continue;
+      const m = importPadSettings(p, s, { master: fpRot(ref), target: fpRot(fp) });
+      if (K.serialize(m) !== K.serialize(p)) { n[n.indexOf(p)] = m; changed = true; }
+    }
+    if (changed) out.push(replacedChange(fp, n));
   }
   return out;
 }
@@ -384,5 +441,5 @@ export function enumChanges(doc: BoardDoc, st: EnumState): PcbChange[] {
   return out;
 }
 
-export const fpPadsApi = { copyPadSettings, pastePadChanges, bufferPadNode, pushPadChanges, importPadSettings, explodePadChanges, recombinePadChanges, principalLayer, padOutline, shapeTouchesPad, padTableRows, padRow, applyPadRow, padTableChanges, padNumberSummary,
+export const fpPadsApi = { copyPadSettings, pastePadChanges, copyBoardPadSettings, pasteBoardPadChanges, pushBoardPadChanges, bufferPadNode, pushPadChanges, importPadSettings, explodePadChanges, recombinePadChanges, principalLayer, padOutline, shapeTouchesPad, padTableRows, padRow, applyPadRow, padTableChanges, padNumberSummary,
   toCsv, parseCsv, colForLabel, PAD_TYPES, PAD_SHAPES, PAD_TABLE_COLS, drillsEditable, enumBegin, enumPick, enumChanges, enumPopup, enumNextValue, padsAt, padsAlong, setKid };

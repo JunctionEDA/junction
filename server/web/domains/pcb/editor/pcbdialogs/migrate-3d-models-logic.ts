@@ -196,6 +196,21 @@ export function findMatchFor(wrl: string, catalog: CatalogEntry[]): string {
   return hits[0].absPath;
 }
 
+/**
+ * DIALOG_MIGRATE_3D_MODELS::AutoMigrateByFilename's replacements (missing name → the shortened FindMatchFor match,
+ * the absolute path when ShortenPath leaves nothing) and CountUnresolvedWrlReferences once they are made.
+ */
+export function autoMigrationPlan(missing: string[], catalog: CatalogEntry[]): { replacements: Map<string, string>; unresolved: number } {
+  const replacements = new Map<string, string>();
+  for (const fn of missing) {
+    const match = findMatchFor(fn, catalog);
+    if (!match) continue;
+    const shortened = match.startsWith(EMBED_PREFIX) ? match : shortenPath(match);
+    replacements.set(fn, shortened || match);
+  }
+  return { replacements, unresolved: missing.length - replacements.size };
+}
+
 /** OnReplaceClick's map: old file name → the stored (shortened) replacement, for rows with a real pick. */
 export function replacementsOf(missing: string[], cands: Candidate[][], sel: number[]): Map<string, string> {
   const out = new Map<string, string>();

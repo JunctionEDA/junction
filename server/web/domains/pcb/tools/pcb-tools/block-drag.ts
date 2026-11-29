@@ -23,7 +23,7 @@ import { assembleArcLine, dragCorner45, dragSegment45, elemsLine, peq, restoreAr
 import { boardOutline, chainLoops, edgeShapes, netClearance, segCross } from "./drc";
 import { LiveConstraintEdit, boardHasConstraints, memberForEditPoint } from "./constraint-tool";
 import { BoardConstraintBlockSession, constraintCoMembers } from "./constraint-adapter";
-import { itemAnchors, member as cMember } from "./pcb-constraint";
+import { itemAnchors, member as cMember, parseConstraint } from "./pcb-constraint";
 import type { CMember } from "./pcb-constraint";
 import { viaNow } from "./edit-commands";
 import { snapCursor } from "./grid-helper";
@@ -41,7 +41,7 @@ import { RM_MARK } from "./router-settings";
 import { HALO_COLOR, HALO_STROKE_ALPHA, K, S, lastCtx } from "./state";
 import { translateNode } from "./transforms";
 import { isTuningPattern } from "./tuning-patterns";
-import { clone, layerOf, pt, r6, samePt, widthOf } from "./util";
+import { clone, layerOf, pt, r6, rotator, samePt, widthOf } from "./util";
 import { isViaStack } from "./via-stack";
 import { isViaStitch } from "./via-stitch";
 import { ROUTE_EPS, isFreePad, obstaclesNear, pathHits, routeObstacles, routerWorld } from "./walkaround";
@@ -206,8 +206,14 @@ interface BlockArea { lasso: boolean; pts: Pt[]; start: Pt; end: Pt; accumulate:
 interface BlockPress { mm: Pt; client: Pt; pointerId: number; shift: boolean; keyHit: string | null; single: boolean; done?: boolean; release?: boolean }
 const st = { sig: "", picked: new Set<string>(), press: null as BlockPress | null, consumed: null as number | null, area: null as BlockArea | null };
 /** The picks belong to the selection they were made on: another selection starts with none (clearBlockHandles). */
+/** The board's pads selected on their own (PCB_PAD_T in the selection: padSel and the Shift-added padAlso). */
+export function selectedPadKeys(): string[] {
+  if (!S.padSel) return [];
+  const also = S.padAlso && S.padAlso.anchor === S.padSel ? S.padAlso.keys.filter((k) => k !== S.padSel) : [];
+  return [S.padSel, ...also];
+}
 function sync(ctx: PcbCtx) {
-  const sig = Array.from(selectionIds(ctx)).sort().join(",");
+  const sig = Array.from(selectionIds(ctx)).concat(ctx.doc && footprintHolder(ctx.doc) ? [] : selectedPadKeys()).sort().join(",");
   if (sig !== st.sig) { st.sig = sig; st.picked.clear(); if (S.blockDrag) abortBlockDrag(ctx); }
 }
 /** buildBlockHandles + pickableCollections: the deformable items' handles of a multi-selection (or of a group's
@@ -218,7 +224,8 @@ export function blockCollections(ctx: PcbCtx): { colls: BlockColl[]; expanded: K
   const ids = selectionIds(ctx); if (!ids.size) return { colls: [], expanded: [] };
   const doc = ctx.doc, fpH = footprintHolder(doc), expanded = blockDragExpandSelection(doc, ids), colls: BlockColl[] = [];
   const front = doc.items.get(ids.values().next().value as string);
-  if (ids.size === 1 && front && front.kind !== "group") {
+  // a pad selected on its own counts in the selection's size: with it, a lone item is part of a multi-selection
+  if (ids.size === 1 && !(fpH ? 0 : selectedPadKeys().length) && front && front.kind !== "group") {
     // a lone object shows its handles through the point editor: they are pickable unless it is the scaling box
     const id = peSingleId(ctx), it = id ? doc.items.get(id) : null;
     if (it && !isLocked(it.node)) colls.push({ id: it.id, it, pts: editPoints(it), single: true });
@@ -297,7 +304,7 @@ const padKey = (fpId: string, p: PadInfo) => fpId + "#" + p.index;
 /** BLOCK_DRAGGER::Start over the selected copper: pads of carried footprints and selected vias are rigid, selected
  * tracks are bridges (both ends carried), fan-outs (one end carried) or anchored; the lines leaving the block are
  * rubber-banded from the joint where they meet it. */
-export function blockDraggerStart(doc: BoardDoc, vias: KItem[], footprints: KItem[], links: KItem[]): BRouter {
+export function blockDraggerStart(doc: BoardDoc, vias: KItem[], footprints: KItem[], links: KItem[], freePads?: Map<string, number[]> | null): BRouter {
   const NT = netTable(doc); const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
   const netKey = (n: SNode) => NT.key(netOf(n)) || "";
   const R: BRouter = { rigidVias: new Set(vias.map((v) => v.id)), rigidPads: new Set(), bridges: new Set(), conns: [], anchored: [], hits: null, status: true };
@@ -310,6 +317,9 @@ export function blockDraggerStart(doc: BoardDoc, vias: KItem[], footprints: KIte
     else if (it.kind === "segment" || it.kind === "arc") for (const p of trackEnds(it)) { const k = layerOf(it.node) + "|" + ptKey(p); const l = ends.get(k); if (l) l.push(it); else ends.set(k, [it]); }
   }
   for (const fp of footprints) for (const p of padsOf(fp)) R.rigidPads.add(padKey(fp.id, p));
+  // SetIndependentPads: a pad the block carries without its footprint
+  const lonePads: { fp: KItem; p: PadInfo }[] = [];
+  if (freePads) for (const [fpId, indexes] of freePads) { const fp = doc.items.get(fpId); if (fp) for (const p of padsOf(fp)) if (indexes.includes(p.index)) { R.rigidPads.add(padKey(fp.id, p)); lonePads.push({ fp, p }); } }
   const padNet = (x: { pad: PadInfo }) => NT.key(x.pad.net) || "";
   const jkey = (L: string, p: Pt, net: string) => L + "|" + ptKey(p) + "|" + net;
   const tracksAt = (L: string, p: Pt, net: string) => (ends.get(L + "|" + ptKey(p)) || []).filter((t) => netKey(t.node) === net);
@@ -367,7 +377,7 @@ export function blockDraggerStart(doc: BoardDoc, vias: KItem[], footprints: KIte
   const scanJoint = (L: string, p: Pt, net: string) => { for (const t of tracksAt(L, p, net)) classifyNeighbour(L, p, net, t); };
   for (const l of links) classifySelected(l);
   for (const v of vias) { const a = pt(v.node, "at"); if (a) for (const L of viaLayers(v.node, copper)) scanJoint(L, a, netKey(v.node)); }
-  for (const fp of footprints) for (const p of padsOf(fp)) {
+  for (const { fp, p } of footprints.flatMap((f) => padsOf(f).map((p) => ({ fp: f, p }))).concat(lonePads)) {
     const x = allPads.find((q) => q.fp === fp && q.pad.index === p.index); if (!x || !padNet(x)) continue;   // SOLID::IsRoutable: a pad with a net
     const net = padNet(x);
     for (const L of x.layers) {
@@ -407,13 +417,14 @@ function blockDragHits(ctx: PcbCtx, R: BRouter, movedIds: Set<string>, dx: numbe
       for (const a of segsOf(pts)) for (const b of segsOf(o.pts)) if (shapeGap(Object.assign({ r }, a), Object.assign({ r: o.l.width / 2 }, b)) < clr - ROUTE_EPS) { const shape = Object.assign({ r: o.l.width / 2 }, b); hits.add({ id: o.l.ids[0], kind: "segment", net: o.l.netKey, shape, bbox: shapeBBox(shape), clr } as Obstacle); }
     });
   });
+  const condMoved = (c: { id: string | null; kind: string; index?: number }) => movedIds.has(c.id as string) || (c.kind === "pad" && movedIds.has(c.id + "#" + c.index));
   for (const c of routerWorld(doc).conds) {
-    if (!movedIds.has(c.id) || gone.has(c.id)) continue;
+    if (!condMoved(c as { id: string; kind: string; index?: number }) || gone.has(c.id)) continue;
     if (c.kind === "pad" && isFreePad(c.pad)) continue;
     const box = c.bbox;
     for (const layer of c.layers) {
       const O = routeObstacles(doc, s, c.net, layer, null);
-      obstaclesNear(O, box, 0, (ob) => { if (!movedIds.has(ob.id as string) && !gone.has(ob.id as string) && ob.kind !== "keepout" && shapeGap(c.shape, ob.shape) < ob.clr - ROUTE_EPS) hits.add(ob); return false; });
+      obstaclesNear(O, box, 0, (ob) => { if (ob.src !== c && !(ob.src && condMoved(ob.src as { id: string; kind: string; index?: number })) && !movedIds.has(ob.id as string) && !gone.has(ob.id as string) && ob.kind !== "keepout" && shapeGap(c.shape, ob.shape) < ob.clr - ROUTE_EPS) hits.add(ob); return false; });
       for (const { l, pts } of lines) {
         if (l.layer !== layer || pts.length < 2 || (c.net ? c.net === l.netKey : !l.netKey)) continue;
         const clr = Math.max(netClearance(s, l.netKey), netClearance(s, c.net), s.minClearance || 0);
@@ -433,6 +444,8 @@ export interface BlockDrag {
   /** the reshaped items and their picked handle keys */
   targets: Map<string, string[]>;
   rigid: string[]; deps: BlockEndpoint[];
+  /** the pads selected on their own that the router moves without their footprint ("Allow free pads"), by footprint id */
+  freePads: Map<string, number[]>;
   /** every node the gesture writes, as it was */
   base: Map<string, SNode>;
   moving: Set<string>;
@@ -441,6 +454,8 @@ export interface BlockDrag {
   validation: BlockValidation;
   /** the constraint solve of the block (m_constraintAnchors, m_constraintTranslated, m_constraintSession), said once when it refuses a frame */
   constraints: { live: LiveConstraintEdit; anchors: [string, CMember][]; translated: Set<string> } | null; constraintWarned: boolean;
+  /** m_solverBrightened: the neighbours the solve pulled along (not the block's own items), drawn brightened until the gesture ends */
+  solverLit: Set<string>;
 }
 const units = () => String(appGlobal(() => editorState()!.units as string, "mm") || "mm");
 const describe = (ctx: PcbCtx, id: string) => String(itemDescription(ctx.doc, id, units()) || (ctx.doc.items.get(id) || { kind: "Item" }).kind);
@@ -448,6 +463,12 @@ const drcRefusal = () => keysInText("The move violates DRC. (Ctrl+click to commi
 const allowViolations = () => S.rs.mode === RM_MARK && !!S.rs.can_violate_drc;   // ROUTING_SETTINGS::AllowDRCViolations
 /** Members a carried generator or via stitch takes along (Modify( rigidItem, RECURSE )). */
 const genMembers = (doc: BoardDoc, it: KItem) => (it.kind === "generated" ? groupMembers(it.node).filter((id) => doc.items.has(id)) : []);
+/** BlockDragIsConstraintMember for a pad: a constraint of the board names it. */
+function padIsConstraintMember(ctx: PcbCtx, pad: PadInfo): boolean {
+  const u = pad.node && K.kid(pad.node, "uuid"), id = u ? K.str(u[1]) : ""; if (!id) return false;
+  for (const it of ctx.doc.items.values()) if (it.kind === "constraint" && parseConstraint(it.node).members.some((m) => m.item === id)) return true;
+  return false;
+}
 /**
  * BLOCK_DRAG_SESSION::Begin from the handle at `origin` (`pressInFlight`: a mouse press, else D from the keyboard).
  * "start" when the drag runs, "normal" when the handle keeps the point editor's own drag, "none" with no pickable
@@ -468,6 +489,20 @@ export function beginBlockDrag(ctx: PcbCtx, origin: Pt, pressInFlight: boolean):
     if (cap === "unsupported") return refuse(`${describe(ctx, it.id)} cannot be dragged.`);
     if (cap === "router") routerItems.push(it);
   }
+  // a board pad selected on its own (PCB_PAD_T, ROUTER): a pad of a carried footprint goes with it; otherwise a normal
+  // move turns a lone pad into its whole footprint unless free pads are allowed, and a block cannot carry an unselected
+  // footprint; the solver only moves a pad with its footprint, so a constrained pad cannot go alone either
+  const freePads = new Map<string, number[]>();
+  if (!fpH) {
+    const carriedFps = new Set(routerItems.filter((it) => it.kind === "footprint").map((it) => it.id));
+    for (const key of selectedPadKeys()) {
+      const h = key.lastIndexOf("#"), fpId = key.slice(0, h), index = +key.slice(h + 1), fp = doc.items.get(fpId);
+      const pad = fp && padsOf(fp).find((p) => p.index === index); if (!fp || !pad) continue;
+      if (carriedFps.has(fpId)) continue;
+      if (!S.allowFreePads || padIsConstraintMember(ctx, pad)) return refuse(`${describe(ctx, key)} cannot be dragged.`);
+      const l = freePads.get(fpId); if (l) l.push(index); else freePads.set(fpId, [index]);
+    }
+  }
   // BlockDragMoveOrigins: a picked edge brings its two corners
   const origins = new Map<string, Pt>(), targets = new Map<string, string[]>();
   for (const k of st.picked) {
@@ -478,6 +513,7 @@ export function beginBlockDrag(ctx: PcbCtx, origin: Pt, pressInFlight: boolean):
   const ovr = overrideLocks();
   for (const id of targets.keys()) { const it = doc.items.get(id)!; if (isLocked(it.node) && !ovr) return refuse(`${describe(ctx, id)} is locked. Enable 'Override locks' to move it.`); }
   const participants = new Set(targets.keys()); const rigid: string[] = [];
+  for (const fpId of freePads.keys()) { const fp = doc.items.get(fpId)!; if (isLocked(fp.node) && !ovr) return refuse(`${describe(ctx, fpId)} is locked. Enable 'Override locks' to move it.`); }
   for (const it of expanded) {
     if (participants.has(it.id)) continue;
     if (isLocked(it.node) && !ovr) return refuse(`${describe(ctx, it.id)} is locked. Enable 'Override locks' to move it.`);
@@ -504,12 +540,12 @@ export function beginBlockDrag(ctx: PcbCtx, origin: Pt, pressInFlight: boolean):
   }
   // the router's session starts after every other refusal
   let router: BRouter | null = null;
-  if (routerItems.length) {
+  if (routerItems.length || freePads.size) {
     if (S.route || S.drag) return refuse("The router is busy.");
     const vias = routerItems.filter((it) => it.kind === "via"), fps = routerItems.filter((it) => it.kind === "footprint"), links = routerItems.filter((it) => it.kind === "segment" || it.kind === "arc");
-    const hasCopper = vias.length || links.length || fps.some((fp) => padsOf(fp).length);
+    const hasCopper = vias.length || links.length || freePads.size || fps.some((fp) => padsOf(fp).length);
     if (hasCopper) {
-      router = blockDraggerStart(doc, vias, fps, links);
+      router = blockDraggerStart(doc, vias, fps, links, freePads);
       if (!router.rigidPads.size && !router.rigidVias.size && !router.bridges.size && !router.conns.length && !router.anchored.length) return refuse("The copper in the selection cannot be dragged.");
       if (router.anchored.length) ctx.toast(router.anchored.length === 1 ? "1 selected arc cannot move because both ends are fixed." : `${router.anchored.length} selected arcs cannot move because both ends are fixed.`);
     }
@@ -518,6 +554,7 @@ export function beginBlockDrag(ctx: PcbCtx, origin: Pt, pressInFlight: boolean):
   for (const id of targets.keys()) keep(id);
   for (const id of rigid) { keep(id); for (const m of genMembers(doc, doc.items.get(id)!)) keep(m); }
   for (const d of deps) keep(d.id);
+  for (const fpId of freePads.keys()) keep(fpId);
   if (router) { for (const id of router.rigidVias) keep(id); for (const id of router.bridges) keep(id); }
   const moving = new Set<string>(base.keys());
   // Everything the gesture writes is fixed for the solver: a picked handle ends where the user put it and a carried item
@@ -542,7 +579,7 @@ export function beginBlockDrag(ctx: PcbCtx, origin: Pt, pressInFlight: boolean):
     for (const id of constraintCoMembers(board, moving)) validationScope.add(id);   // the solver can move them, so validation watches them
   }
   const validation = captureBaseline(doc, validationScope);
-  S.blockDrag = { keyboard: !pressInFlight, origins, targets, rigid, deps, base, moving, grab: grab.h.p.slice() as Pt, applied: [0, 0], ctrl: false, router, validation, constraints, constraintWarned: false } as BlockDrag;
+  S.blockDrag = { keyboard: !pressInFlight, origins, targets, rigid, deps, base, moving, grab: grab.h.p.slice() as Pt, applied: [0, 0], ctrl: false, router, validation, constraints, constraintWarned: false, freePads, solverLit: new Set() } as BlockDrag;
   ctx.requestRender();
   return "start";
 }
@@ -566,6 +603,12 @@ function applyFrame(ctx: PcbCtx, B: BlockDrag, dx: number, dy: number): "applied
     out.set(d.id, n);
   }
   if (B.router) for (const id of [...B.router.rigidVias, ...B.router.bridges]) if (!out.has(id)) translate(id);
+  // the independent pads: each moves inside its footprint by the block offset (in the footprint's own frame)
+  for (const [fpId, indexes] of B.freePads) {
+    const n = clone(B.base.get(fpId)!), [, , a0] = K.atOf(n), [ldx, ldy] = rotator(-a0)(dx, dy), pads = padsOf({ node: n } as KItem);
+    for (const i of indexes) { const p = pads.find((q) => q.index === i), at = p && K.kid(p.node, "at"); if (at) { at[1] = r6(K.num(at[1]) + ldx); at[2] = r6(K.num(at[2]) + ldy); } }
+    out.set(fpId, n);
+  }
   for (const [id, n] of out) { const it = doc.items.get(id)!; it.node.length = 0; it.node.push(...n); K.replaceChange(doc, it); }
   B.applied = [dx, dy];
   // the picked handles (at the positions the reshape actually used) and the carried offset are held; everything else in
@@ -575,10 +618,12 @@ function applyFrame(ctx: PcbCtx, B: BlockDrag, dx: number, dy: number): "applied
     for (const [id, m] of anchors) { const a = itemAnchors(board.resolve(id)).find((x) => x.anchor === m.anchor && (x.anchor !== "vertex" || x.index === m.index)); if (a) pins.push([m, a.pos]); }
     const r = live.block!.solve(pins, translated, [Math.round(dx * 1e6), Math.round(dy * 1e6)]);
     if (r.result === "refused") { board.edits.clear(); board.invalidate(); return "constrained"; }
-    live.flush();
+    // a shape the gesture carries or reshapes is drawn with the block already: only the ones the solve pulled along light up
+    for (const id of live.flush()) if (!B.moving.has(id) && !B.base.has(id)) B.solverLit.add(id);
   }
   if (B.router) {
     const moved = new Set<string>(B.rigid.filter((id) => doc.items.get(id)!.kind === "footprint")); for (const id of B.router.rigidVias) moved.add(id); for (const id of B.router.bridges) moved.add(id);
+    for (const [fpId, indexes] of B.freePads) for (const i of indexes) moved.add(fpId + "#" + i);
     const hits = blockDragHits(ctx, B.router, moved, dx, dy); B.router.hits = hits; B.router.status = !hits.length;
   }
   return "applied";
@@ -654,6 +699,8 @@ export function blockDragKey(ctx: PcbCtx): boolean {
   const r = beginBlockDrag(ctx, at, false);
   return r === "start" || r === "refused";
 }
+/** BLOCK_DRAG_SESSION's m_solverBrightened while the drag runs (released, cancelled or aborted, nothing stays lit). */
+export function blockSolverBrightened(): string[] { const B = S.blockDrag as BlockDrag | null; return B ? [...B.solverLit] : []; }
 /** Items the canvas leaves out while the router's fan-out lines are drawn where they go. */
 export function blockHiddenIds(): Set<string> | null {
   const B = S.blockDrag as BlockDrag | null; if (!B || !B.router || !B.router.conns.length || (!B.applied[0] && !B.applied[1])) return null;
@@ -787,6 +834,6 @@ export const blockDragApi = {
   pickRect: blockDragPickRect, lassoPick: blockDragLassoPick, findDependents: blockDragFindDependents, zoneOutlineIsSound, boardOutlineIsValid,
   collections: blockCollections, pickHandleAt, click: blockClick, areaPickStarts, areaDrag: blockAreaDrag, begin: beginBlockDrag, move: blockDragMove,
   release: blockDragRelease, cancel: blockCancel, key: blockDragKey, pointerDown: onBlockPointerDown, pointerMove: blockPointerMove, pointerUp: blockPointerUp,
-  draggerStart: blockDraggerStart, connLines: blockConnLines, hiddenIds: blockHiddenIds,
+  draggerStart: blockDraggerStart, connLines: blockConnLines, hiddenIds: blockHiddenIds, solverBrightened: blockSolverBrightened,
   picked: () => Array.from(st.picked).sort(), area: () => st.area,
 };

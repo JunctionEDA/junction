@@ -28,7 +28,7 @@ import type { PickerFn, PromptFn } from "./dom";
 import type { LayerPicker } from "./route-tool";
 import type { RouterSettings } from "./router-settings";
 import { root } from "../root";
-import { placeBoardText, currentSizeChanges, flipDirection, highlightNetAt, remoteNetHighlight, setDragImpl, swapLayerChanges, footprintByRef, footprintRefChoices, ACTIONS, LOCKED_WARNING, VIA_SIZES, applyTuneSettings, modificationPoint, requestSelection, routingDialogs, runAction, setRoutingDialogsImpl, tuneSettingsView, tunerProperties, unfillChanges, unlockedIds, menuState, highlightNetChainAt, terminalPadState, replaceTerminalPad, netlistChainUpdate } from "./actions";
+import { placeBoardText, currentSizeChanges, flipDirection, highlightNetAt, remoteNetHighlight, setDragImpl, swapLayerChanges, footprintByRef, footprintRefChoices, ACTIONS, LOCKED_WARNING, VIA_SIZES, applyTuneSettings, modificationPoint, requestSelection, routingDialogs, runAction, setBoardOrigin, setRoutingDialogsImpl, groupProps, groupAddMember, groupPropsChanges, openGroupProperties, tuneSettingsView, tunerProperties, unfillChanges, unlockedIds, menuState, highlightNetChainAt, terminalPadState, replaceTerminalPad, netlistChainUpdate } from "./actions";
 import { hoverPoint, liveSelected, netNameOf, nextWidth, sizesOf } from "./app-state";
 import { ArcGeom, arcBackup, arcDrawMode, arcFromStartEndCenterDrag, arcFromStartEndMidDrag, arcFromStartTangentEnd, arcMove, arcTangentSeedAt, arcTangentSeedNear, finishArc, setArcDrawMode, showArcMode } from "./arcs";
 import { alphabeticFromIndex, arrayChanges, arrayItemNumber, arrayOrigin, arrayPadNumberProvider, arraySize, arrayStacked, arrayTransform, axisAlphabet, axisItemNumber, axisNumberingOffset, axisSetOffset, axisTypeIsNumeric, reannotateBlocks } from "./array";
@@ -46,12 +46,12 @@ import { applySelMode, closeTextPrompt, pickClick, pickInteractively, pickTwoPoi
 import { changedArea, dragChanges, dragTo, optimizeDragged, obtuseOnly } from "./drag-optimize";
 import { alignToArc, arcGeom, assembleLine, dragArcLine, dragCorner45, dragCornerFree, dragSegment45, dragSolution, dragStart, elemsLine, initialTrace, lineElems, tanTanPt } from "./dragger";
 import { ANGLE_SNAP_MSG, DRAWING_TOOL_IDS, MOVE_SNAP_MSG, POLY_TOOLS, RULE_AREA_LAYERS, angleSnapMode, displayConstraintsMsg, build45Leader, constrainDraw, curveGeom, drawTrack, simplifyOutline, nextLineMode, setAngleSnap, stepDrawWidth, undoChainSegment, withStroke, setDrawStroke, strokeForLayer } from "./draw-modes";
-import { drawClick, drawOriginSync, finishCurve, finishEllipseArc, finishPoly, openImagePicker, placeImage, polyOutline, zoneTemplate, draftProperties } from "./draw-tools";
+import { drawClick, drawOriginSync, finishCurve, finishEllipseArc, finishPoly, loadImage, openImagePicker, placeImage, polyOutline, zoneTemplate, draftProperties } from "./draw-tools";
 import { circleApprox, circleOutside, clipperArea, ovalApprox, ovalOutside, sliverMarkers, sliverPoints, splitCollinearOutlines } from "./drc-sliver";
 import { PolygonTest, connectionWidthMarkers } from "./drc-connwidth";
 import { DEFAULT_SETTINGS, boardOutline, chainLoops, courtyards, deflatePoly, designSettings, drc, edgeShapes, mmPair, netClearance, netclassName, netclassOf, segCross, setDrcUnits, drcErrorLimit, netInNetclass, netclassConstituents, markerPath } from "./drc";
 import type { Units } from "../../../../shared/store";
-import { cycleWidth, deleteSelection, flipSelected, fmtSize, hoverDelete, rotateSelected, routableItems, sizeUnits, zoneCutoutDeleteChange } from "./edit-commands";
+import { cycleWidth, deleteSelection, flipSelected, hoverDelete, rotateSelected, routableItems, sizeUnits, zoneCutoutDeleteChange } from "./edit-commands";
 import { messageText } from "../../../../shared/units";
 import { flipFootprintNode, rotateFootprintNode } from "./footprint";
 import { alignAux, angleSnapDirections, bestDragOrigin, itemAnchors, magneticSettings, nearestAnchor, nearestSnapLinePoint, proposePersistentConstruction, snapAnchors, snapCursor, snapRanges, snapToConstructionLines } from "./grid-helper";
@@ -60,7 +60,7 @@ import { boxContains, collectMultiple, itemInArea, lassoContains, padInArea, pos
 import { crossProbeZoomRatio, expandConnection, filterCategory, findItemsFromSyncSelection, footprintSheetPath, itemPassesFilter, nearestUnconnectedFootprints, selectAllConnectedShapes, selectAllConnectedTracks, selectConnections, sheetItemIds, unconnectedFootprints, unrouteIds } from "./select-connected";
 import { footprintCoverageRatio, geomPolys } from "./guess";
 import { OffsetItemState, finishMoveIndividually, interactiveOffset, itemWord, moveIndividuallyText } from "./ref-move";
-import { applySelection, expandGroups, groupChanges, groupMembers, groupMembersChanges, groupNode, groupOf, isLocked, lockChanges, selectionIds, setLocked, topParentOf, ungroupChanges } from "./groups";
+import { applySelection, expandGroups, groupChanges, groupMembers, groupMembersChanges, groupNode, groupOf, isLocked, itemLocked, lockChanges, selectionIds, setLocked, topParentOf, ungroupChanges } from "./groups";
 import { deleteAt, deleteCandidate, fieldCandidateId, guessCandidates, hitTestDistance, itemAt } from "./guess";
 import { hitTestItem } from "./hit";
 import * as Ellipse from "./ellipse";
@@ -75,7 +75,7 @@ import { isMwTool, mwActivate, mwClick, mwMove, mwProperties, mwUp, setShapeFile
 import { viaStackMarkers } from "./drc-via-stack";
 import { base64Bytes, imageInfo, imageMm } from "./images";
 import { beginToolDrag, dpCoupledSegment, dragCandidate, dragHiddenIds, dragMove, finishDrag } from "./inline-drag";
-import { blockAreaDrag, blockClick, blockDragApi, blockDragKey, blockHiddenIds } from "./block-drag";
+import { blockAnchorEditingEnabled, blockAreaDrag, blockClick, blockDragApi, blockDragKey, blockHiddenIds, blockPickCount, blockSolverBrightened } from "./block-drag";
 import { LENGTH_UNCONSTRAINED, TUNE_IU, TUNE_MSG_INSIDE, TUNE_MSG_PICK, TUNE_MSG_SELECT, chLength, chPoints, coupledSegmentPairs, dpMeanderMove, meanderDefaults, meanderMove, setTargetLength, setTargetLengthDelay, setTargetSkew, splitChain, splitLine } from "./meander";
 import { assembleTuningPath, boardTrackLength, ldContext, lengthForDelay, missingTuningProfileMarkers, origPathDelay, origPathLength, tuningProfileRules } from "./length-delay";
 import { SELECTION_TYPES, boardLayerName, filterIds, idsOnLayer, inspectClearance, itemDescription, itemDescriptionAmong, msgPanelInfo } from "./msgpanel";
@@ -86,7 +86,7 @@ import { clusterRoots, conductors, connectedCopperIds, trackNetChangePlan, local
 import { netChainOf, netNode, netOf, netStyle } from "./nets";
 import { TEXTBOX_MARGIN, arcNode, circleNode, curveNode, effectsNode, gfxWidth, imageNode, lineNode, polyFilledOn, polyNode, zoneDefaultSettings, rectNode, ruleAreaNode, segmentNode, tableGrid, tableNode, textBoxNode, textNode, viaNode, zoneNode, zonePriority, setZoneFillMode, setThieving, thievingOf, zoneFillMode, thievingZoneNode, thievingDefaults, thievingAllowed, THIEVING_FILE_VERSION, THIEVING_NEEDS_VERSION_MSG } from "./nodes";
 import { drawGroupFrames, enterGroup, enteredGroupIds, exitGroup, groupBox, selectedTopGroup, withinEnteredGroup } from "./group-edit";
-import { adjustColor, courtyardConflicts, clearanceOutlines, drawClearanceOutlines, drawOverlay, drawSnapIndicator, dynamicRatsnest, gridOriginColor, snapTypeOf } from "./overlay";
+import { adjustColor, courtyardConflicts, clearanceOutlines, drawClearanceOutlines, drawOverlay, ratsnestPaint, drawSnapIndicator, dynamicRatsnest, gridOriginColor, snapTypeOf } from "./overlay";
 import { genHiddenIds, selectedTuningPattern, editTuningPattern, tuningEditNode, tuningEditPoints, tuningOutline, genStartEdit, genUpdateEdit, genFinishEdit, genCancelEdit } from "./tuning-edit";
 import { addCornerChanges, arcEditGeometry, arcEditMode, canAddCorner, canRemoveCorner, chamferCornerChanges, editHandleAt, editPointNode, editPoints, findEditHandle, handleTol, movePointChanges, polyEdgeDrag, removeCornerChanges, segAngleDeg, setArcEditMode, snapCorner, stickyCornerSnap, groupEditNodes, groupShapeItems, groupShapesBox } from "./point-editor";
 import { cornerLeg, elemsPts, headElems, roundCorners } from "./posture";
@@ -126,6 +126,10 @@ import * as constraintAdapter from "./constraint-adapter";
 import * as planegcs from "./planegcs";
 import { footprintDiffLines } from "./fp-diff";
 import { shapeModifyApi } from "./shape-modify";
+import { filletTracks, filletTracksCheck } from "./fillet-tracks";
+import { localRatsnestClick, ratsnestEdgeShown, resetLocalRatsnest } from "./local-ratsnest";
+import { applyNetSwap, footprintUnits, gateSwapState, swapGateNetsPlan, swapPadNetsPlan } from "./swap-nets";
+import { computeDogbone, tangentArc } from "./corner-geom";
 import { outsetApi } from "./outset";
 import { boardStatsApi } from "./board-stats";
 import { FILTER_SELECTION_DEFAULTS, filterSelectionIds } from "./filter-selection";
@@ -271,6 +275,7 @@ export const pcb = {
     S.gedit = null; if (GE_OPS[t] && mine) applySelection(ctx, []);   // GRAPHIC_EDIT_TOOL: ACTIONS::selectionClear
     S.draw = null; S.subGrid = null; S.strokeW = null; S.strokeStyle = null; S.strokeLayer = S.gfxLayer; S.lastDown = null; drawOriginSync(ctx); closeTextPrompt(); S.hover = null; if (t !== "image") S.image = null;
     if (enumRunning() && t !== "enumpads") enumLeave(ctx, true);   // EnumeratePads: another tool pushes the step (Esc reverted it already)
+    if (S.modTool === "localratsnest" && t === "select") resetLocalRatsnest();   // the picker cancelled (not END_ACTIVATE)
     if (t !== "viastack") viaStackDeactivate();
     mwActivate(t);   // MICROWAVE_TOOL: a new activation drops what the last one carried
     if (t !== "spread" && spreading()) spreadDeactivate(ctx);
@@ -302,8 +307,8 @@ export const pcb = {
     if (isMwTool(t)) { mwClick(ctx, t, [hv.x, hv.y]); return true; }
     if (t === "route" || t === "routediff") routeClick(ctx, hv, mm);
     else if (isTuneTool(t)) tuneClick(ctx, mm);
-    else if (t === "gridorigin") { sizesOf(ctx).setGridOrigin([hv.x, hv.y]); ctx.toast(`Grid origin set to ${fmtSize(hv.x, true)}, ${fmtSize(hv.y)}`); ctx.setTool("select"); }
-    else if (t === "drillorigin") { if (!ctx.viewOnly) { sizesOf(ctx).setAuxOrigin([hv.x, hv.y]); ctx.toast(`Drill/place file origin set to ${fmtSize(hv.x, true)}, ${fmtSize(hv.y)}`); } ctx.setTool("select"); }
+    else if (t === "gridorigin") { setBoardOrigin(ctx, "grid", [hv.x, hv.y], "Grid Origin"); ctx.setTool("select"); }
+    else if (t === "drillorigin") { if (!ctx.viewOnly) setBoardOrigin(ctx, "aux", [hv.x, hv.y], "Drill/Place File Origin"); ctx.setTool("select"); }
     else if (t === "via") placeVia(ctx, hv, mm, ev);
     else if (PAD_TOOLS[t] && S.padPlace) { if (!ctx.viewOnly) placePad(ctx, S.padPlace.type, [hv.x, hv.y], S.padPlace.angle); }   // IPO_REPEAT: the tool stays armed
     else if (t === "anchor") { if (!ctx.viewOnly) { const ch = moveAnchorChanges(ctx.doc, [hv.x, hv.y]); if (ch.length) ctx.commit(ch, "Move Footprint Anchor"); } ctx.setTool("select"); }
@@ -314,6 +319,7 @@ export const pcb = {
     else if (t === "barcode") placeBarcodeAt(ctx, [hv.x, hv.y]);
     else if (t === "image") { if (S.image) placeImage(ctx, hv); else openImagePicker(); }
     else if (t === "pickpoint" || t === "pickitem") pickClick(ctx, t, hv, mm, ev);
+    else if (t === "localratsnest") localRatsnestClick(ctx, mm);   // SetSnapping( false ): the raw cursor
     else if (GE_OPS[t]) geClick(ctx, [hv.x, hv.y]);
     else if (t === "delete") deleteAt(ctx, mm);   // an empty click is ours too: the tool stays armed
     // IsDblClick while a polygon, zone, bezier or arc is drawn: what is there is kept and the shape ends (DrawZone's
@@ -355,6 +361,8 @@ export const pcb = {
   /** RENDER_SETTINGS::isInEnteredGroup: the entered group's members (the rest is drawn at the Outside Group opacity), or null. */
   enteredGroupIds(doc: BoardDoc) { return enteredGroupIds(doc); },
   selectedTopGroup(ctx: PcbCtx) { bind(ctx); return ctx.doc ? selectedTopGroup(ctx) : null; },
+  /** EDIT_TOOL::Properties on a group: DIALOG_GROUP_PROPERTIES (false when the selection is not one group) */
+  groupProperties(ctx: PcbCtx) { bind(ctx); return openGroupProperties(ctx); },
   menuState(ctx: PcbCtx) { bind(ctx); return menuState(ctx); },
   /** A double-click on a group member (PCB_SELECTION_TOOL: a lone selected PCB_GROUP -> EnterGroup, then selectPoint). */
   enterGroupAt(ctx: PcbCtx, id: string) {
@@ -378,7 +386,7 @@ export const pcb = {
   withinEnteredGroup(doc: BoardDoc, ids: string[]) { return withinEnteredGroup(doc, ids); },
   /** Esc with nothing selected leaves the entered group (PCB_SELECTION_TOOL::Main). */
   exitGroup(ctx?: PcbCtx) { return exitGroup(ctx || null, false); },
-  brightenedIds() { if (GE_OPS[S.modTool || ""]) return geLitIds(); return S.modTool === "delete" && S.hover && S.hover.del && S.hover.del.id ? [S.hover.del.id] : []; },
+  brightenedIds() { if (GE_OPS[S.modTool || ""]) return geLitIds(); const lit = blockSolverBrightened(); if (lit.length) return lit; return S.modTool === "delete" && S.hover && S.hover.del && S.hover.del.id ? [S.hover.del.id] : []; },
   /** The selected pad as { item, index }, or null. */
   selectedPad(doc: BoardDoc) { const k = S.padSel; if (!k || !doc) return null; const i = k.lastIndexOf("#"); const it = doc.items.get(k.slice(0, i)); return it ? { item: it, index: +k.slice(i + 1) } : null; },
   onSelectDown(ev: PtrEvent, mm: Pt, ctx: PcbCtx) {
@@ -553,6 +561,8 @@ export const pcb = {
     }
   },
   drawOverlay,
+  /** RATSNEST_VIEW_ITEM: the live ratsnest the document pass draws in LAYER_RATSNEST's slot */
+  ratsnestPaint(ctx: PcbCtx) { return ratsnestPaint(ctx); },
   undoRedo(ctx: PcbCtx, which: string) { bind(ctx); return undoRedoInFlight(ctx, which); },
   // Called when a document loads and again after every applied change (our own commits included):
   // only a new document object resets the tool state; an update just prunes what vanished.
@@ -577,6 +587,8 @@ export const pcb = {
    * becomes a handle area pick ("drag", AreaPickStarts), a click picks the handle under it or drops the picks ("click").
    * True when the event stops here.
    */
+  /** the edit points picked on the selection, while block anchor editing is on (0 otherwise) */
+  blockPicks() { return blockAnchorEditingEnabled() ? blockPickCount() : 0; },
   blockGesture(kind: "drag" | "click", ctx: PcbCtx, at: Pt, cur: Pt, mods: { shift?: boolean; ctrl?: boolean; alt?: boolean }) {
     bind(ctx); if (!ctx.doc) return false;
     return kind === "drag" ? blockAreaDrag(ctx, at, cur, mods) : !mods.ctrl && !mods.alt && blockClick(ctx, at, !!mods.shift);
@@ -604,6 +616,8 @@ export const pcb = {
   requestSelection(ctx: PcbCtx, opts?: RequestOpts) { bind(ctx); return requestSelection(ctx, opts); },
   setPrompt(fn: PromptFn) { setPromptImpl(fn); },
   setImagePicker(fn: PickerFn) { setPickerImpl(fn); },
+  /** DRAWING_TOOL::PlaceReferenceImage on ddPlaceReferenceImage: a dropped .png / .jpg rides the cursor in the image tool until a click places it ("Could not load image from '%s'." when it is not one). */
+  placeDroppedImage(ctx: PcbCtx, res: { base64: string; name: string }) { bind(ctx); if (ctx.viewOnly || !ctx.doc) return false; S.image = null; loadImage(ctx, res); if (!S.image) return false; const img = S.image; ctx.setTool("image"); S.image = img; ctx.requestRender(); return true; },
   /** the microwave shape description file dialog (pcb-tools/microwave.ts), swapped by the node tests */
   setShapeFilePicker(fn: (done: (text: string | null) => void) => void) { setShapeFilePickerImpl(fn); },
   cancel() { cancelOps(); },              // drop whatever is in flight and put a moved item back (a lost button release, Escape)
@@ -755,7 +769,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   ACTIONS, runAction, mapNodePoints, translateNode, rotateNode, rotateTextBoxNode, setTextBoxAngleSliding, textBoxAngle, flipNode, mirrorNode, anchorOf, selectionCenter, transformChanges, moveChanges, rotateChanges, flipChanges, mirrorChanges,
   moveExactChanges, positionRelativeChanges, swapLayerChanges, topLeftAnchor, alignChanges, distributeChanges, distributeDeltasGaps, distributeDeltasPoints, swapChanges, packChanges,
   selectionIds, applySelection, requestSelection, bestDragOrigin, snapCursor, itemAnchors, nearestAnchor, snapRanges, magneticSettings, snapToConstructionLines, alignAux, construction: Construction, proposePersistentConstruction, snapCorner, segAngleDeg, stickyCornerSnap, findEditHandle, groupEditNodes, groupShapeItems, groupShapesBox,
-  boxContains, collectMultiple, itemInArea, lassoContains, padInArea, expandConnection, filterCategory, footprintSheetPath, itemPassesFilter, nearestUnconnectedFootprints, selectAllConnectedShapes, selectAllConnectedTracks, selectConnections, sheetItemIds, unconnectedFootprints, unrouteIds, footprintCoverageRatio, geomPolys, unlockedIds, moveTransform, modificationPoint, clearNets, LOCKED_WARNING, groupNode, groupOf, groupMembers, expandGroups, groupChanges, ungroupChanges, groupMembersChanges, isLocked, setLocked, lockChanges, crossProbeZoomRatio, findItemsFromSyncSelection,
+  boxContains, collectMultiple, itemInArea, lassoContains, padInArea, expandConnection, filterCategory, footprintSheetPath, itemPassesFilter, nearestUnconnectedFootprints, selectAllConnectedShapes, selectAllConnectedTracks, selectConnections, sheetItemIds, unconnectedFootprints, unrouteIds, footprintCoverageRatio, geomPolys, unlockedIds, moveTransform, modificationPoint, clearNets, LOCKED_WARNING, groupNode, groupOf, groupMembers, expandGroups, groupChanges, ungroupChanges, groupMembersChanges, isLocked, itemLocked, setLocked, lockChanges, crossProbeZoomRatio, findItemsFromSyncSelection,
   // netTable, editPoints and editPointNode are listed above (the script named them twice, to the same values)
   shapeGap, coreDist, segsIntersect, polyPolyDist, firstEdgeConflict, deflatePoly, padShape, padCopperLayers, viaLayers, arcPoints, arcLength, conductors, clusterRoots, trackNetChangePlan, netlist, ratsnest, localRatsnest, netInspector, netLengths, netChainLengths, netChainOf, copperStack, stackupItems, layerDistance, netItemIds, netHighlightIds, msgPanelInfo, boardLayerName, itemDescription, itemDescriptionAmong, dynamicRatsnest, selMode, addCornerChanges, removeCornerChanges, canAddCorner, canRemoveCorner, chamferCornerChanges, movePointChanges, polyEdgeDrag, simplifyOutline, curveGeom, zoneDefaultSettings, polyFilledOn,
   /** The point editor handle of the one selected item under a point: its key ("c3", "m1", "r0", "start" …), or null. */
@@ -778,4 +792,8 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // MULTICHANNEL_TOOL: placement rule areas, Repeat Layout, linked layouts, Apply Design Block Layout
   multichannel: multichannelApi,
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
-  constraints: constraintApi };
+  constraints: constraintApi,
+  // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits },
+  groupProps, groupAddMember, groupPropsChanges,
+  localRatsnestPicker: { click: localRatsnestClick, edgeShown: ratsnestEdgeShown, reset: resetLocalRatsnest } };

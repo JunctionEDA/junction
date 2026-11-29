@@ -1,5 +1,5 @@
 // pcb-tools/select-move.ts — the select tool's move (EDIT_TOOL::doMoveSelection) and the stage's pointer handlers.
-import { beginMoveConstraints, diagnoseAfterMove, moveSolveFrame } from "./constraint-tool";
+import { beginMoveConstraints, diagnoseAfterMove, moveSnapFeasibility, moveSolveFrame } from "./constraint-tool";
 import type { LiveConstraintEdit } from "./constraint-tool";
 import { applyAxisLock, axisLockKey, keyboardCursorKey, newAxisLock } from "../axis-lock";
 import { isPastDragThreshold } from "../drag-threshold";
@@ -97,7 +97,8 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // configureAngleSnap: in the 45 and 90 modes the cursor also holds to lines through the drag origin
   const dirs = angleSnapDirections(angleSnapMode());
   // (SetAuxAxes( true, dragOrigin ) when the move has no reference point: the drag origin's x / y beat a farther grid line)
-  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }); m.snapAt = sn.anchor;
+  const csF = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;   // the move session judges each snap candidate
+  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live, m.start) : null); m.snapAt = sn.anchor;
   const guide = sn.guide || null; if (!sameGuide(m.guide, guide)) { m.guide = guide; ctx.requestRender(); }
   if (S.moveSeq && S.popup) S.popup.at = [mm[0], mm[1]];   // Move Individually's popup stays by the cursor
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)

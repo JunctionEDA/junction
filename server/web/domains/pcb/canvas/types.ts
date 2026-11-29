@@ -102,6 +102,8 @@ export type GeomFlags = {
   group?: number[] | number;
   fp?: string;
   id?: string;
+  /** a footprint graphic's primitive: the uuid of the fp_* child that drew it */
+  fpChild?: string;
   /** painter caches on the record, rebuilt with the geometry: its Path2D, its box (render's per-geometry cull) */
   _p?: Path2D | null; _bb?: Box | null;
   /** the pin (number, or sheet pin name) a primitive of a symbol / sheet draws: a net highlight brightens single pins */
@@ -319,6 +321,8 @@ export interface RenderOpts {
   ids?: Set<string> | string[] | null; skip?: Set<string> | null;
   netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean;
   ratsnest?: RatsLine[] | null; ratsnestNets?: Set<number> | null; markers?: Marker[] | null;
+  /** board: the editor's live ratsnest (RATSNEST_VIEW_ITEM), its lines by colour, drawn in the LAYER_RATSNEST slot; `thickness` in pixels */
+  liveRatsnest?: { batches: { color: string; lines: { a: number[]; b: number[] }[] }[]; curved: boolean; thickness: number } | null;
   layerColors?: Map<string, string> | null; objects?: ObjectsOpt | null;
   /** Appearance > Objects colours the user changed (ratsnest, drcWarnings, drcErrors, drcExclusions, anchors, boardArea, drawingSheet, grid) */
   objectColors?: Record<string, string> | null;

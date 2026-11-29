@@ -207,6 +207,8 @@ export const MODULE_DUPLICATES: Record<Editor, string[]> = {
     "changeTrackWidth",
     // context menus only (board_editor_control.cpp ZONE_CONTEXT_MENU, the selection tool's menu, EDIT_TOOL's menu)
     "getAndPlace", "copyWithReference", "drawZoneCutout", "drawSimilarZone",
+    // BOARD_EDITOR_CONTROL::AssignNetclass (the selection menu) and ACTIONS::groupProperties (Properties / E on a group: OnEditItemRequest)
+    "assignNetClass", "groupProperties",
     // ROUTER_TOOL's context menu (router_tool.cpp:700-708) and the selection tool's (unrouteSegment)
     "routerAttemptFinish", "routerContinueFromEnd", "routerRouteSelected", "routerRouteSelectedFromEnd", "routerAutorouteSelected", "routerOptimizeSelected", "unrouteSegment", "cancelCurrentItem",
     // PCB_CONTROL's hotkey-only cycles (Shift+V, Shift+S) and the two snap modes they flip between

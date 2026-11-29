@@ -37,6 +37,7 @@ export function openSelectionProperties() {
   if (!isSch() && CollabTools.pcb && CollabTools.pcb.selectedPad && CollabTools.pcb.padProperties) {   // a pad picked on its own: Pad Properties
     const p = CollabTools.pcb.selectedPad(E.kdoc); if (p) { CollabTools.pcb.padProperties(ctx, p.item, p.index); return true; }
   }
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.groupProperties && CollabTools.pcb.groupProperties(ctx)) return true;   // one group: DIALOG_GROUP_PROPERTIES
   const modSel = isSch() ? (CollabTools.sch && CollabTools.sch.state && CollabTools.sch.state.sel) : (CollabTools.pcb && CollabTools.pcb.state && CollabTools.pcb.state.sel);
   // the board module keeps a Set of ids (tracks, vias, graphics, zones), the schematic module one id
   const first = (s: unknown): string | null => (s && typeof s === "object" && typeof (s as Iterable<string>)[Symbol.iterator] === "function" ? (s as Set<string>).values().next().value : s as string | null) || null;

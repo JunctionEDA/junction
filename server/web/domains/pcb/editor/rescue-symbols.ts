@@ -9,7 +9,7 @@ import { isSch, requestRender } from "./view";
 import { grid, h, messageBox, openDialog, type GridApi } from "./pcbdialogs/ui";
 import { toast } from "./util";
 import { loadSheets, sheetDoc, sheetInstances } from "./panels/hierarchy";
-import { submitDocOp } from "../dialogs/project";
+import { loadProject, obj, saveProject, sub, submitDocOp, type Json } from "../dialogs/project";
 import { appState } from "../dialogs/editor";
 import { toolCtx } from "./tools";
 import { rootSchematic } from "./doc";
@@ -19,6 +19,7 @@ import { renderSymbolPreview, clearPreview } from "../library/preview";
 import { importSymbolLibraries } from "../symedit/dialogs";
 import { parseLibTable, formatLibTable } from "../symedit/model";
 import { relinkChange } from "./export-symbols-logic";
+import { findLegacyRescues, legacyActionDescription, legacyLibNamesWithRescue, legacyLibPath, legacyLibraryText, legacyRescuedSymbol, type LegacyCandidate, type LegacyLib } from "./rescue-symbols-logic";
 import { actionDescription, findRescues, instanceRows, legacySymbolNode, parseLegacyLibrary, removeDuplicates, rescueLibraryText, rescueSymbols, rescuedSymbol, type LSymbol, type RescueCandidate } from "./rescue-symbols-logic";
 
 const TITLE = "Project Rescue Helper";
@@ -49,10 +50,7 @@ export async function rescueSymbolsTool(): Promise<void> {
 
   // SCH_SCREENS::HasNoFullyDefinedLibIds: a schematic whose symbols name no library is rescued by LEGACY_RESCUER,
   // which needs the legacy project's .lib list and writes a legacy .lib; a .kicad_sch schematic here is remapped first
-  if (symbols.length && symbols.every((s) => s.libId.indexOf(":") < 0)) {
-    await say("This schematic's symbols name no library.  Run Remap Legacy Library Symbols first, then rescue its symbols.");
-    return;
-  }
+  if (symbols.length && symbols.every((s) => s.libId.indexOf(":") < 0)) { await rescueLegacyProject(symbols, rows); return; }
 
   // GetRescueLibraryFileName: the root schematic's name with "-rescue"
   const root = rootSchematic();
@@ -146,11 +144,105 @@ export async function rescueSymbolsTool(): Promise<void> {
   requestRender();
 }
 
+/** A project file's text, or null when the project has none at that path. */
+const fileExists = (path: string): boolean => docs().some((d) => d.path === path);
+/** Writes a text file of the project (a new document when there is none yet). */
+async function writeProjectText(path: string, text: string): Promise<boolean> {
+  const have = docs().find((d) => d.path === path);
+  if (have) return saveTextDocument(have.docId, text, { id: "lib", kind: "MODIFIED", typeName: "LIB_SAVED", properties: [] } as unknown as KChange);
+  const proj = appState.project as { projectId: string; docs: { docId: string; path: string; docType: string }[] } | null; if (!proj) return false;
+  const r = await fetch(`/api/projects/${proj.projectId}/docs`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, docType: "other" }) });
+  if (!r.ok) return false;
+  const d = await r.json() as { docId?: string; path?: string }; if (!d.docId) return false;
+  const w = await fetch(`/api/docs/${d.docId}/snapshots?seq=0`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: text });
+  if (!w.ok) return false;
+  if (!proj.docs.some((x) => x.docId === d.docId)) proj.docs.push({ docId: d.docId, path: d.path || path, docType: "other" });
+  return true;
+}
+
+/**
+ * SCH_EDITOR_CONTROL::RescueLegacyProject: RESCUER::RescueProject with LEGACY_RESCUER.  The project's legacy libraries
+ * (schematic.legacy_lib_list, found in the project folder or its legacy_lib_dir entries) and its cache library are
+ * read (LEGACY_SYMBOL_LIBS::LoadAllLibraries); the case and cache candidates are offered; the chosen ones are written
+ * to "<schematic>-rescue.lib" (OpenRescueLibrary keeps an earlier rescue's symbols), which goes to the top of the
+ * project's library list, and the renamed symbols are linked to their new names.
+ */
+async function rescueLegacyProject(symbols: ReturnType<typeof rescueSymbols>, rows: ReturnType<typeof sheetInstances>): Promise<void> {
+  const root = rootSchematic();
+  const rootPath = root ? root.path : (appState.project ? appState.project.name + ".kicad_sch" : "schematic.kicad_sch");
+  const dir = rootPath.split("/").slice(0, -1).join("/");
+  const stem = (rootPath.split("/").pop() || "").replace(/\.kicad_sch$/i, "");
+  const rescueName = stem + "-rescue", rescuePath = (dir ? dir + "/" : "") + rescueName + ".lib";
+  const proj = docs().find((d) => /\.kicad_pro$/i.test(d.path)) || null;
+  const projDir = proj ? proj.path.split("/").slice(0, -1).join("/") : dir;
+  const projStem = proj ? proj.path.replace(/\.kicad_pro$/i, "") : (dir ? dir + "/" : "") + stem;
+  const pro = await loadProject().catch(() => ({} as Record<string, Json>));
+  const schS = obj((pro as Record<string, Json>).schematic);
+  const names: string[] = Array.isArray(schS.legacy_lib_list) ? (schS.legacy_lib_list as unknown[]).map((x) => String(x)) : [];
+  const libDirs = String(schS.legacy_lib_dir || "").split(/[:;\r\n]+/).filter(Boolean);
+  // LoadAllLibraries: the listed libraries, then the cache ("<project>-cache.lib", else the 2007 "<project>.cache.lib")
+  const libs: LegacyLib[] = []; const notFound: string[] = [];
+  for (const n of names) {
+    const path = legacyLibPath(n, projDir, libDirs, fileExists);
+    if (!path) { notFound.push(n + ".lib"); continue; }
+    try { const t = await docText(path); if (t !== null) libs.push({ name: n.split("/").pop()!, cache: false, symbols: parseLegacyLibrary(t, await docText(path.replace(/\.lib$/i, ".dcm")).catch(() => null)) }); }
+    catch (e) { toast(`Symbol library '${path}' failed to load.`, 4000); }
+  }
+  const cachePath = [projStem + "-cache.lib", projStem + ".cache.lib"].find(fileExists);
+  if (cachePath) {
+    try { const t = await docText(cachePath); if (t !== null) libs.push({ name: cachePath.split("/").pop()!.replace(/\.lib$/i, ""), cache: true, symbols: parseLegacyLibrary(t, await docText(cachePath.replace(/\.lib$/i, ".dcm")).catch(() => null)) }); }
+    catch (e) { await say(`Error loading symbol library '${cachePath}'.\n${String((e as Error).message || e)}`, "Error"); return; }
+  }
+  if (notFound.length) await say("The following libraries were not found:\n\n" + notFound.join("\n"), "Not Found");
+
+  const all = findLegacyRescues(symbols, libs);
+  if (!all.length) { await say("This project has nothing to rescue."); return; }
+  const seen = new Set<string>(); const cands = all.filter((c) => (seen.has(c.requestedId) ? false : (seen.add(c.requestedId), true)));
+  const instPath = (rows.find((r) => r.node.docId === appState.docId) || rows[0] || { instPath: "" }).instPath;
+  const chosen = await rescueDialog<LegacyCandidate>(cands, symbols, instPath, legacyActionDescription);
+  if (!chosen.length) { await say("No symbols were rescued."); return; }
+  if (E.viewOnly) { toast("View-only access"); return; }
+
+  // OpenRescueLibrary: an earlier rescue library's symbols (flattened); DoRescues adds the chosen ones over them
+  const lib = new Map<string, SNode>();
+  const earlier = libs.find((l) => l.name === rescueName);
+  if (earlier) for (const s of earlier.symbols.values()) lib.set(s.name, legacySymbolNode(s));
+  const added = new Map<LegacyCandidate, SNode>();
+  for (const c of chosen) { const n = legacyRescuedSymbol(c); if (!n) continue; lib.set(c.newId, n); added.set(c, n); }
+  // WriteRescueLibrary: Save( false ) (no .dcm), then the library list with the rescue library first
+  if (!(await writeProjectText(rescuePath, legacyLibraryText(Array.from(lib.values()))).catch(() => false))) { await say(`Failed to create symbol library file '${rescuePath}'.`, "Error"); return; }
+  try { await saveProject((p) => { const sc = sub(p, "schematic"); sc.legacy_lib_list = legacyLibNamesWithRescue(names, rescueName); }, "Rescue Symbols"); }
+  catch (e) { return; }
+
+  // PerformAction's SetLibId( LIB_ID( "", new name ) ) on every symbol of a rescued name; UpdateSymbolLinks then
+  // finds each one in the libraries (the rescue library first), so the schematic's copy is the rescued symbol
+  const perDoc = new Map<string, KChange[]>();
+  for (const [c, def] of added) {
+    if (c.newId === c.requestedId) continue;   // a cache candidate keeps its name: its link is the same symbol
+    for (const s of symbols) {
+      if (s.libId !== c.requestedId) continue;
+      const doc = sheetDoc(s.docId), it = doc ? doc.items.get(s.id) : null; if (!it) continue;
+      const list = perDoc.get(s.docId) || []; perDoc.set(s.docId, list);
+      // LIB_ID( "", name ): no nickname; the schematic's copy of the library symbol goes by that name too
+      const node = K().cloneNode(it.node) as SNode, lid = K().kid(node, "lib_id") as SNode | null;
+      if (lid) lid[1] = c.newId; else node.splice(1, 0, ["lib_id", c.newId]);
+      const ln = K().kid(node, "lib_name") as SNode | null; if (ln) node.splice(node.indexOf(ln), 1);
+      const libSym = K().cloneNode(def) as SNode; libSym[1] = c.newId;
+      list.push({ id: it.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: "(lib_symbols " + K().serialize(libSym) + ") " + K().serialize(node) } as unknown as KChange);
+    }
+  }
+  for (const [docId, changes] of perDoc) {
+    if (docId === appState.docId) { (toolCtx() as unknown as { commit(c: KChange[], label: string): void }).commit(changes, "Rescue Symbols"); continue; }
+    try { await submitDocOp(docId, changes); } catch (e) { toast(`Could not update a sheet: ${(e as Error).message}`, 4000); }
+  }
+  requestRender();
+}
+
 /** DIALOG_RESCUE_EACH (from the menu: no "Never Show Again"): resolves with the accepted candidates, none on Skip Symbol Rescue. */
-function rescueDialog(cands: RescueCandidate[], symbols: ReturnType<typeof rescueSymbols>, instPath: string): Promise<RescueCandidate[]> {
+function rescueDialog<C extends RescueCandidate>(cands: C[], symbols: ReturnType<typeof rescueSymbols>, instPath: string, describe: (c: C) => string = actionDescription): Promise<C[]> {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v: RescueCandidate[]): void => { if (!done) { done = true; resolve(v); } };
+    const finish = (v: C[]): void => { if (!done) { done = true; resolve(v); } };
     let list: GridApi | null = null, inst: GridApi | null = null;
     const instTitle = h("div", { class: "pd-lbl", "data-k": "instances-title" }, "Instances of this symbol:");
     const oldCv = h("canvas", { width: 260, height: 200, "data-k": "preview-old", style: "width:100%;height:200px" }) as HTMLCanvasElement;
@@ -172,7 +264,7 @@ function rescueDialog(cands: RescueCandidate[], symbols: ReturnType<typeof rescu
         body.append(h("p", { style: "margin:0 0 8px;white-space:pre-wrap", "data-k": "prompt" },
           "This schematic was made using older symbol libraries which may break the schematic.  Some symbols may need to be linked to a different symbol name.  Some symbols may need to be \"rescued\" (copied and renamed) into a new library.\n\nThe following changes are recommended to update the project."));
         list = grid([{ key: "accept", label: "Accept", type: "check", width: "70px" }, { key: "name", label: "Symbol Name", type: "ro" }, { key: "action", label: "Action Taken", type: "ro" }],
-          cands.map((c) => ({ accept: true, name: c.requestedId, action: actionDescription(c) })), { height: "180px", key: "conflicts", onSelect: (i) => show(i) });
+          cands.map((c) => ({ accept: true, name: c.requestedId, action: describe(c) })), { height: "180px", key: "conflicts", onSelect: (i) => show(i) });
         inst = grid([{ key: "c0", label: "Reference", type: "ro" }, { key: "c1", label: "Value", type: "ro" }], [], { ro: true, height: "120px", key: "instances" });
         body.append(h("div", { class: "pd-lbl" }, "Symbols to update:"), list.el, instTitle, inst.el,
           h("div", { style: "display:flex;gap:10px;margin-top:8px" },

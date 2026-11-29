@@ -296,6 +296,30 @@ test("move: the cluster follows each frame from the build baseline; Move Individ
   assert.ok(nearPt(ptOf(doc, "b", "start"), [10, 2]));
 });
 
+test("snap feasibility: a drag session judges each snap candidate, the grid axes are trialled alone, the source point is the last word (SNAP_RESOLVER)", () => {
+  const doc = parse(CHAIN.replace('(layer "F.SilkS") (uuid "b"))', '(layer "F.SilkS") (locked yes) (uuid "b"))')); const { ctx } = fakeCtx(doc, { snapOn: true, snap: (mm) => mm.map((v) => Math.round(v)) });
+  const live = C.beginPointEditConstraints(ctx, "a", "end", [10, 0], K.cloneNode(doc.items.get("a").node));
+  assert.ok(live && live.drag);
+  const f = C.pointEditSnapFeasibility(live, "end"); assert.ok(f, "an end handle: the session's IsExactFeasible");
+  assert.equal(f([10, 0]), true, "where the locked neighbour holds the joint"); assert.equal(f([12, 0]), false, "the locked line cannot follow");
+  assert.equal(C.pointEditSnapFeasibility(live, "m1"), null, "an edge handle (EDIT_LINE) installs none");
+  const shift = { shiftKey: true };
+  assert.deepEqual(P.snapCursor(ctx, [10.3, 0.2], new Set(["a"]), shift, null, f).p, [10, 0], "a feasible grid point is kept");
+  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, f).p, [12.2, 0.1], "nothing feasible: the source point");
+  const seen = []; const only = (p) => { seen.push(p.slice()); return p[1] === 0 && p[0] !== 12; };
+  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, only).p, [12.2, 0], "GRID_Y alone");
+  assert.deepEqual(seen, [[12, 0], [12, 0.1], [12.2, 0]], "both axes, then GRID_X, then GRID_Y");
+  assert.deepEqual(P.snapCursor(ctx, [12.2, 0.1], new Set(["a"]), shift, null, null).p, [12, 0], "without a session the grid wins as before");
+  live.takeBack();
+  // the move session: feasibleAt the offset from the drag start
+  const doc2 = parse(CHAIN); const { ctx: ctx2 } = fakeCtx(doc2);
+  const s = C.beginMoveConstraints(ctx2, ["a"], false); const mf = C.moveSnapFeasibility(s.live, [5, 0]);
+  assert.ok(mf); assert.equal(mf([6, 1]), true, "b is free to follow a rigid move");
+  assert.equal(C.moveSnapFeasibility(C.beginMoveConstraints(ctx2, ["a"], true).live, [5, 0]), null, "Move Individually has no rigid session");
+  assert.ok(/snapCursor\([^\n]*pointEditSnapFeasibility\(pe\.live/.test(require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "tools", "pcb-tools", "point-editor.ts"), "utf8")));
+  assert.ok(/moveSnapFeasibility\(csF\.live, m\.start\)/.test(require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "tools", "pcb-tools", "select-move.ts"), "utf8")));
+});
+
 test("polygon corners: inserting or removing a corner renumbers the vertex members; a constraint on a removed corner goes", () => {
   const doc = parse(`(kicad_pcb (version 20260728) (generator "pcbnew") (layers (37 "F.SilkS" user))
   (gr_poly (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10)) (stroke (width 0.1) (type default)) (fill no) (layer "F.SilkS") (uuid "p"))
@@ -333,6 +357,33 @@ test("constraint badges: a click selects one (enlarged, members brighter, messag
   // a click off every badge clears the badge selection
   C.selectConstraintAt(ctx, mm, px); C.clearConstraintSelection(ctx); assert.equal(C.constraintSelection().selected, null);
   pcb.actions.hideConstraints.run(ctx);
+});
+
+test("the constraint shadow reaches a footprint's own graphics: each fp_* child is a view item of its own (LAYER_CONSTRAINT_SHADOW)", () => {
+  const doc = parse(BOARD(`(footprint "L:F" (layer "F.Cu") (uuid "fp1") (at 50 50)
+    (fp_line (start 0 0) (end 4 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "fl1"))
+    (fp_line (start 0 2) (end 4 2) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "fl2")))
+  (constraint (type horizontal) (uuid "kf") (members (member "fl1" whole)))`));
+  const { ctx } = fakeCtx(doc);
+  const fp = doc.items.get("fp1"); assert.deepEqual([...new Set(fp.geom.filter((g) => g.fpChild).map((g) => g.fpChild))], ["fl1", "fl2"], "each child's primitives carry its uuid");
+  const sh = C.constraintShadowIds(ctx); assert.ok(sh.constrained.has("fl1"), "the child is a constrained item");
+  const kids = K.footprintChildIds(doc, sh.constrained); assert.deepEqual([...kids.entries()].map(([k, v]) => [k, [...v]]), [["fp1", ["fl1"]]]);
+  const lines = [];
+  const rec = { canvas: { width: 100, height: 100 }, save() {}, restore() {}, beginPath() {}, closePath() {}, setLineDash() {}, fill() {}, rect() {}, arc() {}, fillRect() {}, strokeRect() {},
+    moveTo(x, y) { this.at = [x, y]; }, lineTo(x, y) { lines.push([this.at, [x, y]]); }, stroke() {} };
+  K.drawConstraintShadow(rec, doc, new Set(["fl1"]), null, {}, null, [-1e3, -1e3, 1e3, 1e3]);
+  assert.deepEqual(lines, [[[50, 50], [54, 50]]], "the constrained child alone, not its sibling or the footprint body");
+});
+
+test("a badge is selected on the button's release (IsClick), and a drag from it selects nothing there", () => {
+  const src = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "web", "domains", "pcb", "editor", "index.ts"), "utf8");
+  const press = src.slice(src.indexOf("PCB_SELECTION_TOOL::Main: a click on a constraint badge"), src.indexOf("let best = nearestFootprint("));
+  assert.ok(!/selectConstraintAt|clearConstraintSelection/.test(press), "the press only notes where it was");
+  assert.ok(/badgePress = \{ id: ev\.pointerId/.test(press));
+  assert.ok(/const onPointerUp = \(ev: PointerEvent\) => \{ try \{ pointerUpInner\(ev\); \} finally \{ badgeClickUp\(ev\); \} \};/.test(src), "judged after the release's own handling");
+  const up = src.slice(src.indexOf("function badgeClickUp"), src.indexOf("const onPointerUp"));
+  assert.ok(/isPastDragThreshold\(ev\.clientX - bp\.x/.test(up) && /C\.selectConstraintAt\(toolCtx\(\), bp\.at/.test(up) && /C\.clearConstraintSelection\(toolCtx\(\)\)/.test(up));
+  assert.ok(/badgePress && ev\.pointerId === badgePress\.id && isPastDragThreshold[^\n]*badgePress = null/.test(src), "IsDrag drops the pending click");
 });
 
 test("the constraints pane: a row isolates its constraint and selects its members; a canvas selection shows them all again", () => {

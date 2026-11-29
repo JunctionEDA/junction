@@ -410,5 +410,21 @@ test("wired_implicit_power: a hidden power input of an ordinary symbol on a wire
   assert.strictEqual(m[0].text, "Wired hidden power input pin also connects globally by name"); assert.deepStrictEqual([m[0].x, m[0].y], [p.x, p.y]);
 });
 
+
+test("the browser ERC's closing note names only what this run could not check (bus, hidden power and text variable tests run)", () => {
+  const fs = require("fs");
+  const src = fs.readFileSync(webPath("dialogs", "erc.ts"), "utf8");
+  assert.ok(!/BROWSER_UNCHECKED/.test(src) && !/wired hidden power pins and text variables were not checked/.test(src), "the stale list is gone");
+  const tests = fs.readFileSync(webPath("tools", "sch-tools", "erc-tests.ts"), "utf8");
+  for (const code of ["bus_to_net_conflict", "bus_to_bus_conflict", "net_not_bus_member", "wired_implicit_power", "unresolved_variable"]) assert.ok(tests.includes(`mark("${code}"`), code + " is checked in the browser");
+  // a sheet checked alone builds its own net map, so BusEntryConflicts runs there too
+  assert.ok(/sheetNetOfItem\(E\.kdoc as KDoc\)/.test(src) && /netOfItem \}\)\)/.test(src));
+  const m = src.match(/export function browserUnchecked[\s\S]*?\n}/)[0];
+  const f = new Function("return " + m.replace(/^export /, "").replace(/\(alone: boolean, noNetMap: boolean\): string/, "(alone, noNetMap)"))();
+  assert.strictEqual(f(false, false), "");
+  assert.match(f(true, false), /not in the project's hierarchy: it was checked alone\.$/);
+  assert.match(f(false, true), /bus entries were not checked against their bus's members\.$/);
+});
+
 console.log(`sch-erc: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

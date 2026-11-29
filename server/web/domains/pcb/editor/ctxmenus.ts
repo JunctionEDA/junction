@@ -76,6 +76,9 @@ export interface MenuCtx {
   overDrawingSheet?: boolean;
   /** check marks of the attribute entries, by action name */
   checks: Record<string, boolean>;
+  /** GATE_SWAP_MENU's view of the selected pads: they hit two or more units of one multi-gate footprint with equal pin
+   *  counts (swapGateNets), or one unit with these other units to swap with (the "Swap Gate Nets..." sub-menu) */
+  gateSwap?: { multiple: boolean; targets: string[] };
   /** a table cell selection (kinds are all "table_cell"): EDIT_TABLE_TOOL_BASE::addMenus' conditions */
   cells?: { block: boolean; merged: boolean; structure: boolean } | null;
 }
@@ -87,7 +90,7 @@ export interface MenuDef {
   icon?: string;
   entries: Entry[];
   /** filled in by the editor: the zoom presets, the grid list */
-  dynamic?: "zoom" | "grid" | "diffpair" | "trackwidth" | "viasize" | "pinfunction" | "pinhelpers" | "unfold" | "netchain" | "terminalpad" | "symbolunit" | "bodystyle";
+  dynamic?: "zoom" | "grid" | "diffpair" | "trackwidth" | "viasize" | "pinfunction" | "pinhelpers" | "unfold" | "netchain" | "terminalpad" | "symbolunit" | "bodystyle" | "gateswap";
 }
 export type Entry =
   | { order: number; cond: Cond; act: string; check?: boolean; enable?: Cond }
@@ -97,7 +100,7 @@ export type Entry =
 const always: Cond = () => true;
 
 export class CondMenu implements MenuDef {
-  title: string; icon?: string; entries: Entry[] = []; dynamic?: "zoom" | "grid" | "diffpair" | "trackwidth" | "viasize" | "pinfunction" | "pinhelpers" | "unfold" | "netchain" | "terminalpad" | "symbolunit" | "bodystyle";
+  title: string; icon?: string; entries: Entry[] = []; dynamic?: "zoom" | "grid" | "diffpair" | "trackwidth" | "viasize" | "pinfunction" | "pinhelpers" | "unfold" | "netchain" | "terminalpad" | "symbolunit" | "bodystyle" | "gateswap";
   constructor(title = "", icon?: string) { this.title = title; this.icon = icon; }
   private add(e: Entry, order: number | undefined): this {
     e.order = order === undefined || order < 0 ? this.entries.length : order;
@@ -424,11 +427,11 @@ const pcbConvertMenu = () => new CondMenu("Create from Selection", "convert")
   .item("PCB_ACTIONS::convertToTracks", hasTypes(PCB_TO_TRACK)).item("PCB_ACTIONS::convertToArc", and(count(1), onlyTypes(set("gr_line", "segment", "arc")))).sep()
   .item("PCB_ACTIONS::createArray", notEmpty);
 /** makeShapeModificationMenu (edit_tool.cpp): shape cleanup, corner modifications, point editor corners, polygon booleans. */
-const FILLET_TYPES = set("gr_poly", "gr_rect", "gr_line"), SIMPLIFY_TYPES = set("gr_poly", "zone"), BOOLEAN_TYPES = set("gr_rect", "gr_poly", "gr_circle");
+const FILLET_TYPES = set("gr_poly", "gr_rect", "gr_line"), SIMPLIFY_TYPES = set("gr_poly", "zone"), BOOLEAN_TYPES = set("gr_rect", "gr_poly", "gr_circle"), HEAL_TYPES = set("gr_line", "gr_arc", "gr_curve");
 const shapeBoolean = and(onlyTypes(BOOLEAN_TYPES), moreThan(1));
 const pcbShapeModMenu = () => new CondMenu("Shape Modification")
-  .item("PCB_ACTIONS::simplifyPolygons", hasTypes(SIMPLIFY_TYPES)).sep(onlyTypes(FILLET_TYPES))
-  .item("PCB_ACTIONS::filletLines", onlyTypes(FILLET_TYPES)).item("PCB_ACTIONS::chamferLines", onlyTypes(FILLET_TYPES))
+  .item("PCB_ACTIONS::healShapes", hasTypes(HEAL_TYPES)).item("PCB_ACTIONS::simplifyPolygons", hasTypes(SIMPLIFY_TYPES)).sep(onlyTypes(FILLET_TYPES))
+  .item("PCB_ACTIONS::filletLines", onlyTypes(FILLET_TYPES)).item("PCB_ACTIONS::chamferLines", onlyTypes(FILLET_TYPES)).item("PCB_ACTIONS::dogboneCorners", onlyTypes(FILLET_TYPES))
   .item("PCB_ACTIONS::extendLines", and(onlyTypes(set("gr_line")), count(2)))
   // both pick their own shape from under the pointer, so the selection says nothing about them (ShowAlways)
   .item("PCB_ACTIONS::extendGraphic", always).item("PCB_ACTIONS::trimGraphic", always).sep(count(1))
@@ -439,6 +442,8 @@ const pcbShapeModMenu = () => new CondMenu("Shape Modification")
   .sep(shapeBoolean).item("PCB_ACTIONS::mergePolygons", shapeBoolean).item("PCB_ACTIONS::subtractPolygons", shapeBoolean).item("PCB_ACTIONS::intersectPolygons", shapeBoolean);
 /** shapeModificationCondition: the sub-menu shows when any of its items would. */
 const shapeModVisible = or(always, hasTypes(SIMPLIFY_TYPES), onlyTypes(FILLET_TYPES), and(count(1), (c) => !!c.canAddCorner || !!c.canRemoveCorner || !!c.canChamferCorner), (c) => !!c.hasCorner || !!c.hasMidpoint, (c) => !!c.editableCorners, shapeBoolean);
+/** GATE_SWAP_MENU: "Swap with <unit>" for each unit of the footprint with as many pins (filled in by the board module). */
+const GATE_SWAP_MENU: MenuDef = { title: "Swap Gate Nets...", icon: "swap", entries: [], dynamic: "gateswap" };
 /** CONSTRAINT_EDIT_TOOL::Init's menu: the relation types gated on the selection, the point families always, then removal and the list. */
 const C_SEG = set("gr_line"), C_RADIAL = set("gr_circle", "gr_arc"), C_CENTERED = set("gr_circle", "gr_arc", "gr_ellipse", "gr_ellipse_arc");
 const twoSegments = and(count(2), onlyTypes(C_SEG)), oneSegment = and(count(1), onlyTypes(C_SEG));
@@ -477,7 +482,9 @@ function pcbSelectionMenu(): CondMenu {
   m.item("ACTIONS::selectAll", (c) => c.hasItems).item("ACTIONS::unselectAll", (c) => c.hasItems).sep();
   m.item("PCB_ACTIONS::move", idleSelection);
   m.item("PCB_ACTIONS::drag45Degree", and(count(1), onlyTypes(PCB_DRAGGABLE))).item("PCB_ACTIONS::dragFreeAngle", and(count(1), onlyTypes(PCB_DRAGGABLE), not(onlyTypes(PCB_FOOTPRINT))));
-  m.item("PCB_ACTIONS::flip", notEmpty).item("PCB_ACTIONS::swap", moreThan(1)).sep();
+  m.item("PCB_ACTIONS::flip", notEmpty).item("PCB_ACTIONS::swap", moreThan(1));
+  m.item("PCB_ACTIONS::swapPadNets", and(moreThan(1), onlyTypes(set("pad")))).item("PCB_ACTIONS::swapGateNets", (c) => !!c.gateSwap && c.gateSwap.multiple)
+    .sub(GATE_SWAP_MENU, (c) => !!c.gateSwap && c.gateSwap.targets.length > 0).sep();
   m.item("PCB_ACTIONS::breakTrack", and(count(1), onlyTypes(PCB_TRACKS))).item("PCB_ACTIONS::filletTracks", onlyTypes(PCB_TRACKS)).sep();
   // PCB_POINT_EDITOR::Init (its corner items live in the Shape Modification sub-menu)
   m.item("ACTIONS::cycleArcEditMode", and(count(1), onlyTypes(set("gr_arc")))).sep();

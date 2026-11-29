@@ -13,7 +13,7 @@
 // already uses, so a re-run excludes the same violations again (SCHEMATIC::ResolveERCExclusions).
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { E, appState, focusOnLocation, openDocId, requestRender, store, toast, toolCtx } from "./editor";
-import { preferInstance } from "../editor/schnets";
+import { preferInstance, sheetNetOfItem } from "../editor/schnets";
 import { setStatusBar } from "../editor/appstore";
 import { syntaxHelp } from "../editor/syntax-help";
 import { KD, checkbox, download, h, popupMenu, type DlgApi, type PopItem } from "./dom";
@@ -28,7 +28,7 @@ import { messageText } from "../../../shared/units";
 import { KICAD_BASE_VERSION } from "../canvas/version";
 import { sheetList, type SheetInstance } from "./sch-hierarchy";
 import { lastFallback } from "../editor/kicad-check";
-import { allMarkers, distribute, ercProjectOpts, ercSource, forgetHierErc, onOpenSheet, onSheetOpened, runHierErc, runSheetList, variantSymbolOpts, type HierMarker } from "./erc-hier";
+import { allMarkers, distribute, ercProjectOpts, ercSource, forgetHierErc, onOpenSheet, onSheetOpened, netMapMissing, runHierErc, runSheetList, variantSymbolOpts, type HierMarker } from "./erc-hier";
 import { findSearchesAllSheets } from "./find";
 import { ercLibraries, libraryFallback } from "./erc-library";
 export { ercTextReport, sevOf, shownBy };
@@ -130,6 +130,7 @@ export function fixEntries(m: ErcViolation): PopItem[] {
   return out;
 }
 
+let aloneNoNets = false;   // the sheet checked alone had no net map of its own (BusEntryConflicts not made)
 let api: DlgApi | null = null;   // the dialog this module opened last (KDialogs keeps one dialog at a time)
 /** The open dialog's handles (SCH_INSPECTION_TOOL::PrevMarker / NextMarker / ExcludeMarker / CrossProbe reach DIALOG_ERC only while it exists). */
 let live: { step(dir: 1 | -1): void; show(m: ErcViolation): void; exclude(m: ErcViolation | null): void; refresh(): void; hidden(): boolean; unhide(): void } | null = null;
@@ -448,10 +449,10 @@ export function openErc(): void {
         (l) => withExclusions(l as unknown as ErcViolation[]) as unknown as HierMarker[]);
       if (!cancelled && !phases && (ercSource !== "kicad" || !mine)) for (const line of ercPhaseMessages((code) => severityOf(code, sv) !== "ignore")) report(line);
       if (cancelled) { forgetHierErc(); publishMarkers([]); }
-      else if (!mine) { forgetHierErc(); const vopts = await variantSymbolOpts(E.kdoc ? [E.kdoc as KDoc] : []); const libraries = E.kdoc ? await ercLibraries([E.kdoc as KDoc]) : null; if (!cancelled) a.run(toolCtx(), Object.assign(ercProjectOpts(), vopts, { showAllErrors: opts.showAllErrors, silent: true, libraries })); }
+      else if (!mine) { forgetHierErc(); const vopts = await variantSymbolOpts(E.kdoc ? [E.kdoc as KDoc] : []); const libraries = E.kdoc ? await ercLibraries([E.kdoc as KDoc]) : null; const netOfItem = E.kdoc ? sheetNetOfItem(E.kdoc as KDoc) : undefined; aloneNoNets = !netOfItem; if (!cancelled) a.run(toolCtx(), Object.assign(ercProjectOpts(), vopts, { showAllErrors: opts.showAllErrors, silent: true, libraries, netOfItem })); }
       else onSheetOpened();   // the canvas: this sheet's own markers (the others stay with their sheets)
       // the checks KiCad itself did not make: the browser's own engine ran, which lacks some of ERC_TESTER's tests
-      if (!cancelled && (ercSource !== "kicad" || !mine)) report(`Checked in the browser (${lastFallback || "KiCad unavailable"}): ${BROWSER_UNCHECKED}${libraryFallback ? ` The library symbol, pin map and footprint link tests were not made: ${libraryFallback}.` : ""}`);
+      if (!cancelled && (ercSource !== "kicad" || !mine)) report(`Checked in the browser (${lastFallback || "KiCad unavailable"}).${browserUnchecked(!mine, !mine ? aloneNoNets : netMapMissing)}${libraryFallback ? ` The library symbol, pin map and footprint link tests were not made: ${libraryFallback}.` : ""}`);
     } catch (e) { report(`ERC failed: ${(e as Error).message || e}`); }
     abort = null;
     if (notAnnotated) report(`${notAnnotated} symbol(s) require annotation.`, true);
@@ -593,5 +594,9 @@ export function openErc(): void {
   void updateAnnotationWarning();
   refresh();
 }
-/** ERC_TESTER's tests the browser's own engine does not make (they need KiCad's libraries, simulator or bus parser). */
-const BROWSER_UNCHECKED = "bus conflicts, wired hidden power pins and text variables were not checked.";
+/** What the browser's own engine could not check on this run: a sheet outside the hierarchy is checked alone, and
+ *  BusEntryConflicts needs the net map (the library tests report their own reason). */
+export function browserUnchecked(alone: boolean, noNetMap: boolean): string {
+  return (alone ? " This sheet is not in the project's hierarchy: it was checked alone." : "")
+    + (noNetMap ? " The net map could not be built: bus entries were not checked against their bus's members." : "");
+}

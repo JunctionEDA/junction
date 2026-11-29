@@ -35,6 +35,7 @@ import { toast } from "./util";
 import { prefs } from "../dialogs/prefs";
 import { IS_MAC } from "../../../shared/keys";
 import { editableCornersSelected } from "./pcbdialogs/vertex-editor";
+import { gateSwapMenuState, selectedPadsInOrder, swapGateNets } from "./pcbdialogs/swap-nets";
 import { clickMode, modifiersState } from "./selmodes";
 
 type Mm = [number, number];
@@ -103,6 +104,7 @@ function menuCtx(): MenuCtx {
   if (sch && !carryItem) { for (let i = 0; i < selectedFields().length; i++) kinds.push("field"); for (const q of E.selPins as { id: string }[]) kinds.push(E.kdoc && E.kdoc.items.get(q.id)?.kind === "sheet" ? "sheet_pin" : "pin"); }
   else if (E.selField && !kinds.length) kinds.push("field");
   const cells = tableMenu.state(); if (cells) for (let i = 0; i < cells.n; i++) kinds.push("table_cell");   // PCB_TABLECELL_T / SCH_TABLECELL_T
+  const boardPads = sch ? [] : selectedPadsInOrder(); for (let i = 0; i < boardPads.length; i++) kinds.push("pad");   // pads picked on their own: PCB_PAD_T in m_selection
   if (sch && !kinds.length) { const mk = ((E.markers || []) as { selected?: boolean; severity?: string }[]).find((m) => m && m.selected); if (mk) kinds.push(mk.severity === "exclusion" ? "marker_excluded" : "marker"); }   // SCH_MARKER_T
   const draw = sch ? (s && s.draw) : (p && p.draw);
   const n = draw && Array.isArray(draw.pts) ? draw.pts.length : 0;
@@ -143,6 +145,7 @@ function menuCtx(): MenuCtx {
     hasItems: !!E.kdoc && E.kdoc.items.size > 0, checks: attributeChecks(items),
     overDrawingSheet: sch && !items.length && overDrawingSheet(),
     cells: cells ? { block: cells.block, merged: cells.merged, structure: cells.structure } : null,
+    gateSwap: boardPads.length ? gateSwapMenuState() : undefined,
   };
 }
 
@@ -364,6 +367,14 @@ function pinFunctionRows(): CtxItem[] {
   for (const a of info.alts.slice().sort()) if (a !== info.base) out.push(one(a, a === info.current));
   return out;
 }
+/** GATE_SWAP_MENU::update: "Swap with %s" for each unit the one hit unit can swap with (Swap Gate Nets with its name). */
+function gateSwapRows(c: MenuCtx): CtxItem[] {
+  return (c.gateSwap ? c.gateSwap.targets : []).map((name): CtxItem => {
+    const it: CtxItem = { label: `Swap with ${name}` };
+    if (E.viewOnly) it.why = VIEW_ONLY; else it.run = runRow(() => { swapGateNets(toolCtx() as ToolCtx, name); requestRender(); });
+    return it;
+  });
+}
 /**
  * SYMBOL_UNIT_MENU::update: the units as check items (the symbol's ticked, " (already placed)" after the held ones),
  * then "Place unit %s" for the free ones.  A choice is SCH_EDIT_FRAME::SelectUnit / placeNextSymbolUnit on the
@@ -462,7 +473,7 @@ function unfoldRows(): CtxItem[] {
   const c = (E.lastClient as [number, number] | null) || [window.innerWidth / 2, window.innerHeight / 2];
   openPopupMenu(c[0], c[1], unfoldPopup(entries, bus, at, true));
 };
-function subRows(menu: MenuDef, items: Resolved[], c: MenuCtx): CtxItem[] { return menu.dynamic === "unfold" ? unfoldRows() : menu.dynamic === "zoom" ? zoomRows() : menu.dynamic === "grid" ? gridRows(c) : menu.dynamic === "diffpair" ? diffPairRows() : menu.dynamic === "trackwidth" ? trackWidthRows() : menu.dynamic === "viasize" ? viaSizeRows() : menu.dynamic === "pinfunction" ? pinFunctionRows() : menu.dynamic === "pinhelpers" ? pinHelperRows() : menu.dynamic === "netchain" ? netChainRows(c) : menu.dynamic === "terminalpad" ? terminalPadRows() : menu.dynamic === "symbolunit" ? symbolUnitRows() : menu.dynamic === "bodystyle" ? bodyStyleRows() : rows(items, c); }
+function subRows(menu: MenuDef, items: Resolved[], c: MenuCtx): CtxItem[] { return menu.dynamic === "unfold" ? unfoldRows() : menu.dynamic === "zoom" ? zoomRows() : menu.dynamic === "grid" ? gridRows(c) : menu.dynamic === "diffpair" ? diffPairRows() : menu.dynamic === "trackwidth" ? trackWidthRows() : menu.dynamic === "viasize" ? viaSizeRows() : menu.dynamic === "pinfunction" ? pinFunctionRows() : menu.dynamic === "pinhelpers" ? pinHelperRows() : menu.dynamic === "gateswap" ? gateSwapRows(c) : menu.dynamic === "netchain" ? netChainRows(c) : menu.dynamic === "terminalpad" ? terminalPadRows() : menu.dynamic === "symbolunit" ? symbolUnitRows() : menu.dynamic === "bodystyle" ? bodyStyleRows() : rows(items, c); }
 
 /** "Symbol R1 (10k)", "Wire", "Track [VCC] on B.Cu, length 0.6400 mm": how KiCad names an item in a disambiguation menu. */
 function describe(it: KItem | string): string {

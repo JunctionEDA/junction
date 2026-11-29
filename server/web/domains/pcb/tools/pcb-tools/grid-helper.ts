@@ -228,7 +228,8 @@ function snapVisibility(ctx: PcbCtx): { hidden: Set<string> | null; hiddenItem: 
  * object snapping off (grid.SetSnap( !MD_SHIFT )), Ctrl the grid (TOOL_EVENT::DisableGridSnapping is MD_CTRL).
  * Returns { p, anchor } where anchor is the snapped-to point or null.
  */
-export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?: Mods | null, line?: SnapLines | null): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
+export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?: Mods | null, line?: SnapLines | null, feasible?: SnapFeasibility | null): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
+  if (feasible) return feasibleSnap(snapCursor(ctx, mm, skip, mods, line, null), ctx, mm, mods, feasible);
   mods = mods || {};
   const gridOn = !!(ctx.snapOn && ctx.snap) && !(mods.ctrlKey || mods.metaKey);
   let g = gridOn ? ctx.snap(mm.slice()) : mm.slice();
@@ -320,6 +321,24 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
   return { p: g, anchor: null, guide };
 }
 let consOwner = "";
+/** SNAP_RESOLVER::FEASIBILITY_CALLBACK, reduced to its question: can the dragged anchor land exactly there (mm)? */
+export type SnapFeasibility = (p: Pt) => boolean;
+/**
+ * SNAP_RESOLVER::Resolve with a feasibility callback (the constraint drag or move session's ResolveCandidates): the
+ * ranked snap is trialled first and kept only when the session can land on it; otherwise the grid candidates are
+ * trialled (both axes, then GRID_X, then GRID_Y, each alone), and with none accepted the result is the source point
+ * (the session's unsnapped solve).  A refused anchor is not held for the next frame.
+ */
+function feasibleSnap(r: { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null }, ctx: PcbCtx, mm: Pt, mods: Mods | null | undefined, feasible: SnapFeasibility): { p: Pt; anchor: SnapAnchor | null; guide?: [Pt, Pt] | null } {
+  if (samePt(r.p, mm) || feasible(r.p)) return r;
+  if (r.anchor && S.snapItem === r.anchor) S.snapItem = null;
+  const m = mods || {};
+  const gridOn = !!(ctx.snapOn && ctx.snap) && !(m.ctrlKey || m.metaKey);
+  const trials: Pt[] = [];
+  if (gridOn) { const g = ctx.snap!(mm.slice()); trials.push([g[0], g[1]], [g[0], mm[1]], [mm[0], g[1]]); }
+  for (const q of trials) if (!samePt(q, r.p) && !samePt(q, mm) && feasible(q)) return { p: q, anchor: null, guide: null };
+  return { p: mm.slice(), anchor: null, guide: null };
+}
 /**
  * PCB_POINT_EDITOR's drag start: a clone of the item (unfilled) as persistent construction geometry,
  * AddConstructionItems( { clone }, aExtensionOnly = false, aIsPersistent = true ): a segment's whole line and its ends

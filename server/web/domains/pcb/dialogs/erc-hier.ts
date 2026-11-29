@@ -65,6 +65,8 @@ export function onOpenSheet(m: { docId?: string; sheetKey?: string }): boolean {
   const s = hereSheet(runSheets()); return !s || m.sheetKey === undefined || m.sheetKey === s.key;
 }
 
+/** The browser's run had no net map of the hierarchy: the bus entry member test (net_not_bus_member) was not made. */
+export let netMapMissing = false;
 /**
  * Run the ERC over every sheet instance.  `resolve` applies the project's exclusions to one sheet's list
  * (dialogs/erc.ts withExclusions).  Returns the open sheet's markers (already on the canvas).
@@ -123,6 +125,7 @@ export async function runHierErc(opts: { showAllErrors?: boolean; onPhase?: (msg
       };
     }
   } catch (e) { netName = undefined; netOfItem = undefined; }
+  netMapMissing = !netOfItem;
   const vopts = await variantSymbolOpts(list.map((inst) => (inst.docId === here && E.kdoc ? E.kdoc : inst.doc)));
   // TestSimModelIssues (when the test is enabled): every symbol's model created, with the libraries it names
   let simIssues: Map<string, Map<string, string>> | null = null;

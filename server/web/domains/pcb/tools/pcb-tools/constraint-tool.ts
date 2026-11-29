@@ -362,6 +362,20 @@ export function pointEditSolveFrame(live: LiveConstraintEdit, id: string, key: s
   else if (it.shape === "rect" || it.shape === "poly") reSolveShapeClustersHoldingEdited(board, [id]);
   live.flush();
 }
+/**
+ * PCB_POINT_EDITOR's installFeasibilityCallback: while a constraint drag session holds the edited anchor, a snap target
+ * is taken only where the session can put that anchor exactly (BOARD_CONSTRAINT_DRAG_SESSION::ResolveCandidates via
+ * IsExactFeasible).  None for a side or edge handle (an EDIT_LINE), whose point is not the anchor.
+ */
+export function pointEditSnapFeasibility(live: LiveConstraintEdit | null | undefined, key: string): ((pMm: Pt) => boolean) | null {
+  const drag = live && live.drag; if (!drag || /^[em]\d+$/.test(key)) return null;
+  return (pMm: Pt) => drag.isExactFeasible(iuOf(pMm));
+}
+/** EDIT_TOOL::doMoveSelection's feasibility callback (BOARD_CONSTRAINT_MOVE_SESSION::ResolveCandidates): the move can land with the cursor there. */
+export function moveSnapFeasibility(live: LiveConstraintEdit | null | undefined, start: Pt): ((pMm: Pt) => boolean) | null {
+  const mv = live && live.move; if (!mv) return null;
+  return (pMm: Pt) => mv.feasibleAt(iuOf([pMm[0] - start[0], pMm[1] - start[1]]));
+}
 /** SHAPE_GROUP_POINT_EDIT_BEHAVIOR's frame: the group writes its own shapes, their neighbours re-solve holding them. */
 export function groupEditSolveFrame(live: LiveConstraintEdit, shapeIds: string[]) {
   const board = live.begin(); reSolveShapeClustersHoldingEdited(board, constraintShapeIds(live.ctx, shapeIds)); live.flush(new Set(shapeIds));

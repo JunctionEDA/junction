@@ -49,6 +49,7 @@ export interface BoxSel { start: number[]; cur: number[]; startClient: number[];
   /** a schematic lasso after the button came up: clicks add points until a double click finishes it */ live?: boolean;
   /** a board lasso after its first drag: it stays open, taking corners by clicks, until a double-click closes it (SelectPolyArea) */ open?: boolean;
   /** a Ctrl press with m_CtrlClickHighlight: released without a drag it highlights the net under the press */ clickHighlight?: boolean;
+  /** the Footprint Editor's press on nothing with edit points picked: a click drops the picks only, a box drag clears the selection first */ pickDrop?: boolean;
   /** block anchor editing was offered this drag already (pcb-tools/block-drag.ts AreaPickStarts) */ blockAsked?: boolean;
   /** a press with a modifier: released without a drag it runs selectPoint with that mode (index.ts modifierClick) */ modClick?: { mode: "add" | "toggle" | "remove"; ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey?: boolean; clientX: number; clientY: number; button: number; pointerId: number; pointerType: string } } }
 
@@ -68,7 +69,7 @@ export interface OtherDocChanges { docId: string; changes: KChange[]; inverse: K
 /** A change commit's options (tools.ts commitChanges). */
 /** newSheet: the commit adds a sheet whose file joined the project (Draw Sheet / Import Sheet Copy). */
 /** others: what the same commit writes into other documents of the project, journalled with it in one transaction. */
-export interface CommitOpts { amend?: boolean; discard?: boolean; tentative?: boolean; newSheet?: boolean; others?: OtherDocChanges[] }
+export interface CommitOpts { amend?: boolean; discard?: boolean; tentative?: boolean; newSheet?: boolean; others?: OtherDocChanges[]; /** applied and sent with no undo step (a setting KiCad does not undo) */ noUndo?: boolean }
 
 /** An op of ours the server has not acknowledged yet (E.pendingOps, keyed by clientOpId). */
 /** `also`: an op_multi's parts on other documents, sent again with it on a replay. */

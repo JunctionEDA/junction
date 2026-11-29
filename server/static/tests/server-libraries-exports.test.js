@@ -266,6 +266,48 @@ test("rescue: FindRescues over the cache and the library table, the action texts
 });
 
 
+test("rescue: the legacy .lib writer (SCH_IO_KICAD_LEGACY_LIB_CACHE::Save) and LEGACY_RESCUER's case and cache candidates", () => {
+  const cache = RS.parseLegacyLibrary(CACHE_LIB, CACHE_DCM);
+  const r = RS.legacySymbolNode(cache.get("Device-R")), x = RS.legacySymbolNode(cache.get("Mine-X"));
+  const text = RS.legacyLibraryText([x, r]);
+  const lines = text.split("\n");
+  assert.deepStrictEqual(lines.slice(0, 7), ["EESchema-LIBRARY Version 2.4", "#encoding utf-8", "#", "# Device-R", "#", "DEF Device-R R 0 0 N Y 1 F N", 'F0 "R" 80 0 50 V V C CNN'], "by name, header first");
+  assert.ok(lines.includes('F4 "Resistor" 0 0 50 H I C CNN'), "the mandatory Description is field 4 and carries no name");
+  assert.ok(lines.includes('F5 "1%" 0 -200 50 H V L BIN "Tol"'), "a user field keeps its name");
+  assert.ok(lines.includes("$FPLIST") && lines.includes(" R_*"));
+  assert.ok(lines.includes("X ~ 1 0 150 50 D 50 50 1 1 P") && lines.includes("X ~{CLK} 2 0 -150 50 U 50 50 1 1 I IC"), "pins: number, place, length, orientation, sizes, type and shape");
+  assert.ok(lines.includes("S -40 -100 40 100 0 1 10 f"));
+  assert.ok(lines.some((l) => /^A 0 0 100 /.test(l)), "the arc around its centre");
+  assert.ok(lines.includes("DEF Mine-X U 0 40 Y Y 2 L N") && lines.includes("X A 1 -200 0 100 R 50 50 1 1 W N"), "units locked; an invisible pin");
+  assert.deepStrictEqual(lines.slice(-3), ["#", "#End Library", ""]);
+  // read back, the symbols are the same
+  const back = RS.parseLegacyLibrary(text);
+  for (const n of ["Device-R", "Mine-X"]) {
+    const a = RS.legacySymbolNode(back.get(n)), b = RS.legacySymbolNode(cache.get(n));
+    const shapes = (s) => K.kids(s, "symbol").map((u) => [u[1], u.slice(2).map((it) => K.serialize(it)).sort()]);
+    assert.deepStrictEqual(shapes(a), shapes(b), n + " draws the same");
+  }
+  // LEGACY_RESCUER: a symbol named in another case is renamed; a cached symbol whose library differs is rescued
+  const libSyms = RS.parseLegacyLibrary(CACHE_LIB.replace(/Device-R/g, "device-r"));
+  const libs = [{ name: "mylib", cache: false, symbols: libSyms }, { name: "proj-cache", cache: true, symbols: cache }];
+  const sym = (id) => ({ docId: "d", id, libId: id, unit: 1, bodyStyle: 1, node: K.parse(`(symbol (lib_id "${id}") (property "Reference" "U1") (property "Value" "v"))`) });
+  let c = RS.findLegacyRescues([sym("DEVICE-R"), sym("Gone"), sym("Mine-X")], libs);
+  assert.deepStrictEqual(c.map((k) => [k.kind, k.requestedId, k.newId]), [["case", "DEVICE-R", "device-r"], ["cache", "DEVICE-R", "DEVICE-R"], ["cache", "Gone", "Gone"]]);
+  assert.deepStrictEqual(c.map(RS.legacyActionDescription), ["Rename DEVICE-R to device-r", "Cannot rescue symbol DEVICE-R which is not available in any library or the cache.", "Cannot rescue symbol Gone which is not available in any library or the cache."]);
+  const n = RS.legacyRescuedSymbol(c[0]);
+  assert.strictEqual(n[1], "device-r"); assert.strictEqual(RS.legacyRescuedSymbol(c[2]), null);
+  // the cache's Mine-X is also in mylib with the same pins: nothing to rescue for it
+  assert.ok(!c.some((k) => k.requestedId === "Mine-X"));
+  libs[0].symbols.delete("Mine-X");
+  c = RS.findLegacyRescues([sym("Mine-X")], libs);
+  assert.deepStrictEqual(c.map((k) => [k.kind, k.requestedId, RS.legacyActionDescription(k)]), [["cache", "Mine-X", "Rescue symbol Mine-X found only in cache library to Mine-X."]]);
+  assert.deepStrictEqual(RS.legacyLibNamesWithRescue(["a", "proj-rescue", "b"], "proj-rescue"), ["proj-rescue", "a", "b"]);
+  assert.strictEqual(RS.legacyLibPath("power", "", ["libs"], (p) => p === "libs/power.lib"), "libs/power.lib");
+  assert.strictEqual(RS.legacyLibPath("power", "", [], () => false), null);
+  const dlg = src("editor", "rescue-symbols.ts");
+  assert.ok(!/Run Remap Legacy Library Symbols first/.test(dlg) && /rescueLegacyProject\(symbols, rows\)/.test(dlg));
+});
+
 // ---------------------------------------------------------------- STEP / GLB / … export
 const KJ = load("editor", "kicad-jobs-logic.ts");
 test("3D export: DIALOG_EXPORT_STEP's formats, file extensions and kicad-cli options", () => {
@@ -543,6 +585,24 @@ test("Migrate 3D Models: missing WRL references, the STEP catalog, ranking, Shor
   assert.ok(/\(rotate \(xyz 0 0 90\)\)/.test(K.serialize(out.modified.get("R1"))), "the transform is kept");
   assert.ok(items[0].node.some((c) => Array.isArray(c) && c[0] === "model" && /\.wrl$/.test(c[1])), "the board's nodes are not touched");
   assert.ok(/action\("migrate3DModels", "Migrate 3D Models\.\.\."/.test(src("editor", "pcbdialogs", "index.ts")));
+});
+
+test("Migrate 3D Models on board load: AutoMigrateByFilename's plan, offered on the info bar instead of applied (pcb_edit_frame.cpp)", () => {
+  const MG = load("editor", "pcbdialogs", "migrate-3d-models-logic.ts");
+  const catalog = MG.buildCatalog({ projectFiles: ["3d/gone_part.step"], kicadModels: ["Resistor_SMD:R_0603_1608Metric"], extraDirs: [] });
+  const plan = MG.autoMigrationPlan(["${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl", "${KIPRJMOD}/3d/Gone-Part.wrl", "/opt/x/Unknown.wrl"], catalog);
+  // FindMatchFor: the same stem only (no edit-distance guesses), ShortenPath'd to the aliases
+  assert.deepStrictEqual([...plan.replacements.entries()], [["${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl", "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"],
+    ["${KIPRJMOD}/3d/Gone-Part.wrl", "${KIPRJMOD}/3d/gone_part.step"]]);
+  assert.strictEqual(plan.unresolved, 1);
+  const ui = src("editor", "pcbdialogs", "migrate-3d-models.ts"), doc = src("editor", "doc.ts");
+  // the info bar carries the rewrite as a link; the commit is KiCad's, made only from that link
+  assert.ok(/export async function offerWrlMigrationOnLoad/.test(ui));
+  assert.ok(/text: "Replace", run: \(\) => \{[\s\S]*ctx\.commit\(changes, "Auto-migrate 3D Model References"\)/.test(ui), "the commit sits inside the link");
+  assert.strictEqual((ui.match(/Auto-migrate 3D Model References/g) || []).length, 2, "no other commit path (the doc comment and the link)");
+  assert.ok(/WRL 3D model could not be matched to equivalent STEP model\./.test(ui) && /WRL 3D models could not be matched to equivalent STEP models\./.test(ui));
+  assert.ok(/text: "Show options", run: \(\) => \{ void migrate3DModels\(ctx\)/.test(ui));
+  assert.ok(/doc\.docType === "kicad_pcb"[^\n]*offerWrlMigrationOnLoad\(toolCtx\(\)\)/.test(doc), "offered when a board opens");
 });
 
 module.exports = { test, load, src, K, sch, _ };

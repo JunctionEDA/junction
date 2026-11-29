@@ -13,6 +13,7 @@ import { box, grid, h, iconButton, listDialog, messageBox, openDialog, type Grid
 import { modelPreview, pick3DModel, whenGone, type PreviewApi } from "./model3d";
 import { previewBoardText } from "../../library/model3d";
 import { docFiles } from "../../dialogs/browse-cells";
+import { toast } from "../util";
 import * as L from "./migrate-3d-models-logic";
 
 const EXTRA_DIRS = "kicad.common.extra3DSearchDirs";   // COMMON_SETTINGS::m_Extra3DSearchDirs
@@ -163,4 +164,41 @@ export async function migrate3DModels(ctx: ToolCtx): Promise<void> {
     },
     cancel() { return true; } });
   if (!api) return;
+}
+
+const unresolvedMessage = (n: number): string => (n > 1 ? `${n} WRL 3D models could not be matched to equivalent STEP models.` : "WRL 3D model could not be matched to equivalent STEP model.");
+/** The load notice's "Show options" (PCB_EDIT_FRAME::OpenProjectFiles): the dialog. */
+const showUnresolved = (ctx: ToolCtx, n: number): void => { toast(unresolvedMessage(n), 10000, { text: "Show options", run: () => { void migrate3DModels(ctx); } }); };
+
+/**
+ * PCB_EDIT_FRAME::OpenProjectFiles after a board is read: AutoMigrateByFilename, then the load notice for the WRL
+ * references nothing matched.  KiCad rewrites the uniquely matched references silently; here the info bar offers that
+ * rewrite ("Replace", one "Auto-migrate 3D Model References" commit) and the document is not touched until it is taken.
+ */
+export async function offerWrlMigrationOnLoad(ctx: ToolCtx): Promise<void> {
+  const doc = E.kdoc as KDoc | null;
+  if (!doc || doc.type !== "pcb") return;
+  const env = (): L.ResolveEnv => ({ projectFiles: projectFiles(), boardEmbedded: boardEmbedded(doc) });
+  if (!L.collectMissingWrlModels(doc.items.values(), env()).size) return;
+  const models = await kicadModels();
+  if (E.kdoc !== doc) return;   // another document opened meanwhile
+  const plan = (): { replacements: Map<string, string>; unresolved: number } => {
+    const e = env(), missing = [...L.collectMissingWrlModels(doc.items.values(), e).keys()];
+    return L.autoMigrationPlan(missing, L.buildCatalog({ projectFiles: e.projectFiles, kicadModels: models, extraDirs: [] }));
+  };
+  const first = plan();
+  if (!first.replacements.size) { if (first.unresolved) showUnresolved(ctx, first.unresolved); return; }
+  const n = first.replacements.size;
+  const msg = `${n > 1 ? `${n} WRL 3D models have` : "A WRL 3D model has"} an equivalent STEP model.` + (first.unresolved ? `  ${unresolvedMessage(first.unresolved)}` : "");
+  toast(msg, 10000, { text: "Replace", run: () => {
+    if (E.kdoc !== doc) return;
+    const now = plan();   // the board as it is when the link is taken
+    if (now.replacements.size) {
+      const { modified } = L.applyReplacements(doc.items.values(), now.replacements, (nd) => KiCadCanvas.parse(KiCadCanvas.serialize(nd)) as SNode);
+      const changes: KChange[] = [];
+      for (const [id, node] of modified) { const it = doc.items.get(id); if (it) changes.push(KiCadCanvas.replaceChange(doc, { ...it, node })); }
+      if (changes.length) ctx.commit(changes, "Auto-migrate 3D Model References");
+    }
+    if (now.unresolved) showUnresolved(ctx, now.unresolved);
+  } });
 }
