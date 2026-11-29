@@ -9491,7 +9491,7 @@ def _replan_neighbours(self, nets: list, layers=None, keep_rules: bool = True, t
 
 def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, order: list | None = None, ring: float = 0.5, claim: bool = True, time_s: float = 30,
                 layers: list | None = None, keep_rules: bool = True, max_vias: int | None = 2, follow_s: float = 180, refan: str | None = None,
-                draw: dict | None = None, neighbours: bool = False, supply_reach: float = 0.3, clear: bool = True, judge: str = "open", strict: bool = True, log=None) -> dict:
+                draw: dict | None = None, neighbours: bool = False, supply_reach: float = 0.3, clear: bool = True, judge: str = "open", strict: bool = True, via_mm: float = 3.0, log=None) -> dict:
     """Lay connections along paths you wrote, keep-best: the way the routing AI crosses under a crowded chip on an
     inner or the back layer (Ember's ENC_A under U9 on B.Cu, FAULT_IN and TEMP_ALERT round its corners on In1 / In2).
 
@@ -9536,7 +9536,8 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
     strict=False lets the router leave a path where it must (a corridor as a hint: the copper in it still comes up first).
 
     judge="copper" keeps a try for less copper instead of fewer open: nothing opened, no rules error added, and fewer
-    vias on the board (or as many and shorter track): a long or via-heavy net re-laid along a path you wrote or read
+    copper on the board, each via counted as \`via_mm\` mm of track (3 by default; fewer vias bought with much longer
+    track is not less): a long or via-heavy net re-laid along a path you wrote or read
     from a board you trust (board.shorten does it net by net)."""
     import time as _t
     t0 = _t.time()
@@ -9650,7 +9651,8 @@ def _cross_path(self, paths: dict | None = None, escapes: dict | None = None, or
         if judge == "copper":      # a re-lay for less copper: nothing opened, no error added, fewer vias or as many and shorter
             inf = self.info()
             cu1 = (int(inf.get("signal_and_supply_vias") or 0), float(inf.get("track_length_mm") or 0))
-            tr.keep = now[0] <= start[0] and now[1] <= start[1] and (cu1[0] < cu0[0] or (cu1[0] == cu0[0] and cu1[1] < cu0[1] - 0.5))
+            # a via counts as via_mm of track: fewer vias bought with much longer track is not less copper
+            tr.keep = now[0] <= start[0] and now[1] <= start[1] and cu1[1] + via_mm * cu1[0] < cu0[1] + via_mm * cu0[0] - 0.5
             res["copper"] = {"vias": f"{cu0[0]} -> {cu1[0]}", "mm": f"{cu0[1]:.1f} -> {cu1[1]:.1f}"}
         else:
             tr.keep = now[0] < start[0] or (now[0] == start[0] and now[1] < start[1])
@@ -9778,6 +9780,10 @@ def _cross_grow(self, draw: dict, source: dict | None = None, grow: int = 3, log
         if as_paths and source is None:      # a short net's straight corridor, for each net the try opened
             src.update({k: v for k, v in _straight_paths(self, [n for n in (r.get("opened") or []) if n not in unit]).items()})
         more = [n for n in (r.get("opened") or []) if n in src and n not in unit]
+        if not more and kw.get("judge") == "copper" and not r.get("opened"):
+            # nothing opened but the copper is no better: the nets the try took up came back longer or with more
+            # vias, so they join the unit as the source lays them
+            more = [n for n in (r.get("moved") or []) if n in src and n not in unit and not _kept_net(n)]
         if not more:
             return r
         say(f"unit grows by {', '.join(more)}")
