@@ -3,6 +3,7 @@
  "boards": {
   "ledify": {"repo": "https://github.com/notaroomba/ledify", "board": "pcb/ledify.kicad_pcb"},
   "cyberboard": {"repo": "https://github.com/notaroomba/cyberboard", "board": "hardware/Cyberboard.kicad_pcb"},
-  "ember": {"repo": "https://github.com/notaroomba/ember", "board": "hardware/board/ember.kicad_pcb"}
+  "ember": {"repo": "https://github.com/notaroomba/ember", "board": "hardware/board/ember.kicad_pcb"},
+  "frost": {"repo": "https://github.com/notaroomba/frost", "board": "hardware/board/frost.kicad_pcb"}
  }
 }

@@ -405,6 +405,17 @@ class WrittenPaths(Boards):
         self.assertEqual(craft._path_lists([[0, 0, "F.Cu"], [1, 0, "F.Cu"]]), [[[0, 0, "F.Cu"], [1, 0, "F.Cu"]]])
         self.assertEqual(len(craft._path_lists(list(runs.values()))), 3)
 
+    def test_runs_keep_each_tracks_width_and_join_overlapping_ends(self):
+        seg = lambda a, c, w: {"kind": "segment", "net": "S", "layer": "F.Cu", "pts": [a, c], "width": w}      # noqa: E731
+        # a 0.1 mm neck between two 0.2 mm tracks, and a last track that starts 0.05 mm off the neck's end (copper overlaps)
+        items = [seg((0, 0), (1, 0), 0.2), seg((1, 0), (2, 0), 0.1), seg((2, 0), (3, 0), 0.2), seg((3.05, 0), (5, 0), 0.2)]
+        pads = [("A.1", 0, 0, ["F.Cu"], 0.3), ("B.1", 5, 0, ["F.Cu"], 0.3)]
+        runs = craft._run_paths(pads, items, ["F.Cu", "B.Cu"], widths=True)
+        self.assertEqual(len(runs), 1, "the overlapping ends join")
+        pts = runs[0][2]
+        self.assertEqual([q[3] if len(q) > 3 else None for q in pts][:3], [0.2, 0.1, 0.2], pts)
+        self.assertEqual(pts[-2][3], 0.2, "the last track, into the pad, keeps its width")
+
     def test_paths_of_a_routed_net_lay_it_again_in_place(self):
         b = self.wall_board()
         b.unroute("W", keep=())
