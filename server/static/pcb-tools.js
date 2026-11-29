@@ -32590,7 +32590,7 @@ ${xref}
       if (/KICAD_COLLAB_3DMODELS/.test(path)) {
         const hit = VENDOR_FIELDS.map(([f5, v]) => [v, fieldOf2(node, f5)]).find(([, id]) => id);
         if (!hit) continue;
-        out.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=5` });
+        out.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=6` });
       } else out.push({ ...ref, source: "kicad", url: kicadModelUrl(m[1], m[2]) });
     }
     if (!named && guess) {
@@ -32627,7 +32627,7 @@ ${xref}
     if (!lcsc) return null;
     const url = `/api/parts/model.step?vendor=lcsc&id=${encodeURIComponent(lcsc)}`;
     if (/\.(?:step|stp)$/i.test(path)) return { ...ref, source: "vendor", url };
-    return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=5&placed=1" };
+    return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=6&placed=1" };
   }
   function guessedModel(node) {
     const m = /^([^:\/\\${}]+):([^:\/\\]+)$/.exec(String(node[1] ?? ""));

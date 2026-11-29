@@ -4616,6 +4616,11 @@ def _review(self, level: str | None = None, rule: str | None = None, limit: int 
         rows.append(f"{f['level']} {f['rule']}: {f['message']}" + (f" [{'; '.join(f['items'])}]" if f.get("items") else ""))
     out = {"check": r.get("check"), "errors": r.get("errors", 0), "warnings": r.get("warnings", 0), "notes": r.get("notes", 0),
            "passed": r.get("passed", []), "findings": rows, "manual": r.get("manual", [])}
+    # the findings that say the board will not work, apart from the ones about how it reads
+    out["critical"] = [f["rule"] for f in r.get("findings", []) if f.get("severity") == "critical"]
+    if r.get("datasheets"):
+        out["datasheets"] = r["datasheets"]
+        out["datasheet_checks"] = r.get("datasheet_checks", [])
     self.project.note(f"{getattr(self, 'path', 'document')}: review {out['errors']} errors, {out['warnings']} warnings, {len(out['passed'])} of {r.get('rules', 0)} rules clean")
     return out
 

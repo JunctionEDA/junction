@@ -59635,7 +59635,7 @@ ${xref}
           if (/KICAD_COLLAB_3DMODELS/.test(path2)) {
             const hit5 = VENDOR_FIELDS3.map(([f52, v]) => [v, fieldOf22(node2, f52)]).find(([, id]) => id);
             if (!hit5) continue;
-            out2.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit5[0]}&id=${encodeURIComponent(hit5[1])}&fit=5` });
+            out2.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit5[0]}&id=${encodeURIComponent(hit5[1])}&fit=6` });
           } else out2.push({ ...ref, source: "kicad", url: kicadModelUrl2(m[1], m[2]) });
         }
         if (!named && guess) {
@@ -59672,7 +59672,7 @@ ${xref}
         if (!lcsc) return null;
         const url = `/api/parts/model.step?vendor=lcsc&id=${encodeURIComponent(lcsc)}`;
         if (/\.(?:step|stp)$/i.test(path2)) return { ...ref, source: "vendor", url };
-        return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=5&placed=1" };
+        return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=6&placed=1" };
       }
       function guessedModel2(node2) {
         const m = /^([^:\/\\${}]+):([^:\/\\]+)$/.exec(String(node2[1] ?? ""));
@@ -141638,7 +141638,7 @@ function footprintModels(node2, guess = true, boardFiles2 = null) {
     if (/KICAD_COLLAB_3DMODELS/.test(path2)) {
       const hit5 = VENDOR_FIELDS.map(([f5, v]) => [v, fieldOf2(node2, f5)]).find(([, id]) => id);
       if (!hit5) continue;
-      out2.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit5[0]}&id=${encodeURIComponent(hit5[1])}&fit=5` });
+      out2.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit5[0]}&id=${encodeURIComponent(hit5[1])}&fit=6` });
     } else out2.push({ ...ref, source: "kicad", url: kicadModelUrl(m[1], m[2]) });
   }
   if (!named && guess) {
@@ -141674,7 +141674,7 @@ function foreignModel(node2, path2, ref) {
   if (!lcsc) return null;
   const url = `/api/parts/model.step?vendor=lcsc&id=${encodeURIComponent(lcsc)}`;
   if (/\.(?:step|stp)$/i.test(path2)) return { ...ref, source: "vendor", url };
-  return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=5&placed=1" };
+  return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=6&placed=1" };
 }
 function guessedModel(node2) {
   const m = /^([^:\/\\${}]+):([^:\/\\]+)$/.exec(String(node2[1] ?? ""));
@@ -173244,14 +173244,14 @@ function badgeText(kind, count2, ran, overflowed = false) {
   if (count2 === 0 && kind === "exclusion") return "";
   return overflowed ? `${count2}+` : String(count2);
 }
-function overflowedTabs(markers, tabOf, limit, severityOf2, show6) {
+function overflowedTabs(markers, tabOf, limit, severityOf3, show6) {
   const per = /* @__PURE__ */ new Map();
   for (const m of markers) per.set(m.code, (per.get(m.code) || 0) + 1);
   const tabs = [false, false, false];
   let errors = false, warnings = false;
   for (const [code, n2] of per) {
     if (n2 < limit(code)) continue;
-    const sev = severityOf2(code);
+    const sev = severityOf3(code);
     if (sev === "error") errors = true;
     else if (sev === "warning") warnings = true;
     if (show6.warnings && sev === "warning" || show6.errors && sev === "error") tabs[tabOf(code)] = true;
@@ -174393,7 +174393,7 @@ function openDrc(ctx) {
       const row3 = h2("div", { class: "it" + (m === keep ? " sel" : ""), "data-code": m.code, "data-i": String(i) }, h2("span", { class: "pd-sev " + (m.excluded ? "exclusion" : m.severity) }), h2(
         "div",
         null,
-        h2("div", null, rowText(m, severityOf(m.code))),
+        h2("div", null, rowText(m, severityOf2(m.code))),
         ...subs2,
         m.excluded && m.comment ? h2("div", { class: "sub", "data-k": "comment" }, m.comment) : null
       ));
@@ -174419,7 +174419,7 @@ function openDrc(ctx) {
       });
       lists[3].append(row3);
     }
-    const ov = overflowedTabs(last.markers, (code) => UNCONNECTED.has(code) ? 1 : PARITY.has(code) ? 2 : 0, limitOf, severityOf, prefs2);
+    const ov = overflowedTabs(last.markers, (code) => UNCONNECTED.has(code) ? 1 : PARITY.has(code) ? 2 : 0, limitOf, severityOf2, prefs2);
     if (book) tabTitles({ ran: last.ran, parityRan: last.parityRan, counts, overflow: ov.tabs, ignored: ignored.length }).forEach((t, i) => book.setLabel(i, t));
     const inBadges = (m) => last.parityRan || !PARITY.has(m.code);
     const nErr = last.markers.filter((m) => inBadges(m) && !m.excluded && m.severity === "error").length, nWarn = last.markers.filter((m) => inBadges(m) && !m.excluded && m.severity === "warning").length;
@@ -174432,7 +174432,7 @@ function openDrc(ctx) {
     show6();
   };
   const listName = (code) => {
-    const s2 = severityOf(code);
+    const s2 = severityOf2(code);
     return s2 === "error" ? "errors" : s2 === "warning" ? "warnings" : "appropriate";
   };
   const exclude = (m, comment) => {
@@ -174489,7 +174489,7 @@ function openDrc(ctx) {
     if (P5.applySelection) P5.applySelection(ctx, ids.filter((id) => doc2.items.has(id)));
   };
   const rowMenu = (m, x, y) => {
-    const ln = listName(m.code), et = errorText(m.code), sev = severityOf(m.code), rule2 = XA().violatingRuleName(m);
+    const ln = listName(m.code), et = errorText(m.code), sev = severityOf2(m.code), rule2 = XA().violatingRuleName(m);
     const entries = m.excluded ? [
       { label: "Remove exclusion for this violation", tip: `It will be placed back in the ${ln} list`, run: () => unexclude(m) },
       { label: "Edit exclusion comment...", run: () => textEntryBox("Exclusion Comment", "", m.comment || "", true, (t) => exclude(m, t)) }
@@ -174524,7 +174524,7 @@ function openDrc(ctx) {
     openPopupMenu(x, y, entries);
   };
   const ignoredMenu = (code, x, y) => {
-    const cur2 = severityOf(code);
+    const cur2 = severityOf2(code);
     openPopupMenu(x, y, [["error", "Error"], ["warning", "Warning"], ["ignore", "Ignore"]].map(([v, label]) => ({ label, check: true, checked: cur2 === v, run: () => {
       if (cur2 !== v) {
         storeSeverity(ctx, code, v);
@@ -174570,7 +174570,7 @@ function openDrc(ctx) {
     const t0 = Date.now();
     last.markers = [];
     show6();
-    last.ignored = DRC_ITEMS_WITH_SEVERITIES.filter((i) => i[1] && severityOf(i[1]) === "ignore").map((i) => i[1]);
+    last.ignored = DRC_ITEMS_WITH_SEVERITIES.filter((i) => i[1] && severityOf2(i[1]) === "ignore").map((i) => i[1]);
     cancelled = false;
     running4 = true;
     abort = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -174638,7 +174638,7 @@ function openDrc(ctx) {
         markers = markers.filter((m) => sevOverride[m.code] !== "ignore");
         const applied = XA().applyExclusions(doc2, markers, exclusions());
         const ix = uuidIndex(doc2), st = XA().resolveStaleExclusions(doc2, applied, exclusions(), (u) => ix.get(u) || null);
-        for (const m of st.added) applied.push({ ...m, severity: severityOf(m.code), text: drcItemTitle(m.code) });
+        for (const m of st.added) applied.push({ ...m, severity: severityOf2(m.code), text: drcItemTitle(m.code) });
         if (st.changed) storeExclusions(ctx, st.entries);
         last.markers = applied;
         last.ran = true;
@@ -174677,11 +174677,11 @@ function openDrc(ctx) {
       date: isoNow2(),
       file: String(E.kdoc.fileName || "board.kicad_pcb").split("/").pop() || "",
       kicadVersion: KICAD_BASE_VERSION,
-      severityOf,
+      severityOf: severityOf2,
       items: (m) => itemsOf(m),
       ruleDesc: rule2,
       layerName: (l) => PT7().boardLayerName(doc2, l),
-      ignored: DRC_ITEMS_WITH_SEVERITIES.filter((i) => i[1] && severityOf(i[1]) === "ignore").map((i) => [i[0], i[1]])
+      ignored: DRC_ITEMS_WITH_SEVERITIES.filter((i) => i[1] && severityOf2(i[1]) === "ignore").map((i) => [i[0], i[1]])
     };
     const name = json2 ? "DRC.json" : "DRC.rpt";
     if (json2) download2(name, drcJsonReport(input), "application/json;charset=utf-8");
@@ -174887,7 +174887,7 @@ function pickBoardMarker(drawn) {
   if (src && live2) live2.selectMarker(src);
   else if (showMarkers && live2) showMarkers();
 }
-var PT7, settings2, board2, UNCONNECTED, PARITY, last, prefs2, libraryParitySkipped, XA, sessionExclusions, exclusions, DS2, sevOverride, severityOf, errorText, OPT_KEY, opts, saveOpts, live2, showMarkers;
+var PT7, settings2, board2, UNCONNECTED, PARITY, last, prefs2, libraryParitySkipped, XA, sessionExclusions, exclusions, DS2, sevOverride, severityOf2, errorText, OPT_KEY, opts, saveOpts, live2, showMarkers;
 var init_inspect = __esm({
   "web/domains/pcb/editor/pcbdialogs/inspect.ts"() {
     "use strict";
@@ -174926,7 +174926,7 @@ var init_inspect = __esm({
     exclusions = () => sessionExclusions || XA().projectExclusions(E.proSettings || null);
     DS2 = ["board", "design_settings"];
     sevOverride = {};
-    severityOf = (code) => sevOverride[code] || settings2().severities[code] || (DRC_ITEMS.find((i) => i[1] === code) || ["", "", "error"])[2];
+    severityOf2 = (code) => sevOverride[code] || settings2().severities[code] || (DRC_ITEMS.find((i) => i[1] === code) || ["", "", "error"])[2];
     errorText = (code) => drcItemTitle(code);
     OPT_KEY = "kc.drc.options";
     opts = (() => {
@@ -252641,7 +252641,20 @@ function reviewCircuit(c) {
       if (ma > 20.5) bright.push(`${p.ref} with ${res.part.ref} ${res.part.value} on ${v} V: about ${Math.round(ma)} mA; an indicator LED is rated 20 mA and is bright at 1 to 5 mA (${fmtR((v - vf) / 5e-3)} gives 5 mA)`);
       else if (icDrive && ma > 8.5) bright.push(`${p.ref} with ${res.part.ref} ${res.part.value} on ${v} V: about ${Math.round(ma)} mA through an IC pin; many microcontroller pins give 4 to 8 mA (${fmtR((v - vf) / 4e-3)} gives 4 mA)`);
     }
-    if (bare4.length) add2("led.current", "error", "These LEDs sit straight across a supply with no resistor to limit the current. Add a series resistor, R = (V - Vf) / I.", bare4);
+    for (const p of live3) {
+      if (!(/^(D|LED)\d/i.test(p.ref) && /led/i.test(p.lib + " " + p.value)) || p.pins.length < 3 || p.pins.length > 6 || /WS28|SK68|APA10|neopixel|DIN|DOUT/i.test(p.lib + " " + p.value + " " + p.pins.map((q6) => q6.name).join(" "))) continue;
+      const ends = p.pins.map((q6) => ({ pin: q6, net: pinNet(q6) })).filter((e) => e.net);
+      const common2 = ends.filter((e) => supplyNets2.has(e.net) || isGround3(e.net));
+      if (common2.length !== 1) continue;
+      for (const e of ends) {
+        if (e === common2[0] || e.net === common2[0].net) continue;
+        if (across(e.net, isR2).length) continue;
+        const on2 = (netPins.get(e.net) || []).filter((q6) => q6.ref !== p.ref).map((q6) => ({ q: q6, o: byRef2.get(q6.ref) })).filter((x) => x.o && isIc(x.o));
+        if (!on2.length || on2.some((x) => /led|driver|sink|cc|pwm|charg|stat|pmic/i.test(x.o.lib + " " + x.o.value))) continue;
+        bare4.push(`${p.ref} ${p.value} pin ${e.pin.number} (${e.pin.name || "colour"}) goes straight to ${on2[0].q.ref}.${on2[0].q.name || on2[0].q.number} on ${e.net}, with ${common2[0].net} on its common pin and no resistor between`);
+      }
+    }
+    if (bare4.length) add2("led.current", "error", "These LEDs sit straight across a supply, or between a supply and a pin that drives them, with no resistor to limit the current. Add a series resistor per LED, R = (V - Vf) / I.", bare4);
     if (bright.length) add2("led.current", "warning", "These LED currents are higher than the LED or the pin driving it should carry.", bright);
   }
   {
@@ -253318,8 +253331,8 @@ async function reviewSchematic(doc2, path2) {
     if (unrated.length) add2("power.ratings", "warning", "No text on the sheet states the voltage range and current of these supplies. Write it with sch.supply(name, volts=(min, typ, max), amps=(min, typ, max)).", unrated);
   }
   {
-    const auto = nets2.filter((n2) => !n2.named && !supplyNets2.has(n2.name) && (n2.pins.length >= 3 || new Set(n2.pins.map((p) => p.ref).filter((r) => {
-      const q6 = byRef2.get(r);
+    const auto = nets2.filter((n2) => !n2.named && !supplyNets2.has(n2.name) && (n2.pins.length >= 3 || new Set(n2.pins.map((p) => p.ref).filter((r5) => {
+      const q6 = byRef2.get(r5);
       return q6 && isIc(q6);
     })).size >= 2 || n2.pins.some((p) => /^(~?\{?N?RST|~?\{?RESET|EN|SDA|SCL|SCK|MOSI|MISO|TX|RX|SWDIO|SWCLK|D[+-]|DP|DM)/i.test(p.name) && byRef2.get(p.ref) && isIc(byRef2.get(p.ref)))));
     if (auto.length) add2("nets.named", "warning", "These nets have no name of their own (KiCad calls them after a pin). Name every net that joins ICs, has three or more pins, or carries a reset, enable, clock or bus signal: put a label on its wire.", auto.map((n2) => `${n2.name}: ${n2.pins.slice(0, 4).map((p) => `${p.ref}.${p.number}`).join(", ")}`));
@@ -253431,7 +253444,7 @@ async function reviewSchematic(doc2, path2) {
     if (real.length > 8 && !sections.length) add2("blocks.labelled", "warning", `${real.length} parts and no labelled block. Group the sheet into functional blocks, each with a title (sch.build(groups=...) or sch.section(title, refs)).`);
     if (sections.length) {
       const inside3 = new Set(sections.flatMap((x) => x.parts));
-      const loose = real.map((p) => p.ref).filter((r) => !inside3.has(r) && !/^(FID|H|MH|LOGO|NT)\d/i.test(r));
+      const loose = real.map((p) => p.ref).filter((r5) => !inside3.has(r5) && !/^(FID|H|MH|LOGO|NT)\d/i.test(r5));
       if (loose.length) add2("blocks.labelled", "warning", "These parts belong to no labelled block.", loose.sort(refSort));
       const untitled = sections.filter((x) => !x.title).length;
       if (untitled) add2("blocks.labelled", "warning", `${untitled} framed block${untitled > 1 ? "s have" : " has"} no title.`);
@@ -253490,10 +253503,10 @@ async function reviewSchematic(doc2, path2) {
           else if (rated < 2 * work2 - 1e-9) under.push(`${p.ref} ${p.value} is rated ${rated} V on ${isGround2(a) ? b : a} (${work2} V): use ${Math.ceil(2 * work2)} V or more`);
         }
       } else if (/^R\d/i.test(p.ref)) {
-        const r = ohms(p.value);
+        const r5 = ohms(p.value);
         const v = va !== null && vb !== null ? Math.abs(va - vb) : null;
-        if (r === null || !r || v === null || !v) continue;
-        const w = v * v / r, max = wattsOf(p.fields);
+        if (r5 === null || !r5 || v === null || !v) continue;
+        const w = v * v / r5, max = wattsOf(p.fields);
         if (max === null) continue;
         if (w > max) hot.push(`${p.ref} ${p.value} across ${a} and ${b} dissipates ${r26(w * 1e3)} mW; its package is good for ${r26(max * 1e3)} mW`);
         else if (w > max / 2) warm.push(`${p.ref} ${p.value} across ${a} and ${b} dissipates ${r26(w * 1e3)} mW of ${r26(max * 1e3)} mW`);
@@ -253557,8 +253570,8 @@ async function reviewSchematic(doc2, path2) {
     const swapped = [], bare4 = [], open4 = [], floating = [];
     const pulled = (net, hops = 0) => (netPins.get(net) || []).some((q6) => {
       if (!/^(R|RN|D|LED)\d/i.test(q6.ref)) return false;
-      const r = byRef2.get(q6.ref);
-      return r && r.pins.some((z2) => {
+      const r5 = byRef2.get(q6.ref);
+      return r5 && r5.pins.some((z2) => {
         if (z2 === q6) return false;
         const far = pinNet(z2);
         return !!far && far !== net && (supplyNets2.has(far) ? !isGround2(far) && (hops > 0 || /^(R|RN)\d/i.test(q6.ref)) : hops < 1 && pulled(far, hops + 1));
@@ -253634,7 +253647,19 @@ async function reviewSchematic(doc2, path2) {
   } catch (err) {
     add2("erc", "note", `The circuit checks could not run: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return report2("schematic review", path2, SCH_RULES.concat(CIRCUIT_RULES), out2, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  const r = report2("schematic review", path2, SCH_RULES.concat(CIRCUIT_RULES), out2, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  r.datasheets = parts.filter((p) => !p.dnp && isIc(p)).sort((a, b) => refSort(a.ref, b.ref)).slice(0, 60).map((p) => {
+    const f5 = p.fields || {};
+    const link = field2(f5, /^datasheet$/i);
+    const supplies = p.pins.filter((q6) => q6.type === "power_in" || q6.type === "power_out").map((q6) => {
+      const n2 = pinNet(q6);
+      const v = n2 && supplyNets2.has(n2) ? railV(n2) : null;
+      return `${q6.number} ${q6.name || "?"}: ${n2 || "not connected"}${v !== null && n2 && !isGround2(n2) ? ` (${v} V)` : ""}`;
+    });
+    return { ref: p.ref, value: p.value, mpn: field2(f5, MPN) || void 0, datasheet: /^https?:/i.test(link) ? link : void 0, supplies: supplies.slice(0, 24) };
+  });
+  r.datasheet_checks = DATASHEET_CHECKS;
+  return r;
 }
 var PCB_RULES = [
   { id: "bypass.near", what: "Small bypass capacitors sit right next to the power and ground leads of their IC" },
@@ -253865,10 +253890,24 @@ async function reviewBoard(doc2, path2) {
   r.source += " " + PHYSICS_SOURCE + " " + CRAFT_SOURCE;
   return r;
 }
+var DATASHEET_CHECKS = [
+  "Every supply pin's net is inside the recommended operating range, and no pin sees more than its absolute maximum (inputs driven from a higher rail included).",
+  "The pin numbers and names of the symbol match the pinout of the package that is on the board.",
+  "The typical application circuit's required parts are all there with the stated values: bypass and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
+  "Strap, mode, enable, reset and address pins are tied the way the wanted mode needs; none that must not float is left open.",
+  "Each output's load is within what the pin or regulator can supply, and each input's level is within its high and low thresholds.",
+  "Polarity and sense: active-low against active-high, open-drain against push-pull, a diode's or a MOSFET's direction, a TVS's working voltage and whether it is one-way."
+];
+var POLISH = /^(power\.(symbols|direction|names|ratings)|nets\.(named|naming)|labels\.|wires\.|buses$|blocks\.|title$|space$|symbols\.logical|values$|test\.|fail\.safe|bom$|silk\.|fiducials$|size$|tracks\.(corners|minimum)|passives\.sizes|bypass\.order|cluster\.inside)/;
+function severityOf(rule2, level) {
+  if (level === "note") return "note";
+  return level === "error" && !POLISH.test(rule2) ? "critical" : "warning";
+}
 function report2(check4, path2, rules, findings, manual) {
   const order = { error: 0, warning: 1, note: 2 };
   const pos2 = new Map(rules.map((r, i) => [r.id, i]));
-  findings.sort((a, b) => order[a.level] - order[b.level] || (pos2.get(a.rule) || 0) - (pos2.get(b.rule) || 0));
+  const sev = { critical: 0, warning: 1, note: 2 };
+  findings.sort((a, b) => order[a.level] - order[b.level] || sev[severityOf(a.rule, a.level)] - sev[severityOf(b.rule, b.level)] || (pos2.get(a.rule) || 0) - (pos2.get(b.rule) || 0));
   const failed2 = new Set(findings.filter((f5) => f5.level !== "note").map((f5) => f5.rule));
   return {
     document: path2,
@@ -253878,7 +253917,9 @@ function report2(check4, path2, rules, findings, manual) {
     notes: findings.filter((f5) => f5.level === "note").length,
     rules: rules.length,
     passed: rules.filter((r) => !failed2.has(r.id)).map((r) => r.id),
-    findings: findings.map((f5) => Object.assign({ what: (rules.find((r) => r.id === f5.rule) || { what: "" }).what }, f5)),
+    critical: findings.filter((f5) => severityOf(f5.rule, f5.level) === "critical").length,
+    // every finding carries what it was read from: the parts, pins, nets and places in `items` are its evidence
+    findings: findings.map((f5) => Object.assign({ what: (rules.find((r) => r.id === f5.rule) || { what: "" }).what }, f5, { severity: severityOf(f5.rule, f5.level), evidence: f5.items && f5.items.length ? "design" : "count" })),
     manual,
     source: "Andrew Greenberg, Actually Useful Schematics (KiCon 2025), Checklist for Schematics v2026-02-15 and Checklist for PCB Layout v2025-05-06; Graham Sutherland, Creating high quality electronics schematics (2025)."
   };

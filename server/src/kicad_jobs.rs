@@ -21,6 +21,10 @@
 //!   includeSoldermask, fuseShapes, cutViasInBody, fillAllVias, variant, netFilter, componentFilter }`; the model file.
 //!   The models the board names under KiCad's 3D library (`${KICADn_3DMODEL_DIR}/…`) are fetched from that library
 //!   (kicadlib.rs) into a folder the job's KICADn_3DMODEL_DIR variables name; the project's own models are its files.
+//!   The models of vendor parts (`${KICAD_COLLAB_3DMODELS}/…`, parts/mod.rs) are written the same way, lined up for
+//!   their footprints.  STEP and GLB are written by the server itself (native3d.rs, Diode's pcb-step and pcb-gltf:
+//!   no OpenCASCADE, so a big board takes seconds) when the options asked for are ones it has; `engine: "kicad"`
+//!   asks for kicad-cli, and the answer's `X-Export-Engine` header says which one wrote the file.
 //! A failed run answers 422 `job_failed` with kicad-cli's own message; no kicad-cli answers 501 `no_kicad_cli`.
 
 use std::path::{Path as FsPath, PathBuf};
@@ -124,6 +128,47 @@ struct JobOpts {
     net_filter: String,
     #[serde(default)]
     component_filter: String,
+    /// "kicad": always kicad-cli; "native": the server's own STEP/GLB writer or an error; otherwise the native
+    /// writer when it has every option asked for
+    #[serde(default)]
+    engine: String,
+}
+
+/// The native STEP/GLB writer's reading of a `3d` job, when it has every option the job asks for: fused shapes,
+/// a net filter, a variant's DNP parts, vias filled against the board's own settings and the loose chaining
+/// tolerance are kicad-cli's (and so is a board with a scaled footprint or a VRML model that has no STEP model
+/// beside it: native3d::can_draw).
+fn native_ask(opts: &JobOpts) -> Option<crate::native3d::Ask> {
+    if opts.job != "3d" || !matches!(opts.format.as_str(), "" | "step" | "glb") {
+        return None;
+    }
+    // the writer joins outline ends up to 0.01 mm apart (KiCad's standard), which is what the tight setting gives on
+    // every outline that is closed; a looser join than that is KiCad's
+    let default_tolerance = !(opts.min_distance > 0.0 && opts.min_distance.is_finite()) || opts.min_distance <= 0.01 + 1e-9;
+    if opts.fuse_shapes || opts.fill_all_vias || !opts.net_filter.trim().is_empty() || !opts.variant.trim().is_empty() || !default_tolerance {
+        return None;
+    }
+    if !matches!(opts.origin.as_str(), "" | "drill" | "grid" | "user") || !opts.user_origin_x.is_finite() || !opts.user_origin_y.is_finite() {
+        return None;
+    }
+    Some(crate::native3d::Ask {
+        format: if opts.format.is_empty() { "step".into() } else { opts.format.clone() },
+        no_board_body: opts.no_board_body,
+        no_components: opts.no_components,
+        cut_vias_in_body: opts.cut_vias_in_body,
+        include_pads: opts.include_pads,
+        include_tracks: opts.include_tracks,
+        include_zones: opts.include_zones,
+        include_inner_copper: opts.include_inner_copper,
+        include_silkscreen: opts.include_silkscreen,
+        include_soldermask: opts.include_soldermask,
+        no_dnp: opts.no_dnp,
+        no_unspecified: opts.no_unspecified,
+        subst_models: opts.subst_models,
+        component_filter: opts.component_filter.clone(),
+        origin: opts.origin.clone(),
+        user_origin: (opts.user_origin_x, opts.user_origin_y),
+    })
 }
 
 /// What a job writes: one file named `name`, or a folder (zipped as `name`) that kicad-cli is given as `-o`, or
@@ -263,9 +308,16 @@ async fn job(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>
     let target = if doc.doc_type == "kicad_sch" { crate::http::root_schematic(&docs).cloned().unwrap_or(doc) } else { doc };
     let stem = target.path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(s, _)| s).unwrap_or("export").to_string();
     let (args, output) = plan(&opts, &target.doc_type, &stem)?;
-    let Some(cli) = cli() else {
-        return Err(AppError::Api(StatusCode::NOT_IMPLEMENTED, "no_kicad_cli", "This server has no kicad-cli to run KiCad's exporters.".into()));
+    let cli = cli();
+    let native = match opts.engine.as_str() {
+        "kicad" => None,
+        "native" => Some(native_ask(&opts).ok_or_else(|| AppError::BadRequest("the server's own STEP/GLB writer does not have these options".into()))?),
+        // the server's own writer when it has the options; kicad-cli's formats and options otherwise
+        _ => native_ask(&opts),
     };
+    if native.is_none() && cli.is_none() {
+        return Err(AppError::Api(StatusCode::NOT_IMPLEMENTED, "no_kicad_cli", "This server has no kicad-cli to run KiCad's exporters.".into()));
+    }
     let _permit = CHECKING.acquire().await.map_err(|e| anyhow::anyhow!("job queue: {e}"))?;
 
     crate::compact::fold_project(&state.pool, target.project_id).await;
@@ -281,9 +333,37 @@ async fn job(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>
     let work = WorkDir(std::env::temp_dir().join(format!("junction-job-{}", Uuid::new_v4())));
     if opts.job == "3d" {
         if let Some((_, board)) = entries.iter().find(|(p, _)| *p == target.path) {
-            write_library_models(&state, &work.0.join("models"), &String::from_utf8_lossy(board)).await?;
+            let board = String::from_utf8_lossy(board);
+            write_library_models(&state, &work.0.join("models"), &board).await?;
+            write_vendor_models(&state, &work.0.join("models"), &board).await?;
         }
     }
+    // a board this server's writer cannot draw (a scaled footprint) goes to KiCad's when there is one
+    let native = native.filter(|ask| {
+        let folder = target.path.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+        let has = |rel: &str| entries.iter().any(|(p, _)| *p == format!("{folder}{rel}"));
+        let drawable = entries.iter().find(|(p, _)| *p == target.path).is_some_and(|(_, board)| crate::native3d::can_draw(board, ask, &has));
+        drawable || cli.is_none() || opts.engine == "native"
+    });
+    if let Some(ask) = native {
+        let (bytes, warnings) = run_native(&work.0, &entries, &input, ask, &stem).await?;
+        let Output::File(name) = &output else { return Err(AppError::BadRequest("bad job".into())) };
+        let disposition = format!("attachment; filename=\"{}\"", name.replace(['"', '\\', '\r', '\n'], "_"));
+        // what could not be drawn (a model that is missing), one per line, for the dialog's report
+        let notes: String = warnings.iter().take(40).map(|w| w.replace(['\r', '\n'], " ")).collect::<Vec<_>>().join("; ");
+        let notes: String = notes.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).take(4000).collect();
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (header::CONTENT_DISPOSITION, disposition),
+                (header::HeaderName::from_static("x-export-engine"), "native".to_string()),
+                (header::HeaderName::from_static("x-export-warnings"), notes),
+            ],
+            bytes,
+        )
+            .into_response());
+    }
+    let cli = cli.ok_or_else(|| AppError::Api(StatusCode::NOT_IMPLEMENTED, "no_kicad_cli", "This server has no kicad-cli to run KiCad's exporters.".into()))?;
     let (bytes, name) = run(&cli, &work.0, &entries, &input, args, &output, &opts.target).await?;
     match output {
         Output::Report => Ok(Json(json!({ "report": serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null) })).into_response()),
@@ -293,6 +373,40 @@ async fn job(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>
             Ok(([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_DISPOSITION, disposition)], bytes).into_response())
         }
     }
+}
+
+/// Write the project into `work` and export its board with the server's own STEP/GLB writer (native3d.rs): the
+/// file's bytes and what could not be drawn as asked.
+async fn run_native(work: &FsPath, entries: &[(String, Vec<u8>)], input: &str, ask: crate::native3d::Ask, stem: &str) -> AppResult<(Vec<u8>, Vec<String>)> {
+    let files = work.join("files");
+    for (path, content) in entries {
+        let Some(to) = safe_join(&files, path_in(entries, path)) else { continue };
+        if let Some(parent) = to.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|e| anyhow::anyhow!("job folder: {e}"))?;
+        }
+        tokio::fs::write(&to, content).await.map_err(|e| anyhow::anyhow!("write {path}: {e}"))?;
+    }
+    let board_path = safe_join(&files, input.to_string()).ok_or_else(|| AppError::BadRequest("bad document path".into()))?;
+    let project_dir = board_path.parent().map(FsPath::to_path_buf).unwrap_or_else(|| files.clone());
+    let library = work.join("models");
+    let name = stem.to_string();
+    let task = tokio::task::spawn_blocking(move || {
+        let data = std::fs::read(&board_path).map_err(|e| format!("read the board: {e}"))?;
+        let vars = std::fs::read(board_path.with_extension("kicad_pro")).map(|p| crate::native3d::text_variables(&p)).unwrap_or_default();
+        let mut model_vars: Vec<&str> = MODEL_VARS.to_vec();
+        model_vars.push(VENDOR_MODEL_VAR);
+        let models = crate::native3d::Models { project: &project_dir, library: Some(&library), library_vars: &model_vars };
+        // the writer is third-party code reading the person's board: a panic is this job's failure, not the server's
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::native3d::export(&data, &ask, &name, vars, &models)))
+            .unwrap_or_else(|_| Err("the exporter stopped on this board".to_string()))
+    });
+    let out = match tokio::time::timeout(JOB_TIMEOUT, task).await {
+        Ok(Ok(Ok(out))) => out,
+        Ok(Ok(Err(why))) => return Err(AppError::Api(StatusCode::UNPROCESSABLE_ENTITY, "job_failed", why)),
+        Ok(Err(e)) => return Err(AppError::Other(anyhow::anyhow!("export task: {e}"))),
+        Err(_) => return Err(AppError::Api(StatusCode::GATEWAY_TIMEOUT, "job_timeout", "The export took too long and was stopped.".into())),
+    };
+    Ok((out.bytes, out.warnings))
 }
 
 /// Write the project into `work`, run kicad-cli, and answer the output's bytes and download name (a dry run's
@@ -337,6 +451,7 @@ async fn run(cli: &str, work: &FsPath, entries: &[(String, Vec<u8>)], input: &st
     let models = work.join("models");
     if models.is_dir() {
         for v in MODEL_VARS { cmd.env(v, &models); }
+        cmd.env(VENDOR_MODEL_VAR, &models);
     }
     cmd.args(args.iter())
         .env("HOME", &home)
@@ -401,6 +516,14 @@ const MODEL_VARS: [&str; 7] = ["KICAD10_3DMODEL_DIR", "KICAD9_3DMODEL_DIR", "KIC
 /// (library, name, file name under the library folder).  A path elsewhere (the project's own, an absolute one) is
 /// left out: the project's files are written with the job.
 fn library_model_refs(board: &str) -> Vec<(String, String, String)> {
+    model_refs(board, &MODEL_VARS)
+}
+
+/// The variable Junction's vendor footprints name their models by (parts/mod.rs).
+const VENDOR_MODEL_VAR: &str = "KICAD_COLLAB_3DMODELS";
+
+/// The models a board names under one of `vars`: (library, name, file name under the library folder).
+fn model_refs(board: &str, vars: &[&str]) -> Vec<(String, String, String)> {
     let mut out: Vec<(String, String, String)> = Vec::new();
     for part in board.split("(model ").skip(1) {
         let p = part.trim_start();
@@ -410,7 +533,7 @@ fn library_model_refs(board: &str) -> Vec<(String, String, String)> {
         let Some(after) = path.strip_prefix("${").or_else(|| path.strip_prefix("$(")) else { continue };
         let Some(close) = after.find(['}', ')']) else { continue };
         let var = &after[..close];
-        if !MODEL_VARS.contains(&var) { continue; }
+        if !vars.contains(&var) { continue; }
         let tail = after[close + 1..].trim_start_matches('/');
         let Some((dir, file)) = tail.split_once('/') else { continue };
         let Some(lib) = dir.strip_suffix(".3dshapes") else { continue };
@@ -434,6 +557,19 @@ async fn write_library_models(state: &AppState, dir: &FsPath, board: &str) -> Ap
         let target = if lower.ends_with(".step") || lower.ends_with(".stp") { file.clone() } else { format!("{name}.step") };
         if target.contains("..") || target.contains('/') { continue; }
         tokio::fs::write(folder.join(&target), &bytes).await.map_err(|e| anyhow::anyhow!("write model: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Write the vendor models `board` names (`${KICAD_COLLAB_3DMODELS}/<lib>.3dshapes/<name>.step`) into `dir`, each
+/// lined up for its footprint's (model …) entry as the web viewer and the desktop get it (parts::model_file_named).
+async fn write_vendor_models(state: &AppState, dir: &FsPath, board: &str) -> AppResult<()> {
+    for (lib, name, file) in model_refs(board, &[VENDOR_MODEL_VAR]).into_iter().take(2000) {
+        if file.contains("..") || lib.contains("..") || lib.contains('/') { continue; }
+        let Some(bytes) = crate::parts::model_file_named(state, &name).await else { continue };
+        let folder = dir.join(format!("{lib}.3dshapes"));
+        tokio::fs::create_dir_all(&folder).await.map_err(|e| anyhow::anyhow!("models folder: {e}"))?;
+        tokio::fs::write(folder.join(&file), &bytes).await.map_err(|e| anyhow::anyhow!("write model: {e}"))?;
     }
     Ok(())
 }

@@ -30,7 +30,7 @@ RUN git clone https://github.com/thliebig/openEMS-Project.git /src && cd /src &&
     && ./update_openEMS.sh --disable-GUI --python --python-venv-mode=site --skip-dep-check --njobs="$(nproc)" /opt/openEMS \
     && /opt/openEMS/venv/bin/python -c "import openEMS, CSXCAD" && rm -rf /src
 
-FROM rust:1-slim-bookworm AS build
+FROM rust:1.100-slim-bookworm AS build
 WORKDIR /app
 COPY . .
 COPY --from=web /web/static/dist ./static/dist

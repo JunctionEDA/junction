@@ -1,0 +1,25 @@
+# Vendored from https://github.com/diodeinc/pcb (crates/rectify) at be95feff745200383bdb37f3a03f862c0b5e436a, MIT License (see LICENSE).
+# Junction adds src/api.rs, a library entry point for one footprint and its STEP bytes.
+[package]
+name = "rectify"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Infer and patch KiCad footprint 3D model rotate/offset from STEP geometry"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+anstream = "1.0"
+clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+glam = { version = "0.34.1", default-features = false, features = ["std", "f64", "u32"] }
+pcb-sexpr = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a", features = ["serde"] }
+triangulate = { git = "https://github.com/diodeinc/foxtrot.git", rev = "16b35c6b45c57672150022982412067ad307ee04" }
+base64 = "0.23.1"
+regex = "1.13.1"
+ndarray = "0.17"
+rustfft = "6.4"
+rayon = "1.12"
+indicatif = { version = "0.18", features = ["rayon"] }

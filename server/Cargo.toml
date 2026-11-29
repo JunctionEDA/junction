@@ -2,6 +2,8 @@
 name = "kicad-collab-server"
 version = "2.0.0"
 edition = "2021"
+# pcb-step and rectify (Diode's crates) use std APIs stabilised in 1.100
+rust-version = "1.100"
 
 [dependencies]
 kicad-collab-protocol = { path = "protocol" }
@@ -32,8 +34,18 @@ tower-http = { version = "0.6", features = ["trace", "limit", "compression-gzip"
 serde_urlencoded = "0.7"
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 pdf-extract = "0.12"
+# Diode Computers' MIT-licensed tools (github.com/diodeinc/pcb): rectify (vendored, vendor/rectify) checks a footprint's
+# 3D model pose against its pads; pcb-step and pcb-gltf export a board as STEP or GLB without OpenCASCADE.
+rectify = { path = "vendor/rectify" }
+pcb-step = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a" }
+pcb-gltf = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a" }
 
 [profile.dev.package.pdf-extract]
 opt-level = 3
 [profile.dev.package.lopdf]
+opt-level = 3
+# the pose solver and the STEP reader are numeric code: an unoptimised build takes seconds per model
+[profile.dev.package.rectify]
+opt-level = 3
+[profile.dev.package.triangulate]
 opt-level = 3

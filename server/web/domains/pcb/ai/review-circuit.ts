@@ -219,7 +219,19 @@ export function reviewCircuit(c: CircuitContext): void {
       if (ma > 20.5) bright.push(`${p.ref} with ${res.part.ref} ${res.part.value} on ${v} V: about ${Math.round(ma)} mA; an indicator LED is rated 20 mA and is bright at 1 to 5 mA (${fmtR((v - vf) / 0.005)} gives 5 mA)`);
       else if (icDrive && ma > 8.5) bright.push(`${p.ref} with ${res.part.ref} ${res.part.value} on ${v} V: about ${Math.round(ma)} mA through an IC pin; many microcontroller pins give 4 to 8 mA (${fmtR((v - vf) / 0.004)} gives 4 mA)`);
     }
-    if (bare.length) add("led.current", "error", "These LEDs sit straight across a supply with no resistor to limit the current. Add a series resistor, R = (V - Vf) / I.", bare);
+    // an LED of several colours in one package (a common pin and one pin per colour): each colour needs its own resistor
+    for (const p of live) {
+      if (!(/^(D|LED)\d/i.test(p.ref) && /led/i.test(p.lib + " " + p.value)) || p.pins.length < 3 || p.pins.length > 6 || /WS28|SK68|APA10|neopixel|DIN|DOUT/i.test(p.lib + " " + p.value + " " + p.pins.map((q) => q.name).join(" "))) continue;
+      const ends = p.pins.map((q) => ({ pin: q, net: pinNet(q) })).filter((e) => e.net); const common = ends.filter((e) => supplyNets.has(e.net) || isGround(e.net)); if (common.length !== 1) continue;
+      for (const e of ends) {
+        if (e === common[0] || e.net === common[0].net) continue;
+        if (across(e.net, isR).length) continue;
+        const on = (netPins.get(e.net) || []).filter((q) => q.ref !== p.ref).map((q) => ({ q, o: byRef.get(q.ref) })).filter((x) => x.o && isIc(x.o as Part));
+        if (!on.length || on.some((x) => /led|driver|sink|cc|pwm|charg|stat|pmic/i.test((x.o as Part).lib + " " + (x.o as Part).value))) continue;
+        bare.push(`${p.ref} ${p.value} pin ${e.pin.number} (${e.pin.name || "colour"}) goes straight to ${on[0].q.ref}.${on[0].q.name || on[0].q.number} on ${e.net}, with ${common[0].net} on its common pin and no resistor between`);
+      }
+    }
+    if (bare.length) add("led.current", "error", "These LEDs sit straight across a supply, or between a supply and a pin that drives them, with no resistor to limit the current. Add a series resistor per LED, R = (V - Vf) / I.", bare);
     if (bright.length) add("led.current", "warning", "These LED currents are higher than the LED or the pin driving it should carry.", bright);
   }
 

@@ -121,7 +121,7 @@ fn corners(text: &str) -> Vec<[f64; 3]> {
 }
 
 /// KiCad's model rotation (3d-viewer: rotateZ(-rz) · rotateY(-ry) · rotateX(-rx)) applied to `v`; `inverse` undoes it.
-fn turn(v: [f64; 3], rot: [f64; 3], inverse: bool) -> [f64; 3] {
+pub(crate) fn turn(v: [f64; 3], rot: [f64; 3], inverse: bool) -> [f64; 3] {
     let r = |a: f64| (-a).to_radians();
     let (rx, ry, rz) = (r(rot[0]), r(rot[1]), r(rot[2]));
     let about_x = |v: [f64; 3], a: f64| [v[0], v[1] * a.cos() - v[2] * a.sin(), v[1] * a.sin() + v[2] * a.cos()];
@@ -320,6 +320,16 @@ pub fn placed(bytes: &[u8], offset: [f64; 3], rotate: [f64; 3], center: Option<[
     let text = &latin1(bytes);
     let Some(t) = fit_move(text, offset, rotate, center) else { return bytes.to_vec() };
     unlatin1(&transformed(&moved(text, t), rotate, offset))
+}
+
+/// A lined-up file turned by KiCad's model rotation `rotate` and then moved by `t` millimetres (model_fit's
+/// correction of a model the vendor's numbers place beside its pads); the file as it is when it has no 3D point.
+pub fn corrected(bytes: &[u8], rotate: [f64; 3], t: [f64; 3]) -> Vec<u8> {
+    let text = &latin1(bytes);
+    if points(text).is_empty() {
+        return bytes.to_vec();
+    }
+    unlatin1(&transformed(text, rotate, t))
 }
 
 /// A STEP REAL: always with a decimal point.

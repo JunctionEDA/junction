@@ -16,6 +16,7 @@ mod dockind;
 mod nonkicad_import;
 mod kicad_check;
 mod kicad_jobs;
+mod native3d;
 mod em_sim;
 mod error;
 mod fab_quote;

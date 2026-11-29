@@ -127,6 +127,30 @@ class Circuit(unittest.TestCase):
         self.assertIn("+3V3: 4 ceramic capacitors", self.said(rv, "bypass.damping"))
         self.assertIn("U1", self.said(rv, "converter.grounds"))
 
+    def test_a_colour_of_an_rgb_led_without_its_resistor_is_critical_and_style_is_not(self):
+        sch = self.project.schematic()
+        sch.place("Sensor_Temperature:TMP102xxDRL", ref="U1", at=(101.6, 50.8), footprint="Package_TO_SOT_SMD:SOT-563")
+        sch.place("Device:LED_ABGR", ref="D1", value="RGB", at=(50.8, 101.6))
+        sch.place("Device:R", ref="R1", value="1k", at=(76.2, 127), footprint=R)
+        sch.net("+3V3", "D1.A", "U1.V+")
+        sch.net("GND", "U1.GND")
+        sch.net("LED_R", "D1.RK", "U1.ALERT")          # straight to the pin
+        sch.net("LED_G", "D1.GK", "R1.1")              # through its resistor
+        sch.net("LED_G_DRIVE", "R1.2", "U1.ADD0")
+        rv = sch.review(level=None, limit=200)
+        led = self.said(rv, "led.current")
+        self.assertIn("D1 RGB pin", led)
+        self.assertIn("LED_R", led)
+        self.assertNotIn("LED_G", led)
+        self.assertIn("led.current", rv["critical"])
+        # how a sheet reads never stops a board: those findings keep their level and are not critical
+        for style in ("power.direction", "blocks.labelled", "wires.first", "nets.naming", "title", "bom"):
+            self.assertNotIn(style, rv["critical"])
+        # every IC comes with what its datasheet is to be held against
+        self.assertEqual([d["ref"] for d in rv["datasheets"]], ["U1"])
+        self.assertTrue(any("+3V3 (3.3 V)" in x for x in rv["datasheets"][0]["supplies"]))
+        self.assertTrue(rv["datasheet_checks"])
+
 
 if __name__ == "__main__":
     unittest.main()

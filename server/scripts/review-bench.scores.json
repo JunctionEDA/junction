@@ -1,0 +1,26 @@
+{
+ "about": "The built-in review's scores on review-bench.json (scripts/review-bench.py --all --record): the numbers to beat.",
+ "scores": {
+  "harness-tester": {
+   "found": 10,
+   "of": 11,
+   "critical_found": 4,
+   "critical_of": 4,
+   "missed": [
+    "tvs-defeats-reverse-protection"
+   ],
+   "underrated": [],
+   "critical_unconfirmed": 5,
+   "unconfirmed": [
+    "bypass: Every IC supply pin needs a small ceramic bypass capacitor to ground (sch.decouple(pin, \"100nF\"); check the datasheet for the value).",
+    "erc: The ERC reports 4 errors (sch.check() lists them).",
+    "antenna.ground: Other nets stand or run in the ground right beside an antenna's clear area. That ground is the antenna's counterpoise: keep a band of 1.2 mm rou",
+    "rf.feed: RF net Net-(U3-VCC_RF) (17.79 mm).",
+    "rf.feed: RF net Net-(AE1-A) (18.28 mm)."
+   ],
+   "without_evidence": 0,
+   "findings": 48,
+   "score": 90.9
+  }
+ }
+}

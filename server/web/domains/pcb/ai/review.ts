@@ -401,7 +401,15 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
 
   // the support circuits (review-circuit.ts): bypass per pin, pull-ups, crystal load, USB-C, regulators, LEDs, net-name slips
   try { reviewCircuit({ parts, nets, byRef, netPins, supplyNets, pinNet, railV, isIc, isGround, add }); } catch (err) { add("erc", "note", `The circuit checks could not run: ${err instanceof Error ? err.message : String(err)}`); }
-  return report("schematic review", path, SCH_RULES.concat(CIRCUIT_RULES), out, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  const r: any = report("schematic review", path, SCH_RULES.concat(CIRCUIT_RULES), out, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  // what no rule here can judge and a reader with the datasheet can: one row per IC, with what is on its supply pins
+  r.datasheets = parts.filter((p) => !p.dnp && isIc(p)).sort((a, b) => refSort(a.ref, b.ref)).slice(0, 60).map((p) => {
+    const f = p.fields || {}; const link = field(f, /^datasheet$/i);
+    const supplies = (p.pins as SPin[]).filter((q) => q.type === "power_in" || q.type === "power_out").map((q) => { const n = pinNet(q); const v = n && supplyNets.has(n) ? railV(n) : null; return `${q.number} ${q.name || "?"}: ${n || "not connected"}${v !== null && n && !isGround(n) ? ` (${v} V)` : ""}`; });
+    return { ref: p.ref, value: p.value, mpn: field(f, MPN) || undefined, datasheet: /^https?:/i.test(link) ? link : undefined, supplies: supplies.slice(0, 24) };
+  });
+  r.datasheet_checks = DATASHEET_CHECKS;
+  return r;
 }
 
 // ---------------------------------------------------------------- board
@@ -549,12 +557,33 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
   const r = report("layout review", path, PCB_RULES.concat(PHYSICS_RULES, CRAFT_RULES), out, PCB_MANUAL.concat(PHYSICS_MANUAL, CRAFT_MANUAL)); r.source += " " + PHYSICS_SOURCE + " " + CRAFT_SOURCE; return r;
 }
 
+/** What to hold each IC against in its datasheet (read_datasheet / parts.datasheet); a finding from it quotes the page. */
+const DATASHEET_CHECKS = [
+  "Every supply pin's net is inside the recommended operating range, and no pin sees more than its absolute maximum (inputs driven from a higher rail included).",
+  "The pin numbers and names of the symbol match the pinout of the package that is on the board.",
+  "The typical application circuit's required parts are all there with the stated values: bypass and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
+  "Strap, mode, enable, reset and address pins are tied the way the wanted mode needs; none that must not float is left open.",
+  "Each output's load is within what the pin or regulator can supply, and each input's level is within its high and low thresholds.",
+  "Polarity and sense: active-low against active-high, open-drain against push-pull, a diode's or a MOSFET's direction, a TVS's working voltage and whether it is one-way.",
+];
+
+/** Rules about how the design reads or is finished. A finding from one never says the board will not work. */
+const POLISH = /^(power\.(symbols|direction|names|ratings)|nets\.(named|naming)|labels\.|wires\.|buses$|blocks\.|title$|space$|symbols\.logical|values$|test\.|fail\.safe|bom$|silk\.|fiducials$|size$|tracks\.(corners|minimum)|passives\.sizes|bypass\.order|cluster\.inside)/;
+/** How bad a finding is for the board: critical (it will not work, or a part is damaged), warning (it may not, or not for long), note. */
+export function severityOf(rule: string, level: Level): "critical" | "warning" | "note" {
+  if (level === "note") return "note";
+  return level === "error" && !POLISH.test(rule) ? "critical" : "warning";
+}
+
 function report(check: string, path: string, rules: Rule[], findings: Finding[], manual: string[]) {
   const order: Record<Level, number> = { error: 0, warning: 1, note: 2 }; const pos = new Map(rules.map((r, i) => [r.id, i]));
-  findings.sort((a, b) => order[a.level] - order[b.level] || (pos.get(a.rule) || 0) - (pos.get(b.rule) || 0));
+  const sev = { critical: 0, warning: 1, note: 2 };
+  findings.sort((a, b) => order[a.level] - order[b.level] || sev[severityOf(a.rule, a.level)] - sev[severityOf(b.rule, b.level)] || (pos.get(a.rule) || 0) - (pos.get(b.rule) || 0));
   const failed = new Set(findings.filter((f) => f.level !== "note").map((f) => f.rule));
   return { document: path, check, errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warning").length, notes: findings.filter((f) => f.level === "note").length,
-    rules: rules.length, passed: rules.filter((r) => !failed.has(r.id)).map((r) => r.id), findings: findings.map((f) => Object.assign({ what: (rules.find((r) => r.id === f.rule) || { what: "" }).what }, f)),
+    rules: rules.length, passed: rules.filter((r) => !failed.has(r.id)).map((r) => r.id), critical: findings.filter((f) => severityOf(f.rule, f.level) === "critical").length,
+    // every finding carries what it was read from: the parts, pins, nets and places in `items` are its evidence
+    findings: findings.map((f) => Object.assign({ what: (rules.find((r) => r.id === f.rule) || { what: "" }).what }, f, { severity: severityOf(f.rule, f.level), evidence: f.items && f.items.length ? "design" : "count" })),
     manual, source: "Andrew Greenberg, Actually Useful Schematics (KiCon 2025), Checklist for Schematics v2026-02-15 and Checklist for PCB Layout v2025-05-06; Graham Sutherland, Creating high quality electronics schematics (2025)." };
 }
 

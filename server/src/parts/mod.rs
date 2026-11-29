@@ -22,6 +22,7 @@
 pub mod easyeda;
 pub mod standard;
 pub mod step_fit;
+pub mod model_fit;
 pub mod tidy;
 pub mod passive;
 pub mod transistor;
@@ -783,17 +784,107 @@ async fn remember_model(state: &AppState, d: &Drawings) {
     let Some(m) = f.model.as_ref() else { return };
     let name = easyeda::lib_name(if m.title.is_empty() { &f.name } else { &m.title });
     let xyz = |v: [f64; 3]| v.iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(",");
+    // the footprint as model_fit reads it: pads and holes, and the entry the model is placed by
+    let check = easyeda::footprint_sexpr(f, "", "", "", Some("model.step"));
     let _ = sqlx::query(
-        "INSERT INTO part_model_names (name, uuid, model_offset, model_rotate, outline_center) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (name) DO UPDATE SET uuid = EXCLUDED.uuid, model_offset = EXCLUDED.model_offset, model_rotate = EXCLUDED.model_rotate, outline_center = EXCLUDED.outline_center",
+        "INSERT INTO part_model_names (name, uuid, model_offset, model_rotate, outline_center, fit_footprint) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (name) DO UPDATE SET uuid = EXCLUDED.uuid, model_offset = EXCLUDED.model_offset, model_rotate = EXCLUDED.model_rotate, outline_center = EXCLUDED.outline_center,
+           fit_footprint = EXCLUDED.fit_footprint",
     )
     .bind(&name)
     .bind(&m.uuid)
     .bind(xyz(m.offset))
     .bind(xyz(m.rotate))
     .bind(m.outline_center.map(|c| c.to_vec()))
+    .bind(check)
     .execute(&state.pool)
     .await;
+}
+
+/// A model's row of part_model_names: what the footprint that names it carries, and model_fit's check of it.
+#[derive(sqlx::FromRow)]
+struct ModelRow {
+    uuid: String,
+    model_offset: String,
+    model_rotate: String,
+    outline_center: Option<Vec<f64>>,
+    fit_footprint: Option<String>,
+    fit_key: Option<String>,
+    fit_rotate: Option<String>,
+    fit_move: Option<String>,
+}
+
+fn xyz_of(s: &str) -> [f64; 3] {
+    let n: Vec<f64> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    if n.len() == 3 { [n[0], n[1], n[2]] } else { [0.0; 3] }
+}
+
+/// The model a Junction footprint names as `name`, by its row: the vendor's file, the file lined up for the
+/// footprint's (model …) entry, and that entry's offset and turn.
+struct NamedModel {
+    raw: Vec<u8>,
+    fitted: Vec<u8>,
+    offset: [f64; 3],
+    rotate: [f64; 3],
+}
+
+/// The file a Junction footprint's model path names (`<name>.step`), as GET /api/parts/model-file serves it; None
+/// when no part with that model was ever opened here, or the vendor no longer has the file.
+pub(crate) async fn model_file_named(state: &AppState, name: &str) -> Option<Vec<u8>> {
+    named_model(state, name).await.ok().map(|m| m.fitted)
+}
+
+/// The model named `name` lined up for its footprint (step_fit), and, when the vendor's numbers put it beside the
+/// footprint's pads, turned and moved onto them (model_fit).  The check runs once per model and footprint, the
+/// first time the file is asked for, and is kept in the row.
+async fn named_model(state: &AppState, name: &str) -> AppResult<NamedModel> {
+    let row = sqlx::query_as::<_, ModelRow>(
+        "SELECT uuid, model_offset, model_rotate, outline_center, fit_footprint, fit_key, fit_rotate, fit_move FROM part_model_names WHERE name = $1",
+    )
+    .bind(name)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let (offset, rotate) = (xyz_of(&row.model_offset), xyz_of(&row.model_rotate));
+    let center: Option<[f64; 2]> = row.outline_center.clone().and_then(|v| v.try_into().ok());
+    let raw = model_bytes(state, &row.uuid).await?;
+    let fitted = step_fit::fitted(&raw, offset, rotate, center);
+    let Some(footprint) = row.fit_footprint.filter(|_| model_fit::axis_aligned(rotate)) else {
+        return Ok(NamedModel { raw, fitted, offset, rotate });
+    };
+    let key = model_fit::key(&row.uuid, &row.model_offset, &row.model_rotate, center, &footprint);
+    let fix = if row.fit_key.as_deref() == Some(key.as_str()) {
+        match (row.fit_rotate.as_deref(), row.fit_move.as_deref()) {
+            (Some(r), Some(t)) => Some(model_fit::FileFix { rotate: xyz_of(r), t: xyz_of(t) }),
+            _ => None,
+        }
+    } else {
+        let bytes = fitted.clone();
+        let outcome = tokio::task::spawn_blocking(move || model_fit::solve(&footprint, &bytes)).await.unwrap_or(model_fit::Outcome::Unreadable);
+        let xyz = |v: [f64; 3]| v.iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(",");
+        let (fix, note) = match outcome {
+            model_fit::Outcome::Corrected(fix, note) => (Some(fix), note),
+            model_fit::Outcome::Fits(note) => (None, note),
+            model_fit::Outcome::Unreadable => (None, "the model could not be checked".to_string()),
+        };
+        if fix.is_some() {
+            tracing::info!(model = name, "3D model corrected: {note}");
+        }
+        let _ = sqlx::query("UPDATE part_model_names SET fit_key = $2, fit_rotate = $3, fit_move = $4, fit_note = $5 WHERE name = $1")
+            .bind(name)
+            .bind(&key)
+            .bind(fix.map(|f| xyz(f.rotate)))
+            .bind(fix.map(|f| xyz(f.t)))
+            .bind(&note)
+            .execute(&state.pool)
+            .await;
+        fix
+    };
+    let fitted = match fix {
+        Some(f) => step_fit::corrected(&fitted, f.rotate, f.t),
+        None => fitted,
+    };
+    Ok(NamedModel { raw, fitted, offset, rotate })
 }
 
 #[derive(Deserialize)]
@@ -814,21 +905,12 @@ pub async fn get_model_file(State(state): State<AppState>, AuthUser(_user): Auth
     if name.is_empty() || name.len() > 200 {
         return Err(AppError::NotFound);
     }
-    let row = sqlx::query_as::<_, (String, String, String, Option<Vec<f64>>)>("SELECT uuid, model_offset, model_rotate, outline_center FROM part_model_names WHERE name = $1")
-        .bind(name)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let xyz = |s: &str| {
-        let n: Vec<f64> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-        if n.len() == 3 { [n[0], n[1], n[2]] } else { [0.0; 3] }
-    };
-    let center = row.3.and_then(|v| v.try_into().ok());
-    let bytes = model_bytes(&state, &row.0).await?;
+    let model = named_model(&state, name).await?;
     let bytes = match q.form.as_deref() {
-        Some("raw") => bytes,
-        Some("placed") => step_fit::placed(&bytes, xyz(&row.1), xyz(&row.2), center),
-        _ => step_fit::fitted(&bytes, xyz(&row.1), xyz(&row.2), center),
+        Some("raw") => model.raw,
+        // the lined-up file with the vendor's turn and offset built in
+        Some("placed") => step_fit::corrected(&model.fitted, model.rotate, model.offset),
+        _ => model.fitted,
     };
     Ok((
         [
@@ -1005,9 +1087,13 @@ pub async fn get_model(State(state): State<AppState>, AuthUser(user): AuthUser, 
     let d = drawings(&info, &src, DEFAULT_LIB).ok_or(AppError::NotFound)?;
     remember_model(&state, &d).await;
     let model = d.conv.footprint.as_ref().and_then(|f| f.model.clone()).ok_or(AppError::NotFound)?;
-    let bytes = model_bytes(&state, &model.uuid).await?;
     // fit=<n>: the number only changes the address, so a browser does not keep a file lined up the old way
-    let bytes = if q.fit.as_deref().is_some_and(|v| !v.is_empty() && v != "0") { step_fit::fitted(&bytes, model.offset, model.rotate, model.outline_center) } else { bytes };
+    let bytes = if q.fit.as_deref().is_some_and(|v| !v.is_empty() && v != "0") {
+        let f = d.conv.footprint.as_ref().ok_or(AppError::NotFound)?;
+        named_model(&state, &easyeda::lib_name(if model.title.is_empty() { &f.name } else { &model.title })).await?.fitted
+    } else {
+        model_bytes(&state, &model.uuid).await?
+    };
     let name = easyeda::lib_name(if model.title.is_empty() { &id } else { &model.title });
     let xyz = |v: [f64; 3]| v.iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(",");
     Ok((
@@ -1381,9 +1467,11 @@ pub async fn export_library(State(state): State<AppState>, AuthUser(user): AuthU
                 if let (true, Some(m)) = (with_models, &f.model) {
                     let name = easyeda::lib_name(if m.title.is_empty() { &f.name } else { &m.title });
                     if !models.iter().any(|(n, _)| n == &name) {
-                        match model_bytes(&state, &m.uuid).await {
-                            // lined up for the footprint's (model …) entry, as KiCad reads it (step_fit)
-                            Ok(bytes) => models.push((name, step_fit::fitted(&bytes, m.offset, m.rotate, m.outline_center))),
+                        remember_model(&state, &d).await;
+                        match named_model(&state, &name).await {
+                            // lined up for the footprint's (model …) entry, as KiCad reads it (step_fit), and seated
+                            // on its pads when the vendor's numbers miss them (model_fit)
+                            Ok(model) => models.push((name, model.fitted)),
                             Err(_) => notes.push(format!("{label} ({}): its 3D model could not be fetched.", info.mpn)),
                         }
                     }

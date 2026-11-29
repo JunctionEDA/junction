@@ -49,7 +49,7 @@ export function resolveModel(path: string, fp: Node, projectModel?: ((stem: stri
   if (v && /^KICAD_COLLAB_3DMODELS$/.test(v[1])) {
     if (e !== "step") return null;   // the vendor folder holds <name>.step only
     const hit = VENDOR_FIELDS.map(([f, k]) => [k, fieldOf(fp, f)]).find(([, id]) => id); if (!hit) return null;
-    return { url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=5`, name };
+    return { url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=6`, name };
   }
   if (lib && (!v || /^(KICAD\d*_3DMODEL_DIR|KISYS3DMOD)$/.test(v[1]))) {
     const item = lib[2].slice(0, lib[2].length - e.length - 1);
