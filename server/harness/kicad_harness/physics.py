@@ -454,17 +454,20 @@ _ALIAS = {"usb": "usb2", "usb20": "usb2", "usbhs": "usb2", "usb30": "usb3", "usb
 
 def _em(self, antenna: str | None = None, net: str | None = None, source: str | None = None, load: str | None = None, mode: str = "auto",
         band_ghz: tuple | list | None = None, quality: str = "normal", margin: float | None = None, whole_board: bool | None = None,
-        farfield: bool = True, wait: float = 120, job: str | None = None, stop: bool = False, model_only: bool = False) -> dict:
+        farfield: bool = True, wait: float = 120, job: str | None = None, stop: bool = False, model_only: bool = False,
+        engine: str = "auto") -> dict:
     """The finished board's antenna or RF feed through openEMS (a full-wave FDTD solver): the copper, vias and
     stackup round the antenna and its feed, a 50 ohm port at the chip pin that drives it and the matching parts as
     lumped elements.  Returns {"ok", "verdict": [sentences], "summary": {best_db, best_hz, worst_in_band_db,
     minus10_hz, zin_centre, farfield: {gain_dbi, radiation_efficiency}}, "matching_network", "sweep"}; a feed check
-    (no antenna, a chip antenna, or load="J1.1") adds S21.  A run takes minutes: when it is not done within `wait`
+    (no antenna, a chip antenna, or load="J1.1") adds S21 and is solved at once as transmission lines (each track's
+    cross-section by the field solver); engine="openems" solves a feed in 3D too.  A 3D run takes minutes: when it is not done within `wait`
     seconds the answer is {"job", "state", "progress"}; board.em(job=...) later gives the answer (wait=0 only starts
     it).  model_only=True says what would be simulated without running it.  Run it last, on the routed and poured
     board; act on the verdict (trim the arm, retune the network, fix the feed width) and run it again."""
     args = dict(antenna=antenna, net=net, source=source, load=load, mode=mode, band_ghz=list(band_ghz) if band_ghz else None, quality=quality,
-                margin_mm=margin, whole_board=whole_board, farfield=farfield, wait_s=wait, job=job, stop=stop or None, model_only=model_only or None)
+                margin_mm=margin, whole_board=whole_board, farfield=farfield, wait_s=wait, job=job, stop=stop or None, model_only=model_only or None,
+                engine=None if engine == "auto" else engine)
     return self._call("simulate_em", **{k: v for k, v in args.items() if v is not None})
 
 

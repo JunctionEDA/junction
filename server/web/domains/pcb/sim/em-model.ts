@@ -15,6 +15,7 @@ import { PlotLog, footprintGeoms, geomPrims, padPrims, plotLayer, type PlotOptio
 import { fracture, intersect, primPolys, subtract, union } from "../fab/poly";
 import { type Prim, type Pt } from "../fab/prims";
 import { stackupOf } from "../router/impedance";
+import type { FeedSection } from "../router/fieldsolve";
 
 export interface EmOptions {
   /** the antenna footprint (AE1); found on the board when left out */
@@ -45,6 +46,8 @@ export interface EmModel {
   region: [number, number, number, number];
   /** mm of air round the region (the runner's default is a quarter wave; a feed line needs far less) */
   air?: number;
+  /** the energy decay (dB) that ends the run, when not the quality's own: S-parameters of a feed settle by -30 dB */
+  end_db?: number;
   outline: Pt[][];
   layers: { name: string; z: number }[];
   dielectrics: { z0: number; z1: number; er: number; tand: number; name: string }[];
@@ -57,8 +60,17 @@ export interface EmModel {
   lines: { x: number[]; y: number[] };
 }
 
+/** The feed as a cascade, port 1 to port 2, for the transmission-line solve (em-line.ts). */
+export type FeedElement =
+  | { kind: "line"; len: number; w: number; layer: string; section: FeedSection | null; er: number; tand: number; h: number; note?: string }
+  | { kind: "series" | "shunt"; ref: string; R?: number; L?: number; C?: number; short?: boolean; open?: boolean }
+  | { kind: "via"; L: number; at: string };
+export interface FeedCircuit { elements: FeedElement[]; z0: number; ends: [string, string]; notes: string[] }
+
 export interface EmPlan {
   model: EmModel;
+  /** line mode: the feed as transmission lines and parts (null when it could not be followed end to end) */
+  circuit?: FeedCircuit | null;
   /** what was found, in words the tool and the dialog show */
   what: { mode: string; antenna?: string; antenna_kind?: "printed" | "chip"; source: string; load?: string; chain_nets: string[]; parts: string[]; band_ghz: [number, number];
     region_mm: [number, number]; whole_board: boolean; layers: string[]; points: number; stackup: string };
@@ -224,12 +236,15 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
   const fc = (band[0] + band[1]) / 2, lam = 299.792458 / (fc / 1e9);      // mm
   let kind: "printed" | "chip" | undefined;
   let antennaBox: [number, number, number, number] | null = null;
+  const antennaRings: { layer: string; rings: Pt[][] }[] = [];
   if (antenna) {
     const opt: PlotOptions = { plotReference: false, plotValue: false, subtractMaskFromSilk: false }; const log = new PlotLog();
     const polys: Pt[][] = [];
     for (const l of m.copper) {
+      const before = polys.length;
       for (const p of antenna.pads) if (p.layers.has(l)) polys.push(...padPolys(p, l, m));
-      const prims: Prim[] = [], knock: Prim[] = []; for (const g of footprintGeoms(antenna, l, opt)) if (isCopper(g.layer || "")) geomPrims(g, prims, knock, log); polys.push(...prims.flatMap(primPolys));
+      const prims: Prim[] = [], knock: Prim[] = []; for (const g of footprintGeoms(antenna, l, opt)) if (isCopper(g.layer || "") && (g.layer === l || !g.layer)) geomPrims(g, prims, knock, log); polys.push(...prims.flatMap(primPolys));
+      if (polys.length > before) antennaRings.push({ layer: l, rings: polys.slice(before) });
     }
     const pts = polys.flat(); antennaBox = pts.length ? boxOf(pts) : antenna.item.bbox ? [...antenna.item.bbox] as [number, number, number, number] : [antenna.x - 2, antenna.y - 2, antenna.x + 2, antenna.y + 2];
     const span = Math.max(antennaBox[2] - antennaBox[0], antennaBox[3] - antennaBox[1]);
@@ -434,6 +449,25 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     }
   }
 
+  // the antenna's own gaps (its shorting leg to the ground pour, its arms to each other): a mesh coarser than a gap
+  // joins what is apart (an inverted-F whose leg is 0.3 mm short of ground resonates as another antenna)
+  for (const { layer, rings } of antennaRings) {
+    const cu = layerCopper.get(layer) || []; let gap = Infinity;
+    for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length]; const len = Math.hypot(x2 - x1, y2 - y1); if (len < 1e-6) continue;
+      for (let k = 0.5; k * 0.1 < len; k++) {
+        const x = x1 + (x2 - x1) * k * 0.1 / len, y = y1 + (y2 - y1) * k * 0.1 / len;
+        for (const sg of [-1, 1]) {
+          const nx = -sg * (y2 - y1) / len, ny = sg * (x2 - x1) / len;
+          if (insideSet(cu, x + nx * 0.015, y + ny * 0.015)) continue;
+          let d = 0.02; while (d < 0.6 && !insideSet(cu, x + nx * d, y + ny * d)) d += 0.01;
+          if (d < 0.6) gap = Math.min(gap, d);
+        }
+      }
+    }
+    if (gap < 0.6 && antennaBox) fine.push([antennaBox[0] - 1, antennaBox[1] - 1, antennaBox[2] + 1, antennaBox[3] + 1, Math.max(0.03, gap / 1.6)]);
+  }
+
   // ---- the chain's two-pin parts as lumped elements between their pads
   const lumped: EmModel["lumped"] = []; const partNames: string[] = [];
   for (const f of parts) {
@@ -457,16 +491,101 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     partNames.push(`${f.ref} ${f.value}`);
   }
 
+  const circuit = mode === "line" ? feedCircuit() : null;
+  function feedCircuit(): FeedCircuit | null {
+    // walk the feed from the source pad: tracks end to end, vias, series parts; shunt parts where they touch it;
+    // stop at the second port (or the load pad)
+    const cn: string[] = []; const els: FeedElement[] = [];
+    const port2 = ports[1]; const stopAt = port2 ? [(port2.start[0] + port2.stop[0]) / 2, (port2.start[1] + port2.stop[1]) / 2] : null;
+    const near = (ax: number, ay: number, bx: number, by: number, tol: number) => Math.hypot(ax - bx, ay - by) <= tol;
+    const padTol = (pd: Pad) => { const b = boxOf(padPolys(pd, padLayer(pd, m), m).flat()); return Math.max(0.1, Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 + 0.02); };
+    const used = new Set<object>(); const usedParts = new Set<Footprint>();
+    const dielBelow = (layer: string) => { const z = zOf.get(layer)!; return stack.diel.filter((d) => d.z1 <= z + 1e-6).sort((a, b) => b.z1 - a.z1); };
+    const section = (t: (typeof chainTracks)[number]): { sec: FeedSection | null; er: number; tand: number; h: number; note?: string } => {
+      const mx = (t.x1 + t.x2) / 2, my = (t.y1 + t.y2) / 2; const ds = dielBelow(t.layer);
+      const order = m.copper.slice(m.copper.indexOf(t.layer) + 1);
+      if (m.copper.indexOf(t.layer) !== 0) return { sec: null, er: ds[0] ? ds[0].er : 4.5, tand: ds[0] ? ds[0].tand : 0.02, h: ds[0] ? ds[0].z1 - ds[0].z0 : 0.2, note: `a track on ${t.layer} is taken as a microstrip over the next layer (closed form)` };
+      let ref = -1; for (let i = 0; i < order.length; i++) if (insideSet(layerCopper.get(order[i]) || [], mx, my)) { ref = i; break; }
+      if (ref < 0) return { sec: null, er: 4.5, tand: 0.02, h: 0, note: "no copper under the track" };
+      const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1; const nx = -(t.y2 - t.y1) / len, ny = (t.x2 - t.x1) / len;
+      const probe = (cu: Pt[][], from: number, max: number) => { let best = Infinity; for (const f of [0.3, 0.5, 0.7]) { const px = t.x1 + (t.x2 - t.x1) * f, py = t.y1 + (t.y2 - t.y1) * f; for (const sg of [-1, 1]) { let d = 0.01; while (d < max && !insideSet(cu, px + sg * nx * (from + d), py + sg * ny * (from + d))) d += 0.01; best = Math.min(best, d); } } return best; };
+      const gap = probe(layerCopper.get(t.layer) || [], t.w / 2, 1.5);
+      let voidHalf = 0; for (let i = 0; i < ref; i++) voidHalf = Math.max(voidHalf, probe(layerCopper.get(order[i]) || [], 0, 3));
+      const d = ds.slice(0, ref + 1).map((q) => ({ th: q.z1 - q.z0, er: q.er }));
+      const h = d.reduce((a, q) => a + q.th, 0); const er = d.reduce((a, q) => a + q.th * q.er, 0) / (h || 1);
+      const tand = ds.slice(0, ref + 1).reduce((a, q) => a + (q.z1 - q.z0) * q.tand, 0) / (h || 1);
+      return { sec: { w: t.w, t: 0.035, gap: gap < 1.5 ? gap : 0, dielectrics: d, voidHalf: ref > 0 ? voidHalf : 0, reference: ref }, er, tand, h };
+    };
+    const viaL = (h: number, d: number) => 0.2 * h * (Math.log((4 * h) / Math.max(d, 0.05)) + 1) * 1e-9;   // nH -> H, h and d in mm
+    let net = source!.net; let x = source!.x, y = source!.y, tol = padTol(source!), layer = padLayer(source!, m); cn.push(net);
+    const shuntsAt = (px: number, py: number) => {
+      for (const f of parts) {
+        if (usedParts.has(f)) continue; const pads = f.pads.filter((q) => q.number !== ""); if (pads.length !== 2) continue;
+        const on = pads.find((q) => q.net === net && near(q.x, q.y, px, py, padTol(q) + 0.3)); const other = pads.find((q) => q !== on);
+        if (on && other && isGnd(other.net)) { usedParts.add(f); els.push(partEl(f, "shunt")); }
+      }
+    };
+    const partEl = (f: Footprint, kind: "series" | "shunt"): FeedElement => {
+      const k = (/^C/i.test(f.ref) ? "C" : /^L/i.test(f.ref) ? "L" : "R") as "R" | "C" | "L";
+      if (f.dnp || /^FB/i.test(f.ref)) return { kind, ref: f.ref, open: true };
+      const v = /^(JP|SJ|NT)/i.test(f.ref) ? 0 : parseValue(f.value, k);
+      if (v === null) return { kind, ref: f.ref, open: true };
+      if (k === "R" && v < 0.5) return { kind, ref: f.ref, short: true };
+      return { kind, ref: f.ref, [k]: v };
+    };
+    for (let guard = 0; guard < 400; guard++) {
+      shuntsAt(x, y);
+      if (stopAt && near(x, y, stopAt[0], stopAt[1], 0.06)) return done();
+      // a track leaving here
+      const t = chainTracks.find((q) => !used.has(q) && q.net === net && q.layer === layer && (near(q.x1, q.y1, x, y, tol) || near(q.x2, q.y2, x, y, tol)));
+      if (t) {
+        used.add(t); const fwd = near(t.x1, t.y1, x, y, tol); const [ex, ey] = fwd ? [t.x2, t.y2] : [t.x1, t.y1]; const [sx, sy] = fwd ? [t.x1, t.y1] : [t.x2, t.y2];
+        let len = t.arc ? t.arc.r * Math.abs(((t.arc.a1 - t.arc.a0) + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI) : Math.hypot(ex - sx, ey - sy);
+        // the second port on this track: the line ends there
+        let end: [number, number] = [ex, ey]; let stop = false;
+        if (stopAt && !t.arc) { const L = Math.hypot(ex - sx, ey - sy) || 1; const u = ((stopAt[0] - sx) * (ex - sx) + (stopAt[1] - sy) * (ey - sy)) / (L * L); const qx = sx + (ex - sx) * u, qy = sy + (ey - sy) * u;
+          if (u >= -0.01 && u <= 1.01 && Math.hypot(qx - stopAt[0], qy - stopAt[1]) < 0.05) { len = Math.max(0, u) * L; end = [qx, qy]; stop = true; } }
+        const sc = section(t); if (len > 1e-4) els.push({ kind: "line", len, w: t.w, layer: t.layer, section: sc.sec, er: sc.er, tand: sc.tand, h: sc.h, note: sc.note });
+        x = end[0]; y = end[1]; tol = Math.max(0.02, t.w / 2);
+        if (stop) return done();
+        continue;
+      }
+      // a via here: change layer
+      const v = m.vias.find((q) => q.net === net && near(q.x, q.y, x, y, Math.max(tol, q.size / 2)) && !used.has(q));
+      if (v) {
+        used.add(v); const next = chainTracks.find((q) => !used.has(q) && q.net === net && q.layer !== layer && (near(q.x1, q.y1, v.x, v.y, v.size / 2 + 0.02) || near(q.x2, q.y2, v.x, v.y, v.size / 2 + 0.02)));
+        if (next) { const h = Math.abs((zOf.get(layer) ?? 0) - (zOf.get(next.layer) ?? 0)); els.push({ kind: "via", L: viaL(h, v.drill), at: `${layer} to ${next.layer}` }); layer = next.layer; x = v.x; y = v.y; tol = v.size / 2 + 0.02; continue; }
+      }
+      // a pad here: the load, or a series part to jump across
+      if (load && load.net === net && near(load.x, load.y, x, y, padTol(load))) return done();
+      const sp = parts.find((f) => !usedParts.has(f) && f.pads.some((q) => q.net === net && near(q.x, q.y, x, y, padTol(q) + 0.05)) && f.pads.filter((q) => q.number !== "").length === 2 && f.pads.every((q) => q.number === "" || live(q.net)));
+      if (sp) {
+        usedParts.add(sp); const a = sp.pads.find((q) => q.net === net)!, b = sp.pads.find((q) => q !== a && q.number !== "")!;
+        els.push(partEl(sp, "series")); net = b.net; x = b.x; y = b.y; tol = padTol(b); layer = padLayer(b, m); cn.push(net); continue;
+      }
+      return null;   // the feed does not continue where it was followed
+    }
+    return null;
+    function done(): FeedCircuit {
+      // the feed past a port moved off the antenna pad belongs to the antenna, not to a branch
+      const past = stopAt && load ? Math.hypot(stopAt[0] - load.x, stopAt[1] - load.y) + 0.3 : -1;
+      const left = chainTracks.filter((q) => !used.has(q) && cn.includes(q.net || "") && !(load && Math.min(Math.hypot(q.x1 - load.x, q.y1 - load.y), Math.hypot(q.x2 - load.x, q.y2 - load.y)) < past));
+      const cnotes: string[] = [];
+      if (left.some((q) => !stopAt || Math.min(Math.hypot(q.x1 - stopAt[0], q.y1 - stopAt[1]), Math.hypot(q.x2 - stopAt[0], q.y2 - stopAt[1])) > 0.1)) cnotes.push("Copper on the feed's nets off the path from port to port (a branch or a stub) is not in the line model; the 3D solve includes it.");
+      return { elements: els, z0, ends: [ports[0].label, ports[1] ? ports[1].label : "the load"], notes: cnotes };
+    }
+  }
+
   const fmin = o.fmin && o.fmin > 0 ? o.fmin : band[0] * 0.6, fmax = o.fmax && o.fmax > fmin ? o.fmax : band[1] * 1.4;
   const outline = fracture(clip).map((r) => simplify(r, 0.01).map((q) => [r3(q[0]), r3(q[1])] as Pt));
   const model: EmModel = {
     version: 1, title: antenna ? `${antenna.ref} fed from ${padName(source)}` : `${bare(startNets[0])} from ${padName(source)}${load ? ` to ${padName(load)}` : ""}`,
     mode, quality: o.quality || "normal", fmin, fmax, band, z0, farfield: o.farfield !== false && mode === "antenna", points: 401,
-    region: region.map(r3) as [number, number, number, number], air: mode === "line" && !whole ? 5 : undefined, outline, layers: stack.layers, dielectrics: stack.diel, copper, vias, ports, lumped,
+    region: region.map(r3) as [number, number, number, number], air: mode === "line" && !whole ? 5 : undefined, end_db: mode === "line" && o.quality !== "fine" ? 30 : undefined, outline, layers: stack.layers, dielectrics: stack.diel, copper, vias, ports, lumped,
     fine: fine.map((b) => b.map(r3) as EmModel["fine"][number]), lines,
   };
   if (!o.band) notes.push(`The band is ${(band[0] / 1e9).toFixed(3)} to ${(band[1] / 1e9).toFixed(3)} GHz, from ${why}.`);
-  return { model, notes, what: {
+  return { model, circuit, notes, what: {
     mode, antenna: antenna?.ref, antenna_kind: kind, source: padName(source), load: load ? padName(load) : undefined, chain_nets: Array.from(chain).map(bare), parts: partNames,
     band_ghz: [band[0] / 1e9, band[1] / 1e9], region_mm: [r3(region[2] - region[0]), r3(region[3] - region[1])], whole_board: whole, layers: copper.map((c) => c.layer), points, stackup: stack.text } };
 }

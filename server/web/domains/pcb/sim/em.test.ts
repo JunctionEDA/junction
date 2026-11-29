@@ -3,6 +3,7 @@
 // and the verdict must say a well matched antenna is matched and a missed one is not.
 import { lMatch, partValue, emVerdict, type EmResult } from "./em-result";
 import { parseValue } from "./em-model";
+import { solveFeed } from "./em-line";
 
 declare const process: { exit(code: number): void };
 let fails = 0;
@@ -38,4 +39,14 @@ const sweep = (dip: number, at: number): EmResult => {
 };
 check("a resonance in the band is called matched", emVerdict(sweep(22, 2.44e9), "antenna").ok);
 check("a resonance far from the band is not", !emVerdict(sweep(22, 2.0e9), "antenna").ok);
+// the feed as transmission lines: a 50 ohm line between 50 ohm ports passes everything; a 25 ohm one reflects as
+// a quarter-wave transformer would (|G| = (50 - 12.5) / (50 + 12.5) = 0.6 where it is a quarter wave long)
+const line = (w: number, len: number) => ({ kind: "line" as const, len, w, layer: "F.Cu", section: null, er: 4.5, tand: 0, h: 1.6 });
+const matched = solveFeed({ elements: [line(2.95, 20)], z0: 50, ends: ["a", "b"], notes: [] }, 1e9, 4e9, [2.4e9, 2.4835e9], 61).result;
+check("a 50 ohm microstrip between 50 ohm ports is matched", Math.max(...matched.s11_db) < -25 && Math.min(...matched.s21_db!) > -0.1, [Math.max(...matched.s11_db)]);
+const low = solveFeed({ elements: [line(7.6, 16.9)], z0: 50, ends: ["a", "b"], notes: [] }, 1e9, 4e9, [2.4e9, 2.4835e9], 301).result;
+check("a 25 ohm quarter wave reflects 0.6 at its frequency", Math.abs(10 ** (Math.max(...low.s11_db) / 20) - 0.6) < 0.05, [Math.max(...low.s11_db)]);
+const cap = solveFeed({ elements: [{ kind: "series", ref: "C1", C: 1e-12 }], z0: 50, ends: ["a", "b"], notes: [] }, 2.44e9, 2.45e9, [2.44e9, 2.45e9], 3).result;
+const xc = 1 / (2 * Math.PI * 2.44e9 * 1e-12), want = 20 * Math.log10(xc / Math.hypot(100, xc));
+check("a series 1 pF reflects as its reactance says", Math.abs(cap.s11_db[0] - want) < 0.05, [cap.s11_db[0], want]);
 if (fails) { console.log(`${fails} failed`); process.exit(1); }

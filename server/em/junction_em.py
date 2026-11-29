@@ -50,7 +50,10 @@ def smooth(lines: list[float], fine_boxes: list[tuple], fine: float, coarse: flo
     than `coarse` elsewhere, and no cell more than `ratio` times its neighbour.  A fine span may carry its own cell
     (a span, its end, a cell): the narrowest gap of a feed sets it, and coarsening the mesh never widens it."""
     boxes = [(b[0], b[1], min(fine, b[2]) if len(b) > 2 and b[2] else fine) for b in fine_boxes]
-    thr = min([fine] + [c for _, _, c in boxes]) / 10
+    def thr_at(x: float) -> float:
+        # lines closer than a third of the local cell merge: a sliver cell sets the time step for the whole run
+        c = min([c for a, b, c in boxes if a - 1e-9 <= x <= b + 1e-9] or [coarse])
+        return min(c / 3, 0.25)
     # merge lines closer than a tenth of the fine cell (they only shrink the time step); the given lines (ports,
     # vias, copper edges) come first, since a port or a via off its mesh line is dropped by openEMS without a word
     # `hard` lines (ports, parts, vias) are all kept whatever their spacing
@@ -58,7 +61,7 @@ def smooth(lines: list[float], fine_boxes: list[tuple], fine: float, coarse: flo
     must: list[float] = sorted(set(round(v, 4) for v in hard or []))
     for v in sorted(set(round(v, 4) for v in lines)):
         i = bisect.bisect_left(must, v)
-        if (i < len(must) and must[i] - v < thr) or (i > 0 and v - must[i - 1] < thr):
+        if (i < len(must) and must[i] - v < thr_at(v)) or (i > 0 and v - must[i - 1] < thr_at(v)):
             continue
         must.insert(i, v)
     extra: list[float] = []
@@ -68,7 +71,7 @@ def smooth(lines: list[float], fine_boxes: list[tuple], fine: float, coarse: flo
     pts = list(must)
     for v in sorted(set(extra)):
         i = bisect.bisect_left(pts, v)
-        if (i < len(pts) and pts[i] - v < thr) or (i > 0 and v - pts[i - 1] < thr):
+        if (i < len(pts) and pts[i] - v < thr_at(v)) or (i > 0 and v - pts[i - 1] < thr_at(v)):
             continue
         pts.insert(i, v)
 
@@ -99,13 +102,45 @@ def smooth(lines: list[float], fine_boxes: list[tuple], fine: float, coarse: flo
                 hi -= cr
                 segs_r.append(hi)
                 cr = min(cr * ratio, cap)
+        # the remainder in the middle: a sliver joins its neighbour (one cell a little wider beats a run of hours)
+        if hi - lo < 0.5 * min(cl, cr):
+            if segs_l and (not segs_r or cl <= cr):
+                segs_l.pop()
+            elif segs_r:
+                segs_r.pop()
         out += segs_l + segs_r[::-1] + [b]
     return out
 
 
 # ---------------------------------------------------------------- the model
 
+def snap_hard(model: dict, tol: float = 0.03) -> None:
+    """Ports, parts and vias get mesh lines of their own; two of them a few microns apart would make a cell that
+    small and the time step with it (a run of hours).  Coordinates closer than `tol` share one line."""
+    for k in (0, 1):
+        refs = []                                   # (value, setter)
+        for v in model.get("vias") or []:
+            key = "xy"[k]
+            refs.append((float(v[key]), (lambda v=v, key=key: lambda x: v.__setitem__(key, x))()))
+        for p in list(model.get("ports") or []) + list(model.get("lumped") or []):
+            for end in ("start", "stop"):
+                pt = p[end]
+                refs.append((float(pt[k]), (lambda pt=pt: lambda x: pt.__setitem__(k, x))()))
+        refs.sort(key=lambda r: r[0])
+        i = 0
+        while i < len(refs):
+            j = i
+            while j + 1 < len(refs) and refs[j + 1][0] - refs[i][0] < tol:
+                j += 1
+            if j > i:
+                rep = refs[i][0] if all(abs(r[0] - refs[i][0]) < 1e-9 for r in refs[i:j + 1]) else round(sum(r[0] for r in refs[i:j + 1]) / (j - i + 1), 4)
+                for r in refs[i:j + 1]:
+                    r[1](rep)
+            i = j + 1
+
+
 def build(model: dict, work: str):
+    snap_hard(model)
     import numpy as np
     from CSXCAD import ContinuousStructure
     from openEMS import openEMS
@@ -132,9 +167,9 @@ def build(model: dict, work: str):
     z_bot = min(d["z0"] for d in diel)
     pad = float(model.get("air") or max(lam_min / 4, 10.0))      # air round the board: a quarter wave at the top of the sweep
 
-    FDTD = openEMS(NrTS=int(model.get("max_steps") or 400000), EndCriteria=q["end"])
+    FDTD = openEMS(NrTS=int(model.get("max_steps") or 400000), EndCriteria=10 ** (-min(60.0, max(20.0, float(model["end_db"]))) / 10) if model.get("end_db") else q["end"])
     FDTD.SetGaussExcite(f0, fc)
-    FDTD.SetBoundaryCond([q["boundary"]] * 6)
+    FDTD.SetBoundaryCond([model.get("boundary") or q["boundary"]] * 6)
     CSX = ContinuousStructure()
     FDTD.SetCSX(CSX)
     grid = CSX.GetGrid()
@@ -173,7 +208,8 @@ def build(model: dict, work: str):
             cu.AddBox([v["x"], Y(v["y"]), lo], [v["x"], Y(v["y"]), hi], priority=10)
 
     # -------- mesh lines that must exist: the region, the layers, the ports' and parts' ends, the given edges
-    xs, ys, zl = [x0 - pad, x1 + pad], [Y(y1) - pad, Y(y0) + pad], [z_bot - pad, z_top + pad]
+    side = float(model["air_side"]) if model.get("air_side") is not None else pad    # a feed check cuts the board at the boundary
+    xs, ys, zl = [x0 - side, x1 + side], [Y(y1) - side, Y(y0) + side], [z_bot - pad, z_top + pad]
     xs += [x0, x1]
     hx, hy, hz = [], [], []                     # lines that must stay exactly where they are
     for v in model.get("vias") or []:        # a via drawn as a wire needs its own mesh lines
@@ -202,7 +238,7 @@ def build(model: dict, work: str):
         zfine.append((a, b))
     zl += list(zs.values())
     th_min = min(float(d["z1"]) - float(d["z0"]) for d in diel)
-    zfine_cell = max(th_min / q["z_cells"], 0.02)
+    zfine_cell = max(th_min / q["z_cells"], min(0.05, th_min))      # thin prepregs: no z cell under 50 um
 
     def axes(fine_xy: float):
         gx = smooth(xs, fine_x, fine_xy, air_cell, hard=hx)

@@ -146,7 +146,8 @@ layers=4, finish="enig")` sets the physical stackup, material and finish and wri
 limits into the design rules (`material="flex"`, `"aluminium"`, `"rogers"`, `"ptfe"`; `board.bend_area(box)`
 on flex); `board.prepare()` puts antenna keep-outs and their ground vias in before routing;
 `board.finish()` adds RF fences, thermal vias and stitching after it; `board.review()` checks all of it;
-`board.em(quality="normal", wait=120)` runs openEMS on the antenna or RF feed (S11, match, far field; `job=` asks about
+`board.em(quality="normal", wait=120)` checks the antenna or RF feed (a feed at once as transmission lines, a printed
+antenna through openEMS in 3D: S11, match, far field; `engine="openems"` puts a feed through 3D too; `job=` asks about
 a run again).
 `kh.calc` has the sums (impedance, current, clearance, wavelength, via pitch, bend radius) and
 `kh.calc.interface("ddr4")` the rules of each bus from I2C to DDR5. `kh.materials.choose(...)` picks a

@@ -171,6 +171,10 @@ fn check_model(m: &Value) -> AppResult<f64> {
     if points > MAX_POINTS {
         return Err(AppError::BadRequest(format!("the model has {points} copper points; {MAX_POINTS} at most (simulate a smaller region)")));
     }
+    // the model may ask for its own end criterion (a feed check settles for -30 dB), within the qualities' range
+    if let Some(db) = obj.get("end_db").and_then(Value::as_f64) {
+        return Ok(db.clamp(20.0, 60.0));
+    }
     Ok(match obj.get("quality").and_then(Value::as_str).unwrap_or("normal") {
         "draft" => 30.0,
         "fine" => 50.0,

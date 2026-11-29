@@ -5,6 +5,7 @@
 import type { FabContext } from "../fab";
 import { EmError, emModel, type EmOptions, type EmPlan } from "./em-model";
 import { emPlotSvg, emVerdict, type EmResult } from "./em-result";
+import { solveFeed } from "./em-line";
 
 export interface EmIO {
   /** POST a JSON body, answer the parsed reply (throw with the server's message on failure) */
@@ -29,6 +30,9 @@ export interface EmArgs {
   stop?: boolean;
   /** only read the board out (what would be simulated, and the model's size); nothing is run */
   model_only?: boolean;
+  /** "auto" (default): a feed check (mode line) is solved as transmission lines at once, an antenna in 3D by openEMS;
+   *  "openems" runs the 3D solve for a feed too (minutes); "line" never runs openEMS */
+  engine?: "auto" | "line" | "openems";
 }
 
 const runs = new Map<string, { what: EmPlan["what"]; notes: string[]; title: string }>();
@@ -95,6 +99,13 @@ export async function simulateEm(ctx: FabContext, docId: string, a: EmArgs, io: 
     return { result: { simulated: plan.what, notes: plan.notes.length ? plan.notes : undefined, model: { title: m.title, mode: m.mode, region: m.region, ports: m.ports.map((p) => p.label), lumped: m.lumped.map((l) => `${l.ref} ${l.value}`),
       vias: m.vias.length, copper_polygons: m.copper.reduce((s, c) => s + c.polys.length, 0), sweep_ghz: [m.fmin / 1e9, m.fmax / 1e9], quality: m.quality, dielectrics: m.dielectrics } } };
   }
+  const engine = a.engine || "auto";
+  if (plan.model.mode === "line" && engine !== "openems") {
+    if (!plan.circuit) {
+      if (engine === "line") throw new EmError("The feed could not be followed from the source pad to the second port track by track, so it cannot be solved as a line; engine \"openems\" solves it in 3D.");
+    } else return lineAnswer(plan, io);
+  }
+  if (plan.model.mode !== "line" && engine === "line") throw new EmError("An antenna radiates: only the 3D solve (openEMS) can say how well. Leave engine out, or pass \"openems\".");
   const avail = await io.get("/api/em").catch(() => ({ available: false }));
   if (!avail || !avail.available) throw new EmError("openEMS is not installed where this runs, so nothing can be simulated here. (model_only: true still shows what would be simulated.)");
   const started = await io.post(`/api/docs/${docId}/em`, { model: plan.model });
@@ -104,6 +115,20 @@ export async function simulateEm(ctx: FabContext, docId: string, a: EmArgs, io: 
   out.result = Object.assign({ simulated: plan.what }, out.result);
   if (out.result.state !== "done" && plan.notes.length) out.result.notes = plan.notes;
   return out;
+}
+
+/** A feed solved as transmission lines, here and now (em-line.ts). */
+export function lineAnswer(plan: EmPlan, io: Pick<EmIO, "text">, dark = false): { result: any; svg?: string; res: EmResult } {
+  const m = plan.model; const t0 = Date.now();
+  const { result: res, sections } = solveFeed(plan.circuit!, m.fmin, m.fmax, m.band, 401);
+  res.info = { mode: "line", engine: "line", title: m.title, seconds: Math.round((Date.now() - t0) / 100) / 10 };
+  const v = emVerdict(res, "line", m.z0);
+  const notes = plan.notes.concat(plan.circuit!.notes);
+  return { res, result: { state: "done", ok: v.ok, verdict: v.verdict, matching_network: v.match, summary: res.summary, simulated: plan.what, engine: "transmission line",
+    sections, parts: plan.circuit!.elements.filter((e) => e.kind !== "line").map((e) => e.kind === "via" ? `via ${e.at}` : `${e.kind} ${e.ref}${e.short ? " (link)" : e.open ? " (open)" : ""}`),
+    sweep: table(res), notes: notes.length ? notes : undefined,
+    solver: "Each track's cross-section by the 2D field solver (its gap to the pour, the planes under it, the stackup), cascaded as lossy transmission lines with the vias and parts; engine \"openems\" runs the full 3D solve." },
+    svg: emPlotSvg(res, `${m.title}: feed (transmission line)`, io.text, dark) };
 }
 
 export { EmError };
