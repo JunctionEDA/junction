@@ -171816,7 +171816,7 @@ function addSymbol(doc2, e, taken) {
     node.push(["instances", ["project", home.project, ["path", home.path, ["reference", ref], ["unit", unit2]]]]);
   }
   let out2 = node;
-  if ((rot3 % 360 + 360) % 360 !== 0 && s2._.autoplaceNode) {
+  if (s2._.autoplaceNode) {
     try {
       const placed = s2._.autoplaceNode(doc2, { node, id: "__new", kind: "symbol" }, { manual: false });
       if (placed) out2 = placed;
@@ -198287,6 +198287,16 @@ was dropped because the destination already has the sheet or one of its subsheet
     const leftDrag = ed && ed.leftDrag || "dragSelected";
     const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit5.id));
     const nothingSelected = leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+    if (S5.autoPress && nothingSelected) {
+      S5.hover = null;
+      S5.pending = { item: hit5, mm: mm4, box: true, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
+      try {
+        ctx.stage.setPointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+      ctx.requestRender();
+      return;
+    }
     S5.sel = hit5.id;
     S5.hover = null;
     if (ctx.selection && ctx.selection.size && ctx.setSelection) {

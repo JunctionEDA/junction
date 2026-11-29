@@ -17042,6 +17042,16 @@ was dropped because the destination already has the sheet or one of its subsheet
     const leftDrag = ed && ed.leftDrag || "dragSelected";
     const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit.id));
     const nothingSelected = leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+    if (S.autoPress && nothingSelected) {
+      S.hover = null;
+      S.pending = { item: hit, mm, box: true, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
+      try {
+        ctx.stage.setPointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+      ctx.requestRender();
+      return;
+    }
     S.sel = hit.id;
     S.hover = null;
     if (ctx.selection && ctx.selection.size && ctx.setSelection) {

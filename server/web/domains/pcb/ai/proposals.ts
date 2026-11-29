@@ -171,10 +171,10 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
   const home = instanceHome(doc);
   if (home) { const old = node.findIndex((c: any) => Array.isArray(c) && c[0] === "instances"); if (old >= 0) node.splice(old, 1);
     node.push(["instances", ["project", home.project, ["path", home.path, ["reference", ref], ["unit", unit]]]]); }
-  // a turned symbol keeps its library's field positions turned with it, which lays text over its
-  // own wires; KiCad's field autoplace puts them beside the body instead
+  // SCH_DRAWING_TOOLS::PlaceSymbol autoplaces the fields of every symbol it places (m_AutoplaceFields.enable): the
+  // library's positions are drawn for unit A, so another unit (or a turned symbol) would keep text far from its body
   let out = node;
-  if (((rot % 360) + 360) % 360 !== 0 && s._.autoplaceNode) { try { const placed = s._.autoplaceNode(doc, { node, id: "__new", kind: "symbol" }, { manual: false }); if (placed) out = placed; } catch { /* keep the library's positions */ } }
+  if (s._.autoplaceNode) { try { const placed = s._.autoplaceNode(doc, { node, id: "__new", kind: "symbol" }, { manual: false }); if (placed) out = placed; } catch { /* keep the library's positions */ } }
   // a power symbol turned on its side reads best with its name on its own row, beyond its tip,
   // where it cannot land on the label of the pin above or below
   const turn = ((rot % 360) + 360) % 360;

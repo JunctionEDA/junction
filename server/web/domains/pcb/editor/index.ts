@@ -647,6 +647,14 @@ stage.addEventListener("pointerdown", (ev) => {
   if (E.tool === "select" && E.kdoc && isSch() && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     // SCH_SELECTION_TOOL: a pin under the cursor is selected on its own, ahead of its symbol's body
     const pin = pinForClick([x, y]);
+    // SCH_SELECTION_TOOL::Main: a click on an anchor that auto-starts a wire (a dangling pin end) runs autostartEvent
+    // and selects nothing; only a drag from it acts (DRAG_SELECTED boxes unless the press is on the selection).  The
+    // press must not select the pin or its symbol first, or the symbol flashes before the wire starts.
+    const autoArmed = !!(CollabTools.sch && (CollabTools.sch.state as { autoPress?: unknown }).autoPress);
+    if (autoArmed && E.leftDrag !== "dragAny" && !(pin && (E.selection.has(pin.id) || (!!E.selected && E.selected.id === pin.id)))) {
+      E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId);
+      ev.preventDefault(); return;
+    }
     // a sheet pin (SCH_SHEET_PIN) is movable itself: a press on it when selected (or any press with DRAG_ANY) carries
     // it along its sheet's edge while the button is held; otherwise the press selects it
     if (pin && E.kdoc.items.get(pin.id)?.kind === "sheet" && !E.selection.has(pin.id) && !(E.selected && E.selected.id === pin.id)) {

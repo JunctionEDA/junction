@@ -159,6 +159,13 @@ export function onDownCapture(ev: PointerEvent) {
   const leftDrag = (ed && ed.leftDrag) || "dragSelected";
   const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit.id));
   const nothingSelected = leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+  // a press on an anchor that auto-starts a line (a dangling wire end) selects nothing: the click starts the line and
+  // a drag boxes (SCH_SELECTION_TOOL::Main runs autostartEvent ahead of selectPoint), so the item does not flash
+  if (S.autoPress && nothingSelected) {
+    S.hover = null; S.pending = { item: hit, mm, box: true, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
+    try { ctx.stage.setPointerCapture(ev.pointerId); } catch (e) { /* not a real pointer */ }
+    ctx.requestRender(); return;
+  }
   S.sel = hit.id; S.hover = null;
   // selectPoint without a modifier: ClearSelection() first, so symbols (or other items) selected with it go
   if (ctx.selection && ctx.selection.size && ctx.setSelection) { const keepEnds = S.selEnds; ctx.setSelection([]); S.selEnds = keepEnds; } else ctx.setSelected(null);
