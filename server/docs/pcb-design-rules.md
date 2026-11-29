@@ -86,6 +86,22 @@ Physics is decided before placement, not found by a review at the end.
 - Stitch ground pours together about every centimetre, and no further apart than a twentieth of a wavelength of the
   highest frequency on the board. **checked** (`ground.stitching` in the layout checklist; `antenna.fence` for RF).
 - Keep fast tracks away from the plane edge (TI: pairs at least 90 mil from the edge of the reference plane).
+  **checked** (`check_signal_integrity` / `board.si_check()`: every fast track walked through the stackup in 0.1 mm
+  steps; the reference must be on the next layer and solid for 3 dielectric heights either side (`plane.edge`),
+  `plane.gap`, `plane.far` (the reference a layer further away), `plane.split` (the reference changes net; a stitching
+  capacitor within 5 mm makes it a note), `return.via` / `return.cap` at layer changes.)
+- Via stubs: the barrel past the last layer a fast signal uses is a quarter-wave resonator. Keep it under 300 mil per
+  Gb/s of line rate (Bogatin); past that, route on the far layer, use a blind via or backdrill it. **checked**
+  (`via.stub`, with a backdrill plan: from the stub's side through the layer before the used one, drill 0.2 mm over
+  the hole, about 0.2 mm left for the fab's depth tolerance; `board.backdrill()` sets it and the drill files carry
+  KiCad's backdrill files.)
+
+## Power integrity
+
+- The drop from the regulator to the farthest load stays under 3 % of the rail, and no track, via or neck of a pour
+  carries more than IPC-2221 allows for a 10 K rise. **checked** (`simulate_power` / `board.ir_drop()`: the net's
+  copper on every layer solved as a resistor network at the stackup's copper thickness; give the loads' currents for
+  real figures.)
 
 ## Impedance
 

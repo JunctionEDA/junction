@@ -8,7 +8,7 @@
 //   drill map     <drill file>-drl_map.<ext> in Postscript, Gerber X2, DXF, SVG or PDF: the board outline, each
 //                 hole as its tool's marker (PLOTTER::Marker's patterns) and the legend of tools under the board
 //   report        <board>-drl.rpt: the copper stackup and the tools of each file (GenDrillReportFile)
-import { type Hole, boardHoles, drillFiles } from "./drill";
+import { type Hole, ATTR, boardHoles, drillFiles, drillSets } from "./drill";
 import { writeDxf } from "./dxf";
 import { projectGuid, sameCoordinatesKey, writeGerber } from "./gerber";
 import { type FabContext, VERSION_SUFFIX, layerDisplayName, revisionOf, modelOf, projectNameOf } from "./index";
@@ -45,41 +45,45 @@ export interface DrillJobResult { files: PlotFile[]; report: ReportLine[] }
 const MAP_EXT: Record<number, string> = { 2: "ps", 1: "gbr", 3: "dxf", 5: "svg", 4: "pdf" };
 const version = (ctx: FabContext): string => String((ctx.doc as unknown as { kicadVersion?: string }).kicadVersion || "10.99") + VERSION_SUFFIX;
 
-/** A drill span: the through holes (plated or not) or a blind / buried pair. */
-interface Span { name: string; holes: Hole[]; npth: boolean; mixed: boolean; from: string; to: string }
+/** A drill span: the through holes (plated or not), a blind / buried pair, or a backdrill (with its tagged twin's name). */
+interface Span { name: string; holes: Hole[]; npth: boolean; mixed: boolean; from: string; to: string; backdrill?: { start: string; end: string; twin: string } }
+/** CreateDrillandMapFilesSet's hole sets: EnumerateDrillSpans, then the non-plated through holes last. */
 function spans(m: BoardModel, base: string, merge: boolean, gerber: boolean): Span[] {
-  const holes = boardHoles(m);
+  const sets = drillSets(m); const through = sets[0].holes;
   const first = m.copper[0], last = m.copper[m.copper.length - 1];
-  const through = holes.filter((h) => h.from === first && h.to === last);
   const suffix = gerber ? "-drl.gbr" : ".drl";
   const pairName = (l: string): string => (l === "F.Cu" ? "front" : l === "B.Cu" ? "back" : "in" + (/^In(\d+)\.Cu$/.exec(l) || ["", "?"])[1]);
+  const idx = (l: string): number => m.copper.indexOf(l) + 1;
   const out: Span[] = [];
   if (merge && !gerber) out.push({ name: base + suffix, holes: through, npth: false, mixed: true, from: first, to: last });
   else out.push({ name: `${base}-PTH${suffix}`, holes: through.filter((h) => h.plated), npth: false, mixed: false, from: first, to: last });
-  const pairs = new Map<string, Hole[]>();
-  for (const h of holes) { if (h.from === first && h.to === last) continue; const k = h.from + "|" + h.to; const l = pairs.get(k); if (l) l.push(h); else pairs.set(k, [h]); }
-  for (const [k, hs] of pairs) { const [a, b] = k.split("|"); out.push({ name: `${base}-${pairName(a)}-${pairName(b)}${suffix}`, holes: hs, npth: false, mixed: false, from: a, to: b }); }
+  for (const s of sets.slice(1)) {
+    if (s.kind === "pair") out.push({ name: `${base}-${pairName(s.top)}-${pairName(s.bottom)}${suffix}`, holes: s.holes, npth: false, mixed: false, from: s.top, to: s.bottom });
+    else out.push({ name: `${base}_Backdrills_Drill_${idx(s.start)}_${idx(s.end)}${suffix}`, holes: s.holes, npth: false, mixed: false, from: s.top, to: s.bottom,
+      backdrill: { start: s.start, end: s.end, twin: `${base}-${pairName(s.top)}-${pairName(s.bottom)}-backdrill${suffix}` } });
+  }
   if (!(merge && !gerber)) out.push({ name: `${base}-NPTH${suffix}`, holes: through.filter((h) => !h.plated), npth: true, mixed: false, from: first, to: last });
   return out;
 }
 
 /** The tool list of a hole set: by diameter, plated before not, as buildHolesList sorts it. */
-interface Tool { d: number; plated: boolean; count: number; slots: number; attr: number }
+interface Tool { d: number; plated: boolean; count: number; slots: number; attr: number; stub: [number, number] | null }
 function toolsOf(holes: Hole[]): { tools: Tool[]; toolOf: number[]; sorted: Hole[] } {
   const sorted = holes.slice().sort((a, b) => a.d - b.d || (a.plated === b.plated ? 0 : a.plated ? -1 : 1) || a.attr - b.attr || a.x - b.x || a.y - b.y);
   const tools: Tool[] = [], toolOf: number[] = [];
   for (const h of sorted) {
     let i = tools.findIndex((t) => Math.abs(t.d - h.d) < 1e-6 && t.plated === h.plated && t.attr === h.attr);
-    if (i < 0) { tools.push({ d: h.d, plated: h.plated, count: 0, slots: 0, attr: h.attr }); i = tools.length - 1; }
+    if (i < 0) { tools.push({ d: h.d, plated: h.plated, count: 0, slots: 0, attr: h.attr, stub: null }); i = tools.length - 1; }
     tools[i].count++; if (h.slot) tools[i].slots++; toolOf.push(i);
+    if (h.backdrill) { const st = Math.round(h.backdrill.stub * 1e6); const t = tools[i]; t.stub = t.stub ? [Math.min(t.stub[0], st), Math.max(t.stub[1], st)] : [st, st]; }
   }
   return { tools, toolOf, sorted };
 }
 
 const fileFunction = (s: Span, m: BoardModel): string => {
   const a = m.copper.indexOf(s.from) + 1, b = m.copper.indexOf(s.to) + 1, n = m.copper.length;
-  let t = (s.npth ? "NonPlated," : s.mixed ? "MixedPlating," : "Plated,") + `${a},${b}`;
-  if (s.npth) t += ",NPTH"; else if (!s.mixed) t += a === 1 && b === n ? ",PTH" : a === 1 || b === n ? ",Blind" : ",Buried";
+  let t = (s.npth || s.backdrill ? "NonPlated," : s.mixed ? "MixedPlating," : "Plated,") + `${Math.min(a, b)},${Math.max(a, b)}`;
+  if (s.backdrill) t += ",Blind"; else if (s.npth) t += ",NPTH"; else if (!s.mixed) t += a === 1 && b === n ? ",PTH" : a === 1 || b === n ? ",Blind" : ",Buried";
   const oblong = s.holes.some((h) => h.slot), round = s.holes.some((h) => !h.slot);
   return t + (oblong && round ? ",Mixed" : oblong ? ",Rout" : ",Drill");
 };
@@ -88,8 +92,8 @@ const fileFunction = (s: Span, m: BoardModel): string => {
 function gerberDrill(s: Span, m: BoardModel, ctx: FabContext, req: DrillJobRequest, date: string, refOf: (h: Hole) => string): string {
   const prims: Prim[] = [];
   for (const h of toolsOf(s.holes).sorted) {
-    const via = h.attr === 1 || h.attr === 2;
-    const af = via ? "ViaDrill" : h.attr === 5 ? "CastellatedDrill" : h.attr === 6 ? "ComponentDrill,PressFit" : "ComponentDrill";
+    const via = h.attr === 1 || h.attr === 2 || h.attr === ATTR.viaBackdrill;
+    const af = h.attr === ATTR.viaBackdrill ? "BackDrill" : via ? "ViaDrill" : h.attr === 5 ? "CastellatedDrill" : h.attr === 6 ? "ComponentDrill,PressFit" : "ComponentDrill";
     const meta = via ? { af } : { af, info: 4, ref: refOf(h) };
     if (h.slot) {
       const half = Math.abs(h.slot.w - h.slot.h) / 2, r = h.slot.rot * Math.PI / 180, along = h.slot.w >= h.slot.h ? 0 : Math.PI / 2;
@@ -229,11 +233,14 @@ export function mapPage(m: BoardModel, s: Span, ctx: FabContext, log: PlotLog, f
     const x = plotX - textMargin * charScale - plotDiam / 2, y = plotY + csz;
     marker(x, y, plotDiam, i, markerPen(plotDiam));
     let msg = `${t.d.toFixed(3)}mm / ${(t.d / 25.4).toFixed(4)}" `;
-    const extra = t.attr === 5 ? ", castellated" : t.attr === 6 ? ", press-fit" : "";
+    let extra = t.attr === 5 ? ", castellated" : t.attr === 6 ? ", press-fit" : "";
+    const back = t.attr === ATTR.viaBackdrill || t.attr === ATTR.padBackdrill;
+    if (back) extra += t.stub ? (t.stub[1] !== t.stub[0] ? `, backdrill stub ${(t.stub[0] / 1e6).toFixed(3)}-${(t.stub[1] / 1e6).toFixed(3)}mm` : `, backdrill stub ${(t.stub[0] / 1e6).toFixed(3)}mm`) : ", backdrill";
+    if (back) extra += ", post-machined";
     const holes = t.count - t.slots;
     msg += t.count === 1 && !t.slots ? `(1 hole${extra})` : t.count === 1 ? `(1 slot${extra})` : !t.slots ? `(${t.count} holes${extra})`
       : t.slots === 1 ? `(${holes} holes + 1 slot${extra})` : `(${holes} holes + ${t.slots} slots${extra})`;
-    if (!t.plated) msg += " (not plated)";
+    if (!t.plated && !back) msg += " (not plated)";   // a backdrill is called out as one already
     text(msg, plotX, y);
     interval = nmRound((csz + textW) * 1.2);
     if (interval < plotDiam + 1 / scale + textW) interval = plotDiam + 1 / scale + textW;
@@ -275,8 +282,9 @@ export function drillJob(ctx: FabContext, req: DrillJobRequest): DrillJobResult 
       if (req.genDrill) {
         const n = s.name; files.push({ name: n, path: path(n), data: gerberDrill(s, m, ctx, req, date, refOf) });
         report.push({ severity: "action", text: `Created file '${path(n)}'.` });
+        if (s.backdrill) { const t = s.backdrill.twin; files.push({ name: t, path: path(t), data: gerberDrill(s, m, ctx, req, date, refOf) }); report.push({ severity: "action", text: `Created file '${path(t)}'.` }); }
       }
-      if (s.npth) continue;
+      if (s.npth || s.backdrill) continue;   // backdrills take the barrel away: no via protection of their own
       for (const h of toolsOf(s.holes).sorted) if (h.via) side.push(h);
       writeProtection("filled", toolsOf(s.holes).sorted, s.from, s.to);
       writeProtection("capped", toolsOf(s.holes).sorted, s.from, s.to);
@@ -338,7 +346,11 @@ export function drillReport(ctx: FabContext, o: { merge: boolean; gerber: boolea
   const sp = spans(m, board, o.merge, o.gerber);
   for (const s of sp.filter((x) => !x.npth)) {
     L.push(`Drill file '${s.name}' contains\n`);
-    const through = s.from === m.copper[0] && s.to === m.copper[m.copper.length - 1];
+    const through = s.from === m.copper[0] && s.to === m.copper[m.copper.length - 1] && !s.backdrill;
+    if (s.backdrill) {
+      L.push(`    backdrill span: '${layerDisplayName(ctx.doc, s.backdrill.start)}' to '${layerDisplayName(ctx.doc, s.backdrill.end)}':\n`, sep);
+      L.push(`    Total backdrilled holes count ${summary(s.holes, false)}\n`, "\n\n"); continue;
+    }
     if (through) L.push("    plated through holes:\n");
     else L.push(`    holes connecting layer pair: '${layerDisplayName(ctx.doc, s.from)} and ${layerDisplayName(ctx.doc, s.to)}' (${s.from === m.copper[0] || s.to === m.copper[m.copper.length - 1] ? "blind" : "buried"} vias):\n`);
     L.push(sep);

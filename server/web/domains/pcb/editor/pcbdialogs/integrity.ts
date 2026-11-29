@@ -1,0 +1,292 @@
+// pcbdialogs/integrity — Inspect > Signal Integrity... and Inspect > Power Integrity (DC Drop)...: the board's fast nets
+// checked against the stackup (sim/si-check.ts: the reference plane under every track, return vias, via stubs and a
+// backdrill plan the dialog can carry out) and a supply net's copper solved for its DC voltage drop and current density
+// (sim/ir-drop.ts), drawn over the board as a heat map.  Both run in the browser on the fabrication writers' own model
+// of the board (static/dist/fab.js), so they read the zone fills as they stand.  KiCad has no such dialogs; they are
+// laid out like its DRC dialog: settings on the left, the report on the right, markers on the canvas, Run / Close.
+import { E } from "../state";
+import { fabContext, loadFab } from "../fab-outputs";
+import { overlayHooks } from "../overlays";
+import { focusOnLocation } from "./find";
+import { backdrills, setBackdrills } from "./track-via-model";
+import { box, checkField, grid, h, note, numField, openDialog, selectField, textField, type Field, type GridApi } from "./ui";
+import type { KiCadFabApi } from "../../fab/index";
+import type { SiResult, SiFinding } from "../../sim/si-check";
+import type { IrResult } from "../../sim/ir-drop";
+
+type Pt = [number, number];
+const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
+
+// ---------------------------------------------------------------- what is drawn over the board while a dialog is open
+interface SiOverlay { res: SiResult; sel: number; show: boolean }
+interface IrOverlay { res: IrResult; layer: string; what: "drop" | "density"; show: boolean; image: HTMLCanvasElement | null; key: string; range: [number, number]; ramp: (u: number) => [number, number, number] }
+const ov: { si: SiOverlay | null; ir: IrOverlay | null } = { si: null, ir: null };
+let hooked = false;
+
+function hook(): void {
+  if (hooked) return; hooked = true;
+  overlayHooks.push(drawIr, drawSi);
+}
+
+const LEVEL_RGB: Record<string, string> = { error: "230,60,60", warning: "245,180,40", note: "90,160,240" };
+
+function drawSi(g: CanvasRenderingContext2D): void {
+  const s = ov.si; if (!s || !s.show) return;
+  g.save(); g.setLineDash([]);
+  s.res.findings.forEach((f, i) => {
+    if (!f.at) return; const sel = i === s.sel; const c = LEVEL_RGB[f.level] || LEVEL_RGB.note;
+    const r = sel ? 0.9 : 0.5;
+    g.strokeStyle = `rgba(${c},${sel ? 1 : 0.85})`; g.lineWidth = sel ? 0.15 : 0.08;
+    g.beginPath(); g.arc(f.at[0], f.at[1], r, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(f.at[0] - r * 0.6, f.at[1] - r * 0.6); g.lineTo(f.at[0] + r * 0.6, f.at[1] + r * 0.6); g.moveTo(f.at[0] + r * 0.6, f.at[1] - r * 0.6); g.lineTo(f.at[0] - r * 0.6, f.at[1] + r * 0.6); g.stroke();
+  });
+  // planned backdrills: a ring the size of the drill
+  g.strokeStyle = "rgba(200,120,255,0.95)"; g.lineWidth = 0.06;
+  for (const b of s.res.backdrill) { g.beginPath(); g.arc(b.at[0], b.at[1], b.size / 2 + 0.12, 0, Math.PI * 2); g.stroke(); }
+  g.restore();
+}
+
+function irImage(o: IrOverlay): HTMLCanvasElement | null {
+  const key = `${o.layer}|${o.what}`; if (o.image && o.key === key) return o.image;
+  const mp = o.res.maps.find((m) => m.layer === o.layer); if (!mp) return null;
+  const cv = document.createElement("canvas"); cv.width = mp.nx; cv.height = mp.ny;
+  const c2 = cv.getContext("2d"); if (!c2) return null;
+  const img = c2.createImageData(mp.nx, mp.ny); const vals = o.what === "drop" ? mp.drop : mp.j; const [lo, hi] = o.range; const span = hi - lo || 1;
+  for (let k = 0; k < vals.length; k++) {
+    const v = vals[k]; if (!isFinite(v)) continue;
+    const [r, gg, b] = o.ramp((v - lo) / span); img.data[k * 4] = r; img.data[k * 4 + 1] = gg; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = 215;
+  }
+  c2.putImageData(img, 0, 0); o.image = cv; o.key = key; return cv;
+}
+
+function drawIr(g: CanvasRenderingContext2D): void {
+  const o = ov.ir; if (!o || !o.show) return;
+  const mp = o.res.maps.find((m) => m.layer === o.layer); if (!mp) return;
+  const cv = irImage(o); g.save();
+  if (cv) { g.imageSmoothingEnabled = false; g.drawImage(cv, mp.x0, mp.y0, mp.nx * mp.h, mp.ny * mp.h); }
+  const [lo, hi] = o.range; const span = hi - lo || 1; g.lineCap = "round";
+  for (const sg of o.res.segments) {
+    if (sg.layer !== o.layer) continue; const v = o.what === "drop" ? (sg.mv1 + sg.mv2) / 2 : sg.j;
+    const [r, gg, b] = o.ramp((v - lo) / span); g.strokeStyle = `rgba(${r},${gg},${b},0.9)`; g.lineWidth = sg.w;
+    g.beginPath(); g.moveTo(sg.x1, sg.y1); g.lineTo(sg.x2, sg.y2); g.stroke();
+  }
+  g.lineWidth = 0.08; g.strokeStyle = "rgba(255,255,255,0.95)";
+  for (const l of o.res.loads) if (isFinite(l.drop_mv)) { g.beginPath(); g.arc(l.at[0], l.at[1], 0.45, 0, Math.PI * 2); g.stroke(); }
+  g.restore();
+}
+
+const fmt = (v: number | null | undefined, d = 2): string => (typeof v === "number" && isFinite(v) ? String(Math.round(v * 10 ** d) / 10 ** d) : "");
+const where = (at?: Pt): string => (at ? `(${fmt(at[0])}, ${fmt(at[1])})` : "");
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const row = (label: string, f: { el: HTMLElement }): HTMLElement => h("div", { style: "display:grid;grid-template-columns:150px 1fr;gap:6px;align-items:center;margin:3px 0" }, h("label", null, label), f.el);
+/** A drop-down whose entries are filled in later (selectField keeps the entries it was built with). */
+function liveSelect(key: string, first: [string, string][], onChange?: () => void): Field<string> & { fill(opts: [string, string, boolean?][]): void } {
+  const input = h("k-select", { "data-k": key }) as HTMLSelectElement;
+  const fill = (opts: [string, string, boolean?][]): void => { input.replaceChildren(...opts.map(([v, t, off]) => h("option", { value: v, disabled: !!off }, t))); };
+  fill(first); if (onChange) input.addEventListener("change", onChange);
+  return { el: input, input, get: () => input.value, set: (v: string) => { input.value = v; }, fill };
+}
+function requestRender(ctx: ToolCtx): void { try { ctx.requestRender(); } catch { /* the canvas is not up */ } }
+
+// ---------------------------------------------------------------- Signal Integrity
+const siSaved = { scope: "fast", nets: "", rate: 0, stub: 0, margin: 3, reach: 5.08, show: true };
+
+export function openSignalIntegrity(ctx: ToolCtx): void {
+  const doc = E.kdoc as KDoc | null;
+  if (!doc || doc.type !== "pcb") { ctx.toast("Signal Integrity needs a board"); return; }
+  hook();
+  const scope: Field<string> = selectField(siSaved.scope, [["fast", "Fast nets (found by name and interface)"], ["all", "Every signal net"]], { key: "scope" });
+  const nets = textField(siSaved.nets, { key: "nets", placeholder: "or only these, e.g. USB_DP, USB_DN" });
+  const rate = numField(siSaved.rate, { key: "rate", digits: 3 });
+  const stub = numField(siSaved.stub, { key: "stub", digits: 3 });
+  const margin = numField(siSaved.margin, { key: "margin", digits: 2 });
+  const reach = numField(siSaved.reach, { key: "reach", digits: 3 });
+  const show = checkField(siSaved.show, "Show markers on the board", { key: "show", onChange: (v) => { if (ov.si) ov.si.show = v; requestRender(ctx); } });
+  const summary = h("div", { class: "si-summary", style: "font-size:12px;line-height:1.5;min-height:36px" }, "Run the check to see how the fast nets' return path and via stubs fare.");
+  let res: SiResult | null = null; let fab: KiCadFabApi | null = null;
+  const netGrid: GridApi = grid([
+    { label: "Net", key: "net", type: "ro", width: "22%" }, { label: "Interface", key: "iface", type: "ro" }, { label: "Length", key: "len", type: "ro" },
+    { label: "Solid %", key: "solid", type: "ro" }, { label: "Gap", key: "gap", type: "ro" }, { label: "Edge", key: "edge", type: "ro" }, { label: "Far", key: "far", type: "ro" },
+    { label: "Splits", key: "splits", type: "ro" }, { label: "Worst stub", key: "stub", type: "ro" }, { label: "Stub limit", key: "limit", type: "ro" },
+  ], [], { ro: true, height: "150px", key: "si-nets" });
+  const findGrid: GridApi = grid([
+    { label: "", key: "level", type: "ro", width: "64px" }, { label: "Check", key: "rule", type: "ro", width: "110px" }, { label: "Net", key: "net", type: "ro", width: "120px" }, { label: "Description", key: "text", type: "ro" },
+  ], [], { ro: true, height: "210px", key: "si-findings", onSelect: (i) => {
+    const f = shown[i]; if (!f || !res) return; if (ov.si) ov.si.sel = res.findings.indexOf(f);
+    if (f.at) focusOnLocation(f.at[0], f.at[1]); requestRender(ctx);
+  } });
+  const drillGrid: GridApi = grid([
+    { label: "Net", key: "net", type: "ro" }, { label: "Via", key: "at", type: "ro" }, { label: "From", key: "start", type: "ro" }, { label: "Through", key: "end", type: "ro" },
+    { label: "Must not cut", key: "keep", type: "ro" }, { label: "Drill", key: "size", type: "ro" }, { label: "Depth", key: "depth", type: "ro" }, { label: "Stub before / after", key: "stub", type: "ro" },
+  ], [], { ro: true, height: "110px", key: "si-drills", onSelect: (i) => { const b = res && res.backdrill[i]; if (b) { focusOnLocation(b.at[0], b.at[1]); requestRender(ctx); } } });
+  const drillNotes = h("div", { style: "font-size:12px;line-height:1.45;color:var(--muted)" });
+  let shown: SiFinding[] = [];
+  let runBtn: HTMLButtonElement | null = null, applyBtn: HTMLButtonElement | null = null;
+
+  const run = async (): Promise<void> => {
+    Object.assign(siSaved, { scope: scope.get(), nets: nets.get(), rate: rate.get(), stub: stub.get(), margin: margin.get(), reach: reach.get(), show: show.get() });
+    summary.textContent = "Checking…"; if (runBtn) runBtn.disabled = true;
+    try {
+      const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
+      const list = nets.get().split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+      res = f.siCheck(fctx, { scope: scope.get() === "all" ? "all" : "fast", nets: list.length ? list : undefined, rate_gbps: rate.get() > 0 ? rate.get() : undefined,
+        max_stub_mm: stub.get() > 0 ? stub.get() : undefined, margin: margin.get() > 0 ? margin.get() : undefined, return_via_mm: reach.get() > 0 ? reach.get() : undefined });
+      const r = res;
+      summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "No errors" : "Needs work"),
+        ...f.siSummary(r).map((t) => h("div", null, t)), h("div", { style: "color:var(--muted)" }, `Stackup: ${r.stackup}`), ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
+      netGrid.setRows(r.nets.map((n) => ({ net: n.net, iface: n.interface || n.kind, len: `${fmt(n.length_mm)} mm`, solid: fmt(n.solid_pct, 1), gap: fmt(n.gap_mm), edge: fmt(n.edge_mm), far: fmt(n.far_mm), splits: n.splits,
+        stub: n.worst_stub_mm === undefined ? "" : `${fmt(n.worst_stub_mm, 3)} mm`, limit: n.max_stub_mm === undefined || n.max_stub_mm === null ? "" : `${fmt(n.max_stub_mm, 2)} mm` })));
+      const order: Record<string, number> = { error: 0, warning: 1, note: 2 };
+      shown = r.findings.slice().sort((a, b) => order[a.level] - order[b.level]);
+      findGrid.setRows(shown.map((x) => ({ level: x.level === "error" ? "Error" : x.level === "warning" ? "Warning" : "Note", rule: x.rule, net: x.net, text: x.text })));
+      drillGrid.setRows(r.backdrill.map((b) => ({ net: b.net, at: where(b.at), start: b.start, end: b.end, keep: b.must_not_cut, size: `${fmt(b.size, 3)} mm`, depth: `${fmt(b.depth_mm, 3)} mm`, stub: `${fmt(b.stub_before_mm, 3)} / ${fmt(b.stub_after_mm, 3)} mm` })));
+      drillNotes.replaceChildren(...(r.backdrill.length ? r.backdrill.filter((b) => b.warning).map((b) => h("div", null, `${b.net} ${where(b.at)}: ${b.warning}`)) : [h("div", null, r.vias.length ? `${r.vias.length} vias checked; no stub is too long.` : "No vias on these nets.")]));
+      if (applyBtn) applyBtn.disabled = !r.backdrill.some((b) => !!b.id);
+      ov.si = { res: r, sel: -1, show: show.get() }; requestRender(ctx);
+    } catch (e) { summary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
+    if (runBtn) runBtn.disabled = false;
+  };
+
+  /** Via Properties, Backdrill, on every via of the plan: one commit, undone as one. */
+  const applyBackdrills = (): void => {
+    if (!res || !res.backdrill.length) return; const d = E.kdoc as KDoc | null; if (!d) return;
+    const k = K(); const nodes = new Map<string, any>();   // eslint-disable-line @typescript-eslint/no-explicit-any
+    for (const b of res.backdrill) {
+      if (!b.id) continue; const it = d.items.get(b.id); if (!it || it.kind !== "via") continue;
+      const n = nodes.get(b.id) || k.cloneNode(it.node); const cur = backdrills(n);
+      const next = { size: b.size, end: b.end };
+      setBackdrills(n, b.start === "F.Cu" ? next : cur.front, b.start === "B.Cu" ? next : cur.back, (t: string) => k.parse(t));
+      nodes.set(b.id, n);
+    }
+    const changes: unknown[] = [];
+    for (const [id, n] of nodes) { const it = d.items.get(id) as KItem; if (k.serialize(n) !== k.serialize(it.node)) changes.push(k.replaceChange(d, { ...it, node: n, geom: [], bbox: null })); }
+    if (!changes.length) { ctx.toast("Those vias are already backdrilled that way"); return; }
+    ctx.commit(changes as never[], "Backdrill Vias");
+    ctx.toast(`Backdrilled ${changes.length} via${changes.length > 1 ? "s" : ""}; the drill files now carry them`);
+    void run();
+  };
+
+  openDialog({
+    title: "Signal Integrity", width: 1000, height: 760, noOk: true, noEnter: true, modeless: true,
+    extra: [{ label: "Backdrill Vias", fn: applyBackdrills }, { label: "Run", fn: () => { void run(); } }],
+    cancel: () => { ov.si = null; requestRender(ctx); return true; },
+    build(body, dlg) {
+      const buttons = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button"));
+      runBtn = buttons.find((b) => b.textContent === "Run") || null; applyBtn = buttons.find((b) => b.textContent === "Backdrill Vias") || null;
+      if (applyBtn) applyBtn.disabled = true;
+      const left = h("div", { style: "flex:0 0 300px;display:flex;flex-direction:column;gap:6px" },
+        box("Nets", scope.el, nets.el),
+        box("Limits", row("Line rate (Gb/s):", rate), row("Longest stub (mm):", stub), row("Plane margin (h):", margin), row("Return via within (mm):", reach)),
+        show.el,
+        note("Every track of the checked nets is walked over the copper of the layers above and below it, through the board's stackup: the reference plane should be on the next layer, solid for three dielectric heights either side, and not change net under the track. A line rate of 0 takes each net's rate from its interface (USB 2 0.48, USB 3 10, PCIe 16 Gb/s ...); a stub is kept under 300 mil per Gb/s. Fill the zones first."));
+      const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
+        box("Result", summary), box("Nets", netGrid.el), box("Findings", findGrid.el), box("Backdrill plan", drillGrid.el, drillNotes));
+      body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
+      void run();
+    },
+  });
+}
+
+// ---------------------------------------------------------------- Power Integrity (DC drop)
+const piSaved = { net: "", source: "", current: 1, loads: "", maxPct: 3, rise: 10, cell: 0, what: "drop" as "drop" | "density", show: true };
+
+function parseLoads(text: string): Record<string, number> | undefined {
+  const out: Record<string, number> = {}; let any = false;
+  for (const part of text.split(/[,;\n]+/)) { const m = /^\s*([A-Za-z_]+\d+(?:[.:][^=\s]+)?)\s*[=:]\s*([\d.eE+-]+)\s*(m?A)?\s*$/.exec(part); if (!m) continue; const v = Number(m[2]) * (m[3] === "mA" ? 1e-3 : 1); if (isFinite(v)) { out[m[1].replace(":", ".")] = v; any = true; } }
+  return any ? out : undefined;
+}
+
+export function openPowerIntegrity(ctx: ToolCtx): void {
+  const doc = E.kdoc as KDoc | null;
+  if (!doc || doc.type !== "pcb") { ctx.toast("Power Integrity needs a board"); return; }
+  hook();
+  const allNets = Array.from(new Set(Array.from(doc.nets.values()).filter((n) => n && !/^\/?unconnected-/i.test(n)))).sort();
+  const net = liveSelect("net", [["", "(reading the board…)"]]);
+  const source = textField(piSaved.source, { key: "source", placeholder: "found: the regulator output, e.g. U2.5" });
+  const current = numField(piSaved.current, { key: "current", digits: 3 });
+  const loads = textField(piSaved.loads, { key: "loads", placeholder: "optional: U1=0.25, U3.7=50mA" });
+  const maxPct = numField(piSaved.maxPct, { key: "maxpct", digits: 2 });
+  const rise = numField(piSaved.rise, { key: "rise", digits: 1 });
+  const cell = numField(piSaved.cell, { key: "cell", digits: 3 });
+  const what: Field<string> = selectField(piSaved.what, [["drop", "Voltage drop"], ["density", "Current density"]], { key: "what", onChange: (v) => { piSaved.what = v as "drop" | "density"; restyle(); } });
+  const layer = liveSelect("layer", [["", "(after a run)"]], () => restyle());
+  const show = checkField(piSaved.show, "Show the map on the board", { key: "show", onChange: (v) => { if (ov.ir) ov.ir.show = v; requestRender(ctx); } });
+  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Choose the supply net and run.");
+  const findings = h("div", { style: "font-size:12px;line-height:1.5" });
+  const picture = h("div", { style: "margin-top:4px" });
+  let res: IrResult | null = null; let fab: KiCadFabApi | null = null; let outline: Pt[][] = [];
+  const loadGrid: GridApi = grid([
+    { label: "Pad", key: "pad", type: "ro" }, { label: "Current", key: "amps", type: "ro" }, { label: "Voltage", key: "volts", type: "ro" }, { label: "Drop", key: "mv", type: "ro" }, { label: "Drop %", key: "pct", type: "ro" },
+  ], [], { ro: true, height: "150px", key: "pi-loads", onSelect: (i) => { const l = res && sortedLoads[i]; if (l) { focusOnLocation(l.at[0], l.at[1]); requestRender(ctx); } } });
+  const copperGrid: GridApi = grid([
+    { label: "Copper", key: "what", type: "ro" }, { label: "Where", key: "at", type: "ro" }, { label: "Current", key: "amps", type: "ro" }, { label: "IPC-2221 limit", key: "limit", type: "ro" }, { label: "", key: "over", type: "ro" },
+  ], [], { ro: true, height: "120px", key: "pi-copper", onSelect: (i) => { const r = copperRows[i]; if (r) { focusOnLocation(r.at[0], r.at[1]); requestRender(ctx); } } });
+  let sortedLoads: IrResult["loads"] = []; let copperRows: { at: Pt }[] = [];
+  let runBtn: HTMLButtonElement | null = null;
+
+  const restyle = (): void => {
+    if (!res || !fab) return; const w = what.get() === "density" ? "density" : "drop"; const ly = layer.get() || fab.irBestLayer(res) || "";
+    ov.ir = { res, layer: ly, what: w, show: show.get(), image: null, key: "", range: fab.irRange(res, w), ramp: fab.irRamp };
+    picture.innerHTML = ly ? fab.irMapSvg(res, ly, w, { width: 620, outline }) : "";
+    const svg = picture.querySelector("svg"); if (svg) { svg.setAttribute("width", "100%"); svg.removeAttribute("height"); }
+    requestRender(ctx);
+  };
+
+  const run = async (): Promise<void> => {
+    if (!net.get()) { summary.textContent = "Choose the supply net."; return; }
+    Object.assign(piSaved, { net: net.get(), source: source.get(), current: current.get(), loads: loads.get(), maxPct: maxPct.get(), rise: rise.get(), cell: cell.get(), show: show.get() });
+    summary.textContent = "Solving…"; if (runBtn) runBtn.disabled = true;
+    await new Promise((r) => setTimeout(r, 30));   // let the dialog paint first: a large board takes a few seconds
+    try {
+      const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
+      outline = f.edgeLines(fctx);
+      const src = source.get().split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+      const r = f.irDrop(fctx, { net: net.get(), source: src.length ? src : undefined, current: current.get() > 0 ? current.get() : undefined, loads: parseLoads(loads.get()),
+        max_drop_pct: maxPct.get() > 0 ? maxPct.get() : undefined, rise_c: rise.get() > 0 ? rise.get() : undefined, cell: cell.get() > 0 ? cell.get() : undefined });
+      res = r;
+      summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "Within limits" : "Needs work"), ...f.irSummary(r).map((t) => h("div", null, t)),
+        ...r.assumed.map((t) => h("div", { style: "color:var(--muted)" }, `Assumed: ${t}`)),
+        h("div", { style: "color:var(--muted)" }, `Solved on ${r.cell_mm} mm cells, ${r.unknowns} unknowns, ${r.iterations} iterations; copper ${(r.resistivity * 1e8).toFixed(3)} µΩ·cm.`));
+      sortedLoads = r.loads.slice().sort((a, b) => (isFinite(b.drop_mv) ? b.drop_mv : -1) - (isFinite(a.drop_mv) ? a.drop_mv : -1));
+      loadGrid.setRows(sortedLoads.map((l) => ({ pad: l.pad, amps: `${fmt(l.amps, 3)} A`, volts: isFinite(l.volts) && isFinite(l.drop_mv) ? `${fmt(l.volts, 4)} V` : "not joined", mv: isFinite(l.drop_mv) ? `${fmt(l.drop_mv)} mV` : "", pct: isFinite(l.drop_pct) ? fmt(l.drop_pct) : "" })));
+      const rows = [...r.tracks.slice(0, 15).map((t) => ({ what: `${t.width} mm track, ${t.layer}`, at: t.at, amps: `${fmt(t.amps, 3)} A`, limit: `${fmt(t.limit_a, 3)} A`, over: t.over ? "Over" : "" })),
+        ...r.vias.slice(0, 15).map((v) => ({ what: `${v.drill} mm via`, at: v.at, amps: `${fmt(v.amps, 3)} A`, limit: `${fmt(v.limit_a, 3)} A`, over: v.over ? "Over" : "" }))];
+      copperRows = rows; copperGrid.setRows(rows.map((x) => ({ ...x, at: where(x.at) })));
+      findings.replaceChildren(...r.findings.map((x) => h("div", { style: `color:${x.level === "error" ? "var(--danger, #c33)" : x.level === "warning" ? "var(--warn, #b7791f)" : "inherit"}` }, x.text)), ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
+      const keep = layer.get(); const best = f.irBestLayer(r) || "";
+      const opts = r.maps.map((m) => [m.layer, m.layer] as [string, string]);
+      layer.fill(opts);
+      layer.set(opts.some(([v]) => v === keep) ? keep : best);
+      restyle();
+    } catch (e) { res = null; ov.ir = null; requestRender(ctx); summary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
+    if (runBtn) runBtn.disabled = false;
+  };
+
+  openDialog({
+    title: "Power Integrity (DC Drop)", width: 1040, height: 780, noOk: true, noEnter: true, modeless: true,
+    extra: [{ label: "Run", fn: () => { void run(); } }],
+    cancel: () => { ov.ir = null; requestRender(ctx); return true; },
+    build(body, dlg) {
+      runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
+      const left = h("div", { style: "flex:0 0 310px;display:flex;flex-direction:column;gap:6px" },
+        box("Supply", row("Net:", net), row("Source:", source)),
+        box("Load", row("Total current (A):", current), row("Per part or pin:", loads)),
+        box("Limits", row("Drop allowed (%):", maxPct), row("Temperature rise (K):", rise), row("Cell (mm, 0 auto):", cell)),
+        box("Map", row("Show:", what), row("Layer:", layer), show.el),
+        note("The net's copper on every layer (pours, tracks, pads and via barrels, at the stackup's copper thickness) is solved as a resistor network: the source holds the voltage and each load pin draws its share of the current. Tracks and vias are held to IPC-2221 for the temperature rise. Fill the zones first."));
+      const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
+        box("Result", summary, findings), box("Map", picture), box("Loads", loadGrid.el), box("Tracks and vias", copperGrid.el));
+      body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
+      // the supply nets with copper first, then every other net
+      void (async () => {
+        try {
+          const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) return;
+          const supplies = f.supplyNets(fctx); const rest = allNets.filter((n) => !supplies.includes(n));
+          net.fill([...supplies.map((n) => [n, n] as [string, string]), ...(rest.length ? [["", "---", true] as [string, string, boolean]] : []), ...rest.map((n) => [n, n] as [string, string])]);
+          net.set(piSaved.net && allNets.includes(piSaved.net) ? piSaved.net : supplies[0] || "");
+          if (!supplies.length) summary.textContent = "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net.";
+        } catch (e) { summary.textContent = errorText(e); }
+      })();
+    },
+  });
+}

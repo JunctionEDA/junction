@@ -15,6 +15,8 @@ import { fanout, padRows, type Boxed, type Escape, type FanJob, type FanRow } fr
 import { plan as globalPlan, type Corridor, type PlanConn, type PlanResult } from "./globalplan";
 import { CLUSTER_BOX_MM, CLUSTER_MAX, emptyLadder, FEEDBACK_MAX_CONNS, Ladder, type LadderReport, type RescueRung } from "./ladder";
 import { stackupOf, traceOn, usualImpedance, RF_CONTROL, widthFor, z0, zdiff } from "./impedance";
+import { isSupply, netKind, pairName, type NetKind } from "./netkind";
+export { isSupply, netKind, pairName, type NetKind };
 /** Hole clearance is kept with this much to spare: a diagonal track on the grid can come a few microns closer to a
  *  via's hole than its grown cell says (Cyberboard: 0.2419 mm against a 0.25 mm rule). */
 export const HOLE_SLACK = 0.012;
@@ -126,26 +128,6 @@ const CLUSTER_HALF = CLUSTER_BOX_MM / 2, FINE_CELLS = 2.5e6;
 /** Nets a person routes before anything else: RF feeds, crystal lines and USB data. */
 export const isCritical = (net: string, kind: NetKind): boolean => kind === "rf" || usualImpedance(net, true) === 90
   || /(^|[\/_\-.(])(XTAL|XIN|XOUT|XI|XO|XC\d?|XL\d?|OSC(_?32K?)?_?(IN|OUT|I|O)|OSCI|OSCO|XTAL_?[PN]|X(32K?)_?[PN])\d*([_\-.)]|$)/i.test(net);
-export const isSupply = (net: string): boolean => /^\/?(.*\/)?(A|D|P)?(GND|VSS|VEE)\w*$|^\/?(.*\/)?[+-]?\d+(V\d*|\.\d+V)\w*$|^\/?(.*\/)?(VCC|VDD|VBUS|VBAT|VIN|VSYS|VPP|VAA|VREF|VOUT|V\d+V\d*|PWR|\+BATT|-BATT)\w*$/i.test(net) && !/(_|\b)(EN|SENSE|SNS|FB|PG|OK|DET|MON|ADC)\w*$/i.test(net);
-/** What a net carries, as far as its neighbours are concerned. */
-export type NetKind = "analog" | "rf" | "switching" | "fast" | "digital" | "supply";
-/** A net's kind from its name.  Analog: ADC and DAC inputs, references, audio, sense and feedback lines, crystals.
- *  RF: antenna and RF feeds.  Switching: a converter's switch node, bootstrap and gate drives.  Fast: clocks and
- *  differential pairs.  Supply: rails and ground.  Everything else is digital, and so is a general-purpose pin
- *  (GPIO26_ADC0), whatever its second function.  A net KiCad named after a pin
- *  (Net-(U3-SW)) is judged by the pin's name. */
-export function netKind(net: string, paired = /(\+|-|_P|_N)\)?$/.test(net)): NetKind {
-  if (isSupply(net)) return "supply";
-  const m = /^Net-\((.+)-([^-]+)\)$/.exec(net); const n = m ? m[2] : net.replace(/^.*\//, ""); const auto = !!m;
-  if (auto && /^(Pad)?\d+$/i.test(n)) return "digital";
-  if (/^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$)/i.test(n)) return "digital";   // a general-purpose pin broken out, whatever else it can do
-  if (usualImpedance(net, false) || (/^(ANT\d*|RF\w*|ANTENNA)$/i.test(n) && !RF_CONTROL.test(n)) || (m && /^(AE|ANT)\d+$/i.test(m[1]))) return "rf";
-  if (/(^|[_\-.])(SW|LX|PHASE|PH|BST|SWN|GATE|HG|LG|HDRV|LDRV|UGATE|LGATE)\d*([_\-.]|$)/i.test(n) && !/SW(D|O|CLK|DIO)/i.test(n) && (auto || !/^SW\d+$/i.test(n))) return "switching";
-  if (auto && /^(BOOT|CB|BS)$/i.test(n)) return "switching";
-  if (/(^|[_\-.])(AIN|ADC|DAC|VREF|AREF|REF|MIC|AUDIO|AUD|LINE_?IN|LINE_?OUT|HP_?[LR]|SENSE|SNS|ISENSE|ISNS|VSENSE|THERM|NTC|XTAL|XIN|XOUT|XI|XO|XC|XL|OSC_?IN|OSC_?OUT|OSCI|OSCO|COMP|FB|VFB|ANALOG|ANA)[A-Z]?\d*([_\-.+]|$)/i.test(n)) return "analog";
-  if ((paired && pairName(net)) || /(CLK|SCK|LRCK|CLOCK)\d*(_\w+)?$/i.test(n) || /(^|[_\-.])CK\d*$/i.test(n)) return "fast";
-  return "digital";
-}
 /** Which nets were kept apart, and where that had to give. */
 export interface DomainReport { kinds: Record<string, NetKind>; quiet: number; noisy: number; relaxed: string[] }
 /** Ground vias set beside a net's tracks (a fence) and beside its layer changes (return vias). */
@@ -272,12 +254,6 @@ export interface Progress { done: number; total: number; routed: number; pass: n
 export interface ImpedanceReport { nets: string[]; target: number; differential: boolean; layer: string; model: string; width: number | null; gap?: number; achieved?: number; applied: boolean; note?: string }
 export interface MatchReport { group: string; target: number; tolerance: number; members: { nets: string[]; before: number; length: number; matched: boolean; note?: string }[] }
 export interface PairReport { p: string; n: string; coupled: boolean; layer?: string; width?: number; gap?: number; lengthP?: number; lengthN?: number; skew?: number; reason?: string }
-/** The two nets of a differential pair, by name: D+/D-, X_P/X_N, DP/DM, TXP/TXN. */
-export function pairName(net: string): { base: string; pol: 1 | -1 } | null {
-  const m = /^(.*?)(\+|-|_P|_N|DP|DM|P|N)(\)?)$/.exec(net); if (!m || !m[1] || isSupply(net) || /(^|[\/_(])V$/i.test(m[1])) return null;
-  const t = m[2]; if ((t === "P" || t === "N") && !/[A-Z0-9]$/.test(m[1])) return null;
-  return { base: m[1] + (t.length === 2 && t[0] === "D" ? "D" : "") + "~" + m[3], pol: t === "+" || t === "_P" || t === "DP" || t === "P" ? 1 : -1 };
-}
 interface Pair { p: NetInfo; n: NetInfo; cp: Conn; cn: Conn; swap: boolean; laid?: { c: Pt[]; l: number; w: number; d: number; clr: number; sgn: number; lead: Lead[] } }
 interface Lead { e: Pt; s: number }   // each track first leaves its pad straight, this far, before it turns in to its partner
 interface Guide { allowed: boolean[] | null; allowVias: boolean; maxVias: number; avoid: [number, number, number, number][]; viaAvoid: [number, number, number, number][]; rank: number; priority: number }

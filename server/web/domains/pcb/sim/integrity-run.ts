@@ -1,0 +1,110 @@
+// web/domains/pcb/sim/integrity-run — the check_signal_integrity and simulate_power tools, shared by the MCP host
+// and the harness's local engine: the arguments read, the engines run (si-check.ts, ir-drop.ts) and the answer cut
+// down to what a reader (a person or a model) needs, with the edits that carry out a backdrill plan and a map.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { FabContext } from "../fab";
+import { boardHeader } from "../canvas/board-setup";
+import { boardModel, type BoardModel, type Node } from "../fab/model";
+import { isSupply } from "../router/netkind";
+import { siCheckModel, siSummary, SiError, type SiOptions, type SiResult } from "./si-check";
+import { irBestLayer, irDropModel, irMapSvg, irSummary, voltsOf, IrError, type IrOptions, type IrResult } from "./ir-drop";
+import { bare, edgeLines, isGround, netCopper } from "./integrity-base";
+
+export { SiError, IrError };
+
+const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.setup === "string" ? ((boardHeader(ctx.setup).setup as Node | null) || null) : (ctx.setup || null), ctx.variant);
+const LEVEL: Record<string, number> = { error: 0, warning: 1, note: 2 };
+
+/** A backdrill plan as the set_backdrill edit that carries it out. */
+export function backdrillEdits(r: SiResult): any[] {
+  return r.backdrill.map((b) => Object.assign(b.id ? { op: "set_backdrill", id: b.id } : { op: "set_backdrill", x: b.at[0], y: b.at[1] }, { start: b.start, end: b.end, size: b.size }));
+}
+
+export function siArgs(a: any): SiOptions {
+  const o: SiOptions = {};
+  if (Array.isArray(a.nets) && a.nets.length) o.nets = a.nets.map(String); else if (typeof a.net === "string" && a.net) o.nets = [a.net];
+  if (a.scope === "all") o.scope = "all";
+  for (const k of ["margin", "step", "return_via_mm", "rate_gbps", "max_stub_mm", "backdrill_oversize", "backdrill_residual_mm", "perforation_mm"] as const) if (typeof a[k] === "number") (o as any)[k] = a[k];
+  if (a.rates && typeof a.rates === "object") o.rates = a.rates;
+  return o;
+}
+
+/** check_signal_integrity: the reference plane under the fast nets, their return vias, via stubs and a backdrill plan. */
+export function checkSignalIntegrity(ctx: FabContext, a: any): { result: any } {
+  const r = siCheckModel(modelOf(ctx), siArgs(a || {}));
+  const findings = r.findings.slice().sort((p, q) => LEVEL[p.level] - LEVEL[q.level]);
+  const max = typeof a.max_findings === "number" ? Math.max(1, a.max_findings) : 60;
+  const vias = r.vias.filter((v) => !v.ok);
+  return { result: {
+    ok: r.ok, summary: siSummary(r), stackup: r.stackup,
+    nets: r.nets.slice(0, 60), more_nets: r.nets.length > 60 ? r.nets.length - 60 : undefined,
+    findings: findings.slice(0, max), more_findings: findings.length > max ? findings.length - max : undefined,
+    stubs_too_long: vias.length ? vias.slice(0, 40) : undefined, vias_checked: r.vias.length,
+    backdrill: r.backdrill.length ? r.backdrill : undefined,
+    backdrill_edits: r.backdrill.length ? backdrillEdits(r) : undefined,
+    next: r.backdrill.length ? "To backdrill them, pass backdrill_edits to apply_changes (propose: true to let the people decide); export_fab then writes the backdrill drill files." : undefined,
+    rules: r.rules, notes: r.notes.length ? r.notes : undefined,
+  } };
+}
+
+/** The supply nets of a board that have copper to solve: tracks or a pour, and two or more pads. */
+export function supplyNets(m: BoardModel): string[] {
+  const nc = netCopper(m); const out: string[] = [];
+  const pours = new Set(m.fills.map((f) => f.net).filter(Boolean) as string[]);
+  for (const [net, pads] of nc.pads) {
+    if (!net || isGround(net) || !isSupply(net) || pads.length < 2) continue;
+    if (nc.tracks.has(net) || pours.has(net)) out.push(net);
+  }
+  return out.sort((p, q) => (voltsOf(q) || 0) - (voltsOf(p) || 0) || p.localeCompare(q));
+}
+
+export function irArgs(a: any, net: string): IrOptions {
+  const o: IrOptions = { net };
+  if (a.source !== undefined) o.source = Array.isArray(a.source) ? a.source.map(String) : String(a.source);
+  if (a.loads && typeof a.loads === "object") o.loads = a.loads;
+  for (const k of ["volts", "current", "cell", "plating", "temp_c", "max_drop_pct", "rise_c"] as const) if (typeof a[k] === "number") (o as any)[k] = a[k];
+  return o;
+}
+
+function brief(r: IrResult, all: boolean): any {
+  const loads = r.loads.slice().sort((p, q) => q.drop_mv - p.drop_mv);
+  const tracks = r.tracks.slice().sort((p, q) => Number(q.over) - Number(p.over) || q.amps / q.limit_a - p.amps / p.limit_a);
+  const vias = r.vias.slice().sort((p, q) => Number(q.over) - Number(p.over) || q.amps / q.limit_a - p.amps / p.limit_a);
+  return {
+    net: r.net, ok: r.ok, summary: irSummary(r), volts: r.volts, current_a: r.current, source: r.source,
+    worst: r.worst, loads: all ? loads.slice(0, 40) : loads.slice(0, 5), more_loads: loads.length > (all ? 40 : 5) ? loads.length - (all ? 40 : 5) : undefined,
+    peak_density: r.peak_density, power_mw: r.power_mw,
+    tracks: all ? tracks.slice(0, 20) : tracks.filter((t) => t.over).slice(0, 5), vias: all ? vias.slice(0, 20) : vias.filter((v) => v.over).slice(0, 5),
+    findings: r.findings.slice(0, all ? 40 : 8),
+    solver: all ? { cell_mm: r.cell_mm, unknowns: r.unknowns, iterations: r.iterations, residual: r.residual, resistivity_ohm_m: r.resistivity } : undefined,
+    assumed: r.assumed.length ? r.assumed : undefined, notes: all && r.notes.length ? r.notes : undefined,
+    layers: r.maps.map((q) => q.layer),
+  };
+}
+
+/** simulate_power: DC voltage drop and current density on one supply net (or every one), with a map. */
+export function simulatePower(ctx: FabContext, a: any): { result: any; svg?: string } {
+  a = a || {}; const m = modelOf(ctx);
+  const what: "drop" | "density" = a.map === "density" ? "density" : "drop";
+  const nets = typeof a.net === "string" && a.net ? [a.net] : supplyNets(m);
+  if (!nets.length) throw new IrError("The board has no supply net with copper to solve (3V3, +5V, VBUS …). Name the net.");
+  if (nets.length === 1) {
+    const r = irDropModel(m, irArgs(a, nets[0]));
+    const layer = typeof a.layer === "string" && r.maps.some((q) => q.layer === a.layer) ? a.layer : irBestLayer(r);
+    const svg = a.plot === false || !layer ? undefined : irMapSvg(r, layer, what, { outline: edgeLines(m) });
+    return { result: Object.assign(brief(r, true), { map: svg ? `${what === "drop" ? "voltage drop" : "current density"} on ${layer}` : undefined }), svg: svg || undefined };
+  }
+  // every supply net: each solved with the defaults, the worst one drawn
+  const out: any[] = []; const failed: { net: string; why: string }[] = []; let worst: IrResult | null = null;
+  for (const net of nets.slice(0, 12)) {
+    try {
+      const r = irDropModel(m, irArgs(Object.assign({}, a, { source: undefined, loads: undefined, volts: undefined }), net)); out.push(brief(r, false));
+      if (r.worst && (!worst || !worst.worst || r.worst.drop_pct > worst.worst.drop_pct)) worst = r;
+    } catch (e) { failed.push({ net: bare(net), why: e instanceof Error ? e.message : String(e) }); }
+  }
+  const layer = worst ? irBestLayer(worst) : null;
+  const svg = worst && layer && a.plot !== false ? irMapSvg(worst, layer, what, { outline: edgeLines(m) }) : "";
+  return { result: { ok: out.every((x) => x.ok), nets: out, could_not_solve: failed.length ? failed : undefined, more_nets: nets.length > 12 ? nets.slice(12).map(bare) : undefined,
+    map: svg && worst ? `${what === "drop" ? "voltage drop" : "current density"} of ${worst.net} on ${layer}, the net with the largest drop` : undefined,
+    next: "Name one net (with its source, loads or current) for the full answer: every load, track and via." }, svg: svg || undefined };
+}

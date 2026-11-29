@@ -34,6 +34,7 @@ import { buildProposal, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
 import { eng, findVector, plotOf, runKibisDeckNode, runSpice, summarize, type SimRun, type Vector } from "./simulate";
 import { simulateEm, EmError } from "../sim/em-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
 import * as SP from "../sim/spice-netlist";
 import * as SM from "../dialogs/sim-model-logic";
@@ -509,6 +510,21 @@ async function simulateEmTool(req: Request): Promise<Reply> {
   });
 }
 
+/** check_signal_integrity and simulate_power: sim/integrity-run.ts on the board as it stands (fills included). */
+function integrityTool(which: "si" | "pi") {
+  return async (req: Request): Promise<Reply> => {
+    needProject(req); const a = Object.assign({}, req.args || {}); delete a.project; delete a.document;
+    return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc) => {
+      if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
+      try {
+        const out: { result: any; svg?: string } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
+        const result = Object.assign({ document: sess.entry.path }, out.result);
+        return out.svg ? { result, svg: out.svg } : { result };
+      } catch (e) { if (e instanceof SiError || e instanceof IrError) throw new ToolError(e.message); throw e; }
+    });
+  };
+}
+
 async function undoChanges(req: Request): Promise<Reply> {
   const p = needProject(req); needWrite(req, p);
   const rec = req.args.__record as { docId: string; title: string; undo: UndoRecord & { rules?: any; domain?: string } };
@@ -553,6 +569,7 @@ const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
+  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -648,7 +665,8 @@ async function runPython(req: Request): Promise<Reply> {
     }
     if (tool === "publish") return { drawn: dry ? 0 : await publish() };
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
-    sub.tool = name; return (await TOOLS[name](sub)).result;
+    sub.tool = name; const r = await TOOLS[name](sub);
+    return name === "simulate_power" && r.svg && r.result && typeof r.result === "object" ? Object.assign({}, r.result, { svg: r.svg }) : r.result;
   };
 
   // Node 22.13 and later call the permission model --permission; before that it was --experimental-permission
@@ -1017,6 +1035,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   list_proposals: listProposals,
   simulate,
   simulate_em: simulateEmTool,
+  check_signal_integrity: integrityTool("si"),
+  simulate_power: integrityTool("pi"),
   propose_fixes: proposeFixes,
   trace_net: (req) => withDocument(req, req.args.document, async (sess, doc) => {
     const res: any = traceNet(doc, sess.entry.path, req.args.net);

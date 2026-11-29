@@ -21,6 +21,7 @@ import { renderPicture } from "../mcp/picture";
 import * as library from "../ai/library";
 import { buildProposal, writeRules, type EditLine } from "../ai/proposals";
 import { simulateEm, type EmIO } from "../sim/em-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
 
 const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
@@ -184,6 +185,12 @@ export class Workspace {
         const ed = this.open(b); const io = this.emIO();
         try { return (await simulateEm({ doc: ed.kdoc, setup: this.textOf(b), projectName: this.name } as any, b.docId, rest(), io)).result; }
         catch (e) { throw e instanceof ToolError ? e : new ToolError(e instanceof Error ? e.message : String(e)); }
+      }
+      case "check_signal_integrity": case "simulate_power": {
+        const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board.");
+        const ed = this.open(b); const ctx = { doc: ed.kdoc, setup: this.textOf(b) } as any;
+        try { const out: { result: any; svg?: string } = tool === "check_signal_integrity" ? checkSignalIntegrity(ctx, rest()) : simulatePower(ctx, rest()); return Object.assign({ document: b.path }, out.result, out.svg ? { svg: out.svg } : {}); }
+        catch (e) { throw e instanceof SiError || e instanceof IrError ? new ToolError(e.message) : e; }
       }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }

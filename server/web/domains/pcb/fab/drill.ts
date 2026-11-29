@@ -1,10 +1,13 @@
 // web/domains/pcb/fab/drill — Excellon drill files, as EXCELLON_WRITER (pcbnew/exporters/gendrill_excellon_writer.cpp)
 // writes them: one file for plated holes and one for non-plated (or one merged file), plus one per layer
-// pair for blind and buried vias.  Tools are numbered by rising diameter, vias before pad holes; an oblong
+// pair for blind and buried vias, and for each backdrill span (a via's secondary or tertiary drill) its
+// <board>_Backdrills_Drill_<start>_<end>.drl with a twin <board>-<top>-<bottom>-backdrill.drl that tags each hit
+// ("; backdrill"), as writeBackdrillLayerPairFile does.  Tools are numbered by rising diameter, vias before pad holes; an oblong
 // hole is routed (G00 … M15 G01 … M16) or drilled as a slot (G85).  Y is negated like the Gerbers, so the
 // two always register.
-import { type BoardModel, type Via } from "./model";
+import { type BoardModel, type Node, type Via } from "./model";
 import { type Pt, rot } from "./prims";
+import { backdrillsOf, boardStack, drillDepth } from "../sim/integrity-base";
 
 export interface DrillOptions {
   metric: boolean;
@@ -22,10 +25,10 @@ export interface DrillOptions {
 }
 
 /** HOLE_ATTRIBUTE, in the enum's order (it is the sort key between holes of one diameter). */
-const ATTR = { viaThrough: 1, viaBuried: 2, pad: 4, padCastellated: 5, padPressfit: 6, mechanical: 8 } as const;
+export const ATTR = { viaThrough: 1, viaBuried: 2, viaBackdrill: 3, pad: 4, padCastellated: 5, padPressfit: 6, mechanical: 7, padBackdrill: 8 } as const;
 const ATTR_TEXT: { [k: number]: string } = {
-  1: "; #@! TA.AperFunction,Plated,PTH,ViaDrill", 2: "; #@! TA.AperFunction,Plated,Buried,ViaDrill", 4: "; #@! TA.AperFunction,Plated,PTH,ComponentDrill",
-  5: "; #@! TA.AperFunction,Plated,PTH,CastelletedDrill", 6: "; #@! TA.AperFunction,Plated,PTH,ComponentDrill,PressFit", 8: "; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill" };
+  1: "; #@! TA.AperFunction,Plated,PTH,ViaDrill", 2: "; #@! TA.AperFunction,Plated,Buried,ViaDrill", 3: "; #@! TA.AperFunction,NonPlated,BackDrill", 4: "; #@! TA.AperFunction,Plated,PTH,ComponentDrill",
+  5: "; #@! TA.AperFunction,Plated,PTH,CastelletedDrill", 6: "; #@! TA.AperFunction,Plated,PTH,ComponentDrill,PressFit", 7: "; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill", 8: "; #@! TA.AperFunction,NonPlated,BackDrill" };
 
 export interface Hole {
   x: number; y: number;
@@ -38,6 +41,47 @@ export interface Hole {
   from: string; to: string;
   /** the via a via hole comes from (the IPC-4761 protection files read its covering, plugging … modes) */
   via?: Via;
+  /** a backdrill: the drilling side, the last layer it cuts, and its depth (BOARD_STACKUP::GetDrillDepth, KiCad's "stub") */
+  backdrill?: { start: string; end: string; stub: number };
+}
+
+// ---------------------------------------------------------------- drill spans (pcbnew/drill/drill_enumerator.cpp)
+/** layer_ids.h: F.Cu 0, B.Cu 2, InN.Cu 2(N+1) (as fab/odb.ts orders spans) */
+const cuId = (l: string): number => { if (l === "F.Cu") return 0; if (l === "B.Cu") return 2; const k = /^In(\d+)\.Cu$/.exec(l); return k ? 2 * (+k[1] + 1) : -1; };
+const copperLower = (a: string, b: string): boolean => (a === b ? false : a === "B.Cu" ? true : b === "B.Cu" ? false : cuId(a) > cuId(b));
+/** A DRILL_SPAN: the through holes, a blind / buried pair, or a backdrill (drilled from `start` down to `end`). */
+export interface DrillSet { kind: "through" | "pair" | "backdrill"; start: string; end: string; top: string; bottom: string; holes: Hole[] }
+function setLess(a: DrillSet, b: DrillSet): number {
+  const at = cuId(a.top), bt = cuId(b.top); if (at !== bt) return at - bt;
+  const ab = cuId(a.bottom), bb = cuId(b.bottom); if (ab !== bb) return ab - bb;
+  if ((a.kind === "backdrill") !== (b.kind === "backdrill")) return a.kind === "backdrill" ? -1 : 1;
+  if (a.start !== b.start) return cuId(a.start) - cuId(b.start);
+  return cuId(a.end) - cuId(b.end);
+}
+/** EnumerateDrillSpans( board ) with each span's holes (EnumerateDrillOperations): the through span first, then the
+ *  blind / buried pairs and the vias' backdrill spans in DRILL_SPAN order.  Pad backdrills are left out, as the drill
+ *  file writers leave them (aPadBackdrills and m_PadMachining are off). */
+export function drillSets(m: BoardModel): DrillSet[] {
+  const holes = boardHoles(m);
+  const first = m.copper[0], last = m.copper[m.copper.length - 1];
+  const sets: DrillSet[] = [{ kind: "through", start: first, end: last, top: first, bottom: last, holes: holes.filter((h) => h.from === first && h.to === last) }];
+  const others = new Map<string, DrillSet>();
+  for (const h of holes) {
+    if (h.from === first && h.to === last) continue; const k = `p|${h.from}|${h.to}`;
+    const e = others.get(k); if (e) e.holes.push(h); else others.set(k, { kind: "pair", start: h.from, end: h.to, top: h.from, bottom: h.to, holes: [h] });
+  }
+  let stack: ReturnType<typeof boardStack> | null = null;
+  for (const v of m.vias) {
+    const node = v.id ? ((m.doc.items.get(v.id) || { node: null }).node as Node | null) : null;
+    for (const d of backdrillsOf(node)) {
+      if (!m.copper.includes(d.start) || !m.copper.includes(d.end)) continue;
+      if (!stack) stack = boardStack(m);
+      const top = copperLower(d.start, d.end) ? d.end : d.start, bottom = copperLower(d.start, d.end) ? d.start : d.end;
+      const k = `b|${d.start}|${d.end}`; const h: Hole = { x: v.x, y: v.y, d: d.size, slot: null, plated: false, attr: ATTR.viaBackdrill, from: top, to: bottom, via: v, backdrill: { start: d.start, end: d.end, stub: drillDepth(stack, d.start, d.end) } };
+      const e = others.get(k); if (e) e.holes.push(h); else others.set(k, { kind: "backdrill", start: d.start, end: d.end, top, bottom, holes: [h] });
+    }
+  }
+  return sets.concat(Array.from(others.values()).sort(setLess));
 }
 
 /** Every hole of the board: pad holes and vias. */
@@ -77,13 +121,14 @@ function sortHoles(hs: Hole[]): Hole[] {
 
 export interface DrillFile { name: string; text: string; holes: number; tools: { d: number; count: number; plated: boolean }[] }
 
-function writeExcellon(holes: Hole[], fileFunction: string, opt: DrillOptions): { text: string; tools: DrillFile["tools"] } {
+function writeExcellon(holes: Hole[], fileFunction: string, opt: DrillOptions, tagBackdrill = false): { text: string; tools: DrillFile["tools"] } {
   const sorted = sortHoles(holes);
-  const tools: { d: number; plated: boolean; attr: number; count: number }[] = []; const toolOf: number[] = [];
+  const tools: { d: number; plated: boolean; attr: number; count: number; stub: [number, number] | null }[] = []; const toolOf: number[] = [];
   for (const h of sorted) {
     const t = tools[tools.length - 1];
-    if (!t || nm(t.d) !== nm(h.d) || t.plated !== h.plated || t.attr !== h.attr) tools.push({ d: h.d, plated: h.plated, attr: h.attr, count: 0 });
-    tools[tools.length - 1].count++; toolOf.push(tools.length);
+    if (!t || nm(t.d) !== nm(h.d) || t.plated !== h.plated || t.attr !== h.attr) tools.push({ d: h.d, plated: h.plated, attr: h.attr, count: 0, stub: null });
+    const cur = tools[tools.length - 1]; cur.count++; toolOf.push(tools.length);
+    if (h.backdrill) { const st = nm(h.backdrill.stub); cur.stub = cur.stub ? [Math.min(cur.stub[0], st), Math.max(cur.stub[1], st)] : [st, st]; }
   }
   const conv = opt.metric ? 1 / 1e6 : 0.001 / 25400;
   const mant = opt.metric ? 3 : 4, lhs = opt.metric ? 3 : 2;
@@ -116,12 +161,18 @@ function writeExcellon(holes: Hole[], fileFunction: string, opt: DrillOptions): 
   tools.forEach((t, i) => {
     if (!opt.minimalHeader) L.push(ATTR_TEXT[t.attr] || "; #@! TD");
     L.push(`T${i + 1}C${cFixed(nm(t.d) * conv, mant)}`);
+    if (!opt.minimalHeader && (t.attr === ATTR.viaBackdrill || t.attr === ATTR.padBackdrill)) {
+      // "; Backdrill stub 0.803mm (0.0316\") to …, post-machining": a backdrill is always post-machining
+      const stub = (v: number): string => `${(v / 1e6).toFixed(3)}mm (${(v / 1e6 / 25.4).toFixed(4)}")`;
+      L.push(`; Backdrill${t.stub ? ` stub ${stub(t.stub[0])}${t.stub[1] !== t.stub[0] ? ` to ${stub(t.stub[1])}` : ""}` : ""}, post-machining`);
+    }
   });
   L.push("%", "G90", "G05");
   let cur = -1;
   sorted.forEach((h, i) => {
     if (h.slot) return;
     if (toolOf[i] !== cur) { cur = toolOf[i]; L.push("T" + cur); }
+    if (tagBackdrill && h.backdrill) L.push("; backdrill");
     L.push(xy(h.x, h.y));
   });
   cur = -1;
@@ -142,26 +193,25 @@ function writeExcellon(holes: Hole[], fileFunction: string, opt: DrillOptions): 
 /** GENDRILL_WRITER_BASE::layerName: front, back, inN. */
 const pairName = (l: string): string => (l === "F.Cu" ? "front" : l === "B.Cu" ? "back" : "in" + (/^In(\d+)\.Cu$/.exec(l) || ["", "?"])[1]);
 
-/** The board's drill files: <name>-PTH.drl and <name>-NPTH.drl (or <name>.drl merged), and <name>-front-in1.drl … for blind and buried vias. */
+/** The board's drill files, in CreateDrillandMapFilesSet's order: <name>-PTH.drl (or <name>.drl merged); then
+ *  <name>-front-in1.drl … for blind and buried vias and the backdrill files, in DRILL_SPAN order; <name>-NPTH.drl last. */
 export function drillFiles(m: BoardModel, baseName: string, opt: DrillOptions, ext = "drl"): DrillFile[] {
-  const holes = boardHoles(m);
-  const first = m.copper[0], last = m.copper[m.copper.length - 1];
+  const sets = drillSets(m);
   const idx = (l: string): number => m.copper.indexOf(l) + 1;
-  const through = holes.filter((h) => h.from === first && h.to === last);
+  const through = sets[0].holes;
   const out: DrillFile[] = [];
-  const add = (name: string, hs: Hole[], fn: string): void => { const w = writeExcellon(hs, fn, opt); out.push({ name, text: w.text, holes: hs.length, tools: w.tools }); };
-  const span = `${idx(first)},${idx(last)}`;
+  const add = (name: string, hs: Hole[], fn: string, tag = false): void => { const w = writeExcellon(hs, fn, opt, tag); out.push({ name, text: w.text, holes: hs.length, tools: w.tools }); };
+  const span = `${idx(sets[0].top)},${idx(sets[0].bottom)}`;
   if (opt.merge) add(`${baseName}.${ext}`, through, `MixedPlating,${span}`);
-  else {
-    // KiCad always writes both files, even when one is empty
-    add(`${baseName}-PTH.${ext}`, through.filter((h) => h.plated), `Plated,${span},PTH`);
-    add(`${baseName}-NPTH.${ext}`, through.filter((h) => !h.plated), `NonPlated,${span},NPTH`);
+  else add(`${baseName}-PTH.${ext}`, through.filter((h) => h.plated), `Plated,${span},PTH`);
+  for (const s of sets.slice(1)) {
+    const a = idx(s.top), b = idx(s.bottom);
+    if (s.kind === "pair") { add(`${baseName}-${pairName(s.top)}-${pairName(s.bottom)}.${ext}`, s.holes, `Plated,${a},${b},${a === 1 || b === m.copper.length ? "Blind" : "Buried"}`); continue; }
+    // a backdrill: the NonPlated file named by its drilling side and depth, then the same holes tagged one by one
+    add(`${baseName}_Backdrills_Drill_${idx(s.start)}_${idx(s.end)}.${ext}`, s.holes, `NonPlated,${a},${b},Blind`);
+    add(`${baseName}-${pairName(s.top)}-${pairName(s.bottom)}-backdrill.${ext}`, s.holes, `NonPlated,${a},${b},Blind`, true);
   }
-  const pairs = new Map<string, Hole[]>();
-  for (const h of holes) { if (h.from === first && h.to === last) continue; const k = h.from + "|" + h.to; const l = pairs.get(k); if (l) l.push(h); else pairs.set(k, [h]); }
-  for (const [k, hs] of pairs) {
-    const [a, b] = k.split("|");
-    add(`${baseName}-${pairName(a)}-${pairName(b)}.${ext}`, hs, `Plated,${idx(a)},${idx(b)},Blind`);
-  }
+  // KiCad always writes the non-plated file, even when it is empty
+  if (!opt.merge) add(`${baseName}-NPTH.${ext}`, through.filter((h) => !h.plated), `NonPlated,${span},NPTH`);
   return out;
 }

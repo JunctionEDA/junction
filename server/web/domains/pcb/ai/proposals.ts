@@ -15,6 +15,7 @@ import { footprintNode, kicadFootprint, kicadSymbol, vendorPart, vendorSymbol } 
 import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./layout";
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
+import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
@@ -815,6 +816,37 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (k.serialize(node) === k.serialize(it.node)) { if (e.if_needed === true) break; throw new ToolError(`${nameOf(it)} pad ${want.join(", ")} already connects that way`); }
           touch(it, e.op); changes.push(modified(doc, it, node));
           lines.push({ kind: "modify", text: `${nameOf(it)} pad ${want.join(", ")}: zone connection ${e.connect}`, ids: [it.id] });
+          break;
+        }
+        case "set_backdrill": {
+          // Via Properties, Backdrill: drill the barrel out from an outer layer down through `end`, so a fast signal's via
+          // leaves no stub past the last layer it is joined on (the secondary drill is the top one, the tertiary the
+          // bottom one, as the dialog writes them).  sim/si-check.ts plans these; the drill files carry them.
+          pcbOnly(e.op);
+          let it: any = null;
+          if (typeof e.id === "string" && e.id) it = one(target(doc, e), e);
+          else if (typeof e.x === "number" && typeof e.y === "number") { for (const c of doc.items.values() as Iterable<any>) { if (c.kind !== "via") continue; const at = k.kid(c.node, "at"); if (at && Math.abs(k.num(at[1]) - e.x) < 1e-3 && Math.abs(k.num(at[2]) - e.y) < 1e-3) { it = c; break; } } if (!it) throw new ToolError(`no via at (${fmt(e.x)}, ${fmt(e.y)})`); }
+          else throw new ToolError("set_backdrill takes the via's id, or its x and y");
+          if (it.kind !== "via") throw new ToolError(`${nameOf(it)} is not a via`);
+          const side = e.start === "F.Cu" || e.side === "top" ? "F.Cu" : e.start === "B.Cu" || e.side === "bottom" ? "B.Cu" : null;
+          if (!side) throw new ToolError("say which side to drill from: start \"F.Cu\" or \"B.Cu\" (side top or bottom)");
+          const node = k.cloneNode(it.node); const cur = viaBackdrills(node);
+          const parse = (t: string) => k.parse(t);
+          const copper: string[] = doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
+          let next: { size: number; end: string } | null = null;
+          if (e.clear !== true) {
+            const end = text(e.end, "end"); if (!copper.includes(end)) throw new ToolError(`${end} is not a copper layer of this board (${copper.join(", ")})`);
+            if (end === (side === "F.Cu" ? copper[copper.length - 1] : copper[0])) throw new ToolError("a backdrill through the whole board is a plain hole; end it before the far side");
+            const drillN = k.kid(node, "drill"); const hole = drillN ? k.num(drillN[1]) : 0.3;
+            const size = e.size === undefined ? r4(hole + 0.2) : num(e.size, "size"); if (!(size > hole)) throw new ToolError(`the backdrill (${fmt(size)} mm) must be larger than the via's hole (${fmt(hole)} mm)`);
+            next = { size, end };
+          }
+          const front = side === "F.Cu" ? next : cur.front, back = side === "B.Cu" ? next : cur.back;
+          setBackdrills(node, front, back, parse);
+          if (k.serialize(node) === k.serialize(it.node)) { if (e.if_needed === true) break; throw new ToolError(`that via is already ${next ? `backdrilled that way` : "not backdrilled from " + side}`); }
+          touch(it, e.op); changes.push(modified(doc, it, node));
+          const at = k.kid(node, "at");
+          lines.push({ kind: "modify", text: next ? `Backdrill the via at (${fmt(k.num(at[1]))}, ${fmt(k.num(at[2]))}) from ${side} through ${next.end}, ${fmt(next.size)} mm` : `Remove the ${side} backdrill of the via at (${fmt(k.num(at[1]))}, ${fmt(k.num(at[2]))})`, ids: [it.id] });
           break;
         }
         case "set_layers": {

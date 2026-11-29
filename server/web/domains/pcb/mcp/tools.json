@@ -245,6 +245,59 @@
     }
   },
   {
+    "name": "check_signal_integrity",
+    "title": "Check the fast signals' return path and via stubs",
+    "write": false,
+    "description": "Checks the board's fast nets (RF feeds, differential pairs, clocks, controlled impedance nets and the lines of a known fast interface: USB, HDMI, PCIe, DDR, Ethernet, MIPI, SD, QSPI ...) against the physical stackup: every track is walked in 0.1 mm steps and the copper of each layer is looked up above and below it, so it reports where a track runs over a gap or slot in its reference plane, near the plane's edge (the return current needs about three dielectric heights either side), with no plane on the next layer (the reference is a layer further away), or across a split from one plane net to another (with or without a stitching capacitor between the two within 5 mm). Where a fast net changes layer it looks for the return via (a ground via, or a capacitor when the reference net changes too). For every via of those nets it measures the stub (the barrel past the last layer it is joined on), its quarter-wave resonance and the limit for the net's line rate (300 mil per Gb/s), and plans a backdrill for each stub that is too long: the side, the last layer to cut, the layer it must not cut, the drill size and depth and the stub left, ready as set_backdrill edits for apply_changes. Reads the zone fills, so fill the zones first. The board must have its stackup (set_stackup) for inner layers.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "nets": { "type": "array", "items": { "type": "string" }, "description": "Only these nets (default: the board's fast nets)." },
+        "scope": { "type": "string", "enum": ["fast", "all"], "description": "all: every signal net with tracks." },
+        "rate_gbps": { "type": "number", "description": "Line rate for every checked net, Gb/s (default: by interface, e.g. USB 2 0.48, USB 3 10, PCIe 16)." },
+        "rates": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Line rate per net, Gb/s." },
+        "max_stub_mm": { "type": "number", "description": "The longest via stub allowed whatever the rate, mm." },
+        "margin": { "type": "number", "description": "Band either side of a track that must lie over the plane, in dielectric heights (default 3)." },
+        "return_via_mm": { "type": "number", "description": "A return via or stitching capacitor must be this close, mm (default 5.08)." },
+        "backdrill_oversize": { "type": "number", "description": "Backdrill diameter over the finished hole, mm (default 0.2)." },
+        "backdrill_residual_mm": { "type": "number", "description": "Stub a backdrill leaves, the fab's depth tolerance, mm (default 0.2)." },
+        "max_findings": { "type": "integer", "description": "Findings to list (default 60, errors first)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "simulate_power",
+    "title": "Simulate DC voltage drop and current density",
+    "write": false,
+    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "net": { "type": "string", "description": "The supply net, e.g. 3V3 (default: every supply net)." },
+        "source": { "description": "The pads that hold the voltage: a pad U2.5 or a part U2, or a list (default: the regulator's output).", "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
+        "volts": { "type": "number", "description": "The net's voltage (default: from its name)." },
+        "loads": { "type": "object", "additionalProperties": { "type": "number" }, "description": "What each part (U1) or pin (U1.12) draws, A." },
+        "current": { "type": "number", "description": "Total current when loads is not given, A, shared by the load pins (default 1)." },
+        "max_drop_pct": { "type": "number", "description": "Drop allowed, % of the voltage (default 3)." },
+        "rise_c": { "type": "number", "description": "Temperature rise allowed in a track or via, K (IPC-2221; default 10)." },
+        "temp_c": { "type": "number", "description": "Copper temperature, C (default 25)." },
+        "plating": { "type": "number", "description": "Via plating thickness, mm (default 0.025)." },
+        "cell": { "type": "number", "description": "Solver cell size, mm (default: chosen for the board)." },
+        "map": { "type": "string", "enum": ["drop", "density"], "description": "What the picture shows (default drop)." },
+        "layer": { "type": "string", "description": "The layer the picture shows (default: where the current is densest)." },
+        "plot": { "type": "boolean", "description": "false leaves the picture out." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "propose_fixes",
     "title": "Offer fixes for rule violations",
     "write": true,

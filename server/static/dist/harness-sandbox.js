@@ -6215,8 +6215,68 @@ def _em(self, antenna: str | None = None, net: str | None = None, source: str | 
     return self._call("simulate_em", **{k: v for k, v in args.items() if v is not None})
 
 
+def _si_check(self, nets: list | None = None, scope: str | None = None, rate_gbps: float | None = None, rates: dict | None = None,
+              max_stub: float | None = None, margin: float | None = None, return_via: float | None = None, fill: bool = True) -> dict:
+    """The fast nets' signal integrity against the stackup (sim/si-check.ts): every track walked over the copper of
+    the layers above and below it for gaps, slots, plane edges, a reference a layer further away and split crossings
+    (with or without a stitching capacitor); a return via (or a capacitor) where a fast net changes layer; every via's
+    stub against 300 mil per Gb/s of the net's line rate, with a backdrill planned for each that is too long.
+    Returns {"ok", "summary", "nets": [{net, solid_pct, gap_mm, edge_mm, far_mm, splits, worst_stub_mm, ...}],
+    "findings": [{rule, level, net, text, at, layer}], "stubs_too_long", "backdrill", "backdrill_edits"}.  The zones
+    are filled first (fill=False reads the fills as they are).  board.backdrill() carries the plan out."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(nets=list(nets) if nets else None, scope=scope, rate_gbps=rate_gbps, rates=rates, max_stub_mm=max_stub, margin=margin, return_via_mm=return_via)
+    return self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None})
+
+
+def _backdrill(self, nets: list | None = None, rate_gbps: float | None = None, max_stub: float | None = None) -> dict:
+    """Backdrill every fast-net via whose stub is too long for its line rate, as board.si_check() plans it: from the
+    stub's side through the layer before the one the signal uses, the drill 0.2 mm over the hole.  The drill files
+    (board.fab()) then carry a backdrill file for each span (the set_backdrill edit with clear: true
+    takes one off).  Returns {"backdrilled": n, "plans": [...], "warnings": [...], "after": board.si_check() summary}."""
+    res = self.si_check(nets=nets, rate_gbps=rate_gbps, max_stub=max_stub)
+    edits = res.get("backdrill_edits") or []
+    for e in edits:
+        self._edit(dict(e, if_needed=True), key=f"{e.get('id') or (e.get('x'), e.get('y'))}:{e.get('start')}")
+    self.flush()
+    after = self.si_check(nets=nets, rate_gbps=rate_gbps, max_stub=max_stub, fill=False) if edits else res
+    return {"backdrilled": len(edits), "plans": res.get("backdrill") or [], "warnings": [p["warning"] for p in (res.get("backdrill") or []) if p.get("warning")],
+            "after": after.get("summary"), "stubs_left": after.get("stubs_too_long") or []}
+
+
+def _ir_drop(self, net: str | None = None, source=None, loads: dict | None = None, current: float | None = None, volts: float | None = None,
+             max_drop_pct: float | None = None, rise_c: float | None = None, cell: float | None = None, map: str = "drop", layer: str | None = None,
+             svg: str | None = None, fill: bool = True) -> dict:
+    """DC power integrity of a supply net (sim/ir-drop.ts): the copper of every layer (pours, tracks, pads, via
+    barrels) solved as a resistor network from its source (a regulator's output pin, else the connector; or source=
+    "U2.5" / "U2") to its loads (loads={"U1": 0.25, "U3.7": 0.05} in A, else \`current\` shared by the load pins).
+    Returns {"ok", "summary", "worst": {pad, volts, drop_mv, drop_pct}, "loads", "peak_density": {a_mm2, a_per_mm, at,
+    layer}, "tracks" and "vias" (current against IPC-2221), "findings", "power_mw"}.  With no net every supply net
+    is solved and summarised.  svg="path.svg" writes the heat map of the drop (map="density": current density)."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(net=net, source=source, loads=loads, current=current, volts=volts, max_drop_pct=max_drop_pct, rise_c=rise_c, cell=cell, map=map, layer=layer)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
+    Board.si_check = _si_check
+    Board.backdrill = _backdrill
+    Board.ir_drop = _ir_drop
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare

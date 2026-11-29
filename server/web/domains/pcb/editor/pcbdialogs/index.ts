@@ -52,6 +52,7 @@ import { installBoardCommitHooks } from "./board-commit";
 import { clearStitchViaExclusions, excludeStitchVia, newViaStitchDialog } from "./via-stitch";
 import { openVertexEditor } from "./vertex-editor";
 import { openEmSimulation } from "./em-sim";
+import { openPowerIntegrity, openSignalIntegrity } from "./integrity";
 import { applyDesignBlockLayout, expandSelection, generatePlacementRuleAreas, installMultichannel, repeatLayout, unlinkLayout, updateLinkedLayouts } from "./multichannel";
 
 type Run = (ctx: ToolCtx) => void | boolean;
@@ -154,6 +155,8 @@ export function installPcbDialogs(): void {
   action("editVertices", "Edit Corners...", "", () => { openVertexEditor(); });
   action("boardStatistics", "Board Statistics", "", openBoardStatistics);
   action("emSimulation", "EM Simulation (openEMS)...", "", openEmSimulation);   // ours: the antenna and RF feed through openEMS on the server
+  action("signalIntegrity", "Signal Integrity...", "", openSignalIntegrity);   // ours: reference plane, return vias, via stubs and backdrill (sim/si-check.ts)
+  action("powerIntegrity", "Power Integrity (DC Drop)...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts)
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);
   action("showFootprintAssociations", "Show Footprint Associations", "", openFootprintAssociations);
