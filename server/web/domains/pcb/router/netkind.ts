@@ -14,6 +14,8 @@ export type NetKind = "analog" | "rf" | "switching" | "fast" | "digital" | "supp
 export function netKind(net: string, paired = /(\+|-|_P|_N)\)?$/.test(net)): NetKind {
   if (isSupply(net)) return "supply";
   const m = /^Net-\((.+)-([^-]+)\)$/.exec(net); const n = m ? m[2] : net.replace(/^.*\//, ""); const auto = !!m;
+  // a net KiCad named after a supply pin (Net-(U3-VCC_RF), a GPS module's antenna supply output) is a supply
+  if (auto && isSupply(n)) return "supply";
   if (auto && /^(Pad)?\d+$/i.test(n)) return "digital";
   if (/^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$)/i.test(n)) return "digital";   // a general-purpose pin broken out, whatever else it can do
   if (usualImpedance(net, false) || (/^(ANT\d*|RF\w*|ANTENNA)$/i.test(n) && !RF_CONTROL.test(n)) || (m && /^(AE|ANT)\d+$/i.test(m[1]))) return "rf";

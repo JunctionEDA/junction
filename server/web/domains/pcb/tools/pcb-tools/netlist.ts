@@ -89,7 +89,10 @@ export function netlist(doc: BoardDoc) {
     const padNet = cl.items.find((c) => c.kind === "pad" && c.net); cl.net = padNet ? padNet.net : (cl.nets.values().next().value || "");
     const pick = (kinds: string[]) => { const out: Anchor[] = []; for (const c of cl.items) if (kinds.includes(c.kind)) for (const p of c.anchors) out.push({ p, id: c.id, c }); return out; };
     let anchors = pick(["pad", "via", "segment", "arc"]);
-    if (!anchors.length) for (const c of cl.items) if (c.kind === "zone") { const zp = (c.shape as PolyShape).pts; const step = Math.max(1, Math.ceil(zp.length / 32)); for (let i = 0; i < zp.length; i += step) anchors.push({ p: zp[i], id: c.id, c }); }
+    // CONNECTIVITY_DATA::RecalculateRatsnest: "Don't add intentionally-kept zone islands to the ratsnest": a cluster that
+    // is one zone fill outline and nothing else (orphaned: no pad) has no anchors
+    if (!anchors.length && cl.items.length === 1 && cl.items[0].kind === "zone") anchors = [];
+    else if (!anchors.length) for (const c of cl.items) if (c.kind === "zone") { const zp = (c.shape as PolyShape).pts; const step = Math.max(1, Math.ceil(zp.length / 32)); for (let i = 0; i < zp.length; i += step) anchors.push({ p: zp[i], id: c.id, c }); }
     cl.anchors = anchors; clusters.push(cl);
     if (cl.net) { const e = netEntry(cl.net); e.clusters.push(cl); if (cl.nets.size > 1) e.shorts.push(cl); }
   }

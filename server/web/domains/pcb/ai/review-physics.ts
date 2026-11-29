@@ -225,9 +225,18 @@ function survey(doc: any, P: any, k: any) {
   const refLayers = (layer: string) => { const i = copper.indexOf(layer); return i < 0 ? [] : [copper[i - 1], copper[i + 1]].filter(Boolean) as string[]; };
   const nearestStitch = (x: number, y: number, skip?: Stitch) => { let d = Infinity; for (const s of stitches) { if (skip && Math.abs(s.x - skip.x) < 1e-6 && Math.abs(s.y - skip.y) < 1e-6) continue; d = Math.min(d, Math.hypot(s.x - x, s.y - y)); } return d; };
   /** Walk a track in steps: fn(x, y) at each. */
-  const walk = (c: any, step: number, fn: (x: number, y: number) => void) => {
+  const walk = (c: any, step: number, fn: (x: number, y: number, len: number) => void) => {
+    // samples every `step` along the whole path (an arc is many short chords: one sample per chord would count each
+    // of them as a full step, and the walked length would come out several times the track's)
     const pts: Pt[] = c.shape.t === "seg" ? [c.shape.a, c.shape.b] : c.shape.pts;
-    for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); const n = Math.max(1, Math.round(L / step)); for (let j = 0; j < n; j++) { const t = (j + 0.5) / n; fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); } }
+    let total = 0; for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (!(total > 0)) { if (pts.length) fn(pts[0][0], pts[0][1], 0); return; }
+    const n = Math.max(1, Math.round(total / step)); const d = total / n; let next = d / 2, at = 0;
+    for (let i = 1; i < pts.length && next <= total; i++) {
+      const a = pts[i - 1], b = pts[i]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      while (next <= at + L + 1e-12 && next <= total) { const t = L > 0 ? (next - at) / L : 0; fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, d); next += d; }
+      at += L;
+    }
   };
   const tracksOf = new Map<string, any[]>(); for (const t of tracks) { if (!t.net) continue; const e = tracksOf.get(t.net) || []; tracksOf.set(t.net, e); e.push(t); }
   const viasOf = new Map<string, any[]>(); for (const v of vias) { if (!v.net) continue; const e = viasOf.get(v.net) || []; viasOf.set(v.net, e); e.push(v); }
@@ -373,10 +382,10 @@ export function reviewPhysics(doc: any, P: any, k: any, settings: any, add: Add)
       for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) { if (Math.hypot(ends[i].p[0] - ends[j].p[0], ends[i].p[1] - ends[j].p[1]) > 1e-3) continue; const dot = ends[i].d[0] * ends[j].d[0] + ends[i].d[1] * ends[j].d[1]; if (dot > -0.7 && dot < 0.999) sharp++; }   // the two legs make less than 135 degrees
       if (sharp) items.push(`${sharp} sharp corner${sharp > 1 ? "s" : ""}: bend an RF track at 135 degrees or in an arc`);
       // ground under it and a fence beside it
-      let n = 0, noRef = 0, noFence = 0; let first: Pt | null = null;
-      for (const t of segs) { const refs = S.refLayers(Array.from(t.layers as Set<string>)[0]); S.walk(t, 0.5, (x, y) => { n++; if (antRegions.some((b) => inBox(b, x, y))) return;      // the last of the feed, inside the antenna's clear area, is part of the antenna
-          if (refs.length && !refs.some((l) => S.pourAt(x, y, l) === "gnd")) { noRef++; if (!first) first = [x, y]; } if (S.nearestStitch(x, y) > Math.max(pitch, 2.5)) noFence++; }); }
-      if (gz && noRef * 0.5 > 0.5 && first) { items.push(`${r2(noRef * 0.5)} mm of its ${r2(L)} mm has no ground under it on the next layer, first near ${at(first[0], first[1])}`); level = "error"; }
+      let n = 0, noRefLen = 0, noFence = 0; let first: Pt | null = null;
+      for (const t of segs) { const refs = S.refLayers(Array.from(t.layers as Set<string>)[0]); S.walk(t, 0.5, (x, y, len) => { n++; if (antRegions.some((b) => inBox(b, x, y))) return;      // the last of the feed, inside the antenna's clear area, is part of the antenna
+          if (refs.length && !refs.some((l) => S.pourAt(x, y, l) === "gnd")) { noRefLen += len; if (!first) first = [x, y]; } if (S.nearestStitch(x, y) > Math.max(pitch, 2.5)) noFence++; }); }
+      if (gz && noRefLen > 0.5 && first) { items.push(`${r2(noRefLen)} mm of its ${r2(L)} mm has no ground under it on the next layer, first near ${at(first[0], first[1])}`); level = "error"; }
       if (twoGround && L > 3 && noFence > n * 0.3) items.push(`no ground via within ${Math.max(pitch, 2.5)} mm along ${Math.round(100 * noFence / n)} % of it: fence it (board.fence_net("${name}"))`);
       if (items.length) add("rf.feed", level, `RF net ${name} (${r2(L)} mm).`, items);
       const pads = padsOf.get(net) || [];

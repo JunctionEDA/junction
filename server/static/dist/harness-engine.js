@@ -14533,6 +14533,40 @@ function stadiumOutside(x1, y1, x2, y2, w, maxErr = MAX_ERROR) {
   cap(x2, y2, a - Math.PI / 2, pts);
   return pts;
 }
+function arcBandOutside(cx, cy, r, a0, a1, acw, w, maxErr = MAX_ERROR, full3 = false) {
+  if (!(w > 0) || !(r > 0)) return [];
+  const TAU2 = 2 * Math.PI;
+  let sweep = full3 ? TAU2 : ((acw ? a0 - a1 : a1 - a0) % TAU2 + TAU2) % TAU2;
+  if (!full3 && sweep < 1e-12) sweep = Math.abs(a1 - a0) > 1e-9 ? TAU2 : 0;
+  const sag = Math.max(1e-6, maxErr / 4);
+  const step = r > sag ? 2 * Math.acos(1 - sag / r) : Math.PI / 2;
+  const n2 = Math.max(1, Math.ceil(sweep / Math.min(step, Math.PI / 4)));
+  const d = sweep / n2, dir = acw ? -1 : 1;
+  const s2 = r * (1 - Math.cos(d / 2));
+  const out2 = [];
+  let px = cx + r * Math.cos(a0), py = cy + r * Math.sin(a0);
+  for (let i = 1; i <= n2; i++) {
+    const a = a0 + dir * d * i;
+    const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    const q6 = stadiumOutside(px, py, x, y, w + 2 * s2, maxErr);
+    if (q6.length) out2.push(q6);
+    px = x;
+    py = y;
+  }
+  return out2;
+}
+function primPolysOutside(p, maxErr = MAX_ERROR) {
+  switch (p.k) {
+    case "seg":
+      return p.w > 0 ? [stadiumOutside(p.x1, p.y1, p.x2, p.y2, p.w, maxErr)] : [];
+    case "arc":
+      return arcBandOutside(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, p.w, maxErr);
+    case "circle":
+      return p.d > 0 ? [circlePointsOutside(p.x, p.y, p.d / 2, maxErr)] : [];
+    default:
+      return primPolys(p);
+  }
+}
 function roundRectOutside(x, y, w, h3, r, deg, maxErr = MAX_ERROR) {
   r = Math.min(r, w / 2, h3 / 2);
   const hx = w / 2 - r, hy = h3 / 2 - r;
@@ -29883,7 +29917,7 @@ var require_pcb_tools = __commonJS({
           this.data[index] = val2;
         }
       };
-      var Vertex2 = class {
+      var Vertex3 = class {
         pt;
         next = null;
         prev = null;
@@ -30031,12 +30065,12 @@ var require_pcb_tools = __commonJS({
             for (let j = 0, len22 = path2.length; j < len22; j++) {
               const pt32 = path2[j];
               if (v0 === null) {
-                v0 = new Vertex2(pt32, VertexFlags2.None, null);
+                v0 = new Vertex3(pt32, VertexFlags2.None, null);
                 vertexList.push(v0);
                 prevV = v0;
                 prevPt = pt32;
               } else if (!(prevPt.x === pt32.x && prevPt.y === pt32.y)) {
-                const currV2 = new Vertex2(pt32, VertexFlags2.None, prevV);
+                const currV2 = new Vertex3(pt32, VertexFlags2.None, prevV);
                 prevV.next = currV2;
                 prevV = currV2;
                 prevPt = pt32;
@@ -33730,7 +33764,7 @@ var require_pcb_tools = __commonJS({
       function clockwise2(pts) {
         return area3(pts) < 0 ? pts.slice().reverse() : pts;
       }
-      function stadium3(x1, y1, x2, y2, w) {
+      function stadium4(x1, y1, x2, y2, w) {
         const r = w / 2;
         if (Math.hypot(x2 - x1, y2 - y1) < 1e-9) return circlePoints2(x1, y1, r, MAX_ERROR4);
         const a = Math.atan2(y2 - y1, x2 - x1);
@@ -33755,6 +33789,40 @@ var require_pcb_tools = __commonJS({
         cap(x1, y1, a + Math.PI / 2, pts);
         cap(x2, y2, a - Math.PI / 2, pts);
         return pts;
+      }
+      function arcBandOutside2(cx, cy, r, a0, a1, acw, w, maxErr = MAX_ERROR4, full3 = false) {
+        if (!(w > 0) || !(r > 0)) return [];
+        const TAU22 = 2 * Math.PI;
+        let sweep = full3 ? TAU22 : ((acw ? a0 - a1 : a1 - a0) % TAU22 + TAU22) % TAU22;
+        if (!full3 && sweep < 1e-12) sweep = Math.abs(a1 - a0) > 1e-9 ? TAU22 : 0;
+        const sag = Math.max(1e-6, maxErr / 4);
+        const step = r > sag ? 2 * Math.acos(1 - sag / r) : Math.PI / 2;
+        const n22 = Math.max(1, Math.ceil(sweep / Math.min(step, Math.PI / 4)));
+        const d = sweep / n22, dir = acw ? -1 : 1;
+        const s2 = r * (1 - Math.cos(d / 2));
+        const out2 = [];
+        let px = cx + r * Math.cos(a0), py = cy + r * Math.sin(a0);
+        for (let i = 1; i <= n22; i++) {
+          const a = a0 + dir * d * i;
+          const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+          const q22 = stadiumOutside2(px, py, x, y, w + 2 * s2, maxErr);
+          if (q22.length) out2.push(q22);
+          px = x;
+          py = y;
+        }
+        return out2;
+      }
+      function primPolysOutside2(p, maxErr = MAX_ERROR4) {
+        switch (p.k) {
+          case "seg":
+            return p.w > 0 ? [stadiumOutside2(p.x1, p.y1, p.x2, p.y2, p.w, maxErr)] : [];
+          case "arc":
+            return arcBandOutside2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, p.w, maxErr);
+          case "circle":
+            return p.d > 0 ? [circlePointsOutside2(p.x, p.y, p.d / 2, maxErr)] : [];
+          default:
+            return primPolys2(p);
+        }
       }
       function roundRectOutside2(x, y, w, h3, r, deg3, maxErr = MAX_ERROR4) {
         r = Math.min(r, w / 2, h3 / 2);
@@ -33804,12 +33872,12 @@ var require_pcb_tools = __commonJS({
       function primPolys2(p) {
         switch (p.k) {
           case "seg":
-            return p.w > 0 ? [stadium3(p.x1, p.y1, p.x2, p.y2, p.w)] : [];
+            return p.w > 0 ? [stadium4(p.x1, p.y1, p.x2, p.y2, p.w)] : [];
           case "arc": {
             if (!(p.w > 0)) return [];
             const pts = arcPoints2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, MAX_ERROR4);
             const out2 = [];
-            for (let i = 0; i + 1 < pts.length; i++) out2.push(stadium3(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], p.w));
+            for (let i = 0; i + 1 < pts.length; i++) out2.push(stadium4(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], p.w));
             return out2;
           }
           case "circle":
@@ -47064,7 +47132,7 @@ var require_pcb_tools = __commonJS({
         const drawn2 = outlineText2({ face: S22(g2.face), bold: !!g2.bold, italic: !!g2.italic, text: blk.text, x: blk.x, y: blk.y, rot: N2(g2.rot), size: size2, sizeX, h: S22(g2.h) || "center", v: S22(g2.v) || "middle", mirror: !!g2.mirror, lineSpacing: N2(g2.lineSpacing, 1) });
         if (!drawn2 || !drawn2.polys.length && !drawn2.bars.length) return null;
         const pen = clampPen2(N2(g2.w) > 0 ? N2(g2.w) : size2 / 8, size2, sizeX);
-        const polys = drawn2.polys.concat(drawn2.bars.map(([x1, y1, x2, y2]) => stadium3(x1, y1, x2, y2, pen)));
+        const polys = drawn2.polys.concat(drawn2.bars.map(([x1, y1, x2, y2]) => stadium4(x1, y1, x2, y2, pen)));
         let angle = (blk.rot % 360 + 360) % 360;
         if (blk.upright) {
           while (angle > 90) angle -= 180;
@@ -47294,7 +47362,7 @@ var require_pcb_tools = __commonJS({
         const stroke = (pts, w, close) => {
           if (!(w > 0)) return;
           const path2 = close ? pts.concat([pts[0]]) : pts;
-          for (let i = 0; i + 1 < path2.length; i++) polys.push(stadium3(path2[i][0], path2[i][1], path2[i + 1][0], path2[i + 1][1], w));
+          for (let i = 0; i + 1 < path2.length; i++) polys.push(stadium4(path2[i][0], path2[i][1], path2[i + 1][0], path2[i + 1][1], w));
         };
         for (const p of shape22.primitives.slice(1)) {
           if (!isList22(p)) continue;
@@ -50053,7 +50121,8 @@ var require_pcb_tools = __commonJS({
             return out2;
           };
           let anchors = pick(["pad", "via", "segment", "arc"]);
-          if (!anchors.length) {
+          if (!anchors.length && cl.items.length === 1 && cl.items[0].kind === "zone") anchors = [];
+          else if (!anchors.length) {
             for (const c of cl.items) if (c.kind === "zone") {
               const zp = c.shape.pts;
               const step = Math.max(1, Math.ceil(zp.length / 32));
@@ -52903,6 +52972,278 @@ var require_pcb_tools = __commonJS({
         }
         return out2;
       }
+      var SIMPLIFICATION_LEVEL2 = 50;
+      var Vertex22 = class {
+        constructor(i, x, y, parent, userData) {
+          this.i = i;
+          this.x = x;
+          this.y = y;
+          this.parent = parent;
+          this.userData = userData;
+          this.prev = null;
+          this.next = null;
+          this.z = 0;
+          this.prevZ = null;
+          this.nextZ = null;
+          this.earBlocker = null;
+        }
+        same(o) {
+          return this.x === o.x && this.y === o.y;
+        }
+        remove() {
+          this.next.prev = this.prev;
+          this.prev.next = this.next;
+          if (this.prevZ) this.prevZ.nextZ = this.nextZ;
+          if (this.nextZ) this.nextZ.prevZ = this.prevZ;
+          this.next = null;
+          this.prev = null;
+          this.nextZ = null;
+          this.prevZ = null;
+        }
+        updateOrder() {
+          if (!this.z) this.z = this.parent.zOrder(this.x, this.y);
+        }
+        updateList() {
+          let p = this.next;
+          while (p !== this) {
+            if (p.same(p.next)) {
+              p = p.prev;
+              p.next.remove();
+              if (p === p.next) break;
+            }
+            p.updateOrder();
+            p = p.next;
+          }
+          this.updateOrder();
+          this.zSort();
+        }
+        zSort() {
+          const queue3 = [this];
+          for (let p = this.next; p && p !== this; p = p.next) queue3.push(p);
+          queue3.sort((a, b) => a.z !== b.z ? a.z - b.z : a.x !== b.x ? a.x - b.x : a.y !== b.y ? a.y - b.y : a.i - b.i);
+          let prevElem = null;
+          for (const elem of queue3) {
+            elem.earBlocker = null;
+            if (prevElem) prevElem.nextZ = elem;
+            elem.prevZ = prevElem;
+            prevElem = elem;
+          }
+          prevElem.nextZ = null;
+        }
+        inTriangle(a, b, c) {
+          const x = this.x, y = this.y;
+          return (c.x - x) * (a.y - y) - (a.x - x) * (c.y - y) >= 0 && (a.x - x) * (b.y - y) - (b.x - x) * (a.y - y) >= 0 && (b.x - x) * (c.y - y) - (c.x - x) * (b.y - y) >= 0;
+        }
+        /** VERTEX::isEar( aMatchUserData = true ): the vertex is convex and no reflex vertex of its outline lies in its ear. */
+        isEarMatching() {
+          let a = this.prev;
+          const b = this;
+          let c = this.next;
+          while (a.userData !== this.userData) a = a.prev;
+          while (c.userData !== this.userData) c = c.next;
+          const P7 = this.parent;
+          if (P7.area(a, b, c) >= 0) return false;
+          const blocksEar = (p2) => p2.userData === this.userData && p2 !== a && p2 !== c && p2.inTriangle(a, b, c) && P7.area(p2.prev, p2, p2.next) >= 0;
+          if (this.earBlocker && this.earBlocker.next && blocksEar(this.earBlocker)) return false;
+          const minTX = Math.min(a.x, b.x, c.x), minTY = Math.min(a.y, b.y, c.y), maxTX = Math.max(a.x, b.x, c.x), maxTY = Math.max(a.y, b.y, c.y);
+          const minZ = P7.zOrder(minTX, minTY), maxZ = P7.zOrder(maxTX, maxTY);
+          let p = this.nextZ;
+          while (p && p.z <= maxZ) {
+            if (blocksEar(p)) {
+              this.earBlocker = p;
+              return false;
+            }
+            p = p.nextZ;
+          }
+          p = this.prevZ;
+          while (p && p.z >= minZ) {
+            if (blocksEar(p)) {
+              this.earBlocker = p;
+              return false;
+            }
+            p = p.prevZ;
+          }
+          return true;
+        }
+      };
+      var VertexSet2 = class {
+        constructor() {
+          this.vertices = [];
+          this.bx = 0;
+          this.by = 0;
+          this.bw = 0;
+          this.bh = 0;
+          this.simplification = SIMPLIFICATION_LEVEL2 * SIMPLIFICATION_LEVEL2;
+        }
+        setBoundingBox(x0, y0, x1, y1) {
+          this.bx = x0;
+          this.by = y0;
+          this.bw = x1 - x0;
+          this.bh = y1 - y0;
+        }
+        /** VERTEX_SET::zOrder: the Morton code of the point in the bounding box, 15 bits a side. */
+        zOrder(px, py) {
+          const lx = Math.min(1, Math.max(0, (px - this.bx) / this.bw)), ly = Math.min(1, Math.max(0, (py - this.by) / this.bh));
+          let x = Math.trunc((Number.isNaN(lx) ? 0 : lx) * 32767), y = Math.trunc((Number.isNaN(ly) ? 0 : ly) * 32767);
+          x = (x | x << 8) & 16711935;
+          x = (x | x << 4) & 252645135;
+          x = (x | x << 2) & 858993459;
+          x = (x | x << 1) & 1431655765;
+          y = (y | y << 8) & 16711935;
+          y = (y | y << 4) & 252645135;
+          y = (y | y << 2) & 858993459;
+          y = (y | y << 1) & 1431655765;
+          return (x | y << 1) >>> 0;
+        }
+        /** Twice the signed area of the triangle p, q, r. */
+        area(p, q22, r) {
+          return (q22.y - p.y) * (r.x - q22.x) - (q22.x - p.x) * (r.y - q22.y);
+        }
+        insertVertex(i, x, y, last3, userData) {
+          const p = new Vertex22(i, x, y, this, userData);
+          this.vertices.push(p);
+          if (!last3) {
+            p.prev = p;
+            p.next = p;
+          } else {
+            p.next = last3.next;
+            p.prev = last3;
+            last3.next.prev = p;
+            last3.next = p;
+          }
+          return p;
+        }
+        createList(points2, tail, userData) {
+          const n22 = points2.length;
+          let sum = 0;
+          for (let i = 0; i < n22; i++) {
+            const p1 = points2[i], p2 = points2[(i + 1) % n22];
+            sum += (p2[0] - p1[0]) * (p2[1] + p1[1]);
+          }
+          let lx = 0, ly = 0, first2 = true;
+          const add5 = (i) => {
+            const pt32 = points2[i];
+            if (first2 || (pt32[0] - lx) * (pt32[0] - lx) + (pt32[1] - ly) * (pt32[1] - ly) > this.simplification) {
+              tail = this.insertVertex(i, pt32[0], pt32[1], tail, userData);
+              lx = pt32[0];
+              ly = pt32[1];
+              first2 = false;
+            }
+          };
+          if (sum > 0) for (let i = n22 - 1; i >= 0; i--) add5(i);
+          else for (let i = 0; i < n22; i++) add5(i);
+          if (tail && tail.same(tail.next)) tail.next.remove();
+          return tail;
+        }
+      };
+      function findResults2(polys, dist6) {
+        const vs = new VertexSet2();
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const o of polys) for (const p2 of o) {
+          x0 = Math.min(x0, p2[0]);
+          y0 = Math.min(y0, p2[1]);
+          x1 = Math.max(x1, p2[0]);
+          y1 = Math.max(y1, p2[1]);
+        }
+        vs.setBoundingBox(x0, y0, x1, y1);
+        const outlineDistances = [];
+        let tail = null;
+        polys.forEach((outline, i) => {
+          const d = [0];
+          const n22 = outline.length;
+          for (let j = 0; j < n22; j++) {
+            const a = outline[j], b = outline[(j + 1) % n22];
+            d.push(d[d.length - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+          }
+          outlineDistances.push(d);
+          tail = vs.createList(outline, tail, i);
+        });
+        if (tail) tail.updateList();
+        if (!vs.vertices.length) return [];
+        const limit2 = dist6 * dist6;
+        const getPoint = (pt32) => {
+          const maxZ = vs.zOrder(pt32.x + dist6, pt32.y + dist6), minZ = vs.zOrder(pt32.x - dist6, pt32.y - dist6);
+          let minDist = Infinity;
+          let ret = null;
+          const check22 = (p3) => {
+            if (p3.userData === pt32.userData) {
+              const ds = outlineDistances[p3.userData];
+              const direct = Math.abs(ds[p3.i] - ds[pt32.i]);
+              if (Math.min(direct, ds[ds.length - 1] - direct) < dist6) return;
+            }
+            const dx = p3.x - pt32.x, dy = p3.y - pt32.y;
+            const d22 = dx * dx + dy * dy;
+            if (d22 > 0 && d22 < limit2 && d22 < minDist && p3.isEarMatching()) {
+              minDist = d22;
+              ret = p3;
+            }
+          };
+          let p2 = pt32.nextZ;
+          while (p2 && p2.z <= maxZ) {
+            check22(p2);
+            p2 = p2.nextZ;
+          }
+          p2 = pt32.prevZ;
+          while (p2 && p2.z >= minZ) {
+            check22(p2);
+            p2 = p2.prevZ;
+          }
+          return ret;
+        };
+        const results = /* @__PURE__ */ new Map();
+        const front = vs.vertices[0];
+        if (!front.next) return [];
+        const visited = /* @__PURE__ */ new Set();
+        let p = front.next;
+        while (p && p !== front) {
+          if (!p.isEarMatching()) {
+            p = p.next;
+            continue;
+          }
+          let q22 = null;
+          if (!visited.has(p) && (q22 = getPoint(p))) {
+            visited.add(p);
+            const key3 = `${p.userData},${q22.userData},${p.i},${q22.i}`;
+            if (!visited.has(q22) && !results.has(key3)) {
+              results.set(key3, { o1: p.userData, o2: q22.userData, v1: p.i, v2: q22.i });
+              visited.add(p.prev);
+              visited.add(p.prev.prev);
+              visited.add(p.next);
+              visited.add(p.next.next);
+              visited.add(q22.prev);
+              visited.add(q22.prev.prev);
+              visited.add(q22.next);
+              visited.add(q22.next.next);
+              visited.add(q22);
+            }
+          }
+          p = p.next;
+        }
+        return [...results.values()].sort((a, b) => a.o1 - b.o1 || a.o2 - b.o2 || a.v1 - b.v1 || a.v2 - b.v2);
+      }
+      function connectNearbyPolys2(outlines2, distance) {
+        if (outlines2.length < 1) return outlines2;
+        const iu8 = outlines2.map((o) => o.map((p) => [Math.round(p[0] * 1e6), Math.round(p[1] * 1e6)]));
+        const results = findResults2(iu8, Math.trunc(distance * 1e6));
+        if (!results.length) return outlines2;
+        const insertion = /* @__PURE__ */ new Map();
+        for (const r of results) {
+          const pt1 = outlines2[r.o1][r.v1], pt222 = outlines2[r.o2][r.v2];
+          let l = insertion.get(r.o1);
+          if (!l) {
+            l = [];
+            insertion.set(r.o1, l);
+          }
+          l.push([r.v1, pt1], [r.v1, pt222]);
+        }
+        const out2 = outlines2.map((o) => o.slice());
+        for (const [o, verts] of [...insertion.entries()].sort((a, b) => a[0] - b[0])) {
+          const sorted2 = verts.map((v, k) => ({ v, k })).sort((a, b) => b.v[0] - a.v[0] || a.k - b.k).map((e) => e.v);
+          const line4 = out2[o];
+          for (const [vertex, pt32] of sorted2) line4.splice(vertex + 1, 0, [pt32[0], pt32[1]]);
+        }
+        return out2;
+      }
       function sameCoordinatesKey2(useAuxOrigin, auxOrigin) {
         const x = Math.round(auxOrigin[0] * 1e6), y = Math.round(auxOrigin[1] * 1e6);
         return useAuxOrigin && x && y ? `PX${(x >>> 0).toString(16)}PY${(y >>> 0).toString(16)}` : "Original";
@@ -53589,8 +53930,9 @@ ${key3}`);
           if (/HDMI|TMDS|ETH|MDI|ENET|RGMII|LVDS|MIPI|DSI|CSI|SATA|TX|RX|TD|RD|CLK|CK/i.test(net)) return 100;
           return 0;
         }
-        return /(^|[\/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$)/i.test(net) && !RF_CONTROL3.test(net) ? 50 : 0;
+        return /(^|[\/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$)/i.test(net) && !RF_CONTROL3.test(net) && !RF_SUPPLY2.test(net) ? 50 : 0;
       }
+      var RF_SUPPLY2 = /(^|[\/_\-(])((VCC|VDD|AVDD|DVDD|VBAT|VIN|VSYS|VREG|PWR|SUPPLY|BIAS)[_\-]?(RF|ANT)|(RF|ANT)[_\-]?(VCC|VDD|PWR|SUPPLY|BIAS))([_\-\d)]|$)/i;
       var RF_CONTROL3 = /(^|[\/_\-(])(CS|NSS|SS|SCK|SCLK|CLK|MOSI|MISO|SDI|SDO|SDA|SCL|DIO\d*|GPIO\d*|IO\d+|IRQ|INT\d*|RST|RESET|NRST|BUSY|EN|ENABLE|TXD|RXD|CTS|RTS|PWR|SLEEP|WAKE|DATA|D\d+|LED|STATUS|BOOT|SEL|CTRL|CTL)\d*([_\-)]|$)/i;
       var EmError2 = class extends Error {
       };
@@ -54165,6 +54507,7 @@ ${key3}`);
         const m = /^Net-\((.+)-([^-]+)\)$/.exec(net);
         const n22 = m ? m[2] : net.replace(/^.*\//, "");
         const auto = !!m;
+        if (auto && isSupply2(n22)) return "supply";
         if (auto && /^(Pad)?\d+$/i.test(n22)) return "digital";
         if (/^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$)/i.test(n22)) return "digital";
         if (usualImpedance2(net, false) || /^(ANT\d*|RF\w*|ANTENNA)$/i.test(n22) && !RF_CONTROL3.test(n22) || m && /^(AE|ANT)\d+$/i.test(m[1])) return "rf";
@@ -55027,13 +55370,13 @@ ${key3}`);
               thin.push({ t, li });
               continue;
             }
-            if (!t.arc) rasterRings2([stadium3(t.x1, t.y1, t.x2, t.y2, t.w)], g2, bits22);
+            if (!t.arc) rasterRings2([stadium4(t.x1, t.y1, t.x2, t.y2, t.w)], g2, bits22);
             else {
               const n22 = 24;
               let p = trackAt2(t, 0);
               for (let i = 1; i <= n22; i++) {
                 const q22 = trackAt2(t, i / n22);
-                rasterRings2([stadium3(p.x, p.y, q22.x, q22.y, t.w)], g2, bits22);
+                rasterRings2([stadium4(p.x, p.y, q22.x, q22.y, t.w)], g2, bits22);
                 p = q22;
               }
             }
@@ -69344,6 +69687,12 @@ $EndPAD
         return outers.map((o) => [o.p, ...o.holes]);
       }
       var fromPolygons2 = (ps2) => ps2.flat();
+      function bridgeNearby2(a, distance) {
+        if (!a.length) return a;
+        const outlines2 = fractureKiCad2(a.map((p) => p.map((q22) => [q22.x, q22.y])));
+        const joined = connectNearbyPolys2(outlines2, distance);
+        return joined === outlines2 ? a : joined.filter((o) => o.length >= 3).map(shape2);
+      }
       function fractured2(a) {
         const out2 = [];
         for (const pg of polygonsOf2(a)) {
@@ -69569,6 +69918,7 @@ $EndPAD
           this.m = m;
           this.rules = rules;
           this.edges = [];
+          this.edgePrims = [];
           this.log = new PlotLog2();
           this.padFlash = /* @__PURE__ */ new Map();
           this.fills = /* @__PURE__ */ new Map();
@@ -69654,6 +70004,7 @@ $EndPAD
             }
             if (cur2.length > 3 && same5(cur2[0], cur2[cur2.length - 1])) loops.push(cur2.slice(0, -1));
           }
+          this.edgePrims = prims;
           return { loops, polylines: chains };
         }
         // ------------------------------------------------------------ item shapes
@@ -69695,11 +70046,11 @@ $EndPAD
         holeShape(pad22, gap) {
           const d = pad22.drill;
           if (!d) return [];
-          if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape2(circlePoints2(pad22.x, pad22.y, d.w / 2 + gap, this.maxError))];
+          if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape2(circlePointsOutside2(pad22.x, pad22.y, d.w / 2 + gap, this.maxError))];
           const long = Math.max(d.w, d.h), short2 = Math.min(d.w, d.h);
           const half2 = (long - short2) / 2;
           const [ax, ay] = d.w > d.h ? rot3(-half2, 0, pad22.rot) : rot3(0, -half2, pad22.rot);
-          return [shape2(stadium3(pad22.x + ax, pad22.y + ay, pad22.x - ax, pad22.y - ay, short2 + 2 * gap))];
+          return [shape2(stadiumOutside2(pad22.x + ax, pad22.y + ay, pad22.x - ax, pad22.y - ay, short2 + 2 * gap, this.maxError))];
         }
         viaShape(v, layer4, gap) {
           const d = v.sizes ? v.sizes.get(layer4) ?? v.size : v.size;
@@ -69709,10 +70060,7 @@ $EndPAD
           const w = t.w + 2 * gap;
           if (!(w > 0)) return [];
           if (!(t.arc && Math.hypot(t.x2 - t.x1, t.y2 - t.y1) > 1e-5)) return [shape2(stadiumOutside2(t.x1, t.y1, t.x2, t.y2, w, this.maxError))];
-          const prims = [{ k: "arc", cx: t.arc.cx, cy: t.arc.cy, r: t.arc.r, a0: t.arc.a0, a1: t.arc.a1, acw: t.arc.acw, w }];
-          const polys = [];
-          for (const p of prims) for (const q22 of primPolys2(p)) polys.push(q22);
-          return shapes2(polys);
+          return union32(shapes2(arcBandOutside2(t.arc.cx, t.arc.cy, t.arc.r, t.arc.a0, t.arc.a1, t.arc.acw, w, this.maxError)));
         }
         padShapeName(pad22, layer4) {
           return padShapeOn2(pad22, layer4, this.m.copper).shape;
@@ -70399,7 +70747,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const prims = [], knock = [];
             geomPrims2(Object.assign({}, g2, { dash: false }), prims, knock, this.log, gap + extra2);
             const polys = [];
-            for (const p of prims) for (const q22 of primPolys2(p)) polys.push(q22);
+            for (const p of prims) for (const q22 of primPolysOutside2(p, this.maxError)) polys.push(q22);
             if (polys.length) out2.push(union32(shapes2(polys)));
           };
           for (const it of this.m.doc.items.values()) {
@@ -70437,15 +70785,36 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (edgeGap >= 0) {
             const gap = edgeGap + extra2;
             const polys = [];
-            for (const c of this.edges) {
-              if (!c.length) continue;
-              const b = c.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
-              if (!hits3(grow22(b, gap), zb)) continue;
-              for (let i = 0; i + 1 < c.length; i++) polys.push(stadium3(c[i][0], c[i][1], c[i + 1][0], c[i + 1][1], 2 * gap));
+            const pb = (pts) => pts.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+            for (const p of this.edgePrims) {
+              if (p.k === "seg") {
+                if (hits3(grow22(pb([[p.x1, p.y1], [p.x2, p.y2]]), gap), zb)) polys.push(stadiumOutside2(p.x1, p.y1, p.x2, p.y2, 2 * gap, this.maxError));
+              } else if (p.k === "arc") {
+                if (hits3(grow22({ x0: p.cx - p.r, y0: p.cy - p.r, x1: p.cx + p.r, y1: p.cy + p.r }, gap), zb)) for (const q22 of arcBandOutside2(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 2 * gap, this.maxError)) polys.push(q22);
+              } else if (p.k === "circle") {
+                const r = p.d / 2;
+                if (hits3(grow22({ x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r }, gap), zb)) for (const q22 of arcBandOutside2(p.x, p.y, r, 0, 0, false, 2 * gap, this.maxError, true)) polys.push(q22);
+              } else if (p.k === "region") {
+                const c = p.pts;
+                if (c.length < 2 || !hits3(grow22(pb(c), gap), zb)) continue;
+                for (let i = 0; i < c.length; i++) {
+                  const a = c[i], b = c[(i + 1) % c.length];
+                  polys.push(stadiumOutside2(a[0], a[1], b[0], b[1], 2 * gap, this.maxError));
+                }
+              }
             }
             if (polys.length) out2.push(union32(shapes2(polys)));
           }
           for (const k of this.zones) if (k.ruleArea && k.noFills && k.layers.includes(layer4) && hits3(k.bbox, z22.bbox) && !z22.teardrop) out2.push(k.outline);
+          for (const k of this.zones) {
+            if (k === z22 || !k.teardrop || !k.layers.includes(layer4) || !higherPriority2(k, z22) || k.net === z22.net || !this.knockoutMayInteract(z22, k)) continue;
+            const f52 = this.fills.get(k);
+            const fp = f52 ? f52.get(layer4) : null;
+            if (!fp || !fp.length) continue;
+            const gap = this.zoneGap(z22, k, layer4);
+            if (gap < 0) continue;
+            out2.push(inflate22(fp, gap + extra2 + this.maxError, true, this.maxError));
+          }
           return union32(out2.flat());
         }
         /** buildDifferentNetZoneClearances: higher-priority zones of other nets, as filled, grown by the clearance. */
@@ -70461,7 +70830,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (!fp || !fp.length) continue;
             const gap = this.zoneGap(z22, k, layer4);
             if (gap < 0) continue;
-            out2.push(inflate22(fp, gap + EXTRA_MARGIN2, true, this.maxError));
+            out2.push(inflate22(fp, gap + EXTRA_MARGIN2 + this.maxError, true, this.maxError));
           }
           return union32(out2.flat());
         }
@@ -70621,6 +70990,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             this.preHatchSolid.set(this.zlKey(z22, layer4), subtract22(intersect32(solid2, maxExtents), clearanceHoles));
             fill22 = this.addHatch(z22, layer4, fill22, protect);
           } else if (z22.thieving) fill22 = this.addCopperThievingPattern(z22, layer4, fill22);
+          else fill22 = bridgeNearby2(fill22, z22.minThickness);
           if (prune2) fill22 = inflate22(fill22, halfMin - eps, true, this.maxError);
           if (rings.length) fill22 = union32(fill22, rings);
           const padHoles = [];
@@ -70648,6 +71018,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           let f52 = fill22;
           if (apron.length) f52 = union32(f52, inflate22(apron, eps, true, this.maxError));
           f52 = inflate22(f52, -(half2 - eps), false, this.maxError);
+          f52 = bridgeNearby2(f52, z22.minThickness);
           f52 = fromPolygons2(polygonsOf2(f52).filter((pg) => {
             const b = bboxOf4([pg[0]]);
             return Math.max(b.x1 - b.x0, b.y1 - b.y0) >= z22.minThickness;
@@ -74189,7 +74560,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return slotToOutline(agg, slot22);
       }
       function stadiumPts(a, b, r) {
-        return stadium3(a[0], a[1], b[0], b[1], 2 * r);
+        return stadium4(a[0], a[1], b[0], b[1], 2 * r);
       }
       function padAnnularMarkers(doc2, s2, rules) {
         const out2 = [];
@@ -98929,8 +99300,10 @@ Press <esc> to cancel all; double-click to finish`;
           const layer4 = [...c.layers][0];
           const poly = c.shape;
           const key3 = c.id + "|" + (K21.uuidOf(c.item.node) || "") + "|" + layer4;
-          if (done.has(key3)) return;
-          done.add(key3);
+          if (!c.net) {
+            if (done.has(key3)) return;
+            done.add(key3);
+          }
           const m = marker("isolated_copper", sev3, poly.pts[0][0], poly.pts[0][1], "Isolated copper fill", [c.id]);
           m.layer = layer4;
           out2.push(m);
@@ -103220,10 +103593,10 @@ Press <esc> to cancel all; double-click to finish`;
           case "circle":
             return s2.r > 0 ? [circlePoints2(s2.x, s2.y, s2.r, MAX_ERROR4)] : [];
           case "seg":
-            return s2.r > 0 ? [stadium3(s2.a[0], s2.a[1], s2.b[0], s2.b[1], 2 * s2.r)] : [];
+            return s2.r > 0 ? [stadium4(s2.a[0], s2.a[1], s2.b[0], s2.b[1], 2 * s2.r)] : [];
           case "path": {
             const out2 = [];
-            if (s2.r > 0) for (let i = 0; i + 1 < s2.pts.length; i++) out2.push(stadium3(s2.pts[i][0], s2.pts[i][1], s2.pts[i + 1][0], s2.pts[i + 1][1], 2 * s2.r));
+            if (s2.r > 0) for (let i = 0; i + 1 < s2.pts.length; i++) out2.push(stadium4(s2.pts[i][0], s2.pts[i][1], s2.pts[i + 1][0], s2.pts[i + 1][1], 2 * s2.r));
             return out2;
           }
           case "rect":
@@ -113660,7 +114033,7 @@ Press <esc> to cancel all; double-click to finish`;
         const along2 = (pts, closed) => {
           for (let i = 0; i < (closed ? pts.length : pts.length - 1); i++) {
             const a = pts[i], b = pts[(i + 1) % pts.length];
-            out2.push(clockwise2(stadium3(a[0], a[1], b[0], b[1], w)));
+            out2.push(clockwise2(stadium4(a[0], a[1], b[0], b[1], w)));
           }
         };
         const ring2 = (r, from, sweep) => {
@@ -113673,7 +114046,7 @@ Press <esc> to cancel all; double-click to finish`;
         };
         switch (g2.t) {
           case "line":
-            out2.push(clockwise2(stadium3(g2.x1, g2.y1, g2.x2, g2.y2, w)));
+            out2.push(clockwise2(stadium4(g2.x1, g2.y1, g2.x2, g2.y2, w)));
             break;
           case "circle":
             if (g2.fill) out2.push(clockwise2(ring2(g2.r + (g2.w || 0) / 2 + margin, 0, 2 * Math.PI).slice(0, -1)));
@@ -113701,7 +114074,7 @@ Press <esc> to cancel all; double-click to finish`;
             else if (g2.shape === "oval") {
               const rr = Math.min(hw, hh), ex = hw - rr, ey = hh - rr;
               const p0 = P7(-ex, -ey), p1 = P7(ex, ey);
-              out2.push(clockwise2(stadium3(p0[0], p0[1], p1[0], p1[1], 2 * rr)));
+              out2.push(clockwise2(stadium4(p0[0], p0[1], p1[0], p1[1], 2 * rr)));
             } else out2.push(clockwise2([P7(-hw, -hh), P7(hw, -hh), P7(hw, hh), P7(-hw, hh)]));
             break;
           }
@@ -129578,9 +129951,9 @@ function usualImpedance(net, paired) {
     if (/HDMI|TMDS|ETH|MDI|ENET|RGMII|LVDS|MIPI|DSI|CSI|SATA|TX|RX|TD|RD|CLK|CK/i.test(net)) return 100;
     return 0;
   }
-  return /(^|[\/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$)/i.test(net) && !RF_CONTROL.test(net) ? 50 : 0;
+  return /(^|[\/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$)/i.test(net) && !RF_CONTROL.test(net) && !RF_SUPPLY.test(net) ? 50 : 0;
 }
-var num3, RF_CONTROL;
+var num3, RF_SUPPLY, RF_CONTROL;
 var init_impedance = __esm({
   "web/domains/pcb/router/impedance.ts"() {
     "use strict";
@@ -129588,6 +129961,7 @@ var init_impedance = __esm({
       const c = n2 && K21.kid(n2, key3);
       return c ? K21.num(c[1], d) : d;
     };
+    RF_SUPPLY = /(^|[\/_\-(])((VCC|VDD|AVDD|DVDD|VBAT|VIN|VSYS|VREG|PWR|SUPPLY|BIAS)[_\-]?(RF|ANT)|(RF|ANT)[_\-]?(VCC|VDD|PWR|SUPPLY|BIAS))([_\-\d)]|$)/i;
     RF_CONTROL = /(^|[\/_\-(])(CS|NSS|SS|SCK|SCLK|CLK|MOSI|MISO|SDI|SDO|SDA|SCL|DIO\d*|GPIO\d*|IO\d+|IRQ|INT\d*|RST|RESET|NRST|BUSY|EN|ENABLE|TXD|RXD|CTS|RTS|PWR|SLEEP|WAKE|DATA|D\d+|LED|STATUS|BOOT|SEL|CTRL|CTL)\d*([_\-)]|$)/i;
   }
 });
@@ -228734,6 +229108,7 @@ function netKind(net, paired = /(\+|-|_P|_N)\)?$/.test(net)) {
   const m = /^Net-\((.+)-([^-]+)\)$/.exec(net);
   const n2 = m ? m[2] : net.replace(/^.*\//, "");
   const auto = !!m;
+  if (auto && isSupply(n2)) return "supply";
   if (auto && /^(Pad)?\d+$/i.test(n2)) return "digital";
   if (/^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$)/i.test(n2)) return "digital";
   if (usualImpedance(net, false) || /^(ANT\d*|RF\w*|ANTENNA)$/i.test(n2) && !RF_CONTROL.test(n2) || m && /^(AE|ANT)\d+$/i.test(m[1])) return "rf";
@@ -242241,6 +242616,282 @@ function assemblyDocument(m, o = {}) {
 init_dist();
 init_sexpr();
 init_poly();
+
+// web/domains/pcb/fab/nearby.ts
+var SIMPLIFICATION_LEVEL = 50;
+var Vertex2 = class {
+  constructor(i, x, y, parent, userData) {
+    this.i = i;
+    this.x = x;
+    this.y = y;
+    this.parent = parent;
+    this.userData = userData;
+    this.prev = null;
+    this.next = null;
+    this.z = 0;
+    this.prevZ = null;
+    this.nextZ = null;
+    this.earBlocker = null;
+  }
+  same(o) {
+    return this.x === o.x && this.y === o.y;
+  }
+  remove() {
+    this.next.prev = this.prev;
+    this.prev.next = this.next;
+    if (this.prevZ) this.prevZ.nextZ = this.nextZ;
+    if (this.nextZ) this.nextZ.prevZ = this.prevZ;
+    this.next = null;
+    this.prev = null;
+    this.nextZ = null;
+    this.prevZ = null;
+  }
+  updateOrder() {
+    if (!this.z) this.z = this.parent.zOrder(this.x, this.y);
+  }
+  updateList() {
+    let p = this.next;
+    while (p !== this) {
+      if (p.same(p.next)) {
+        p = p.prev;
+        p.next.remove();
+        if (p === p.next) break;
+      }
+      p.updateOrder();
+      p = p.next;
+    }
+    this.updateOrder();
+    this.zSort();
+  }
+  zSort() {
+    const queue3 = [this];
+    for (let p = this.next; p && p !== this; p = p.next) queue3.push(p);
+    queue3.sort((a, b) => a.z !== b.z ? a.z - b.z : a.x !== b.x ? a.x - b.x : a.y !== b.y ? a.y - b.y : a.i - b.i);
+    let prevElem = null;
+    for (const elem of queue3) {
+      elem.earBlocker = null;
+      if (prevElem) prevElem.nextZ = elem;
+      elem.prevZ = prevElem;
+      prevElem = elem;
+    }
+    prevElem.nextZ = null;
+  }
+  inTriangle(a, b, c) {
+    const x = this.x, y = this.y;
+    return (c.x - x) * (a.y - y) - (a.x - x) * (c.y - y) >= 0 && (a.x - x) * (b.y - y) - (b.x - x) * (a.y - y) >= 0 && (b.x - x) * (c.y - y) - (c.x - x) * (b.y - y) >= 0;
+  }
+  /** VERTEX::isEar( aMatchUserData = true ): the vertex is convex and no reflex vertex of its outline lies in its ear. */
+  isEarMatching() {
+    let a = this.prev;
+    const b = this;
+    let c = this.next;
+    while (a.userData !== this.userData) a = a.prev;
+    while (c.userData !== this.userData) c = c.next;
+    const P5 = this.parent;
+    if (P5.area(a, b, c) >= 0) return false;
+    const blocksEar = (p2) => p2.userData === this.userData && p2 !== a && p2 !== c && p2.inTriangle(a, b, c) && P5.area(p2.prev, p2, p2.next) >= 0;
+    if (this.earBlocker && this.earBlocker.next && blocksEar(this.earBlocker)) return false;
+    const minTX = Math.min(a.x, b.x, c.x), minTY = Math.min(a.y, b.y, c.y), maxTX = Math.max(a.x, b.x, c.x), maxTY = Math.max(a.y, b.y, c.y);
+    const minZ = P5.zOrder(minTX, minTY), maxZ = P5.zOrder(maxTX, maxTY);
+    let p = this.nextZ;
+    while (p && p.z <= maxZ) {
+      if (blocksEar(p)) {
+        this.earBlocker = p;
+        return false;
+      }
+      p = p.nextZ;
+    }
+    p = this.prevZ;
+    while (p && p.z >= minZ) {
+      if (blocksEar(p)) {
+        this.earBlocker = p;
+        return false;
+      }
+      p = p.prevZ;
+    }
+    return true;
+  }
+};
+var VertexSet = class {
+  constructor() {
+    this.vertices = [];
+    this.bx = 0;
+    this.by = 0;
+    this.bw = 0;
+    this.bh = 0;
+    this.simplification = SIMPLIFICATION_LEVEL * SIMPLIFICATION_LEVEL;
+  }
+  setBoundingBox(x0, y0, x1, y1) {
+    this.bx = x0;
+    this.by = y0;
+    this.bw = x1 - x0;
+    this.bh = y1 - y0;
+  }
+  /** VERTEX_SET::zOrder: the Morton code of the point in the bounding box, 15 bits a side. */
+  zOrder(px, py) {
+    const lx = Math.min(1, Math.max(0, (px - this.bx) / this.bw)), ly = Math.min(1, Math.max(0, (py - this.by) / this.bh));
+    let x = Math.trunc((Number.isNaN(lx) ? 0 : lx) * 32767), y = Math.trunc((Number.isNaN(ly) ? 0 : ly) * 32767);
+    x = (x | x << 8) & 16711935;
+    x = (x | x << 4) & 252645135;
+    x = (x | x << 2) & 858993459;
+    x = (x | x << 1) & 1431655765;
+    y = (y | y << 8) & 16711935;
+    y = (y | y << 4) & 252645135;
+    y = (y | y << 2) & 858993459;
+    y = (y | y << 1) & 1431655765;
+    return (x | y << 1) >>> 0;
+  }
+  /** Twice the signed area of the triangle p, q, r. */
+  area(p, q6, r) {
+    return (q6.y - p.y) * (r.x - q6.x) - (q6.x - p.x) * (r.y - q6.y);
+  }
+  insertVertex(i, x, y, last3, userData) {
+    const p = new Vertex2(i, x, y, this, userData);
+    this.vertices.push(p);
+    if (!last3) {
+      p.prev = p;
+      p.next = p;
+    } else {
+      p.next = last3.next;
+      p.prev = last3;
+      last3.next.prev = p;
+      last3.next = p;
+    }
+    return p;
+  }
+  createList(points2, tail, userData) {
+    const n2 = points2.length;
+    let sum = 0;
+    for (let i = 0; i < n2; i++) {
+      const p1 = points2[i], p2 = points2[(i + 1) % n2];
+      sum += (p2[0] - p1[0]) * (p2[1] + p1[1]);
+    }
+    let lx = 0, ly = 0, first2 = true;
+    const add2 = (i) => {
+      const pt4 = points2[i];
+      if (first2 || (pt4[0] - lx) * (pt4[0] - lx) + (pt4[1] - ly) * (pt4[1] - ly) > this.simplification) {
+        tail = this.insertVertex(i, pt4[0], pt4[1], tail, userData);
+        lx = pt4[0];
+        ly = pt4[1];
+        first2 = false;
+      }
+    };
+    if (sum > 0) for (let i = n2 - 1; i >= 0; i--) add2(i);
+    else for (let i = 0; i < n2; i++) add2(i);
+    if (tail && tail.same(tail.next)) tail.next.remove();
+    return tail;
+  }
+};
+function findResults(polys, dist) {
+  const vs = new VertexSet();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const o of polys) for (const p2 of o) {
+    x0 = Math.min(x0, p2[0]);
+    y0 = Math.min(y0, p2[1]);
+    x1 = Math.max(x1, p2[0]);
+    y1 = Math.max(y1, p2[1]);
+  }
+  vs.setBoundingBox(x0, y0, x1, y1);
+  const outlineDistances = [];
+  let tail = null;
+  polys.forEach((outline, i) => {
+    const d = [0];
+    const n2 = outline.length;
+    for (let j = 0; j < n2; j++) {
+      const a = outline[j], b = outline[(j + 1) % n2];
+      d.push(d[d.length - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    outlineDistances.push(d);
+    tail = vs.createList(outline, tail, i);
+  });
+  if (tail) tail.updateList();
+  if (!vs.vertices.length) return [];
+  const limit2 = dist * dist;
+  const getPoint = (pt4) => {
+    const maxZ = vs.zOrder(pt4.x + dist, pt4.y + dist), minZ = vs.zOrder(pt4.x - dist, pt4.y - dist);
+    let minDist = Infinity;
+    let ret = null;
+    const check4 = (p3) => {
+      if (p3.userData === pt4.userData) {
+        const ds = outlineDistances[p3.userData];
+        const direct = Math.abs(ds[p3.i] - ds[pt4.i]);
+        if (Math.min(direct, ds[ds.length - 1] - direct) < dist) return;
+      }
+      const dx = p3.x - pt4.x, dy = p3.y - pt4.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 0 && d2 < limit2 && d2 < minDist && p3.isEarMatching()) {
+        minDist = d2;
+        ret = p3;
+      }
+    };
+    let p2 = pt4.nextZ;
+    while (p2 && p2.z <= maxZ) {
+      check4(p2);
+      p2 = p2.nextZ;
+    }
+    p2 = pt4.prevZ;
+    while (p2 && p2.z >= minZ) {
+      check4(p2);
+      p2 = p2.prevZ;
+    }
+    return ret;
+  };
+  const results = /* @__PURE__ */ new Map();
+  const front = vs.vertices[0];
+  if (!front.next) return [];
+  const visited = /* @__PURE__ */ new Set();
+  let p = front.next;
+  while (p && p !== front) {
+    if (!p.isEarMatching()) {
+      p = p.next;
+      continue;
+    }
+    let q6 = null;
+    if (!visited.has(p) && (q6 = getPoint(p))) {
+      visited.add(p);
+      const key3 = `${p.userData},${q6.userData},${p.i},${q6.i}`;
+      if (!visited.has(q6) && !results.has(key3)) {
+        results.set(key3, { o1: p.userData, o2: q6.userData, v1: p.i, v2: q6.i });
+        visited.add(p.prev);
+        visited.add(p.prev.prev);
+        visited.add(p.next);
+        visited.add(p.next.next);
+        visited.add(q6.prev);
+        visited.add(q6.prev.prev);
+        visited.add(q6.next);
+        visited.add(q6.next.next);
+        visited.add(q6);
+      }
+    }
+    p = p.next;
+  }
+  return [...results.values()].sort((a, b) => a.o1 - b.o1 || a.o2 - b.o2 || a.v1 - b.v1 || a.v2 - b.v2);
+}
+function connectNearbyPolys(outlines, distance) {
+  if (outlines.length < 1) return outlines;
+  const iu7 = outlines.map((o) => o.map((p) => [Math.round(p[0] * 1e6), Math.round(p[1] * 1e6)]));
+  const results = findResults(iu7, Math.trunc(distance * 1e6));
+  if (!results.length) return outlines;
+  const insertion = /* @__PURE__ */ new Map();
+  for (const r of results) {
+    const pt1 = outlines[r.o1][r.v1], pt22 = outlines[r.o2][r.v2];
+    let l = insertion.get(r.o1);
+    if (!l) {
+      l = [];
+      insertion.set(r.o1, l);
+    }
+    l.push([r.v1, pt1], [r.v1, pt22]);
+  }
+  const out2 = outlines.map((o) => o.slice());
+  for (const [o, verts] of [...insertion.entries()].sort((a, b) => a[0] - b[0])) {
+    const sorted2 = verts.map((v, k) => ({ v, k })).sort((a, b) => b.v[0] - a.v[0] || a.k - b.k).map((e) => e.v);
+    const line2 = out2[o];
+    for (const [vertex, pt4] of sorted2) line2.splice(vertex + 1, 0, [pt4[0], pt4[1]]);
+  }
+  return out2;
+}
+
+// web/domains/pcb/fab/zonefill.ts
 init_prims();
 var PREC = 6;
 var MAX_ERROR3 = 5e-3;
@@ -242338,6 +242989,12 @@ function polygonsOf(a) {
   return outers.map((o) => [o.p, ...o.holes]);
 }
 var fromPolygons = (ps) => ps.flat();
+function bridgeNearby(a, distance) {
+  if (!a.length) return a;
+  const outlines = fractureKiCad(a.map((p) => p.map((q6) => [q6.x, q6.y])));
+  const joined = connectNearbyPolys(outlines, distance);
+  return joined === outlines ? a : joined.filter((o) => o.length >= 3).map(shape);
+}
 function fractured(a) {
   const out2 = [];
   for (const pg of polygonsOf(a)) {
@@ -242563,6 +243220,8 @@ var ZoneFiller = class {
     this.m = m;
     this.rules = rules;
     this.edges = [];
+    /** the Edge.Cuts drawings as primitives (the edge knockout grows their centre lines, curves kept outside) */
+    this.edgePrims = [];
     this.log = new PlotLog();
     /** pad / via → layers it is forced (not) flashed on by the conditional-flashing pass */
     this.padFlash = /* @__PURE__ */ new Map();
@@ -242650,6 +243309,7 @@ var ZoneFiller = class {
       }
       if (cur2.length > 3 && same(cur2[0], cur2[cur2.length - 1])) loops.push(cur2.slice(0, -1));
     }
+    this.edgePrims = prims;
     return { loops, polylines: chains };
   }
   // ------------------------------------------------------------ item shapes
@@ -242691,11 +243351,11 @@ var ZoneFiller = class {
   holeShape(pad2, gap) {
     const d = pad2.drill;
     if (!d) return [];
-    if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape(circlePoints(pad2.x, pad2.y, d.w / 2 + gap, this.maxError))];
+    if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape(circlePointsOutside(pad2.x, pad2.y, d.w / 2 + gap, this.maxError))];
     const long = Math.max(d.w, d.h), short2 = Math.min(d.w, d.h);
     const half = (long - short2) / 2;
     const [ax, ay] = d.w > d.h ? rot(-half, 0, pad2.rot) : rot(0, -half, pad2.rot);
-    return [shape(stadium(pad2.x + ax, pad2.y + ay, pad2.x - ax, pad2.y - ay, short2 + 2 * gap))];
+    return [shape(stadiumOutside(pad2.x + ax, pad2.y + ay, pad2.x - ax, pad2.y - ay, short2 + 2 * gap, this.maxError))];
   }
   viaShape(v, layer4, gap) {
     const d = v.sizes ? v.sizes.get(layer4) ?? v.size : v.size;
@@ -242705,10 +243365,7 @@ var ZoneFiller = class {
     const w = t.w + 2 * gap;
     if (!(w > 0)) return [];
     if (!(t.arc && Math.hypot(t.x2 - t.x1, t.y2 - t.y1) > 1e-5)) return [shape(stadiumOutside(t.x1, t.y1, t.x2, t.y2, w, this.maxError))];
-    const prims = [{ k: "arc", cx: t.arc.cx, cy: t.arc.cy, r: t.arc.r, a0: t.arc.a0, a1: t.arc.a1, acw: t.arc.acw, w }];
-    const polys = [];
-    for (const p of prims) for (const q6 of primPolys(p)) polys.push(q6);
-    return shapes(polys);
+    return union3(shapes(arcBandOutside(t.arc.cx, t.arc.cy, t.arc.r, t.arc.a0, t.arc.a1, t.arc.acw, w, this.maxError)));
   }
   padShapeName(pad2, layer4) {
     return padShapeOn(pad2, layer4, this.m.copper).shape;
@@ -243395,7 +244052,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const prims = [], knock = [];
       geomPrims(Object.assign({}, g2, { dash: false }), prims, knock, this.log, gap + extra);
       const polys = [];
-      for (const p of prims) for (const q6 of primPolys(p)) polys.push(q6);
+      for (const p of prims) for (const q6 of primPolysOutside(p, this.maxError)) polys.push(q6);
       if (polys.length) out2.push(union3(shapes(polys)));
     };
     for (const it of this.m.doc.items.values()) {
@@ -243433,15 +244090,36 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (edgeGap >= 0) {
       const gap = edgeGap + extra;
       const polys = [];
-      for (const c of this.edges) {
-        if (!c.length) continue;
-        const b = c.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
-        if (!hits(grow2(b, gap), zb)) continue;
-        for (let i = 0; i + 1 < c.length; i++) polys.push(stadium(c[i][0], c[i][1], c[i + 1][0], c[i + 1][1], 2 * gap));
+      const pb = (pts) => pts.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+      for (const p of this.edgePrims) {
+        if (p.k === "seg") {
+          if (hits(grow2(pb([[p.x1, p.y1], [p.x2, p.y2]]), gap), zb)) polys.push(stadiumOutside(p.x1, p.y1, p.x2, p.y2, 2 * gap, this.maxError));
+        } else if (p.k === "arc") {
+          if (hits(grow2({ x0: p.cx - p.r, y0: p.cy - p.r, x1: p.cx + p.r, y1: p.cy + p.r }, gap), zb)) for (const q6 of arcBandOutside(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 2 * gap, this.maxError)) polys.push(q6);
+        } else if (p.k === "circle") {
+          const r = p.d / 2;
+          if (hits(grow2({ x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r }, gap), zb)) for (const q6 of arcBandOutside(p.x, p.y, r, 0, 0, false, 2 * gap, this.maxError, true)) polys.push(q6);
+        } else if (p.k === "region") {
+          const c = p.pts;
+          if (c.length < 2 || !hits(grow2(pb(c), gap), zb)) continue;
+          for (let i = 0; i < c.length; i++) {
+            const a = c[i], b = c[(i + 1) % c.length];
+            polys.push(stadiumOutside(a[0], a[1], b[0], b[1], 2 * gap, this.maxError));
+          }
+        }
       }
       if (polys.length) out2.push(union3(shapes(polys)));
     }
     for (const k of this.zones) if (k.ruleArea && k.noFills && k.layers.includes(layer4) && hits(k.bbox, z2.bbox) && !z2.teardrop) out2.push(k.outline);
+    for (const k of this.zones) {
+      if (k === z2 || !k.teardrop || !k.layers.includes(layer4) || !higherPriority(k, z2) || k.net === z2.net || !this.knockoutMayInteract(z2, k)) continue;
+      const f5 = this.fills.get(k);
+      const fp = f5 ? f5.get(layer4) : null;
+      if (!fp || !fp.length) continue;
+      const gap = this.zoneGap(z2, k, layer4);
+      if (gap < 0) continue;
+      out2.push(inflate2(fp, gap + extra + this.maxError, true, this.maxError));
+    }
     return union3(out2.flat());
   }
   /** buildDifferentNetZoneClearances: higher-priority zones of other nets, as filled, grown by the clearance. */
@@ -243457,7 +244135,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (!fp || !fp.length) continue;
       const gap = this.zoneGap(z2, k, layer4);
       if (gap < 0) continue;
-      out2.push(inflate2(fp, gap + EXTRA_MARGIN, true, this.maxError));
+      out2.push(inflate2(fp, gap + EXTRA_MARGIN + this.maxError, true, this.maxError));
     }
     return union3(out2.flat());
   }
@@ -243617,6 +244295,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       this.preHatchSolid.set(this.zlKey(z2, layer4), subtract2(intersect3(solid, maxExtents), clearanceHoles));
       fill3 = this.addHatch(z2, layer4, fill3, protect);
     } else if (z2.thieving) fill3 = this.addCopperThievingPattern(z2, layer4, fill3);
+    else fill3 = bridgeNearby(fill3, z2.minThickness);
     if (prune2) fill3 = inflate2(fill3, halfMin - eps, true, this.maxError);
     if (rings.length) fill3 = union3(fill3, rings);
     const padHoles = [];
@@ -243644,6 +244323,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     let f5 = fill3;
     if (apron.length) f5 = union3(f5, inflate2(apron, eps, true, this.maxError));
     f5 = inflate2(f5, -(half - eps), false, this.maxError);
+    f5 = bridgeNearby(f5, z2.minThickness);
     f5 = fromPolygons(polygonsOf(f5).filter((pg) => {
       const b = bboxOf3([pg[0]]);
       return Math.max(b.x1 - b.x0, b.y1 - b.y0) >= z2.minThickness;
@@ -253651,14 +254331,24 @@ function survey(doc2, P5, k) {
   };
   const walk2 = (c, step, fn) => {
     const pts = c.shape.t === "seg" ? [c.shape.a, c.shape.b] : c.shape.pts;
-    for (let i = 1; i < pts.length; i++) {
+    let total2 = 0;
+    for (let i = 1; i < pts.length; i++) total2 += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (!(total2 > 0)) {
+      if (pts.length) fn(pts[0][0], pts[0][1], 0);
+      return;
+    }
+    const n2 = Math.max(1, Math.round(total2 / step));
+    const d = total2 / n2;
+    let next = d / 2, at6 = 0;
+    for (let i = 1; i < pts.length && next <= total2; i++) {
       const a = pts[i - 1], b = pts[i];
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const n2 = Math.max(1, Math.round(L / step));
-      for (let j = 0; j < n2; j++) {
-        const t = (j + 0.5) / n2;
-        fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+      while (next <= at6 + L + 1e-12 && next <= total2) {
+        const t = L > 0 ? (next - at6) / L : 0;
+        fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, d);
+        next += d;
       }
+      at6 += L;
     }
   };
   const tracksOf = /* @__PURE__ */ new Map();
@@ -253937,22 +254627,22 @@ function reviewPhysics(doc2, P5, k, settings3, add2) {
         if (dot3 > -0.7 && dot3 < 0.999) sharp++;
       }
       if (sharp) items.push(`${sharp} sharp corner${sharp > 1 ? "s" : ""}: bend an RF track at 135 degrees or in an arc`);
-      let n2 = 0, noRef = 0, noFence = 0;
+      let n2 = 0, noRefLen = 0, noFence = 0;
       let first2 = null;
       for (const t of segs) {
         const refs = S6.refLayers(Array.from(t.layers)[0]);
-        S6.walk(t, 0.5, (x, y) => {
+        S6.walk(t, 0.5, (x, y, len) => {
           n2++;
           if (antRegions.some((b) => inBox(b, x, y))) return;
           if (refs.length && !refs.some((l) => S6.pourAt(x, y, l) === "gnd")) {
-            noRef++;
+            noRefLen += len;
             if (!first2) first2 = [x, y];
           }
           if (S6.nearestStitch(x, y) > Math.max(pitch, 2.5)) noFence++;
         });
       }
-      if (gz && noRef * 0.5 > 0.5 && first2) {
-        items.push(`${r23(noRef * 0.5)} mm of its ${r23(L)} mm has no ground under it on the next layer, first near ${at3(first2[0], first2[1])}`);
+      if (gz && noRefLen > 0.5 && first2) {
+        items.push(`${r23(noRefLen)} mm of its ${r23(L)} mm has no ground under it on the next layer, first near ${at3(first2[0], first2[1])}`);
         level = "error";
       }
       if (twoGround && L > 3 && noFence > n2 * 0.3) items.push(`no ground via within ${Math.max(pitch, 2.5)} mm along ${Math.round(100 * noFence / n2)} % of it: fence it (board.fence_net("${name}"))`);
@@ -256288,8 +256978,9 @@ async function reviewSchematic(doc2, path2) {
   {
     const none = [], bulkOnly = [];
     const capsOn = (net) => (netPins.get(net) || []).filter((q6) => /^C\d/i.test(q6.ref)).map((q6) => byRef2.get(q6.ref)).filter((c) => c && c.pins.some((z2) => isGround2(pinNet(z2))));
+    const devBoard = (p) => /^MCU_Module:/i.test(p.lib) || /teensy|arduino|raspberry_?pi_?pico|\bpico\b|feather|itsybitsy|qt_?py|seeed_?xiao|\bxiao\b|nodemcu|wemos|d1_?mini|devkit|dev_?board|breakout|blue_?pill|black_?pill|nucleo/i.test(`${p.lib} ${p.value} ${p.fields && (p.fields.Footprint || p.fields.footprint) || ""}`);
     for (const p of parts) {
-      if (!isIc(p)) continue;
+      if (!isIc(p) || devBoard(p)) continue;
       let top2 = null;
       const sup = Array.from(new Set(p.pins.filter((q6) => q6.type === "power_in" && !isGround2(pinNet(q6)) && !isGround2(q6.name)).map(pinNet).filter(Boolean)));
       for (const n2 of sup) {

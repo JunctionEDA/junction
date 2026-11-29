@@ -18,7 +18,8 @@ import { ClipType, EndType, FillRule, JoinType, booleanOpD, inflatePathsD, type 
 import { has, kid, kids, num, polyPtsOf, str } from "../canvas/sexpr";
 import { type BoardModel, type Footprint, type Node, type Pad, type Track, type Via, expandLayers, isCopper, padShapeOn } from "./model";
 import { PlotLog, footprintGeoms, geomPrims, padPrims, textKnockout } from "./plot";
-import { fracture, primPolys, roundRectOutside, stadium, stadiumOutside } from "./poly";
+import { arcBandOutside, fracture, fractureKiCad, primPolys, primPolysOutside, roundRectOutside, stadium, stadiumOutside } from "./poly";
+import { connectNearbyPolys } from "./nearby";
 import { courtyardLoops } from "./pnp";
 import { type Prim, type Pt, arcPoints, circlePoints, circlePointsOutside, rot } from "./prims";
 
@@ -104,6 +105,16 @@ function polygonsOf(a: Poly): PathD[][] {
 }
 const fromPolygons = (ps: PathD[][]): Poly => ps.flat();
 
+/**
+ * aPolys.Fracture(); connect_nearby_polys( aPolys, aDistance ): the fill as KiCad's fractured outlines with the
+ * zero-width spikes that let a re-inflation rejoin lobes a deflate parted.
+ */
+function bridgeNearby(a: Poly, distance: number): Poly {
+  if (!a.length) return a;
+  const outlines = fractureKiCad(a.map((p) => p.map((q) => [q.x, q.y] as Pt)));
+  const joined = connectNearbyPolys(outlines, distance);
+  return joined === outlines ? a : joined.filter((o) => o.length >= 3).map(shape);
+}
 /** SHAPE_POLY_SET::Fracture: each polygon as one outline, its holes joined in by zero-width cuts. */
 export function fractured(a: Poly): Pt[][] {
   const out: Pt[][] = [];
@@ -309,6 +320,8 @@ export class ZoneFiller {
   readonly zones: ZoneModel[];
   private readonly board: Poly | null;
   private readonly edges: Pt[][] = [];
+  /** the Edge.Cuts drawings as primitives (the edge knockout grows their centre lines, curves kept outside) */
+  private edgePrims: Prim[] = [];
   private readonly log = new PlotLog();
   private readonly maxError: number;
   /** pad / via → layers it is forced (not) flashed on by the conditional-flashing pass */
@@ -370,6 +383,7 @@ export class ZoneFiller {
       }
       if (cur.length > 3 && same(cur[0], cur[cur.length - 1])) loops.push(cur.slice(0, -1));
     }
+    this.edgePrims = prims;
     return { loops, polylines: chains };
   }
 
@@ -408,18 +422,18 @@ export class ZoneFiller {
   /** PAD::TransformHoleToPolygon. */
   private holeShape(pad: Pad, gap: number): Poly {
     const d = pad.drill; if (!d) return [];
-    if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape(circlePoints(pad.x, pad.y, d.w / 2 + gap, this.maxError))];
+    // TransformOvalToPolygon( …, ERROR_OUTSIDE )
+    if (!d.oval || Math.abs(d.w - d.h) < 1e-9) return [shape(circlePointsOutside(pad.x, pad.y, d.w / 2 + gap, this.maxError))];
     const long = Math.max(d.w, d.h), short = Math.min(d.w, d.h); const half = (long - short) / 2;
     const [ax, ay] = d.w > d.h ? rot(-half, 0, pad.rot) : rot(0, -half, pad.rot);
-    return [shape(stadium(pad.x + ax, pad.y + ay, pad.x - ax, pad.y - ay, short + 2 * gap))];
+    return [shape(stadiumOutside(pad.x + ax, pad.y + ay, pad.x - ax, pad.y - ay, short + 2 * gap, this.maxError))];
   }
   private viaShape(v: Via, layer: string, gap: number): Poly { const d = v.sizes ? v.sizes.get(layer) ?? v.size : v.size; return [shape(circlePointsOutside(v.x, v.y, d / 2 + gap, this.maxError))]; }
   private trackShape(t: Track, gap: number): Poly {
     const w = t.w + 2 * gap; if (!(w > 0)) return [];
     if (!(t.arc && Math.hypot(t.x2 - t.x1, t.y2 - t.y1) > 1e-5)) return [shape(stadiumOutside(t.x1, t.y1, t.x2, t.y2, w, this.maxError))];   // ERROR_OUTSIDE
-    const prims: Prim[] = [{ k: "arc", cx: t.arc.cx, cy: t.arc.cy, r: t.arc.r, a0: t.arc.a0, a1: t.arc.a1, acw: t.arc.acw, w }];
-    const polys: Pt[][] = []; for (const p of prims) for (const q of primPolys(p)) polys.push(q);
-    return shapes(polys);
+    // PCB_ARC::TransformShapeToPolygon( …, ERROR_OUTSIDE )
+    return union(shapes(arcBandOutside(t.arc.cx, t.arc.cy, t.arc.r, t.arc.a0, t.arc.a1, t.arc.acw, w, this.maxError)));
   }
   private padShapeName(pad: Pad, layer: string): string { return padShapeOn(pad, layer, this.m.copper).shape; }
 
@@ -922,7 +936,8 @@ export class ZoneFiller {
       if (g.t === "text") { if (g.hiddenText) return; const polys = textKnockout(g, g.knockout ? 0 : gap + extra, this.log); if (polys.length) out.push(shapes(polys)); return; }
       const prims: Prim[] = [], knock: Prim[] = [];
       geomPrims(Object.assign({}, g, { dash: false }) as KGeom, prims, knock, this.log, gap + extra);
-      const polys: Pt[][] = []; for (const p of prims) for (const q of primPolys(p)) polys.push(q);
+      // TransformShapeToPolygon( …, ERROR_OUTSIDE )
+      const polys: Pt[][] = []; for (const p of prims) for (const q of primPolysOutside(p, this.maxError)) polys.push(q);
       if (polys.length) out.push(union(shapes(polys)));
     };
     for (const it of this.m.doc.items.values()) {
@@ -957,11 +972,28 @@ export class ZoneFiller {
     // the board edge: its centre line grown by the copper-to-edge clearance (line widths ignored)
     if (edgeGap >= 0) {
       const gap = edgeGap + extra; const polys: Pt[][] = [];
-      for (const c of this.edges) { if (!c.length) continue; const b = c.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }); if (!hits(grow(b, gap), zb)) continue; for (let i = 0; i + 1 < c.length; i++) polys.push(stadium(c[i][0], c[i][1], c[i + 1][0], c[i + 1][1], 2 * gap)); }
+      // each Edge.Cuts drawing's TransformShapeToPolygon( …, ERROR_OUTSIDE, ignoreLineWidth ): straight edges and arcs as
+      // ERROR_OUTSIDE bands (an arc's chords would come closer to copper on its outer side), a circle as a full band
+      const pb = (pts: Pt[]): Box => pts.reduce((bx, p) => ({ x0: Math.min(bx.x0, p[0]), y0: Math.min(bx.y0, p[1]), x1: Math.max(bx.x1, p[0]), y1: Math.max(bx.y1, p[1]) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+      for (const p of this.edgePrims) {
+        if (p.k === "seg") { if (hits(grow(pb([[p.x1, p.y1], [p.x2, p.y2]]), gap), zb)) polys.push(stadiumOutside(p.x1, p.y1, p.x2, p.y2, 2 * gap, this.maxError)); }
+        else if (p.k === "arc") { if (hits(grow({ x0: p.cx - p.r, y0: p.cy - p.r, x1: p.cx + p.r, y1: p.cy + p.r }, gap), zb)) for (const q of arcBandOutside(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, 2 * gap, this.maxError)) polys.push(q); }
+        else if (p.k === "circle") { const r = p.d / 2; if (hits(grow({ x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r }, gap), zb)) for (const q of arcBandOutside(p.x, p.y, r, 0, 0, false, 2 * gap, this.maxError, true)) polys.push(q); }
+        else if (p.k === "region") { const c = p.pts; if (c.length < 2 || !hits(grow(pb(c), gap), zb)) continue; for (let i = 0; i < c.length; i++) { const a = c[i], b = c[(i + 1) % c.length]; polys.push(stadiumOutside(a[0], a[1], b[0], b[1], 2 * gap, this.maxError)); } }
+      }
       if (polys.length) out.push(union(shapes(polys)));
     }
     // rule areas that keep copper pours out (outline, no clearance), before the min-width cycle
     for (const k of this.zones) if (k.ruleArea && k.noFills && k.layers.includes(layer) && hits(k.bbox, z.bbox) && !z.teardrop) out.push(k.outline);
+    // knockoutZoneClearance for teardrops: "A teardrop cannot move, so knock it out here with the tracks" (the other
+    // zones wait past the min-width cycle): a higher-priority teardrop of another net, as filled, grown by the
+    // clearance the ERROR_OUTSIDE way (ZONE::TransformShapeToPolygon adds the max error)
+    for (const k of this.zones) {
+      if (k === z || !k.teardrop || !k.layers.includes(layer) || !higherPriority(k, z) || k.net === z.net || !this.knockoutMayInteract(z, k)) continue;
+      const f = this.fills.get(k); const fp = f ? f.get(layer) : null; if (!fp || !fp.length) continue;
+      const gap = this.zoneGap(z, k, layer); if (gap < 0) continue;
+      out.push(inflate(fp, gap + extra + this.maxError, true, this.maxError));
+    }
     return union(out.flat());
   }
 
@@ -976,7 +1008,9 @@ export class ZoneFiller {
       const f = this.fills.get(k); const fp = f ? f.get(layer) : null; if (!fp || !fp.length) continue;
       const gap = this.zoneGap(z, k, layer);
       if (gap < 0) continue;
-      out.push(inflate(fp, gap + EXTRA_MARGIN, true, this.maxError));
+      // ZONE::TransformShapeToPolygon( …, gap + extra_margin, m_maxError, ERROR_OUTSIDE ): the clearance grows by the
+      // max error so the rounded corners stay outside it
+      out.push(inflate(fp, gap + EXTRA_MARGIN + this.maxError, true, this.maxError));
     }
     return union(out.flat());
   }
@@ -1083,6 +1117,9 @@ export class ZoneFiller {
       this.preHatchSolid.set(this.zlKey(z, layer), subtract(intersect(solid, maxExtents), clearanceHoles));
       fill = this.addHatch(z, layer, fill, protect);
     } else if (z.thieving) fill = this.addCopperThievingPattern(z, layer, fill);
+    // "Connect nearby polygons with zero-width lines in order to ensure correct re-inflation": Fracture, then
+    // connect_nearby_polys( aFillPolys, min thickness )
+    else fill = bridgeNearby(fill, z.minThickness);
     if (prune) fill = inflate(fill, halfMin - eps, true, this.maxError);
     if (rings.length) fill = union(fill, rings);
     const padHoles: Poly = []; for (const it of thermal) if ((it as Pad).fp) for (const h of this.holeShape(it as Pad, 0)) padHoles.push(h);
@@ -1111,6 +1148,7 @@ export class ZoneFiller {
     let f = fill;
     if (apron.length) f = union(f, inflate(apron, eps, true, this.maxError));
     f = inflate(f, -(half - eps), false, this.maxError);
+    f = bridgeNearby(f, z.minThickness);
     f = fromPolygons(polygonsOf(f).filter((pg) => { const b = bboxOf([pg[0]]); return Math.max(b.x1 - b.x0, b.y1 - b.y0) >= z.minThickness; }));
     f = inflate(f, half - eps, true, this.maxError);
     return intersect(f, pre);

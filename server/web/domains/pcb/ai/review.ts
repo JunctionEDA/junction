@@ -318,8 +318,12 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
   {
     const none: string[] = [], bulkOnly: string[] = [];
     const capsOn = (net: string) => (netPins.get(net) || []).filter((q) => /^C\d/i.test(q.ref)).map((q) => byRef.get(q.ref)).filter((c: any) => c && c.pins.some((z: SPin) => isGround(pinNet(z))));
+    // a development board soldered or plugged in as one part (Teensy, Arduino, Pico, a devkit) carries its own
+    // regulator and bypass capacitors: its 3V3 is that regulator's output and VBAT a battery input, neither an IC's
+    // bare supply pin
+    const devBoard = (p: any): boolean => /^MCU_Module:/i.test(p.lib) || /teensy|arduino|raspberry_?pi_?pico|\bpico\b|feather|itsybitsy|qt_?py|seeed_?xiao|\bxiao\b|nodemcu|wemos|d1_?mini|devkit|dev_?board|breakout|blue_?pill|black_?pill|nucleo/i.test(`${p.lib} ${p.value} ${(p.fields && (p.fields.Footprint || p.fields.footprint)) || ""}`);
     for (const p of parts) {
-      if (!isIc(p)) continue; let top: number | null = null;
+      if (!isIc(p) || devBoard(p)) continue; let top: number | null = null;
       const sup = Array.from(new Set(p.pins.filter((q: SPin) => q.type === "power_in" && !isGround(pinNet(q)) && !isGround(q.name)).map(pinNet).filter(Boolean))) as string[];
       for (const n of sup) {
         const v = railV(n); if (v !== null && (top === null || v > top)) top = v;

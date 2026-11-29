@@ -3,7 +3,7 @@
 // margin with round corners, the solder mask minimum-width pass, and SHAPE_POLY_SET::Fracture — a polygon with
 // holes turned into one outline with cut-ins, the only way a Gerber region or an aperture macro can carry a hole.
 import { EndType, FillRule, JoinType, differenceD, inflatePathsD, intersectD, unionD, type PathD, type PathsD } from "clipper2-ts";
-import { type Prim, type Pt, arcPoints, area, circlePoints, rot } from "./prims";
+import { type Prim, type Pt, arcPoints, area, circlePoints, circlePointsOutside, rot } from "./prims";
 
 /** Clipper works on integers: six decimals of a millimetre is pcbnew's own nanometre grid. */
 const PRECISION = 6;
@@ -248,6 +248,40 @@ export function stadiumOutside(x1: number, y1: number, x2: number, y2: number, w
   };
   const pts: Pt[] = []; cap(x1, y1, a + Math.PI / 2, pts); cap(x2, y2, a - Math.PI / 2, pts);
   return pts;
+}
+
+/**
+ * TransformArcToPolygon(…, ERROR_OUTSIDE): the band within w/2 of an arc of radius r about (cx, cy) from a0 to a1
+ * (`acw` as CanvasPath.arc; a full turn when a0 and a1 meet), every edge on or outside the true band.  The centre line
+ * is cut into chords no further than maxErr / 4 from the arc, and each chord drawn as an ERROR_OUTSIDE stadium widened
+ * by that distance on both sides, so the arc's own points between the chord ends stay covered.
+ */
+export function arcBandOutside(cx: number, cy: number, r: number, a0: number, a1: number, acw: boolean, w: number, maxErr = MAX_ERROR, full = false): Pt[][] {
+  if (!(w > 0) || !(r > 0)) return [];
+  const TAU = 2 * Math.PI; let sweep = full ? TAU : ((((acw ? a0 - a1 : a1 - a0) % TAU) + TAU) % TAU);
+  if (!full && sweep < 1e-12) sweep = Math.abs(a1 - a0) > 1e-9 ? TAU : 0;
+  const sag = Math.max(1e-6, maxErr / 4); const step = r > sag ? 2 * Math.acos(1 - sag / r) : Math.PI / 2;
+  const n = Math.max(1, Math.ceil(sweep / Math.min(step, Math.PI / 4))); const d = sweep / n, dir = acw ? -1 : 1;
+  const s = r * (1 - Math.cos(d / 2)); const out: Pt[][] = [];
+  let px = cx + r * Math.cos(a0), py = cy + r * Math.sin(a0);
+  for (let i = 1; i <= n; i++) {
+    const a = a0 + dir * d * i; const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    const q = stadiumOutside(px, py, x, y, w + 2 * s, maxErr); if (q.length) out.push(q); px = x; py = y;
+  }
+  return out;
+}
+
+/**
+ * A primitive grown into copper the ERROR_OUTSIDE way (what the zone filler knocks out): segments, arcs and discs drawn
+ * with their curves outside the true outline; any other primitive as primPolys draws it.
+ */
+export function primPolysOutside(p: Prim, maxErr = MAX_ERROR): Pt[][] {
+  switch (p.k) {
+    case "seg": return p.w > 0 ? [stadiumOutside(p.x1, p.y1, p.x2, p.y2, p.w, maxErr)] : [];
+    case "arc": return arcBandOutside(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, p.w, maxErr);
+    case "circle": return p.d > 0 ? [circlePointsOutside(p.x, p.y, p.d / 2, maxErr)] : [];
+    default: return primPolys(p);
+  }
 }
 
 /** TransformRoundChamferedRectToPolygon(…, ERROR_OUTSIDE): w × h with corners of radius r drawn outside the arcs, about
