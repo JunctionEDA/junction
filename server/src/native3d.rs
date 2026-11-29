@@ -1,5 +1,4 @@
-//! STEP and GLB export of a board without kicad-cli or OpenCASCADE, with Diode's pcb-step and pcb-gltf (MIT,
-//! github.com/diodeinc/pcb).
+//! STEP and GLB export of a board without kicad-cli or OpenCASCADE, with the pcb-step and pcb-gltf crates (MIT).
 //!
 //! pcb-step began as a rewrite of KiCad's own exporter (pcbnew/exporters/step): the board body, the drills, the
 //! component models placed with KiCad's transform, copper, silkscreen and solder mask come out as KiCad writes them,

@@ -22,7 +22,7 @@
 //!   The models the board names under KiCad's 3D library (`${KICADn_3DMODEL_DIR}/…`) are fetched from that library
 //!   (kicadlib.rs) into a folder the job's KICADn_3DMODEL_DIR variables name; the project's own models are its files.
 //!   The models of vendor parts (`${KICAD_COLLAB_3DMODELS}/…`, parts/mod.rs) are written the same way, lined up for
-//!   their footprints.  STEP and GLB are written by the server itself (native3d.rs, Diode's pcb-step and pcb-gltf:
+//!   their footprints.  STEP and GLB are written by the server itself (native3d.rs, the pcb-step and pcb-gltf crates:
 //!   no OpenCASCADE, so a big board takes seconds) when the options asked for are ones it has; `engine: "kicad"`
 //!   asks for kicad-cli, and the answer's `X-Export-Engine` header says which one wrote the file.
 //! A failed run answers 422 `job_failed` with kicad-cli's own message; no kicad-cli answers 501 `no_kicad_cli`.

@@ -1,8 +1,8 @@
 //! A vendor footprint's 3D model checked against the footprint's own pads and holes.
 //!
 //! `step_fit` lines a vendor's STEP file up the way EasyEDA places it, from the numbers in EasyEDA's 3D outline.
-//! Those numbers are sometimes wrong: a model a quarter turn off, or standing a few tenths beside its pads.  Diode's
-//! `rectify` (vendor/rectify, MIT) reads the model's geometry instead: it tries KiCad's 24 axis-aligned turns, lays
+//! Those numbers are sometimes wrong: a model a quarter turn off, or standing a few tenths beside its pads.  The
+//! `rectify` crate (vendor/rectify, MIT) reads the model's geometry instead: it tries KiCad's 24 axis-aligned turns, lays
 //! each one's lowest surfaces (pins, terminations, leads through holes) over the copper pads and drills, and keeps
 //! the turn and move that fit best.
 //!

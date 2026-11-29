@@ -1,4 +1,4 @@
-# Vendored from https://github.com/diodeinc/pcb (crates/rectify) at be95feff745200383bdb37f3a03f862c0b5e436a, MIT License (see LICENSE).
+# Vendored third-party crate (upstream crates/rectify at be95feff745200383bdb37f3a03f862c0b5e436a), MIT License (see LICENSE).
 # Junction adds src/api.rs, a library entry point for one footprint and its STEP bytes.
 [package]
 name = "rectify"
