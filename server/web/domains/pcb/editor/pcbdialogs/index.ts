@@ -2,12 +2,14 @@
 // Update PCB from Schematic, Edit Footprint Fields, the DRC dialog, Board Statistics, Net Inspector and
 // Clearance Resolution.  Each is a module action on CollabTools.pcb, so the menus (web/actions/tables.ts)
 // and hotkeys find it the way they find every other board command.
+import { openManufacturingChecks } from "./fab-capabilities";
+import { openClearanceMatrix } from "./clearance-matrix";
 import { installTransformDialogs } from "./transform-dialogs";
 import { openBoardSetup } from "./board-setup";
 import "./find";   // Edit > Find (DIALOG_FIND): registers E.hooks.boardFind / boardFindNext
 import { openExportVrml } from "./vrml";
 import { openFindByProperties } from "./find-by-props";
-import { exportCmpFile, exportHyperlynx, generateBomLegacy, generateD356, generateFootprintReport } from "./fab-reports";
+import { exportCmpFile, exportHyperlynx, generateAssemblyDrawing, generateBomLegacy, generateD356, generateFootprintReport } from "./fab-reports";
 import { openFootprintFields } from "./fp-fields";
 import { clearDrcMarkers, drcReport, excludeMarker, nextMarker, openBoardStatistics, openClearance, openConstraints, openDiffFootprint, openFootprintAssociations, openDrc, prevMarker } from "./inspect";
 import { showPane } from "../panes";
@@ -82,6 +84,8 @@ export function installPcbDialogs(): void {
   action("clearStitchViaExclusions", "Clear Via Stitching Exclusions", "", clearStitchViaExclusions);
   action("createArray", "Create Array...", "", (ctx) => { createArrayDialog(ctx); });   // PCB_ACTIONS::createArray (ARRAY_TOOL)
   action("boardSetup", "Board Setup...", "", (ctx) => { void openBoardSetup(ctx); });
+  action("clearanceMatrix", "Clearance Matrix...", "", (ctx) => { void openClearanceMatrix(ctx); });   // net class to net class clearances as custom rules (clearance-matrix.ts)
+  action("manufacturingChecks", "Manufacturing Checks...", "", (ctx) => { void openManufacturingChecks(ctx); });   // fab DFM rules and assembly checks (fab-capabilities.ts)
   action("zonesManager", "Zone Manager...", "", (ctx) => { openZoneManager(ctx); });   // GLOBAL_EDIT_TOOL::ZonesManager (Tools > Zone Manager...)
   action("zoneManager", "Zone Manager...", "", (ctx) => { openZoneManager(ctx); });
   action("cleanupGraphics", "Cleanup Graphics...", "", openCleanupGraphics);   // GLOBAL_EDIT_TOOL::CleanupGraphics
@@ -89,6 +93,7 @@ export function installPcbDialogs(): void {
   action("exportVRML", "VRML...", "", (ctx) => { void openExportVrml(ctx); });   // BOARD_EDITOR_CONTROL::ExportVRML
   action("exportCmpFile", "Footprint Association (.cmp) File...", "", (ctx) => { void exportCmpFile(ctx); });
   action("generateD356File", "IPC-D-356 Netlist File...", "", (ctx) => { void generateD356(ctx); });
+  action("generateAssemblyDrawing", "Assembly Drawing (PDF)...", "", (ctx) => { void generateAssemblyDrawing(ctx); });
   action("generateReportFile", "Footprint Report...", "", (ctx) => { void generateFootprintReport(ctx); });
   action("generateBOMLegacy", "Bill of Materials (legacy)...", "", (ctx) => { void generateBomLegacy(ctx); });
   action("exportHyperlynx", "Hyperlynx...", "", (ctx) => { void exportHyperlynx(ctx); });

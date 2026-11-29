@@ -7,6 +7,7 @@
 // else as that person's ordinary edits.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { IPC_PLUGIN, ipcContributions, ipcWizardCall } from "./ipc7351";
 import { useSyncExternalStore } from "react";
 import { ApiError, copyBuffer, editorState, projectDocByPath, fab, history, libs, project, reads, selectionSummary, views, writes } from "./api";
 import { pythonRuntime } from "./pyruntime";
@@ -1010,7 +1011,9 @@ let wired = false;
 export function initPlugins(): void {
   if (wired) return; wired = true;
   // the footprint editor's wizard dialog lives in the editor bundle: it reaches this one through the window
-  (window as unknown as { KiCadPluginWizards?: unknown }).KiCadPluginWizards = { list: () => footprintWizards(), call: callWizard };
+  // the built-in IPC-7351B wizards (ipc7351.ts) come first and answer here, without a plugin running
+  (window as unknown as { KiCadPluginWizards?: unknown }).KiCadPluginWizards = { list: () => [...ipcContributions(), ...footprintWizards()],
+    call: (plugin: string, id: string, req: unknown) => (plugin === IPC_PLUGIN ? Promise.resolve().then(() => ipcWizardCall(id, req)) : callWizard(plugin, id, req)) };
   const app = APP(); if (!app) return;
   let last: any = {}; let changeTimer = 0;
   const onState = (st: any) => {

@@ -695,6 +695,87 @@ pub async fn get_part(State(state): State<AppState>, AuthUser(user): AuthUser, Q
     Ok(Json(part_view(&state, &keys, &row, src.as_ref(), &lib_nick(q.lib.as_deref()), stale).await))
 }
 
+#[derive(Deserialize)]
+pub struct StatusBody {
+    #[serde(default)]
+    items: Vec<StatusItem>,
+}
+#[derive(Deserialize)]
+pub struct StatusItem {
+    vendor: String,
+    id: String,
+}
+
+/// Lifecycle memo for parts whose vendor gives none (LCSC): DigiKey's status for the same
+/// manufacturer part number, by "vendor:id", kept a day.
+static LIFECYCLE_MEMO: std::sync::Mutex<Option<std::collections::HashMap<String, (String, std::time::Instant)>>> = std::sync::Mutex::new(None);
+
+/// The lifecycle of a part whose own vendor says nothing about it, from DigiKey (by MPN) when this user can ask it.
+async fn lifecycle_elsewhere(keys: &Keys, info: &PartInfo) -> Option<String> {
+    if !info.lifecycle.is_empty() || info.mpn.is_empty() || info.vendor == "digikey" || !keys.has("digikey") {
+        return None;
+    }
+    let memo = format!("{}:{}", info.vendor, info.vendor_id);
+    {
+        let g = LIFECYCLE_MEMO.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((v, t)) = g.as_ref().and_then(|m| m.get(&memo)) {
+            if t.elapsed() < std::time::Duration::from_secs(86_400) {
+                return if v.is_empty() { None } else { Some(v.clone()) };
+            }
+        }
+    }
+    let found = match vendors::search("digikey", keys, &info.mpn, 5).await {
+        Ok(hits) => hits.into_iter().find(|h| h.mpn.eq_ignore_ascii_case(&info.mpn)).map(|h| h.lifecycle).unwrap_or_default(),
+        Err(_) => return None,
+    };
+    LIFECYCLE_MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(memo, (found.clone(), std::time::Instant::now()));
+    if found.is_empty() { None } else { Some(found) }
+}
+
+async fn status_of(state: &AppState, keys: &Keys, vendor: &'static str, id: String) -> Value {
+    match ensure_part(state, keys, vendor, &id, false).await {
+        Ok((row, stale)) => {
+            let info = info_of(&row);
+            let other = lifecycle_elsewhere(keys, &info).await;
+            json!({ "vendor": vendor, "id": id, "vendor_name": vendors::vendor_label(vendor), "mpn": info.mpn, "manufacturer": info.manufacturer,
+                "lifecycle": other.clone().unwrap_or_else(|| info.lifecycle.clone()), "lifecycle_from": if other.is_some() { "DigiKey" } else { "" },
+                "stock": info.stock, "stale": stale.is_some() })
+        }
+        Err(e) => json!({ "vendor": vendor, "id": id, "error": e.to_string() }),
+    }
+}
+
+/// POST /api/parts/status {items: [{vendor, id}]} — what the schematic's part marks and the BOM need to know
+/// about each part, without its drawings: lifecycle (the vendor's wording; for an LCSC part, DigiKey's for the same
+/// MPN when it can be asked), stock and MPN.  At most 300 parts; a part that cannot be fetched comes back with
+/// `error` set.
+pub async fn part_status(State(state): State<AppState>, AuthUser(user): AuthUser, LenientJson(body): LenientJson<StatusBody>) -> AppResult<Json<Value>> {
+    if body.items.len() > 300 {
+        return Err(AppError::BadRequest("at most 300 parts at a time".into()));
+    }
+    let keys = keys_for(&state, user.id).await?;
+    let mut seen = std::collections::HashSet::new();
+    let items: Vec<(&'static str, String)> = body
+        .items
+        .iter()
+        .filter_map(|it| {
+            let v = check_vendor(&it.vendor).ok()?;
+            let id = clean_id(v, &it.id).ok()?;
+            seen.insert(format!("{v}:{id}")).then_some((v, id))
+        })
+        .collect();
+    let keys = std::sync::Arc::new(keys);
+    let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    for chunk in items.chunks(6) {
+        let jobs = chunk.iter().cloned().map(|(vendor, id)| {
+            let (state, keys) = (state.clone(), keys.clone());
+            async move { status_of(&state, &keys, vendor, id).await }
+        });
+        out.extend(futures_util::future::join_all(jobs).await);
+    }
+    Ok(Json(json!({ "parts": out })))
+}
+
 /// The footprints Junction writes name their model ${KICAD_COLLAB_3DMODELS}/<lib>.3dshapes/<name>.step: kept here by
 /// that name, so a desktop app that meets the path can ask for the file (GET /api/parts/model-file).
 async fn remember_model(state: &AppState, d: &Drawings) {

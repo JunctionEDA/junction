@@ -8,6 +8,9 @@ import { api, ApiError, type Library, type LibraryItem, type LibrarySummary, typ
 import { drawFootprint, drawSymbol } from "./preview";
 import { canPlace, placePart } from "./place";
 import { assignChanges, collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
+import { fillLifecycles, lifecycleOf, partHealth, riskCounts, riskText } from "./lifecycle";
+
+const LIFE_HINT: Record<string, string> = { obsolete: "no longer made, pick another part", lastbuy: "end of life, pick another part", nrnd: "not recommended for new designs", discontinued: "this vendor no longer stocks it" };
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { closeMark, kicadIcon } from "../../../shared/components/kicon-dom";
 
@@ -319,7 +322,8 @@ class PartsDialog {
     fact("Stock" + at, p.stock === null ? "" : stockText(p.stock));
     if (p.prices.length) fact("Price" + at, p.prices.slice(0, 5).map((b) => h("div", null, `${b.qty.toLocaleString("en-US")}+  ${money(b.price, b.currency)}`)));
     fact("Category", p.category);
-    fact("Lifecycle", p.lifecycle);
+    { const hl = partHealth(p, 1); const lc = lifecycleOf(p.lifecycle);
+      fact("Lifecycle", p.lifecycle ? (hl.severity === "bad" || hl.severity === "warn") && lc !== "active" ? h("span", { "data-k": "lifecycleWarning", style: `color:${hl.severity === "bad" ? "var(--err)" : "var(--warn)"}` }, `${p.lifecycle}: ${LIFE_HINT[lc] || "check before using it in a new design"}`) : p.lifecycle : ""); }
     for (const [k, v] of Object.entries(p.attributes || {}).slice(0, 10)) fact(k, v);
     const useLcsc = h("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.relink(); } }, "Use an LCSC part's drawings instead");
     if (cad && cad.source.vendor === "kicad") fact("Drawings", ["KiCad standard library, matched by package", cad.symbol && cad.symbol.generic ? ". The symbol is a plain box with numbered pins: check it against the datasheet. " : ". ", useLcsc]);
@@ -432,6 +436,7 @@ class PartsDialog {
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    if (await fillLifecycles(lines.map((l) => l.part).filter(Boolean) as Part[], api.status) && this.bom === lines && this.tab === "bom") this.render();
   }
 
   private download(name: string, text: string) {
@@ -456,16 +461,17 @@ class PartsDialog {
 
   private renderBom(): HTMLElement {
     const ctx = this.ctx; const lines = this.bom || []; const t = totals(lines, this.boards);
+    const risk = riskText(riskCounts(lines.map((l) => ({ part: l.part, need: l.refs.length * this.boards }))));
     const what = ctx && ctx.isSch ? (this.bomSheets > 1 ? `${this.bomSheets} sheets` : "this sheet") : "this board";
     const stem = ((ctx && (ctx.project as { name?: string } | null)?.name) || "bom").replace(/[^\w.-]+/g, "_");
     const bar = h("div", { class: "kp-bar" },
       h("label", { style: "display:flex;align-items:center;gap:6px" }, "Boards", h("input", { type: "number", id: "kp-boards", min: "1", max: "100000", value: String(this.boards), style: "width:76px",
         oninput: (ev: Event) => { const n = Math.floor(+(ev.target as HTMLInputElement).value); if (n >= 1 && n !== this.boards) { this.boards = Math.min(n, 100000); this.render(); } } })),
       h("span", { id: "kp-bom-sum", style: "flex:1;color:var(--ink-2)" }, lines.length
-        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${t.short ? ` · ${t.short} short of stock` : ""}` : ""),
+        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${risk ? ` · ${risk}` : ""}` : ""),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-jlc", disabled: !lines.length, title: "Comment, Designator, Footprint, LCSC Part #: the file JLCPCB's assembly order asks for", onclick: () => this.download(`${stem}-jlcpcb-bom.csv`, jlcCsv(lines)) }, "JLCPCB BOM"),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-csv", disabled: !lines.length, title: "Every line with stock and prices, for a spreadsheet", onclick: () => this.download(`${stem}-bom.csv`, fullCsv(lines, this.boards)) }, "Full BOM"));
-    const table = h("table", { class: "kp-table", id: "kp-bom" }, h("thead", null, h("tr", null, h("th", null, "References"), h("th", { class: "kp-num" }, "Qty"), h("th", null, "Value"), h("th", null, "Part"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", { class: "kp-num" }, "Total"))));
+    const table = h("table", { class: "kp-table", id: "kp-bom" }, h("thead", null, h("tr", null, h("th", null, "References"), h("th", { class: "kp-num" }, "Qty"), h("th", null, "Value"), h("th", null, "Part"), h("th", null, "Status"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", { class: "kp-num" }, "Total"))));
     const body = h("tbody"); table.append(body);
     for (const l of lines) {
       const need = l.refs.length * this.boards; const p = l.part; const pr = p ? priceAt(p.prices, need) : null;
@@ -477,6 +483,8 @@ class PartsDialog {
         h("td", { title: l.refs.join(", ") }, refList(l.refs)), h("td", { class: "kp-num" }, String(need)),
         h("td", null, h("div", null, l.value), h("div", { class: "kp-dim", title: l.footprint }, l.footprint.includes(":") ? l.footprint.slice(l.footprint.indexOf(":") + 1) : l.footprint)),
         h("td", null, ...part),
+        (() => { const hl = partHealth(p, need); const col = hl.severity === "bad" ? "var(--err)" : hl.severity === "warn" ? "var(--warn,#b7791f)" : hl.severity === "info" ? "var(--teal)" : "var(--ink-3)";
+          return h("td", { "data-bom-status": hl.severity, title: hl.why ? `${hl.why}${p && p.lifecycle ? ` (vendor status: ${p.lifecycle})` : ""}` : "" }, hl.label ? h("span", { style: `display:inline-block;padding:0 6px;border-radius:9px;border:1px solid ${hl.severity === "ok" ? "transparent" : "currentColor"};color:${col};font-size:var(--fs-2xs);white-space:nowrap` }, hl.label) : null); })(),
         h("td", { class: "kp-num", title: p ? `In stock at ${p.vendor_name}` : "", style: p && p.stock !== null && p.stock < need ? "color:var(--err)" : "" }, p && p.stock !== null ? stockText(p.stock) : ""),
         h("td", { class: "kp-num", title: p && pr ? `${p.vendor_name} price for ${pr.qty.toLocaleString("en-US")} or more` : "" }, pr ? money(pr.price, pr.currency) : ""), h("td", { class: "kp-num" }, pr ? money(pr.price * need, pr.currency) : "")));
     }

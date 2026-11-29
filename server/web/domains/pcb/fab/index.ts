@@ -26,6 +26,7 @@ import { pnpFileName, pnpGerber } from "./pnp";
 import { plotBoard, pluginPlot, plotFileName, outputPath } from "./plotjob";
 import { writeSvg } from "./svg";
 import { writePdf } from "./pdf";
+import { assemblyDocument, assemblyPages, type AssemblyOptions } from "./assembly";
 import { writePs } from "./ps";
 import { dxfTextString, writeDxf } from "./dxf";
 import { paintPage, writePng } from "./raster";
@@ -295,7 +296,12 @@ export const reports = {
   hyperlynx: (ctx: FabContext, fileName: string) => writeHyperlynx(modelOf(ctx), setupOf(ctx), { fileName, layerName: (l) => layerDisplayName(ctx.doc, l) }),
 };
 
-export const api = { emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), o, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
+/** File > Fabrication Outputs > Assembly Drawing (PDF): one page per side with parts, parts tables and a title block. */
+export function assemblyPdf(ctx: FabContext, o: AssemblyOptions = {}): Uint8Array {
+  const specs = boardSpecs(ctx); const m = modelOf(ctx);
+  return writePdf(assemblyDocument(m, { copperLayers: m.copper.length, thickness: specs.thickness, finish: specs.finish, title: (ctx.doc.titleBlock && ctx.doc.titleBlock.title) || ctx.projectName, ...o }));
+}
+export const api = { assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), o, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
   jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };
 // the canvas stores a text's outlines with it when it writes the item (canvas/export.ts ensureRenderCaches)

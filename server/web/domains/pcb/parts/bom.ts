@@ -1,6 +1,7 @@
 // bom.ts — the bill of materials of the open sheet or board, grouped the way an order is placed:
 // one line per distinct part, with the vendor reference its symbols or footprints carry.
 import type { Part, PriceBreak } from "./api";
+import { partHealth } from "./lifecycle";
 
 export interface BomLine {
   key: string; refs: string[]; ids: string[]; value: string; footprint: string;
@@ -98,11 +99,11 @@ export function jlcCsv(lines: BomLine[]): string {
 
 /** A full BOM with what the vendors said, for a spreadsheet. */
 export function fullCsv(lines: BomLine[], boards: number): string {
-  const rows = [["References", "Qty", "Value", "Footprint", "Vendor", "Vendor Part #", "MPN", "Manufacturer", "Description", "Stock", "Unit Price", "Line Total", "Currency", "Datasheet"]];
+  const rows = [["References", "Qty", "Value", "Footprint", "Vendor", "Vendor Part #", "MPN", "Manufacturer", "Description", "Lifecycle", "Status", "Stock", "Unit Price", "Line Total", "Currency", "Datasheet"]];
   for (const l of lines) {
     const need = l.refs.length * boards; const p = l.part ? priceAt(l.part.prices, need) : null;
     rows.push([l.refs.join(" "), String(need), l.value, l.footprint, l.part ? l.part.vendor_name : l.vendor || "", l.vendorId, (l.part && l.part.mpn) || l.mpn, (l.part && l.part.manufacturer) || l.manufacturer,
-      l.part ? l.part.description : "", l.part && l.part.stock !== null ? String(l.part.stock) : "", p ? String(p.price) : "", p ? (p.price * need).toFixed(4) : "", p ? p.currency : "", l.part ? l.part.datasheet : ""]);
+      l.part ? l.part.description : "", l.part ? l.part.lifecycle : "", l.part ? partHealth(l.part, need).why : "", l.part && l.part.stock !== null ? String(l.part.stock) : "", p ? String(p.price) : "", p ? (p.price * need).toFixed(4) : "", p ? p.currency : "", l.part ? l.part.datasheet : ""]);
   }
   return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

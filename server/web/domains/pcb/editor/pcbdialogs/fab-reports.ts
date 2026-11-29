@@ -61,3 +61,13 @@ export async function generateD356(ctx: ToolCtx): Promise<void> {
       ctx.toast(`IPC-D-356 netlist file created:\n'${n}'.`);
     } });
 }
+
+/** File > Fabrication Outputs > Assembly Drawing (PDF)...: Altium Draftsman's assembly view in one click (fab/assembly.ts):
+ *  a page per side with the Fab layer, the pads and the outline at a round scale, a parts table and a title block. */
+export async function generateAssemblyDrawing(ctx: ToolCtx): Promise<void> {
+  const p = await prepared(ctx, "An assembly drawing"); if (!p) return;
+  let pdf: Uint8Array;
+  try { pdf = p.fab.assemblyPdf(p.fctx); } catch (e) { console.warn(e); messageBox("Error", "The assembly drawing could not be made: " + ((e as Error).message || e)); return; }
+  saveBlob(pdf, `${p.board}-assembly.pdf`);
+  ctx.toast(`Assembly drawing created: ${p.board}-assembly.pdf`);
+}

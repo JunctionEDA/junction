@@ -13,6 +13,7 @@ import { registerDocumentEditor, type DocumentHostContext } from "../../../platf
 import { pcbsOf, relativePath, type Pcb, type PcbDoc } from "../../../platform/doctabs/pcbs";
 import { api, type Part } from "./api";
 import { collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
+import { fillLifecycles, partHealth, riskCounts, riskText } from "./lifecycle";
 
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Record<string, unknown> | null, ...kids: (Child | Child[])[]): HTMLElementTagNameMap[K] {
@@ -84,6 +85,13 @@ const CSS = `
 .bomv tfoot td{position:sticky;bottom:0;background:var(--bench);border-top:1px solid var(--line);font-weight:600}
 .bomv-empty{padding:48px 24px;text-align:center;color:var(--ink-2)}
 .bomv .short{color:var(--err)}
+.bomv .life{display:inline-block;padding:1px 6px;border-radius:9px;font:500 var(--fs-2xs) var(--mono);white-space:nowrap;border:1px solid currentColor}
+.bomv .life.ok{color:var(--ink-3);border-color:transparent}
+.bomv .life.info{color:var(--teal)}
+.bomv .life.warn{color:var(--warn,#b7791f)}
+.bomv .life.bad{color:var(--err)}
+.bomv tr.risk-bad td:first-child{box-shadow:inset 3px 0 0 var(--err)}
+.bomv tr.risk-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn,#b7791f)}
 `;
 
 class BomView {
@@ -133,6 +141,7 @@ class BomView {
         }
       };
       await Promise.all([worker(), worker(), worker(), worker()]);
+      if (await fillLifecycles(got.lines.map((l) => l.part).filter(Boolean) as Part[], api.status) && gen === this.gen && !this.closed) this.render();
     } catch (e) {
       if (gen !== this.gen || this.closed) return;
       this.error = (e as Error).message || "The bill of materials could not be read."; this.lines = this.lines || [];
@@ -148,10 +157,11 @@ class BomView {
   private render(): void {
     const pcb = this.pcb(), name = pcb ? pcb.name : "PCB", lines = this.lines || [];
     const t = totals(lines, this.boards);
+    const risk = riskText(riskCounts(lines.map((l) => ({ part: l.part, need: l.refs.length * this.boards }))));
     const stem = name.replace(/[^\w.-]+/g, "_");
     const focus = document.activeElement && (document.activeElement as HTMLElement).id === "bomv-boards";
     const summary = this.lines === null ? "Reading the schematic…" : this.error ? this.error : lines.length
-      ? `${t.parts} ${t.parts === 1 ? "part" : "parts"} in ${t.lines} ${t.lines === 1 ? "line" : "lines"}${this.sheets > 1 ? ` on ${this.sheets} sheets` : ""} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${t.short ? ` · ${t.short} short of stock` : ""}`
+      ? `${t.parts} ${t.parts === 1 ? "part" : "parts"} in ${t.lines} ${t.lines === 1 ? "line" : "lines"}${this.sheets > 1 ? ` on ${this.sheets} sheets` : ""} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${risk ? ` · ${risk}` : ""}`
       : "No parts yet.";
     const head = h("div", { class: "bomv-head" },
       h("div", { style: "flex:1;min-width:0" }, h("h1", { "data-bom-title": "" }, `${name} — bill of materials`), h("p", { id: "bomv-sum", "data-bom-summary": "" }, summary)));
@@ -173,21 +183,23 @@ class BomView {
         const part: Child[] = l.vendor
           ? [h("div", null, (p && p.mpn) || l.mpn || l.vendorId), h("div", { class: "dim" }, `${p ? p.vendor_name : l.vendor.toUpperCase()} `, h("span", { class: "mono" }, l.vendorId), l.loading ? h("span", { class: "spinner", style: "margin-left:6px" }) : null, l.err ? h("span", { class: "short", style: "margin-left:6px", title: l.err }, "not found") : null)]
           : [h("span", { class: "dim" }, l.mpn ? l.mpn : "No vendor part")];
-        body.append(h("tr", { "data-bom-line": l.key, "data-refs": l.refs.join(" ") },
+        const hl = partHealth(p, need);
+        body.append(h("tr", { "data-bom-line": l.key, "data-refs": l.refs.join(" "), "data-health": hl.severity, class: hl.severity === "bad" || hl.severity === "warn" ? `risk-${hl.severity}` : null },
           h("td", { class: "num dim" }, String(i + 1)),
           h("td", { class: "refs", title: l.refs.join(", ") }, l.refs.length > 12 ? l.refs.slice(0, 12).join(", ") + ` +${l.refs.length - 12}` : l.refs.join(", ")),
           h("td", { class: "num" }, String(need)),
           h("td", null, l.value),
           h("td", { class: "dim", title: l.footprint }, l.footprint.includes(":") ? l.footprint.slice(l.footprint.indexOf(":") + 1) : l.footprint),
           h("td", null, ...part),
+          h("td", { "data-bom-status": hl.severity, title: hl.why ? `${l.refs.join(", ")}: ${hl.why}${p && p.lifecycle ? ` (vendor status: ${p.lifecycle})` : ""}` : "" }, hl.label ? h("span", { class: `life ${hl.severity}` }, hl.label) : null),
           h("td", { class: "num" + (p && p.stock !== null && p.stock < need ? " short" : ""), title: p ? `In stock at ${p.vendor_name}` : "" }, p && p.stock !== null ? stockText(p.stock) : ""),
           h("td", { class: "num", title: p && pr ? `${p.vendor_name} price for ${pr.qty.toLocaleString("en-US")} or more` : "" }, pr ? money(pr.price, pr.currency) : ""),
           h("td", { class: "num" }, pr ? money(pr.price * need, pr.currency) : "")));
       });
       main = h("table", { id: "bomv-table", "data-bom-table": "" },
-        h("thead", null, h("tr", null, h("th", { class: "num" }, "#"), h("th", null, "References"), h("th", { class: "num" }, "Qty"), h("th", null, "Value"), h("th", null, "Footprint"), h("th", null, "Vendor part"), h("th", { class: "num" }, "Stock"), h("th", { class: "num" }, "Each"), h("th", { class: "num" }, "Total"))),
+        h("thead", null, h("tr", null, h("th", { class: "num" }, "#"), h("th", null, "References"), h("th", { class: "num" }, "Qty"), h("th", null, "Value"), h("th", null, "Footprint"), h("th", null, "Vendor part"), h("th", null, "Status"), h("th", { class: "num" }, "Stock"), h("th", { class: "num" }, "Each"), h("th", { class: "num" }, "Total"))),
         body,
-        h("tfoot", null, h("tr", null, h("td"), h("td", null, `${t.lines} ${t.lines === 1 ? "line" : "lines"}`), h("td", { class: "num" }, String(t.parts * this.boards)), h("td", { colspan: "5", class: "dim" }, t.matched < t.lines ? `${t.lines - t.matched} ${t.lines - t.matched === 1 ? "line has" : "lines have"} no vendor part: no price for them` : ""), h("td", { class: "num" }, t.matched ? money(t.cost, t.currency) : ""))));
+        h("tfoot", null, h("tr", null, h("td"), h("td", null, `${t.lines} ${t.lines === 1 ? "line" : "lines"}`), h("td", { class: "num" }, String(t.parts * this.boards)), h("td", { colspan: "6", class: "dim" }, t.matched < t.lines ? `${t.lines - t.matched} ${t.lines - t.matched === 1 ? "line has" : "lines have"} no vendor part: no price for them` : ""), h("td", { class: "num" }, t.matched ? money(t.cost, t.currency) : ""))));
     }
     this.root.replaceChildren(head, bar, h("div", { class: "bomv-body" }, main));
     if (focus) { const i = this.root.querySelector<HTMLInputElement>("#bomv-boards"); if (i) { i.focus(); } }

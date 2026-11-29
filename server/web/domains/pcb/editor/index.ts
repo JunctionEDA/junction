@@ -25,7 +25,7 @@ import { installSymbolEditor } from "../symedit";
 import "./pcbdialogs";
 import { preloadPcbToolsWhenIdle } from "./pcbtools-loader";
 import { HANDLERS, dispatchAction } from "./actions";
-import { state, store } from "./appstore";
+import { setToggle, state, store } from "./appstore";
 import { closeThread, placeComment } from "./comments";
 import { startCursorChat } from "./chat";
 import { noteModifiers, refreshCursor } from "./cursors";
@@ -62,6 +62,7 @@ import { importFootprintFiles, installFpEditHandlers } from "./fpedit";
 import { installSheetPrune } from "./sheet-prune";
 import { installPasteImage } from "./paste-image";
 import { installDesignBlocks } from "./design-blocks";
+import { installPartMarks, partMarksOn } from "./part-marks";
 import { installImageOutlines } from "./image-outlines";
 import { importSymbolLibraries } from "../symedit/dialogs";
 import { comboOf, keyHooks, kicadActionAvailable, primesOnHotkey, runKicadAction, runSpecHotkey, shiftComboBound, typingTarget } from "./hotkeys";
@@ -1318,6 +1319,7 @@ installNetChains(HANDLERS as unknown as Record<string, (a?: unknown) => void>); 
 installSymbolEditor(HANDLERS as unknown as Record<string, (a?: unknown) => void>);   // the Symbol Editor (web/domains/pcb/symedit): showSymbolEditor, editWithLibEdit, editLibSymbolWithLibEdit
 installDialogs(HANDLERS);   // Page Settings, Find and Replace, Symbol Fields Table / BOM, Assign Footprints, Schematic Setup, Preferences, groups
 installDesignBlocks(HANDLERS);   // the Design Blocks pane and the design block actions (editor/design-blocks.ts)
+installPartMarks(); setToggle("togglePartMarks", partMarksOn());   // lifecycle / stock badges on schematic symbols (editor/part-marks.ts)
 installImageOutlines(HANDLERS);   // Convert to Outlines on a reference image, both editors (editor/image-outlines.ts)
 installFpEditHandlers(HANDLERS);   // the Footprint Editor's File / Edit / Place / Tools actions and Ctrl+E on the board (editor/fpedit.ts)
 store.slice("tool", { handled: Object.keys(HANDLERS) });
