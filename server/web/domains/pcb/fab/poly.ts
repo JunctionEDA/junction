@@ -75,6 +75,89 @@ export function fracture(paths: Pt[][]): Pt[][] {
   return out;
 }
 
+/**
+ * SHAPE_POLY_SET::Fracture as KiCad does it (shape_poly_set.cpp fractureSingleCacheFriendly, the default), on board
+ * nanometres: per outline, its holes in order of their lowest X (then lowest Y), each joined by a horizontal bridge
+ * from its leftmost vertex (the first one of that X) to the nearest edge on its left, the lowest-numbered edge on a
+ * tie, an earlier hole's edges and bridges included.  The outline keeps its first vertex.  Outers keep their order.
+ */
+export function fractureKiCad(paths: Pt[][]): Pt[][] {
+  if (paths.length < 2) return paths;
+  const areas = paths.map(area);
+  let pos = 0, neg = 0; for (const a of areas) { if (a > 0) pos += a; else neg -= a; }
+  const outerSign = pos >= neg ? 1 : -1;
+  const outers: { pts: Pt[]; holes: Pt[][]; a: number; box: number[] }[] = [];
+  const holes: Pt[][] = [];
+  paths.forEach((p, i) => { if (Math.sign(areas[i]) === outerSign) outers.push({ pts: p, holes: [], a: Math.abs(areas[i]), box: bbox(p) }); else holes.push(p); });
+  if (!holes.length) return paths;
+  const bySize = outers.slice().sort((a, b) => a.a - b.a);   // the smallest outer that contains a hole owns it
+  const inside = (c: { pts: Pt[]; box: number[] }, x: number, y: number): boolean => x >= c.box[0] && x <= c.box[2] && y >= c.box[1] && y <= c.box[3] && pointInPoly(c.pts, x, y);
+  for (const h of holes) {
+    const o = bySize.find((c) => inside(c, h[0][0], h[0][1]) || inside(c, (h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2));
+    if (o) o.holes.push(h);
+  }
+  const iu = (v: number): number => Math.round(v * 1e6);
+  return outers.map((o) => (o.holes.length ? fractureSingle([o.pts, ...o.holes].map((c) => c.map((q) => [iu(q[0]), iu(q[1])] as Pt))) : o.pts))
+    .map((c, i) => (outers[i].holes.length ? c.map((q) => [q[0] / 1e6, q[1] / 1e6] as Pt) : c));
+}
+
+/** util.cpp rescale( int, int, int ): a * b / c rounded to the nearest, on 64 bits */
+function rescaleInt(a: number, b: number, c: number): number {
+  const n = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
+  return Number((n < 0n) !== (d < 0n) ? (n - h) / d : (n + h) / d);
+}
+
+/** fractureSingleCacheFriendly over one outline (paths[0]) and its holes, integer coordinates */
+function fractureSingle(paths: Pt[][]): Pt[] {
+  interface FE { p1: Pt; p2: Pt; next: number }
+  const matches = (e: FE, y: number): boolean => (y >= e.p1[1] || y >= e.p2[1]) && (y <= e.p1[1] || y <= e.p2[1]);
+  const intersectX = (e: FE, y: number): number => (e.p1[1] === e.p2[1] ? Math.max(e.p1[0], e.p2[0]) : e.p1[0] + rescaleInt(e.p2[0] - e.p1[0], y - e.p1[1], e.p2[1] - e.p1[1]));
+  const edges: FE[] = [];
+  const sorted = paths.map((path, i) => {
+    let xMin = Infinity, yMin = Infinity, leftmost = -1;
+    path.forEach((q, j) => { if (q[0] < xMin) { xMin = q[0]; leftmost = j; } if (q[1] < yMin) yMin = q[1]; });
+    return { index: i, leftmost, x: xMin, y: yMin, bridge: 0 };
+  });
+  const rest = sorted.slice(1).sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const order = [sorted[0], ...rest];
+  let edgeIndex = 0;
+  order.forEach((info, k) => {
+    const pts = paths[info.index];
+    const provoking = edgeIndex;
+    for (let i = 0; i < pts.length - 1; i++) { edges.push({ p1: pts[i], p2: pts[i + 1], next: edgeIndex + 1 }); edgeIndex++; }
+    edges.push({ p1: pts[pts.length - 1], p2: pts[0], next: provoking }); edgeIndex++;
+    if (k > 0) {
+      info.index = provoking; info.bridge = edgeIndex;
+      edgeIndex += 3; while (edges.length < edgeIndex) edges.push({ p1: [0, 0], p2: [0, 0], next: 0 });
+    }
+  });
+  for (const info of rest) {
+    // processHole
+    const provokingIndex = info.index, ei = info.index + info.leftmost, bridgeIndex = info.bridge;
+    const edge = edges[ei]; const x = edge.p1[0], y = edge.p1[1];
+    let minDist = Number.MAX_SAFE_INTEGER, xNearest = 0, nearest = -1;
+    for (let i = 0; i < provokingIndex; ++i) {
+      const c = edges[i]; if (!matches(c, y)) continue;
+      const xi = intersectX(c, y), dist = x - xi;
+      if (dist >= 0 && dist < minDist) { minDist = dist; xNearest = xi; nearest = i; }
+    }
+    // If we can't handle the hole, the zone is broken (maybe): KiCad warns and leaves the polygon unfractured
+    if (nearest < 0) return paths[0];
+    const en = edges[nearest];
+    edges[bridgeIndex] = { p1: [xNearest, y], p2: edge.p1, next: ei };
+    edges[bridgeIndex + 1] = { p1: edge.p1, p2: [xNearest, y], next: bridgeIndex + 2 };
+    edges[bridgeIndex + 2] = { p1: [xNearest, y], p2: en.p2, next: en.next };
+    en.p2 = [xNearest, y]; en.next = bridgeIndex;
+    let last = edge; while (last.next !== ei) last = edges[last.next];
+    last.next = bridgeIndex + 1;
+  }
+  const out: Pt[] = [];
+  let e = edges[0];
+  for (; e.next !== 0; e = edges[e.next]) out.push(e.p1);
+  out.push(e.p1);
+  return out;
+}
+
 function bbox(p: Pt[]): number[] {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }

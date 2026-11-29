@@ -142,6 +142,9 @@ export function knockoutBox(pts: Pt[], x: number, y: number, deg: number, margin
   return ([[x0 - margin, y0 - margin], [x1 + margin, y0 - margin], [x1 + margin, y1 + margin], [x0 - margin, y1 + margin]] as Pt[]).map(([lx, ly]) => { const [rx, ry] = rot(lx, ly, deg); return [x + rx, y + ry] as Pt; });
 }
 
+/** The text record each stroke-font segment was drawn from (for an exporter that redraws the text its own way). */
+export const strokeTextOf = new WeakMap<Prim, Record<string, unknown>>();
+
 /** One text record: the outlines KiCad cached for an outline font, else stroke-font segments (the transform drawStrokeText composes for the screen). */
 function textPrims(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
   const at = out.length;
@@ -201,6 +204,7 @@ function textPrimsOf(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
       segs.push({ k: "seg", x1: p[0], y1: p[1], x2: q[0], y2: q[1], w: pen, clear });
     }
   }
+  for (const p of segs) strokeTextOf.set(p, g);
   // PCB_TEXT knockout: the box of the drawn glyphs (pen included) grown by the margin, the glyphs cleared out of it
   if (g.knockout && ends.length) knock.push({ k: "region", pts: knockoutBox(ends, x0, y0, N(g.rot), margin + pen / 2) });
   for (const p of segs) dst.push(p);
@@ -258,14 +262,14 @@ export function geomPrims(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog, gr
 
 // ---------------------------------------------------------------- pads
 /** PAD::GetSolderMaskExpansion. */
-function maskMargin(pad: Pad, m: BoardModel, shape: PadShape): number {
+export function padMaskMargin(pad: Pad, m: BoardModel, shape: PadShape): number {
   if (![...pad.layers].some(isCopper)) return 0;   // a pad on technical layers only keeps its own shape
   let v = pad.maskMargin ?? pad.fp.maskMargin ?? m.settings.maskExpansion;
   if (v < 0) v = Math.max(v, -Math.min(shape.w, shape.h) / 2);
   return v;
 }
 /** PAD::GetSolderPasteMargin: an absolute margin plus a ratio of the pad's size, per axis. */
-function pasteMargin(pad: Pad, m: BoardModel, shape: PadShape): Pt {
+export function padPasteMargin(pad: Pad, m: BoardModel, shape: PadShape): Pt {
   if (![...pad.layers].some(isCopper)) return [0, 0];
   const abs = pad.pasteMargin ?? pad.fp.pasteMargin ?? m.settings.pasteClearance;
   const ratio = pad.pasteRatio ?? pad.fp.pasteRatio ?? m.settings.pasteRatio;
@@ -359,8 +363,8 @@ export function padPrims(pad: Pad, layer: string, m: BoardModel, out: Prim[], ad
   const shape = padShapeOn(pad, layer, m.copper);
   const onMask = /\.Mask$/.test(layer), onPaste = /\.Paste$/.test(layer);
   let mx = 0, my = 0;
-  if (onMask) mx = my = maskMargin(pad, m, shape);
-  if (onPaste) [mx, my] = pasteMargin(pad, m, shape);
+  if (onMask) mx = my = padMaskMargin(pad, m, shape);
+  if (onPaste) [mx, my] = padPasteMargin(pad, m, shape);
   const same = Math.abs(mx - my) < 1e-9;
   // padPlotsSize: the size grown by the margins and the width correction
   const w = shape.w + 2 * mx + adj, h = shape.h + 2 * my + adj;

@@ -25,13 +25,15 @@
 import { boardShape, type Pt as OPt } from "../viewer3d/outline";
 import { footprintModels, type ModelMesh, type ModelRef } from "../viewer3d/models";
 import { GLU, gluNewTess, type GluTess } from "./glu-tess";
-import { type BoardModel, type Footprint, type Pad } from "./model";
-import { PlotLog, plotLayer, type PlotOptions } from "./plot";
-import { fracture, intersect, primPolys as primPolysOf, subtract, union } from "./poly";
-import { type Pt, area } from "./prims";
+import { type BoardModel, type Footprint, type Pad, type Track, padShapeOn } from "./model";
+import { PlotLog, padMaskMargin, padPasteMargin, plotLayer, strokeTextOf, type PlotOptions } from "./plot";
+import { fractureKiCad as fracture, intersect, primPolys as primPolysOf, subtract, union } from "./poly";
+import { type Prim, type Pt, area } from "./prims";
 
 /** exporter_vrml.h: the gap between stacked artwork layers, mm, and the plating's thickness in VRML units. */
 const ART_OFFSET = 0.025, PLATE_OFFSET = 0.005;
+/** BOARD_DESIGN_SETTINGS::m_MaxError, mm: ARC_HIGH_DEF (the board file does not carry it) */
+const BOARD_MAX_ERROR_MM = 0.005;
 /** exporter_vrml.cpp ERR_APPROX_MAX_MM */
 const ERR_APPROX_MAX_MM = 0.005;
 /** pcbIUScale: IU_PER_MM, MM_PER_IU, IU_PER_MILS */
@@ -1034,6 +1036,394 @@ function rotatePoint(x: number, y: number, deg: number): [number, number] {
   return [y * sinus + x * cosinus, y * cosinus - x * sinus];
 }
 
+/** EDA_ANGLE( VECTOR2D ): exact at the axes and diagonals, else atan2 in degrees */
+function vectorAngle(x: number, y: number): number {
+  if (x === 0 && y === 0) return 0;
+  if (y === 0) return x >= 0 ? 0 : -180;
+  if (x === 0) return y >= 0 ? 90 : -90;
+  if (x === y) return x >= 0 ? 45 : -180 + 45;
+  if (x === -y) return x >= 0 ? -45 : 180 - 45;
+  return Math.atan2(y, x) * 180.0 / Math.PI;
+}
+/** util.h KiROUND: to the nearest, halves away from zero */
+const kiRound = (v: number): number => (v < 0 ? -Math.round(-v) : Math.round(v));
+/** trigo.cpp RotatePoint( VECTOR2I&, EDA_ANGLE ): rotatePoint rounded to the nanometre (KiROUND) */
+const rotateIU = (x: number, y: number, deg: number): [number, number] => { const r = rotatePoint(x, y, deg); return [kiRound(r[0]), kiRound(r[1])]; };
+/**
+ * convert_basic_shapes_to_polygon.cpp TransformOvalToPolygon( …, aError, ERROR_INSIDE ), what
+ * BOARD::ConvertBrdLayerToPolygonalContours makes of a straight track (PCB_TRACK::TransformShapeToPolygon): the round
+ * ends on the true radius (so inside the outline), built along +X, turned and moved into place.  Board nanometres in
+ * and out.  The clamp to the segment's box (BooleanIntersection) cuts nothing when the radius is not pushed out.
+ */
+function ovalInsideIU(sx: number, sy: number, ex: number, ey: number, width: number, error: number, minSegCount = 0): [number, number][] {
+  const radius = trunc(width / 2);
+  let numSegs = Math.max(minSegCount, getArcToSegmentCount(radius, error, 360));
+  // Round up to 8 to make segment approximations align properly at 45-degrees
+  numSegs = trunc((numSegs + 7) / 8) * 8;
+  const delta = 360 / numSegs;
+  // normalize the position in order to have endp.x >= 0
+  let px = ex - sx, py = ey - sy, ox = sx, oy = sy;
+  if (px < 0) { px = sx - ex; py = sy - ey; ox = ex; oy = ey; }
+  const deltaAngle = vectorAngle(px, py);
+  const segLen = Math.round(Math.hypot(px, py));
+  const poly: [number, number][] = [[segLen, radius]];
+  for (let a = delta / 2; a < 180; a += delta) { const c = rotateIU(0, radius, a); poly.push([c[0] + segLen, c[1]]); }
+  poly.push([segLen, -radius], [0, -radius]);
+  for (let a = delta / 2; a < 180; a += delta) poly.push(rotateIU(0, -radius, a));
+  poly.push([0, radius]);
+  // Rotate and move the polygon to its right location
+  return poly.map((q) => { const r = rotateIU(q[0], q[1], -deltaAngle); return [r[0] + ox, r[1] + oy] as [number, number]; });
+}
+
+// ---------------------------------------------------------------- the shapes BOARD::ConvertBrdLayerToPolygonalContours makes
+// Board nanometres, Y down, as libs/kimath/src/convert_basic_shapes_to_polygon.cpp builds them.  The exporter only ever
+// asks for ERROR_INSIDE; the outside branches that need nothing else are ported too (ConvertArcToPolyline's inner edge).
+type IPt = [number, number];
+/** EDA_ANGLE::Sin / Cos: exact at the axes and diagonals of the normalised angle, else of the angle as held */
+const eNorm = (deg: number): number => { let a = deg; if (Math.abs(a) >= 720) a = (a % 360) + Math.sign(a) * 360; while (a < -0.0) a += 360; while (a >= 360) a -= 360; return a; };
+const DEG_TO_RAD = Math.PI / 180.0;
+function eSin(deg: number): number {
+  const t = eNorm(deg);
+  if (t === 0 || t === 180) return 0;
+  if (t === 45 || t === 135) return Math.SQRT1_2;
+  if (t === 225 || t === 315) return -Math.SQRT1_2;
+  if (t === 90) return 1; if (t === 270) return -1;
+  return Math.sin(deg * DEG_TO_RAD);
+}
+function eCos(deg: number): number {
+  const t = eNorm(deg);
+  if (t === 0) return 1; if (t === 180) return -1;
+  if (t === 90 || t === 270) return 0;
+  if (t === 45 || t === 315) return Math.SQRT1_2;
+  if (t === 135 || t === 225) return -Math.SQRT1_2;
+  return Math.cos(deg * DEG_TO_RAD);
+}
+/** EDA_ANGLE( value, RADIANS_T ) in degrees */
+const radToDeg = (r: number): number => r / DEG_TO_RAD;
+/** util.cpp rescale( int64_t … ): a * b / c to the nearest, on 128 bits */
+function rescale64(a: number, b: number, c: number): number {
+  const n = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
+  return Number((n < 0n) !== (d < 0n) ? (n - h) / d : (n + h) / d);
+}
+/** VECTOR2I::Resize( int ) */
+function resizeIU(x: number, y: number, len: number): IPt {
+  len = trunc(len);
+  if (x === 0 && y === 0) return [0, 0];
+  let nx: number, ny: number;
+  if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len) * Math.SQRT1_2;
+  else {
+    const xs = x * x, ys = y * y, ls = xs + ys, ns = len * len;
+    nx = Math.sqrt(rescale64(ns, xs, ls)); ny = Math.sqrt(rescale64(ns, ys, ls));
+  }
+  const s = Math.sign(len);
+  return [(x < 0 ? -kiRound(nx) : kiRound(nx)) * s, (y < 0 ? -kiRound(ny) : kiRound(ny)) * s];
+}
+/** SEG( a, b ).ReflectPoint( p ) */
+function reflectIU(a: IPt, b: IPt, p: IPt): IPt {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy, t = dx * (p[0] - a[0]) + dy * (p[1] - a[1]);
+  if (!l2) return [p[0], p[1]];
+  const cx = a[0] + rescale64(t, dx, l2), cy = a[1] + rescale64(t, dy, l2);
+  return [2 * cx - p[0], 2 * cy - p[1]];
+}
+/** geometry_utils.cpp CircleToEndSegmentDeltaRadius */
+function circleToEndSegmentDeltaRadius(aRadius: number, aSegCount: number): number {
+  if (aSegCount <= 2) aSegCount = 3;
+  const alpha = Math.PI / aSegCount;
+  return kiRound(Math.abs(aRadius * (1 - 1 / Math.cos(alpha))));
+}
+
+/** TransformCircleToPolygon( SHAPE_POLY_SET&, …, ERROR_INSIDE ): the corners from half a step on, the first repeated */
+function circleInsideIU(cx: number, cy: number, radius: number, error: number, minSegCount = 0): IPt[] {
+  let numSegs = Math.max(minSegCount, getArcToSegmentCount(radius, error, 360));
+  numSegs = trunc((numSegs + 7) / 8) * 8;
+  const delta = 360 / numSegs; const out: IPt[] = [];
+  for (let a = delta / 2; a < 360; a += delta) { const c = rotateIU(radius, 0, a); out.push([c[0] + cx, c[1] + cy]); }
+  const c = rotateIU(radius, 0, delta / 2); out.push([c[0] + cx, c[1] + cy]);
+  return out;
+}
+
+interface RoundedCorner { x: number; y: number; r: number }
+/** CornerListToPolygon( …, ERROR_INSIDE ): corners clockwise on screen, no concave one, no duplicates */
+function cornerListInsideIU(corners: RoundedCorner[], aInflate: number, aError: number): IPt[] {
+  const out: IPt[] = [];
+  let incoming: IPt = [corners[0].x - corners[corners.length - 1].x, corners[0].y - corners[corners.length - 1].y];
+  for (let n = 0, count = corners.length; n < count; n++) {
+    const cur = corners[n], next = corners[(n + 1) % count];
+    const outgoing: IPt = [next.x - cur.x, next.y - cur.y];
+    if (!(aInflate || cur.r)) out.push([cur.x, cur.y]);
+    else {
+      let corner: IPt = [cur.x, cur.y]; let radius = cur.r;
+      let endAngle: number, tanAngle2: number;
+      if ((incoming[0] === 0 && outgoing[1] === 0) || (incoming[1] === 0 && outgoing[0] === 0)) { endAngle = 90; tanAngle2 = 1.0; }
+      else {
+        const cosNum = incoming[0] * outgoing[0] + incoming[1] * outgoing[1];
+        const cosDen = Math.round(Math.hypot(incoming[0], incoming[1])) * Math.round(Math.hypot(outgoing[0], outgoing[1]));
+        const angle = Math.acos(cosNum / cosDen);
+        tanAngle2 = Math.tan((Math.PI - angle) / 2);
+        endAngle = radToDeg(angle);
+      }
+      if (aInflate && tanAngle2) {
+        radius += aInflate;
+        const a = resizeIU(incoming[0], incoming[1], aInflate / tanAngle2), b = resizeIU(-incoming[1], incoming[0], -aInflate);
+        corner = [corner[0] + a[0] + b[0], corner[1] + a[1] + b[1]];
+      }
+      // Ensure 16+ segments per 360deg and ensure first & last segment are the same size
+      const numSegs = Math.max(16, getArcToSegmentCount(radius, aError, 360));
+      const angDelta = 360 / numSegs;
+      let lastSeg = endAngle;
+      if (lastSeg > 0) { while (lastSeg > angDelta) lastSeg -= angDelta; } else { while (lastSeg < -angDelta) lastSeg += angDelta; }
+      let angPos = lastSeg === 0 ? angDelta : (angDelta + lastSeg) / 2;
+      const arcTransitionDistance = tanAngle2 > 0 ? radius / tanAngle2 : 0;
+      const t = resizeIU(incoming[0], incoming[1], arcTransitionDistance);
+      const arcStart: IPt = [corner[0] - t[0], corner[1] - t[1]];
+      const pr = resizeIU(-incoming[1], incoming[0], radius);
+      const arcCenter: IPt = [arcStart[0] + pr[0], arcStart[1] + pr[1]];
+      const arcEnd = reflectIU(corner, arcCenter, arcStart);
+      const ox = arcStart[0] - arcCenter[0], oy = arcStart[1] - arcCenter[1];
+      out.push(arcStart);
+      for (; angPos < endAngle; angPos += angDelta) { const p = rotateIU(ox, oy, -angPos); out.push([p[0] + arcCenter[0], p[1] + arcCenter[1]]); }
+      out.push(arcEnd);
+    }
+    incoming = outgoing;
+  }
+  return out;
+}
+const placeIU = (pts: IPt[], deg: number, x: number, y: number): IPt[] => pts.map((p) => { const q = deg ? rotateIU(p[0], p[1], deg) : p; return [q[0] + x, q[1] + y] as IPt; });
+
+/** TransformTrapezoidToPolygon( …, ERROR_INSIDE ) for aInflate >= 0 (FOOTPRINT::TransformPadsToPolySet never hands it less) */
+function trapezoidInsideIU(x: number, y: number, sw: number, sh: number, deg: number, aDeltaX: number, aDeltaY: number, aInflate: number, aError: number): IPt[] {
+  const sx = trunc(sw / 2), sy = trunc(sh / 2);
+  let corners: RoundedCorner[] = [
+    { x: -sx + aDeltaY, y: -sy - aDeltaX, r: 0 }, { x: sx - aDeltaY, y: -sy + aDeltaX, r: 0 },
+    { x: sx + aDeltaY, y: sy - aDeltaX, r: 0 }, { x: -sx - aDeltaY, y: sy + aDeltaX, r: 0 }];
+  if (Math.abs(aDeltaY) === Math.abs(sx) || Math.abs(aDeltaX) === Math.abs(sy)) corners = removeDuplicateCorners(corners);
+  return placeIU(cornerListInsideIU(corners, aInflate, aError), deg, x, y);
+}
+/** CornerListRemoveDuplicates */
+function removeDuplicateCorners(c: RoundedCorner[]): RoundedCorner[] {
+  const out = c.slice(); let prev = [out[0].x, out[0].y];
+  for (let pos = out.length - 1; pos >= 0; pos--) {
+    if (out[pos].x === prev[0] && out[pos].y === prev[1]) out.splice(pos, 1); else prev = [out[pos].x, out[pos].y];
+  }
+  return out;
+}
+/** pad_shapes.h RECT_CHAMFER_POSITIONS, by the names the file writes */
+const CHAMFER_BIT: Record<string, number> = { top_left: 1, top_right: 2, bottom_left: 4, bottom_right: 8 };
+/** TransformRoundChamferedRectToPolygon( …, ERROR_INSIDE ) for aInflate >= 0 */
+function roundChamferedRectInsideIU(x: number, y: number, sw: number, sh: number, deg: number, radius: number, chamferRatio: number, chamferCorners: number, aInflate: number, aError: number): IPt[] {
+  const sx = trunc(sw / 2), sy = trunc(sh / 2);
+  let corners: RoundedCorner[] = [{ x: -sx, y: -sy, r: radius }, { x: sx, y: -sy, r: radius }, { x: sx, y: sy, r: radius }, { x: -sx, y: sy, r: radius }];
+  if (chamferCorners) {
+    let chamferCnt = 0; for (let b = chamferCorners; b; b >>= 1) chamferCnt += b & 1;
+    const shorterSide = Math.min(sw, sh);
+    const chamfer = Math.max(0, kiRound(chamferRatio * shorterSide));
+    const chamId = [1, 2, 8, 4];
+    const sign = [0, 1, -1, 0, 0, -1, 1, 0];
+    for (let cc = 0, pos = 0; cc < 4; cc++, pos++) {
+      if (!(chamferCorners & chamId[cc])) continue;
+      corners[pos].r = 0;
+      if (chamfer === 0) continue;
+      corners.splice(pos + 1, 0, { ...corners[pos] });
+      corners[pos].x += sign[(2 * cc) & 7] * chamfer;
+      corners[pos].y += sign[(2 * cc - 2) & 7] * chamfer;
+      corners[pos + 1].x += sign[(2 * cc + 1) & 7] * chamfer;
+      corners[pos + 1].y += sign[(2 * cc - 1) & 7] * chamfer;
+      pos++;
+    }
+    if (chamferCnt > 1 && 2 * chamfer >= shorterSide) corners = removeDuplicateCorners(corners);
+  }
+  return placeIU(cornerListInsideIU(corners, aInflate, aError), deg, x, y);
+}
+
+/** arc_chord_params.cpp ARC_CHORD_PARAMS::Compute */
+interface ChordParams { halfChord: number; ux: number; uy: number; nx: number; ny: number; sagitta: number; radius: number; centerOffset: number; midx: number; midy: number }
+function chordParams(s: IPt, m: IPt, e: IPt): ChordParams | null {
+  const dx = e[0] - s[0], dy = e[1] - s[1];
+  const chordLen = Math.sqrt(dx * dx + dy * dy);
+  if (chordLen <= 0.0) return null;
+  const mx = m[0] - s[0], my = m[1] - s[1];
+  const cross = mx * dy - my * dx;
+  if (cross === 0.0) return null;
+  const sagitta = Math.abs(cross) / chordLen;
+  if (sagitta <= 0.0) return null;
+  const halfChord = chordLen / 2.0;
+  const radius = (halfChord * halfChord + sagitta * sagitta) / (2.0 * sagitta);
+  if (radius <= 0.0) return null;
+  const ux = dx / chordLen, uy = dy / chordLen;
+  let nx = -uy, ny = ux;
+  if (cross < 0.0) { nx = -nx; ny = -ny; }
+  return { halfChord, ux, uy, nx, ny, sagitta, radius, centerOffset: radius - sagitta, midx: (s[0] + e[0]) * 0.5, midy: (s[1] + e[1]) * 0.5 };
+}
+const chordStartAngle = (p: ChordParams): number => { const sh = p.halfChord / p.radius, ch = p.centerOffset / p.radius; return vectorAngle(-sh * p.ux - ch * p.nx, -sh * p.uy - ch * p.ny); };
+const chordEndAngle = (p: ChordParams): number => { const sh = p.halfChord / p.radius, ch = p.centerOffset / p.radius; return vectorAngle(sh * p.ux - ch * p.nx, sh * p.uy - ch * p.ny); };
+function chordArcAngle(p: ChordParams): number {
+  const ratio = Math.min(1, Math.max(0, p.halfChord / p.radius));
+  const base = 2.0 * Math.asin(ratio);
+  return p.sagitta > p.radius ? 2.0 * Math.PI - base : base;
+}
+
+/** ConvertArcToPolyline( SHAPE_LINE_CHAIN&, start, mid, end, aAccuracy, aErrorLoc, aRadialOffset ) */
+function arcThroughToPolyline(out: IPt[], s: IPt, m: IPt, e: IPt, aAccuracy: number, inside: boolean, aRadialOffset: number): void {
+  const params = chordParams(s, m, e);
+  if (!params) { out.push(s); if (e[0] !== s[0] || e[1] !== s[1]) out.push(e); return; }
+  const arcAngle = chordArcAngle(params);
+  if (arcAngle <= 0.0) { out.push(s, e); return; }
+  const at = (alpha: number, r: number): void => {
+    const u = r * Math.sin(alpha), n = params.centerOffset - r * Math.cos(alpha);
+    out.push([kiRound(params.midx + params.ux * u + params.nx * n), kiRound(params.midy + params.uy * u + params.ny * n)]);
+  };
+  const effectiveRadius = params.radius + aRadialOffset;
+  let n = 2;
+  const radiusForSeg = kiRound(Math.abs(effectiveRadius));
+  if (radiusForSeg >= aAccuracy) n = getArcToSegmentCount(radiusForSeg, aAccuracy, radToDeg(arcAngle)) + 1;
+  const half = arcAngle / 2.0, delta = arcAngle / n;
+  if (inside) { for (let i = 0; i <= n; ++i) at(-half + delta * i, effectiveRadius); return; }
+  const seg360 = Math.abs(kiRound(n * 360.0 / radToDeg(arcAngle)));
+  if (seg360 <= 0) { for (let i = 0; i <= n; ++i) at(-half + delta * i, effectiveRadius); return; }
+  const errorRadius = effectiveRadius + circleToEndSegmentDeltaRadius(radiusForSeg, seg360);
+  at(-half, effectiveRadius);
+  for (let i = 0; i < n; ++i) at(-half + delta * (i + 0.5), errorRadius);
+  at(half, effectiveRadius);
+}
+/** ConvertArcToPolyline( SHAPE_LINE_CHAIN&, centre, radius, start angle, arc angle, aAccuracy, ERROR_INSIDE ) */
+function arcAboutToPolylineInside(out: IPt[], c: IPt, aRadius: number, aStartDeg: number, aArcDeg: number, aAccuracy: number): void {
+  let n = 2;
+  if (aRadius >= aAccuracy) n = getArcToSegmentCount(aRadius, aAccuracy, aArcDeg) + 1;
+  const delta = aArcDeg / n;
+  let rot = aStartDeg;
+  for (let i = 0; i <= n; i++, rot += delta) out.push([kiRound(c[0] + aRadius * eCos(rot)), kiRound(c[1] + aRadius * eSin(rot))]);
+}
+/** TransformArcToPolygon( …, ERROR_INSIDE ): what PCB_ARC::TransformShapeToPolygon gives a track arc */
+function arcInsideIU(s: IPt, m: IPt, e: IPt, aWidth: number, aError: number): IPt[] {
+  // SEG( start, end ).Distance( mid )
+  const abx = e[0] - s[0], aby = e[1] - s[1], apx = m[0] - s[0], apy = m[1] - s[1];
+  const f = abx * abx + aby * aby, dot = apx * abx + apy * aby;
+  const d2 = dot <= 0 || !f ? apx * apx + apy * apy : dot >= f ? (m[0] - e[0]) ** 2 + (m[1] - e[1]) ** 2 : (abx * apy - aby * apx) ** 2 / f;
+  const distanceToMid = trunc(Math.sqrt(kiRound(d2)));
+  if (distanceToMid <= 1) return ovalInsideIU(s[0], s[1], e[0], e[1], aWidth + distanceToMid, aError);
+  // always a CCW arc, for a consistent winding
+  const cross = apx * aby - apy * abx;
+  let p0 = s, p1 = e;
+  if (cross < 0) { p0 = e; p1 = s; }
+  const params = chordParams(p0, m, p1);
+  if (!params) return ovalInsideIU(s[0], s[1], e[0], e[1], aWidth, aError);
+  const startAngle = chordStartAngle(params), endAngle = chordEndAngle(params);
+  const radialOffset = trunc(aWidth / 2);
+  const innerRadius = params.radius - radialOffset;
+  const out: IPt[] = [];
+  arcAboutToPolylineInside(out, p0, radialOffset, startAngle - 180, 180, aError);   // starting end cap
+  arcThroughToPolyline(out, p0, m, p1, aError, true, radialOffset);                 // outside edge
+  arcAboutToPolylineInside(out, p1, radialOffset, endAngle, 180, aError);           // ending end cap
+  if (innerRadius > 0) arcThroughToPolyline(out, p1, m, p0, aError, false, -radialOffset);   // inside edge, reversed
+  return out;
+}
+
+/**
+ * FOOTPRINT::TransformPadsToPolySet's processPad and PAD::TransformShapeToPolygon( …, ERROR_INSIDE ) for one pad on one
+ * layer: the mask or paste margin as a clearance, or a pad made bigger by it when it is negative or differs per axis.
+ * A custom pad gives null (the plotter's merged primitives stand in).
+ */
+function padInsideIU(pad: Pad, layer: string, m: BoardModel, aError: number): IPt[] | null {
+  const shape = padShapeOn(pad, layer, m.copper);
+  if (shape.shape === "custom") return null;
+  let cx = 0, cy = 0;
+  if (/\.Mask$/.test(layer)) cx = cy = toIU(padMaskMargin(pad, m, shape));
+  else if (/\.Paste$/.test(layer)) { const pm = padPasteMargin(pad, m, shape); cx = toIU(pm[0]); cy = toIU(pm[1]); }
+  let sw = toIU(shape.w), sh = toIU(shape.h), clearance = cx;
+  if (cx < 0 || cx !== cy) {
+    sw += 2 * cx; sh += 2 * cy; clearance = 0;
+    if (sw <= 0 || sh <= 0) return [];
+  }
+  const dx = trunc(sw / 2), dy = trunc(sh / 2);
+  // ShapePos: the shape's offset turned with the pad
+  const off = rotateIU(toIU(shape.offset[0]), toIU(shape.offset[1]), pad.rot);
+  const px = toIU(pad.x) + off[0], py = toIU(pad.y) + off[1];
+  // minimal segment count to approximate a circle to create the polygonal pad shape
+  const minSeg = 16;
+  switch (shape.shape) {
+    case "circle": case "oval":
+      if (dx === dy || shape.shape === "circle") return circleInsideIU(px, py, dx + clearance, aError, minSeg);
+      {
+        const half = Math.min(dx, dy);
+        const d = rotateIU(dx - half, dy - half, pad.rot);
+        return ovalInsideIU(px - d[0], py - d[1], px + d[0], py + d[1], (half + clearance) * 2, aError, minSeg);
+      }
+    case "trapezoid": case "rect": {
+      const ddx = shape.shape === "trapezoid" ? trunc(toIU(shape.delta[0]) / 2) : 0, ddy = shape.shape === "trapezoid" ? trunc(toIU(shape.delta[1]) / 2) : 0;
+      return trapezoidInsideIU(px, py, sw, sh, pad.rot, ddx, ddy, clearance, aError);
+    }
+    case "roundrect": case "chamfer": {
+      const chamfer = shape.shape === "chamfer";
+      const radius = kiRound(Math.min(sw, sh) * shape.rratio);
+      let bits = 0; if (chamfer) for (const c of shape.chamfers) bits |= CHAMFER_BIT[c] || 0;
+      return roundChamferedRectInsideIU(px, py, sw, sh, pad.rot, radius, chamfer ? shape.chamferRatio : 0, bits, clearance, aError);
+    }
+  }
+  return null;
+}
+
+/**
+ * A one-line text in the KiCad stroke font as FONT::Draw hands its strokes to PCB_TEXT::TransformTextToPolySet's
+ * callback: getLinePositions in integers (the 6.0 fudges, the line's extent as the sum of the KiROUNDed advances),
+ * each glyph point as STROKE_GLYPH::Transform makes it in doubles (scaled, tilted, moved to the cursor, mirrored and
+ * turned about the text position), then cut to a VECTOR2I.  Board nanometres.  Null for what it does not lay out
+ * (markup, tabs, several lines): the caller keeps the plotter's strokes.
+ */
+function strokeTextIU(g: Record<string, unknown>): [number, number, number, number][] | null {
+  const S = (v: unknown): string => (typeof v === "string" ? v : ""), N = (v: unknown, d = 0): number => (typeof v === "number" ? v : d);
+  const text = S(g.raw) || S(g.text);
+  if (!text || /[\n\t]|[~_^]\{/.test(text)) return null;
+  const C = (globalThis as unknown as { KiCadCanvas?: { strokeGlyph?: (cp: number) => { adv: number; strokes: number[][] } | null } }).KiCadCanvas;
+  if (!C || !C.strokeGlyph) return null;
+  const glyphOf = (cp: number): { adv: number; strokes: number[][] } | null => C.strokeGlyph!(cp) || C.strokeGlyph!(63);
+  const sizeY = toIU(N(g.size, 1)), sizeX = N(g.sizeX) > 0 ? toIU(N(g.sizeX)) : sizeY;
+  const strokeWidth = toIU(N(g.w));
+  const italic = !!g.italic, mirror = !!g.mirror, angle = N(g.rot);
+  const tilt = italic ? 1 / 8 : 0.0;
+  const posX = toIU(N(g.x)), posY = toIU(N(g.y));
+  const space = glyphOf(32); if (!space) return null;
+  // boundingBoxSingleLine: the cursor after the line
+  const cps = Array.from(text, (ch) => ch.codePointAt(0) as number);
+  let width = 0;
+  for (const cp of cps) {
+    if (cp === 32) { width += kiRound(sizeX * space.adv); continue; }
+    const gl = glyphOf(cp); if (!gl) return null;
+    width += kiRound(gl.adv * sizeX);
+  }
+  // getLinePositions
+  const height = trunc(sizeY * 1.17);
+  let offX = 0, offY = 0;
+  offY += sizeY;
+  offX = trunc(offX + strokeWidth / 1.52);
+  offY = trunc(offY - strokeWidth * 0.052);
+  const v = S(g.v) || "middle", h = S(g.h) || "center";
+  if (v === "middle" || v === "center") offY -= trunc(height / 2); else if (v === "bottom") offY -= height;
+  let lineX = offX;
+  if (h === "center") lineX = trunc(-width / 2); else if (h === "right") lineX = -(width + offX);
+  let curX = posX + lineX; const curY = posY + offY;
+  // GetTextAsGlyphs and STROKE_GLYPH::Transform; CALLBACK_GAL::DrawGlyph strokes each pair of points
+  const out: [number, number, number, number][] = [];
+  for (const cp of cps) {
+    if (cp === 32) { curX += kiRound(sizeX * space.adv); continue; }
+    const gl = glyphOf(cp)!;
+    for (const st of gl.strokes) {
+      const pts: [number, number][] = [];
+      for (let i = 0; i + 1 < st.length; i += 2) {
+        let x = st[i] * sizeX, y = st[i + 1] * sizeY;
+        if (tilt !== 0.0) x -= y * tilt;
+        x += curX; y += curY;
+        if (mirror) x = posX - (x - posX);
+        if (angle !== 0) { const r = rotatePoint(x - posX, y - posY, angle); x = r[0] + posX; y = r[1] + posY; }
+        pts.push([trunc(x), trunc(y)]);
+      }
+      for (let i = 1; i < pts.length; i++) out.push([pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]]);
+    }
+    curX += kiRound(gl.adv * sizeX);
+  }
+  return out;
+}
+
 // quaternions, as exporter_vrml.cpp composes a model's rotation (build_quat, compose_quat, from_quat)
 type Quat = [number, number, number, number];
 const buildQuat = (x: number, y: number, z: number, a: number): Quat => { const s = Math.sin(a / 2); return [x * s, y * s, z * s, Math.cos(a / 2)]; };
@@ -1115,19 +1505,64 @@ export function writeVrml(m: BoardModel, o: VrmlOptions, meshOf: (url: string) =
   const opt: PlotOptions = { plotReference: true, plotValue: true, subtractMaskFromSilk: false };
   const log = new PlotLog();
   // ConvertBrdLayerToPolygonalContours: a knock-out clears what was drawn before it, so the primitives merge in plot order
+  const trackSet = new Set<unknown>(m.tracks), padSet = new Set<unknown>(m.footprints.flatMap((fp) => fp.pads));
+  const maxErrIU = mmToIU(BOARD_MAX_ERROR_MM);
+  const mm = (pts: IPt[]): Pt[] => pts.map((q) => [q[0] * MM_PER_IU, q[1] * MM_PER_IU] as Pt);
+  /** a stroke-font point: STROKE_GLYPH's VECTOR2D handed to the stroke callback as a VECTOR2I (truncated) */
+  const strokeIU = (v: number): number => { const n = v * IU_PER_MM, r = Math.round(n); return Math.abs(n - r) < 1e-4 ? r : trunc(n); };
+  /** SHAPE_POLY_SET::Fracture(): Simplify() (a union of the set with nothing) first, then each polygon fractured */
+  const fractureSimplified = (polys: Pt[][]): Pt[][] => fracture(union(polys));
+  /** SHAPE_LINE_CHAIN::convertToClipper2( true ): an outline goes to Clipper with a positive area, reversed if need be */
+  const asOutline = (pts: Pt[]): Pt[] => (area(pts) < 0 ? pts.slice().reverse() : pts);
   const layerPolys = (layer: string): Pt[][] => {
     let have: Pt[][] = []; let add: Pt[][] = [];
     const flush = (): void => { if (add.length) { have = union(have.concat(add)); add = []; } };
-    for (const p of plotLayer(m, layer, opt, log)) {
-      const polys = primPolysOf(p); if (!polys.length) continue;
-      if (p.clear) { flush(); have = subtract(have, union(polys)); } else add.push(...polys);
+    const prims = plotLayer(m, layer, opt, log);
+    // the stroke-font segments of each text, which PCB_TEXT::TransformTextToPolySet turns into one Simplify()d set
+    const textSegs = new Map<object, Extract<Prim, { k: "seg" }>[]>();
+    for (const p of prims) { const g = p.k === "seg" && !p.clear ? strokeTextOf.get(p) : undefined; if (g && p.k === "seg") { const l = textSegs.get(g); if (l) l.push(p); else textSegs.set(g, [p]); } }
+    const padsDone = new Set<unknown>(), textsDone = new Set<object>();
+    for (const p of prims) {
+      // each item as TransformShapeToPolygon( …, maxError, ERROR_INSIDE ) makes it, not the plotter's flashed strokes
+      const src = p.meta ? p.meta.src : undefined;
+      const g = p.k === "seg" && !p.clear ? strokeTextOf.get(p) : undefined;
+      let polys: Pt[][];
+      if (g) {
+        // a text: TransformOvalToPolygon per stroke of FONT::Draw, the whole text Simplify()d, then appended as it is
+        if (textsDone.has(g)) continue;
+        textsDone.add(g);
+        const pen = toIU(textSegs.get(g)![0].w);
+        const segs = strokeTextIU(g) || textSegs.get(g)!.map((q) => [strokeIU(q.x1), strokeIU(q.y1), strokeIU(q.x2), strokeIU(q.y2)] as [number, number, number, number]);
+        add.push(...union(segs.map((q) => asOutline(mm(ovalInsideIU(q[0], q[1], q[2], q[3], pen, maxErrIU))))));
+        continue;
+      }
+      if (src && padSet.has(src)) {
+        // a pad: its whole shape once, from the first of its primitives
+        if (padsDone.has(src)) continue;
+        const own = padInsideIU(src as Pad, layer, m, maxErrIU);
+        if (own) padsDone.add(src);
+        polys = own ? (own.length ? [mm(own)] : []) : primPolysOf(p);
+      } else if (p.k === "seg" && p.w > 0 && src && trackSet.has(src)) {
+        polys = [mm(ovalInsideIU(toIU(p.x1), toIU(p.y1), toIU(p.x2), toIU(p.y2), toIU(p.w), maxErrIU))];
+      } else if (p.k === "arc" && p.w > 0 && src && trackSet.has(src) && (src as Track).arc) {
+        // PCB_ARC::TransformShapeToPolygon: TransformArcToPolygon through the file's own three points
+        const t = src as Track, a = t.arc!;
+        polys = [mm(arcInsideIU([toIU(t.x1), toIU(t.y1)], [toIU(a.mx), toIU(a.my)], [toIU(t.x2), toIU(t.y2)], toIU(p.w), maxErrIU))];
+      } else if (p.k === "seg" && p.w > 0) {
+        // a graphic segment (PCB_SHAPE::TransformShapeToPolygon): TransformOvalToPolygon
+        polys = [mm(ovalInsideIU(strokeIU(p.x1), strokeIU(p.y1), strokeIU(p.x2), strokeIU(p.y2), toIU(p.w), maxErrIU))];
+      } else polys = primPolysOf(p);
+      if (!polys.length) continue;
+      if (p.clear) { flush(); have = subtract(have, union(polys)); } else add.push(...polys.map(asOutline));
     }
+    // nothing knocked out: the shapes as they were appended, for the boolean that follows (SHAPE_POLY_SET::Append)
+    if (!have.length) return add;
     flush(); return have;
   };
 
   // ExportVrmlSolderMask: the mask is the negative of its openings
-  polygonSet(topMask, fracture(subtract(outlineSet, layerPolys("F.Mask"))));
-  polygonSet(botMask, fracture(subtract(outlineSet, layerPolys("B.Mask"))));
+  polygonSet(topMask, fractureSimplified(subtract(outlineSet, layerPolys("F.Mask"))));
+  polygonSet(botMask, fractureSimplified(subtract(outlineSet, layerPolys("B.Mask"))));
 
   // ExportVrmlViaHoles: every via but a buried one
   for (const v of m.vias) {
@@ -1149,7 +1584,7 @@ export function writeVrml(m: BoardModel, o: VrmlOptions, meshOf: (url: string) =
 
   // ExportStandardLayers
   const std: [string, VrmlLayer][] = [["F.Cu", topCu], ["B.Cu", botCu], ["F.SilkS", topSilk], ["B.SilkS", botSilk], ["F.Paste", topPaste], ["B.Paste", botPaste]];
-  for (const [layer, vl] of std) polygonSet(vl, fracture(intersect(layerPolys(layer), outlineSet)));
+  for (const [layer, vl] of std) polygonSet(vl, fractureSimplified(intersect(layerPolys(layer), outlineSet)));
 
   // ExportVrmlPadHole
   const padHole = (pad: Pad): void => {

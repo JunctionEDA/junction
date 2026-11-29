@@ -59,8 +59,10 @@ test("GLU: the sweep's triangles come as render.c's maximal strips and fans, the
   }
   assert.strictEqual(tris.length, 8);
   for (const [a, b, c] of tris) assert.ok((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0);
-  // the boundary pass: the outer loop and the hole loop, as the faces of the mesh list them
-  assert.strictEqual(tessRun([sq, hole], POS, true).calls, "B2 4 5 6 7 e B2 3 0 1 2 e");
+  // the boundary pass: the outer loop and the hole loop, as the faces of the mesh list them (MakeEdge and KillEdge
+  // taking the first half of an edge pair, as SGI's pointer test does: outline first, as in KiCad's own files, see
+  // vrml-ref.test.js)
+  assert.strictEqual(tessRun([sq, hole], POS, true).calls, "B2 1 2 3 0 e B2 6 7 4 5 e");
   // more than TESS_MAX_CACHE (100) corners leave the cache for the sweep, even convex
   const circ = []; for (let i = 0; i < 101; i++) circ.push([Math.cos(i * 2 * Math.PI / 101), Math.sin(i * 2 * Math.PI / 101)]);
   assert.ok(!/^B6 /.test(tessRun([circ], POS, false).calls));

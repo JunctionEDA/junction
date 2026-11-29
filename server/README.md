@@ -628,9 +628,14 @@ snapshot and acks) over a small schematic, board and footprint, and each check i
 cites: a click on a dangling pin end starts a wire without selecting the symbol, box selection left to right
 (enclosed) and right to left (touching) on both canvases, a double click opening Symbol / Footprint Properties,
 Escape cancelling a move, a constraint badge selected on the button's release and not by a drag, and the Footprint
-Editor's plain click on nothing dropping the picked anchor points while the selection stays.  It exits 1 on a
-failed check; `ONLY=text` runs the tests whose name contains it, `SHOTS=dir` keeps screenshots, `HEADED=1` shows
-the browser.
+Editor's plain click on nothing dropping the picked anchor points while the selection stays.  The same script
+clicks through the two library fields tables over a small project symbol library (a derived and a power symbol
+among them) and footprint library: the Symbol Fields Table from the Symbol Editor's tree (whole library and related
+symbols) and the Footprint Fields Table from the footprint tree and Edit menu, with their columns, Include / Group
+By, the filter, sorting, cell edits, add / rename / remove field, the footprint and datasheet cell buttons, Use
+Parent Value, Create Derived Symbol, Apply / Save, OK and Cancel ("Save changes?"), checking the library ops and
+footprint saves the stand-in receives.  It exits 1 on a failed check; `ONLY=text` runs the tests whose name
+contains it, `SHOTS=dir` keeps screenshots (`LIB_SHOTS=dir` the two tables alone), `HEADED=1` shows the browser.
 
 Against a running deployment, the unauthenticated protocol surface (HTTP status
 codes, share-link page, OAuth state-cookie binding, WebSocket handshake

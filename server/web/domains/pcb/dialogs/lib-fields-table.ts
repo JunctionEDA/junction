@@ -3,7 +3,7 @@
 //     "Symbol Fields Table ('%s' Library)" (Bulk Edit Symbol Fields... / Bulk Edit Related Symbol Fields...);
 //   DIALOG_LIB_FOOTPRINT_FIELDS_TABLE (pcbnew/dialogs/dialog_lib_footprint_fields_table.cpp), the Footprint Editor's
 //     "Footprint Fields Table ('%s' Library)" (Bulk Edit Footprint Fields...).
-// The shared DIALOG_FIELDS_TABLE parts: on the left (collapsible) the view-controls grid (Field / Label / Show /
+// The shared DIALOG_FIELDS_TABLE parts: on the left (collapsible) the view-controls grid (Field / BOM Name / Include /
 // Group By) with add / rename / remove field and "View presets:" (the variants panel is unsplit: library tables have
 // no design variants); on the right the Edit page (filter and its scope, the item scope, "Group symbols", Refresh
 // Grouping, the menu button) and the Export page.  The grid is FIELDS_TABLE_DATA_MODEL's: every column, the hidden
@@ -19,6 +19,7 @@ import { fieldNamesAreDuplicates } from "./sch-items-logic";
 import { BOM_FMT_PRESETS, type BomFilterScope, type BomFmt, type BomPreset } from "./logic";
 import { FieldsTableModel, INDETERMINATE, MANDATORY, generatedFieldDisplayName, libBuiltInPresets, presetMatches } from "./lib-fields-model";
 
+const DIALOG_WIDTH = 1120;
 const UNSAVED = "(unsaved)", SAVE = "Save preset...", DELETE = "Delete preset...";
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const isOK = (message: string): Promise<boolean> => new Promise((resolve) => { buttonBox("Confirmation", message, [{ label: "No", fn: () => resolve(false) }, { label: "Yes", fn: () => resolve(true) }], 0); });
@@ -121,7 +122,7 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
       td.append(x);
     } };
     const cols: GridColumn<GRow>[] = [...(m.groupingEnabled ? [expander] : []), ...shown.map((i): GridColumn<GRow> => ({
-      key: colKey(i), label: m.cols[i].label, type: m.colIsAttribute(i) ? "bool" : "text",
+      key: colKey(i), label: m.cols[i].label, type: m.colIsAttribute(i) ? "bool" : "text", width: colWidth(i), keepWidth: true,
       sort: m.sortColumn === i ? (m.sortAscending ? "asc" : "desc") : undefined,
       ro: (r) => ro || m.isCellReadOnly(r._r, i),
       button: host.cellButton ? (r) => host.cellButton!(r._r, i) : undefined,
@@ -169,6 +170,21 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
       ev.preventDefault();
       popupMenu((ev as MouseEvent).clientX, (ev as MouseEvent).clientY, m.cols.map((c, i) => ({ label: c.label, check: true, checked: c.show, run: () => showHideColumn(i, !c.show) })));
     });
+  };
+  /** SetupAllColumnProperties: a column without a stored width is as wide as its widest text (GetColDataWidth, the
+   *  label and every row's resolved value) plus COLUMN_MARGIN, clamped to [100, a third of the dialog]; the grid
+   *  scrolls sideways rather than squeezing the columns (common/dialogs/dialog_fields_table.cpp). */
+  let measure: CanvasRenderingContext2D | null = null;
+  const textWidth = (t: string): number => {
+    if (!measure) { measure = document.createElement("canvas").getContext("2d"); if (measure) { const cs = getComputedStyle(gridHost); measure.font = `${cs.fontSize || "12px"} ${cs.fontFamily || "sans-serif"}`; } }
+    return measure ? Math.ceil(measure.measureText(t).width) : t.length * 7;
+  };
+  const colWidth = (i: number): number => {
+    let w = textWidth(m.cols[i].label) + 14;   // the header's padding and sort arrow
+    // the cell's padding, and the browse button a Footprint / Datasheet cell keeps at its right edge
+    const pad = 12 + (host.cellButton && m.rows.length && host.cellButton(0, i) ? 24 : 0);
+    if (!m.colIsAttribute(i)) for (let r = 0; r < m.rows.length; r++) w = Math.max(w, textWidth(m.getResolvedValue(r, i)) + pad);
+    return Math.max(100, Math.min(w + 15, Math.round(DIALOG_WIDTH / 3)));
   };
   /** GetAttr: bold modified cells, KiCad's backgrounds, the resolved text of inherited values and variables, mixed bools */
   const decorate = (shown: number[]) => {
@@ -220,14 +236,18 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
     void messageBox(`Wrote BOM output to '${name}'`, "Information");
   };
 
-  const api = KD().open({ title: host.title, width: 1120, cls: "kd-wide", readOnly: ro,
+  const api = KD().open({ title: host.title, width: DIALOG_WIDTH, cls: "kd-wide", readOnly: ro,
     extra: [{ label: "Export", fn: () => { void doExport(); }, id: "kd-lft-export" }, ...(ro ? [] : [{ label: host.applyLabel, id: "kd-lft-apply", fn: () => { void transfer().then((ok) => { if (ok) remember(); }); } }])],
     build(body) {
       // ---- left: the view controls and the view presets
-      const left = h("div", { style: "width:330px;flex:none;display:flex;flex-direction:column" });
+      // m_viewControlsGrid over VIEW_CONTROLS_GRID_DATA_MODEL( true ) (DIALOG_FIELDS_TABLE's constructor): the columns are
+      // "Field" (the untranslated name as is, ${SYMBOL_NAME} included), "BOM Name", "Include" and "Group By";
+      // OnSizeViewControlsGrid sizes the two check columns to their labels and splits the rest between the other two,
+      // which clip their text
+      const left = h("div", { class: "kd-nowrap", id: "kd-lft-fields", style: "width:330px;flex:none;display:flex;flex-direction:column" });
       fieldGrid = KD().grid(left, [
-        { key: "name", label: "Field", type: "ro", format: (v) => generatedFieldDisplayName(String(v)) },
-        { key: "label", label: "Label", type: "text" }, { key: "show", label: "Show", type: "bool", width: 52 }, { key: "group_by", label: "Group By", type: "bool", width: 62 }],
+        { key: "name", label: "Field", type: "ro", width: 108, title: (r) => r.name },
+        { key: "label", label: "BOM Name", type: "text", width: 108 }, { key: "show", label: "Include", type: "bool", width: 52 }, { key: "group_by", label: "Group By", type: "bool", width: 62 }],
         viewRows(), { height: "44vh", readOnly: ro, onChange(row, key) {
           if (!row || !key) return;
           const c = m.getFieldNameCol(row.name); if (c < 0) return;
@@ -240,9 +260,10 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
             m.setGroupColumn(c, !!row.group_by); m.rebuildRows(); syncPresetSelection(); refreshGrid(); refreshPreview();
           }
         } });
+      const ft = fieldGrid.el.querySelector("table"); if (ft) ft.style.tableLayout = "fixed";
       const bar = h("div", { class: "kd-grid-btns" }); left.append(bar);
       const fbtn = (icon: string, title: string, id: string, fn: () => void) => { const b = bitmapButton(icon, title, fn, { id, disabled: ro }); bar.append(b); return b; };
-      const selField = (): { row: number; name: string; display: string } | null => { const at = fieldGrid!.selected(); const r = fieldGrid!.rows[at]; return r ? { row: at, name: r.name, display: generatedFieldDisplayName(r.name) } : null; };
+      const selField = (): { row: number; name: string; display: string } | null => { const at = fieldGrid!.selected(); const r = fieldGrid!.rows[at]; return r ? { row: at, name: r.name, display: r.name } : null; };   // GetValue( row, DISPLAY_NAME_COLUMN )
       // DIALOG_FIELDS_TABLE::OnAddField
       fbtn("small_plus", "Add a new field", "kd-lft-addfield", () => { void promptText("Add Field", "New field name:").then((n) => {
         if (n === null) return;
@@ -288,8 +309,9 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
 
       // ---- right: Edit / Export
       const right = h("div", { style: "flex:1;min-width:0" });
-      filterIn = textInput(m.filter, (v) => { m.filter = v; m.rebuildRows(); syncPresetSelection(); refreshGrid(); }, { id: "kd-lft-filter", placeholder: "Filter", style: "width:170px" });
-      filterScopeSel = select([["reference", host.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => { m.filterScope = v as BomFilterScope; m.rebuildRows(); syncPresetSelection(); refreshGrid(); }, { id: "kd-lft-filterscope", style: "width:130px" });
+      // m_filter is a wxSearchCtrl that takes the row's spare width (proportion 1, at least 240 wide in the .fbp)
+      filterIn = textInput(m.filter, (v) => { m.filter = v; m.rebuildRows(); syncPresetSelection(); refreshGrid(); }, { id: "kd-lft-filter", placeholder: "Filter", style: "flex:1;min-width:120px;width:auto" });
+      filterScopeSel = select([["reference", host.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => { m.filterScope = v as BomFilterScope; m.rebuildRows(); syncPresetSelection(); refreshGrid(); }, { id: "kd-lft-filterscope", style: "width:156px" });
       groupCb = checkbox("Group symbols", m.groupingEnabled, (on) => { m.groupingEnabled = on; m.rebuildRows(); syncPresetSelection(); refreshGrid(); refreshPreview(); }, { id: "kd-lft-group", title: "Group symbols together based on common properties" });
       // m_bMenu: OnMenu's two checks, then RebuildRows and syncBomPresetSelection
       const menuBtn = bitmapButton("config", "", () => {
@@ -302,10 +324,10 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
       menuBtn.removeAttribute("title");
       KD().notebook(right, [
         { label: "Edit", build(page) {
-          const scopeSel = select(host.scopes.map((s, i) => [String(i), s] as [string, string]), String(host.scope), (v) => { if (host.onScope) host.onScope(Number(v)); refreshGrid(true); }, { id: "kd-lft-scope", style: "width:190px", disabled: host.scopes.length < 2 });
+          const scopeSel = select(host.scopes.map((s, i) => [String(i), s] as [string, string]), String(host.scope), (v) => { if (host.onScope) host.onScope(Number(v)); refreshGrid(true); }, { id: "kd-lft-scope", style: "width:180px", disabled: host.scopes.length < 2 });
           const vsep = () => h("span", { class: "kbmp-sep", style: "height:22px" });
-          page.append(h("div", { class: "kd-row", style: "margin-bottom:6px;flex-wrap:wrap;align-items:center" }, filterIn!, filterScopeSel!, vsep(), scopeSel, vsep(), groupCb!, vsep(), bitmapButton("small_refresh", "Refresh Grouping", () => refreshGrid(true), { id: "kd-lft-refresh" }), menuBtn));
-          gridHost = h("div", { id: "kd-lft-grid" }); page.append(gridHost); refreshGrid();
+          page.append(h("div", { class: "kd-row", style: "margin-bottom:6px;flex-wrap:nowrap;align-items:center" }, filterIn!, filterScopeSel!, vsep(), scopeSel, vsep(), groupCb!, vsep(), bitmapButton("small_refresh", "Refresh Grouping", () => refreshGrid(true), { id: "kd-lft-refresh" }), menuBtn));
+          gridHost = h("div", { id: "kd-lft-grid", tabindex: -1, style: "outline:none" }); page.append(gridHost); refreshGrid();
         } },
         { label: "Export", build(page) {
           const fi = (key: keyof BomFmt, id: string, width = 70) => { const i = textInput("", (v) => { (fmt as unknown as Record<string, string>)[key] = v.replace(/\\t/g, "\t"); fmtName = UNSAVED; fillFmtSel(); refreshPreview(); }, { id, style: `width:${width}px` }); fmtInputs[key] = i; return i; };
@@ -346,4 +368,7 @@ export function openLibFieldsTable<T>(host: LibTableHost<T>): void {
       void unsavedChangesBox("Save changes?").then((r) => { if (r === "cancel") return; if (r === "discard") { api.close(); return; } void transfer().then((ok) => { if (ok) api.close(); }); });
       return false;
     } });
+  // SetInitialFocus( m_grid ): the table takes the keyboard, not the view controls' first label cell
+  const ae = document.activeElement as HTMLElement | null; if (ae && api.body.contains(ae)) ae.blur();
+  gridHost.focus();
 }

@@ -329,7 +329,7 @@ export class SymbolEditor {
     if (lib.rows) return lib.rows;
     if (lib.kind === "project" && lib.doc) {
       const rows: Row[] = [];
-      for (const [name, s] of lib.doc.lib.symbols) { const root = M.rootOf(lib.doc.lib, s); rows.push({ name, desc: M.fieldValue(s, "Description"), parent: M.parentNameOf(s) || "", units: M.unitCount(root), power: M.isPower(s), unitNames: M.unitChoices(root) }); }
+      for (const [name, s] of lib.doc.lib.symbols) { const root = M.rootOf(lib.doc.lib, s); rows.push({ name, desc: M.fieldValue(s, "Description") || (root !== s ? M.fieldValue(root, "Description") : "") /* LIB_SYMBOL::getShownDescription: empty on a derived symbol shows the root's */, parent: M.parentNameOf(s) || "", units: M.unitCount(root), power: M.isPower(s), unitNames: M.unitChoices(root) }); }
       rows.sort((a, b) => M.numCompare(a.name, b.name));
       return (lib.rows = rows);
     }

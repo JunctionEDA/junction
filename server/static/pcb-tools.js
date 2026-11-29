@@ -1868,7 +1868,7 @@
     if (kind === "arc") {
       const m = K2(n2, "mid");
       const a = m ? arcFrom3([t.x1, t.y1], [num2(m[1]), num2(m[2])], [t.x2, t.y2]) : null;
-      if (a) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise };
+      if (a && m) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise, mx: num2(m[1]), my: num2(m[2]) };
     }
     return t;
   }
@@ -6359,6 +6359,101 @@
     }
     const out = [];
     for (const o of outers) out.push(o.holes.length ? joinHoles(o.pts, o.holes) : o.pts.slice());
+    return out;
+  }
+  function fractureKiCad(paths2) {
+    if (paths2.length < 2) return paths2;
+    const areas = paths2.map(area);
+    let pos = 0, neg = 0;
+    for (const a of areas) {
+      if (a > 0) pos += a;
+      else neg -= a;
+    }
+    const outerSign = pos >= neg ? 1 : -1;
+    const outers = [];
+    const holes = [];
+    paths2.forEach((p, i) => {
+      if (Math.sign(areas[i]) === outerSign) outers.push({ pts: p, holes: [], a: Math.abs(areas[i]), box: bbox(p) });
+      else holes.push(p);
+    });
+    if (!holes.length) return paths2;
+    const bySize = outers.slice().sort((a, b) => a.a - b.a);
+    const inside5 = (c, x, y) => x >= c.box[0] && x <= c.box[2] && y >= c.box[1] && y <= c.box[3] && pointInPoly2(c.pts, x, y);
+    for (const h of holes) {
+      const o = bySize.find((c) => inside5(c, h[0][0], h[0][1]) || inside5(c, (h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2));
+      if (o) o.holes.push(h);
+    }
+    const iu8 = (v) => Math.round(v * 1e6);
+    return outers.map((o) => o.holes.length ? fractureSingle([o.pts, ...o.holes].map((c) => c.map((q) => [iu8(q[0]), iu8(q[1])]))) : o.pts).map((c, i) => outers[i].holes.length ? c.map((q) => [q[0] / 1e6, q[1] / 1e6]) : c);
+  }
+  function rescaleInt(a, b, c) {
+    const n2 = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
+    return Number(n2 < 0n !== d < 0n ? (n2 - h) / d : (n2 + h) / d);
+  }
+  function fractureSingle(paths2) {
+    const matches2 = (e2, y) => (y >= e2.p1[1] || y >= e2.p2[1]) && (y <= e2.p1[1] || y <= e2.p2[1]);
+    const intersectX = (e2, y) => e2.p1[1] === e2.p2[1] ? Math.max(e2.p1[0], e2.p2[0]) : e2.p1[0] + rescaleInt(e2.p2[0] - e2.p1[0], y - e2.p1[1], e2.p2[1] - e2.p1[1]);
+    const edges = [];
+    const sorted = paths2.map((path, i) => {
+      let xMin = Infinity, yMin = Infinity, leftmost = -1;
+      path.forEach((q, j) => {
+        if (q[0] < xMin) {
+          xMin = q[0];
+          leftmost = j;
+        }
+        if (q[1] < yMin) yMin = q[1];
+      });
+      return { index: i, leftmost, x: xMin, y: yMin, bridge: 0 };
+    });
+    const rest = sorted.slice(1).sort((a, b) => a.x === b.x ? a.y - b.y : a.x - b.x);
+    const order = [sorted[0], ...rest];
+    let edgeIndex = 0;
+    order.forEach((info, k) => {
+      const pts = paths2[info.index];
+      const provoking = edgeIndex;
+      for (let i = 0; i < pts.length - 1; i++) {
+        edges.push({ p1: pts[i], p2: pts[i + 1], next: edgeIndex + 1 });
+        edgeIndex++;
+      }
+      edges.push({ p1: pts[pts.length - 1], p2: pts[0], next: provoking });
+      edgeIndex++;
+      if (k > 0) {
+        info.index = provoking;
+        info.bridge = edgeIndex;
+        edgeIndex += 3;
+        while (edges.length < edgeIndex) edges.push({ p1: [0, 0], p2: [0, 0], next: 0 });
+      }
+    });
+    for (const info of rest) {
+      const provokingIndex = info.index, ei = info.index + info.leftmost, bridgeIndex = info.bridge;
+      const edge = edges[ei];
+      const x = edge.p1[0], y = edge.p1[1];
+      let minDist = Number.MAX_SAFE_INTEGER, xNearest = 0, nearest = -1;
+      for (let i = 0; i < provokingIndex; ++i) {
+        const c = edges[i];
+        if (!matches2(c, y)) continue;
+        const xi = intersectX(c, y), dist6 = x - xi;
+        if (dist6 >= 0 && dist6 < minDist) {
+          minDist = dist6;
+          xNearest = xi;
+          nearest = i;
+        }
+      }
+      if (nearest < 0) return paths2[0];
+      const en = edges[nearest];
+      edges[bridgeIndex] = { p1: [xNearest, y], p2: edge.p1, next: ei };
+      edges[bridgeIndex + 1] = { p1: edge.p1, p2: [xNearest, y], next: bridgeIndex + 2 };
+      edges[bridgeIndex + 2] = { p1: [xNearest, y], p2: en.p2, next: en.next };
+      en.p2 = [xNearest, y];
+      en.next = bridgeIndex;
+      let last = edge;
+      while (last.next !== ei) last = edges[last.next];
+      last.next = bridgeIndex + 1;
+    }
+    const out = [];
+    let e = edges[0];
+    for (; e.next !== 0; e = edges[e.next]) out.push(e.p1);
+    out.push(e.p1);
     return out;
   }
   function bbox(p) {
@@ -19828,6 +19923,7 @@
       return [x + rx, y + ry];
     });
   }
+  var strokeTextOf = /* @__PURE__ */ new WeakMap();
   function textPrims(g, out, knock, log) {
     const at = out.length;
     textPrimsOf(g, out, knock, log);
@@ -19919,6 +20015,7 @@
         segs2.push({ k: "seg", x1: p[0], y1: p[1], x2: q[0], y2: q[1], w: pen, clear });
       }
     }
+    for (const p of segs2) strokeTextOf.set(p, g);
     if (g.knockout && ends.length) knock.push({ k: "region", pts: knockoutBox(ends, x0, y0, N(g.rot), margin + pen / 2) });
     for (const p of segs2) dst.push(p);
   }
@@ -19975,13 +20072,13 @@
       if (!g.noStroke || grow4 > 0) polyline(pts, !!g.close, g.noStroke ? 2 * grow4 : w, g, out);
     } else if (g.t === "text") textPrims(g, out, knock, log);
   }
-  function maskMargin(pad2, m, shape2) {
+  function padMaskMargin(pad2, m, shape2) {
     if (![...pad2.layers].some(isCopper)) return 0;
     let v = pad2.maskMargin ?? pad2.fp.maskMargin ?? m.settings.maskExpansion;
     if (v < 0) v = Math.max(v, -Math.min(shape2.w, shape2.h) / 2);
     return v;
   }
-  function pasteMargin(pad2, m, shape2) {
+  function padPasteMargin(pad2, m, shape2) {
     if (![...pad2.layers].some(isCopper)) return [0, 0];
     const abs = pad2.pasteMargin ?? pad2.fp.pasteMargin ?? m.settings.pasteClearance;
     const ratio = pad2.pasteRatio ?? pad2.fp.pasteRatio ?? m.settings.pasteRatio;
@@ -20099,8 +20196,8 @@
     const shape2 = padShapeOn(pad2, layer, m.copper);
     const onMask = /\.Mask$/.test(layer), onPaste = /\.Paste$/.test(layer);
     let mx = 0, my = 0;
-    if (onMask) mx = my = maskMargin(pad2, m, shape2);
-    if (onPaste) [mx, my] = pasteMargin(pad2, m, shape2);
+    if (onMask) mx = my = padMaskMargin(pad2, m, shape2);
+    if (onPaste) [mx, my] = padPasteMargin(pad2, m, shape2);
     const same5 = Math.abs(mx - my) < 1e-9;
     const w = shape2.w + 2 * mx + adj, h = shape2.h + 2 * my + adj;
     if (shape2.shape !== "custom" && (w <= 0 || h <= 0)) return;
@@ -31297,6 +31394,10 @@ ${xref}
   libtess.mesh.makeEdgePair_ = function(eNext) {
     var e = new libtess.GluHalfEdge();
     var eSym = new libtess.GluHalfEdge();
+    eSym.second = true;
+    if (eNext.second) {
+      eNext = eNext.sym;
+    }
     var ePrev = eNext.sym.next;
     eSym.next = ePrev;
     ePrev.sym.next = e;
@@ -31344,6 +31445,9 @@ ${xref}
     } while (e !== eOrig);
   };
   libtess.mesh.killEdge_ = function(eDel) {
+    if (eDel.second) {
+      eDel = eDel.sym;
+    }
     var eNext = eDel.next;
     var ePrev = eDel.sym.next;
     eNext.sym.next = ePrev;
@@ -32643,6 +32747,7 @@ ${xref}
   };
   libtess.GluHalfEdge = function(opt_nextEdge) {
     this.next = opt_nextEdge || this;
+    this.second = false;
     this.sym = null;
     this.oNext = null;
     this.lNext = null;
@@ -32682,6 +32787,7 @@ ${xref}
     this.eHeadSym = new libtess.GluHalfEdge();
     this.eHead.sym = this.eHeadSym;
     this.eHeadSym.sym = this.eHead;
+    this.eHeadSym.second = true;
   };
   libtess.GluMesh.prototype.checkMesh = function() {
     if (!libtess.DEBUG) {
@@ -33338,6 +33444,7 @@ ${xref}
   // web/domains/pcb/fab/vrml.ts
   var ART_OFFSET = 0.025;
   var PLATE_OFFSET = 5e-3;
+  var BOARD_MAX_ERROR_MM = 5e-3;
   var ERR_APPROX_MAX_MM = 5e-3;
   var IU_PER_MM = 1e6;
   var MM_PER_IU = 1 / IU_PER_MM;
@@ -34658,6 +34765,429 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
     const cosinus = a === 45 || a === 315 ? Math.SQRT1_2 : a === 135 || a === 225 ? -Math.SQRT1_2 : Math.cos(rad3);
     return [y * sinus + x * cosinus, y * cosinus - x * sinus];
   }
+  function vectorAngle(x, y) {
+    if (x === 0 && y === 0) return 0;
+    if (y === 0) return x >= 0 ? 0 : -180;
+    if (x === 0) return y >= 0 ? 90 : -90;
+    if (x === y) return x >= 0 ? 45 : -180 + 45;
+    if (x === -y) return x >= 0 ? -45 : 180 - 45;
+    return Math.atan2(y, x) * 180 / Math.PI;
+  }
+  var kiRound2 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  var rotateIU = (x, y, deg3) => {
+    const r = rotatePoint(x, y, deg3);
+    return [kiRound2(r[0]), kiRound2(r[1])];
+  };
+  function ovalInsideIU(sx, sy, ex, ey, width, error, minSegCount = 0) {
+    const radius = trunc(width / 2);
+    let numSegs = Math.max(minSegCount, getArcToSegmentCount(radius, error, 360));
+    numSegs = trunc((numSegs + 7) / 8) * 8;
+    const delta = 360 / numSegs;
+    let px = ex - sx, py = ey - sy, ox = sx, oy = sy;
+    if (px < 0) {
+      px = sx - ex;
+      py = sy - ey;
+      ox = ex;
+      oy = ey;
+    }
+    const deltaAngle = vectorAngle(px, py);
+    const segLen = Math.round(Math.hypot(px, py));
+    const poly = [[segLen, radius]];
+    for (let a = delta / 2; a < 180; a += delta) {
+      const c = rotateIU(0, radius, a);
+      poly.push([c[0] + segLen, c[1]]);
+    }
+    poly.push([segLen, -radius], [0, -radius]);
+    for (let a = delta / 2; a < 180; a += delta) poly.push(rotateIU(0, -radius, a));
+    poly.push([0, radius]);
+    return poly.map((q) => {
+      const r = rotateIU(q[0], q[1], -deltaAngle);
+      return [r[0] + ox, r[1] + oy];
+    });
+  }
+  var eNorm = (deg3) => {
+    let a = deg3;
+    if (Math.abs(a) >= 720) a = a % 360 + Math.sign(a) * 360;
+    while (a < -0) a += 360;
+    while (a >= 360) a -= 360;
+    return a;
+  };
+  var DEG_TO_RAD = Math.PI / 180;
+  function eSin(deg3) {
+    const t = eNorm(deg3);
+    if (t === 0 || t === 180) return 0;
+    if (t === 45 || t === 135) return Math.SQRT1_2;
+    if (t === 225 || t === 315) return -Math.SQRT1_2;
+    if (t === 90) return 1;
+    if (t === 270) return -1;
+    return Math.sin(deg3 * DEG_TO_RAD);
+  }
+  function eCos(deg3) {
+    const t = eNorm(deg3);
+    if (t === 0) return 1;
+    if (t === 180) return -1;
+    if (t === 90 || t === 270) return 0;
+    if (t === 45 || t === 315) return Math.SQRT1_2;
+    if (t === 135 || t === 225) return -Math.SQRT1_2;
+    return Math.cos(deg3 * DEG_TO_RAD);
+  }
+  var radToDeg = (r) => r / DEG_TO_RAD;
+  function rescale64(a, b, c) {
+    const n2 = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
+    return Number(n2 < 0n !== d < 0n ? (n2 - h) / d : (n2 + h) / d);
+  }
+  function resizeIU(x, y, len3) {
+    len3 = trunc(len3);
+    if (x === 0 && y === 0) return [0, 0];
+    let nx, ny;
+    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len3) * Math.SQRT1_2;
+    else {
+      const xs = x * x, ys = y * y, ls = xs + ys, ns = len3 * len3;
+      nx = Math.sqrt(rescale64(ns, xs, ls));
+      ny = Math.sqrt(rescale64(ns, ys, ls));
+    }
+    const s = Math.sign(len3);
+    return [(x < 0 ? -kiRound2(nx) : kiRound2(nx)) * s, (y < 0 ? -kiRound2(ny) : kiRound2(ny)) * s];
+  }
+  function reflectIU(a, b, p) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy, t = dx * (p[0] - a[0]) + dy * (p[1] - a[1]);
+    if (!l2) return [p[0], p[1]];
+    const cx = a[0] + rescale64(t, dx, l2), cy = a[1] + rescale64(t, dy, l2);
+    return [2 * cx - p[0], 2 * cy - p[1]];
+  }
+  function circleToEndSegmentDeltaRadius(aRadius, aSegCount) {
+    if (aSegCount <= 2) aSegCount = 3;
+    const alpha = Math.PI / aSegCount;
+    return kiRound2(Math.abs(aRadius * (1 - 1 / Math.cos(alpha))));
+  }
+  function circleInsideIU(cx, cy, radius, error, minSegCount = 0) {
+    let numSegs = Math.max(minSegCount, getArcToSegmentCount(radius, error, 360));
+    numSegs = trunc((numSegs + 7) / 8) * 8;
+    const delta = 360 / numSegs;
+    const out = [];
+    for (let a = delta / 2; a < 360; a += delta) {
+      const c2 = rotateIU(radius, 0, a);
+      out.push([c2[0] + cx, c2[1] + cy]);
+    }
+    const c = rotateIU(radius, 0, delta / 2);
+    out.push([c[0] + cx, c[1] + cy]);
+    return out;
+  }
+  function cornerListInsideIU(corners2, aInflate, aError) {
+    const out = [];
+    let incoming = [corners2[0].x - corners2[corners2.length - 1].x, corners2[0].y - corners2[corners2.length - 1].y];
+    for (let n2 = 0, count = corners2.length; n2 < count; n2++) {
+      const cur = corners2[n2], next = corners2[(n2 + 1) % count];
+      const outgoing = [next.x - cur.x, next.y - cur.y];
+      if (!(aInflate || cur.r)) out.push([cur.x, cur.y]);
+      else {
+        let corner = [cur.x, cur.y];
+        let radius = cur.r;
+        let endAngle, tanAngle2;
+        if (incoming[0] === 0 && outgoing[1] === 0 || incoming[1] === 0 && outgoing[0] === 0) {
+          endAngle = 90;
+          tanAngle2 = 1;
+        } else {
+          const cosNum = incoming[0] * outgoing[0] + incoming[1] * outgoing[1];
+          const cosDen = Math.round(Math.hypot(incoming[0], incoming[1])) * Math.round(Math.hypot(outgoing[0], outgoing[1]));
+          const angle = Math.acos(cosNum / cosDen);
+          tanAngle2 = Math.tan((Math.PI - angle) / 2);
+          endAngle = radToDeg(angle);
+        }
+        if (aInflate && tanAngle2) {
+          radius += aInflate;
+          const a = resizeIU(incoming[0], incoming[1], aInflate / tanAngle2), b = resizeIU(-incoming[1], incoming[0], -aInflate);
+          corner = [corner[0] + a[0] + b[0], corner[1] + a[1] + b[1]];
+        }
+        const numSegs = Math.max(16, getArcToSegmentCount(radius, aError, 360));
+        const angDelta = 360 / numSegs;
+        let lastSeg = endAngle;
+        if (lastSeg > 0) {
+          while (lastSeg > angDelta) lastSeg -= angDelta;
+        } else {
+          while (lastSeg < -angDelta) lastSeg += angDelta;
+        }
+        let angPos = lastSeg === 0 ? angDelta : (angDelta + lastSeg) / 2;
+        const arcTransitionDistance = tanAngle2 > 0 ? radius / tanAngle2 : 0;
+        const t = resizeIU(incoming[0], incoming[1], arcTransitionDistance);
+        const arcStart = [corner[0] - t[0], corner[1] - t[1]];
+        const pr = resizeIU(-incoming[1], incoming[0], radius);
+        const arcCenter4 = [arcStart[0] + pr[0], arcStart[1] + pr[1]];
+        const arcEnd2 = reflectIU(corner, arcCenter4, arcStart);
+        const ox = arcStart[0] - arcCenter4[0], oy = arcStart[1] - arcCenter4[1];
+        out.push(arcStart);
+        for (; angPos < endAngle; angPos += angDelta) {
+          const p = rotateIU(ox, oy, -angPos);
+          out.push([p[0] + arcCenter4[0], p[1] + arcCenter4[1]]);
+        }
+        out.push(arcEnd2);
+      }
+      incoming = outgoing;
+    }
+    return out;
+  }
+  var placeIU = (pts, deg3, x, y) => pts.map((p) => {
+    const q = deg3 ? rotateIU(p[0], p[1], deg3) : p;
+    return [q[0] + x, q[1] + y];
+  });
+  function trapezoidInsideIU(x, y, sw, sh, deg3, aDeltaX, aDeltaY, aInflate, aError) {
+    const sx = trunc(sw / 2), sy = trunc(sh / 2);
+    let corners2 = [
+      { x: -sx + aDeltaY, y: -sy - aDeltaX, r: 0 },
+      { x: sx - aDeltaY, y: -sy + aDeltaX, r: 0 },
+      { x: sx + aDeltaY, y: sy - aDeltaX, r: 0 },
+      { x: -sx - aDeltaY, y: sy + aDeltaX, r: 0 }
+    ];
+    if (Math.abs(aDeltaY) === Math.abs(sx) || Math.abs(aDeltaX) === Math.abs(sy)) corners2 = removeDuplicateCorners(corners2);
+    return placeIU(cornerListInsideIU(corners2, aInflate, aError), deg3, x, y);
+  }
+  function removeDuplicateCorners(c) {
+    const out = c.slice();
+    let prev = [out[0].x, out[0].y];
+    for (let pos = out.length - 1; pos >= 0; pos--) {
+      if (out[pos].x === prev[0] && out[pos].y === prev[1]) out.splice(pos, 1);
+      else prev = [out[pos].x, out[pos].y];
+    }
+    return out;
+  }
+  var CHAMFER_BIT = { top_left: 1, top_right: 2, bottom_left: 4, bottom_right: 8 };
+  function roundChamferedRectInsideIU(x, y, sw, sh, deg3, radius, chamferRatio, chamferCorners, aInflate, aError) {
+    const sx = trunc(sw / 2), sy = trunc(sh / 2);
+    let corners2 = [{ x: -sx, y: -sy, r: radius }, { x: sx, y: -sy, r: radius }, { x: sx, y: sy, r: radius }, { x: -sx, y: sy, r: radius }];
+    if (chamferCorners) {
+      let chamferCnt = 0;
+      for (let b = chamferCorners; b; b >>= 1) chamferCnt += b & 1;
+      const shorterSide = Math.min(sw, sh);
+      const chamfer = Math.max(0, kiRound2(chamferRatio * shorterSide));
+      const chamId = [1, 2, 8, 4];
+      const sign = [0, 1, -1, 0, 0, -1, 1, 0];
+      for (let cc = 0, pos = 0; cc < 4; cc++, pos++) {
+        if (!(chamferCorners & chamId[cc])) continue;
+        corners2[pos].r = 0;
+        if (chamfer === 0) continue;
+        corners2.splice(pos + 1, 0, { ...corners2[pos] });
+        corners2[pos].x += sign[2 * cc & 7] * chamfer;
+        corners2[pos].y += sign[2 * cc - 2 & 7] * chamfer;
+        corners2[pos + 1].x += sign[2 * cc + 1 & 7] * chamfer;
+        corners2[pos + 1].y += sign[2 * cc - 1 & 7] * chamfer;
+        pos++;
+      }
+      if (chamferCnt > 1 && 2 * chamfer >= shorterSide) corners2 = removeDuplicateCorners(corners2);
+    }
+    return placeIU(cornerListInsideIU(corners2, aInflate, aError), deg3, x, y);
+  }
+  function chordParams(s, m, e) {
+    const dx = e[0] - s[0], dy = e[1] - s[1];
+    const chordLen = Math.sqrt(dx * dx + dy * dy);
+    if (chordLen <= 0) return null;
+    const mx = m[0] - s[0], my = m[1] - s[1];
+    const cross4 = mx * dy - my * dx;
+    if (cross4 === 0) return null;
+    const sagitta = Math.abs(cross4) / chordLen;
+    if (sagitta <= 0) return null;
+    const halfChord = chordLen / 2;
+    const radius = (halfChord * halfChord + sagitta * sagitta) / (2 * sagitta);
+    if (radius <= 0) return null;
+    const ux = dx / chordLen, uy = dy / chordLen;
+    let nx = -uy, ny = ux;
+    if (cross4 < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    return { halfChord, ux, uy, nx, ny, sagitta, radius, centerOffset: radius - sagitta, midx: (s[0] + e[0]) * 0.5, midy: (s[1] + e[1]) * 0.5 };
+  }
+  var chordStartAngle = (p) => {
+    const sh = p.halfChord / p.radius, ch = p.centerOffset / p.radius;
+    return vectorAngle(-sh * p.ux - ch * p.nx, -sh * p.uy - ch * p.ny);
+  };
+  var chordEndAngle = (p) => {
+    const sh = p.halfChord / p.radius, ch = p.centerOffset / p.radius;
+    return vectorAngle(sh * p.ux - ch * p.nx, sh * p.uy - ch * p.ny);
+  };
+  function chordArcAngle(p) {
+    const ratio = Math.min(1, Math.max(0, p.halfChord / p.radius));
+    const base2 = 2 * Math.asin(ratio);
+    return p.sagitta > p.radius ? 2 * Math.PI - base2 : base2;
+  }
+  function arcThroughToPolyline(out, s, m, e, aAccuracy, inside5, aRadialOffset) {
+    const params = chordParams(s, m, e);
+    if (!params) {
+      out.push(s);
+      if (e[0] !== s[0] || e[1] !== s[1]) out.push(e);
+      return;
+    }
+    const arcAngle = chordArcAngle(params);
+    if (arcAngle <= 0) {
+      out.push(s, e);
+      return;
+    }
+    const at = (alpha, r) => {
+      const u = r * Math.sin(alpha), n3 = params.centerOffset - r * Math.cos(alpha);
+      out.push([kiRound2(params.midx + params.ux * u + params.nx * n3), kiRound2(params.midy + params.uy * u + params.ny * n3)]);
+    };
+    const effectiveRadius = params.radius + aRadialOffset;
+    let n2 = 2;
+    const radiusForSeg = kiRound2(Math.abs(effectiveRadius));
+    if (radiusForSeg >= aAccuracy) n2 = getArcToSegmentCount(radiusForSeg, aAccuracy, radToDeg(arcAngle)) + 1;
+    const half2 = arcAngle / 2, delta = arcAngle / n2;
+    if (inside5) {
+      for (let i = 0; i <= n2; ++i) at(-half2 + delta * i, effectiveRadius);
+      return;
+    }
+    const seg360 = Math.abs(kiRound2(n2 * 360 / radToDeg(arcAngle)));
+    if (seg360 <= 0) {
+      for (let i = 0; i <= n2; ++i) at(-half2 + delta * i, effectiveRadius);
+      return;
+    }
+    const errorRadius = effectiveRadius + circleToEndSegmentDeltaRadius(radiusForSeg, seg360);
+    at(-half2, effectiveRadius);
+    for (let i = 0; i < n2; ++i) at(-half2 + delta * (i + 0.5), errorRadius);
+    at(half2, effectiveRadius);
+  }
+  function arcAboutToPolylineInside(out, c, aRadius, aStartDeg, aArcDeg, aAccuracy) {
+    let n2 = 2;
+    if (aRadius >= aAccuracy) n2 = getArcToSegmentCount(aRadius, aAccuracy, aArcDeg) + 1;
+    const delta = aArcDeg / n2;
+    let rot3 = aStartDeg;
+    for (let i = 0; i <= n2; i++, rot3 += delta) out.push([kiRound2(c[0] + aRadius * eCos(rot3)), kiRound2(c[1] + aRadius * eSin(rot3))]);
+  }
+  function arcInsideIU(s, m, e, aWidth, aError) {
+    const abx = e[0] - s[0], aby = e[1] - s[1], apx = m[0] - s[0], apy = m[1] - s[1];
+    const f5 = abx * abx + aby * aby, dot2 = apx * abx + apy * aby;
+    const d22 = dot2 <= 0 || !f5 ? apx * apx + apy * apy : dot2 >= f5 ? (m[0] - e[0]) ** 2 + (m[1] - e[1]) ** 2 : (abx * apy - aby * apx) ** 2 / f5;
+    const distanceToMid = trunc(Math.sqrt(kiRound2(d22)));
+    if (distanceToMid <= 1) return ovalInsideIU(s[0], s[1], e[0], e[1], aWidth + distanceToMid, aError);
+    const cross4 = apx * aby - apy * abx;
+    let p0 = s, p1 = e;
+    if (cross4 < 0) {
+      p0 = e;
+      p1 = s;
+    }
+    const params = chordParams(p0, m, p1);
+    if (!params) return ovalInsideIU(s[0], s[1], e[0], e[1], aWidth, aError);
+    const startAngle = chordStartAngle(params), endAngle = chordEndAngle(params);
+    const radialOffset = trunc(aWidth / 2);
+    const innerRadius = params.radius - radialOffset;
+    const out = [];
+    arcAboutToPolylineInside(out, p0, radialOffset, startAngle - 180, 180, aError);
+    arcThroughToPolyline(out, p0, m, p1, aError, true, radialOffset);
+    arcAboutToPolylineInside(out, p1, radialOffset, endAngle, 180, aError);
+    if (innerRadius > 0) arcThroughToPolyline(out, p1, m, p0, aError, false, -radialOffset);
+    return out;
+  }
+  function padInsideIU(pad2, layer, m, aError) {
+    const shape2 = padShapeOn(pad2, layer, m.copper);
+    if (shape2.shape === "custom") return null;
+    let cx = 0, cy = 0;
+    if (/\.Mask$/.test(layer)) cx = cy = toIU3(padMaskMargin(pad2, m, shape2));
+    else if (/\.Paste$/.test(layer)) {
+      const pm = padPasteMargin(pad2, m, shape2);
+      cx = toIU3(pm[0]);
+      cy = toIU3(pm[1]);
+    }
+    let sw = toIU3(shape2.w), sh = toIU3(shape2.h), clearance = cx;
+    if (cx < 0 || cx !== cy) {
+      sw += 2 * cx;
+      sh += 2 * cy;
+      clearance = 0;
+      if (sw <= 0 || sh <= 0) return [];
+    }
+    const dx = trunc(sw / 2), dy = trunc(sh / 2);
+    const off = rotateIU(toIU3(shape2.offset[0]), toIU3(shape2.offset[1]), pad2.rot);
+    const px = toIU3(pad2.x) + off[0], py = toIU3(pad2.y) + off[1];
+    const minSeg = 16;
+    switch (shape2.shape) {
+      case "circle":
+      case "oval":
+        if (dx === dy || shape2.shape === "circle") return circleInsideIU(px, py, dx + clearance, aError, minSeg);
+        {
+          const half2 = Math.min(dx, dy);
+          const d = rotateIU(dx - half2, dy - half2, pad2.rot);
+          return ovalInsideIU(px - d[0], py - d[1], px + d[0], py + d[1], (half2 + clearance) * 2, aError, minSeg);
+        }
+      case "trapezoid":
+      case "rect": {
+        const ddx = shape2.shape === "trapezoid" ? trunc(toIU3(shape2.delta[0]) / 2) : 0, ddy = shape2.shape === "trapezoid" ? trunc(toIU3(shape2.delta[1]) / 2) : 0;
+        return trapezoidInsideIU(px, py, sw, sh, pad2.rot, ddx, ddy, clearance, aError);
+      }
+      case "roundrect":
+      case "chamfer": {
+        const chamfer = shape2.shape === "chamfer";
+        const radius = kiRound2(Math.min(sw, sh) * shape2.rratio);
+        let bits2 = 0;
+        if (chamfer) for (const c of shape2.chamfers) bits2 |= CHAMFER_BIT[c] || 0;
+        return roundChamferedRectInsideIU(px, py, sw, sh, pad2.rot, radius, chamfer ? shape2.chamferRatio : 0, bits2, clearance, aError);
+      }
+    }
+    return null;
+  }
+  function strokeTextIU(g) {
+    const S3 = (v2) => typeof v2 === "string" ? v2 : "", N2 = (v2, d = 0) => typeof v2 === "number" ? v2 : d;
+    const text3 = S3(g.raw) || S3(g.text);
+    if (!text3 || /[\n\t]|[~_^]\{/.test(text3)) return null;
+    const C3 = globalThis.KiCadCanvas;
+    if (!C3 || !C3.strokeGlyph) return null;
+    const glyphOf = (cp) => C3.strokeGlyph(cp) || C3.strokeGlyph(63);
+    const sizeY = toIU3(N2(g.size, 1)), sizeX = N2(g.sizeX) > 0 ? toIU3(N2(g.sizeX)) : sizeY;
+    const strokeWidth = toIU3(N2(g.w));
+    const italic = !!g.italic, mirror = !!g.mirror, angle = N2(g.rot);
+    const tilt = italic ? 1 / 8 : 0;
+    const posX = toIU3(N2(g.x)), posY = toIU3(N2(g.y));
+    const space = glyphOf(32);
+    if (!space) return null;
+    const cps = Array.from(text3, (ch) => ch.codePointAt(0));
+    let width = 0;
+    for (const cp of cps) {
+      if (cp === 32) {
+        width += kiRound2(sizeX * space.adv);
+        continue;
+      }
+      const gl = glyphOf(cp);
+      if (!gl) return null;
+      width += kiRound2(gl.adv * sizeX);
+    }
+    const height = trunc(sizeY * 1.17);
+    let offX = 0, offY = 0;
+    offY += sizeY;
+    offX = trunc(offX + strokeWidth / 1.52);
+    offY = trunc(offY - strokeWidth * 0.052);
+    const v = S3(g.v) || "middle", h = S3(g.h) || "center";
+    if (v === "middle" || v === "center") offY -= trunc(height / 2);
+    else if (v === "bottom") offY -= height;
+    let lineX3 = offX;
+    if (h === "center") lineX3 = trunc(-width / 2);
+    else if (h === "right") lineX3 = -(width + offX);
+    let curX = posX + lineX3;
+    const curY = posY + offY;
+    const out = [];
+    for (const cp of cps) {
+      if (cp === 32) {
+        curX += kiRound2(sizeX * space.adv);
+        continue;
+      }
+      const gl = glyphOf(cp);
+      for (const st2 of gl.strokes) {
+        const pts = [];
+        for (let i = 0; i + 1 < st2.length; i += 2) {
+          let x = st2[i] * sizeX, y = st2[i + 1] * sizeY;
+          if (tilt !== 0) x -= y * tilt;
+          x += curX;
+          y += curY;
+          if (mirror) x = posX - (x - posX);
+          if (angle !== 0) {
+            const r = rotatePoint(x - posX, y - posY, angle);
+            x = r[0] + posX;
+            y = r[1] + posY;
+          }
+          pts.push([trunc(x), trunc(y)]);
+        }
+        for (let i = 1; i < pts.length; i++) out.push([pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]]);
+      }
+      curX += kiRound2(gl.adv * sizeX);
+    }
+    return out;
+  }
   var buildQuat = (x, y, z2, a) => {
     const s = Math.sin(a / 2);
     return [x * s, y * s, z2 * s, Math.cos(a / 2)];
@@ -34727,6 +35257,15 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
     };
     const opt = { plotReference: true, plotValue: true, subtractMaskFromSilk: false };
     const log = new PlotLog();
+    const trackSet = new Set(m.tracks), padSet = new Set(m.footprints.flatMap((fp) => fp.pads));
+    const maxErrIU = mmToIU(BOARD_MAX_ERROR_MM);
+    const mm7 = (pts) => pts.map((q) => [q[0] * MM_PER_IU, q[1] * MM_PER_IU]);
+    const strokeIU = (v) => {
+      const n2 = v * IU_PER_MM, r = Math.round(n2);
+      return Math.abs(n2 - r) < 1e-4 ? r : trunc(n2);
+    };
+    const fractureSimplified = (polys) => fractureKiCad(union2(polys));
+    const asOutline = (pts) => area(pts) < 0 ? pts.slice().reverse() : pts;
     const layerPolys = (layer) => {
       let have = [];
       let add5 = [];
@@ -34736,19 +35275,54 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
           add5 = [];
         }
       };
-      for (const p of plotLayer(m, layer, opt, log)) {
-        const polys = primPolys(p);
+      const prims = plotLayer(m, layer, opt, log);
+      const textSegs = /* @__PURE__ */ new Map();
+      for (const p of prims) {
+        const g = p.k === "seg" && !p.clear ? strokeTextOf.get(p) : void 0;
+        if (g && p.k === "seg") {
+          const l = textSegs.get(g);
+          if (l) l.push(p);
+          else textSegs.set(g, [p]);
+        }
+      }
+      const padsDone = /* @__PURE__ */ new Set(), textsDone = /* @__PURE__ */ new Set();
+      for (const p of prims) {
+        const src = p.meta ? p.meta.src : void 0;
+        const g = p.k === "seg" && !p.clear ? strokeTextOf.get(p) : void 0;
+        let polys;
+        if (g) {
+          if (textsDone.has(g)) continue;
+          textsDone.add(g);
+          const pen = toIU3(textSegs.get(g)[0].w);
+          const segs2 = strokeTextIU(g) || textSegs.get(g).map((q) => [strokeIU(q.x1), strokeIU(q.y1), strokeIU(q.x2), strokeIU(q.y2)]);
+          add5.push(...union2(segs2.map((q) => asOutline(mm7(ovalInsideIU(q[0], q[1], q[2], q[3], pen, maxErrIU))))));
+          continue;
+        }
+        if (src && padSet.has(src)) {
+          if (padsDone.has(src)) continue;
+          const own = padInsideIU(src, layer, m, maxErrIU);
+          if (own) padsDone.add(src);
+          polys = own ? own.length ? [mm7(own)] : [] : primPolys(p);
+        } else if (p.k === "seg" && p.w > 0 && src && trackSet.has(src)) {
+          polys = [mm7(ovalInsideIU(toIU3(p.x1), toIU3(p.y1), toIU3(p.x2), toIU3(p.y2), toIU3(p.w), maxErrIU))];
+        } else if (p.k === "arc" && p.w > 0 && src && trackSet.has(src) && src.arc) {
+          const t = src, a = t.arc;
+          polys = [mm7(arcInsideIU([toIU3(t.x1), toIU3(t.y1)], [toIU3(a.mx), toIU3(a.my)], [toIU3(t.x2), toIU3(t.y2)], toIU3(p.w), maxErrIU))];
+        } else if (p.k === "seg" && p.w > 0) {
+          polys = [mm7(ovalInsideIU(strokeIU(p.x1), strokeIU(p.y1), strokeIU(p.x2), strokeIU(p.y2), toIU3(p.w), maxErrIU))];
+        } else polys = primPolys(p);
         if (!polys.length) continue;
         if (p.clear) {
           flush();
           have = subtract(have, union2(polys));
-        } else add5.push(...polys);
+        } else add5.push(...polys.map(asOutline));
       }
+      if (!have.length) return add5;
       flush();
       return have;
     };
-    polygonSet(topMask, fracture(subtract(outlineSet, layerPolys("F.Mask"))));
-    polygonSet(botMask, fracture(subtract(outlineSet, layerPolys("B.Mask"))));
+    polygonSet(topMask, fractureSimplified(subtract(outlineSet, layerPolys("F.Mask"))));
+    polygonSet(botMask, fractureSimplified(subtract(outlineSet, layerPolys("B.Mask"))));
     for (const v of m.vias) {
       if (v.layers[0] !== "F.Cu" && v.layers[v.layers.length - 1] !== "B.Cu") continue;
       const drillIU = toIU3(v.drill);
@@ -34767,7 +35341,7 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
       plated.ResetArcParams();
     }
     const std = [["F.Cu", topCu], ["B.Cu", botCu], ["F.SilkS", topSilk], ["B.SilkS", botSilk], ["F.Paste", topPaste], ["B.Paste", botPaste]];
-    for (const [layer, vl] of std) polygonSet(vl, fracture(intersect2(layerPolys(layer), outlineSet)));
+    for (const [layer, vl] of std) polygonSet(vl, fractureSimplified(intersect2(layerPolys(layer), outlineSet)));
     const padHole2 = (pad2) => {
       if (!pad2.drill) return;
       const holeDrillW = toIU3(pad2.drill.w) * bscale / 2, holeDrillH = toIU3(pad2.drill.h) * bscale / 2;
@@ -51986,12 +52560,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     snapManifoldDistance: () => snapManifoldDistance,
     squaredDistanceTo: () => squaredDistanceTo
   });
-  var kiRound2 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
+  var kiRound3 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
   var sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
   var eq2 = (a, b) => a[0] === b[0] && a[1] === b[1];
   var dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function snapArc(p0, mid, p1) {
-    const a = makeArc(p0, mid, p1), c = [kiRound2(a.c[0]), kiRound2(a.c[1])];
+    const a = makeArc(p0, mid, p1), c = [kiRound3(a.c[0]), kiRound3(a.c[1])];
     return { t: "arc", p0, mid, p1, c, r: dist3(p0, c) };
   }
   function snapEllipse(c, major, minor, rotDeg, startDeg, endDeg) {
@@ -52014,20 +52588,20 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const t = d[0] * (p[0] - a[0]) + d[1] * (p[1] - a[1]);
     if (t < 0) return a;
     if (t > l2) return b;
-    return [a[0] + kiRound2(t * d[0] / l2), a[1] + kiRound2(t * d[1] / l2)];
+    return [a[0] + kiRound3(t * d[0] / l2), a[1] + kiRound3(t * d[1] / l2)];
   }
   function halfNearest(h, p) {
     const d = sub2(h.b, h.a), l2 = d[0] * d[0] + d[1] * d[1];
     if (!l2) return h.a;
     const t = d[0] * (p[0] - h.a[0]) + d[1] * (p[1] - h.a[1]);
     if (t < 0) return h.a;
-    return [h.a[0] + kiRound2(t * d[0] / l2), h.a[1] + kiRound2(t * d[1] / l2)];
+    return [h.a[0] + kiRound3(t * d[0] / l2), h.a[1] + kiRound3(t * d[1] / l2)];
   }
   function circleNearest(c, r, p) {
     let v = sub2(p, c);
     if (!v[0] && !v[1]) v = [1, 0];
     const l = Math.hypot(v[0], v[1]);
-    return [c[0] + kiRound2(v[0] * r / l), c[1] + kiRound2(v[1] * r / l)];
+    return [c[0] + kiRound3(v[0] * r / l), c[1] + kiRound3(v[1] * r / l)];
   }
   function arcNearestPoint(a, p) {
     const n2 = circleNearest([a.c[0], a.c[1]], a.r, p);
@@ -52039,7 +52613,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   function arcCollide2(a, pt3, clearance) {
     const p = pt3;
     if (a.r >= 2147483647 / 2) return Math.min(Math.sqrt(segSqDist(a.p0, a.mid, p)), Math.sqrt(segSqDist(a.mid, a.p1, p))) <= clearance;
-    let d = kiRound2(Math.abs(Math.hypot(p[0] - a.c[0], p[1] - a.c[1]) - a.r));
+    let d = kiRound3(Math.abs(Math.hypot(p[0] - a.c[0], p[1] - a.c[1]) - a.r));
     if (!eq2(a.p0, a.p1) && !sliceContains(a, p)) {
       const ds = Math.round(dist3(p, a.p0)), de = Math.round(dist3(p, a.p1));
       d = Math.min(ds, de);
@@ -52061,7 +52635,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   var elParam = (e, t) => [e.major * Math.cos(t), e.minor * Math.sin(t)];
   var elPointAt = (e, t) => {
     const ex = e.major * Math.cos(t), ey = e.minor * Math.sin(t), c = Math.cos(e.rot), s = Math.sin(e.rot);
-    return [e.c[0] + kiRound2(ex * c - ey * s), e.c[1] + kiRound2(ex * s + ey * c)];
+    return [e.c[0] + kiRound3(ex * c - ey * s), e.c[1] + kiRound3(ex * s + ey * c)];
   };
   var elAngleAt = (e, p) => {
     const q = elLocal(e, p);
@@ -52453,7 +53027,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE", origin: near4 ? [near4[0], near4[1]] : [m.center[0], m.center[1]], manifold: { t: "circle", c: [m.center[0], m.center[1]], r: m.radius }, consumedDof: 1 });
   }
   var SUBTYPE_RANK = { INTRINSIC_ANCHOR: 0, CONSTRUCTED_POINT: 1, INTERSECTION: 1, TANGENT_NORMAL: 2, BBOX_LAYOUT: 3, FINITE_MANIFOLD: 4, ACTIVE_EXTENSION: 5, ANGLE_BRANCH: 0, GRID_AXIS: 0, CURSOR: 0 };
-  var kiRound3 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
+  var kiRound4 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
   var layoutAxis = (c) => c.subtype !== "BBOX_LAYOUT" ? null : Math.abs(c.direction[0]) >= Math.abs(c.direction[1]);
   function equations(cands) {
     const out = [];
@@ -52504,7 +53078,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const perp22 = (pr[0] - circle.c[0]) ** 2 + (pr[1] - circle.c[1]) ** 2, r2 = circle.r * circle.r;
       if (perp22 <= r2) {
         const off = Math.sqrt(Math.max(0, r2 - perp22) / div);
-        out.push([kiRound3(pr[0] + dir[0] * off), kiRound3(pr[1] + dir[1] * off)], [kiRound3(pr[0] - dir[0] * off), kiRound3(pr[1] - dir[1] * off)]);
+        out.push([kiRound4(pr[0] + dir[0] * off), kiRound4(pr[1] + dir[1] * off)], [kiRound4(pr[0] - dir[0] * off), kiRound4(pr[1] - dir[1] * off)]);
       }
     } else out = intersectGeom(first, second);
     const d22 = (p) => (p[0] - src[0]) ** 2 + (p[1] - src[1]) ** 2;
@@ -52516,7 +53090,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     let d = [e.b, -e.a];
     const len3 = Math.hypot(d[0], d[1]);
     d = [d[0] * 1e6 / len3, d[1] * 1e6 / len3];
-    return { t: "line", a: [kiRound3(o[0]), kiRound3(o[1])], b: [kiRound3(o[0] + d[0]), kiRound3(o[1] + d[1])] };
+    return { t: "line", a: [kiRound4(o[0]), kiRound4(o[1])], b: [kiRound4(o[0] + d[0]), kiRound4(o[1] + d[1])] };
   }
   function solveCandidates(ctx, cands) {
     const constraints = equations(cands), nonlinear = cands.filter((c) => c.manifold && (c.manifold.t === "circle" || c.manifold.t === "arc")).map((c) => c.manifold);
@@ -52556,7 +53130,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       dof = first || nonlinear.length >= 2 ? 0 : 1;
     }
     if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 2147483647 || Math.abs(y) > 2147483647) return fail2;
-    const pos = [kiRound3(x), kiRound3(y)], residuals = [];
+    const pos = [kiRound4(x), kiRound4(y)], residuals = [];
     for (const e of constraints) {
       const r = Math.abs(e.a * pos[0] + e.b * pos[1] - e.c) / Math.hypot(e.a, e.b);
       residuals.push(r);
@@ -55332,7 +55906,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   __export(snap_inference_exports, {
     SnapInferenceProvider: () => SnapInferenceProvider
   });
-  var kiRound4 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
+  var kiRound5 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
   var dist5 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   var cmp = (...pairs) => {
     for (const [a, b] of pairs) {
@@ -55475,7 +56049,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (d22 === 0) continue;
         const featureIndex = +(path.id.split("|")[2] || 0) || 0;
         const addContact = (contact, relation, branch) => {
-          const q = [kiRound4(contact[0]), kiRound4(contact[1])];
+          const q = [kiRound5(contact[0]), kiRound5(contact[1])];
           if (dist5(q, ctx.sourcePoint) > radius || g.t === "arc" && !arcCollide2(g, q, 2)) return;
           const c = pointCandidate(makeDerivedSnapId(relation, path.id, featureIndex, branch), TIER.OBJECT, "TANGENT_NORMAL", q, dist5(q, ctx.sourcePoint) / R2);
           c.relation = relation;
@@ -55591,7 +56165,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           if (available < 0) continue;
           const ids = [list[i - 1].id, list[i].id];
           if (available >= ax.size(moving)) {
-            const center2 = kiRound4((ax.high(list[i - 1].bounds) + ax.low(list[i].bounds)) / 2);
+            const center2 = kiRound5((ax.high(list[i - 1].bounds) + ax.low(list[i].bounds)) / 2);
             add5(ax, ids, 0, ax.equalGapKind, center2 + sourceOffset, list[i - 1], list[i]);
           }
           if (i + 1 === list.length || ax.high(list[i].bounds) + available + ax.size(moving) <= ax.low(list[i + 1].bounds)) {
@@ -68832,7 +69406,7 @@ Press <esc> to cancel all; double-click to finish`;
     footprintNode: () => footprintNode,
     inductorFootprint: () => inductorFootprint,
     isMwTool: () => isMwTool,
-    kiRound: () => kiRound5,
+    kiRound: () => kiRound6,
     microwaveFootprint: () => microwaveFootprint,
     mwActivate: () => mwActivate,
     mwCancel: () => mwCancel,
@@ -68852,7 +69426,7 @@ Press <esc> to cancel all; double-click to finish`;
     valueFromString: () => valueFromString
   });
   var IU_PER_MM3 = 1e6;
-  var kiRound5 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
+  var kiRound6 = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
   var mm6 = (iu8) => r6(iu8 / IU_PER_MM3);
   var userUnits = () => {
     const u = sizeUnits();
@@ -68879,7 +69453,7 @@ Press <esc> to cancel all; double-click to finish`;
       v *= 1.37;
     }
     const per = u === "um" ? 1e3 : u === "cm" ? 1e7 : u === "mil" ? 25400 : u === "in" ? 254e5 : 1e6;
-    return kiRound5(v * per);
+    return kiRound6(v * per);
   }
   function toDouble2(s) {
     return /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? parseFloat(s) : null;
@@ -68904,7 +69478,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (a === 180) return [-x, -y];
     if (a === 270) return [-y, x];
     const s = angleSin(a), c = angleCos(a);
-    return [kiRound5(y * s + x * c), kiRound5(y * c - x * s)];
+    return [kiRound6(y * s + x * c), kiRound6(y * c - x * s)];
   }
   var uuid = () => K.newUuid();
   var effects = (size, thick) => ["effects", ["font", ["size", r6(size), r6(size)], ["thickness", r6(thick)]]];
@@ -69040,7 +69614,7 @@ Press <esc> to cancel all; double-click to finish`;
     return { edges, scaleX: sx * unitconv, scaleY: sy * unitconv };
   }
   function polygonFootprint(edges, scaleX, scaleY, type, trackWidth) {
-    const sizeX = kiRound5(scaleX), sizeY = kiRound5(scaleY);
+    const sizeX = kiRound6(scaleX), sizeY = kiRound6(scaleY);
     if (sizeX === 0 || sizeY === 0) return { error: "Shape has a null size." };
     if (!edges.length) return { error: "Shape has no points." };
     const pads = [];
@@ -69051,7 +69625,7 @@ Press <esc> to cancel all; double-click to finish`;
     const poly = [[offX, 0]];
     let last = [0, 0];
     for (const [x, y] of edges) {
-      last = [kiRound5(x * scaleX) + offX, -kiRound5(y * scaleY)];
+      last = [kiRound6(x * scaleX) + offX, -kiRound6(y * scaleY)];
       poly.push(last);
     }
     if (last[1] !== 0) poly.push([last[0], 0]);
@@ -69065,7 +69639,7 @@ Press <esc> to cancel all; double-click to finish`;
     const relError = e / r;
     let arcIncrement = 180 / Math.PI * Math.acos(1 - relError) * 2;
     arcIncrement = 360 / MIN_SEGCOUNT_FOR_CIRCLE2 < arcIncrement || isNaN(arcIncrement) ? 360 / MIN_SEGCOUNT_FOR_CIRCLE2 : arcIncrement;
-    const segCount3 = kiRound5(Math.abs(deg3) / arcIncrement);
+    const segCount3 = kiRound6(Math.abs(deg3) / arcIncrement);
     return Math.max(segCount3, 2);
   }
   function genArc(buf, start, center2, deg3) {
@@ -69075,7 +69649,7 @@ Press <esc> to cancel all; double-click to finish`;
     const inc = deg3 * (Math.PI / 180) / segCount3;
     for (let ii = 1; ii <= segCount3; ii++) {
       const rot3 = inc * ii, c = Math.cos(rot3), s = Math.sin(rot3);
-      buf.push([center2[0] + kiRound5(fx * c + fy * s), center2[1] + kiRound5(fy * c - fx * s)]);
+      buf.push([center2[0] + kiRound6(fx * c + fy * s), center2[1] + kiRound6(fy * c - fx * s)]);
     }
   }
   function edaAngleOf(x, y) {
@@ -69106,7 +69680,7 @@ Press <esc> to cancel all; double-click to finish`;
       segmLen = sizeX - radius * 2;
       fullLen = 2 * stubsLen;
       fullLen += segmLen * segmCount;
-      fullLen += kiRound5((segmCount + 2) * Math.PI * ADJUST_SIZE * radius);
+      fullLen += kiRound6((segmCount + 2) * Math.PI * ADJUST_SIZE * radius);
       fullLen += segmLen - 2 * radius;
       if (fullLen >= length) break;
       if (fullLen <= prevLen) return "TOO_LONG";
@@ -69156,7 +69730,7 @@ Press <esc> to cancel all; double-click to finish`;
     const lines = [];
     for (let jj = 1; jj < corners2.length; jj++) lines.push({ a: corners2[jj - 1], b: corners2[jj], w: width });
     const mid = [Math.trunc((start[0] + end[0]) / 2), Math.trunc((start[1] + end[1]) / 2)];
-    const refH = kiRound5(style("F.SilkS").size * IU_PER_MM3), valH = kiRound5(style("F.Fab").size * IU_PER_MM3);
+    const refH = kiRound6(style("F.SilkS").size * IU_PER_MM3), valH = kiRound6(style("F.Fab").size * IU_PER_MM3);
     return {
       fpid: "mw_inductor",
       value,
@@ -69174,7 +69748,7 @@ Press <esc> to cancel all; double-click to finish`;
   var MW_TOOLS = { mwgap: "gap", mwstub: "stub", mwstubarc: "stubarc", mwshape: "shape" };
   var isMwTool = (t) => !!t && (t in MW_TOOLS || t === "mwline");
   var MW = { carry: null, ghost: null, ghostKey: "", line: null, busy: false, gen: 0 };
-  var trackWidthIU = (ctx) => kiRound5(sizesOf(ctx).currentTrackWidth() * IU_PER_MM3);
+  var trackWidthIU = (ctx) => kiRound6(sizesOf(ctx).currentTrackWidth() * IU_PER_MM3);
   var createTitle = "Create Microwave Footprint";
   function textEntry(caption, value, done, filter) {
     return openForm({
@@ -69282,7 +69856,7 @@ Press <esc> to cancel all; double-click to finish`;
     });
   }
   function createInductorBetween(ctx, a, b, after2) {
-    const start = [kiRound5(a[0] * IU_PER_MM3), kiRound5(a[1] * IU_PER_MM3)], end = [kiRound5(b[0] * IU_PER_MM3), kiRound5(b[1] * IU_PER_MM3)];
+    const start = [kiRound6(a[0] * IU_PER_MM3), kiRound6(a[1] * IU_PER_MM3)], end = [kiRound6(b[0] * IU_PER_MM3), kiRound6(b[1] * IU_PER_MM3)];
     const width = trackWidthIU(ctx);
     const minLen = Math.trunc(Math.hypot(end[0] - start[0], end[1] - start[1]));
     textEntry("Length of track:", stringFromIU(minLen), (text3) => {
@@ -72604,7 +73178,7 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return item.geom;
   }
-  function padMaskMargin(p, fp, ms) {
+  function padMaskMargin2(p, fp, ms) {
     if (!p.layers.some((l) => /\.Cu$/.test(l))) return 0;
     const own = K.kid(p.node, "solder_mask_margin"), fpm = K.kid(fp.node, "solder_mask_margin");
     let v = own ? K.num(own[1], 0) : fpm ? K.num(fpm[1], 0) : ms.maskExpansion;
@@ -72656,7 +73230,7 @@ Press <esc> to cancel all; double-click to finish`;
           for (const l of ls) {
             if (!layers.has(l)) continue;
             const shape2 = padShape(p);
-            const grow4 = /\.Mask$/.test(l) ? padMaskMargin(p, it, ms) : 0;
+            const grow4 = /\.Mask$/.test(l) ? padMaskMargin2(p, it, ms) : 0;
             if (/\.Cu$/.test(l) && npthNoCopper) continue;
             push({ id: it.id, uuid: K.uuidOf(p.node) || it.id + ":p" + p.index, kind: "pad", node: p.node, fp: it, layer: l, shapes: [shape2], grow: grow4, net, copper: cu, mask: mk3, pad: p, npthNoCopper });
           }

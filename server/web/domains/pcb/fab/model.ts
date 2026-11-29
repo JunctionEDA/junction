@@ -236,7 +236,7 @@ function readFootprint(item: KItem, copper: string[], nets: Map<number, string>)
 export interface Track {
   layer: string; w: number; x1: number; y1: number; x2: number; y2: number;
   /** a track arc: centre, radius, the canvas-convention angles and direction */
-  arc: { cx: number; cy: number; r: number; a0: number; a1: number; acw: boolean } | null;
+  arc: { cx: number; cy: number; r: number; a0: number; a1: number; acw: boolean; /** the (mid …) point as the file holds it */ mx: number; my: number } | null;
   /** the mask layer a track is opened on ((layers "F.Cu" "F.Mask")) and its margin */
   maskLayer: string | null; maskMargin: number | null;
   net?: string;
@@ -284,7 +284,7 @@ function readTrack(n: Node, kind: string, nets?: Map<number, string>): Track | n
   if (kind === "arc") {
     const m = K(n, "mid");
     const a = m ? arcFrom3([t.x1, t.y1], [num(m[1]), num(m[2])], [t.x2, t.y2]) as { x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean } | null : null;
-    if (a) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise };
+    if (a && m) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise, mx: num(m[1]), my: num(m[2]) };
   }
   return t;
 }

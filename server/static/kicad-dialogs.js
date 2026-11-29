@@ -1408,7 +1408,7 @@
     }
     function refresh() {
       const cols = api.columns;
-      table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
+      table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button || c.keepWidth ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
       const tb = el("tbody");
       rows.forEach((r, i) => {
         const tr = el("tr");

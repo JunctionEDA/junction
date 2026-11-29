@@ -4,13 +4,16 @@
 // (Mesa's copy of the SGI sample implementation), so its triangles and their order are those of this code.
 //
 // The mesh, sweep, monotone-region and priority-queue code is libtess.js 1.2.2 (Brendan Kenny's line-by-line port of
-// SGI's libtess, SGI Free Software License B 2.0, below).  libtess.js changed three things that decide the output
-// order, and those are put back to SGI's C at the end of this file:
+// SGI's libtess, SGI Free Software License B 2.0, below).  libtess.js changed four things that decide the output
+// order, and those are put back to SGI's C (mesh.c's in place, the others at the end of this file):
 //   - render.c: __gl_renderMesh groups the triangles into maximal fans and strips (RenderMaximumFaceGroup,
 //     MaximumFan, MaximumStrip, RenderFan, RenderStrip) and sends the rest in one GL_TRIANGLES batch
 //     (RenderLonelyTriangles); libtess.js sends every triangle separately in face order.
 //   - tess.c / render.c: the vertex cache (CacheVertex, EmptyCache) and __gl_renderCache, the single-contour
 //     convex fast path that answers with one GL_TRIANGLE_FAN (or GL_LINE_LOOP for GLU_TESS_BOUNDARY_ONLY).
+//   - mesh.c: MakeEdge and KillEdge first move to the first half of the edge pair (`if( e->Sym < e ) e = e->Sym`,
+//     SGI's pair being one allocation); libtess.js dropped that, which threads the edge list through the wrong half
+//     and so changes which faces __gl_meshDelete keeps: the boundary loops then came out in another order.
 //   - priorityq.c: pqInit sorts with SGI's randomized quicksort (seed 2016473283, an unsigned long LCG) and an
 //     insertion sort under eleven keys; libtess.js used Array.prototype.sort, which orders equal keys differently.
 //
@@ -927,9 +930,11 @@ libtess.mesh.makeEdgePair_ = function(eNext) {
   var e = new libtess.GluHalfEdge();
   var eSym = new libtess.GluHalfEdge();
 
-  // TODO(bckenny): how do we ensure this? see above comment in jsdoc
+  // SGI allocates a pair as one EdgePair, so the second half sits at the higher address; `second` stands for it.
   // Make sure eNext points to the first edge of the edge pair
   // if (eNext->Sym < eNext ) { eNext = eNext->Sym; }
+  eSym.second = true;
+  if (eNext.second) { eNext = eNext.sym; }
 
   // NOTE(bckenny): check this for bugs in current implementation!
 
@@ -1054,6 +1059,7 @@ libtess.mesh.killEdge_ = function(eDel) {
   // TODO(bckenny): in this case, no need to worry(?), but check when checking mesh.makeEdgePair_
   // Half-edges are allocated in pairs, see EdgePair above
   // if (eDel->Sym < eDel ) { eDel = eDel->Sym; }
+  if (eDel.second) { eDel = eDel.sym; }
 
   // delete from circular doubly-linked list
   var eNext = eDel.next;
@@ -3929,6 +3935,9 @@ libtess.GluHalfEdge = function(opt_nextEdge) {
    */
   this.next = opt_nextEdge || this;
 
+  /** the second half of its EdgePair (SGI: the higher address of the two) */
+  this.second = false;
+
   // TODO(bckenny): how can this be required if created in pairs? move to factory creation only?
   /**
    * same edge, opposite direction
@@ -4096,6 +4105,8 @@ libtess.GluMesh = function() {
   // TODO(bckenny): better way to pair these?
   this.eHead.sym = this.eHeadSym;
   this.eHeadSym.sym = this.eHead;
+  // GLUmesh holds eHead before eHeadSym
+  this.eHeadSym.second = true;
 };
 
 

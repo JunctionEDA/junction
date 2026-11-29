@@ -198,7 +198,12 @@ test("models written into the board file itself when no model files are asked fo
   assert.strictEqual((one.text.match(/appearance DEF APP_/g) || []).length, 7 + 2, "one appearance per colour, the rest USE");
   // the same board numbers as the text writer's, in 0.1 inch
   const sg = readSG(one.text); const body = sg[2];     // after the model's two shapes
-  assert.deepStrictEqual(body.pts.slice(0, 3).map((p) => p.map((v) => v.toFixed(4))), got.shapes[0].pts.slice(0, 3).map((p) => p.map((v) => v.toFixed(4))));
+  // (the outline's corners: the holes' circles differ, ExportVrmlViaHoles and ExportVrmlPadHole dividing their error by
+  // 2.54 only for separate model files)
+  const corners = (pts) => pts.filter((p) => p[2] > 0).map((p) => p.map((v) => v.toFixed(4)).join(" ")).filter((s, i, a) => a.indexOf(s) === i)
+    .filter((s) => { const [x, y] = s.split(" ").map(Number); return [x, y].every((v, k) => pts.some((q) => q[k] < v - 1e-3) !== pts.some((q) => q[k] > v + 1e-3)); });
+  assert.deepStrictEqual(corners(body.pts), corners(got.shapes[0].pts));
+  assert.strictEqual(corners(body.pts).length, 4);
 });
 test("parts left out as the options say; the reference point moves everything", () => {
   const few = F.writeVrml(ctx, Object.assign({}, OPT, { xref: 100, yref: 50 }), () => mesh);

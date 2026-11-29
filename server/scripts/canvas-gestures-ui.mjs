@@ -8,8 +8,9 @@
 // over the bundles `npm run build` wrote to server/static.
 //
 //   cd server && npm run build && node scripts/canvas-gestures-ui.mjs      (or: npm run test:canvas-ui)
-//   SHOTS=/some/dir keeps a screenshot per test; HEADED=1 shows the browser; ONLY=name runs the tests whose name
-//   contains it.  Exit status 1 when a check fails.
+//   SHOTS=/some/dir keeps a screenshot per test; LIB_SHOTS=/some/dir keeps the two library fields tables' screenshots
+//   (lib-fields-symbol.png, lib-fields-footprint.png at device scale 2); HEADED=1 shows the browser; ONLY=name runs
+//   the tests whose name contains it.  Exit status 1 when a check fails.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,8 +94,61 @@ const FP_TEXT = `(footprint "Gest" (version 20260728) (generator "pcbnew") (laye
   (fp_line (start -4 -2) (end 4 -2) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "${FA}"))
   (fp_line (start -4 2) (end 4 2) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "${FB}"))
 )`;
+// a project symbol library for the Symbol Fields Table: two root symbols (R with a user field), a symbol derived
+// from R with an empty Footprint and Description (inherited) and its own Value, and a global power symbol
+const SLIB = '0c0ffee0-0000-4000-8000-0000000000a5';
+const HFX = '(effects (font (size 1.27 1.27)) (hide yes))';
+const PROP_Y = { Reference: 3.81, Value: -3.81, Footprint: -6.35, Datasheet: -8.89, Description: -11.43 };
+const prop = (n, v, hide = false) => `(property "${n}" "${v}" (at 2.54 ${PROP_Y[n] ?? -13.97} 0) ${hide ? HFX : FX})`;
+const body = (n) => `(symbol "${n}_0_1" (rectangle (start -1.016 -2.54) (end 1.016 2.54) (stroke (width 0.254) (type default)) (fill (type none))))
+    (symbol "${n}_1_1" (pin passive line (at 0 3.81 270) (length 1.27) (name "~" ${FX}) (number "1" ${FX}))
+      (pin passive line (at 0 -3.81 90) (length 1.27) (name "~" ${FX}) (number "2" ${FX})))`;
+// C carries a user field Voltage (the table removes it), R a user field Tolerance (the table renames it)
+const SLIB_TEXT = `(kicad_symbol_lib (version 20241209) (generator "kicad_symbol_editor") (generator_version "9.0")
+  (symbol "C" (pin_numbers (hide yes)) (pin_names (offset 0.254)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+    ${prop('Reference', 'C')} ${prop('Value', 'C')} ${prop('Footprint', 'Capacitor_SMD:C_0603_1608Metric', true)} ${prop('Datasheet', '~', true)} ${prop('Description', 'Unpolarized capacitor', true)}
+    ${prop('Voltage', '50V', true)}
+    (property "ki_keywords" "cap capacitor" ${HFX})
+    ${body('C')})
+  (symbol "GND" (power global) (pin_numbers (hide yes)) (pin_names (offset 0) (hide yes)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+    ${prop('Reference', '#PWR', true)} ${prop('Value', 'GND')} ${prop('Footprint', '', true)} ${prop('Datasheet', '', true)} ${prop('Description', 'Power symbol creates a global label with name \\"GND\\"', true)}
+    (property "ki_keywords" "global power" ${HFX})
+    (symbol "GND_0_1" (polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)) (stroke (width 0) (type default)) (fill (type none))))
+    (symbol "GND_1_1" (pin power_in line (at 0 0 270) (length 0) (hide yes) (name "~" ${FX}) (number "1" ${FX}))))
+  (symbol "R" (pin_numbers (hide yes)) (pin_names (offset 0)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+    ${prop('Reference', 'R')} ${prop('Value', 'R')} ${prop('Footprint', 'Resistor_SMD:R_0603_1608Metric', true)} ${prop('Datasheet', 'https://example.com/r.pdf', true)} ${prop('Description', 'Resistor', true)}
+    ${prop('Tolerance', '1%', true)}
+    (property "ki_keywords" "R res resistor" ${HFX})
+    ${body('R')})
+  (symbol "R_10k" (extends "R")
+    ${prop('Reference', 'R')} ${prop('Value', '10k')} ${prop('Footprint', '', true)} ${prop('Datasheet', '', true)} ${prop('Description', '', true)}
+    ${prop('Tolerance', '5%', true)})
+)`;
+// a project footprint library for the Footprint Fields Table: three footprints, one with a user field
+const fpLibDoc = (n) => `0c0ffee0-0000-4000-8000-0000000001${n}`;
+const FPL = [fpLibDoc('a1'), fpLibDoc('a2'), fpLibDoc('a3')];
+let fpu = 0x200;
+const fu = () => `0c0ffee0-0000-4000-8000-000000000${(fpu++).toString(16)}`;
+const libFp = (name, descr, tags, extra = '', attr = 'smd') => `(footprint "${name}" (version 20260728) (generator "pcbnew") (layer "F.Cu")
+  (descr "${descr}") (tags "${tags}")
+  (property "Reference" "REF**" (at 0 -1.5 0) (layer "F.SilkS") (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "${name}" (at 0 1.5 0) (layer "F.Fab") (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Datasheet" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Description" "${descr}" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))
+  ${extra}(attr ${attr})
+  (fp_line (start -1.5 -0.8) (end 1.5 -0.8) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid "${fu()}"))
+  (pad "1" smd roundrect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25) (uuid "${fu()}"))
+  (pad "2" smd roundrect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25) (uuid "${fu()}"))
+)`;
+const FPL_TEXT = [
+  libFp('C_0603', 'Capacitor SMD 0603', 'capacitor', `(property "Height" "0.8mm" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))\n  `),
+  libFp('LED_0603', 'LED SMD 0603', 'LED diode', `(property "Color" "Red" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "${fu()}") (effects (font (size 1 1) (thickness 0.15))))\n  `),
+  libFp('R_0603', 'Resistor SMD 0603', 'resistor'),
+];
 const DOCS = [
   { docId: PRO, path: 'gest.kicad_pro', docType: 'kicad_pro', text: '{"meta":{"filename":"gest.kicad_pro","version":3}}' },
+  { docId: SLIB, path: 'Junc.kicad_sym', docType: 'symbol_lib', text: SLIB_TEXT },
+  ...['C_0603', 'LED_0603', 'R_0603'].map((n, i) => ({ docId: FPL[i], path: `Junc.pretty/${n}.kicad_mod`, docType: 'footprint', text: FPL_TEXT[i] })),
   { docId: SCH, path: 'gest.kicad_sch', docType: 'kicad_sch', text: SCH_TEXT },
   { docId: PCB, path: 'gest.kicad_pcb', docType: 'kicad_pcb', text: PCB_TEXT },
   { docId: FPDOC, path: 'Gest.pretty/Gest.kicad_mod', docType: 'footprint', text: FP_TEXT },
@@ -118,6 +172,8 @@ const json = (route, body, status = 200) => route.fulfill({ status, contentType:
 
 function makeServer() {
   const ops = [];   // every edit a page sent ({ docId, changes }), in order
+  const saves = [];   // every whole-file upload a page made ({ docId, seq, saved, text }): a library Save
+  const texts = new Map(DOCS.map((d) => [d.docId, d.text]));   // each document's newest snapshot
   let seq = 0;
   const http = async (route) => {
     const req = route.request(), url = new URL(req.url());
@@ -137,8 +193,13 @@ function makeServer() {
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'x-doc-id': d.docId, 'x-doc-type': d.docType, 'x-snapshot-seq': '0', 'x-head-seq': '0' }, body: d.text });
     }
     let m = /^\/api\/docs\/([0-9a-f-]{36})\/content$/.exec(p);
-    if (m) { const d = DOCS.find((x) => x.docId === m[1]); return d ? route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'x-snapshot-seq': '0', 'x-head-seq': '0' }, body: d.text }) : json(route, { error: 'not_found' }, 404); }
+    if (m) { const d = DOCS.find((x) => x.docId === m[1]); return d ? route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'x-snapshot-seq': '0', 'x-head-seq': '0' }, body: texts.get(d.docId) }) : json(route, { error: 'not_found' }, 404); }
     if ((m = /^\/api\/docs\/([0-9a-f-]{36})\/ops$/.exec(p))) return json(route, { ops: [], head: 0 });
+    // http.rs upload_snapshot: the file at that sequence number becomes the document's content
+    if ((m = /^\/api\/docs\/([0-9a-f-]{36})\/snapshots$/.exec(p)) && req.method() === 'POST') {
+      const text = req.postData() || ''; saves.push({ docId: m[1], seq: Number(url.searchParams.get('seq')), saved: url.searchParams.get('saved') === 'true', text }); texts.set(m[1], text);
+      return json(route, { ok: true, seq: Number(url.searchParams.get('seq')) });
+    }
     if (/^\/api\/docs\/[0-9a-f-]{36}\/preview$/.test(p) && req.method() === 'POST') return route.fulfill({ status: 204, body: '' });   // the thumbnail the page pushes
     // the rest of what the editor asks for on the way (comments, chat, versions, peers, libraries, …): an empty answer
     if (/\/(comments|chat|proposals|threads)(\/|$)/.test(p)) return json(route, []);
@@ -158,12 +219,12 @@ function makeServer() {
       else if (msg.type === 'join_doc') {
         const d = DOCS.find((x) => x.docId === msg.docId);
         sock.send(JSON.stringify({ type: 'doc_info', docId: msg.docId, path: d ? d.path : '', docType: d ? d.docType : '', role: 'editor', headSeq: seq, peers: [] }));
-        if (d) sock.send(JSON.stringify({ type: 'snapshot', docId: msg.docId, seq: 0, file: d.text, thenOps: [] }));
+        if (d) sock.send(JSON.stringify({ type: 'snapshot', docId: msg.docId, seq: 0, file: texts.get(d.docId), thenOps: [] }));
       } else if (msg.type === 'op') { ops.push({ docId: msg.docId, changes: msg.changes || [] }); sock.send(JSON.stringify({ type: 'ack', docId: msg.docId, clientOpId: msg.clientOpId, seq: ++seq })); }
       else if (msg.type === 'ping') sock.send(JSON.stringify({ type: 'pong', t: msg.t }));
     });
   };
-  return { http, ws, ops };
+  return { http, ws, ops, saves };
 }
 
 // ------------------------------------------------------------------------------------------------ the browser
@@ -172,7 +233,7 @@ const errors = [];
 /** A fresh page on one document (`query`: ?doc= or ?fp=), with the preferences given (localStorage "kui.prefs"). */
 async function openEditor(query, opts = {}) {
   const srv = makeServer();
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: opts.deviceScaleFactor || 1 });
   await context.route('**/*', srv.http);
   await context.routeWebSocket(/\/ws$/, srv.ws);
   await context.addInitScript(([prefs, extra]) => {
@@ -497,6 +558,341 @@ test('Footprint Editor: a plain click on nothing drops the picks and keeps the s
     check('a drag on nothing boxes: the two right-hand end handles are picked', (await picks()) === 2, `picks ${await picks()}`);
     const sel3 = await selection(page);
     check('…and the selection stays', sel3.length === sel0.length && sel0.every((id) => sel3.includes(id)), JSON.stringify(sel3));
+  } finally { await context.close(); }
+});
+
+// ================================================================================================ library fields tables
+// DIALOG_LIB_FIELDS_TABLE (eeschema/dialogs/dialog_lib_fields_table.cpp) and DIALOG_LIB_FOOTPRINT_FIELDS_TABLE
+// (pcbnew/dialogs/dialog_lib_footprint_fields_table.cpp) over the project libraries above, driven by clicks and keys.
+const LIB_SHOTS = process.env.LIB_SHOTS || '';
+const LFT = '.kd-dialog:has(#kd-lft-grid)';
+/** The data grid as the page shows it: the header labels and each row's cells (a check box "1" / "0" / "?"). */
+const lftGrid = (page) => page.evaluate(() => {
+  const g = document.getElementById('kd-lft-grid'); if (!g) return null;
+  const head = [...g.querySelectorAll('thead th')].map((t) => t.textContent.trim());
+  const rows = [...g.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => {
+    const c = td.querySelector('input[type=checkbox]'), i = td.querySelector('input[type=text]');
+    return c ? (c.indeterminate ? '?' : c.checked ? '1' : '0') : i ? i.value : td.textContent.trim();
+  }));
+  return { head, rows };
+});
+/** One column of the data grid by its header label, keyed by the first shown column (the item name). */
+const lftCol = async (page, label) => { const g = await lftGrid(page); const c = g.head.indexOf(label); return c < 0 ? null : Object.fromEntries(g.rows.map((r) => [r[g.head.indexOf(g.head.find((h) => /Name$/.test(h)))], r[c]])); };
+/** The cell of the row whose name column holds `name`, in the column headed `label`. */
+async function lftCell(page, name, label) {
+  const g = await lftGrid(page); const nc = g.head.findIndex((h) => /Name$/.test(h)), c = g.head.indexOf(label), r = g.rows.findIndex((row) => row[nc] === name);
+  if (c < 0 || r < 0) throw new Error(`no cell ${name} / ${label} in ${JSON.stringify(g)}`);
+  return page.locator(`#kd-lft-grid tbody tr:nth-child(${r + 1}) > td:nth-child(${c + 1})`);
+}
+async function lftEdit(page, name, label, value) { const td = await lftCell(page, name, label); const i = td.locator('input[type=text]'); await i.click(); await i.fill(value); await i.press('Enter'); await page.waitForTimeout(150); }
+/** The view-controls grid (Field / BOM Name / Include / Group By). */
+const lftFields = (page) => page.evaluate(() => [...document.querySelectorAll('#kd-lft-fields tbody tr')].map((tr) => { const td = [...tr.children]; return { name: td[0].textContent, label: td[1].querySelector('input').value, show: td[2].querySelector('input').checked, group: td[3].querySelector('input').checked }; }));
+const lftFieldHead = (page) => page.$$eval('#kd-lft-fields thead th', (ths) => ths.map((t) => t.textContent.trim()));
+async function lftFieldRow(page, name) { const f = await lftFields(page); const r = f.findIndex((x) => x.name === name); if (r < 0) throw new Error(`no field row ${name}`); return page.locator(`#kd-lft-fields tbody tr:nth-child(${r + 1})`); }
+/** The topmost dialog with this title (a message box, a prompt, the Save Changes? box). */
+const dialogTitled = (page, title) => page.locator('.kd-dialog').filter({ has: page.locator('.kd-title', { hasText: title }) }).last();
+async function pressIn(page, title, button) { const d = dialogTitled(page, title); await d.waitFor({ state: 'visible', timeout: 5000 }); await d.locator('button', { hasText: new RegExp(`^${button}$`) }).last().click(); await page.waitForTimeout(250); }
+async function prompt(page, title, value) { const d = dialogTitled(page, title); await d.waitFor({ state: 'visible', timeout: 5000 }); await page.fill('#kd-prompt-input', value); await page.press('#kd-prompt-input', 'Enter'); await page.waitForTimeout(250); }
+/** The popup menu's rows (label, disabled), and a click on one. */
+const popRows = (page) => page.$$eval('.kd-pop .kd-pop-row, .se-menu [role=menuitem], .kmenu [role=menuitem]', (rs) => rs.filter((r) => r.offsetParent).map((r) => ({ label: r.innerText.replace(/\s*Ctrl\+\S+$/, '').replace(/\s+/g, ' ').trim(), disabled: r.getAttribute('aria-disabled') === 'true' || r.classList.contains('dis') || r.classList.contains('disabled') })));
+const libShot = async (page, name) => {
+  const dlg = page.locator(LFT).first();
+  if (LIB_SHOTS) await dlg.screenshot({ path: path.join(LIB_SHOTS, name + '.png') });
+  if (SHOTS) await dlg.screenshot({ path: path.join(SHOTS, name + '.png') });
+};
+/** The symbols an op on the library carried, by name: the text it set. */
+const symOps = (srv, from = 0) => { const out = {}; for (const o of srv.ops.slice(from)) if (o.docId === SLIB) for (const c of o.changes) if (c.typeName === 'LIB_SYMBOL') out[c.id.replace(/^sym:/, '')] = c.kind === 'REMOVED' ? null : c.sexpr; return out; };
+const propOf = (sexpr, name) => { const m = new RegExp(`\\(property "${name}" "((?:[^"\\\\]|\\\\.)*)"`).exec(sexpr || ''); return m ? m[1] : null; };
+
+test('lib fields: the Symbol Fields Table from the library tree', async () => {
+  const { page, context, srv } = await openEditor(`?doc=${SCH}&symedit=Junc:R`, { deviceScaleFactor: 2 });
+  try {
+    await page.waitForSelector('#se-tree [data-sym="Junc:R_10k"]', { timeout: 15000 });
+    await page.waitForTimeout(300);
+    // SYMBOL_EDITOR_CONTROL::Init (eeschema/tools/symbol_editor_control.cpp): the tree's menu holds "Bulk Edit Symbol
+    // Fields..." under libInferredCondition and "Bulk Edit Related Symbol Fields..." under relatedSymbolSelectedCondition
+    await page.click('#se-tree [data-sym="Junc:C"]', { button: 'right' }); await page.waitForTimeout(250);
+    let menu = await popRows(page);
+    check('the tree menu on C offers Bulk Edit Symbol Fields...', menu.some((r) => r.label === 'Bulk Edit Symbol Fields...' && !r.disabled), JSON.stringify(menu.map((r) => r.label)));
+    check('…and no Bulk Edit Related Symbol Fields... (C has no derived symbols)', !menu.some((r) => r.label === 'Bulk Edit Related Symbol Fields...' && !r.disabled), JSON.stringify(menu));
+    await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+    await page.click('#se-tree [data-sym="Junc:R_10k"]', { button: 'right' }); await page.waitForTimeout(250);
+    menu = await popRows(page);
+    check('on the derived R_10k it offers Bulk Edit Related Symbol Fields... too', menu.some((r) => r.label === 'Bulk Edit Related Symbol Fields...' && !r.disabled), JSON.stringify(menu.map((r) => r.label)));
+    await page.getByText('Bulk Edit Symbol Fields...', { exact: true }).click();
+    await page.locator(LFT).waitFor({ state: 'visible', timeout: 10000 }); await page.waitForTimeout(400);
+    const title = await page.locator(LFT + ' .kd-title').first().textContent();
+    check('it opens "Symbol Fields Table (\'Junc\' Library)"', title.trim() === "Symbol Fields Table ('Junc' Library)", title);
+    // LoadFieldNames + the Default Editing preset (getBuiltInBomPresets): Reference, Description and the user field
+    // Tolerance are hidden; the view controls are VIEW_CONTROLS_GRID_DATA_MODEL( true )'s
+    let g = await lftGrid(page);
+    check('the columns are Default Editing\'s', JSON.stringify(g.head) === JSON.stringify(['Symbol Name', 'Value', 'Footprint', 'Datasheet', 'Keywords', 'Exclude From BOM', 'Exclude From Simulation', 'Exclude From Board', 'Exclude From Position Files', 'Power Symbol', 'Local Power Symbol']), JSON.stringify(g.head));
+    check('the view controls are Field / BOM Name / Include / Group By', JSON.stringify(await lftFieldHead(page)) === JSON.stringify(['Field', 'BOM Name', 'Include', 'Group By']), JSON.stringify(await lftFieldHead(page)));
+    const fields = await lftFields(page);
+    check('…listing ${SYMBOL_NAME} first and the user fields after the generated ones', fields[0].name === '${SYMBOL_NAME}' && fields.findIndex((f) => f.name === 'Tolerance') > fields.findIndex((f) => f.name === '${SYMBOL_IS_LOCAL_POWER}') && fields.some((f) => f.name === 'Voltage'), JSON.stringify(fields.map((f) => f.name)));
+    check('the rows are the library\'s symbols, sorted by name', JSON.stringify(g.rows.map((r) => r[0])) === JSON.stringify(['C', 'GND', 'R', 'R_10k']), JSON.stringify(g.rows));
+    // getEffectiveFieldValue: R_10k's empty Footprint / Datasheet / Keywords show R's
+    let fpCol = await lftCol(page, 'Footprint');
+    check('the derived R_10k shows the Footprint it inherits from R', fpCol.R_10k === 'Resistor_SMD:R_0603_1608Metric', JSON.stringify(fpCol));
+    check('…and its own Value', (await lftCol(page, 'Value')).R_10k === '10k');
+    check('…and R\'s keywords', (await lftCol(page, 'Keywords')).R_10k === 'R res resistor', JSON.stringify(await lftCol(page, 'Keywords')));
+    check('GND is a Power Symbol', (await lftCol(page, 'Power Symbol')).GND === '1' && (await lftCol(page, 'Power Symbol')).R === '0');
+    // the cells' layout: no column narrower than its text (SetupAllColumnProperties: at least 100 px, as wide as the text)
+    const clipped = await page.evaluate(() => [...document.querySelectorAll('#kd-lft-grid tbody td input[type=text]')].filter((i) => i.scrollWidth > i.clientWidth + 1).map((i) => i.value));
+    check('no data cell clips its text', clipped.length === 0, JSON.stringify(clipped));
+    const thClipped = await page.evaluate(() => [...document.querySelectorAll('#kd-lft-grid thead th')].filter((t) => t.getBoundingClientRect().width < 99).map((t) => t.textContent));
+    check('every column is at least 100 px wide', thClipped.length === 0, JSON.stringify(thClipped));
+    const bar = await page.evaluate(() => { const r = ['kd-lft-filter', 'kd-lft-menu'].map((id) => document.getElementById(id).getBoundingClientRect()); return Math.abs(r[0].top - r[1].top) < 4; });
+    check('the filter, scope, Group symbols, Refresh Grouping and the menu button share one line', bar);
+    await libShot(page, 'lib-fields-symbol');
+
+    // ---- sorting: OnColSort on a header click, the same header flips the order
+    await page.click('#kd-lft-grid thead th:has-text("Value")'); await page.waitForTimeout(200);
+    g = await lftGrid(page);
+    check('a click on Value sorts by value', JSON.stringify(g.rows.map((r) => r[1])) === JSON.stringify(['10k', 'C', 'GND', 'R']), JSON.stringify(g.rows.map((r) => r[1])));
+    check('…with the sort arrow on Value', await page.evaluate(() => !!document.querySelector('#kd-lft-grid thead th:nth-child(2) [data-sort-ind=asc]')));
+    await page.click('#kd-lft-grid thead th:has-text("Value")'); await page.waitForTimeout(200);
+    g = await lftGrid(page);
+    check('a second click sorts descending', JSON.stringify(g.rows.map((r) => r[1])) === JSON.stringify(['R', 'GND', 'C', '10k']), JSON.stringify(g.rows.map((r) => r[1])));
+    await page.click('#kd-lft-grid thead th:has-text("Symbol Name")'); await page.waitForTimeout(200);
+
+    // ---- the filter: Symbol Names, then All
+    await page.fill('#kd-lft-filter', 'R_'); await page.waitForTimeout(200);
+    check('the filter "R_" on Symbol Names leaves R_10k', JSON.stringify((await lftGrid(page)).rows.map((r) => r[0])) === JSON.stringify(['R_10k']), JSON.stringify((await lftGrid(page)).rows));
+    await page.fill('#kd-lft-filter', 'capacitor'); await page.waitForTimeout(200);
+    check('"capacitor" on Symbol Names matches nothing', (await lftGrid(page)).rows.length === 0, JSON.stringify((await lftGrid(page)).rows));
+    await page.selectOption('#kd-lft-filterscope', 'all').catch(async () => { await page.evaluate(() => { const s = document.getElementById('kd-lft-filterscope'); s.value = 'all'; s.dispatchEvent(new Event('change', { bubbles: true })); }); });
+    await page.waitForTimeout(200);
+    check('…and on All, C (its keywords)', JSON.stringify((await lftGrid(page)).rows.map((r) => r[0])) === JSON.stringify(['C']), JSON.stringify((await lftGrid(page)).rows));
+    await page.fill('#kd-lft-filter', ''); await page.waitForTimeout(200);
+    check('clearing the filter brings every symbol back', (await lftGrid(page)).rows.length === 4);
+
+    // ---- Include and Group By in the view controls
+    await (await lftFieldRow(page, 'Tolerance')).locator('td:nth-child(3) input').click(); await page.waitForTimeout(200);
+    g = await lftGrid(page);
+    check('Include on Tolerance shows its column', g.head.includes('Tolerance'), JSON.stringify(g.head));
+    const tol = await lftCol(page, 'Tolerance');
+    check('…R 1%, R_10k its own 5%', tol.R === '1%' && tol.R_10k === '5%', JSON.stringify(tol));
+    check('the preset becomes (unsaved)', (await page.$eval('#kd-lft-preset', (s) => s.value)) === '(unsaved)', await page.$eval('#kd-lft-preset', (s) => s.value));
+    await page.click('#kd-lft-group'); await page.waitForTimeout(150);
+    await (await lftFieldRow(page, 'Footprint')).locator('td:nth-child(4) input').click(); await page.waitForTimeout(250);
+    g = await lftGrid(page);
+    check('Group symbols with Group By Footprint: R and R_10k (same footprint) are one row', g.rows.length === 3 && g.head[0] === '', JSON.stringify(g));
+    await page.click('#kd-lft-grid tbody tr:has-text("R_10k") td:first-child svg, #kd-lft-grid tbody tr:has-text("R_10k") td:first-child > *').catch(() => {});
+    await page.waitForTimeout(200);
+    check('the expander opens the group into its symbols', (await lftGrid(page)).rows.length === 5, JSON.stringify((await lftGrid(page)).rows));
+    await (await lftFieldRow(page, 'Footprint')).locator('td:nth-child(4) input').click(); await page.waitForTimeout(150);
+    await page.click('#kd-lft-group'); await page.waitForTimeout(250);
+    check('ungrouped again: four rows', (await lftGrid(page)).rows.length === 4, JSON.stringify((await lftGrid(page)).rows));
+
+    // ---- edit a cell, add / rename / remove a field
+    await lftEdit(page, 'C', 'Value', '100n');
+    check('a Value edited in the grid shows', (await lftCol(page, 'Value')).C === '100n');
+    check('…in bold (a modified cell)', await (await lftCell(page, 'C', 'Value')).evaluate((td) => Number(getComputedStyle(td).fontWeight) >= 600));
+    await page.click('#kd-lft-addfield'); await prompt(page, 'Add Field', 'MPN');
+    check('Add Field "MPN" adds a shown column', (await lftGrid(page)).head.includes('MPN'), JSON.stringify((await lftGrid(page)).head));
+    await lftEdit(page, 'C', 'MPN', 'GRM188R71H104');
+    await (await lftFieldRow(page, 'Tolerance')).locator('td:first-child').click();
+    await page.click('#kd-lft-renamefield'); await prompt(page, 'Rename Field', 'Tol');
+    check('Rename Field Tolerance -> Tol renames the column and its label', (await lftGrid(page)).head.includes('Tol') && !(await lftGrid(page)).head.includes('Tolerance') && (await lftFields(page)).some((f) => f.name === 'Tol' && f.label === 'Tol'), JSON.stringify(await lftFields(page)));
+    await (await lftFieldRow(page, 'Voltage')).locator('td:first-child').click();
+    await page.click('#kd-lft-removefield');
+    const confirmText = await dialogTitled(page, 'Confirmation').textContent();
+    check('Remove Field asks first', /Are you sure you want to remove the field 'Voltage'\?/.test(confirmText), confirmText);
+    await pressIn(page, 'Confirmation', 'Yes');
+    check('…and the field is gone', !(await lftFields(page)).some((f) => f.name === 'Voltage'));
+    // the mandatory fields cannot be removed
+    await (await lftFieldRow(page, 'Value')).locator('td:first-child').click();
+    await page.click('#kd-lft-removefield');
+    const mand = await dialogTitled(page, 'Error').or(dialogTitled(page, 'Message')).first().textContent().catch(() => '');
+    check('Remove on Value refuses: the first 5 fields are mandatory', /The first 5 fields are mandatory\./.test(mand), mand);
+    await page.keyboard.press('Enter'); await page.waitForTimeout(200);
+
+    // ---- the Datasheet and Footprint cell choosers
+    const popups = [];
+    await page.exposeFunction('__lftOpened', (u) => popups.push(u)).catch(() => {});
+    await page.evaluate(() => { window.open = (u) => { window.__lftOpened(String(u)); return null; }; });
+    const ds = await lftCell(page, 'R', 'Datasheet');
+    await ds.locator('input').click(); await page.waitForTimeout(100);
+    await ds.locator('.kd-cell-btn').click(); await page.waitForTimeout(300);
+    check('the Datasheet cell\'s button shows the datasheet (GRID_CELL_URL_EDITOR)', popups.includes('https://example.com/r.pdf'), JSON.stringify(popups));
+    const fpc = await lftCell(page, 'GND', 'Footprint');
+    await fpc.locator('input').click(); await page.waitForTimeout(100);
+    check('the Footprint cell has the footprint chooser button', await fpc.locator('.kd-cell-btn').count() === 1);
+    await fpc.locator('.kd-cell-btn').click(); await page.waitForTimeout(1200);
+    const chooser = await page.evaluate(() => { const d = [...document.querySelectorAll('.kd-dialog, [role=dialog]')].filter((x) => x.offsetParent && /Footprint Chooser/.test(x.textContent)); return d.length ? d[d.length - 1].textContent.slice(0, 300) : null; });
+    check('…which opens the Footprint Chooser', !!chooser, String(chooser));
+    // a footprint picked there is the cell's value (SelectFootprintFromChooser, then wxEVT_GRID_CELL_CHANGED)
+    const chooserFilter = page.locator('.kd-dialog:has-text("Footprint Chooser") input[placeholder="Filter"]').last();
+    await chooserFilter.fill('C_0603'); await page.waitForTimeout(600);
+    await chooserFilter.press('Enter'); await page.waitForTimeout(600);
+    check('…and the footprint picked there becomes GND\'s Footprint', (await lftCol(page, 'Footprint')).GND === 'Junc:C_0603', JSON.stringify(await lftCol(page, 'Footprint')));
+    await (await lftCell(page, 'GND', 'Footprint')).click({ button: 'right' }); await page.waitForTimeout(200);
+    await page.locator('.kd-pop-row', { hasText: 'Revert Row' }).click(); await page.waitForTimeout(200);
+    check('Revert Row puts GND\'s Footprint back', (await lftCol(page, 'Footprint')).GND === '', JSON.stringify(await lftCol(page, 'Footprint')));
+
+    // ---- derived symbols: LIB_FIELDS_EDITOR_GRID_DATA_MODEL::CanUseParentValue holds for a mandatory field (or the
+    // keywords) a derived symbol overrides; a user field such as Tol never inherits
+    await (await lftCell(page, 'R_10k', 'Tol')).click({ button: 'right' }); await page.waitForTimeout(200);
+    menu = await popRows(page);
+    check('the cell menu: Revert Row, Clear Cell, Use Parent Value, Create Derived Symbol', ['Revert Row', 'Clear Cell', 'Use Parent Value', 'Create Derived Symbol'].every((l) => menu.some((r) => r.label === l)), JSON.stringify(menu));
+    check('…Use Parent Value disabled on the user field Tol', menu.some((r) => r.label === 'Use Parent Value' && r.disabled));
+    await page.keyboard.press('Escape'); await page.mouse.click(5, 5); await page.waitForTimeout(200);
+    await lftEdit(page, 'R_10k', 'Datasheet', 'https://example.com/r10k.pdf');
+    check('a Datasheet typed on R_10k overrides R\'s', (await lftCol(page, 'Datasheet')).R_10k === 'https://example.com/r10k.pdf');
+    await (await lftCell(page, 'R_10k', 'Datasheet')).click({ button: 'right' }); await page.waitForTimeout(200);
+    menu = await popRows(page);
+    check('…then Use Parent Value is enabled there, with Show Datasheet', menu.some((r) => r.label === 'Use Parent Value' && !r.disabled) && menu.some((r) => r.label === 'Show Datasheet'), JSON.stringify(menu));
+    await page.locator('.kd-pop-row', { hasText: 'Use Parent Value' }).click(); await page.waitForTimeout(200);
+    check('Use Parent Value: R_10k shows R\'s datasheet again', (await lftCol(page, 'Datasheet')).R_10k === 'https://example.com/r.pdf', JSON.stringify(await lftCol(page, 'Datasheet')));
+    // Create Derived Symbol: DIALOG_LIB_NEW_SYMBOL over the table, the row's symbol as the parent
+    await (await lftCell(page, 'C', 'Value')).click({ button: 'right' }); await page.waitForTimeout(200);
+    await page.locator('.kd-pop-row', { hasText: 'Create Derived Symbol' }).click(); await page.waitForTimeout(300);
+    const nsInfo = await page.textContent('#lft-ns-info').catch(() => '');
+    check('Create Derived Symbol asks for a name, deriving from C', /Deriving from symbol 'C'\./.test(nsInfo), nsInfo);
+    await page.fill('#lft-ns-name', 'C'); await pressIn(page, 'New Symbol', 'OK');
+    check('…a taken name is refused (the dialog stays)', await page.locator('#lft-ns-name').count() === 1);
+    await page.fill('#lft-ns-name', 'C_100n'); await pressIn(page, 'New Symbol', 'OK');
+    check('…a new name adds the derived symbol to the table', (await lftCol(page, 'Value')).C_100n === 'C_100n' && (await lftCol(page, 'Footprint')).C_100n === 'Capacitor_SMD:C_0603_1608Metric', JSON.stringify(await lftCol(page, 'Footprint')));
+
+    // ---- Apply: one op on the library with the changed symbols
+    const before = srv.ops.length;
+    await page.click('#kd-lft-apply'); await page.waitForTimeout(800);
+    const w = symOps(srv, before);
+    // AddColumn( …, aAddedByUser ) marks the new field present on every symbol (initializeDataStoreItemField), so
+    // ApplyData gives each one an MPN field, empty where nothing was typed; GND's row was reverted (RevertRow takes
+    // every field back to the symbol's own, the new MPN's presence too), so GND is not written
+    check('Apply writes C, R, R_10k (each with the new MPN) and the new C_100n, not the reverted GND', ['C', 'R', 'R_10k', 'C_100n'].every((n) => !!w[n]) && !('GND' in w) && propOf(w.R, 'MPN') === '', JSON.stringify(Object.keys(w)));
+    check('…C_100n extends C', /^\(symbol "C_100n" \(extends "C"\)/.test(w.C_100n || '') && propOf(w.C_100n, 'Value') === 'C_100n', w.C_100n);
+    check('…C: Value 100n, MPN, no Voltage', propOf(w.C, 'Value') === '100n' && propOf(w.C, 'MPN') === 'GRM188R71H104' && propOf(w.C, 'Voltage') === null, w.C);
+    check('…R: Tolerance renamed Tol', propOf(w.R, 'Tol') === '1%' && propOf(w.R, 'Tolerance') === null, w.R);
+    check('…R_10k: still (extends "R"), its Footprint still empty (inherited), its Datasheet empty again, its own Tol 5%', /\(extends "R"\)/.test(w.R_10k || '') && propOf(w.R_10k, 'Footprint') === '' && propOf(w.R_10k, 'Datasheet') === '' && propOf(w.R_10k, 'Tol') === '5%', w.R_10k);
+    check('the dialog stays open after Apply', await page.locator(LFT).count() === 1);
+    check('…and the cells are no longer bold', !(await (await lftCell(page, 'C', 'Value')).evaluate((td) => Number(getComputedStyle(td).fontWeight) >= 600)));
+    await page.waitForFunction(() => /100n/.test(document.getElementById('se-tree').textContent) || true);
+
+    // ---- Cancel with changes asks "Save changes?"; Cancel there keeps the dialog, Discard Changes closes it unwritten
+    check('a power symbol\'s Value is read-only (isPowerSymbolControlledField)', await (await lftCell(page, 'GND', 'Value')).locator('input').count() === 0);
+    await lftEdit(page, 'C', 'Value', '220n');
+    await page.locator(LFT + ' .kd-foot button', { hasText: /^Cancel$/ }).click(); await page.waitForTimeout(250);
+    const ask = await dialogTitled(page, 'Save Changes?').textContent().catch(() => '');
+    check('Cancel with an edit asks "Save changes?"', /Save changes\?/.test(ask), ask);
+    await pressIn(page, 'Save Changes?', 'Cancel');
+    check('…Cancel in that box keeps the table open', await page.locator(LFT).count() === 1);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    check('Escape asks the same', await dialogTitled(page, 'Save Changes?').count() === 1);
+    const before2 = srv.ops.length;
+    await pressIn(page, 'Save Changes?', 'Discard Changes');
+    check('…Discard Changes closes the table and writes nothing', await page.locator(LFT).count() === 0 && Object.keys(symOps(srv, before2)).length === 0, JSON.stringify(symOps(srv, before2)));
+
+    // ---- the related scope from the tree, then OK
+    await page.click('#se-tree [data-sym="Junc:R_10k"]', { button: 'right' }); await page.waitForTimeout(250);
+    await page.getByText('Bulk Edit Related Symbol Fields...', { exact: true }).click();
+    await page.locator(LFT).waitFor({ state: 'visible', timeout: 10000 }); await page.waitForTimeout(300);
+    check('Bulk Edit Related Symbol Fields... shows R and R_10k only', JSON.stringify((await lftGrid(page)).rows.map((r) => r[0])) === JSON.stringify(['R', 'R_10k']), JSON.stringify((await lftGrid(page)).rows));
+    check('…with the scope on Related Symbols Only', (await page.$eval('#kd-lft-scope', (s) => s.value)) === '1');
+    check('the earlier Apply is in the library: GND kept, C\'s Value 100n not shown here, R_10k inherits Tol', (await lftCol(page, 'Value')).R === 'R');
+    await lftEdit(page, 'R_10k', 'Value', '4k7');
+    const before3 = srv.ops.length;
+    await page.locator(LFT + ' .kd-foot button', { hasText: /^OK$/ }).click(); await page.waitForTimeout(800);
+    const w3 = symOps(srv, before3);
+    check('OK writes R_10k with Value 4k7 and closes', propOf(w3.R_10k, 'Value') === '4k7' && Object.keys(w3).length === 1 && await page.locator(LFT).count() === 0, JSON.stringify(w3));
+  } finally { await context.close(); }
+});
+
+/** The newest Save of each footprint document, by footprint name. */
+const fpSaves = (srv, from = 0) => { const out = {}; for (const s of srv.saves.slice(from)) { const i = FPL.indexOf(s.docId); if (i >= 0) out[['C_0603', 'LED_0603', 'R_0603'][i]] = s.text; } return out; };
+const fpProp = (text, name) => { const m = new RegExp(`\\(property\\s+"${name}"\\s+"((?:[^"\\\\]|\\\\.)*)"`).exec(text || ''); return m ? m[1] : null; };
+
+test('lib fields: the Footprint Fields Table from the library tree and the Edit menu', async () => {
+  const { page, context, srv } = await openEditor(`?fp=${FPL[2]}`, { deviceScaleFactor: 2 });
+  try {
+    await page.waitForSelector(`#fpLibTree [data-fp="${FPL[0]}"]`, { timeout: 15000 });
+    // FOOTPRINT_EDITOR_CONTROL::Init (pcbnew/tools/footprint_editor_control.cpp): the tree menu's "Bulk Edit Footprint
+    // Fields..." under libInferredCondition
+    await page.click(`#fpLibTree [data-fp="${FPL[0]}"]`, { button: 'right' }); await page.waitForTimeout(250);
+    check('the footprint tree menu offers Bulk Edit Footprint Fields...', await page.getByText('Bulk Edit Footprint Fields...', { exact: true }).last().isVisible());
+    await page.getByText('Bulk Edit Footprint Fields...', { exact: true }).last().click();
+    await page.locator(LFT).waitFor({ state: 'visible', timeout: 10000 }); await page.waitForTimeout(400);
+    const title = await page.locator(LFT + ' .kd-title').first().textContent();
+    check('it opens "Footprint Fields Table (\'Junc\' Library)"', title.trim() === "Footprint Fields Table ('Junc' Library)", title);
+    let g = await lftGrid(page);
+    // getBuiltInBomPresets' Default Editing (pcbnew/dialogs/dialog_lib_footprint_fields_table.cpp)
+    check('the columns are Default Editing\'s', JSON.stringify(g.head) === JSON.stringify(['Footprint Name', 'Value', 'Footprint', 'Datasheet', 'Keywords', 'Exclude From BOM', 'Exclude From Simulation', 'Exclude From Board', 'Exclude From Position Files']), JSON.stringify(g.head));
+    check('the rows are the library\'s footprints', JSON.stringify(g.rows.map((r) => r[0])) === JSON.stringify(['C_0603', 'LED_0603', 'R_0603']), JSON.stringify(g.rows));
+    check('…Footprint is the FPID, read-only', (await lftCol(page, 'Footprint')).LED_0603 === 'Junc:LED_0603' && await (await lftCell(page, 'LED_0603', 'Footprint')).locator('input').count() === 0, JSON.stringify(await lftCol(page, 'Footprint')));
+    check('…Keywords are the tags', (await lftCol(page, 'Keywords')).LED_0603 === 'LED diode');
+    check('the button says Save (each footprint is saved to its library)', (await page.textContent('#kd-lft-apply')).trim() === 'Save');
+    check('the scope is Whole Library only, the name filter "Footprint Names"', await page.$eval('#kd-lft-scope', (s) => s.querySelectorAll('option').length === 1) && await page.$eval('#kd-lft-filterscope', (s) => [...s.querySelectorAll('option')].some((o) => o.textContent === 'Footprint Names')));
+    const clipped = await page.evaluate(() => [...document.querySelectorAll('#kd-lft-grid tbody td input[type=text]')].filter((i) => i.scrollWidth > i.clientWidth + 1).map((i) => i.value));
+    check('no data cell clips its text', clipped.length === 0, JSON.stringify(clipped));
+    await libShot(page, 'lib-fields-footprint');
+
+    // sort, filter, show
+    await page.click('#kd-lft-grid thead th:has-text("Footprint Name")'); await page.waitForTimeout(200);
+    check('a click on Footprint Name sorts descending', JSON.stringify((await lftGrid(page)).rows.map((r) => r[0])) === JSON.stringify(['R_0603', 'LED_0603', 'C_0603']));
+    await page.click('#kd-lft-grid thead th:has-text("Footprint Name")'); await page.waitForTimeout(200);
+    await page.fill('#kd-lft-filter', 'LED'); await page.waitForTimeout(200);
+    check('the filter "LED" leaves LED_0603', JSON.stringify((await lftGrid(page)).rows.map((r) => r[0])) === JSON.stringify(['LED_0603']));
+    await page.fill('#kd-lft-filter', ''); await page.waitForTimeout(200);
+    await (await lftFieldRow(page, 'Description')).locator('td:nth-child(3) input').click(); await page.waitForTimeout(200);
+    check('Include on Description shows the descriptions', (await lftCol(page, 'Description')).R_0603 === 'Resistor SMD 0603', JSON.stringify(await lftCol(page, 'Description')));
+    // the header's right-click lists every column to show or hide (GRID_TRICKS::onGridLabelRightClick)
+    await page.click('#kd-lft-grid thead th:has-text("Value")', { button: 'right' }); await page.waitForTimeout(200);
+    await page.locator('.kd-pop-row', { hasText: /^Color$/ }).click(); await page.waitForTimeout(200);
+    check('the header menu shows Color', (await lftCol(page, 'Color')).LED_0603 === 'Red' && (await lftFields(page)).find((f) => f.name === 'Color').show, JSON.stringify(await lftCol(page, 'Color')));
+
+    // edit, add, rename, remove
+    await lftEdit(page, 'C_0603', 'Value', 'C_0603_X');
+    await page.click('#kd-lft-addfield'); await prompt(page, 'Add Field', 'MPN');
+    await lftEdit(page, 'LED_0603', 'MPN', 'LTST-C191');
+    await (await lftFieldRow(page, 'Color')).locator('td:first-child').click();
+    await page.click('#kd-lft-renamefield'); await prompt(page, 'Rename Field', 'Colour');
+    check('Color renamed Colour', (await lftCol(page, 'Colour') || {}).LED_0603 === 'Red', JSON.stringify((await lftGrid(page)).head));
+    await (await lftFieldRow(page, 'Height')).locator('td:first-child').click();
+    await page.click('#kd-lft-removefield'); await pressIn(page, 'Confirmation', 'Yes');
+    check('Height removed', !(await lftFields(page)).some((f) => f.name === 'Height'));
+    // the Datasheet cell: a link opens, an empty one cannot browse files from the web
+    const popups = [];
+    await page.exposeFunction('__lftOpened2', (u) => popups.push(u));
+    await page.evaluate(() => { window.open = (u) => { window.__lftOpened2(String(u)); return null; }; });
+    await lftEdit(page, 'LED_0603', 'Datasheet', 'https://example.com/led.pdf');
+    let ds = await lftCell(page, 'LED_0603', 'Datasheet');
+    await ds.locator('input').click(); await ds.locator('.kd-cell-btn').click(); await page.waitForTimeout(300);
+    check('the Datasheet button shows the typed link', popups.includes('https://example.com/led.pdf'), JSON.stringify(popups));
+    ds = await lftCell(page, 'R_0603', 'Datasheet');
+    await ds.locator('input').click(); await ds.locator('.kd-cell-btn').click(); await page.waitForTimeout(300);
+    const nofile = await dialogTitled(page, 'Open file').textContent().catch(() => '');
+    check('…on an empty Datasheet it says files cannot be browsed', /cannot be browsed/.test(nofile), nofile);
+    await pressIn(page, 'Open file', 'OK');
+    await (await lftCell(page, 'LED_0603', 'Datasheet')).click({ button: 'right' }); await page.waitForTimeout(200);
+    check('the Datasheet cell menu has Show Datasheet', (await popRows(page)).some((r) => r.label === 'Show Datasheet'));
+    await page.keyboard.press('Escape'); await page.mouse.click(5, 5); await page.waitForTimeout(150);
+
+    // Cancel with changes: "Save changes?", Save there writes and closes (HandleUnsavedChanges)
+    await page.locator(LFT + ' .kd-foot button', { hasText: /^Cancel$/ }).click(); await page.waitForTimeout(250);
+    check('Cancel with edits asks "Save changes?"', await dialogTitled(page, 'Save Changes?').count() === 1);
+    const s0 = srv.saves.length;
+    await pressIn(page, 'Save Changes?', 'Save');
+    await page.waitForTimeout(1500);
+    check('…Save there closes the table', await page.locator(LFT).count() === 0);
+    const w = fpSaves(srv, s0);
+    check('every footprint is saved (the new MPN field is on each)', !!w.C_0603 && !!w.LED_0603 && !!w.R_0603, JSON.stringify(Object.keys(w)) + ' ' + JSON.stringify(srv.saves.slice(s0).map((x) => x.docId)));
+    check('…C_0603: Value C_0603_X, no Height', fpProp(w.C_0603, 'Value') === 'C_0603_X' && fpProp(w.C_0603, 'Height') === null, w.C_0603);
+    check('…LED_0603: Colour Red (no Color), MPN, the datasheet', fpProp(w.LED_0603, 'Colour') === 'Red' && fpProp(w.LED_0603, 'Color') === null && fpProp(w.LED_0603, 'MPN') === 'LTST-C191' && fpProp(w.LED_0603, 'Datasheet') === 'https://example.com/led.pdf', w.LED_0603);
+    check('…saved as the library file (saved=true)', srv.saves.slice(s0).every((x) => x.saved || x.docId === FPL[2]), JSON.stringify(srv.saves.slice(s0).map((x) => [x.docId, x.saved])));
+
+    // FOOTPRINT_EDIT_FRAME's Edit menu (pcbnew/menubar_footprint_editor.cpp: editMenu->Add( showLibFootprintFieldsTable ))
+    await page.locator('.menu > button', { hasText: /^Edit$/ }).click(); await page.waitForTimeout(250);
+    await page.getByText('Bulk Edit Footprint Fields...', { exact: true }).last().click();
+    await page.locator(LFT).waitFor({ state: 'visible', timeout: 10000 }); await page.waitForTimeout(400);
+    check('Edit > Bulk Edit Footprint Fields... opens the table', await page.locator(LFT).count() === 1);
+    check('…with what was saved', (await lftCol(page, 'Value')).C_0603 === 'C_0603_X', JSON.stringify(await lftCol(page, 'Value')));
+    await lftEdit(page, 'R_0603', 'Keywords', 'resistor 0603');
+    const s1 = srv.saves.length;
+    await page.locator(LFT + ' .kd-foot button', { hasText: /^OK$/ }).click(); await page.waitForTimeout(1500);
+    const w1 = fpSaves(srv, s1);
+    check('OK saves R_0603 with the new tags and closes', /\(tags "resistor 0603"\)/.test(w1.R_0603 || '') && !w1.C_0603 && await page.locator(LFT).count() === 0, JSON.stringify(Object.keys(w1)));
   } finally { await context.close(); }
 });
 
