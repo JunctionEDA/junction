@@ -374,6 +374,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       } else if (e.op === "update_from_schematic" && doc.type === "pcb") e.__sync = await planSync(doc, e);
       else if (e.op === "fill_zones" && doc.type === "pcb") e.__fill = await planFill(doc, edits.length);
       else if (e.op === "assign_models" && doc.type === "pcb") e.__models = await partModels(doc);
+      else if (e.op === "migrate_wrl_models" && doc.type === "pcb") e.__wrl = await (await import("../editor/pcbdialogs/migrate-3d-models")).planWrlEdit(doc, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
@@ -905,6 +906,27 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!ids.length) { if (e.if_needed === true) { details.push({ assign_models: { assigned: [], without_model: left } }); break; } throw new ToolError(left.length ? `no replacement model was found: ${left.slice(0, 6).map((l) => `${l.ref} (${l.reason})`).join("; ")}` : "every part already shows its own 3D model"); }
           lines.push({ kind: "modify", text: `3D models: ${done.length} part${done.length === 1 ? "" : "s"} given the closest model of KiCad's library (${done.slice(0, 4).map((d) => d.ref).join(", ")}${done.length > 4 ? ", ..." : ""})`, ids });
           details.push({ assign_models: { assigned: done, without_model: left } });
+          break;
+        }
+        case "migrate_wrl_models": {
+          // Tools > Migrate 3D Models' load notice: each VRML reference whose file is missing takes the STEP model of the
+          // same name; the ones with none were found or converted to STEP on the server first (planWrlEdit).  Only the
+          // footprints' model file names change.
+          pcbOnly(e.op); const plan = e.__wrl as { replacements: [string, string][]; found: { file: string; status: string; path?: string; source: string; detail?: string }[]; left: string[] } | undefined;
+          if (!plan) throw new ToolError("the 3D models could not be looked at");
+          const repl = new Map(plan.replacements); const only = Array.isArray(e.refs) ? new Set(e.refs.map(String)) : null;
+          const ids: string[] = []; let rewritten = 0;
+          for (const it of doc.items.values()) {
+            if (it.kind !== "footprint" || (only && !only.has(it.ref || "")) || touched.has(it.id)) continue;
+            if (!k.kids(it.node, "model").some((m: any) => repl.has(k.str(m[1])))) continue;
+            const node = k.cloneNode(it.node);
+            for (const m of k.kids(node, "model")) { const to = repl.get(k.str(m[1])); if (to) { m[1] = k.parse(`(model ${JSON.stringify(to)})`)[1]; rewritten++; } }
+            touch(it, e.op); changes.push(modified(doc, it, node)); ids.push(it.id);
+          }
+          const result = { rewritten, replaced: plan.replacements.map(([from, to]) => ({ from, to })), found: plan.found, still_missing: plan.left };
+          if (!ids.length) { if (e.if_needed === true || !plan.left.length) { details.push({ migrate_wrl_models: result }); break; } throw new ToolError(`no STEP model was found for ${plan.left.slice(0, 6).join(", ")}: ${plan.found.filter((f) => f.status === "not_found").map((f) => f.detail).filter(Boolean).slice(0, 3).join("; ") || "nothing of that name"}`); }
+          lines.push({ kind: "modify", text: `3D models: ${rewritten} WRL reference${rewritten === 1 ? "" : "s"} pointed at STEP models${plan.found.length ? ` (${plan.found.filter((f) => f.status !== "not_found").length} found or converted)` : ""}`, ids });
+          details.push({ migrate_wrl_models: result });
           break;
         }
         case "align_models": {

@@ -84,6 +84,10 @@ itself (KiCad's 3D library first, the vendor's STEP file for a vendor part). `bo
 parts show as their real model, lists under `replaced` the ones shown with the closest model the library has
 (their own is not there) and under `without_model` the ones drawn as a stand-in shape, with the reason.
 `board.assign_models()` writes those closest models into the footprints, so KiCad on the desktop shows them too.
+`board.migrate_wrl_models()` does what Replace on the board-load notice does: every VRML (`.wrl`/`.wrz`) reference whose
+file is missing takes the STEP model of the same name, and a reference with none gets one found or converted to STEP
+(the project's or KiCad's older library's VRML file through KiCad's engine, else the LCSC model), kept with the project
+as `3dshapes/<name>.step`.  Only the model file names change.
 
 `build` swaps pins for a clean drawing, as a person does in the symbol editor: on the left and right of an IC (up to
 24 pins) supply straps go to the top, then pins whose parts rise to a supply, supply pins, signals, pins whose parts

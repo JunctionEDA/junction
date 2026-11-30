@@ -78930,7 +78930,7 @@ ${xref}
         return out2;
       }
       var LCSC_FIELDS22 = ["LCSC", "LCSC Part", "LCSC Part #", "LCSC PN", "LCSC P/N", "LCSC Part No.", "LCSC Part Number", "LCSC#", "JLCPCB Part #", "JLCPCB Part", "JLCPCB PN", "JLCPCB P/N", "JLC", "JLCPCB"];
-      function lcscOf2(node2) {
+      function lcscOf3(node2) {
         for (const f52 of LCSC_FIELDS22) {
           const v = fieldOf32(node2, f52);
           if (/^C\d{1,9}$/i.test(v)) return v.toUpperCase();
@@ -78953,7 +78953,7 @@ ${xref}
           }
           if (own) return { ...ref, name: tail, source: "project", url: own };
         }
-        const lcsc = lcscOf2(node2);
+        const lcsc = lcscOf3(node2);
         if (!lcsc) return null;
         const url = `/api/parts/model.step?vendor=lcsc&id=${encodeURIComponent(lcsc)}`;
         if (/\.(?:step|stp)$/i.test(path2)) return { ...ref, source: "vendor", url };
@@ -213873,33 +213873,79 @@ function applyReplacements(items, repl, copy) {
 function previewModel(abs, x) {
   return abs ? { file: abs.startsWith(EMBED_PREFIX) ? abs : shortenPath(abs), show: true, opacity: x.opacity, offset: x.offset, scale: x.scale, rotate: x.rotation } : null;
 }
+function lcscOf2(fp) {
+  for (const c of fp) {
+    if (!Array.isArray(c) || c[0] !== "property") continue;
+    const k = String(c[1] ?? "").toLowerCase().replace(/[^a-z]/g, ""), v = String(c[2] ?? "").trim();
+    if ((k === "lcsc" || k === "lcscpart" || k === "jlcpcbpart" || k === "lcscpartnumber") && /^c\d{1,10}$/i.test(v)) return "C" + v.slice(1);
+  }
+  return null;
+}
+function namesOf(files) {
+  const n3 = files.map(fullName);
+  if (n3.length <= 2) return n3.join(" and ");
+  return `${n3[0]}, ${n3[1]} and ${n3.length - 2} more`;
+}
+function unresolvedMessage(files) {
+  const one2 = files.length === 1;
+  return `${namesOf(files)} ${one2 ? "has" : "have"} no STEP model of the same name${one2 ? "" : "s"}: Replace finds the ${one2 ? "model and converts it" : "models and converts them"} to STEP.`;
+}
+function foundMessage(found, replaced) {
+  const parts = [];
+  for (const f5 of found) {
+    const name = fullName(f5.file);
+    if (f5.status === "not_found") parts.push(`No model was found for ${name} (${f5.detail || "nothing of that name"}).`);
+    else if (!replaced.has(f5.file)) parts.push(`${name}: ${f5.path} was added to the project but no footprint was changed.`);
+    else parts.push(`${name} now uses ${f5.path} (${f5.source}).`);
+  }
+  return parts.join(" ");
+}
 async function offerWrlMigration(h3) {
   if (!collectMissingWrlModels(h3.items(), h3.env()).size) return;
   const models = await h3.kicadModels();
   if (!h3.current()) return;
-  const showUnresolved = (n4) => h3.notice(unresolvedMessage(n4), 1e4, { text: "Show options", run: () => h3.showOptions() });
   const plan2 = () => {
-    const e = h3.env(), missing = [...collectMissingWrlModels(h3.items(), e).keys()];
-    return autoMigrationPlan(missing, buildCatalog({ projectFiles: e.projectFiles, kicadModels: models, extraDirs: [] }));
+    const e = h3.env(), missing = collectMissingWrlModels(h3.items(), e);
+    return { missing, ...autoMigrationPlan([...missing.keys()], buildCatalog({ projectFiles: e.projectFiles, kicadModels: models, extraDirs: [] })) };
   };
-  const first2 = plan2();
-  if (!first2.replacements.size) {
-    if (first2.unresolved) showUnresolved(first2.unresolved);
-    return;
-  }
-  const n3 = first2.replacements.size;
-  const msg = `${n3 > 1 ? `${n3} WRL 3D models have` : "A WRL 3D model has"} an equivalent STEP model.` + (first2.unresolved ? `  ${unresolvedMessage(first2.unresolved)}` : "");
-  h3.notice(msg, 1e4, { text: "Replace", run: () => {
+  const leftover = (p) => [...p.missing.keys()].filter((f5) => !p.replacements.has(f5));
+  const first2 = plan2(), firstLeft = leftover(first2);
+  if (!first2.replacements.size && !firstLeft.length) return;
+  const replace = async () => {
     if (!h3.current()) return;
     const now = plan2();
     if (now.replacements.size) {
       const { modified: modified2 } = applyReplacements(h3.items(), now.replacements, h3.copy);
       if (modified2.size) h3.commit(modified2, "Auto-migrate 3D Model References");
     }
-    if (now.unresolved) showUnresolved(now.unresolved);
+    const left = leftover(now);
+    if (!left.length) return;
+    h3.notice(`Looking for a STEP model for ${namesOf(left)}\u2026`, 6e4);
+    let found;
+    try {
+      found = await h3.findModels(left.map((f5) => ({ file: f5, lcsc: lcscOf2(now.missing.get(f5).fp) })));
+    } catch (e) {
+      h3.notice(`No STEP model could be looked up for ${namesOf(left)}: ${e instanceof Error ? e.message : String(e)}`, 1e4, { text: "Show options", run: () => h3.showOptions() });
+      return;
+    }
+    if (found.some((f5) => f5.status !== "not_found")) await h3.refreshFiles();
+    if (!h3.current()) return;
+    const after2 = plan2(), replaced = /* @__PURE__ */ new Set();
+    const wanted2 = new Map([...after2.replacements].filter(([f5]) => left.includes(f5)));
+    if (wanted2.size) {
+      const { modified: modified2 } = applyReplacements(h3.items(), wanted2, h3.copy);
+      if (modified2.size) h3.commit(modified2, "Convert WRL 3D Models to STEP");
+      for (const f5 of wanted2.keys()) replaced.add(f5);
+    }
+    const missed = found.some((f5) => f5.status === "not_found" || !replaced.has(f5.file));
+    h3.notice(foundMessage(found, replaced), missed ? 15e3 : 8e3, missed ? { text: "Show options", run: () => h3.showOptions() } : void 0);
+  };
+  const msg = [first2.replacements.size ? matchedMessage(first2.replacements.size) : "", firstLeft.length ? unresolvedMessage(firstLeft) : ""].filter(Boolean).join(" ");
+  h3.notice(msg, 15e3, { text: "Replace", run: () => {
+    void replace();
   } });
 }
-var PROJECT_DIR, MODEL_DIR, UNSPECIFIED, KEEP_EXISTING, STEP_EXTENSIONS, STRIP, fullName, isWrlExtension, hasStepExtension, isFileModel, kid12, fpEmbedded, xyz, scanDirs, KEEP_LABEL, cmpNoCase3, autoSelect, wrlOfferApplies, unresolvedMessage;
+var PROJECT_DIR, MODEL_DIR, UNSPECIFIED, KEEP_EXISTING, STEP_EXTENSIONS, STRIP, fullName, isWrlExtension, hasStepExtension, isFileModel, kid12, fpEmbedded, xyz, scanDirs, KEEP_LABEL, cmpNoCase3, autoSelect, wrlOfferApplies, matchedMessage;
 var init_migrate_3d_models_logic = __esm({
   "web/domains/pcb/editor/pcbdialogs/migrate-3d-models-logic.ts"() {
     "use strict";
@@ -213940,11 +213986,17 @@ var init_migrate_3d_models_logic = __esm({
     };
     autoSelect = (cands) => cands.length && cands[0].absPath ? 0 : UNSPECIFIED;
     wrlOfferApplies = (docType, history3, viewOnly) => docType === "kicad_pcb" && !history3 && !viewOnly;
-    unresolvedMessage = (n3) => n3 > 1 ? `${n3} WRL 3D models could not be matched to equivalent STEP models.` : "WRL 3D model could not be matched to equivalent STEP model.";
+    matchedMessage = (n3) => n3 > 1 ? `${n3} WRL 3D models have a STEP model of the same name.` : "A WRL 3D model has a STEP model of the same name.";
   }
 });
 
 // web/domains/pcb/editor/pcbdialogs/migrate-3d-models.ts
+var migrate_3d_models_exports = {};
+__export(migrate_3d_models_exports, {
+  migrate3DModels: () => migrate3DModels,
+  offerWrlMigrationOnLoad: () => offerWrlMigrationOnLoad,
+  planWrlEdit: () => planWrlEdit
+});
 function kicadModels() {
   if (!kicadIndex) kicadIndex = fetch("/api/kicad-lib/index?kind=model", { credentials: "same-origin" }).then((r) => r.ok ? r.json() : null).then((j) => j && Array.isArray(j.items) ? j.items : null).catch(() => null).then((v) => {
     if (!v) kicadIndex = null;
@@ -214167,8 +214219,43 @@ async function offerWrlMigrationOnLoad(ctx) {
     notice: (msg, ms, link) => toast(msg, ms, link),
     showOptions: () => {
       void migrate3DModels(ctx);
+    },
+    findModels: async (models) => {
+      const pid = state.project?.projectId;
+      if (!pid) throw new Error("the board is not in an online project");
+      const r = await fetch(`/api/projects/${pid}/models/wrl-to-step`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ models }) });
+      if (!r.ok) throw new Error(r.status === 403 ? "only an editor of the project can add models to it" : `the server answered ${r.status}`);
+      const j = await r.json();
+      return Array.isArray(j.results) ? j.results : [];
+    },
+    refreshFiles: async () => {
+      await refreshDocs();
     }
   });
+}
+async function planWrlEdit(doc2, refs, convert) {
+  const only = refs ? new Set(refs) : null;
+  const items = () => [...doc2.items.values()].filter((it) => it.kind === "footprint" && (!only || only.has(it.ref || "")));
+  const models = await kicadModels();
+  const plan2 = () => {
+    const env = { projectFiles: projectFiles(), boardEmbedded: boardEmbedded(doc2) }, missing = collectMissingWrlModels(items(), env);
+    return { missing, ...autoMigrationPlan([...missing.keys()], buildCatalog({ projectFiles: env.projectFiles, kicadModels: models, extraDirs: [] })) };
+  };
+  let p = plan2(), found = [];
+  const left = [...p.missing.keys()].filter((f5) => !p.replacements.has(f5));
+  if (convert && left.length && state.project) {
+    const r = await fetch(`/api/projects/${state.project.projectId}/models/wrl-to-step`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ models: left.map((f5) => ({ file: f5, lcsc: lcscOf2(p.missing.get(f5).fp) })) })
+    });
+    if (!r.ok) throw new Error(`the server could not look the models up (${r.status})`);
+    found = (await r.json()).results || [];
+    if (found.some((f5) => f5.status !== "not_found")) await refreshDocs();
+    p = plan2();
+  }
+  return { replacements: [...p.replacements], found, left: [...p.missing.keys()].filter((f5) => !p.replacements.has(f5)) };
 }
 var EXTRA_DIRS, readDirs, writeDirs, kicadIndex, projectFiles, boardEmbedded;
 var init_migrate_3d_models = __esm({
@@ -214181,6 +214268,7 @@ var init_migrate_3d_models = __esm({
     init_model3d();
     init_browse_cells();
     init_util();
+    init_doc();
     init_migrate_3d_models_logic();
     EXTRA_DIRS = "kicad.common.extra3DSearchDirs";
     readDirs = () => {
@@ -219382,6 +219470,7 @@ async function fetchSources(edits) {
       } else if (e.op === "update_from_schematic" && doc2.type === "pcb") e.__sync = await planSync(doc2, e);
       else if (e.op === "fill_zones" && doc2.type === "pcb") e.__fill = await planFill(doc2, edits.length);
       else if (e.op === "assign_models" && doc2.type === "pcb") e.__models = await partModels(doc2);
+      else if (e.op === "migrate_wrl_models" && doc2.type === "pcb") e.__wrl = await (await Promise.resolve().then(() => (init_migrate_3d_models(), migrate_3d_models_exports))).planWrlEdit(doc2, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc2.type === "pcb") e.__fit = await planModelFit(doc2, Array.isArray(e.refs) ? e.refs : null);
       else if (e.op === "place_design_block") await prepareBlock(e, doc2.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc2.type === "pcb") await prepareBoardOp(e, doc2);
@@ -220291,6 +220380,41 @@ function build3(input) {
           }
           lines.push({ kind: "modify", text: `3D models: ${done2.length} part${done2.length === 1 ? "" : "s"} given the closest model of KiCad's library (${done2.slice(0, 4).map((d) => d.ref).join(", ")}${done2.length > 4 ? ", ..." : ""})`, ids });
           details.push({ assign_models: { assigned: done2, without_model: left } });
+          break;
+        }
+        case "migrate_wrl_models": {
+          pcbOnly(e.op);
+          const plan2 = e.__wrl;
+          if (!plan2) throw new ToolError("the 3D models could not be looked at");
+          const repl = new Map(plan2.replacements);
+          const only = Array.isArray(e.refs) ? new Set(e.refs.map(String)) : null;
+          const ids = [];
+          let rewritten = 0;
+          for (const it of doc2.items.values()) {
+            if (it.kind !== "footprint" || only && !only.has(it.ref || "") || touched.has(it.id)) continue;
+            if (!k.kids(it.node, "model").some((m) => repl.has(k.str(m[1])))) continue;
+            const node2 = k.cloneNode(it.node);
+            for (const m of k.kids(node2, "model")) {
+              const to = repl.get(k.str(m[1]));
+              if (to) {
+                m[1] = k.parse(`(model ${JSON.stringify(to)})`)[1];
+                rewritten++;
+              }
+            }
+            touch(it, e.op);
+            changes.push(modified(doc2, it, node2));
+            ids.push(it.id);
+          }
+          const result = { rewritten, replaced: plan2.replacements.map(([from, to]) => ({ from, to })), found: plan2.found, still_missing: plan2.left };
+          if (!ids.length) {
+            if (e.if_needed === true || !plan2.left.length) {
+              details.push({ migrate_wrl_models: result });
+              break;
+            }
+            throw new ToolError(`no STEP model was found for ${plan2.left.slice(0, 6).join(", ")}: ${plan2.found.filter((f5) => f5.status === "not_found").map((f5) => f5.detail).filter(Boolean).slice(0, 3).join("; ") || "nothing of that name"}`);
+          }
+          lines.push({ kind: "modify", text: `3D models: ${rewritten} WRL reference${rewritten === 1 ? "" : "s"} pointed at STEP models${plan2.found.length ? ` (${plan2.found.filter((f5) => f5.status !== "not_found").length} found or converted)` : ""}`, ids });
+          details.push({ migrate_wrl_models: result });
           break;
         }
         case "align_models": {

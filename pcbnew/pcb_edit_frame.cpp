@@ -2331,17 +2331,44 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         // STEP sibling.  Leaves ambiguous cases for the infobar below.
         DIALOG_MIGRATE_3D_MODELS::AutoMigrateByFilename( this );
 
-        if( int unresolved = DIALOG_MIGRATE_3D_MODELS::CountUnresolvedWrlReferences( this ) )
-        {
-            wxString msg = _( "WRL 3D model could not be matched to equivalent STEP model." );
+        std::vector<wxString> unresolved = DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( this );
 
-            if( unresolved > 1 )
-            {
-                msg = wxString::Format( _( "%d WRL 3D models could not be matched to equivalent STEP models." ),
-                                        unresolved );
-            }
+        if( !unresolved.empty() )
+        {
+            // name the models: a count alone leaves the person guessing which part has no STEP model
+            auto nameOf = []( const wxString& aRef ) { return wxFileName( aRef ).GetFullName(); };
+            wxString names = nameOf( unresolved[0] );
+
+            if( unresolved.size() == 2 )
+                names = wxString::Format( _( "%s and %s" ), names, nameOf( unresolved[1] ) );
+            else if( unresolved.size() > 2 )
+                names = wxString::Format( _( "%s, %s and %d more" ), names, nameOf( unresolved[1] ),
+                                          (int) unresolved.size() - 2 );
+
+            wxString msg = unresolved.size() == 1
+                    ? wxString::Format( _( "%s has no STEP model of the same name." ), names )
+                    : wxString::Format( _( "%s have no STEP models of the same names." ), names );
 
             m_loadNoticeInfoBar->RemoveAllButtons();
+            m_loadNoticeInfoBar->AddLink( _( "Convert to STEP" ),
+                    [this]( wxHyperlinkEvent& )
+                    {
+                        wxString report;
+                        DIALOG_MIGRATE_3D_MODELS::ConvertUnresolvedWrlModels( this, report );
+
+                        if( DIALOG_MIGRATE_3D_MODELS::CountUnresolvedWrlReferences( this ) == 0 )
+                        {
+                            m_loadNoticeInfoBar->Dismiss();
+
+                            if( !report.IsEmpty() )
+                                ShowInfoBarMsg( report );
+                        }
+                        else if( !report.IsEmpty() )
+                        {
+                            ShowInfoBarWarning( report + wxS( " " )
+                                                + _( "Tools > Migrate 3D Models... picks another model." ) );
+                        }
+                    } );
             m_loadNoticeInfoBar->AddLink( _( "Show options" ),
                     [this]( wxHyperlinkEvent& )
                     {
@@ -2354,7 +2381,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
                             m_loadNoticeInfoBar->Dismiss();
                     } );
             m_loadNoticeInfoBar->AddCloseButton();
-            m_loadNoticeInfoBar->ShowMessageFor( msg, 10000, wxICON_INFORMATION );
+            m_loadNoticeInfoBar->ShowMessageFor( msg, 15000, wxICON_INFORMATION );
         }
     }
 

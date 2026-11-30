@@ -73,6 +73,19 @@ public:
     /// Returns the number of FP_3DMODEL entries rewritten.
     static int AutoMigrateByFilename( PCB_EDIT_FRAME* aFrame );
 
+    /// The file names (as the footprints hold them) of the WRL references that still resolve to nothing.
+    static std::vector<wxString> UnresolvedWrlReferences( PCB_EDIT_FRAME* aFrame );
+
+    /**
+     * For each WRL reference nothing matched: find a VRML file of that name in the project's folder (any depth),
+     * convert it to STEP (exporters/step/mesh_to_step.cpp) as ${KIPRJMOD}/3dshapes/<name>.step and point the
+     * footprints at it, as one "Convert WRL 3D Models to STEP" commit.  Only the model file names change.
+     *
+     * @param aReport gets one sentence per reference: what was converted from where, or why nothing was.
+     * @return how many references were rewritten.
+     */
+    static int ConvertUnresolvedWrlModels( PCB_EDIT_FRAME* aFrame, wxString& aReport );
+
     bool TransferDataToWindow() override;
 
 protected:

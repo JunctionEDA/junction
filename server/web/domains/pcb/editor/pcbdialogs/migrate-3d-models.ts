@@ -14,6 +14,7 @@ import { modelPreview, pick3DModel, whenGone, type PreviewApi } from "./model3d"
 import { previewBoardText } from "../../library/model3d";
 import { docFiles } from "../../dialogs/browse-cells";
 import { toast } from "../util";
+import { refreshDocs } from "../doc";
 import * as L from "./migrate-3d-models-logic";
 
 const EXTRA_DIRS = "kicad.common.extra3DSearchDirs";   // COMMON_SETTINGS::m_Extra3DSearchDirs
@@ -183,5 +184,41 @@ export async function offerWrlMigrationOnLoad(ctx: ToolCtx): Promise<void> {
     },
     notice: (msg, ms, link) => toast(msg, ms, link),
     showOptions: () => { void migrate3DModels(ctx); },
+    findModels: async (models) => {
+      const pid = state.project?.projectId;
+      if (!pid) throw new Error("the board is not in an online project");
+      const r = await fetch(`/api/projects/${pid}/models/wrl-to-step`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ models }) });
+      if (!r.ok) throw new Error(r.status === 403 ? "only an editor of the project can add models to it" : `the server answered ${r.status}`);
+      const j = await r.json() as { results?: L.FoundModel[] };
+      return Array.isArray(j.results) ? j.results : [];
+    },
+    refreshFiles: async () => { await refreshDocs(); },
   });
+}
+
+/**
+ * The MCP / AI edit "migrate_wrl_models" (ai/proposals.ts): what Replace on the load notice does, worked out before the
+ * edit is built.  The references with a STEP model of the same name get it; with `convert`, the others are looked up
+ * and converted on the server first (the found STEP files are added to the project, the board is not touched here).
+ * `refs` limits it to those footprints.
+ */
+export async function planWrlEdit(doc: KDoc, refs: string[] | null, convert: boolean): Promise<{ replacements: [string, string][]; found: L.FoundModel[]; left: string[] }> {
+  const only = refs ? new Set(refs) : null;
+  const items = (): KItem[] => [...doc.items.values()].filter((it) => it.kind === "footprint" && (!only || only.has(it.ref || "")));
+  const models = await kicadModels();
+  const plan = () => {
+    const env: L.ResolveEnv = { projectFiles: projectFiles(), boardEmbedded: boardEmbedded(doc) }, missing = L.collectMissingWrlModels(items(), env);
+    return { missing, ...L.autoMigrationPlan([...missing.keys()], L.buildCatalog({ projectFiles: env.projectFiles, kicadModels: models, extraDirs: [] })) };
+  };
+  let p = plan(), found: L.FoundModel[] = [];
+  const left = [...p.missing.keys()].filter((f) => !p.replacements.has(f));
+  if (convert && left.length && state.project) {
+    const r = await fetch(`/api/projects/${state.project.projectId}/models/wrl-to-step`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ models: left.map((f) => ({ file: f, lcsc: L.lcscOf(p.missing.get(f)!.fp) })) }) });
+    if (!r.ok) throw new Error(`the server could not look the models up (${r.status})`);
+    found = ((await r.json()) as { results?: L.FoundModel[] }).results || [];
+    if (found.some((f) => f.status !== "not_found")) await refreshDocs();
+    p = plan();
+  }
+  return { replacements: [...p.replacements], found, left: [...p.missing.keys()].filter((f) => !p.replacements.has(f)) };
 }

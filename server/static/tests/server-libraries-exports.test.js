@@ -676,41 +676,60 @@ test("Migrate 3D Models on board load: AutoMigrateByFilename's plan, offered on 
   assert.strictEqual(plan.unresolved, 1);
 });
 
-test("Migrate 3D Models on board load: the notice offers Replace, the link commits once, then Show options (offerWrlMigration)", async () => {
+test("Migrate 3D Models on board load: Replace rewrites the matched references, then finds and converts the rest (offerWrlMigration)", async () => {
   const MG = load("editor", "pcbdialogs", "migrate-3d-models-logic.ts");
   assert.ok(MG.wrlOfferApplies("kicad_pcb", null, false));
   assert.ok(!MG.wrlOfferApplies("kicad_pcb", { at: 3 }, false) && !MG.wrlOfferApplies("kicad_pcb", null, true) && !MG.wrlOfferApplies("footprint", null, false), "not for history, read-only or footprints");
-  const fp = (id, m) => ({ id, kind: "footprint", node: K.parse(`(footprint "L:${id}" (layer "F.Cu") (at 0 0) (model "${m}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))))`) });
+  const fp = (id, m, extra = "") => ({ id, kind: "footprint", node: K.parse(`(footprint "L:${id}" (layer "F.Cu") (at 0 0) ${extra} (model "${m}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))))`) });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
   const host = (items, models, opts = {}) => {
-    const h = { notices: [], commits: [], options: 0,
-      items: () => items, env: () => ({ projectFiles: opts.files || [], boardEmbedded: [] }),
+    const files = [...(opts.files || [])];
+    const h = { notices: [], commits: [], options: 0, asked: [], refreshed: 0,
+      items: () => items, env: () => ({ projectFiles: files, boardEmbedded: [] }),
       current() { return h.cur; }, cur: true, kicadModels: async () => models, copy: (n) => K.parse(K.serialize(n)),
       commit: (modified, label) => { h.commits.push([label, [...modified.keys()]]); for (const [id, node] of modified) items.find((i) => i.id === id).node = node; },
-      notice: (msg, ms, link) => h.notices.push({ msg, ms, link }), showOptions: () => { h.options++; } };
+      notice: (msg, ms, link) => h.notices.push({ msg, ms, link }), showOptions: () => { h.options++; },
+      findModels: async (ms) => { h.asked.push(ms); return (opts.found || (() => []))(ms, files); },
+      refreshFiles: async () => { h.refreshed++; } };
     return h;
   };
-  // two matched, one not: Replace is offered and nothing is written until it is taken
-  const items = [fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl"), fp("U1", "${KIPRJMOD}/3d/Gone-Part.wrl"), fp("X1", "/opt/x/Unknown.wrl")];
-  const h = host(items, ["Resistor_SMD:R_0603_1608Metric"], { files: ["3d/gone_part.step"] });
+  const modelOf = (i) => i.node.find((c) => Array.isArray(c) && c[0] === "model")[1];
+  // two matched, one not: the notice names the leftover, nothing is written until Replace is taken
+  const items = [fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl"), fp("U1", "${KIPRJMOD}/3d/Gone-Part.wrl"),
+    fp("X1", "/opt/x/Unknown.wrl", '(property "LCSC Part" "C2040")')];
+  // the server keeps the converted model as 3dshapes/<name>.step; the name match then finds it
+  const h = host(items, ["Resistor_SMD:R_0603_1608Metric"], { files: ["3d/gone_part.step"],
+    found: (ms, files) => ms.map((m) => { files.push("3dshapes/Unknown.step"); return { file: m.file, status: "converted", path: "3dshapes/Unknown.step", source: "converted from the project's lib/Unknown.wrl" }; }) });
   await MG.offerWrlMigration(h);
   assert.equal(h.notices.length, 1); assert.deepEqual(h.commits, []);
-  assert.equal(h.notices[0].msg, "2 WRL 3D models have an equivalent STEP model.  WRL 3D model could not be matched to equivalent STEP model.");
-  assert.deepEqual([h.notices[0].ms, h.notices[0].link.text], [10000, "Replace"]);
-  h.notices[0].link.run();
-  assert.deepEqual(h.commits, [["Auto-migrate 3D Model References", ["R1", "U1"]]], "one commit, the matched footprints");
-  assert.deepEqual(items.map((i) => i.node.find((c) => Array.isArray(c) && c[0] === "model")[1]),
-    ["${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step", "${KIPRJMOD}/3d/gone_part.step", "/opt/x/Unknown.wrl"]);
-  assert.equal(h.notices.length, 2); assert.deepEqual([h.notices[1].msg, h.notices[1].link.text], ["WRL 3D model could not be matched to equivalent STEP model.", "Show options"]);
-  h.notices[1].link.run(); assert.equal(h.options, 1, "Show options opens the dialog");
-  // nothing matched: only the Show options notice; nothing missing: no notice
-  const h2 = host([fp("A", "/opt/x/A.wrl"), fp("B", "/opt/x/B.wrl")], null); await MG.offerWrlMigration(h2);
-  assert.deepEqual(h2.notices.map((n) => [n.msg, n.link.text]), [["2 WRL 3D models could not be matched to equivalent STEP models.", "Show options"]]);
+  assert.equal(h.notices[0].msg, "2 WRL 3D models have a STEP model of the same name. Unknown.wrl has no STEP model of the same name: Replace finds the model and converts it to STEP.");
+  assert.equal(h.notices[0].link.text, "Replace");
+  h.notices[0].link.run(); await settle(); await settle();
+  assert.deepEqual(h.asked, [[{ file: "/opt/x/Unknown.wrl", lcsc: "C2040" }]], "the leftover is looked up, with the footprint's LCSC part");
+  assert.deepEqual(h.commits, [["Auto-migrate 3D Model References", ["R1", "U1"]], ["Convert WRL 3D Models to STEP", ["X1"]]]);
+  assert.deepEqual(items.map(modelOf), ["${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step", "${KIPRJMOD}/3d/gone_part.step", "${KIPRJMOD}/3dshapes/Unknown.step"]);
+  assert.equal(h.refreshed, 1);
+  assert.equal(h.notices.at(-1).msg, "Unknown.wrl now uses 3dshapes/Unknown.step (converted from the project's lib/Unknown.wrl).");
+  assert.equal(h.notices.at(-1).link, undefined);
+  // nothing anywhere: the notice says why, offers the dialog, and the reference is left as it was
+  const lone = [fp("A", "/opt/x/A.wrl"), fp("B", "/opt/x/B.wrl")];
+  const h2 = host(lone, null, { found: (ms) => ms.map((m) => ({ file: m.file, status: "not_found", source: "", detail: "the project has no VRML file of that name" })) });
+  await MG.offerWrlMigration(h2);
+  assert.deepEqual(h2.notices.map((n) => [n.msg, n.link.text]), [["A.wrl and B.wrl have no STEP model of the same names: Replace finds the models and converts them to STEP.", "Replace"]]);
+  h2.notices[0].link.run(); await settle(); await settle();
+  assert.deepEqual(h2.commits, []); assert.equal(h2.refreshed, 0);
+  assert.equal(h2.notices.at(-1).msg, "No model was found for A.wrl (the project has no VRML file of that name). No model was found for B.wrl (the project has no VRML file of that name).");
+  h2.notices.at(-1).link.run(); assert.equal(h2.options, 1, "Show options opens the dialog");
+  assert.deepEqual(lone.map(modelOf), ["/opt/x/A.wrl", "/opt/x/B.wrl"]);
+  assert.equal(MG.namesOf(["a/1.wrl", "2.wrl", "3.wrl", "4.wrl"]), "1.wrl, 2.wrl and 2 more");
+  assert.equal(MG.lcscOf(K.parse('(footprint "x" (property "LCSC" "c123"))')), "C123");
+  assert.equal(MG.lcscOf(K.parse('(footprint "x" (property "LCSC Part" "n/a"))')), null);
   const h3 = host([fp("S", "${KICAD10_3DMODEL_DIR}/x.step")], []); await MG.offerWrlMigration(h3); assert.equal(h3.notices.length, 0);
   // another document opened while the library was listed, or before the link is taken: nothing happens
   const h4 = host([fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl")], ["Resistor_SMD:R_0603_1608Metric"]);
   h4.kicadModels = async () => { h4.cur = false; return ["Resistor_SMD:R_0603_1608Metric"]; }; await MG.offerWrlMigration(h4); assert.equal(h4.notices.length, 0);
   const h5 = host([fp("R1", "${KICAD9_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl")], ["Resistor_SMD:R_0603_1608Metric"]);
-  await MG.offerWrlMigration(h5); h5.cur = false; h5.notices[0].link.run(); assert.deepEqual(h5.commits, []);
+  await MG.offerWrlMigration(h5); h5.cur = false; h5.notices[0].link.run(); await settle(); assert.deepEqual(h5.commits, []);
 });
 
 module.exports = { test, load, src, K, sch, _ };

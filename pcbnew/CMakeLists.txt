@@ -298,6 +298,7 @@ set( PCBNEW_EXPORTERS
     exporters/step/exporter_step.cpp
     exporters/step/glb_utils.cpp
     exporters/step/kicad3d_info.cpp
+    exporters/step/mesh_to_step.cpp
     exporters/step/step_pcb_model.cpp
     exporters/step/KI_XCAFDoc_AssemblyGraph.cxx
     exporters/u3d/bit_stream_writer.cpp

@@ -52,6 +52,12 @@ fn git_ref() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
     V.get_or_init(|| env("KICAD_LIBS_REF", "master"))
 }
+/// The last branch of KiCad's 3D library that still shipped VRML files beside the STEP ones (KiCad 10 ships STEP
+/// only): where a board's `.wrl` reference to a model that has since been renamed or dropped can still be found.
+fn legacy_ref() -> &'static str {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| env("KICAD_LIBS_LEGACY_REF", "9.0"))
+}
 fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
@@ -320,14 +326,19 @@ fn is_model_file(ext: &str, bytes: &[u8]) -> bool {
 /// The model file `lib`/`name`.`ext` of KiCad's 3D library: from the store, else from the library (and then stored).
 /// The STEP file is stored under its own key as before; any other file under that key with its extension.
 async fn model_file_bytes(state: &AppState, lib: &str, name: &str, ext: &str) -> AppResult<Option<Vec<u8>>> {
+    model_file_at(state, git_ref(), lib, name, ext).await
+}
+
+/// `model_file_bytes` at another branch of the library (`legacy_ref`: the last one that still had VRML files).
+async fn model_file_at(state: &AppState, git_ref: &str, lib: &str, name: &str, ext: &str) -> AppResult<Option<Vec<u8>>> {
     if !MODEL_FILE_EXTS.contains(&ext) { return Ok(None); }
-    let key = if ext == "step" { format!("kicad:{}:{lib}/{name}", git_ref()) } else { format!("kicad:{}:{lib}/{name}.{ext}", git_ref()) };
+    let key = if ext == "step" { format!("kicad:{}:{lib}/{name}", git_ref) } else { format!("kicad:{}:{lib}/{name}.{ext}", git_ref) };
     if let Some(bytes) = sqlx::query_scalar::<_, Vec<u8>>("SELECT step FROM part_models WHERE uuid = $1").bind(&key).fetch_optional(&state.pool).await? {
         return Ok(Some(bytes));
     }
     let miss = format!("model-miss:{key}");
     if cached(&miss, ITEM_TTL).is_some() { return Ok(None); }
-    let url = format!("{}/kicad/libraries/{}/-/raw/{}/{}{}/{}.{}", base(), Kind::Model.repo(), enc(git_ref()), enc(lib), Kind::Model.dir_ext(), enc(name), enc(ext));
+    let url = format!("{}/kicad/libraries/{}/-/raw/{}/{}{}/{}.{}", base(), Kind::Model.repo(), enc(git_ref), enc(lib), Kind::Model.dir_ext(), enc(name), enc(ext));
     let resp = http().get(&url).send().await.map_err(|_| unreachable("a 3D model"))?;
     if resp.status() == StatusCode::NOT_FOUND { remember(miss, &Value::Bool(true)); return Ok(None); }
     if !resp.status().is_success() { return Err(unreachable("a 3D model")); }
@@ -346,6 +357,19 @@ pub(crate) async fn model_index() -> AppResult<std::sync::Arc<Vec<String>>> { in
 /// For the assemblies' supplier search: one model's STEP file, kept as `model` keeps it.
 pub(crate) async fn model_step(state: &AppState, lib: &str, name: &str) -> AppResult<Option<Vec<u8>>> {
     model_bytes(state, safe(lib.trim())?, safe(name.trim())?).await
+}
+
+/// For Replace of a VRML model nothing matched (wrl_convert): `lib`/`name` from the current library as STEP, else
+/// from the last branch that had VRML files, as STEP and then as the VRML file itself.  Returns the bytes, the
+/// extension they are ("step" or "wrl"/"wrz") and the branch they came from.
+pub(crate) async fn legacy_model(state: &AppState, lib: &str, name: &str) -> AppResult<Option<(Vec<u8>, &'static str, String)>> {
+    let (lib, name) = (safe(lib)?, safe(name)?);
+    for (r, ext) in [(git_ref(), "step"), (legacy_ref(), "step"), (legacy_ref(), "wrl"), (legacy_ref(), "wrz")] {
+        if let Some(bytes) = model_file_at(state, r, lib, name, ext).await? {
+            return Ok(Some((bytes, ext, r.to_string())));
+        }
+    }
+    Ok(None)
 }
 
 /// Where the library is read from, and which branch: for links to a model's own page.

@@ -93,6 +93,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_export_svg.cpp
     cli/command_pcb_upgrade.cpp
     cli/command_pcb_downgrade.cpp
+    cli/command_pcb_convert_model.cpp
     cli/command_project_downgrade.cpp
     cli/command_pcb_import.cpp
     cli/command_sch_import.cpp

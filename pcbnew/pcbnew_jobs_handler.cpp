@@ -80,6 +80,8 @@
 #include <jobs/job_import_utils.h>
 #include <jobs/job_pcb_upgrade.h>
 #include <jobs/job_pcb_downgrade.h>
+#include <jobs/job_pcb_convert_model.h>
+#include <exporters/step/mesh_to_step.h>
 #include <jobs/job_fp_downgrade.h>
 #include <downgrade/board_downgrade.h>
 #include <downgrade_scan.h>
@@ -217,6 +219,11 @@ PCBNEW_JOBS_HANDLER::PCBNEW_JOBS_HANDLER( KIWAY* aKiway ) :
                   return true;
               } );
     Register( "downgrade", std::bind( &PCBNEW_JOBS_HANDLER::JobDowngrade, this, std::placeholders::_1 ),
+              []( JOB* job, wxWindow* aParent ) -> bool
+              {
+                  return true;
+              } );
+    Register( "convert_model", std::bind( &PCBNEW_JOBS_HANDLER::JobConvertModel, this, std::placeholders::_1 ),
               []( JOB* job, wxWindow* aParent ) -> bool
               {
                   return true;
@@ -3438,6 +3445,37 @@ static wxString footprintRefusedMessage( const wxString& aFile, const DOWNGRADE_
 {
     return wxString::Format( _( "Cannot export: footprint '%s' uses a feature %s cannot open.\n" ), aFile,
                              aTarget.m_name );
+}
+
+
+int PCBNEW_JOBS_HANDLER::JobConvertModel( JOB* aJob )
+{
+    JOB_PCB_CONVERT_MODEL* job = dynamic_cast<JOB_PCB_CONVERT_MODEL*>( aJob );
+
+    if( job == nullptr )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    // the model is read the way the 3D viewer reads it, through the 3D plugins of the default project
+    PROJECT*            project = &Pgm().GetSettingsManager().Prj();
+    MESH_TO_STEP_RESULT result;
+
+    if( !ConvertModelToStep( PROJECT_PCB::Get3DCacheManager( project ), job->m_inputFile, job->m_outputFile,
+                             result ) )
+    {
+        m_reporter->Report( wxString::Format( _( "Could not convert %s: %s\n" ), job->m_inputFile,
+                                              wxString::FromUTF8( result.m_error ) ),
+                            RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    // one line the server reads: what was made
+    m_reporter->Report( wxString::Format( wxS( "converted: %d triangles, %d faces, %d solids, %d open shells, "
+                                               "bbox %.4f %.4f %.4f %.4f %.4f %.4f mm\n" ),
+                                          result.m_triangles, result.m_faces, result.m_solids, result.m_shells,
+                                          result.m_bbox[0], result.m_bbox[1], result.m_bbox[2], result.m_bbox[3],
+                                          result.m_bbox[4], result.m_bbox[5] ),
+                        RPT_SEVERITY_INFO );
+    return CLI::EXIT_CODES::OK;
 }
 
 

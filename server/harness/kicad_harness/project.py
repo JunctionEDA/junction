@@ -2413,6 +2413,22 @@ class Board(_Doc):
             raise
         return dict(next((x["assign_models"] for x in res.get("details") or [] if "assign_models" in x), {"assigned": [], "without_model": []}))
 
+    def migrate_wrl_models(self, refs: list[str] | None = None, convert: bool = True) -> dict:
+        """Tools > Migrate 3D Models, as the board-load notice's Replace does it: every VRML (.wrl/.wrz) model reference
+        whose file is missing takes the STEP model of the same name.  With `convert`, a reference with no STEP model of
+        that name is looked up first: a VRML file of that name in the project or in KiCad's older 3D library is
+        converted to a STEP solid by KiCad's engine, else KiCad's library or LCSC STEP model is used, and the file is
+        kept with the project as 3dshapes/<name>.step.  Only the model file names change; offset, rotation and scale
+        stay.  `refs` limits it to those parts.  Returns {"rewritten", "replaced": [{"from", "to"}], "found": [{"file",
+        "status", "path", "source", "detail"}], "still_missing": [file]}."""
+        self.flush()
+        e: dict = {"op": "migrate_wrl_models", "convert": bool(convert), "if_needed": True}
+        if refs:
+            e["refs"] = [str(r) for r in refs]
+        self._edit(e)
+        res = self.flush() or {}
+        return dict(next((x["migrate_wrl_models"] for x in res.get("details") or [] if "migrate_wrl_models" in x), {"rewritten": 0, "replaced": [], "found": [], "still_missing": []}))
+
     def align_models(self, refs: list[str] | None = None, fix: bool = True) -> dict:
         """Check that every part's 3D model sits on its pads: the model is loaded as the 3D view loads it and its pins
         must land on pin 1 and on the pad farthest from pin 1 (pin 1 alone passes a header turned half a turn about

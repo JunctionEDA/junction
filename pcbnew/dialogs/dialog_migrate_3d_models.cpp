@@ -52,6 +52,7 @@
 #include <3d_viewer/eda_3d_viewer_settings.h>
 #include <filename_resolver.h>
 #include <gestfich.h>
+#include <exporters/step/mesh_to_step.h>
 
 
 #define UNSPECIFIED -2
@@ -369,6 +370,124 @@ int DIALOG_MIGRATE_3D_MODELS::AutoMigrateByFilename( PCB_EDIT_FRAME* aFrame )
 
     if( !commit.Empty() )
         commit.Push( _( "Auto-migrate 3D Model References" ) );
+
+    return rewritten;
+}
+
+
+std::vector<wxString> DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( PCB_EDIT_FRAME* aFrame )
+{
+    std::vector<wxString> out;
+
+    for( const auto& [fn, _] : collectMissingWrlModels( aFrame ) )
+        out.push_back( fn );
+
+    return out;
+}
+
+
+int DIALOG_MIGRATE_3D_MODELS::ConvertUnresolvedWrlModels( PCB_EDIT_FRAME* aFrame, wxString& aReport )
+{
+    aReport.clear();
+    std::map<wxString, ENTRY> missing = collectMissingWrlModels( aFrame );
+
+    if( missing.empty() )
+        return 0;
+
+    const wxString projectPath = aFrame->Prj().GetProjectPath();
+
+    if( projectPath.IsEmpty() || !wxDirExists( projectPath ) )
+    {
+        aReport = _( "Save the board in a project folder first: the converted models are kept with the project." );
+        return 0;
+    }
+
+    // every VRML file under the project folder, by lower-case file name (the first one found wins)
+    std::map<wxString, wxString> vrmlByName;
+    wxArrayString                found;
+    wxDir::GetAllFiles( projectPath, &found, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
+
+    for( const wxString& f : found )
+    {
+        wxFileName fn( f );
+
+        if( MODEL_SUBSTITUTION::IsWrlExtension( fn.GetFullName() ) )
+            vrmlByName.emplace( fn.GetFullName().Lower(), f );
+    }
+
+    wxFileName outDir;
+    outDir.AssignDir( projectPath );
+    outDir.AppendDir( wxS( "3dshapes" ) );
+
+    S3D_CACHE*                   cache = PROJECT_PCB::Get3DCacheManager( &aFrame->Prj() );
+    std::map<wxString, wxString> replacements;
+    wxArrayString                lines;
+
+    for( const auto& [ref, _] : missing )
+    {
+        wxFileName refName( ref );
+        auto       it = vrmlByName.find( refName.GetFullName().Lower() );
+
+        if( it == vrmlByName.end() )
+        {
+            lines.Add( wxString::Format( _( "%s is not in the project folder, so there is nothing to convert." ),
+                                         refName.GetFullName() ) );
+            continue;
+        }
+
+        if( !outDir.DirExists() && !outDir.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
+        {
+            aReport = wxString::Format( _( "Could not make the folder %s." ), outDir.GetPath() );
+            return 0;
+        }
+
+        wxFileName          out( outDir.GetPath(), refName.GetName(), wxS( "step" ) );
+        MESH_TO_STEP_RESULT result;
+
+        if( !ConvertModelToStep( cache, it->second, out.GetFullPath(), result ) )
+        {
+            lines.Add( wxString::Format( _( "%s could not be converted: %s" ), refName.GetFullName(),
+                                         wxString::FromUTF8( result.m_error ) ) );
+            continue;
+        }
+
+        replacements[ref] = wxS( "${KIPRJMOD}/3dshapes/" ) + out.GetFullName();
+        lines.Add( wxString::Format( _( "%s was converted to 3dshapes/%s." ), refName.GetFullName(),
+                                     out.GetFullName() ) );
+    }
+
+    aReport = wxJoin( lines, ' ', 0 );
+
+    if( replacements.empty() )
+        return 0;
+
+    BOARD_COMMIT commit( aFrame );
+    int          rewritten = 0;
+
+    for( FOOTPRINT* fp : aFrame->GetBoard()->Footprints() )
+    {
+        bool changedThisFp = false;
+
+        for( FP_3DMODEL& model : fp->Models() )
+        {
+            auto it = replacements.find( model.m_Filename );
+
+            if( it == replacements.end() )
+                continue;
+
+            if( !changedThisFp )
+            {
+                commit.Modify( fp );
+                changedThisFp = true;
+            }
+
+            model.m_Filename = it->second;
+            ++rewritten;
+        }
+    }
+
+    if( !commit.Empty() )
+        commit.Push( _( "Convert WRL 3D Models to STEP" ) );
 
     return rewritten;
 }
