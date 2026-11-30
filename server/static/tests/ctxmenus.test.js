@@ -92,7 +92,7 @@ test("every action a menu can show has a label in the generated spec", () => {
   for (const editor of ["sch", "pcb"]) for (const tool of ["select", "wire", "lines", "polygon", "label", "route", "zone", "gline", "garc", "measure"]) for (const kinds of [[], ["symbol"], ["wire"], ["sheet"], ["label"], ["footprint"], ["segment"], ["zone"], ["gr_line", "gr_line"], ["footprint", "footprint", "footprint"]])
     for (const busy of [false, true]) { const c = ctx({ editor, tool, kinds, busy, drawingLine: busy, routing: busy, canClose: busy, canUndoPoint: busy, highlight: true, belowRoot: true, hasLocked: true, hasUnlocked: true }); for (const a of allActs(evaluate(menuFor(c, tool !== "select" && tool !== "measure"), c))) seen.add(a); }
   assert.ok(seen.size > 100, "only " + seen.size);
-  const missing = [...seen].filter((a) => !spec.actions[a] || !spec.actions[a].label);
+  const missing = [...seen].filter((a) => (!spec.actions[a] || !spec.actions[a].label) && !(mod.exports.JUNCTION_ACTIONS[a] && mod.exports.JUNCTION_ACTIONS[a].label));
   assert.deepStrictEqual(missing, []);
   assert.ok(spec.actions["ACTIONS::gridOrigin"], "the Grid sub-menu's first entry");
 });

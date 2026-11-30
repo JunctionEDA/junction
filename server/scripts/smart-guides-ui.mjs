@@ -136,6 +136,14 @@ const bAt = [(placed[0][0] + placed[1][0]) / 2, (placed[0][1] + placed[1][1]) / 
 const sh = await dragTo(bAt, [bAt[0] + 0.05, bAt[1] + 2], { shift: true, hold: () => { const S = window.PcbTools.state, r = (S.move && S.move.smart) || (S.smartDrag && S.smartDrag.result) || null; return !!r; } });
 check('holding Shift drags without guides', sh === false, String(sh));
 await page.keyboard.press('Control+z'); await page.waitForTimeout(400);   // B back where the first drag left it
+// Ctrl/Cmd+K finds the Align and Distribute commands (Edit > Align and Distribute)
+await page.mouse.click(5, 300).catch(() => {}); await page.keyboard.press('Control+k'); await page.waitForTimeout(400);
+for (const q of ['distribute left', 'align selection to board', 'measurement between']) {
+  await page.fill('[data-palette-input]', q); await page.waitForTimeout(300);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('#palette-list [role=option]')].map((e) => e.textContent).slice(0, 4));
+  check(`Ctrl+K finds "${q}"`, rows.some((t) => t.toLowerCase().includes(q.split(' ')[0])), JSON.stringify(rows));
+}
+await shot('03-palette'); await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 
 // ---------------------------------------------------------------- the sheet
 await open(schDoc);

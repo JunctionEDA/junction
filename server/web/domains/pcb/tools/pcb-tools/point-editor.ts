@@ -16,6 +16,8 @@ import { K, S, lastCtx } from "./state";
 import { clone, norm360, pt, r6, rotator, samePt, vadd, vmul, vsub } from "./util";
 import { mapNodePoints, rotateNode } from "./transforms";
 import { isTuningPattern } from "./tuning-patterns";
+import { smartPointFrame } from "./smart-move";
+import type { SmartGuideResult } from "../smart-guides";
 import { clearSnapFeedback, proposePersistentConstruction, setAngleRestriction, setPointEditProfile, setStationarySelfGeometry, snapCursor } from "./grid-helper";
 import { clearConstruction, setReferenceOnlyPoints } from "./construction";
 import { EDIT_BORDER_PX, EDIT_HOVER_PX, EDIT_POINT_PX, editPointColors } from "../edit-point-style";
@@ -799,7 +801,7 @@ export function editHandleMove(ctx: PcbCtx, mm: Pt, ev?: { ctrlKey?: boolean; me
     // the sticky 45 degree corner of a polygon or zone: held while the cursor stays within 5 px of it, else found again
     const st = stickyCornerSnap(ctx, pe, mm, mods);
     if (st) { p = st; pe.snapAt = null; }
-    else { const sn = snapCursor(ctx, [mm[0], mm[1]], new Set([pe.id]), mods, null, pointEditSnapFeasibility(pe.live as LiveConstraintEdit | null, pe.key)); p = sn.p; pe.snapAt = sn.anchor; }   // grid.ResolveSnap( pos, snapLayers, grid, { item } ), the drag session judging each candidate
+    else { const sn = snapCursor(ctx, [mm[0], mm[1]], new Set([pe.id]), mods, null, pointEditSnapFeasibility(pe.live as LiveConstraintEdit | null, pe.key)); p = sn.p; pe.snapAt = sn.anchor; if (pe.kind !== "generated") { const g = smartPointFrame(ctx, pe.id, [mm[0], mm[1]], p, mods); if (S.smartPoint && ((S.smartPoint as SmartGuideResult).snapped[0] || (S.smartPoint as SmartGuideResult).snapped[1])) { p = g; pe.snapAt = null; } } }   // smart guides: the handle lines up with what is around (tools/smart-guides.ts); grid.ResolveSnap( pos, snapLayers, grid, { item } ), the drag session judging each candidate
   }
   if (pe.kind === "generated") { pe.moved = true; pe.node = tuningEditNode(pe.orig, pe.key, p); genUpdateEdit(ctx, pe.node); return; }   // genUpdateEdit: re-tuned live
   if (pe.kind === "group") {   // the shapes follow live
@@ -820,7 +822,7 @@ export function editHandleMove(ctx: PcbCtx, mm: Pt, ev?: { ctrlKey?: boolean; me
 /** The point-editor kinds that are PCB_SHAPEs (the ones updateItem re-solves). */
 const CONSTRAINED_KINDS = /^(gr|fp)_(line|rect|poly|curve|circle|arc|ellipse|ellipse_arc)$/;
 export function editHandleUp(ctx: PcbCtx, commit: boolean) {
-  const pe = S.pedit; S.pedit = null; if (!pe) return;
+  const pe = S.pedit; S.pedit = null; S.smartPoint = null; S.smartPointIdx = null; if (!pe) return;
   if (commit && !pe.moved) blockClick(ctx, pe.start, false);   // IsClick on a handle: pickHandleAt (a click on nothing pickable drops the picks)
   clearConstruction(); setReferenceOnlyPoints([]); clearSnapFeedback();   // the drag's grid helper and its construction geometry end with it
   setPointEditProfile(false); setAngleRestriction(null, 0); setStationarySelfGeometry([], []);

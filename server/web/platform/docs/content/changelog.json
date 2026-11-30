@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Smart guides, the Figma way", "summary": "Guides now catch at 8 screen pixels at any zoom, line up shape corners, follow edit-point drags and axis locks, and come with Align as a Group, Distribute by edges and Add Measurement Between Items.", "doc": "design/smart-guides" },
       { "title": "See when your work is saved", "summary": "The status bar says Saved, Saving… or how many edits wait to be sent while you are offline.", "doc": "collaboration/live-editing" },
       { "title": "Unsent edits survive closing the tab", "summary": "Edits made offline are kept in the browser. Open the document again and Junction offers to send them.", "doc": "collaboration/live-editing" },
       { "title": "Faster reconnects", "summary": "After a dropped connection the editor fetches only what changed instead of reloading the whole document.", "doc": "collaboration/live-editing" },

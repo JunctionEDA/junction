@@ -576,7 +576,10 @@ class _Doc:
     # ---- smart guides (the editor's Figma-style alignment)
     def align(self, refs, mode: str, to: str | None = None) -> None:
         """Align / Distribute parts: mode left, right, top, bottom, center_x, center_y, pins_x, pins_y (pins / pads in
-        a column or row), distribute_x, distribute_y (equal gaps).  The reference is `to`, else the first of refs."""
+        a column or row), distribute_x, distribute_y (equal gaps), distribute_left / _right / _top / _bottom /
+        _center_x / _center_y (those edges or centres evenly spaced), group_left / _right / _top / _bottom /
+        _center_x / _center_y (the parts as one block onto `to`, else the board outline or the page).  The reference
+        is `to`, else the first of refs."""
         refs = [refs] if isinstance(refs, str) else list(refs)
         e = {"op": "align", "refs": refs, "mode": mode}
         if to:
@@ -588,14 +591,24 @@ class _Doc:
     def snap(self, ref: str, to=None, tolerance: float = 0.5, **guides) -> None:
         """Move a part (to a point, or where it is) with the smart guides: it is pulled onto the nearest pin / pad,
         edge, centre, courtyard or equal-spacing alignment within `tolerance` mm.  guides: pins, edges, centers,
-        courtyard, equal_spacing (each True by default)."""
+        courtyard, equal_spacing, geometry (each True by default)."""
         e = {"op": "snap", "ref": ref, "tolerance": tolerance}
         if to is not None:
             e["x"], e["y"] = _r(to[0]), _r(to[1])
-        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing"):
+        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing", "geometry"):
             if k in guides:
                 e[k] = bool(guides[k])
         self._edit(e, "item:" + ref)
+
+    def measure(self, a: str, b: str, layer: str | None = None) -> None:
+        """A measurement between two parts on the board (Figma's redline): an orthogonal dimension across the gap
+        between them, on Cmts.User unless `layer` is given."""
+        e = {"op": "measure", "refs": [a, b]}
+        if layer:
+            e["layer"] = layer
+        self.flush()
+        self._edit(e)
+        self.flush()
 
 
 class Schematic(_Doc):

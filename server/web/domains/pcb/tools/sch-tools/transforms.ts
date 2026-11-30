@@ -14,6 +14,7 @@ import { K, LINE_KINDS, POINT_KINDS, S, TEXT_KINDS, atOf, kid, kids, num, ptsOf,
 import { selEndOf } from "./line-ends";
 import { addNode, deep, dropKid, modChange, r4, removeChange, replaceKid, same, segDist } from "./util";
 import { isLockedItem, isLockedNode, unlockedSelection } from "./lock";
+import { alignOffsets, type AlignMode } from "../smart-guides";
 import "../../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 
 // ---------------------------------------------------------------- group transforms: rotate / mirror about the selection centre, swap, align, move exactly
@@ -652,6 +653,48 @@ export function alignEdges(ctx: SchCtx, which: string) {
   const items = selectedItems(ctx); if (items.length < 2) return false;   // the align commands do nothing for fewer than two items
   const changes = alignEdgeChanges(ctx, items, which); if (!changes.length) return true;
   ctx.commit(changes, ALIGN_LABEL[which] || "Align"); return true;
+}
+/** The page inside the drawing sheet's margins (getDrawableArea), the frame Align as a Group lines a selection up to. */
+export function pageFrame(doc: KDoc): Box | null {
+  const page = doc.page, ds = (doc as { drawingSheet?: { setup?: { left: number; right: number; top: number; bottom: number } } | null }).drawingSheet, su = (ds && ds.setup) || { left: 10, right: 10, top: 10, bottom: 10 };
+  return page ? [su.left, su.top, page[0] - su.right, page[1] - su.bottom] : null;
+}
+/**
+ * Move items by per-item offsets (Distribute, Align as a Group): a connectable item's anchor goes onto the grid
+ * (adjustDeltaForGrid), so its pins stay on it; wires, junctions and no-connects left behind are tidied as Align does.
+ */
+export function offsetChanges(ctx: SchCtx, items: KItem[], offs: Map<string, [number, number]>, grid?: number) {
+  const doc = ctx.doc, out: KChange[] = [], touched: Pt[] = [], keep = new Set<string>();
+  for (const it of items) {
+    const o = offs.get(it.id); if (!o || !DRAG_KINDS.has(it.kind) || isLockedNode(it.node)) continue;
+    let dx = r4(o[0]), dy = r4(o[1]);
+    if (grid) { dx = r4(Math.round(dx / grid) * grid); dy = r4(Math.round(dy / grid) * grid); }   // a rigid block keeps its own layout, moved by whole grid steps
+    else if (GRID_CONNECTABLE.has(it.kind)) { const a = anchorOf(it.kind, it.node), q = ctx.snap([a[0] + dx, a[1] + dy]); dx = r4(q[0] - a[0]); dy = r4(q[1] - a[1]); }
+    if (!dx && !dy) continue;
+    const n = deep(it.node); shiftNode(it.kind, n, dx, dy);
+    for (const p of connPoints(doc, it)) touched.push(p);
+    for (const p of connPoints(doc, { kind: it.kind, node: n, id: it.id })) touched.push(p);
+    out.push(modChange(doc, it, n)); keep.add(it.id);
+  }
+  if (!out.length) return out;
+  return foldChanges(out, cleanupAt(doc, out, touched, keep, ctx.IU || 1e4));
+}
+export const DISTRIBUTE_LABEL: Record<string, string> = {
+  distribute_x: "Distribute Horizontally with Even Gaps", distribute_y: "Distribute Vertically with Even Gaps",
+  distribute_center_x: "Distribute Horizontally by Centers", distribute_center_y: "Distribute Vertically by Centers",
+  distribute_left: "Distribute Left Edges", distribute_right: "Distribute Right Edges", distribute_top: "Distribute Top Edges", distribute_bottom: "Distribute Bottom Edges",
+  group_left: "Align Selection to Page Left", group_right: "Align Selection to Page Right", group_top: "Align Selection to Page Top", group_bottom: "Align Selection to Page Bottom",
+  group_center_x: "Align Selection to Page Middle", group_center_y: "Align Selection to Page Center",
+};
+/** Distribute (three or more items, Figma's eight modes) or Align as a Group (the selection as one block, to the page frame). */
+export function distributeItems(ctx: SchCtx, mode: string) {
+  if (!editable(ctx)) return false;
+  const items = selectedItems(ctx).filter((it) => DRAG_KINDS.has(it.kind));
+  const group = mode.startsWith("group_"); if (items.length < (group ? 1 : 3)) return false;
+  const boxed = items.map((it) => ({ id: it.id, box: (it.bbox || rectOf(it)) as Box })).filter((x) => x.box);
+  const offs = alignOffsets(boxed, mode as AlignMode, null, group ? pageFrame(ctx.doc) : null);
+  const changes = offsetChanges(ctx, items, offs, group ? Math.max(1.27, ctx.gridPitch || 1.27) : undefined); if (!changes.length) return true;
+  ctx.commit(changes, DISTRIBUTE_LABEL[mode] || "Distribute"); return true;
 }
 // Break the wire under the cursor (or the selected one) into two at the grid point.
 export function breakWireChanges(doc: KDoc, item: KItem, p: Pt) {

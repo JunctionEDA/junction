@@ -16,7 +16,7 @@ import { ARC_MODE_ACTIONS } from "../arc-geom";
 import { schArcDrawMode, schArcPosture, setSchArcDrawMode, showSchArcMode, switchSchArcMode } from "./arcs";
 /** SCH_ACTIONS::drawArcCenter … FriendlyName. */
 const ARC_MODE_LABELS = ["Draw Arc: Center, Start, End", "Draw Arc: Start, End, Midpoint", "Draw Arc: Start, End, Center", "Draw Arc: Tangent", "Draw Arc: Start, Direction, End"];
-import { alignEdges, alignToGrid, breakWire, moveExactly, swapSelection } from "./transforms";
+import { alignEdges, alignToGrid, distributeItems, breakWire, moveExactly, swapSelection } from "./transforms";
 import { unfoldAction } from "./unfold";
 import { modifyLock } from "./lock";
 
@@ -83,6 +83,20 @@ export const ACTION_LIST = [
   act("alignRight", "Align to Right", "", (ctx: SchCtx) => alignEdges(ctx, "right")),
   act("alignCenterX", "Align to Horizontal Center", "", (ctx: SchCtx) => alignEdges(ctx, "centerX")),
   act("alignCenterY", "Align to Vertical Center", "", (ctx: SchCtx) => alignEdges(ctx, "centerY")),
+  act("distributeH", "Distribute Horizontally with Even Gaps", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_x")),
+  act("distributeV", "Distribute Vertically with Even Gaps", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_y")),
+  act("distributeHCenters", "Distribute Horizontally by Centers", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_center_x")),
+  act("distributeVCenters", "Distribute Vertically by Centers", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_center_y")),
+  act("distributeLeft", "Distribute Left Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_left")),
+  act("distributeRight", "Distribute Right Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_right")),
+  act("distributeTop", "Distribute Top Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_top")),
+  act("distributeBottom", "Distribute Bottom Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_bottom")),
+  act("alignGroupLeft", "Align Selection to Page Left", "", (ctx: SchCtx) => distributeItems(ctx, "group_left")),
+  act("alignGroupRight", "Align Selection to Page Right", "", (ctx: SchCtx) => distributeItems(ctx, "group_right")),
+  act("alignGroupTop", "Align Selection to Page Top", "", (ctx: SchCtx) => distributeItems(ctx, "group_top")),
+  act("alignGroupBottom", "Align Selection to Page Bottom", "", (ctx: SchCtx) => distributeItems(ctx, "group_bottom")),
+  act("alignGroupCenterX", "Align Selection to Page Middle", "", (ctx: SchCtx) => distributeItems(ctx, "group_center_x")),
+  act("alignGroupCenterY", "Align Selection to Page Center", "", (ctx: SchCtx) => distributeItems(ctx, "group_center_y")),
   act("moveExactly", "Move Exactly...", "", (ctx: SchCtx, opts?: Parameters<typeof moveExactly>[1]) => moveExactly(ctx, opts)),
   act("rotateSelection", "Rotate Counterclockwise", "R", (ctx: SchCtx) => orientSelected(ctx, "ccw")),
   act("rotateSelectionCW", "Rotate Clockwise", "Shift+R", (ctx: SchCtx) => orientSelected(ctx, "cw")),

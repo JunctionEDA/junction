@@ -17,7 +17,7 @@ import { canComment, commentOnItem, commentOnNet, netOfItem, showThread, startTh
 import { APP_TOOLS, state, store } from "./appstore";
 import { enterSheet, gridIndex, rootSchematic, setGridIndex, topLevelSchematics } from "./doc";
 import { FP } from "./fpedit";
-import { ARC_EDIT_MODE_MENU, evaluate, GRID_ORIGIN, menuFor, type MenuCtx, type MenuDef, type Resolved } from "./ctxmenus";
+import { ARC_EDIT_MODE_MENU, JUNCTION_ACTIONS, evaluate, GRID_ORIGIN, menuFor, type MenuCtx, type MenuDef, type Resolved } from "./ctxmenus";
 import { activeModuleTool, applyPickMode, clearAllSelection, selectedAnywhere, hitsAt, markerUnder, interactionBusy, pcbState, pickAt, schState, selectAt, selectionBox, selectionChanged, selectionIds, selectionItems, selectItemId, stage, startFieldMove, startMove, toolCtx, worldMm, zoomBy } from "./gestures";
 import { E } from "./state";
 import { symbolVariantOverride } from "../canvas/variant-model";
@@ -42,8 +42,10 @@ type Mm = [number, number];
 type Run = () => void;
 interface Meta { id: string; label: string; tip: string | null; icon: string | null; key: string | null }
 const META = CTX_ACTIONS as unknown as Record<string, Meta>;
+/** Junction's own entries (ctxmenus.ts JUNCTION_ACTIONS). */
+const junctionMeta = (act: string): Meta | null => { const j = JUNCTION_ACTIONS[act]; return j ? { id: act, label: j.label, tip: null, icon: j.icon || null, key: null } : null; };
 /** The context spec holds what the generator saw in context menus; entries added by hand (PCB_POINT_EDITOR) fall back to the action table. */
-const metaOf = (act: string): Meta | null => META[act] || (menuMeta(act.startsWith("SCH_") ? "sch" : act.startsWith("PCB_") ? "pcb" : null, act.split("::").pop() as string) as Meta | null);
+const metaOf = (act: string): Meta | null => META[act] || junctionMeta(act) || (menuMeta(act.startsWith("SCH_") ? "sch" : act.startsWith("PCB_") ? "pcb" : null, act.split("::").pop() as string) as Meta | null);
 
 
 const DESKTOP = "runs in the desktop app";

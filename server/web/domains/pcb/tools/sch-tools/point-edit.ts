@@ -5,6 +5,7 @@ import { TEXTBOX_MARGIN } from "./nodes";
 import { mmPerPx } from "./snap";
 import { K, S, atOf, kid, kids, num, ptsOf, setPts, str } from "./state";
 import { deep, modChange, r4, same } from "./util";
+import { clearSmartPoint, smartPointFrame } from "./smart-drag";
 import { EDIT_BORDER_PX, EDIT_POINT_PX, editPointColors } from "../edit-point-style";
 export { EDIT_BORDER_PX, EDIT_POINT_PX, editPointColors };
 
@@ -550,13 +551,15 @@ export function pointEditSnap(ctx: SchCtx, mm: Pt, ev?: PtrEvent | null): Pt {
 }
 export function pointEditMove(ctx: SchCtx, mm: Pt, ev?: PtrEvent | null) {
   const pe = S.pedit; if (!pe) return;
-  const p = pointEditSnap(ctx, mm, ev);
+  let p = pointEditSnap(ctx, mm, ev);
+  // smart guides: the handle lines up with the pins, corners, edges and centres around it (tools/smart-guides.ts)
+  const g = smartPointFrame(ctx, pe.item, [mm[0], mm[1]], p, { shiftKey: !!(ev && ev.shiftKey), gridOff: !!(ev && (ev.ctrlKey || ev.metaKey)) }); p = [r4(g[0]), r4(g[1])];
   if (!pe.moved && same(p, pe.start)) return;
   pe.moved = true; pe.last = p; pe.raw = [mm[0], mm[1]];
   applyPointEdit(ctx.doc, pe, p); ctx.requestRender();
 }
 export function pointEditEnd(ctx: SchCtx, commit: boolean) {
-  const pe = S.pedit; S.pedit = null; if (!pe) return null;
+  const pe = S.pedit; S.pedit = null; clearSmartPoint(); if (!pe) return null;
   const doc = ctx.doc;
   let nodes: { it: KItem; node: SNode }[] | null = null;
   if (commit && pe.moved) { const touched = applyPointEdit(doc, pe, pe.last); nodes = touched.map((it) => ({ it, node: deep(it.node) })); }

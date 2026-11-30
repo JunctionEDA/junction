@@ -46,7 +46,8 @@ import { PASTE_LAYERS_MSG, clipGet, clipSet, clipboardText, cursorPoint, duplica
 import { connectedRun } from "./connected";
 import { boardStatistics, convertDialogs, convertPolyNode, convertPolys, convertSettings, convertZoneNode, createLinesChanges, footprintAttrChanges, justifyChanges, segmentToArcChanges, topLeftStrokeWidth, zonePriorityChanges } from "./convert";
 import { copperOf, num0, openForm, settingsOf } from "./dialogs";
-import { DIM_TYPE } from "./dimensions";
+import { DIM_TYPE, dimensionNode } from "./dimensions";
+import { type AlignMode } from "../smart-guides";
 import { pickTwoPoints } from "./dom";
 import { angleSnapMode, nextLineMode, setAngleSnap, stepDrawWidth } from "./draw-modes";
 import { askText } from "./draw-tools";
@@ -73,7 +74,7 @@ import { beginCarryMove, moveTransform } from "./select-move";
 import { connectedItemNets, expandConnection, footprintSheetPath, isExpandableGraphicShape, isPadKey, itemPassesFilter, nearestUnconnectedFootprints, netCopperIds, sheetItemIds, unconnectedFootprints, unrouteIds } from "./select-connected";
 import { K, S, bind, lastCtx } from "./state";
 import { breakTrackChanges, cleanupChanges, cleanupPlan, trackEditChanges, trackLayerChanges, type CleanupOpts } from "./track-edit";
-import { ALIGN_COMMIT, flippedImagesOf, mirrorAxisChanges, alignChanges, anchorOf, bboxUnion, distributeChanges, flipChanges, mirrorChanges, moveExactChanges, packNodes, positionRelativeChanges, rotateChanges, swapChanges, topLeftAnchor, transformChanges } from "./transforms";
+import { ALIGN_COMMIT, alignModeChanges, measureBetweenNode, flippedImagesOf, mirrorAxisChanges, alignChanges, anchorOf, bboxUnion, distributeChanges, flipChanges, mirrorChanges, moveExactChanges, packNodes, positionRelativeChanges, rotateChanges, swapChanges, topLeftAnchor, transformChanges } from "./transforms";
 import { isTuningPattern, regenerateTuning, tuneStep, tuningPatternInfo } from "./tuning-patterns";
 import { editTuningPattern, selectedTuningPattern, tuningNodeWithSettings } from "./tuning-edit";
 import { applyToolSettings, isTuneTool, ruleMinOptMax, setTargetMO, tuneMode, tuneUpdate } from "./tuning-tool";
@@ -672,6 +673,25 @@ for (const [id, axis, centers, label] of [["distributeH", "x", false, "Distribut
     const ch = sel.items.length < 3 ? [] : distributeChanges(ctx.doc, sel.ids, axis, centers); if (ch.length) ctx.commit(ch, label);
     endHover(ctx, sel); ctx.requestRender(); return true;
   });
+// Junction: Figma's other distribute modes (left / right / top / bottom edges evenly spaced) and Align as a Group (the
+// selection as one block, to the board outline: Figma aligns a lone selection to its parent frame), tools/smart-guides.ts
+for (const [id, mode, label] of [["distributeLeft", "distribute_left", "Distribute Left Edges"], ["distributeRight", "distribute_right", "Distribute Right Edges"], ["distributeTop", "distribute_top", "Distribute Top Edges"], ["distributeBottom", "distribute_bottom", "Distribute Bottom Edges"],
+  ["alignGroupLeft", "group_left", "Align Selection to Board Left"], ["alignGroupRight", "group_right", "Align Selection to Board Right"], ["alignGroupTop", "group_top", "Align Selection to Board Top"], ["alignGroupBottom", "group_bottom", "Align Selection to Board Bottom"],
+  ["alignGroupCenterX", "group_center_x", "Align Selection to Board Middle"], ["alignGroupCenterY", "group_center_y", "Align Selection to Board Center"]] as [string, AlignMode, string][])
+  act(id, label, "", (ctx: PcbCtx) => {
+    if (!canEdit(ctx)) return true;
+    const sel = requestSelection(ctx, { rerun: (c: PcbCtx) => runAction(id, c) }); if (!sel) return true;
+    const ch = alignModeChanges(ctx.doc, sel.ids, mode); if (ch.length) ctx.commit(ch, label);
+    endHover(ctx, sel); ctx.requestRender(); return true;
+  });
+// Junction: a measurement between two selected items (Figma's redline): an orthogonal dimension across the gap between them
+act("measureBetween", "Add Measurement Between Items", "", (ctx: PcbCtx) => {
+  if (!canEdit(ctx)) return true;
+  const sel = requestSelection(ctx, { rerun: (c: PcbCtx) => runAction("measureBetween", c) }); if (!sel) return true;
+  const node = measureBetweenNode(ctx.doc, sel.ids, S.gfxLayer || "Cmts.User");
+  if (!node) { ctx.toast && ctx.toast("Select two items to measure between."); return true; }
+  ctx.commit([addedChange(ctx.doc, node)], "Add Measurement"); endHover(ctx, sel); ctx.requestRender(); return true;
+});
 alias("distributeHorizontallyGaps", "distributeH"); alias("distributeVerticallyGaps", "distributeV"); alias("distributeHorizontallyCenters", "distributeHCenters"); alias("distributeVerticallyCenters", "distributeVCenters");
 /**
  * A board footprint the app itself is dragging (its pointer drag) goes over to the module's move first, so a turn

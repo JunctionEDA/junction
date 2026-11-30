@@ -9,7 +9,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { globalizeLabels } from "./labels";
-import { SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
+import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
 import { ED, K, ToolError, centreOn, fieldsOf, findByRef, openEntry, partModels, schNets } from "./design";
 import { projectDocs, resolveDoc } from "./design";
 import { footprintNode, kicadFootprint, kicadSymbol, vendorPart, vendorSymbol } from "./library";
@@ -847,19 +847,27 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         }
         case "align": {
           // Align / Distribute (tools/smart-guides.ts alignOffsets): edges, centres, pins / pads in a line, equal gaps
-          const MODES = ["left", "right", "top", "bottom", "center_x", "center_y", "pins_x", "pins_y", "distribute_x", "distribute_y"];
+          const MODES: string[] = ALIGN_MODES;
           const mode = String(e.mode || ""); if (!MODES.includes(mode)) throw new ToolError(`mode is one of ${MODES.join(", ")}`);
           const names: string[] = (Array.isArray(e.refs) ? e.refs : []).map(String).concat((Array.isArray(e.ids) ? e.ids : []).map(String));
           const items = names.map((n) => one(target(doc, doc.items.has(n) ? { op: "align", id: n } as Edit : { op: "align", ref: n } as Edit), e));
           const geo = (it: any) => { const t = doc.type === "sch" ? SCH()._.smartDrag.schGuideTarget(doc, it) : PCB().smartMove.boardGuideTarget(it); if (!t) throw new ToolError(`${nameOf(it)} has no outline to align`); return { id: it.id, box: t.box, points: t.points }; };
           const to = e.to ? one(target(doc, doc.items.has(String(e.to)) ? { op: "align", id: String(e.to) } as Edit : { op: "align", ref: String(e.to) } as Edit), e) : null;
-          if (items.length < (mode.startsWith("distribute") ? 3 : to ? 1 : 2)) throw new ToolError(mode.startsWith("distribute") ? "distribute needs three or more items" : "give two or more refs (the first is the reference), or refs and to");
-          const offs = alignOffsets(items.map(geo), mode as AlignMode, to ? geo(to) : null);
+          const group = mode.startsWith("group_");
+          if (items.length < (mode.startsWith("distribute") ? 3 : to || group ? 1 : 2)) throw new ToolError(mode.startsWith("distribute") ? "distribute needs three or more items" : "give two or more refs (the first is the reference), or refs and to");
+          // group_*: the items as one block, to `to`, else to the board outline (Edge.Cuts) / the page inside its margins
+          let frame: number[] | null = null;
+          if (group && !to) {
+            if (doc.type === "sch") { const pg = (doc as any).page, su = ((doc as any).drawingSheet && (doc as any).drawingSheet.setup) || { left: 10, right: 10, top: 10, bottom: 10 }; if (pg) frame = [su.left, su.top, pg[0] - su.right, pg[1] - su.bottom]; }
+            else for (const it of doc.items.values()) { if (!/^gr_/.test(it.kind) || !it.bbox) continue; const l = k.kid(it.node, "layer"); if (!l || k.str(l[1]) !== "Edge.Cuts") continue; frame = frame ? [Math.min(frame[0], it.bbox[0]), Math.min(frame[1], it.bbox[1]), Math.max(frame[2], it.bbox[2]), Math.max(frame[3], it.bbox[3])] : it.bbox.slice(); }
+            if (!frame) throw new ToolError(doc.type === "sch" ? "the sheet has no page size to align to" : "the board has no outline (Edge.Cuts) to align to; give `to`");
+          }
+          const offs = alignOffsets(items.map(geo), mode as AlignMode, to ? geo(to) : null, frame);
           const moved: string[] = [];
           for (const it of items) {
             let d = offs.get(it.id); if (!d || touched.has(it.id)) continue;
             // the schematic keeps pins on the 1.27 mm connection grid
-            if (doc.type === "sch" && geo(it).points?.length) d = [Math.round(d[0] / 1.27) * 1.27, Math.round(d[1] / 1.27) * 1.27];
+            if (doc.type === "sch" && (group || geo(it).points?.length)) d = [Math.round(d[0] / 1.27) * 1.27, Math.round(d[1] / 1.27) * 1.27];
             if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) continue;
             touch(it, e.op); const node = k.cloneNode(it.node);
             if (doc.type === "sch") SCH()._.shiftNode(it.kind, node, r4(d[0]), r4(d[1])); else PCB().translateNode(node, r4(d[0]), r4(d[1]));
@@ -867,6 +875,18 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           if (!moved.length) { if (e.if_needed === true) break; throw new ToolError("those items are already aligned that way"); }
           lines.push({ kind: "modify", text: `Align ${moved.length} item${moved.length === 1 ? "" : "s"} (${mode.replace("_", " ")})${to ? ` to ${nameOf(to)}` : ""}`, ids: moved });
+          break;
+        }
+        case "measure": {
+          // a measurement between two parts (Figma's redline): an orthogonal dimension across the gap between them
+          if (doc.type === "sch") throw new ToolError("measure is for the board (a schematic has no dimensions)");
+          const names: string[] = (Array.isArray(e.refs) ? e.refs : []).map(String).concat((Array.isArray(e.ids) ? e.ids : []).map(String));
+          const items = names.map((n) => one(target(doc, doc.items.has(n) ? { op: "measure", id: n } as Edit : { op: "measure", ref: n } as Edit), e));
+          if (items.length !== 2) throw new ToolError("measure takes exactly two refs (or ids)");
+          const node = PCB().measureBetweenNode(doc, items.map((it: any) => it.id), typeof e.layer === "string" && e.layer ? e.layer : "Cmts.User");
+          if (!node) throw new ToolError("those items have no outline to measure between");
+          const c = added(doc, node); changes.push(c);
+          lines.push({ kind: "add", text: `Measure between ${items.map(nameOf).join(" and ")}`, ids: [c.id] });
           break;
         }
         case "snap": {
@@ -877,7 +897,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!mine) throw new ToolError(`${nameOf(it)} has no outline to snap`);
           const [ox, oy] = k.atOf(it.node); const x = e.x === undefined ? ox : num(e.x, "x"), y = e.y === undefined ? oy : num(e.y, "y");
           const tol = e.tolerance === undefined ? 0.5 : num(e.tolerance, "tolerance");
-          const settings = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, distances: true });
+          const settings = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, distances: true });
           const others = doc.type === "sch" ? SCH()._.smartDrag.schGuideTargets(doc, new Set([it.id]), null) : PCB().smartMove.boardGuideTargets(doc, new Set([it.id]), null);
           const conn = doc.type === "sch" ? (mine.points || [])[0] : null;
           const accept = conn ? (axis: 0 | 1, off: number) => SCH()._.smartDrag.onConnectionGrid(conn[axis], off, 1.27) : undefined;

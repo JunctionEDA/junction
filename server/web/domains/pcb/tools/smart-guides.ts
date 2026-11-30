@@ -28,10 +28,14 @@ export interface SmartGuideSettings {
   spacing: boolean;
   /** distance readouts to aligned neighbours and of equal gaps */
   distances: boolean;
-  /** snap distance in screen pixels */
+  /** geometry: the corners and ends of lines, rectangles, polygons and arcs line up with each other */
+  geometry: boolean;
+  /** debug: mark every snap candidate in view while moving */
+  showCandidates: boolean;
+  /** snap distance in screen pixels (Figma: 8 at any zoom) */
   thresholdPx: number;
 }
-export const SMART_GUIDE_DEFAULTS: SmartGuideSettings = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, thresholdPx: 6 };
+export const SMART_GUIDE_DEFAULTS: SmartGuideSettings = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
 export function smartGuideSettings(v?: Partial<SmartGuideSettings> | null): SmartGuideSettings {
   const s = Object.assign({}, SMART_GUIDE_DEFAULTS, v || {});
   s.thresholdPx = Math.max(1, Math.min(30, +s.thresholdPx || SMART_GUIDE_DEFAULTS.thresholdPx));
@@ -39,11 +43,11 @@ export function smartGuideSettings(v?: Partial<SmartGuideSettings> | null): Smar
 }
 
 /** What is moving, at its position before the drag's offset (offset zero). */
-export interface GuideMoving { box: Box; courtyard?: Box | null; points?: Pt[] }
+export interface GuideMoving { box: Box; courtyard?: Box | null; points?: Pt[]; vertices?: Pt[]; /** one dragged handle (an edit point): it lines up with every kind of feature */ handle?: Pt | null }
 /** One item that stays put. */
-export interface GuideTarget { id: string; box: Box; courtyard?: Box | null; points?: Pt[]; /** a board outline: edges and centre only, never in a spacing row */ outline?: boolean }
+export interface GuideTarget { id: string; box: Box; courtyard?: Box | null; points?: Pt[]; /** shape corners / ends (geometry) */ vertices?: Pt[]; /** a board outline: edges and centre only, never in a spacing row */ outline?: boolean }
 
-export type GuideKind = "point" | "edge" | "center" | "courtyard";
+export type GuideKind = "point" | "vertex" | "edge" | "center" | "courtyard" | "handle";
 /** A guide line: along `axis` "x" a vertical line at x = at from y = from to y = to (and "y" the horizontal one). */
 export interface GuideLine { axis: "x" | "y"; at: number; from: number; to: number; kind: GuideKind; /** the points that line up on it */ marks: Pt[] }
 /** A measured gap from a to b (axis-parallel), with its length. */
@@ -57,6 +61,8 @@ export interface SmartGuideResult {
   how: [GuideKind | "spacing" | null, GuideKind | "spacing" | null];
   lines: GuideLine[];
   gaps: GuideGap[];
+  /** debug (showCandidates): every snap candidate in view */
+  candidates?: { points: Pt[]; boxes: Box[] };
 }
 export interface SolveOptions {
   /** the raw offset under the cursor */
@@ -68,13 +74,20 @@ export interface SolveOptions {
   settings?: Partial<SmartGuideSettings> | null;
   /** whether an offset on an axis is allowed (the schematic: the pins stay on the grid) */
   accept?: (axis: 0 | 1, offset: number) => boolean;
+  /** an axis-locked move: guides only on this axis (the other keeps the fallback) */
+  only?: 0 | 1 | null;
 }
 
 const EPS = 1e-6;
 interface Feature { v: number; kind: GuideKind; /** perpendicular extent the guide must reach */ lo: number; hi: number; /** a point feature's point */ p?: Pt; target: number }
-const rank: Record<GuideKind, number> = { point: 0, edge: 1, courtyard: 1, center: 2 };
+const rank: Record<GuideKind, number> = { point: 0, vertex: 0, handle: 1, edge: 1, courtyard: 1, center: 2 };
+/** Which features line up with which: pins / pads with pins / pads, shape corners with shape corners, edges and centres with each other; a dragged handle with anything. */
+const cls = (k: GuideKind) => (k === "point" ? "p" : k === "vertex" ? "v" : "b");
+const matches = (m: GuideKind, t: GuideKind) => m === "handle" || cls(m) === cls(t);
+/** A point-like match (pin, pad, corner) pulls twice as hard as an edge. */
+const weight = (k: GuideKind) => (k === "point" || k === "vertex" ? 0.5 : 1);
 
-function features(axis: 0 | 1, box: Box | null | undefined, courtyard: Box | null | undefined, points: Pt[] | undefined, s: SmartGuideSettings, target: number, outline?: boolean): Feature[] {
+function features(axis: 0 | 1, box: Box | null | undefined, courtyard: Box | null | undefined, points: Pt[] | undefined, s: SmartGuideSettings, target: number, outline?: boolean, vertices?: Pt[]): Feature[] {
   const out: Feature[] = [], o = axis === 0 ? 1 : 0;
   if (box) {
     const lo = box[o], hi = box[o + 2];
@@ -86,6 +99,7 @@ function features(axis: 0 | 1, box: Box | null | undefined, courtyard: Box | nul
     out.push({ v: courtyard[axis], kind: "courtyard", lo, hi, target }, { v: courtyard[axis + 2], kind: "courtyard", lo, hi, target });
   }
   if (!outline && points && s.points) for (const p of points) out.push({ v: p[axis], kind: "point", lo: p[o], hi: p[o], p, target });
+  if (!outline && vertices && s.geometry) for (const p of vertices) out.push({ v: p[axis], kind: "vertex", lo: p[o], hi: p[o], p, target });
   return out;
 }
 /** The first index whose value is >= v. */
@@ -100,7 +114,7 @@ export class SmartGuides {
   private idx: [Feature[], Feature[]];
   constructor(targets: GuideTarget[], settings?: Partial<SmartGuideSettings> | null) {
     this.targets = targets; this.s = smartGuideSettings(settings);
-    const ax = (axis: 0 | 1) => { const f: Feature[] = []; targets.forEach((t, i) => f.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline))); return f.sort((a, b) => a.v - b.v); };
+    const ax = (axis: 0 | 1) => { const f: Feature[] = []; targets.forEach((t, i) => f.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices))); return f.sort((a, b) => a.v - b.v); };
     this.idx = [ax(0), ax(1)];
   }
 
@@ -110,8 +124,8 @@ export class SmartGuides {
     for (const m of mov) {
       for (let i = lowerBound(idx, m.v - threshold); i < idx.length && idx[i].v <= m.v + threshold; i++) {
         const t = idx[i];
-        if ((m.kind === "point") !== (t.kind === "point")) continue;   // pins line up with pins, edges and centres with each other
-        const off = t.v - m.v, d = Math.abs(off) * (t.kind === "point" ? 0.5 : 1);   // pins / pads pull twice as hard as edges
+        if (!matches(m.kind, t.kind)) continue;   // pins line up with pins, corners with corners, edges and centres with each other
+        const off = t.v - m.v, d = Math.abs(off) * weight(t.kind);   // pins / pads / corners pull twice as hard as edges
         if (best && (d > best.d + EPS || (Math.abs(d - best.d) <= EPS && rank[t.kind] >= rank[best.kind]))) continue;
         if (accept && !accept(axis, base + off)) continue;
         best = { off, kind: t.kind, d };
@@ -159,32 +173,48 @@ export class SmartGuides {
     const res: SmartGuideResult = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
     if (!s.enabled) return res;
     const th = Math.max(0, o.threshold), mbRaw = shift(m.box, raw), cyRaw = m.courtyard ? shift(m.courtyard, raw) : null;
-    const ptsRaw = (m.points || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]);
+    const ptsRaw = (m.points || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]), vxRaw = (m.vertices || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]);
     for (const axis of [0, 1] as const) {
-      const mov = features(axis, mbRaw, cyRaw, ptsRaw, s, -1);
+      if (o.only != null && axis !== o.only) continue;   // an axis-locked move snaps along its free axis only
+      const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw);
       const al = this.bestAlign(axis, mov, raw[axis], th, o.accept);
-      const sp = s.spacing ? this.bestSpacing(axis, mbRaw, raw[axis], th, o.accept) : null;
+      const sp = s.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw[axis], th, o.accept) : null;
       // alignment wins a tie, spacing only when it is strictly nearer
-      if (al && (!sp || Math.abs(al.off) * (al.kind === "point" ? 0.5 : 1) <= Math.abs(sp.off) + EPS)) { res.delta[axis] = raw[axis] + al.off; res.snapped[axis] = true; res.how[axis] = al.kind; }
+      if (al && (!sp || Math.abs(al.off) * weight(al.kind) <= Math.abs(sp.off) + EPS)) { res.delta[axis] = raw[axis] + al.off; res.snapped[axis] = true; res.how[axis] = al.kind; }
       else if (sp) { res.delta[axis] = raw[axis] + sp.off; res.snapped[axis] = true; res.how[axis] = "spacing"; }
     }
     this.describe(m, res);
+    if (s.showCandidates) res.candidates = this.candidates();
     return res;
+  }
+  /** The moving selection's features at an offset: a handle is one point that lines up with anything. */
+  private movingFeatures(axis: 0 | 1, m: GuideMoving, mb: Box, cy: Box | null, pts: Pt[], vx: Pt[], d: Pt): Feature[] {
+    if (m.handle) { const p = [m.handle[0] + d[0], m.handle[1] + d[1]], o = axis === 0 ? 1 : 0; return [{ v: p[axis], kind: "handle", lo: p[o], hi: p[o], p, target: -1 }]; }
+    return features(axis, mb, cy, pts, this.s, -1, false, vx);
+  }
+  /** Every snap candidate (debug): the point features and the boxes. */
+  candidates(): { points: Pt[]; boxes: Box[] } {
+    const points: Pt[] = [], boxes: Box[] = [], s = this.s;
+    for (const t of this.targets) {
+      if (s.edges || s.centers) boxes.push(t.box); if (t.courtyard && s.courtyard && !t.outline) boxes.push(t.courtyard);
+      if (s.points) points.push(...(t.points || [])); if (s.geometry) points.push(...(t.vertices || []));
+    }
+    return { points, boxes };
   }
 
   /** The guides and gaps at the result's offset, for the axes a guide holds. */
   private describe(m: GuideMoving, res: SmartGuideResult): void {
-    const s = this.s, d = res.delta, mb = shift(m.box, d), cy = m.courtyard ? shift(m.courtyard, d) : null, pts = (m.points || []).map((p) => [p[0] + d[0], p[1] + d[1]]);
+    const s = this.s, d = res.delta, mb = shift(m.box, d), cy = m.courtyard ? shift(m.courtyard, d) : null, pts = (m.points || []).map((p) => [p[0] + d[0], p[1] + d[1]]), vx = (m.vertices || []).map((p) => [p[0] + d[0], p[1] + d[1]]);
     for (const axis of [0, 1] as const) {
       if (!res.snapped[axis]) continue;
       if (res.how[axis] === "spacing") { this.spacingGaps(axis, mb, res.gaps); continue; }
-      const mov = features(axis, mb, cy, pts, s, -1), idx = this.idx[axis], byAt = new Map<string, GuideLine>(), aligned = new Set<number>();
+      const mov = this.movingFeatures(axis, m, mb, cy, pts, vx, d), idx = this.idx[axis], byAt = new Map<string, GuideLine>(), aligned = new Set<number>();
       for (const f of mov) {
         for (let i = lowerBound(idx, f.v - 1e-4); i < idx.length && idx[i].v <= f.v + 1e-4; i++) {
-          const t = idx[i]; if ((f.kind === "point") !== (t.kind === "point")) continue;
-          const key = `${t.kind === "point" ? "p" : "b"}${t.v.toFixed(4)}`, ex = byAt.get(key);
+          const t = idx[i]; if (!matches(f.kind, t.kind)) continue;
+          const key = `${cls(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key);
           const lo = Math.min(f.lo, t.lo), hi = Math.max(f.hi, t.hi);
-          const kind: GuideKind = rank[t.kind] < rank[f.kind] ? t.kind : f.kind;
+          const kind: GuideKind = f.kind === "handle" || rank[t.kind] < rank[f.kind] ? t.kind : f.kind;
           const line = ex || { axis: axis === 0 ? "x" as const : "y" as const, at: t.v, from: lo, to: hi, kind, marks: [] };
           line.from = Math.min(line.from, lo); line.to = Math.max(line.to, hi); if (rank[kind] < rank[line.kind]) line.kind = kind;
           for (const p of [f.p, t.p]) if (p && !line.marks.some((q) => Math.abs(q[0] - p[0]) < EPS && Math.abs(q[1] - p[1]) < EPS)) line.marks.push([p[0], p[1]]);
@@ -193,7 +223,7 @@ export class SmartGuides {
       }
       res.lines.push(...byAt.values());
       // the distance to the nearest aligned neighbour on each side, measured across the guide
-      if (s.distances) {
+      if (s.distances && !m.handle) {
         const o = axis === 0 ? 1 : 0; let up: { t: GuideTarget; g: number } | null = null, dn: { t: GuideTarget; g: number } | null = null;
         for (const i of aligned) {
           const t = this.targets[i]; if (t.outline) continue;
@@ -246,6 +276,7 @@ function fmtGap(mm: number, units: string): string {
  * 4 px cross, gaps a line with end ticks and a pill label.
  */
 export function drawSmartGuides(c: CanvasRenderingContext2D, r: SmartGuideResult | null | undefined, px: number, units = "mm", color = SMART_GUIDE_COLOR): void {
+  if (r && r.candidates) drawCandidates(c, r.candidates, px, color);
   if (!r || (!r.lines.length && !r.gaps.length)) return;
   c.save(); c.globalAlpha = 1; c.setLineDash([]); c.strokeStyle = color; c.fillStyle = color; c.lineWidth = px; c.lineCap = "butt";
   c.beginPath();
@@ -269,20 +300,55 @@ export function drawSmartGuides(c: CanvasRenderingContext2D, r: SmartGuideResult
   }
   c.restore();
 }
+/** The debug view of every snap candidate: faint dashed boxes with their centres, a small dot on each point. */
+function drawCandidates(c: CanvasRenderingContext2D, k: { points: Pt[]; boxes: Box[] }, px: number, color: string) {
+  c.save(); c.globalAlpha = 0.35; c.strokeStyle = color; c.fillStyle = color; c.lineWidth = px; c.setLineDash([3 * px, 3 * px]);
+  c.beginPath(); for (const b of k.boxes) { c.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); } c.stroke(); c.setLineDash([]);
+  c.beginPath(); const h = 2 * px;
+  for (const b of k.boxes) { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; c.moveTo(x - h, y); c.lineTo(x + h, y); c.moveTo(x, y - h); c.lineTo(x, y + h); }
+  c.stroke();
+  for (const p of k.points) { c.beginPath(); c.arc(p[0], p[1], 1.5 * px, 0, Math.PI * 2); c.fill(); }
+  c.restore();
+}
 function roundRect(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r); c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
   c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r); c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r); c.closePath();
 }
 
 // ---------------------------------------------------------------- one-shot alignment (Align / Distribute, MCP)
-export type AlignMode = "left" | "right" | "top" | "bottom" | "center_x" | "center_y" | "pins_x" | "pins_y" | "distribute_x" | "distribute_y";
+export type AlignMode = "left" | "right" | "top" | "bottom" | "center_x" | "center_y" | "pins_x" | "pins_y" | "distribute_x" | "distribute_y"
+  | "distribute_left" | "distribute_right" | "distribute_top" | "distribute_bottom" | "distribute_center_x" | "distribute_center_y"
+  | "group_left" | "group_right" | "group_top" | "group_bottom" | "group_center_x" | "group_center_y";
+export const ALIGN_MODES: AlignMode[] = ["left", "right", "top", "bottom", "center_x", "center_y", "pins_x", "pins_y", "distribute_x", "distribute_y",
+  "distribute_left", "distribute_right", "distribute_top", "distribute_bottom", "distribute_center_x", "distribute_center_y",
+  "group_left", "group_right", "group_top", "group_bottom", "group_center_x", "group_center_y"];
+/** The coordinate of a box an edge / centre mode reads: [axis, which] with which 0 = low edge, 1 = high edge, 0.5 = centre. */
+function edgeOf(mode: string): [0 | 1, number] {
+  const m = mode.replace(/^(distribute|group)_/, "");
+  if (m === "left") return [0, 0]; if (m === "right") return [0, 1]; if (m === "center_x") return [0, 0.5];
+  if (m === "top") return [1, 0]; if (m === "bottom") return [1, 1]; return [1, 0.5];
+}
+const at = (b: Box, axis: 0 | 1, w: number) => b[axis] + (b[axis + 2] - b[axis]) * w;
 export interface AlignItem { id: string; box: Box; points?: Pt[] }
 /**
  * The offsets that align items to a reference (the first item, or `to` when given): edges, centres, the nearest
  * pin / pad coordinate (pins_x lines up the pins in a column), or equal gaps between them in order along the axis.
  */
-export function alignOffsets(items: AlignItem[], mode: AlignMode, to?: AlignItem | null): Map<string, [number, number]> {
+export function alignOffsets(items: AlignItem[], mode: AlignMode, to?: AlignItem | null, frame?: Box | null): Map<string, [number, number]> {
   const out = new Map<string, [number, number]>(); if (!items.length) return out;
+  if (mode.startsWith("group_")) {   // the selection as one block, to its frame (the board outline / the page): Figma's align of a lone selection to its parent
+    const [ax, w] = edgeOf(mode), f = to ? to.box : frame; if (!f) return out;
+    let u: Box | null = null; for (const it of items) if (!to || it.id !== to.id) u = mergeBox(u, it.box); if (!u) return out;
+    const d = at(f, ax, w) - at(u, ax, w); if (Math.abs(d) < 1e-9) return out;
+    for (const it of items) if (!to || it.id !== to.id) out.set(it.id, ax === 0 ? [d, 0] : [0, d]);
+    return out;
+  }
+  if (/^distribute_(left|right|top|bottom|center_[xy])$/.test(mode)) {   // the edges / centres evenly spaced between the outermost two
+    const [ax, w] = edgeOf(mode), s = items.slice().sort((a, b) => at(a.box, ax, w) - at(b.box, ax, w)); if (s.length < 3) return out;
+    const a0 = at(s[0].box, ax, w), step = (at(s[s.length - 1].box, ax, w) - a0) / (s.length - 1);
+    for (let i = 1; i < s.length - 1; i++) { const d = a0 + step * i - at(s[i].box, ax, w); if (Math.abs(d) > 1e-9) out.set(s[i].id, ax === 0 ? [d, 0] : [0, d]); }
+    return out;
+  }
   const ref = to || items[0], rest = to ? items : items.slice(1);
   const ax = /(_x|left|right)$/.test(mode) ? 0 : 1;
   const off = (v: number): [number, number] => (ax === 0 ? [v, 0] : [0, v]);

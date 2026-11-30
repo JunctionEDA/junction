@@ -8,6 +8,8 @@ import { flipEllipseNode, mirrorEllipseAxis, rotateEllipseNode } from "./ellipse
 import { flipFootprintNode, flipLayerKid, mirrorShapeX, rotateFootprintNode, toggleMirror } from "./footprint";
 import { K, S } from "./state";
 import { clone, corners, flipLayerName, isList, norm360, pt, r6, rotator, vadd, xy } from "./util";
+import { alignOffsets, type AlignMode } from "../smart-guides";
+import { dimensionNode, type DimSpec } from "./dimensions";
 
 // ================================================================ parity pass: the non-tool commands of pcbnew
 // Everything below is DOM-free geometry and node editing (the dialogs at the end are swappable) so the node
@@ -466,6 +468,34 @@ export function distributeChanges(doc: BoardDoc, ids: string[], axis: string, by
   items.sort((p, q) => (byCenters ? mid(p.bbox) - mid(q.bbox) : lo(p.bbox) - lo(q.bbox)));
   const d = byCenters ? distributeDeltasPoints(items.map((it) => mid(it.bbox))) : distributeDeltasGaps(items.map((it) => [lo(it.bbox), hi(it.bbox)]));
   const out: PcbChange[] = []; items.forEach((it, i: number) => { if (Math.abs(d[i]) > 1e-9) out.push(...moveChanges(doc, [it.id], x ? d[i] : 0, x ? 0 : d[i])); }); return out;
+}
+/** The board outline's box (Edge.Cuts), the frame Align as a Group lines a selection up to. */
+export function boardOutlineBox(doc: BoardDoc): Box | null {
+  let b: Box | null = null;
+  for (const it of doc.items.values()) {
+    if (!/^gr_/.test(it.kind) || !it.bbox) continue; const l = K.kid(it.node, "layer"); if (!l || K.str(l[1]) !== "Edge.Cuts") continue;
+    b = b ? [Math.min(b[0], it.bbox[0]), Math.min(b[1], it.bbox[1]), Math.max(b[2], it.bbox[2]), Math.max(b[3], it.bbox[3])] : it.bbox.slice();
+  }
+  return b;
+}
+/** Distribute by edges (three or more items) or Align as a Group (to the board outline), tools/smart-guides.ts alignOffsets. */
+export function alignModeChanges(doc: BoardDoc, ids: string[], mode: AlignMode) {
+  const items = alignItems(doc, ids); if (!items.length) return [];
+  const offs = alignOffsets(items.map((it) => ({ id: it.id, box: it.bbox })), mode, null, mode.startsWith("group_") ? boardOutlineBox(doc) : null);
+  const out: PcbChange[] = []; for (const [id, [dx, dy]] of offs) out.push(...moveChanges(doc, [id], dx, dy)); return out;
+}
+/**
+ * A measurement between two items (Figma's redline): an orthogonal dimension across the larger gap between their
+ * boxes, a little outside them; null unless exactly two items with boxes are given.
+ */
+export function measureBetweenNode(doc: BoardDoc, ids: string[], layer: string): SNode | null {
+  const items = alignItems(doc, ids); if (items.length !== 2) return null;
+  let [a, b] = items.map((it) => it.bbox);
+  const gx = Math.max(b[0] - a[2], a[0] - b[2]), gy = Math.max(b[1] - a[3], a[1] - b[3]), horiz = gx >= gy;
+  if (horiz ? a[0] > b[0] : a[1] > b[1]) [a, b] = [b, a];
+  const off = 2;   // the crossbar 2 mm outside the items
+  if (horiz) { const y = Math.min(a[1], b[1]); return dimensionNode("orthogonal", { start: [a[2], y], end: [b[0], y], height: -off, orientation: "h" } as DimSpec, layer); }
+  const x = Math.min(a[0], b[0]); return dimensionNode("orthogonal", { start: [x, a[3]], end: [x, b[1]], height: -off, orientation: "v" } as DimSpec, layer);
 }
 /** The kinds that share a KICAD_T (a == b in EDIT_TOOL::Swap's a->Type() == b->Type()). */
 const swapType = (k: string) => /^gr_(line|rect|circle|arc|poly|curve)$/.test(k) ? "shape" : k;

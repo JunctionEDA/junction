@@ -136,6 +136,8 @@ export interface Hover { x: number; y: number; snap: SnapHit | { x: number; y: n
 export type PcbState = {
   /** the smart guides of the editor's own footprint drag (smart-move.ts smartDragFrame) */
   smartDrag?: unknown;
+  /** an edit-point drag's smart guides (smart-move.ts smartPointFrame) */
+  smartPoint?: unknown; smartPointIdx?: unknown;
   layer: string; gfxLayer: string;
   sel: Set<string>;
   /** a pad picked on its own, "footprintId#padIndex" (PCB_SELECTION_TOOL selects PCB_PAD_T) */

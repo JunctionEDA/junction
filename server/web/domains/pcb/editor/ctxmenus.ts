@@ -232,9 +232,42 @@ const schConvertMenu = () => new CondMenu("Change To", "right")
   .item("SCH_ACTIONS::toGLabel", convertTo("global_label")).item("SCH_ACTIONS::toText", convertTo("text")).item("SCH_ACTIONS::toTextBox", convertTo("text_box"));
 const schLockMenu = () => new CondMenu("Locking", "locked")
   .item("SCH_ACTIONS::lock", (c) => c.hasUnlocked).item("SCH_ACTIONS::unlock", (c) => c.hasLocked).item("SCH_ACTIONS::toggleLock");
+/** Junction's own context-menu entries (Figma's distribute and align-as-group modes, the measurement): KiCad's spec has no row for them. */
+export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> = {
+  "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
+  "SCH_ACTIONS::distributeV": { label: "Distribute Vertically with Even Gaps", icon: "distribute_vertical_gaps" },
+  "SCH_ACTIONS::distributeHCenters": { label: "Distribute Horizontally by Centers", icon: "distribute_horizontal_centers" },
+  "SCH_ACTIONS::distributeVCenters": { label: "Distribute Vertically by Centers", icon: "distribute_vertical_centers" },
+  "SCH_ACTIONS::distributeLeft": { label: "Distribute Left Edges", icon: "distribute_horizontal_centers" },
+  "PCB_ACTIONS::distributeLeft": { label: "Distribute Left Edges", icon: "distribute_horizontal_centers" },
+  "SCH_ACTIONS::distributeRight": { label: "Distribute Right Edges", icon: "distribute_horizontal_centers" },
+  "PCB_ACTIONS::distributeRight": { label: "Distribute Right Edges", icon: "distribute_horizontal_centers" },
+  "SCH_ACTIONS::distributeTop": { label: "Distribute Top Edges", icon: "distribute_vertical_centers" },
+  "PCB_ACTIONS::distributeTop": { label: "Distribute Top Edges", icon: "distribute_vertical_centers" },
+  "SCH_ACTIONS::distributeBottom": { label: "Distribute Bottom Edges", icon: "distribute_vertical_centers" },
+  "PCB_ACTIONS::distributeBottom": { label: "Distribute Bottom Edges", icon: "distribute_vertical_centers" },
+  "SCH_ACTIONS::alignGroupLeft": { label: "Align Selection to Page Left", icon: "align_items_left" },
+  "PCB_ACTIONS::alignGroupLeft": { label: "Align Selection to Board Left", icon: "align_items_left" },
+  "SCH_ACTIONS::alignGroupRight": { label: "Align Selection to Page Right", icon: "align_items_right" },
+  "PCB_ACTIONS::alignGroupRight": { label: "Align Selection to Board Right", icon: "align_items_right" },
+  "SCH_ACTIONS::alignGroupTop": { label: "Align Selection to Page Top", icon: "align_items_top" },
+  "PCB_ACTIONS::alignGroupTop": { label: "Align Selection to Board Top", icon: "align_items_top" },
+  "SCH_ACTIONS::alignGroupBottom": { label: "Align Selection to Page Bottom", icon: "align_items_bottom" },
+  "PCB_ACTIONS::alignGroupBottom": { label: "Align Selection to Board Bottom", icon: "align_items_bottom" },
+  "SCH_ACTIONS::alignGroupCenterX": { label: "Align Selection to Page Middle", icon: "align_items_center" },
+  "PCB_ACTIONS::alignGroupCenterX": { label: "Align Selection to Board Middle", icon: "align_items_center" },
+  "SCH_ACTIONS::alignGroupCenterY": { label: "Align Selection to Page Center", icon: "align_items_middle" },
+  "PCB_ACTIONS::alignGroupCenterY": { label: "Align Selection to Board Center", icon: "align_items_middle" },
+  "PCB_ACTIONS::measureBetween": { label: "Add Measurement Between Items", icon: "add_aligned_dimension" },
+};
 const schAlignMenu = () => new CondMenu("Align", "align_items")
   .item("SCH_ACTIONS::alignLeft", moreThan(1)).item("SCH_ACTIONS::alignCenterX", moreThan(1)).item("SCH_ACTIONS::alignRight", moreThan(1))
-  .sep(moreThan(1)).item("SCH_ACTIONS::alignTop", moreThan(1)).item("SCH_ACTIONS::alignCenterY", moreThan(1)).item("SCH_ACTIONS::alignBottom", moreThan(1));
+  .sep(moreThan(1)).item("SCH_ACTIONS::alignTop", moreThan(1)).item("SCH_ACTIONS::alignCenterY", moreThan(1)).item("SCH_ACTIONS::alignBottom", moreThan(1))
+  // Junction (Figma's Distribute and Align as a Group)
+  .sep(moreThan(2)).item("SCH_ACTIONS::distributeHCenters", moreThan(2)).item("SCH_ACTIONS::distributeH", moreThan(2)).item("SCH_ACTIONS::distributeVCenters", moreThan(2)).item("SCH_ACTIONS::distributeV", moreThan(2))
+  .item("SCH_ACTIONS::distributeLeft", moreThan(2)).item("SCH_ACTIONS::distributeRight", moreThan(2)).item("SCH_ACTIONS::distributeTop", moreThan(2)).item("SCH_ACTIONS::distributeBottom", moreThan(2))
+  .sep(notEmpty).item("SCH_ACTIONS::alignGroupLeft", notEmpty).item("SCH_ACTIONS::alignGroupCenterX", notEmpty).item("SCH_ACTIONS::alignGroupRight", notEmpty)
+  .item("SCH_ACTIONS::alignGroupTop", notEmpty).item("SCH_ACTIONS::alignGroupCenterY", notEmpty).item("SCH_ACTIONS::alignGroupBottom", notEmpty);
 /** BUS_UNFOLD_MENU (sch_line_wire_bus_tool.cpp): the members are filled in by the desktop from the bus's labels. */
 /** BUS_UNFOLD_MENU: the bus's members, filled in by the editor (a nested bus is a submenu of its nets). */
 const schUnfoldMenu = (): MenuDef => ({ title: "Unfold from Bus", icon: "add_line2bus", entries: [], dynamic: "unfold" });
@@ -286,7 +319,7 @@ function schSelectionMenu(): CondMenu {
   // SCH_MOVE_TOOL::Init
   m.item("SCH_ACTIONS::move", schMove, 150).item("SCH_ACTIONS::drag", schMove, 150).item("SCH_ACTIONS::alignToGrid", schMove, 150);
   // SCH_ALIGN_TOOL::Init
-  m.sub(schAlignMenu(), moreThan(1), 100);
+  m.sub(schAlignMenu(), notEmpty, 100);
   // SCH_EDIT_TOOL::Init
   m.sub(SYMBOL_UNIT_MENU, singleMultiUnitSymbol, 1).sub(BODY_STYLE_MENU, singleMultiBodyStyleSymbol, 1);
   m.sub(PIN_FUNCTION_MENU, (c) => c.kinds.length === 1 && c.kinds[0] === "pin" && !!c.pinAlts, 1).sub(PIN_TRICKS_MENU, allPins, 1);
@@ -419,7 +452,12 @@ const pcbAlignMenu = () => new CondMenu("Align/Distribute", "align_items")
   .item("PCB_ACTIONS::alignLeft", moreThan(1)).item("PCB_ACTIONS::alignCenterX", moreThan(1)).item("PCB_ACTIONS::alignRight", moreThan(1)).sep(moreThan(1))
   .item("PCB_ACTIONS::alignTop", moreThan(1)).item("PCB_ACTIONS::alignCenterY", moreThan(1)).item("PCB_ACTIONS::alignBottom", moreThan(1)).sep(moreThan(2))
   .item("PCB_ACTIONS::distributeHorizontallyCenters", moreThan(2)).item("PCB_ACTIONS::distributeHorizontallyGaps", moreThan(2))
-  .item("PCB_ACTIONS::distributeVerticallyCenters", moreThan(2)).item("PCB_ACTIONS::distributeVerticallyGaps", moreThan(2));
+  .item("PCB_ACTIONS::distributeVerticallyCenters", moreThan(2)).item("PCB_ACTIONS::distributeVerticallyGaps", moreThan(2))
+  // Junction (Figma's Distribute by edges and Align as a Group, to the board outline)
+  .item("PCB_ACTIONS::distributeLeft", moreThan(2)).item("PCB_ACTIONS::distributeRight", moreThan(2)).item("PCB_ACTIONS::distributeTop", moreThan(2)).item("PCB_ACTIONS::distributeBottom", moreThan(2))
+  .sep(notEmpty).item("PCB_ACTIONS::alignGroupLeft", notEmpty).item("PCB_ACTIONS::alignGroupCenterX", notEmpty).item("PCB_ACTIONS::alignGroupRight", notEmpty)
+  .item("PCB_ACTIONS::alignGroupTop", notEmpty).item("PCB_ACTIONS::alignGroupCenterY", notEmpty).item("PCB_ACTIONS::alignGroupBottom", notEmpty)
+  .sep(count(2)).item("PCB_ACTIONS::measureBetween", count(2));
 /** CONVERT_TOOL's menu. */
 const pcbConvertMenu = () => new CondMenu("Create from Selection", "convert")
   .item("PCB_ACTIONS::convertToPoly", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))
@@ -511,7 +549,7 @@ function pcbSelectionMenu(): CondMenu {
   // VIA_STITCH_TOOL::Init (hasExclusionsCondition) and PCB_VIA_STITCH::GetChildContextMenu
   m.item("PCB_ACTIONS::clearStitchViaExclusions", and((c) => !!c.stitchClearable, board), 100).item("PCB_ACTIONS::excludeStitchVia", and((c) => !!c.stitchExcludable, board), 100);
   // ALIGN_DISTRIBUTE_TOOL::Init, CONVERT_TOOL::Init, PCB_GROUP_TOOL::Init, CONSTRAINT_EDIT_TOOL::Init
-  m.sub(pcbAlignMenu(), moreThan(1), 100).sub(pcbConvertMenu(), hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")), 100);
+  m.sub(pcbAlignMenu(), notEmpty, 100).sub(pcbConvertMenu(), hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")), 100);
   m.sub(GROUP_MENU, notEmpty, 100).sub(pcbConstraintMenu(), always, 100);
   // MULTICHANNEL_TOOL::Init
   m.sub(pcbMultichannelMenu(), and(hasTypes(set("footprint", "group", "zone")), board), 100);

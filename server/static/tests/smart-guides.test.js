@@ -167,5 +167,58 @@ test("schematic: an off-grid edge is refused, the pins stay on the 1.27 mm grid"
   const x = sat(doc, "R2")[0]; assert.ok(Math.abs(x / 1.27 - Math.round(x / 1.27)) < 1e-6, "pin x " + x + " on grid");
 });
 
+console.log("smart guides: the Figma write-up");
+test("the snap distance is 8 screen px by default (Figma's), whatever the zoom", () => {
+  assert.equal(G.SMART_GUIDE_DEFAULTS.thresholdPx, 8); assert.equal(G.smartGuideSettings({}).thresholdPx, 8);
+});
+test("geometry: a shape's corner lines up with another shape's corner, not with a box edge", () => {
+  const g = new G.SmartGuides([{ id: "a", box: [0, 0, 10, 10], vertices: [[3.3, 7]] }], { edges: false, centers: false });
+  const r = g.solve({ box: [0, 20, 2, 22], vertices: [[1, 20]] }, { raw: [2.2, 0], fallback: [2.2, 0], threshold: 0.3 });
+  close(r.delta[0], 2.3); assert.equal(r.how[0], "vertex"); assert.equal(r.lines[0].marks.length, 2);
+  const off = new G.SmartGuides([{ id: "a", box: [0, 0, 10, 10], vertices: [[3.3, 7]] }], { edges: false, centers: false, geometry: false });
+  assert.ok(!off.solve({ box: [0, 20, 2, 22], vertices: [[1, 20]] }, { raw: [2.2, 0], fallback: [2.2, 0], threshold: 0.3 }).snapped[0], "geometry off");
+});
+test("a dragged handle (edit point) lines up with edges, centres, pins and corners alike", () => {
+  const g = new G.SmartGuides([{ id: "a", box: [0, 0, 10, 4], points: [[13, 2]] }]);
+  const r = g.solve({ box: [0, 0, 0, 0], handle: [0, 0] }, { raw: [9.9, 20], fallback: [10, 20], threshold: 0.3 });
+  close(r.delta[0], 10, "onto the right edge"); assert.equal(r.how[0], "edge");
+  const p = g.solve({ box: [0, 0, 0, 0], handle: [0, 0] }, { raw: [12.8, 30], fallback: [13, 30], threshold: 0.3 });
+  close(p.delta[0], 13, "onto the pin"); assert.equal(p.gaps.length, 0, "no distance labels for a handle");
+});
+test("an axis-locked move snaps along its free axis only", () => {
+  const g = new G.SmartGuides([{ id: "a", box: [0, 0, 10, 5] }]);
+  const r = g.solve({ box: [0, 20, 6, 24] }, { raw: [0.3, 0.2], fallback: [0.3, 0.2], threshold: 0.5, only: 1 });
+  assert.equal(r.snapped[0], false); close(r.delta[0], 0.3, "x keeps the fallback");
+});
+test("debug: show all candidates lists every box and point in view, even when nothing snaps", () => {
+  const g = new G.SmartGuides([{ id: "a", box: [0, 0, 10, 5], points: [[1, 1]], vertices: [[2, 2]] }], { showCandidates: true });
+  const r = g.solve({ box: [50, 50, 52, 52] }, { raw: [0, 0], fallback: [0, 0], threshold: 0.5 });
+  assert.ok(r.candidates); assert.equal(r.candidates.boxes.length, 1); assert.equal(r.candidates.points.length, 2);
+});
+test("distribute by left edges, by centres and align as a group", () => {
+  const items = [{ id: "a", box: [0, 0, 2, 2] }, { id: "b", box: [3, 0, 9, 2] }, { id: "c", box: [10, 0, 11, 2] }];
+  const l = G.alignOffsets(items, "distribute_left"); close(l.get("b")[0], 2, "left edges 0, 5, 10");
+  const r = G.alignOffsets(items, "distribute_right"); close(r.get("b")[0], -2.5, "right edges 2, 6.5, 11");
+  const gr = G.alignOffsets(items, "group_right", null, [0, 0, 20, 20]); close(gr.get("a")[0], 9); close(gr.get("c")[0], 9, "all move together");
+  const gc = G.alignOffsets(items, "group_center_y", null, [0, 0, 20, 20]); close(gc.get("b")[1], 9);
+});
+test("board: Distribute Left Edges and Align Selection to Board Right", () => {
+  const doc = board(`(gr_rect (start 0 0) (end 60 40) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "edge"))` + FP("A", "R1", "10 10", ["-1 0", "1 0"]) + FP("B", "R2", "17 10", ["-1 0", "1 0"]) + FP("C", "R3", "30 10", ["-1 0", "1 0"]));
+  const ctx = fakeCtx(doc);
+  ctx.commit(P.alignModeChanges(doc, ["A", "B", "C"], "distribute_left")); close(at(doc, "B")[0], 20);
+  ctx.commit(P.alignModeChanges(doc, ["A", "B", "C"], "group_right")); close(at(doc, "C")[0], 58, "right edge (pads + courtyard, 2 right of the origin) on the outline"); close(at(doc, "A")[0], 38);
+});
+test("board: a measurement between two footprints is an orthogonal dimension across the gap", () => {
+  const doc = board(FP("A", "R1", "10 10", ["-1 0", "1 0"]) + FP("B", "R2", "20 10", ["-1 0", "1 0"]));
+  const n = P.measureBetweenNode(doc, ["A", "B"], "Cmts.User"); assert.ok(n);
+  assert.equal(K.str(K.kid(n, "type")[1]), "orthogonal");
+  const pts = K.kids(K.kid(n, "pts"), "xy"); close(K.num(pts[0][1]), 12.025); close(K.num(pts[1][1]), 17.975, "from A's right edge to B's left edge");
+});
+test("board: an edit-point drag lines up with the box edges around it", () => {
+  P.state.smartGuides = { enabled: true };
+  const doc = board(FP("A", "R1", "10.13 10", ["-1 0", "1 0"])); const ctx = fakeCtx(doc);
+  const p = P.smartMove.smartPointFrame(ctx, "none", [12.2, 30], [12, 30], {});
+  close(p[0], 12.155, "the handle onto A's right edge (courtyard and its line)"); P.state.smartPoint = null;
+});
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

@@ -10,6 +10,7 @@
   // web/domains/pcb/tools/smart-guides.ts
   var smart_guides_exports = {};
   __export(smart_guides_exports, {
+    ALIGN_MODES: () => ALIGN_MODES,
     SMART_GUIDE_COLOR: () => SMART_GUIDE_COLOR,
     SMART_GUIDE_DEFAULTS: () => SMART_GUIDE_DEFAULTS,
     SmartGuides: () => SmartGuides,
@@ -19,15 +20,18 @@
     mergeBox: () => mergeBox,
     smartGuideSettings: () => smartGuideSettings
   });
-  var SMART_GUIDE_DEFAULTS = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, thresholdPx: 6 };
+  var SMART_GUIDE_DEFAULTS = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
   function smartGuideSettings(v) {
     const s = Object.assign({}, SMART_GUIDE_DEFAULTS, v || {});
     s.thresholdPx = Math.max(1, Math.min(30, +s.thresholdPx || SMART_GUIDE_DEFAULTS.thresholdPx));
     return s;
   }
   var EPS = 1e-6;
-  var rank = { point: 0, edge: 1, courtyard: 1, center: 2 };
-  function features(axis, box, courtyard, points, s, target, outline2) {
+  var rank = { point: 0, vertex: 0, handle: 1, edge: 1, courtyard: 1, center: 2 };
+  var cls = (k) => k === "point" ? "p" : k === "vertex" ? "v" : "b";
+  var matches = (m, t) => m === "handle" || cls(m) === cls(t);
+  var weight = (k) => k === "point" || k === "vertex" ? 0.5 : 1;
+  function features(axis, box, courtyard, points, s, target, outline2, vertices) {
     const out = [], o = axis === 0 ? 1 : 0;
     if (box) {
       const lo = box[o], hi = box[o + 2];
@@ -39,6 +43,7 @@
       out.push({ v: courtyard[axis], kind: "courtyard", lo, hi, target }, { v: courtyard[axis + 2], kind: "courtyard", lo, hi, target });
     }
     if (!outline2 && points && s.points) for (const p of points) out.push({ v: p[axis], kind: "point", lo: p[o], hi: p[o], p, target });
+    if (!outline2 && vertices && s.geometry) for (const p of vertices) out.push({ v: p[axis], kind: "vertex", lo: p[o], hi: p[o], p, target });
     return out;
   }
   function lowerBound(a, v) {
@@ -58,7 +63,7 @@
       this.s = smartGuideSettings(settings);
       const ax = (axis) => {
         const f = [];
-        targets.forEach((t, i) => f.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline)));
+        targets.forEach((t, i) => f.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices)));
         return f.sort((a, b) => a.v - b.v);
       };
       this.idx = [ax(0), ax(1)];
@@ -70,8 +75,8 @@
       for (const m of mov) {
         for (let i = lowerBound(idx, m.v - threshold); i < idx.length && idx[i].v <= m.v + threshold; i++) {
           const t = idx[i];
-          if (m.kind === "point" !== (t.kind === "point")) continue;
-          const off = t.v - m.v, d = Math.abs(off) * (t.kind === "point" ? 0.5 : 1);
+          if (!matches(m.kind, t.kind)) continue;
+          const off = t.v - m.v, d = Math.abs(off) * weight(t.kind);
           if (best && (d > best.d + EPS || Math.abs(d - best.d) <= EPS && rank[t.kind] >= rank[best.kind])) continue;
           if (accept && !accept(axis, base + off)) continue;
           best = { off, kind: t.kind, d };
@@ -121,12 +126,13 @@
       const res = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
       if (!s.enabled) return res;
       const th = Math.max(0, o.threshold), mbRaw = shift(m.box, raw), cyRaw = m.courtyard ? shift(m.courtyard, raw) : null;
-      const ptsRaw = (m.points || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]);
+      const ptsRaw = (m.points || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]), vxRaw = (m.vertices || []).map((p) => [p[0] + raw[0], p[1] + raw[1]]);
       for (const axis of [0, 1]) {
-        const mov = features(axis, mbRaw, cyRaw, ptsRaw, s, -1);
+        if (o.only != null && axis !== o.only) continue;
+        const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw);
         const al = this.bestAlign(axis, mov, raw[axis], th, o.accept);
-        const sp = s.spacing ? this.bestSpacing(axis, mbRaw, raw[axis], th, o.accept) : null;
-        if (al && (!sp || Math.abs(al.off) * (al.kind === "point" ? 0.5 : 1) <= Math.abs(sp.off) + EPS)) {
+        const sp = s.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw[axis], th, o.accept) : null;
+        if (al && (!sp || Math.abs(al.off) * weight(al.kind) <= Math.abs(sp.off) + EPS)) {
           res.delta[axis] = raw[axis] + al.off;
           res.snapped[axis] = true;
           res.how[axis] = al.kind;
@@ -137,25 +143,45 @@
         }
       }
       this.describe(m, res);
+      if (s.showCandidates) res.candidates = this.candidates();
       return res;
+    }
+    /** The moving selection's features at an offset: a handle is one point that lines up with anything. */
+    movingFeatures(axis, m, mb, cy, pts, vx, d) {
+      if (m.handle) {
+        const p = [m.handle[0] + d[0], m.handle[1] + d[1]], o = axis === 0 ? 1 : 0;
+        return [{ v: p[axis], kind: "handle", lo: p[o], hi: p[o], p, target: -1 }];
+      }
+      return features(axis, mb, cy, pts, this.s, -1, false, vx);
+    }
+    /** Every snap candidate (debug): the point features and the boxes. */
+    candidates() {
+      const points = [], boxes = [], s = this.s;
+      for (const t of this.targets) {
+        if (s.edges || s.centers) boxes.push(t.box);
+        if (t.courtyard && s.courtyard && !t.outline) boxes.push(t.courtyard);
+        if (s.points) points.push(...t.points || []);
+        if (s.geometry) points.push(...t.vertices || []);
+      }
+      return { points, boxes };
     }
     /** The guides and gaps at the result's offset, for the axes a guide holds. */
     describe(m, res) {
-      const s = this.s, d = res.delta, mb = shift(m.box, d), cy = m.courtyard ? shift(m.courtyard, d) : null, pts = (m.points || []).map((p) => [p[0] + d[0], p[1] + d[1]]);
+      const s = this.s, d = res.delta, mb = shift(m.box, d), cy = m.courtyard ? shift(m.courtyard, d) : null, pts = (m.points || []).map((p) => [p[0] + d[0], p[1] + d[1]]), vx = (m.vertices || []).map((p) => [p[0] + d[0], p[1] + d[1]]);
       for (const axis of [0, 1]) {
         if (!res.snapped[axis]) continue;
         if (res.how[axis] === "spacing") {
           this.spacingGaps(axis, mb, res.gaps);
           continue;
         }
-        const mov = features(axis, mb, cy, pts, s, -1), idx = this.idx[axis], byAt = /* @__PURE__ */ new Map(), aligned = /* @__PURE__ */ new Set();
+        const mov = this.movingFeatures(axis, m, mb, cy, pts, vx, d), idx = this.idx[axis], byAt = /* @__PURE__ */ new Map(), aligned = /* @__PURE__ */ new Set();
         for (const f of mov) {
           for (let i = lowerBound(idx, f.v - 1e-4); i < idx.length && idx[i].v <= f.v + 1e-4; i++) {
             const t = idx[i];
-            if (f.kind === "point" !== (t.kind === "point")) continue;
-            const key = `${t.kind === "point" ? "p" : "b"}${t.v.toFixed(4)}`, ex = byAt.get(key);
+            if (!matches(f.kind, t.kind)) continue;
+            const key = `${cls(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key);
             const lo = Math.min(f.lo, t.lo), hi = Math.max(f.hi, t.hi);
-            const kind = rank[t.kind] < rank[f.kind] ? t.kind : f.kind;
+            const kind = f.kind === "handle" || rank[t.kind] < rank[f.kind] ? t.kind : f.kind;
             const line = ex || { axis: axis === 0 ? "x" : "y", at: t.v, from: lo, to: hi, kind, marks: [] };
             line.from = Math.min(line.from, lo);
             line.to = Math.max(line.to, hi);
@@ -166,7 +192,7 @@
           }
         }
         res.lines.push(...byAt.values());
-        if (s.distances) {
+        if (s.distances && !m.handle) {
           const o = axis === 0 ? 1 : 0;
           let up = null, dn = null;
           for (const i of aligned) {
@@ -217,6 +243,7 @@
     return v.toFixed(d).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") + (units === "mil" ? " mil" : units === "in" ? " in" : "");
   }
   function drawSmartGuides(c, r, px, units = "mm", color = SMART_GUIDE_COLOR) {
+    if (r && r.candidates) drawCandidates(c, r.candidates, px, color);
     if (!r || !r.lines.length && !r.gaps.length) return;
     c.save();
     c.globalAlpha = 1;
@@ -273,6 +300,36 @@
     }
     c.restore();
   }
+  function drawCandidates(c, k, px, color) {
+    c.save();
+    c.globalAlpha = 0.35;
+    c.strokeStyle = color;
+    c.fillStyle = color;
+    c.lineWidth = px;
+    c.setLineDash([3 * px, 3 * px]);
+    c.beginPath();
+    for (const b of k.boxes) {
+      c.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+    }
+    c.stroke();
+    c.setLineDash([]);
+    c.beginPath();
+    const h = 2 * px;
+    for (const b of k.boxes) {
+      const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+      c.moveTo(x - h, y);
+      c.lineTo(x + h, y);
+      c.moveTo(x, y - h);
+      c.lineTo(x, y + h);
+    }
+    c.stroke();
+    for (const p of k.points) {
+      c.beginPath();
+      c.arc(p[0], p[1], 1.5 * px, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  }
   function roundRect(c, x, y, w, h, r) {
     c.beginPath();
     c.moveTo(x + r, y);
@@ -286,9 +343,64 @@
     c.arcTo(x, y, x + r, y, r);
     c.closePath();
   }
-  function alignOffsets(items, mode2, to) {
+  var ALIGN_MODES = [
+    "left",
+    "right",
+    "top",
+    "bottom",
+    "center_x",
+    "center_y",
+    "pins_x",
+    "pins_y",
+    "distribute_x",
+    "distribute_y",
+    "distribute_left",
+    "distribute_right",
+    "distribute_top",
+    "distribute_bottom",
+    "distribute_center_x",
+    "distribute_center_y",
+    "group_left",
+    "group_right",
+    "group_top",
+    "group_bottom",
+    "group_center_x",
+    "group_center_y"
+  ];
+  function edgeOf(mode2) {
+    const m = mode2.replace(/^(distribute|group)_/, "");
+    if (m === "left") return [0, 0];
+    if (m === "right") return [0, 1];
+    if (m === "center_x") return [0, 0.5];
+    if (m === "top") return [1, 0];
+    if (m === "bottom") return [1, 1];
+    return [1, 0.5];
+  }
+  var at = (b, axis, w) => b[axis] + (b[axis + 2] - b[axis]) * w;
+  function alignOffsets(items, mode2, to, frame) {
     const out = /* @__PURE__ */ new Map();
     if (!items.length) return out;
+    if (mode2.startsWith("group_")) {
+      const [ax2, w] = edgeOf(mode2), f = to ? to.box : frame;
+      if (!f) return out;
+      let u = null;
+      for (const it of items) if (!to || it.id !== to.id) u = mergeBox(u, it.box);
+      if (!u) return out;
+      const d = at(f, ax2, w) - at(u, ax2, w);
+      if (Math.abs(d) < 1e-9) return out;
+      for (const it of items) if (!to || it.id !== to.id) out.set(it.id, ax2 === 0 ? [d, 0] : [0, d]);
+      return out;
+    }
+    if (/^distribute_(left|right|top|bottom|center_[xy])$/.test(mode2)) {
+      const [ax2, w] = edgeOf(mode2), s = items.slice().sort((a, b) => at(a.box, ax2, w) - at(b.box, ax2, w));
+      if (s.length < 3) return out;
+      const a0 = at(s[0].box, ax2, w), step = (at(s[s.length - 1].box, ax2, w) - a0) / (s.length - 1);
+      for (let i = 1; i < s.length - 1; i++) {
+        const d = a0 + step * i - at(s[i].box, ax2, w);
+        if (Math.abs(d) > 1e-9) out.set(s[i].id, ax2 === 0 ? [d, 0] : [0, d]);
+      }
+      return out;
+    }
     const ref = to || items[0], rest = to ? items : items.slice(1);
     const ax = /(_x|left|right)$/.test(mode2) ? 0 : 1;
     const off = (v) => ax === 0 ? [v, 0] : [0, v];
@@ -296,10 +408,10 @@
       const s = items.slice().sort((a, b) => a.box[ax] - b.box[ax]);
       if (s.length < 3) return out;
       const total = s[s.length - 1].box[ax + 2] - s[0].box[ax], used = s.reduce((n, it) => n + it.box[ax + 2] - it.box[ax], 0), gap = (total - used) / (s.length - 1);
-      let at = s[0].box[ax + 2] + gap;
+      let at2 = s[0].box[ax + 2] + gap;
       for (let i = 1; i < s.length - 1; i++) {
-        out.set(s[i].id, off(at - s[i].box[ax]));
-        at += s[i].box[ax + 2] - s[i].box[ax] + gap;
+        out.set(s[i].id, off(at2 - s[i].box[ax]));
+        at2 += s[i].box[ax + 2] - s[i].box[ax] + gap;
       }
       return out;
     }
@@ -324,12 +436,16 @@
   // web/domains/pcb/tools/sch-tools/smart-drag.ts
   var smart_drag_exports = {};
   __export(smart_drag_exports, {
+    clearSmartPoint: () => clearSmartPoint,
     onConnectionGrid: () => onConnectionGrid,
     schGuideMoving: () => schGuideMoving,
     schGuideTarget: () => schGuideTarget,
     schGuideTargets: () => schGuideTargets,
+    schShapeVertices: () => schShapeVertices,
     schSmartGuideSettings: () => schSmartGuideSettings,
-    smartDragFrame: () => smartDragFrame
+    smartDragFrame: () => smartDragFrame,
+    smartPointFrame: () => smartPointFrame,
+    smartPointGuides: () => smartPointGuides
   });
 
   // web/domains/pcb/tools/root.ts
@@ -1763,18 +1879,18 @@
     const right = rot2 === 180 || rot2 === 270;
     return kind === "label" || kind === "text" ? ["justify", right ? "right" : "left", "bottom"] : ["justify", right ? "right" : "left"];
   }
-  function fieldNode(name, value, at, o) {
-    const n = ["property", name, value, at];
+  function fieldNode(name, value, at2, o) {
+    const n = ["property", name, value, at2];
     if (o.hidden) n.push(["hide", "yes"]);
     n.push(["show_name", o.showName ? "yes" : "no"], ["do_not_autoplace", o.noAutoplace ? "yes" : "no"], o.effects);
     return n;
   }
   function labelNode(kind, text, p, rot2) {
     rot2 = (Math.round(rot2 || 0) % 360 + 360) % 360;
-    const at = ["at", r4(p[0]), r4(p[1]), rot2];
-    if (kind === "label") return ["label", text, at, ["effects", fontNode(1.27), labelJustify(kind, rot2)]];
-    if (kind === "text") return ["text", text, ["exclude_from_sim", "no"], at, ["effects", fontNode(1.27), labelJustify(kind, rot2)]];
-    const n = [kind, text, ["shape", "input"], at];
+    const at2 = ["at", r4(p[0]), r4(p[1]), rot2];
+    if (kind === "label") return ["label", text, at2, ["effects", fontNode(1.27), labelJustify(kind, rot2)]];
+    if (kind === "text") return ["text", text, ["exclude_from_sim", "no"], at2, ["effects", fontNode(1.27), labelJustify(kind, rot2)]];
+    const n = [kind, text, ["shape", "input"], at2];
     if (kind === "global_label") n.push(["fields_autoplaced", "yes"]);
     n.push(["effects", fontNode(1.27), labelJustify(kind, rot2)], ["uuid", K.newUuid()]);
     if (kind === "global_label") n.push(fieldNode("Intersheetrefs", "${INTERSHEET_REFS}", ["at", r4(p[0]), r4(p[1]), 0], { hidden: true, effects: ["effects", fontNode(1.27), ["justify", "left"]] }));
@@ -1850,9 +1966,9 @@
   var SHEET_NAME_OFF = r4(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.5);
   var SHEET_FILE_OFF = r4(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.4);
   function autoplaceSheetFields(node, defaultLineWidth = SHEET_BORDER) {
-    const at = kid(node, "at"), sz = kid(node, "size");
-    if (!at || !sz) return;
-    const x = num(at[1]), y = num(at[2]), w = num(sz[1]), h = num(sz[2]);
+    const at2 = kid(node, "at"), sz = kid(node, "size");
+    if (!at2 || !sz) return;
+    const x = num(at2[1]), y = num(at2[2]), w = num(sz[1]), h = num(sz[2]);
     let leftRight = 0, topBottom = 0;
     for (const pin of kids(node, "pin")) {
       const a = (num((kid(pin, "at") || [])[3]) % 360 + 360) % 360;
@@ -2047,9 +2163,9 @@
     return ["at", r4(p[0] + off[0]), r4(p[1] + off[1]), rot2 === 90 || rot2 === 270 ? 90 : 0];
   }
   function placeFlagFields(node) {
-    const at = kid(node, "at");
-    if (!at) return;
-    const x = num(at[1]), y = num(at[2]), rot2 = (Math.round(num(at[3]) || 0) % 360 + 360) % 360, ef = K.effectsOf(node);
+    const at2 = kid(node, "at");
+    if (!at2) return;
+    const x = num(at2[1]), y = num(at2[2]), rot2 = (Math.round(num(at2[3]) || 0) % 360 + 360) % 360, ef = K.effectsOf(node);
     const lenN = kid(node, "length"), shapeN = kid(node, "shape"), shape = shapeN ? str(shapeN[1]) : "round";
     let margin = K.schFormat.textOffsetRatio * ef.size;
     if (ef.italic) margin *= 1.5;
@@ -2730,8 +2846,8 @@
     }
     if (enableSnap && nearest && nd <= snapIn) {
       const id = aid(nearest.p), c = { id, tier: TIER_OBJECT, sub: nearest.constructed ? "constructed" : "intrinsic", rel: "pt", o: [nearest.p[0], nearest.p[1]], dof: 2, res: nd / scale, anchor: { p: nearest.p, id: nearest.id, constructed: nearest.constructed, propose: true } };
-      const at = cands.findIndex((x) => x.id === id);
-      if (at >= 0) cands[at] = c;
+      const at2 = cands.findIndex((x) => x.id === id);
+      if (at2 >= 0) cands[at2] = c;
       else cands.push(c);
     }
     if (useGrid) cands.push({ id: "grid:x", tier: TIER_GRID, sub: "grid", rel: "gx", o: grid, dof: 1, res: Math.abs(grid[0] - mm[0]) / scale }, { id: "grid:y", tier: TIER_GRID, sub: "grid", rel: "gy", o: grid, dof: 1, res: Math.abs(grid[1] - mm[1]) / scale });
@@ -3133,8 +3249,8 @@
       const m = /_(\d+)_(\d+)$/.exec(str2(sub[1]));
       const unit = m ? +m[1] : 0, bodyStyle = m ? +m[2] : 0;
       for (const p of kids2(sub, "pin")) {
-        const at = kid2(p, "at"), nm = kid2(p, "number");
-        out.push({ number: nm ? str2(nm[1]) : "", unit, bodyStyle, x: kiRound2(+(at ? at[1] : 0) * SCH_IU_PER_MM), y: kiRound2(-+(at ? at[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str2(p[1]) || "unspecified" });
+        const at2 = kid2(p, "at"), nm = kid2(p, "number");
+        out.push({ number: nm ? str2(nm[1]) : "", unit, bodyStyle, x: kiRound2(+(at2 ? at2[1] : 0) * SCH_IU_PER_MM), y: kiRound2(-+(at2 ? at2[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str2(p[1]) || "unspecified" });
       }
     }
     return out;
@@ -4074,11 +4190,11 @@
     if ((has2("\u5E74") || has2("\uB144")) && (has2("\u6708") || has2("\uC6D4")) && (has2("\u65E5") || has2("\uC77C"))) {
       cjk = true;
       const bytes = new TextEncoder().encode(s), dec = new TextDecoder();
-      const at = (m) => {
+      const at2 = (m) => {
         const i = s.indexOf(m);
         return new TextEncoder().encode(s.slice(0, i)).length;
       };
-      const yp = at(has2("\u5E74") ? "\u5E74" : "\uB144"), mp = at(has2("\u6708") ? "\u6708" : "\uC6D4"), dp = at(has2("\u65E5") ? "\u65E5" : "\uC77C");
+      const yp = at2(has2("\u5E74") ? "\u5E74" : "\uB144"), mp = at2(has2("\u6708") ? "\u6708" : "\uC6D4"), dp = at2(has2("\u65E5") ? "\u65E5" : "\uC77C");
       const sub = (a, n) => dec.decode(bytes.slice(a, n < 0 ? a : a + n));
       try {
         parts = [stoi(sub(0, yp)), stoi(sub(yp + 3, mp - yp - 3)), stoi(sub(mp + 3, dp - mp - 3))];
@@ -5578,11 +5694,11 @@
     }
     for (const it of drop) t.remove(it);
     for (const list of [junctions, ncs]) {
-      const at = /* @__PURE__ */ new Set();
+      const at2 = /* @__PURE__ */ new Set();
       for (const it of list) {
         const a = atOf(it.node), k = r4(a[0]) + "," + r4(a[1]);
-        if (at.has(k)) t.remove(it);
-        else at.add(k);
+        if (at2.has(k)) t.remove(it);
+        else at2.add(k);
       }
     }
     const minX = (s) => Math.min(s[0][0], s[1][0]), maxX = (s) => Math.max(s[0][0], s[1][0]), minY = (s) => Math.min(s[0][1], s[1][1]), maxY = (s) => Math.max(s[0][1], s[1][1]);
@@ -6996,8 +7112,8 @@
     return true;
   }
   function insertField(node, p) {
-    const at = node.findIndex((c) => Array.isArray(c) && (c[0] === "pin" || c[0] === "instances"));
-    if (at >= 0) node.splice(at, 0, p);
+    const at2 = node.findIndex((c) => Array.isArray(c) && (c[0] === "pin" || c[0] === "instances"));
+    if (at2 >= 0) node.splice(at2, 0, p);
     else node.push(p);
   }
   var VARIANT_FLAG = { dnp: "dnp", in_bom: "excludedFromBOM", exclude_from_sim: "excludedFromSim", on_board: "excludedFromBoard", in_pos_files: "excludedFromPosFiles" };
@@ -7009,12 +7125,12 @@
       k[1] = val;
       return n;
     }
-    let at = -1;
+    let at2 = -1;
     for (const a of FLAG_AFTER[key] || []) {
-      at = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === a);
-      if (at > 0) break;
+      at2 = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === a);
+      if (at2 > 0) break;
     }
-    n.splice(at > 0 ? at + 1 : n.length, 0, [key, val]);
+    n.splice(at2 > 0 ? at2 + 1 : n.length, 0, [key, val]);
     return n;
   }
   function toggleSymbolFlag(ctx, which) {
@@ -7532,23 +7648,23 @@
     }
     if (!on) return n;
     const flag2 = ["locked", "yes"];
-    const at = (tok) => n.findIndex((c, i2) => i2 > 0 && Array.isArray(c) && c[0] === tok);
+    const at2 = (tok) => n.findIndex((c, i2) => i2 > 0 && Array.isArray(c) && c[0] === tok);
     let i = -1;
     if (kind === "rule_area") i = 1;
     else if (kind === "symbol") {
-      i = at("fields_autoplaced");
-      if (i < 0) i = at("uuid");
+      i = at2("fields_autoplaced");
+      if (i < 0) i = at2("uuid");
     } else if (kind === "sheet") {
       for (let j = 1; j < n.length; j++) {
         const c = n[j];
         if (Array.isArray(c) && SHEET_ATTRS.has(String(c[0]))) i = j + 1;
       }
       if (i < 0) {
-        i = at("fields_autoplaced");
-        if (i < 0) i = at("stroke");
+        i = at2("fields_autoplaced");
+        if (i < 0) i = at2("stroke");
       }
     } else {
-      const u = at("uuid");
+      const u = at2("uuid");
       i = u >= 0 ? u + 1 : -1;
     }
     if (i < 0 || i > n.length) n.push(flag2);
@@ -8113,11 +8229,11 @@
         }
       }
       /** An <optgroup> caption row before the first option of each group, as the browser draws them. */
-      head(o, prev, cls) {
+      head(o, prev, cls2) {
         const g = o.parentElement;
         if (!g || g.tagName !== "OPTGROUP" || prev && prev.parentElement === g) return null;
         const r = document.createElement("div");
-        r.className = cls;
+        r.className = cls2;
         r.setAttribute("role", "presentation");
         r.textContent = g.label;
         return r;
@@ -8528,8 +8644,8 @@
             if (r) node.splice(node.indexOf(r), 1);
           } else if (r) r[1] = v;
           else {
-            const at = kid(node, "at");
-            node.splice(at ? node.indexOf(at) + 1 : 1, 0, ["rotate", v]);
+            const at2 = kid(node, "at");
+            node.splice(at2 ? node.indexOf(at2) + 1 : 1, 0, ["rotate", v]);
           }
         }
         return true;
@@ -9293,6 +9409,63 @@
     ctx.commit(changes, ALIGN_LABEL[which] || "Align");
     return true;
   }
+  function pageFrame(doc) {
+    const page = doc.page, ds = doc.drawingSheet, su = ds && ds.setup || { left: 10, right: 10, top: 10, bottom: 10 };
+    return page ? [su.left, su.top, page[0] - su.right, page[1] - su.bottom] : null;
+  }
+  function offsetChanges(ctx, items, offs, grid) {
+    const doc = ctx.doc, out = [], touched = [], keep = /* @__PURE__ */ new Set();
+    for (const it of items) {
+      const o = offs.get(it.id);
+      if (!o || !DRAG_KINDS.has(it.kind) || isLockedNode(it.node)) continue;
+      let dx = r4(o[0]), dy = r4(o[1]);
+      if (grid) {
+        dx = r4(Math.round(dx / grid) * grid);
+        dy = r4(Math.round(dy / grid) * grid);
+      } else if (GRID_CONNECTABLE.has(it.kind)) {
+        const a = anchorOf(it.kind, it.node), q = ctx.snap([a[0] + dx, a[1] + dy]);
+        dx = r4(q[0] - a[0]);
+        dy = r4(q[1] - a[1]);
+      }
+      if (!dx && !dy) continue;
+      const n = deep(it.node);
+      shiftNode(it.kind, n, dx, dy);
+      for (const p of connPoints(doc, it)) touched.push(p);
+      for (const p of connPoints(doc, { kind: it.kind, node: n, id: it.id })) touched.push(p);
+      out.push(modChange(doc, it, n));
+      keep.add(it.id);
+    }
+    if (!out.length) return out;
+    return foldChanges(out, cleanupAt(doc, out, touched, keep, ctx.IU || 1e4));
+  }
+  var DISTRIBUTE_LABEL = {
+    distribute_x: "Distribute Horizontally with Even Gaps",
+    distribute_y: "Distribute Vertically with Even Gaps",
+    distribute_center_x: "Distribute Horizontally by Centers",
+    distribute_center_y: "Distribute Vertically by Centers",
+    distribute_left: "Distribute Left Edges",
+    distribute_right: "Distribute Right Edges",
+    distribute_top: "Distribute Top Edges",
+    distribute_bottom: "Distribute Bottom Edges",
+    group_left: "Align Selection to Page Left",
+    group_right: "Align Selection to Page Right",
+    group_top: "Align Selection to Page Top",
+    group_bottom: "Align Selection to Page Bottom",
+    group_center_x: "Align Selection to Page Middle",
+    group_center_y: "Align Selection to Page Center"
+  };
+  function distributeItems(ctx, mode2) {
+    if (!editable(ctx)) return false;
+    const items = selectedItems(ctx).filter((it) => DRAG_KINDS.has(it.kind));
+    const group = mode2.startsWith("group_");
+    if (items.length < (group ? 1 : 3)) return false;
+    const boxed = items.map((it) => ({ id: it.id, box: it.bbox || rectOf(it) })).filter((x) => x.box);
+    const offs = alignOffsets(boxed, mode2, null, group ? pageFrame(ctx.doc) : null);
+    const changes = offsetChanges(ctx, items, offs, group ? Math.max(1.27, ctx.gridPitch || 1.27) : void 0);
+    if (!changes.length) return true;
+    ctx.commit(changes, DISTRIBUTE_LABEL[mode2] || "Distribute");
+    return true;
+  }
   function breakWireChanges(doc, item, p) {
     if (!isNetLine(item.kind)) return [];
     const pts = ptsOf(item.node);
@@ -9370,10 +9543,10 @@
     setSelectionIds(ctx, mode2 === "break" ? cuts.flatMap((x) => [x.head.id, x.tail.id]) : cuts.map((x) => x.head.id));
     return true;
   }
-  function splitLocal(doc, brk, item, at, force) {
+  function splitLocal(doc, brk, item, at2, force) {
     const pts = ptsOf(item.node);
     if (pts.length !== 2) return null;
-    const q = force ? [r4(at[0]), r4(at[1])] : closestOnSeg(at, pts[0], pts[1]);
+    const q = force ? [r4(at2[0]), r4(at2[1])] : closestOnSeg(at2, pts[0], pts[1]);
     if (!force && (same(q, pts[0]) || same(q, pts[1]))) return null;
     if (!brk.orig.has(item.id) && !brk.local.has(item.id)) brk.orig.set(item.id, deep(item.node));
     const tailNode = deep(item.node);
@@ -9623,8 +9796,8 @@
   function existingSheet(ctx, target, file) {
     const docs = schDocs(ctx), exact = docs.find((d) => d.path === target) || docs.find((d) => d.path === file);
     if (exact || file.includes("/")) return exact;
-    const matches = docs.filter((d) => baseName(d.path) === file);
-    return matches.length === 1 ? matches[0] : void 0;
+    const matches2 = docs.filter((d) => baseName(d.path) === file);
+    return matches2.length === 1 ? matches2[0] : void 0;
   }
   function relPath(dir, path) {
     const a = dir ? dir.split("/") : [], b = path.split("/");
@@ -9918,14 +10091,14 @@ Link '${target}' to this file?`)) return null;
       ctx.requestRender();
       return;
     }
-    const at = constrainOnEdge(ctx, sheet, mm);
-    if (pp.item && pp.p[0] === at.p[0] && pp.p[1] === at.p[1] && pp.side === at.side) return;
+    const at2 = constrainOnEdge(ctx, sheet, mm);
+    if (pp.item && pp.p[0] === at2.p[0] && pp.p[1] === at2.p[1] && pp.side === at2.side) return;
     const ts = labelDefaults().textSize;
     let node;
-    if (pp.move) node = movedPinNode(pp.move.orig, pp.move.index, at.p, at.side);
+    if (pp.move) node = movedPinNode(pp.move.orig, pp.move.index, at2.p, at2.side);
     else {
       node = deep(sheet.node);
-      const pin = sheetPinNode(pp.name, at.p, at.side, ts);
+      const pin = sheetPinNode(pp.name, at2.p, at2.side, ts);
       pin[2] = pp.shape;
       const i = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
       if (i >= 0) node.splice(i, 0, pin);
@@ -9935,8 +10108,8 @@ Link '${target}' to this file?`)) return null;
     const u = g.findIndex((c) => Array.isArray(c) && c[0] === "uuid");
     if (u >= 0) g.splice(u, 1);
     pp.node = node;
-    pp.p = at.p;
-    pp.side = at.side;
+    pp.p = at2.p;
+    pp.side = at2.side;
     pp.item = ghost(ctx.doc, g);
     ctx.requestRender();
   }
@@ -10038,8 +10211,8 @@ Link '${target}' to this file?`)) return null;
   };
   function placeSheetPin(ctx, sheet, name, p, side) {
     const node = deep(sheet.node), pin = sheetPinNode(name, p, side);
-    const at = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
-    if (at >= 0) node.splice(at, 0, pin);
+    const at2 = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
+    if (at2 >= 0) node.splice(at2, 0, pin);
     else node.push(pin);
     ctx.commit([modChange(ctx.doc, sheet, node)], "Add Sheet Pin");
     ctx.requestRender();
@@ -10084,15 +10257,15 @@ Link '${target}' to this file?`)) return null;
       pr = ["project", project];
       insts.push(pr);
     }
-    let at = pr.length;
+    let at2 = pr.length;
     for (let k = 2; k < pr.length; k++) {
       const c = pr[k];
       if (Array.isArray(c) && c[0] === "path" && str(c[1]) > path) {
-        at = k;
+        at2 = k;
         break;
       }
     }
-    pr.splice(at, 0, pa);
+    pr.splice(at2, 0, pa);
   }
   function dropInstances(node, gone) {
     let did = false;
@@ -10436,8 +10609,8 @@ ${body}
   }
   function resetAnnotation(nodes, used) {
     const syms = nodes.filter((n) => n[0] === "symbol" && refField(n)).map((n) => {
-      const at = kid(n, "at"), u = kid(n, "unit"), ref = str(refField(n)[2]);
-      return { n, ref, prefix: refPrefix(ref), x: at ? +at[1] : 0, y: at ? +at[2] : 0, unit: u ? +u[1] : 1, lib: str((kid(n, "lib_id") || [])[1]) };
+      const at2 = kid(n, "at"), u = kid(n, "unit"), ref = str(refField(n)[2]);
+      return { n, ref, prefix: refPrefix(ref), x: at2 ? +at2[1] : 0, y: at2 ? +at2[2] : 0, unit: u ? +u[1] : 1, lib: str((kid(n, "lib_id") || [])[1]) };
     });
     syms.sort((a, b) => (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0) || a.x - b.x || a.y - b.y);
     const taken = refNumbers(used), pkg = /* @__PURE__ */ new Map();
@@ -10509,8 +10682,8 @@ ${body}
     const c = cfg || (S.annotation ? { method: S.annotation.method, sortY: S.annotation.sortY, startNum: S.annotation.startNum, sheetNumber: pageOf(doc) } : {}), step = c.method === 1 ? 100 : c.method === 2 ? 1e3 : 0, startAtCurrent = !c.reannotate && !step;
     const base = step ? (c.sheetNumber || 1) * step + 1 : (c.reannotate ? c.startNum || 0 : 0) + 1;
     const syms = nodes.filter((n) => n[0] === "symbol" && refField(n)).map((n) => {
-      const at = kid(n, "at");
-      return { n, ref: str(refField(n)[2]), prefix: refPrefix(str(refField(n)[2])), x: at ? num(at[1]) : 0, y: at ? num(at[2]) : 0, uuid: uuidOf(n) || "", lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf3(n), multi: unitCountOf(lk, n) > 1 };
+      const at2 = kid(n, "at");
+      return { n, ref: str(refField(n)[2]), prefix: refPrefix(str(refField(n)[2])), x: at2 ? num(at2[1]) : 0, y: at2 ? num(at2[2]) : 0, uuid: uuidOf(n) || "", lib: str((kid(n, "lib_id") || [])[1]), value: valueOf(n), unit: unitOf3(n), multi: unitCountOf(lk, n) > 1 };
     });
     syms.sort((a, b) => (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0) || (c.sortY ? a.y - b.y || a.x - b.x : a.x - b.x || a.y - b.y) || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0));
     const done = /* @__PURE__ */ new Set();
@@ -10627,21 +10800,21 @@ ${body}
     return used;
   }
   function graphicPoints(kind, node) {
-    const at = (k) => {
+    const at2 = (k) => {
       const c = kid(node, k);
       return c ? [num(c[1]), num(c[2])] : null;
     };
     if (kind === "group") return [];
     if (kind === "polyline") return ptsOf(node);
     if (kind === "rectangle") {
-      const a = at("start"), b = at("end");
+      const a = at2("start"), b = at2("end");
       return a && b ? [a, [b[0], a[1]], b, [a[0], b[1]]] : [];
     }
     if (kind === "circle") {
-      const c = at("center");
+      const c = at2("center");
       return c ? [c] : [];
     }
-    if (kind === "arc") return [at("start"), at("end")].filter(Boolean);
+    if (kind === "arc") return [at2("start"), at2("end")].filter(Boolean);
     if (kind === "bezier") {
       const q = ptsOf(node);
       return q.length ? [q[0], q[q.length - 1]] : [];
@@ -10722,7 +10895,7 @@ ${body}
       else changes.push(c);
     }
   }
-  function pasteChanges(doc, parsed, at, opts) {
+  function pasteChanges(doc, parsed, at2, opts) {
     const o = opts || {}, ctx = o.ctx || null, libs = [], dropped = [];
     const clipLibs = /* @__PURE__ */ new Map();
     for (const lib of parsed.libs) if (!clipLibs.has(str(lib[1]))) clipLibs.set(str(lib[1]), lib);
@@ -10965,7 +11138,7 @@ ${body}
       const top = conn || lead, child = top[0] === "group" ? firstChild(top) : null;
       ref = child ? itemPosition(child[0], child) : conn ? cp : lp;
     }
-    const dx = r4(at[0] - ref[0]), dy = r4(at[1] - ref[1]);
+    const dx = r4(at2[0] - ref[0]), dy = r4(at2[1] - ref[1]);
     for (const n of flat) shiftNode(n[0], n, dx, dy);
     const changes = [], items = [];
     for (const n of fresh) {
@@ -11096,12 +11269,12 @@ was dropped because the destination already has the sheet or one of its subsheet
   function canFollow(ctx) {
     return S.forceFollow || typeof document !== "undefined" && !!S.dom && !!ctx.stage;
   }
-  function followPaste(ctx, ids, libs, at, label, hover) {
+  function followPaste(ctx, ids, libs, at2, label, hover) {
     const items = ids.map((id) => ctx.doc.items.get(id)).filter(Boolean);
     if (!items.length) return false;
     const mode2 = S.dragMode;
     S.dragMode = "move";
-    const d = beginDrag2(ctx, items, at, false, { plain: true });
+    const d = beginDrag2(ctx, items, at2, false, { plain: true });
     if (!d) {
       S.dragMode = mode2;
       return false;
@@ -11142,8 +11315,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         S.imageWait = false;
       }
     }
-    const px = imageSize(bytes), at = cursorOf(ctx);
-    startCarry(ctx, "image", imageNode(at, base64), at);
+    const px = imageSize(bytes), at2 = cursorOf(ctx);
+    startCarry(ctx, "image", imageNode(at2, base64), at2);
     if (S.carry) S.carry.size = px ? [px[0] * 25.4 / IMAGE_PPI, px[1] * 25.4 / IMAGE_PPI] : [20, 20];
     return true;
   }
@@ -11165,7 +11338,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!editable(ctx)) return false;
     const KD = typeof root.KDialogs !== "undefined" ? root.KDialogs : null;
     if (opts && (opts.pasteMode || opts.keepAnnotations !== void 0) || !KD || !KD.open) return pasteSelection(ctx, Object.assign({ keepAnnotations: true }, opts || {}));
-    const at = snapCursor(ctx), def = S.annotateAuto ? "unique" : "remove";
+    const at2 = snapCursor(ctx), def = S.annotateAuto ? "unique" : "remove";
     const ask = (text) => {
       if (!str(text)) {
         void pasteClipboardImage(ctx);
@@ -11195,7 +11368,7 @@ was dropped because the destination already has the sheet or one of its subsheet
           }, 0);
         },
         ok() {
-          setTimeout(() => pasteText(ctx, text, Object.assign({}, opts || {}, { pasteMode: mode2, explicit: mode2 === "remove" && mode2 !== def, at })), 0);
+          setTimeout(() => pasteText(ctx, text, Object.assign({}, opts || {}, { pasteMode: mode2, explicit: mode2 === "remove" && mode2 !== def, at: at2 })), 0);
         }
       });
       return true;
@@ -11250,8 +11423,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!editable(ctx) || !nodes.length) return false;
     const label = opts.label || "Import Graphic";
     for (const n of nodes) if (!kid(n, "uuid")) n.push(["uuid", K.newUuid()]);
-    const live = opts.interactive && canFollow(ctx), at = live ? snapCursor(ctx) : null;
-    if (at) for (const n of nodes) shiftNode(n[0], n, at[0], at[1]);
+    const live = opts.interactive && canFollow(ctx), at2 = live ? snapCursor(ctx) : null;
+    if (at2) for (const n of nodes) shiftNode(n[0], n, at2[0], at2[1]);
     const all = nodes.slice();
     if (opts.group && nodes.length >= 2) all.push(["group", "", ["uuid", K.newUuid()], ["members", ...nodes.map((n) => str((kid(n, "uuid") || [])[1]))]]);
     const changes = [], ids = [];
@@ -11261,7 +11434,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       ids.push(item.id);
     }
     const sel = opts.group && nodes.length >= 2 ? [ids[ids.length - 1]] : ids.slice();
-    if (live && at && followPaste(ctx, ids, [], at, label)) {
+    if (live && at2 && followPaste(ctx, ids, [], at2, label)) {
       setSelectionIds(ctx, sel);
       return true;
     }
@@ -11274,13 +11447,13 @@ was dropped because the destination already has the sheet or one of its subsheet
   // web/domains/pcb/tools/sch-tools/highlight.ts
   var NET_PICK = /* @__PURE__ */ new Set(["wire", "bus", "junction", "bus_entry", "label", "global_label", "hierarchical_label", "netclass_flag", "directive_label"]);
   function terminalsOf(doc, it) {
-    const k = it.kind, n = it.node, at = () => atOf(n).slice(0, 2).map(r4);
+    const k = it.kind, n = it.node, at2 = () => atOf(n).slice(0, 2).map(r4);
     if (isNetLine(k)) return ptsOf(n).map((p) => ({ p: p.map(r4), net: k }));
-    if (k === "junction" || k === "netclass_flag" || k === "directive_label") return [{ p: at(), net: "any" }];
+    if (k === "junction" || k === "netclass_flag" || k === "directive_label") return [{ p: at2(), net: "any" }];
     if (k === "bus_entry") return connPoints(doc, it).map((p) => ({ p, net: "any" }));
-    if (k === "label") return [{ p: at(), net: "any", key: "local:" + str(n[1]) }];
-    if (k === "global_label") return [{ p: at(), net: "any", key: "global:" + str(n[1]) }];
-    if (k === "hierarchical_label") return [{ p: at(), net: "any", key: "hier:" + str(n[1]) }];
+    if (k === "label") return [{ p: at2(), net: "any", key: "local:" + str(n[1]) }];
+    if (k === "global_label") return [{ p: at2(), net: "any", key: "global:" + str(n[1]) }];
+    if (k === "hierarchical_label") return [{ p: at2(), net: "any", key: "hier:" + str(n[1]) }];
     if (k === "symbol") {
       const libId = str((kid(n, "lib_id") || [])[1]), value = kids(n, "property").find((p) => str(p[1]) === "Value");
       const key = isPowerSymbol(doc, libId) && value && symbolPins(doc, it).some((q) => q.type === "power_in") ? "global:" + str(value[2]) : void 0;
@@ -11632,8 +11805,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!p) {
       if (!want) return false;
       p = K.parse(`(pin ${JSON.stringify(ref.number)} (uuid ${JSON.stringify(K.newUuid())}))`);
-      const at = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === "instances");
-      if (at > 0) n.splice(at, 0, p);
+      const at2 = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === "instances");
+      if (at2 > 0) n.splice(at2, 0, p);
       else n.push(p);
     }
     const ai = p.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === "alternate");
@@ -11674,9 +11847,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     for (const l of labels) text.set(l.id, str(l.node[1]));
     for (let i = 0; i < labels.length - 1; i++) {
       const a = labels[i], b = labels[(i + 1) % labels.length];
-      const at = text.get(a.id), bt = text.get(b.id);
+      const at2 = text.get(a.id), bt = text.get(b.id);
       text.set(a.id, bt);
-      text.set(b.id, at);
+      text.set(b.id, at2);
     }
     const changes = [];
     for (const l of new Set(labels)) {
@@ -11745,11 +11918,11 @@ was dropped because the destination already has the sheet or one of its subsheet
     return null;
   }
   function libVariantName(lib, libId, copy) {
-    const item = libId.split(":").pop() || libId, matches = [];
-    if (lib.has(libId)) matches.push(libId);
-    for (const n of lib.keys()) if (n.startsWith(item + "_") && /^\d+$/.test(n.slice(item.length + 1))) matches.push(n);
+    const item = libId.split(":").pop() || libId, matches2 = [];
+    if (lib.has(libId)) matches2.push(libId);
+    for (const n of lib.keys()) if (n.startsWith(item + "_") && /^\d+$/.test(n.slice(item.length + 1))) matches2.push(n);
     const body = (n) => JSON.stringify(n.slice(2)), want = body(copy);
-    for (const n of matches) {
+    for (const n of matches2) {
       const l = lib.get(n);
       if (l && body(l) === want) return n;
     }
@@ -11805,8 +11978,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     const n = deep(sym.node);
     dropKid(n, "lib_name");
     if (name !== libId) {
-      const at = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === "lib_id");
-      n.splice(at > 0 ? at : 1, 0, ["lib_name", name]);
+      const at2 = n.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === "lib_id");
+      n.splice(at2 > 0 ? at2 : 1, 0, ["lib_name", name]);
     }
     const had = doc.lib.has(name), before = doc.lib.get(name);
     doc.lib.set(name, copy);
@@ -12394,8 +12567,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     pk2.done(key);
   }
   function drawMemberPrompt(c, px) {
-    const pk2 = ST.memberPick, at = S.cursor;
-    if (!pk2 || !at || S.tool !== "pickmember") return;
+    const pk2 = ST.memberPick, at2 = S.cursor;
+    if (!pk2 || !at2 || S.tool !== "pickmember") return;
     const css = (name, dflt) => {
       try {
         const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -12409,7 +12582,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     c.globalAlpha = 1;
     c.setLineDash([]);
     c.font = `${fs}px sans-serif`;
-    const w = c.measureText(pk2.prompt).width + 2 * m, h = fs + 2 * m, x = at[0] + 20 * px, y = at[1] - 50 * px;
+    const w = c.measureText(pk2.prompt).width + 2 * m, h = fs + 2 * m, x = at2[0] + 20 * px, y = at2[1] - 50 * px;
     c.fillStyle = css("--panel", "#2b2b2b");
     c.strokeStyle = css("--line", "#555");
     c.lineWidth = px;
@@ -13100,8 +13273,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       const s = kid(n, "start"), e = kid(n, "end");
       return [Math.min(num(s[1]), num(e[1])), Math.min(num(s[2]), num(e[2])), Math.max(num(s[1]), num(e[1])), Math.max(num(s[2]), num(e[2]))];
     }
-    const at = kid(n, "at"), sz = kid(n, "size");
-    const x = num(at[1]), y = num(at[2]), w = num(sz[1]), h = num(sz[2]);
+    const at2 = kid(n, "at"), sz = kid(n, "size");
+    const x = num(at2[1]), y = num(at2[2]), w = num(sz[1]), h = num(sz[2]);
     return [Math.min(x, x + w), Math.min(y, y + h), Math.max(x, x + w), Math.max(y, y + h)];
   }
   var rectRadius = (n) => {
@@ -13519,9 +13692,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       else if (idx === 5) {
         const cv = [p[0] - origin[0], p[1] - origin[1]];
         const target = Math.atan2(-cv[1], cv[0]) * 180 / Math.PI - 90, d = target - g.rot;
-        const np = rotDeg([g.pos[0] - origin[0], g.pos[1] - origin[1]], d), at = kid(n, "at");
-        at[1] = r4(origin[0] + np[0]);
-        at[2] = r4(origin[1] + np[1]);
+        const np = rotDeg([g.pos[0] - origin[0], g.pos[1] - origin[1]], d), at2 = kid(n, "at");
+        at2[1] = r4(origin[0] + np[0]);
+        at2[2] = r4(origin[1] + np[1]);
         setImageOriginOffset(item.id, rotDeg(off0, d));
         let a = (g.rot + d) % 360;
         if (a < 0) a += 360;
@@ -13535,9 +13708,9 @@ was dropped because the destination already has the sheet or one of its subsheet
         let ratio = oldLen > 0 ? Math.hypot(nc[0], nc[1]) / oldLen : 1;
         ratio = Math.min(Math.max(size[0] * ratio, IMAGE_MIN_SIZE) / size[0], Math.max(size[1] * ratio, IMAGE_MIN_SIZE) / size[1]);
         if (ratio > 0 && isFinite(ratio)) {
-          const noff = [off0[0] * ratio, off0[1] * ratio], at = kid(n, "at");
-          at[1] = r4(origin[0] - noff[0]);
-          at[2] = r4(origin[1] - noff[1]);
+          const noff = [off0[0] * ratio, off0[1] * ratio], at2 = kid(n, "at");
+          at2[1] = r4(origin[0] - noff[0]);
+          at2[2] = r4(origin[1] - noff[1]);
           setImageOriginOffset(item.id, noff);
           setImageToken(n, "scale", +(g.scale * ratio).toPrecision(6), 1);
         }
@@ -13620,11 +13793,11 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     } else if (k === "rectangle" && idx === 5 && ep.pts.length === 6) {
       const r = r4(rectRadiusFor(boxOf2({ kind: k, node: pe.orig }), p[0]));
-      const rk = kid(n, "radius"), at = rk ? n.indexOf(rk) : -1;
+      const rk = kid(n, "radius"), at2 = rk ? n.indexOf(rk) : -1;
       if (r > 0) {
         if (rk) rk[1] = r;
         else n.splice(n.indexOf(kid(n, "end")) + 1, 0, ["radius", r]);
-      } else if (at >= 0) n.splice(at, 1);
+      } else if (at2 >= 0) n.splice(at2, 1);
     } else if (k === "rectangle" || k === "text_box") {
       const mn = k === "text_box" ? textBoxMinSize(pe.orig) : [0, 0];
       const b = editBox(boxOf2({ kind: k, node: pe.orig }), ep, idx, p, Math.max(PE_MIN, mn[0]), Math.max(PE_MIN, mn[1])).map(r4);
@@ -13635,9 +13808,9 @@ was dropped because the destination already has the sheet or one of its subsheet
         e[1] = b[2];
         e[2] = b[3];
       } else {
-        const at = kid(n, "at"), sz = kid(n, "size");
-        at[1] = b[0];
-        at[2] = b[1];
+        const at2 = kid(n, "at"), sz = kid(n, "size");
+        at2[1] = b[0];
+        at2[2] = b[1];
         sz[1] = r4(b[2] - b[0]);
         sz[2] = r4(b[3] - b[1]);
       }
@@ -13646,9 +13819,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       const fromRight = idx === 1 || idx === 3 || edge === 1, fromBottom = idx === 2 || idx === 3 || edge === 2;
       const [mw, mh] = sheetMin(pe.orig, ob, fromRight, fromBottom);
       const b = editBox(ob, ep, idx, p, mw, mh).map(r4);
-      const at = kid(n, "at"), sz = kid(n, "size"), dx = r4(b[0] - ob[0]), dy = r4(b[1] - ob[1]);
-      at[1] = b[0];
-      at[2] = b[1];
+      const at2 = kid(n, "at"), sz = kid(n, "size"), dx = r4(b[0] - ob[0]), dy = r4(b[1] - ob[1]);
+      at2[1] = b[0];
+      at2[2] = b[1];
       sz[1] = r4(b[2] - b[0]);
       sz[2] = r4(b[3] - b[1]);
       if (dx || dy) for (const f of kids(n, "property")) {
@@ -13743,38 +13916,38 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return null;
   }
-  function canAddCorner(ctx, at) {
+  function canAddCorner(ctx, at2) {
     const t = pointEditTarget(ctx), o = t && cornerOutline(t.item);
-    if (!o || !at || !o.pts.length) return false;
+    if (!o || !at2 || !o.pts.length) return false;
     const thr = EDIT_POINT_PX * mmPerPx(ctx), n = o.pts.length;
-    for (let i = 0; i < n; i++) if (distSeg(at, o.pts[i], o.pts[(i + 1) % n]) <= thr) return true;
+    for (let i = 0; i < n; i++) if (distSeg(at2, o.pts[i], o.pts[(i + 1) % n]) <= thr) return true;
     if (t.item.kind !== "polyline") return false;
     const fill2 = kid(t.item.node, "fill"), ft = fill2 && kid(fill2, "type");
     if (!ft || str(ft[1]) === "none") return false;
     let inside = false;
     for (let i = 0, j = n - 1; i < n; j = i++) {
       const a = o.pts[i], b = o.pts[j];
-      if (a[1] > at[1] !== b[1] > at[1] && at[0] < (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+      if (a[1] > at2[1] !== b[1] > at2[1] && at2[0] < (b[0] - a[0]) * (at2[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
     }
     return inside;
   }
-  function cornerAt(ctx, at) {
+  function cornerAt(ctx, at2) {
     const t = pointEditTarget(ctx), o = t && cornerOutline(t.item);
-    if (!o || !at) return -1;
-    const i = findEditPoint(t.ep, at, mmPerPx(ctx));
+    if (!o || !at2) return -1;
+    const i = findEditPoint(t.ep, at2, mmPerPx(ctx));
     return i >= 0 && i < o.pts.length ? i : -1;
   }
-  function canRemoveCorner(ctx, at) {
+  function canRemoveCorner(ctx, at2) {
     const t = pointEditTarget(ctx), o = t && cornerOutline(t.item);
     if (!o) return false;
     if (o.pts.length <= (t.item.kind === "rule_area" ? 3 : 2)) return false;
-    return cornerAt(ctx, at) >= 0;
+    return cornerAt(ctx, at2) >= 0;
   }
-  function addCorner(ctx, at, noSnap = false) {
-    if (ctx.viewOnly || !at) return false;
+  function addCorner(ctx, at2, noSnap = false) {
+    if (ctx.viewOnly || !at2) return false;
     const t = pointEditTarget(ctx), o = t && cornerOutline(t.item);
     if (!o || !o.pts.length) return false;
-    const cursor = noSnap ? [r4(at[0]), r4(at[1])] : ctx.snap([at[0], at[1]]).map(r4), n = o.pts.length;
+    const cursor = noSnap ? [r4(at2[0]), r4(at2[1])] : ctx.snap([at2[0], at2[1]]).map(r4), n = o.pts.length;
     let min = Infinity, start = 0;
     for (let i = 0; i < n; i++) {
       const d = distSeg(cursor, o.pts[i], o.pts[(i + 1) % n]);
@@ -13790,9 +13963,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     ctx.requestRender();
     return true;
   }
-  function removeCorner(ctx, at) {
-    if (ctx.viewOnly || !canRemoveCorner(ctx, at)) return false;
-    const t = pointEditTarget(ctx), o = cornerOutline(t.item), idx = cornerAt(ctx, at), last = o.pts.length - 1;
+  function removeCorner(ctx, at2) {
+    if (ctx.viewOnly || !canRemoveCorner(ctx, at2)) return false;
+    const t = pointEditTarget(ctx), o = cornerOutline(t.item), idx = cornerAt(ctx, at2), last = o.pts.length - 1;
     const node = deep(t.item.node), pts = o.pts.map((q) => q.slice());
     if (idx === 0 && same(pts[0], pts[last])) {
       pts.splice(0, 1);
@@ -13836,7 +14009,9 @@ was dropped because the destination already has the sheet or one of its subsheet
   function pointEditMove(ctx, mm, ev) {
     const pe = S.pedit;
     if (!pe) return;
-    const p = pointEditSnap(ctx, mm, ev);
+    let p = pointEditSnap(ctx, mm, ev);
+    const g = smartPointFrame(ctx, pe.item, [mm[0], mm[1]], p, { shiftKey: !!(ev && ev.shiftKey), gridOff: !!(ev && (ev.ctrlKey || ev.metaKey)) });
+    p = [r4(g[0]), r4(g[1])];
     if (!pe.moved && same(p, pe.start)) return;
     pe.moved = true;
     pe.last = p;
@@ -13847,6 +14022,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   function pointEditEnd(ctx, commit) {
     const pe = S.pedit;
     S.pedit = null;
+    clearSmartPoint();
     if (!pe) return null;
     const doc = ctx.doc;
     let nodes = null;
@@ -13905,11 +14081,11 @@ was dropped because the destination already has the sheet or one of its subsheet
   // web/domains/pcb/tools/sch-tools/dangling.ts
   var DANGLE_LABEL_COLOR = { label: "label", global_label: "glabel", hierarchical_label: "hlabel", netclass_flag: "netclass", directive_label: "netclass" };
   function danglingEnds(doc) {
-    const at = /* @__PURE__ */ new Map(), key = (p) => r4(p[0]) + "," + r4(p[1]);
+    const at2 = /* @__PURE__ */ new Map(), key = (p) => r4(p[0]) + "," + r4(p[1]);
     const add = (p, type, item) => {
       const k = key(p);
-      let l = at.get(k);
-      if (!l) at.set(k, l = []);
+      let l = at2.get(k);
+      if (!l) at2.set(k, l = []);
       l.push({ type, item });
     };
     const lines = [], pins = [], labels = [];
@@ -13963,14 +14139,14 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (it.kind !== "wire") continue;
       const p = ptsOf(it.node);
       for (const e of [p[0], p[p.length - 1]]) {
-        const l = at.get(key(e)) || [];
+        const l = at2.get(key(e)) || [];
         if (!l.some((x) => x.item !== it && x.type !== "BUS_END" && x.type !== "BUS_ENTRY_END")) out.push({ p: e, what: "wire", item: it, color: "wire" });
       }
     }
     const PIN_OK = /* @__PURE__ */ new Set(["PIN_END", "LABEL_END", "SHEET_LABEL_END", "WIRE_END", "NO_CONNECT_END", "JUNCTION_END"]);
     for (const { q, item } of pins) {
       if (q.hidden && !globalPowerPin(doc, item, q)) continue;
-      const l = at.get(key([q.x, q.y])) || [];
+      const l = at2.get(key([q.x, q.y])) || [];
       if (!l.some((x) => x.item !== item && PIN_OK.has(x.type))) out.push({ p: [q.x, q.y], what: "pin", item, color: "pin" });
     }
     const LABEL_OK = /* @__PURE__ */ new Set(["PIN_END", "NO_CONNECT_END", "LABEL_END", "SHEET_LABEL_END"]);
@@ -13990,7 +14166,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     }
     for (const lb of labels) {
-      const l = at.get(key(lb.p)) || [];
+      const l = at2.get(key(lb.p)) || [];
       if (l.some((x) => x.item !== lb.item && LABEL_OK.has(x.type))) continue;
       if ((segCells.get(Math.floor(lb.p[0] / 5) + "," + Math.floor(lb.p[1] / 5)) || []).some(([a, b]) => segDist(lb.p, a, b) <= 1e-3)) continue;
       if ((lb.item.kind === "netclass_flag" || lb.item.kind === "directive_label") && ruleBorders.some((poly) => poly.some((v, i) => segDist(lb.p, v, poly[(i + 1) % poly.length]) <= 1e-4))) continue;
@@ -14276,6 +14452,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       paintItems(c, view, doc, [it], { selected: /* @__PURE__ */ new Set([it.id]), moving: /* @__PURE__ */ new Set([it.id]) });
     }
     drawSchConstruction(c, px);
+    const spg = smartPointGuides();
+    if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
     if (S.drag && S.drag.moved && S.drag.smart) drawSmartGuides(c, S.drag.smart, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
     const sp = snapIndicatorAt(ctx);
     if (sp) drawSnapIndicator(c, sp, px);
@@ -15042,7 +15220,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const f of kids(it.node, "property")) {
         const name = str(f[1]);
         if (name === name.trim()) continue;
-        const at = kid(f, "at"), p = at ? [num(at[1]), num(at[2])] : atOf(it.node);
+        const at2 = kid(f, "at"), p = at2 ? [num(at2[1]), num(at2[2])] : atOf(it.node);
         mark("field_name_whitespace", "warning", p, `Field name has leading or trailing whitespace: '${name}'`, [it.id], [itemRef2(doc, it), { x: r4(p[0]), y: r4(p[1]), desc: `Field ${name}` }]);
       }
     }
@@ -15694,8 +15872,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return best;
   }
-  function unfoldBus(ctx, bus, member, at) {
-    const doc = ctx.doc, c = at || cursorOf(ctx), snapped = ctx.snap([c[0], c[1]]).map(r4);
+  function unfoldBus(ctx, bus, member, at2) {
+    const doc = ctx.doc, c = at2 || cursorOf(ctx), snapped = ctx.snap([c[0], c[1]]).map(r4);
     const p = nearestOnLine(bus, snapped);
     if (!p) return null;
     const dx = 2.54, dy = 2.54, end = [r4(p[0] + dx), r4(p[1] + dy)];
@@ -15807,11 +15985,11 @@ was dropped because the destination already has the sheet or one of its subsheet
           if (!ls) continue;
           const f = pinMapFacts(ls);
           if (!f.maps.length && !f.footprints.length) continue;
-          const pins = new Set(libPins(ls).map((p) => p.number)), at = atOf(it.node);
+          const pins = new Set(libPins(ls).map((p) => p.number)), at2 = atOf(it.node);
           const sharesJumper = (a, b) => f.jumpers.some((g) => g.includes(a) && g.includes(b));
           for (const map of f.maps) {
             if (on("pin_map_stale_pin")) {
-              for (const [pin] of map.entries) if (!pins.has(pin)) mark(i, "pin_map_stale_pin", at, `Pin map '${map.name}' references unknown symbol pin '${pin}'`, it, itemRef2(s.doc, it));
+              for (const [pin] of map.entries) if (!pins.has(pin)) mark(i, "pin_map_stale_pin", at2, `Pin map '${map.name}' references unknown symbol pin '${pin}'`, it, itemRef2(s.doc, it));
             }
             if (on("pin_map_duplicate_pad")) {
               const padToPin = /* @__PURE__ */ new Map();
@@ -15819,7 +15997,7 @@ was dropped because the destination already has the sheet or one of its subsheet
               for (const [pin, padText] of map.entries) for (const pad of expandStacked(padText).pins) {
                 const had = padToPin.get(pad);
                 if (had === void 0) padToPin.set(pad, pin);
-                else if (had !== pin && !sharesJumper(had, pin)) mark(i, "pin_map_duplicate_pad", at, `Symbol pins '${had}' and '${pin}' both map to pad '${pad}'`, it, itemRef2(s.doc, it));
+                else if (had !== pin && !sharesJumper(had, pin)) mark(i, "pin_map_duplicate_pad", at2, `Symbol pins '${had}' and '${pin}' both map to pad '${pad}'`, it, itemRef2(s.doc, it));
               }
             }
           }
@@ -15829,7 +16007,7 @@ was dropped because the destination already has the sheet or one of its subsheet
             const pads = fpPads(assoc.footprint);
             if (!pads || !pads.size) continue;
             for (const [, padText] of bound.entries) for (const pad of expandStacked(padText).pins)
-              if (!pads.has(pad)) mark(i, "pin_map_bad_pad", at, `Pin map '${bound.name}' references pad '${pad}' not present on footprint '${assoc.footprint}'`, it, itemRef2(s.doc, it));
+              if (!pads.has(pad)) mark(i, "pin_map_bad_pad", at2, `Pin map '${bound.name}' references pad '${pad}' not present on footprint '${assoc.footprint}'`, it, itemRef2(s.doc, it));
           }
         }
       });
@@ -16051,8 +16229,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     const looseNc = [];
     for (const it of doc.items.values()) {
       if (it.kind !== "no_connect") continue;
-      const idx = byPoint.get(ptKey(atOf(it.node).slice(0, 2).map(r4))) || [], at = idx.find((i) => terms[i].net !== "bus");
-      const g = at === void 0 ? null : terms[at].sg || null;
+      const idx = byPoint.get(ptKey(atOf(it.node).slice(0, 2).map(r4))) || [], at2 = idx.find((i) => terms[i].net !== "bus");
+      const g = at2 === void 0 ? null : terms[at2].sg || null;
       if (g) {
         if (!g.nc) g.nc = it;
       } else looseNc.push(it);
@@ -16071,13 +16249,13 @@ was dropped because the destination already has the sheet or one of its subsheet
     return { x: r4(t.p[0]), y: r4(t.p[1]), desc: `Symbol ${t.item.ref || "?"} ${what}`, id: t.item.id, pin: t.pin.number, ...uu ? { uuid: str(uu[1]) } : {} };
   }
   function itemRef(doc, it) {
-    const n = it.node, at = atOf(n), pts = it.kind === "wire" || it.kind === "bus" || it.kind === "polyline" ? ptsOf(n) : [];
+    const n = it.node, at2 = atOf(n), pts = it.kind === "wire" || it.kind === "bus" || it.kind === "polyline" ? ptsOf(n) : [];
     if (pts.length === 2) {
       const [a, b] = pts, what = it.kind === "wire" ? "Wire" : it.kind === "bus" ? "Bus" : "Graphic Line";
       const dir = a[0] === b[0] ? "Vertical " : a[1] === b[1] ? "Horizontal " : "";
       return { x: a[0], y: a[1], desc: `${dir}${what}, length %L`, len: Math.hypot(b[0] - a[0], b[1] - a[1]), id: it.id };
     }
-    const p = pts[0] || at;
+    const p = pts[0] || at2;
     return { x: p[0], y: p[1], desc: itemDescription(doc, it.id, "mm") || it.kind, id: it.id };
   }
   var NET_LABELS2 = /* @__PURE__ */ new Set(["label", "global_label", "hierarchical_label"]);
@@ -16194,8 +16372,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         const wires = [];
         for (const t of g.terms) if ((t.item.kind === "wire" || t.item.kind === "bus_entry") && !wires.includes(t.item)) wires.push(t.item);
         if (wires.length) {
-          const w = wires[0], at = w.kind === "wire" ? ptsOf(w.node)[0] : atOf(w.node);
-          mark("wire_dangling", "error", at, "Wires not connected to anything", wires.slice(0, 4).map((x) => x.id));
+          const w = wires[0], at2 = w.kind === "wire" ? ptsOf(w.node)[0] : atOf(w.node);
+          mark("wire_dangling", "error", at2, "Wires not connected to anything", wires.slice(0, 4).map((x) => x.id));
         }
       }
       const strong = g.terms.filter((t) => driverPriority(t) >= 3).sort((a, b) => driverPriority(b) - driverPriority(a) || (driverName(a) < driverName(b) ? -1 : driverName(a) > driverName(b) ? 1 : 0));
@@ -16374,7 +16552,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       const all = m.pins.slice().sort((a, b) => strNumCmp2(a.t.item.ref || "", b.t.item.ref || "") || strNumCmp2(a.t.pin.number, b.t.pin.number));
       const isPower = all.some((x) => x.t.pin.type === "power_in");
       let hasDriver = false, needs = null;
-      const needAll = [], mismatches = [], weight = /* @__PURE__ */ new Map();
+      const needAll = [], mismatches = [], weight2 = /* @__PURE__ */ new Map();
       for (let i = 0; i < all.length; i++) {
         const a = all[i].t;
         if (DRIVEN.has(a.pin.type)) {
@@ -16388,11 +16566,11 @@ was dropped because the destination already has the sheet or one of its subsheet
           const e = pinErrorAt(pinMap, a.pin.type, b.pin.type);
           if (!e) continue;
           mismatches.push([i, j, e]);
-          weight.set(i, PIN_TYPE_WEIGHT[a.pin.type] ?? 10);
-          weight.set(j, PIN_TYPE_WEIGHT[b.pin.type] ?? 10);
+          weight2.set(i, PIN_TYPE_WEIGHT[a.pin.type] ?? 10);
+          weight2.set(j, PIN_TYPE_WEIGHT[b.pin.type] ?? 10);
         }
       }
-      const order = Array.from(weight.entries()).sort((x, y) => y[1] - x[1] || x[0] - y[0]);
+      const order = Array.from(weight2.entries()).sort((x, y) => y[1] - x[1] || x[0] - y[0]);
       let left = mismatches;
       for (const [pi] of order) {
         if (!left.length) break;
@@ -16584,8 +16762,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         if (o.kind !== "hierarchical_label" || have.has(str(o.node[1]))) continue;
         const py = Math.min(y + h, r4(y + 1.27 * ++row));
         const pin = sheetPinNode(str(o.node[1]), [x, py], "left");
-        const at = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
-        if (at >= 0) node.splice(at, 0, pin);
+        const at2 = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
+        if (at2 >= 0) node.splice(at2, 0, pin);
         else node.push(pin);
         have.add(str(o.node[1]));
         added++;
@@ -16911,9 +17089,9 @@ was dropped because the destination already has the sheet or one of its subsheet
   function connPoints(doc, item) {
     const k = item.kind, n = item.node;
     if (k === "symbol") {
-      const at = kid(n, "at"), mi = kid(n, "mirror"), un = kid(n, "unit"), bs = kid(n, "body_style") || kid(n, "convert");
+      const at2 = kid(n, "at"), mi = kid(n, "mirror"), un = kid(n, "unit"), bs = kid(n, "body_style") || kid(n, "convert");
       const lid = kid(n, "lib_name") || kid(n, "lib_id"), lib = lid ? K.resolveLib(doc, str(lid[1])) : null;
-      const key = (at ? at.slice(1).join(",") : "") + "|" + (mi ? str(mi[1]) : "") + "|" + (un ? str(un[1]) : "") + "|" + (bs ? str(bs[1]) : "") + "|" + (lid ? str(lid[1]) : "");
+      const key = (at2 ? at2.slice(1).join(",") : "") + "|" + (mi ? str(mi[1]) : "") + "|" + (un ? str(un[1]) : "") + "|" + (bs ? str(bs[1]) : "") + "|" + (lid ? str(lid[1]) : "");
       const hit = CONN_CACHE.get(n);
       if (hit && hit.key === key && hit.lib === lib) return hit.pts.map((p) => p.slice());
       const pts = K.pinPoints(doc, item).map((p) => [r4(p.x), r4(p.y)]);
@@ -17320,9 +17498,9 @@ was dropped because the destination already has the sheet or one of its subsheet
           if (!isNetLine(line.kind) || pts.length !== 2) return;
           for (const it of doc.items.values()) {
             if (!LABEL_KINDS.has(it.kind) || moving.has(it.id)) continue;
-            const at = atOf(it.node).slice(0, 2);
-            if (segDist(at, pts[0], pts[1]) > 1e-3 || fixed && same(at, fixed)) continue;
-            onLine.set(it.id, { item: it, orig: at, line });
+            const at2 = atOf(it.node).slice(0, 2);
+            if (segDist(at2, pts[0], pts[1]) > 1e-3 || fixed && same(at2, fixed)) continue;
+            onLine.set(it.id, { item: it, orig: at2, line });
             moving.add(it.id);
             grew = true;
           }
@@ -17484,7 +17662,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const key = keyboardCursorKey();
     if (key) d.axis = axisLockKey(d.axis || newAxisLock(), key);
     const prev = [d.anchor0[0] + d.last[0], d.anchor0[1] + d.last[1]];
-    const sp = smartDragFrame(ctx, d, raw, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: ctrl && !d.ctrlAtStart });
+    const sp = smartDragFrame(ctx, d, raw, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: ctrl && !d.ctrlAtStart }, d.axis ? d.axis.lock : "");
     const t = applyAxisLock(d.axis ? d.axis.lock : "", sp, prev);
     const dx = r4(t[0] - d.anchor0[0]), dy = r4(t[1] - d.anchor0[1]);
     if (dx === d.last[0] && dy === d.last[1]) return;
@@ -17799,8 +17977,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const h of hidden2 || []) {
         const j = doc.items.get(h.item.id), line = doc.items.get(h.line.id);
         if (!j || !line || ptsOf(line.node).length !== 2) continue;
-        const at = atOf(j.node).slice(0, 2), to = ptsOf(line.node)[h.index];
-        if (same(to, at) || analyzePoint(doc, at, false).allows || !explicitJunctionNeeded(doc, to)) continue;
+        const at2 = atOf(j.node).slice(0, 2), to = ptsOf(line.node)[h.index];
+        if (same(to, at2) || analyzePoint(doc, at2, false).allows || !explicitJunctionNeeded(doc, to)) continue;
         const n = deep(j.node), a = kid(n, "at");
         a[1] = r4(to[0]);
         a[2] = r4(to[1]);
@@ -18159,9 +18337,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     else if (toolId === "power" && !S.carry) openPowerPicker(ctx, S.cursorClient);
     else if (toolId === "image" && !S.carry) openImagePicker(ctx);
     else if (!S.viaHotkey && !S.internalSwitch && S.immediateActions !== false && !ctx.viewOnly) {
-      const t = toolOf(toolId), at = S.cursor || [ctx.doc.page[0] / 2, ctx.doc.page[1] / 2];
-      if (t && TEXT_KINDS.has(t.kind)) promptFor(ctx, t.kind, at, S.cursorClient);
-      else if (toolId === "classlabel") promptClassLabel(ctx, at, S.cursorClient);
+      const t = toolOf(toolId), at2 = S.cursor || [ctx.doc.page[0] / 2, ctx.doc.page[1] / 2];
+      if (t && TEXT_KINDS.has(t.kind)) promptFor(ctx, t.kind, at2, S.cursorClient);
+      else if (toolId === "classlabel") promptClassLabel(ctx, at2, S.cursorClient);
     }
     ctx.requestRender();
   }
@@ -18185,9 +18363,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (id === "junction" || id === "noconnect" || id === "busentry" || DRAW_TOOLS.has(id)) return onPointerDown({ button: 0, synthetic: true }, S.cursor, ctx);
     return false;
   }
-  function hotkeyTool(ctx, id, at) {
+  function hotkeyTool(ctx, id, at2) {
     S.ctx = ctx;
-    if (at) S.cursor = [at[0], at[1]];
+    if (at2) S.cursor = [at2[0], at2[1]];
     else if (!S.cursor && ctx.cursor) S.cursor = [ctx.cursor[0], ctx.cursor[1]];
     const busy = busyMessage();
     if (busy) {
@@ -19727,6 +19905,24 @@ was dropped because the destination already has the sheet or one of its subsheet
   };
   var SKIP = /* @__PURE__ */ new Set(["wire", "bus", "bus_entry"]);
   var POINTS_ONLY = /* @__PURE__ */ new Set(["junction", "no_connect"]);
+  function schShapeVertices(it) {
+    const n = it.node, xy2 = (k) => {
+      const e = kid(n, k);
+      return e ? [num(e[1]), num(e[2])] : null;
+    };
+    if (it.kind === "polyline" || it.kind === "bezier") return ptsOf(n).map((p) => [p[0], p[1]]);
+    if (it.kind === "rectangle") {
+      const a = xy2("start"), b = xy2("end");
+      return a && b ? [a, [b[0], a[1]], b, [a[0], b[1]]] : [];
+    }
+    if (it.kind === "arc") return ["start", "mid", "end"].map(xy2).filter(Boolean);
+    if (it.kind === "circle") {
+      const c = xy2("center");
+      return c ? [c] : [];
+    }
+    return [];
+  }
+  var GEOMETRY = /* @__PURE__ */ new Set(["polyline", "bezier", "rectangle", "arc", "circle"]);
   function schGuideTarget(doc, it) {
     if (SKIP.has(it.kind)) return null;
     try {
@@ -19741,7 +19937,9 @@ was dropped because the destination already has the sheet or one of its subsheet
         return { id: it.id, box: rectOf(it), points: [[p[0], p[1]]] };
       }
       const b = it.bbox || rectOf(it);
-      return b ? { id: it.id, box: b } : null;
+      if (!b) return null;
+      const vx = GEOMETRY.has(it.kind) ? schShapeVertices(it) : [];
+      return vx.length ? { id: it.id, box: b, vertices: vx } : { id: it.id, box: b };
     } catch {
       return null;
     }
@@ -19753,8 +19951,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       const r = st.getBoundingClientRect();
       if (!r.width || !r.height) return null;
       const a = ctx.worldMm({ clientX: r.left, clientY: r.top }), b = ctx.worldMm({ clientX: r.right, clientY: r.bottom });
-      const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), gx = (x1 - x0) / 2, gy = (y1 - y0) / 2;
-      return [x0 - gx, y0 - gy, x1 + gx, y1 + gy];
+      return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
     } catch {
       return null;
     }
@@ -19772,7 +19969,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function schGuideMoving(doc, items, offset) {
     let box = null;
-    const points = [];
+    const points = [], vertices = [];
     for (const it of items) {
       if (SKIP.has(it.kind)) {
         for (const p of connPoints(doc, it)) points.push([p[0] - offset[0], p[1] - offset[1]]);
@@ -19782,16 +19979,17 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (!t) continue;
       box = mergeBox(box, t.box);
       for (const p of t.points || []) points.push([p[0] - offset[0], p[1] - offset[1]]);
+      for (const p of t.vertices || []) vertices.push([p[0] - offset[0], p[1] - offset[1]]);
     }
     if (!box && points.length) for (const p of points) box = mergeBox(box, [p[0] + offset[0], p[1] + offset[1], p[0] + offset[0], p[1] + offset[1]]);
     if (!box) return null;
-    return { box: [box[0] - offset[0], box[1] - offset[1], box[2] - offset[0], box[3] - offset[1]], points };
+    return { box: [box[0] - offset[0], box[1] - offset[1], box[2] - offset[0], box[3] - offset[1]], points, vertices };
   }
   function onConnectionGrid(v, off, grid) {
     const q = (v + off) / grid;
     return Math.abs(q - Math.round(q)) < 1e-4;
   }
-  function smartDragFrame(ctx, d, raw, snapped, mods) {
+  function smartDragFrame(ctx, d, raw, snapped, mods, lock) {
     const s = schSmartGuideSettings();
     d.smart = null;
     if (!s.enabled || mods.shiftKey || d.brk || !ctx.doc) return snapped;
@@ -19809,7 +20007,18 @@ was dropped because the destination already has the sheet or one of its subsheet
     const conn = (moving.points || [])[0];
     const gx = Math.min(ctx.gridPitch || 1.27, 1.27), gy = Math.min(ctx.gridPitchY || ctx.gridPitch || 1.27, 1.27);
     const accept = conn && !mods.gridOff ? (axis, off) => onConnectionGrid(conn[axis], off, axis === 0 ? gx : gy) : void 0;
-    const px = (() => {
+    const px = mmPerScreenPx(ctx);
+    const a0 = d.anchor0;
+    const r = idx.guides.solve(moving, { raw: [raw[0] - a0[0], raw[1] - a0[1]], fallback: [snapped[0] - a0[0], snapped[1] - a0[1]], threshold: s.thresholdPx * px, accept, only: lock === "h" ? 0 : lock === "v" ? 1 : null });
+    if (!r.snapped[0] && !r.snapped[1]) {
+      if (r.candidates) d.smart = r;
+      return snapped;
+    }
+    d.smart = r;
+    return [a0[0] + r.delta[0], a0[1] + r.delta[1]];
+  }
+  function mmPerScreenPx(ctx) {
+    return (() => {
       try {
         const a = ctx.worldMm({ clientX: 0, clientY: 0 }), b = ctx.worldMm({ clientX: 100, clientY: 0 });
         const v = (b[0] - a[0]) / 100;
@@ -19818,11 +20027,32 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       return ctx.pxPerMm ? 1 / ctx.pxPerMm : 0.25;
     })();
-    const a0 = d.anchor0;
-    const r = idx.guides.solve(moving, { raw: [raw[0] - a0[0], raw[1] - a0[1]], fallback: [snapped[0] - a0[0], snapped[1] - a0[1]], threshold: s.thresholdPx * px, accept });
-    if (!r.snapped[0] && !r.snapped[1]) return snapped;
-    d.smart = r;
-    return [a0[0] + r.delta[0], a0[1] + r.delta[1]];
+  }
+  function smartPointFrame(ctx, item, raw, snapped, mods) {
+    const s = schSmartGuideSettings(), st = S;
+    st.smartPoint = null;
+    if (!s.enabled || mods.shiftKey || !ctx.doc) return snapped;
+    const view = viewBox(ctx), key = (view ? view.map((v) => v.toFixed(1)).join(",") : "all") + "|" + item.id;
+    let idx = st.smartPointIdx;
+    if (!idx || idx.key !== key) {
+      idx = { key, guides: new SmartGuides(schGuideTargets(ctx.doc, /* @__PURE__ */ new Set([item.id]), view), s) };
+      st.smartPointIdx = idx;
+    }
+    const gx = ctx.gridPitch || 1.27, gy = ctx.gridPitchY || ctx.gridPitch || 1.27;
+    const accept = mods.gridOff ? void 0 : (axis, v) => onConnectionGrid(0, v, axis === 0 ? gx : gy);
+    const r = idx.guides.solve({ box: [0, 0, 0, 0], handle: [0, 0] }, { raw, fallback: snapped, threshold: s.thresholdPx * mmPerScreenPx(ctx), accept });
+    if (!r.snapped[0] && !r.snapped[1]) {
+      if (r.candidates) st.smartPoint = r;
+      return snapped;
+    }
+    st.smartPoint = r;
+    return [r.delta[0], r.delta[1]];
+  }
+  var smartPointGuides = () => S.pedit && S.smartPoint || null;
+  function clearSmartPoint() {
+    const st = S;
+    st.smartPoint = null;
+    st.smartPointIdx = null;
   }
 
   // web/domains/pcb/tools/sch-tools/convert.ts
@@ -20071,11 +20301,11 @@ was dropped because the destination already has the sheet or one of its subsheet
   };
   function expandConnectionWithGraph(doc, starts, startPins, stop, cursor) {
     walkDoc = doc;
-    const added = /* @__PURE__ */ new Set(), nodes = [], at = /* @__PURE__ */ new Map();
+    const added = /* @__PURE__ */ new Set(), nodes = [], at2 = /* @__PURE__ */ new Map();
     const put = (n, p) => {
       const k = pk(p);
-      let l = at.get(k);
-      if (!l) at.set(k, l = []);
+      let l = at2.get(k);
+      if (!l) at2.set(k, l = []);
       l.push(n);
     };
     const pinPositions = /* @__PURE__ */ new Set(), stopPoints = /* @__PURE__ */ new Set(), pinNodes = /* @__PURE__ */ new Map();
@@ -20117,7 +20347,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const neighbors = (n) => {
       const out = /* @__PURE__ */ new Set();
       for (const p of ptsOfNode(n)) {
-        for (const o of at.get(pk(p)) || []) if (o !== n) out.add(o);
+        for (const o of at2.get(pk(p)) || []) if (o !== n) out.add(o);
         for (const o of midOf(p)) if (o !== n) out.add(o);
       }
       if (isNetLine(n.item.kind)) for (const o of nodes) {
@@ -20381,6 +20611,20 @@ was dropped because the destination already has the sheet or one of its subsheet
     act("alignRight", "Align to Right", "", (ctx) => alignEdges(ctx, "right")),
     act("alignCenterX", "Align to Horizontal Center", "", (ctx) => alignEdges(ctx, "centerX")),
     act("alignCenterY", "Align to Vertical Center", "", (ctx) => alignEdges(ctx, "centerY")),
+    act("distributeH", "Distribute Horizontally with Even Gaps", "", (ctx) => distributeItems(ctx, "distribute_x")),
+    act("distributeV", "Distribute Vertically with Even Gaps", "", (ctx) => distributeItems(ctx, "distribute_y")),
+    act("distributeHCenters", "Distribute Horizontally by Centers", "", (ctx) => distributeItems(ctx, "distribute_center_x")),
+    act("distributeVCenters", "Distribute Vertically by Centers", "", (ctx) => distributeItems(ctx, "distribute_center_y")),
+    act("distributeLeft", "Distribute Left Edges", "", (ctx) => distributeItems(ctx, "distribute_left")),
+    act("distributeRight", "Distribute Right Edges", "", (ctx) => distributeItems(ctx, "distribute_right")),
+    act("distributeTop", "Distribute Top Edges", "", (ctx) => distributeItems(ctx, "distribute_top")),
+    act("distributeBottom", "Distribute Bottom Edges", "", (ctx) => distributeItems(ctx, "distribute_bottom")),
+    act("alignGroupLeft", "Align Selection to Page Left", "", (ctx) => distributeItems(ctx, "group_left")),
+    act("alignGroupRight", "Align Selection to Page Right", "", (ctx) => distributeItems(ctx, "group_right")),
+    act("alignGroupTop", "Align Selection to Page Top", "", (ctx) => distributeItems(ctx, "group_top")),
+    act("alignGroupBottom", "Align Selection to Page Bottom", "", (ctx) => distributeItems(ctx, "group_bottom")),
+    act("alignGroupCenterX", "Align Selection to Page Middle", "", (ctx) => distributeItems(ctx, "group_center_x")),
+    act("alignGroupCenterY", "Align Selection to Page Center", "", (ctx) => distributeItems(ctx, "group_center_y")),
     act("moveExactly", "Move Exactly...", "", (ctx, opts) => moveExactly(ctx, opts)),
     act("rotateSelection", "Rotate Counterclockwise", "R", (ctx) => orientSelected(ctx, "ccw")),
     act("rotateSelectionCW", "Rotate Clockwise", "Shift+R", (ctx) => orientSelected(ctx, "cw")),
@@ -20735,11 +20979,11 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return null;
   }
-  function harnessConnectorNodes(name, aliases, at, opts = {}) {
+  function harnessConnectorNodes(name, aliases, at2, opts = {}) {
     const nets = harnessNets(name, aliases, opts.prefix);
     if (!nets.length) return { nodes: [], nets, label: harnessLabel(name, opts.prefix) };
     const pitch = opts.pitch && opts.pitch > 0 ? opts.pitch : 2.54, dir = opts.side === "left" ? -1 : 1;
-    const x = at[0], y = at[1], stub = 7.62;
+    const x = at2[0], y = at2[1], stub = 7.62;
     const label = harnessLabel(name, opts.prefix), kind = opts.labelKind || "label";
     const nodes = [];
     const sx = x - dir * stub;
@@ -20786,8 +21030,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     vetoTool,
     // ACTIONS::undo / redo with an operation in flight; a tool started by its hotkey (primed at the cursor)
     undoRedo,
-    hotkeyTool(id, ctx, at) {
-      return hotkeyTool(ctx, id, at);
+    hotkeyTool(id, ctx, at2) {
+      return hotkeyTool(ctx, id, at2);
     },
     primeTool,
     // SCH_POINT_EDITOR's corner conditions for the context menu

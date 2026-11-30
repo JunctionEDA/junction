@@ -105,7 +105,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
   const key = keyboardCursorKey(); if (key) m.axis = axisLockKey(m.axis || newAxisLock(), key);
   // smart guides (tools/smart-guides.ts): pads, edges, courtyards, centres and equal spacing of the parts around
-  const sp = smartMoveFrame(ctx, m, mm, sn.p, false, mods || m.mods);   // a guide beats a magnetic anchor on its axis
+  const sp = smartMoveFrame(ctx, m, mm, sn.p, false, mods || m.mods, m.axis ? m.axis.lock : "");   // a guide beats a magnetic anchor on its axis
   if (m.smart) m.snapAt = null;
   const sN = applyAxisLock(m.axis ? m.axis.lock : "", sp, [m.start[0] + m.last[0], m.start[1] + m.last[1]]);
   const dx = r6(sN[0] - m.start[0]), dy = r6(sN[1] - m.start[1]);

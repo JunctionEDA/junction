@@ -1022,9 +1022,9 @@ export function buildSnappingPage(pg: HTMLElement, ed: EditorId, p: Prefs): void
     h("div", { style: "margin-bottom:6px" }, checkbox("Tangent and normal contacts", !!sn.tangentNormal, (on) => { sn.tangentNormal = on; }, { id: `${pre}-tangent`, title: "Snap where the dragged geometry meets an arc tangentially or normally" })),
     h("div", null, checkbox("Alignment and equal spacing", !!sn.alignmentDistribution, (on) => { sn.alignmentDistribution = on; }, { id: `${pre}-alignment`, title: "Snap to alignment with, and equal spacing between, nearby objects" })));
   // Junction: Figma-style smart guides while moving (tools/smart-guides.ts)
-  const sg = (sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, thresholdPx: 6 }, sn.smartGuides || {}));
+  const sg = (sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 }, sn.smartGuides || {}));
   const sgs = snapSection(pg, "Smart Guides"), board = ed === "pcb" || ed === "fp";
-  const opt = (label: string, key: "points" | "edges" | "centers" | "courtyard" | "spacing" | "distances", title: string) =>
+  const opt = (label: string, key: "points" | "edges" | "centers" | "courtyard" | "spacing" | "distances" | "geometry" | "showCandidates", title: string) =>
     h("div", { style: "margin:0 0 6px 20px" }, checkbox(label, sg[key] !== false, (on) => { sg[key] = on; }, { id: `${pre}-sg-${key}`, title }));
   const px = h("input", { type: "number", min: "1", max: "30", step: "1", value: String(sg.thresholdPx), id: `${pre}-sg-px`, style: "width:70px" }) as HTMLInputElement;
   px.addEventListener("change", () => { const v = Math.round(+px.value); if (v >= 1 && v <= 30) sg.thresholdPx = v; else px.value = String(sg.thresholdPx); });
@@ -1034,8 +1034,10 @@ export function buildSnappingPage(pg: HTMLElement, ed: EditorId, p: Prefs): void
     opt("Edges", "edges", board ? "Line up footprint, graphic and board outline edges" : "Line up symbol body, sheet, label and graphic edges"),
     opt("Centres", "centers", "Line up the centres of items"),
     ...(board ? [opt("Courtyards", "courtyard", "Line up courtyard edges")] : []),
+    opt("Geometry", "geometry", "Line up the corners and ends of lines, rectangles, polygons and arcs"),
     opt("Equal spacing", "spacing", "Snap to the gap already used between neighbours"),
     opt("Distances", "distances", "Show the distance to aligned neighbours"),
+    opt("Show all snap candidates (debug)", "showCandidates", "While moving, mark every edge, centre, pin and corner the guides can snap to"),
     h("div", { style: "margin:2px 0 0 20px;display:flex;gap:8px;align-items:center" }, h("label", { for: `${pre}-sg-px`, style: "color:var(--ink-2)" }, "Snap distance:"), px, h("span", { style: "color:var(--ink-2)" }, "px")));
 }
 

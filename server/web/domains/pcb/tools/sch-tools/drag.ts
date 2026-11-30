@@ -521,7 +521,7 @@ export function moveDrag(ctx: SchCtx, mm: Pt, ev?: Mods | null) {
   const key = keyboardCursorKey(); if (key) d.axis = axisLockKey(d.axis || newAxisLock(), key);
   const prev = [d.anchor0[0] + d.last[0], d.anchor0[1] + d.last[1]];
   // smart guides (tools/smart-guides.ts): pins, body edges, centres and equal spacing of the items around
-  const sp = smartDragFrame(ctx, d, raw, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: (ctrl && !d.ctrlAtStart) });
+  const sp = smartDragFrame(ctx, d, raw, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: (ctrl && !d.ctrlAtStart) }, d.axis ? d.axis.lock : "");
   const t = applyAxisLock(d.axis ? d.axis.lock : "", sp, prev);
   const dx = r4(t[0] - d.anchor0[0]), dy = r4(t[1] - d.anchor0[1]);
   if (dx === d.last[0] && dy === d.last[1]) return;
