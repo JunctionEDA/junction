@@ -1438,7 +1438,33 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     return { result: { revisions: rows.map((r) => ({ block: r.item, revision: r.revision, state: r.state, note: r.note || undefined, author: r.author || undefined, at: r.createdAt })),
       note: rows.length ? "restore puts a revision's files back in the library; release marks one released (or obsolete with state)." : "No revisions yet: every save records one, and release records the block as it is now." } };
   }
+  if (action === "public") {
+    const q = new URLSearchParams(); if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
+    const rows: any[] = (await api(`/api/public/design-blocks?${q}`)).blocks || [];
+    return { result: { blocks: rows.map((b) => ({ public_id: b.id, name: b.name, description: b.description || undefined, keywords: b.keywords || undefined, owner: b.owner, license: b.license, uses: b.uses, schematic: b.has_sch, board: b.has_pcb })),
+      note: rows.length ? "add_public with public_id and library copies one into the project; then place it with apply_changes op place_design_block." : "No public design block matches." } };
+  }
   needWrite(req, p);
+  if (action === "share" || action === "unshare" || action === "add_public") {
+    // ours: the public gallery (server/src/public_blocks.rs, editor/public-blocks.ts)
+    if (action === "unshare") { const pid = String(a.public_id || ""); if (!pid) throw new ToolError("public_id names the public block (action public lists them)."); await api(`/api/public/design-blocks/${encodeURIComponent(pid)}`, { method: "DELETE" }); return { result: { unshared: pid } }; }
+    if (action === "add_public") {
+      const pid = String(a.public_id || ""); if (!pid) throw new ToolError("public_id names the public block (action public lists them).");
+      const lib = String(a.library || ""); if (!lib || !libs.library(lib)) throw new ToolError(`library must be one of the project's design block libraries${libs.libs().length ? ` (${libs.libs().map((l) => l.nick).join(", ")})` : "; save a block with create_library: true to make one"}.`);
+      const full = await api(`/api/public/design-blocks/${encodeURIComponent(pid)}`);
+      const name = typeof a.name === "string" && a.name.trim() ? a.name.trim() : full.name;
+      if (libs.exists(lib, name) && a.overwrite !== true) throw new ToolError(`${lib}:${name} exists: pass overwrite: true or another name.`);
+      await dberr(() => libs.save({ id: { lib, name }, description: full.description || "", keywords: full.keywords || "", fields: [["License", full.license], ["Shared by", full.owner]] }, { sch: full.sch || undefined, pcb: full.pcb || undefined }));
+      await api(`/api/public/design-blocks/${encodeURIComponent(pid)}/use`, { method: "POST" }).catch(() => undefined);
+      return { result: { block: `${lib}:${name}`, license: full.license, owner: full.owner, note: "Place it with apply_changes {op: \"place_design_block\", block, x, y}." } };
+    }
+    const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
+    if (a.confirm !== true) throw new ToolError(`Sharing makes ${id.lib}:${id.name} public to everyone, with the person's GitHub name on it: ask them first, then call again with confirm: true.`);
+    const blk = await dberr(() => libs.load(id));
+    const sch = blk.schDoc ? await libs.text(blk.schDoc) : null, pcb = blk.pcbDoc ? await libs.text(blk.pcbDoc) : null, meta = blk.jsonDoc ? await libs.text(blk.jsonDoc) : null;
+    const r = await post("/api/public/design-blocks", { name: id.name, description: typeof a.description === "string" ? a.description : blk.description, keywords: blk.keywords, sch, pcb, meta, license: typeof a.license === "string" ? a.license : "CC-BY-4.0" });
+    return { result: { shared: `${id.lib}:${id.name}`, public_id: r.id, license: r.license } };
+  }
   if (action === "release" || action === "restore") {
     const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
     const item = `${id.lib}:${id.name}`;

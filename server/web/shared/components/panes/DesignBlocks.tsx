@@ -11,7 +11,7 @@ import { cx } from "../../util";
 import { menuMeta } from "../../../domains/pcb/menuspec";
 
 /** Junction's own entries of the tree menu, which KiCad's action table has no label for. */
-const JUNCTION_LABELS: Record<string, string> = { designBlockRevisions: "Revision History..." };
+const JUNCTION_LABELS: Record<string, string> = { designBlockRevisions: "Revision History...", shareDesignBlockPublicly: "Share Publicly...", browsePublicDesignBlocks: "Browse Public Design Blocks..." };
 import { ContextMenu, Twist, type MenuAt, type MenuItem } from "./widgets";
 import { libTreeFilter, loadSortMode, type LibTreeFilter } from "../libtree-filter";
 import { filterItems, libraryScore, sortLibraries, type SortMode } from "../../../domains/pcb/library/libtree";

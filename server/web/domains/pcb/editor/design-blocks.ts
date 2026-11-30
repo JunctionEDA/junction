@@ -24,6 +24,7 @@ import {
 } from "../library/design-blocks";
 import { loadPinnedLibs, setLibPinned } from "../library/pinned";
 import type { ActionHandler } from "./types";
+import { browsePublicDesignBlocks, shareDesignBlockPublicly, type PublicBlocksHost } from "./public-blocks";
 
 type Ed = "sch" | "pcb";
 const editor = (): Ed => (isSch() ? "sch" : "pcb");
@@ -569,7 +570,21 @@ const api: DesignBlocksApi = {
   refresh: () => { void refreshLibs(); },
 };
 
+// ours: public design blocks (public-blocks.ts) through the pane's own library calls
+const publicHost: PublicBlocksHost = {
+  load: (id) => loadBlock(id),
+  text: (docId) => libs.text(docId),
+  needLibrary: () => needLibrary(),
+  exists: (lib, name) => libs.exists(lib, name),
+  confirmOverwrite: (lib, name) => checkOverwrite(lib, name),
+  save: (blk, files) => libs.save(blk, files),
+  refresh: async (sel) => { await refreshLibs(); if (sel) selectNode(sel); },
+  error: (msg) => errorBox(msg),
+};
+
 const handlers: Record<string, ActionHandler> = {
+  shareDesignBlockPublicly: () => { void shareDesignBlockPublicly(publicHost, selectedLibId()); },
+  browsePublicDesignBlocks: () => { showPane("designblocks"); void browsePublicDesignBlocks(publicHost); },
   showDesignBlockPanel: () => { showPane("designblocks"); void refreshLibs(); },
   // Preferences > Manage Design Block Libraries... (DIALOG_EDIT_LIBRARY_TABLES with PANEL_DESIGN_BLOCK_LIB_TABLE)
   showDesignBlockLibTable: () => { void libTables().then((m) => m.manageLibraries("designBlock", { readOnly: !!E.viewOnly, onSaved: () => { void refreshLibs(); } })); },

@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Public design blocks", "summary": "Share a design block with everybody under a license you pick, and search the public gallery to add other people's blocks to your libraries. Design Blocks pane > Share Publicly... and Browse Public Design Blocks...", "doc": "design/public-design-blocks" },
       { "title": "Import Gerber files as a board", "summary": "Bring a design back from its Gerber and drill files: tracks, arcs, vias and copper come in editable, layers are found automatically, and an IPC-D-356 netlist gives the copper its nets. File > Import > Gerber Files.", "doc": "design/gerber-import" },
       { "title": "Hidden net labels", "summary": "Name a wire's net with a label that is not drawn: it still connects and names the net, shows in grey with View > Show Hidden Fields and is left out of plots. Label Properties > Hide label.", "doc": "design/hidden-net-labels" },
       { "title": "Pin planning from a pinout CSV", "summary": "Make a symbol from an FPGA package file or an STM32CubeMX pinout, one unit or a unit per bank, and put the package's pad-to-die delays on its footprint. Symbol Editor File > Import > Symbol from Pinout CSV.", "doc": "design/pin-planning" },

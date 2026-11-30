@@ -1278,12 +1278,12 @@
     "name": "design_blocks",
     "title": "Design blocks",
     "write": true,
-    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block.",
+    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block. Public sharing: public searches the blocks people shared with everyone (no project library needed), add_public copies one (public_id) into a library of the project, share publishes one of the project's blocks to everyone under a license (sharing again replaces it), unshare takes one of yours down.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore"], "description": "list (default), save, delete, revisions, release or restore." },
+        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore", "public", "add_public", "share", "unshare"], "description": "list (default), save, delete, revisions, release, restore, public, add_public, share or unshare." },
         "query": { "type": "string", "description": "list: only blocks whose name, description or keywords contain this text." },
         "library": { "type": "string", "description": "save: the library nickname." },
         "create_library": { "type": "boolean", "description": "save: make the library (<nickname>.kicad_blocks in the project, added to the design block library table) when it does not exist." },
@@ -1300,7 +1300,9 @@
         "revision": { "type": "integer", "description": "restore: the revision number to put back." },
         "state": { "type": "string", "enum": ["released", "obsolete", "draft"], "description": "release: the state to give the block's latest revision (default released)." },
         "note": { "type": "string", "description": "save, release: a note kept with the revision." },
-        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+        "confirm": { "type": "boolean", "description": "delete, share: true once the person has agreed." },
+        "public_id": { "type": "string", "description": "add_public, unshare: the public block's id (from public)." },
+        "license": { "type": "string", "enum": ["CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "MIT", "CERN-OHL-P-2.0", "CERN-OHL-W-2.0", "CERN-OHL-S-2.0"], "description": "share: the license (default CC-BY-4.0)." }
       },
       "required": ["project"],
       "additionalProperties": false
