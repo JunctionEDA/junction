@@ -37,7 +37,7 @@ import { pnpFileName, pnpGerber } from "./pnp";
 import { plotBoard, pluginPlot, plotFileName, outputPath } from "./plotjob";
 import { writeSvg } from "./svg";
 import { writePdf } from "./pdf";
-import { assemblyDocument, assemblyPages, type AssemblyOptions } from "./assembly";
+import { newDrawing } from "../drawing/format";
 import { anchorsOf as drawingAnchorsOf, boardToPage as drawingBoardToPage, pageToBoard as drawingPageToBoard, boardFacts as drawingBoardFacts, bomLines as drawingBomLines, renderDrawing, type DrawingInfo, type RenderOptions as DrawingRenderOptions } from "./drawing";
 import { parseItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { renderHarness, diagramPlacing as harnessDiagramPlacing } from "./harness-drawing";
@@ -383,10 +383,13 @@ export const reports = {
 };
 
 /** File > Fabrication Outputs > Assembly Drawing (PDF): one page per side with parts, parts tables and a title block. */
-export function assemblyPdf(ctx: FabContext, o: AssemblyOptions = {}): Uint8Array {
-  const specs = boardSpecs(ctx); const m = modelOf(ctx);
-  return writePdf(assemblyDocument(m, { copperLayers: m.copper.length, thickness: specs.thickness, finish: specs.finish, title: (ctx.doc.titleBlock && ctx.doc.titleBlock.title) || ctx.projectName, ...o }));
+/** File > Fabrication Outputs > Assembly Drawing (PDF): the drawing documents' own "Assembly drawing" template, laid
+ *  out for this board and rendered as those drawings are (KiCad's drawing sheet, its font and title block). */
+function assemblyDrawing(ctx: FabContext): ItemDoc {
+  const tb = (ctx.doc.titleBlock || {}) as { title?: string };
+  return newDrawing("assembly", drawingBoard(ctx), { title: tb.title || ctx.projectName || "" });
 }
+export function assemblyPdf(ctx: FabContext): Uint8Array { return drawingPdf(ctx, assemblyDrawing(ctx)); }
 /** What a drawing document reads of the board beside the board itself: thickness, finish, (setup …), project name. */
 function drawingInfo(ctx: FabContext): DrawingInfo {
   const specs = boardSpecs(ctx);
@@ -419,7 +422,7 @@ export function drawingAnchors(ctx: FabContext) { return drawingAnchorsOf(modelO
 export const api = { renderSystem, renderHarness, harnessDiagramPlacing, drawing, drawingPdf, drawingBoard, drawingAnchors, drawingPageToBoard, drawingBoardToPage, siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary,
   siWaveform: (ctx: FabContext, o: WaveOptions) => siWaveform(modelOf(ctx), o), waveSummary, wavePlotSvg, xtalkPlotSvg, siChannel: (ctx: FabContext | null, o: ChannelOptions) => siChannel(ctx ? modelOf(ctx) : null, o), channelSummary, eyePlotSvg,
   ddrTiming: (ctx: FabContext, o?: DdrOptions) => ddrTiming(modelOf(ctx), o), ddrSummary, parseTouchstone, writeTouchstone, amiParams, emTouchstone, checkSignalIntegrity, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), pdnAc: (ctx: FabContext, o: PdnOptions) => pdnAc(modelOf(ctx), o), pdnPlotSvg, pdnBrief, irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits, thermal: (ctx: FabContext, o: ThermalOptions) => thermal(ctx, o), thermalMapSvg, thermalRange, thermalSummary, railCandidates: (ctx: FabContext) => railCandidates(modelOf(ctx)),
-  supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
+  supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext) => drawing(ctx, assemblyDrawing(ctx)).pages, emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
   jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, archiveSources, legalEntityName, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };
 // the canvas stores a text's outlines with it when it writes the item (canvas/export.ts ensureRenderCaches)

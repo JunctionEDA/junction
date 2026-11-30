@@ -343,7 +343,11 @@ function drawView(it: Item, m: BoardModel, doc: KDoc, facts: BoardFacts, out: Pl
   };
   if (preset === "assembly") {
     pads(GREY);
+    const f0 = src.length;
     layer(side + ".Fab", FAB, { plotReference: true, plotValue: it.values === true, subtractMaskFromSilk: false, crossoutDnpOnFab: true });
+    // a Fab outline drawn with a stroke wider than a part (some vendor footprints carry 3 mm lines) would blot the
+    // parts around it out: such lines are drawn at a normal outline width
+    for (let i = f0; i < src.length; i++) { const p = src[i]; if (p.k === "line" && p.w > 0.5) p.w = 0.1; }
     for (const fp of m.footprints) {
       if (fp.side !== cu || !fp.ref || fp.boardOnly || !fp.pads.length || fabReference(fp)) continue;
       const b = fp.item && (fp.item.bbox as number[] | null); if (!b) continue;

@@ -133,14 +133,12 @@ test("DFA: part to edge, via in pad, tombstone, fiducials, two sides", () => {
 });
 test("assembly drawing: a page per side, tables and a title block, as a PDF", () => {
   const ctx = { doc, setup: BOARD, projectName: "dfa" };
-  const pages = F.assemblyPages(ctx, {});
-  assert.equal(pages.length, 2);
-  assert.deepEqual(pages.map((p) => p.name), ["Assembly Top", "Assembly Bottom"]);
-  for (const p of pages) { assert.equal(p.w, 297); assert.ok(p.items.length > 50, `${p.name}: ${p.items.length} items`); }
+  const pages = F.assemblyPages(ctx);
+  assert.equal(pages.length, 2);   // the drawing documents' assembly template: a sheet per populated side
+  for (const p of pages) { assert.equal(p.w, 297); assert.ok(p.items.length > 50, `${p.items.length} items`); }
   const pdf = F.assemblyPdf(ctx);
   const head = Buffer.from(pdf.slice(0, 8)).toString("latin1");
   assert.ok(head.startsWith("%PDF"), head);
-  assert.ok(Buffer.from(pdf).toString("latin1").includes("assembly drawing"));
 });
 
 // ---------------------------------------------------------------- IPC-7351B wizards

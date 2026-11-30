@@ -62,7 +62,7 @@ export async function generateD356(ctx: ToolCtx): Promise<void> {
     } });
 }
 
-/** File > Fabrication Outputs > Assembly Drawing (PDF)...: Altium Draftsman's assembly view in one click (fab/assembly.ts):
+/** File > Fabrication Outputs > Assembly Drawing (PDF)...: Altium Draftsman's assembly view in one click (the drawing documents' "Assembly drawing" template):
  *  a page per side with the Fab layer, the pads and the outline at a round scale, a parts table and a title block. */
 export async function generateAssemblyDrawing(ctx: ToolCtx): Promise<void> {
   const p = await prepared(ctx, "An assembly drawing"); if (!p) return;
