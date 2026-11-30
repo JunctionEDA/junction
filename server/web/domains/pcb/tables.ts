@@ -83,7 +83,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Place", ["placeSymbol", "placePower", "drawWire", "drawBus", "placeBusWireEntry", "placeNoConnect", "placeJunction", "placeLabel", "placeGlobalLabel", "placeClassLabel", "drawRuleArea", "module:placeHarnessConnector",
       "-", "placeHierLabel", "drawSheet", "placeSheetPin", "syncAllSheetsPins", "importSheet",
       "-", "placeSchematicText", "drawTextBox", "drawTable", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawArc", "drawBezier", "drawPolygon", "drawLines", "placeImage"]],
-    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
+    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showPcbNew", "showProjectManager", "showCalculatorTools", "-", "showSymbolEditor", "updateSymbols", "-", "rescueSymbols", "remapSymbols",
       "-", "editSymbolFields", "editSymbolLibraryLinks", "-", "annotate", "incrementAnnotations", "-", "assignFootprints", "generateBOM", "generateBOMLegacy",
       // the web's vendor parts (LCSC, Mouser, DigiKey, Farnell) and saved part libraries
@@ -117,7 +117,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       ["&Drawing Mode", ["zoneDisplayFilled", "zoneDisplayOutline", "-", "padDisplayMode", "viaDisplayMode", "trackDisplayMode", "-", "graphicsOutlines", "textOutlines"]],
       ["&Contrast Mode", ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]],
       "flipBoard", "toggleMinimap", "toggleOpenTabs", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding"]],
-    ["&Place", ["placeFootprint", "drawVia", "placeViaStack", "makeViaStack", "module:hdiSetup", "drawZone", "drawCopperThievingZone", "drawRuleArea",
+    ["&Place", ["placeFootprint", "drawVia", "placeViaStack", "makeViaStack", "module:hdiSetup", "module:placeStarNetTie", "drawZone", "drawCopperThievingZone", "drawRuleArea",
       ["Rigid-Flex", ["module:rigidFlexSetup", "-", "module:drawFlexRegion", "module:drawBendArea", "module:drawStiffener"]],
       ["Embedded Components", ["module:embeddedSetup", "-", "module:drawCavity", "module:placeOnInnerLayer", "module:returnToSurface"]],
       ["Draw Microwave Shapes", ["microwaveCreateLine", "microwaveCreateGap", "microwaveCreateStub", "microwaveCreateStubArc", "microwaveCreateFunctionShape"]],

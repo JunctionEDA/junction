@@ -5868,6 +5868,74 @@
     }
   }
 
+  // web/domains/pcb/tools/sch-tools/lock.ts
+  function isLockedNode(node) {
+    const l = kid(node, "locked");
+    return !!l && str(l[1]) !== "no";
+  }
+  function isLockedItem(doc, it) {
+    if (isLockedNode(it.node)) return true;
+    if (it.kind === "group") {
+      const m = kid(it.node, "members");
+      if (m) for (const id of m.slice(1)) {
+        const c = doc.items.get(str(id));
+        if (c && isLockedItem(doc, c)) return true;
+      }
+    }
+    return false;
+  }
+  var SHEET_ATTRS = /* @__PURE__ */ new Set(["exclude_from_sim", "in_bom", "on_board", "in_pos_files", "dnp"]);
+  function setLockedNode(kind, node, on) {
+    const n = deep(node);
+    for (let i2 = n.length - 1; i2 > 0; i2--) {
+      const c = n[i2];
+      if (Array.isArray(c) && c[0] === "locked") n.splice(i2, 1);
+    }
+    if (!on) return n;
+    const flag2 = ["locked", "yes"];
+    const at2 = (tok) => n.findIndex((c, i2) => i2 > 0 && Array.isArray(c) && c[0] === tok);
+    let i = -1;
+    if (kind === "rule_area") i = 1;
+    else if (kind === "symbol") {
+      i = at2("fields_autoplaced");
+      if (i < 0) i = at2("uuid");
+    } else if (kind === "sheet") {
+      for (let j = 1; j < n.length; j++) {
+        const c = n[j];
+        if (Array.isArray(c) && SHEET_ATTRS.has(String(c[0]))) i = j + 1;
+      }
+      if (i < 0) {
+        i = at2("fields_autoplaced");
+        if (i < 0) i = at2("stroke");
+      }
+    } else {
+      const u = at2("uuid");
+      i = u >= 0 ? u + 1 : -1;
+    }
+    if (i < 0 || i > n.length) n.push(flag2);
+    else n.splice(i, 0, flag2);
+    return n;
+  }
+  function modifyLock(ctx, mode2) {
+    if (!editable(ctx)) return false;
+    const doc = ctx.doc, items = selectedItems(ctx);
+    if (!items.length) return false;
+    const on = mode2 === "toggle" ? !items.some((it) => isLockedNode(it.node)) : mode2 === "on";
+    const changes = [];
+    for (const it of items) {
+      if (isLockedNode(it.node) === on) continue;
+      changes.push(modChange(doc, it, setLockedNode(it.kind, it.node, on)));
+    }
+    if (!changes.length) return true;
+    ctx.commit(changes, on ? "Lock" : "Unlock");
+    return true;
+  }
+  function unlockedSelection(ctx) {
+    const items = selectedItems(ctx), free = items.filter((it) => !isLockedItem(ctx.doc, it));
+    if (free.length !== items.length && typeof ctx.setSelection === "function") ctx.setSelection(free.map((it) => it.id));
+    return free;
+  }
+
   // web/domains/pcb/tools/sch-tools/annotate.ts
   function strNumCmp(a, b, ignoreCase) {
     let i = 0, j = 0;
@@ -6399,6 +6467,14 @@
     const suffixMode = !!rs && rs.mode;
     const refs = [];
     for (const s of scope.sheets) refs.push(...sheetReferences(s.sheet, s.only, false, rs));
+    const pinned = [];
+    if (reset && o.keepLocked !== false) for (let i = refs.length - 1; i >= 0; i--) {
+      const r = refs[i];
+      if (r.item && isLockedNode(r.item.node) && annotatedOn(r.item.node, r.sheet ? r.sheet.path : null)) {
+        pinned.push(r);
+        refs.splice(i, 1);
+      }
+    }
     let locked = regroup ? /* @__PURE__ */ new Map() : multiUnitMap(refs);
     const prevOf = /* @__PURE__ */ new Map();
     const allRefs = [];
@@ -6452,6 +6528,7 @@
       for (const r of allRefs) if (!annotated.has(r.uuid) && !refs.some((x) => sameInstance(x, r))) additional.push(r);
     }
     for (const ref of o.reserved || []) additional.push(foreignRef(str(ref)));
+    additional.push(...pinned);
     const pathsOf = (doc) => sheets.filter((x) => x.doc === doc);
     if (suffixMode) renumberBasesUsedBy(refs, additional, locked, rs, pathsOf, shares);
     for (const r of refs) splitInto(r);
@@ -7621,74 +7698,6 @@
     ctx.setSelected(null);
     ctx.requestRender();
     return item;
-  }
-
-  // web/domains/pcb/tools/sch-tools/lock.ts
-  function isLockedNode(node) {
-    const l = kid(node, "locked");
-    return !!l && str(l[1]) !== "no";
-  }
-  function isLockedItem(doc, it) {
-    if (isLockedNode(it.node)) return true;
-    if (it.kind === "group") {
-      const m = kid(it.node, "members");
-      if (m) for (const id of m.slice(1)) {
-        const c = doc.items.get(str(id));
-        if (c && isLockedItem(doc, c)) return true;
-      }
-    }
-    return false;
-  }
-  var SHEET_ATTRS = /* @__PURE__ */ new Set(["exclude_from_sim", "in_bom", "on_board", "in_pos_files", "dnp"]);
-  function setLockedNode(kind, node, on) {
-    const n = deep(node);
-    for (let i2 = n.length - 1; i2 > 0; i2--) {
-      const c = n[i2];
-      if (Array.isArray(c) && c[0] === "locked") n.splice(i2, 1);
-    }
-    if (!on) return n;
-    const flag2 = ["locked", "yes"];
-    const at2 = (tok) => n.findIndex((c, i2) => i2 > 0 && Array.isArray(c) && c[0] === tok);
-    let i = -1;
-    if (kind === "rule_area") i = 1;
-    else if (kind === "symbol") {
-      i = at2("fields_autoplaced");
-      if (i < 0) i = at2("uuid");
-    } else if (kind === "sheet") {
-      for (let j = 1; j < n.length; j++) {
-        const c = n[j];
-        if (Array.isArray(c) && SHEET_ATTRS.has(String(c[0]))) i = j + 1;
-      }
-      if (i < 0) {
-        i = at2("fields_autoplaced");
-        if (i < 0) i = at2("stroke");
-      }
-    } else {
-      const u = at2("uuid");
-      i = u >= 0 ? u + 1 : -1;
-    }
-    if (i < 0 || i > n.length) n.push(flag2);
-    else n.splice(i, 0, flag2);
-    return n;
-  }
-  function modifyLock(ctx, mode2) {
-    if (!editable(ctx)) return false;
-    const doc = ctx.doc, items = selectedItems(ctx);
-    if (!items.length) return false;
-    const on = mode2 === "toggle" ? !items.some((it) => isLockedNode(it.node)) : mode2 === "on";
-    const changes = [];
-    for (const it of items) {
-      if (isLockedNode(it.node) === on) continue;
-      changes.push(modChange(doc, it, setLockedNode(it.kind, it.node, on)));
-    }
-    if (!changes.length) return true;
-    ctx.commit(changes, on ? "Lock" : "Unlock");
-    return true;
-  }
-  function unlockedSelection(ctx) {
-    const items = selectedItems(ctx), free = items.filter((it) => !isLockedItem(ctx.doc, it));
-    if (free.length !== items.length && typeof ctx.setSelection === "function") ctx.setSelection(free.map((it) => it.id));
-    return free;
   }
 
   // web/shared/keys.ts
@@ -15396,6 +15405,25 @@ was dropped because the destination already has the sheet or one of its subsheet
     return refs.length ? checkAnnotation(refs, () => {
     }) : 0;
   }
+  function duplicateRefMarkers(insts, here) {
+    const { sheets, refs } = annotationRefs(insts);
+    const out = [];
+    if (!refs.length) return out;
+    const hs = sheets[here] || null;
+    const seen = /* @__PURE__ */ new Set();
+    checkAnnotation(refs, (code, msg, a, b) => {
+      if (code !== "duplicate_reference") return;
+      const mine = a.sheet === hs ? a : b && b.sheet === hs ? b : null;
+      if (!mine || !mine.item) return;
+      const other = mine === a ? b : a;
+      const key = mine.item.id + "|" + (other && other.item ? other.item.id : "");
+      if (seen.has(key)) return;
+      seen.add(key);
+      const p = atOf(mine.item.node);
+      out.push({ code: "duplicate_reference", severity: "error", x: r4(p[0]), y: r4(p[1]), text: msg, ids: other && other.item && other.sheet === hs ? [mine.item.id, other.item.id] : [mine.item.id] });
+    });
+    return out;
+  }
   function hierarchyTests(insts, itemRef2, pinRef) {
     const out = insts.map(() => []);
     const mark = (i, code, severity, p, text, ids, items) => {
@@ -21137,6 +21165,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     },
     // SCH_EDIT_FRAME::CheckAnnotate( handler, ANNOTATE_ALL ) over the hierarchy's sheets: the number of annotation errors
     checkAnnotate,
+    duplicateRefMarkers,
     annotateChanges,
     annotateHierarchy,
     recomposeChanges,

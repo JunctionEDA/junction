@@ -10,6 +10,7 @@ import { switchTool } from "./junction";
 import { fontNode } from "./nodes";
 import { anchorOf, cloneNode } from "./orient";
 import { K, S, atOf, kid, kids, num, str, uuidOf } from "./state";
+import { isLockedNode } from "./lock";
 import { deep, ghost, modChange, replaceKid, itemSexpr, typeNameFor } from "./util";
 
 // ---------------------------------------------------------------- annotation (annotate.cpp, sch_reference_list.cpp)
@@ -451,7 +452,7 @@ export interface AnnotateScope { all: boolean; sheets: { sheet: AnnSheet; only?:
 // opts: { order: "x" | "y", keep: true (incremental) | false (renumber everything), start: 0, sheetInterval: 0 | 100 | 1000, sheetNumber: 1, only: Set of ids,
 //         reserved: references in use on sheets the caller could not hand over as documents }
 /** Annotation options (see annotateChanges). */
-export interface AnnotateOpts { order?: string; keep?: boolean; /** reset only: multi-unit symbols are not kept in their old packages */ regroup?: boolean; start?: number; sheetInterval?: number; sheetNumber?: number; only?: Set<string> | null; reserved?: Iterable<string>; tracker?: RefTracker | null; /** SCHEMATIC_SETTINGS::m_AnnotateReusedSheetSuffixes */ suffixMode?: boolean }
+export interface AnnotateOpts { order?: string; keep?: boolean; /** reset only: multi-unit symbols are not kept in their old packages */ regroup?: boolean; start?: number; sheetInterval?: number; sheetNumber?: number; only?: Set<string> | null; reserved?: Iterable<string>; tracker?: RefTracker | null; /** SCHEMATIC_SETTINGS::m_AnnotateReusedSheetSuffixes */ suffixMode?: boolean; /** ours, reset only: a locked symbol (Lock) keeps its reference, and its number stays taken (true when unset) */ keepLocked?: boolean }
 export interface AnnotateResult {
   /** the changes of each document, in the order its symbols were annotated */
   changes: Map<KDoc, KChange[]>;
@@ -478,6 +479,9 @@ export function annotateHierarchy(sheets: AnnSheet[], scope: AnnotateScope, opts
   const rs = hierarchySuffixes(sheets, !!o.suffixMode);
   const suffixMode = !!rs && rs.mode;
   const refs: SchRef[] = []; for (const s of scope.sheets) refs.push(...sheetReferences(s.sheet, s.only, false, rs));
+  // ours: a reset leaves the references of locked symbols as they are (released parts keep their numbers)
+  const pinned: SchRef[] = [];
+  if (reset && o.keepLocked !== false) for (let i = refs.length - 1; i >= 0; i--) { const r = refs[i]; if (r.item && isLockedNode(r.item.node) && annotatedOn(r.item.node, r.sheet ? r.sheet.path : null)) { pinned.push(r); refs.splice(i, 1); } }
   // the units that are annotated together; a regroup lets them group afresh by placement
   let locked = regroup ? new Map<string, SchRef[]>() : multiUnitMap(refs);
   // mapExistingAnnotation: what every symbol of the hierarchy was called (GetRef( sheet, true ): unit, then suffix)
@@ -524,6 +528,7 @@ export function annotateHierarchy(sheets: AnnSheet[], scope: AnnotateScope, opts
     for (const r of allRefs) if (!annotated.has(r.uuid) && !refs.some((x) => sameInstance(x, r))) additional.push(r);
   }
   for (const ref of o.reserved || []) additional.push(foreignRef(str(ref)));
+  additional.push(...pinned);
   const pathsOf = (doc: KDoc): AnnSheet[] => sheets.filter((x) => x.doc === doc);
   if (suffixMode) renumberBasesUsedBy(refs, additional, locked, rs!, pathsOf, shares);
   for (const r of refs) splitInto(r);

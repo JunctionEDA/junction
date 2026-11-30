@@ -991,6 +991,17 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "modify", text: `${how === "front" ? "Bring to front" : how === "back" ? "Send to back" : how === "forward" ? "Bring forward" : "Send backward"}: ${ids.length} item${ids.length === 1 ? "" : "s"}`, ids });
           break;
         }
+        case "annotate": {
+          // Tools > Annotate Schematic on this sheet (sch-tools/annotate.ts): new symbols numbered, or with reset every one;
+          // a locked symbol keeps its reference on a reset unless keep_locked is false (ours)
+          schOnly(e.op); const S2 = SCH(); if (!S2 || !S2.annotateChanges) throw new ToolError("the schematic tools are still loading");
+          const reset = e.reset === true; const order = e.order === "y" ? "y" : "x";
+          const ch: any[] = S2.annotateChanges(doc, { keep: !reset, order, start: typeof e.start === "number" ? Math.max(0, Math.trunc(e.start)) : 0, keepLocked: e.keep_locked !== false });
+          if (!ch.length) throw new ToolError(reset ? "annotating again changes no reference" : "every symbol on this sheet is annotated already (reset: true renumbers them)");
+          for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
+          lines.push({ kind: "modify", text: `Annotate ${ch.length} symbol${ch.length === 1 ? "" : "s"}${reset ? " (reset" + (e.keep_locked !== false ? ", locked symbols kept)" : ")") : ""}`, ids: ch.map((c: any) => c.id) });
+          break;
+        }
         case "set_net": {
           // Route > Assign Net by Clicking (tools/pcb-tools/assign-net.ts): tracks, vias, zones and copper shapes onto a net
           pcbOnly(e.op); const AN = PCB().assignNet; const name = e.net === undefined || e.net === null ? "" : String(e.net);
@@ -1002,6 +1013,19 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!ch.length) { if (e.if_needed === true) break; throw new ToolError(`those items are on ${name || "no net"} already`); }
           for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
           lines.push({ kind: "modify", text: `Put ${ch.length} item${ch.length === 1 ? "" : "s"} on ${name ? `net ${name}` : "no net"}`, ids: ch.map((c: any) => c.id) });
+          break;
+        }
+        case "star_net_tie": {
+          // ours: Place > Star Net Tie (tools/pcb-tools/star-net-tie.ts): nets joined at one point by a board-only net-tie footprint
+          pcbOnly(e.op); const ST = PCB().starNetTie; const nets: string[] = Array.isArray(e.nets) ? e.nets.map(String) : [];
+          if (!Array.isArray(e.at) || e.at.length < 2) throw new ToolError("at is the star point [x, y] in mm");
+          const at: [number, number] = [num(e.at[0], "at"), num(e.at[1], "at")];
+          const o: any = { nets, at, layer: e.layer === "B.Cu" ? "B.Cu" : "F.Cu" };
+          for (const kk of ["arm", "width", "pad", "angle"]) if (e[kk] !== undefined) o[kk] = num(e[kk], kk);
+          if (e.ref) o.ref = String(e.ref);
+          const t = ST.starNetTieText(doc, o); if (t.error) throw new ToolError(t.error);
+          changes.push(added(doc, K().parse(t.text)));
+          lines.push({ kind: "add", text: `Star net tie ${t.ref} joining ${nets.join(", ")} at (${at[0]}, ${at[1]}) on ${o.layer}`, ids: [] });
           break;
         }
         case "keepout": {

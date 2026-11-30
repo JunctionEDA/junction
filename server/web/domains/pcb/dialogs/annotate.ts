@@ -22,7 +22,7 @@ const ORDER_BMP: Record<string, [string, string]> = {
 };
 
 type Scope = "all" | "sheet" | "selection";
-interface AnnotateOpts { order: "x" | "y"; keep: boolean; start: number; sheetInterval: number; sheetNumber?: number; only?: Set<string>; reserved?: string[]; regroup?: boolean; tracker?: { reuse: boolean; used: Set<string> } | null; suffixMode?: boolean }
+interface AnnotateOpts { order: "x" | "y"; keep: boolean; start: number; sheetInterval: number; sheetNumber?: number; only?: Set<string>; reserved?: string[]; regroup?: boolean; tracker?: { reuse: boolean; used: Set<string> } | null; suffixMode?: boolean; keepLocked?: boolean }
 /** A sheet instance as the annotation takes it (sch-tools AnnSheet). */
 interface AnnSheet { doc: KDoc; path: string | null; page: number; shown?: boolean; project?: string | null; file?: string; human?: string; sheets?: (SNode | null)[] }
 interface HSheet extends AnnSheet { docId: string; uuidPath: string[] }
@@ -48,7 +48,7 @@ const sch = (): SchAnnotate | null => ((window as unknown as { CollabTools?: { s
  * kept per browser); the order, the numbering method and the start number are the project's (SCHEMATIC_SETTINGS
  * m_AnnotateSortOrder / m_AnnotateMethod / m_AnnotateStartNum), read when the dialog opens and written when it closes.
  */
-const A = { scope: "all" as Scope, order: "x" as "x" | "y", numbering: "first" as "first" | "100" | "1000", start: 0, keep: true, recursive: true, regroup: false };
+const A = { scope: "all" as Scope, order: "x" as "x" | "y", numbering: "first" as "first" | "100" | "1000", start: 0, keep: true, recursive: true, regroup: false, keepLocked: true };
 const PANEL_KEY = "kui.annotate.panel";
 (() => {
   try {
@@ -57,13 +57,14 @@ const PANEL_KEY = "kui.annotate.panel";
     if (typeof v.recursive === "boolean") A.recursive = v.recursive;
     if (typeof v.options === "number") A.keep = v.options < 1;
     if (typeof v.regroup_units === "boolean") A.regroup = v.regroup_units;
+    if (typeof (v as { junction_keep_locked?: unknown }).junction_keep_locked === "boolean") A.keepLocked = (v as { junction_keep_locked: boolean }).junction_keep_locked;
   } catch { /* no storage */ }
 })();
 /** ~DIALOG_ANNOTATE: the panel settings into the app's; scope and recurse only when the scope could be chosen. */
 function savePanel(scopeEditable: boolean): void {
   try {
     const prev = JSON.parse(localStorage.getItem(PANEL_KEY) || "{}") as Record<string, unknown>;
-    const next: Record<string, unknown> = Object.assign({}, prev, { options: A.keep ? 0 : 1, regroup_units: A.regroup });
+    const next: Record<string, unknown> = Object.assign({}, prev, { options: A.keep ? 0 : 1, regroup_units: A.regroup, junction_keep_locked: A.keepLocked });
     if (scopeEditable) { next.scope = A.scope; next.recursive = A.recursive; }
     localStorage.setItem(PANEL_KEY, JSON.stringify(next));
   } catch { /* no storage */ }
@@ -239,7 +240,7 @@ async function runAnnotate(): Promise<void> {
   const rep = S.replaceDuplicateIds(files);
   if (rep.count) { await applyChanges(sheets, rep.changes, "Annotate", "Could not annotate"); say(`${rep.count} duplicate time stamps were found and replaced.`); }
   // OnAnnotateClick: regroupUnits = resetAnnotation && m_checkRegroupUnits
-  const opts: AnnotateOpts = { order: A.order, keep: A.keep, start: A.numbering === "first" ? A.start : 0, sheetInterval: interval, regroup: !A.keep && A.regroup, tracker, suffixMode: reusedSheetSuffixes() };
+  const opts: AnnotateOpts = { order: A.order, keep: A.keep, start: A.numbering === "first" ? A.start : 0, sheetInterval: interval, regroup: !A.keep && A.regroup, tracker, suffixMode: reusedSheetSuffixes(), keepLocked: A.keepLocked };
   const r = S.annotateHierarchy(sheets, scopeOf(S, sheets, here), opts);
   // FindRefSuffixCollision: nothing is annotated
   if (r.fatal) { say(r.fatal, true); return; }
@@ -372,8 +373,11 @@ export function openAnnotate(o?: { message?: string }): Promise<void> {
       initialReuse = reuseSuffix;
       const regroup = checkbox("Regroup symbol units", A.regroup, (on) => { A.regroup = on; }, { id: "kd-ann-regroup", disabled: A.keep });
       const regroupBox = regroup.querySelector("input") as HTMLInputElement;
-      const keepChanged = (keep: boolean): void => { A.keep = keep; regroupBox.disabled = keep; regroup.style.opacity = keep ? ".5" : ""; };
-      if (A.keep) regroup.style.opacity = ".5";
+      // ours: a reset leaves locked symbols' references alone (Lock a released part to keep its number)
+      const keepLocked = withTip(checkbox("Keep references of locked symbols", A.keepLocked, (on) => { A.keepLocked = on; }, { id: "kd-ann-keep-locked", disabled: A.keep }), "A symbol you locked (right-click > Lock) keeps its reference when annotations are reset, and nothing else takes its number.");
+      const keepLockedBox = keepLocked.querySelector("input") as HTMLInputElement;
+      const keepChanged = (keep: boolean): void => { A.keep = keep; regroupBox.disabled = keep; regroup.style.opacity = keep ? ".5" : ""; keepLockedBox.disabled = keep; keepLocked.style.opacity = keep ? ".5" : ""; };
+      if (A.keep) { regroup.style.opacity = ".5"; keepLocked.style.opacity = ".5"; }
       // fgSizer1 (2 × 2): Scope | Order, Options | Numbering; the Reused Sheets box; then the message panel
       body.append(
         h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px" },
@@ -381,7 +385,7 @@ export function openAnnotate(o?: { message?: string }): Promise<void> {
             radio("scope", "selection", "Selection", A.scope === "selection", () => { A.scope = "selection"; }),
             checkbox("Recurse into subsheets", A.recursive, (on) => { A.recursive = on; }, { id: "kd-ann-recursive" })),
           box("Order", withBmp(radio("order", "x", "Sort symbols by X position", A.order === "x", () => { A.order = "x"; }), "x"), withBmp(radio("order", "y", "Sort symbols by Y position", A.order === "y", () => { A.order = "y"; }), "y")),
-          box("Options", radio("keep", "keep", "Keep existing annotations", A.keep, () => keepChanged(true)), radio("keep", "reset", "Reset existing annotations", !A.keep, () => keepChanged(false)), regroup),
+          box("Options", radio("keep", "keep", "Keep existing annotations", A.keep, () => keepChanged(true)), radio("keep", "reset", "Reset existing annotations", !A.keep, () => keepChanged(false)), regroup, keepLocked),
           box("Numbering", h("div", { style: "display:flex;gap:6px;align-items:center" }, radio("num", "first", "Use first free number after:", A.numbering === "first", () => { A.numbering = "first"; }), start),
             radio("num", "100", "First free after sheet number X 100", A.numbering === "100", () => { A.numbering = "100"; }),
             radio("num", "1000", "First free after sheet number X 1000", A.numbering === "1000", () => { A.numbering = "1000"; }))),

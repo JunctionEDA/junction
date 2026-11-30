@@ -21,7 +21,7 @@ import { toolCtx } from "../tools";
 type Unit = "mm" | "ps";
 interface MOM { min?: number | null; opt?: number | null; max?: number | null }
 type Kind = "class" | "chain" | "pair" | "net";
-interface CmObject { kind: Kind; name: string; width?: MOM | null; clearance?: number | null; viaDiameter?: number | null; viaDrill?: number | null; gap?: MOM | null; uncoupled?: number | null; length?: MOM | null; lengthUnit?: Unit; viaCount?: number | null; stub?: number | null; phase?: number | null; phaseUnit?: Unit }
+interface CmObject { kind: Kind; name: string; width?: MOM | null; clearance?: number | null; viaDiameter?: number | null; viaDrill?: number | null; gap?: MOM | null; uncoupled?: number | null; length?: MOM | null; lengthUnit?: Unit; viaCount?: number | null; stub?: number | null; phase?: number | null; phaseUnit?: Unit; current?: number | null; tempRise?: number | null }
 interface CmMember { kind: "net" | "pair" | "chain"; name: string }
 interface CmGroup { name: string; members: CmMember[]; tolerance: number; unit: Unit; target?: { kind: "longest" } | { kind: "member"; name: string } | { kind: "value"; value: number } | null }
 interface CmModel { v: 1; objects: CmObject[]; groups: CmGroup[] }
@@ -35,6 +35,7 @@ interface CmApi {
   pairName(p: { base: string; P: string; N: string }): string; pairLabel(name: string): string;
   windowCheck(v: number, w: MOM | null | undefined, unit?: Unit): string; groupIsNative(m: CmModel, g: CmGroup): boolean;
   tuneGroup(ctx: unknown, name: string, m: CmModel, opts?: Record<string, number>): TuneReport;
+  currentMarkers(doc: KDoc, s: unknown, m: CmModel, counts?: Map<string, number>): unknown[]; currentFor(doc: KDoc, s: unknown, m: CmModel, net: string): CmObject | null;
 }
 interface PcbToolsLike { constraintManager: CmApi; designSettings(src: unknown): { netclasses: Record<string, Record<string, number>> }; netclassOf(s: unknown, net: string): Record<string, number | undefined>; netclassName(s: unknown, net: string): string }
 /** A themed <k-select> (never a browser select) with its options, the one valued `v` chosen. */
@@ -134,17 +135,17 @@ export async function openConstraintManager(ctx: ToolCtx, page?: "groups"): Prom
   /** The row being built: an edit in one of its cells builds it again (its Actual columns follow the new window). */
   let curRefresh: (() => void) | null = null;
   /** An editable number cell: a length in the user's units, a delay in ps, or a count. */
-  function cell(get: () => number | null | undefined, set: (v: number | null) => void, o: { unit?: Unit | (() => Unit); int?: boolean; ph?: number | null; title?: string } = {}): HTMLElement {
+  function cell(get: () => number | null | undefined, set: (v: number | null) => void, o: { unit?: Unit | (() => Unit); int?: boolean; plain?: boolean; ph?: number | null; title?: string } = {}): HTMLElement {
     const unit = () => (typeof o.unit === "function" ? o.unit() : o.unit || "mm");
-    const txt = (v: number | null | undefined) => (v == null ? "" : o.int ? String(Math.trunc(v)) : valText(v, unit()));
+    const txt = (v: number | null | undefined) => (v == null ? "" : o.int ? String(Math.trunc(v)) : o.plain ? String(Math.round(v * 1000) / 1000) : valText(v, unit()));
     const refreshRow = curRefresh;
-    const el = h("input", { type: "text", value: txt(get()), disabled: ro, placeholder: o.ph != null ? (o.int ? String(o.ph) : valText(o.ph, unit())) : "", title: o.title || "" }) as HTMLInputElement;
+    const el = h("input", { type: "text", value: txt(get()), disabled: ro, placeholder: o.ph != null ? (o.int || o.plain ? String(o.ph) : valText(o.ph, unit())) : "", title: o.title || "" }) as HTMLInputElement;
     const mark = () => el.classList.toggle("set", !!el.value.trim());
     mark();
     el.addEventListener("change", () => {
       const t = el.value.trim(); el.classList.remove("bad");
       if (!t) { set(null); mark(); touch(); if (refreshRow) setTimeout(refreshRow, 0); return; }
-      const v = o.int ? parseInt(t, 10) : unit() === "ps" ? parseFloat(t) : parseLen(t);
+      const v = o.int ? parseInt(t, 10) : o.plain || unit() === "ps" ? parseFloat(t) : parseLen(t);
       if (!isFinite(v) || v < 0) { el.classList.add("bad"); ctx.toast("Enter a value of zero or more"); return; }
       set(v); mark(); touch(); if (refreshRow) setTimeout(refreshRow, 0);
     });
@@ -218,7 +219,20 @@ export async function openConstraintManager(ctx: ToolCtx, page?: "groups"): Prom
     const o = () => obj(kind, r.name);
     return [cell(() => (find(kind, r.name) || {} as CmObject).clearance, (v) => { o().clearance = v; }, { ph: inherit(kind, r, "clearance") }), h("td", { class: "txt" }, r.nets[0] ? P.netclassName(settings(), r.nets[0]) : "")];
   });
-  const electrical = () => sheet(["Unit", ["Length / delay", ["Min", "Opt", "Max", "Actual"]], ["Vias", ["Max", "Actual"]], ["Phase (P to N)", ["Tolerance", "Actual"]]], ["class", "chain", "pair", "net"], (kind, r) => {
+  // ours: current-carrying capacity: the copper too small for the current (IPC-2221), counted per row
+  let curBad: Map<string, number> | null = null;
+  const currentBad = (): Map<string, number> => {
+    if (curBad) return curBad; curBad = new Map();
+    try { CMA.currentMarkers(E.kdoc as KDoc, settings(), CMA.pruneModel(S.model), curBad); } catch { /* shown blank */ }
+    return curBad;
+  };
+  const curAct = (kind: Kind, r: { nets: string[]; name: string }) => {
+    const ob = find(kind, r.name); const st = settings(); const nets = (kind === "class" ? A.names : r.nets).filter((n) => { const g = CMA.currentFor(E.kdoc as KDoc, st, CMA.pruneModel(S.model), n); return g && g.kind === kind && g.name === r.name; });
+    if (!ob || typeof ob.current !== "number" || !nets.length) return h("td", { class: "act" }, "");
+    const bad = nets.reduce((a, n) => a + (currentBad().get(n) || 0), 0);
+    return actualCell(bad ? `${bad} too small` : "OK", bad ? `${bad} track${bad === 1 ? "" : "s"} or via${bad === 1 ? "" : "s"} cannot carry ${ob.current} A (IPC-2221, ${ob.tempRise || 10} K rise)` : "");
+  };
+  const electrical = () => { curBad = null; return sheet(["Unit", ["Length / delay", ["Min", "Opt", "Max", "Actual"]], ["Vias", ["Max", "Actual"]], ["Phase (P to N)", ["Tolerance", "Actual"]], ["Current", ["A", "Rise (K)", "Actual"]]], ["class", "chain", "pair", "net"], (kind, r) => {
     const o = () => obj(kind, r.name);
     const unit = (): Unit => ((find(kind, r.name) || {} as CmObject).lengthUnit || "mm");
     const sel = kselect([["mm", unitName()], ["ps", "ps"]], unit(), { disabled: ro });
@@ -231,8 +245,10 @@ export async function openConstraintManager(ctx: ToolCtx, page?: "groups"): Prom
     const viaAct = () => { if (!a || kind === "class") return h("td", { class: "act" }, ""); const mx = (find(kind, r.name) || {} as CmObject).viaCount; return actualCell(String(a.vias), typeof mx === "number" ? (a.vias > mx ? `${a.vias} vias, at most ${mx}` : "") : null); };
     const phase = kind === "pair" ? [cell(() => (find(kind, r.name) || {} as CmObject).phase, (v) => { o().phase = v; o().phaseUnit = (find(kind, r.name) || {} as CmObject).phaseUnit || unit(); }, { unit: () => (find(kind, r.name) || {} as CmObject).phaseUnit || unit() }),
       (() => { const pu = (find(kind, r.name) || {} as CmObject).phaseUnit || unit(); const v = pu === "ps" ? a!.phaseDelay || 0 : a!.phase || 0; const t = (find(kind, r.name) || {} as CmObject).phase; return actualCell(shown(v, pu), typeof t === "number" ? (v > t + 1e-6 ? `${shown(v, pu)} apart, at most ${shown(t, pu)}` : "") : null); })()] : [na(), na()];
-    return [h("td", null, sel), ...lens, lenAct(), cell(() => (find(kind, r.name) || {} as CmObject).viaCount, (v) => { o().viaCount = v; }, { int: true }), viaAct(), ...phase];
-  });
+    const cur = [cell(() => (find(kind, r.name) || {} as CmObject).current, (v) => { o().current = v; curBad = null; }, { plain: true, title: "The current every track and via of this copper must carry" }),
+      cell(() => (find(kind, r.name) || {} as CmObject).tempRise, (v) => { o().tempRise = v; curBad = null; }, { plain: true, ph: 10, title: "Temperature rise allowed, K" }), curAct(kind, r)];
+    return [h("td", null, sel), ...lens, lenAct(), cell(() => (find(kind, r.name) || {} as CmObject).viaCount, (v) => { o().viaCount = v; }, { int: true }), viaAct(), ...phase, ...cur];
+  }); };
   const topology = () => sheet(["Nets (through series parts)", "Terminals", "Topology", "Trunk", ["Stub", ["Max", "Longest"]]], ["chain"], (kind, r) => {
     const a = r.actual!; const o = () => obj(kind, r.name);
     const status = a.status === "OK" ? "Daisy chain" : a.status === "NO_TERMINAL_PADS" ? "No terminal pads" : a.status === "DISCONNECTED" ? "Not connected" : a.status === "CYCLE_DETECTED" ? "Has a loop" : "Not routed";

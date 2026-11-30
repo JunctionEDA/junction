@@ -1820,7 +1820,7 @@ async function createProject(req: Request): Promise<Reply> {
 
 const CM = () => { const c = W.PcbTools && W.PcbTools.constraintManager; if (!c) throw new ToolError("The Constraint Manager is not available."); return c; };
 const MOM_KEYS = ["width", "gap", "length"] as const;
-const CM_FIELDS: Record<string, string> = { width: "width", clearance: "clearance", via_diameter: "viaDiameter", via_drill: "viaDrill", gap: "gap", uncoupled: "uncoupled", length: "length", length_unit: "lengthUnit", via_count: "viaCount", stub: "stub", phase: "phase", phase_unit: "phaseUnit" };
+const CM_FIELDS: Record<string, string> = { width: "width", clearance: "clearance", via_diameter: "viaDiameter", via_drill: "viaDrill", gap: "gap", uncoupled: "uncoupled", length: "length", length_unit: "lengthUnit", via_count: "viaCount", stub: "stub", phase: "phase", phase_unit: "phaseUnit", current: "current", temp_rise: "tempRise" };
 const CLASS_KEYS = ["clearance", "track_width", "via_diameter", "via_drill", "diff_pair_width", "diff_pair_gap", "microvia_diameter", "microvia_drill"];
 /** The parts of the project file set_constraints writes, as they were. */
 function proSections(text: string | null): { net_settings: unknown; rules: unknown } {
@@ -1931,7 +1931,7 @@ function cmPatch(o: any, a: any): void {
       const w = typeof v === "number" ? { max: v } : v; if (!w || typeof w !== "object") throw new ToolError(`${k} is a {min, opt, max} window in mm (length may be ps with length_unit ps).`);
       o[f] = { min: typeof w.min === "number" ? w.min : null, opt: typeof w.opt === "number" ? w.opt : null, max: typeof w.max === "number" ? w.max : null };
     } else if (f === "lengthUnit" || f === "phaseUnit") { if (v !== "mm" && v !== "ps") throw new ToolError(`${k} is mm or ps.`); o[f] = v; }
-    else { if (typeof v !== "number" || !isFinite(v) || v < 0) throw new ToolError(`${k} must be a number (mm, or ps for a delay).`); o[f] = v; }
+    else { if (typeof v !== "number" || !isFinite(v) || v < 0) throw new ToolError(f === "current" ? `${k} is the current in A` : f === "tempRise" ? `${k} is the allowed temperature rise in K` : `${k} must be a number (mm, or ps for a delay).`); o[f] = v; }
   }
 }
 

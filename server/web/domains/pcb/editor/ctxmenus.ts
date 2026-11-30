@@ -237,6 +237,7 @@ export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> 
   "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
   "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
   "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
+  "PCB_ACTIONS::placeStarNetTie": { label: "Star Net Tie", icon: "" },
   "PCB_ACTIONS::bringToFront": { label: "Bring to Front" }, "PCB_ACTIONS::bringForward": { label: "Bring Forward" },
   "PCB_ACTIONS::sendBackward": { label: "Send Backward" }, "PCB_ACTIONS::sendToBack": { label: "Send to Back" },
   "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
@@ -474,6 +475,7 @@ const pcbConvertMenu = () => new CondMenu("Create from Selection", "convert")
   .item("PCB_ACTIONS::convertToPoly", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))
   .item("PCB_ACTIONS::convertToZone", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone"))).item("PCB_ACTIONS::convertToKeepout", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))
   .item("PCB_ACTIONS::useAsKeepout", hasTypes(PCB_SHAPES))   // ours: the shapes themselves on the keep-out layer (keepout-shapes.ts)
+  .item("PCB_ACTIONS::placeStarNetTie", hasTypes(set("segment", "arc", "via", "zone")))   // ours: the nets joined at a star point (star-net-tie.ts)
   .item("PCB_ACTIONS::convertToLines", hasTypes(PCB_POLY)).item("PCB_ACTIONS::outsetItems", hasTypes(PCB_SHAPES)).sep()
   .item("PCB_ACTIONS::convertToTracks", hasTypes(PCB_TO_TRACK)).item("PCB_ACTIONS::convertToArc", and(count(1), onlyTypes(set("gr_line", "segment", "arc")))).sep()
   .item("PCB_ACTIONS::createArray", notEmpty);

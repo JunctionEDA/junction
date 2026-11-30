@@ -427,7 +427,7 @@
     "name": "get_constraints",
     "title": "Read the board's constraints",
     "write": false,
-    "description": "timing is Timing Vision: each net with a length or delay rule, its value, window, margin and state (ok, near, short, long). Everything the board's rules hold beyond the basic minimums, with the board's actual figures: the net classes and which nets belong to them (patterns), the Constraint Manager (per net class, net, differential pair and net chain: width, clearance, via size, pair gap, uncoupled length, length or delay window, via count, stub, phase tolerance; each with the routed length, delay, vias and whether it is in its window), the match groups (members, tolerance, target, each member's delta and whether it passes), the differential pairs and net chains the board has, the clearance matrix between net classes, and the fab process whose capabilities the rules apply (with the board's minimums beside the fab's). Lengths mm, delays ps. Read it before set_constraints, and to answer what a net or bus must meet. fab_stackups: every manufacturer stackup Board Setup offers (JLCPCB, PCBWay, OSH Park, Aisler, Eurocircuits, Seeed Fusion, NextPCB, ALLPCB; rigid, flex and rigid-flex) with its source page and the day it was read; without a filter a summary per fab (counts per board type, colours, stiffeners, what the fab offers beyond its published stackups), with one the matching stackups (layers, copper, coverlay, flex part, derived note). Apply one with apply_changes set_stackup fab_stackup.",
+    "description": "timing is Timing Vision: each net with a length or delay rule, its value, window, margin and state (ok, near, short, long). Everything the board's rules hold beyond the basic minimums, with the board's actual figures: the net classes and which nets belong to them (patterns), the Constraint Manager (per net class, net, differential pair and net chain: width, clearance, via size, pair gap, uncoupled length, length or delay window, via count, stub, phase tolerance, current and temperature rise; each with the routed length, delay, vias and whether it is in its window), the match groups (members, tolerance, target, each member's delta and whether it passes), the differential pairs and net chains the board has, the clearance matrix between net classes, and the fab process whose capabilities the rules apply (with the board's minimums beside the fab's). Lengths mm, delays ps. Read it before set_constraints, and to answer what a net or bus must meet. fab_stackups: every manufacturer stackup Board Setup offers (JLCPCB, PCBWay, OSH Park, Aisler, Eurocircuits, Seeed Fusion, NextPCB, ALLPCB; rigid, flex and rigid-flex) with its source page and the day it was read; without a filter a summary per fab (counts per board type, colours, stiffeners, what the fab offers beyond its published stackups), with one the matching stackups (layers, copper, coverlay, flex part, derived note). Apply one with apply_changes set_stackup fab_stackup.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -576,6 +576,20 @@
                   "null"
                 ],
                 "description": "A chain's longest stub off its trunk, mm."
+              },
+              "current": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The current in A every track and via of this net class, net, pair or chain must carry: run_checks flags a track narrower than IPC-2221 needs at the stackup's copper thickness (track_width) and a via too small (generic_warning). The most specific object wins (net, pair, chain, then class)."
+              },
+              "temp_rise": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The temperature rise in K the current may cause, 10 when unset."
               },
               "phase": {
                 "type": [

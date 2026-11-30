@@ -21,7 +21,7 @@ import { calculateLengthDetails, IU_PER_PS, ldContext, lengthItemOf, type LDCont
 import { boardChainBridging, chainTopology, type TopologyStatus } from "./drc-chain";
 import { matchDpSuffix } from "./diffpair";
 import { boardChains, chainNets } from "./nets";
-import { marker, withKiids } from "./drc";
+import { marker, netclassConstituents, withKiids } from "./drc";
 import { K } from "./state";
 import { layerOf, pt } from "./util";
 
@@ -46,6 +46,8 @@ export interface CmObject {
   stub?: number | null;
   /** a pair's phase tolerance: P against N */
   phase?: number | null; phaseUnit?: CmUnit;
+  /** ours: the current (A) every track and via of the copper must carry, held to IPC-2221 for the temperature rise (K, 10 when unset) */
+  current?: number | null; tempRise?: number | null;
 }
 export interface CmMember { kind: "net" | "pair" | "chain"; name: string }
 export interface CmGroup {
@@ -82,7 +84,7 @@ const has = (v: number | null | undefined): v is number => typeof v === "number"
 const momSet = (m: MOM | null | undefined) => !!m && (has(m.min) || has(m.opt) || has(m.max));
 /** Is an object carrying anything? */
 export function objectSet(o: CmObject): boolean {
-  return momSet(o.width) || has(o.clearance) || has(o.viaDiameter) || has(o.viaDrill) || momSet(o.gap) || has(o.uncoupled) || momSet(o.length) || has(o.viaCount) || has(o.stub) || has(o.phase);
+  return momSet(o.width) || has(o.clearance) || has(o.viaDiameter) || has(o.viaDrill) || momSet(o.gap) || has(o.uncoupled) || momSet(o.length) || has(o.viaCount) || has(o.stub) || has(o.phase) || has(o.current);
 }
 /** The model without empty objects, empty groups or values a kind cannot take. */
 export function pruneModel(m: CmModel): CmModel {
@@ -97,6 +99,7 @@ export function pruneModel(m: CmModel): CmModel {
     if (has(o.viaCount)) c.viaCount = Math.max(0, Math.trunc(o.viaCount));
     if (o.kind === "chain" && has(o.stub)) c.stub = o.stub;
     if (o.kind === "pair" && has(o.phase)) { c.phase = o.phase; c.phaseUnit = o.phaseUnit === "ps" ? "ps" : "mm"; }
+    if (has(o.current) && o.current > 0) { c.current = o.current; if (has(o.tempRise) && o.tempRise > 0) c.tempRise = o.tempRise; }
     if (objectSet(c)) objects.push(c);
   }
   const groups = m.groups.filter((g) => g.name && g.members && g.members.length >= 1).map((g) => {
@@ -250,8 +253,8 @@ function skewMarker(rule: string, e: { items: Conductor[]; label: string; value:
 }
 /** DRC markers for the groups and phases no KiCad rule covers (see the file's head). */
 export function cmMarkers(doc: BoardDoc, s: DesignSettings, model: CmModel | null | undefined): DrcMarker[] {
-  if (!model || (!model.groups.length && !model.objects.some((o) => o.kind === "pair" && has(o.phase)))) return [];
-  const m = pruneModel(model); const out: DrcMarker[] = [];
+  if (!model || (!model.groups.length && !model.objects.some((o) => (o.kind === "pair" && has(o.phase)) || has(o.current)))) return [];
+  const m = pruneModel(model); const out: DrcMarker[] = currentMarkers(doc, s, m);
   const todo = m.groups.filter((g) => !groupIsNative(m, g)), phases = m.objects.filter((o) => o.kind === "pair" && has(o.phase) && !phaseIsNative(m, o));
   if (!todo.length && !phases.length) return out;
   const ld = ldContext(doc, s); const nets = measureNets(ld); const chains = new Map<string, ChainMeasure>();
@@ -264,6 +267,58 @@ export function cmMarkers(doc: BoardDoc, s: DesignSettings, model: CmModel | nul
     const unit = o.phaseUnit || "mm", va = unit === "ps" ? a.delay : a.length, vb = unit === "ps" ? b.delay : b.length;
     const longer = va >= vb ? { label: p.P, value: va } : { label: p.N, value: vb }, shorter = va >= vb ? { items: b.items, label: p.N, value: vb } : { items: a.items, label: p.P, value: va };
     if (Math.abs(va - vb) > o.phase! + 1e-6 && shorter.items.length) out.push(skewMarker(`CM pair ${pairLabel(o.name)} phase`, shorter, shorter.value - longer.value, o.phase!, longer.value, longer.label, unit));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- current-carrying capacity (ours)
+/** IPC-2221's current for a conductor of cross-section `mm2` and a temperature rise (outer layers k 0.048, inner 0.024). */
+export function ipc2221Amps(mm2: number, rise: number, inner: boolean): number {
+  const mil2 = mm2 / (0.0254 * 0.0254);
+  return (inner ? 0.024 : 0.048) * Math.pow(rise, 0.44) * Math.pow(mil2, 0.725);
+}
+/** IPC-2221: the track width (mm) that carries `amps` for the rise in copper `tmm` thick. */
+export function ipc2221Width(amps: number, rise: number, tmm: number, inner: boolean): number {
+  const mil2 = Math.pow(amps / ((inner ? 0.024 : 0.048) * Math.pow(rise, 0.44)), 1 / 0.725);
+  return mil2 * 0.0254 * 0.0254 / tmm;
+}
+/** Via barrel plating assumed for a via's current (IPC-6012 class 2, 20 to 25 µm). */
+export const VIA_PLATING_MM = 0.025;
+/** The current object that applies to a net, the most specific first: the net, its pair, its chain, then its net class. */
+export function currentFor(doc: BoardDoc, s: DesignSettings, m: CmModel, net: string): CmObject | null {
+  const withA = m.objects.filter((o) => has(o.current) && o.current! > 0); if (!withA.length || !net) return null;
+  const byNet = withA.find((o) => o.kind === "net" && o.name === net); if (byNet) return byNet;
+  for (const o of withA) if (o.kind === "pair") { const p = pairKey(o); if (p.P === net || p.N === net) return o; }
+  for (const o of withA) if (o.kind === "chain" && chainNets(doc as never, o.name).includes(net)) return o;
+  const classes = netclassConstituents(s, net); const all = classes.length ? classes : ["Default"];
+  // several classes on one net: the largest current wins
+  let best: CmObject | null = null; for (const o of withA) if (o.kind === "class" && all.includes(o.name) && (!best || o.current! > best.current!)) best = o;
+  return best;
+}
+const objLabel = (o: CmObject) => (o.kind === "class" ? `net class ${o.name}` : o.kind === "pair" ? `pair ${pairLabel(o.name)}` : `${o.kind} ${o.name}`);
+/** Tracks and vias too small for the current their net, pair, chain or net class must carry (IPC-2221 at the stackup's copper thickness). */
+export function currentMarkers(doc: BoardDoc, s: DesignSettings, m: CmModel, counts?: Map<string, number>): DrcMarker[] {
+  if (!m.objects.some((o) => has(o.current) && o.current! > 0)) return [];
+  const ld = ldContext(doc, s); const thick = new Map<string, number>();
+  for (const it of ld.items) if (it.kind === "copper" && it.layer) thick.set(it.layer, it.th.reduce((a, b) => a + b, 0) || 0.035);
+  const inner = (l: string) => l !== "F.Cu" && l !== "B.Cu"; const out: DrcMarker[] = []; const memo = new Map<string, CmObject | null>();
+  const fmt = (v: number) => String(Math.round(v * 1000) / 1000);
+  for (const c of ld.conds) {
+    if (c.kind !== "segment" && c.kind !== "arc" && c.kind !== "via") continue;
+    if (!memo.has(c.net)) memo.set(c.net, currentFor(doc, s, m, c.net)); const o = memo.get(c.net); if (!o) continue;
+    const amps = o.current!, rise = has(o.tempRise) && o.tempRise! > 0 ? o.tempRise! : 10;
+    const rule = `CM ${objLabel(o)} current ${fmt(amps)} A`;
+    if (c.kind === "via") {
+      const lim = ipc2221Amps(Math.PI * (c.drill + VIA_PLATING_MM) * VIA_PLATING_MM, rise, false); if (lim >= amps - 1e-9) continue;
+      const p = pt(c.item.node, "at") || [0, 0]; const need = Math.ceil(amps / lim);
+      const mk = withKiids(marker("generic_warning", "warning", p[0], p[1], `Via current (rule '${rule}', ${fmt(rise)} K rise; a ${fmt(c.drill)} mm via carries ${fmt(lim)} A; ${need} vias side by side carry it)`, [c.id]), [uidOf(c)]);
+      mk.rule = rule; out.push(mk); if (counts) counts.set(c.net, (counts.get(c.net) || 0) + 1); continue;
+    }
+    const layer = layerOf(c.item.node); const t = thick.get(layer) ?? 0.035; const lim = ipc2221Amps(c.width * t, rise, inner(layer));
+    if (lim >= amps - 1e-9) continue;
+    const need = ipc2221Width(amps, rise, t, inner(layer)); const a = pt(c.item.node, "start") || [0, 0], b = pt(c.item.node, "end") || a;
+    const mk = withKiids(marker("track_width", "error", (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, `Track width (rule '${rule}', ${fmt(rise)} K rise, ${fmt(t * 1000)} µm copper: min width ${fmt(need)} mm; actual ${fmt(c.width)} mm, carries ${fmt(lim)} A)`, [c.id]), [uidOf(c)]);
+    mk.layer = layer; mk.rule = rule; out.push(mk); if (counts) counts.set(c.net, (counts.get(c.net) || 0) + 1);
   }
   return out;
 }

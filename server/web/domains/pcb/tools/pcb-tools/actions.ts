@@ -39,6 +39,7 @@ export interface CleanupDialogOpts { shorts: boolean; vias: boolean; danglingVia
 export interface RequestOpts { filter?(it: KItem): boolean; locks?: boolean; quiet?: boolean; rerun?(ctx: PcbCtx): unknown }
 import { alignToGridChanges } from "./off-grid";
 import { useAsKeepoutChanges } from "./keepout-shapes";
+import { selectionNets as tieSelectionNets, starNetTieChange } from "./star-net-tie";
 import { assignNetTool } from "./assign-net";
 import { root } from "../root";
 import { appGlobal, editorState, gfxLayers, sizesOf } from "./app-state";
@@ -701,6 +702,21 @@ act("assignNetTool", "Assign Net by Clicking", "", (ctx: PcbCtx) => {
   if (S.route || S.move || !canEdit(ctx)) return true;
   return assignNetTool(ctx, null);
 }, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+act("placeStarNetTie", "Star Net Tie", "", (ctx: PcbCtx) => {
+  // ours (pcb-tools/star-net-tie.ts): the selected tracks', vias' and zones' nets joined at one point by a board-only
+  // net-tie footprint, placed at the selection's centre on the active side
+  if (!canEdit(ctx)) return true;
+  const sel = requestSelection(ctx, { locks: false, rerun: (c: PcbCtx) => runAction("placeStarNetTie", c) }); if (!sel) return true;
+  const got = tieSelectionNets(ctx.doc, sel.ids);
+  if (got.nets.length < 2 || !got.at) { ctx.toast("Select tracks, vias or zones of two nets or more: a star net tie joins their nets at one point"); return true; }
+  const at = ctx.snap(got.at) as [number, number]; const layer = (ctx.activeLayer || S.layer) === "B.Cu" ? "B.Cu" : "F.Cu";
+  const r = starNetTieChange(ctx.doc, { nets: got.nets, at, layer });
+  if ("error" in r) { ctx.toast(r.error); return true; }
+  ctx.commit([r.change], "Place Star Net Tie");
+  if (ctx.setSelection) { S.sel = new Set([r.id]); ctx.setSelection([r.id]); }
+  ctx.toast(`${r.ref} joins ${got.nets.join(", ")} at one point. Move it where the nets should meet and route each net to its pad`);
+  return true;
+}, { tip: "Joins the nets of the selected tracks, vias or zones at one point with a board-only net tie (a star point)" });
 act("useAsKeepout", "Use as Keep-Out", "", (ctx: PcbCtx) => {
   // ours (pcb-tools/keepout-shapes.ts): the selected shapes go to the keep-out layer (made when the board has none)
   // and keep tracks, vias, pads and pours out of their area on every copper layer

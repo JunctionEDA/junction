@@ -275,6 +275,24 @@ export function checkAnnotate(insts: (AnnotInstance | KDoc)[]): number {
   return refs.length ? checkAnnotation(refs, () => { /* counted only */ }) : 0;
 }
 
+/**
+ * ours: Live duplicate designators.  CheckAnnotation's duplicate_reference over the hierarchy, kept to the markers that
+ * sit on instance `here` (the sheet on screen): one per clash, on the symbol of this sheet, naming where the other is.
+ */
+export function duplicateRefMarkers(insts: AnnotInstance[], here: number): ErcMarker[] {
+  const { sheets, refs } = annotationRefs(insts); const out: ErcMarker[] = []; if (!refs.length) return out;
+  const hs = sheets[here] || null; const seen = new Set<string>();
+  checkAnnotation(refs, (code, msg, a, b) => {
+    if (code !== "duplicate_reference") return;
+    const mine = a.sheet === hs ? a : b && b.sheet === hs ? b : null; if (!mine || !mine.item) return;
+    const other = mine === a ? b : a; const key = mine.item.id + "|" + (other && other.item ? other.item.id : "");
+    if (seen.has(key)) return; seen.add(key);
+    const p = atOf(mine.item.node);
+    out.push({ code: "duplicate_reference", severity: "error", x: r4(p[0]), y: r4(p[1]), text: msg, ids: other && other.item && other.sheet === hs ? [mine.item.id, other.item.id] : [mine.item.id] } as ErcMarker);
+  });
+  return out;
+}
+
 /** A sheet instance for the hierarchy-wide tests; `key` names the sheet path its markers go to. */
 export interface ErcInstance {
   doc: KDoc; key: string; nets: ErcNet[]; /** the instance path its symbols record ("/<root uuid>/<sheet uuid>…") and its page, when the caller knows the hierarchy */ path?: string | null; page?: number;

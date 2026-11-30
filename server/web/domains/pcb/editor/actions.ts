@@ -143,7 +143,7 @@ export const HANDLERS: Record<string, ActionHandler> = {
   pinRuler: () => { if (pinRuler()) requestRender(); else toast("Measure something first (Inspect > Measure Tool), then pin the ruler", 3000); },
   // ours (minimap.ts): the bird's-eye view in the canvas corner
   // ours (live-drc.ts): check the rules around each edit as it is made
-  toggleLiveDrc: () => { const on = toggleLiveDrc(); toast(on ? "Live DRC on: rule violations are marked as you edit" : "Live DRC off", 2500); },
+  toggleLiveDrc: () => { const on = toggleLiveDrc(); toast(isSch() ? (on ? "Live duplicate references on: a reference used twice is marked as you edit" : "Live duplicate references off") : on ? "Live DRC on: rule violations are marked as you edit" : "Live DRC off", 2500); },
   // ours (draw-order.ts): stacking within a layer
   ...drawOrderHandlers,
   toggleOpenTabs: () => { toast(toggleOpenTabs() ? "Open tabs on: each sheet and board you open gets a tab over the canvas" : "Open tabs off", 2000); },

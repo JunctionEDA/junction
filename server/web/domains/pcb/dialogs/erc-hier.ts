@@ -228,4 +228,20 @@ onNetsChanged(() => {
   if (s && s.key !== shown.key) onSheetOpened();
 });
 /** A project switch forgets the run. */
+/** ours (Live duplicate designators): every sheet instance as the annotation check takes it, the open one at `here`
+ * (the editor's own copy of it); the open sheet alone when it is outside the hierarchy. */
+export async function annotationInstances(): Promise<{ insts: { doc: KDoc; path: string | null; page: number }[]; here: number }> {
+  let list: SheetInstance[] = []; try { list = await sheetList(); } catch { list = []; }
+  const hereId = hereDoc(), k = hereKey();
+  if (!E.kdoc) return { insts: [], here: -1 };
+  if (!list.length || !list.some((x) => x.docId === hereId)) return { insts: [{ doc: E.kdoc as KDoc, path: null, page: 1 }], here: 0 };
+  const parentOf = (inst: SheetInstance): number => (inst.sheetItemId && inst.parentDocId ? list.findIndex((p) => p.docId === inst.parentDocId && p.uuidPath.join("/") === inst.uuidPath.slice(0, -1).join("/")) : -1);
+  const fullPath = (inst: SheetInstance): string | null => {
+    let top = inst; for (let n = 0; n < 64; n++) { const pi = parentOf(top); if (pi < 0) break; top = list[pi]; }
+    const u = String((top.doc as KDoc & { uuid?: string }).uuid || ""); return u ? "/" + [u, ...inst.uuidPath].join("/") : null;
+  };
+  let here = k !== null ? list.findIndex((x) => x.docId === hereId && x.uuidPath.join("/") === k) : -1; if (here < 0) here = list.findIndex((x) => x.docId === hereId);
+  const insts = list.map((inst, i) => ({ doc: (inst.docId === hereId ? E.kdoc : inst.doc) as KDoc, path: fullPath(inst), page: i + 1 }));
+  return { insts, here };
+}
 export function forgetHierErc(): void { sheets = []; runPid = null; }

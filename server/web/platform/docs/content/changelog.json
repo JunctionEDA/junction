@@ -3,6 +3,9 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Star net ties", "summary": "Join two or more nets at one point on the board, such as analog and digital ground, with a board-only net tie and no schematic part. Place > Star Net Tie.", "doc": "design/star-net-tie" },
+      { "title": "Live duplicate references, locked references", "summary": "A reference used twice is marked on the schematic as you edit, and resetting the annotation leaves the references of locked symbols alone.", "doc": "design/live-duplicates" },
+      { "title": "Current-carrying capacity check", "summary": "Set the current a net class, net, pair or chain carries, and the rules check flags every track too narrow and every via too small for it (IPC-2221 at the stackup's copper).", "doc": "design/current-capacity" },
       { "title": "Draw order within a layer", "summary": "Bring to Front, Bring Forward, Send Backward and Send to Back for shapes, text and images on the board, so overlapping graphics stack the way you want. Edit > Draw Order.", "doc": "design/draw-order" },
       { "title": "Shapes as keep-outs", "summary": "Circles, rectangles, polygons and lines on a Keep-Out layer keep tracks, vias, pads and pours out, in the rules check, both routers and zone fills. Right-click shapes > Use as Keep-Out.", "doc": "design/keepout-shapes" },
       { "title": "Tabs for open sheets and boards", "summary": "Each schematic sheet and board you open gets a tab over the canvas: click to go back, drag to reorder, pin the ones you keep using.", "doc": "design/open-tabs" },
