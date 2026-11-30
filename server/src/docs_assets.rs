@@ -61,6 +61,7 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "gs-projects.webp" => (include_bytes!("../web/platform/docs/content/img/gs-projects.webp"), "image/webp"),
         "gs-share.webp" => (include_bytes!("../web/platform/docs/content/img/gs-share.webp"), "image/webp"),
         "gs-tutorial-menu.webp" => (include_bytes!("../web/platform/docs/content/img/gs-tutorial-menu.webp"), "image/webp"),
+        "kicad-engine-drc.webp" => (include_bytes!("../web/platform/docs/content/img/kicad-engine-drc.webp"), "image/webp"),
         "pcb-3d.webp" => (include_bytes!("../web/platform/docs/content/img/pcb-3d.webp"), "image/webp"),
         "pcb-board-setup-rules.webp" => (include_bytes!("../web/platform/docs/content/img/pcb-board-setup-rules.webp"), "image/webp"),
         "pcb-board-setup.webp" => (include_bytes!("../web/platform/docs/content/img/pcb-board-setup.webp"), "image/webp"),

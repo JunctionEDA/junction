@@ -27,6 +27,7 @@ import { h, messageBox, openDialog, type DialogApi } from "./ui";
 import { type Box, type Damage, type DamageGeom, type ZoneInfo, itemDamage, staleZones } from "./zone-damage";
 import { skipTeardrops, teardropRebuild } from "./board-commit";
 import { regenerateAfterFill } from "./via-stitch";
+import { engineEnabled, engineFill } from "../../engine/bridge";
 
 interface Settings { clearance: number; minClearance?: number; holeClearance?: number; edgeClearance: number; netclasses: Record<string, { clearance?: number }> }
 interface PcbToolsApi {
@@ -286,9 +287,20 @@ export async function runZoneFill(ctx: ToolCtx, o: FillOptions): Promise<boolean
     if (o.rulesCheck && !rulesValid()) toast("Zone fills may be inaccurate.  DRC rules contain errors.", 10000, { text: "Show DRC rules", run: () => { void openBoardSetup(ctx, "Custom Rules"); } }, "warning");
     if (o.status) { const st = o.status; rep = { phase(n, t) { if (t) st.textContent = t; }, advance() {}, cancelled: () => false, close() {} }; }
     else if (o.title) rep = progressDialog(o.title, o.phases || 5);
-    const results = await computeFill(doc, o.ids, rep, F);
-    if (!results || board() !== doc) return false;
-    const changes = fillChanges(doc, results, F);
+    // KiCad's own filler (wasm, engine/bridge.ts) when it is switched on: it fills the board it keeps in step with
+    // this document and hands back the zones as the desktop sends them after a fill; the zones asked for are taken
+    let changes: KChange[] | null = null;
+    if (engineEnabled()) {
+      if (rep) rep.phase(1, "Filling zones with KiCad's engine...");
+      const ef = await engineFill();
+      if (board() !== doc) return false;
+      if (ef) { const want = o.ids ? new Set(o.ids) : null; changes = (ef.changes as KChange[]).filter((c) => doc.items.has(c.id) && (!want || want.has(c.id))); }
+    }
+    if (!changes) {
+      const results = await computeFill(doc, o.ids, rep, F);
+      if (!results || board() !== doc) return false;
+      changes = fillChanges(doc, results, F);
+    }
     if (changes.length) ctx.commit(changes, o.label, o.amend ? { amend: true } : undefined);
     // an edit that landed while the filler ran (another user's) leaves the fills dirty
     if (o.all && docVersion() === fillOnlyVersion(v0, changes.length > 0)) markZoneFillsClean();

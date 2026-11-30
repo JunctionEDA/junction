@@ -1,0 +1,223 @@
+// engine/bridge.ts — keeps KiCad's wasm engine (worker.ts) in step with the open board.
+//
+// The engine owns a C++ BOARD; the editor owns the document everything on the page reads.  They are kept the
+// same by sending the engine exactly what the document takes:
+//
+//   opened from text   engineReset(text)   the text is held until the engine is first wanted, then read once
+//   every change       engineNote(changes) local edits, remote ops, undo, proposals: all pass doc.ts mutateDoc
+//                                          and all are the wire changes of the collaboration protocol, which the
+//                                          engine applies with the desktop's own applier (PCB_COLLAB::ApplyItemChange)
+//   board setup        a BOARD_SETUP change replaces header sections; the engine re-reads its own board with them
+//   project files      the .kicad_pro and .kicad_dru are compared before each run and re-read when they changed
+//
+// So an edit costs the engine one item, not a reload.  Changes wait in a queue and go to the worker in one
+// message before a run, or when the page is idle.  If the engine refuses a change the item is sent again whole
+// from the document (or removed when the document no longer has it); if that fails too the engine is set aside
+// for this document and the callers fall back to what they did before it existed.
+//
+// Nothing here runs unless the engine is switched on (engineEnabled): Preferences > Junction engine, the
+// `?engine=wasm` page parameter, or localStorage "junction.engine" = "wasm".
+import type { WireChange } from "../canvas/types";
+/** What the bridge needs of a document: its items by id. */
+export interface EngineDoc { items: Map<string, unknown> }
+
+export interface EngineDrcReport { violations?: unknown[]; unconnected_items?: unknown[]; schematic_parity?: unknown[]; kicad_version?: string; coordinate_units?: string }
+export interface EngineHost {
+  /** The open document (null when none), to send an item again whole. */
+  doc(): EngineDoc | null;
+  /** One item of the document as a wire fragment. */
+  serializeItem(id: string): string | null;
+  /** The project's .kicad_pro and .kicad_dru as they are now (null when the project has none). */
+  projectFiles(): Promise<{ pro: string | null; dru: string | null }>;
+  /** The font files of the document's text, by "<face>__<b><i>.ttf" (the faces the project has a file for). */
+  fonts?(): Promise<Record<string, ArrayBuffer>>;
+  /** Where junction-engine.js and .wasm are served from, with a trailing slash. */
+  base: string;
+  /** The worker script. */
+  workerUrl: string;
+}
+
+type Phase = "off" | "base" | "loading" | "live" | "failed";
+interface Reply { id: number; ok: boolean; error?: string; [k: string]: unknown }
+
+const S = {
+  host: null as EngineHost | null,
+  worker: null as Worker | null,
+  nextId: 1,
+  waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(),
+  phase: "off" as Phase,
+  baseText: null as string | null,
+  queue: [] as WireChange[],
+  header: {} as Record<string, string>,
+  files: { pro: null as string | null, dru: null as string | null },
+  /** font files the engine already has, by name */
+  fonts: new Set<string>(),
+  going: null as Promise<boolean> | null,
+  /** zones the engine itself just produced (id → fragment): the document's copy of them is not sent back */
+  echo: new Map<string, string>(),
+  idle: 0,
+  stats: { loads: 0, reloads: 0, applied: 0, healed: 0, failed: 0, lastLoadMs: 0 },
+};
+
+// The page parameter as the page was opened with it: the editor rewrites the address once the board is open.
+const ASKED = ((): string | null => { try { return typeof location !== "undefined" ? new URLSearchParams(location.search).get("engine") : null; } catch (e) { return null; } })();
+/** Whether the wasm engine is switched on for this browser. */
+export function engineEnabled(): boolean {
+  try {
+    const q = ASKED;
+    if (q === "wasm") return true; if (q === "ts") return false;
+    return typeof localStorage !== "undefined" && localStorage.getItem("junction.engine") === "wasm";
+  } catch (e) { return false; }
+}
+export function setEngineEnabled(on: boolean): void { try { if (on) localStorage.setItem("junction.engine", "wasm"); else localStorage.removeItem("junction.engine"); } catch (e) { /* no storage */ } if (!on) engineStop(); }
+
+export function installEngine(host: EngineHost): void { S.host = host; }
+/** What the bridge has done, for the status line and the tests. */
+export function engineStats(): typeof S.stats & { phase: Phase; queued: number } { return { ...S.stats, phase: S.phase, queued: S.queue.length }; }
+
+function send(msg: Record<string, unknown>, transfer?: Transferable[]): Promise<Reply> {
+  const w = S.worker; if (!w) return Promise.reject(new Error("no engine worker"));
+  const id = S.nextId++;
+  return new Promise<Reply>((ok, fail) => { S.waiting.set(id, { ok, fail }); w.postMessage({ id, ...msg }, transfer || []); })
+    .then((r) => { if (!r.ok) throw new Error(r.error || "engine error"); return r; });
+}
+function startWorker(): void {
+  if (S.worker || !S.host) return;
+  const w = new Worker(S.host.workerUrl, { name: "junction-engine" });
+  w.onmessage = (ev: MessageEvent) => { const r = ev.data as Reply, p = S.waiting.get(r.id); if (p) { S.waiting.delete(r.id); p.ok(r); } };
+  w.onerror = (ev) => { ev.preventDefault(); failAll(new Error(ev.message || "engine worker failed")); S.phase = S.phase === "off" ? "off" : "failed"; };
+  S.worker = w;
+}
+function failAll(e: Error): void { for (const p of S.waiting.values()) p.fail(e); S.waiting.clear(); if (S.worker) { S.worker.terminate(); S.worker = null; } }
+/** Stop the engine and forget its board (the editor left the board, or the engine was switched off). */
+export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); }
+
+/** The board was (re)opened from `text`: the engine starts over from it. */
+export function engineReset(text: string): void {
+  if (!engineEnabled() || !S.host) { if (S.phase !== "off") engineStop(); return; }
+  failAll(new Error("document replaced"));   // a fresh worker: the old board's memory goes with it
+  S.fonts.clear();
+  S.phase = "base"; S.baseText = text; S.queue = []; S.header = {}; S.going = null;
+  whenIdle();
+}
+
+/** Changes the document just took, in order. */
+export function engineNote(changes: readonly WireChange[] | null | undefined): void {
+  if (S.phase === "off" || S.phase === "failed" || !changes) return;
+  for (const c of changes) {
+    if (!c) continue;
+    if (c.typeName === "BOARD_SETUP") { for (const p of c.properties || []) if (p && p.after && typeof p.after.v === "string" && (p.name === "general" || p.name === "layers" || p.name === "setup")) S.header[p.name] = p.after.v; continue; }
+    if (c.sexpr && S.echo.get(c.id) === c.sexpr) { S.echo.delete(c.id); continue; }
+    S.queue.push(c);
+  }
+  whenIdle();
+}
+
+function whenIdle(): void {
+  if (S.idle || typeof window === "undefined") return;
+  const go = (): void => { S.idle = 0; void engineSync(); };
+  const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  S.idle = ric ? ric(go, { timeout: 1500 }) : window.setTimeout(go, 300);
+}
+
+/** Bring the engine's board up to the document.  False when the engine cannot be used for this document. */
+export function engineSync(): Promise<boolean> {
+  if (S.going) return S.going.then(() => engineSync0());
+  return engineSync0();
+}
+function engineSync0(): Promise<boolean> {
+  const p = sync().catch((e: unknown) => { console.warn("engine:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return false; });
+  S.going = p; void p.then(() => { if (S.going === p) S.going = null; });
+  return p;
+}
+async function sync(): Promise<boolean> {
+  const host = S.host; if (!host || S.phase === "off" || S.phase === "failed") return false;
+  if (S.phase === "base") {
+    const text = S.baseText; if (text === null) return false;
+    S.phase = "loading"; startWorker();
+    // the build's hash names the engine files, so a new engine is fetched and an unchanged one comes from the cache
+    let v = ""; try { const meta = await (await fetch(host.base + "junction-engine.json", { cache: "no-cache" })).json() as { sha256?: string }; v = String(meta.sha256 || "").slice(0, 16); } catch (e) { throw new Error("this server has no engine"); }
+    await send({ t: "boot", base: host.base, v });
+    const files = await host.projectFiles();
+    if (S.phase !== "loading") return false;   // the document was replaced meanwhile
+    const fonts = await newFonts();
+    if (S.phase !== "loading") return false;
+    const r = await send({ t: "load", files: { "board.kicad_pcb": text, "board.kicad_pro": files.pro, "board.kicad_dru": files.dru }, fonts });
+    S.files = files; S.baseText = null; S.phase = "live"; S.stats.loads++; S.stats.lastLoadMs = Number(r.ms) || 0;
+  }
+  if (S.phase !== "live") return false;
+  while (S.queue.length) {
+    const batch = S.queue; S.queue = [];
+    const r = await send({ t: "apply", changes: batch });
+    S.stats.applied += Number(r.applied) || 0;
+    const failed = (r.failed as string[] | undefined) || [];
+    if (failed.length && !(await heal(failed))) throw new Error(`engine refused ${failed.length} change(s)`);
+  }
+  if (Object.keys(S.header).length) { const header = S.header; S.header = {}; await send({ t: "reload", header }); S.stats.reloads++; }
+  return true;
+}
+/** Send the items of refused changes again, whole, from the document. */
+async function heal(ids: string[]): Promise<boolean> {
+  const host = S.host!, doc = host.doc(); if (!doc) return false;
+  const changes: WireChange[] = [];
+  for (const id of new Set(ids)) {
+    if (!id) return false;
+    const sexpr = doc.items.has(id) ? host.serializeItem(id) : null;
+    changes.push(sexpr ? { id, kind: "ADDED", sexpr } : { id, kind: "REMOVED" });
+  }
+  const r = await send({ t: "apply", changes });
+  // a REMOVED of an item the engine never had is a no-op there too, so only whole items can still fail
+  const still = ((r.failed as string[] | undefined) || []).filter((id) => doc.items.has(id));
+  S.stats.healed += changes.length - still.length;
+  return still.length === 0;
+}
+/** The document's font files the engine does not have yet (a fresh worker has none). */
+async function newFonts(): Promise<Record<string, ArrayBuffer>> {
+  const out: Record<string, ArrayBuffer> = {};
+  if (!S.host || !S.host.fonts) return out;
+  let all: Record<string, ArrayBuffer>; try { all = await S.host.fonts(); } catch (e) { return out; }
+  for (const [name, bytes] of Object.entries(all)) if (!S.fonts.has(name)) { S.fonts.add(name); out[name] = bytes; }
+  return out;
+}
+/** Re-read the project files when they changed since the engine last got them, and hand over fonts that arrived. */
+async function syncProject(): Promise<void> {
+  const fonts = await newFonts();
+  if (Object.keys(fonts).length) { await send({ t: "fonts", fonts }); S.stats.reloads++; }
+  const files = await S.host!.projectFiles();
+  if (files.pro === S.files.pro && files.dru === S.files.dru) return;
+  await send({ t: "reload", files: { "board.kicad_pro": files.pro, "board.kicad_dru": files.dru } });
+  S.files = files; S.stats.reloads++;
+}
+
+/** KiCad's DRC of the board as it is now: kicad-cli's JSON report, or null when the engine cannot run it. */
+export async function engineDrc(o: { allTrackErrors?: boolean; units?: string; refill?: boolean }): Promise<{ report: EngineDrcReport; fill: WireChange[] | null; ms: number } | null> {
+  if (!(await engineSync())) return null;
+  try {
+    await syncProject();
+    const t0 = performance.now();
+    let fill: WireChange[] | null = null;
+    if (o.refill) { const f = await send({ t: "fill" }); fill = f.changes as WireChange[]; }
+    const r = await send({ t: "drc", allTrackErrors: !!o.allTrackErrors, units: o.units || "mm" });
+    return { report: r.report as EngineDrcReport, fill, ms: performance.now() - t0 };
+  } catch (e) { console.warn("engine drc:", e); return null; }
+}
+
+/** KiCad's zone fill of the whole board: every copper zone as a whole-item change, or null. */
+export async function engineFill(): Promise<{ changes: WireChange[]; summary: Record<string, unknown> } | null> {
+  if (!(await engineSync())) return null;
+  try { await syncProject(); const f = await send({ t: "fill" }); const changes = f.changes as WireChange[];
+    S.echo.clear(); for (const c of changes) if (c.sexpr) S.echo.set(c.id, c.sexpr);
+    return { changes, summary: f.summary as Record<string, unknown> }; }
+  catch (e) { console.warn("engine fill:", e); return null; }
+}
+
+/** The engine's board as file text (the tests compare it with the document). */
+export async function engineText(): Promise<string | null> {
+  if (!(await engineSync())) return null;
+  try { return String((await send({ t: "save" })).text); } catch (e) { return null; }
+}
+/** One item as the engine holds it. */
+export async function engineItem(id: string): Promise<string | null> {
+  if (!(await engineSync())) return null;
+  try { return String((await send({ t: "item", ids: [id] })).sexpr) || null; } catch (e) { return null; }
+}

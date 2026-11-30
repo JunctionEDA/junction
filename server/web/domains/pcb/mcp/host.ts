@@ -27,6 +27,7 @@ import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { textFaces } from "../fonts-used";
+import { nodeEngineAvailable, nodeEngineDrc } from "../engine/node";
 import { checkLayout } from "../ai/layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
@@ -252,12 +253,37 @@ function sheetContext(doc: any, entry: DocEntry, p: Project, pro: string | null)
 }
 
 /** The object the shared modules know as the editor (window.CollabEditor), for one document of one project. */
+/**
+ * The board as a whole file for KiCad's engine: sourceText with the net table an older file's items refer to by
+ * number (the document keeps the table apart from the items).
+ */
+function engineBoardText(sess: DocSession, doc: any): string {
+  const k = K(); const base = k.parse(sess.file); const out: any[] = [base[0]];
+  const bs = doc.boardSetup || {};
+  for (const n of base.slice(1)) if (Array.isArray(n) && HEADER.includes(n[0])) out.push((n[0] === "general" || n[0] === "layers" || n[0] === "setup") && bs[n[0]] ? bs[n[0]] : n);
+  const declared = new Map<number, any>(); for (const n of base.slice(1)) if (Array.isArray(n) && n[0] === "net") declared.set(Number(n[1]), n);
+  // the file's own declaration where the name still stands (it keeps its quoting), a new one for a net made since
+  if (declared.size && doc.nets) for (const [code, name] of doc.nets as Map<number, string>) { if (code < 0) continue; const was = declared.get(code); out.push(was && String(was[2]) === name ? was : ["net", code, name]); }
+  for (const it of doc.items.values()) out.push(it.node);
+  for (const n of base.slice(1)) if (Array.isArray(n) && (n[0] === "embedded_fonts" || n[0] === "embedded_files")) out.push(n);
+  return k.serialize(out) + "\n";
+}
+/** KiCad's own DRC of the live board on the wasm engine in this process (engine/node.ts); null when this server has none. */
+async function engineDrcOf(sess: DocSession, pro: string | null, dru: string | null, o: { refill?: boolean; allTrackErrors?: boolean }): Promise<any> {
+  const doc = sess.kdoc; if (!doc || doc.type !== "pcb" || !nodeEngineAvailable()) return null;
+  try { await K().loadFontsFor(doc); } catch { /* text without its font is checked in the stroke font */ }
+  const fonts: [string, ArrayBuffer][] = [];
+  try { for (const [face, , , held] of K().allFontData() as [string, boolean, boolean, { data: ArrayBuffer; bold: boolean; italic: boolean }][]) if (held && held.data) fonts.push([`${face}__${held.bold ? "b" : ""}${held.italic ? "i" : ""}.ttf`, held.data]); } catch { /* none */ }
+  return nodeEngineDrc({ pcb: engineBoardText(sess, doc), pro, dru, fonts, refill: o.refill !== false, allTrackErrors: !!o.allTrackErrors });
+}
+
 function editorFor(req: Request, p: Project, sess: DocSession | null, pro: string | null, dru: string | null = null): any {
   const tabs = p.docs.filter(drawable);
   const viewOnly = !req.canWrite || p.role !== "editor" || (!!sess && sess.role !== "editor");
   const state = { project: { projectId: p.projectId, name: p.name, docs: p.docs }, docs: tabs, doc: sess ? sess.entry : null, docId: sess ? sess.entry.docId : null, role: p.role, me: req.user };
   const nothing = () => undefined;
   return { kdoc: sess ? sess.kdoc : null, IU: sess ? sess.IU : 1e6, proSettings: pro, druText: dru, viewOnly, selection: new Set<string>(), selected: null, zoom: 1,
+    engineDrc: sess && sess.entry.docType === "kicad_pcb" ? (o: { refill?: boolean; allTrackErrors?: boolean }) => engineDrcOf(sess, pro, dru, o || {}) : undefined,
     api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
 }
 

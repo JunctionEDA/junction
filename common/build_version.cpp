@@ -37,9 +37,13 @@
 extern std::string GetKicadCurlVersion();
 extern std::string GetCurlLibVersion();
 
+#ifndef __EMSCRIPTEN__
 #include <Standard_Version.hxx>
+#endif
 
+#ifndef __EMSCRIPTEN__
 #include <ngspice/sharedspice.h>
+#endif
 
 // The include file version.h is always created even if the repo version cannot be
 // determined.  In this case KICAD_VERSION_FULL will default to the KICAD_VERSION
@@ -301,7 +305,9 @@ wxString GetVersionInfoData( const wxString& aTitle, bool aHtml, bool aBrief )
          << ( BOOST_VERSION / 100 % 1000 ) << wxT( "." )
          << ( BOOST_VERSION % 100 ) << eol;
 
+#ifndef __EMSCRIPTEN__
     aMsg << indent4 << "OCC: " << OCC_VERSION_COMPLETE << eol;
+#endif
     aMsg << indent4 << "Curl: " << GetCurlLibVersion() << eol;
 
 #if defined( NGSPICE_BUILD_VERSION )

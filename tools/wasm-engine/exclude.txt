@@ -1,0 +1,6 @@
+wx_infobar.cpp.o
+pcbnew_kiface_objects/drc/drc_test_provider
+pcb_draw_panel_gal.cpp.o
+generators/pcb_tuning_pattern.cpp.o
+generators/pcb_via_stitch.cpp.o
+generators/pcb_via_stack.cpp.o

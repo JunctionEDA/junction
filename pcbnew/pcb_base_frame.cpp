@@ -68,6 +68,11 @@
 #include <spacenav/spnav_2d_plugin.h>
 #else
 #include <navlib/nl_pcbnew_plugin.h>
+
+#if defined( __EMSCRIPTEN__ ) && !wxUSE_FSWATCHER
+// The wasm wxWidgets port has no file system watcher; the frame only needs a complete type to destroy.
+class wxPollingFileSystemWatcher {};
+#endif
 #endif
 
 using KIGFX::RENDER_SETTINGS;
@@ -1089,6 +1094,11 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
 {
     wxLogTrace( traceLibWatch, "setFPWatcher" );
 
+#ifdef __EMSCRIPTEN__
+    // No file system watcher in the browser.
+    return;
+#else
+
     Unbind( wxEVT_FSWATCHER, &PCB_BASE_FRAME::OnFPChange, this );
 
     if( m_watcher )
@@ -1155,11 +1165,13 @@ void PCB_BASE_FRAME::setFPWatcher( FOOTPRINT* aFootprint )
         wxLogNull silence;
         m_watcher->Add( fn );
     }
+#endif
 }
 
 
 void PCB_BASE_FRAME::OnFPChange( wxFileSystemWatcherEvent& aEvent )
 {
+#ifndef __EMSCRIPTEN__
     if( aEvent.GetPath() != m_watcherFileName.GetFullPath() )
         return;
 
@@ -1169,6 +1181,7 @@ void PCB_BASE_FRAME::OnFPChange( wxFileSystemWatcherEvent& aEvent )
     wxLogTrace( traceLibWatch, "Failed to start the debounce timer" );
         return;
     }
+#endif
 }
 
 

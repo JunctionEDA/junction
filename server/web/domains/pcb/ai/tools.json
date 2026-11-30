@@ -88,7 +88,7 @@
         "engine": {
           "type": "string",
           "enum": ["junction", "kicad"],
-          "description": "Board only: kicad runs KiCad's own kicad-cli DRC on the server (zones refilled, schematic parity), exactly what the desktop reports; default is the editor's DRC."
+          "description": "Board only: kicad runs KiCad's own DRC engine, exactly what the desktop reports: the desktop's C++ engine compiled to WebAssembly on the live board (zones refilled for the check), or kicad-cli on the server's stored copy (also schematic parity) where the engine is not built in. The result's engine field says which ran. Default is the editor's DRC."
         },
         "footprints": {
           "description": "Run the footprint editor's Footprint Checker instead of the DRC: true checks every footprint of the board, or a list of references (\"U1\") and library footprint ids (\"Resistor_SMD:R_0402_1005Metric\")."

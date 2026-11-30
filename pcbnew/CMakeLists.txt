@@ -511,6 +511,7 @@ set( PCBNEW_CLASS_SRCS
     api/headless_footprint_context.cpp
     api/pcb_context.cpp
 
+    collab/pcb_collab_apply.cpp
     collab/pcb_collab_sync.cpp
     collab/pcb_collab_tool.cpp
 

@@ -57,6 +57,14 @@
 
 #endif
 
+#ifdef __EMSCRIPTEN__
+// The browser has its own GL ES headers (pulled in by wx/glcanvas.h); glad's desktop loader collides with them.
+#include <GLES3/gl3.h>
+#ifndef GL_GEOMETRY_SHADER
+#define GL_GEOMETRY_SHADER 0x8DD9
+#endif
+#else
 #include <glad/gl.h>
+#endif
 
 #endif  // KIGLAD_H_

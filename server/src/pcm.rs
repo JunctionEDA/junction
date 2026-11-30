@@ -1198,12 +1198,15 @@ fn runtime_kind(file: &str) -> Option<&'static str> {
     Some(match file {
         // occt-import-js: the STEP reader behind the 3D viewer's real part models (web/domains/pcb/viewer3d/models.ts)
         "pyodide.js" | "pyodide.asm.mjs" | "ngspice.mjs" | "occt-import-js.js" => "application/javascript; charset=utf-8",
+        // junction-engine: KiCad's board engine (pcbnew/wasm_engine, built by tools/wasm-engine and kept in
+        // vendor/junction-engine), unpacked here by scripts/build-engine.mjs and run by the web editor's engine worker
+        "junction-engine.js" => "application/javascript; charset=utf-8",
         // occ-kernel.wasm: the OpenCascade modelling kernel of the mechanical domain (web/domains/mechanical/kernel,
         // npm replicad-opencascadejs, LGPL-2.1), copied here by scripts/build-python.mjs and fetched by the CAD worker
-        "pyodide.asm.wasm" | "occt-import-js.wasm" | "occ-kernel.wasm" => "application/wasm",
+        "pyodide.asm.wasm" | "occt-import-js.wasm" | "occ-kernel.wasm" | "junction-engine.wasm" => "application/wasm",
         "python_stdlib.zip" => "application/zip",
         // kicad-bom.json: KiCad's stock BOM generator scripts, run by the schematic's Generate Legacy BOM
-        "pyodide-lock.json" | "kicad-python.json" | "kicad-bom.json" => "application/json; charset=utf-8",
+        "pyodide-lock.json" | "kicad-python.json" | "kicad-bom.json" | "junction-engine.json" => "application/json; charset=utf-8",
         // a package a plugin imports (numpy, requests, …): a wheel or archive the build put beside the interpreter
         f if (f.ends_with(".whl") || f.ends_with(".zip")) && f.len() <= 160 && !f.starts_with('.') && f.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'+')) => "application/zip",
         _ => return None,
@@ -1213,12 +1216,23 @@ fn runtime_kind(file: &str) -> Option<&'static str> {
 /// `GET /static/pyodide/{file}` — the interpreter, its standard library and our shim modules.
 /// The sandbox frame has an opaque origin, so these are readable from anywhere; they hold
 /// nothing that is not already public.
-pub async fn runtime(Path(file): Path<String>) -> Response {
+pub async fn runtime(Path(file): Path<String>, headers: axum::http::HeaderMap) -> Response {
     let Some(kind) = runtime_kind(&file) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(dir) = runtime_dir() else { return (StatusCode::SERVICE_UNAVAILABLE, "the Python runtime is not built on this server (npm run build)").into_response() };
+    // KiCad's engine is 29 MB of wasm that the build already holds brotli-compressed (6 MB): hand that over as it
+    // is to a browser that takes it, instead of compressing the file again for every download.
+    if file == "junction-engine.wasm" || file == "junction-engine.js" {
+        let takes_br = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|e| e.trim().split(';').next() == Some("br")));
+        if takes_br {
+            if let Ok(body) = tokio::fs::read(dir.join(format!("{file}.br"))).await {
+                return ([(header::CONTENT_TYPE, kind), (header::CONTENT_ENCODING, "br"), (header::VARY, "Accept-Encoding"), (header::CACHE_CONTROL, "public, max-age=86400"),
+                    (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::HeaderName::from_static("cross-origin-resource-policy"), "cross-origin")], body).into_response();
+            }
+        }
+    }
     let Ok(body) = tokio::fs::read(dir.join(&file)).await else { return StatusCode::NOT_FOUND.into_response() };
     // The shim changes with every build of ours; the interpreter only with its version.
-    let cache = if file == "kicad-python.json" || file == "kicad-bom.json" || file == "pyodide-lock.json" { "no-cache" } else { "public, max-age=86400" };
+    let cache = if file == "kicad-python.json" || file == "kicad-bom.json" || file == "pyodide-lock.json" || file == "junction-engine.json" { "no-cache" } else { "public, max-age=86400" };
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache), (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::HeaderName::from_static("cross-origin-resource-policy"), "cross-origin")], body).into_response()
 }
 

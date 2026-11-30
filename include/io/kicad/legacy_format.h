@@ -59,7 +59,7 @@ inline bool IsDefaultTextV10( const EDA_TEXT& aText )
 
 inline void FormatBool( OUTPUTFORMATTER* aOut, const wxString& aKey, bool aValue )
 {
-    aOut->Print( "(%ls %s)", aKey.wc_str(), aValue ? "yes" : "no" );
+    aOut->Print( "(%s %s)", aKey.ToUTF8().data(), aValue ? "yes" : "no" );
 }
 
 
@@ -68,7 +68,7 @@ inline void FormatOptBool( OUTPUTFORMATTER* aOut, const wxString& aKey, std::opt
     if( aValue.has_value() )
         FormatBool( aOut, aKey, *aValue );
     else
-        aOut->Print( "(%ls none)", aKey.wc_str() );
+        aOut->Print( "(%s none)", aKey.ToUTF8().data() );
 }
 
 

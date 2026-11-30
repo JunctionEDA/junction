@@ -1,0 +1,151 @@
+// engine/worker.ts — KiCad's own board engine (C++ compiled to wasm, pcbnew/wasm_engine) in a web worker.
+//
+// The worker holds one BOARD.  The page loads it once from file text ("load") and then sends every change the
+// document takes ("apply": the same wire changes a collaboration op carries), so the board here follows the
+// document item by item.  "fill" and "drc" run KiCad's zone filler and DRC engine on it and answer with what the
+// desktop would: the zones as whole-item changes, and kicad-cli's JSON report.
+//
+// Messages are { id, t, ... } and every one is answered with { id, ok, ... }; they run strictly in order.
+declare function importScripts(...urls: string[]): void;
+interface EngineModule {
+  ccall(name: string, ret: string | null, argTypes: string[], args: unknown[]): unknown;
+  FS: { mkdirTree(p: string): void; writeFile(p: string, d: string | Uint8Array): void; readFile(p: string, o: { encoding: "utf8" }): string; unlink(p: string): void; analyzePath(p: string): { exists: boolean } };
+}
+declare const JunctionEngine: (o: Record<string, unknown>) => Promise<EngineModule>;
+
+/** The interface version this worker speaks (ENGINE_ABI in engine_main.cpp). */
+const ABI = 1;
+const BOARD = "/work/board.kicad_pcb";
+let M: EngineModule | null = null;
+let booting: Promise<EngineModule> | null = null;
+let loaded = false;
+
+function boot(base: string, v: string): Promise<EngineModule> {
+  if (!booting) {
+    booting = (async () => {
+      const q = v ? "?v=" + encodeURIComponent(v) : "";   // the build's hash: the files are cached for a day under it
+      importScripts(base + "junction-engine.js" + q);
+      const m = await JunctionEngine({ locateFile: (f: string) => base + f + q, print: () => { /* quiet */ }, printErr: (s: string) => { if (/error|assert/i.test(s)) console.warn("[engine]", s); } });
+      m.FS.mkdirTree("/fonts"); m.FS.mkdirTree("/work");
+      if (!m.ccall("jx_init", "number", ["number"], [1])) throw new Error("the engine did not start");
+      const ver = JSON.parse(String(m.ccall("jx_version", "string", [], []))) as { abi: number; kicad: string };
+      if (ver.abi !== ABI) throw new Error(`engine interface ${ver.abi}, expected ${ABI}`);
+      M = m; return m;
+    })();
+    booting.catch(() => { booting = null; });
+  }
+  return booting;
+}
+
+const str = (name: string, types: string[] = [], args: unknown[] = []): string => String(M!.ccall(name, "string", types, args));
+function writeFiles(files: Record<string, string | null> | undefined): void {
+  for (const [name, text] of Object.entries(files || {})) {
+    const p = "/work/" + name;
+    if (text === null) { if (M!.FS.analyzePath(p).exists) M!.FS.unlink(p); } else M!.FS.writeFile(p, text);
+  }
+}
+/** Font files into the folder the engine looks fonts up in (common/font/fontconfig.cpp), named "<face>__<b><i>.ttf". */
+function writeFonts(fonts: Record<string, ArrayBuffer> | undefined): void {
+  const names = Object.keys(fonts || {}); if (!names.length) return;
+  for (const n of names) M!.FS.writeFile("/fonts/" + n.replace(/[\/\\]/g, "_"), new Uint8Array(fonts![n]));
+  M!.ccall("jx_fonts_changed", null, [], []);
+}
+function load(): void {
+  loaded = !!M!.ccall("jx_load", "number", ["string"], [BOARD]);
+  if (!loaded) throw new Error("the engine could not read the board");
+}
+
+type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[] };
+
+async function handle(d: Msg): Promise<Record<string, unknown>> {
+  if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(str("jx_version")) }; }
+  if (!M) throw new Error("the engine is not started");
+  switch (d.t) {
+    case "load": {   // files: board.kicad_pcb, board.kicad_pro, board.kicad_dru (null removes one)
+      writeFonts(d.fonts);
+      const t0 = performance.now(); writeFiles(d.files); load();
+      return { ms: performance.now() - t0, counts: JSON.parse(str("jx_counts")) };
+    }
+    case "reload": {   // the board as the engine holds it, read again with new project files beside it
+      if (!loaded) throw new Error("no board is loaded");
+      const t0 = performance.now();
+      if (!M.ccall("jx_save", "number", ["string"], [BOARD])) throw new Error("the engine could not write the board");
+      writeFiles(d.files);
+      if (d.header) { M.FS.writeFile(BOARD, withSections(M.FS.readFile(BOARD, { encoding: "utf8" }), d.header)); }
+      load();
+      return { ms: performance.now() - t0, counts: JSON.parse(str("jx_counts")) };
+    }
+    case "fonts": {   // font files that arrived after the board: its texts are read again in them
+      if (!loaded) throw new Error("no board is loaded");
+      const t0 = performance.now();
+      if (!M.ccall("jx_save", "number", ["string"], [BOARD])) throw new Error("the engine could not write the board");
+      writeFonts(d.fonts); load();
+      return { ms: performance.now() - t0 };
+    }
+    case "apply": {
+      if (!loaded) throw new Error("no board is loaded");
+      return JSON.parse(str("jx_apply", ["string"], [JSON.stringify(d.changes || [])])) as Record<string, unknown>;
+    }
+    case "counts": return { counts: JSON.parse(str("jx_counts")) };
+    case "item": return { sexpr: str("jx_item", ["string"], [d.ids && d.ids[0] || ""]) };
+    case "fill": {
+      if (!loaded) throw new Error("no board is loaded");
+      const summary = JSON.parse(str("jx_fill", ["number"], [0])) as Record<string, unknown>;
+      return { summary, changes: JSON.parse(str("jx_zone_changes")) };
+    }
+    case "drc": {
+      if (!loaded) throw new Error("no board is loaded");
+      const u = d.units === "in" ? 1 : d.units === "mil" ? 2 : 0;
+      const summary = JSON.parse(str("jx_drc", ["string", "number", "number"], ["/work/drc.json", d.allTrackErrors ? 1 : 0, u])) as Record<string, unknown>;
+      return { summary, report: JSON.parse(M.FS.readFile("/work/drc.json", { encoding: "utf8" })) };
+    }
+    case "save": {
+      if (!M.ccall("jx_save", "number", ["string"], ["/work/out.kicad_pcb"])) throw new Error("the engine could not write the board");
+      return { text: M.FS.readFile("/work/out.kicad_pcb", { encoding: "utf8" }) };
+    }
+  }
+  throw new Error("unknown message " + d.t);
+}
+
+/** `text` with its top-level sections named in `sections` ("setup", "layers", "general") replaced by the given text. */
+export function withSections(text: string, sections: Record<string, string>): string {
+  let out = text;
+  for (const [name, body] of Object.entries(sections)) {
+    const span = topLevelSection(out, name);
+    if (span) out = out.slice(0, span[0]) + body + out.slice(span[1]);
+  }
+  return out;
+}
+/** The [start, end) of the top-level `(name …)` list of a board file, or null. */
+export function topLevelSection(text: string, name: string): [number, number] | null {
+  let depth = 0, inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inStr) { if (c === 92) i++; else if (c === 34) inStr = false; continue; }
+    if (c === 34) { inStr = true; continue; }
+    if (c === 40) {
+      depth++;
+      if (depth === 2 && text.startsWith(name, i + 1) && /[\s)]/.test(text[i + 1 + name.length] || "")) {
+        let d = 0, s = false;
+        for (let j = i; j < text.length; j++) {
+          const k = text.charCodeAt(j);
+          if (s) { if (k === 92) j++; else if (k === 34) s = false; continue; }
+          if (k === 34) s = true; else if (k === 40) d++; else if (k === 41 && --d === 0) return [i, j + 1];
+        }
+        return null;
+      }
+    } else if (c === 41) depth--;
+  }
+  return null;
+}
+
+let chain: Promise<void> = Promise.resolve();
+if (typeof self !== "undefined" && typeof (self as unknown as { importScripts?: unknown }).importScripts === "function") {
+  self.onmessage = (ev: MessageEvent) => {
+    const d = ev.data as Msg;
+    chain = chain.then(async () => {
+      try { (self as unknown as { postMessage(m: unknown): void }).postMessage({ id: d.id, ok: true, ...(await handle(d)) }); }
+      catch (e) { (self as unknown as { postMessage(m: unknown): void }).postMessage({ id: d.id, ok: false, error: String((e as Error).message || e) }); }
+    });
+  };
+}

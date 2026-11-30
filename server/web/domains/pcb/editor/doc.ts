@@ -40,6 +40,8 @@ import type { GridDef } from "../../../shared/units";
 import type { ItemSummary, SheetEntry, SvgLayer, WireChange } from "./types";
 import { applyView, base, canvas, cmtG, cmtPanel, dragG, fitView, isSch, overlay, peersG, requestRender, selG, stage, world } from "./view";
 import { fontsForProject } from "./fonts";
+import { engineNote, engineReset, engineStop } from "../engine/bridge";
+import { installEngineHost } from "./engine-host";
 import { GITHUB_PULL, setAttention, watchAttention } from "./attention";
 import { githubPullNotice, pullGithubChanges, watchGithubChanges, type GithubPullResult } from "./github-pull";
 export const docNav = { list: [] as string[], idx: -1, lock: false };
@@ -203,6 +205,8 @@ export function setDocFromText(text: string, then?: WireChange[] | null) {
   // the board's (variants …) header section (the toolbar's variant list) and the session's current variant
   if (d.type === "pcb") { try { (d as KDoc & { variantsNode?: SNode | null }).variantsNode = (KiCadCanvas as unknown as { boardSetup: { boardHeader(t: string): { variants?: SNode | null } } }).boardSetup.boardHeader(text).variants || null; } catch (e) { /* none */ } }
   E.kdoc = d; E.vbPerMm = 1; notePreviewDirty();
+  // KiCad's engine (wasm) starts over from this text, then follows every change mutateDoc takes (engine/bridge.ts)
+  if (d.type === "pcb" && E.DOC_TYPE === "kicad_pcb") { installEngineHost(); engineReset(text); } else engineStop();
   applyVariantToDoc(d); refreshVariantNames();
   if (then && then.length) { mutateDoc(then); if (!isSch()) KiCadCanvas.computeBBox(E.kdoc); }
   // the open's in-memory cleanup (open-cleanup.ts): shown here, sent with the first change committed
@@ -263,20 +267,21 @@ function adoptBoardOrigins(): void {
 /** Put the changes into the document.  True when it changed; what follows from that is afterDocChange(). */
 function mutateDoc(changes: WireChange[] | null | undefined): boolean {
   if (!E.kdoc) return false;
-  let any = false, dropped: WireChange | null = null;
+  let any = false, dropped: WireChange | null = null, taken: WireChange[] | null = null;
   for (const c of changes || []) {
     // a document-level change (Page Settings: paper and title block) addresses no item — web/domains/pcb/dialogs/project.ts
-    if (c && c.docProps) { if (KiCadCanvas.applyDocProps(E.kdoc, c.docProps)) { any = true; if (isSch()) { E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]]; base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" ")); applyView(); } } continue; }
-    if (c && c.typeName === "BOARD_SETUP") { if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); adoptBoardOrigins(); } continue; }   // board-level sections (canvas/board-setup.ts)
+    if (c && c.docProps) { if (KiCadCanvas.applyDocProps(E.kdoc, c.docProps)) { any = true; (taken || (taken = [])).push(c); if (isSch()) { E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]]; base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" ")); applyView(); } } continue; }
+    if (c && c.typeName === "BOARD_SETUP") { (taken || (taken = [])).push(c); if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); adoptBoardOrigins(); } continue; }   // board-level sections (canvas/board-setup.ts)
     let ok = false;
     try { ok = KiCadCanvas.applyChange(E.kdoc, c, E.IU); } catch (e) { console.warn("change not applied", e); }
-    if (ok) { any = true; continue; }
+    if (ok) { any = true; (taken || (taken = [])).push(c); continue; }
     // A REMOVED (or a property edit) for an item we never had is a legitimate no-op — delete
     // beats concurrent modify.  A fragment we could not take is not: the two views have just
     // diverged, and the old code discarded that fact entirely.
     if (c.sexpr || c.itemSexpr || String(c.kind).toUpperCase() === "ADDED") dropped = c;
   }
   if (dropped) noteDroppedChange(dropped);
+  if (taken && E.kdoc.type === "pcb") engineNote(taken);
   return any;
 }
 
@@ -784,6 +789,7 @@ export function leaveDoc() {
   clearInterval(E.renderTimer); E.renderTimer = 0;
   E.items = []; E.sheets = []; E.selected = null; E.drag = null; E.boxSel = null; E.measure = null; E.selection = new Set(); E.highlightIds = null; E.peerState = {}; E.comments = []; E.followPeer = null; E.followCursor = false; E.followPresentation = false; E.presenting = false; E.layers = {};
   cancelRemoteFlush(); remote.nextAt = 0;
+  engineStop();
   E.kdoc = null; E.loadedText = null; E.layersSeeded = false; canvas.style.display = "none"; { const cc = document.getElementById("cursorCanvas"); if (cc) cc.style.display = "none"; } if (E.renderReq) { cancelAnimationFrame(E.renderReq); E.renderReq = 0; }
   E.sharedNetHighlight = null;
   releaseLayers();   // the cached pass and the zoom levels of the document left

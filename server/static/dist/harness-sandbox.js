@@ -572,11 +572,12 @@ class _Doc:
         if diffs:
             raise HarnessError("The circuit changed inside a block that must leave it as it was: " + "; ".join(diffs[:8]) + (f"; and {len(diffs) - 8} more" if len(diffs) > 8 else "") + ".")
 
-    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False) -> dict:
+    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, engine: str | None = None) -> dict:
         """Run the rules check (ERC on a sheet, DRC on the board): counts by kind and the first few violations, errors first.
         \`kind\` lists only that kind ("unconnected_items", "clearance"); \`warnings=True\` lists warnings after the errors.
-        What lies wholly inside one footprint (its own pads, holes, silk or courtyard, as its maker drew it) is not reported."""
-        r = self._call("run_checks")
+        What lies wholly inside one footprint (its own pads, holes, silk or courtyard, as its maker drew it) is not reported.
+        \`engine="kicad"\` runs KiCad's own checker on a board (run_checks engine "kicad"); the result names the engine used."""
+        r = self._call("run_checks", engine=engine) if engine else self._call("run_checks")
         kinds, wkinds = {}, {}
         for v in r.get("violations", []):
             d = kinds if v["severity"] == "error" else wkinds
@@ -2815,12 +2816,12 @@ class Board(_Doc):
             self.fill()
         return done
 
-    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, refill: bool = True) -> dict:
+    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, refill: bool = True, engine: str | None = None) -> dict:
         """DRC: counts by kind and the first few violations, errors first.  Zones are refilled first, as KiCad's DRC dialog does.
         \`kind\` lists only that kind ("unconnected_items", "clearance"); \`warnings=True\` lists warnings after the errors."""
         if refill:
             self.fill()
-        return super().check(limit, kind, warnings)
+        return super().check(limit, kind, warnings, engine)
 
     def check_rule_sets(self, *sets: str) -> dict:
         """Check Design Rule Sets on their own (Inspect > Design Rule Sets): the named sets, or every set with rules.

@@ -1,0 +1,38 @@
+// editor/engine-host — gives the wasm engine bridge (../engine/bridge.ts) what it needs from the running editor.
+import { E } from "./state";
+import { loadProjectFile } from "./projectfile";
+import { installEngine } from "../engine/bridge";
+import { fontsForPlot } from "./fonts";
+import { textFaces } from "../fonts-used";
+
+/** A served script's URL with the page's own cache-busting query (the one editor.js was fetched with). */
+function assetUrl(path: string): string {
+  const own = typeof document !== "undefined" ? document.querySelector<HTMLScriptElement>('script[src*="/static/dist/editor.js"]') : null;
+  const query = own ? (own.getAttribute("src") || "").split("?")[1] : "";
+  return new URL(path + (query ? "?" + query : ""), location.href).href;
+}
+
+let installed = false;
+export function installEngineHost(): void {
+  if (installed || typeof window === "undefined") return; installed = true;
+  installEngine({
+    doc: () => (E.kdoc && E.kdoc.type === "pcb" ? E.kdoc : null),
+    serializeItem: (id: string) => { const doc = E.kdoc, it = doc ? doc.items.get(id) : null; return doc && it ? KiCadCanvas.serializeItem(doc, it) : null; },
+    projectFiles: async () => {
+      let pro = typeof E.proSettings === "string" ? E.proSettings : null;
+      if (pro === null) { try { pro = await loadProjectFile(); } catch (e) { pro = null; } }
+      return { pro, dru: typeof E.druText === "string" && E.druText ? E.druText : null };
+    },
+    fonts: async () => {
+      const doc = E.kdoc, out: Record<string, ArrayBuffer> = {}; if (!doc) return out;
+      await fontsForPlot(doc);   // fetches the files the canvas has not drawn with yet
+      for (const [face, bold, italic] of textFaces(doc)) {
+        const held = KiCadCanvas.fontData(face, bold, italic); if (!held || !held.data) continue;
+        out[`${face}__${held.bold ? "b" : ""}${held.italic ? "i" : ""}.ttf`] = held.data;
+      }
+      return out;
+    },
+    base: new URL("/static/pyodide/", location.href).href,   // served beside the other runtimes (server src/pcm.rs)
+    workerUrl: assetUrl("/static/dist/engine-worker.js"),
+  });
+}

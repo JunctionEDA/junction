@@ -22,6 +22,7 @@ import { state as appStore } from "../appstore";
 import { lastFallback, serverDrc, toMarker, uuidIndex, reportScale } from "../kicad-check";
 import { toast } from "../util";
 import { libraryParityMarkers } from "./drc-library";
+import { engineDrc, engineEnabled } from "../../engine/bridge";
 import { projectDocs } from "../projectfile";
 
 export interface Marker { code: string; severity: string; x: number; y: number; text: string; ids: string[]; kiids?: string[]; descs?: string[]; layer?: string; excluded?: boolean; comment?: string; selected?: boolean; ruleSeverity?: boolean; items?: { x: number; y: number; desc: string; id?: string; uuid?: string }[] }
@@ -386,7 +387,25 @@ export function openDrc(ctx: ToolCtx): void {
         await new Promise((r) => setTimeout(r, 0));
         // KiCad's own DRC on the server (kicad-check.ts); the browser's checks when it cannot run
         const docId = appStore.docId as string | null;
-        if (docId) {
+        // KiCad's DRC engine in the browser (wasm, engine/bridge.ts) when it is switched on: the same report kicad-cli
+        // writes, from the board as it is on this screen, with no round trip.  The schematic parity test needs the
+        // netlist, which the engine does not hold: it stays the browser's (NL().schematicParity), as in the fallback.
+        if (engineEnabled()) {
+          const er = await engineDrc({ allTrackErrors: opts.reportAllTrackErrors, units: currentUnits() });
+          if (er && !cancelled) {
+            const rep = er.report as Parameters<typeof reportScale>[0] & { violations?: Parameters<typeof toMarker>[0][]; unconnected_items?: Parameters<typeof toMarker>[0][] };
+            const ix = uuidIndex(doc), k = reportScale(rep);
+            markers = [...(rep.violations || []), ...(rep.unconnected_items || [])].map((v) => toMarker(v, ix, k));
+            if (P.markerPath) for (const m of markers) { if ((m as { path?: unknown }).path) continue; const pth = P.markerPath(doc, m); if (pth) (m as { path?: unknown }).path = pth; }
+            if (prefs.parity) {
+              const res = await projectNetlist();
+              if (!("error" in res)) { const s = settings(); for (const p of NL().schematicParity(doc, res.netlist)) { const sev = s.severities[p.code] || (DRC_ITEMS.find((i) => i[1] === p.code) || ["", "", "warning"])[2]; if (sev !== "ignore") markers.push({ ...p, severity: sev, text: p.text.startsWith(drcItemTitle(p.code)) ? p.text : `${drcItemTitle(p.code)}: ${p.text}` } as Marker); } }
+              else report(`Schematic parity not checked: ${res.error}`);
+            }
+            how = " (KiCad engine in the browser)";
+          }
+        }
+        if (docId && !markers) {
           // kicad-cli reports in the frame's units (DRC_REPORT's m_reportUnits), its positions taken back to mm
           const rep = await serverDrc(docId, { parity: prefs.parity, refill: prefs.refill, allTrackErrors: opts.reportAllTrackErrors, units: currentUnits(), signal: abort ? abort.signal : undefined });
           if (rep && !cancelled) { const ix = uuidIndex(doc), k = reportScale(rep); markers = [...(rep.violations || []), ...(rep.unconnected_items || []), ...(rep.schematic_parity || [])].map((v) => toMarker(v, ix, k));

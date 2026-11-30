@@ -402,6 +402,11 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('the tracks reach the other client', pcbWatch.changes().some((c) => c.kind === 'ADDED' && /segment/.test(c.sexpr || '')), `${pcbWatch.ops.length} ops`);
   const drc = await call(T(), 'run_checks', { project: NAME, document: pcbPath });
   check('the routed board passes the DRC with nothing unconnected', !drc.isError && drc.data.check === 'DRC' && drc.data.errors === 0 && !drc.data.violations.some((v) => v.code === 'unconnected_items'), drc.text.slice(0, 400));
+  // KiCad's own engine (wasm, web/domains/pcb/engine/node.ts) on the live board, where this server was built with it
+  if (fs.existsSync(new URL('../static/dist/pyodide/junction-engine.wasm', import.meta.url))) {
+    const kdrc = await call(T(), 'run_checks', { project: NAME, document: pcbPath, engine: 'kicad' });
+    check("run_checks engine kicad runs KiCad's engine on the live board", !kdrc.isError && kdrc.data.check === 'DRC' && /^KiCad engine \(wasm\)/.test(kdrc.data.engine || '') && typeof kdrc.data.errors === 'number' && !kdrc.data.violations.some((v) => v.code === 'unconnected_items' || v.code === 'clearance' || v.code === 'shorting_items'), kdrc.text.slice(0, 500));
+  }
   const pic = await call(T(), 'render_view', { project: NAME, document: 'board' });
   check('render_view draws the board', !pic.isError && pic.image && Buffer.from(pic.image.data, 'base64').length > 3000, pic.text.slice(0, 200));
   if (OUT) fs.writeFileSync(path.join(OUT, 'board-routed.png'), Buffer.from(pic.image.data, 'base64'));
