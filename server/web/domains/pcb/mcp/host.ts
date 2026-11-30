@@ -44,6 +44,7 @@ import { NGSPICE } from "../dialogs/sim-model-ngspice";
 import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
+import { BOARD_TYPES, CHECKED, FAB_STACKUPS, VENDORS, buildThickness, layerCount } from "../editor/pcbdialogs/fab-stackups";
 import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
 import { harnessBomLines, harnessesTool, sweepSystems, systemsTool, type SystemDeps } from "./systems";
 import { systemBoard } from "../system/boards";
@@ -1777,8 +1778,29 @@ async function getConstraints(req: Request): Promise<Reply> {
       custom_rules: design.customRulesSummary(dru),
       timing: P.timingVision ? P.timingVision.netTimings(doc, s, dru).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) : undefined,
       rule_sets: P.ruleSets ? P.ruleSets.ruleSets(dru).filter((x: any) => x.kind !== "custom" || x.rules.length).map((x: any) => ({ name: x.name, kind: x.kind, enabled: x.enabled, rules: x.rules })) : undefined,
-      note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it." } };
+      fab_stackups: fabStackups(req.args && req.args.fab_stackups),
+      note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it. A manufacturer stackup is applied with apply_changes {op: set_stackup, fab_stackup: <id>}." } };
   });
+}
+
+/** get_constraints' fab_stackups: every fab's published stackups (Board Setup > Physical Stackup > Manufacturer stackups).
+ *  Without a filter, what each fab offers per board type; with {vendor?, type?, layers?, search?}, the matching stackups. */
+function fabStackups(filter: any): any {
+  const types = BOARD_TYPES.map(([id]) => id);
+  if (!filter || typeof filter !== "object") {
+    return { checked: CHECKED, how: "Pass fab_stackups: {vendor?, type?, layers?, search?} to list the stackups; apply one with apply_changes set_stackup fab_stackup.",
+      vendors: VENDORS.map((v) => ({ vendor: v.name, stackups: Object.fromEntries(types.map((t) => [t, FAB_STACKUPS.filter((b) => b.vendor === v.name && b.type === t).length]).filter(([, n]) => n)),
+        pages: Object.fromEntries(Object.entries(v.pages).filter(([, u]) => u)), notes: v.notes, mask_colors: v.mask, silk_colors: v.silk, coverlay_colors: v.coverlay, stiffeners: v.stiffeners })) };
+  }
+  if (filter.type !== undefined && !types.includes(filter.type)) throw new ToolError(`fab_stackups type is one of ${types.join(", ")}`);
+  const vendor = filter.vendor === undefined ? null : String(filter.vendor).toLowerCase(), words = String(filter.search || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (vendor && !VENDORS.some((v) => v.name.toLowerCase() === vendor)) throw new ToolError(`fab_stackups vendor is one of ${VENDORS.map((v) => v.name).join(", ")}`);
+  const hits = FAB_STACKUPS.filter((b) => (!vendor || b.vendor.toLowerCase() === vendor) && (filter.type === undefined || b.type === filter.type)
+    && (filter.layers === undefined || layerCount(b) === Number(filter.layers)) && words.every((w) => b.id.toLowerCase().includes(w)));
+  const r = (v: number) => Math.round(v * 10000) / 10000;
+  return { count: hits.length, stackups: hits.slice(0, 150).map((b) => ({ id: b.id, vendor: b.vendor, type: b.type, layers: layerCount(b), kicad_copper_layers: b.copper.length, nominal_mm: b.nominal, stack_mm: buildThickness(b),
+    copper_mm: b.copper.map(r), coverlay_mm: b.coverlay ? b.coverlay.thickness : undefined, flex: b.flex ? { layers: b.flex.layers, core_mm: b.flex.core, coverlay_mm: b.flex.coverlay } : undefined,
+    source: b.source, checked: b.checked, derived: b.derived })), truncated: hits.length > 150 || undefined };
 }
 
 /** A pair named as the Constraint Manager stores it (base|P|N), from its base name, either net, or the stored name. */

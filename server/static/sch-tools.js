@@ -7939,6 +7939,14 @@
 `;
   var CARET = '<svg class="c" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6z" fill="currentColor"/></svg>';
   function optionIcon(o) {
+    const sw = o.getAttribute("data-swatch");
+    if (sw) {
+      const s = document.createElement("span");
+      s.className = "sw";
+      s.setAttribute("aria-hidden", "true");
+      s.style.cssText = `display:inline-block;flex:none;width:14px;height:14px;box-sizing:border-box;border:1px solid rgba(128,128,128,.7);background:linear-gradient(${sw},${sw}),repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 0 0/6px 6px`;
+      return s;
+    }
     const name = o.getAttribute("data-icon");
     if (!name) return null;
     return kicadIcon(name, 16);
@@ -8194,7 +8202,7 @@
           this.btn.setAttribute("aria-disabled", dis ? "true" : "false");
           const os = this.options, s = this.current();
           if (this.label) fillRow(this.label, s);
-          const icons = os.some((o) => o.hasAttribute("data-icon"));
+          const icons = os.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
           const all = os.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key = (icons ? "" : "") + all.join("");
           if (this.sizer && key !== this.sizedFor) {
             this.sizedFor = key;

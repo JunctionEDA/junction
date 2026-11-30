@@ -3,6 +3,8 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Every manufacturer's stackups, flex and rigid-flex included", "summary": "Board Setup lists the rigid, flex and rigid-flex stackups JLCPCB, PCBWay, OSH Park, Aisler and others publish, each with its source and date, and applying one fills in every row with materials, Er, loss and the fab's colours.", "doc": "fab/manufacturer-stackups" },
+      { "title": "KiCad-style stackup table and folding Board Setup tree", "summary": "Stackup rows show KiCad's layer colour bars and colour swatches; Board Setup's sections fold open and shut, remember what is open, and have a search box.", "doc": "basics/board-setup" },
       { "title": "Smart guides, the Figma way", "summary": "Guides now catch at 8 screen pixels at any zoom, line up shape corners, follow edit-point drags and axis locks, and come with Align as a Group, Distribute by edges and Add Measurement Between Items.", "doc": "design/smart-guides" },
       { "title": "See when your work is saved", "summary": "The status bar says Saved, Saving… or how many edits wait to be sent while you are offline.", "doc": "collaboration/live-editing" },
       { "title": "Unsent edits survive closing the tab", "summary": "Edits made offline are kept in the browser. Open the document again and Junction offers to send them.", "doc": "collaboration/live-editing" },

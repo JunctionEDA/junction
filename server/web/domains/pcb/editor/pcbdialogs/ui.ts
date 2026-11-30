@@ -36,9 +36,22 @@ const CSS = `
 .pd-tab.on { background: var(--bench); border-color: var(--line); color: var(--ink); font-weight: 600; }
 .pd-book { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 0 14px; height: 100%; min-height: 0; }
 .pd-tree { border: 1px solid var(--line); border-radius: var(--r-2); background: var(--panel); overflow: auto; padding: 4px 0; user-select: none; }
-.pd-tree .grp { padding: 4px 8px; font-weight: 600; cursor: default; }
+.pd-tree .grp { padding: 4px 8px 4px 4px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 2px; white-space: nowrap; }
 .pd-tree .leaf { padding: 3px 8px 3px 24px; cursor: pointer; white-space: nowrap; }
+.pd-tree .leaf.fam { padding-left: 8px; display: flex; align-items: center; gap: 2px; }
 .pd-tree .leaf.sub { padding-left: 40px; }
+.pd-tree .tw { display: inline-flex; width: 14px; height: 14px; flex: none; align-items: center; justify-content: center; color: var(--ink-2); border-radius: var(--r-1, 2px); }
+.pd-tree .tw svg { width: 8px; height: 8px; transition: transform .12s; }
+.pd-tree .open > .tw svg { transform: rotate(90deg); }
+.pd-tree .tw:hover { background: var(--sel-soft); color: var(--ink); }
+.pd-tree .kids[hidden], .pd-tree [hidden] { display: none; }
+.pd-tree .find { display: block; margin: 0 6px 4px; width: calc(100% - 12px); box-sizing: border-box; }
+.pd-tree .nomatch { padding: 4px 10px; color: var(--ink-2); font-style: italic; }
+.pd-tree mark { background: var(--sel-soft); color: inherit; border-radius: 2px; }
+.pd-stackup td.stk-icon { width: 24px; padding: 0 4px 0 6px; }
+.pd-stackup td.stk-icon i { display: block; width: 24px; height: 7px; }
+.pd-stackup tr.stk-copper:not(.sel) > td { background: color-mix(in srgb, rgb(220,180,30) 13%, transparent); }
+.pd-stackup tr.stk-paste:not(.sel) > td, .pd-stackup tr.stk-silk:not(.sel) > td { color: var(--ink-2); }
 .pd-tree .leaf:hover { background: var(--sel-soft); }
 .pd-tree .leaf.on, .pd-tree .leaf.on:hover { background: var(--sel); color: var(--ink); }
 .pd-page { overflow: auto; min-height: 0; padding-right: 4px; }
@@ -424,9 +437,11 @@ export function textField(v: string, opts?: { ro?: boolean; key?: string; placeh
   const input = h("input", { type: "text", value: v, disabled: !!(opts && opts.ro), "data-k": opts && opts.key, placeholder: opts && opts.placeholder });
   return { el: input, input, get: () => input.value, set(x) { input.value = x; } };
 }
-export function selectField<T extends string | number>(v: T, options: [T, string][], opts?: { ro?: boolean; key?: string; onChange?(v: T): void; icons?: Record<string, string> }): Field<T> {
+/** `swatches`: a colour (CSS) per value, drawn before the option's text the way wxBitmapComboBox shows
+ *  LAYER_PRESENTATION::DrawColorSwatch in KiCad's stackup colour choices. */
+export function selectField<T extends string | number>(v: T, options: [T, string][], opts?: { ro?: boolean; key?: string; onChange?(v: T): void; icons?: Record<string, string>; swatches?: Record<string, string> }): Field<T> {
   const input = h("k-select", { disabled: !!(opts && opts.ro), "data-k": opts && opts.key });
-  options.forEach(([val, label]) => { const o = h("option", { value: String(val), "data-icon": opts && opts.icons ? opts.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; input.append(o); });
+  options.forEach(([val, label]) => { const o = h("option", { value: String(val), "data-icon": opts && opts.icons ? opts.icons[String(val)] : undefined, "data-swatch": opts && opts.swatches ? opts.swatches[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; input.append(o); });
   if (!options.some(([val]) => String(val) === String(v)) && options.length) input.selectedIndex = 0;
   const get = (): T => (options[input.selectedIndex] || options[0])[0];
   if (opts && opts.onChange) { const cb = opts.onChange; input.addEventListener("change", () => cb(get())); }
@@ -496,31 +511,96 @@ export interface TreeGroup { label: string; pages: TreePage[] }
  * onPageChanging's Validate + TransferDataFromWindow of the page being left: false keeps it shown.
  */
 export function treeBook(groups: TreeGroup[], start?: string, opts?: { canLeave?(label: string, to: string): boolean; onShow?(label: string, from: string): void }): { el: HTMLElement; show(label: string, force?: boolean): void; current(): string; built(label: string): boolean; rebuild(label: string): void } {
+  // wxTreebook: a group and a family with pages under it fold open and shut with the arrow (or a click on the name,
+  // which for a family also shows its first page); what is open is remembered.  The search box above the tree keeps
+  // the pages whose name matches, opening what holds them.
   const tree = h("div", { class: "pd-tree" }), page = h("div", { class: "pd-page" }), el = h("div", { class: "pd-book" }, tree, page);
   const built = new Map<string, HTMLElement>(), leaves = new Map<string, HTMLElement>(), specs = new Map<string, Page>();
-  let cur = "";
+  const parents = new Map<string, string[]>(), folders = new Map<string, { row: HTMLElement; kids: HTMLElement }>();
+  const store = "kc.treebook." + groups.map((g) => g.label).join("|");
+  const saved = ((): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(store) || "{}") || {}; } catch { return {}; } })();
+  const save = (): void => { try { localStorage.setItem(store, JSON.stringify(saved)); } catch { /* private window */ } };
+  let cur = "", filtering = false;
+  const ARROW = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M2.5 1l4 3-4 3z" fill="currentColor"/></svg>';
+  const setOpen = (key: string, open: boolean, remember = true): void => {
+    const f = folders.get(key); if (!f) return;
+    f.row.classList.toggle("open", open); f.row.setAttribute("aria-expanded", String(open)); f.kids.hidden = !open;
+    if (remember) { saved[key] = open; save(); }
+  };
+  const folder = (key: string, row: HTMLElement, kids: HTMLElement, openByDefault: boolean, onName?: () => void): void => {
+    const tw = h("span", { class: "tw", title: "Expand or collapse" }); tw.innerHTML = ARROW;
+    row.prepend(tw); folders.set(key, { row, kids });
+    tw.addEventListener("click", (ev) => { ev.stopPropagation(); setOpen(key, kids.hidden); });
+    row.addEventListener("click", () => { if (onName) { setOpen(key, true); onName(); } else setOpen(key, kids.hidden); });
+    row.addEventListener("dblclick", (ev) => { if (onName) { ev.preventDefault(); setOpen(key, kids.hidden); } });
+    setOpen(key, key in saved ? !!saved[key] : openByDefault, false);
+  };
   const show = (label: string, force?: boolean): void => {
     const pg = specs.get(label); if (!pg || label === cur) return;
     if (cur && !force && opts && opts.canLeave && !opts.canLeave(cur, label)) return;
     const from = cur; cur = label;
     for (const [l, leaf] of leaves) leaf.classList.toggle("on", l === label);
+    // the page's group and family open to show it (wxTreebook::SetSelection expands the parents)
+    if (!filtering) for (const k of parents.get(label) || []) { const f = folders.get(k); if (f && f.kids.hidden) setOpen(k, true); }
     let p = built.get(label);
     if (!p) { p = h("div", { "data-page": label }); built.set(label, p); pg.build(p); }
     page.replaceChildren(p); page.scrollTop = 0;
     if (opts && opts.onShow) opts.onShow(label, from);
   };
+  const find = h("input", { type: "search", class: "find", placeholder: "Search", "data-k": "treebook-find", "aria-label": "Search the pages" }) as HTMLInputElement;
+  const none = h("div", { class: "nomatch", hidden: true }, "No page matches");
+  tree.append(find);
+  const label = (el: HTMLElement, text: string): void => { el.append(h("span", { class: "nm" }, text)); };
   for (const g of groups) {
-    tree.append(h("div", { class: "grp" }, g.label));
+    const gKey = "g:" + g.label, row = h("div", { class: "grp", role: "treeitem", "data-group": g.label }), kids = h("div", { class: "kids", role: "group" });
+    label(row, g.label); tree.append(row, kids);
     for (const pg of g.pages) {
       if (pg.sub && pg.sub.length) {
-        const first = pg.sub[0].label, fam = h("div", { class: "leaf fam", "data-family": pg.label }, pg.label);
-        fam.addEventListener("click", () => show(first)); tree.append(fam);
-        for (const sp of pg.sub) { const leaf = h("div", { class: "leaf sub" }, sp.label); leaf.addEventListener("click", () => show(sp.label)); leaves.set(sp.label, leaf); specs.set(sp.label, sp); tree.append(leaf); }
+        const first = pg.sub[0].label, fKey = "f:" + pg.label;
+        const fam = h("div", { class: "leaf fam", "data-family": pg.label, role: "treeitem" }), sub = h("div", { class: "kids", role: "group" });
+        label(fam, pg.label); kids.append(fam, sub);
+        for (const sp of pg.sub) { const leaf = h("div", { class: "leaf sub", "data-page-label": sp.label }); label(leaf, sp.label); leaf.addEventListener("click", () => show(sp.label)); leaves.set(sp.label, leaf); specs.set(sp.label, sp); parents.set(sp.label, [gKey, fKey]); sub.append(leaf); }
+        folder(fKey, fam, sub, false, () => show(first));
         continue;
       }
-      const leaf = h("div", { class: "leaf" }, pg.label); leaf.addEventListener("click", () => show(pg.label)); leaves.set(pg.label, leaf); specs.set(pg.label, pg); tree.append(leaf);
+      const leaf = h("div", { class: "leaf", "data-page-label": pg.label }); label(leaf, pg.label); leaf.addEventListener("click", () => show(pg.label)); leaves.set(pg.label, leaf); specs.set(pg.label, pg); parents.set(pg.label, [gKey]); kids.append(leaf);
     }
+    folder(gKey, row, kids, true);
   }
+  tree.append(none);
+  // search: only the matching pages (and a family or group whose own name matches, with all it holds), their parents opened
+  const mark = (el: HTMLElement, q: string): void => {
+    const nm = el.querySelector(":scope > .nm") as HTMLElement | null; if (!nm) return;
+    const t = nm.textContent || "", i = q ? t.toLowerCase().indexOf(q) : -1;
+    if (i < 0) { nm.textContent = t; return; }
+    nm.replaceChildren(t.slice(0, i), h("mark", null, t.slice(i, i + q.length)), t.slice(i + q.length));
+  };
+  const runFind = (): void => {
+    const q = find.value.trim().toLowerCase(); filtering = !!q;
+    let any = false;
+    for (const [key, f] of folders) {
+      const name = (f.row.querySelector(":scope > .nm")?.textContent || "").toLowerCase(), whole = !!q && name.includes(q);
+      f.row.dataset.whole = whole ? "1" : "";
+      mark(f.row, q);
+    }
+    for (const [l, leaf] of leaves) {
+      const ps = parents.get(l) || [];
+      const hit = !q || l.toLowerCase().includes(q) || ps.some((k) => folders.get(k)?.row.dataset.whole === "1");
+      leaf.hidden = !hit; mark(leaf, q); if (hit && q) any = true;
+    }
+    for (const [key, f] of folders) {
+      if (!q) { f.row.hidden = false; setOpen(key, key in saved ? !!saved[key] : key.startsWith("g:"), false); continue; }
+      const shown = Array.from(f.kids.querySelectorAll<HTMLElement>(".leaf:not(.fam)")).some((x) => !x.hidden) || f.row.dataset.whole === "1";
+      f.row.hidden = !shown; setOpen(key, shown, false);
+    }
+    if (!q) for (const k of parents.get(cur) || []) setOpen(k, true, false);
+    none.hidden = !q || any;
+  };
+  find.addEventListener("input", runFind);
+  find.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && find.value) { ev.stopPropagation(); find.value = ""; runFind(); }
+    if (ev.key === "Enter") { const hit = Array.from(leaves.entries()).find(([, x]) => !x.hidden); if (hit && find.value) show(hit[0]); }
+  });
   show(start && specs.has(start) ? start : groups[0].pages[0].label);
   // a built page is dropped and, when it is the one showing, built again from its sources
   const rebuild = (label: string): void => {

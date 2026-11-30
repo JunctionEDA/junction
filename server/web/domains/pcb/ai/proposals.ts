@@ -17,6 +17,8 @@ import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
 import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
+import { CUSTOM_COLORS, FAB_STACKUPS, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
+import { COPPER_FINISHES, boardFinish, setupWithStackup, stackupLayers, stackupText } from "../canvas/board-setup";
 import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
 
 const W = window as any;
@@ -1019,6 +1021,43 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           // Board Setup, Physical Stackup: the copper and dielectric layers top to bottom with their thickness and material, the
           // solder mask (a flex board's coverlay), the copper finish, and the board thickness that follows from them
           pcbOnly(e.op); const BS = k.boardSetup; if (!BS || !BS.boardSetupChange) throw new ToolError("the board setup tools are not loaded in this editor");
+          if (e.fab_stackup !== undefined) {
+            // a manufacturer's published stackup (Board Setup > Physical Stackup > Manufacturer stackups), every row filled
+            // in with the fab's colours; a rigid-flex one also sets its flex stackup as set_rigid_flex would
+            const want = String(e.fab_stackup).trim().toLowerCase(), build = FAB_STACKUPS.find((b) => b.id.toLowerCase() === want);
+            if (!build) {
+              const near = FAB_STACKUPS.filter((b) => want.split(/\s+/).every((w) => b.id.toLowerCase().includes(w))).slice(0, 8).map((b) => b.id);
+              throw new ToolError(`there is no manufacturer stackup "${e.fab_stackup}"${near.length ? ` (close: ${near.join("; ")})` : ""}; get_constraints with fab_stackups lists them`);
+            }
+            const have = doc.copper as string[];
+            if (build.copper.length !== have.length) throw new ToolError(`${build.id} has ${build.copper.length} copper layers in KiCad's stack and the board ${have.length}: set_layers to ${build.copper.length} copper layers first`);
+            const color = (v: unknown, what: string): string | undefined => {
+              if (v === undefined || v === null || v === "") return undefined;
+              const c = CUSTOM_COLORS[String(v)] || String(v);
+              if (!colorCss(c)) throw new ToolError(`${what} is a KiCad stackup colour (Green, Red, Blue, Purple, Black, White, Yellow), one of ${Object.keys(CUSTOM_COLORS).join(", ")}, or #RRGGBBAA`);
+              return c;
+            };
+            const oldSetup = (doc.boardSetup && doc.boardSetup.setup) || doc.setupNode || null; const oldGen = (doc.boardSetup && doc.boardSetup.general) || doc.generalNode || null;
+            const stack = applyFabStackup(build, oldSetup ? stackupLayers(oldSetup) : [], { mask: color(e.mask_color, "mask_color"), silk: color(e.silk_color, "silk_color"), coverlay: color(e.coverlay_color, "coverlay_color") });
+            const fin = boardFinish(oldSetup);
+            if (e.finish !== undefined) { if (!COPPER_FINISHES.includes(String(e.finish))) throw new ToolError(`finish is one of: ${COPPER_FINISHES.join(", ")}`); fin.copperFinish = String(e.finish); }
+            const setup = setupWithStackup(oldSetup, stackupText(stack, fin, !!e.controlled));
+            const thick = e.thickness === undefined ? buildThickness(build) : num(e.thickness, "thickness");
+            const general: any[] = oldGen ? k.parse(BS.sectionText(oldGen)) : k.parse("(general (thickness 1.6) (legacy_teardrops no))");
+            const gt = general.findIndex((n: any) => Array.isArray(n) && n[0] === "thickness"); if (gt > 0) general[gt] = ["thickness", thick]; else general.splice(1, 0, ["thickness", thick]);
+            const c = BS.boardSetupChange({ setup: BS.sectionText(setup), general: BS.sectionText(general) });
+            c.was = { setup: oldSetup ? BS.sectionText(oldSetup) : "", general: oldGen ? BS.sectionText(oldGen) : "" };
+            changes.push(c);
+            const part = flexPartOf(build), RF = PCB().rigidFlex;
+            if (part && RF) {
+              const was = RF.rigidFlexSettings(rfPro ?? (ed.proSettings || null));
+              was.stackups = [...was.stackups.filter((t: any) => t.name !== part.name), RF.flexStackup(part)];
+              rfPro = { junction: { rigid_flex: RF.rigidFlexJson(was) } };
+              rules = Object.assign(rules || {}, { rigid_flex: JSON.stringify(rfPro.junction.rigid_flex) });
+            }
+            lines.push({ kind: "modify", text: `Physical stackup: ${build.id} (${build.vendor}, ${fmt(thick)} mm${build.derived ? ", derived from the fab's totals" : ""})${part ? `; flex stackup "${part.name}" on ${part.layers.join(", ")}` : ""}`, ids: [] });
+            break;
+          }
           const rows: any[] = Array.isArray(e.layers) ? e.layers : []; if (!rows.length) throw new ToolError("layers is the stack top to bottom: {name, type: copper, thickness} and {type: core or prepreg, thickness, material, epsilon_r, loss_tangent} between them");
           const cu = rows.filter((r) => r && r.type === "copper").map((r) => String(r.name)); const have = (doc.copper as string[]).slice();
           if (cu.join(",") !== have.join(",")) throw new ToolError(`the stackup's copper layers (${cu.join(", ") || "none"}) must be the board's, top to bottom (${have.join(", ")}); set_layers changes the layer count`);
