@@ -140,6 +140,39 @@ class Project:
         Returns {"lines", "parts", "checks": [{"code", "severity", "refs", "text"}]}."""
         return self.transport.call("bom_checks", {"boards": boards})
 
+    # ---- drawings (Draftsman): fabrication and assembly drawing documents, drawn from the board
+    def drawings(self, action: str = "list", **args) -> dict:
+        """The drawings tool as one call: action list, create, get, render, export, add, update, remove or add_sheet,
+        with that action's arguments (template, name, drawing, sheet, type, props, objects, id, ids, paper, dry_run).
+        list gives the drawings, templates and object types; most scripts use new_drawing() and drawing() instead."""
+        return self.transport.call("drawings", dict(args, action=action))
+
+    def new_drawing(self, template: str = "fabrication_assembly", name: str | None = None, title: str | None = None, paper: str | None = None) -> "Drawing":
+        """A new drawing laid out for the board from a template: fabrication (drill map with dimensions, drill table,
+        layer stack, section, notes), assembly (a view and BOM per populated side), fabrication_assembly, or blank."""
+        args = {"template": template}
+        if name:
+            args["name"] = name
+        if title is not None:
+            args["title"] = title
+        if paper:
+            args["paper"] = paper
+        r = self.drawings("create", **args)
+        return Drawing(self, r["created"])
+
+    def drawing(self, name: str | None = None) -> "Drawing":
+        """A drawing of the board by name or path (the only one when name is left out)."""
+        found = self.drawings("list")["drawings"]
+        if name is None:
+            if len(found) != 1:
+                raise HarnessError("Say which drawing: " + (", ".join(d["drawing"] for d in found) or "the board has none yet (new_drawing makes one)") + ".")
+            return Drawing(self, found[0]["drawing"])
+        q = name.lower().removesuffix(".jdrw")
+        for d in found:
+            if d["drawing"].lower().removesuffix(".jdrw") == q or d["name"].lower() == q:
+                return Drawing(self, d["drawing"])
+        raise HarnessError(f"There is no drawing {name!r}. The drawings: " + (", ".join(d["drawing"] for d in found) or "(none)") + ".")
+
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
 
@@ -3391,3 +3424,64 @@ def _poly(box) -> list:
         return [[float(x), float(y)] for x, y in box]
     x0, y0, x1, y1 = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
     return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+class Drawing:
+    """A fabrication / assembly drawing of the board (a .jdrw document): sheets of board views, detail and section
+    views, the drill table, layer stack legend, BOM table, notes, text and dimensions.  Its pages are drawn from the
+    board as it is when they are read, so they follow the board."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.drawings(action, drawing=self.path, **args)
+
+    def get(self) -> dict:
+        """Its title block, sheets and objects (each with its page box and what it shows of the board), and any problems."""
+        return self._call("get")
+
+    def objects(self, type: str | None = None) -> list:   # noqa: A002
+        out = [o for s in self.get()["sheets"] for o in s["objects"]]
+        return [o for o in out if type is None or o["type"] == type]
+
+    def render(self, sheet=None) -> dict:
+        """A sheet as an SVG picture (all sheets, up to 6, when sheet is left out): {"shown", "svg" or "svgs"}."""
+        return self._call("render", **({"sheet": sheet} if sheet is not None else {}))
+
+    def export(self, path: str | None = None) -> dict:
+        """The PDF.  Local projects: written to path (default <drawing>.pdf beside the project).  Online: a download link."""
+        r = self._call("export")
+        if "pdf" in r:
+            import base64
+            import os
+            folder = getattr(self.project, "folder", ".")
+            out = path or os.path.join(folder, os.path.splitext(os.path.basename(self.path))[0] + ".pdf")
+            with open(out, "wb") as f:
+                f.write(base64.b64decode(r.pop("pdf")))
+            r["written"] = out
+        return r
+
+    def add(self, type: str, dry_run: bool = False, **props) -> dict:   # noqa: A002
+        """Add an object: drawing.add("drill_table", sheet="Fabrication", x=250, y=30); a dimension:
+        drawing.add("dimension", view="Drill Map", a="top_left", b="top_right", offset=8)."""
+        return self._call("add", type=type, props=props, dry_run=dry_run)
+
+    def update(self, id: str, dry_run: bool = False, **props) -> dict:   # noqa: A002
+        """Change an object's properties (by id or name); id "title_block" for the title block, a sheet's id for its paper."""
+        return self._call("update", id=id, props=props, dry_run=dry_run)
+
+    def remove(self, *ids: str, dry_run: bool = False) -> dict:
+        return self._call("remove", ids=list(ids), dry_run=dry_run)
+
+    def add_sheet(self, name: str | None = None, paper: str | None = None, portrait: bool = False) -> dict:
+        args: dict = {"portrait": portrait}
+        if name:
+            args["name"] = name
+        if paper:
+            args["paper"] = paper
+        return self._call("add_sheet", **args)
+
+    def __repr__(self):
+        return f"Drawing({self.path!r})"

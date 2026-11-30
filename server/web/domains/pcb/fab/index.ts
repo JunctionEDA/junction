@@ -33,6 +33,8 @@ import { plotBoard, pluginPlot, plotFileName, outputPath } from "./plotjob";
 import { writeSvg } from "./svg";
 import { writePdf } from "./pdf";
 import { assemblyDocument, assemblyPages, type AssemblyOptions } from "./assembly";
+import { anchorsOf as drawingAnchorsOf, boardToPage as drawingBoardToPage, pageToBoard as drawingPageToBoard, boardFacts as drawingBoardFacts, bomLines as drawingBomLines, renderDrawing, type DrawingInfo, type RenderOptions as DrawingRenderOptions } from "./drawing";
+import { parseItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { writePs } from "./ps";
 import { dxfTextString, writeDxf } from "./dxf";
 import { paintPage, writePng } from "./raster";
@@ -378,7 +380,36 @@ export function assemblyPdf(ctx: FabContext, o: AssemblyOptions = {}): Uint8Arra
   const specs = boardSpecs(ctx); const m = modelOf(ctx);
   return writePdf(assemblyDocument(m, { copperLayers: m.copper.length, thickness: specs.thickness, finish: specs.finish, title: (ctx.doc.titleBlock && ctx.doc.titleBlock.title) || ctx.projectName, ...o }));
 }
-export const api = { siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), pdnAc: (ctx: FabContext, o: PdnOptions) => pdnAc(modelOf(ctx), o), pdnPlotSvg, pdnBrief, irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits,
+/** What a drawing document reads of the board beside the board itself: thickness, finish, (setup …), project name. */
+function drawingInfo(ctx: FabContext): DrawingInfo {
+  const specs = boardSpecs(ctx);
+  return { projectName: ctx.projectName, thickness: specs.thickness, finish: specs.finish, setup: setupOf(ctx) as unknown as SNode | null };
+}
+const drawingDoc = (d: ItemDoc | string): ItemDoc => (typeof d === "string" ? parseItemDoc(d, "drawing") : d);
+/** The pages of a drawing document (web/domains/pcb/drawing), drawn from the board of the context. */
+export function drawing(ctx: FabContext, d: ItemDoc | string, o: DrawingRenderOptions = {}) { return renderDrawing(drawingDoc(d), modelOf(ctx), drawingInfo(ctx), o); }
+/** A drawing document as a PDF. */
+export function drawingPdf(ctx: FabContext, d: ItemDoc | string): Uint8Array {
+  const dd = drawingDoc(d); const r = renderDrawing(dd, modelOf(ctx), drawingInfo(ctx));
+  const set = dd.items.get("drawing") as { title?: string } | undefined;
+  return writePdf({ pages: r.pages, creator: "PCBNEW", title: (set && set.title) || `${projectNameOf(ctx)} drawing`, subject: "Fabrication and assembly drawing", date: ctx.date || new Date() });
+}
+/** The board facts a new drawing is laid out for (drawing/format.ts TemplateBoard), and the notes' variables. */
+export function drawingBoard(ctx: FabContext) {
+  const m = modelOf(ctx); const f = drawingBoardFacts(m, drawingInfo(ctx));
+  const D = (globalThis as unknown as { KiCadCanvas?: { drillModel?: { boardProfile(d: unknown): unknown; buildChartModel(d: unknown, p: unknown, s: unknown): { groups: unknown[] }; enumerateDrillSpans(d: unknown): unknown; boardStackup(d: unknown): unknown[] } } }).KiCadCanvas?.drillModel;
+  let groups = 0, stack = 0;
+  try { if (D) { const doc = ctx.doc as unknown; groups = D.buildChartModel(doc, D.boardProfile(doc), D.enumerateDrillSpans(doc)).groups.length; stack = D.boardStackup(doc).length; } } catch { /* the template guesses */ }
+  // a section through the most holes: the board y where the most hole centres line up (0.25 mm bins)
+  const bins = new Map<number, number>(); const bin = (y: number) => { const k = Math.round(y * 4); bins.set(k, (bins.get(k) || 0) + 1); };
+  for (const v of m.vias) if (v.drill > 0) bin(v.y);
+  for (const fp of m.footprints) for (const p of fp.pads) if (p.drill && p.drill.w > 0) bin(p.y);
+  let sectionAt: number | null = null, best = 0; for (const [k, n] of bins) if (n > best) { best = n; sectionAt = k / 4; }
+  return { box: f.box, top: f.top, bottom: f.bottom, drillGroups: groups, stackRows: stack, bomLines: drawingBomLines(m, "all").length, bomTop: drawingBomLines(m, "top").length, bomBottom: drawingBomLines(m, "bottom").length, sectionAt, facts: f };
+}
+/** The points of the board a drawing's dimension can be tied to. */
+export function drawingAnchors(ctx: FabContext) { return drawingAnchorsOf(modelOf(ctx)); }
+export const api = { drawing, drawingPdf, drawingBoard, drawingAnchors, drawingPageToBoard, drawingBoardToPage, siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), pdnAc: (ctx: FabContext, o: PdnOptions) => pdnAc(modelOf(ctx), o), pdnPlotSvg, pdnBrief, irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits,
   supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
   jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, archiveSources, legalEntityName, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };

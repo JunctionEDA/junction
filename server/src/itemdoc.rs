@@ -1,5 +1,5 @@
 //! JSON item documents: the files of the domains that are not KiCad's (a part studio
-//! `.jpart`, an assembly `.jasm`).
+//! `.jpart`, an assembly `.jasm`, a drawing `.jdrw`).
 //!
 //! Such a file is one JSON object, `{"junction": <kind>, "version": 1, "items": [...]}`,
 //! and every item is an object with a stable string `id`.  Its edits travel over the same
@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 /// The document types stored as JSON item documents.
 pub fn is_item_doc(doc_type: &str) -> bool {
-    matches!(doc_type, "part_studio" | "assembly" | "project_shell")
+    matches!(doc_type, "part_studio" | "assembly" | "project_shell" | "drawing")
 }
 
 /// Apply one change to the items (keyed by id).
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn knows_its_types() {
-        assert!(is_item_doc("part_studio") && is_item_doc("assembly"));
+        assert!(is_item_doc("part_studio") && is_item_doc("assembly") && is_item_doc("drawing"));
         assert!(!is_item_doc("kicad_pcb") && !is_item_doc("other"));
     }
 }

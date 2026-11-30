@@ -70,6 +70,8 @@ pub(crate) fn allowed_file(name: &str) -> bool {
             // Junction's own documents: a part studio, an assembly and the project's own document (JSON item
             // documents, itemdoc.rs; shell.rs)
             | "jpart" | "jasm" | "jproj"
+            // a drawing document (Draftsman-style fabrication and assembly drawings of a board, web/domains/pcb/drawing)
+            | "jdrw"
     )
 }
 
@@ -107,6 +109,7 @@ pub(crate) fn doc_type_for(path: &str) -> &'static str {
         "jpart" => "part_studio",
         "jasm" => "assembly",
         "jproj" => "project_shell",
+        "jdrw" => "drawing",
         "step" | "stp" | "wrl" | "wrz" => "model3d",
         "lib" | "sub" | "cir" | "mod" | "model" | "sp" | "spice" | "ibs" => "spice_model",
         _ => "other",
@@ -2777,7 +2780,8 @@ mod tests {
         assert_eq!(doc_type_for("2n2222.model"), "spice_model");
         assert_eq!(doc_type_for("Enclosure.jpart"), "part_studio");
         assert_eq!(doc_type_for("cad/Product.JASM"), "assembly");
-        assert!(allowed_file("Enclosure.jpart") && allowed_file("Product.jasm"));
+        assert!(allowed_file("Enclosure.jpart") && allowed_file("Product.jasm") && allowed_file("drawings/Fabrication.jdrw"));
+        assert_eq!(doc_type_for("drawings/Fabrication.JDRW"), "drawing");
         assert!(doc_is_movable("part_studio") && doc_is_movable("assembly") && !doc_is_movable("kicad_pcb"));
         // a blank project: the PCB editor's three files, or with Mechanical CAD on the project shell's empty one
         assert_eq!(blank_template(false), "pcb");

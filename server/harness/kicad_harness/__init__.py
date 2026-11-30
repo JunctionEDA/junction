@@ -20,7 +20,7 @@ import glob as _glob
 import io as _io
 import os as _os
 
-from .project import Board, Pin, Project, Schematic
+from .project import Board, Drawing, Pin, Project, Schematic
 from .transport import HarnessError, HostTransport, LocalEngine, McpTransport
 from . import rules as _rules
 
@@ -39,7 +39,7 @@ _twins.install(Board)
 from . import craft as _craft
 _craft.install(Board)
 
-__all__ = ["open", "connect", "current", "Project", "Schematic", "Board", "Pin", "HarnessError", "parts"]
+__all__ = ["open", "connect", "current", "Project", "Schematic", "Board", "Drawing", "Pin", "HarnessError", "parts"]
 __version__ = "0.1.0"
 
 
@@ -52,9 +52,11 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     if not files:
         raise HarnessError(f"There are no KiCad files in {folder}.")
     pro = [f for f in files if f.endswith(".kicad_pro")]
+    # the board's drawings (Project.drawings), beside it or in drawings/
+    files += sorted(_glob.glob(_os.path.join(folder, "*.jdrw")) + _glob.glob(_os.path.join(folder, "drawings", "*.jdrw")))
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
-    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name else 1, f))
+    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name and not f.endswith(".jdrw") else 1, f))
     p = Project(LocalEngine(files, name=name, libs=libs, server=server, token=token))
     p.folder = folder
     return p

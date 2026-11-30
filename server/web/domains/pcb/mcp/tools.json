@@ -184,7 +184,7 @@
     "name": "export_fab",
     "title": "Make fabrication files",
     "write": false,
-    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats; panel makes the files of a panel (nx by ny copies with rails, tabs, mouse bites or V-scores, fiducials and tooling holes) and adds the panel board. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
+    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, the board's fabrication/assembly drawings (drawings), ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats; panel makes the files of a panel (nx by ny copies with rails, tabs, mouse bites or V-scores, fiducials and tooling holes) and adds the panel board. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -233,6 +233,7 @@
             "type": "string",
             "enum": [
               "assembly_pdf",
+              "drawings",
               "odb",
               "ipc2581",
               "ipc_d356",
@@ -244,7 +245,119 @@
               "hyperlynx"
             ]
           },
-          "description": "More files in the same zip: assembly_pdf (assembly drawing, one page per side), odb (ODB++ job folder), ipc2581 (IPC-2581C), ipc_d356 (IPC-D-356A netlist for electrical test), step / glb (the board with its parts' 3D models), gencad, idf (IDFv3 for MCAD), specctra (DSN for an outside router), hyperlynx (.hyp for SI tools)."
+          "description": "More files in the same zip: assembly_pdf (assembly drawing, one page per side), drawings (each of the board's fabrication and assembly drawings as a PDF; the fabrication + assembly template when it has none), odb (ODB++ job folder), ipc2581 (IPC-2581C), ipc_d356 (IPC-D-356A netlist for electrical test), step / glb (the board with its parts' 3D models), gencad, idf (IDFv3 for MCAD), specctra (DSN for an outside router), hyperlynx (.hyp for SI tools)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "drawings",
+    "title": "Fabrication and assembly drawings",
+    "write": true,
+    "description": "The board's drawings: multi-sheet fabrication and assembly drawing documents (.jdrw, beside the board) with board views (top or bottom, at a scale, showing assembly, fabrication, drill map, silkscreen, copper, outline or chosen layers), detail views, section views (the stack cut through, with its holes and vias), the drill table, the layer stack legend, a bill of materials table, numbered notes (${BOARD_THICKNESS}, ${FINISH} and more filled in from the board), text and dimensions tied to the board (corners, edges, parts, pads). The pages are drawn from the board as it is now, so they follow every change, and the people who have the drawing open in the Drawing Editor (File > Fabrication Outputs > Fabrication Drawings) see edits live. list: the drawings, templates and object types with their defaults; create: a new drawing from a template laid out for this board; get: its sheets and objects, where each sits and what it shows; render: a sheet as a picture; export: the PDF as a download link; add / update / remove: objects; add_sheet. Use it when the person asks for a fab drawing, an assembly drawing, a drill drawing or drawings to send with an order; export_fab outputs [\"drawings\"] puts their PDFs in the package.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "create",
+            "get",
+            "render",
+            "export",
+            "add",
+            "update",
+            "remove",
+            "add_sheet"
+          ],
+          "description": "What to do (default list)."
+        },
+        "drawing": {
+          "type": "string",
+          "description": "Which drawing: its path or name (needed when the board has several)."
+        },
+        "template": {
+          "type": "string",
+          "enum": [
+            "fabrication",
+            "assembly",
+            "fabrication_assembly",
+            "blank"
+          ],
+          "description": "create: the sheets to start from (default fabrication_assembly: a fabrication sheet with drill map, dimensions, drill table, layer stack, section and notes, then an assembly sheet per populated side with its BOM)."
+        },
+        "name": {
+          "type": "string",
+          "description": "create: the drawing's name (drawings/<name>.jdrw); add_sheet: the sheet's name."
+        },
+        "title": {
+          "type": "string",
+          "description": "create: the title block's title (default the board's)."
+        },
+        "paper": {
+          "type": "string",
+          "description": "create / add_sheet: A4, A3 (default), A2, A1, A0, A5, A, B, C, D, E, Letter, Legal, Tabloid."
+        },
+        "portrait": {
+          "type": "boolean",
+          "description": "add_sheet: portrait paper."
+        },
+        "sheet": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "render: one sheet (its name, id or number); all sheets (up to 6) when left out."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "board_view",
+            "detail_view",
+            "section_view",
+            "drill_table",
+            "layer_stack",
+            "bom_table",
+            "notes",
+            "text",
+            "dimension"
+          ],
+          "description": "add: the object's type (or give objects)."
+        },
+        "props": {
+          "type": "object",
+          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "add: several [{type, props}]; update: several [{id, props}]."
+        },
+        "id": {
+          "type": "string",
+          "description": "update / remove: the object's id or name (from get); update \"title_block\" for the title block (title, revision, company, drawn_by, checked_by, date)."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "remove: several. Removing a view removes its dimensions, details and sections; removing a sheet removes what is on it."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "add / update / remove / add_sheet: say what the drawing would be, without changing it."
         }
       },
       "required": [

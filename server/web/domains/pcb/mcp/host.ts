@@ -43,6 +43,7 @@ import { NGSPICE } from "../dialogs/sim-model-ngspice";
 import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
+import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
 import { buildPackage, packageZip } from "../fab/index";
 import { preloadHinter } from "../fab/freetype";
 import { renderPicture, textPaths, type Emphasis } from "./picture";
@@ -655,7 +656,7 @@ const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
-  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power",
+  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -753,6 +754,7 @@ async function runPython(req: Request): Promise<Reply> {
     if (tool === "timing") return withDocument(req, "board", async (_sess, doc, ed) => ({ nets: W.PcbTools.timingVision.netTimings(doc, W.PcbTools.designSettings(ed.proSettings || null), ed.druText || null).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) }));
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
     sub.tool = name; const r = await TOOLS[name](sub);
+    if (name === "drawings" && r.result && typeof r.result === "object") return Object.assign({}, r.result, r.svg ? { svg: r.svg } : {}, r.svgs ? { svgs: r.svgs } : {});
     return name === "simulate_power" && r.svg && r.result && typeof r.result === "object" ? Object.assign({}, r.result, { svg: r.svg }) : r.result;
   };
 
@@ -981,6 +983,28 @@ async function bomTool(req: Request): Promise<Reply> {
   });
 }
 
+/** What the drawings tool needs of this host: the board as the fabrication writers take it, and the server. */
+function drawingDeps(req: Request): DrawingDeps {
+  const p = needProject(req);
+  return {
+    conn: () => conn, site: req.args && req.args.__site ? String(req.args.__site) : conn.base,
+    boardContext: () => withDocument(req, "board", async (sess, doc) => {
+      let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = W.PcbTools.rigidFlex ? W.PcbTools.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
+      return { doc, setup: sess.file, projectName: p.name, rigidFlex };
+    }),
+    store: async (name, data) => {
+      const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data });
+      if (!r.ok) throw new ToolError("The PDF was written but could not be stored on the server. Try again."); return r.json();
+    },
+    create: async (path, text) => {
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "drawing" });
+      await api(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
+      return { docId: made.docId, path: made.path || path, docType: made.docType || "drawing" };
+    },
+  };
+}
+const drawingsCall = (req: Request): Promise<Reply> => drawingsTool(req as any, drawingDeps(req));
+
 /**
  * export_fab: the fabrication package of the board (Gerbers, drill files, BOM and placement, as the fabricator
  * named by the preset takes them), built by the editor's own writers, stored with the project and handed back as
@@ -1006,7 +1030,7 @@ async function exportFab(req: Request): Promise<Reply> {
     }
     const pkg = await buildPackage(ctx, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
     if (panel) { pkg.bundle.push({ name: `${pkg.name}.kicad_pcb`, data: panel.text, kind: "cad", note: "The panel as a KiCad board" } as any); pkg.files.push({ name: `${pkg.name}.kicad_pcb`, data: panel.text, kind: "cad", note: "The panel as a KiCad board" } as any); pkg.warnings.push(...panel.warnings); }
-    const extra = await fabExtras(ctx, sess, pkg.name, Array.isArray(a.outputs) ? a.outputs.map(String) : []);
+    const extra = await fabExtras(ctx, sess, pkg.name, Array.isArray(a.outputs) ? a.outputs.map(String) : [], req);
     for (const f of extra.files) { pkg.bundle.push(f as any); pkg.files.push(f as any); }
     pkg.warnings.push(...extra.warnings);
     // the fab's own rules: the package is for this fab, the rules check is against what the board's rules say
@@ -1056,14 +1080,18 @@ async function exportFab(req: Request): Promise<Reply> {
 }
 
 /** What export_fab can add to the package, beside the Gerbers, drill files, BOM and placement. */
-const FAB_EXTRAS = ["assembly_pdf", "odb", "ipc2581", "ipc_d356", "step", "glb", "gencad", "idf", "specctra", "hyperlynx"];
+const FAB_EXTRAS = ["assembly_pdf", "drawings", "odb", "ipc2581", "ipc_d356", "step", "glb", "gencad", "idf", "specctra", "hyperlynx"];
 /** The extra outputs of export_fab: the editor's own writers, and KiCad's exporters run by the server (kicad_jobs.rs). */
-async function fabExtras(ctx: any, sess: DocSession, name: string, want: string[]): Promise<{ files: { name: string; data: Uint8Array | string; kind: string; note?: string }[]; warnings: string[] }> {
+async function fabExtras(ctx: any, sess: DocSession, name: string, want: string[], req: Request): Promise<{ files: { name: string; data: Uint8Array | string; kind: string; note?: string }[]; warnings: string[] }> {
   const files: { name: string; data: Uint8Array | string; kind: string; note?: string }[] = [], warnings: string[] = [];
   const bad = want.filter((w) => !FAB_EXTRAS.includes(w)); if (bad.length) throw new ToolError(`Unknown output${bad.length > 1 ? "s" : ""} ${bad.join(", ")}. outputs takes: ${FAB_EXTRAS.join(", ")}.`);
   const F = W.KiCadFab; const has = (w: string) => want.includes(w);
   const run = async (w: string, fn: () => Promise<void> | void) => { try { await fn(); } catch (e) { warnings.push(`${w} could not be written: ${e instanceof Error ? e.message : String(e)}`); } };
   if (has("assembly_pdf")) await run("The assembly drawing", () => { files.push({ name: `${name}-assembly.pdf`, data: F.assemblyPdf(ctx), kind: "assembly", note: "Assembly drawing: one page per side, parts and parts tables" }); });
+  // the board's Draftsman drawings (web/domains/pcb/drawing), each as a PDF; none yet: a fabrication + assembly drawing from the template
+  if (has("drawings")) await run("The drawings", async () => {
+    for (const f of await drawingPdfs(req.project!, ctx, drawingDeps(req))) files.push({ name: `${name}-${f.name}`, data: f.data, kind: "drawing", note: f.note });
+  });
   if (has("ipc_d356")) await run("The IPC-D-356 netlist", () => { files.push({ name: `${name}.d356`, data: F.reports.d356(ctx, false), kind: "netlist", note: "IPC-D-356A netlist for the fab's electrical test" }); });
   if (has("ipc2581") && !files.some((f) => /IPC2581/.test(f.name))) await run("The IPC-2581 file", () => {
     const x = F.ipc2581(ctx, { rev: "C", inch: false, precision: 6, mode: "USERDEF", sections: new Set(F.ipc2581Sections.KEYS.split("")), anonymizeNets: false, omitRefDes: false, internalId: "", mpn: "MPN", mfg: "Manufacturer", distPn: "", dist: "", bomRev: "" });
@@ -1671,6 +1699,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   compare_versions: compareVersions,
   get_bom: bomTool,
   export_fab: exportFab,
+  drawings: drawingsCall,
   get_constraints: getConstraints,
   set_constraints: setConstraints,
   list_proposals: listProposals,
@@ -1780,6 +1809,7 @@ const sweep = setInterval(() => {
   const now = Date.now();
   for (const [id, s] of sessions) if (now - s.lastUsed > SESSION_IDLE_MS) { s.close(); sessions.delete(id); }
   for (const d of DOMAIN_TOOLS) if (d.sweep) d.sweep(SESSION_IDLE_MS);
+  sweepDrawings(SESSION_IDLE_MS);
   if (!busy && now - lastCall > PROCESS_IDLE_MS) process.exit(0);
 }, 30000);
 if (typeof (sweep as any).unref === "function") (sweep as any).unref();

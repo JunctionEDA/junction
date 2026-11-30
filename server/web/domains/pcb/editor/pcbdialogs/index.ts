@@ -109,6 +109,7 @@ export function installPcbDialogs(): void {
   action("exportCmpFile", "Footprint Association (.cmp) File...", "", (ctx) => { void exportCmpFile(ctx); });
   action("generateD356File", "IPC-D-356 Netlist File...", "", (ctx) => { void generateD356(ctx); });
   action("generateAssemblyDrawing", "Assembly Drawing (PDF)...", "", (ctx) => { void generateAssemblyDrawing(ctx); });
+  action("drawingEditor", "Fabrication Drawings...", "", () => { void import("../../drawing/frame").then((m) => m.openDrawingEditor()); });
   action("generateReportFile", "Footprint Report...", "", (ctx) => { void generateFootprintReport(ctx); });
   action("generateBOMLegacy", "Bill of Materials (legacy)...", "", (ctx) => { void generateBomLegacy(ctx); });
   action("exportHyperlynx", "Hyperlynx...", "", (ctx) => { void exportHyperlynx(ctx); });

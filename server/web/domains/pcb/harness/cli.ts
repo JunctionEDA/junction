@@ -240,7 +240,7 @@ async function handle(req: any): Promise<unknown> {
   }
   if (!cur) throw new ToolError("No project is open.");
   if (req.op === "call") return cur.ws.call(req.tool, req.args);
-  if (req.op === "save") { const out = cur.ws.files(); for (const f of out) fs.writeFileSync(path.join(cur.root, f.path), f.text); return { written: out.map((f) => f.path) }; }
+  if (req.op === "save") { const out = cur.ws.files(); for (const f of out) { fs.mkdirSync(path.dirname(path.join(cur.root, f.path)), { recursive: true }); fs.writeFileSync(path.join(cur.root, f.path), f.text); } return { written: out.map((f) => f.path) }; }
   throw new ToolError(`Unknown op ${req.op}.`);
 }
 

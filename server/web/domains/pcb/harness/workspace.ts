@@ -24,6 +24,8 @@ import { simulateEm, type EmIO } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
 import { collect as bomCollect } from "../parts/bom";
 import { bomChecks } from "../parts/bom-checks";
+import { drawingsTool } from "../mcp/drawings";
+import { applyChanges as applyItemChanges, parseItemDoc, serializeItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
 const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
@@ -54,6 +56,8 @@ export class Workspace {
   private current: Held | null = null;
   /** the project's other text files the tools read (library tables, design block metadata) */
   private extras: { docId: string; path: string; docType: string; text: string }[] = [];
+  /** the board's drawings (.jdrw), parsed when first used; written back when changed */
+  private drawings: { docId: string; path: string; docType: string; text: string; doc: ItemDoc | null; dirty: boolean }[] = [];
 
   constructor(readonly name: string, inputs: DocInput[], private backend: Backend, private role = "editor") {
     let n = 0;
@@ -61,6 +65,7 @@ export class Workspace {
       const docType = typeOf(d.path);
       if (docType === "kicad_pro") { this.pro = d.text; this.proPath = d.path; continue; }
       if (/\.kicad_dru$/i.test(d.path)) { this.dru = d.text; continue; }   // the custom rules: the DRC, rule sets and the Constraint Manager read them
+      if (/\.jdrw$/i.test(d.path)) { this.drawings.push({ docId: d.docId || `local-d${++n}`, path: d.path, docType: "drawing", text: d.text, doc: null, dirty: false }); continue; }
       if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text }); continue; }
       this.docs.push({ docId: d.docId || `local-${++n}`, path: d.path, docType, text: d.text, kdoc: null, changes: new Map(), basis: {}, lines: [], dirty: false });
     }
@@ -220,6 +225,20 @@ export class Workspace {
         const PZ = (W.PcbTools || {}).panelize; if (!PZ) throw new ToolError("the panelize tool is not loaded");
         try { return Object.assign({ document: b.path }, PZ.panelize(ed.kdoc, this.textOf(b), rest())); } catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
       }
+      case "drawings": {
+        // the board's Draftsman drawings, as files beside it (mcp/drawings.ts does the work; here they are held as text)
+        const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board.");
+        const ed = this.open(b); const ctx = { doc: ed.kdoc, setup: this.textOf(b), projectName: this.name } as any;
+        const project = { projectId: "local", name: this.name, role: this.role, docs: [...this.docs, ...this.drawings].map((d) => ({ docId: d.docId, path: d.path, docType: d.docType })) };
+        const held = (id: string) => { const h = this.drawings.find((x) => x.docId === id)!; if (!h.doc) h.doc = parseItemDoc(h.text, "drawing"); return h; };
+        const out = await drawingsTool({ args: rest(), canWrite: true, project }, {
+          conn: () => ({ base: "", token: "", agent: "" }), site: "", boardContext: async () => ctx,
+          open: (e) => ({ doc: async () => held(e.docId).doc!, commit: async (changes) => { const h = held(e.docId); applyItemChanges(h.doc!, changes); h.text = serializeItemDoc(h.doc!); h.dirty = true; } }),
+          create: async (path, text) => { const dir = b.path.includes("/") ? b.path.slice(0, b.path.lastIndexOf("/") + 1) : ""; const e = { docId: `local-d${this.drawings.length + 1}-${Date.now() % 1e6}`, path: dir + path, docType: "drawing" }; this.drawings.push({ ...e, text, doc: null, dirty: true }); return e; },
+          store: async () => { throw new ToolError("Here the drawing's PDF is written as a file: export returns it."); },
+        }, { local: true });
+        return Object.assign({}, out.result, out.svg ? { svg: out.svg } : {}, out.svgs ? { svgs: out.svgs } : {}, (out as any).pdf ? { pdf: (out as any).pdf } : {});
+      }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }
       default: throw new ToolError(`Unknown harness call ${tool}.`);
@@ -246,6 +265,7 @@ export class Workspace {
   files(): { path: string; text: string }[] {
     const out = this.docs.filter((d) => d.dirty).map((d) => ({ path: d.path, text: this.textOf(d) }));
     if (this.proDirty && this.pro) out.push({ path: this.proPath, text: this.pro });
+    for (const d of this.drawings) if (d.dirty) out.push({ path: d.path, text: d.text });
     return out;
   }
 }

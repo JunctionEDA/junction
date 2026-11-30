@@ -79,6 +79,8 @@ const KINDS: &[(&str, DocKind)] = &[
     ("part_studio", DocKind { name: "part studio", ..ITEM_DOC }),
     ("assembly", DocKind { name: "assembly", ..ITEM_DOC }),
     ("project_shell", DocKind { name: "project", thumbnail: false, ..ITEM_DOC }),
+    // a board's fabrication / assembly drawing (web/domains/pcb/drawing): its pages are drawn from the live board
+    ("drawing", DocKind { name: "drawing", thumbnail: false, ..ITEM_DOC }),
     ("kicad_pro", DocKind { name: "project file", ..PLAIN_FILE }),
     ("symbol_lib", DocKind { name: "symbol library", ..SEXPR_FILE }),
     ("footprint", DocKind { name: "footprint", ..SEXPR_FILE }),

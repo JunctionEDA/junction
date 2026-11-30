@@ -104,7 +104,7 @@ export const DOMAINS: readonly DomainDescriptor[] = [
     title: "Electronics",
     status: "shipped",
     summary: "Schematics, symbols, footprints and circuit boards, through to fabrication outputs and SPICE.",
-    fileTypes: [".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".kicad_wks"],
+    fileTypes: [".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".kicad_wks", ".jdrw"],
     reads: [],
     documents: [
       { docType: "kicad_sch", ext: ".kicad_sch", title: "Schematic", icon: '<path d="M3 12h5"/><path d="M16 12h5"/><rect x="8" y="8" width="8" height="8"/><path d="M12 4v4"/><path d="M12 16v4"/>' },
