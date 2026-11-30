@@ -58,7 +58,10 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
     files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name and not f.endswith(".jdrw") else 1, f))
-    p = Project(LocalEngine(files, name=name, libs=libs, server=server, token=token))
+    # signal integrity models beside the project (IBIS .ibs, IBIS-AMI .ami, Touchstone .sNp), there or one folder down
+    models = sorted(f for pat in ("*.ibs", "*.ami", "*.s[0-9]p", "*.s[0-9][0-9]p", "*/*.ibs", "*/*.ami", "*/*.s[0-9]p")
+                    for f in _glob.glob(_os.path.join(folder, pat)) if _os.path.getsize(f) < 20_000_000)
+    p = Project(LocalEngine(files + models, name=name, libs=libs, server=server, token=token))
     p.folder = folder
     return p
 
@@ -6254,6 +6257,7 @@ The methods are attached to Board when the package is imported.
 from __future__ import annotations
 
 import contextlib
+import os
 import math
 import re
 
@@ -6687,7 +6691,7 @@ _ALIAS = {"usb": "usb2", "usb20": "usb2", "usbhs": "usb2", "usb30": "usb3", "usb
 def _em(self, antenna: str | None = None, net: str | None = None, source: str | None = None, load: str | None = None, mode: str = "auto",
         band_ghz: tuple | list | None = None, quality: str = "normal", margin: float | None = None, whole_board: bool | None = None,
         farfield: bool = True, wait: float = 120, job: str | None = None, stop: bool = False, model_only: bool = False,
-        engine: str = "auto") -> dict:
+        engine: str = "auto", touchstone: str | None = None) -> dict:
     """The finished board's antenna or RF feed through openEMS (a full-wave FDTD solver): the copper, vias and
     stackup round the antenna and its feed, a 50 ohm port at the chip pin that drives it and the matching parts as
     lumped elements.  Returns {"ok", "verdict": [sentences], "summary": {best_db, best_hz, worst_in_band_db,
@@ -6696,11 +6700,79 @@ def _em(self, antenna: str | None = None, net: str | None = None, source: str | 
     cross-section by the field solver); engine="openems" solves a feed in 3D too.  A 3D run takes minutes: when it is not done within \`wait\`
     seconds the answer is {"job", "state", "progress"}; board.em(job=...) later gives the answer (wait=0 only starts
     it).  model_only=True says what would be simulated without running it.  Run it last, on the routed and poured
-    board; act on the verdict (trim the arm, retune the network, fix the feed width) and run it again."""
+    board; act on the verdict (trim the arm, retune the network, fix the feed width) and run it again.
+    touchstone="feed.s2p" also writes the S-parameters as a Touchstone 1.1 file (.s1p for an antenna, .s2p for a
+    feed; the 3D solver drives each port in turn for S12 and S22) and returns its path under "touchstone"."""
     args = dict(antenna=antenna, net=net, source=source, load=load, mode=mode, band_ghz=list(band_ghz) if band_ghz else None, quality=quality,
                 margin_mm=margin, whole_board=whole_board, farfield=farfield, wait_s=wait, job=job, stop=stop or None, model_only=model_only or None,
-                engine=None if engine == "auto" else engine)
-    return self._call("simulate_em", **{k: v for k, v in args.items() if v is not None})
+                engine=None if engine == "auto" else engine, output="touchstone" if touchstone else None)
+    res = self._call("simulate_em", **{k: v for k, v in args.items() if v is not None})
+    ts = res.pop("touchstone", None) if isinstance(res, dict) else None
+    if touchstone and isinstance(ts, dict) and ts.get("text"):
+        with open(touchstone, "w", encoding="utf-8") as f:
+            f.write(ts["text"])
+        res["touchstone"] = touchstone
+    return res
+
+
+def _write_svgs(res, svg):
+    """Write a result's plots: svg="w.svg" writes the first to w.svg and the next ones to w-2.svg, w-3.svg ..."""
+    pics = (res.pop("svgs", None) or []) if isinstance(res, dict) else []
+    one = res.pop("svg", None) if isinstance(res, dict) else None
+    if one and not pics:
+        pics = [one]
+    if svg and pics:
+        stem, ext = os.path.splitext(svg)
+        paths = []
+        for i, pic in enumerate(pics):
+            path = svg if i == 0 else f"{stem}-{i + 1}{ext or '.svg'}"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(pic)
+            paths.append(path)
+        res["svg"] = paths[0]
+        if len(paths) > 1:
+            res["svgs"] = paths
+    return res
+
+
+def _si_waveform(self, net: str, driver: str | None = None, receivers: list | None = None, models: dict | None = None, corner: str = "typ",
+                 freq_mhz: float | None = None, crosstalk: bool = True, aggressors: list | None = None, svg: str | None = None) -> dict:
+    """Reflections and crosstalk on a routed net in time (sim/si-wave.ts; Inspect > Signal Integrity, Waveform): the
+    net's tracks, vias and series parts as lossless lines from the real stackup, the driver and receivers as IBIS
+    models (models={"U1": {"ibis": "part.ibs", "component": "...", "model": "..."}, "*": {"vdd": 1.8, "ron": 30,
+    "rise_ns": 0.8}}; a footprint's Sim.Library .ibs field is used when it is in the project folder; otherwise
+    interface defaults), and every same-layer neighbour within 0.8 mm as an aggressor (Kb, Kf from a 2D field solve).
+    Returns {"ok", "summary", "net", "driver", "receivers": [{pin, delay_rise_ns, delay_fall_ns, overshoot_v, undershoot_v, ringback_margin_v, settle_ns,
+    monotonic}], "crosstalk", "findings": [{code, severity, message}], "notes"}; svg="w.svg" writes the waveform plot
+    (and w-2.svg the crosstalk).  Act on overshoot and ringback with a series resistor at the driver, on crosstalk
+    with more spacing or a ground track."""
+    args = dict(mode="waveform", net=net, driver=driver, receivers=receivers, models=models, corner=corner, freq_mhz=freq_mhz,
+                crosstalk=None if crosstalk else False, aggressors=aggressors, plot=None if svg else False)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
+
+
+def _eye(self, net: str | None = None, rate_gbps: float | None = None, diff: bool | None = None, touchstone: str | None = None, ffe: list | None = None,
+         ctle_db: float | None = None, dfe_taps: int | None = None, tx_ami: str | None = None, rx_ami: str | None = None, mask: str | None = None,
+         ber: float | None = None, bits: int | None = None, svg: str | None = None, **extra) -> dict:
+    """Channel compliance of a fast link (sim/si-channel.ts; Inspect > Signal Integrity, Eye / Channel): the routed
+    net (or pair, diff=True) as lossy lines from the stackup (or a measured channel, touchstone="ch.s4p" in the
+    project folder), a PRBS through it with Tx FFE taps, a CTLE (ctle_db) and DFE taps, or the settings of an
+    IBIS-AMI .ami file (tx_ami / rx_ami), and the eye at the BER (default 1e-12) against the interface's mask
+    (usb2, usb3, pcie3, ddr4 ...; mask=).  Returns {"ok", "eye": {height_mv, width_ui, height_at_ber_mv,
+    width_at_ber_ui}, "mask", "pass", "margin", "loss_db_nyquist", "equalisation", "findings", "notes"}; svg="eye.svg" writes the eye diagram."""
+    args = dict(mode="channel", net=net, rate_gbps=rate_gbps, diff=diff, touchstone=touchstone, ffe=ffe, ctle_db=ctle_db, dfe_taps=dfe_taps,
+                tx_ami=tx_ami, rx_ami=rx_ami, mask=mask, ber=ber, bits=bits, plot=None if svg else False, **extra)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
+
+
+def _ddr_timing(self, svg: str | None = None, **opts) -> dict:
+    """DDR timing of the memory bus (sim/si-ddr.ts; Inspect > Signal Integrity, DDR Timing): the byte lanes, strobes,
+    clock and address / command nets found by name, each net's flight time to the memory by the IBIS reference-load
+    method, and DQ to DQS skew, setup and hold (tDS / tDH, DDR4's TdIVW mask), address and command to clock (tIS /
+    tIH) and pair skew against the JEDEC budget of the speed grade (opts: family="ddr4", rate_mts=2400, controller="U1", memories=["U2"], ...).
+    Returns {"ok", "summary", "family", "rate_mts", "timing", "checks" (worst margin first), "nets", "findings"}."""
+    args = dict(mode="ddr", plot=None if svg else False, **opts)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
 
 
 def _si_check(self, nets: list | None = None, scope: str | None = None, rate_gbps: float | None = None, rates: dict | None = None,
@@ -6821,6 +6893,9 @@ def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambien
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
+    Board.si_waveform = _si_waveform
+    Board.eye = _eye
+    Board.ddr_timing = _ddr_timing
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
     Board.pdn_ac = _pdn_ac

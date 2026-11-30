@@ -58,6 +58,8 @@ export interface EmModel {
   /** spans meshed finely: x0, y0, x1, y1 and, for a feed beside a pour on a slant, the cell its narrowest gap needs */
   fine: ([number, number, number, number] | [number, number, number, number, number])[];
   lines: { x: number[]; y: number[] };
+  /** write a Touchstone file: a two-port model is solved a second time with the other port driven (S12, S22) */
+  touchstone?: boolean;
 }
 
 /** The feed as a cascade, port 1 to port 2, for the transmission-line solve (em-line.ts). */

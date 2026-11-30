@@ -15,6 +15,7 @@ import type { SiResult, SiFinding } from "../../sim/si-check";
 import type { IrResult } from "../../sim/ir-drop";
 import type { PdnResult } from "../../sim/pdn-ac";
 import type { ThermalResult } from "../../sim/thermal";
+import { channelPage, ddrPage, signalNets, waveformPage } from "./si-analysis";
 
 type Pt = [number, number];
 const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -193,9 +194,12 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
     void run();
   };
 
+  // the simulation pages: Waveform, Eye / Channel, DDR Timing (si-analysis.ts)
+  const wave = waveformPage(ctx), chan = channelPage(ctx), ddr = ddrPage(ctx);
+  let page = 0;
   openDialog({
-    title: "Signal Integrity", width: 1000, height: 760, noOk: true, noEnter: true, modeless: true,
-    extra: [{ label: "Backdrill Vias", fn: applyBackdrills }, { label: "Run", fn: () => { void run(); } }],
+    title: "Signal Integrity", width: 1060, height: 800, noOk: true, noEnter: true, modeless: true,
+    extra: [{ label: "Backdrill Vias", fn: applyBackdrills }, { label: "Run", fn: () => { void (page === 1 ? wave.run() : page === 2 ? chan.run() : page === 3 ? ddr.run() : run()); } }],
     cancel: () => { ov.si = null; requestRender(ctx); return true; },
     build(body, dlg) {
       const buttons = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button"));
@@ -208,7 +212,11 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
         note("Every track of the checked nets is walked over the copper of the layers above and below it, through the board's stackup: the reference plane should be on the next layer, solid for three dielectric heights either side, and not change net under the track. An antenna and its keep-out need no plane, so tracks there are not checked; a plane cut away on purpose under an RF feed makes the next plane down its reference. A line rate of 0 takes each net's rate from its interface (USB 2 0.48, USB 3 10, PCIe 16 Gb/s ...); a stub is kept under 300 mil per Gb/s. Fill the zones first."));
       const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
         box("Result", summary), box("Nets", netGrid.el), box("Findings", findGrid.el), box("Backdrill plan", drillGrid.el, drillNotes));
-      body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
+      const checks = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right);
+      const routed = signalNets(); wave.nets(routed); chan.nets(routed);
+      const nb = notebook([{ label: "Return Path and Stubs", build: (el) => el.append(checks) }, { label: "Waveform", build: (el) => el.append(wave.el) }, { label: "Eye / Channel", build: (el) => el.append(chan.el) }, { label: "DDR Timing", build: (el) => el.append(ddr.el) }],
+        { fill: true, onShow: (i) => { page = i; if (applyBtn) applyBtn.style.display = i === 0 ? "" : "none"; } });
+      body.append(nb.el);
       void run();
     },
   });

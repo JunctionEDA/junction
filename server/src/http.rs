@@ -54,6 +54,11 @@ pub(crate) fn allowed_file(name: &str) -> bool {
         return true;
     }
     let ext = base.rsplit('.').next().unwrap_or("");
+    // Touchstone S-parameter files (.s1p ... .s99p): a channel or a part's network, for the signal-integrity tools
+    let e = ext.to_ascii_lowercase();
+    if e.len() >= 3 && e.starts_with('s') && e.ends_with('p') && e[1..e.len() - 1].chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
     matches!(
         ext.to_ascii_lowercase().as_str(),
         "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_prl" | "kicad_sym" | "kicad_mod"
@@ -61,6 +66,8 @@ pub(crate) fn allowed_file(name: &str) -> bool {
             // SPICE / IBIS simulation model libraries (DIALOG_SIM_MODEL's "Browse Models" filter, and the
             // other names KiCad's demos include: amplifier-ac's 2n2222.model, Simulation_SPICE.sp)
             | "lib" | "sub" | "cir" | "mod" | "model" | "sp" | "spice" | "ibs"
+            // IBIS-AMI parameter files a model's [Algorithmic Model] names
+            | "ami"
             // XSPICE digital state files a model names (up-down-counter's state-3bit-count.in)
             | "in"
             // CvPcb footprint association (equivalence) files (DIALOG_CONFIG_EQUFILES)

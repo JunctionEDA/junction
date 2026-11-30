@@ -44,6 +44,7 @@ export function solveFeed(c: FeedCircuit, fmin: number, fmax: number, band: [num
   });
   const z0 = c.z0;
   const f: number[] = [], s11: number[] = [], s21: number[] = [], zre: number[] = [], zim: number[] = [];
+  const sp: NonNullable<EmResult["sparams"]> = { z0, ports: 2, s11: [], s21: [], s12: [], s22: [] };
   for (let i = 0; i < points; i++) {
     const fi = fmin + (fmax - fmin) * i / (points - 1); const w = 2 * Math.PI * fi;
     let T: M = [[1, 0], [0, 0], [0, 0], [1, 0]];
@@ -68,11 +69,16 @@ export function solveFeed(c: FeedCircuit, fmin: number, fmax: number, band: [num
     const den = add(add(A, div(B, zl)), add(mul(Cc, zl), D));
     const g = div(add(add(A, div(B, zl)), [-(mul(Cc, zl)[0] + D[0]), -(mul(Cc, zl)[1] + D[1])]), den);
     const t = div([2, 0], den); const zin = div(add(mul(A, zl), B), add(mul(Cc, zl), D));
+    // the rest of the two-port, for a Touchstone file: S12 = 2 (AD - BC) / den, S22 = (-A + B/Z0 - C Z0 + D) / den
+    const det = add(mul(A, D), mul([-1, 0], mul(B, Cc))); const s12 = div(mul([2, 0], det), den);
+    const s22 = div(add(add([-A[0], -A[1]], div(B, zl)), add([-(mul(Cc, zl)[0]), -(mul(Cc, zl)[1])], D)), den);
+    const q = (c: C): [number, number] => [Number(c[0].toPrecision(9)), Number(c[1].toPrecision(9))];
+    sp.s11.push(q(g)); sp.s21!.push(q(t)); sp.s12!.push(q(s12)); sp.s22!.push(q(s22));
     f.push(fi); s11.push(Math.round(20 * Math.log10(Math.max(Math.hypot(g[0], g[1]), 1e-12)) * 1000) / 1000);
     s21.push(Math.round(20 * Math.log10(Math.max(Math.hypot(t[0], t[1]), 1e-12)) * 1000) / 1000);
     zre.push(Math.round(zin[0] * 1000) / 1000); zim.push(Math.round(zin[1] * 1000) / 1000);
   }
-  return { result: { f, s11_db: s11, s21_db: s21, zin_re: zre, zin_im: zim, summary: summarise(f, s11, s21, zre, zim, band), info: { mode: "line", engine: "line" } }, sections };
+  return { result: { f, s11_db: s11, s21_db: s21, zin_re: zre, zin_im: zim, summary: summarise(f, s11, s21, zre, zim, band), info: { mode: "line", engine: "line" }, sparams: sp }, sections };
 }
 
 /** The same numbers the 3D runner reports (em/junction_em.py read_back). */

@@ -6,6 +6,7 @@ import type { FabContext } from "../fab";
 import { EmError, emModel, type EmOptions, type EmPlan } from "./em-model";
 import { emPlotSvg, emVerdict, type EmResult } from "./em-result";
 import { solveFeed } from "./em-line";
+import { writeTouchstone } from "./si-channel";
 
 export interface EmIO {
   /** POST a JSON body, answer the parsed reply (throw with the server's message on failure) */
@@ -33,9 +34,22 @@ export interface EmArgs {
   /** "auto" (default): a feed check (mode line) is solved as transmission lines at once, an antenna in 3D by openEMS;
    *  "openems" runs the 3D solve for a feed too (minutes); "line" never runs openEMS */
   engine?: "auto" | "line" | "openems";
+  /** "touchstone": also write the S-parameters as a Touchstone file (.s1p, or .s2p for a feed between two ports:
+   *  openEMS then drives the second port in a run of its own for S12 and S22) */
+  output?: "summary" | "touchstone";
 }
 
-const runs = new Map<string, { what: EmPlan["what"]; notes: string[]; title: string }>();
+/** The answer's S-parameters as a Touchstone file, when it has them. */
+export function emTouchstone(res: EmResult, title: string): { name: string; text: string } | null {
+  const sp = res.sparams; if (!sp || !sp.s11 || !sp.s11.length) return null;
+  const two = sp.ports === 2 && sp.s21 && sp.s12 && sp.s22;
+  const s = res.f.map((_, k) => (two ? [[sp.s11[k], sp.s12![k]], [sp.s21![k], sp.s22![k]]] : [[sp.s11[k]]]) as [number, number][][]);
+  const base = title.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "board";
+  const text = writeTouchstone({ ports: two ? 2 : 1, z0: sp.z0, f: res.f, s }, [`${title}`, `Junction simulate_em, engine ${(res.info && res.info.engine) || "openems"}, reference ${sp.z0} ohm`, two ? "S11 S21 S12 S22" : "S11"]);
+  return { name: `${base}.s${two ? 2 : 1}p`, text };
+}
+
+const runs = new Map<string, { what: EmPlan["what"]; notes: string[]; title: string; touchstone?: boolean }>();
 
 export function emOptions(a: EmArgs): EmOptions {
   const band = Array.isArray(a.band_ghz) && a.band_ghz.length === 2 && a.band_ghz[1] > a.band_ghz[0] ? [a.band_ghz[0] * 1e9, a.band_ghz[1] * 1e9] as [number, number] : undefined;
@@ -53,7 +67,7 @@ function table(res: EmResult): { ghz: number; s11_db: number; s21_db?: number; z
   return out;
 }
 
-function answer(job: string, st: any, io: EmIO): { result: any; svg?: string } {
+function answer(job: string, st: any, io: EmIO, wantTs = false): { result: any; svg?: string; touchstone?: { name: string; text: string } } {
   const res: EmResult = st.result; const kept = runs.get(job);
   const mode = (res.info && res.info.mode) || (kept ? kept.what.mode : "antenna");
   const v = emVerdict(res, mode, 50);
@@ -65,6 +79,7 @@ function answer(job: string, st: any, io: EmIO): { result: any; svg?: string } {
       sweep: table(res), notes: kept && kept.notes.length ? kept.notes : undefined,
       solver: "openEMS (FDTD, https://github.com/thliebig/openEMS), copper as perfect conductor, dielectric losses from the stackup's loss tangent." },
     svg: emPlotSvg(res, `${title}: ${mode === "antenna" ? "antenna match" : "feed"} (openEMS)`, io.text),
+    touchstone: wantTs || (kept && kept.touchstone) ? emTouchstone(res, title) || undefined : undefined,
   };
 }
 
@@ -74,11 +89,11 @@ function pending(job: string, st: any): { result: any } {
 }
 
 /** Follow one run until it ends or `waitS` runs out. */
-async function follow(io: EmIO, job: string, waitS: number): Promise<{ result: any; svg?: string }> {
+async function follow(io: EmIO, job: string, waitS: number, wantTs = false): Promise<{ result: any; svg?: string; touchstone?: { name: string; text: string } }> {
   const until = Date.now() + waitS * 1000; let st: any;
   for (;;) {
     st = await io.get(`/api/em/${job}`);
-    if (st.state === "done") return answer(job, st, io);
+    if (st.state === "done") return answer(job, st, io, wantTs);
     if (st.state === "failed") throw new EmError(`The simulation failed: ${st.error || "openEMS stopped"}.${st.log && st.log.length ? ` Its last words: ${st.log.slice(-2).join(" / ")}` : ""}`);
     if (st.state === "cancelled") return { result: { job, state: "cancelled" } };
     if (Date.now() >= until) return pending(job, st);
@@ -87,11 +102,12 @@ async function follow(io: EmIO, job: string, waitS: number): Promise<{ result: a
 }
 
 /** simulate_em: read the board out, run openEMS on it, and say what it found. */
-export async function simulateEm(ctx: FabContext, docId: string, a: EmArgs, io: EmIO): Promise<{ result: any; svg?: string }> {
+export async function simulateEm(ctx: FabContext, docId: string, a: EmArgs, io: EmIO): Promise<{ result: any; svg?: string; touchstone?: { name: string; text: string } }> {
+  const wantTs = a.output === "touchstone";
   const waitS = Math.max(0, Math.min(1500, a.wait_s == null ? 240 : Number(a.wait_s) || 0));
   if (a.job) {
     if (a.stop) { await io.del(`/api/em/${a.job}`); return { result: { job: a.job, stopping: true } }; }
-    return follow(io, a.job, waitS);
+    return follow(io, a.job, waitS, wantTs);
   }
   const plan = emModel(ctx, emOptions(a));
   if (a.model_only) {
@@ -103,15 +119,16 @@ export async function simulateEm(ctx: FabContext, docId: string, a: EmArgs, io: 
   if (plan.model.mode === "line" && engine !== "openems") {
     if (!plan.circuit) {
       if (engine === "line") throw new EmError("The feed could not be followed from the source pad to the second port track by track, so it cannot be solved as a line; engine \"openems\" solves it in 3D.");
-    } else return lineAnswer(plan, io);
+    } else { const la = lineAnswer(plan, io); return wantTs ? Object.assign(la, { touchstone: emTouchstone(la.res, plan.model.title) || undefined }) : la; }
   }
   if (plan.model.mode !== "line" && engine === "line") throw new EmError("An antenna radiates: only the 3D solve (openEMS) can say how well. Leave engine out, or pass \"openems\".");
   const avail = await io.get("/api/em").catch(() => ({ available: false }));
   if (!avail || !avail.available) throw new EmError("openEMS is not installed where this runs, so nothing can be simulated here. (model_only: true still shows what would be simulated.)");
+  if (wantTs) plan.model.touchstone = true;
   const started = await io.post(`/api/docs/${docId}/em`, { model: plan.model });
-  runs.set(started.job, { what: plan.what, notes: plan.notes, title: plan.model.title });
+  runs.set(started.job, { what: plan.what, notes: plan.notes, title: plan.model.title, touchstone: wantTs });
   if (runs.size > 50) runs.delete(runs.keys().next().value as string);
-  const out = await follow(io, started.job, waitS);
+  const out = await follow(io, started.job, waitS, wantTs);
   out.result = Object.assign({ simulated: plan.what }, out.result);
   if (out.result.state !== "done" && plan.notes.length) out.result.notes = plan.notes;
   return out;

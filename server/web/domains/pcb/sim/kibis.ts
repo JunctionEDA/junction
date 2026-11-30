@@ -13,21 +13,23 @@
 /** IBIS_CORNER: typ, min, max. */
 type Corner = 0 | 1 | 2;
 type TMM = [number, number, number];
-interface IvEntry { V: number; I: TMM }
+export interface IvEntry { V: number; I: TMM }
 interface Dvdt { dv: number; dt: number }
 interface VtEntry { t: number; V: TMM }
 /** IbisWaveform: the V-T table and its fixture (R_dut / L_dut / C_dut stay 0: readWaveform stores them over the
  *  fixture's own R / L / C). */
 export interface IbisWaveform { table: VtEntry[]; R_dut: number; L_dut: number; C_dut: number; R_fixture: number; L_fixture: number; C_fixture: number; V_fixture: number; V_fixture_min: number; V_fixture_max: number }
-interface IbisModelData {
+export interface IbisModelData {
   name: string; type: string;
   cComp: TMM; voltageRange: TMM;
   pulldown: IvEntry[]; pullup: IvEntry[]; gndClamp: IvEntry[]; powerClamp: IvEntry[];
   rampR: [Dvdt, Dvdt, Dvdt]; rampF: [Dvdt, Dvdt, Dvdt];
   rising: IbisWaveform[]; falling: IbisWaveform[];
+  /** the [Model]'s other subparameters (Vinh, Vinl, Vmeas, Rref, Vref, Cref …) by lower-case name, typ value */
+  params?: Record<string, number>;
 }
-interface IbisPinData { number: string; signal: string; model: string; R: number; L: number; C: number }
-interface IbisComponentData { name: string; pins: IbisPinData[]; R: TMM; L: TMM; C: TMM }
+export interface IbisPinData { number: string; signal: string; model: string; R: number; L: number; C: number }
+export interface IbisComponentData { name: string; pins: IbisPinData[]; R: TMM; L: TMM; C: TMM }
 export interface KibisFile { components: IbisComponentData[]; models: IbisModelData[]; selectors: Map<string, string[]> }
 
 const NA = NaN;
@@ -90,6 +92,7 @@ export function parseKibis(text: string): KibisFile {
       const k = key(t[0]);
       if (k === "model_type") model.type = key(t.slice(1).join(" "));
       else if (k === "c_comp") model.cComp = tmm(t.slice(1));
+      else if (t.length >= 2) { const v = num(t[1].replace(/^=/, "") || t[2]); if (!Number.isNaN(v)) (model.params || (model.params = {}))[k] = v; }
     } else if (model && (section === "pulldown" || section === "pullup" || section === "gnd_clamp" || section === "power_clamp")) {
       const e = { V: num(t[0]), I: tmm(t.slice(1)) };
       if (Number.isNaN(e.V)) continue;

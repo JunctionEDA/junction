@@ -57,7 +57,10 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
     files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name and not f.endswith(".jdrw") else 1, f))
-    p = Project(LocalEngine(files, name=name, libs=libs, server=server, token=token))
+    # signal integrity models beside the project (IBIS .ibs, IBIS-AMI .ami, Touchstone .sNp), there or one folder down
+    models = sorted(f for pat in ("*.ibs", "*.ami", "*.s[0-9]p", "*.s[0-9][0-9]p", "*/*.ibs", "*/*.ami", "*/*.s[0-9]p")
+                    for f in _glob.glob(_os.path.join(folder, pat)) if _os.path.getsize(f) < 20_000_000)
+    p = Project(LocalEngine(files + models, name=name, libs=libs, server=server, token=token))
     p.folder = folder
     return p
 

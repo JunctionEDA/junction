@@ -9,7 +9,10 @@ export interface EmSummary {
   accepted_centre: number; farfield?: { at_hz: number; directivity_dbi: number | null; radiation_efficiency: number | null; gain_dbi: number | null; total_efficiency: number | null };
   farfield_note?: string; farfield_error?: string;
 }
-export interface EmResult { f: number[]; s11_db: number[]; s21_db?: number[]; zin_re: number[]; zin_im: number[]; summary: EmSummary; info: any; pattern?: any }
+export interface EmResult { f: number[]; s11_db: number[]; s21_db?: number[]; zin_re: number[]; zin_im: number[]; summary: EmSummary; info: any; pattern?: any;
+  /** the complex S-parameters (real, imaginary) against the reference z0, for a Touchstone file: S11 always, the rest
+   *  of a two-port when both ports were excited (the line solve; openEMS with every port driven in turn) */
+  sparams?: { z0: number; ports: 1 | 2; s11: [number, number][]; s21?: [number, number][]; s12?: [number, number][]; s22?: [number, number][] } }
 
 const ghz = (hz: number): string => `${(hz / 1e9).toFixed(3)} GHz`;
 const E24 = [1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1];

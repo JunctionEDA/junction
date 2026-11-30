@@ -12,7 +12,12 @@ import { bare, edgeLines, isGround, netCopper } from "./integrity-base";
 import { pdnAc, pdnBrief, pdnPlotSvg } from "./pdn-ac";
 import { thermalModel, thermalMapSvg, thermalSummary, ThermalError, type ThermalOptions, type ThermalResult } from "./thermal";
 
-export { SiError, IrError, ThermalError };
+
+import { siWaveform, waveSummary, wavePlotSvg, xtalkPlotSvg, TopologyError, type PinSpec, type WaveOptions } from "./si-wave";
+import { siChannel, channelSummary, eyePlotSvg, type ChannelOptions } from "./si-channel";
+import { ddrTiming, ddrSummary, type DdrOptions } from "./si-ddr";
+
+export { SiError, IrError, ThermalError, TopologyError };
 const num = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
 
 const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.setup === "string" ? ((boardHeader(ctx.setup).setup as Node | null) || null) : (ctx.setup || null), ctx.variant);
@@ -32,8 +37,99 @@ export function siArgs(a: any): SiOptions {
   return o;
 }
 
-/** check_signal_integrity: the reference plane under the fast nets, their return vias, via stubs and a backdrill plan. */
-export function checkSignalIntegrity(ctx: FabContext, a: any): { result: any } {
+// ---------------------------------------------------------------- waveform, channel and DDR (si-wave, si-channel, si-ddr)
+
+/** The project's model files the arguments name (an IBIS .ibs, an .ami, a Touchstone .sNp), by any spelling of the path. */
+function fileText(files: Record<string, string> | undefined, name: unknown): { name: string; text: string } | null {
+  if (typeof name !== "string" || !name || !files) return null;
+  const norm = (x: string) => x.replace(/\\/g, "/").replace(/^\$\{KIPRJMOD\}\//, "").replace(/^\.\//, "").toLowerCase();
+  const want = norm(name); const base = want.split("/").pop();
+  for (const [k, v] of Object.entries(files)) { const n = norm(k); if (n === want || n.endsWith("/" + want) || n.split("/").pop() === base) return { name: k, text: v }; }
+  return null;
+}
+
+/** Pin models from the arguments ({"U1": {ibis: "part.ibs", component, model}, "*": {vdd: 1.8}}) and from the
+ *  footprints' simulation fields (Sim.Library naming an .ibs file, Sim.Name its component, Sim.Ibis.Model). */
+export function pinModels(m: BoardModel, a: any, files?: Record<string, string>): { models: Record<string, PinSpec>; notes: string[] } {
+  const out: Record<string, PinSpec> = {}; const notes: string[] = [];
+  const given = a && a.models && typeof a.models === "object" ? a.models : {};
+  for (const [k, v] of Object.entries<any>(given)) {
+    const spec: PinSpec = {};
+    for (const f of ["vdd", "ron", "rise_ns", "c_pf", "vih", "vil", "odt", "odt_to"] as const) if (typeof v[f] === "number") (spec as any)[f] = v[f];
+    if (v.corner) spec.corner = v.corner;
+    if (v.ibis) {
+      const file = typeof v.ibis === "string" ? v.ibis : v.ibis.file; const ft = fileText(files, file);
+      if (!ft) throw new TopologyError(`The IBIS file ${file} is not in the project: upload it first.`);
+      spec.ibis = { text: ft.text, file: ft.name, component: v.component || (v.ibis && v.ibis.component), model: v.model || (v.ibis && v.ibis.model), pin: v.pin || (v.ibis && v.ibis.pin) };
+    }
+    out[k] = spec;
+  }
+  for (const f of m.footprints) {
+    if (out[f.ref]) continue; const lib = f.props.get("Sim.Library") || ""; if (!/\.ibs$/i.test(lib)) continue;
+    const ft = fileText(files, lib); if (!ft) { notes.push(`${f.ref}'s IBIS file ${lib} is not in the project, so it is simulated without it.`); continue; }
+    out[f.ref] = { ibis: { text: ft.text, file: ft.name, component: f.props.get("Sim.Name") || undefined, model: f.props.get("Sim.Ibis.Model") || undefined } };
+  }
+  return { models: out, notes };
+}
+
+function waveArgs(a: any, models: Record<string, PinSpec>): WaveOptions {
+  if (typeof a.net !== "string" || !a.net) throw new TopologyError("Name the net to simulate (net: \"SPI_CLK\").");
+  return { net: a.net, driver: typeof a.driver === "string" ? a.driver : undefined, receivers: Array.isArray(a.receivers) ? a.receivers.map(String) : undefined, models,
+    freq: num(a.freq_mhz) ? num(a.freq_mhz)! * 1e6 : undefined, duration: num(a.duration_ns) ? num(a.duration_ns)! * 1e-9 : undefined,
+    crosstalk: a.crosstalk !== false, aggressors: Array.isArray(a.aggressors) ? a.aggressors.map(String) : undefined, max_aggressors: num(a.max_aggressors), corner: a.corner };
+}
+
+export function channelArgs(a: any, models: Record<string, PinSpec>, files?: Record<string, string>): ChannelOptions {
+  const o: ChannelOptions = { net: typeof a.net === "string" ? a.net : "", driver: a.driver, receiver: a.receiver || (Array.isArray(a.receivers) ? a.receivers[0] : undefined), models, corner: a.corner };
+  for (const k of ["rate_gbps", "dfe_taps", "dfe_limit", "prbs", "bits", "rj_ps", "dj_ui", "noise_mv", "ber"] as const) if (num(a[k]) !== undefined) (o as any)[k] = a[k];
+  if (Array.isArray(a.ffe) || a.ffe === "auto") o.ffe = a.ffe; if (typeof a.ctle_db === "number" || a.ctle_db === "auto") o.ctle_db = a.ctle_db;
+  if (a.mask) o.mask = a.mask; if (typeof a.diff === "boolean") o.diff = a.diff;
+  for (const k of ["tx_ami", "rx_ami"] as const) if (a[k]) { const ft = fileText(files, a[k]); if (!ft) throw new TopologyError(`The AMI file ${a[k]} is not in the project: upload it first.`); o[k] = ft.text; }
+  if (a.touchstone) { const ft = fileText(files, a.touchstone); if (!ft) throw new TopologyError(`The Touchstone file ${a.touchstone} is not in the project: upload it, or make one with simulate_em output "touchstone".`); o.touchstone = { text: ft.text, name: ft.name, ports: Array.isArray(a.ports) ? a.ports : undefined }; }
+  if (!o.net && !o.touchstone) throw new TopologyError("Name the net (or the pair's positive net) to analyse, or pass a Touchstone file.");
+  if (!o.net) o.net = o.touchstone!.name;
+  return o;
+}
+
+function ddrArgs(a: any, models: Record<string, PinSpec>): DdrOptions {
+  const o: DdrOptions = { models };
+  if (a.family) o.family = a.family; if (num(a.rate_mts)) o.rate_mts = a.rate_mts; if (typeof a.controller === "string") o.controller = a.controller; if (Array.isArray(a.memories)) o.memories = a.memories.map(String);
+  for (const k of ["dq_dqs_ps", "addr_ck_ps", "pair_ps", "t_ds_ps", "t_dh_ps", "t_is_ps", "t_ih_ps", "controller_skew_ps"] as const) if (num(a[k]) !== undefined) (o as any)[k] = a[k];
+  if (a.simulate === false) o.simulate = false;
+  return o;
+}
+
+/** check_signal_integrity modes "waveform", "channel" and "ddr". */
+function siAnalysis(m: BoardModel, a: any): { result: any; svg?: string; svgs?: string[] } {
+  const files: Record<string, string> | undefined = a.__files; const pm = pinModels(m, a, files);
+  const width = typeof a.width_px === "number" ? a.width_px : undefined;
+  if (a.mode === "waveform") {
+    const r = siWaveform(m, waveArgs(a, pm.models));
+    const svgs = a.plot === false ? [] : [wavePlotSvg(r.waves, { width, title: `${r.net}: reflections` })].concat(r.xtalk_wave ? [xtalkPlotSvg(r.xtalk_wave, { width })] : []);
+    return { result: { ok: r.ok, summary: waveSummary(r), net: r.net, nets: r.nets.length > 1 ? r.nets : undefined, driver: r.driver, receivers: r.receivers, crosstalk: r.crosstalk.length ? r.crosstalk : undefined,
+      findings: r.findings, stubs: r.stubs.length ? r.stubs : undefined, line_sections: r.lines.length, impedance_ohm: r.lines.length ? [Math.min(...r.lines.map((l) => l.z0)), Math.max(...r.lines.map((l) => l.z0))] : undefined,
+      time_step_ps: r.dt_ps, notes: pm.notes.concat(r.notes), plot: svgs.length ? `volts against ns at the driver (dashed) and every receiver, with VIH / VIL${svgs.length > 1 ? "; then the crosstalk at the receiver" : ""}` : undefined }, svgs: svgs.length ? svgs : undefined };
+  }
+  if (a.mode === "channel") {
+    const r = siChannel(m, channelArgs(a, pm.models, files));
+    const svg = a.plot === false ? undefined : eyePlotSvg(r, { width });
+    const { density, pulse, insertion, ...rest } = r; void density;
+    return { result: Object.assign({ ok: r.pass, summary: channelSummary(r) }, rest, { notes: pm.notes.concat(r.notes),
+      pulse: { cursor_ps: pulse.cursor_ps, main_mv: pulse.main_mv, isi_mv: pulse.isi_mv }, insertion_db: insertion.f_ghz.filter((_, i) => i % 20 === 0).map((f, i) => ({ ghz: f, db: insertion.db[i * 20] })),
+      plot: svg ? "the eye at the receiver's latch (density) with the mask" : undefined }), svg };
+  }
+  const r = ddrTiming(m, ddrArgs(a, pm.models));
+  const max = typeof a.max_findings === "number" ? a.max_findings : 40;
+  return { result: { ok: r.ok, summary: ddrSummary(r), family: r.family, rate_mts: r.rate_mts, ui_ps: r.ui_ps, tck_ps: r.tck_ps, controller: r.controller, memories: r.memories, timing: r.timing,
+    checks: r.checks.sort((p, q) => p.margin_ps - q.margin_ps).slice(0, 60), findings: r.findings.slice(0, max),
+    nets: r.nets.map((n) => ({ net: n.net, group: n.group, lane: n.lane, flight_ns: n.to.map((t) => `${t.memory} ${t.flight_ns ?? t.route_ns}`).join(", "), route_mm: n.to.map((t) => t.route_mm), quality_ok: n.quality ? n.quality.ok : undefined })),
+    notes: pm.notes.concat(r.notes) } };
+}
+
+/** check_signal_integrity: the reference plane under the fast nets, their return vias, via stubs and a backdrill plan;
+ *  mode "waveform" (reflections and crosstalk on one net), "channel" (the eye) or "ddr" (memory timing). */
+export function checkSignalIntegrity(ctx: FabContext, a: any): { result: any; svg?: string; svgs?: string[] } {
+  if (a && (a.mode === "waveform" || a.mode === "channel" || a.mode === "ddr")) return siAnalysis(modelOf(ctx), a);
   const r = siCheckModel(modelOf(ctx), siArgs(a || {}));
   const findings = r.findings.slice().sort((p, q) => LEVEL[p.level] - LEVEL[q.level]);
   const max = typeof a.max_findings === "number" ? Math.max(1, a.max_findings) : 60;

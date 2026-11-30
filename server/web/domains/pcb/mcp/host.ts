@@ -35,7 +35,7 @@ import { planFixes } from "./fixes";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, optimizeRuns, smokeOf } from "./simulate-advanced";
 import { simulateEm, EmError } from "../sim/em-run";
-import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError } from "../sim/integrity-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError, TopologyError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
 import * as SP from "../sim/spice-netlist";
 import * as SM from "../dialogs/sim-model-logic";
@@ -595,6 +595,19 @@ async function simulateEmTool(req: Request): Promise<Reply> {
     };
     try {
       const out = await simulateEm({ doc, setup: sess.file, projectName: p.name } as any, sess.entry.docId, Object.assign({ wait_s: 120 }, a), io);
+      if (out.touchstone) {
+        // the Touchstone file: kept in the project (check_signal_integrity mode channel reads it by name) and as a download
+        const ts = out.touchstone; let kept: string | undefined;
+        if (req.canWrite && p.role === "editor") {
+          const have = p.docs.find((d) => d.path === ts.name);
+          try {
+            if (have) { await writeTextDocument(conn, have.docId, ts.text, "Touchstone"); kept = have.path; }
+            else { const made = await post(`/api/projects/${p.projectId}/docs`, { path: ts.name }); if (made && made.docId) { const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: ts.text }); if (r.ok) { p.docs.push({ docId: made.docId, path: made.path || ts.name, docType: made.docType || "other" } as DocEntry); kept = made.path || ts.name; } } }
+          } catch { kept = undefined; }
+        }
+        const link = await storeExport(p, ts.name, ts.text, a.__site);
+        out.result.touchstone = { file: ts.name, in_project: kept, download: link.download, note: kept ? `check_signal_integrity mode "channel" with touchstone: "${kept}" builds the eye through it.` : "Give the person the download link." };
+      }
       return out.svg ? { result: Object.assign({ document: sess.entry.path }, out.result), svg: out.svg } : { result: Object.assign({ document: sess.entry.path }, out.result) };
     } catch (e) { if (e instanceof EmError) throw new ToolError(e.message); throw e; }
   });
@@ -603,14 +616,20 @@ async function simulateEmTool(req: Request): Promise<Reply> {
 /** check_signal_integrity and simulate_power: sim/integrity-run.ts on the board as it stands (fills included). */
 function integrityTool(which: "si" | "pi") {
   return async (req: Request): Promise<Reply> => {
-    needProject(req); const a = Object.assign({}, req.args || {}); delete a.project; delete a.document;
+    const p = needProject(req); const a = Object.assign({}, req.args || {}); delete a.project; delete a.document;
     return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc) => {
       if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
       try {
-        const out: { result: any; svg?: string } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
+        if (which === "si" && ["waveform", "channel", "ddr"].includes(a.mode)) {
+          // the project's IBIS, AMI and Touchstone files, for the pin models and the channel (read by name)
+          const files: Record<string, string> = {}; let bytes = 0;
+          for (const d of p.docs.filter((x: DocEntry) => /\.(ibs|ami|s\d+p)$/i.test(x.path)).slice(0, 24)) { try { const t = await readTextDocument(conn, d.docId); if (t !== null && (bytes += t.length) < 2e7) files[d.path] = t; } catch { /* left out */ } }
+          a.__files = files;
+        }
+        const out: { result: any; svg?: string; svgs?: string[] } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
         const result = Object.assign({ document: sess.entry.path }, out.result);
-        return out.svg ? { result, svg: out.svg } : { result };
-      } catch (e) { if (e instanceof SiError || e instanceof IrError || e instanceof ThermalError) throw new ToolError(e.message); throw e; }
+        return out.svgs && out.svgs.length ? { result, svgs: out.svgs } : out.svg ? { result, svg: out.svg } : { result };
+      } catch (e) { if (e instanceof SiError || e instanceof IrError || e instanceof ThermalError || e instanceof TopologyError) throw new ToolError(e.message); throw e; }
     });
   };
 }

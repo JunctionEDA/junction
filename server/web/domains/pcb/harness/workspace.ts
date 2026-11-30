@@ -21,7 +21,7 @@ import { renderPicture } from "../mcp/picture";
 import * as library from "../ai/library";
 import { buildProposal, writeRules, type EditLine } from "../ai/proposals";
 import { simulateEm, type EmIO } from "../sim/em-run";
-import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError } from "../sim/integrity-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError, TopologyError } from "../sim/integrity-run";
 import { collect as bomCollect } from "../parts/bom";
 import { bomChecks } from "../parts/bom-checks";
 import { drawingsTool } from "../mcp/drawings";
@@ -66,7 +66,9 @@ export class Workspace {
       if (docType === "kicad_pro") { this.pro = d.text; this.proPath = d.path; continue; }
       if (/\.kicad_dru$/i.test(d.path)) { this.dru = d.text; continue; }   // the custom rules: the DRC, rule sets and the Constraint Manager read them
       if (/\.jdrw$/i.test(d.path)) { this.drawings.push({ docId: d.docId || `local-d${++n}`, path: d.path, docType: "drawing", text: d.text, doc: null, dirty: false }); continue; }
-      if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text }); continue; }
+      if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text });
+        else if (/\.(ibs|ami|s\d+p)$/i.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "si_model", text: d.text });
+        continue; }
       this.docs.push({ docId: d.docId || `local-${++n}`, path: d.path, docType, text: d.text, kdoc: null, changes: new Map(), basis: {}, lines: [], dirty: false });
     }
     // the tool modules fetch site-relative addresses: the project's own documents are answered from here
@@ -196,14 +198,19 @@ export class Workspace {
       case "simulate_em": {
         const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board.");
         const ed = this.open(b); const io = this.emIO();
-        try { return (await simulateEm({ doc: ed.kdoc, setup: this.textOf(b), projectName: this.name } as any, b.docId, rest(), io)).result; }
+        try { const o = await simulateEm({ doc: ed.kdoc, setup: this.textOf(b), projectName: this.name } as any, b.docId, rest(), io); return o.touchstone ? Object.assign({}, o.result, { touchstone: o.touchstone }) : o.result; }
         catch (e) { throw e instanceof ToolError ? e : new ToolError(e instanceof Error ? e.message : String(e)); }
       }
       case "check_signal_integrity": case "simulate_power": {
         const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board.");
         const ed = this.open(b); const ctx = { doc: ed.kdoc, setup: this.textOf(b) } as any;
-        try { const out: { result: any; svg?: string } = tool === "check_signal_integrity" ? checkSignalIntegrity(ctx, rest()) : simulatePower(ctx, rest()); return Object.assign({ document: b.path }, out.result, out.svg ? { svg: out.svg } : {}); }
-        catch (e) { throw e instanceof SiError || e instanceof IrError || e instanceof ThermalError ? new ToolError(e.message) : e; }
+        try {
+          const a: any = rest();
+          if (tool === "check_signal_integrity" && ["waveform", "channel", "ddr"].includes(a.mode)) a.__files = Object.fromEntries(this.extras.filter((x) => x.docType === "si_model").map((x) => [x.path, x.text]));
+          const out: { result: any; svg?: string; svgs?: string[] } = tool === "check_signal_integrity" ? checkSignalIntegrity(ctx, a) : simulatePower(ctx, a);
+          return Object.assign({ document: b.path }, out.result, out.svg ? { svg: out.svg } : {}, out.svgs ? { svgs: out.svgs } : {});
+        }
+        catch (e) { throw e instanceof SiError || e instanceof IrError || e instanceof ThermalError || e instanceof TopologyError ? new ToolError(e.message) : e; }
       }
       case "bom_checks": {
         // the BOM checks that need no vendor (no part chosen, no value, one part on different lines, one value as several parts)

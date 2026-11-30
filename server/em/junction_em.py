@@ -360,6 +360,11 @@ def read_back(model: dict, work: str, ports, nf2ff, info: dict) -> dict:
         with np.errstate(divide="ignore", invalid="ignore"):
             s21 = (p2.uf_ref / driven.uf_inc)[keep]
         out["s21_db"] = [round(float(v), 3) if np.isfinite(v) else -120.0 for v in 20 * np.log10(np.maximum(np.abs(np.nan_to_num(s21)), 1e-12))]
+    # the complex S-parameters, for a Touchstone file (main() adds S12 and S22 when the second port is driven too)
+    cx = lambda a: [[float(np.real(v)), float(np.imag(v))] if np.isfinite(v) else [0.0, 0.0] for v in a]   # noqa: E731
+    out["sparams"] = {"z0": float(model.get("z0", 50)), "ports": 1, "s11": cx(s11)}
+    if others:
+        out["sparams"]["s21"] = cx(np.nan_to_num(s21))
 
     band = model.get("band") or [fmin + (fmax - fmin) * 0.4, fmin + (fmax - fmin) * 0.6]
     inb = (f >= band[0]) & (f <= band[1])
@@ -447,6 +452,27 @@ def main() -> None:
     FDTD.Run(work, cleanup=True, verbose=1, numThreads=threads)
     say("phase", "ports")
     out = read_back(model, work, ports, nf2ff, info)
+    if model.get("touchstone") and len(model.get("ports") or []) >= 2 and "s21" in out.get("sparams", {}):
+        # a two-port Touchstone file needs S12 and S22: the same model again with the other port driven
+        say("phase", "solve port 2")
+        m2 = dict(model, farfield=False)
+        m2["ports"] = [dict(p, excite=not p.get("excite")) for p in model["ports"]]
+        w2 = os.path.join(work, "port2")
+        os.makedirs(w2, exist_ok=True)
+        F2, _c2, ports2, _n2, _i2 = build(m2, w2)
+        F2.Run(w2, cleanup=True, verbose=1, numThreads=threads)
+        import numpy as np
+        n = int(model.get("points") or 401)
+        f = np.linspace(float(model["fmin"]), float(model["fmax"]), n)
+        for _, pt in ports2:
+            pt.CalcPort(w2, f, ref_impedance=float(model.get("z0", 50)))
+        d2 = next(pt for p, pt in ports2 if p.get("excite"))
+        o2 = next(pt for p, pt in ports2 if not p.get("excite"))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s22, s12 = d2.uf_ref / d2.uf_inc, o2.uf_ref / d2.uf_inc
+        keep = np.isin(f, np.array(out["f"]))
+        cx = lambda a: [[float(np.real(v)), float(np.imag(v))] if np.isfinite(v) else [0.0, 0.0] for v in a]   # noqa: E731
+        out["sparams"].update({"ports": 2, "s22": cx(s22[keep]), "s12": cx(s12[keep])})
     out["info"]["seconds"] = round(time.time() - t0, 1)
     with open(os.path.join(work, "result.json"), "w", encoding="utf-8") as fh:
         json.dump(finite(out), fh, allow_nan=False)
