@@ -132,9 +132,12 @@ export function geomTouchesRect(g: Geom, x0: number, y0: number, x1: number, y1:
  * reach into it?  A zone counts by its outline only, as in ZONE::HitTest — a box inside a pour does not take
  * the pour — and a diagonal track by its copper, not by the rectangle around it.
  */
+/** eeschema's show_hidden_fields as last drawn: a hidden net label can be picked only while it shows */
+export const hitPrefs = { hiddenLabels: true };
+
 export function itemTouchesRect(it: Pick<Item, "geom">, x0: number, y0: number, x1: number, y1: number, hidden?: Set<string> | null): boolean {
   for (const g of it.geom || []) {
-    if (g.zoneFill || g.padText || g.padNum || g.noBox) continue;
+    if (g.zoneFill || g.padText || g.padNum || g.noBox || (g.hiddenLabel && !hitPrefs.hiddenLabels)) continue;
     if (hidden && g.layer && hidden.has(g.layer)) continue;
     if (geomTouchesRect(g, x0, y0, x1, y1)) return true;
   }
@@ -169,6 +172,7 @@ export function hitTestDetail(doc: Doc, x: number, y: number, slopMm?: number, o
     const grow = (b: Box | null, gb: Box): Box => { if (!b) return gb.slice(); if (gb[0] < b[0]) b[0] = gb[0]; if (gb[1] < b[1]) b[1] = gb[1]; if (gb[2] > b[2]) b[2] = gb[2]; if (gb[3] > b[3]) b[3] = gb[3]; return b; };
     for (const g of it.geom) {
       if (hidden && g.layer && hidden.has(g.layer)) continue;
+      if (g.hiddenLabel && !hitPrefs.hiddenLabels) continue;
       const gb = geomBox(g); if (!gb) continue;
       vis = grow(vis, gb);
       if (g.padText || g.padNum || g.noBox) continue;                       // pad numbers / net names are labels, not selectable geometry

@@ -19,6 +19,7 @@ import { defaultSpokeAngle } from "../../canvas/pad-model";
 /** PADSTACK::DefaultThermalSpokeAngleForShape of a pad node (canvas/pad-model.ts). */
 const spokeDefault = (p: SNode): number => { const o = p.find((c): c is SNode => Array.isArray(c) && c[0] === "options"); const a = o && o.find((c): c is SNode => Array.isArray(c) && c[0] === "anchor"); return defaultSpokeAngle(String(p[3] ?? ""), a ? String(a[1] ?? "") : ""); };
 import * as VM from "../../canvas/variant-model";
+import * as HLB from "../../canvas/hidden-labels";
 import { currentInstance, netMap, suffixRefEditing } from "../schnets";
 import { fieldValidationError, unescapeString, readEndingState, writeEndingState } from "../../dialogs/sch-items-logic";
 import { chooseFootprint, noFileBrowsing, openDatasheet } from "../../dialogs/browse-cells";
@@ -324,6 +325,8 @@ function schTextProps(it: KItem): PropDef[] {
   out.push({ group: BASIC, name: "Orientation", type: "enum", choices: ORIENT4, get: (x) => String(h.deg360(K().atOf(x.node)[2])), set: (n, v) => { const [x, y] = K().atOf(n); K().setAt(n, x, y, +(v as string)); } });
   out.push({ group: T, name: "Text Size", type: "length", get: (x) => h.textSize(x.node), set: (n, v) => { if (!((v as number) > 0)) return false; h.setTextSize(n, v as number); } });
   if (!directive) out.push(fontFlag(T, "Bold", "bold"), fontFlag(T, "Italic", "italic"));
+  // EDA_TEXT_DESC "Visible" (not masked for SCH_LABEL_BASE): off is a hidden net label, (hide yes) in its effects (canvas/hidden-labels.ts)
+  if (HLB.canHide(k)) out.push({ group: T, name: "Visible", type: "bool", get: (x) => !HLB.isLabelHidden(x.node), set: (n, v) => { HLB.setLabelHidden(n, !v); } });
   if (k === "text") out.push(...justifyProps(T));
   return out;
 }

@@ -3022,7 +3022,8 @@
       } else if (it.kind === "no_connect") {
         const [ax, ay] = atOf(it.node);
         d = Math.max(0, Math.max(Math.abs(ax - x), Math.abs(ay - y)) - NO_CONNECT_HALF);
-      } else if (TEXT_KINDS.has(it.kind)) {
+      } else if (TEXT_KINDS.has(it.kind) && !K.hitPrefs.hiddenLabels && it.geom.length && it.geom.every((g) => g.hiddenLabel)) continue;
+      else if (TEXT_KINDS.has(it.kind)) {
         const b = textBox(it);
         d = Math.max(b[0] - x, x - b[2], b[1] - y, y - b[3], 0);
       } else continue;

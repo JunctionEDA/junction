@@ -9,6 +9,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as VM from "../canvas/variant-model";
+import * as HLB from "../canvas/hidden-labels";
 import * as PP from "../canvas/pin-planning";
 import { moveDrawOrder, pruneRanks, ranksFromProject, type DrawOrderMove } from "../canvas/draw-order";
 import { globalizeLabels } from "./labels";
@@ -506,8 +507,25 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             if (!["input", "output", "bidirectional", "tri_state", "passive"].includes(e.shape)) throw new ToolError("shape is input, output, bidirectional, tri_state or passive");
             const sh = node.find((c: any) => Array.isArray(c) && c[0] === "shape"); if (sh) sh[1] = e.shape;
           }
+          if (e.hidden === true) HLB.setLabelHidden(node, true);   // ours: a hidden net label (canvas/hidden-labels.ts)
           const c = added(doc, node); changes.push(c);
-          lines.push({ kind: "add", text: `Add ${kind.replace("_", " ")} "${e.text}" at (${fmt(e.x)}, ${fmt(e.y)})`, ids: [c.id] });
+          lines.push({ kind: "add", text: `Add ${e.hidden === true ? "hidden " : ""}${kind.replace("_", " ")} "${e.text}" at (${fmt(e.x)}, ${fmt(e.y)})`, ids: [c.id] });
+          break;
+        }
+        case "hide_labels": {
+          // ours (forum request "hidden net labels"): labels that name their net without being drawn, (hide yes) in their
+          // effects as KiCad stores invisible text; by id, or every label with one of the names; hidden: false shows them again
+          schOnly(e.op); const hide = e.hidden !== false;
+          const ids = Array.isArray(e.ids) ? e.ids.map(String) : typeof e.id === "string" ? [e.id] : [];
+          const names = new Set((Array.isArray(e.names) ? e.names : typeof e.name === "string" ? [e.name] : []).map((s: unknown) => String(s)));
+          if (!ids.length && !names.size) throw new ToolError("give ids (label ids) or names (net label texts)");
+          const hit: any[] = [];
+          for (const id of ids) { const it = doc.items.get(id); if (!it) throw new ToolError(`no item with id ${id} on the open document`); if (!HLB.canHide(it.kind)) throw new ToolError(`${id} is a ${it.kind}, not a label, global label or hierarchical label`); hit.push(it); }
+          if (names.size) for (const it of doc.items.values()) if (HLB.canHide(it.kind) && names.has(String(it.node[1])) && !hit.includes(it)) hit.push(it);
+          if (!hit.length) throw new ToolError(`no label named ${Array.from(names).join(", ")} on this sheet`);
+          const todo = hit.filter((it) => HLB.isLabelHidden(it.node) !== hide);
+          for (const it of todo) { touch(it, e.op); const n = K().cloneNode(it.node); HLB.setLabelHidden(n, hide); changes.push(modified(doc, it, n)); }
+          lines.push({ kind: "modify", text: `${hide ? "Hide" : "Show"} ${todo.length} net label${todo.length === 1 ? "" : "s"}${todo.length < hit.length ? ` (${hit.length - todo.length} already ${hide ? "hidden" : "shown"})` : ""}: ${Array.from(new Set(hit.map((it) => String(it.node[1])))).slice(0, 12).join(", ")}`, ids: todo.map((it) => it.id) });
           break;
         }
         case "globalize_labels": {

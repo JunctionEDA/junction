@@ -3215,6 +3215,16 @@ void SCH_PAINTER::draw( const SCH_GLOBALLABEL* aLabel, int aLayer, bool aDimmed 
 
     // Skip the flag shape when transparent, but still delegate to the SCH_TEXT draw so it can
     // clear any stale hover URL on the now-hidden label.
+    // A hidden net label (effects hide): the flag is drawn like its text, in LAYER_HIDDEN under
+    // show_hidden_fields and not at all otherwise (draw( SCH_TEXT ) does the same for the text)
+    if( !( aLabel->IsVisible() || aLabel->IsForceVisible() ) )
+    {
+        if( eeconfig()->m_Appearance.show_hidden_fields )
+            color = getRenderColor( aLabel, LAYER_HIDDEN, drawingShadows );
+        else
+            return;
+    }
+
     bool transparentColor = !drawingShadows && color.a <= 0.0;
 
     if( !transparentColor )
@@ -3324,6 +3334,16 @@ void SCH_PAINTER::draw( const SCH_HIERLABEL* aLabel, int aLayer, bool aDimmed )
 
     // Skip the flag shape when transparent, but still delegate to the SCH_TEXT draw so it can
     // clear any stale hover URL on the now-hidden label.
+    // A hidden net label (effects hide): the flag is drawn like its text, in LAYER_HIDDEN under
+    // show_hidden_fields and not at all otherwise (draw( SCH_TEXT ) does the same for the text)
+    if( !( aLabel->IsVisible() || aLabel->IsForceVisible() ) )
+    {
+        if( eeconfig()->m_Appearance.show_hidden_fields )
+            color = getRenderColor( aLabel, LAYER_HIDDEN, drawingShadows );
+        else
+            return;
+    }
+
     bool transparentColor = !drawingShadows && color.a <= 0.0;
 
     if( !transparentColor )

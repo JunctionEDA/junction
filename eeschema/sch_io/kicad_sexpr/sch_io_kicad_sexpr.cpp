@@ -66,6 +66,7 @@
 #include <sch_tablecell.h>
 #include <sch_text.h>
 #include <sch_textbox.h>
+#include <ctl_flags.h>
 #include <string_utils.h>
 #include <trace_helpers.h>
 #include <reporter.h>
@@ -1888,7 +1889,8 @@ void SCH_IO_KICAD_SEXPR::saveText( SCH_TEXT* aText )
             KICAD_FORMAT::FormatBool( m_out, "fields_autoplaced", true );
     }
 
-    aText->EDA_TEXT::Format( m_out, 0 );
+    // a hidden net label writes its (hide yes) in the effects
+    aText->EDA_TEXT::Format( m_out, label ? CTL_WRITE_HIDE : 0 );
     KICAD_FORMAT::FormatUuid( m_out, aText->m_Uuid );
 
     if( aText->IsLocked() )

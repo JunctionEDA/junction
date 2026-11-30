@@ -43,5 +43,7 @@
 #define CTL_OMIT_INITIAL_COMMENTS   (1 << 10)   ///< Omit #FOOTPRINT initial comments.
 
 #define CTL_OMIT_COLOR              (1 << 11)   ///< Omit the color attribute in .kicad_xxx files.
+#define CTL_WRITE_HIDE              (1 << 13)   ///< Write (hide yes) in (effects) for invisible text
+                                                    ///< (a hidden schematic net label).
 #define CTL_OMIT_HYPERLINK          (1 << 12)   ///< Omit the hyperlink attribute in .kicad_xxx
                                                 ///< files.

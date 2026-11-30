@@ -96,6 +96,8 @@ export type GeomFlags = {
   field?: string;
   /** a hidden field kept for the showHiddenText option */
   hiddenText?: boolean;
+  /** a hidden net label's own text / flag (effects hide): drawn in LAYER_HIDDEN under show_hidden_fields, else not at all */
+  hiddenLabel?: boolean;
   /** a hidden schematic field: the colour it is drawn in when forced visible (EDA_ITEM::SetForceVisible, Find) */
   shownColor?: string;
   /** pcbnew group membership (render's group numbers) */

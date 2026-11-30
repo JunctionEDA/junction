@@ -226,7 +226,7 @@ export function renderSvg(doc: Doc, opts?: ExportOpts | null): string {
     if (ids && !ids.has(it.id)) continue;
     const b = it.bbox; if (b && (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1)) continue;
     for (const g of it.geom) {
-      if (hidden.has(g.layer) || (opts.zoneOutline && g.zoneFill) || (g.padText && !padLabelShown(g, opts.padNumbers !== false, (opts as { netNames?: boolean }).netNames !== false))) continue;   // one of the pad label layouts, as on screen
+      if (hidden.has(g.layer) || (g.hiddenLabel && !opts.showHiddenFields) || (opts.zoneOutline && g.zoneFill) || (g.padText && !padLabelShown(g, opts.padNumbers !== false, (opts as { netNames?: boolean }).netNames !== false))) continue;   // one of the pad label layouts, as on screen
       take(g);
     }
     if (it.hiddenGeom) for (const g of it.hiddenGeom) { if (hidden.has(g.layer) || (g.hiddenText ? !(isPcb ? opts.showHiddenText : opts.showHiddenFields) : !opts.showHiddenPins)) continue; take(g); }

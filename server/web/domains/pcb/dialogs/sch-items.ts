@@ -26,6 +26,7 @@ import { loadSheets, pageNumbersAndNames } from "../editor/panels/hierarchy";
 import { colorPicker, type RGBA } from "../editor/pcbdialogs/color-picker";
 import { facesUsed, fontPicker, type FontPickerEl } from "./font-picker";
 import * as L from "./sch-items-logic";
+import * as HLB from "../canvas/hidden-labels";
 import { commitWithOtherUnits } from "./sync-units";
 import { HL, currentInstance as currentInstanceOf, netMap, suffixRefEditing } from "../editor/schnets";
 import { fmtLen, parseLen, unitName } from "../editor/pcbdialogs/ui";
@@ -450,6 +451,7 @@ export function openLabelDialog(ctx: Ctx, item: KItem, opts: ItemOpts): void {
   else if (!isNew && (kind === "global_label" || kind === "hierarchical_label")) { const ar = AR(); st.autoRotate = !!ar && ar.autoRotateOf(item.id); }
   const mandatory = kind === "global_label" ? ["Intersheetrefs"] : [];
   const ro = !!ctx.viewOnly;
+  let hideCb: HTMLInputElement | null = null;
   let textEl: HTMLInputElement | HTMLTextAreaElement | null = null, multiCb: HTMLInputElement | null = null, grid: { rows(): L.FieldRow[] } | null = null;
   let fontSel: FontPickerEl | null = null, sizeIn: HTMLInputElement | null = null, boldB: HTMLButtonElement | null = null, italB: HTMLButtonElement | null = null, autoCb: HTMLInputElement | null = null;
   const spins: HTMLButtonElement[] = [];
@@ -477,6 +479,12 @@ export function openLabelDialog(ctx: Ctx, item: KItem, opts: ItemOpts): void {
           const cbRow = checkbox("Multiple label input", labelMem.multi, (on) => { labelMem.multi = on; showMulti(on); }, { id: "kd-lbl-multicb" });
           multiCb = cbRow.querySelector("input") as HTMLInputElement; row7.append(cbRow);
           if (labelMem.multi) showMulti(true);
+        }
+        // ours: a hidden net label names its wire without being drawn (canvas/hidden-labels.ts)
+        if (HLB.canHide(kind)) {
+          const hr = checkbox("Hide label (name the net without drawing it)", HLB.isLabelHidden(staged), undefined, { id: "kd-lbl-hide" });
+          hr.title = "The label still connects and names the net; it shows in grey only with View > Show Hidden Fields, and is left out of plots";
+          hideCb = hr.querySelector("input") as HTMLInputElement; row7.append(hr);
         }
         row7.append(h("span", { style: "flex:1" }), link); b.append(row7);
       }
@@ -542,6 +550,7 @@ export function openLabelDialog(ctx: Ctx, item: KItem, opts: ItemOpts): void {
       if (!lines.length) { void messageBox("Label can not be empty."); return false; }
       const build = (text: string): SNode => {
         const n = L.clone(staged); L.writeLabel(kind, n, Object.assign({}, next, { text }));
+        if (hideCb) HLB.setLabelHidden(n, hideCb.checked);
         L.writeFields(n, rows, origin);
         if (moved) L.drop(n, "fields_autoplaced");
         // AutoplaceFields( screen, fieldsAutoplaced ) once the text, size, shape and spin are set: the fields follow the body

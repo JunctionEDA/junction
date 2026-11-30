@@ -9,7 +9,7 @@ import { ensureFontGeom, ensureSchTheme } from "./geom";
 import { ensureHatchKnockouts } from "./geom-pcb";
 import { FAKE_BOLD_EM, FAKE_ITALIC_SLANT, OUTLINE_EM, cssFamily, faceAvailable, fontChanged as olFontChanged, outlineLayout, type OutlineLayout } from "./outline-text";
 import { displayNetName, padLabelShown, printableCharCount } from "./geom-pcb";
-import { geomBox, geomHit } from "./hit";
+import { geomBox, geomHit, hitPrefs } from "./hit";
 import { documentDrawingSheet } from "./sheet";
 import { imageEntry } from "./tables-images";
 import { SCH_PEN, TEXT_INTERLINE, lineOffsets, textWidth, urlRunBox } from "./text";
@@ -472,6 +472,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // hidden fields: pcbnew's hidden texts (showHiddenText), eeschema's own appearance.show_hidden_fields (LAYER_HIDDEN,
   // showHiddenFields) — two separate settings, as in KiCad
   const showHiddenText = isPcb ? !!opts.showHiddenText : !!opts.showHiddenFields, padNumbers = opts.padNumbers !== false;
+  if (!isPcb) hitPrefs.hiddenLabels = showHiddenText;
   const forceVis = !isPcb && opts.forceVisible instanceof Set && opts.forceVisible.size ? opts.forceVisible as Set<string> : null;
   // eeschema's View-menu options: mark_sim_exclusions and show_directive_labels (both on by default)
   const noSimMarks = !isPcb && opts.markSimExclusions === false, noDirectives = !isPcb && opts.showDirectiveLabels === false;
@@ -825,6 +826,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         if (ring && unflashed.has(ring)) continue;
       }
       if (noSimMarks && g.simMarker) continue;
+      if (g.hiddenLabel && !showHiddenText) continue;   // a hidden net label: only under show_hidden_fields
       if (sketched && !g.hole && !g.zoneFill && !g.track && !g.via && !g.pad && g.padIndex === undefined && !g.padText && g.t !== "image" && (it.kind === "footprint" || it.kind === "dimension" || /^gr_|^fp_/.test(it.kind))) {
         // a dimension's text follows m_DisplayGraphicsFill like its lines (PCB_PAINTER::draw( PCB_DIMENSION_BASE ))
         if (g.dim ? sketchGfx : g.t === "text" ? sketchTxt : sketchGfx && it.kind !== "gr_text" && it.kind !== "gr_text_box") sketched.add(g);
@@ -927,6 +929,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     if (g.hiddenText && isPcb) alpha *= HIDDEN_TEXT_ALPHA;
     if (outsideGeoms && outsideGeoms.has(g) && !gSel) alpha *= outsideOp;
     let color = g.color, fill = g.fill, wallColor: string | null = null;
+    if (g.hiddenLabel) { color = SCH.hidden; if (fill) fill = SCH.hidden; }   // LAYER_HIDDEN, as SCH_PAINTER draws an invisible SCH_TEXT
     // the live theme over the KiCad Default colours the geometry is built in (PCB_RENDER_SETTINGS::LoadColors): the hole
     // layers, a knockout's background ink, LAYER_POINTS and the pad labels' netname layers
     let wall0 = g.wallColor;

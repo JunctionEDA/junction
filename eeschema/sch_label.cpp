@@ -1510,6 +1510,11 @@ void SCH_LABEL_BASE::Plot( PLOTTER* aPlotter, bool aBackground, const SCH_PLOT_O
     {
         // No filled shapes (yet)
     }
+    else if( !IsVisible() && Type() != SCH_SHEET_PIN_T )
+    {
+        // A hidden net label (effects hide) still names its wire but is not plotted, as on screen
+        // with show_hidden_fields off.  Its visible fields are plotted with the symbol fields.
+    }
     else
     {
         aPlotter->PlotText( textpos, color, GetShownText( sheet, FOR_CANVAS ), attrs, font, GetFontMetrics() );

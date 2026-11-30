@@ -274,6 +274,9 @@ export function buildSchGeom(doc: Doc, item: Item): void {
     G(item, { t: "line", x1: x - s, y1: y + s, x2: x + s, y2: y - s, w: SCH_PEN, color: SCH.noconnect, layer: "No-connects", z: SCH_Z.noconnect });
   } else if (k === "label" || k === "global_label" || k === "hierarchical_label" || k === "netclass_flag" || k === "directive_label") {
     buildLabelGeom(item, n, k, doc);
+    // a hidden net label ((hide yes) in its effects, plain KiCad): it names its wire, its own text and flag are drawn
+    // only under show_hidden_fields (SCH_PAINTER::draw( SCH_TEXT ) and the flag shapes); its fields keep their own visibility
+    if (k !== "directive_label" && k !== "netclass_flag" && effectsOf(n).hide) for (const g of item.geom) if (g.field === undefined) g.hiddenLabel = true;
   } else if (k === "text") {
     const [x, y, rot] = atOf(n); const ef = effectsOf(n);
     // SCH_TEXT::GetSchematicTextOffset: a fixed 0.25 mm lift; angles are kept upright (KeepUpright)

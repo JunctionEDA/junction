@@ -1261,6 +1261,11 @@ void EDA_TEXT::Format( OUTPUTFORMATTER* aFormatter, int aControlBits ) const
     if( !( aControlBits & CTL_OMIT_HYPERLINK ) && HasHyperlink() )
         aFormatter->Print( "(href %s)", aFormatter->Quotew( GetHyperlink() ).c_str() );
 
+    // A hidden schematic net label keeps (hide yes) in its effects, which every KiCad parser reads
+    // (parseEDA_TEXT T_hide), so it stays hidden through a save.
+    if( ( aControlBits & CTL_WRITE_HIDE ) && !IsVisible() )
+        KICAD_FORMAT::FormatBool( aFormatter, "hide", true );
+
     aFormatter->Print( ")" ); // (effects
 }
 
