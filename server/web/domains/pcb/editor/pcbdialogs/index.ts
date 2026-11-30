@@ -38,6 +38,7 @@ import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
+import { openPrinted } from "./printed";
 import { openReliability } from "./reliability";
 import { openReleases, openRequirements } from "./lifecycle";
 import { openBgaFanout } from "./bga-fanout";
@@ -140,7 +141,8 @@ export function installPcbDialogs(): void {
   action("dynamicShapeVoiding", "Dynamic Shape Voiding", "", () => { toggleShapeVoiding(); });   // refill zones after every edit
   installTimingVision();
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
-  action("fanoutBga", "Fanout BGA...", "", openBgaFanout);   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
+  action("fanoutBga", "Fanout BGA...", "", openBgaFanout);
+  action("printedElectronics", "Printed Electronics...", "", openPrinted);   // crossings of inks on different layers need dielectric (printed.ts)   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
   action("projectReleases", "Releases...", "", () => { openReleases(); });   // the project's releases, each a kept version with its checks (lifecycle.ts)
   action("requirements", "Requirements...", "", (ctx) => { openRequirements(ctx); });   // requirements linked to parts, nets and rules (lifecycle.ts)
   action("reliabilityAnalysis", "Reliability Analysis...", "", openReliability);   // parts-count FIT and MTBF (reliability.ts)   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)

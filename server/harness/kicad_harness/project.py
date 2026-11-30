@@ -181,6 +181,17 @@ class Project:
         args["plot"] = False
         return self.transport.call("simulate", args)
 
+    def simulink(self, path: str | None = None, probes: list | None = None, inputs: list | None = None, model: str | None = None) -> dict:
+        """Co-simulation with MATLAB Simulink: the circuit as a MATLAB script that builds it as a Simscape subsystem,
+        the probes' nets (["out"] or ["V(out)"]) as outports and the sources in inputs (["V1"]) driven by inports.
+        Written to `path` when given.  Returns {"file", "script", "blocks", "outputs", "inputs", "skipped"}."""
+        args = {k: v for k, v in {"export": "simulink", "probes": probes, "inputs": inputs, "model": model}.items() if v is not None}
+        r = self.transport.call("simulate", args)
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(r["script"])
+        return r
+
     def optimize(self, params: list, goals: list, command: str | None = None, max_runs: int = 60, **more) -> dict:
         """The simulator's Optimizer: move part values (by reference) or .param values inside bounds until the goals
         are met, then the nearest standard values.  params=[{"name": "R2", "min": "1k", "max": "100k", "series": "E96"}],

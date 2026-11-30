@@ -467,8 +467,13 @@ export async function runChecks(input: { doc?: string; engine?: string; dfa?: bo
   if (doc.type !== "sch") { try { const P = PCB(); P.applyExclusions(doc, markers, P.projectExclusions(ED().proSettings || null)); excluded = markers.filter((m) => m.excluded); markers = markers.filter((m) => !m.excluded); } catch { /* no exclusions */ } }
   const refs = (ids: string[]) => Array.from(new Set((ids || []).map((id) => doc.items.get(id)).filter(Boolean).map((it: any) => it.ref).filter(Boolean)));
   const rows: { severity: string; code: string; message: string; x: number; y: number; refs: string[] }[] = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r3(m.x), y: r3(m.y), refs: refs(m.ids) as string[] }));
+  if (doc.type !== "sch" && !input.dfa) {   // printed electronics: the crossover check belongs to the board's own checks once the project turns it on
+    try { const P = PCB(); const ps = P.printedSettings ? P.printedSettings(ED().proSettings || null) : null;
+      if (ps && ps.enabled) for (const c of P.printed.crossovers(doc, ps)) if (!c.covered) rows.push({ severity: "error", code: "dfa_crossover_dielectric", message: `${c.nets[0] || "(no net)"} on ${c.layers[0]} crosses ${c.nets[1] || "(no net)"} on ${c.layers[1]} with no dielectric on ${ps.layer} under it: add a patch (apply_changes op dielectric_patches)`, x: r3(c.x), y: r3(c.y), refs: [] });
+    } catch { /* not available */ }
+  }
   if (doc.type !== "sch" && input.dfa) {   // Fab Capabilities' design-for-assembly checks
-    try { const P = PCB(); for (const f of P.dfaFindings(doc, {})) rows.push({ severity: f.severity === "info" ? "warning" : f.severity, code: `dfa_${f.code}`, message: f.message, x: r3(f.x), y: r3(f.y), refs: f.ref ? [f.ref] : (refs(f.ids) as string[]) }); } catch { /* not available */ }
+    try { const P = PCB(); const ps = P.printedSettings ? P.printedSettings(ED().proSettings || null) : null; for (const f of P.dfaFindings(doc, ps && ps.enabled ? { printed: ps } : {})) rows.push({ severity: f.severity === "info" ? "warning" : f.severity, code: `dfa_${f.code}`, message: f.message, x: r3(f.x), y: r3(f.y), refs: f.ref ? [f.ref] : (refs(f.ids) as string[]) }); } catch { /* not available */ }
   }
   if (doc.type !== "sch" && input.body_clearance !== undefined && input.body_clearance !== false) {   // 3D body clearance, flat and folded
     const cl = typeof input.body_clearance === "number" && input.body_clearance >= 0 ? input.body_clearance : 0.25;

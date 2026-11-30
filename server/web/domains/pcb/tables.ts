@@ -59,7 +59,7 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector", "printedElectronics"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
@@ -120,7 +120,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showEeschema", "showProjectManager", "showCalculatorTools", "-", "drcRuleEditor", "showDrillGroups", "-", "showFootprintEditor", "updateFootprints", "migrate3DModels", "editFootprintFields",
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
-      "-", "zonesManager", "module:testpointManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
+      "-", "zonesManager", "module:printedElectronics", "module:testpointManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
       ["Multi-Channel", ["generatePlacementRuleAreas", "expandToMatchingTopology", "expandToLargestTopology", "repeatLayout", "updateLinkedLayouts", "unlinkLayout"]],
       // the web's own autorouter and placer are external tools, listed like the API plugins' actions above KiCad's two entries
       "-", ["External Plugins", ["module:autoroute", "module:autoplace", "-", "pluginsReload", "pluginsShowFolder"]]]],

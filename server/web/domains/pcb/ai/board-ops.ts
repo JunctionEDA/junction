@@ -32,7 +32,7 @@ export interface BoardOpEnv {
 
 /** Edits of a schematic sheet handled here. */
 export const SHEET_OPS = new Set(["set_variant", "place_design_block", "harness", "place_harness"]);
-export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout"]);
+export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout", "dielectric_patches"]);
 
 /** The editor's teardrop and stitch options for this project (board-commit.ts teardropOpts). */
 function projectOpts(): { project: unknown; settings: any } {
@@ -179,6 +179,23 @@ export function boardOp(e: any, env: BoardOpEnv): void {
   const { doc } = env; const k = K(); const P = PCB(); if (!P) throw new ToolError("the board tools are not loaded in this editor");
   switch (e.op) {
     case "place_design_block": placeBlockBoard(e, env); break;
+    case "dielectric_patches": {
+      // printed electronics (pcb-tools/printed.ts): turn the mode on (junction.printed_electronics) and cover every
+      // crossing of two nets' inks on different layers with a filled dielectric rectangle
+      const was = P.printedSettings(ED().proSettings || null);
+      const layer = typeof e.layer === "string" && e.layer ? e.layer : was.layer, margin = e.margin === undefined ? was.margin : num(e.margin, "margin");
+      if (margin < 0 || margin > 5) throw new ToolError("margin is in millimetres, 0 to 5");
+      const known: string[] = doc.layers instanceof Map ? Array.from(doc.layers.keys()) as string[] : [];
+      if (known.length && !known.includes(layer)) throw new ToolError(`${layer} is not a layer of this board (a user layer such as User.1 holds the dielectric)`);
+      if (e.enable !== false && (!was.enabled || was.layer !== layer || was.margin !== margin)) env.pro(["junction", "printed_electronics"], { enabled: true, dielectric_layer: layer, margin });
+      const r = P.printed.dielectricPatchNodes(doc, { layer, margin });
+      const sc = scratchOf(doc); const changes = r.nodes.map((n: any) => P.addedChange(sc, n));
+      const ids = take(env, changes, e.op);
+      if (!ids.length && was.enabled && e.if_needed !== true) throw new ToolError("every crossing already has its dielectric patch");
+      env.lines.push({ kind: "add", text: `${r.nodes.length} dielectric patch${r.nodes.length === 1 ? "" : "es"} on ${layer} over ${r.crossings.length} crossing${r.crossings.length === 1 ? "" : "s"}${was.enabled ? "" : " (printed electronics turned on)"}`, ids });
+      env.details.push({ dielectric_patches: { layer, margin, patches: r.nodes.length, crossings: r.crossings.map((c: any) => ({ x: c.x, y: c.y, nets: c.nets, layers: c.layers })).slice(0, 60) } });
+      break;
+    }
     case "swap_pins": {
       // Tools > Optimize Pin and Gate Swaps: pins inside a footprint's swap groups, and whole gates between units of equal pin count, traded where that shortens the ratsnest
       const ids = Array.isArray(e.refs) && e.refs.length ? e.refs.map((r: unknown) => fpByRef(doc, str(r, "refs")).id) : undefined;

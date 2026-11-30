@@ -20,13 +20,16 @@ import { netTable } from "./netlist";
 import { netOf } from "./nets";
 import { zoneLayers } from "./nodes";
 import { pointInPoly } from "./hit";
+import { crossovers } from "./printed";
 
-export type DfaCode = "part_to_edge" | "via_in_pad" | "tombstone" | "no_fiducials" | "two_sided";
+export type DfaCode = "part_to_edge" | "via_in_pad" | "tombstone" | "no_fiducials" | "two_sided" | "crossover_dielectric";
 export interface DfaFinding { code: DfaCode; severity: "error" | "warning" | "info"; message: string; x: number; y: number; ids: string[]; ref?: string }
 export interface DfaOptions {
   /** smallest courtyard-to-edge distance, mm (0 turns the check off) */
   partToEdge: number;
   viaInPad: boolean; tombstone: boolean; fiducials: boolean; twoSided: boolean;
+  /** printed electronics (printed.ts): crossings of different nets on different conductive layers need a dielectric patch */
+  printed?: { layer: string; margin: number } | null;
 }
 export const DEFAULT_DFA: DfaOptions = { partToEdge: 0.5, viaInPad: true, tombstone: true, fiducials: true, twoSided: true };
 
@@ -163,6 +166,12 @@ export function dfaFindings(doc: BoardDoc, o: Partial<DfaOptions> = {}): DfaFind
     const a = K.atOf(sides.B[0].node);
     out.push({ code: "two_sided", severity: "info", ids: sides.B.map((f) => f.id), x: a[0], y: a[1],
       message: `SMD parts on both sides (${sides.B.length} on the bottom): assembly needs a second pass, which most assemblers charge extra for. Move them to the top if you can` });
+  }
+  // ---- printed electronics: crossings without a dielectric patch between the inks
+  if (opt.printed) {
+    for (const c of crossovers(doc, opt.printed)) if (!c.covered)
+      out.push({ code: "crossover_dielectric", severity: "error", ids: c.ids, x: c.x, y: c.y,
+        message: `${c.nets[0] || "(no net)"} on ${c.layers[0]} crosses ${c.nets[1] || "(no net)"} on ${c.layers[1]} with no dielectric on ${opt.printed.layer} under it (${(2 * c.half).toFixed(2)} mm square needed): add a patch (Tools > Printed Electronics > Add Dielectric Patches)` });
   }
   return out;
 }

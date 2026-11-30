@@ -59,5 +59,50 @@ test("harness connector: in the netlist each entry's wire is the harness member'
   assert.notEqual(index.get("0|w1"), index.get("0|w4"));
 });
 
+// ---------------------------------------------------------------- printed electronics
+require(path.join(__dirname, "..", "pcb-tools.js")); const PR = globalThis.PcbTools.printed;
+const PCBH = `(kicad_pcb (version 20260728) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user) (39 "User.1" user))`;
+const board = (body) => globalThis.KiCadCanvas.parseDoc(`${PCBH}\n${body}\n)`, "kicad_pcb");
+const X = `(segment (start 0 5) (end 10 5) (width 0.3) (layer "F.Cu") (net "A") (uuid "s1"))
+  (segment (start 5 0) (end 5 10) (width 0.2) (layer "B.Cu") (net "B") (uuid "s2"))
+  (segment (start 0 8) (end 10 8) (width 0.2) (layer "F.Cu") (net "B") (uuid "s3"))`;
+test("printed electronics: crossings of different nets on different layers, same-net ones left alone", () => {
+  const c = PR.crossovers(board(X), { layer: "User.1", margin: 0.5 });
+  assert.equal(c.length, 1); assert.deepEqual([c[0].x, c[0].y, c[0].nets, c[0].covered], [5, 5, ["A", "B"], false]);
+  assert.equal(c[0].half, 0.65);
+});
+test("printed electronics: a patch covers the crossing with the margin, a small one does not", () => {
+  const r = PR.dielectricPatchNodes(board(X), { layer: "User.1", margin: 0.5 });
+  assert.equal(r.nodes.length, 1);
+  const K = globalThis.KiCadCanvas; const patched = board(X + "\n" + r.nodes.map((n) => K.serialize(n)).join("\n"));
+  assert.equal(PR.crossovers(patched, { layer: "User.1", margin: 0.5 })[0].covered, true);
+  const small = board(X + `\n(gr_rect (start 4.8 4.8) (end 5.2 5.2) (stroke (width 0) (type solid)) (fill yes) (layer "User.1") (uuid "p1"))`);
+  assert.equal(PR.crossovers(small, { layer: "User.1", margin: 0.5 })[0].covered, false);
+  assert.deepEqual(PR.printedSettings(JSON.stringify({ junction: { printed_electronics: { enabled: true, dielectric_layer: "User.2", margin: 0.3 } } })), { enabled: true, layer: "User.2", margin: 0.3 });
+});
+
+// ---------------------------------------------------------------- Simulink co-simulation export
+const SL = load("domains", "pcb", "sim", "simulink.ts");
+const DECK = `RC filter
+V1 in 0 DC 0 SIN(0 1 1k)
+R1 in out 1k
+C1 out 0 100n
+D1 out 0 1N4148
+.tran 10u 5m
+.end`;
+test("simulink: R, C and sources become Simscape blocks, probes outports, inputs controlled sources", () => {
+  const r = SL.simulinkScript(DECK, { model: "rc", probes: ["V(out)"], inputs: [] });
+  assert.equal(r.model, "rc"); assert.deepEqual(r.outputs, ["V(out)"]); assert.deepEqual(r.nets.sort(), ["0", "in", "out"]);
+  assert.match(r.script, /add_block\('fl_lib\/Electrical\/Electrical Elements\/Resistor', \[sub '\/R1'\], 'Position', \[[^\]]+\], 'R', '1000'\);/);
+  assert.match(r.script, /Capacitor', \[sub '\/C1'\].*'c', '1e-7'/);
+  assert.match(r.script, /AC Voltage Source', \[sub '\/V1'\].*'amp', '1', 'frequency', '1000'/);
+  assert.match(r.script, /Voltage Sensor/); assert.match(r.script, /built-in\/Outport/);
+  assert.ok(r.skipped.some((x) => /^D1: a diode/.test(x)));
+  assert.ok(/\nfunction nets = jx_join[\s\S]*end$/.test(r.script.trim()), "the local function closes the script");
+  const c = SL.simulinkScript(DECK, { inputs: ["v1"] });
+  assert.deepEqual(c.inputs, ["V1"]); assert.match(c.script, /Controlled Voltage Source/); assert.match(c.script, /built-in\/Inport/);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

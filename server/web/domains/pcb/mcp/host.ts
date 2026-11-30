@@ -30,6 +30,7 @@ import { textFaces } from "../fonts-used";
 import { checkLayout } from "../ai/layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
+import { simulinkScript } from "../sim/simulink";
 import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
@@ -497,6 +498,11 @@ async function simulate(req: Request): Promise<Reply> {
   if (typeof a.netlist === "string" && a.netlist.trim()) { netlist = a.netlist; if (netlist.length > 400000) throw new ToolError("The netlist is too long (400,000 characters at most)."); if (!/^\s*\.end\s*$/im.test(netlist)) netlist += "\n.end\n"; }
   else ({ netlist, files } = await schematicSpice(req, p, !cmd, notes, simItems));
   if (cmd) { const lines = netlist.split("\n").filter((l) => !ANALYSIS.test(l)); let end = lines.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = lines.length; lines.splice(end, 0, cmd); netlist = lines.join("\n"); }
+  if (a.export === "simulink") {   // co-simulation: the circuit as a MATLAB script building a Simscape subsystem (sim/simulink.ts)
+    const r = simulinkScript(netlist, { model: typeof a.model === "string" ? a.model : p.name, probes: Array.isArray(a.probes) ? a.probes.map(String) : [], inputs: Array.isArray(a.inputs) ? a.inputs.map(String) : [] });
+    return { result: { file: `${r.model}.m`, script: r.script, blocks: r.blocks, nets: r.nets.length, outputs: r.outputs, inputs: r.inputs, skipped: r.skipped.length ? r.skipped : undefined, notes: notes.length ? notes : undefined,
+      note: "Save script as the .m file and run it in MATLAB with Simscape: it builds the subsystem Circuit in a new model; the outputs are its outports, the inputs its inports." } };
+  }
   const lineOf = netlist.split("\n").find((l) => ANALYSIS.test(l));
   if (!lineOf) throw new ToolError("There is no analysis to run: the schematic has no simulation command in a text. Pass command, for example \".tran 10u 10m\" or \".ac dec 20 10 1meg\".");
   if (netlist.split("\n").filter((l) => ANALYSIS.test(l)).length > 1) throw new ToolError("One analysis per call: pass command to choose it.");

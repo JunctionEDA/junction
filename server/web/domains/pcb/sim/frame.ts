@@ -5,6 +5,7 @@
 // (TUNER_SLIDER).  The circuit is the project's SPICE netlist (editor/export-netlist.ts) run by ngspice compiled to
 // WebAssembly (plugins/spice.ts); the results come back as ngspice's ASCII raw file.  Probe and Tune pick on the
 // schematic canvas the way SIMULATOR_CONTROL::Probe / Tune do.  The workbook (.wbk JSON, version 8) holds the tabs.
+import { simulinkScript } from "./simulink";
 import { KD, h, popupMenu, promptText, promptFields, download, confirmBox, unsavedChangesBox, type PopItem } from "../dialogs/dom";
 import { optimize, parseGoalSpec, parseParamSpec, type OptGoal, type OptParam } from "./optimize";
 import { histogramSvg, monteCarloValues, parseMeas, parseSpiceNumber, parseTolerance, smokeCheck, spiceText, statsOf, type Stats, type Tolerances } from "./sim-analysis";
@@ -630,6 +631,7 @@ function menus(): [string, MenuEntry[]][] {
     ["File", [A("newAnalysisTab", () => void newAnalysisTab()), SEP, A("openWorkbook", openWorkbook), A("saveWorkbook", () => void saveWorkbook(false)), A("saveWorkbookAs", () => void saveWorkbook(true)), SEP,
       A("exportPlotAsPNG", exportPng, hasPlot), A("exportPlotAsCSV", exportCsv, hasPlot), SEP, A("exportPlotToClipboard", () => void exportClipboard(), hasPlot),
       A("exportPlotToSchematic", exportToSchematic, () => hasPlot() && canWriteProject()), SEP,
+      { id: "simExportSimulink", label: "Export to Simulink (.m)...", icon: "export", tip: "Write the circuit as a MATLAB script that builds it as a Simscape subsystem, the probed signals as outports", key: "", run: () => void exportSimulink(), enabled: () => !S.running }, SEP,
       { label: "Close", icon: "exit", tip: "Close Simulator", key: "Ctrl+W", run: () => void closeSimulator(), enabled: () => true }]],
     ["View", [A("toggleSimSidePanel", () => { S.sidePanel = !S.sidePanel; renderAll(); }, undefined, () => S.sidePanel), A("toggleSimConsole", () => { S.console = !S.console; renderAll(); }, undefined, () => S.console), SEP,
       A("zoomUndo", zoomCmd("zoomUndo"), () => !!t()?.plot?.canUndo()), A("zoomRedo", zoomCmd("zoomRedo"), () => !!t()?.plot?.canRedo()), SEP,
@@ -1259,6 +1261,21 @@ function balanced(e: string): boolean { let d = 0; for (const c of e) { if (c ==
 function showNetlist(): void {
   const t = curTab(); const text = t ? circuitFor(t) : S.netlist;
   KD().open({ title: "SPICE Netlist", width: 640, readOnly: true, geomKey: "NETLIST_VIEW_DIALOG", build(b) { const ta = h("textarea", { readonly: true, spellcheck: "false", id: "sim-netlist", style: "width:100%;height:420px;font:12px/1.35 var(--mono,monospace)" }) as HTMLTextAreaElement; ta.value = text; b.append(ta); } });
+}
+/** File > Export to Simulink: the netlist as a MATLAB script building a Simscape subsystem (sim/simulink.ts); the tab's
+ *  signals (V(net)) become its outports and the sources named here its inports, for co-simulation in Simulink. */
+async function exportSimulink(): Promise<void> {
+  if (!S.netlist) await loadCircuit();
+  if (!S.netlist) { void messageBox("There is no circuit to export: the schematic has no simulation netlist yet."); return; }
+  const t = curTab(); const probes = t ? t.traces.map((x) => x.signal).filter((n) => /^V\(/i.test(n)) : [];
+  const f = await promptFields("Export to Simulink", [
+    { key: "model", label: "Model name", initial: "junction_circuit" },
+    { key: "probes", label: "Outports (nets, one per line)", initial: probes.map((p: string) => p.replace(/^V\((.*)\)$/i, "$1")).join("\n"), multiline: true },
+    { key: "inputs", label: "Sources driven from Simulink inports (V1, I2 ...)", initial: "" }], 420);
+  if (!f) return;
+  const r = simulinkScript(S.netlist, { model: f.model, probes: f.probes.split(/\n|,/).map((x) => x.trim()).filter(Boolean), inputs: f.inputs.split(/[\s,]+/).filter(Boolean) });
+  download(`${r.model}.m`, r.script, "text/x-matlab");
+  log(`Exported ${r.model}.m: ${r.blocks} blocks, ${r.nets.length} nets, outports ${r.outputs.join(", ") || "none"}${r.skipped.length ? `; not built: ${r.skipped.join("; ")}` : ""}\n`);
 }
 function exportPng(): void { const p = curTab()?.plot; if (!p) return; const a = document.createElement("a"); a.href = p.pngDataUrl(); a.download = "plot.png"; a.click(); }
 function exportCsv(): void { const p = curTab()?.plot; if (!p) return; download("plot.csv", p.csv()); }
