@@ -189,9 +189,9 @@ test("a sheet's reference suffix is validated as GetFieldValidationErrorMessage(
   assert.strictEqual(SIL.fieldValidationError("SHEET_REF_SUFFIX", "x{comma}y"), "The reference suffix cannot contain ',' character(s).", "an escaped comma is unescaped first");
   assert.strictEqual(SIL.fieldValidationError("SHEET_NAME", ""), "A sheet must have a name.");
 });
-test("Compare Schematic with Local History keeps KiCad's label", () => {
+test("Compare Schematic with History uses the docs' label", () => {
   const file = T.MENUS.sch.find((m) => m[0] === "&File")[1];
-  assert.ok(file.includes("compareSchematicWithHistory")); assert.ok(!file.some((e) => typeof e === "string" && e.startsWith("compareSchematicWithHistory|")));
+  assert.ok(file.includes("compareSchematicWithHistory|Compare Schematic with History..."), "27fefe1d renamed it to match the docs");
 });
 
 // ---------------------------------------------------------------- File > Import > Footprint Assignments
