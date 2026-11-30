@@ -1,0 +1,12 @@
+/widgets/progress_reporter_base.cpp.o
+/dialogs/dialog_bom_cfg_keywords.cpp.o
+/widgets/ui_common.cpp.o
+/widgets/report_severity.cpp.o
+/widgets/wx_data_view_hyperlink_renderer.cpp.o
+/widgets/wx_grid.cpp.o
+/connectivity/conn_frame.cpp.o
+/wizards.pb.cc.o
+/footprint_wizard.cpp.o
+/widgets/layer_presentation.cpp.o
+/widgets/via_cross_section_geometry.cpp.o
+/widgets/aui_json_serializer.cpp.o

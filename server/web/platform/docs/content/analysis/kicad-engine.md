@@ -31,8 +31,8 @@ The engine is downloaded once, the first time a board needs it. After that your 
 | Route > Route Selected, Autoroute Selected | KiCad's router starts at each unrouted end of the selection. Autoroute finishes each with Attempt Finish; what it cannot finish waits for you. |
 | Route > Tune Length (single track, differential pair, skew) | KiCad's length tuner places the pattern and its meanders. The status box shows the tuner's own length and target. |
 | Plot, Drill Files, Component Placement, IPC-2581, ODB++, IPC-D-356, Specctra DSN, GenCAD, IDFv3 | KiCad's exporters write the files. See [KiCad's exporters in the browser](/docs/fab/kicad-exporters). |
-| Export Netlist, Update PCB from Schematic | KiCad's netlist exporters and board updater. |
-| File > Import > Non-KiCad Board File, Non-KiCad Schematic | KiCad's importers read the file in your browser and the result becomes a new project. An archive or several files at once go to the server's importers. |
+| Export Netlist, Update PCB from Schematic | KiCad's netlist exporters and board updater. A symbol's pin map binds its pins to the footprint's pads, as on the desktop: footprints from libraries outside the project are fetched from the library service. |
+| File > Import > Non-KiCad Board File, Non-KiCad Schematic | KiCad's importers read the file in your browser and the result becomes a new project. Several files at once (a board and its schematic, an Altium project with its documents) become one project the way `kicad-cli import` makes it: the board importers and the schematic importers both run, the board takes the schematic's net names, and the project file links them. An archive goes to the server's importers. |
 | Export > For Older KiCad Version | KiCad's compatibility report and writer, in the browser. |
 | Shapes on a layer named Keep-Out | KiCad's DRC, router and zone filler keep copper out of them (see below). |
 

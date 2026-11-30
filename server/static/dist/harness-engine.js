@@ -169664,6 +169664,60 @@ var init_kicad_context_spec = __esm({
   }
 });
 
+// web/domains/pcb/engine/jobfs.ts
+function clearDir(FS2, dir) {
+  if (FS2.analyzePath(dir).exists) {
+    for (const n3 of FS2.readdir(dir)) {
+      if (n3 === "." || n3 === "..") continue;
+      const p = dir + "/" + n3;
+      if (FS2.isDir(FS2.stat(p).mode)) {
+        clearDir(FS2, p);
+        FS2.rmdir(p);
+      } else FS2.unlink(p);
+    }
+  } else FS2.mkdirTree(dir);
+}
+function putFiles(FS2, root5, files) {
+  for (const [name, data] of Object.entries(files || {})) {
+    const p = root5 + "/" + name.replace(/^\/+/, ""), cut2 = p.lastIndexOf("/");
+    if (cut2 > 0) FS2.mkdirTree(p.slice(0, cut2));
+    FS2.writeFile(p, typeof data === "string" ? data : data instanceof Uint8Array ? data : new Uint8Array(data));
+  }
+}
+function runJob(FS2, run2, request4, inputs, outFiles) {
+  clearDir(FS2, "/out");
+  clearDir(FS2, "/in");
+  putFiles(FS2, "/in", inputs);
+  putFiles(FS2, "/out", outFiles);
+  const req = { ...request4, output: "/out/" + String(request4.output || ""), list: "/out" };
+  if (typeof request4.input === "string" && request4.input) req.input = "/in/" + request4.input;
+  const answer2 = JSON.parse(run2(JSON.stringify(req)));
+  const files = (answer2.files || []).map((f5) => ({ name: f5.name, data: FS2.readFile("/out/" + f5.name) }));
+  clearDir(FS2, "/out");
+  clearDir(FS2, "/in");
+  return { answer: answer2, files };
+}
+async function importProjectSteps(names2, stem4, pcb, sch) {
+  const answers = [], outFiles = {};
+  const messages = [];
+  const rel = (p, dir) => p.replace(new RegExp("^/" + dir + "/"), "");
+  for (let step = 0; step < 4; step++) {
+    const r = await pcb({ job: "import_project", inputs: names2.map((n3) => "/in/" + n3), output: stem4, sch_answers: answers }, outFiles);
+    const need = r.answer.need_schematic;
+    if (!need) return { answer: { ...r.answer, messages: [...messages, ...r.answer.messages || []] }, files: r.files };
+    const s2 = await sch({ job: need.job, input: rel(need.input, "in"), output: rel(need.output, "out"), project: rel(need.project, "out") });
+    messages.push(...s2.answer.messages || []);
+    answers.push({ code: s2.answer.code, net_name_map: s2.answer.net_name_map || {} });
+    for (const f5 of s2.files) outFiles[f5.name] = f5.data;
+  }
+  throw new Error("the project import did not finish");
+}
+var init_jobfs = __esm({
+  "web/domains/pcb/engine/jobfs.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/engine/bridge.ts
 function engineEnabled() {
   return ASKED !== "ts";
@@ -169966,6 +170020,7 @@ function schStop(e) {
     SCH7.worker = null;
   }
   SCH7.booted = null;
+  SCH7.fpTried.clear();
 }
 function schBoot() {
   const host5 = S3.host;
@@ -170009,7 +170064,14 @@ async function schEngineJob(job, settings3, output = "", o = {}) {
     const project4 = await S3.host.schProject();
     if (!project4) return null;
     await schBoot();
-    const r = await schSend({ t: "job", project: project4.files, fonts: o.fonts || {}, request: { job, settings: settings3, output, root: project4.root, vars: o.vars || {} } });
+    const ask2 = (footprints) => schSend({ t: "job", project: project4.files, fonts: o.fonts || {}, footprints, request: { job, settings: settings3, output, root: project4.root, vars: o.vars || {} } });
+    let r = await ask2({});
+    const missing = (r.answer.footprints_missing || []).filter((id) => !SCH7.fpTried.has(id));
+    if (missing.length && S3.host.footprintFiles) {
+      for (const id of missing) SCH7.fpTried.add(id);
+      const files = await S3.host.footprintFiles(missing);
+      if (Object.keys(files).length) r = await ask2(files);
+    }
     return { answer: r.answer, files: r.files };
   } catch (e) {
     console.warn("schematic engine job:", e);
@@ -170032,10 +170094,34 @@ async function engineImport(kind, name, data, settings3 = {}, output = "") {
     return null;
   }
 }
+async function engineImportProject(inputs, stem4) {
+  try {
+    if (!engineEnabled() || !S3.host || !S3.host.schWorkerUrl) return null;
+    if (S3.routing || !await engineSync()) return null;
+    await schBoot();
+    const r = await importProjectSteps(
+      Object.keys(inputs),
+      stem4.replace(/[\/\\]/g, "_"),
+      async (request4, outFiles) => {
+        const a = await send({ t: "job", inputs, outFiles, request: request4 });
+        return { answer: a.answer, files: a.files };
+      },
+      async (request4) => {
+        const a = await schSend({ t: "job", project: {}, inputs, request: request4 });
+        return { answer: a.answer, files: a.files };
+      }
+    );
+    return r;
+  } catch (e) {
+    console.warn("engine project import:", e);
+    return null;
+  }
+}
 var S3, ASKED, SCH7;
 var init_bridge = __esm({
   "web/domains/pcb/engine/bridge.ts"() {
     "use strict";
+    init_jobfs();
     S3 = {
       host: null,
       worker: null,
@@ -170069,7 +170155,14 @@ var init_bridge = __esm({
         return null;
       }
     })();
-    SCH7 = { worker: null, nextId: 1, waiting: /* @__PURE__ */ new Map(), booted: null };
+    SCH7 = {
+      worker: null,
+      nextId: 1,
+      waiting: /* @__PURE__ */ new Map(),
+      booted: null,
+      /** footprints asked of the host for pin maps (the worker keeps the files it got) */
+      fpTried: /* @__PURE__ */ new Set()
+    };
   }
 });
 
@@ -198640,21 +198733,32 @@ async function importOnEngine(kind, file) {
   const notes = (r.answer.messages || []).filter((m) => m.severity !== "info").map((m) => m.text);
   return { files: made.map((f5) => new File([f5.data], f5.name.replace(/^.*\//, ""))), notes };
 }
+async function importProjectOnEngine(files) {
+  if (files.some((f5) => /\.zip$/i.test(f5.name))) return null;
+  const inputs = {};
+  for (const f5 of files) inputs[f5.name] = await f5.arrayBuffer();
+  const stem4 = (files.find((f5) => /\.prjpcb$/i.test(f5.name)) || files[0]).name.replace(/\.[^.]*$/, "") || "imported";
+  const r = await engineImportProject(inputs, stem4);
+  if (!r || !r.answer.ok) return null;
+  const made = r.files.filter((f5) => /\.kicad_(pcb|sch|pro|prl|dru|sym|mod)$|fp-lib-table$|sym-lib-table$/.test(f5.name));
+  if (!made.some((f5) => /\.kicad_(pcb|sch)$/.test(f5.name))) return null;
+  const notes = (r.answer.messages || []).filter((m) => m.severity !== "info").map((m) => m.text);
+  return { files: made.map((f5) => Object.assign(new File([f5.data], f5.name.replace(/^.*\//, "")), { path: f5.name })), notes };
+}
 async function run(kind, files) {
   const form4 = new FormData();
   toast(`Importing ${files.map((f5) => f5.name).join(", ")}\u2026`, 6e4);
   let local = null;
-  if (files.length === 1) {
-    try {
-      local = await importOnEngine(kind, files[0]);
-    } catch (e) {
-      console.warn("engine import:", e);
-      local = null;
-    }
+  try {
+    local = files.length === 1 ? await importOnEngine(kind, files[0]) : await importProjectOnEngine(files);
+  } catch (e) {
+    console.warn("engine import:", e);
+    local = null;
   }
   if (local) {
     form4.append("name", files[0].name.replace(/\.[^.]*$/, ""));
-    for (const f5 of local.files) form4.append("file", f5, f5.name);
+    for (const f5 of local.files) form4.append("file", f5, f5.path || f5.name);
+    if (files.length > 1) form4.set("name", (files.find((f5) => /\.prjpcb$/i.test(f5.name)) || files[0]).name.replace(/\.[^.]*$/, ""));
   } else if (files.length === 1 && /\.zip$/i.test(files[0].name)) form4.append("archive", files[0], files[0].name);
   else for (const f5 of files) form4.append("file", f5, f5.name);
   let r;
@@ -217389,6 +217493,16 @@ function installEngineHost() {
       const take2 = changes.filter((c) => c.kind !== "REMOVED" || doc2.items.has(c.id));
       if (take2.length) commitChanges(skipTeardrops(take2), "Teardrops", { amend: true });
     },
+    // library footprints for the schematic jobs' pin maps, from the project's libraries or the library service
+    footprintFiles: async (ids) => {
+      await fetchFootprints(ids);
+      const out2 = {};
+      for (const id of ids) {
+        const node2 = libCache.get(id), i = id.indexOf(":");
+        if (node2 && node2 !== "missing" && i > 0) out2[`${id.slice(0, i)}.pretty/${id.slice(i + 1)}.kicad_mod`] = KiCadCanvas.serialize(node2) + "\n";
+      }
+      return out2;
+    },
     // the schematic as the server holds it once this editor's own edits have arrived: every sheet of the project
     schProject: async () => {
       const project4 = state.project;
@@ -217416,6 +217530,7 @@ var init_engine_host = __esm({
     init_board_commit();
     init_fonts();
     init_fonts_used();
+    init_update_pcb();
     installed = false;
   }
 });
@@ -289434,40 +289549,8 @@ async function harnessesTool(req, deps, o = {}) {
 // web/domains/pcb/engine/exports.ts
 init_design();
 
-// web/domains/pcb/engine/jobfs.ts
-function clearDir(FS2, dir) {
-  if (FS2.analyzePath(dir).exists) {
-    for (const n3 of FS2.readdir(dir)) {
-      if (n3 === "." || n3 === "..") continue;
-      const p = dir + "/" + n3;
-      if (FS2.isDir(FS2.stat(p).mode)) {
-        clearDir(FS2, p);
-        FS2.rmdir(p);
-      } else FS2.unlink(p);
-    }
-  } else FS2.mkdirTree(dir);
-}
-function putFiles(FS2, root5, files) {
-  for (const [name, data] of Object.entries(files || {})) {
-    const p = root5 + "/" + name.replace(/^\/+/, ""), cut2 = p.lastIndexOf("/");
-    if (cut2 > 0) FS2.mkdirTree(p.slice(0, cut2));
-    FS2.writeFile(p, typeof data === "string" ? data : data instanceof Uint8Array ? data : new Uint8Array(data));
-  }
-}
-function runJob(FS2, run2, request4, inputs) {
-  clearDir(FS2, "/out");
-  clearDir(FS2, "/in");
-  putFiles(FS2, "/in", inputs);
-  const req = { ...request4, output: "/out/" + String(request4.output || ""), list: "/out" };
-  if (typeof request4.input === "string" && request4.input) req.input = "/in/" + request4.input;
-  const answer2 = JSON.parse(run2(JSON.stringify(req)));
-  const files = (answer2.files || []).map((f5) => ({ name: f5.name, data: FS2.readFile("/out/" + f5.name) }));
-  clearDir(FS2, "/out");
-  clearDir(FS2, "/in");
-  return { answer: answer2, files };
-}
-
 // web/domains/pcb/engine/node.ts
+init_jobfs();
 var ABI = 4;
 var SCH_ABI = 1;
 var IDLE_MS = 12e4;
@@ -289660,6 +289743,8 @@ async function nodeSchEngineJob(project4, job, settings3, output = "", vars = {}
   putFonts(M, project4.fonts);
   clearDir(M.FS, "/work");
   putFiles(M.FS, "/work", project4.files);
+  clearDir(M.FS, "/jx-fp");
+  if (project4.footprints && typeof project4.footprints === "object") putFiles(M.FS, "/jx-fp", project4.footprints);
   const run2 = (j) => {
     const req = JSON.parse(j);
     req.input = "/work/" + project4.root;
@@ -289715,6 +289800,11 @@ async function runKicadExport(format, a, src) {
     stem4 = base3(proj2.root).replace(/\.kicad_sch$/, "");
     document2 = proj2.root;
     r = await nodeSchEngineJob(proj2, spec.job, settings3, spec.out(stem4, settings3), vars);
+    const missing = r ? r.answer.footprints_missing || [] : [];
+    if (missing.length && proj2.footprints) {
+      const footprints = await proj2.footprints(missing);
+      if (Object.keys(footprints).length) r = await nodeSchEngineJob({ ...proj2, footprints }, spec.job, settings3, spec.out(stem4, settings3), vars);
+    }
   } else {
     if (!nodeEngineAvailable()) throw new ToolError("KiCad's board engine is not built into this server.");
     const b = await src.board();

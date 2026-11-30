@@ -48,6 +48,17 @@
 #include <jobs/job_sym_upgrade.h>
 #include <ki_exception.h>
 #include <kiface_base.h>
+#include <kiface_ids.h>
+#include <kiface_services.h>
+#include <kiway.h>
+#include <lib_id.h>
+#include <common.h>
+#include <project.h>
+#include <libraries/library_manager.h>
+#include <libraries/library_table.h>
+#include <sexpr/sexpr.h>
+#include <sexpr/sexpr_parser.h>
+#include <wx/filename.h>
 #include <symbol_editor/symbol_editor_settings.h>
 
 using namespace JX;
@@ -206,6 +217,205 @@ const std::map<std::string, MAKER>& makers()
 }
 
 
+/**
+ * The footprint side of a schematic job.  On the desktop the netlist exporters and ERC ask CvPcb (through the KIWAY)
+ * for a footprint's pad numbers, to bind symbol pins to pads through the symbol's pin map (getFootprintPadNumbers in
+ * cvpcb.cpp, which loads the footprint from the library tables).  The schematic module has no footprint loader, so
+ * this stand-in reads the footprint file itself: the library is looked up in the project's footprint table, then the
+ * global one, then in FP_HOST_DIR, where the host puts library footprints it fetched (<nick>.pretty/<name>.kicad_mod).
+ * The pad numbers are the footprint's non-empty (pad "<number>" ...) entries, which is what FOOTPRINT::Pads() gives.
+ * Footprints that could not be found are listed so the host can fetch them and run the job again.
+ */
+const char* FP_HOST_DIR = "/jx-fp";
+std::set<wxString> g_fpMissing;
+
+
+/// Where a footprint was looked for: its file, or why there is none (KIFACE_TEST_FOOTPRINT_LINK_*).
+struct FOOTPRINT_LOOKUP
+{
+    wxString file;
+    int      status = KIFACE_TEST_FOOTPRINT_LINK_NO_LIBRARY;
+};
+
+
+FOOTPRINT_LOOKUP findFootprint( const LIB_ID& aId, PROJECT* aProject )
+{
+    const wxString nick = aId.GetLibNickname();
+    const wxString name = aId.GetLibItemName();
+    std::vector<wxString> dirs;
+    bool                  disabled = false;
+
+    auto addTable = [&]( const wxFileName& aTable, LIBRARY_TABLE_SCOPE aScope )
+    {
+        if( !aTable.FileExists() )
+            return;
+
+        LIBRARY_TABLE table( aTable, aScope, LIBRARY_TABLE_TYPE::FOOTPRINT );
+
+        for( const LIBRARY_TABLE_ROW& row : table.Rows() )
+        {
+            if( !nick.IsEmpty() && row.Nickname() != nick )
+                continue;
+
+            if( row.Disabled() )
+                disabled = true;
+            else if( row.Type().IsEmpty() || row.Type().CmpNoCase( wxT( "KiCad" ) ) == 0 )
+                dirs.push_back( ExpandEnvVarSubstitutions( row.URI(), aProject ) );
+        }
+    };
+
+    if( aProject )
+        addTable( wxFileName( aProject->GetProjectPath(), FILEEXT::FootprintLibraryTableFileName ),
+                  LIBRARY_TABLE_SCOPE::PROJECT );
+
+    addTable( wxFileName( LIBRARY_MANAGER::DefaultGlobalTablePath( LIBRARY_TABLE_TYPE::FOOTPRINT ) ),
+              LIBRARY_TABLE_SCOPE::GLOBAL );
+
+    if( !nick.IsEmpty() && wxFileName::DirExists( wxString( FP_HOST_DIR ) + wxT( "/" ) + nick + wxT( ".pretty" ) ) )
+        dirs.push_back( wxString( FP_HOST_DIR ) + wxT( "/" ) + nick + wxT( ".pretty" ) );
+
+    FOOTPRINT_LOOKUP out;
+
+    if( dirs.empty() )
+    {
+        out.status = disabled ? KIFACE_TEST_FOOTPRINT_LINK_LIBRARY_NOT_ENABLED : KIFACE_TEST_FOOTPRINT_LINK_NO_LIBRARY;
+        return out;
+    }
+
+    out.status = KIFACE_TEST_FOOTPRINT_LINK_NO_FOOTPRINT;
+
+    for( const wxString& dir : dirs )
+    {
+        wxFileName file( dir, name, FILEEXT::KiCadFootprintFileExtension );
+
+        if( aProject && !file.IsAbsolute() )
+            file.MakeAbsolute( aProject->GetProjectPath() );
+
+        if( file.FileExists() )
+        {
+            out.file = file.GetFullPath();
+            out.status = 0;
+            break;
+        }
+    }
+
+    return out;
+}
+
+
+/// ERC's footprint link test (testFootprintLink in cvpcb.cpp): 0, or why the footprint cannot be found.
+int footprintLinkStatus( const wxString& aFootprint, PROJECT* aProject )
+{
+    LIB_ID id;
+    id.Parse( aFootprint );
+
+    FOOTPRINT_LOOKUP found = findFootprint( id, aProject );
+
+    if( found.status != 0 )
+        g_fpMissing.insert( aFootprint );
+
+    return found.status;
+}
+
+
+void footprintPadNumbers( const wxString& aFootprint, PROJECT* aProject, std::set<wxString>& aPads )
+{
+    LIB_ID id;
+
+    if( id.Parse( aFootprint ) >= 0 )
+        return;
+
+    wxString path = findFootprint( id, aProject ).file;
+
+    if( path.IsEmpty() )
+    {
+        g_fpMissing.insert( aFootprint );
+        return;
+    }
+
+    try
+    {
+        SEXPR::PARSER           parser;
+        std::unique_ptr<SEXPR::SEXPR> root( parser.ParseFromFile( std::string( path.ToUTF8() ) ) );
+
+        if( !root || !root->IsList() )
+            return;
+
+        for( size_t i = 1; i < root->GetNumberOfChildren(); i++ )
+        {
+            SEXPR::SEXPR* item = root->GetChild( i );
+
+            if( !item->IsList() || item->GetNumberOfChildren() < 2 || !item->GetChild( 0 )->IsSymbol()
+                || item->GetChild( 0 )->GetSymbol() != "pad" )
+            {
+                continue;
+            }
+
+            SEXPR::SEXPR* number = item->GetChild( 1 );
+            std::string   text;
+
+            if( number->IsString() )
+                text = number->GetString();
+            else if( number->IsSymbol() )
+                text = number->GetSymbol();
+            else if( number->IsInteger() )
+                text = std::to_string( number->GetLongInteger() );
+
+            if( !text.empty() )
+                aPads.insert( wxString::FromUTF8( text ) );
+        }
+    }
+    catch( ... )
+    {
+        // a footprint that does not read gives no pads, as on the desktop
+    }
+}
+
+
+/// CvPcb's kiface as far as a schematic job asks it: the pad numbers and the footprint link test.
+struct FOOTPRINT_FACE : KIFACE
+{
+    bool      OnKifaceStart( PGM_BASE*, int, KIWAY* ) override { return true; }
+    void      OnKifaceEnd() override {}
+    void      Reset() override {}
+    wxWindow* CreateKiWindow( wxWindow*, int, KIWAY*, int ) override { return nullptr; }
+    void      GetActions( std::vector<TOOL_ACTION*>& ) const override {}
+
+    void* IfaceOrAddress( int aId ) override
+    {
+        if( aId == KIFACE_FOOTPRINT_PAD_NUMBERS )
+            return KifaceServiceAddress<KIFACE_FOOTPRINT_PAD_NUMBERS_SERVICE>( &footprintPadNumbers );
+
+        if( aId == KIFACE_TEST_FOOTPRINT_LINK )
+            return KifaceServiceAddress<KIFACE_TEST_FOOTPRINT_LINK_SERVICE>( &footprintLinkStatus );
+
+        return nullptr;
+    }
+};
+
+
+/// The KIWAY a kicad-cli run has, with CvPcb as its only other kiface and no frames.
+struct ENGINE_KIWAY : KIWAY
+{
+    ENGINE_KIWAY() : KIWAY( KFCTL_CLI ) {}
+
+    KIFACE* KiFACE( FACE_T aFaceId, bool doLoad = true ) override
+    {
+        static FOOTPRINT_FACE s_face;
+        return aFaceId == FACE_CVPCB ? &s_face : nullptr;
+    }
+
+    KIWAY_PLAYER* Player( FRAME_T, bool = true, wxTopLevelWindow* = nullptr ) override { return nullptr; }
+};
+
+
+KIWAY& engineKiway()
+{
+    static ENGINE_KIWAY s_kiway;
+    return s_kiway;
+}
+
+
 /// What IFACE::OnKifaceStart gives a kicad-cli run: the editors' settings, registered once.
 void startSettings()
 {
@@ -333,7 +543,13 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
     wxFileName pro( in );
     pro.SetExt( FILEEXT::ProjectFileExtension );
 
-    if( pro.FileExists() && type != "symupgrade" && type != "symsvg" && type != "sch_import" )
+    // "project": the project an import is the schematic step of (`kicad-cli import`): it is made (or read) before
+    // the job, the job registers its sheets in it, and it is written afterwards
+    wxString importProject = str( request, "project" );
+
+    if( !importProject.IsEmpty() )
+        manager.LoadProject( importProject, true );
+    else if( pro.FileExists() && type != "symupgrade" && type != "symsvg" && type != "sch_import" )
         manager.LoadProject( pro.GetFullPath(), true, true );
 
     std::unique_ptr<JOB> job;
@@ -359,7 +575,9 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
         job->SetVarOverrides( stringMap( request, "vars" ) );
 
         // One handler per run: it keeps the schematic it loaded, and the next job may name another.
-        EESCHEMA_JOBS_HANDLER handler( nullptr );
+        EESCHEMA_JOBS_HANDLER handler( &engineKiway() );
+
+        g_fpMissing.clear();
 
         code = handler.RunJob( job.get(), &log, nullptr );
         handler.ClearCachedSchematic();
@@ -373,6 +591,12 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
         error = e.what();
     }
 
+    if( !importProject.IsEmpty() && code == CLI::EXIT_CODES::OK && error.empty()
+        && manager.GetProject( importProject ) && !manager.SaveProject( importProject ) )
+    {
+        error = "the project file could not be written";
+    }
+
     if( manager.IsProjectOpen() )
         manager.UnloadProject( &manager.Prj(), false );
 
@@ -384,6 +608,19 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
     if( !error.empty() )
         out["error"] = error;
 
+    // footprints a pin map named that are in no library the engine can see: the host fetches them into
+    // FP_HOST_DIR and runs the job again
+    if( !g_fpMissing.empty() )
+    {
+        json missing = json::array();
+
+        for( const wxString& fp : g_fpMissing )
+            missing.push_back( std::string( fp.ToUTF8() ) );
+
+        out["footprints_missing"] = missing;
+        out["footprint_dir"] = FP_HOST_DIR;
+    }
+
     if( job )
     {
         json outputs = json::array();
@@ -392,6 +629,17 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
             outputs.push_back( std::string( o.m_outputPath.ToUTF8() ) );
 
         out["outputs"] = outputs;
+
+        // the board import renames its nets from this (the next step of a project import)
+        if( JOB_SCH_IMPORT* imp = dynamic_cast<JOB_SCH_IMPORT*>( job.get() ) )
+        {
+            json map = json::object();
+
+            for( const auto& [from, to] : imp->m_netNameMap )
+                map[std::string( from.ToUTF8() )] = std::string( to.ToUTF8() );
+
+            out["net_name_map"] = map;
+        }
 
         if( JOB_SCH_DOWNGRADE* down = dynamic_cast<JOB_SCH_DOWNGRADE*>( job.get() ) )
         {

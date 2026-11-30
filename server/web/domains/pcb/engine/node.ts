@@ -4,7 +4,7 @@
 // keep it in, so here the engine reads the board as it stands for the call, from its text, runs, and is let go
 // after a short idle time.  The module is the same file the browser fetches (static/dist/pyodide).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { clearDir, putFiles, runJob, type JobAnswer, type JobFile } from "./jobfs";
+import { clearDir, importProjectSteps, putFiles, runJob, type JobAnswer, type JobFile } from "./jobfs";
 declare const require: any; declare const __dirname: string; declare const process: any;
 
 export interface NodeEngineInput {
@@ -186,11 +186,13 @@ function schOpen(): Promise<any> {
  * "plot_svg", "plot_dxf", "plot_ps", "erc", "pythonbom") on a project given as its files by path, `root` being the
  * root sheet.  Null when there is no schematic engine here.
  */
-export async function nodeSchEngineJob(project: { root: string; files: Record<string, string | Uint8Array>; fonts?: [string, ArrayBuffer | Uint8Array][] },
+export async function nodeSchEngineJob(project: { root: string; files: Record<string, string | Uint8Array>; fonts?: [string, ArrayBuffer | Uint8Array][]; footprints?: Record<string, string> | ((ids: string[]) => Promise<Record<string, string>>) },
   job: string, settings: Record<string, unknown>, output = "", vars: Record<string, string> = {}): Promise<NodeEngineJobResult | null> {
   if (!nodeSchEngineAvailable()) return null;
   const M = await schOpen(); putFonts(M, project.fonts);
   clearDir(M.FS, "/work"); putFiles(M.FS, "/work", project.files);
+  // library footprints for the pin maps (sch_engine_main.cpp FP_HOST_DIR), by "<nick>.pretty/<name>.kicad_mod"
+  clearDir(M.FS, "/jx-fp"); if (project.footprints && typeof project.footprints === "object") putFiles(M.FS, "/jx-fp", project.footprints);
   const run = (j: string): string => { const req = JSON.parse(j); req.input = "/work/" + project.root; return M.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]); };
   const r = runJob(M.FS, run, { job, settings, output, vars });
   return { answer: r.answer, files: r.files, version: M.jxVersion };
@@ -201,5 +203,23 @@ export async function nodeSchEngineImport(name: string, data: Uint8Array | strin
   const M = await schOpen();
   clearDir(M.FS, "/work");
   const r = runJob(M.FS, (j: string) => M.ccall("jx_job", "string", ["string"], [j]), { job: "sch_import", settings, output, input: name }, { [name]: data });
+  return { answer: r.answer, files: r.files, version: M.jxVersion };
+}
+
+/**
+ * Non-KiCad board and/or schematic files made into one KiCad project (`kicad-cli import`) on the two engines: the
+ * project file, the board(s), the schematic and their libraries, by path in the project.  `stem` names the project.
+ * Null when either engine is missing here.
+ */
+export async function nodeEngineImportProject(inputs: Record<string, Uint8Array | string>, stem: string): Promise<NodeEngineJobResult | null> {
+  if (!nodeEngineAvailable() || !nodeSchEngineAvailable()) return null;
+  const M = await open(), S = await schOpen();
+  const r = await importProjectSteps(Object.keys(inputs), stem.replace(/[\/\\]/g, "_"),
+    async (request, outFiles) => runJob(M.FS, (j: string) => M.ccall("jx_job", "string", ["string"], [j]), request, inputs, outFiles),
+    async (request) => {
+      clearDir(S.FS, "/work");
+      const run = (j: string): string => { const req = JSON.parse(j); if (req.project) req.project = "/out/" + req.project; return S.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]); };
+      return runJob(S.FS, run, request, inputs);
+    });
   return { answer: r.answer, files: r.files, version: M.jxVersion };
 }

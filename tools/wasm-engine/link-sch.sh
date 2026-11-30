@@ -14,7 +14,7 @@ for f in $ENG/sch_engine_main.cpp $SRC/eeschema/eeschema.cpp; do
   o=$X/$(basename $f .cpp).o
   if [ ! -f $o ] || [ $f -nt $o ]; then em++ $FLAGS -c $f -o $o; fi
 done
-KPL=$(ls $W/extra/kpl_*.o)
+KPL="$(ls $W/extra/kpl_*.o) $W/extra/ui_standins.o"
 LIBS=""
 for t in eeschema_kiface_objects pcm pads_common markdown_lib libwmf_orcad emf2svg common kicommon kiapi gal kimath sexpr core clipper2 fmt tinyspline_lib delaunator nlohmann_json_schema_validator nanosvg potrace; do
   [ -f $L/lib$t.a ] && LIBS="$LIBS $L/lib$t.a"

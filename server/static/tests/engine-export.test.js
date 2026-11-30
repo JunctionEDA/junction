@@ -176,6 +176,51 @@ function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } c
       const again = JSON.parse(M.ccall("jx_netlist", "string", ["string"], [JSON.stringify({ netlist: "/work/update.net" })]));
       assert.equal(again.ok, true); assert.equal((again.changes || []).length, 0, JSON.stringify(again.changes));
     });
+    test("pin maps: the netlist binds pins to the footprint's pads, read from the library (missing: listed)", () => {
+      // no library has T:R: the job names it for the host to fetch, and pins stay as numbered
+      const miss = sjob({ job: "netlist", settings: { format: "kicad" }, output: "m.net" });
+      assert.equal(miss.ok, true, JSON.stringify(miss)); assert.deepEqual(miss.footprints_missing, ["T:R"]);
+      assert.match(S.FS.readFile("/out/m.net", { encoding: "utf8" }), /\(node\s+\(ref "R1"\)\s+\(pin "2"\)/);
+      // the host put the footprint where the engine looks: pads 1 and 3, so pin 2 has no pad and leaves the netlist (as on the desktop)
+      S.FS.mkdirTree("/jx-fp/T.pretty");
+      S.FS.writeFile("/jx-fp/T.pretty/R.kicad_mod", `(footprint "R" (layer "F.Cu") (attr smd)
+  (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask"))
+  (pad "3" smd rect (at 1 0) (size 1 1) (layers "F.Cu" "F.Mask")))\n`);
+      const hit = sjob({ job: "netlist", settings: { format: "kicad" }, output: "h.net" });
+      assert.equal(hit.ok, true, JSON.stringify(hit)); assert.equal(hit.footprints_missing, undefined);
+      const text = S.FS.readFile("/out/h.net", { encoding: "utf8" });
+      assert.match(text, /\(node\s+\(ref "R1"\)\s+\(pin "1"\)/); assert.doesNotMatch(text, /\(node\s+\(ref "R1"\)\s+\(pin "2"\)/);
+      S.FS.unlink("/jx-fp/T.pretty/R.kicad_mod");
+    });
+    test("a project import (kicad-cli import) across the two engines: Eagle board + schematic into one project", () => {
+      const dir = path.join(__dirname, "..", "..", "..", "qa", "data", "eeschema", "io", "eagle");
+      const inputs = { "eagle-import-testfile.sch": fs.readFileSync(path.join(dir, "eagle-import-testfile.sch")), "eagle-import-testfile.brd": fs.readFileSync(path.join(dir, "eagle-import-testfile.brd")) };
+      const clear = (FS, d) => { if (!FS.analyzePath(d).exists) { FS.mkdirTree(d); return; } for (const n of FS.readdir(d)) { if (n === "." || n === "..") continue; const p = d + "/" + n; if (FS.isDir(FS.stat(p).mode)) { clear(FS, p); FS.rmdir(p); } else FS.unlink(p); } };
+      const put = (FS, d, files) => { for (const [n, data] of Object.entries(files)) { const p = d + "/" + n; FS.mkdirTree(p.slice(0, p.lastIndexOf("/"))); FS.writeFile(p, data); } };
+      const list = (FS, d, rel = "", out = {}) => { for (const n of FS.readdir(d)) { if (n === "." || n === "..") continue; const p = d + "/" + n; if (FS.isDir(FS.stat(p).mode)) list(FS, p, rel + n + "/", out); else out[rel + n] = FS.readFile(p); } return out; };
+      // the steps engine/jobfs.ts importProjectSteps takes: the board engine stops at the schematic step, the schematic
+      // engine runs it, and the import runs again with its answer and files
+      const answers = []; let outFiles = {}, a = null;
+      for (let step = 0; step < 3; step++) {
+        clear(M.FS, "/in"); clear(M.FS, "/out"); put(M.FS, "/in", inputs); put(M.FS, "/out", outFiles);
+        a = JSON.parse(M.ccall("jx_job", "string", ["string"], [JSON.stringify({ job: "import_project", inputs: Object.keys(inputs).map((n) => "/in/" + n), output: "/out/demo", sch_answers: answers, list: "/out" })]));
+        if (!a.need_schematic) break;
+        const need = a.need_schematic;
+        assert.equal(need.job, "sch_import"); assert.equal(need.project, "/out/demo.kicad_pro");
+        clear(S.FS, "/in"); clear(S.FS, "/out"); put(S.FS, "/in", inputs);
+        const s = JSON.parse(S.ccall("jx_job", "string", ["string"], [JSON.stringify({ job: "sch_import", input: need.input, output: need.output, project: need.project })]));
+        assert.equal(s.ok, true, JSON.stringify(s.messages || s.error));
+        answers.push({ code: s.code, net_name_map: s.net_name_map || {} });
+        outFiles = list(S.FS, "/out");
+      }
+      assert.equal(a.ok, true, JSON.stringify(a.messages || a.error)); assert.equal(answers.length, 1);
+      const names = (a.files || []).map((f) => f.name);
+      for (const n of ["demo.kicad_pro", "demo.kicad_pcb", "demo.kicad_sch"]) assert.ok(names.includes(n), n + " in " + names.join(", "));
+      // the project file links the board and the schematic's sheets
+      const pro = JSON.parse(M.FS.readFile("/out/demo.kicad_pro", { encoding: "utf8" }));
+      assert.ok((pro.boards || []).some((b) => b[1] === "demo.kicad_pcb"), JSON.stringify(pro.boards));
+      assert.ok((pro.sheets || []).length >= 1, JSON.stringify(pro.sheets));
+    });
   }
   console.log(`engine-export: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

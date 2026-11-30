@@ -34,7 +34,11 @@ export const KICAD_EXPORTS: Record<string, { job: string; settings?: Record<stri
 };
 
 export interface BoardSource { path: string; pcb: string; pro: string | null; dru: string | null; files?: Record<string, string>; fonts?: [string, ArrayBuffer | Uint8Array][] }
-export interface SchematicSource { root: string; files: Record<string, string | Uint8Array>; fonts?: [string, ArrayBuffer | Uint8Array][] }
+export interface SchematicSource {
+  root: string; files: Record<string, string | Uint8Array>; fonts?: [string, ArrayBuffer | Uint8Array][];
+  /** library footprints by LIB_ID for the pin maps, as files "<nick>.pretty/<name>.kicad_mod" */
+  footprints?(ids: string[]): Promise<Record<string, string>>;
+}
 export interface KicadExportDone { document: string; stem: string; what: string; kicad: string; files: JobFile[]; messages: string[] }
 const base = (p: string): string => p.split("/").pop() || p;
 
@@ -56,6 +60,12 @@ export async function runKicadExport(format: string, a: Record<string, any>, src
     const proj = await src.schematic(); if (!proj) throw new ToolError("This project has no schematic.");
     stem = base(proj.root).replace(/\.kicad_sch$/, ""); document = proj.root;
     r = await nodeSchEngineJob(proj, spec.job, settings, spec.out(stem, settings), vars);
+    // footprints the symbols' pin maps need from libraries the engine cannot see: fetched, and the job runs again
+    const missing = r ? r.answer.footprints_missing || [] : [];
+    if (missing.length && proj.footprints) {
+      const footprints = await proj.footprints(missing);
+      if (Object.keys(footprints).length) r = await nodeSchEngineJob({ ...proj, footprints }, spec.job, settings, spec.out(stem, settings), vars);
+    }
   } else {
     if (!nodeEngineAvailable()) throw new ToolError("KiCad's board engine is not built into this server.");
     const b = await src.board();

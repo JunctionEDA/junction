@@ -63,7 +63,7 @@ function load(): void {
 }
 
 type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[]; cmd?: Record<string, unknown>;
-  request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; netlist?: string; libs?: Record<string, string>; local?: boolean; teardrops?: boolean };
+  request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; outFiles?: Record<string, string | ArrayBuffer | Uint8Array>; netlist?: string; libs?: Record<string, string>; local?: boolean; teardrops?: boolean };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(str("jx_version")) }; }
@@ -127,7 +127,7 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
       return { summary, report: JSON.parse(M.FS.readFile("/work/drc.json", { encoding: "utf8" })) };
     }
     case "job": {   // one board job on the board as it is now (or on the input file the request names)
-      const r = runJob(M.FS, (j) => str("jx_job", ["string"], [j]), d.request || {}, d.inputs);
+      const r = runJob(M.FS, (j) => str("jx_job", ["string"], [j]), d.request || {}, d.inputs, d.outFiles);
       if (loaded && r.answer.reloaded === false) { loaded = false; throw new Error("the engine could not read its board back after the job"); }
       return { answer: r.answer, files: r.files, transfer: r.files.map((f) => f.data.buffer) };
     }

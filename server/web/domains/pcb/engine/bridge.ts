@@ -23,7 +23,7 @@
 // The person's own edits are "local": the engine rebuilds the teardrops of the copper they touch, as the desktop's
 // commit does, and hands those back (EngineHost.teardrops) for the document to take into the same undo step.
 import type { WireChange } from "../canvas/types";
-import type { JobAnswer, JobFile } from "./jobfs";
+import { importProjectSteps, type JobAnswer, type JobFile } from "./jobfs";
 export type { JobAnswer, JobFile } from "./jobfs";
 /** What the bridge needs of a document: its items by id. */
 export interface EngineDoc { items: Map<string, unknown> }
@@ -49,6 +49,11 @@ export interface EngineHost {
    * reads (a drawing sheet, the symbol library table), by path relative to the project, and the root sheet's path.
    */
   schProject?(): Promise<{ root: string; files: Record<string, string | ArrayBuffer> } | null>;
+  /**
+   * Library footprints by LIB_ID ("Lib:Name"), for the schematic jobs' pin maps: the files the host could get, by
+   * path "<nick>.pretty/<name>.kicad_mod".
+   */
+  footprintFiles?(ids: string[]): Promise<Record<string, string>>;
   /** Teardrops the engine rebuilt for a local edit: the document takes them into the edit's undo step. */
   teardrops?(changes: WireChange[]): void;
 }
@@ -371,14 +376,16 @@ export async function engineJob(job: string, settings: Record<string, unknown>, 
 }
 
 // ---- the schematic engine: its own worker, started the first time a schematic job is asked for ----
-const SCH = { worker: null as Worker | null, nextId: 1, waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(), booted: null as Promise<void> | null };
+const SCH = { worker: null as Worker | null, nextId: 1, waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(), booted: null as Promise<void> | null,
+  /** footprints asked of the host for pin maps (the worker keeps the files it got) */
+  fpTried: new Set<string>() };
 function schSend(msg: Record<string, unknown>): Promise<Reply> {
   const w = SCH.worker; if (!w) return Promise.reject(new Error("no schematic engine worker"));
   const id = SCH.nextId++;
   return new Promise<Reply>((ok, fail) => { SCH.waiting.set(id, { ok, fail }); w.postMessage({ id, ...msg }); })
     .then((r) => { if (!r.ok) throw new Error(r.error || "schematic engine error"); return r; });
 }
-function schStop(e: Error): void { for (const p of SCH.waiting.values()) p.fail(e); SCH.waiting.clear(); if (SCH.worker) { SCH.worker.terminate(); SCH.worker = null; } SCH.booted = null; }
+function schStop(e: Error): void { for (const p of SCH.waiting.values()) p.fail(e); SCH.waiting.clear(); if (SCH.worker) { SCH.worker.terminate(); SCH.worker = null; } SCH.booted = null; SCH.fpTried.clear(); }
 function schBoot(): Promise<void> {
   const host = S.host; if (!host || !host.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
   if (!SCH.booted) {
@@ -406,7 +413,17 @@ export async function schEngineJob(job: string, settings: Record<string, unknown
   try {
     const project = await S.host!.schProject!(); if (!project) return null;
     await schBoot();
-    const r = await schSend({ t: "job", project: project.files, fonts: o.fonts || {}, request: { job, settings, output, root: project.root, vars: o.vars || {} } });
+    const ask = (footprints: Record<string, string>) => schSend({ t: "job", project: project.files, fonts: o.fonts || {}, footprints, request: { job, settings, output, root: project.root, vars: o.vars || {} } });
+    let r = await ask({});
+    // The netlists and ERC bind symbol pins to footprint pads through the symbols' pin maps, reading the footprints
+    // from the libraries (sch_engine_main.cpp footprintPadNumbers).  Footprints of libraries the engine cannot see
+    // are fetched once and the job runs again with them.
+    const missing = ((r.answer as JobAnswer).footprints_missing || []).filter((id) => !SCH.fpTried.has(id));
+    if (missing.length && S.host!.footprintFiles) {
+      for (const id of missing) SCH.fpTried.add(id);
+      const files = await S.host!.footprintFiles(missing);
+      if (Object.keys(files).length) r = await ask(files);
+    }
     return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
   } catch (e) { console.warn("schematic engine job:", e); return null; }
 }
@@ -423,6 +440,24 @@ export async function engineImport(kind: "pcb" | "sch", name: string, data: Arra
     const r = await send({ t: "job", inputs: { [name]: data }, request: { job: "pcb_import", settings, output, input: name } });
     return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
   } catch (e) { console.warn("engine import:", e); return null; }
+}
+
+/**
+ * Non-KiCad board and/or schematic files made into one KiCad project, as `kicad-cli import` and the desktop's
+ * Import Non-KiCad Project make it: the board importers on the board engine, the schematic importers on the
+ * schematic engine, the schematic's net names carried to the board (engine/jobfs.ts importProjectSteps).  The files
+ * come back by path in the new project.  Null when the engines cannot be used.
+ */
+export async function engineImportProject(inputs: Record<string, ArrayBuffer>, stem: string): Promise<EngineJobResult | null> {
+  try {
+    if (!engineEnabled() || !S.host || !S.host.schWorkerUrl) return null;
+    if (S.routing || !(await engineSync())) return null;
+    await schBoot();
+    const r = await importProjectSteps(Object.keys(inputs), stem.replace(/[\/\\]/g, "_"),
+      async (request, outFiles) => { const a = await send({ t: "job", inputs, outFiles, request }); return { answer: a.answer as JobAnswer, files: a.files as JobFile[] }; },
+      async (request) => { const a = await schSend({ t: "job", project: {}, inputs, request }); return { answer: a.answer as JobAnswer, files: a.files as JobFile[] }; });
+    return r;
+  } catch (e) { console.warn("engine project import:", e); return null; }
 }
 
 /** What Update PCB from Schematic answers (jx_netlist): the updater's report and the changes it made. */

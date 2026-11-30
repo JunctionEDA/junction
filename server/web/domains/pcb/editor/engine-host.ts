@@ -8,6 +8,7 @@ import { commitChanges } from "./tools";
 import { skipTeardrops } from "./pcbdialogs/board-commit";
 import { fontsForPlot } from "./fonts";
 import { textFaces } from "../fonts-used";
+import { fetchFootprints, libCache } from "./pcbdialogs/update-pcb";
 
 /** A served script's URL with the page's own cache-busting query (the one editor.js was fetched with). */
 function assetUrl(path: string): string {
@@ -45,6 +46,16 @@ export function installEngineHost(): void {
       const doc = E.kdoc; if (!doc || doc.type !== "pcb" || !changes.length) return;
       const take = (changes as KChange[]).filter((c) => c.kind !== "REMOVED" || doc.items.has(c.id));
       if (take.length) commitChanges(skipTeardrops(take), "Teardrops", { amend: true });
+    },
+    // library footprints for the schematic jobs' pin maps, from the project's libraries or the library service
+    footprintFiles: async (ids: string[]) => {
+      await fetchFootprints(ids);
+      const out: Record<string, string> = {};
+      for (const id of ids) {
+        const node = libCache.get(id), i = id.indexOf(":");
+        if (node && node !== "missing" && i > 0) out[`${id.slice(0, i)}.pretty/${id.slice(i + 1)}.kicad_mod`] = KiCadCanvas.serialize(node) + "\n";
+      }
+      return out;
     },
     // the schematic as the server holds it once this editor's own edits have arrived: every sheet of the project
     schProject: async () => {

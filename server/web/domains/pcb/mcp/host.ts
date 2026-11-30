@@ -1410,6 +1410,20 @@ async function engineProjectFiles(p: Project): Promise<{ root: string | null; fi
   if (!r.ok) throw new ToolError(`The project's files could not be read (${r.status}).`);
   const body: any = await r.json(); return { root: body.root || null, files: body.files || {} };
 }
+/** Library footprints by LIB_ID from the library service, as files "<nick>.pretty/<name>.kicad_mod" (the schematic jobs' pin maps). */
+async function libraryFootprints(ids: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  await Promise.all(ids.map(async (id) => {
+    const i = id.indexOf(":"); if (i <= 0) return;
+    try {
+      const r = await W.fetch(`/api/libs/footprints/${encodeURIComponent(id.slice(0, i))}/${encodeURIComponent(id.slice(i + 1))}`);
+      if (!r.ok) return;
+      const body: any = await r.json();
+      if (body && typeof body.footprint === "string") out[`${id.slice(0, i)}.pretty/${id.slice(i + 1)}.kicad_mod`] = body.footprint;
+    } catch { /* not in the libraries */ }
+  }));
+  return out;
+}
 /**
  * kicad_export: one of KiCad's own exporters on the design as it is now, run by KiCad's C++ compiled to
  * WebAssembly in this process (the code behind kicad-cli's `pcb export ...` and `sch export ...`), so the file is
@@ -1419,7 +1433,7 @@ async function kicadExport(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
   const format = String(a.format || "");
   const done = await runKicadExport(format, a, {
-    schematic: async () => { const proj = await engineProjectFiles(p); return proj.root ? { root: proj.root, files: proj.files } : null; },
+    schematic: async () => { const proj = await engineProjectFiles(p); return proj.root ? { root: proj.root, files: proj.files, footprints: libraryFootprints } : null; },
     board: () => withDocument(req, a.document || "board", async (sess, doc, ed) => {
       if (!doc || doc.type !== "pcb") throw new ToolError(`${format} is made from a board: name the board (document "board").`);
       try { await K().loadFontsFor(doc); } catch { /* text without its font is plotted in the stroke font */ }

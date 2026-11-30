@@ -7,6 +7,7 @@ keywords: [import, easyeda, lceda, altium, eagle, cadstar, convert, migrate, non
 ---
 - **Upload** a design on the projects page (**New Project → Upload**): EasyEDA projects (Standard and Pro, every version) are converted into a KiCad project.
 - In the editors, **File → Import → Non-KiCad Schematic...** and **File → Open Non-KiCad Board File...** do the same for a single file, as a new online project.
+- Pick several files in the same dialog (for example an Eagle `.sch` and `.brd`, or an Altium `.PrjPcb` with its documents) and they become one project, board and schematic together, with the board's nets named as in the schematic. KiCad's own importers run in your browser for this.
 - KiCad's own importers (Altium, Eagle, CADSTAR, gEDA and more) work in the desktop app: import there, then publish the project online.
 
 ![File → Import](ref-import-menu.webp)

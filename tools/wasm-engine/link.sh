@@ -27,6 +27,8 @@ done
 if [ ! -f $X/engine_3d_stub.o ] || [ $ENG/engine_3d_stub.cpp -nt $X/engine_3d_stub.o ]; then
   em++ $FLAGS -I$V3 -c $ENG/engine_3d_stub.cpp -o $X/engine_3d_stub.o
 fi
+# stand-ins for the editor's window classes exclude.txt leaves out (ui-standins.cpp); link-sch.sh links it too
+if [ ! -f $X/ui_standins.o ] || [ $HERE/ui-standins.cpp -nt $X/ui_standins.o ]; then em++ $FLAGS -c $HERE/ui-standins.cpp -o $X/ui_standins.o; fi
 # KIPLATFORM for the browser (libs/kiplatform/os/wasm, from pcbjam) and the parts of it every system shares
 KP=$HERE/../../libs/kiplatform
 for f in $KP/os/wasm/*.cpp $KP/os/common/*.cpp; do
@@ -35,7 +37,8 @@ for f in $KP/os/wasm/*.cpp $KP/os/common/*.cpp; do
 done
 mkdir -p $L $OUT
 rm -f $L/*.a
-for d in $O/*/; do t=$(basename $d); find $d -name '*.o' | grep -v -f $HERE/exclude.txt | sort > $L/$t.list; emar rcs $L/lib$t.a @$L/$t.list; done
+# exclude.txt: objects the engines do not link (the editor's windows; ui-standins.cpp); keep.txt: engine code among them
+for d in $O/*/; do t=$(basename $d); find $d -name '*.o' | { grep -v -f $HERE/exclude.txt; find $d -name '*.o' | grep -f $HERE/keep.txt; } | sort -u > $L/$t.list; emar rcs $L/lib$t.a @$L/$t.list; done
 # the schematic engine's own libraries are linked by link-sch.sh only
 REST=$(ls $L/*.a | grep -v -e libpcbcommon.a -e libeeschema_kiface_objects.a -e libpcm.a -e liblibwmf_orcad.a -e libemf2svg.a)
 # DRC tests register themselves from static constructors, so they are linked as objects

@@ -108,9 +108,26 @@ and `teardrops`. `jx_ratsnest` names each edge's ends, `jx_drag_ratsnest` gives 
 removes them all. Shapes on a user layer named Keep-Out are rule areas in DRC, the router and the filler
 (pcbnew/keepout_shapes.cpp); `board.junction_draw_order` in the project file orders plotted drawings.
 
-Size: `--why-extract` shows that most of the dialog and frame code (about 18 MB of objects) comes in through
-files.cpp, footprint_editor_utils.cpp, board_commit.cpp and pcbnew_jobs_handler.cpp; `-Os` saves nothing after
-brotli. Cutting that needs stand-in frames for those four.
+Size: the editor's windows are left out of both modules. `exclude.txt` drops the frame, dialog, panel and widget
+objects (and the interactive tools the engines never register), `keep.txt` puts back the engine code that lives among
+them (connectivity's `conn_frame.cpp`, `progress_reporter_base.cpp`, `report_severity.cpp`, ...), and
+`ui-standins.cpp` gives the type information, vtables and event tables the engine code still names (a dynamic_cast to
+`PCB_EDIT_FRAME` on a frame that is always null). Nothing makes one of those objects; a call into a left-out function
+stops the module, so new engine code that reaches into the UI shows up in the tests at once. The board module went
+from 34.0 to 28.7 MB (8.0 to 6.8 MB brotli), the schematic module from 42.7 to 31.3 MB. To find the next cut:
+`EXTRA="-Wl,--why-extract=why.txt" link.sh`, then follow what pulls the biggest objects in. `-Os` saves nothing
+after brotli.
+
+Pin maps: the netlist exporters and ERC ask CvPcb for a footprint's pad numbers (`KIFACE_FOOTPRINT_PAD_NUMBERS`).
+The schematic module's KIWAY has a stand-in CvPcb that reads the footprint file itself from the project's or the
+global footprint table, or from `/jx-fp/<nick>.pretty/`; footprints it cannot find come back as
+`footprints_missing`, the host puts them in `/jx-fp` and runs the job again.
+
+Project import: `kicad-cli import` is `ImportNonKicadProject` (common/jobs/project_import.cpp), shared with the board
+module's `import_project` job. Its schematic step belongs to the other module, so the job stops there with
+`need_schematic`; the host runs that `sch_import` on the schematic module (with `project`, so it writes the project
+file and its sheets), puts its files back under /out and runs the import again with `sch_answers`
+(engine/jobfs.ts `importProjectSteps`).
 
 ## Check
 

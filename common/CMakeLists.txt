@@ -195,6 +195,7 @@ set( KICOMMON_SRCS
     jobs/job_gerber_info.cpp
     jobs/job_gerber_convert_pcb.cpp
     jobs/job_import_utils.cpp
+    jobs/project_import.cpp
     jobs/job_pcb_import.cpp
     jobs/job_sch_import.cpp
     jobs/job_sch_link_footprints.cpp

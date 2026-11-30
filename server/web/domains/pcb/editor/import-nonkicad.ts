@@ -5,7 +5,7 @@
 // new online project; when the engine cannot run (several files, an archive, no engine) the server runs the same
 // importers (server/src/nonkicad_import.rs, `kicad-cli import`).  The project is opened on the document asked for.
 // The open project is never overwritten.
-import { engineImport } from "../engine/bridge";
+import { engineImport, engineImportProject } from "../engine/bridge";
 import { navigate } from "./home";
 import { messageBox } from "./pcbdialogs/ui";
 import { toast } from "./util";
@@ -53,14 +53,33 @@ async function importOnEngine(kind: "board" | "schematic", file: File): Promise<
   return { files: made.map((f) => new File([f.data as BlobPart], f.name.replace(/^.*\//, ""))), notes };
 }
 
+/**
+ * Several files (a board and its schematic, an Altium project with its documents, ...) made into one project the way
+ * `kicad-cli import` makes it (common/jobs/project_import.cpp) on the two engines: the KiCad files it wrote, or null.
+ */
+async function importProjectOnEngine(files: File[]): Promise<{ files: File[]; notes: string[] } | null> {
+  if (files.some((f) => /\.zip$/i.test(f.name))) return null;
+  const inputs: Record<string, ArrayBuffer> = {};
+  for (const f of files) inputs[f.name] = await f.arrayBuffer();
+  const stem = (files.find((f) => /\.prjpcb$/i.test(f.name)) || files[0]).name.replace(/\.[^.]*$/, "") || "imported";
+  const r = await engineImportProject(inputs, stem);
+  if (!r || !r.answer.ok) return null;
+  const made = r.files.filter((f) => /\.kicad_(pcb|sch|pro|prl|dru|sym|mod)$|fp-lib-table$|sym-lib-table$/.test(f.name));
+  if (!made.some((f) => /\.kicad_(pcb|sch)$/.test(f.name))) return null;
+  const notes = (r.answer.messages || []).filter((m) => m.severity !== "info").map((m) => m.text);
+  // library folders keep their paths in the project (<stem>.pretty/<name>.kicad_mod)
+  return { files: made.map((f) => Object.assign(new File([f.data as BlobPart], f.name.replace(/^.*\//, "")), { path: f.name })), notes };
+}
+
 async function run(kind: "board" | "schematic", files: File[]): Promise<void> {
   const form = new FormData();
   toast(`Importing ${files.map((f) => f.name).join(", ")}…`, 60000);
   let local: { files: File[]; notes: string[] } | null = null;
-  if (files.length === 1) { try { local = await importOnEngine(kind, files[0]); } catch (e) { console.warn("engine import:", e); local = null; } }
+  try { local = files.length === 1 ? await importOnEngine(kind, files[0]) : await importProjectOnEngine(files); } catch (e) { console.warn("engine import:", e); local = null; }
   if (local) {
     form.append("name", files[0].name.replace(/\.[^.]*$/, ""));
-    for (const f of local.files) form.append("file", f, f.name);
+    for (const f of local.files) form.append("file", f, (f as File & { path?: string }).path || f.name);
+    if (files.length > 1) form.set("name", (files.find((f) => /\.prjpcb$/i.test(f.name)) || files[0]).name.replace(/\.[^.]*$/, ""));
   } else if (files.length === 1 && /\.zip$/i.test(files[0].name)) form.append("archive", files[0], files[0].name);
   else for (const f of files) form.append("file", f, f.name);
   let r: Response;

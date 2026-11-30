@@ -34,7 +34,7 @@ function boot(base: string, v: string): Promise<SchEngineModule> {
   return booting;
 }
 
-type Msg = { id: number; t: string; base?: string; v?: string; project?: Record<string, string | ArrayBuffer>; fonts?: Record<string, ArrayBuffer>; request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer> };
+type Msg = { id: number; t: string; base?: string; v?: string; project?: Record<string, string | ArrayBuffer>; fonts?: Record<string, ArrayBuffer>; request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; footprints?: Record<string, string> };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(String(M!.ccall("jx_version", "string", [], []))) }; }
@@ -45,7 +45,11 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     clearDir(m.FS, "/work"); putFiles(m.FS, "/work", d.project);
     for (const [n, bytes] of Object.entries(d.fonts || {})) m.FS.writeFile("/fonts/" + n.replace(/[\/\\]/g, "_"), new Uint8Array(bytes));
     if (d.fonts && Object.keys(d.fonts).length) m.ccall("jx_fonts_changed", null, [], []);
+    // library footprints the host fetched for pin maps (sch_engine_main.cpp FP_HOST_DIR): kept for later jobs
+    putFiles(m.FS, "/jx-fp", d.footprints);
     const request = { ...(d.request || {}) } as Record<string, unknown>;
+    // "project": the project file of a project import, beside the output
+    if (typeof request.project === "string" && request.project) request.project = "/out/" + request.project;
     const run = (j: string): string => {
       // "root": a file of the project; "input": a file handed in for this job alone (an import)
       const req = JSON.parse(j) as Record<string, unknown>;

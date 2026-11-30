@@ -53,6 +53,9 @@
 #include <jobs/job_pcb_downgrade.h>
 #include <jobs/job_pcb_drc.h>
 #include <jobs/job_pcb_import.h>
+#include <jobs/job_sch_import.h>
+#include <jobs/project_import.h>
+#include <wildcards_and_files_ext.h>
 #include <jobs/job_pcb_upgrade.h>
 #include <pcbnew_jobs_handler.h>
 #include <pgm_base.h>
@@ -269,12 +272,127 @@ std::vector<std::string> EngineJobTypes()
     for( const auto& [name, maker] : makers() )
         out.push_back( name );
 
+    out.push_back( "import_project" );
     return out;
 }
 
 
+namespace
+{
+/// The schematic step of a project import: the schematic engine is another module, so the host runs it.
+struct NEED_SCHEMATIC
+{
+    json request;
+};
+
+
+/**
+ * `kicad-cli import` (ImportNonKicadProject, the steps kicad-cli runs) with the board jobs run here and the schematic
+ * job answered by the host:
+ *
+ *   { "job": "import_project", "inputs": [ "<file>", ... ], "output": "<project stem>", "layer_map_file": "<file>",
+ *     "sch_answers": [ { "code": 0, "net_name_map": { ... } } ] }
+ *
+ * The first run stops at the schematic step and answers { "need_schematic": { "job": "sch_import", "input",
+ * "output", "project" } }: the host runs that job on the schematic engine (which writes the schematic, its
+ * libraries and the project file with its sheets), puts what it wrote beside the project here, adds its answer to
+ * "sch_answers" and runs the import again; the board steps run again, the schematic step takes the answer.
+ */
+json runProjectImport( const json& aRequest )
+{
+    std::vector<wxString> inputs;
+
+    if( aRequest.contains( "inputs" ) && aRequest["inputs"].is_array() )
+    {
+        for( const json& in : aRequest["inputs"] )
+        {
+            if( in.is_string() )
+                inputs.push_back( wxString::FromUTF8( in.get<std::string>() ) );
+        }
+    }
+
+    json answers = aRequest.value( "sch_answers", json::array() );
+    size_t schSteps = 0;
+    JOB_LOG log;
+    int     code = CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    auto runJob = [&]( KIWAY::FACE_T aFace, JOB* aJob, REPORTER* aReporter ) -> int
+    {
+        if( aFace == KIWAY::FACE_PCB )
+        {
+            PCBNEW_JOBS_HANDLER handler( nullptr );
+            int                 result = handler.RunJob( aJob, aReporter, nullptr );
+
+            handler.ClearCachedBoard();
+            return result;
+        }
+
+        JOB_SCH_IMPORT* sch = dynamic_cast<JOB_SCH_IMPORT*>( aJob );
+
+        if( aFace != KIWAY::FACE_SCH || !sch )
+            return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+        if( schSteps < answers.size() && answers[schSteps].is_object() )
+        {
+            const json& a = answers[schSteps++];
+
+            sch->m_netNameMap = stringMap( a, "net_name_map" );
+            return a.value( "code", (int) CLI::EXIT_CODES::ERR_UNKNOWN );
+        }
+
+        wxString project = wxFileName( sch->GetConfiguredOutputPath() ).GetPathWithSep()
+                           + wxFileName( sch->GetConfiguredOutputPath() ).GetName() + wxS( "." )
+                           + FILEEXT::ProjectFileExtension;
+
+        throw NEED_SCHEMATIC{ { { "job", "sch_import" },
+                                { "input", std::string( sch->m_inputFile.ToUTF8() ) },
+                                { "output", std::string( sch->GetConfiguredOutputPath().ToUTF8() ) },
+                                { "project", std::string( project.ToUTF8() ) } } };
+    };
+
+    try
+    {
+        code = ImportNonKicadProject( inputs, str( aRequest, "output" ), str( aRequest, "layer_map_file" ), runJob,
+                                      log );
+    }
+    catch( const NEED_SCHEMATIC& need )
+    {
+        SETTINGS_MANAGER& manager = Pgm().GetSettingsManager();
+
+        if( manager.IsProjectOpen() )
+            manager.UnloadProject( &manager.Prj(), false );
+
+        return { { "ok", false }, { "code", CLI::EXIT_CODES::OK }, { "messages", log.m_lines },
+                 { "need_schematic", need.request } };
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        return { { "ok", false }, { "code", code }, { "messages", log.m_lines },
+                 { "error", std::string( ioe.What().ToUTF8() ) } };
+    }
+
+    return { { "ok", code == CLI::EXIT_CODES::OK }, { "code", code }, { "messages", log.m_lines } };
+}
+} // namespace
+
+
 nlohmann::json RunEngineJob( const nlohmann::json& aRequest, const std::string& aDefaultInput )
 {
+    if( aRequest.value( "job", std::string() ) == "import_project" )
+    {
+        json out = runProjectImport( aRequest );
+
+        if( aRequest.contains( "list" ) )
+        {
+            json files = json::array();
+
+            listFiles( str( aRequest, "list" ), wxEmptyString, files );
+            out["files"] = files;
+        }
+
+        return out;
+    }
+
     std::string type = aRequest.value( "job", std::string() );
     json        settings = aRequest.value( "settings", json::object() );
     wxString    input = str( aRequest, "input", wxString::FromUTF8( aDefaultInput ) );
