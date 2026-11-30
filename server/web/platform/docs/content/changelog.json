@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Readable buttons in plugin dialogs", "summary": "A plugin's main button, such as Run or OK, now uses the editor's primary style and is readable in the dark theme.", "doc": "ai/plugins" },
       { "title": "Documentation and command search", "summary": "Docs for everything in Junction, a path for KiCad users and one for beginners, and Ctrl/Cmd+K to run any command or find a docs page.", "doc": "getting-started/command-search" },
       { "title": "Thermal map", "summary": "See how hot the board gets from each part's power and the current in its copper.", "doc": "analysis/thermal-map" },
       { "title": "Fabrication and assembly drawings", "summary": "Drawing documents with live board views, drill and BOM tables, dimensions and PDF export.", "doc": "fab/drawings" },
