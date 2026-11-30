@@ -12,6 +12,11 @@ version it is based on.
   the dark theme it was a light grey block with white text, so the label was
   nearly invisible. A disabled main button now looks like any other disabled
   button.
+- The plugin catalog keeps showing KiCad's plugins when KiCad's repository is
+  down. The server keeps the last list it read in the database, so it survives
+  restarts, tries a failing download again before giving up, and refreshes in
+  the background with a growing pause. While the repository is not answering,
+  the catalog says so and shows when its list was last updated.
 
 ## 2.2.3 (2026-11-29)
 

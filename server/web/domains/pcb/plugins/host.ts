@@ -60,6 +60,8 @@ export interface PluginState {
   editor: string | null;
   /** KiCad's repository as last fetched, and why it could not be if it could not. */
   official: OfficialEntry[] | null; officialError: string | null;
+  /** When the server last read KiCad's repository (Unix ms), and why reading it again failed while that older list is shown. */
+  officialUpdated: number | null; officialStale: string | null;
   /** The actions each Python plugin registered when it last ran (a Python plugin names its actions at run time, not in a manifest). */
   pyActions: Record<string, PluginAction[]>;
   window: PluginWindowState | null;
@@ -80,7 +82,7 @@ let S: PluginState = {
   registry: null, registryQuery: "", published: {}, admin: false, moderation: null, project: { id: null, plugins: [], canEdit: false, dismissed: "" },
   manager: { open: false, tab: "catalog", selected: null },
   panel: (() => { try { const j = JSON.parse(ls.get(LS_PANEL) || "{}"); return { open: !!j.open, active: typeof j.active === "string" ? j.active : null, width: Math.min(640, Math.max(240, Number(j.width) || 320)) }; } catch { return { open: false, active: null, width: 320 }; } })(),
-  prompt: null, consent: null, editor: null, official: null, officialError: null, pyActions: {}, window: null, actionOrder: [], actionOrderLegacy: false,
+  prompt: null, consent: null, editor: null, official: null, officialError: null, officialUpdated: null, officialStale: null, pyActions: {}, window: null, actionOrder: [], actionOrderLegacy: false,
 };
 const subs = new Set<() => void>();
 function set(patch: Partial<PluginState>) { S = Object.assign({}, S, patch); for (const fn of Array.from(subs)) fn(); }
@@ -338,7 +340,7 @@ export function loadOfficial(force = false): Promise<void> {
   officialBusy = (async () => {
     const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), 45000);
     try {
-      const j = await api("/api/plugins/pcm", { signal: stop.signal }); set({ official: j.plugins || [], officialError: null });
+      const j = await api("/api/plugins/pcm", { signal: stop.signal }); set({ official: j.plugins || [], officialError: null, officialUpdated: typeof j.updatedAt === "number" ? j.updatedAt : null, officialStale: typeof j.stale === "string" ? j.stale : null });
       if (j.iconsPending && iconRetries < 6) { iconRetries++; setTimeout(() => void loadOfficial(true), 6000 * iconRetries); }
     } catch (e) { set({ official: S.official || [], officialError: stop.signal.aborted ? "it did not answer in time" : msg(e) }); }
     finally { clearTimeout(timer); officialBusy = null; }

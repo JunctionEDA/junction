@@ -15,6 +15,8 @@ Open the **Plugin Manager** from the Junction menu. The **Catalog** has KiCad's 
 
 **Manage Repositories** adds other KiCad PCM repositories by their `repository.json` address.
 
+If KiCad's repository is down, the catalog still lists KiCad's plugins: it shows the last list Junction read, with a note saying when that was. **Check again** asks for a fresh copy.
+
 ## How they run
 
 - A plugin sees the live board. What it changes comes back as ordinary edits, one undo step, visible to everyone in the project.

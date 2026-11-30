@@ -92,19 +92,47 @@ async fn fetch(url: &str, limit: usize) -> AppResult<Vec<u8>> {
 }
 
 async fn fetch_with(client: &reqwest::Client, url: &str, limit: usize) -> AppResult<Vec<u8>> {
+    fetch_once(client, url, limit).await.map_err(|(_, e)| e)
+}
+
+/// One request.  The error says whether trying again could help (no answer, a cut-off download, 429 or 5xx).
+async fn fetch_once(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>, (bool, AppError)> {
     let local = url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:");
     if !url.starts_with("https://") && !(local && std::env::var("KC_PCM_REPOSITORY").is_ok()) {
-        return Err(bad("the plugin repository named an address that is not https"));
+        return Err((false, bad("the plugin repository named an address that is not https")));
     }
-    let resp = client.get(url).send().await.map_err(|e| bad(format!("could not reach {}: {e}", host_of(url))))?;
-    if !resp.status().is_success() {
-        return Err(bad(format!("{} answered {}", host_of(url), resp.status().as_u16())));
+    let resp = client.get(url).send().await.map_err(|e| (true, bad(format!("could not reach {}: {e}", host_of(url)))))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let again = status.is_server_error() || status.as_u16() == 429;
+        return Err((again, bad(format!("{} answered {}", host_of(url), status.as_u16()))));
     }
-    let body = resp.bytes().await.map_err(|e| bad(format!("the download from {} was cut off: {e}", host_of(url))))?;
+    let body = resp.bytes().await.map_err(|e| (true, bad(format!("the download from {} was cut off: {e}", host_of(url)))))?;
     if body.len() > limit {
-        return Err(bad("that download is larger than the web editor accepts"));
+        return Err((false, bad("that download is larger than the web editor accepts")));
     }
     Ok(body.to_vec())
+}
+
+/// `fetch`, tried up to three times with a growing pause (1 s, then 3 s) when the failure may pass.  A failure that
+/// took long already (a gateway that waited for its origin) is not repeated: the caller's deadline would end it anyway.
+async fn fetch_retrying(url: &str, limit: usize) -> AppResult<Vec<u8>> {
+    let mut pause = Duration::from_secs(1);
+    for attempt in 1..=3 {
+        let started = Instant::now();
+        match fetch_once(http(), url, limit).await {
+            Ok(body) => return Ok(body),
+            Err((again, e)) => {
+                if !again || attempt == 3 || started.elapsed() > Duration::from_secs(10) {
+                    return Err(e);
+                }
+                tracing::warn!("plugin repository fetch failed (attempt {attempt}), trying again: {e}");
+                tokio::time::sleep(pause).await;
+                pause *= 3;
+            }
+        }
+    }
+    unreachable!()
 }
 
 fn host_of(url: &str) -> &str {
@@ -114,6 +142,8 @@ fn host_of(url: &str) -> &str {
 /// The repository's plugin packages.
 pub struct Repo {
     packages: Vec<Value>,
+    /// When this list was read from the repository (Unix milliseconds).
+    fetched: i64,
 }
 type Index = Arc<Repo>;
 type Icons = Arc<HashMap<String, Arc<Vec<u8>>>>;
@@ -184,11 +214,15 @@ fn load_icons(repo: &Value) {
     });
 }
 
+fn repository_url() -> String {
+    std::env::var("KC_PCM_REPOSITORY").unwrap_or_else(|_| DEFAULT_REPOSITORY.to_string())
+}
+
 async fn load_index() -> AppResult<Index> {
-    let repo_url = std::env::var("KC_PCM_REPOSITORY").unwrap_or_else(|_| DEFAULT_REPOSITORY.to_string());
-    let repo: Value = serde_json::from_slice(&fetch(&repo_url, MAX_INDEX_BYTES).await?).map_err(|_| bad("KiCad's plugin repository sent something that is not JSON"))?;
+    let repo_url = repository_url();
+    let repo: Value = serde_json::from_slice(&fetch_retrying(&repo_url, MAX_INDEX_BYTES).await?).map_err(|_| bad("KiCad's plugin repository sent something that is not JSON"))?;
     let packages_url = repo.pointer("/packages/url").and_then(Value::as_str).ok_or_else(|| bad("KiCad's plugin repository names no package list"))?;
-    let raw = fetch(packages_url, MAX_INDEX_BYTES).await?;
+    let raw = fetch_retrying(packages_url, MAX_INDEX_BYTES).await?;
     if let Some(want) = repo.pointer("/packages/sha256").and_then(Value::as_str) {
         if !want.eq_ignore_ascii_case(&hex(&Sha256::digest(&raw))) {
             return Err(bad("KiCad's package list does not match its checksum"));
@@ -196,9 +230,54 @@ async fn load_index() -> AppResult<Index> {
     }
     let list: Value = serde_json::from_slice(&raw).map_err(|_| bad("KiCad's package list is not JSON"))?;
     let packages = list.get("packages").and_then(Value::as_array).cloned().unwrap_or_default();
-    let packages = packages.into_iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("plugin")).collect();
+    let packages: Vec<Value> = packages.into_iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("plugin")).collect();
     load_icons(&repo);
-    Ok(Arc::new(Repo { packages }))
+    store_index(&repo_url, &packages).await;
+    Ok(Arc::new(Repo { packages, fetched: chrono::Utc::now().timestamp_millis() }))
+}
+
+/// The database, for keeping the last good list across restarts (set once at startup; tests run without one).
+static POOL: OnceLock<sqlx::PgPool> = OnceLock::new();
+
+pub fn set_pool(pool: sqlx::PgPool) {
+    let _ = POOL.set(pool);
+}
+
+async fn store_index(repo_url: &str, packages: &[Value]) {
+    let Some(pool) = POOL.get() else { return };
+    let saved = sqlx::query("INSERT INTO pcm_cache (repo, packages, fetched_at) VALUES ($1, $2, now()) ON CONFLICT (repo) DO UPDATE SET packages = EXCLUDED.packages, fetched_at = EXCLUDED.fetched_at")
+        .bind(repo_url)
+        .bind(Value::Array(packages.to_vec()))
+        .execute(pool)
+        .await;
+    if let Err(e) = saved {
+        tracing::warn!("the plugin list could not be kept in the database: {e}");
+    }
+}
+
+/// The list kept by `store_index`, from before this server started.
+async fn stored_index() -> Option<Index> {
+    let pool = POOL.get()?;
+    let row: Option<(Value, chrono::DateTime<chrono::Utc>)> = sqlx::query_as("SELECT packages, fetched_at FROM pcm_cache WHERE repo = $1")
+        .bind(repository_url())
+        .fetch_optional(pool)
+        .await
+        .ok()?;
+    let (packages, at) = row?;
+    let packages = packages.as_array()?.clone();
+    Some(Arc::new(Repo { packages, fetched: at.timestamp_millis() }))
+}
+
+/// Why the last attempt to read the repository failed, while the list shown is an older one.
+fn last_error() -> &'static Mutex<Option<String>> {
+    static ERR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    ERR.get_or_init(|| Mutex::new(None))
+}
+
+fn set_last_error(e: Option<String>) {
+    if let Ok(mut slot) = last_error().lock() {
+        *slot = e;
+    }
 }
 
 fn index_cache() -> &'static tokio::sync::Mutex<Option<(Instant, Index)>> {
@@ -206,23 +285,43 @@ fn index_cache() -> &'static tokio::sync::Mutex<Option<(Instant, Index)>> {
     CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
 }
 
-/// The repository's plugin packages, cached for an hour.  Once there is a list, it is always answered at once: a list
-/// that has grown old is refreshed in the background, and a repository that is briefly unreachable does not take it away.
+/// The repository's plugin packages, cached for an hour and kept in the database.  Once there is a list (this run's,
+/// or the one kept from before a restart), it is always answered at once: a list that has grown old is refreshed in the
+/// background, and a repository that is down does not take it away.  A failed refresh is tried again after a pause that
+/// grows from one minute to half an hour.
 async fn index() -> AppResult<Index> {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     static REFRESHING: AtomicBool = AtomicBool::new(false);
+    static FAILURES: AtomicU32 = AtomicU32::new(0);
     let mut slot = index_cache().lock().await;
+    if slot.is_none() {
+        if let Some(kept) = stored_index().await {
+            // old by definition: answer with it and read the repository in the background
+            *slot = Some((Instant::now() - INDEX_TTL, kept));
+        }
+    }
     if let Some((at, idx)) = slot.as_ref() {
         if at.elapsed() >= INDEX_TTL && !REFRESHING.swap(true, Ordering::SeqCst) {
             tokio::spawn(async {
-                let loaded = tokio::time::timeout(Duration::from_secs(60), load_index()).await;
+                let loaded = tokio::time::timeout(Duration::from_secs(120), load_index()).await;
                 let mut slot = index_cache().lock().await;
                 match loaded {
-                    Ok(Ok(idx)) => *slot = Some((Instant::now(), idx)),
-                    // try again in five minutes, not on every request
-                    _ => {
+                    Ok(Ok(idx)) => {
+                        *slot = Some((Instant::now(), idx));
+                        FAILURES.store(0, Ordering::SeqCst);
+                        set_last_error(None);
+                    }
+                    failed => {
+                        let why = match failed {
+                            Ok(Err(e)) => e.to_string(),
+                            _ => "it did not answer in time".to_string(),
+                        };
+                        tracing::warn!("KiCad's plugin repository could not be refreshed: {why}");
+                        set_last_error(Some(why));
+                        let n = FAILURES.fetch_add(1, Ordering::SeqCst).min(5);
+                        let wait = Duration::from_secs((60u64 << n).min(1800));
                         if let Some((at, _)) = slot.as_mut() {
-                            *at = Instant::now() - INDEX_TTL + Duration::from_secs(300);
+                            *at = Instant::now() - INDEX_TTL + wait;
                         }
                     }
                 }
@@ -231,7 +330,12 @@ async fn index() -> AppResult<Index> {
         }
         return Ok(idx.clone());
     }
-    let idx = tokio::time::timeout(Duration::from_secs(40), load_index()).await.map_err(|_| bad("KiCad's plugin repository did not answer in time"))??;
+    let idx = match tokio::time::timeout(Duration::from_secs(40), load_index()).await {
+        Ok(Ok(idx)) => idx,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err(bad("KiCad's plugin repository did not answer in time")),
+    };
+    set_last_error(None);
     *slot = Some((Instant::now(), idx.clone()));
     Ok(idx)
 }
@@ -319,7 +423,9 @@ pub async fn list() -> AppResult<Json<Value>> {
     let alone = icon_base().is_some();
     let out = entries_of(&idx.packages, |id| if have.contains_key(id) { json!(true) } else if alone { Value::Null } else { json!(false) }, true);
     // "iconsPending": the icons are still being downloaded; the list is worth asking for again shortly
-    Ok(Json(json!({ "plugins": out, "iconsPending": ICONS_LOADING.load(std::sync::atomic::Ordering::SeqCst) })))
+    // "updatedAt": when the list was read from the repository; "stale": why reading it again failed, while an older list is shown
+    let stale = last_error().lock().ok().and_then(|e| e.clone());
+    Ok(Json(json!({ "plugins": out, "iconsPending": ICONS_LOADING.load(std::sync::atomic::Ordering::SeqCst), "updatedAt": idx.fetched, "stale": stale })))
 }
 
 /// Where one plugin's icon is kept when the resources archive has not delivered it: KiCad's metadata repository,

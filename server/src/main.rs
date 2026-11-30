@@ -257,6 +257,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     sqlx::migrate!("./migrations").run(&pool).await?;
+    pcm::set_pool(pool.clone());
 
     let (relay, relay_outbox) = relay::Relay::new();
     let state = AppState {
