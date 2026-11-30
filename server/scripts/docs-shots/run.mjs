@@ -128,6 +128,8 @@ function helpers(page) {
     /** press a button by its text (in the top dialog when there is one) */
     btn: async (name) => { const d = page.locator('.kd-dialog:not([hidden])').last(); const scope = (await d.count()) ? d : page; await scope.getByRole('button', { name, exact: false }).first().click(); await page.waitForTimeout(600); },
     /** a tree or list entry by its text */
+    /** pick a value in a dialog's drop-down (k-select by its data-k key) */
+    pick: async (key, value) => { await page.evaluate(([k, v]) => { const el = document.querySelector(`k-select[data-k="${k}"]`); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new Event('input', { bubbles: true })); }, [key, value]); await page.waitForTimeout(300); },
     /** a step that may not apply (a button that is not there) */
     maybe: async (fn) => { try { await fn(); } catch { /* */ } },
     text: async (t) => { await page.getByText(t, { exact: true }).first().click(); await page.waitForTimeout(400); },

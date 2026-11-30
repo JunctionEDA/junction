@@ -9,7 +9,6 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "an-manufacturing-checks.webp" => (include_bytes!("../web/platform/docs/content/img/an-manufacturing-checks.webp"), "image/webp"),
         "an-power-integrity.webp" => (include_bytes!("../web/platform/docs/content/img/an-power-integrity.webp"), "image/webp"),
         "an-reliability.webp" => (include_bytes!("../web/platform/docs/content/img/an-reliability.webp"), "image/webp"),
-        "an-si-ddr.webp" => (include_bytes!("../web/platform/docs/content/img/an-si-ddr.webp"), "image/webp"),
         "an-si-eye.webp" => (include_bytes!("../web/platform/docs/content/img/an-si-eye.webp"), "image/webp"),
         "an-si-waveform.webp" => (include_bytes!("../web/platform/docs/content/img/an-si-waveform.webp"), "image/webp"),
         "an-signal-integrity.webp" => (include_bytes!("../web/platform/docs/content/img/an-signal-integrity.webp"), "image/webp"),
