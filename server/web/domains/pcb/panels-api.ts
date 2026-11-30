@@ -161,6 +161,11 @@ export interface PanelsApi {
   /** The browse button of a row with `browse` (PG_FPID_EDITOR / PG_URL_EDITOR::OnEvent): the footprint chooser, whose
    *  choice is committed like setProp, or the datasheet opened. */
   browseProp(id: string): void;
+  /** The property row this person is typing in (null when they leave it): their collaborators see "<name> is editing"
+   *  on that row of the same item (editor/presence-activity.ts). */
+  editingProp?(id: string | null): void;
+  /** Who else is typing in this row of the selected item right now, if anyone. */
+  peerEditing?(id: string): { name: string; color: string } | null;
   /** DIALOG_COLOR_PICKER over the pane (COLOR_SWATCH::GetNewSwatchColor): `done` gets the css colour picked, or null
    *  when it was cleared (no default) or set back to the default; nothing on Cancel. */
   pickColor(color: string | null, def: string | null, opacity: boolean, done: (c: string | null) => void): void;

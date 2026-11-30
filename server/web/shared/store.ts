@@ -47,7 +47,7 @@ export interface SheetSummary { id: string; name?: string; file: string; x: numb
 
 export interface LayerRow { key: string; name: string; color: string; count: number }
 
-export interface Peer { cid: string; name: string; color: string; presenting?: boolean }
+export interface Peer { cid: string; name: string; color: string; presenting?: boolean; /** "Routing", "away", … (editor/presence-activity.ts) */ activity?: string; /** "<item>|<property row>" they are typing in */ editing?: string }
 /** Somebody in another document of the project (the Collaborators list is the project's): where they are. */
 export interface ElsewherePeer { cid: string; name: string; color: string; docId: string; path: string }
 
@@ -245,7 +245,8 @@ export interface AppState {
   guest: boolean;
   /** What the server says this person may do on the open project (server/src/access.rs). */
   can: ProjectCan | null;
-  connection: { status: ConnStatus; text: string; edits: number };
+  /** save: whether this person's edits are on the server yet (editor/save-status.ts) */
+  connection: { status: ConnStatus; text: string; edits: number; save?: { state: "saving" | "saved" | "waiting" | ""; unsent: number; savedAt: number } };
   viewport: {
     zoom: number; cursor: [number, number]; origin: [number, number]; polar: boolean; units: Units;
     /** the imperial unit last used (COMMON_TOOLS::m_imperialUnit): Ctrl+U goes back to it, and metric lists show it second */

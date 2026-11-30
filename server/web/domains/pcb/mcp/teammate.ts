@@ -173,6 +173,14 @@ function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
     out.selected = rows; out.selected_count = ids.length - gone; if (box) out.selection_box = box.map(r3);
   }
   if (st.ai && st.ai.what) out.pointing_at = st.ai.what;
+  // what they are doing and whether they are looking (presence-activity.ts): an assistant should not edit the very
+  // property somebody is typing in, nor talk to somebody whose tab is in the background as if they were watching
+  if (typeof st.activity === "string" && st.activity) out.doing = st.activity.slice(0, 40);
+  if (st.away === true) out.away = true;
+  if (st.editing && typeof st.editing.id === "string") {
+    const it = doc.items.get(st.editing.id);
+    out.typing_in = { property: String(st.editing.field || "").replace(/^[^/]*\//, ""), of: it ? (it.ref || it.kind) : st.editing.id, id: st.editing.id };
+  }
   return out;
 }
 

@@ -2462,6 +2462,22 @@ void PCB_COLLAB_TOOL::rebuildOverlay()
             draw.label = peer.name.IsEmpty() ? peer.login : peer.name;
             draw.color = COLLAB_CURSOR_ITEM::ParsePeerColor( peer.color );
 
+            // What they are doing ("Routing", "Running checks") beside the name, and whether their
+            // window is in the background (server/web/domains/pcb/editor/presence-activity.ts).
+            if( peer.state.contains( "activity" ) && peer.state[ "activity" ].is_string() )
+            {
+                wxString doing = wxString::FromUTF8( peer.state[ "activity" ].get<std::string>() ).Left( 40 );
+
+                if( !doing.IsEmpty() )
+                    draw.label += wxS( " \u00B7 " ) + doing;
+            }
+
+            if( peer.state.contains( "away" ) && peer.state[ "away" ].is_boolean()
+                && peer.state[ "away" ].get<bool>() )
+            {
+                draw.label += _( " (away)" );
+            }
+
             // An assistant's highlight carries a short note about what it points at.
             if( peer.state.contains( "ai" ) && peer.state[ "ai" ].is_object() )
                 draw.note = wxString::FromUTF8( peer.state[ "ai" ].value( "note", "" ) );

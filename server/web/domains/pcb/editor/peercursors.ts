@@ -87,6 +87,7 @@ export function clearPeerCursors() {
 
 export interface PeerCursorSpec { cid: string; name: string; color: string; note: string; following: boolean; at: number[];
   /** cursor chat: what they are saying, in a bubble of their colour (chat.ts) */ say?: string;
+  /** what they are doing, beside the name ("Routing"; presence-activity.ts), and whether their tab is in the background */ activity?: string; away?: boolean;
   /** the sender's clock when it sent this point, ms (0 when it does not say) */ ts: number }
 
 /** The pointers there should be now (mm), from the presence map. */
@@ -95,7 +96,7 @@ export function syncPeerCursors(specs: PeerCursorSpec[]) {
   const now = performance.now(), keep = new Set<string>();
   for (const sp of specs) {
     keep.add(sp.cid);
-    const key = `${sp.name}\u0000${sp.color}\u0000${sp.note}\u0000${sp.say || ""}\u0000${sp.following ? 1 : 0}`;
+    const key = `${sp.name}\u0000${sp.color}\u0000${sp.note}\u0000${sp.say || ""}\u0000${sp.following ? 1 : 0}\u0000${sp.activity || ""}\u0000${sp.away ? 1 : 0}`;
     let c = cursors.get(sp.cid);
     if (!c) {
       const g = document.createElementNS(NS, "g") as SVGGElement;
@@ -203,7 +204,10 @@ function build(c: Cursor, sp: PeerCursorSpec) {
   label.setAttribute("x", String(cx + pad)); label.setAttribute("y", String(cy + pad + th / 2)); label.setAttribute("dominant-baseline", "central");
   label.setAttribute("font-size", String(th)); label.setAttribute("font-weight", "600"); label.setAttribute("font-family", "system-ui, sans-serif");
   label.setAttribute("fill", brightness(color) > 0.5 ? "#000" : "#fff");
-  label.textContent = sp.following ? sp.name + " (following)" : sp.name;
+  const doing = sp.activity && sp.activity !== "away" ? sp.activity : "";
+  label.textContent = (sp.following ? sp.name + " (following)" : sp.name) + (doing ? ` · ${doing}` : "") + (sp.away ? " (away)" : "");
+  g.style.opacity = sp.away ? "0.45" : "";
+  if (doing) g.dataset.activity = doing; else delete g.dataset.activity;
   tag.appendChild(chip); tag.appendChild(label); g.appendChild(tag);
   let tw = 0; try { tw = label.getComputedTextLength(); } catch { /* not laid out */ }
   if (!(tw > 0)) tw = label.textContent.length * 0.6 * th;

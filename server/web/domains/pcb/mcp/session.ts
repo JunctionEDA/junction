@@ -311,8 +311,19 @@ export class DocSession {
    * presence a person's editor sends.  It is taken off again after `ms`, so nothing an assistant pointed at stays
    * marked once the conversation has moved on.
    */
+  /** What the assistant is doing in this project now ("Running checks"), shown beside its name like a person's
+   *  activity (editor/presence-activity.ts); null when it is idle.  It rides along with whatever else it shows. */
+  setActivity(label: string | null): void {
+    if ((this.activity || null) === (label || null)) return;
+    this.activity = label || null;
+    const base = this.presence || { sheetFile: this.entry.path };
+    this.presence = Object.assign({}, base, { activity: this.activity || undefined });
+    this.sendPresence();
+  }
+  private activity: string | null = null;
+
   mark(state: any, ms: number): void {
-    this.presence = Object.assign({}, state, { sheetFile: this.entry.path });
+    this.presence = Object.assign({}, state, { sheetFile: this.entry.path, activity: this.activity || undefined });
     this.sendPresence();
     // the server forgets a silent peer after 30 s; keep the mark up until it is due to go
     clearInterval(this.beat); clearTimeout(this.fade);
@@ -325,7 +336,7 @@ export class DocSession {
   unmark(): boolean {
     clearInterval(this.beat); clearTimeout(this.fade);
     const had = !!this.presence && (!!this.presence.cursor || !!(this.presence.selection && this.presence.selection.length));
-    this.presence = { selection: [], ghost: [], sheetFile: this.entry.path };
+    this.presence = { selection: [], ghost: [], sheetFile: this.entry.path, activity: this.activity || undefined };
     this.sendPresence();
     return had;
   }

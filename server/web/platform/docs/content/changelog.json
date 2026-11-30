@@ -3,6 +3,11 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "See when your work is saved", "summary": "The status bar says Saved, Saving… or how many edits wait to be sent while you are offline.", "doc": "collaboration/live-editing" },
+      { "title": "Unsent edits survive closing the tab", "summary": "Edits made offline are kept in the browser. Open the document again and Junction offers to send them.", "doc": "collaboration/live-editing" },
+      { "title": "Faster reconnects", "summary": "After a dropped connection the editor fetches only what changed instead of reloading the whole document.", "doc": "collaboration/live-editing" },
+      { "title": "See what everyone is doing", "summary": "Each pointer and the Collaborators list show what that person or assistant is doing (Routing, Running checks) and who is away.", "doc": "collaboration/live-editing" },
+      { "title": "No more typing over each other", "summary": "Properties marks a field someone else is typing in, and keeps your text if they change it while you type.", "doc": "collaboration/live-editing" },
       { "title": "Signal harnesses", "summary": "Bundle related nets into named harnesses, nest them, and break one out on any sheet with a Harness Connector.", "doc": "design/signal-harnesses" },
       { "title": "Database libraries in the browser", "summary": "Connect your company parts database with a .kicad_dbl file and pick its parts in Add Symbol and Add Footprint.", "doc": "design/database-libraries" },
       { "title": "PLM webhooks", "summary": "Send each release to your PLM system, signed with a project secret.", "doc": "collaboration/plm-webhooks" },

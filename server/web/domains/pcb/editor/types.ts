@@ -29,6 +29,12 @@ export interface PresenceState {
   ai?: { note?: string; what?: string; until?: number };
   /** cursor chat: what the peer is typing (or just said) beside their pointer (chat.ts) */
   say?: string;
+  /** what they are doing ("Routing", "Running checks"), shown beside their name (presence-activity.ts) */
+  activity?: string;
+  /** their tab is in the background */
+  away?: boolean;
+  /** the property field they are typing in */
+  editing?: { id: string; field: string };
 }
 
 export interface PeerUser { name?: string; login?: string; color?: string }

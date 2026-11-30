@@ -1,4 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { peerActivityText } from "./presence-activity";
 import { updateMsgPanel } from "./msgpanel";
 import { state, store } from "./appstore";
 import { drawCursorLayer, placeCrosshair, refreshCrosshair } from "./crosshair";
@@ -435,7 +436,7 @@ function peerCursorSpec(cid: string, p: PeerEntry): PeerCursorSpec | null {
   const ai = st.ai && typeof st.ai === "object" ? st.ai : null;
   const note = ai && typeof ai.note === "string" ? ai.note.trim().slice(0, 140) : "";
   const say = typeof st.say === "string" ? st.say.trim().slice(0, 200) : "";
-  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, following: E.followPeer === cid, at: [flipMmX(st.cursor[0] / E.IU), st.cursor[1] / E.IU], ts: typeof st.ts === "number" ? st.ts : 0 };
+  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: [flipMmX(st.cursor[0] / E.IU), st.cursor[1] / E.IU], ts: typeof st.ts === "number" ? st.ts : 0 };
 }
 
 /** Only pointers moved: move them, and leave the rest of the peer overlay (and the canvas) alone. */

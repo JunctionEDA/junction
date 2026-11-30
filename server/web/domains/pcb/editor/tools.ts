@@ -362,6 +362,7 @@ export function setTool(t: string) {
   const prev = E.tool, before = t !== prev ? selectionIds() : [];
   if (t !== prev) toolChanging(t);   // a drag in flight is put back; a drawing tool starts with nothing selected
   E.tool = t;
+  E.onPresenceChange?.();   // peers see what this person is doing (presence-activity.ts)
   store.slice("tool", { current: t });
   const mt = moduleTool(t);
   stage.className = t === "pan" ? "pan" : t === "comment" ? "comment" : t === "zoomtool" ? "zoomtool" : t === "measure" ? "measure" : "";

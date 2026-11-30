@@ -12,6 +12,7 @@ import { menuMeta } from "../../domains/pcb/menuspec";
 import { EXTRA_TOOLS, TOOL_MAP } from "../../domains/pcb/tables";
 import { fmtCoord, gridMessageText, toDisplayAbs, toDisplayRel, unitsMsg } from "../units";
 import { cx } from "../util";
+import { saveLabel, saveTooltip } from "../../domains/pcb/editor/save-status-text";
 
 // One field of the bar: a vertically centred cell with a 1px rule on its left (KiCad's status panes).  The text keeps
 // its spaces: KiCad's formats put two between fields ("X %s  Y %s", "dx %s  dy %s  dist %s").
@@ -77,6 +78,7 @@ export function StatusBar() {
         )}
         id="conn"
       >{conn.text || (live ? "live" : "offline")}</span>
+      {saveLabel(conn.save) ? <span className={cx(cell, "font-sans", conn.save?.state === "waiting" && "text-err")} id="sbSave" data-state={conn.save?.state} title={saveTooltip(conn.save)}>{saveLabel(conn.save)}</span> : null}
       {conn.edits ? <span className={cell} id="sbEdits">{`${conn.edits} edit${conn.edits === 1 ? "" : "s"}`}</span> : null}
       {inEditor ? (
         <>

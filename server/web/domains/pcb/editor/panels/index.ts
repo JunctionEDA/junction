@@ -17,6 +17,22 @@ import { colorPicker, type RGBA } from "../pcbdialogs/color-picker";
 import { parseColor, rgba } from "../../canvas/colors";
 import { netInspectorCmd, netInspectorModel, setFilter as netInspectorFilter } from "./netinsp";
 import { constraintsCmd, constraintsModel, watchConstraints } from "./constraints";
+import { setEditingField } from "../presence-activity";
+import { canvasSelection } from "../view";
+import { peerName } from "../peers";
+import type { PeerEntry } from "../types";
+
+/** The item a property row is about: the first selected one (a multi-selection edits them all, and peers see the first). */
+function selectedItemId(): string | null { const sel = canvasSelection(); if (!sel || !sel.size) return null; for (const id of sel) if (!id.includes("#")) return id; return null; }
+function editingProp(id: string | null): void { const item = id ? selectedItemId() : null; setEditingField(id && item ? { id: item, field: id } : null); }
+function peerEditing(id: string): { name: string; color: string } | null {
+  const sel = canvasSelection(); if (!sel || !sel.size) return null;
+  for (const p of Object.values(E.peerState as Record<string, PeerEntry>)) {
+    const ed = p.state && p.state.editing;
+    if (ed && ed.field === id && sel.has(ed.id) && p.state?.away !== true) return { name: peerName(p), color: (p.user && p.user.color) || "#4477ee" };
+  }
+  return null;
+}
 
 function dispatch(a: PanelAction): void {
   try { if (appearanceDispatch(a) || hierarchyDispatch(a) || searchDispatch(a) || netNavDispatch(a)) return; console.warn("unknown panel action", a); }
@@ -35,7 +51,7 @@ export function pickColor(color: string | null, def: string | null, opacity: boo
   }, d);
 }
 
-const api: PanelsApi = { pickColor, getState: panelStore.get, subscribe: panelStore.subscribe, dispatch, propGrid, setProp, renamePropKey, addPropKey, removePropKey, browseProp, editPinMap, searchTabs, search, netInspector: () => netInspectorModel(), netInspectorCmd, netInspectorFilter, constraints: constraintsModel, constraintsCmd };
+const api: PanelsApi = { pickColor, getState: panelStore.get, subscribe: panelStore.subscribe, dispatch, propGrid, setProp, renamePropKey, addPropKey, removePropKey, browseProp, editingProp, peerEditing, editPinMap, searchTabs, search, netInspector: () => netInspectorModel(), netInspectorCmd, netInspectorFilter, constraints: constraintsModel, constraintsCmd };
 window.CollabPanels = api;
 
 /** The select tool's gate for the tool modules' own picks (the app's picks go through filterAllows directly). */

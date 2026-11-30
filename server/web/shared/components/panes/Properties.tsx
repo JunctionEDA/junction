@@ -52,7 +52,18 @@ function Editor({ row, onDone }: { row: PropRow; onDone: () => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const settled = useRef(false);   // Enter / Esc already dealt with the draft: the blur that follows must not commit it again
-  useEffect(() => { setDraft(null); setErr(null); }, [row.value, row.mixed]);
+  const input = useRef<HTMLInputElement | null>(null);
+  // somebody else changed this value while it is being typed in here: what they set (the draft is kept, not wiped)
+  const [remote, setRemote] = useState<string | null>(null);
+  useEffect(() => {
+    // A collaborator's edit of the same property must not throw away what is being typed: the draft stays, and the
+    // cell says the value changed underneath it.  Enter still commits the draft (the later edit wins, as everywhere);
+    // Esc takes the new value.
+    if (input.current && document.activeElement === input.current && draft !== null) { setRemote(row.mixed ? MIXED : row.value); return; }
+    setDraft(null); setErr(null); setRemote(null);
+  }, [row.value, row.mixed]);
+  useApp((s) => s.peers.list);   // a collaborator starting or stopping typing in this row redraws its mark
+  const other = panels()?.peerEditing?.(row.id) || null;
   const commit = (text: string): boolean => {
     const p = panels(); if (!p) return false;
     if ((!row.mixed && text === row.value) || (row.mixed && text === INDETERMINATE)) { setDraft(null); setErr(null); return true; }
@@ -120,10 +131,11 @@ function Editor({ row, onDone }: { row: PropRow; onDone: () => void }) {
         onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); const p = panels(); if (!p) return; if (draft !== null && !commit(draft)) return; settled.current = false; p.browseProp(row.id); }}>
         <KIcon name={browseIcon} size={16} /></button> : null}
       <input type="text" className={cx(CELL, browseIcon && "pr-[20px]", row.readOnly && "text-ink-3", err && "shadow-[inset_0_0_0_1px_var(--color-err)]")} data-prop={row.id} spellCheck={false} autoComplete="off"
-        readOnly={row.readOnly} value={shown} placeholder={row.mixed ? MIXED : ""} title={err || (!row.mixed && row.value ? row.value : undefined) /* wxPG_TOOLTIPS: the full value of a truncated cell */}
-        onFocus={(ev) => { if (row.readOnly) return; if (row.mixed && draft === null) { ev.target.value = INDETERMINATE; setDraft(INDETERMINATE); } ev.target.select(); }}
+        ref={input} data-remote={remote !== null ? "1" : undefined}
+        readOnly={row.readOnly} value={shown} placeholder={row.mixed ? MIXED : ""} title={err || (remote !== null ? `Changed by a collaborator to "${remote}" while you were typing. Enter keeps yours, Esc takes theirs.` : undefined) || (other ? `${other.name} is editing this` : undefined) || (!row.mixed && row.value ? row.value : undefined) /* wxPG_TOOLTIPS: the full value of a truncated cell */}
+        onFocus={(ev) => { if (row.readOnly) return; panels()?.editingProp?.(row.id); if (row.mixed && draft === null) { ev.target.value = INDETERMINATE; setDraft(INDETERMINATE); } ev.target.select(); }}
         onChange={(ev) => { setDraft(ev.target.value); setErr(null); }}
-        onBlur={() => { if (settled.current) { settled.current = false; return; } if (draft !== null && !commit(draft)) { setDraft(null); setErr(null); } }}
+        onBlur={() => { panels()?.editingProp?.(null); setRemote(null); if (settled.current) { settled.current = false; return; } if (draft !== null && !commit(draft)) { setDraft(null); setErr(null); } }}
         onKeyDown={(ev) => {
           // wxPropertyGrid: Enter commits and Esc reverts, and either closes the cell editor so the next keys
           // (Ctrl+Z, hotkeys) go to the frame again; a value the item refused keeps the editor open
@@ -132,10 +144,14 @@ function Editor({ row, onDone }: { row: PropRow; onDone: () => void }) {
           if (draft === null && copyRow(ev, row)) return;
           const nav = navOf(ev);
           if (nav) { ev.preventDefault(); ev.stopPropagation(); const el = ev.currentTarget; if (draft === null || commit(draft)) { settled.current = true; moveFrom(el, nav); if (document.activeElement === el) settled.current = false; } else el.select(); }
-          else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); setDraft(null); setErr(null); settled.current = true; releaseKeyboard(ev.currentTarget); }
+          else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); setDraft(null); setErr(null); setRemote(null); settled.current = true; releaseKeyboard(ev.currentTarget); }
           else ev.stopPropagation();
         }} />
       {err ? <span className="absolute right-0 top-full z-10 px-1.5 py-0.5 bg-panel border border-err text-err text-xs whitespace-nowrap shadow-panel" data-prop-error>{err}</span> : null}
+      {/* a collaborator typing in this same property of the same item: their colour on the cell and their name in it */}
+      {other && !err ? <span className="absolute right-0.5 top-1/2 -translate-y-1/2 z-1 px-1 rounded-xs text-[10px] leading-[14px] font-sans font-semibold whitespace-nowrap pointer-events-none" style={{ background: other.color, color: "#fff" }} data-peer-editing={other.name}>{other.name} is editing</span> : null}
+      {other ? <span className="absolute left-0 top-0 bottom-0 w-[2px] pointer-events-none" style={{ background: other.color }} /> : null}
+      {remote !== null && !err ? <span className="absolute left-0 right-0 top-full z-10 px-1.5 py-0.5 bg-panel border border-line text-ink-2 text-xs whitespace-normal break-words shadow-panel" data-prop-remote>{`A collaborator changed this to "${remote}". Enter keeps yours, Esc takes theirs.`}</span> : null}
     </>
   );
 }

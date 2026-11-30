@@ -4,6 +4,7 @@ import { E } from "./state";
 import { toast } from "./util";
 import type { PeerEntry, PresenceState } from "./types";
 import { myRtt } from "./peercursors";
+import { amAway, myActivity, peerActivityText, type EditingField } from "./presence-activity";
 import { applyView, canvasSelection, flipMmX, mmH, mmW, mmX0, mmY0, stage, visibleRectDocNm, world } from "./view";
 export function cycleFollow() {
   const ids = Object.keys(E.peerState);
@@ -52,7 +53,7 @@ export function renderPeers() {
   // "Go to" on somebody on another sheet: once they are here, follow them
   const want = E.pendingFollow;
   if (want) { const key = Object.keys(E.peerState).find((k) => k === want || k.endsWith(":" + want)); if (key) { E.pendingFollow = null; followAction(key); return; } }
-  store.set({ peers: { elsewhere: store.get().peers.elsewhere, list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
+  store.set({ peers: { elsewhere: store.get().peers.elsewhere, list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true, activity: peerActivityText(p.state), editing: p.state?.editing ? `${p.state.editing.id}|${p.state.editing.field}` : undefined }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
 }
 
 export function followAction(cid: string | null, cursor = false, presentation = false) {
@@ -109,6 +110,10 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   if (E.presenting) st.presenting = true;
   if (ghostSegs) st.ghost = ghostSegs;
   if (E.chatSay) st.say = E.chatSay as string;   // cursor chat (chat.ts)
+  // what this person is doing, whether they are looking, and the field they are typing in (presence-activity.ts)
+  const activity = myActivity(); if (activity) st.activity = activity;
+  if (amAway()) st.away = true;
+  const editing = E.editingField as EditingField | null; if (editing) st.editing = editing;
   // Keep sub-items separate from the UUIDs that desktop clients pair with boxes and anchors.
   const picked = E.kdoc ? canvasSelection() : null;
   if (picked) {
@@ -243,6 +248,11 @@ export function startPresenceKeepalive() {
     sendPresence(null);
   }, 5000);
 }
+
+/** Something this person shows besides the pointer changed (tool, tab in the background, field being typed in): say so at once. */
+export function presenceChanged(): void { E.lastPresence = 0; sendPresence(null); }
+E.onPresenceChange = presenceChanged;
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (E.ws && E.ws.readyState === 1) presenceChanged(); });
 
 function viewCentreMm() { const v = visibleRectDocNm(); return v ? [(v[0] + v[2] / 2) / E.IU, (v[1] + v[3] / 2) / E.IU] : null; }
 

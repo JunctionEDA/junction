@@ -22,7 +22,7 @@ export function CollaboratorsPane() {
       {peers.length ? peers.map((p) => (
         <div className="peer p-1 rounded-xs hover:bg-panel" key={p.cid}>
           <div className="flex items-center gap-2">
-            <span className={DOT} style={{ background: p.color }} /><span className={WHO}>{p.name}{p.presenting ? " · Presenting" : ""}</span>
+            <span className={DOT} style={{ background: p.color }} /><span className={WHO}>{p.name}{p.presenting ? " · Presenting" : ""}{p.activity ? <span className="peer-activity text-ink-3 font-normal" data-activity={p.activity}>{` · ${p.activity}`}</span> : null}</span>
           </div>
           <div className="flex flex-wrap gap-1 mt-1">
             <button type="button" className="btn sm" data-follow={p.cid} aria-pressed={follow === p.cid && !followCursor} onClick={() => dispatch({ type: "follow", cid: follow === p.cid && !followCursor ? null : p.cid })}>{follow === p.cid && !followCursor ? "Stop following" : "Follow view"}</button>

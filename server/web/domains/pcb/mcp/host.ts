@@ -147,7 +147,38 @@ const sessions = new Map<string, DocSession>();
 function session(entry: DocEntry): DocSession {
   let s = sessions.get(entry.docId);
   if (!s) { s = new DocSession(entry, conn); sessions.set(entry.docId, s); }
-  s.touch(conn); return s;
+  s.touch(conn);
+  if (activityNow && activityProject && activityProject.has(entry.docId)) s.setActivity(activityNow);
+  return s;
+}
+
+// ---------------------------------------------------------------- what the assistant is doing
+
+/** The assistant's tools as an activity beside its name on everyone's canvas (a person's tool shows the same way). */
+const ACTIVITY: Record<string, string> = {
+  apply_changes: "Editing", undo_changes: "Undoing a change", redo_changes: "Redoing a change", run_python: "Running a script",
+  run_checks: "Running checks", check_layout: "Checking the layout", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
+  render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
+  list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
+  get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
+  check_signal_integrity: "Checking signal integrity", export_fab: "Exporting fab files", get_bom: "Reading the BOM", find_parts: "Finding parts",
+  find_datasheets: "Reading datasheets", read_datasheet: "Reading a datasheet", view_datasheet: "Reading a datasheet", add_comment: "Commenting",
+  create_checkpoint: "Saving a checkpoint", compare_versions: "Comparing versions", set_constraints: "Setting constraints", get_constraints: "Reading constraints",
+};
+/** How long the activity stays up after the call ends (the next call usually follows within this). */
+const ACTIVITY_LINGER_MS = 6000;
+let activityNow: string | null = null, activityProject: Set<string> | null = null, activityTimer: any = 0;
+function announce(req: Request): void {
+  const label = ACTIVITY[req.tool] || null; const p = req.project;
+  if (!label || !p) return;
+  clearTimeout(activityTimer);
+  activityNow = label; activityProject = new Set(p.docs.map((d) => d.docId));
+  for (const [docId, s] of sessions) s.setActivity(activityProject.has(docId) ? label : null);
+}
+function settleActivity(): void {
+  clearTimeout(activityTimer);
+  activityTimer = setTimeout(() => { activityNow = null; activityProject = null; for (const s of sessions.values()) s.setActivity(null); }, ACTIVITY_LINGER_MS);
+  if (activityTimer && typeof activityTimer.unref === "function") activityTimer.unref();
 }
 
 const baseName = (p: string) => p.split("/").pop() || p;
@@ -775,7 +806,7 @@ async function runPython(req: Request): Promise<Reply> {
     if (tool === "apply") {
       // a document the script has planned and not yet drawn is read as planned (a board synced from the sheet built two lines above)
       design.planned.doc = (id: string) => { const st = staged.get(id); return st ? st.sess.kdoc : null; };
-      let r: Reply;
+      let r: any;
       try { r = await applyChanges(Object.assign(sub, { tool: "apply_changes", args: Object.assign({}, args, { title: args.title || title, dry_run: false }) }), live, plan ? stage : undefined); }
       finally { design.planned.doc = null; }
       if (r.record) records.push(r.record as ChangeRecord);
@@ -2030,7 +2061,9 @@ async function handle(req: Request): Promise<any> {
     // the electronics tools see one PCB of the project; the other domains' tools see the whole project
     scope = null;
     const chosen = TOOLS[req.tool] ? scopeToPcb(req) : null;
-    const r = await tool(req);
+    announce(req);
+    let r: Reply;
+    try { r = await tool(req); } finally { settleActivity(); }
     if (chosen && r && r.result && typeof r.result === "object" && !Array.isArray(r.result)) {
       (r.result as Record<string, unknown>).pcb = chosen.pcb;
       if (chosen.note) (r.result as Record<string, unknown>).pcbs = chosen.note;
