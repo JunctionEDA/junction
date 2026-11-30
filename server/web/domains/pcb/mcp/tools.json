@@ -1534,6 +1534,104 @@
     }
   },
   {
+    "name": "ideas",
+    "title": "The Junction ideas board",
+    "write": true,
+    "description": "The public ideas board at /ideas, where people ask for Junction features and vote for them. list searches it (query, status, area, sort top|new|updated) with each idea's votes and where it stands (open, planned, started = in progress, done, declined, duplicate); get reads one with its comments; submit posts a new idea (title, description, area) as the person, vote votes for one (vote: false takes the vote back), comment adds a comment. Before submitting, list with a query: voting for an existing idea counts for more than a copy. Posting, voting and commenting are public and in the person's name: do them when the person asked. Maintainers also set_status (status, note, duplicate_of).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "submit",
+            "vote",
+            "comment",
+            "set_status"
+          ],
+          "description": "list (default), get, submit, vote, comment or set_status."
+        },
+        "id": {
+          "type": "string",
+          "description": "get, vote, comment, set_status: the idea's id."
+        },
+        "query": {
+          "type": "string",
+          "description": "list: words to search titles and descriptions for."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "open",
+            "planned",
+            "started",
+            "done",
+            "declined",
+            "duplicate"
+          ],
+          "description": "list: only ideas that stand there (default all); set_status: where it stands now."
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "schematic",
+            "pcb",
+            "libraries",
+            "simulation",
+            "manufacturing",
+            "collaboration",
+            "web",
+            "desktop",
+            "ai",
+            "other"
+          ],
+          "description": "list: only this area; submit: the idea's area (default other)."
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "top",
+            "new",
+            "updated"
+          ],
+          "description": "list: most votes (default), newest or recently active."
+        },
+        "title": {
+          "type": "string",
+          "description": "submit: what the idea is, 8 to 140 characters."
+        },
+        "description": {
+          "type": "string",
+          "description": "submit: what the person would do with it and how they work around it today."
+        },
+        "vote": {
+          "type": "boolean",
+          "description": "vote: true votes (default), false takes the vote back."
+        },
+        "text": {
+          "type": "string",
+          "description": "comment: the comment."
+        },
+        "note": {
+          "type": "string",
+          "description": "set_status: a note shown on the idea."
+        },
+        "duplicate_of": {
+          "type": "string",
+          "description": "set_status duplicate: the id of the idea it duplicates."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "list: how many (default 30)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pin_planning",
     "title": "Pin planning (pinout tables)",
     "write": true,

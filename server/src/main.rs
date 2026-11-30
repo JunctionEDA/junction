@@ -23,6 +23,7 @@ mod error;
 mod fab_quote;
 mod fonts;
 mod git_remote;
+mod ideas;
 mod github;
 mod github_app;
 mod http;
@@ -388,6 +389,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/me/time", get(timetrack::my_time))
         .route("/api/projects/{id}/time", get(timetrack::project_time))
         .route("/time", get(pages::app_page))
+        .route("/ideas", get(pages::app_page))
+        .route("/ideas/{id}", get(pages::app_page))
+        .route("/api/ideas", get(ideas::list).post(ideas::create))
+        .route("/api/ideas/{id}", get(ideas::get_one).patch(ideas::edit).delete(ideas::remove))
+        .route("/api/ideas/{id}/vote", post(ideas::vote))
+        .route("/api/ideas/{id}/comments", post(ideas::comment))
+        .route("/api/ideas/{id}/comments/{comment}", delete(ideas::remove_comment))
         .route("/api/ws-ticket", get(auth::ws_ticket))
         .route("/auth/adopt", get(auth::adopt))
         .route("/auth/dev", get(auth::dev_login))

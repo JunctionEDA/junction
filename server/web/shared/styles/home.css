@@ -539,3 +539,41 @@ body:has(.hp-scrim) .hp-toasts, body:has(.hp-menu-scrim.sheet) .hp-toasts { bott
 .tp-bar-day .narrow { display: none; }
 .tp-back { display: inline-flex; transform: rotate(90deg); }
 @media (max-width: 760px) { .tp-bar-day .wide { display: none; } .tp-bar-day .narrow { display: inline; } .tp-form { grid-template-columns: minmax(0, 1fr); } .tp-row { grid-template-columns: minmax(0, 1fr) 60px max-content; } }
+
+/* ideas board (platform/home/IdeasPage.tsx) */
+.ip { max-width: 880px; }
+.ip h1 { font-size: 22px; margin: 0 0 6px; }
+.ip-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.ip-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.ip-filters input[type=search] { flex: 1 1 220px; min-width: 0; }
+.ip-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.ip-item { display: flex; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.ip-item:hover, .ip-item:focus-visible { background: var(--panel); }
+.ip-main { min-width: 0; flex: 1; }
+.ip-title { display: block; font-size: 15px; }
+.ip-excerpt { margin: 4px 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.ip-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--ink-2); font-size: 12px; margin-top: 4px; }
+.ip-vote { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 48px; height: 52px; border: 1px solid var(--line); border-radius: var(--r-2, 6px); background: var(--bg); color: var(--ink); cursor: pointer; flex: none; }
+.ip-vote.on { border-color: var(--ink); background: var(--panel); }
+.ip-vote b { font-size: 14px; }
+.ip-status { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 11px; line-height: 18px; }
+.ip-planned, .ip-started { border-color: var(--ink-2); color: var(--ink); }
+.ip-done { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ip-declined, .ip-duplicate { opacity: .7; }
+.ip-detail { display: flex; gap: 14px; margin: 14px 0; }
+.ip-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+.ip-note { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2, 6px); padding: 8px 10px; margin: 10px 0; font-size: 13px; }
+.ip-back { margin-bottom: 4px; }
+.ip-back .hp-ic { transform: rotate(90deg); }
+.ip-del { margin-top: 6px; }
+.ip-h2 { font-size: 14px; margin: 18px 0 6px; }
+.ip-comments { list-style: none; margin: 0 0 12px; padding: 0; }
+.ip-comments li { border-top: 1px solid var(--line); padding: 8px 0; }
+.ip-comments p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ip-x { margin-left: auto; background: none; border: 0; color: var(--ink-2); cursor: pointer; }
+.ip-reply, .ip-admin { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ip-reply textarea, .ip-admin textarea, .ip-field input, .ip-field textarea { width: 100%; box-sizing: border-box; }
+.ip-row { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
+.ip-row input { flex: 1 1 200px; min-width: 0; }
+.ip-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; }
+.ip-hint { color: var(--ink-2); font-size: 12px; margin: 0; }

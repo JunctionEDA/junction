@@ -1837,6 +1837,39 @@ async function gitSyncTool(req: Request): Promise<Reply> {
   throw new ToolError("action is info, link, status, pull, push or unlink.");
 }
 
+/** ideas: the public ideas board (/ideas, platform/home/IdeasPage.tsx, src/ideas.rs). */
+async function ideasTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list");
+  const brief = (i: any) => ({ id: i.id, title: i.title, status: i.status, area: i.area, votes: i.votes, voted: i.voted || undefined, comments: i.comments, author: i.author || undefined, created: i.createdAt, excerpt: i.body || undefined, url: `/ideas/${i.id}` });
+  const needId = (): string => { const id = String(a.id || ""); if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("id is the idea's id (list gives them)."); return id; };
+  if (action === "list") {
+    const q = new URLSearchParams({ status: String(a.status || "all"), sort: String(a.sort || "top"), limit: String(Math.min(200, Math.max(1, Number(a.limit) || 30))) });
+    if (a.area) q.set("area", String(a.area)); if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
+    const j = await api(`/api/ideas?${q}`);
+    return { result: { ideas: (j.ideas || []).map(brief), counts: j.counts, note: (j.ideas || []).length ? undefined : "No idea matches: submit can post one." } };
+  }
+  if (action === "get") {
+    const j = await api(`/api/ideas/${needId()}`);
+    return { result: { ...brief(j), description: j.body, status_note: j.statusNote || undefined, duplicate_of: j.duplicate || undefined,
+      comments: (j.commentList || []).map((c: any) => ({ id: c.id, author: c.author, text: c.body, created: c.createdAt })) } };
+  }
+  if (action === "submit") {
+    if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title says what the idea is (8 to 140 characters).");
+    const j = await post("/api/ideas", { title: a.title, body: typeof a.description === "string" ? a.description : "", area: a.area || "other" });
+    return { result: { id: j.id, title: j.title, votes: j.votes, url: `/ideas/${j.id}`, note: "Posted with the person's vote." } };
+  }
+  if (action === "vote") { const j = await post(`/api/ideas/${needId()}/vote`, { vote: a.vote !== false }); return { result: { id: j.id, votes: j.votes, voted: j.voted } }; }
+  if (action === "comment") {
+    if (typeof a.text !== "string" || !a.text.trim()) throw new ToolError("text is the comment.");
+    const id = needId(); await post(`/api/ideas/${id}/comments`, { body: a.text }); return { result: { id, commented: true } };
+  }
+  if (action === "set_status") {
+    const id = needId(); const j = await post(`/api/ideas/${id}`, { status: a.status, status_note: typeof a.note === "string" ? a.note : undefined, duplicate_of: a.duplicate_of || undefined }, "PATCH");
+    return { result: { id, status: j.status, status_note: j.statusNote || undefined } };
+  }
+  throw new ToolError("action is list, get, submit, vote, comment or set_status.");
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2408,6 +2441,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,
   git_sync: gitSyncTool,
+  ideas: ideasTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

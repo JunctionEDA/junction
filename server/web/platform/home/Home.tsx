@@ -12,12 +12,13 @@ import { ShareDialog, type ShareTarget } from "./ShareDialog";
 import { cachedThumb, localThumb } from "./thumb";
 import { filesFromDrop, UploadDialog } from "./UploadDialog";
 import { TimePage } from "./TimePage";
+import { IdeasPage } from "./IdeasPage";
 import { FirstProject } from "../onboarding/FirstProject";
 import { miniBoard, startGuidedProject } from "../onboarding/state";
 import { ago, Avatar, Confirm, copyText, Ic, layerOpen, Menu, Modal, PHONE, toast, toastError, useMedia, type MenuAt, type MenuEntry } from "./ui";
 
 const RELEASES = "https://github.com/JunctionEDA/junction/releases";
-type Tab = "projects" | "explore" | "trash" | "time";
+type Tab = "projects" | "explore" | "trash" | "time" | "ideas";
 type Scope = "all" | "owned" | "shared" | "starred";
 type Sort = "updated" | "name" | "created";
 type Layout = "grid" | "list";
@@ -721,7 +722,7 @@ export function Home() {
   const me = useApp((s) => s.me);
   const view = useApp((s) => s.view);
   const homeTab = useApp((s) => s.homeTab);
-  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : "projects";
+  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : homeTab === "ideas" ? "ideas" : "projects";
   const tick = useApp((s) => s.homeTick) || 0;
   const [share, setShare] = useState<ShareTarget | null>(null);
   const phone = useMedia(PHONE);
@@ -845,6 +846,7 @@ export function Home() {
               {me ? <button type="button" id="homeParts" aria-label="Part libraries" className="hp-side-btn" onClick={() => (window as unknown as { KiCadParts?: { open(o: { tab: string }): void } }).KiCadParts?.open({ tab: "libraries" })}><Ic name="grid" size={18} /><span>Part libraries</span></button> : null}
               {me ? <button type="button" id="homePlugins" aria-label="Plugins" className="hp-side-btn" onClick={() => (window as unknown as { KcPlugins?: { openManager(): void } }).KcPlugins?.openManager()}><Ic name="plugin" size={18} /><span>Plugins</span></button> : null}
               {me ? <a aria-label="Time spent" aria-current={tab === "time" ? "page" : undefined} className={"hp-side-btn" + (tab === "time" ? " on" : "")} id="homeTime" href="/time" onClick={(ev) => { ev.preventDefault(); go("/time"); }}><Ic name="clock" size={18} /><span>Time spent</span></a> : null}
+              <a aria-label="Ideas" aria-current={tab === "ideas" ? "page" : undefined} className={"hp-side-btn" + (tab === "ideas" ? " on" : "")} id="homeIdeas" href="/ideas" onClick={(ev) => { ev.preventDefault(); go("/ideas"); }}><Ic name="idea" size={18} /><span>Ideas</span></a>
               {me ? <a aria-label="Connect AI" className="hp-side-btn" id="homeConnect" href="/connect"><Ic name="link" size={18} /><span>Connect AI</span></a> : null}
             </div>
             <div className="hp-side-foot">
@@ -858,6 +860,7 @@ export function Home() {
               {tab === "explore" ? <Explore me={me} tick={tick + bump} />
                 : tab === "trash" && me ? <Trash tick={tick + bump} />
                 : tab === "time" && me ? <TimePage tick={tick + bump} />
+                : tab === "ideas" ? <IdeasPage me={me} tick={tick + bump} />
                 : me ? <Projects me={me} tick={tick + bump} onUpload={() => startUpload()} onGuided={() => startGuided("home")} onJoin={() => setJoin(true)} onShare={setShare} />
                 : <Welcome onJoin={() => setJoin(true)} />}
             </div>
@@ -884,6 +887,7 @@ export function Home() {
           { id: "trash", label: "Trash", icon: "trash", run: () => go("/trash") },
           { id: "sync", label: "Import from GitHub", icon: "branch", run: () => { location.href = "/github"; } },
           { id: "time", label: "Time spent", icon: "clock", run: () => go("/time") },
+          { id: "ideas", label: "Ideas board", icon: "idea", run: () => go("/ideas") },
           { id: "mcp", label: "Connect AI", icon: "link", run: () => { location.href = "/connect"; } },
           "-" as const,
         ] as MenuEntry[] : []),
