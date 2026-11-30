@@ -31447,18 +31447,18 @@ ${key3}`);
           const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1;
           const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
           if (u <= 1e-3 || u >= 0.999) return;
-          const pt3 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
-          uf.join(pt3, id);
+          const pt4 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
+          uf.join(pt4, id);
           const l = cuts.get(j);
-          if (l) l.push({ u, pt: pt3 });
-          else cuts.set(j, [{ u, pt: pt3 }]);
+          if (l) l.push({ u, pt: pt4 });
+          else cuts.set(j, [{ u, pt: pt4 }]);
         });
       }
     });
     const nodeOf = /* @__PURE__ */ new Map();
     const nodes = [];
-    const nodeAt = (pt3) => {
-      const r = uf.find(pt3);
+    const nodeAt = (pt4) => {
+      const r = uf.find(pt4);
       let n2 = nodeOf.get(r);
       if (n2 === void 0) {
         const p2 = pts[r];
@@ -31467,12 +31467,12 @@ ${key3}`);
         nodeOf.set(r, n2);
       }
       const nd = nodes[n2];
-      const p = pts[pt3];
+      const p = pts[pt4];
       if (p.layer !== "*" && !nd.layers.includes(p.layer)) nd.layers.push(p.layer);
       return n2;
     };
-    for (const [p, pt3] of padPt) {
-      const n2 = nodeAt(pt3);
+    for (const [p, pt4] of padPt) {
+      const n2 = nodeAt(pt4);
       const nd = nodes[n2];
       nd.pad = nd.pad || p;
       nd.x = p.x;
@@ -31480,8 +31480,8 @@ ${key3}`);
       nd.net = p.net;
       nd.label = padName3(p);
     }
-    for (const [v, list] of viaPts) list.forEach((pt3, i) => {
-      const n2 = nodeAt(pt3);
+    for (const [v, list] of viaPts) list.forEach((pt4, i) => {
+      const n2 = nodeAt(pt4);
       const nd = nodes[n2];
       if (!nd.pad) {
         nd.via = v;
@@ -31557,17 +31557,17 @@ ${key3}`);
       }
       for (const [x, y] of [[a, b], [b, a]]) {
         if (!netSet.has(x.net) || netSet.has(y.net) || !y.net) continue;
-        const pt3 = padPt.get(x);
-        if (pt3 === void 0) continue;
+        const pt4 = padPt.get(x);
+        if (pt4 === void 0) continue;
         const rail = isGround(y.net) ? 0 : railName(y.net) ? voltsOf(y.net) ?? (/VTT/i.test(y.net) ? /DDR4|LPDDR4|POD/i.test(y.net + " " + net) ? 0.6 : 0.75 : 0) : null;
         if (rail === null) continue;
-        loads.push(Object.assign({ node: nodeAt(pt3), ref: f5.ref, rail, railNet: bare(y.net) }, vals));
+        loads.push(Object.assign({ node: nodeAt(pt4), ref: f5.ref, rail, railNet: bare(y.net) }, vals));
       }
     }
     const pins = [];
-    for (const [p, pt3] of padPt) if (isChip3(p.fp)) {
+    for (const [p, pt4] of padPt) if (isChip3(p.fp)) {
       const role = roleOf(p.fp);
-      pins.push({ node: nodeAt(pt3), pad: p, name: padName3(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
+      pins.push({ node: nodeAt(pt4), pad: p, name: padName3(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
     }
     const pours = Array.from(new Set(m.fills.filter((f5) => f5.net && netSet.has(f5.net)).map((f5) => f5.layer)));
     if (pours.length) notes.push(`The net also has poured copper on ${pours.join(", ")}; it is left out of the lines.`);
@@ -33041,9 +33041,9 @@ ${key3}`);
     const p = applyFfe(pr, e.ffe, spu);
     const cur = e.cursor;
     const from = Math.max(0, cur - 4 * spu), to = Math.min(p.length, cur + 24 * spu);
-    const pt3 = [], pv = [];
+    const pt4 = [], pv = [];
     for (let i = from; i < to; i += 2) {
-      pt3.push(Math.round((i - cur) * dt * 1e13) / 10);
+      pt4.push(Math.round((i - cur) * dt * 1e13) / 10);
       pv.push(Math.round(p[i] * 1e5) / 1e5);
     }
     return {
@@ -33063,7 +33063,7 @@ ${key3}`);
       mask,
       pass,
       margin: { height_mv: Math.round(hBer * 1e3 - mask.height_mv), width_ui: r32(wBer / UI - mask.width_ui) },
-      pulse: { t_ps: pt3, v: pv, cursor_ps: Math.round(cur * dt * 1e13) / 10, main_mv: Math.round(p[cur] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
+      pulse: { t_ps: pt4, v: pv, cursor_ps: Math.round(cur * dt * 1e13) / 10, main_mv: Math.round(p[cur] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
       density: e.density,
       insertion: { f_ghz: ilF, db: ilDb },
       findings,

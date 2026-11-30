@@ -29322,21 +29322,21 @@ var require_pcb_tools = __commonJS({
           throw new RangeError(`Coordinate exceeds Number.MAX_SAFE_INTEGER in ${context}`);
         }
       }
-      function crossProduct2(pt1, pt222, pt32) {
+      function crossProduct2(pt1, pt222, pt322) {
         const a = pt222.x - pt1.x;
-        const b = pt32.y - pt222.y;
+        const b = pt322.y - pt222.y;
         const c = pt222.y - pt1.y;
-        const d = pt32.x - pt222.x;
+        const d = pt322.x - pt222.x;
         if (Math.abs(a) < maxDeltaForSafeProduct2 && Math.abs(b) < maxDeltaForSafeProduct2 && Math.abs(c) < maxDeltaForSafeProduct2 && Math.abs(d) < maxDeltaForSafeProduct2) {
           return a * b - c * d;
         }
         return safeMultiplyDifference2(a, b, c, d);
       }
-      function crossProductSign2(pt1, pt222, pt32) {
+      function crossProductSign2(pt1, pt222, pt322) {
         const a = pt222.x - pt1.x;
-        const b = pt32.y - pt222.y;
+        const b = pt322.y - pt222.y;
         const c = pt222.y - pt1.y;
-        const d = pt32.x - pt222.x;
+        const d = pt322.x - pt222.x;
         if (Math.abs(a) < maxDeltaForSafeProduct2 && Math.abs(b) < maxDeltaForSafeProduct2 && Math.abs(c) < maxDeltaForSafeProduct2 && Math.abs(d) < maxDeltaForSafeProduct2) {
           const prod1 = a * b;
           const prod2 = c * d;
@@ -29403,21 +29403,21 @@ var require_pcb_tools = __commonJS({
         const d = pt222.x - sharedPt.x;
         return productsAreEqual2(a, b, c, d);
       }
-      function dotProduct2(pt1, pt222, pt32) {
+      function dotProduct2(pt1, pt222, pt322) {
         const a = pt222.x - pt1.x;
-        const b = pt32.x - pt222.x;
+        const b = pt322.x - pt222.x;
         const c = pt222.y - pt1.y;
-        const d = pt32.y - pt222.y;
+        const d = pt322.y - pt222.y;
         if (Math.abs(a) < maxDeltaForSafeProduct2 && Math.abs(b) < maxDeltaForSafeProduct2 && Math.abs(c) < maxDeltaForSafeProduct2 && Math.abs(d) < maxDeltaForSafeProduct2) {
           return a * b + c * d;
         }
         return safeMultiplySum2(a, b, c, d);
       }
-      function dotProductSign2(pt1, pt222, pt32) {
+      function dotProductSign2(pt1, pt222, pt322) {
         const a = pt222.x - pt1.x;
-        const b = pt32.x - pt222.x;
+        const b = pt322.x - pt222.x;
         const c = pt222.y - pt1.y;
-        const d = pt32.y - pt222.y;
+        const d = pt322.y - pt222.y;
         if (Math.abs(a) < maxDeltaForSafeProduct2 && Math.abs(b) < maxDeltaForSafeProduct2 && Math.abs(c) < maxDeltaForSafeProduct2 && Math.abs(d) < maxDeltaForSafeProduct2) {
           const sum = a * b + c * d;
           return sum > 0 ? 1 : sum < 0 ? -1 : 0;
@@ -29437,34 +29437,34 @@ var require_pcb_tools = __commonJS({
           return 0;
         let allSmall = true;
         for (let i = 0; i < cnt && allSmall; i++) {
-          const pt32 = path2[i];
-          if (Math.abs(pt32.x) >= IC_maxCoordForSafeAreaProduct2 || Math.abs(pt32.y) >= IC_maxCoordForSafeAreaProduct2) {
+          const pt42 = path2[i];
+          if (Math.abs(pt42.x) >= IC_maxCoordForSafeAreaProduct2 || Math.abs(pt42.y) >= IC_maxCoordForSafeAreaProduct2) {
             allSmall = false;
           }
         }
         let prevPt = path2[cnt - 1];
         if (allSmall) {
           let total22 = 0;
-          for (const pt32 of path2) {
-            total22 += (prevPt.y + pt32.y) * (prevPt.x - pt32.x);
-            prevPt = pt32;
+          for (const pt42 of path2) {
+            total22 += (prevPt.y + pt42.y) * (prevPt.x - pt42.x);
+            prevPt = pt42;
           }
           return total22 * 0.5;
         }
         let totalBig = B03;
-        for (const pt32 of path2) {
-          const sum = prevPt.y + pt32.y;
-          const diff = prevPt.x - pt32.x;
+        for (const pt42 of path2) {
+          const sum = prevPt.y + pt42.y;
+          const diff = prevPt.x - pt42.x;
           if (Number.isSafeInteger(sum) && Number.isSafeInteger(diff)) {
             totalBig += BigInt(sum) * BigInt(diff);
-          } else if (Number.isSafeInteger(prevPt.y) && Number.isSafeInteger(pt32.y) && Number.isSafeInteger(prevPt.x) && Number.isSafeInteger(pt32.x)) {
-            const sumBig = BigInt(prevPt.y) + BigInt(pt32.y);
-            const diffBig = BigInt(prevPt.x) - BigInt(pt32.x);
+          } else if (Number.isSafeInteger(prevPt.y) && Number.isSafeInteger(pt42.y) && Number.isSafeInteger(prevPt.x) && Number.isSafeInteger(pt42.x)) {
+            const sumBig = BigInt(prevPt.y) + BigInt(pt42.y);
+            const diffBig = BigInt(prevPt.x) - BigInt(pt42.x);
             totalBig += sumBig * diffBig;
           } else {
             totalBig += BigInt(Math.round(sum * diff));
           }
-          prevPt = pt32;
+          prevPt = pt42;
         }
         return Number(totalBig) * 0.5;
       }
@@ -29558,15 +29558,15 @@ var require_pcb_tools = __commonJS({
           right: Number.MIN_SAFE_INTEGER,
           bottom: Number.MIN_SAFE_INTEGER
         };
-        for (const pt32 of path2) {
-          if (pt32.x < result.left)
-            result.left = pt32.x;
-          if (pt32.x > result.right)
-            result.right = pt32.x;
-          if (pt32.y < result.top)
-            result.top = pt32.y;
-          if (pt32.y > result.bottom)
-            result.bottom = pt32.y;
+        for (const pt42 of path2) {
+          if (pt42.x < result.left)
+            result.left = pt42.x;
+          if (pt42.x > result.right)
+            result.right = pt42.x;
+          if (pt42.y < result.top)
+            result.top = pt42.y;
+          if (pt42.y > result.bottom)
+            result.bottom = pt42.y;
         }
         return result.left === Number.MAX_SAFE_INTEGER ? { left: 0, top: 0, right: 0, bottom: 0 } : result;
       }
@@ -29584,16 +29584,16 @@ var require_pcb_tools = __commonJS({
           z: 0
         };
       }
-      function icPointInPolygon2(pt32, polygon2) {
+      function icPointInPolygon2(pt42, polygon2) {
         const len4 = polygon2.length;
         let start = 0;
         if (len4 < 3)
           return PointInPolygonResult2.IsOutside;
-        while (start < len4 && polygon2[start].y === pt32.y)
+        while (start < len4 && polygon2[start].y === pt42.y)
           start++;
         if (start === len4)
           return PointInPolygonResult2.IsOutside;
-        let isAbove = polygon2[start].y < pt32.y;
+        let isAbove = polygon2[start].y < pt42.y;
         const startingAbove = isAbove;
         let val2 = 0;
         let i = start + 1;
@@ -29606,18 +29606,18 @@ var require_pcb_tools = __commonJS({
             i = 0;
           }
           if (isAbove) {
-            while (i < end && polygon2[i].y < pt32.y)
+            while (i < end && polygon2[i].y < pt42.y)
               i++;
           } else {
-            while (i < end && polygon2[i].y > pt32.y)
+            while (i < end && polygon2[i].y > pt42.y)
               i++;
           }
           if (i === end)
             continue;
           const curr = polygon2[i];
           const prev = i > 0 ? polygon2[i - 1] : polygon2[len4 - 1];
-          if (curr.y === pt32.y) {
-            if (curr.x === pt32.x || curr.y === prev.y && pt32.x < prev.x !== pt32.x < curr.x) {
+          if (curr.y === pt42.y) {
+            if (curr.x === pt42.x || curr.y === prev.y && pt42.x < prev.x !== pt42.x < curr.x) {
               return PointInPolygonResult2.IsOn;
             }
             i++;
@@ -29625,11 +29625,11 @@ var require_pcb_tools = __commonJS({
               break;
             continue;
           }
-          if (pt32.x < curr.x && pt32.x < prev.x) {
-          } else if (pt32.x > prev.x && pt32.x > curr.x) {
+          if (pt42.x < curr.x && pt42.x < prev.x) {
+          } else if (pt42.x > prev.x && pt42.x > curr.x) {
             val2 = 1 - val2;
           } else {
-            const cps2 = crossProductSign2(prev, curr, pt32);
+            const cps2 = crossProductSign2(prev, curr, pt42);
             if (cps2 === 0)
               return PointInPolygonResult2.IsOn;
             if (cps2 < 0 === isAbove)
@@ -29643,7 +29643,7 @@ var require_pcb_tools = __commonJS({
         }
         if (i === len4)
           i = 0;
-        const cps = i === 0 ? crossProductSign2(polygon2[len4 - 1], polygon2[0], pt32) : crossProductSign2(polygon2[i - 1], polygon2[i], pt32);
+        const cps = i === 0 ? crossProductSign2(polygon2[len4 - 1], polygon2[0], pt42) : crossProductSign2(polygon2[i - 1], polygon2[i], pt42);
         if (cps === 0)
           return PointInPolygonResult2.IsOn;
         if (cps < 0 === isAbove)
@@ -29652,8 +29652,8 @@ var require_pcb_tools = __commonJS({
       }
       function path2ContainsPath12(path1, path2) {
         let pip3 = PointInPolygonResult2.IsOn;
-        for (const pt32 of path1) {
-          switch (icPointInPolygon2(pt32, path2)) {
+        for (const pt42 of path1) {
+          switch (icPointInPolygon2(pt42, path2)) {
             case PointInPolygonResult2.IsOutside:
               if (pip3 === PointInPolygonResult2.IsOutside)
                 return false;
@@ -29720,16 +29720,16 @@ var require_pcb_tools = __commonJS({
         create(x = 0, y = 0, z22 = 0) {
           return { x: Math.round(x), y: Math.round(y), z: z22 };
         },
-        fromPointD(pt32) {
-          InternalClipper2.ensureSafeInteger(pt32.x, "Point64Utils.fromPointD");
-          InternalClipper2.ensureSafeInteger(pt32.y, "Point64Utils.fromPointD");
-          return { x: Math.round(pt32.x), y: Math.round(pt32.y), z: pt32.z || 0 };
+        fromPointD(pt42) {
+          InternalClipper2.ensureSafeInteger(pt42.x, "Point64Utils.fromPointD");
+          InternalClipper2.ensureSafeInteger(pt42.y, "Point64Utils.fromPointD");
+          return { x: Math.round(pt42.x), y: Math.round(pt42.y), z: pt42.z || 0 };
         },
-        scale(pt32, scale) {
+        scale(pt42, scale) {
           return {
-            x: Math.round(pt32.x * scale),
-            y: Math.round(pt32.y * scale),
-            z: pt32.z || 0
+            x: Math.round(pt42.x * scale),
+            y: Math.round(pt42.y * scale),
+            z: pt42.z || 0
           };
         },
         equals(a, b) {
@@ -29753,35 +29753,35 @@ var require_pcb_tools = __commonJS({
         subtract(a, b) {
           return { x: a.x - b.x, y: a.y - b.y, z: 0 };
         },
-        toString(pt32) {
-          if (pt32.z !== void 0 && pt32.z !== 0) {
-            return `${pt32.x},${pt32.y},${pt32.z} `;
+        toString(pt42) {
+          if (pt42.z !== void 0 && pt42.z !== 0) {
+            return `${pt42.x},${pt42.y},${pt42.z} `;
           }
-          return `${pt32.x},${pt32.y} `;
+          return `${pt42.x},${pt42.y} `;
         }
       };
       var PointDUtils2 = {
         create(x = 0, y = 0, z22 = 0) {
           return { x, y, z: z22 };
         },
-        fromPoint64(pt32) {
-          return { x: pt32.x, y: pt32.y, z: pt32.z || 0 };
+        fromPoint64(pt42) {
+          return { x: pt42.x, y: pt42.y, z: pt42.z || 0 };
         },
-        scale(pt32, scale) {
-          return { x: pt32.x * scale, y: pt32.y * scale, z: pt32.z || 0 };
+        scale(pt42, scale) {
+          return { x: pt42.x * scale, y: pt42.y * scale, z: pt42.z || 0 };
         },
         equals(a, b) {
           return InternalClipper2.isAlmostZero(a.x - b.x) && InternalClipper2.isAlmostZero(a.y - b.y);
         },
-        negate(pt32) {
-          pt32.x = -pt32.x;
-          pt32.y = -pt32.y;
+        negate(pt42) {
+          pt42.x = -pt42.x;
+          pt42.y = -pt42.y;
         },
-        toString(pt32, precision = 2) {
-          if (pt32.z !== void 0 && pt32.z !== 0) {
-            return `${pt32.x.toFixed(precision)},${pt32.y.toFixed(precision)},${pt32.z}`;
+        toString(pt42, precision = 2) {
+          if (pt42.z !== void 0 && pt42.z !== 0) {
+            return `${pt42.x.toFixed(precision)},${pt42.y.toFixed(precision)},${pt42.z}`;
           }
-          return `${pt32.x.toFixed(precision)},${pt32.y.toFixed(precision)}`;
+          return `${pt42.x.toFixed(precision)},${pt42.y.toFixed(precision)}`;
         }
       };
       var Rect64Utils2 = {
@@ -29819,8 +29819,8 @@ var require_pcb_tools = __commonJS({
             y: Math.round((rect62.top + rect62.bottom) / 2)
           };
         },
-        contains(rect62, pt32) {
-          return pt32.x > rect62.left && pt32.x < rect62.right && pt32.y > rect62.top && pt32.y < rect62.bottom;
+        contains(rect62, pt42) {
+          return pt42.x > rect62.left && pt42.x < rect62.right && pt42.y > rect62.top && pt42.y < rect62.bottom;
         },
         containsRect(rect62, rec) {
           return rec.left >= rect62.left && rec.right <= rect62.right && rec.top >= rect62.top && rec.bottom <= rect62.bottom;
@@ -29864,8 +29864,8 @@ var require_pcb_tools = __commonJS({
             y: (rect62.top + rect62.bottom) / 2
           };
         },
-        contains(rect62, pt32) {
-          return pt32.x > rect62.left && pt32.x < rect62.right && pt32.y > rect62.top && pt32.y < rect62.bottom;
+        contains(rect62, pt42) {
+          return pt42.x > rect62.left && pt42.x < rect62.right && pt42.y > rect62.top && pt42.y < rect62.bottom;
         },
         containsRect(rect62, rec) {
           return rec.left >= rect62.left && rec.right <= rect62.right && rec.top >= rect62.top && rec.bottom <= rect62.bottom;
@@ -29955,8 +29955,8 @@ var require_pcb_tools = __commonJS({
         next = null;
         prev = null;
         flags;
-        constructor(pt32, flags2, prev) {
-          this.pt = pt32;
+        constructor(pt42, flags2, prev) {
+          this.pt = pt42;
           this.flags = flags2;
           this.prev = prev;
         }
@@ -29974,8 +29974,8 @@ var require_pcb_tools = __commonJS({
           return other !== null && this.vertex === other.vertex;
         }
       };
-      function createIntersectNode2(pt32, edge1, edge2) {
-        return { pt: pt32, edge1, edge2 };
+      function createIntersectNode2(pt42, edge1, edge2) {
+        return { pt: pt42, edge1, edge2 };
       }
       var OutPt2 = class {
         pt;
@@ -29983,8 +29983,8 @@ var require_pcb_tools = __commonJS({
         prev;
         outrec;
         horz;
-        constructor(pt32, outrec) {
-          this.pt = pt32;
+        constructor(pt42, outrec) {
+          this.pt = pt42;
           this.outrec = outrec;
           this.next = this;
           this.prev = this;
@@ -30096,17 +30096,17 @@ var require_pcb_tools = __commonJS({
             let prevV = null;
             let prevPt = null;
             for (let j = 0, len22 = path2.length; j < len22; j++) {
-              const pt32 = path2[j];
+              const pt42 = path2[j];
               if (v0 === null) {
-                v0 = new Vertex3(pt32, VertexFlags2.None, null);
+                v0 = new Vertex3(pt42, VertexFlags2.None, null);
                 vertexList.push(v0);
                 prevV = v0;
-                prevPt = pt32;
-              } else if (!(prevPt.x === pt32.x && prevPt.y === pt32.y)) {
-                const currV2 = new Vertex3(pt32, VertexFlags2.None, prevV);
+                prevPt = pt42;
+              } else if (!(prevPt.x === pt42.x && prevPt.y === pt42.y)) {
+                const currV2 = new Vertex3(pt42, VertexFlags2.None, prevV);
                 prevV.next = currV2;
                 prevV = currV2;
-                prevPt = pt32;
+                prevPt = pt42;
               }
             }
             if (prevV?.prev == null)
@@ -30796,25 +30796,25 @@ var require_pcb_tools = __commonJS({
                 if (isLeftToRight && ae.curX > rightX2 || !isLeftToRight && ae.curX < leftX2)
                   break;
                 if (ae.curX === horz.top.x && !_ClipperBase.isHorizontal(ae)) {
-                  const pt42 = _ClipperBase.nextVertex(horz).pt;
+                  const pt5 = _ClipperBase.nextVertex(horz).pt;
                   if (_ClipperBase.isOpen(ae) && !_ClipperBase.isSamePolyType(ae, horz) && !_ClipperBase.isHotEdge(ae)) {
-                    if (isLeftToRight && _ClipperBase.topX(ae, pt42.y) > pt42.x || !isLeftToRight && _ClipperBase.topX(ae, pt42.y) < pt42.x)
+                    if (isLeftToRight && _ClipperBase.topX(ae, pt5.y) > pt5.x || !isLeftToRight && _ClipperBase.topX(ae, pt5.y) < pt5.x)
                       break;
-                  } else if (isLeftToRight && _ClipperBase.topX(ae, pt42.y) >= pt42.x || !isLeftToRight && _ClipperBase.topX(ae, pt42.y) <= pt42.x)
+                  } else if (isLeftToRight && _ClipperBase.topX(ae, pt5.y) >= pt5.x || !isLeftToRight && _ClipperBase.topX(ae, pt5.y) <= pt5.x)
                     break;
                 }
               }
-              const pt32 = { x: ae.curX, y };
+              const pt42 = { x: ae.curX, y };
               if (isLeftToRight) {
-                this.intersectEdges(horz, ae, pt32);
+                this.intersectEdges(horz, ae, pt42);
                 this.swapPositionsInAEL(horz, ae);
-                this.checkJoinLeft(ae, pt32);
+                this.checkJoinLeft(ae, pt42);
                 horz.curX = ae.curX;
                 ae = horz.nextInAEL;
               } else {
-                this.intersectEdges(ae, horz, pt32);
+                this.intersectEdges(ae, horz, pt42);
                 this.swapPositionsInAEL(ae, horz);
-                this.checkJoinRight(ae, pt32);
+                this.checkJoinRight(ae, pt42);
                 horz.curX = ae.curX;
                 ae = horz.prevInAEL;
               }
@@ -30894,17 +30894,17 @@ var require_pcb_tools = __commonJS({
                     break;
                 }
               }
-              const pt32 = { x: ae.curX, y };
+              const pt42 = { x: ae.curX, y };
               if (isLeftToRight) {
-                this.intersectEdges(horz, ae, pt32);
+                this.intersectEdges(horz, ae, pt42);
                 this.swapPositionsInAEL(horz, ae);
-                this.checkJoinLeft(ae, pt32);
+                this.checkJoinLeft(ae, pt42);
                 horz.curX = ae.curX;
                 ae = horz.nextInAEL;
               } else {
-                this.intersectEdges(ae, horz, pt32);
+                this.intersectEdges(ae, horz, pt42);
                 this.swapPositionsInAEL(ae, horz);
-                this.checkJoinRight(ae, pt32);
+                this.checkJoinRight(ae, pt42);
                 horz.curX = ae.curX;
                 ae = horz.prevInAEL;
               }
@@ -31135,45 +31135,45 @@ var require_pcb_tools = __commonJS({
           } while (op !== op1);
           return InternalClipper2.path2ContainsPath1(this.getCleanPath(op1), this.getCleanPath(op2));
         }
-        pointInOpPolygon(pt32, op) {
+        pointInOpPolygon(pt42, op) {
           if (op === op.next || op.prev === op.next) {
             return PointInPolygonResult2.IsOutside;
           }
           let op2 = op;
           do {
-            if (op.pt.y !== pt32.y)
+            if (op.pt.y !== pt42.y)
               break;
             op = op.next;
           } while (op !== op2);
-          if (op.pt.y === pt32.y)
+          if (op.pt.y === pt42.y)
             return PointInPolygonResult2.IsOutside;
-          let isAbove = op.pt.y < pt32.y;
+          let isAbove = op.pt.y < pt42.y;
           const startingAbove = isAbove;
           let val2 = 0;
           op2 = op.next;
           while (op2 !== op) {
             if (isAbove) {
-              while (op2 !== op && op2.pt.y < pt32.y)
+              while (op2 !== op && op2.pt.y < pt42.y)
                 op2 = op2.next;
             } else {
-              while (op2 !== op && op2.pt.y > pt32.y)
+              while (op2 !== op && op2.pt.y > pt42.y)
                 op2 = op2.next;
             }
             if (op2 === op)
               break;
-            if (op2.pt.y === pt32.y) {
-              if (op2.pt.x === pt32.x || op2.pt.y === op2.prev.pt.y && pt32.x < op2.prev.pt.x !== pt32.x < op2.pt.x)
+            if (op2.pt.y === pt42.y) {
+              if (op2.pt.x === pt42.x || op2.pt.y === op2.prev.pt.y && pt42.x < op2.prev.pt.x !== pt42.x < op2.pt.x)
                 return PointInPolygonResult2.IsOn;
               op2 = op2.next;
               if (op2 === op)
                 break;
               continue;
             }
-            if (op2.pt.x <= pt32.x || op2.prev.pt.x <= pt32.x) {
-              if (op2.prev.pt.x < pt32.x && op2.pt.x < pt32.x) {
+            if (op2.pt.x <= pt42.x || op2.prev.pt.x <= pt42.x) {
+              if (op2.prev.pt.x < pt42.x && op2.pt.x < pt42.x) {
                 val2 = 1 - val2;
               } else {
-                const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt32);
+                const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt42);
                 if (d === 0)
                   return PointInPolygonResult2.IsOn;
                 if (d < 0 === isAbove)
@@ -31186,7 +31186,7 @@ var require_pcb_tools = __commonJS({
           if (isAbove === startingAbove)
             return val2 === 0 ? PointInPolygonResult2.IsOutside : PointInPolygonResult2.IsInside;
           {
-            const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt32);
+            const d = InternalClipper2.crossProductSign(op2.prev.pt, op2.pt, pt42);
             if (d === 0)
               return PointInPolygonResult2.IsOn;
             if (d < 0 === isAbove)
@@ -31382,17 +31382,17 @@ var require_pcb_tools = __commonJS({
         }
         trimHorz(horzEdge, preserveCollinear) {
           let wasTrimmed = false;
-          let pt32 = _ClipperBase.nextVertex(horzEdge).pt;
-          while (pt32.y === horzEdge.top.y) {
-            if (preserveCollinear && pt32.x < horzEdge.top.x !== horzEdge.bot.x < horzEdge.top.x) {
+          let pt42 = _ClipperBase.nextVertex(horzEdge).pt;
+          while (pt42.y === horzEdge.top.y) {
+            if (preserveCollinear && pt42.x < horzEdge.top.x !== horzEdge.bot.x < horzEdge.top.x) {
               break;
             }
             horzEdge.vertexTop = _ClipperBase.nextVertex(horzEdge);
-            horzEdge.top = pt32;
+            horzEdge.top = pt42;
             wasTrimmed = true;
             if (_ClipperBase.isMaximaVertex(horzEdge.vertexTop))
               break;
-            pt32 = _ClipperBase.nextVertex(horzEdge).pt;
+            pt42 = _ClipperBase.nextVertex(horzEdge).pt;
           }
           if (wasTrimmed)
             _ClipperBase.setDx(horzEdge);
@@ -31560,9 +31560,9 @@ var require_pcb_tools = __commonJS({
         }
         setWindCountForClosedPathEdge(ae) {
           let ae2 = ae.prevInAEL;
-          const pt32 = _ClipperBase.getPolyType(ae);
+          const pt42 = _ClipperBase.getPolyType(ae);
           if (!_ClipperBase.openPathsEnabled) {
-            while (ae2 !== null && _ClipperBase.getPolyType(ae2) !== pt32)
+            while (ae2 !== null && _ClipperBase.getPolyType(ae2) !== pt42)
               ae2 = ae2.prevInAEL;
             if (ae2 === null) {
               ae.windCount = ae.windDx;
@@ -31594,14 +31594,14 @@ var require_pcb_tools = __commonJS({
             }
             if (this.fillrule === FillRule2.EvenOdd) {
               while (ae2 !== ae) {
-                if (_ClipperBase.getPolyType(ae2) !== pt32) {
+                if (_ClipperBase.getPolyType(ae2) !== pt42) {
                   ae.windCount2 = ae.windCount2 === 0 ? 1 : 0;
                 }
                 ae2 = ae2.nextInAEL;
               }
             } else {
               while (ae2 !== ae) {
-                if (_ClipperBase.getPolyType(ae2) !== pt32) {
+                if (_ClipperBase.getPolyType(ae2) !== pt42) {
                   ae.windCount2 += ae2.windDx;
                 }
                 ae2 = ae2.nextInAEL;
@@ -31609,7 +31609,7 @@ var require_pcb_tools = __commonJS({
             }
             return;
           }
-          while (ae2 !== null && (_ClipperBase.getPolyType(ae2) !== pt32 || _ClipperBase.isOpen(ae2)))
+          while (ae2 !== null && (_ClipperBase.getPolyType(ae2) !== pt42 || _ClipperBase.isOpen(ae2)))
             ae2 = ae2.prevInAEL;
           if (ae2 === null) {
             ae.windCount = ae.windDx;
@@ -31641,14 +31641,14 @@ var require_pcb_tools = __commonJS({
           }
           if (this.fillrule === FillRule2.EvenOdd) {
             while (ae2 !== ae) {
-              if (_ClipperBase.getPolyType(ae2) !== pt32 && !_ClipperBase.isOpen(ae2)) {
+              if (_ClipperBase.getPolyType(ae2) !== pt42 && !_ClipperBase.isOpen(ae2)) {
                 ae.windCount2 = ae.windCount2 === 0 ? 1 : 0;
               }
               ae2 = ae2.nextInAEL;
             }
           } else {
             while (ae2 !== ae) {
-              if (_ClipperBase.getPolyType(ae2) !== pt32 && !_ClipperBase.isOpen(ae2)) {
+              if (_ClipperBase.getPolyType(ae2) !== pt42 && !_ClipperBase.isOpen(ae2)) {
                 ae.windCount2 += ae2.windDx;
               }
               ae2 = ae2.nextInAEL;
@@ -31711,7 +31711,7 @@ var require_pcb_tools = __commonJS({
               return false;
           }
         }
-        addLocalMinPoly(ae1, ae2, pt32, isNew = false) {
+        addLocalMinPoly(ae1, ae2, pt42, isNew = false) {
           const outrec = this.newOutRec();
           ae1.outrec = outrec;
           ae2.outrec = outrec;
@@ -31745,7 +31745,7 @@ var require_pcb_tools = __commonJS({
               }
             }
           }
-          const op = new OutPt2(pt32, outrec);
+          const op = new OutPt2(pt42, outrec);
           outrec.pts = op;
           return op;
         }
@@ -31758,7 +31758,7 @@ var require_pcb_tools = __commonJS({
           this.outrecList.push(result);
           return result;
         }
-        startOpenPath(ae, pt32) {
+        startOpenPath(ae, pt42) {
           const outrec = this.newOutRec();
           outrec.isOpen = true;
           if (ae.windDx > 0) {
@@ -31769,11 +31769,11 @@ var require_pcb_tools = __commonJS({
             outrec.backEdge = ae;
           }
           ae.outrec = outrec;
-          const op = new OutPt2(pt32, outrec);
+          const op = new OutPt2(pt42, outrec);
           outrec.pts = op;
           return op;
         }
-        checkJoinLeft(ae, pt32, checkCurrX = false) {
+        checkJoinLeft(ae, pt42, checkCurrX = false) {
           const prev = ae.prevInAEL;
           if (prev === null)
             return;
@@ -31781,17 +31781,17 @@ var require_pcb_tools = __commonJS({
             return;
           if (!_ClipperBase.isHotEdge(ae) || !_ClipperBase.isHotEdge(prev) || _ClipperBase.isHorizontal(ae) || _ClipperBase.isHorizontal(prev) || _ClipperBase.isOpen(ae) || _ClipperBase.isOpen(prev))
             return;
-          if ((pt32.y < ae.top.y + 2 || pt32.y < prev.top.y + 2) && // avoid trivial joins
-          (ae.bot.y > pt32.y || prev.bot.y > pt32.y))
+          if ((pt42.y < ae.top.y + 2 || pt42.y < prev.top.y + 2) && // avoid trivial joins
+          (ae.bot.y > pt42.y || prev.bot.y > pt42.y))
             return;
           if (checkCurrX) {
-            if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt32, prev.bot, prev.top))
+            if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt42, prev.bot, prev.top))
               return;
           }
-          if (!InternalClipper2.isCollinear(ae.top, pt32, prev.top))
+          if (!InternalClipper2.isCollinear(ae.top, pt42, prev.top))
             return;
           if (ae.outrec.idx === prev.outrec.idx) {
-            this.addLocalMaxPoly(prev, ae, pt32);
+            this.addLocalMaxPoly(prev, ae, pt42);
           } else if (ae.outrec.idx < prev.outrec.idx) {
             this.joinOutrecPaths(ae, prev);
           } else {
@@ -31800,7 +31800,7 @@ var require_pcb_tools = __commonJS({
           prev.joinWith = JoinWith2.Right;
           ae.joinWith = JoinWith2.Left;
         }
-        checkJoinRight(ae, pt32, checkCurrX = false) {
+        checkJoinRight(ae, pt42, checkCurrX = false) {
           const next = ae.nextInAEL;
           if (next === null)
             return;
@@ -31808,17 +31808,17 @@ var require_pcb_tools = __commonJS({
             return;
           if (!_ClipperBase.isHotEdge(ae) || !_ClipperBase.isHotEdge(next) || _ClipperBase.isHorizontal(ae) || _ClipperBase.isHorizontal(next) || _ClipperBase.isOpen(ae) || _ClipperBase.isOpen(next))
             return;
-          if ((pt32.y < ae.top.y + 2 || pt32.y < next.top.y + 2) && // avoid trivial joins
-          (ae.bot.y > pt32.y || next.bot.y > pt32.y))
+          if ((pt42.y < ae.top.y + 2 || pt42.y < next.top.y + 2) && // avoid trivial joins
+          (ae.bot.y > pt42.y || next.bot.y > pt42.y))
             return;
           if (checkCurrX) {
-            if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt32, next.bot, next.top))
+            if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt42, next.bot, next.top))
               return;
           }
-          if (!InternalClipper2.isCollinear(ae.top, pt32, next.top))
+          if (!InternalClipper2.isCollinear(ae.top, pt42, next.top))
             return;
           if (ae.outrec.idx === next.outrec.idx) {
-            this.addLocalMaxPoly(ae, next, pt32);
+            this.addLocalMaxPoly(ae, next, pt42);
           } else if (ae.outrec.idx < next.outrec.idx) {
             this.joinOutrecPaths(ae, next);
           } else {
@@ -31827,9 +31827,9 @@ var require_pcb_tools = __commonJS({
           ae.joinWith = JoinWith2.Right;
           next.joinWith = JoinWith2.Left;
         }
-        perpendicDistFromLineSqrdGreaterThanQuarter(pt32, line1, line222) {
-          const a = pt32.x - line1.x;
-          const b = pt32.y - line1.y;
+        perpendicDistFromLineSqrdGreaterThanQuarter(pt42, line1, line222) {
+          const a = pt42.x - line1.x;
+          const b = pt42.y - line1.y;
           const c = line222.x - line1.x;
           const d = line222.y - line1.y;
           if (c === 0 && d === 0)
@@ -31848,7 +31848,7 @@ var require_pcb_tools = __commonJS({
           const cross5 = a * d - c * b;
           return cross5 * cross5 / (c * c + d * d) > 0.25;
         }
-        intersectEdges(ae1, ae2, pt32) {
+        intersectEdges(ae1, ae2, pt42) {
           let resultOp;
           if (this.hasOpenPaths && (_ClipperBase.isOpen(ae1) || _ClipperBase.isOpen(ae2))) {
             if (_ClipperBase.isOpen(ae1) && _ClipperBase.isOpen(ae2))
@@ -31859,7 +31859,7 @@ var require_pcb_tools = __commonJS({
               ae2 = tmp;
             }
             if (this.isJoined(ae2))
-              this.split(ae2, pt32);
+              this.split(ae2, pt42);
             if (this.cliptype === ClipType2.Union) {
               if (!_ClipperBase.isHotEdge(ae2))
                 return;
@@ -31880,7 +31880,7 @@ var require_pcb_tools = __commonJS({
                 break;
             }
             if (_ClipperBase.isHotEdge(ae1)) {
-              resultOp = this.addOutPt(ae1, pt32);
+              resultOp = this.addOutPt(ae1, pt42);
               this.setZ(ae1, ae2, resultOp.pt);
               if (_ClipperBase.isFront(ae1)) {
                 ae1.outrec.frontEdge = null;
@@ -31888,7 +31888,7 @@ var require_pcb_tools = __commonJS({
                 ae1.outrec.backEdge = null;
               }
               ae1.outrec = null;
-            } else if (pt32.x === ae1.localMin.vertex.pt.x && pt32.y === ae1.localMin.vertex.pt.y && !_ClipperBase.isOpenEndVertex(ae1.localMin.vertex)) {
+            } else if (pt42.x === ae1.localMin.vertex.pt.x && pt42.y === ae1.localMin.vertex.pt.y && !_ClipperBase.isOpenEndVertex(ae1.localMin.vertex)) {
               const ae3 = this.findEdgeWithMatchingLocMin(ae1);
               if (ae3 !== null && _ClipperBase.isHotEdge(ae3)) {
                 ae1.outrec = ae3.outrec;
@@ -31899,17 +31899,17 @@ var require_pcb_tools = __commonJS({
                 }
                 return;
               }
-              resultOp = this.startOpenPath(ae1, pt32);
+              resultOp = this.startOpenPath(ae1, pt42);
             } else {
-              resultOp = this.startOpenPath(ae1, pt32);
+              resultOp = this.startOpenPath(ae1, pt42);
             }
             this.setZ(ae1, ae2, resultOp.pt);
             return;
           }
           if (this.isJoined(ae1))
-            this.split(ae1, pt32);
+            this.split(ae1, pt42);
           if (this.isJoined(ae2))
-            this.split(ae2, pt32);
+            this.split(ae2, pt42);
           let oldE1WindCount, oldE2WindCount;
           if (ae1.localMin.polytype === ae2.localMin.polytype) {
             if (this.fillrule === FillRule2.EvenOdd) {
@@ -31960,28 +31960,28 @@ var require_pcb_tools = __commonJS({
             return;
           if (_ClipperBase.isHotEdge(ae1) && _ClipperBase.isHotEdge(ae2)) {
             if (oldE1WindCount !== 0 && oldE1WindCount !== 1 || oldE2WindCount !== 0 && oldE2WindCount !== 1 || ae1.localMin.polytype !== ae2.localMin.polytype && this.cliptype !== ClipType2.Xor) {
-              resultOp = this.addLocalMaxPoly(ae1, ae2, pt32);
+              resultOp = this.addLocalMaxPoly(ae1, ae2, pt42);
               if (resultOp)
                 this.setZ(ae1, ae2, resultOp.pt);
             } else if (_ClipperBase.isFront(ae1) || ae1.outrec === ae2.outrec) {
-              resultOp = this.addLocalMaxPoly(ae1, ae2, pt32);
+              resultOp = this.addLocalMaxPoly(ae1, ae2, pt42);
               if (resultOp)
                 this.setZ(ae1, ae2, resultOp.pt);
-              const op2 = this.addLocalMinPoly(ae1, ae2, pt32);
+              const op2 = this.addLocalMinPoly(ae1, ae2, pt42);
               this.setZ(ae1, ae2, op2.pt);
             } else {
-              resultOp = this.addOutPt(ae1, pt32);
+              resultOp = this.addOutPt(ae1, pt42);
               this.setZ(ae1, ae2, resultOp.pt);
-              const op2 = this.addOutPt(ae2, pt32);
+              const op2 = this.addOutPt(ae2, pt42);
               this.setZ(ae1, ae2, op2.pt);
               this.swapOutrecs(ae1, ae2);
             }
           } else if (_ClipperBase.isHotEdge(ae1)) {
-            resultOp = this.addOutPt(ae1, pt32);
+            resultOp = this.addOutPt(ae1, pt42);
             this.setZ(ae1, ae2, resultOp.pt);
             this.swapOutrecs(ae1, ae2);
           } else if (_ClipperBase.isHotEdge(ae2)) {
-            resultOp = this.addOutPt(ae2, pt32);
+            resultOp = this.addOutPt(ae2, pt42);
             this.setZ(ae1, ae2, resultOp.pt);
             this.swapOutrecs(ae1, ae2);
           } else {
@@ -32001,7 +32001,7 @@ var require_pcb_tools = __commonJS({
                 break;
             }
             if (!_ClipperBase.isSamePolyType(ae1, ae2)) {
-              resultOp = this.addLocalMinPoly(ae1, ae2, pt32);
+              resultOp = this.addLocalMinPoly(ae1, ae2, pt42);
               this.setZ(ae1, ae2, resultOp.pt);
             } else if (oldE1WindCount === 1 && oldE2WindCount === 1) {
               resultOp = null;
@@ -32009,20 +32009,20 @@ var require_pcb_tools = __commonJS({
                 case ClipType2.Union:
                   if (e1Wc2 > 0 && e2Wc2 > 0)
                     return;
-                  resultOp = this.addLocalMinPoly(ae1, ae2, pt32);
+                  resultOp = this.addLocalMinPoly(ae1, ae2, pt42);
                   break;
                 case ClipType2.Difference:
                   if (_ClipperBase.getPolyType(ae1) === PathType2.Clip && e1Wc2 > 0 && e2Wc2 > 0 || _ClipperBase.getPolyType(ae1) === PathType2.Subject && e1Wc2 <= 0 && e2Wc2 <= 0) {
-                    resultOp = this.addLocalMinPoly(ae1, ae2, pt32);
+                    resultOp = this.addLocalMinPoly(ae1, ae2, pt42);
                   }
                   break;
                 case ClipType2.Xor:
-                  resultOp = this.addLocalMinPoly(ae1, ae2, pt32);
+                  resultOp = this.addLocalMinPoly(ae1, ae2, pt42);
                   break;
                 default:
                   if (e1Wc2 <= 0 || e2Wc2 <= 0)
                     return;
-                  resultOp = this.addLocalMinPoly(ae1, ae2, pt32);
+                  resultOp = this.addLocalMinPoly(ae1, ae2, pt42);
                   break;
               }
               if (resultOp)
@@ -32107,17 +32107,17 @@ var require_pcb_tools = __commonJS({
           }
           return result;
         }
-        addOutPt(ae, pt32) {
+        addOutPt(ae, pt42) {
           const outrec = ae.outrec;
           const toFront22 = _ClipperBase.isFront(ae);
           const opFront = outrec.pts;
           const opBack = opFront.next;
-          if (toFront22 && pt32.x === opFront.pt.x && pt32.y === opFront.pt.y) {
+          if (toFront22 && pt42.x === opFront.pt.x && pt42.y === opFront.pt.y) {
             return opFront;
-          } else if (!toFront22 && pt32.x === opBack.pt.x && pt32.y === opBack.pt.y) {
+          } else if (!toFront22 && pt42.x === opBack.pt.x && pt42.y === opBack.pt.y) {
             return opBack;
           }
-          const newOp = new OutPt2(pt32, outrec);
+          const newOp = new OutPt2(pt42, outrec);
           opBack.prev = newOp;
           newOp.prev = opFront;
           newOp.next = opBack;
@@ -32126,11 +32126,11 @@ var require_pcb_tools = __commonJS({
             outrec.pts = newOp;
           return newOp;
         }
-        addLocalMaxPoly(ae1, ae2, pt32) {
+        addLocalMaxPoly(ae1, ae2, pt42) {
           if (this.isJoined(ae1))
-            this.split(ae1, pt32);
+            this.split(ae1, pt42);
           if (this.isJoined(ae2))
-            this.split(ae2, pt32);
+            this.split(ae2, pt42);
           if (_ClipperBase.isFront(ae1) === _ClipperBase.isFront(ae2)) {
             if (_ClipperBase.isOpenEnd(ae1)) {
               this.swapFrontBackSides(ae1.outrec);
@@ -32141,7 +32141,7 @@ var require_pcb_tools = __commonJS({
               return null;
             }
           }
-          const result = this.addOutPt(ae1, pt32);
+          const result = this.addOutPt(ae1, pt42);
           if (ae1.outrec === ae2.outrec) {
             const outrec = ae1.outrec;
             outrec.pts = result;
@@ -32513,12 +32513,12 @@ var require_pcb_tools = __commonJS({
           let op2 = op;
           do {
             const prev = op2.prev;
-            const pt32 = op2.pt;
-            if (Math.abs(prev.pt.x) >= maxCoord || Math.abs(prev.pt.y) >= maxCoord || Math.abs(pt32.x) >= maxCoord || Math.abs(pt32.y) >= maxCoord) {
+            const pt42 = op2.pt;
+            if (Math.abs(prev.pt.x) >= maxCoord || Math.abs(prev.pt.y) >= maxCoord || Math.abs(pt42.x) >= maxCoord || Math.abs(pt42.y) >= maxCoord) {
               allSmall = false;
               break;
             }
-            area6 += (prev.pt.y + pt32.y) * (prev.pt.x - pt32.x);
+            area6 += (prev.pt.y + pt42.y) * (prev.pt.x - pt42.x);
             op2 = op2.next;
           } while (op2 !== op);
           if (allSmall) {
@@ -32541,19 +32541,19 @@ var require_pcb_tools = __commonJS({
           } while (op2 !== op);
           return areaBig;
         }
-        areaTriangle(pt1, pt222, pt32) {
+        areaTriangle(pt1, pt222, pt322) {
           const maxCoord = InternalClipper2.maxCoordForSafeAreaProduct;
-          if (Math.abs(pt1.x) < maxCoord && Math.abs(pt1.y) < maxCoord && Math.abs(pt222.x) < maxCoord && Math.abs(pt222.y) < maxCoord && Math.abs(pt32.x) < maxCoord && Math.abs(pt32.y) < maxCoord) {
-            const area7 = (pt32.y + pt1.y) * (pt32.x - pt1.x) + (pt1.y + pt222.y) * (pt1.x - pt222.x) + (pt222.y + pt32.y) * (pt222.x - pt32.x);
+          if (Math.abs(pt1.x) < maxCoord && Math.abs(pt1.y) < maxCoord && Math.abs(pt222.x) < maxCoord && Math.abs(pt222.y) < maxCoord && Math.abs(pt322.x) < maxCoord && Math.abs(pt322.y) < maxCoord) {
+            const area7 = (pt322.y + pt1.y) * (pt322.x - pt1.x) + (pt1.y + pt222.y) * (pt1.x - pt222.x) + (pt222.y + pt322.y) * (pt222.x - pt322.x);
             return BigInt(Math.round(area7));
           }
-          if (Number.isSafeInteger(pt1.x) && Number.isSafeInteger(pt1.y) && Number.isSafeInteger(pt222.x) && Number.isSafeInteger(pt222.y) && Number.isSafeInteger(pt32.x) && Number.isSafeInteger(pt32.y)) {
-            const term1 = (BigInt(pt32.y) + BigInt(pt1.y)) * (BigInt(pt32.x) - BigInt(pt1.x));
+          if (Number.isSafeInteger(pt1.x) && Number.isSafeInteger(pt1.y) && Number.isSafeInteger(pt222.x) && Number.isSafeInteger(pt222.y) && Number.isSafeInteger(pt322.x) && Number.isSafeInteger(pt322.y)) {
+            const term1 = (BigInt(pt322.y) + BigInt(pt1.y)) * (BigInt(pt322.x) - BigInt(pt1.x));
             const term2 = (BigInt(pt1.y) + BigInt(pt222.y)) * (BigInt(pt1.x) - BigInt(pt222.x));
-            const term3 = (BigInt(pt222.y) + BigInt(pt32.y)) * (BigInt(pt222.x) - BigInt(pt32.x));
+            const term3 = (BigInt(pt222.y) + BigInt(pt322.y)) * (BigInt(pt222.x) - BigInt(pt322.x));
             return term1 + term2 + term3;
           }
-          const area6 = (pt32.y + pt1.y) * (pt32.x - pt1.x) + (pt1.y + pt222.y) * (pt1.x - pt222.x) + (pt222.y + pt32.y) * (pt222.x - pt32.x);
+          const area6 = (pt322.y + pt1.y) * (pt322.x - pt1.x) + (pt1.y + pt222.y) * (pt1.x - pt222.x) + (pt222.y + pt322.y) * (pt222.x - pt322.x);
           return BigInt(Math.round(area6));
         }
         isValidOwner(outRec, testOwner) {
@@ -32663,11 +32663,11 @@ var require_pcb_tools = __commonJS({
         }
         scalePathDFromInt(path2, scale) {
           const result = [];
-          for (const pt32 of path2) {
+          for (const pt42 of path2) {
             result.push({
-              x: pt32.x * scale,
-              y: pt32.y * scale,
-              z: pt32.z || 0
+              x: pt42.x * scale,
+              y: pt42.y * scale,
+              z: pt42.z || 0
             });
           }
           return result;
@@ -32797,21 +32797,21 @@ var require_pcb_tools = __commonJS({
           if (cnt < 3)
             return 0;
           let prevPt = path2[cnt - 1];
-          for (const pt32 of path2) {
-            a += (prevPt.y + pt32.y) * (prevPt.x - pt32.x);
-            prevPt = pt32;
+          for (const pt42 of path2) {
+            a += (prevPt.y + pt42.y) * (prevPt.x - pt42.x);
+            prevPt = pt42;
           }
           return a * 0.5;
         },
         scalePath64(path2, scale) {
           const maxAbs = InternalClipper2.maxSafeCoordinateForScale(scale);
           const result = [];
-          for (const pt32 of path2) {
-            InternalClipper2.checkSafeScaleValue(pt32.x, maxAbs, "scalePath64");
-            InternalClipper2.checkSafeScaleValue(pt32.y, maxAbs, "scalePath64");
+          for (const pt42 of path2) {
+            InternalClipper2.checkSafeScaleValue(pt42.x, maxAbs, "scalePath64");
+            InternalClipper2.checkSafeScaleValue(pt42.y, maxAbs, "scalePath64");
             result.push({
-              x: Math.round(pt32.x * scale),
-              y: Math.round(pt32.y * scale)
+              x: Math.round(pt42.x * scale),
+              y: Math.round(pt42.y * scale)
             });
           }
           return result;
@@ -32825,10 +32825,10 @@ var require_pcb_tools = __commonJS({
         },
         scalePathD(path2, scale) {
           const result = [];
-          for (const pt32 of path2) {
+          for (const pt42 of path2) {
             result.push({
-              x: pt32.x * scale,
-              y: pt32.y * scale
+              x: pt42.x * scale,
+              y: pt42.y * scale
             });
           }
           return result;
@@ -33033,8 +33033,8 @@ var require_pcb_tools = __commonJS({
           const botPt = { x: Number.MAX_SAFE_INTEGER, y: Number.MIN_SAFE_INTEGER };
           for (let i = 0; i < paths2.length; ++i) {
             let a = Number.MAX_VALUE;
-            for (const pt32 of paths2[i]) {
-              if (pt32.y < botPt.y || pt32.y === botPt.y && pt32.x >= botPt.x)
+            for (const pt42 of paths2[i]) {
+              if (pt42.y < botPt.y || pt42.y === botPt.y && pt42.x >= botPt.x)
                 continue;
               if (a === Number.MAX_VALUE) {
                 a = _ClipperOffset.area(paths2[i]);
@@ -33043,17 +33043,17 @@ var require_pcb_tools = __commonJS({
                 isNegArea = a < 0;
               }
               idx = i;
-              botPt.x = pt32.x;
-              botPt.y = pt32.y;
+              botPt.x = pt42.x;
+              botPt.y = pt42.y;
             }
           }
           return { idx, isNegArea };
         }
-        static translatePoint(pt32, dx, dy) {
-          return { x: pt32.x + dx, y: pt32.y + dy, z: pt32.z };
+        static translatePoint(pt42, dx, dy) {
+          return { x: pt42.x + dx, y: pt42.y + dy, z: pt42.z };
         }
-        static reflectPoint(pt32, pivot) {
-          return { x: pivot.x + (pivot.x - pt32.x), y: pivot.y + (pivot.y - pt32.y), z: pt32.z };
+        static reflectPoint(pt42, pivot) {
+          return { x: pivot.x + (pivot.x - pt42.x), y: pivot.y + (pivot.y - pt42.y), z: pt42.z };
         }
         static almostZero(value, epsilon = 1e-3) {
           return Math.abs(value) < epsilon;
@@ -33094,18 +33094,18 @@ var require_pcb_tools = __commonJS({
             return { x, y: m1 * x + b1 };
           }
         }
-        getPerpendic(pt32, norm42) {
+        getPerpendic(pt42, norm42) {
           return {
-            x: Math.round(pt32.x + norm42.x * this.groupDelta),
-            y: Math.round(pt32.y + norm42.y * this.groupDelta),
-            z: pt32.z || 0
+            x: Math.round(pt42.x + norm42.x * this.groupDelta),
+            y: Math.round(pt42.y + norm42.y * this.groupDelta),
+            z: pt42.z || 0
           };
         }
-        getPerpendicD(pt32, norm42) {
+        getPerpendicD(pt42, norm42) {
           return {
-            x: pt32.x + norm42.x * this.groupDelta,
-            y: pt32.y + norm42.y * this.groupDelta,
-            z: pt32.z || 0
+            x: pt42.x + norm42.x * this.groupDelta,
+            y: pt42.y + norm42.y * this.groupDelta,
+            z: pt42.z || 0
           };
         }
         doBevel(path2, j, k) {
@@ -33150,19 +33150,19 @@ var require_pcb_tools = __commonJS({
           ptQ = _ClipperOffset.translatePoint(ptQ, absDelta * vec.x, absDelta * vec.y);
           const pt1 = _ClipperOffset.translatePoint(ptQ, this.groupDelta * vec.y, this.groupDelta * -vec.x);
           const pt222 = _ClipperOffset.translatePoint(ptQ, this.groupDelta * -vec.y, this.groupDelta * vec.x);
-          const pt32 = this.getPerpendicD(path2[k], this.normals[k]);
+          const pt322 = this.getPerpendicD(path2[k], this.normals[k]);
           if (j === k) {
             const pt42 = {
-              x: pt32.x + vec.x * this.groupDelta,
-              y: pt32.y + vec.y * this.groupDelta
+              x: pt322.x + vec.x * this.groupDelta,
+              y: pt322.y + vec.y * this.groupDelta
             };
-            const pt5 = _ClipperOffset.intersectPoint(pt1, pt222, pt32, pt42);
+            const pt5 = _ClipperOffset.intersectPoint(pt1, pt222, pt322, pt42);
             pt5.z = ptQ.z;
             this.pathOut.push(Point64Utils2.fromPointD(_ClipperOffset.reflectPoint(pt5, ptQ)));
             this.pathOut.push(Point64Utils2.fromPointD(pt5));
           } else {
             const pt42 = this.getPerpendicD(path2[j], this.normals[k]);
-            const pt5 = _ClipperOffset.intersectPoint(pt1, pt222, pt32, pt42);
+            const pt5 = _ClipperOffset.intersectPoint(pt1, pt222, pt322, pt42);
             pt5.z = ptQ.z;
             this.pathOut.push(Point64Utils2.fromPointD(pt5));
             this.pathOut.push(Point64Utils2.fromPointD(_ClipperOffset.reflectPoint(pt5, ptQ)));
@@ -33187,14 +33187,14 @@ var require_pcb_tools = __commonJS({
               this.stepSin = -this.stepSin;
             this.stepsPerRad = stepsPer360 / (2 * Math.PI);
           }
-          const pt32 = path2[j];
-          const ptz = pt32.z || 0;
+          const pt42 = path2[j];
+          const ptz = pt42.z || 0;
           let offsetVec = { x: this.normals[k].x * this.groupDelta, y: this.normals[k].y * this.groupDelta };
           if (j === k)
             PointDUtils2.negate(offsetVec);
           this.pathOut.push({
-            x: Math.round(pt32.x + offsetVec.x),
-            y: Math.round(pt32.y + offsetVec.y),
+            x: Math.round(pt42.x + offsetVec.x),
+            y: Math.round(pt42.y + offsetVec.y),
             z: ptz
           });
           const steps = Math.ceil(this.stepsPerRad * Math.abs(angle));
@@ -33204,8 +33204,8 @@ var require_pcb_tools = __commonJS({
               y: offsetVec.x * this.stepSin + offsetVec.y * this.stepCos
             };
             this.pathOut.push({
-              x: Math.round(pt32.x + offsetVec.x),
-              y: Math.round(pt32.y + offsetVec.y),
+              x: Math.round(pt42.x + offsetVec.x),
+              y: Math.round(pt42.y + offsetVec.y),
               z: ptz
             });
           }
@@ -33363,22 +33363,22 @@ var require_pcb_tools = __commonJS({
               continue;
             this.endType = group.endType;
             if (cnt === 1) {
-              const pt32 = pathIn[0];
+              const pt42 = pathIn[0];
               if (this.deltaCallback !== null) {
                 this.groupDelta = this.deltaCallback(pathIn, this.normals, 0, 0);
                 if (group.pathsReversed)
                   this.groupDelta = -this.groupDelta;
               }
-              const ptz = pt32.z || 0;
+              const ptz = pt42.z || 0;
               if (group.endType === EndType2.Round) {
                 const steps = Math.ceil(this.stepsPerRad * 2 * Math.PI);
-                this.pathOut = _ClipperOffset.ellipse(pt32, Math.abs(this.groupDelta), Math.abs(this.groupDelta), steps);
+                this.pathOut = _ClipperOffset.ellipse(pt42, Math.abs(this.groupDelta), Math.abs(this.groupDelta), steps);
                 if (ptz !== 0)
                   for (let i = 0; i < this.pathOut.length; i++)
                     this.pathOut[i].z = ptz;
               } else {
                 const d = Math.ceil(Math.abs(this.groupDelta));
-                const r = { left: pt32.x - d, top: pt32.y - d, right: pt32.x + d, bottom: pt32.y + d };
+                const r = { left: pt42.x - d, top: pt42.y - d, right: pt42.x + d, bottom: pt42.y + d };
                 this.pathOut = [
                   { x: r.left, y: r.top, z: ptz },
                   { x: r.right, y: r.top, z: ptz },
@@ -33495,9 +33495,9 @@ var require_pcb_tools = __commonJS({
         if (cnt < 3)
           return 0;
         let prevPt = path2[cnt - 1];
-        for (const pt32 of path2) {
-          a += (prevPt.y + pt32.y) * (prevPt.x - pt32.x);
-          prevPt = pt32;
+        for (const pt42 of path2) {
+          a += (prevPt.y + pt42.y) * (prevPt.x - pt42.x);
+          prevPt = pt42;
         }
         return a * 0.5;
       }
@@ -33512,8 +33512,8 @@ var require_pcb_tools = __commonJS({
         if (InternalClipper2.isAlmostZero(scale - 1))
           return path2;
         const result = [];
-        for (const pt32 of path2) {
-          result.push(PointDUtils2.scale(pt32, scale));
+        for (const pt42 of path2) {
+          result.push(PointDUtils2.scale(pt42, scale));
         }
         return result;
       }
@@ -33529,12 +33529,12 @@ var require_pcb_tools = __commonJS({
       function scalePath642(path2, scale) {
         const maxAbs = InternalClipper2.maxSafeCoordinateForScale(scale);
         const result = [];
-        for (const pt32 of path2) {
-          InternalClipper2.checkSafeScaleValue(pt32.x, maxAbs, "scalePath64");
-          InternalClipper2.checkSafeScaleValue(pt32.y, maxAbs, "scalePath64");
+        for (const pt42 of path2) {
+          InternalClipper2.checkSafeScaleValue(pt42.x, maxAbs, "scalePath64");
+          InternalClipper2.checkSafeScaleValue(pt42.y, maxAbs, "scalePath64");
           result.push({
-            x: Math.round(pt32.x * scale),
-            y: Math.round(pt32.y * scale)
+            x: Math.round(pt42.x * scale),
+            y: Math.round(pt42.y * scale)
           });
         }
         return result;
@@ -37330,9 +37330,9 @@ var require_pcb_tools = __commonJS({
         var contours22 = [];
         var currentContour = [];
         for (var i = 0; i < this.points.length; i += 1) {
-          var pt32 = this.points[i];
-          currentContour.push(pt32);
-          if (pt32.lastPointOfContour) {
+          var pt42 = this.points[i];
+          currentContour.push(pt42);
+          if (pt42.lastPointOfContour) {
             contours22.push(currentContour);
             currentContour = [];
           }
@@ -41511,12 +41511,12 @@ var require_pcb_tools = __commonJS({
       function transformPoints(points2, transform) {
         var newPoints = [];
         for (var i = 0; i < points2.length; i += 1) {
-          var pt32 = points2[i];
+          var pt42 = points2[i];
           var newPt = {
-            x: transform.xScale * pt32.x + transform.scale01 * pt32.y + transform.dx,
-            y: transform.scale10 * pt32.x + transform.yScale * pt32.y + transform.dy,
-            onCurve: pt32.onCurve,
-            lastPointOfContour: pt32.lastPointOfContour
+            x: transform.xScale * pt42.x + transform.scale01 * pt42.y + transform.dx,
+            y: transform.scale10 * pt42.x + transform.yScale * pt42.y + transform.dy,
+            onCurve: pt42.onCurve,
+            lastPointOfContour: pt42.lastPointOfContour
           };
           newPoints.push(newPt);
         }
@@ -41526,9 +41526,9 @@ var require_pcb_tools = __commonJS({
         var contours22 = [];
         var currentContour = [];
         for (var i = 0; i < points2.length; i += 1) {
-          var pt32 = points2[i];
-          currentContour.push(pt32);
-          if (pt32.lastPointOfContour) {
+          var pt42 = points2[i];
+          currentContour.push(pt42);
+          if (pt42.lastPointOfContour) {
             contours22.push(currentContour);
             currentContour = [];
           }
@@ -48963,8 +48963,8 @@ var require_pcb_tools = __commonJS({
               }
             }
           }
-          for (const pt32 of K22.kids(node2, "point")) {
-            const a = K22.kid(pt32, "at");
+          for (const pt42 of K22.kids(node2, "point")) {
+            const a = K22.kid(pt42, "at");
             if (a) {
               const [x, y] = fn(K22.num(a[1]), K22.num(a[2]));
               a[1] = r66(x);
@@ -51281,9 +51281,9 @@ var require_pcb_tools = __commonJS({
                 if (gDn > EPS22 && (!dn || gDn < dn.g)) dn = { t, g: gDn };
               }
               const c = (mb[axis] + mb[axis + 2]) / 2;
-              const pt32 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
-              if (up) res.gaps.push({ a: pt32(c, up.t.box[o + 2]), b: pt32(c, mb[o]), value: up.g, kind: "distance" });
-              if (dn) res.gaps.push({ a: pt32(c, mb[o + 2]), b: pt32(c, dn.t.box[o]), value: dn.g, kind: "distance" });
+              const pt42 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
+              if (up) res.gaps.push({ a: pt42(c, up.t.box[o + 2]), b: pt42(c, mb[o]), value: up.g, kind: "distance" });
+              if (dn) res.gaps.push({ a: pt42(c, mb[o + 2]), b: pt42(c, dn.t.box[o]), value: dn.g, kind: "distance" });
             }
           }
         }
@@ -51297,15 +51297,15 @@ var require_pcb_tools = __commonJS({
           if (R22) mine.push({ lo: mb[axis + 2], hi: R22.box[axis], acrossLo: Math.max(R22.box[o], mb[o]), acrossHi: Math.min(R22.box[o + 2], mb[o + 2]) });
           const gaps = mine.map((g2) => g2.hi - g2.lo).filter((g2) => g2 > EPS22);
           if (!gaps.length) return;
-          const pt32 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
+          const pt42 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
           const want2 = (g2) => gaps.some((x) => Math.abs(x - g2) < 1e-3);
           for (const g2 of mine) if (want2(g2.hi - g2.lo)) {
             const y = (g2.acrossLo + g2.acrossHi) / 2;
-            out2.push({ a: pt32(g2.lo, y), b: pt32(g2.hi, y), value: g2.hi - g2.lo, kind: "spacing" });
+            out2.push({ a: pt42(g2.lo, y), b: pt42(g2.hi, y), value: g2.hi - g2.lo, kind: "spacing" });
           }
           for (const { a, b, g: g2 } of this.rowGaps(axis, row3)) if (want2(g2)) {
             const y = (Math.max(a.box[o], b.box[o]) + Math.min(a.box[o + 2], b.box[o + 2])) / 2;
-            out2.push({ a: pt32(a.box[axis + 2], y), b: pt32(b.box[axis], y), value: g2, kind: "spacing" });
+            out2.push({ a: pt42(a.box[axis + 2], y), b: pt42(b.box[axis], y), value: g2, kind: "spacing" });
           }
         }
       };
@@ -53955,11 +53955,11 @@ var require_pcb_tools = __commonJS({
           }
           let lx = 0, ly = 0, first2 = true;
           const add5 = (i) => {
-            const pt32 = points2[i];
-            if (first2 || (pt32[0] - lx) * (pt32[0] - lx) + (pt32[1] - ly) * (pt32[1] - ly) > this.simplification) {
-              tail = this.insertVertex(i, pt32[0], pt32[1], tail, userData);
-              lx = pt32[0];
-              ly = pt32[1];
+            const pt42 = points2[i];
+            if (first2 || (pt42[0] - lx) * (pt42[0] - lx) + (pt42[1] - ly) * (pt42[1] - ly) > this.simplification) {
+              tail = this.insertVertex(i, pt42[0], pt42[1], tail, userData);
+              lx = pt42[0];
+              ly = pt42[1];
               first2 = false;
             }
           };
@@ -53994,29 +53994,29 @@ var require_pcb_tools = __commonJS({
         if (tail) tail.updateList();
         if (!vs.vertices.length) return [];
         const limit2 = dist6 * dist6;
-        const getPoint = (pt32) => {
-          const maxZ = vs.zOrder(pt32.x + dist6, pt32.y + dist6), minZ = vs.zOrder(pt32.x - dist6, pt32.y - dist6);
+        const getPoint = (pt42) => {
+          const maxZ = vs.zOrder(pt42.x + dist6, pt42.y + dist6), minZ = vs.zOrder(pt42.x - dist6, pt42.y - dist6);
           let minDist = Infinity;
           let ret = null;
           const check22 = (p3) => {
-            if (p3.userData === pt32.userData) {
+            if (p3.userData === pt42.userData) {
               const ds = outlineDistances[p3.userData];
-              const direct = Math.abs(ds[p3.i] - ds[pt32.i]);
+              const direct = Math.abs(ds[p3.i] - ds[pt42.i]);
               if (Math.min(direct, ds[ds.length - 1] - direct) < dist6) return;
             }
-            const dx = p3.x - pt32.x, dy = p3.y - pt32.y;
+            const dx = p3.x - pt42.x, dy = p3.y - pt42.y;
             const d22 = dx * dx + dy * dy;
             if (d22 > 0 && d22 < limit2 && d22 < minDist && p3.isEarMatching()) {
               minDist = d22;
               ret = p3;
             }
           };
-          let p2 = pt32.nextZ;
+          let p2 = pt42.nextZ;
           while (p2 && p2.z <= maxZ) {
             check22(p2);
             p2 = p2.nextZ;
           }
-          p2 = pt32.prevZ;
+          p2 = pt42.prevZ;
           while (p2 && p2.z >= minZ) {
             check22(p2);
             p2 = p2.prevZ;
@@ -54073,7 +54073,7 @@ var require_pcb_tools = __commonJS({
         for (const [o, verts] of [...insertion.entries()].sort((a, b) => a[0] - b[0])) {
           const sorted2 = verts.map((v, k) => ({ v, k })).sort((a, b) => b.v[0] - a.v[0] || a.k - b.k).map((e) => e.v);
           const line6 = out2[o];
-          for (const [vertex, pt32] of sorted2) line6.splice(vertex + 1, 0, [pt32[0], pt32[1]]);
+          for (const [vertex, pt42] of sorted2) line6.splice(vertex + 1, 0, [pt42[0], pt42[1]]);
         }
         return out2;
       }
@@ -56628,7 +56628,7 @@ ${key32}`);
           const i = Math.floor((x2 - g2.x0) / h3), j = Math.floor((y - g2.y0) / h3);
           return i < 0 || j < 0 || i >= g2.nx || j >= g2.ny ? -1 : j * g2.nx + i;
         };
-        const covered = (li, x2, y) => {
+        const covered2 = (li, x2, y) => {
           const c = cellAt2(x2, y);
           return c >= 0 && cover[li][c] >= 0.5 ? nodeOf[li][c] : -1;
         };
@@ -56729,7 +56729,7 @@ ${key32}`);
             for (let s2 = 0; s2 <= n22; s2++) {
               const u = u0 + (u1 - u0) * s2 / n22;
               const p = trackAt2(t, u);
-              const onCu = covered(li, p.x, p.y) >= 0;
+              const onCu = covered2(li, p.x, p.y) >= 0;
               if (!onCu && runStart === null) runStart = s2 === 0 ? u : u0 + (u1 - u0) * (s2 - 0.5) / n22;
               if ((onCu || s2 === n22) && runStart !== null) {
                 finish2(runStart, onCu ? u0 + (u1 - u0) * (s2 - 0.5) / n22 : u);
@@ -58599,18 +58599,18 @@ ${key32}`);
               const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1;
               const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
               if (u <= 1e-3 || u >= 0.999) return;
-              const pt32 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
-              uf.join(pt32, id);
+              const pt42 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
+              uf.join(pt42, id);
               const l = cuts.get(j);
-              if (l) l.push({ u, pt: pt32 });
-              else cuts.set(j, [{ u, pt: pt32 }]);
+              if (l) l.push({ u, pt: pt42 });
+              else cuts.set(j, [{ u, pt: pt42 }]);
             });
           }
         });
         const nodeOf = /* @__PURE__ */ new Map();
         const nodes = [];
-        const nodeAt = (pt32) => {
-          const r = uf.find(pt32);
+        const nodeAt = (pt42) => {
+          const r = uf.find(pt42);
           let n22 = nodeOf.get(r);
           if (n22 === void 0) {
             const p2 = pts[r];
@@ -58619,12 +58619,12 @@ ${key32}`);
             nodeOf.set(r, n22);
           }
           const nd = nodes[n22];
-          const p = pts[pt32];
+          const p = pts[pt42];
           if (p.layer !== "*" && !nd.layers.includes(p.layer)) nd.layers.push(p.layer);
           return n22;
         };
-        for (const [p, pt32] of padPt) {
-          const n22 = nodeAt(pt32);
+        for (const [p, pt42] of padPt) {
+          const n22 = nodeAt(pt42);
           const nd = nodes[n22];
           nd.pad = nd.pad || p;
           nd.x = p.x;
@@ -58632,8 +58632,8 @@ ${key32}`);
           nd.net = p.net;
           nd.label = padName32(p);
         }
-        for (const [v, list] of viaPts) list.forEach((pt32, i) => {
-          const n22 = nodeAt(pt32);
+        for (const [v, list] of viaPts) list.forEach((pt42, i) => {
+          const n22 = nodeAt(pt42);
           const nd = nodes[n22];
           if (!nd.pad) {
             nd.via = v;
@@ -58709,17 +58709,17 @@ ${key32}`);
           }
           for (const [x, y] of [[a, b], [b, a]]) {
             if (!netSet.has(x.net) || netSet.has(y.net) || !y.net) continue;
-            const pt32 = padPt.get(x);
-            if (pt32 === void 0) continue;
+            const pt42 = padPt.get(x);
+            if (pt42 === void 0) continue;
             const rail = isGround4(y.net) ? 0 : railName2(y.net) ? voltsOf3(y.net) ?? (/VTT/i.test(y.net) ? /DDR4|LPDDR4|POD/i.test(y.net + " " + net) ? 0.6 : 0.75 : 0) : null;
             if (rail === null) continue;
-            loads.push(Object.assign({ node: nodeAt(pt32), ref: f52.ref, rail, railNet: bare5(y.net) }, vals));
+            loads.push(Object.assign({ node: nodeAt(pt42), ref: f52.ref, rail, railNet: bare5(y.net) }, vals));
           }
         }
         const pins2 = [];
-        for (const [p, pt32] of padPt) if (isChip32(p.fp)) {
+        for (const [p, pt42] of padPt) if (isChip32(p.fp)) {
           const role = roleOf2(p.fp);
-          pins2.push({ node: nodeAt(pt32), pad: p, name: padName32(p), ref: p.fp.ref, pintype: pinType2(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
+          pins2.push({ node: nodeAt(pt42), pad: p, name: padName32(p), ref: p.fp.ref, pintype: pinType2(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
         }
         const pours = Array.from(new Set(m.fills.filter((f52) => f52.net && netSet.has(f52.net)).map((f52) => f52.layer)));
         if (pours.length) notes.push(`The net also has poured copper on ${pours.join(", ")}; it is left out of the lines.`);
@@ -60189,9 +60189,9 @@ ${key32}`);
         const p = applyFfe2(pr, e.ffe, spu);
         const cur2 = e.cursor;
         const from = Math.max(0, cur2 - 4 * spu), to = Math.min(p.length, cur2 + 24 * spu);
-        const pt32 = [], pv = [];
+        const pt42 = [], pv = [];
         for (let i = from; i < to; i += 2) {
-          pt32.push(Math.round((i - cur2) * dt * 1e13) / 10);
+          pt42.push(Math.round((i - cur2) * dt * 1e13) / 10);
           pv.push(Math.round(p[i] * 1e5) / 1e5);
         }
         return {
@@ -60211,7 +60211,7 @@ ${key32}`);
           mask,
           pass,
           margin: { height_mv: Math.round(hBer * 1e3 - mask.height_mv), width_ui: r322(wBer / UI2 - mask.width_ui) },
-          pulse: { t_ps: pt32, v: pv, cursor_ps: Math.round(cur2 * dt * 1e13) / 10, main_mv: Math.round(p[cur2] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
+          pulse: { t_ps: pt42, v: pv, cursor_ps: Math.round(cur2 * dt * 1e13) / 10, main_mv: Math.round(p[cur2] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
           density: e.density,
           insertion: { f_ghz: ilF, db: ilDb },
           findings,
@@ -73093,9 +73093,9 @@ ECHAR
             const fo = !front || fm2, bo = !back || bm;
             return fo && bo ? "EXPOSED" : bo ? "COVERED_PRIMARY" : fo ? "COVERED_SECONDARY" : "COVERED";
           };
-          const push = (net, pt32) => {
+          const push = (net, pt42) => {
             if (!byNet.has(net)) byNet.set(net, []);
-            byNet.get(net).push(pt32);
+            byNet.get(net).push(pt42);
           };
           for (const fp of m.footprints) for (const p of fp.pads) {
             const front = p.layers.has("F.Cu"), back = p.layers.has("B.Cu");
@@ -73122,12 +73122,12 @@ ECHAR
             const group = step.add("PhyNetGroup").a("name", "NETS");
             for (const net of order) {
               const pn = group.add("PhyNet").a("name", o.anonymizeNets ? (anon.get(net) || "NET_0") + "_PHY" : gen2(net + "_PHY", "NET"));
-              for (const pt32 of byNet.get(net)) {
-                const n22 = xy3(pn.add("PhyNetPoint"), pt32.x, pt32.y).a("layerRef", layerName5(pt32.layer));
-                if (pt32.secondary) n22.a("secondaryLayerRef", layerName5(pt32.secondary));
-                n22.a("netNode", pt32.end ? "END" : "MIDDLE").a("exposure", pt32.exposure);
-                if (pt32.via) n22.a("via", "true");
-                shapeOf2(n22, pt32.shape, pt32.rot);
+              for (const pt42 of byNet.get(net)) {
+                const n22 = xy3(pn.add("PhyNetPoint"), pt42.x, pt42.y).a("layerRef", layerName5(pt42.layer));
+                if (pt42.secondary) n22.a("secondaryLayerRef", layerName5(pt42.secondary));
+                n22.a("netNode", pt42.end ? "END" : "MIDDLE").a("exposure", pt42.exposure);
+                if (pt42.via) n22.a("via", "true");
+                shapeOf2(n22, pt42.shape, pt42.rot);
               }
             }
           }
@@ -73876,7 +73876,7 @@ F ${this.recs.length}
           plugF: viaTop(v) && viaFlag(v, v.plugFront, S42.plugFront),
           plugB: viaBottom(v) && viaFlag(v, v.plugBack, S42.plugBack)
         });
-        const ipcType = (filled, capped, plugged, covered, tented) => filled ? capped ? 7 : tented || covered ? 6 : 5 : plugged ? tented || covered ? 4 : 3 : covered ? 2 : tented ? 1 : 0;
+        const ipcType = (filled, capped, plugged, covered2, tented) => filled ? capped ? 7 : tented || covered2 ? 6 : 5 : plugged ? tented || covered2 ? 4 : 3 : covered2 ? 2 : tented ? 1 : 0;
         const rows3 = [];
         const stepUid = uid();
         const hasTop = m.footprints.some((fp) => fp.side !== "B.Cu"), hasBot = m.footprints.some((fp) => fp.side === "B.Cu");
@@ -83921,13 +83921,13 @@ ${formatComponentList(target2.components)}`);
               if (!(t > 1e-4 && t < 1 - 1e-4)) continue;
               const proj2 = [Math.round((A[0] + ab[0] * t) * 1e6) / 1e6, Math.round((A[1] + ab[1] * t) * 1e6) / 1e6];
               const s2 = o.src, sa = pt4(s2.item.node, "start"), sb = pt4(s2.item.node, "end"), hw = (s2.kind === "segment" ? s2.width : 0) / 2;
-              const segDist7 = (() => {
+              const segDist8 = (() => {
                 const d = [sb[0] - sa[0], sb[1] - sa[1]], l2 = d[0] * d[0] + d[1] * d[1];
                 let u = l2 ? ((ep[0] - sa[0]) * d[0] + (ep[1] - sa[1]) * d[1]) / l2 : 0;
                 u = Math.max(0, Math.min(1, u));
                 return Math.hypot(ep[0] - sa[0] - u * d[0], ep[1] - sa[1] - u * d[1]);
               })();
-              if (!(segDist7 <= hw + EPS7 / 2) && Math.hypot(proj2[0] - ep[0], proj2[1] - ep[1]) > EPS7) continue;
+              if (!(segDist8 <= hw + EPS7 / 2) && Math.hypot(proj2[0] - ep[0], proj2[1] - ep[1]) > EPS7) continue;
               const full3 = o.length, fullD = o.delay, oldA = o.a, oldB = o.b, oldSrc = o.src, oldLayer = o.layer;
               const j = addNode(proj2, el4);
               if (j === oldA || j === oldB) continue;
@@ -86131,11 +86131,11 @@ ${formatComponentList(target2.components)}`);
         const fills = viaCu.map((l) => perLayer.get(l)).filter((f52) => !!f52 && f52.length > 0);
         if (fills.length < 2) return cells2;
         let allowed = [];
-        let covered = fills[0];
+        let covered2 = fills[0];
         for (let i = 1; i < fills.length; i++) {
-          const ov = intersect32(fills[i], covered);
+          const ov = intersect32(fills[i], covered2);
           if (ov.length) allowed = union32(allowed, ov);
-          if (i + 1 < fills.length) covered = union32(covered, fills[i]);
+          if (i + 1 < fills.length) covered2 = union32(covered2, fills[i]);
         }
         if (!allowed.length) return cells2;
         allowed = intersect32(allowed, [toPath32(st2.outline)]);
@@ -93382,8 +93382,8 @@ ${formatComponentList(target2.components)}`);
         if (sliceContains(a, n22)) return n22;
         return (p[0] - a.p0[0]) ** 2 + (p[1] - a.p0[1]) ** 2 <= (p[0] - a.p1[0]) ** 2 + (p[1] - a.p1[1]) ** 2 ? a.p0 : a.p1;
       }
-      function arcCollide2(a, pt32, clearance) {
-        const p = pt32;
+      function arcCollide2(a, pt42, clearance) {
+        const p = pt42;
         if (a.r >= 2147483647 / 2) return Math.min(Math.sqrt(segSqDist(a.p0, a.mid, p)), Math.sqrt(segSqDist(a.mid, a.p1, p))) <= clearance;
         let d = kiRound32(Math.abs(Math.hypot(p[0] - a.c[0], p[1] - a.c[1]) - a.r));
         if (!eq3(a.p0, a.p1) && !sliceContains(a, p)) {
@@ -93652,8 +93652,8 @@ ${formatComponentList(target2.components)}`);
       function linearDirection(g2) {
         return g2.t === "seg" || g2.t === "line" || g2.t === "half" ? sub32(g2.b, g2.a) : null;
       }
-      function nearestPointOn(g2, pt32) {
-        const p = pt32;
+      function nearestPointOn(g2, pt42) {
+        const p = pt42;
         switch (g2.t) {
           case "seg":
             return segNearest2(g2.a, g2.b, p);
@@ -93680,8 +93680,8 @@ ${formatComponentList(target2.components)}`);
           }
         }
       }
-      function snapManifoldDistance(g2, pt32) {
-        const p = pt32;
+      function snapManifoldDistance(g2, pt42) {
+        const p = pt42;
         switch (g2.t) {
           case "line":
             return lineDist(g2.a, g2.b, p);
@@ -93693,8 +93693,8 @@ ${formatComponentList(target2.components)}`);
             return dist3(nearestPointOn(g2, p), p);
         }
       }
-      function squaredDistanceTo(g2, pt32) {
-        const p = pt32;
+      function squaredDistanceTo(g2, pt42) {
+        const p = pt42;
         if (g2.t === "half" || g2.t === "arc") {
           const q22 = nearestPointOn(g2, p);
           return (q22[0] - p[0]) ** 2 + (q22[1] - p[1]) ** 2;
@@ -100261,7 +100261,7 @@ Press <esc> to cancel all; double-click to finish`;
       var STACK_NEEDS = "A microvia stack needs two or more microvias on the same net, each spanning one layer step, with no gap between them.";
       var STACK_MIXED_SIZES = "The selected microvias have different diameters or hole sizes. A microvia stack uses one size for every hop.";
       function createFromItems(doc2, items) {
-        const vias2 = [], traces = [];
+        const vias2 = [], traces2 = [];
         for (const it of items) {
           if (it.kind === "via") {
             if (viaTypeOf(it.node) !== "micro") return { error: null };
@@ -100270,7 +100270,7 @@ Press <esc> to cancel all; double-click to finish`;
             if (vias2.length && netKey2(doc2, it.node) !== netKey2(doc2, vias2[0].node)) return { error: null };
             if (vias2.length && (Math.abs(viaSize2(it.node) - viaSize2(vias2[0].node)) > 1e-9 || Math.abs(viaDrill(it.node) - viaDrill(vias2[0].node)) > 1e-9)) return { error: STACK_MIXED_SIZES };
             vias2.push(it);
-          } else if (it.kind === "segment") traces.push(it);
+          } else if (it.kind === "segment") traces2.push(it);
           else return { error: null };
         }
         if (vias2.length < 2) return { error: null };
@@ -100318,7 +100318,7 @@ Press <esc> to cancel all; double-click to finish`;
           return p[0] + "," + p[1];
         }));
         const members = vias2.map((v) => v.id);
-        for (const t of traces) {
+        for (const t of traces2) {
           const a = pt4(t.node, "start"), b = pt4(t.node, "end");
           if (landing.has(layerOf2(t.node)) && !(a[0] === b[0] && a[1] === b[1]) && netKey2(doc2, t.node) === netKey2(doc2, top2.node) && pos2.has(a[0] + "," + a[1]) && pos2.has(b[0] + "," + b[1])) members.push(t.id);
         }
@@ -106464,32 +106464,32 @@ Press <esc> to cancel all; double-click to finish`;
         const minTotal = Math.trunc(2 * stubsLen + 2 * Math.PI * ADJUST_SIZE * radius);
         if (minTotal > length) return "TOO_SHORT";
         if (segmLen - 2 * radius < 0) return "NO_REPR";
-        let pt32 = [start[0], start[1]];
-        buf.push(pt32);
-        pt32 = [pt32[0], pt32[1] + stubsLen];
-        buf.push(pt32);
-        let centre3 = [pt32[0] - radius, pt32[1]];
-        genArc(buf, pt32, centre3, -90);
-        pt32 = [buf[buf.length - 1][0], buf[buf.length - 1][1]];
+        let pt42 = [start[0], start[1]];
+        buf.push(pt42);
+        pt42 = [pt42[0], pt42[1] + stubsLen];
+        buf.push(pt42);
+        let centre3 = [pt42[0] - radius, pt42[1]];
+        genArc(buf, pt42, centre3, -90);
+        pt42 = [buf[buf.length - 1][0], buf[buf.length - 1][1]];
         const halfSizeSegLen = Math.trunc(segmLen / 2) - radius;
         if (halfSizeSegLen) {
-          pt32 = [pt32[0] - halfSizeSegLen, pt32[1]];
-          buf.push(pt32);
+          pt42 = [pt42[0] - halfSizeSegLen, pt42[1]];
+          buf.push(pt42);
         }
         let sign = 1;
         segmCount += 1;
         for (let ii = 0; ii < segmCount; ii++) {
           sign = ii & 1 ? -1 : 1;
-          centre3 = [pt32[0], pt32[1] + radius];
-          genArc(buf, pt32, centre3, 180 * sign);
-          pt32 = [buf[buf.length - 1][0] + segmLen * sign, buf[buf.length - 1][1]];
-          buf.push(pt32);
+          centre3 = [pt42[0], pt42[1] + radius];
+          genArc(buf, pt42, centre3, 180 * sign);
+          pt42 = [buf[buf.length - 1][0] + segmLen * sign, buf[buf.length - 1][1]];
+          buf.push(pt42);
         }
         sign *= -1;
         buf[buf.length - 1] = [start[0] + radius * sign, buf[buf.length - 1][1]];
-        pt32 = buf[buf.length - 1];
-        centre3 = [pt32[0], pt32[1] + radius];
-        genArc(buf, pt32, centre3, 90 * sign);
+        pt42 = buf[buf.length - 1];
+        centre3 = [pt42[0], pt42[1] + radius];
+        genArc(buf, pt42, centre3, 90 * sign);
         angle += 90;
         for (let jj = 0; jj < buf.length; jj++) {
           const r = rotatePoint22(buf[jj][0] - start[0], buf[jj][1] - start[1], angle);
@@ -110311,29 +110311,29 @@ Press <esc> to cancel all; double-click to finish`;
         for (let kk = 0; kk < n22; kk += offset) {
           const prior = (n22 + kk - 1) % n22;
           let next = (kk + 1) % n22;
-          let pt32 = pts[kk];
+          let pt42 = pts[kk];
           const ptPrior = pts[prior];
-          let vPrior = [ptPrior[0] - pt32[0], ptPrior[1] - pt32[1]];
+          let vPrior = [ptPrior[0] - pt42[0], ptPrior[1] - pt42[1]];
           let fwd = 1;
           offset = 1;
           while (Math.abs(vPrior[0]) < minLen && Math.abs(vPrior[1]) < minLen && offset < n22) {
-            pt32 = pts[(kk + offset++) % n22];
-            vPrior = [ptPrior[0] - pt32[0], ptPrior[1] - pt32[1]];
+            pt42 = pts[(kk + offset++) % n22];
+            vPrior = [ptPrior[0] - pt42[0], ptPrior[1] - pt42[1]];
           }
           if (offset >= n22) break;
           let ptAfter = pts[next];
-          let vAfter = [ptAfter[0] - pt32[0], ptAfter[1] - pt32[1]];
+          let vAfter = [ptAfter[0] - pt42[0], ptAfter[1] - pt42[1]];
           while (Math.abs(vAfter[0]) < minLen && Math.abs(vAfter[1]) < minLen && fwd < n22) {
             next = (kk + fwd++) % n22;
             ptAfter = pts[next];
-            vAfter = [ptAfter[0] - pt32[0], ptAfter[1] - pt32[1]];
+            vAfter = [ptAfter[0] - pt42[0], ptAfter[1] - pt42[1]];
           }
           if (vPrior[0] * vAfter[0] + vPrior[1] * vAfter[1] <= 0) continue;
           if (!locallyInside(prior, next)) continue;
           const vInc = [ptAfter[0] - ptPrior[0], ptAfter[1] - ptPrior[1]];
           const arm1 = vPrior[0] ** 2 + vPrior[1] ** 2, arm2 = vAfter[0] ** 2 + vAfter[1] ** 2, opp = vInc[0] ** 2 + vInc[1] ** 2;
           const cos = Math.abs((opp - arm1 - arm2) / (Math.sqrt(arm1) * Math.sqrt(arm2)));
-          if (cos > cosTol && 2 - cos > 11920929e-14 && opp > sqW) out2.push(pt32);
+          if (cos > cosTol && 2 - cos > 11920929e-14 && opp > sqW) out2.push(pt42);
         }
         return out2;
       }
@@ -110417,10 +110417,10 @@ Press <esc> to cancel all; double-click to finish`;
           }
           let last3 = null;
           const add5 = (i) => {
-            const pt32 = pts[i];
-            if (!last3 || (pt32[0] - last3[0]) ** 2 + (pt32[1] - last3[1]) ** 2 > 0) {
-              tail = this.insert(i, pt32[0], pt32[1], tail);
-              last3 = pt32;
+            const pt42 = pts[i];
+            if (!last3 || (pt42[0] - last3[0]) ** 2 + (pt42[1] - last3[1]) ** 2 > 0) {
+              tail = this.insert(i, pt42[0], pt42[1], tail);
+              last3 = pt42;
             }
           };
           if (sum > 0) for (let i = n22 - 1; i >= 0; i--) add5(i);
@@ -111977,9 +111977,9 @@ Press <esc> to cancel all; double-click to finish`;
             }
           }
           for (const [p, actual] of hits22) {
-            const pt32 = fpOffset ? fpOffset(p) : p;
+            const pt42 = fpOffset ? fpOffset(p) : p;
             const [cs, as] = mmPair(clr, actual);
-            report22("clearance", item, null, layer4, pt32, `Internal clearance violation (${c.name} clearance ${cs}; actual ${as})`, c.severity);
+            report22("clearance", item, null, layer4, pt42, `Internal clearance violation (${c.name} clearance ${cs}; actual ${as})`, c.severity);
           }
         };
         for (const it of items) {
@@ -112160,7 +112160,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
           const idx = /* @__PURE__ */ new Map();
           layerRange(doc2, st2.start, st2.end).forEach((l, i) => idx.set(l, i));
-          const covered = /* @__PURE__ */ new Set();
+          const covered2 = /* @__PURE__ */ new Set();
           let broken = false;
           for (const v of vias2) {
             const ls = viaLayers2(v.node), t = idx.get(ls[0]), b = idx.get(ls[ls.length - 1]);
@@ -112169,13 +112169,13 @@ Press <esc> to cancel all; double-click to finish`;
               break;
             }
             const m = Math.min(t, b);
-            if (covered.has(m)) {
+            if (covered2.has(m)) {
               broken = true;
               break;
             }
-            covered.add(m);
+            covered2.add(m);
           }
-          if (broken || covered.size !== idx.size - 1) bad();
+          if (broken || covered2.size !== idx.size - 1) bad();
         }
         if (on2("microvia_stack_depth", "error") || on2("microvia_stack_not_filled", "warning")) {
           const fills = boardFillsVias(Object.assign({}, doc2, { setupNode: setup }));
@@ -113031,7 +113031,7 @@ Press <esc> to cancel all; double-click to finish`;
           if (!this.outline.contains(mid2, 100)) return false;
           if (layer4 !== "Edge.Cuts") {
             const box3 = [Math.min(p.a1[0], p.a2[0]), Math.min(p.a1[1], p.a2[1]), Math.max(p.a1[0], p.a2[0]), Math.max(p.a1[1], p.a2[1])];
-            const segDist7 = (a, b, q22) => {
+            const segDist8 = (a, b, q22) => {
               const ab = sub42(b, a), L = sq(ab);
               let t = L ? dot4(sub42(q22, a), ab) / L : 0;
               t = Math.max(0, Math.min(1, t));
@@ -113040,7 +113040,7 @@ Press <esc> to cancel all; double-click to finish`;
             for (const t of tracks) {
               if (t.box[0] > box3[2] || t.box[2] < box3[0] || t.box[1] > box3[3] || t.box[3] < box3[1]) continue;
               if (segSeg2(p.a1, p.a2, t.a, t.b) || collinearOverlap(p.a1, p.a2, t.a, t.b)) return false;
-              if (!ignore.includes(t.parent) && (segDist7(t.a, t.b, rI(p.a1)) + 100 < t.hw || segDist7(t.a, t.b, rI(p.a2)) + 100 < t.hw)) return false;
+              if (!ignore.includes(t.parent) && (segDist8(t.a, t.b, rI(p.a1)) + 100 < t.hw || segDist8(t.a, t.b, rI(p.a2)) + 100 < t.hw)) return false;
             }
           }
           return true;
@@ -119876,7 +119876,7 @@ Press <esc> to cancel all; double-click to finish`;
         const [a, b] = l2(s2) < l2(o) ? [o, s2] : [s2, o];
         const p = a[0][1] - a[1][1], q22 = a[1][0] - a[0][0], L = Math.hypot(p, q22);
         if (!L) return false;
-        const d = (pt32) => Math.abs(p * (pt32[0] - a[0][0]) + q22 * (pt32[1] - a[0][1])) / L;
+        const d = (pt42) => Math.abs(p * (pt42[0] - a[0][0]) + q22 * (pt42[1] - a[0][1])) / L;
         return d(b[0]) <= thr && d(b[1]) <= thr;
       }
       function approxOverlaps(s2, o) {
@@ -121327,13 +121327,13 @@ Press <esc> to cancel all; double-click to finish`;
         lsSet(ARC_MODE_KEY, String(m));
       }
       function seedShapeOf(it) {
-        const n22 = it.node, pt32 = (k) => {
+        const n22 = it.node, pt42 = (k) => {
           const c = K22.kid(n22, k);
           return c ? toNm([+c[1], +c[2]]) : null;
         };
-        if (it.kind === "gr_line") return { t: "seg", start: pt32("start"), end: pt32("end") };
+        if (it.kind === "gr_line") return { t: "seg", start: pt42("start"), end: pt42("end") };
         if (it.kind === "gr_arc") {
-          const s2 = pt32("start"), m = pt32("mid"), e = pt32("end");
+          const s2 = pt42("start"), m = pt42("mid"), e = pt42("end");
           const a = K22.arcFrom3(fromNm(s2), fromNm(m), fromNm(e));
           return a ? { t: "arc", start: s2, mid: m, end: e, center: toNm([a.x, a.y]) } : null;
         }
@@ -132857,8 +132857,128 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         });
         return infos.map((x) => x.i);
       }
-      var DEFAULT_DFA = { partToEdge: 0.5, viaInPad: true, tombstone: true, fiducials: true, twoSided: true };
+      var DEFAULT_PRINTED = { enabled: false, layer: "User.1", margin: 0.5 };
+      function printedSettings(pro) {
+        let j = pro;
+        if (typeof pro === "string") {
+          try {
+            j = JSON.parse(pro);
+          } catch {
+            j = null;
+          }
+        }
+        const p = j && j.junction && typeof j.junction.printed_electronics === "object" ? j.junction.printed_electronics : null;
+        if (!p) return { ...DEFAULT_PRINTED };
+        return { enabled: p.enabled === true, layer: typeof p.dielectric_layer === "string" && p.dielectric_layer ? p.dielectric_layer : DEFAULT_PRINTED.layer, margin: typeof p.margin === "number" && p.margin >= 0 ? p.margin : DEFAULT_PRINTED.margin };
+      }
+      var pt32 = (n22) => n22 ? [K22.num(n22[1]), K22.num(n22[2])] : null;
+      function traces(doc2) {
+        const out2 = [];
+        const table42 = netTable(doc2);
+        for (const it of doc2.items.values()) {
+          const node2 = it.node;
+          const layer4 = K22.kid(node2, "layer");
+          const ln = layer4 ? K22.str(layer4[1]) : "";
+          if (!/\.Cu$/.test(ln)) continue;
+          if (it.kind === "segment" || it.kind === "arc" || it.kind === "gr_line") {
+            const a = pt32(K22.kid(node2, "start")), b = pt32(K22.kid(node2, "end"));
+            if (!a || !b) continue;
+            const wn = K22.kid(node2, "width") || (K22.kid(node2, "stroke") ? K22.kid(K22.kid(node2, "stroke"), "width") : null);
+            out2.push({ id: it.id, a, b, w: wn ? K22.num(wn[1], 0.2) : 0.2, layer: ln, net: table42.key(netOf3(node2)) });
+          }
+        }
+        return out2;
+      }
+      function intersect4(a, b, c, d) {
+        const r = [b[0] - a[0], b[1] - a[1]], s2 = [d[0] - c[0], d[1] - c[1]], den = r[0] * s2[1] - r[1] * s2[0];
+        if (Math.abs(den) < 1e-12) return null;
+        const t = ((c[0] - a[0]) * s2[1] - (c[1] - a[1]) * s2[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+        return [a[0] + t * r[0], a[1] + t * r[1]];
+      }
+      function dielectricPolys(doc2, layer4) {
+        const out2 = [];
+        for (const it of doc2.items.values()) {
+          const node2 = it.node;
+          if (it.kind === "zone") {
+            const ls = K22.kid(node2, "layers") || K22.kid(node2, "layer");
+            const names2 = ls ? ls.slice(1).map((x) => K22.str(x)) : [];
+            if (!names2.includes(layer4)) continue;
+            const poly = K22.kid(node2, "polygon");
+            const pts = poly ? K22.kid(poly, "pts") : null;
+            if (pts) out2.push(K22.kids(pts, "xy").map((q22) => [K22.num(q22[1]), K22.num(q22[2])]));
+            continue;
+          }
+          const l = K22.kid(node2, "layer");
+          if (!l || K22.str(l[1]) !== layer4) continue;
+          const fill22 = K22.kid(node2, "fill");
+          const filled = fill22 && (K22.str(fill22[1]) === "yes" || K22.str(fill22[1]) === "solid" || K22.kid(fill22, "type") && K22.str(K22.kid(fill22, "type")[1]) !== "none");
+          if (!filled) continue;
+          if (it.kind === "gr_rect") {
+            const a = pt32(K22.kid(node2, "start")), b = pt32(K22.kid(node2, "end"));
+            if (a && b) out2.push([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]);
+          } else if (it.kind === "gr_poly") {
+            const pts = K22.kid(node2, "pts");
+            if (pts) out2.push(K22.kids(pts, "xy").map((q22) => [K22.num(q22[1]), K22.num(q22[2])]));
+          } else if (it.kind === "gr_circle") {
+            const c = pt32(K22.kid(node2, "center")), e = pt32(K22.kid(node2, "end"));
+            if (c && e) {
+              const r = Math.hypot(e[0] - c[0], e[1] - c[1]);
+              const p = [];
+              for (let i = 0; i < 32; i++) p.push([c[0] + r * Math.cos(i * Math.PI / 16), c[1] + r * Math.sin(i * Math.PI / 16)]);
+              out2.push(p);
+            }
+          }
+        }
+        return out2;
+      }
       var segDist6 = (a, b, p) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+        return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+      };
+      function covered(polys, p, half2) {
+        for (const poly of polys) {
+          if (poly.length < 3 || !pointInPoly4(poly, p[0], p[1])) continue;
+          let d = Infinity;
+          for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist6(poly[i], poly[(i + 1) % poly.length], p));
+          if (d >= half2 - 1e-6) return true;
+        }
+        return false;
+      }
+      function crossovers(doc2, s2 = {}) {
+        const o = { ...DEFAULT_PRINTED, ...s2 };
+        const ts = traces(doc2), polys = dielectricPolys(doc2, o.layer), out2 = [];
+        for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+          const A = ts[i], B3 = ts[j];
+          if (A.layer === B3.layer || A.net && A.net === B3.net) continue;
+          const p = intersect4(A.a, A.b, B3.a, B3.b);
+          if (!p) continue;
+          const half2 = Math.max(A.w, B3.w) / 2 + o.margin;
+          out2.push({ x: Math.round(p[0] * 1e4) / 1e4, y: Math.round(p[1] * 1e4) / 1e4, layers: [A.layer, B3.layer], nets: [A.net, B3.net], ids: [A.id, B3.id], half: half2, covered: covered(polys, p, half2) });
+        }
+        return out2;
+      }
+      function dielectricPatchNodes(doc2, s2 = {}) {
+        const o = { ...DEFAULT_PRINTED, ...s2 };
+        const open5 = crossovers(doc2, o).filter((c) => !c.covered);
+        const boxes = [];
+        for (const c of open5) {
+          const b = { x0: c.x - c.half, y0: c.y - c.half, x1: c.x + c.half, y1: c.y + c.half };
+          const hit5 = boxes.find((q22) => q22.x0 <= b.x1 && b.x0 <= q22.x1 && q22.y0 <= b.y1 && b.y0 <= q22.y1);
+          if (hit5) {
+            hit5.x0 = Math.min(hit5.x0, b.x0);
+            hit5.y0 = Math.min(hit5.y0, b.y0);
+            hit5.x1 = Math.max(hit5.x1, b.x1);
+            hit5.y1 = Math.max(hit5.y1, b.y1);
+          } else boxes.push(b);
+        }
+        const r = (v) => Math.round(v * 1e4) / 1e4;
+        const nodes = boxes.map((b) => ["gr_rect", ["start", r(b.x0), r(b.y0)], ["end", r(b.x1), r(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K22.newUuid()]]);
+        return { nodes, crossings: open5 };
+      }
+      var DEFAULT_DFA = { partToEdge: 0.5, viaInPad: true, tombstone: true, fiducials: true, twoSided: true };
+      var segDist7 = (a, b, p) => {
         const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
         const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
         return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
@@ -132874,11 +132994,11 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           for (let j = 0; j < q22.length; j++) {
             const c = q22[j], e = q22[(j + 1) % q22.length];
             if (!crosses22 && cross32(a, b, c, e)) crosses22 = true;
-            for (const [s0, s1, pt32] of [[a, b, c], [c, e, a]]) {
-              const v = segDist6(s0, s1, pt32);
+            for (const [s0, s1, pt42] of [[a, b, c], [c, e, a]]) {
+              const v = segDist7(s0, s1, pt42);
               if (v < d) {
                 d = v;
-                at6 = pt32;
+                at6 = pt42;
               }
             }
           }
@@ -132969,7 +133089,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
                 let inside5 = pointInPoly4(poly, v.x, v.y);
                 if (!inside5) {
                   let d = Infinity;
-                  for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist6(poly[i], poly[(i + 1) % poly.length], [v.x, v.y]));
+                  for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist7(poly[i], poly[(i + 1) % poly.length], [v.x, v.y]));
                   inside5 = d < v.r;
                 }
                 if (!inside5) continue;
@@ -133068,6 +133188,17 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
             y: a[1],
             message: `SMD parts on both sides (${sides.B.length} on the bottom): assembly needs a second pass, which most assemblers charge extra for. Move them to the top if you can`
           });
+        }
+        if (opt.printed) {
+          for (const c of crossovers(doc2, opt.printed)) if (!c.covered)
+            out2.push({
+              code: "crossover_dielectric",
+              severity: "error",
+              ids: c.ids,
+              x: c.x,
+              y: c.y,
+              message: `${c.nets[0] || "(no net)"} on ${c.layers[0]} crosses ${c.nets[1] || "(no net)"} on ${c.layers[1]} with no dielectric on ${opt.printed.layer} under it (${(2 * c.half).toFixed(2)} mm square needed): add a patch (Tools > Printed Electronics > Add Dielectric Patches)`
+            });
         }
         return out2;
       }
@@ -133746,7 +133877,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           return t ? byId2.get(t) : void 0;
         };
         const L = (e) => numOf(e) * scale;
-        const pt32 = (e) => {
+        const pt42 = (e) => {
           if (!e) return null;
           const x = L(kid62(e, "X")), y = L(kid62(e, "Y"));
           return isFinite(x) && isFinite(y) ? [x, -y] : null;
@@ -133754,9 +133885,9 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         const curve22 = (e, depth2 = 0) => {
           if (!e || depth2 > 8) return { pts: [] };
           const t = e.name.replace(/^EDMD/, "");
-          if (t === "PolyLine") return { pts: kidsOf(e, "Point").map((p) => pt32(ref(p))).filter((p) => !!p) };
+          if (t === "PolyLine") return { pts: kidsOf(e, "Point").map((p) => pt42(ref(p))).filter((p) => !!p) };
           if (t === "CircleCenter" || t === "Circle") {
-            const c = pt32(ref(kid62(e, "CenterPoint")));
+            const c = pt42(ref(kid62(e, "CenterPoint")));
             const d = L(kid62(e, "Diameter")) || 2 * L(kid62(e, "Radius"));
             if (!c || !(d > 0)) return { pts: [] };
             const pts = [];
@@ -133764,7 +133895,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
             return { pts, circle: { c, d } };
           }
           if (t === "Circle3Point") {
-            const P7 = ["Point1", "Point2", "Point3"].map((k) => pt32(ref(kid62(e, k))));
+            const P7 = ["Point1", "Point2", "Point3"].map((k) => pt42(ref(kid62(e, k))));
             if (P7.some((p) => !p)) return { pts: [] };
             const a = K22.arcFrom3(P7[0], P7[1], P7[2]);
             if (!a) return { pts: [] };
@@ -133774,7 +133905,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
             return { pts, circle: { c, d: 2 * a.r } };
           }
           if (t === "Arc") {
-            const s2 = pt32(ref(kid62(e, "StartPoint"))), m = pt32(ref(kid62(e, "MidPoint"))), en = pt32(ref(kid62(e, "EndPoint"))), c = pt32(ref(kid62(e, "CenterPoint")));
+            const s2 = pt42(ref(kid62(e, "StartPoint"))), m = pt42(ref(kid62(e, "MidPoint"))), en = pt42(ref(kid62(e, "EndPoint"))), c = pt42(ref(kid62(e, "CenterPoint")));
             if (s2 && en && m) {
               const a = K22.arcFrom3(s2, m, en);
               if (!a) return { pts: [s2, en] };
@@ -137839,6 +137970,8 @@ ${setEnd3(b.name)}`);
         unusedPadLayerChanges,
         dfaFindings,
         DEFAULT_DFA,
+        printedSettings,
+        printed: { crossovers, dielectricPatchNodes, printedSettings },
         graphicsCleanup,
         connectShapeNodes,
         teardropEditChanges,
@@ -155882,10 +156015,21 @@ async function runChecks(input) {
   }
   const refs = (ids) => Array.from(new Set((ids || []).map((id) => doc2.items.get(id)).filter(Boolean).map((it) => it.ref).filter(Boolean)));
   const rows3 = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r38(m.x), y: r38(m.y), refs: refs(m.ids) }));
+  if (doc2.type !== "sch" && !input.dfa) {
+    try {
+      const P5 = PCB3();
+      const ps = P5.printedSettings ? P5.printedSettings(ED().proSettings || null) : null;
+      if (ps && ps.enabled) {
+        for (const c of P5.printed.crossovers(doc2, ps)) if (!c.covered) rows3.push({ severity: "error", code: "dfa_crossover_dielectric", message: `${c.nets[0] || "(no net)"} on ${c.layers[0]} crosses ${c.nets[1] || "(no net)"} on ${c.layers[1]} with no dielectric on ${ps.layer} under it: add a patch (apply_changes op dielectric_patches)`, x: r38(c.x), y: r38(c.y), refs: [] });
+      }
+    } catch {
+    }
+  }
   if (doc2.type !== "sch" && input.dfa) {
     try {
       const P5 = PCB3();
-      for (const f5 of P5.dfaFindings(doc2, {})) rows3.push({ severity: f5.severity === "info" ? "warning" : f5.severity, code: `dfa_${f5.code}`, message: f5.message, x: r38(f5.x), y: r38(f5.y), refs: f5.ref ? [f5.ref] : refs(f5.ids) });
+      const ps = P5.printedSettings ? P5.printedSettings(ED().proSettings || null) : null;
+      for (const f5 of P5.dfaFindings(doc2, ps && ps.enabled ? { printed: ps } : {})) rows3.push({ severity: f5.severity === "info" ? "warning" : f5.severity, code: `dfa_${f5.code}`, message: f5.message, x: r38(f5.x), y: r38(f5.y), refs: f5.ref ? [f5.ref] : refs(f5.ids) });
     } catch {
     }
   }
@@ -163501,6 +163645,9 @@ var init_tables = __esm({
           "compareSchematicWithFile",
           "compareSchematicWithHistory",
           "module:projectReleases",
+          "module:plmWebhooks",
+          "module:databaseLibraries",
+          "module:projectSecrets",
           "-",
           "schematicSetup",
           "-",
@@ -163577,6 +163724,7 @@ var init_tables = __esm({
           "placeGlobalLabel",
           "placeClassLabel",
           "drawRuleArea",
+          "module:placeHarnessConnector",
           "-",
           "placeHierLabel",
           "drawSheet",
@@ -163628,6 +163776,7 @@ var init_tables = __esm({
           "updateSchematicFromPcb",
           "-",
           "createNetChain",
+          "module:signalHarnesses",
           "-",
           ["Variants", ["addVariant", "removeVariant", "editVariantDescription", "renameVariant", "copyVariant"]],
           "-",
@@ -163642,6 +163791,9 @@ var init_tables = __esm({
           "compareBoardWithFile",
           "compareBoardWithHistory|Compare Board with History...",
           "module:projectReleases",
+          "module:plmWebhooks",
+          "module:databaseLibraries",
+          "module:projectSecrets",
           "-",
           "save",
           "saveCopy",
@@ -163796,7 +163948,7 @@ var init_tables = __esm({
           ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]
         ]],
         ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "module:fanoutBga", "-", "routerSettingsDialog"]],
-        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
+        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "module:arInspect", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
         ["&Tools", [
           "updatePcbFromSchematic",
           "showEeschema",
@@ -163816,6 +163968,7 @@ var init_tables = __esm({
           "module:vendorBom",
           "-",
           "zonesManager",
+          "module:printedElectronics",
           "module:testpointManager",
           "-",
           "cleanupTracksAndVias",
@@ -182721,6 +182874,13 @@ var init_chooser = __esm({
   }
 });
 
+// web/domains/pcb/library/dblib-source.ts
+var init_dblib_source = __esm({
+  "web/domains/pcb/library/dblib-source.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/editor/library.ts
 var init_library2 = __esm({
   "web/domains/pcb/editor/library.ts"() {
@@ -182739,6 +182899,7 @@ var init_library2 = __esm({
     init_view();
     init_chooser();
     init_core2();
+    init_dblib_source();
     init_sources();
   }
 });
@@ -210897,6 +211058,14 @@ function sheetOp(e, env) {
     placeBlockSheet(e, env);
     return;
   }
+  if (e.op === "harness") {
+    harnessDefine(e, env);
+    return;
+  }
+  if (e.op === "place_harness") {
+    harnessPlace(e, env);
+    return;
+  }
   const { doc: doc2 } = env;
   const k = K6();
   const name = str12(e.variant, "variant");
@@ -210945,6 +211114,72 @@ function sheetOp(e, env) {
   env.lines.push({ kind: "modify", text: e.remove_variant === true ? `Delete design variant ${name}${ids.length ? ` from ${said.join(", ")}` : ""}` : `Design variant ${name}${reg.has(name) ? "" : " (new)"}${said.length ? `: ${said.join(", ")}${e.clear === true ? " back to the default" : ""}${what ? " " + what : ""}` : ""}`, ids });
   env.details.push({ set_variant: { variant: name, variants: [...after2.keys()], note: "Symbols on other sheets are changed with a set_variant on their own sheet. get_bom with variant shows the BOM as this variant builds it." } });
 }
+function aliasesNow(env) {
+  const had = pendingAliases.get(env.changes);
+  if (had) return had;
+  const ba = obj5(obj5(obj5(projectOpts().project).schematic).bus_aliases);
+  const out2 = {};
+  for (const [k2, v] of Object.entries(ba)) if (k2 && Array.isArray(v)) out2[k2] = v.map(String);
+  const own = env.doc && env.doc.busAliases;
+  if (own) {
+    for (const [k2, v] of Object.entries(own)) if (!(k2 in out2) && Array.isArray(v)) out2[k2] = v.map(String);
+  }
+  return out2;
+}
+function harnessDefine(e, env) {
+  const s2 = schTools();
+  const name = str12(e.name, "name").trim();
+  const al = Object.assign({}, aliasesNow(env));
+  const had = Object.prototype.hasOwnProperty.call(al, name);
+  let text8;
+  if (e.remove === true) {
+    if (!had) throw new ToolError(`there is no harness ${name}`);
+    const users = Object.entries(al).filter(([n2, ms]) => n2 !== name && ms.some((m) => new RegExp("\\{(?:.*[\\s,])?" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[\\s,].*)?\\}$").test(m))).map(([n2]) => n2);
+    if (users.length) throw new ToolError(`${name} is nested in ${users.join(", ")}: take it out of those first`);
+    delete al[name];
+    text8 = `Delete harness ${name}`;
+  } else {
+    const ms = e.members === void 0 ? had ? al[name] : [] : Array.isArray(e.members) ? e.members.map((m) => String(m).trim()).filter(Boolean) : String(e.members).split(/[\s,]+/).filter(Boolean);
+    let target2 = name;
+    if (typeof e.rename === "string" && e.rename.trim() && e.rename.trim() !== name) {
+      if (!had) throw new ToolError(`there is no harness ${name} to rename`);
+      target2 = e.rename.trim();
+      if (Object.prototype.hasOwnProperty.call(al, target2)) throw new ToolError(`there is already a harness ${target2}`);
+      delete al[name];
+      for (const [n2, list] of Object.entries(al)) al[n2] = list.map((m) => m.replace(new RegExp("(\\{|[\\s,])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[\\s,}])", "g"), "$1" + target2));
+    }
+    const err = s2.harnessEditError(target2, ms, al);
+    if (err) throw new ToolError(err);
+    if (had && target2 === name && JSON.stringify(al[name]) === JSON.stringify(ms)) {
+      if (e.if_needed === true) return;
+      throw new ToolError(`harness ${name} already has those members`);
+    }
+    al[target2] = ms;
+    const nets2 = s2.harnessNets(target2, al);
+    text8 = `${had ? target2 !== name ? `Rename harness ${name} to ${target2}` : `Harness ${name}` : `New harness ${target2}`}: ${ms.join(" ")} (${nets2.length} net${nets2.length === 1 ? "" : "s"})`;
+    env.details.push({ harness: { name: target2, members: ms, nets: nets2, label: s2.harnessLabel(target2) } });
+  }
+  pendingAliases.set(env.changes, al);
+  env.pro(["schematic", "bus_aliases"], al);
+  env.lines.push({ kind: "modify", text: text8, ids: [] });
+}
+function harnessPlace(e, env) {
+  const s2 = schTools();
+  const name = str12(e.harness, "harness").trim();
+  const al = aliasesNow(env);
+  if (!Object.prototype.hasOwnProperty.call(al, name)) throw new ToolError(`there is no harness ${name}${Object.keys(al).length ? ` (the harnesses are ${Object.keys(al).join(", ")})` : ": define it with op harness first"}`);
+  const side = e.side === "left" ? "left" : "right";
+  const kind = e.label_kind === void 0 ? "label" : String(e.label_kind);
+  if (!["label", "global_label", "hierarchical_label"].includes(kind)) throw new ToolError("label_kind is label, global_label or hierarchical_label");
+  const r = s2.harnessConnectorNodes(name, al, [num20(e.x, "x"), num20(e.y, "y")], { prefix: typeof e.prefix === "string" ? e.prefix : null, side, labelKind: kind, pitch: typeof e.pitch === "number" ? e.pitch : void 0 });
+  if (!r.nodes.length) throw new ToolError(`harness ${name} carries no nets`);
+  const sc = scratchOf(env.doc);
+  const changes = r.nodes.map((n2) => s2.addNode(sc, n2).change);
+  const ids = take(env, changes, e.op);
+  env.lines.push({ kind: "add", text: `Harness connector ${r.label} at (${fmt5(num20(e.x, "x"))}, ${fmt5(num20(e.y, "y"))}): ${r.nets.length} net${r.nets.length === 1 ? "" : "s"}`, ids });
+  const pitch = typeof e.pitch === "number" && e.pitch > 0 ? e.pitch : 2.54, dir = side === "left" ? -1 : 1;
+  env.details.push({ place_harness: { label: r.label, nets: r.nets, ends: r.nets.map((n2, i) => ({ net: n2, x: r45(e.x + 2.54 * dir), y: r45(e.y + (i + 1) * pitch + 2.54) })), note: "Each net's label sits on its bus entry's end (ends): run a wire from there to the pin." } });
+}
 function boardOp(e, env) {
   const { doc: doc2 } = env;
   const k = K6();
@@ -210954,6 +211189,22 @@ function boardOp(e, env) {
     case "place_design_block":
       placeBlockBoard(e, env);
       break;
+    case "dielectric_patches": {
+      const was = P5.printedSettings(ED().proSettings || null);
+      const layer4 = typeof e.layer === "string" && e.layer ? e.layer : was.layer, margin = e.margin === void 0 ? was.margin : num20(e.margin, "margin");
+      if (margin < 0 || margin > 5) throw new ToolError("margin is in millimetres, 0 to 5");
+      const known = doc2.layers instanceof Map ? Array.from(doc2.layers.keys()) : [];
+      if (known.length && !known.includes(layer4)) throw new ToolError(`${layer4} is not a layer of this board (a user layer such as User.1 holds the dielectric)`);
+      if (e.enable !== false && (!was.enabled || was.layer !== layer4 || was.margin !== margin)) env.pro(["junction", "printed_electronics"], { enabled: true, dielectric_layer: layer4, margin });
+      const r = P5.printed.dielectricPatchNodes(doc2, { layer: layer4, margin });
+      const sc = scratchOf(doc2);
+      const changes = r.nodes.map((n2) => P5.addedChange(sc, n2));
+      const ids = take(env, changes, e.op);
+      if (!ids.length && was.enabled && e.if_needed !== true) throw new ToolError("every crossing already has its dielectric patch");
+      env.lines.push({ kind: "add", text: `${r.nodes.length} dielectric patch${r.nodes.length === 1 ? "" : "es"} on ${layer4} over ${r.crossings.length} crossing${r.crossings.length === 1 ? "" : "s"}${was.enabled ? "" : " (printed electronics turned on)"}`, ids });
+      env.details.push({ dielectric_patches: { layer: layer4, margin, patches: r.nodes.length, crossings: r.crossings.map((c) => ({ x: c.x, y: c.y, nets: c.nets, layers: c.layers })).slice(0, 60) } });
+      break;
+    }
     case "swap_pins": {
       const ids = Array.isArray(e.refs) && e.refs.length ? e.refs.map((r5) => fpByRef(doc2, str12(r5, "refs")).id) : void 0;
       const r = P5.pinSwap.optimizeSwaps(doc2, { ids, pins: e.pins !== false, gates: e.gates !== false, minGain: typeof e.min_gain === "number" ? e.min_gain : void 0 });
@@ -211600,7 +211851,7 @@ async function prepareBoardOp(e, doc2) {
     empty: "no target channel matches the reference (see targets: each one's status says why)"
   };
 }
-var W11, PCB5, r45, fmt5, num20, str12, bool, obj5, SHEET_OPS, BOARD_OPS, designSettings, scratchOf, fpByRef, itemOf, GFX, TEXTS, MATCH_KEYS, blockOf;
+var W11, PCB5, r45, fmt5, num20, str12, bool, obj5, SHEET_OPS, BOARD_OPS, designSettings, scratchOf, fpByRef, itemOf, pendingAliases, schTools, GFX, TEXTS, MATCH_KEYS, blockOf;
 var init_board_ops = __esm({
   "web/domains/pcb/ai/board-ops.ts"() {
     "use strict";
@@ -211622,8 +211873,8 @@ var init_board_ops = __esm({
     };
     bool = (v, d) => typeof v === "boolean" ? v : d;
     obj5 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
-    SHEET_OPS = /* @__PURE__ */ new Set(["set_variant", "place_design_block"]);
-    BOARD_OPS = /* @__PURE__ */ new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout"]);
+    SHEET_OPS = /* @__PURE__ */ new Set(["set_variant", "place_design_block", "harness", "place_harness"]);
+    BOARD_OPS = /* @__PURE__ */ new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout", "dielectric_patches"]);
     designSettings = () => obj5(obj5(obj5(projectOpts().project).board).design_settings);
     scratchOf = (doc2) => Object.assign(Object.create(Object.getPrototypeOf(doc2)), doc2, { items: new Map(doc2.items) });
     fpByRef = (doc2, ref) => {
@@ -211638,6 +211889,13 @@ var init_board_ops = __esm({
       const byRef2 = findByRef(doc2, s2).find((x) => x.kind === "footprint");
       if (byRef2) return byRef2;
       throw new ToolError(`${what} ${s2} is not an item of the board (give an id from get_items, or a reference)`);
+    };
+    pendingAliases = /* @__PURE__ */ new WeakMap();
+    schTools = () => {
+      const G5 = globalThis;
+      const s2 = G5.CollabTools && G5.CollabTools.sch && G5.CollabTools.sch._ ? G5.CollabTools.sch._ : null;
+      if (!s2 || !s2.harnessList) throw new ToolError("the schematic tools are not loaded in this editor");
+      return s2;
     };
     GFX = /* @__PURE__ */ new Set(["gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly", "gr_curve", "gr_text_box", "gr_ellipse", "gr_ellipse_arc", "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly"]);
     TEXTS = /* @__PURE__ */ new Set(["gr_text", "gr_text_box", "fp_text", "property", "dimension", "table"]);
@@ -222790,12 +223048,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
       while (stem4 > 0 && isTail(text8[stem4 - 1])) --stem4;
       return stem4;
     };
-    const isDigit32 = (c) => c >= "0" && c <= "9", isUpper2 = (c) => c >= "A" && c <= "Z", isLower2 = (c) => c >= "a" && c <= "z";
-    const digitStem = splitTail(suffix, isDigit32);
+    const isDigit42 = (c) => c >= "0" && c <= "9", isUpper2 = (c) => c >= "A" && c <= "Z", isLower2 = (c) => c >= "a" && c <= "z";
+    const digitStem = splitTail(suffix, isDigit42);
     if (digitStem < suffix.length) {
       const stem4 = suffix.slice(0, digitStem), width = suffix.length - digitStem;
       let highest = 0n;
-      for (const u of used) if (u.startsWith(stem4) && u.length > stem4.length && splitTail(u, isDigit32) === stem4.length) {
+      for (const u of used) if (u.startsWith(stem4) && u.length > stem4.length && splitTail(u, isDigit42) === stem4.length) {
         const v = BigInt(u.slice(stem4.length));
         if (v > highest) highest = v;
       }
@@ -238352,6 +238610,337 @@ was dropped because the destination already has the sheet or one of its subsheet
       return false;
     }
   }
+  var isSuperSubOverbar2 = (c) => c === "_" || c === "^" || c === "~";
+  var isDigit32 = (c) => c >= "0" && c <= "9";
+  function isEscaped2(s2, pos2) {
+    let n2 = 0;
+    while (pos2 > 0 && s2[pos2 - 1] === "\\") {
+      n2++;
+      pos2--;
+    }
+    return n2 % 2 === 1;
+  }
+  function parseBusVector2(bus) {
+    const len2 = bus.length;
+    let i = 0, nest = 0, inQuotes = false, prefix = "", suffix = "", tmp = "", begin = 0, end = 0, parsedEnd = false, fmtWrapsName = false, padded = false, width = 0;
+    for (; i < len2; ++i) {
+      const c = bus[i];
+      if (c === '"' && !isEscaped2(bus, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) prefix += bus[++i];
+        else prefix += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar2(bus[i - 1])) {
+          nest++;
+          prefix += "{";
+          continue;
+        }
+        return null;
+      }
+      if (c === "}") {
+        nest--;
+        prefix += "}";
+        continue;
+      }
+      if (c === "\\" && i + 1 < len2 && bus[i + 1] === " ") {
+        prefix += bus[++i];
+        continue;
+      }
+      if (c === " " || c === "]") return null;
+      if (c === "[") {
+        if (nest > 0) {
+          const fmtStart = prefix.lastIndexOf("{");
+          if (fmtStart > 0 && isSuperSubOverbar2(prefix[fmtStart - 1])) {
+            if (fmtStart === prefix.length - 1) prefix = prefix.slice(0, fmtStart - 1);
+            else fmtWrapsName = true;
+          }
+        }
+        break;
+      }
+      prefix += c;
+    }
+    i++;
+    if (i >= len2) return null;
+    for (; i < len2; ++i) {
+      if (bus[i] === "." && i + 1 < len2 && bus[i + 1] === ".") {
+        if (!tmp) return null;
+        begin = parseInt(tmp, 10);
+        width = tmp.length;
+        padded = width > 1 && tmp[0] === "0";
+        i += 2;
+        break;
+      }
+      if (!isDigit32(bus[i])) return null;
+      tmp += bus[i];
+    }
+    tmp = "";
+    if (i >= len2) return null;
+    for (; i < len2; ++i) {
+      if (bus[i] === "]") {
+        if (!tmp) return null;
+        end = parseInt(tmp, 10);
+        padded = padded || tmp.length > 1 && tmp[0] === "0";
+        width = Math.max(width, tmp.length);
+        parsedEnd = true;
+        ++i;
+        break;
+      }
+      if (!isDigit32(bus[i])) return null;
+      tmp += bus[i];
+    }
+    if (!parsedEnd) return null;
+    for (; i < len2; ++i) {
+      const c = bus[i];
+      if (c === "}") {
+        nest--;
+        if (fmtWrapsName) suffix += c;
+      } else if (c === "+" || c === "-" || c === "P" || c === "N") suffix += c;
+      else return null;
+    }
+    if (nest !== 0) return null;
+    if (begin === end) return null;
+    if (begin > end) {
+      const t = begin;
+      begin = end;
+      end = t;
+    }
+    const members = [];
+    for (let idx = begin; idx <= end && members.length <= 65536; ++idx) {
+      const number = String(idx);
+      members.push(prefix + (padded && number.length < width ? "0".repeat(width - number.length) : "") + number + suffix);
+    }
+    return { prefix, members };
+  }
+  var escNet2 = (s2) => s2.replace(/\//g, "{slash}").replace(/[\r\n]/g, "");
+  function parseBusGroup2(group) {
+    const len2 = group.length;
+    let i = 0, nest = 0, inQuotes = false, prefix = "", tmp = "";
+    const push = (out2) => {
+      if (tmp) out2.push(escNet2(tmp.replace(/ /g, "\\ ")));
+    };
+    for (; i < len2; ++i) {
+      const c = group[i];
+      if (c === '"' && !isEscaped2(group, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) prefix += group[++i];
+        else prefix += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar2(group[i - 1])) {
+          nest++;
+          prefix += "{";
+          continue;
+        }
+        break;
+      }
+      if (c === "}") {
+        nest--;
+        prefix += "}";
+        continue;
+      }
+      if (c === "\\" && i + 1 < len2 && group[i + 1] === " ") {
+        prefix += group[++i];
+        continue;
+      }
+      if (c === " " || c === "[" || c === "]") return null;
+      prefix += c;
+    }
+    if (nest !== 0) return null;
+    i++;
+    if (i >= len2) return null;
+    inQuotes = false;
+    const members = [];
+    for (; i < len2; ++i) {
+      const c = group[i];
+      if (c === '"' && !isEscaped2(group, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) tmp += group[++i];
+        else tmp += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar2(group[i - 1])) {
+          nest++;
+          tmp += "{";
+          continue;
+        }
+        return null;
+      }
+      if (c === "}") {
+        if (nest) {
+          nest--;
+          tmp += "}";
+          continue;
+        }
+        push(members);
+        return { prefix, members };
+      }
+      if (c === "\\" && i + 1 < len2 && group[i + 1] === " ") {
+        tmp += group[++i];
+        continue;
+      }
+      if (c === " " || c === ",") {
+        push(members);
+        tmp = "";
+        continue;
+      }
+      tmp += c;
+    }
+    return null;
+  }
+  function aliasOf2(aliases, name) {
+    if (!aliases) return null;
+    const m = aliases instanceof Map ? aliases.get(name) : Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : void 0;
+    return Array.isArray(m) ? m : null;
+  }
+  function busConnection2(label, aliases, depth2 = 0) {
+    const u = unescapeText2(label);
+    const v = parseBusVector2(u);
+    if (v) return { type: "vector", prefix: v.prefix, aliases: [], members: v.members.map((m, k) => {
+      const e = escNet2(m);
+      return { local: e, full: e, vectorIndex: k, nested: false };
+    }) };
+    const g2 = parseBusGroup2(u);
+    if (!g2) return null;
+    const prefix = g2.prefix ? g2.prefix + "." : "", out2 = { type: "group", prefix: g2.prefix, members: [], aliases: [] };
+    const member = (text8) => {
+      const sub5 = depth2 < 8 ? busConnection2(text8, aliases, depth2 + 1) : null;
+      if (!sub5) {
+        out2.members.push({ local: text8, full: prefix + text8, vectorIndex: 0, nested: false });
+        return;
+      }
+      for (const m of sub5.members) out2.members.push({ local: m.local, full: prefix + m.full, vectorIndex: m.vectorIndex, nested: true });
+      out2.aliases.push(...sub5.aliases);
+    };
+    for (const gm of g2.members) {
+      const al = aliasOf2(aliases, gm);
+      if (al) {
+        out2.aliases.push({ name: gm, members: al.slice() });
+        for (const am of al) member(escNet2(am));
+      } else member(gm);
+    }
+    return out2;
+  }
+  var NAME_RE = /^[^\s{}[\]]+$/;
+  function nestedNames(member, aliases) {
+    const g2 = member.match(/^[^\s{}[\]]*\{(.*)\}$/);
+    if (!g2) return [];
+    return g2[1].split(/[\s,]+/).filter((t) => t && Object.prototype.hasOwnProperty.call(aliases, t));
+  }
+  function unknownNested(member, aliases) {
+    const g2 = member.match(/^[^\s{}[\]]*\{(.*)\}$/);
+    if (!g2) return [];
+    const toks = g2[1].split(/[\s,]+/).filter(Boolean);
+    return toks.length === 1 && !Object.prototype.hasOwnProperty.call(aliases, toks[0]) && !/\[\d+\.\.\d+\]/.test(toks[0]) ? toks : [];
+  }
+  function harnessLabel(name, prefix) {
+    return (prefix ? String(prefix).trim() : "") + "{" + name + "}";
+  }
+  function harnessNets(name, aliases, prefix) {
+    const c = busConnection2(harnessLabel(name, prefix), aliases);
+    return c ? c.members.map((m) => m.full) : [];
+  }
+  function harnessList(aliases) {
+    const al = aliases || {};
+    const names2 = Object.keys(al).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    return names2.map((name) => {
+      const members = (al[name] || []).map(String);
+      const harnesses = [];
+      for (const m of members) for (const n2 of nestedNames(m, al)) if (!harnesses.includes(n2)) harnesses.push(n2);
+      const problems = [];
+      if (!NAME_RE.test(name)) problems.push(`"${name}" has a space, brace or bracket: a harness name is one word`);
+      if (!members.length) problems.push("it has no members");
+      for (const m of members) for (const u of unknownNested(m, al)) problems.push(`${m} names ${u}, which is no harness`);
+      if (harnessLoop(name, al)) problems.push("it contains itself through its nested harnesses");
+      const nets2 = problems.some((p) => p.startsWith("it contains itself")) ? [] : harnessNets(name, al);
+      const seen = /* @__PURE__ */ new Set();
+      for (const n2 of nets2) {
+        if (seen.has(n2)) {
+          problems.push(`net ${n2} is in it twice`);
+          break;
+        }
+        seen.add(n2);
+      }
+      return { name, members, harnesses, nets: nets2, problems };
+    });
+  }
+  function harnessLoop(name, aliases) {
+    const seen = /* @__PURE__ */ new Set();
+    const walk2 = (n2, depth2) => {
+      if (depth2 > 16) return true;
+      for (const m of aliases[n2] || []) for (const sub5 of nestedNames(String(m), aliases)) {
+        if (sub5 === name) return true;
+        if (!seen.has(sub5)) {
+          seen.add(sub5);
+          if (walk2(sub5, depth2 + 1)) return true;
+        }
+      }
+      return false;
+    };
+    return walk2(name, 0);
+  }
+  function harnessEditError(name, members, aliases) {
+    if (!name || !NAME_RE.test(name)) return "a harness name is one word without spaces, braces or brackets";
+    const ms = members.map((m) => String(m).trim()).filter(Boolean);
+    if (!ms.length) return "a harness needs at least one member (a net, a vector bus like DATA[0..7], or another harness as {NAME})";
+    for (const m of ms) if (/^[^\s{}[\]]*\{/.test(m) && !/\}$/.test(m)) return `member ${m} opens a brace it does not close`;
+    const after2 = Object.assign({}, aliases, { [name]: ms });
+    for (const m of ms) for (const u of unknownNested(m, after2)) return `member ${m} names ${u}, which is no harness (define it first, or write the net without braces)`;
+    if (harnessLoop(name, after2)) return `${name} would contain itself through its nested harnesses`;
+    const nets2 = harnessNets(name, after2);
+    const seen = /* @__PURE__ */ new Set();
+    for (const n2 of nets2) {
+      if (seen.has(n2)) return `net ${n2} would be in ${name} twice`;
+      seen.add(n2);
+    }
+    return null;
+  }
+  function harnessConnectorNodes(name, aliases, at6, opts2 = {}) {
+    const nets2 = harnessNets(name, aliases, opts2.prefix);
+    if (!nets2.length) return { nodes: [], nets: nets2, label: harnessLabel(name, opts2.prefix) };
+    const pitch = opts2.pitch && opts2.pitch > 0 ? opts2.pitch : 2.54, dir = opts2.side === "left" ? -1 : 1;
+    const x = at6[0], y = at6[1], stub = 7.62;
+    const label = harnessLabel(name, opts2.prefix), kind = opts2.labelKind || "label";
+    const nodes = [];
+    const sx = x - dir * stub;
+    nodes.push(lineNode("bus", [sx, y], [x, y]));
+    nodes.push(lineNode("bus", [x, y], [x, y + (nets2.length + 1) * pitch]));
+    const lrot = kind === "label" ? dir > 0 ? 0 : 180 : dir > 0 ? 180 : 0;
+    const hl = labelNode(kind, label, [sx, y], lrot);
+    if (kind !== "label") {
+      const sh = hl.find((c) => Array.isArray(c) && c[0] === "shape");
+      if (sh) sh[1] = "bidirectional";
+    }
+    nodes.push(hl);
+    nets2.forEach((net, i) => {
+      const py = y + (i + 1) * pitch;
+      nodes.push(busEntryNode([x, py], 2.54 * dir, 2.54));
+      nodes.push(labelNode("label", net, [x + 2.54 * dir, py + 2.54], dir > 0 ? 0 : 180));
+    });
+    return { nodes, nets: nets2, label };
+  }
+  function harnessUses(doc2, name) {
+    const out2 = [];
+    const re = new RegExp("^[^\\s{}\\[\\]]*\\{(?:.*[\\s,])?" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[\\s,].*)?\\}$");
+    for (const it of doc2.items.values()) {
+      if (it.kind !== "label" && it.kind !== "global_label" && it.kind !== "hierarchical_label" && it.kind !== "sheet_pin") continue;
+      const text8 = String(it.kind === "sheet_pin" ? it.node[1] : it.node[1] || "");
+      if (re.test(text8)) out2.push({ id: it.id, kind: it.kind, text: text8 });
+    }
+    return out2;
+  }
   root5.CollabTools = root5.CollabTools || {};
   var sch = {
     id: "sch",
@@ -238635,6 +239224,12 @@ was dropped because the destination already has the sheet or one of its subsheet
       busLabelsOf,
       unfoldBus,
       unfoldAction,
+      harnessConnectorNodes,
+      harnessEditError,
+      harnessLabel,
+      harnessList,
+      harnessNets,
+      harnessUses,
       areaCandidates,
       candInPoly,
       crossProbeZoomRatio,
