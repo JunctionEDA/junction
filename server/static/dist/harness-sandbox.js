@@ -6725,12 +6725,43 @@ def _pdn_ac(self, net: str, target_ohm: float | None = None, ripple_pct: float |
     return res
 
 
+def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+             limits: dict | None = None, theta_jb: dict | None = None, board_max_c: float | None = None, h_top: float | None = None,
+             h_bottom: float | None = None, cell: float | None = None, couple: bool = True, layer: str | None = None,
+             svg: str | None = None, fill: bool = True) -> dict:
+    """The board's steady temperature (sim/thermal.ts; Inspect > Thermal Map): every copper layer solved through the
+    stackup (all nets' pours, pads, tracks and via barrels spreading the heat, the laminate between layers, convection
+    and radiation to the air from both faces) for the heat of the parts (powers={"U1": 0.8} W, else a part's Power
+    field, else a linear regulator's (Vin - Vout) I) and the rails' copper (rails={"3V3": 0.5} A, or {"3V3": {"loads":
+    {...}, "source": "U2"}}: the DC drop solve's I^2 R), coupled both ways with the drop (copper's resistance follows
+    its temperature; couple=False solves it once cold).  Returns {"ok", "summary", "max": {c, at, layer}, "parts"
+    (temp_c against max_c: limits, else the Max Temp field, else 85 C chips / 125 C passives; junction_c with
+    theta_jb), "hotspots", "rails" (drop cold and hot), "heat" (W in and to the air), "findings"}.  svg="t.svg"
+    writes the heat map of \`layer\` (default the hottest)."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, limits=limits, theta_jb=theta_jb,
+                board_max_c=board_max_c, h_top=h_top, h_bottom=h_bottom, cell=cell, couple=None if couple else False, layer=layer,
+                plot=None if svg else False)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
     Board.pdn_ac = _pdn_ac
+    Board.thermal = _thermal
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare
@@ -13178,9 +13209,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),W=globalThis,K=p.constants;process.binding=e=>{if(e==="constants")return{fs:K};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete W[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
-`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
+`;var p=require("node:fs"),W=globalThis,K=p.constants;process.binding=e=>{if(e==="constants")return{fs:K};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete W[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),j=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
+`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh
@@ -13216,6 +13247,6 @@ def __kc_run(code, dry=False):
     if project is not None and project.log:
         out["notes"] = project.log[-60:]
     return json.dumps(out)
-`;async function J(){let e=JSON.parse(E()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:j}=require(s+"pyodide.js"),a=await j({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),E())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of Q)a.FS.writeFile("/kh/"+r,l);a.runPython(Y);let A=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(A(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
+`;async function J(){let e=JSON.parse(E()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:S}=require(s+"pyodide.js"),a=await S({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),E())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of Q)a.FS.writeFile("/kh/"+r,l);a.runPython(Y);let A=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(A(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
 `).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=n.join(`
 `),d(o),process.exit(0)}J().catch(e=>{try{d({done:!0,ok:!1,error:"The Python runtime could not be started: "+String(e&&e.message||e),output:""})}finally{process.exit(1)}});

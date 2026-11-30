@@ -45,14 +45,20 @@ export interface IrOptions {
   max_drop_pct?: number;
   /** temperature rise allowed for a track's or via's current (IPC-2221), K (10) */
   rise_c?: number;
+  /** the copper's own temperature where it is, C (sim/thermal.ts couples the two): copper's resistance follows it,
+   *  +0.393 % per kelvin, instead of the one temp_c everywhere */
+  temp_at?: (layer: string, x: number, y: number) => number;
 }
 
 export interface IrLoad { pad: string; ref: string; amps: number; volts: number; drop_mv: number; drop_pct: number; at: [number, number] }
 export interface IrTrack { at: [number, number]; layer: string; width: number; length: number; amps: number; j_a_mm2: number; limit_a: number; over: boolean; drop_mv: number }
 export interface IrVia { at: [number, number]; amps: number; limit_a: number; over: boolean; drill: number }
 /** a narrow track piece solved as one resistor: its ends' drop below the source (mV) and its current density */
-export interface IrSegment { layer: string; x1: number; y1: number; x2: number; y2: number; w: number; mv1: number; mv2: number; j: number }
-export interface IrLayerMap { layer: string; x0: number; y0: number; h: number; nx: number; ny: number; drop: Float32Array; j: Float32Array }
+export interface IrSegment { layer: string; x1: number; y1: number; x2: number; y2: number; w: number; mv1: number; mv2: number; j: number; /** its Joule heat, W */ p: number }
+/** Joule heat at a point that is not a cell of the map (a via barrel, a joint of narrow tracks), W */
+export interface IrHeatPoint { layer: string; x: number; y: number; w: number }
+/** `heat`: the Joule heat of the net's copper in each cell, W (what sim/thermal.ts heats the board with) */
+export interface IrLayerMap { layer: string; x0: number; y0: number; h: number; nx: number; ny: number; drop: Float32Array; j: Float32Array; heat: Float32Array }
 export interface IrFinding { rule: "ir.drop" | "ir.density" | "ir.track" | "ir.via" | "ir.island" | "ir.source" | "zones.unfilled"; level: "error" | "warning" | "note"; text: string; at?: [number, number]; layer?: string }
 export interface IrResult {
   ok: boolean; net: string; volts: number; current: number; source: string[];
@@ -64,14 +70,17 @@ export interface IrResult {
   assumed: string[]; findings: IrFinding[]; notes: string[];
   maps: IrLayerMap[];
   segments: IrSegment[];
+  heat_points: IrHeatPoint[];
   resistivity: number;
+  /** the hottest copper the resistance was taken at, C (temp_at given) */
+  copper_max_c?: number;
 }
 
 export class IrError extends Error {}
 
 const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.setup === "string" ? ((boardHeader(ctx.setup).setup as Node | null) || null) : (ctx.setup || null), ctx.variant);
 const at2 = (x: number, y: number): [number, number] => [r2(x), r2(y)];
-const S = 3;   // samples per cell side
+export const S = 3;   // samples per cell side
 
 /** The voltage a rail's name says: 3V3, +3.3V, 1V8, VCC_5V, 12V; VBUS 5, VBAT 3.7.  null when it does not say. */
 export function voltsOf(net: string): number | null {
@@ -100,7 +109,7 @@ const REG = /regulator|ldo|buck|boost|converter|dc.?dc|ams1117|ap2112|tlv7|tps\d
 interface Grid { x0: number; y0: number; h: number; nx: number; ny: number }
 
 /** Mark the sub-cells (S x S per cell) a set of rings covers, even-odd within the set, OR-ed into `bits`. */
-function rasterRings(rings: Pt[][], g: Grid, bits: Uint8Array): void {
+export function rasterRings(rings: Pt[][], g: Grid, bits: Uint8Array): void {
   const NX = g.nx * S, NY = g.ny * S, hs = g.h / S;
   let ymin = Infinity, ymax = -Infinity;
   for (const r of rings) for (const p of r) { if (p[1] < ymin) ymin = p[1]; if (p[1] > ymax) ymax = p[1]; }
@@ -215,8 +224,12 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
   }
   // ---- nodes: covered cells, then the joints of narrow tracks that are not on covered copper
   const nodeOf: Int32Array[] = cover.map((c) => { const a = new Int32Array(ncell).fill(-1); return a; });
-  let nn = 0; const nodeLayer: number[] = [], nodeCell: number[] = [];
-  for (let li = 0; li < L; li++) for (let c = 0; c < ncell; c++) if (cover[li][c] > 1e-6) { nodeOf[li][c] = nn++; nodeLayer.push(li); nodeCell.push(c); }
+  let nn = 0; const nodeLayer: number[] = [], nodeCell: number[] = [], nodeX: number[] = [], nodeY: number[] = [];
+  for (let li = 0; li < L; li++) for (let c = 0; c < ncell; c++) if (cover[li][c] > 1e-6) { nodeOf[li][c] = nn++; nodeLayer.push(li); nodeCell.push(c); nodeX.push(g.x0 + ((c % g.nx) + 0.5) * h); nodeY.push(g.y0 + (Math.floor(c / g.nx) + 0.5) * h); }
+  // copper's conductivity where it is, relative to temp_c's (1 everywhere unless the temperature is given)
+  const tAt = o.temp_at; let cuMax = -Infinity;
+  const rel = (li: number, x: number, y: number): number => { if (!tAt) return 1; const t = tAt(layers[li], x, y); if (!isFinite(t)) return 1; if (t > cuMax) cuMax = t; return rho / rhoCu(t); };
+  const relCell: Float32Array[] = cover.map((cov, li) => { const a = new Float32Array(ncell).fill(1); if (tAt) for (let c = 0; c < ncell; c++) if (cov[c] > 1e-6) a[c] = rel(li, g.x0 + ((c % g.nx) + 0.5) * h, g.y0 + (Math.floor(c / g.nx) + 0.5) * h); return a; });
   const cellAt = (x: number, y: number): number => { const i = Math.floor((x - g.x0) / h), j = Math.floor((y - g.y0) / h); return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? -1 : j * g.nx + i; };
   const covered = (li: number, x: number, y: number): number => { const c = cellAt(x, y); return c >= 0 && cover[li][c] >= 0.5 ? nodeOf[li][c] : -1; };
   const anyNode = (li: number, x: number, y: number): number => {
@@ -230,18 +243,19 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
   const jointAt = (li: number, x: number, y: number): number => {
     const n = anyNode(li, x, y); if (n >= 0) return n;
     const key = `${li}|${Math.round(x * 1000)}|${Math.round(y * 1000)}`; let id = joints.get(key);
-    if (id === undefined) { id = nn++; joints.set(key, id); nodeLayer.push(li); nodeCell.push(-1); jointXY.push([id, x, y]); }
+    if (id === undefined) { id = nn++; joints.set(key, id); nodeLayer.push(li); nodeCell.push(-1); nodeX.push(x); nodeY.push(y); jointXY.push([id, x, y]); }
     return id;
   };
   // ---- conductances
   const ea: number[] = [], eb: number[] = [], eg: number[] = [];
-  const edge = (a: number, b: number, gg: number) => { if (a < 0 || b < 0 || a === b || !(gg > 0)) return; ea.push(a); eb.push(b); eg.push(gg); };
+  const alongTrack = new Set<number>();   // the edges that are narrow tracks: their heat is spread along them, not at their ends
+  const edge = (a: number, b: number, gg: number): number => { if (a < 0 || b < 0 || a === b || !(gg > 0)) return -1; ea.push(a); eb.push(b); eg.push(gg); return ea.length - 1; };
   for (let li = 0; li < L; li++) {
-    const cov = cover[li], no = nodeOf[li], gs = sigma * thick[li];
+    const cov = cover[li], no = nodeOf[li], gs = sigma * thick[li], rc = relCell[li];
     for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
       const c = j * g.nx + i; if (no[c] < 0) continue;
-      if (i + 1 < g.nx && no[c + 1] >= 0) edge(no[c], no[c + 1], gs * Math.min(cov[c], cov[c + 1]));
-      if (j + 1 < g.ny && no[c + g.nx] >= 0) edge(no[c], no[c + g.nx], gs * Math.min(cov[c], cov[c + g.nx]));
+      if (i + 1 < g.nx && no[c + 1] >= 0) edge(no[c], no[c + 1], gs * Math.min(cov[c], cov[c + 1]) * 2 / (1 / rc[c] + 1 / rc[c + 1]));
+      if (j + 1 < g.ny && no[c + g.nx] >= 0) edge(no[c], no[c + g.nx], gs * Math.min(cov[c], cov[c + g.nx]) * 2 / (1 / rc[c] + 1 / rc[c + g.nx]));
     }
   }
   // narrow tracks: the pieces that are not over the net's copper on their layer, split where another track's end lands on them
@@ -264,8 +278,8 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
       let runStart: number | null = null;
       const finish = (ua: number, ub: number) => {
         const pa = trackAt(t, ua), pb = trackAt(t, ub); const l = (ub - ua) * len; if (l < 1e-6) return;
-        const a = jointAt(li, pa.x, pa.y), b = jointAt(li, pb.x, pb.y); const gg = sigma * thick[li] * (t.w * 1e-3) / (l * 1e-3);
-        edge(a, b, gg); trackRows.push({ t, li, a, b, gg, len: l, p1: [pa.x, pa.y], p2: [pb.x, pb.y] });
+        const a = jointAt(li, pa.x, pa.y), b = jointAt(li, pb.x, pb.y); const gg = sigma * thick[li] * (t.w * 1e-3) / (l * 1e-3) * rel(li, (pa.x + pb.x) / 2, (pa.y + pb.y) / 2);
+        const k = edge(a, b, gg); if (k >= 0) alongTrack.add(k); trackRows.push({ t, li, a, b, gg, len: l, p1: [pa.x, pa.y], p2: [pb.x, pb.y] });
       };
       for (let s = 0; s <= n; s++) {
         const u = u0 + (u1 - u0) * s / n; const p = trackAt(t, u); const onCu = covered(li, p.x, p.y) >= 0;
@@ -287,7 +301,7 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
       const c = j * g.nx + i; if (nodeOf[li][c] < 0) continue; const cx = g.x0 + (i + 0.5) * h, cy = g.y0 + (j + 0.5) * h; if (Math.hypot(cx - x, cy - y) <= reachR) cells.push(c);
     }
     if (!cells.length) return jointAt(li, x, y);
-    const id = nn++; nodeLayer.push(li); nodeCell.push(-1); const gs = sigma * thick[li];
+    const id = nn++; nodeLayer.push(li); nodeCell.push(-1); nodeX.push(x); nodeY.push(y); const gs = sigma * thick[li];
     for (const c of cells) { edge(id, nodeOf[li][c], gs * 20 * Math.max(cover[li][c], 0.05)); crowd.add(nodeOf[li][c]); }
     const jk = joints.get(`${li}|${Math.round(x * 1000)}|${Math.round(y * 1000)}`); if (jk !== undefined) edge(id, jk, gs * 20);
     return id;
@@ -301,7 +315,7 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
     let prev = -1, prevLi = -1;
     for (const li of ho.span) {
       const n = barrelNode(li, ho.x, ho.y, ho.drill / 2 + tp);
-      if (prev >= 0) { const len = Math.abs(zMid[li] - zMid[prevLi]) * 1e-3; const gg = sigma * area / Math.max(len, 1e-6); edge(prev, n, gg); barrelRows.push({ x: ho.x, y: ho.y, drill: ho.drill, a: prev, b: n, gg }); }
+      if (prev >= 0) { const len = Math.abs(zMid[li] - zMid[prevLi]) * 1e-3; const gg = sigma * area / Math.max(len, 1e-6) * (rel(li, ho.x, ho.y) + rel(prevLi, ho.x, ho.y)) / 2; edge(prev, n, gg); barrelRows.push({ x: ho.x, y: ho.y, drill: ho.drill, a: prev, b: n, gg }); }
       prev = n; prevLi = li;
     }
   }
@@ -365,7 +379,17 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
     return { pad: padName(lp.pad), ref: lp.pad.fp.ref, amps: r3(lp.amps), volts: r3(volts! - d), drop_mv: r2(d * 1000), drop_pct: volts ? r2(100 * d / volts) : 0, at: at2(lp.pad.x, lp.pad.y) };
   });
   const live = loads.filter((l) => isFinite(l.drop_mv)); const worst = live.length ? live.reduce((a, l) => (l.drop_mv > a.drop_mv ? l : a)) : null;
-  let power = 0; for (let k = 0; k < ea.length; k++) { const dv = drop[ea[k]] - drop[eb[k]]; power += eg[k] * dv * dv; }
+  // Joule heat: g dV^2 on every resistor, half at each end (a narrow track's along its length, below)
+  let power = 0; const heatCell: Float32Array[] = layers.map(() => new Float32Array(ncell)); const pts = new Map<string, IrHeatPoint>();
+  const heatAt = (n: number, w: number) => {
+    const c = nodeCell[n], li = nodeLayer[n]; if (c >= 0) { heatCell[li][c] += w; return; }
+    const key = `${li}|${Math.round(nodeX[n] * 100)}|${Math.round(nodeY[n] * 100)}`; const e = pts.get(key);
+    if (e) e.w += w; else pts.set(key, { layer: layers[li], x: r3(nodeX[n]), y: r3(nodeY[n]), w });
+  };
+  for (let k = 0; k < ea.length; k++) {
+    const dv = drop[ea[k]] - drop[eb[k]]; const p = eg[k] * dv * dv; power += p;
+    if (p > 0 && !alongTrack.has(k)) { heatAt(ea[k], p / 2); heatAt(eb[k], p / 2); }
+  }
   // current density per cell: the edge currents through it, over the copper's cross-section
   const maps: IrLayerMap[] = []; let peak: IrResult["peak_density"] = null;
   for (let li = 0; li < L; li++) {
@@ -381,13 +405,13 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
       const near = (cc: number, ok: boolean) => ok && no[cc] >= 0 && crowd.has(no[cc]);
       if (cov[c] >= 0.75 && !crowd.has(n) && !near(c - 1, i > 0) && !near(c + 1, i + 1 < g.nx) && !near(c - g.nx, j > 0) && !near(c + g.nx, j + 1 < g.ny) && (!peak || jj > peak.a_mm2)) peak = { a_mm2: jj, a_per_mm: jj * tmm, at: at2(g.x0 + (i + 0.5) * h, g.y0 + (j + 0.5) * h), layer: layers[li] };
     }
-    if (any || trackRows.some((r) => r.li === li && reach[r.a])) maps.push({ layer: layers[li], x0: g.x0, y0: g.y0, h, nx: g.nx, ny: g.ny, drop: dm, j: jm });
+    if (any || trackRows.some((r) => r.li === li && reach[r.a])) maps.push({ layer: layers[li], x0: g.x0, y0: g.y0, h, nx: g.nx, ny: g.ny, drop: dm, j: jm, heat: heatCell[li] });
   }
   const trackOut: IrTrack[] = []; const segments: IrSegment[] = [];
   const inner = (li: number) => li > 0 && li < L - 1;
   for (const r of trackRows) {
     if (!reach[r.a] || !reach[r.b]) continue; const I = Math.abs(r.gg * (drop[r.a] - drop[r.b]));
-    segments.push({ layer: layers[r.li], x1: r3(r.p1[0]), y1: r3(r.p1[1]), x2: r3(r.p2[0]), y2: r3(r.p2[1]), w: r.t.w, mv1: drop[r.a] * 1000, mv2: drop[r.b] * 1000, j: I / (r.t.w * thick[r.li] * 1e3) });
+    segments.push({ layer: layers[r.li], x1: r3(r.p1[0]), y1: r3(r.p1[1]), x2: r3(r.p2[0]), y2: r3(r.p2[1]), w: r.t.w, mv1: drop[r.a] * 1000, mv2: drop[r.b] * 1000, j: I / (r.t.w * thick[r.li] * 1e3), p: I * I / r.gg });
     if (I < 1e-6) continue;
     const xs = r.t.w * (thick[r.li] * 1e3); const lim = ipc2221Amps(xs, rise, inner(r.li)); const mid = trackAt(r.t, 0.5);
     trackOut.push({ at: at2(mid.x, mid.y), layer: layers[r.li], width: r3(r.t.w), length: r2(r.len), amps: r3(I), j_a_mm2: r2(I / xs), limit_a: r3(lim), over: I > lim, drop_mv: r2(Math.abs(drop[r.a] - drop[r.b]) * 1000) });
@@ -414,7 +438,8 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
   if (src.why !== "as given") notes.push(`The source is ${src.why}.`);
   const ok = !findings.some((f) => f.level === "error");
   return { ok, net: bare(net), volts: volts!, current: r3(current), source: src.pads.map(padName), loads, worst, peak_density: peak ? { ...peak, a_mm2: r2(peak.a_mm2), a_per_mm: r3(peak.a_per_mm) } : null,
-    tracks: trackOut.slice(0, 40), vias: viaOut.slice(0, 40), power_mw: r2(power * 1000), cell_mm: h, unknowns: U, iterations, residual, assumed, findings, notes, maps, segments, resistivity: rho };
+    tracks: trackOut.slice(0, 40), vias: viaOut.slice(0, 40), power_mw: r2(power * 1000), cell_mm: h, unknowns: U, iterations, residual, assumed, findings, notes, maps, segments, heat_points: Array.from(pts.values()).filter((q) => q.w > 0), resistivity: rho,
+    copper_max_c: tAt && isFinite(cuMax) ? r2(cuMax) : undefined };
 }
 
 /** IPC-2221: the width that carries `amps` for the rise, copper `tmm` thick. */
@@ -424,7 +449,7 @@ function widthFor(amps: number, rise: number, tmm: number, inner: boolean): numb
 }
 
 /** Conjugate gradients with a symmetric Gauss-Seidel preconditioner on a CSR matrix (rows sorted by column). */
-function pcg(rs: Int32Array, ci: Int32Array, cv: Float64Array, diag: Float64Array, b: Float64Array, x: Float64Array): { iterations: number; residual: number } {
+export function pcg(rs: Int32Array, ci: Int32Array, cv: Float64Array, diag: Float64Array, b: Float64Array, x: Float64Array): { iterations: number; residual: number } {
   const n = b.length; if (!n) return { iterations: 0, residual: 0 };
   const r = new Float64Array(n), z = new Float64Array(n), p = new Float64Array(n), q = new Float64Array(n);
   const mul = (v: Float64Array, out: Float64Array) => { for (let i = 0; i < n; i++) { let s = 0; for (let k = rs[i]; k < rs[i + 1]; k++) s += cv[k] * v[ci[k]]; out[i] = s; } };

@@ -10,8 +10,9 @@ import { siCheckModel, siSummary, SiError, type SiOptions, type SiResult } from 
 import { irBestLayer, irDropModel, irMapSvg, irSummary, voltsOf, IrError, type IrOptions, type IrResult } from "./ir-drop";
 import { bare, edgeLines, isGround, netCopper } from "./integrity-base";
 import { pdnAc, pdnBrief, pdnPlotSvg } from "./pdn-ac";
+import { thermalModel, thermalMapSvg, thermalSummary, ThermalError, type ThermalOptions, type ThermalResult } from "./thermal";
 
-export { SiError, IrError };
+export { SiError, IrError, ThermalError };
 const num = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
 
 const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.setup === "string" ? ((boardHeader(ctx.setup).setup as Node | null) || null) : (ctx.setup || null), ctx.variant);
@@ -96,6 +97,7 @@ export function simulatePower(ctx: FabContext, a: any): { result: any; svg?: str
       vrm_r: num(a.vrm_r), vrm_l_nh: num(a.vrm_l_nh), f_max: num(a.f_max), suggest: a.suggest !== false, add: Array.isArray(a.add) ? a.add : undefined });
     return { result: Object.assign(pdnBrief(r), { plot: a.plot === false ? undefined : "|Z| against frequency with the target (dashed red) and the curve with the suggested capacitors (dashed green)" }), svg: a.plot === false ? undefined : pdnPlotSvg(r, { width: typeof a.width_px === "number" ? a.width_px : undefined }) };
   }
+  if (a.mode === "thermal") return simulateThermal(m, a);
   const what: "drop" | "density" = a.map === "density" ? "density" : "drop";
   const nets = typeof a.net === "string" && a.net ? [a.net] : supplyNets(m);
   if (!nets.length) throw new IrError("The board has no supply net with copper to solve (3V3, +5V, VBUS …). Name the net.");
@@ -118,4 +120,32 @@ export function simulatePower(ctx: FabContext, a: any): { result: any; svg?: str
   return { result: { ok: out.every((x) => x.ok), nets: out, could_not_solve: failed.length ? failed : undefined, more_nets: nets.length > 12 ? nets.slice(12).map(bare) : undefined,
     map: svg && worst ? `${what === "drop" ? "voltage drop" : "current density"} of ${worst.net} on ${layer}, the net with the largest drop` : undefined,
     next: "Name one net (with its source, loads or current) for the full answer: every load, track and via." }, svg: svg || undefined };
+}
+
+export function thermalArgs(a: any): ThermalOptions {
+  const o: ThermalOptions = {};
+  const rec = (v: unknown): Record<string, number> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === "number")) as Record<string, number> : undefined);
+  o.powers = rec(a.powers); o.limits = rec(a.limits); o.theta_jb = rec(a.theta_jb);
+  if (a.rails && typeof a.rails === "object" && !Array.isArray(a.rails)) o.rails = a.rails;
+  else if (typeof a.net === "string" && a.net && (typeof a.current === "number" || (a.loads && typeof a.loads === "object"))) o.rails = { [a.net]: { current: num(a.current), loads: a.loads, source: a.source, volts: num(a.volts) } };
+  for (const k of ["ambient_c", "airflow_ms", "h_top", "h_bottom", "board_max_c", "cell", "plating"] as const) if (typeof a[k] === "number") (o as any)[k] = a[k];
+  if (a.couple === false) o.couple = false;
+  return o;
+}
+
+/** The thermal answer cut down for a reader: no cell arrays. */
+export function thermalBrief(r: ThermalResult): any {
+  return { ok: r.ok, summary: thermalSummary(r), ambient_c: r.ambient_c, max: r.max, heat: r.heat, parts: r.parts.slice(0, 30), more_parts: r.parts.length > 30 ? r.parts.length - 30 : undefined,
+    hotspots: r.hotspots, rails: r.rails.length ? r.rails : undefined, findings: r.findings.slice(0, 40), air: r.air,
+    solver: { cell_mm: r.cell_mm, unknowns: r.unknowns, iterations: r.iterations, coupling_rounds: r.coupling.iterations, settled: r.coupling.settled, materials: r.materials, stackup: r.stackup },
+    assumed: r.assumed.length ? r.assumed : undefined, notes: r.notes.length ? r.notes : undefined, layers: r.maps.map((q) => q.layer) };
+}
+
+/** simulate_power mode thermal: the board's temperature from the parts' power and the rails' copper, coupled with the DC drop. */
+export function simulateThermal(m: BoardModel, a: any): { result: any; svg?: string } {
+  const r = thermalModel(m, thermalArgs(a));
+  const layer = typeof a.layer === "string" && r.maps.some((q) => q.layer === a.layer) ? a.layer : r.max.layer;
+  const svg = a.plot === false ? undefined : thermalMapSvg(r, layer, { outline: edgeLines(m), width: typeof a.width_px === "number" ? Math.min(1400, a.width_px) : undefined });
+  return { result: Object.assign(thermalBrief(r), { map: svg ? `temperature on ${layer}` : undefined,
+    next: r.ok ? undefined : "Spread the heat (a pour on the hot part's pads' net, thermal vias under its exposed pad to a plane, inner-layer copper) with apply_changes, then run it again." }), svg: svg || undefined };
 }

@@ -14,6 +14,7 @@ import type { KiCadFabApi } from "../../fab/index";
 import type { SiResult, SiFinding } from "../../sim/si-check";
 import type { IrResult } from "../../sim/ir-drop";
 import type { PdnResult } from "../../sim/pdn-ac";
+import type { ThermalResult } from "../../sim/thermal";
 
 type Pt = [number, number];
 const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -21,12 +22,13 @@ const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   
 // ---------------------------------------------------------------- what is drawn over the board while a dialog is open
 interface SiOverlay { res: SiResult; sel: number; show: boolean }
 interface IrOverlay { res: IrResult; layer: string; what: "drop" | "density"; show: boolean; image: HTMLCanvasElement | null; key: string; range: [number, number]; ramp: (u: number) => [number, number, number] }
-const ov: { si: SiOverlay | null; ir: IrOverlay | null } = { si: null, ir: null };
+interface ThOverlay { res: ThermalResult; layer: string; show: boolean; image: HTMLCanvasElement | null; key: string; range: [number, number]; ramp: (u: number) => [number, number, number]; sel: [number, number] | null }
+const ov: { si: SiOverlay | null; ir: IrOverlay | null; th: ThOverlay | null } = { si: null, ir: null, th: null };
 let hooked = false;
 
 function hook(): void {
   if (hooked) return; hooked = true;
-  overlayHooks.push(drawIr, drawSi);
+  overlayHooks.push(drawTh, drawIr, drawSi);
 }
 
 const LEVEL_RGB: Record<string, string> = { error: "230,60,60", warning: "245,180,40", note: "90,160,240" };
@@ -73,6 +75,30 @@ function drawIr(g: CanvasRenderingContext2D): void {
   }
   g.lineWidth = 0.08; g.strokeStyle = "rgba(255,255,255,0.95)";
   for (const l of o.res.loads) if (isFinite(l.drop_mv)) { g.beginPath(); g.arc(l.at[0], l.at[1], 0.45, 0, Math.PI * 2); g.stroke(); }
+  g.restore();
+}
+
+/** The thermal map: the layer's temperature as an image under the hot parts' rings (red over their limit) and the hotspots' crosses. */
+function drawTh(g: CanvasRenderingContext2D): void {
+  const o = ov.th; if (!o || !o.show) return;
+  const mp = o.res.maps.find((m) => m.layer === o.layer); if (!mp) return;
+  if (!o.image || o.key !== o.layer) {
+    const cv = document.createElement("canvas"); cv.width = mp.nx; cv.height = mp.ny; const c2 = cv.getContext("2d");
+    if (c2) {
+      const img = c2.createImageData(mp.nx, mp.ny); const [lo, hi] = o.range; const span = hi - lo || 1;
+      for (let k = 0; k < mp.t.length; k++) { const v = mp.t[k]; if (!isFinite(v)) continue; const [r, gg, b] = o.ramp((v - lo) / span); img.data[k * 4] = r; img.data[k * 4 + 1] = gg; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = 200; }
+      c2.putImageData(img, 0, 0); o.image = cv; o.key = o.layer;
+    }
+  }
+  g.save();
+  if (o.image) { g.imageSmoothingEnabled = true; g.drawImage(o.image, mp.x0, mp.y0, mp.nx * mp.h, mp.ny * mp.h); }
+  for (const p of o.res.parts) {
+    if (!(p.watts > 0) && !p.over) continue;
+    g.strokeStyle = p.over ? "rgba(255,60,60,1)" : "rgba(255,255,255,0.95)"; g.lineWidth = 0.1; g.beginPath(); g.arc(p.at[0], p.at[1], 0.8, 0, Math.PI * 2); g.stroke();
+  }
+  g.strokeStyle = "rgba(255,255,255,0.95)"; g.lineWidth = 0.08;
+  for (const s of o.res.hotspots) { const [x, y] = s.at; g.beginPath(); g.moveTo(x - 0.5, y); g.lineTo(x + 0.5, y); g.moveTo(x, y - 0.5); g.lineTo(x, y + 0.5); g.stroke(); }
+  if (o.sel) { g.strokeStyle = "rgba(90,200,255,1)"; g.lineWidth = 0.15; g.beginPath(); g.arc(o.sel[0], o.sel[1], 1.3, 0, Math.PI * 2); g.stroke(); }
   g.restore();
 }
 
@@ -343,6 +369,111 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
           acNet.set(acSaved.net && allNets.includes(acSaved.net) ? acSaved.net : supplies[0] || "");
           if (!supplies.length) summary.textContent = "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net.";
         } catch (e) { summary.textContent = errorText(e); }
+      })();
+    },
+  });
+}
+
+// ---------------------------------------------------------------- Thermal Map
+const thSaved = { powers: "", rails: "", couple: true, ambient: 25, airflow: 0, boardMax: 105, limits: "", cell: 0, show: true };
+
+/** "U1=0.8, U3=250mW" or "+3V3=0.5, VBUS=1.2A": name to value, a m prefix on the unit dividing by 1000. */
+function parseValues(text: string, unit: "W" | "A" | "C"): Record<string, number> | undefined {
+  const out: Record<string, number> = {}; let any = false;
+  const re = new RegExp(`^\\s*([^=:,;\\s]+)\\s*[=:]\\s*([\\d.eE+-]+)\\s*(m?)\\s*(?:${unit === "C" ? "°?C" : unit})?\\s*$`, "i");
+  for (const part of text.split(/[,;\n]+/)) { const m = re.exec(part); if (!m) continue; const v = Number(m[2]) * (m[3] && unit !== "C" ? 1e-3 : 1); if (isFinite(v)) { out[m[1].replace(":", ".")] = v; any = true; } }
+  return any ? out : undefined;
+}
+
+export function openThermalMap(ctx: ToolCtx): void {
+  const doc = E.kdoc as KDoc | null;
+  if (!doc || doc.type !== "pcb") { ctx.toast("Thermal Map needs a board"); return; }
+  hook();
+  const powers = textField(thSaved.powers, { key: "powers", placeholder: "U1=0.8, U3=250mW (else the Power field)" });
+  const rails = textField(thSaved.rails, { key: "rails", placeholder: "+3V3=0.5, VBUS=1.2 (A)" });
+  const couple = checkField(thSaved.couple, "Couple with the DC drop (copper resistance follows its temperature)", { key: "couple" });
+  const ambient = numField(thSaved.ambient, { key: "ambient", digits: 1 });
+  const airflow = numField(thSaved.airflow, { key: "airflow", digits: 2 });
+  const boardMax = numField(thSaved.boardMax, { key: "boardmax", digits: 1 });
+  const limits = textField(thSaved.limits, { key: "limits", placeholder: "U1=105 (else the Max Temp field)" });
+  const cell = numField(thSaved.cell, { key: "cell", digits: 3 });
+  const layer = liveSelect("thlayer", [["", "(after a run)"]], () => restyle());
+  const show = checkField(thSaved.show, "Show the map on the board", { key: "show", onChange: (v) => { if (ov.th) ov.th.show = v; requestRender(ctx); } });
+  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Give the parts' power (or a Power field on them) and the rails' current, and run.");
+  const findings = h("div", { style: "font-size:12px;line-height:1.5" });
+  const picture = h("div", { style: "margin-top:4px" });
+  let res: ThermalResult | null = null; let fab: KiCadFabApi | null = null; let outline: Pt[][] = [];
+  const focus = (at: Pt) => { if (ov.th) ov.th.sel = at; focusOnLocation(at[0], at[1]); requestRender(ctx); };
+  const partGrid: GridApi = grid([
+    { label: "Part", key: "ref", type: "ro" }, { label: "Power", key: "w", type: "ro" }, { label: "From", key: "from", type: "ro" }, { label: "Board", key: "board", type: "ro" },
+    { label: "Junction", key: "junction", type: "ro" }, { label: "Limit", key: "max", type: "ro" }, { label: "Margin", key: "margin", type: "ro" }, { label: "", key: "over", type: "ro" },
+  ], [], { ro: true, height: "170px", key: "th-parts", onSelect: (i) => { const p = res && res.parts[i]; if (p) focus(p.at); } });
+  const spotGrid: GridApi = grid([
+    { label: "Temperature", key: "c", type: "ro" }, { label: "Where", key: "at", type: "ro" }, { label: "Layer", key: "layer", type: "ro" }, { label: "Near", key: "near", type: "ro" }, { label: "Copper heat", key: "cw", type: "ro" },
+  ], [], { ro: true, height: "110px", key: "th-spots", onSelect: (i) => { const s = res && res.hotspots[i]; if (s) focus(s.at); } });
+  const railGrid: GridApi = grid([
+    { label: "Rail", key: "net", type: "ro" }, { label: "Current", key: "a", type: "ro" }, { label: "Drop cold", key: "cold", type: "ro" }, { label: "Drop hot", key: "hot", type: "ro" },
+    { label: "Copper loss", key: "p", type: "ro" }, { label: "Hottest copper", key: "cu", type: "ro" },
+  ], [], { ro: true, height: "80px", key: "th-rails" });
+  let runBtn: HTMLButtonElement | null = null;
+  const FROM: Record<string, string> = { given: "Given", field: "Power field", regulator: "Regulator (Vin - Vout) I", none: "" };
+
+  const restyle = (): void => {
+    if (!res || !fab) return; const ly = layer.get() || res.max.layer;
+    const keepSel = ov.th ? ov.th.sel : null;
+    ov.th = { res, layer: ly, show: show.get(), image: null, key: "", range: fab.thermalRange(res), ramp: fab.irRamp, sel: keepSel };
+    const cs = getComputedStyle(document.documentElement); const tok = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
+    picture.innerHTML = fab.thermalMapSvg(res, ly, { width: 620, outline, colors: { bg: tok("--bench", "#111"), text: tok("--ink", "#ddd") } });
+    const svg = picture.querySelector("svg"); if (svg) { svg.setAttribute("width", "100%"); svg.removeAttribute("height"); }
+    requestRender(ctx);
+  };
+
+  const run = async (): Promise<void> => {
+    Object.assign(thSaved, { powers: powers.get(), rails: rails.get(), couple: couple.get(), ambient: ambient.get(), airflow: airflow.get(), boardMax: boardMax.get(), limits: limits.get(), cell: cell.get(), show: show.get() });
+    summary.textContent = "Solving…"; if (runBtn) runBtn.disabled = true;
+    await new Promise((r) => setTimeout(r, 30));   // let the dialog paint first: the coupled solve takes a few seconds on a large board
+    try {
+      const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
+      outline = f.edgeLines(fctx);
+      const r = f.thermal(fctx, { powers: parseValues(powers.get(), "W"), rails: parseValues(rails.get(), "A"), couple: couple.get(), ambient_c: ambient.get(), airflow_ms: airflow.get() > 0 ? airflow.get() : undefined,
+        board_max_c: boardMax.get() > 0 ? boardMax.get() : undefined, limits: parseValues(limits.get(), "C"), cell: cell.get() > 0 ? cell.get() : undefined });
+      res = r;
+      summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "Within limits" : "Too hot"), ...f.thermalSummary(r).map((t) => h("div", null, t)),
+        ...r.assumed.map((t) => h("div", { style: "color:var(--muted)" }, `Assumed: ${t}`)),
+        h("div", { style: "color:var(--muted)" }, `Solved on ${r.cell_mm} mm cells over ${r.maps.length} copper layers, ${r.unknowns} unknowns; ${r.coupling.iterations} round${r.coupling.iterations === 1 ? "" : "s"} with the DC drop${r.coupling.settled ? "" : " (not settled)"}. Stackup: ${r.stackup}.`));
+      partGrid.setRows(r.parts.map((p) => ({ ref: p.ref, w: p.watts ? `${fmt(p.watts * 1000, 0)} mW` : "", from: FROM[p.power_from] || "", board: `${fmt(p.board_c, 1)} °C`, junction: p.junction_c !== undefined ? `${fmt(p.junction_c, 1)} °C` : "",
+        max: `${fmt(p.max_c, 0)} °C`, margin: `${fmt(p.margin_c, 1)} K`, over: p.over ? "Over" : p.margin_c < 10 ? "Close" : "" })));
+      spotGrid.setRows(r.hotspots.map((s) => ({ c: `${fmt(s.c, 1)} °C`, at: where(s.at), layer: s.layer, near: s.near || "", cw: s.copper_w ? `${fmt(s.copper_w * 1000, 1)} mW` : "" })));
+      railGrid.setRows(r.rails.map((x) => ({ net: x.net, a: `${fmt(x.current_a, 3)} A`, cold: `${fmt(x.drop_mv_cold)} mV`, hot: `${fmt(x.drop_mv)} mV`, p: `${fmt(x.power_mw, 1)} mW`, cu: `${fmt(x.copper_max_c, 1)} °C` })));
+      findings.replaceChildren(...r.findings.map((x) => h("div", { style: `color:${x.level === "error" ? "var(--danger, #c33)" : x.level === "warning" ? "var(--warn, #b7791f)" : "inherit"}` }, x.text)), ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
+      const keep = layer.get(); const opts = r.maps.map((m) => [m.layer, m.layer] as [string, string]);
+      layer.fill(opts); layer.set(opts.some(([v]) => v === keep) ? keep : r.max.layer);
+      restyle();
+    } catch (e) { res = null; ov.th = null; requestRender(ctx); summary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
+    if (runBtn) runBtn.disabled = false;
+  };
+
+  openDialog({
+    title: "Thermal Map", width: 1060, height: 800, noOk: true, noEnter: true, modeless: true,
+    extra: [{ label: "Run", fn: () => { void run(); } }],
+    cancel: () => { ov.th = null; requestRender(ctx); return true; },
+    build(body, dlg) {
+      runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
+      const left = h("div", { style: "flex:0 0 320px;display:flex;flex-direction:column;gap:6px" },
+        box("Heat", row("Part power:", powers), row("Rail current:", rails), couple.el),
+        box("Air", row("Ambient (°C):", ambient), row("Airflow (m/s, 0 still):", airflow)),
+        box("Limits", row("Board under (°C):", boardMax), row("Part limits:", limits)),
+        box("Map", row("Layer:", layer), row("Cell (mm, 0 auto):", cell), show.el),
+        note("The board is solved for its steady temperature over every copper layer of its stackup: each net's pours, pads, tracks and via barrels spread the heat, the laminate joins the layers, and both faces lose it to the air by convection and radiation. The parts' power goes in under their pads (a part's Power field, the value given here, or a linear regulator's (Vin - Vout) I); each rail's copper heats as I²R from the DC drop solve, and its resistance follows the temperature it reaches. A part is held to its Max Temp field (else 85 °C for a chip, 125 °C for a passive). Fill the zones first."));
+      const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
+        box("Result", summary, findings), box("Map", picture), box("Parts", partGrid.el), box("Hotspots", spotGrid.el), box("Rails", railGrid.el));
+      body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
+      // offer the supply nets with copper as the rails to fill in
+      void (async () => {
+        try {
+          const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx || rails.get()) return;
+          const nets = f.supplyNets(fctx); if (nets.length) rails.input.setAttribute("placeholder", `${nets.slice(0, 3).map((n) => `${n}=0.5`).join(", ")} (A)`);
+        } catch { /* the hint is only a hint */ }
       })();
     },
   });

@@ -64,7 +64,7 @@ import { installBoardCommitHooks } from "./board-commit";
 import { clearStitchViaExclusions, excludeStitchVia, newViaStitchDialog } from "./via-stitch";
 import { openVertexEditor } from "./vertex-editor";
 import { openEmSimulation } from "./em-sim";
-import { openPowerIntegrity, openSignalIntegrity } from "./integrity";
+import { openPowerIntegrity, openSignalIntegrity, openThermalMap } from "./integrity";
 import { applyDesignBlockLayout, expandSelection, generatePlacementRuleAreas, installMultichannel, repeatLayout, unlinkLayout, updateLinkedLayouts } from "./multichannel";
 
 type Run = (ctx: ToolCtx) => void | boolean;
@@ -190,6 +190,7 @@ export function installPcbDialogs(): void {
   action("emSimulation", "EM Simulation (openEMS)...", "", openEmSimulation);   // ours: the antenna and RF feed through openEMS on the server
   action("signalIntegrity", "Signal Integrity...", "", openSignalIntegrity);   // ours: reference plane, return vias, via stubs and backdrill (sim/si-check.ts)
   action("powerIntegrity", "Power Integrity...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts), AC PDN impedance (sim/pdn-ac.ts)
+  action("thermalMap", "Thermal Map...", "", openThermalMap);   // ours: the board's temperature from the parts' power and the rails' copper, coupled with the DC drop (sim/thermal.ts)
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);
   action("showFootprintAssociations", "Show Footprint Associations", "", openFootprintAssociations);

@@ -556,12 +556,43 @@ def _pdn_ac(self, net: str, target_ohm: float | None = None, ripple_pct: float |
     return res
 
 
+def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+             limits: dict | None = None, theta_jb: dict | None = None, board_max_c: float | None = None, h_top: float | None = None,
+             h_bottom: float | None = None, cell: float | None = None, couple: bool = True, layer: str | None = None,
+             svg: str | None = None, fill: bool = True) -> dict:
+    """The board's steady temperature (sim/thermal.ts; Inspect > Thermal Map): every copper layer solved through the
+    stackup (all nets' pours, pads, tracks and via barrels spreading the heat, the laminate between layers, convection
+    and radiation to the air from both faces) for the heat of the parts (powers={"U1": 0.8} W, else a part's Power
+    field, else a linear regulator's (Vin - Vout) I) and the rails' copper (rails={"3V3": 0.5} A, or {"3V3": {"loads":
+    {...}, "source": "U2"}}: the DC drop solve's I^2 R), coupled both ways with the drop (copper's resistance follows
+    its temperature; couple=False solves it once cold).  Returns {"ok", "summary", "max": {c, at, layer}, "parts"
+    (temp_c against max_c: limits, else the Max Temp field, else 85 C chips / 125 C passives; junction_c with
+    theta_jb), "hotspots", "rails" (drop cold and hot), "heat" (W in and to the air), "findings"}.  svg="t.svg"
+    writes the heat map of `layer` (default the hottest)."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, limits=limits, theta_jb=theta_jb,
+                board_max_c=board_max_c, h_top=h_top, h_bottom=h_bottom, cell=cell, couple=None if couple else False, layer=layer,
+                plot=None if svg else False)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
     Board.pdn_ac = _pdn_ac
+    Board.thermal = _thermal
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare

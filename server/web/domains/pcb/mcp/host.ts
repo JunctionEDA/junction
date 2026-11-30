@@ -35,7 +35,7 @@ import { planFixes } from "./fixes";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, smokeOf } from "./simulate-advanced";
 import { simulateEm, EmError } from "../sim/em-run";
-import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
 import * as SP from "../sim/spice-netlist";
 import * as SM from "../dialogs/sim-model-logic";
@@ -600,7 +600,7 @@ function integrityTool(which: "si" | "pi") {
         const out: { result: any; svg?: string } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
         const result = Object.assign({ document: sess.entry.path }, out.result);
         return out.svg ? { result, svg: out.svg } : { result };
-      } catch (e) { if (e instanceof SiError || e instanceof IrError) throw new ToolError(e.message); throw e; }
+      } catch (e) { if (e instanceof SiError || e instanceof IrError || e instanceof ThermalError) throw new ToolError(e.message); throw e; }
     });
   };
 }

@@ -21,7 +21,7 @@ import { renderPicture } from "../mcp/picture";
 import * as library from "../ai/library";
 import { buildProposal, writeRules, type EditLine } from "../ai/proposals";
 import { simulateEm, type EmIO } from "../sim/em-run";
-import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
+import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError } from "../sim/integrity-run";
 import { collect as bomCollect } from "../parts/bom";
 import { bomChecks } from "../parts/bom-checks";
 import { drawingsTool } from "../mcp/drawings";
@@ -203,7 +203,7 @@ export class Workspace {
         const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board.");
         const ed = this.open(b); const ctx = { doc: ed.kdoc, setup: this.textOf(b) } as any;
         try { const out: { result: any; svg?: string } = tool === "check_signal_integrity" ? checkSignalIntegrity(ctx, rest()) : simulatePower(ctx, rest()); return Object.assign({ document: b.path }, out.result, out.svg ? { svg: out.svg } : {}); }
-        catch (e) { throw e instanceof SiError || e instanceof IrError ? new ToolError(e.message) : e; }
+        catch (e) { throw e instanceof SiError || e instanceof IrError || e instanceof ThermalError ? new ToolError(e.message) : e; }
       }
       case "bom_checks": {
         // the BOM checks that need no vendor (no part chosen, no value, one part on different lines, one value as several parts)

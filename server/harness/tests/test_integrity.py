@@ -48,6 +48,28 @@ class PowerIntegrity(Boards):
         self.assertIn("loads", rv)
 
 
+class Thermal(Boards):
+    def test_a_regulator_and_its_rail_heat_the_board(self):
+        board = PowerIntegrity.regulator_board(self, width=0.2)
+        svg = os.path.join(tempfile.mkdtemp(prefix="kh-th-"), "t.svg")
+        rv = board.thermal(powers={"U1": 0.5}, rails={"+3V3": 1.0}, svg=svg, fill=False)
+        self.assertGreater(rv["max"]["c"], 30)
+        u1 = next(p for p in rv["parts"] if p["ref"] == "U1")
+        self.assertEqual(u1["power_from"], "given")
+        self.assertAlmostEqual(rv["heat"]["to_air_top_w"] + rv["heat"]["to_air_bottom_w"], rv["heat"]["total_w"], delta=rv["heat"]["total_w"] * 0.02)
+        rail = rv["rails"][0]
+        self.assertEqual(rail["net"], "+3V3")
+        self.assertGreater(rail["drop_mv"], rail["drop_mv_cold"])     # the copper is warmer than the air
+        with open(svg, encoding="utf-8") as f:
+            self.assertIn("°C", f.read())
+
+    def test_a_part_over_its_limit_is_an_error(self):
+        board = PowerIntegrity.regulator_board(self)
+        rv = board.thermal(powers={"U2": 2.0}, limits={"U2": 40}, fill=False)
+        self.assertFalse(rv["ok"])
+        self.assertTrue(any(f["rule"] == "thermal.part" and f["level"] == "error" for f in rv["findings"]))
+
+
 class SignalIntegrity(Boards):
     def pair_board(self, plane_box):
         box = (100, 100, 150, 120)
