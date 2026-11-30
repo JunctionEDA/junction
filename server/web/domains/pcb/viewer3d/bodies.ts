@@ -5,6 +5,7 @@ import { ModelRef, footprintModels, generatedModel } from "./models";
 import type { RGBA } from "./colors";
 import type { Pt } from "./outline";
 import { type Solid, localPads, partSolids } from "./parts";
+import { embeddedLayerOf } from "../fab/cavities";
 
 /** KiCad's footprint attribute classes, the 3D viewer's three model toggles. */
 export type BodyClass = "tht" | "smd" | "virtual";
@@ -28,6 +29,10 @@ export interface Body {
   x: number; y: number; rot: number;
   /** (attr dnp) and (attr exclude_from_pos_files): the Appearance rows "Models marked DNP" / "Models not in POS File" */
   dnp?: boolean; notInPos?: boolean;
+  /** an embedded part (fab/cavities.ts): the inner copper layer it is soldered to */
+  inner?: string;
+  /** where its mounting face is in the scene (front of the board at 0, back at −thickness): set for an embedded part */
+  face?: number;
 }
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : d);
@@ -107,7 +112,8 @@ export function footprintBody(item: KItem, withDnp = false, boardFiles: SNode | 
   if (ext.pts.length < 2) { ext = layerExtent(item, back ? "B.Fab" : "F.Fab"); inset = 0; }
   if (ext.pts.length < 2) return null;
   const ref = item.ref || "";
-  const stand = { models: footprintModels(item.node, true, boardFiles), gen: generatedModel(item.node), x: num(item.x), y: num(item.y), rot: num(item.rot), dnp: attrs.has("dnp"), notInPos: attrs.has("exclude_from_pos_files") };
+  const inner = embeddedLayerOf(item.node);
+  const stand = { models: footprintModels(item.node, true, boardFiles), gen: generatedModel(item.node), x: num(item.x), y: num(item.y), rot: num(item.rot), dnp: attrs.has("dnp"), notInPos: attrs.has("exclude_from_pos_files"), ...(inner ? { inner } : {}) };
   const solids = modelSolids(item, cls === "smd" || (cls === "virtual" && !hasDrill(item)), back);
   if (ext.circle) {
     const r = Math.max(0.15, ext.circle.r - inset); const n = 32; const pts: Pt[] = [];

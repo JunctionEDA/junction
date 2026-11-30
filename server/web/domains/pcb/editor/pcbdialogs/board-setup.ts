@@ -27,6 +27,7 @@ import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, proje
 import { saveBoardSetup } from "./board-setup-save";
 import { BS } from "./canvas";
 import { put, box, checkField, currentUnits, focusError, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, infoBar, lenField, listDialog, messageBox, note, numField, openDialog, selectField, spinField, textEntryBox, unitLabel, unitName, fmtLen, fmtLenU, parseLen, swatch, type CellValue, type Field, type TreeGroup, treeBook } from "./ui";
+import { stackupCavitiesBox } from "./embedded";
 import { colorPicker, fromHex, toHex, type RGBA } from "./color-picker";
 import { drillChartPage, viaStacksPage, zonesPage, tuningPatternsPage, tuningProfilesPage, componentClassesPage, embeddedFilesPage, IMPORT_OPTIONS, type BoardEmbeddedEdit, type PageError, type SetupCtx } from "./board-setup-pages";
 import { textFaces } from "../../fonts-used";
@@ -448,7 +449,7 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         h("label", null, "Manufacturer"), vendor.el, h("label", null, "Board type"), type.el), builds),
       h("div", { class: "pd-row" }, h("label", null, "Copper layers:"), count.el, impedance.el, h("span", { style: "flex:1" }), addBtn, removeBtn), host,
       h("div", { class: "pd-row" }, h("label", null, "Board thickness from stackup:"), total, h("span", { style: "flex:1" }), h("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
-      roBoard ? null : note(BOARD_NOTE));
+      stackupCavitiesBox(), roBoard ? null : note(BOARD_NOTE));
     validate("Physical Stackup", () => {
       // transferDataFromUIToStackup's checks, in its order, one message per kind
       if (stack) {

@@ -412,6 +412,18 @@ function inlineSymbol(e: Edit): { libId: string; node: any } {
   return { libId, node };
 }
 
+/** One cavity of an add_cavity edit (or of set_stackup's cavities): its rule area, and the line the card shows. */
+function cavityEdits(doc: any, e: Edit, EM: any, what = "add_cavity"): { change: any; text: string }[] {
+  const floor = text(e.floor, `${what}: floor`), ceiling = text(e.ceiling, `${what}: ceiling`);
+  const spec = { floor, ceiling, open: e.open === undefined ? floor !== ceiling && (ceiling === "F.Cu" || ceiling === "B.Cu") : !!e.open };
+  const bad = EM.cavitySpecProblem(doc, spec); if (bad) throw new ToolError(`${what}: ${bad}`);
+  let pts: number[][] = [];
+  if (Array.isArray(e.points) && e.points.length) pts = points(e);
+  else if (typeof e.ref === "string" && e.ref) { const it = one(target(doc, e), e); pts = EM.cavityAround(doc, it.id, e.margin === undefined ? 0.25 : num(e.margin, `${what}: margin`)); }
+  if (pts.length < 3) throw new ToolError(`${what}: points is the cavity's outline (three or more corners), or ref a part to cut it around`);
+  const d = EM.cavityDepth(EM.stackGeometry(doc), spec);
+  return [{ change: EM.addCavityChange(doc, pts.map((q) => [q[0], q[1]]), spec), text: `Add ${EM.cavityName(spec)}${d ? ` (${fmt(d.height)} mm of room${d.mill !== null ? `, routed ${fmt(d.mill)} mm deep` : ""})` : ""}` }];
+}
 function build(input: { title?: string; rationale?: string; edits?: Edit[] }): Proposal {
   const ed = ED(); const doc = ed?.kdoc; const open = openEntry();
   if (!doc || !open) throw new ToolError("No document is open in the editor, so there is nothing to change.");
@@ -717,6 +729,59 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const node = RF.flexAreaNode(doc, pts.map((q) => [q[0], q[1]]), area, name, stack, side);
           const c = added(doc, node); changes.push(c);
           lines.push({ kind: "add", text: `Add ${area === "flex" ? "flex region" : area === "bend" ? "bend area" : "stiffener"} "${name}"`, ids: [c.id] });
+          break;
+        }
+        case "add_cavity": {
+          // Place > Embedded Components > Draw Cavity: a rule area named "Cavity: <floor> to <ceiling>, open|closed"
+          // (pcb-tools/embedded.ts); the outline is points, or a rectangle around a part (ref) margin mm out
+          pcbOnly(e.op); const EM = PCB().embedded; if (!EM) throw new ToolError("the embedded-component tools are not loaded in this editor");
+          for (const c of cavityEdits(doc, e, EM)) { changes.push(c.change); lines.push({ kind: "add", text: c.text, ids: [c.change.id] }); }
+          break;
+        }
+        case "embed": {
+          // Place > Embedded Components > Place on Inner Layer: the parts' pads onto an inner copper layer, and (unless
+          // cavity: false) a cavity cut around each, open to the side the part faces unless open: false
+          pcbOnly(e.op); const EM = PCB().embedded; if (!EM) throw new ToolError("the embedded-component tools are not loaded in this editor");
+          const layer = text(e.layer, "layer"); const refs: string[] = Array.isArray(e.refs) ? e.refs.map(String) : e.ref ? [String(e.ref)] : [];
+          if (!refs.length) throw new ToolError("refs is the parts to embed");
+          const cu = ["F.Cu", ...(doc.copper as string[]).filter((l: string) => /^In\d+\.Cu$/.test(l)).sort((a: string, b: string) => parseInt(a.slice(2), 10) - parseInt(b.slice(2), 10)), "B.Cu"];
+          for (const ref of refs) {
+            const it = one(target(doc, { op: e.op, ref }), e); if (it.kind !== "footprint") throw new ToolError(`${ref} is not a footprint`);
+            touch(it, e.op);
+            let c: any; try { c = EM.embedChange(doc, it.id, layer); } catch (err) { throw new ToolError(`${ref}: ${(err as Error).message}`); }
+            changes.push(c); lines.push({ kind: "modify", text: `${ref}: onto ${layer} (embedded)`, ids: [it.id] });
+            if (e.cavity !== false) {
+              const up = it.layer !== "B.Cu", open = e.open !== false, i0 = cu.indexOf(layer);
+              const spec = { floor: layer, ceiling: open ? (up ? "F.Cu" : "B.Cu") : (up ? cu[i0 - 1] : cu[i0 + 1]), open };
+              const pts = EM.cavityAround(doc, it.id, e.margin === undefined ? 0.25 : num(e.margin, "margin"));
+              let cc: any; try { cc = EM.addCavityChange(doc, pts, spec); } catch (err) { throw new ToolError(`${ref}: ${(err as Error).message}`); }
+              const d = EM.cavityDepth(EM.stackGeometry(doc), spec);
+              changes.push(cc); lines.push({ kind: "add", text: `${EM.cavityName(spec)} around ${ref}${d ? ` (${fmt(d.height)} mm of room)` : ""}`, ids: [cc.id] });
+            }
+          }
+          break;
+        }
+        case "unembed": {
+          // Place > Embedded Components > Return to Surface
+          pcbOnly(e.op); const EM = PCB().embedded; if (!EM) throw new ToolError("the embedded-component tools are not loaded in this editor");
+          const refs: string[] = Array.isArray(e.refs) ? e.refs.map(String) : e.ref ? [String(e.ref)] : [];
+          if (!refs.length) throw new ToolError("refs is the embedded parts to put back on the surface");
+          for (const ref of refs) {
+            const it = one(target(doc, { op: e.op, ref }), e); touch(it, e.op);
+            let c: any; try { c = EM.unembedChange(doc, it.id); } catch (err) { throw new ToolError(`${ref}: ${(err as Error).message}`); }
+            changes.push(c); lines.push({ kind: "modify", text: `${ref}: back on the ${it.layer === "B.Cu" ? "bottom" : "top"} surface`, ids: [it.id] });
+          }
+          break;
+        }
+        case "set_embedded": {
+          // Embedded Components Setup's checks, written to the project file (junction.embedded) when accepted
+          pcbOnly(e.op); const EM = PCB().embedded; if (!EM) throw new ToolError("the embedded-component tools are not loaded in this editor");
+          const was = EM.embeddedSettings(ed.proSettings || null), j = EM.embeddedJson(was); const said: string[] = [];
+          for (const key of ["wall_clearance", "copper_clearance", "height_margin", "depth_tolerance"]) if (e[key] !== undefined) { const v = num(e[key], key); if (v < 0) throw new ToolError(`${key} is 0 or more mm`); j[key] = v; said.push(`${key.replace(/_/g, " ")} ${fmt(v)} mm`); }
+          if (!said.length) throw new ToolError("give wall_clearance, copper_clearance, height_margin or depth_tolerance in mm");
+          const r = rules = rules || {}; const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+          list.push({ path: ["junction", "embedded"], value: j }); r.pro_edits = JSON.stringify(list);
+          lines.push({ kind: "modify", text: `Embedded component checks: ${said.join(", ")}`, ids: [] });
           break;
         }
         case "add_item": {
@@ -1191,6 +1256,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           c.was = { setup: oldSetup ? BS.sectionText(oldSetup) : "", general: oldGen ? BS.sectionText(oldGen) : "" };
           changes.push(c);
           lines.push({ kind: "modify", text: `Physical stackup: ${cu.length} copper layers, ${nd} dielectric${nd === 1 ? "" : "s"}, ${fmt(thick)} mm thick${finish !== "None" ? ", " + finish : ""}${e.title ? ` (${String(e.title).slice(0, 80)})` : ""}`, ids: [] });
+          if (Array.isArray(e.cavities) && e.cavities.length) {
+            // cavities cut into this stackup, in the same change (their depths follow from the layers above)
+            const EM = PCB().embedded; if (!EM) throw new ToolError("the embedded-component tools are not loaded in this editor");
+            for (const [n, cv] of (e.cavities as any[]).entries()) for (const c of cavityEdits(doc, Object.assign({ op: "add_cavity" }, cv), EM, `cavities[${n}]`)) { changes.push(c.change); lines.push({ kind: "add", text: c.text, ids: [c.change.id] }); }
+          }
           break;
         }
         case "set_page": {

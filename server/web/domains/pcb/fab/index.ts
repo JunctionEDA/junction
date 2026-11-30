@@ -28,6 +28,7 @@ import { type BomLine, type BomOptions, type Placement, type PlacementOptions, b
 import { PlotLog, type PlotOptions, centrePoints, plotFile, renderCacheFor } from "./plot";
 import { type FabPreset, PRESETS, presetById, jlcPlacement } from "./presets";
 import { primPolys } from "./poly";
+import { type EmbeddedOut, embeddedNotes, embeddedOut } from "./cavities";
 import { type Prim, type Pt } from "./prims";
 import { outlineText } from "./outline-font";
 import { loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex } from "./freetype";
@@ -115,6 +116,8 @@ export interface FabContext {
   variant?: string;
   /** A rigid-flex board's regions, bends and stiffeners (pcb-tools rigidFlexModel); null or absent for a rigid board. */
   rigidFlex?: RigidFlexOut | null;
+  /** Cavities and embedded parts (pcb-tools embeddedModel, with heights); read from the board when absent. */
+  embedded?: EmbeddedOut | null;
 }
 export interface OutFile { name: string; text: string; layer?: string }
 
@@ -252,6 +255,35 @@ export async function buildPackage(ctx: FabContext, o: PackageOptions = {}): Pro
       else warnings.push(...x.errors);
     } catch (e) { warnings.push(`The IPC-2581 file could not be written: ${(e as Error).message}`); }
     warnings.push(`Rigid-flex board: order it as rigid-flex and send ${name}-IPC2581.xml and ${name}-RigidFlex.txt with the Gerbers (${rf.zones.length} flex region${rf.zones.length === 1 ? "" : "s"}, ${rf.bends.length} bend${rf.bends.length === 1 ? "" : "s"}).`);
+  }
+  // cavities and embedded parts: an outline drawing of every cavity, one depth-routing Gerber per side and depth for
+  // the open ones, the notes, and the embedded parts' placement for the fabricator (they are not in the assembly files)
+  let emb: EmbeddedOut | null = null; try { emb = ctx.embedded !== undefined ? ctx.embedded : embeddedOut(ctx.doc as never); } catch { emb = null; }
+  if (emb && (emb.cavities.length || emb.parts.length)) {
+    const date = isoDate(ctx.date || new Date()), common = { x2: preset.x2, origin: (useAux ? m.settings.auxOrigin : [0, 0]) as Pt, software: `KiCad,Pcbnew,${kicadVersion(ctx.doc)}`, date, project: { name, guid: projectGuid(name + ".kicad_pcb"), rev: revisionOf(ctx) }, sameCoordinates: sameCoordinatesKey(useAux, m.settings.auxOrigin) };
+    if (emb.cavities.length) {
+      const prims: Prim[] = [];
+      for (const c of emb.cavities) for (let i = 0; i < c.poly.length; i++) { const a = c.poly[i], b = c.poly[(i + 1) % c.poly.length]; prims.push({ k: "seg", x1: a[0], y1: a[1], x2: b[0], y2: b[1], w: 0.1 }); }
+      files.push({ name: `${name}-Cavities.gbr`, data: writeGerber(prims, { fileFunction: "Other,Cavity outlines", polarity: "Positive" }, common), kind: "gerber", note: `${emb.cavities.length} cavit${emb.cavities.length === 1 ? "y" : "ies"}` });
+      const groups = new Map<string, { side: "top" | "bottom"; mill: number; polys: Pt[][] }>();
+      for (const c of emb.cavities) {
+        if (!c.spec.open || !c.depth || c.depth.mill === null || c.poly.length < 3) continue;
+        const key = `${c.depth.side}:${c.depth.mill.toFixed(3)}`, g = groups.get(key) || { side: c.depth.side, mill: c.depth.mill, polys: [] }; g.polys.push(c.poly); groups.set(key, g);
+      }
+      for (const g of groups.values()) {
+        const depth = String(Math.round(g.mill * 1000) / 1000);
+        files.push({ name: `${name}-Depthrout-${g.side === "top" ? "Top" : "Bot"}-${depth}mm.gbr`, data: writeGerber(g.polys.map((pts) => ({ k: "region", pts } as Prim)), { fileFunction: `Depthrout,${g.side === "top" ? "Top" : "Bot"}`, polarity: "Positive" }, common),
+          kind: "gerber", note: `Depth-controlled routing from the ${g.side} side, ${depth} mm deep (to the floor copper)` });
+      }
+      files.push({ name: `${name}-Cavities.txt`, data: embeddedNotes(emb).join("\n") + "\n", kind: "gerber", note: "Cavity layers, depths and embedded parts, for the order form" });
+    }
+    if (emb.parts.length) {
+      const rowsE = placements(m, { side: "both", smdOnly: false, excludeThroughHole: false, excludeDnp: o.excludeDnp ?? preset.excludeDnp, useAuxOrigin: useAux, negateBottomX: false, embedded: "only" });
+      const layerOf = new Map(emb.parts.map((p) => [p.ref, p.layer] as [string, string]));
+      const csv = ["Ref,Val,Package,PosX,PosY,Rot,Layer,Facing"].concat(rowsE.map((r) => [r.ref, r.value, r.pkg].map((v) => `"${String(v).replace(/"/g, '""')}"`).concat([r.x.toFixed(6), r.y.toFixed(6), r.rot.toFixed(6), layerOf.get(r.ref) || "", r.side === "bottom" ? "down" : "up"]).join(",")));
+      files.push({ name: `${name}-Embedded-pos.csv`, data: csv.join("\n") + "\n", kind: "placement", note: `${rowsE.length} embedded part${rowsE.length === 1 ? "" : "s"}, placed by the fabricator` });
+    }
+    warnings.push(`Embedded components: order the board with cavities and send ${name}-Cavities.txt${emb.parts.length ? ` and ${name}-Embedded-pos.csv` : ""} with the Gerbers (${emb.cavities.length} cavit${emb.cavities.length === 1 ? "y" : "ies"}, ${emb.parts.length} embedded part${emb.parts.length === 1 ? "" : "s"}, left out of the assembly files).`);
   }
   const excludeDnp = o.excludeDnp ?? preset.excludeDnp;
   const rows = placements(m, { side: "both", smdOnly: false, excludeThroughHole: false, excludeDnp, useAuxOrigin: useAux, negateBottomX: false });
@@ -415,7 +447,7 @@ export function drawingBoard(ctx: FabContext) {
   for (const v of m.vias) if (v.drill > 0) bin(v.y);
   for (const fp of m.footprints) for (const p of fp.pads) if (p.drill && p.drill.w > 0) bin(p.y);
   let sectionAt: number | null = null, best = 0; for (const [k, n] of bins) if (n > best) { best = n; sectionAt = k / 4; }
-  return { box: f.box, top: f.top, bottom: f.bottom, drillGroups: groups, stackRows: stack, bomLines: drawingBomLines(m, "all").length, bomTop: drawingBomLines(m, "top").length, bomBottom: drawingBomLines(m, "bottom").length, sectionAt, facts: f };
+  return { box: f.box, top: f.top, bottom: f.bottom, drillGroups: groups, stackRows: stack, bomLines: drawingBomLines(m, "all").length, cavities: (() => { try { const e = embeddedOut(ctx.doc as never); return e ? e.cavities.length : 0; } catch { return 0; } })(), bomTop: drawingBomLines(m, "top").length, bomBottom: drawingBomLines(m, "bottom").length, sectionAt, facts: f };
 }
 /** The points of the board a drawing's dimension can be tied to. */
 export function drawingAnchors(ctx: FabContext) { return drawingAnchorsOf(modelOf(ctx)); }

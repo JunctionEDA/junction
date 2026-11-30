@@ -152,6 +152,7 @@ import * as mcadIdxApi from "./mcad-idx";
 import * as pinSwapApi from "./pin-swap";
 import * as rigidFlexApi from "./rigid-flex";
 import * as hdiApi from "./hdi";
+import * as embeddedApi from "./embedded";
 import { DRCET, DRC_RUN_TEXT, fixDrcEntry, inspectDrcAction, violatingRuleName, applyExclusions, exclusionKey, exclusionOf, legacyExclusion, projectExclusions, readExclusion, withExclusion, withoutExclusions, resolveStaleExclusions, markerTypeOf } from "./drc-exclusions";
 import { starvedThermalMarkers, isolatedCopperMarkers, padZoneConnection, thermalGap, padOutline } from "./drc-zones";
 import { silkClearanceMarkers, silkEdgeMarkers, silkToMaskMarkers, maskBridgeMarkers, silkMaskMarkers, boardElements, maskSetup, primShapes, geomShapes, elementGap } from "./drc-silk";
@@ -825,7 +826,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
   constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper, smartGuides, smartMove,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
-  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, keepoutShapes: keepoutShapesApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi,
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, keepoutShapes: keepoutShapesApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi, embedded: { ...embeddedApi, beginCavity(node: SNode) { S.flexNext = node; } },
   groupProps, groupAddMember, groupPropsChanges,
   // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
   constraintManager: Object.assign({}, constraintManager, { tuneGroup }),

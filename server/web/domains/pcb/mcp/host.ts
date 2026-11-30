@@ -1075,8 +1075,8 @@ function drawingDeps(req: Request): DrawingDeps {
   return {
     conn: () => conn, site: req.args && req.args.__site ? String(req.args.__site) : conn.base,
     boardContext: () => withDocument(req, "board", async (sess, doc) => {
-      let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = W.PcbTools.rigidFlex ? W.PcbTools.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
-      return { doc, setup: sess.file, projectName: p.name, rigidFlex };
+      let rigidFlex: unknown = null, embedded: unknown = undefined; try { const pro = await projectFile(p); rigidFlex = W.PcbTools.rigidFlex ? W.PcbTools.rigidFlex.rigidFlexModel(doc, pro) : null; embedded = W.PcbTools.embedded ? W.PcbTools.embedded.embeddedModel(doc, pro) : undefined; } catch { rigidFlex = null; }
+      return { doc, setup: sess.file, projectName: p.name, rigidFlex, embedded };
     }),
     store: async (name, data) => {
       const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data });
@@ -1119,8 +1119,8 @@ async function exportFab(req: Request): Promise<Reply> {
     const preset = ["jlcpcb", "pcbway", "kicad"].includes(a.preset) ? a.preset : "jlcpcb";
     const checks: any = await design.runChecks({}); const P = W.PcbTools;
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
-    let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
-    let ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex };
+    let rigidFlex: unknown = null, embedded: unknown = undefined; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; embedded = P.embedded ? P.embedded.embeddedModel(doc, pro) : undefined; } catch { rigidFlex = null; }
+    let ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex, embedded };
     // panel: the package is made of the panel (Panelize, pcb-tools/panelize.ts) instead of the single board
     let panel: any = null;
     if (a.panel !== undefined && a.panel !== false) {

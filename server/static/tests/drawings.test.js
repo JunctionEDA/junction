@@ -161,7 +161,7 @@ test("drawings tool: list, create, get, add, update, remove, dry run, render, ex
   const { deps } = memoryDeps(project);
   const call = async (args, o) => (await M.drawingsTool({ args, canWrite: true, project }, deps, o));
   const list = (await call({ action: "list" })).result;
-  assert.equal(list.drawings.length, 0); assert.ok(list.templates.some((t) => t.id === "fabrication")); assert.equal(list.object_types.length, 9);
+  assert.equal(list.drawings.length, 0); assert.ok(list.templates.some((t) => t.id === "fabrication")); assert.equal(list.object_types.length, 10);
   await assert.rejects(call({ action: "get" }), /no drawing yet/);
   const made = (await call({ action: "create", template: "fabrication", name: "Fab" })).result;
   assert.equal(made.created, "drawings/Fab.jdrw");

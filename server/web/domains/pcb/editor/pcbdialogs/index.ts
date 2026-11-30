@@ -54,6 +54,7 @@ import { openBodyClearance } from "./body-clearance";
 import { importIdx, openMcadExchange } from "./mcad-exchange";
 import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
 import { openHdiSetup } from "./hdi";
+import { drawCavity, openEmbeddedSetup, placeOnInnerLayer, returnToSurface } from "./embedded";
 import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
 import { repairBoard } from "./repair";
 import { groupPropertiesDialog } from "./group-props";
@@ -140,6 +141,10 @@ export function installPcbDialogs(): void {
   action("drawFlexRegion", "Draw Flex Region", "", (ctx) => { void drawFlexArea(ctx, "flex"); });
   action("drawBendArea", "Draw Bend Area", "", (ctx) => { void drawFlexArea(ctx, "bend"); });
   action("drawStiffener", "Draw Stiffener", "", (ctx) => { void drawFlexArea(ctx, "stiffener"); });
+  action("embeddedSetup", "Embedded Components Setup...", "", (ctx) => { void openEmbeddedSetup(ctx); });   // cavities, embedded parts and their checks (embedded.ts)
+  action("drawCavity", "Draw Cavity", "", drawCavity);
+  action("placeOnInnerLayer", "Place on Inner Layer...", "", placeOnInnerLayer);
+  action("returnToSurface", "Return to Surface", "", returnToSurface);
   action("retraceSelected", "Retrace...", "", openRetrace);   // fit routed copper to the current width and pair gap rules (retrace.ts)
   action("boardInsightHud", "Board Insight HUD", "", () => { toggleBoardInsightHud(); });   // what is under the cursor, beside it (hud.ts)
   installBoardInsightHud();

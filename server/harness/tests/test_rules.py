@@ -228,6 +228,31 @@ class Rules(unittest.TestCase):
                 out += [m for m in v if isinstance(m, dict)]
         return out
 
+    def test_an_embedded_resistor_sits_in_a_cavity_on_an_inner_layer_with_its_checks(self):
+        sch = self.project.schematic()
+        sch.place("Device:R", ref="R1", at=(101.6, 76.2), footprint=R)
+        sch.net("A", "R1.1")
+        sch.net("B", "R1.2")
+        sch.flush()
+        board = self.project.board()
+        board.sync()
+        board.outline(100, 100, 130, 120)
+        board.layers(4)
+        board.place("R1", (110, 110), 0)
+        board.embed("R1", layer="In1.Cu")                       # a cavity open to the top is cut around it
+        info = board.info()
+        self.assertEqual([(p["ref"], p["layer"], p["faces"]) for p in info["embedded_parts"]], [("R1", "In1.Cu", "top")])
+        cav = info["cavities"][0]
+        self.assertEqual((cav["floor"], cav["ceiling"], cav["open"], cav["parts"]), ("In1.Cu", "F.Cu", True, ["R1"]))
+        self.assertGreater(cav["routed_depth_mm"], 0)
+        board.via("A", (110.6, 110.4))                          # a through via inside the cavity
+        codes = {m.get("code") or m.get("type") for m in self._markers(board)}
+        self.assertIn("cavity_via", codes)
+        board.unembed("R1")
+        self.assertNotIn("embedded_parts", board.info())
+        with self.assertRaises(kh.HarnessError):
+            board.cavity("F.Cu", "In1.Cu", box=(101, 101, 105, 105))   # the floor of a cavity is an inner layer
+
     def test_bypass_capacitors_sit_by_their_supply_pin_and_off_the_way_of_the_signal_pins(self):
         sch = self.project.schematic()
         H = "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"

@@ -59,7 +59,7 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "hdiSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector", "printedElectronics", "databaseLibraries", "projectSecrets", "plmWebhooks", "arInspect"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "hdiSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "embeddedSetup", "drawCavity", "placeOnInnerLayer", "returnToSurface", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector", "printedElectronics", "databaseLibraries", "projectSecrets", "plmWebhooks", "arInspect"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
@@ -119,6 +119,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "flipBoard", "toggleMinimap", "toggleOpenTabs", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding"]],
     ["&Place", ["placeFootprint", "drawVia", "placeViaStack", "makeViaStack", "module:hdiSetup", "drawZone", "drawCopperThievingZone", "drawRuleArea",
       ["Rigid-Flex", ["module:rigidFlexSetup", "-", "module:drawFlexRegion", "module:drawBendArea", "module:drawStiffener"]],
+      ["Embedded Components", ["module:embeddedSetup", "-", "module:drawCavity", "module:placeOnInnerLayer", "module:returnToSurface"]],
       ["Draw Microwave Shapes", ["microwaveCreateLine", "microwaveCreateGap", "microwaveCreateStub", "microwaveCreateStubArc", "microwaveCreateFunctionShape"]],
       "-", "drawLine", "drawArc", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawPolygon", "drawBezier", "placeReferenceImage", "placeText", "drawTextBox", "drawTable", "placePoint", "placeBarcode", "-",
       ["Draw Dimensions", ["drawOrthogonalDimension", "drawAlignedDimension", "drawCenterDimension", "drawRadialDimension", "drawLeader"]],

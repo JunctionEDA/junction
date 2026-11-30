@@ -2379,7 +2379,8 @@ class Board(_Doc):
                 "nets": r.get("nets"), "unrouted_connections": r.get("unrouted_connections"), "ratsnest_mm": lay.get("ratsnest_mm"), "vias": lay.get("vias"),
                 "ground_vias": lay.get("ground_vias"), "signal_and_supply_vias": lay.get("other_vias"),
                 "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width"),
-                **({"rigid_flex": r["rigid_flex"]} if r.get("rigid_flex") else {})}
+                **({"rigid_flex": r["rigid_flex"]} if r.get("rigid_flex") else {}),
+                **{k: r[k] for k in ("cavities", "embedded_parts", "embedded_checks") if r.get(k)}}
 
     def models(self) -> dict:
         """Which parts show as their real 3D model: {"parts", "from_kicad_library", "from_vendor", "replaced": [{"ref", "footprint",
@@ -2595,6 +2596,53 @@ class Board(_Doc):
     def stiffener(self, box, material: str = "FR4", thickness: float = 0.2, side: str = "bottom") -> None:
         """A stiffener bonded to a flex region (under its connector or parts): material, thickness in mm, and the side."""
         self._edit({"op": "add_flex_area", "area": "stiffener", "points": _poly(box), "material": material, "thickness": thickness, "side": "top" if side == "top" else "bottom"})
+        self.flush()
+
+    def cavity(self, floor: str, ceiling: str = "F.Cu", box=None, ref: str | None = None, open: bool | None = None, margin: float = 0.25) -> None:
+        """Cut a cavity for embedded parts (Place > Embedded Components > Draw Cavity): the dielectric between copper
+        layers floor (inner, where the parts are soldered) and ceiling is removed inside box ([x0, y0, x1, y1] or a
+        polygon), or a rectangle margin mm round part ref.  open (default: True when the ceiling is F.Cu or B.Cu) mills
+        it open to that surface; False leaves it buried under the ceiling copper.  Its depth comes from the stackup:
+        board.info()["cavities"] reads room_mm and routed_depth_mm back."""
+        e: dict = {"op": "add_cavity", "floor": floor, "ceiling": ceiling, "margin": margin}
+        if box is not None:
+            e["points"] = _poly(box)
+        elif ref:
+            e["ref"] = ref
+        else:
+            raise HarnessError("cavity: give box (the outline) or ref (a part to cut it round)")
+        if open is not None:
+            e["open"] = bool(open)
+        self.flush()
+        self._edit(e)
+        self.flush()
+
+    def embed(self, refs, layer: str = "In1.Cu", cavity: bool = True, open: bool = True, margin: float = 0.25) -> None:
+        """Place surface-mount parts on an inner copper layer, inside the board (Place > Embedded Components > Place on
+        Inner Layer).  Their pads move to layer (no paste or mask: the fabricator places them before lamination) and
+        each keeps its side, which is the way it faces (front: up).  With cavity (the default) a cavity is cut round
+        each, open to the side it faces unless open=False (then buried under the next copper layer).  Route to the pads
+        on that layer; check() adds the cavity checks (too tall, wrong facing, too close to the wall, vias through it)."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        self.flush()                                    # a move of the same part queued before goes first
+        self._edit({"op": "embed", "refs": refs, "layer": layer, "cavity": bool(cavity), "open": bool(open), "margin": margin})
+        self.flush()
+
+    def unembed(self, refs) -> None:
+        """Embedded parts back on their outer layer exactly as they were (Return to Surface).  Their cavities stay."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        self.flush()
+        self._edit({"op": "unembed", "refs": refs})
+        self.flush()
+
+    def embedded_checks(self, wall_clearance: float | None = None, copper_clearance: float | None = None, height_margin: float | None = None, depth_tolerance: float | None = None) -> None:
+        """The embedded-component checks in mm (Embedded Components Setup): pad to cavity wall, copper to cavity wall,
+        room a closed cavity keeps over its parts, and the routed depth tolerance printed in the fab notes."""
+        e = {"op": "set_embedded"}
+        for k, v in (("wall_clearance", wall_clearance), ("copper_clearance", copper_clearance), ("height_margin", height_margin), ("depth_tolerance", depth_tolerance)):
+            if v is not None:
+                e[k] = v
+        self._edit(e)
         self.flush()
 
     def _fresh_checks(self) -> dict:

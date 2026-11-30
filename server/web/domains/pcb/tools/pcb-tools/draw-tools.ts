@@ -317,7 +317,7 @@ export function finishPoly(ctx: PcbCtx) {
     if (poly) poly.splice(1, poly.length - 1, pts); else node.push(["polygon", pts]);
     if (S.flexTemplate && d.shape === "rulearea") { const u = K.kid(node, "uuid"); if (u) u[1] = K.newUuid(); }   // the next area drawn with the same template is another item
     const c = addedChange(ctx.doc, node, netOf(node));
-    ctx.commit([c], S.flexTemplate && d.shape === "rulearea" ? "Draw Rigid-Flex Area" : "Draw Zone"); applySelection(ctx, [c.id]); return;   // commitZone: "Draw Zone", ACTIONS::selectItem
+    ctx.commit([c], S.flexTemplate && d.shape === "rulearea" ? (/^Cavity:/.test(K.str((K.kid(node, "name") || [])[1])) ? "Draw Cavity" : "Draw Rigid-Flex Area") : "Draw Zone"); applySelection(ctx, [c.id]); return;   // commitZone: "Draw Zone", ACTIONS::selectItem
   }
   if (d.pts.length < 3) return;
   if (d.shape === "viastitch") { createViaStitch(ctx, d.pts); return; }

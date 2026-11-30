@@ -53,13 +53,14 @@ export const VIEW_PRESETS: { id: ViewPreset; title: string; note: string }[] = [
   { id: "custom", title: "Custom layers", note: "the layers listed in `layers`" },
 ];
 
-export type ObjectType = "board_view" | "detail_view" | "section_view" | "drill_table" | "layer_stack" | "bom_table" | "notes" | "text" | "dimension";
+export type ObjectType = "board_view" | "detail_view" | "section_view" | "drill_table" | "layer_stack" | "cavity_table" | "bom_table" | "notes" | "text" | "dimension";
 export const OBJECT_TYPES: { type: ObjectType; title: string; note: string }[] = [
   { type: "board_view", title: "Board View", note: "the board from the top or bottom, at a round scale" },
   { type: "detail_view", title: "Detail View", note: "an area of a board view, enlarged, with a callout on the view" },
   { type: "section_view", title: "Section View", note: "a cut through the board along a line of a board view: the layers, holes and vias" },
   { type: "drill_table", title: "Drill Table", note: "every drill group with its symbol, size, plating, layer span and count" },
   { type: "layer_stack", title: "Layer Stack Legend", note: "the board's stackup: layers, materials, thicknesses, with a drawing of the stack" },
+  { type: "cavity_table", title: "Cavity Table", note: "the board's cavities: floor and ceiling layers, open or closed, routed depth, room and the embedded parts in each" },
   { type: "bom_table", title: "Bill of Materials", note: "the parts on the board, grouped by value and footprint" },
   { type: "notes", title: "Notes", note: "numbered notes; ${BOARD_THICKNESS}, ${COPPER_LAYERS}, ${FINISH}, ${BOARD_WIDTH}, ${BOARD_HEIGHT} … are filled in from the board" },
   { type: "text", title: "Text", note: "a line of text" },
@@ -79,6 +80,7 @@ export const BOM_COLUMN_TITLES: Record<string, string> = { item: "#", qty: "Qty"
 export const STACK_COLUMNS = ["layer", "type", "material", "thickness", "epsilon_r", "loss_tangent", "color"] as const;
 export const STACK_COLUMN_TITLES: Record<string, string> = { layer: "Layer", type: "Type", material: "Material", thickness: "Thickness", epsilon_r: "εr", loss_tangent: "Loss tan", color: "Colour" };
 export const DRILL_COLUMNS = ["symbol", "size", "plated", "span", "count", "slots"] as const;
+export const CAVITY_COLUMN_TITLES: Record<string, string> = { cavity: "Cavity", layers: "Floor to ceiling", opens: "Opens", depth: "Routed depth", room: "Room", dielectric: "Dielectric", area: "Area", parts: "Parts" };
 export const DRILL_COLUMN_TITLES: Record<string, string> = { symbol: "Symbol", size: "Diameter", plated: "Plated", span: "Layers", count: "Count", slots: "Slots" };
 
 /** The text variables a note may use, and what each is. */
@@ -147,6 +149,7 @@ export function defaultsFor(type: ObjectType): JsonObject {
     case "section_view": return { axis: "x", scale: 4, exaggerate: 1 };
     case "drill_table": return { units: "mm", symbols: true };
     case "layer_stack": return { graphic: true, columns: ["layer", "type", "material", "thickness", "epsilon_r"] };
+    case "cavity_table": return { columns: ["cavity", "layers", "opens", "depth", "room", "parts"] };
     case "bom_table": return { side: "all", columns: ["item", "qty", "refs", "value", "footprint"], maxRows: 0 };
     case "notes": return { title: "NOTES", w: 120, numbered: true, lines: [] };
     case "text": return { text: "Text", size: 3.5, bold: false };
@@ -220,6 +223,8 @@ export interface TemplateBoard {
   top: number; bottom: number;
   /** drill groups and stackup rows: how tall their tables will be */
   drillGroups: number; stackRows: number; bomLines: number;
+  /** cavities (embedded components): a cavity table goes on the fabrication sheet when there are any */
+  cavities?: number;
   /** BOM lines of each side (a parts list longer than a sheet goes on over more sheets) */
   bomTop?: number; bomBottom?: number;
   /** where a section through the most holes would cut (board y, mm) */
@@ -292,6 +297,7 @@ export function newDrawing(template: Template, board: TemplateBoard, o: { title?
     ty += TABLE_ROW * (3 + board.drillGroups) + 6;
     obj("layer_stack", { sheet: s.id, name: "Layer Stack", x: tx, y: ty, w: colW, columns: colW < 110 ? ["layer", "type", "thickness"] : ["layer", "type", "material", "thickness", "epsilon_r"] });
     ty += TABLE_ROW * (3 + (board.stackRows || 9)) + 6;
+    if (board.cavities) { obj("cavity_table", { sheet: s.id, name: "Cavity Table", x: tx, y: ty, w: colW }); ty += TABLE_ROW * (2 + board.cavities) + 6; }
     obj("notes", { sheet: s.id, name: "Fabrication Notes", x: tx, y: ty, w: colW, title: "FABRICATION NOTES", lines: FAB_NOTES, size: paper === "A4" ? 2 : 2.3 });
     const at = typeof board.sectionAt === "number" ? board.sectionAt : cy0;
     obj("section_view", { of: v.id, name: "Section A-A", at, axis: "x", x: M, y: H - M - secH + 4, scale: fitScale(bw, 4, areaW - 40, 60), exaggerate: 4, letter: "A" });

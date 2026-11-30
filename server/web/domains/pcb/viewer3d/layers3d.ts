@@ -32,6 +32,7 @@ import { arcSegmentCount, circlePoints, rot, type Prim, type Pt } from "../fab/p
 import { boardStackup, extraDrill, postMachining } from "../canvas/drill-model";
 import { stackupLayerDistance } from "../canvas/geom-pcb";
 import { boardShape } from "./outline";
+import { cavityAreas, cavityProblem, removedLayers } from "../fab/cavities";
 
 // ---------------------------------------------------------------- settings
 
@@ -501,7 +502,23 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
   // ---- the board body: m_boardWithHoles, −T/2 … T/2 (renderBoardBody's ApplyScalePosition)
   let withHoles = subtract(subtract(board, TH_ODP), NPTH_ODP);
   for (const p of [CB_F, CB_B, CS_F, CS_B, BD_F, BD_B]) if (p.length) withHoles = subtract(withHoles, p);
-  push("board", "body", withHoles, { top: stack.body / 2, bot: -stack.body / 2 }, "all");
+  // cavities (fab/cavities.ts): the body is cut into slabs at each cavity's floor and ceiling, each slab less the
+  // cavities that span it, so a pocket shows where embedded parts sit (Junction's; KiCad has no cavities)
+  const cavs = cavities3D(doc, stack, copper);
+  if (!cavs.length) push("board", "body", withHoles, { top: stack.body / 2, bot: -stack.body / 2 }, "all");
+  else {
+    const T2 = stack.body / 2, zs = Array.from(new Set([T2, -T2, ...cavs.flatMap((c) => [c.lo, c.hi])])).filter((z) => z >= -T2 - 1e-9 && z <= T2 + 1e-9).sort((a, b) => a - b);
+    for (let i = 0; i + 1 < zs.length; i++) {
+      const lo = zs[i], hi = zs[i + 1], mid = (lo + hi) / 2; if (hi - lo < 1e-7) continue;
+      const cut = cavs.filter((c) => c.lo < mid && c.hi > mid).map((c) => solid(c.poly, true));
+      push("board", "body", cut.length ? subtract(withHoles, union(cut)) : withHoles, { top: hi, bot: lo }, "all");
+    }
+  }
+  const cavityCut = (layer: string): Polys => {
+    const cu = /\.Cu$/.test(layer), front = isFrontLayer(layer);
+    const hit = cavs.filter((c) => (cu ? c.removed.includes(layer) : c.open && (c.side === "top") === front && /^[FB]\.(Mask|SilkS|Paste|Adhes)$/.test(layer)));
+    return hit.length ? union(hit.map((c) => solid(c.poly, true))) : [];
+  };
 
   // ---- the layers (bgWorker's loop over the layer map, then the masks of renderSolderMaskLayer)
   const polysOf = new Map<string, Polys>();
@@ -514,6 +531,7 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
     let faces = intersect(raw, board);
     faces = subtract(faces, isFrontLayer(layer) ? FRONT_OD : BACK_OD);
     const lh = union(layerHoles.get(layer) || []); if (lh.length) faces = subtract(faces, lh);
+    const cc = cavityCut(layer); if (cc.length) faces = subtract(faces, cc);
     let plated: Polys = [];
     if (opts.differentiatePlatedCopper && (layer === first || layer === last)) {
       // TRIM PLATED COPPER TO SOLDERMASK, then subtract it from the unplated copper
@@ -547,7 +565,8 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
       // renderSolderMaskLayer: the board, less the openings and the through holes, nonCopper thick from the face
       const front = layer === "F.Mask";
       const zPos = front ? stack.z.get("F.Mask")!.bot : stack.z.get("B.Mask")!.top;
-      const faces = subtract(subtract(board, raw), front ? FRONT_OD : BACK_OD);
+      let faces = subtract(subtract(board, raw), front ? FRONT_OD : BACK_OD);
+      const cm = cavityCut(layer); if (cm.length) faces = subtract(faces, cm);
       push(layer, "mask", faces, { top: zPos + stack.nonCopper, bot: zPos }, opts.copperThickness ? "all" : "outers");
       // the via covers of generateViaCovers, drawn with the mask (DrawTop / DrawBot at 4 × the non-copper thickness)
       const cover = viaCovers(m, vias, stack, front, unitsPerMm, zPos, plating);
@@ -559,6 +578,7 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
     if (isPhysical(layer) && !(silk && opts.showOffBoardSilk)) faces = intersect(faces, board);
     faces = subtract(faces, silk && opts.clipSilkOnViaAnnuli ? ANNULI : isFrontLayer(layer) ? FRONT_OD : BACK_OD);
     if (silk && opts.subtractMaskFromSilk && !opts.showOffBoardSilk) faces = subtract(faces, get(layer === "B.SilkS" ? "B.Mask" : "F.Mask"));
+    const ct = cavityCut(layer); if (ct.length) faces = subtract(faces, ct);
     const kind: LayerKind = silk ? "silk" : /\.Paste$/.test(layer) ? "paste" : /\.Adhes$/.test(layer) ? "adhesive" : "user";
     push(layer, kind, faces, layerZPos(stack, layer), opts.copperThickness ? "all" : "holes");
   }
@@ -575,6 +595,20 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
   const plugs = backfill(vias, pads, stack, copper, doc, plating);
   if (plugs.count) meshes.push({ layer: "plugs", kind: "plugs", tris: plugs, zTop: stack.body / 2, zBot: -stack.body / 2, polys: [] });
   return { stack, board, meshes, copper, bbox: bb, unitsPerMm };
+}
+
+/** The board's cavities in the 3D frame: each outline with the Z range it takes out (from the copper layers' Z, as the
+ *  viewer spaces them), the copper layers it removes, and the side it opens to. */
+export function cavities3D(doc: FabDoc, s: Stack3D, copper: string[]): { poly: Pt[]; lo: number; hi: number; open: boolean; side: "top" | "bottom"; removed: string[] }[] {
+  const out: { poly: Pt[]; lo: number; hi: number; open: boolean; side: "top" | "bottom"; removed: string[] }[] = [];
+  const T2 = s.body / 2;
+  for (const c of cavityAreas(doc as never)) {
+    if (c.poly.length < 3 || cavityProblem(copper, c.spec) || !s.z.has(c.spec.floor) || !s.z.has(c.spec.ceiling)) continue;
+    const f = layerZPos(s, c.spec.floor), g = layerZPos(s, c.spec.ceiling), up = g.bot > f.top;
+    const lo = up ? f.top : (c.spec.open ? -T2 : g.top), hi = up ? (c.spec.open ? T2 : g.bot) : f.bot;
+    if (hi - lo > 1e-6) out.push({ poly: c.poly.map((p) => [p[0], p[1]] as Pt), lo: Math.max(-T2, lo), hi: Math.min(T2, hi), open: c.spec.open, side: up ? "top" : "bottom", removed: removedLayers(copper, c.spec) });
+  }
+  return out;
 }
 
 /** The (via …) node a fab Via was read from. */

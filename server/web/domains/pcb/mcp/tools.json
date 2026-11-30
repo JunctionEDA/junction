@@ -330,6 +330,7 @@
             "section_view",
             "drill_table",
             "layer_stack",
+            "cavity_table",
             "bom_table",
             "notes",
             "text",
@@ -339,7 +340,7 @@
         },
         "props": {
           "type": "object",
-          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property."
+          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. cavity_table: title, columns (cavity, layers, opens, depth, room, dielectric, area, parts). bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property."
         },
         "objects": {
           "type": "array",

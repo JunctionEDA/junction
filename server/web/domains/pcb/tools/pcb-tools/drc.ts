@@ -1,6 +1,7 @@
 // pcb-tools/drc.ts — design settings and the DRC subset.
 import { rigidFlexMarkers, rigidFlexSettings } from "./rigid-flex";
 import { hdiMarkers, hdiSettings } from "./hdi";
+import { differentDepth, embeddedMarkers, embeddedSettings } from "./embedded";
 import { copperCtx, sliverMarkers } from "./drc-sliver";
 import { viaStitchOverlapMarkers } from "./via-stitch";
 import { connectionWidthMarkers } from "./drc-connwidth";
@@ -53,6 +54,7 @@ export function designSettings(src: string | DesignSource | DesignSettings | nul
   const sev = src.board && src.board.design_settings && src.board.design_settings.rule_severities; if (sev) for (const [k, v] of Object.entries(sev)) s.severities[k] = String(v);
   (s as DesignSettings & { rigidFlex?: unknown }).rigidFlex = rigidFlexSettings(src);   // junction.rigid_flex (rigid-flex.ts)
   if ((src as { junction?: { hdi?: unknown } }).junction && (src as { junction: { hdi?: unknown } }).junction.hdi) (s as DesignSettings & { hdi?: unknown }).hdi = hdiSettings(src);   // junction.hdi (hdi.ts)
+  (s as DesignSettings & { embedded?: unknown }).embedded = embeddedSettings(src);   // junction.embedded (embedded.ts)
   if (rules) {
     const take = (key: string, prop: string) => { const v = rules[key]; if (typeof v === "number") s[prop] = v; };   // absent: the default stays (?? default)
     for (const [key, prop] of [["min_clearance", "minClearance"], ["min_connection", "minConn"], ["min_track_width", "minTrackWidth"], ["min_via_diameter", "minViaDiameter"],
@@ -707,6 +709,7 @@ function drcRun(doc: BoardDoc, settings: DesignSettings | DesignSource | string 
   const cyMax = Math.max(0, ...cyRules.flatMap((r) => r.constraints.filter((k) => k.type === "courtyard_clearance").map((k) => k.min || 0)));
   for (let i = 0; i < fps.length; i++) for (let j = i + 1; j < fps.length; j++) {
     if (!fps[i].bbox || !fps[j].bbox || !boxesTouch(fps[i].bbox!, fps[j].bbox!, cyMax)) continue;
+    if (differentDepth(fps[i], fps[j])) continue;   // an embedded part and one at another depth (embedded.ts) never touch
     for (const layer of ["F.CrtYd", "B.CrtYd"]) {
       if (!cy[i][layer].length || !cy[j][layer].length) continue;
       const cu = layer === "F.CrtYd" ? "F.Cu" : "B.Cu";
@@ -818,6 +821,8 @@ function drcRun(doc: BoardDoc, settings: DesignSettings | DesignSource | string 
   out.push(...rigidFlexMarkers(doc, s));
   // HDI: lamination spans, microvia drills and depth, stacking, via-in-pad (hdi.ts; only with junction.hdi set)
   if ((s as DesignSettings & { hdi?: unknown }).hdi) out.push(...hdiMarkers(doc, s));
+  // embedded components and cavities (embedded.ts): parts on inner layers, cavity depths and walls
+  out.push(...embeddedMarkers(doc, s));
   // Junction's rule: a footprint is drawn the way its maker wants it, so what lies wholly inside one footprint (its own pads,
   // holes, mask and silk, its courtyard) is not reported.  Anything the layout causes (another item, the edge, a keep-out) still is.
   const inOne = (m: DrcMarker) => m.ids.length > 0 && m.ids.every((id) => id === m.ids[0]) && (doc.items.get(m.ids[0]) as KItem | undefined)?.kind === "footprint";

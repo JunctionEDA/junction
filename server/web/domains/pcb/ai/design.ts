@@ -524,7 +524,21 @@ export async function boardInfo(): Promise<unknown> {
     via_sizes_in_use_mm: Object.fromEntries(vias), nets: nl.nets.size, unrouted_connections: unrouted,
     models_3d: await boardModels(doc),
     design_rules: { clearance: s.clearance, edge_clearance: s.edgeClearance, min_track_width: s.minTrackWidth, min_via_diameter: s.minViaDiameter, min_via_drill: s.minThroughDrill, net_classes: s.netclasses },
-    rigid_flex: rigidFlexInfo(doc, s), testpoints: testpointInfo(doc) };
+    rigid_flex: rigidFlexInfo(doc, s), testpoints: testpointInfo(doc), ...embeddedInfo(doc, s) };
+}
+
+/** Cavities and embedded parts (Place > Embedded Components), with their depths from the stackup; nothing when the board has none. */
+function embeddedInfo(doc: any, s: any): { cavities?: unknown; embedded_parts?: unknown; embedded_checks?: unknown } {
+  const EM = PCB().embedded; if (!EM) return {};
+  let m: any = null; try { m = EM.embeddedModel(doc, s && s.embedded ? s.embedded : null); } catch { m = null; }
+  if (!m) return {};
+  return {
+    cavities: m.cavities.map((c: any) => ({ id: c.id, name: c.name, floor: c.spec.floor, ceiling: c.spec.ceiling, open: c.spec.open, opens: c.side, removed_layers: c.removed,
+      room_mm: c.depth ? r3(c.depth.height) : null, routed_depth_mm: c.depth && c.depth.mill !== null ? r3(c.depth.mill) : null, depth_from_top_mm: c.depth ? [r3(c.depth.from), r3(c.depth.to)] : null,
+      dielectrics: c.depth ? c.depth.dielectrics : [], area_mm2: c.area, parts: c.parts, points: c.poly.map((p: number[]) => [r3(p[0]), r3(p[1])]) })),
+    embedded_parts: m.parts.map((p: any) => ({ ref: p.ref, layer: p.layer, faces: p.facing, height_mm: p.height, height_from: p.heightSource, cavity: p.cavity })),
+    embedded_checks: EM.embeddedJson(m.settings),
+  };
 }
 
 /** The Testpoint Manager's count with its default rules (bottom probe), when the board has any test point; undefined otherwise. */

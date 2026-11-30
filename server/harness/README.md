@@ -104,6 +104,8 @@ Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `pla
 `swap_pins`, `optimize_swaps` (pins in a part's `Swap Groups` field and its same-sized gates trade nets so connections do not
 cross; the schematic follows), `flex_stackup`, `flex_region`, `bend`, `stiffener` (rigid-flex: a flex stackup, where it
 applies, where it bends and where it is stiffened; the checks and the fabrication files follow),
+`embed`, `unembed`, `cavity`, `embedded_checks` (embedded components: parts on an inner copper layer inside a cavity cut
+into the stackup, with their depth checks and fabrication outputs),
 and to read: `refs`, `parts`, `pads`, `pad`, `nets`, `unrouted`, `info`, `check`. `layers(4, planes=["In1.Cu"])`
 makes a four layer board. `courtyards()` gives each part's size as placed and `clashes()` lists the pairs that sit on top of each other (with by how much), so a floorplan is checked in seconds before `route()`, the slow step. `route()` reports `left` (connections still open by net) instead of failing on a
 blocked net, lays tracks where the filled pour leaves a pad open, and joins a pad with a starved thermal

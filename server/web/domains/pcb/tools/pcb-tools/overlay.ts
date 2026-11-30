@@ -4,6 +4,7 @@ import { sizeUnits } from "./edit-commands";
 import { smartDragGuides } from "./smart-move";
 import { netTimings, paintTiming, timingSettings } from "./timing-vision";
 import { bendLine, flexAreas, zoneName } from "./rigid-flex";
+import { cavityAreas } from "../../fab/cavities";
 import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapAnchor, SnapType } from "./types";
 import { appGlobal, editorState, netlistCached, netNameOf, sizesOf } from "./app-state";
 import { drawArcPreview } from "./arcs";
@@ -389,6 +390,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   }
   // rigid-flex areas (rigid-flex.ts): the flex tinted, stiffeners shaded, and each bend's fold line dashed across it
   drawRigidFlex(c, doc, px);
+  // cavities (embedded.ts): tinted, open ones stronger, with their wall outlined
+  drawCavities(c, doc, px);
   // View > Timing Vision (timing-vision.ts): constrained nets in the colour of their length / delay margin
   if (S.timingVision) { try { paintTiming(c, doc, netTimings(doc, timingSettings(ctx.designSettings || null), ctx.customRules), px); } catch { /* a rules file that will not compile: nothing to colour */ } }
   // PCB_PAINTER::draw(FOOTPRINT) on LAYER_CONFLICTS_SHADOW: the courtyards of footprints flagged COURTYARD_CONFLICT.  The
@@ -625,6 +628,20 @@ function drawPadPreview(c: CanvasRenderingContext2D, doc: BoardDoc, type: (typeo
   else c.rect(-w / 2, -h / 2, w, h);
   c.stroke();
   const drill = K.kid(pad, "drill"); if (drill) { const d = K.num(drill.find((x: unknown) => typeof x === "number" || /^[\d.]+$/.test(String(x)))); if (d > 0) { c.beginPath(); c.arc(0, 0, d / 2, 0, Math.PI * 2); c.stroke(); } }
+  c.restore();
+}
+
+/** The cavities over the board: a tint (stronger when open to the surface) and the routed wall, dashed. */
+function drawCavities(c: CanvasRenderingContext2D, doc: BoardDoc, px: number): void {
+  let any = false; for (const it of doc.items.values()) if (it.kind === "zone" && /^cavity\s*:/i.test(zoneName(it.node))) { any = true; break; }
+  if (!any) return;
+  c.save();
+  for (const a of cavityAreas(doc)) {
+    const P = a.poly; if (P.length < 3) continue;
+    c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath();
+    c.globalAlpha = a.spec.open ? 0.22 : 0.12; c.fillStyle = "#3AA6B9"; c.fill();
+    c.globalAlpha = 0.9; c.strokeStyle = "#3AA6B9"; c.lineWidth = 1.2 * px; c.setLineDash(a.spec.open ? [] : [6 * px, 4 * px]); c.stroke(); c.setLineDash([]);
+  }
   c.restore();
 }
 

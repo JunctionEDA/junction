@@ -131,6 +131,7 @@ const KEYS: Record<string, string[]> = {
   section_view: ["of", "letter", "axis", "at", "scale", "exaggerate", "label"],
   drill_table: ["title", "units", "symbols"],
   layer_stack: ["title", "columns", "graphic"],
+  cavity_table: ["title", "columns"],
   bom_table: ["title", "side", "columns", "maxRows", "startRow"],
   notes: ["title", "lines", "numbered", "size"],
   text: ["text", "size", "bold"],

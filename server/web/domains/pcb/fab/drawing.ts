@@ -24,10 +24,11 @@ import { primItems, boardBox } from "./pageplot";
 import type { Prim } from "./prims";
 import type { Pt } from "../canvas/types";
 import { refCompare } from "./parts";
+import { type EmbeddedOut, embeddedOut } from "./cavities";
 import { kid, kids, str } from "../canvas/sexpr";
 import type { Item, ItemDoc, Json } from "../../../shared/itemdoc/itemdoc";
 import {
-  BOM_COLUMN_TITLES, DRILL_COLUMN_TITLES, TABLE_ROW, STACK_COLUMN_TITLES, anchorText, isAnchor, num, objectProblem, objectsOn, pageSize, scaleText, settingsOf, sheetsOf, strOf,
+  BOM_COLUMN_TITLES, CAVITY_COLUMN_TITLES, DRILL_COLUMN_TITLES, TABLE_ROW, STACK_COLUMN_TITLES, anchorText, isAnchor, num, objectProblem, objectsOn, pageSize, scaleText, settingsOf, sheetsOf, strOf,
   type Anchor, type SheetItem,
 } from "../drawing/format";
 
@@ -480,6 +481,22 @@ function drawSection(it: Item, m: BoardModel, doc: KDoc, facts: BoardFacts, out:
   return { box, facts: { cut_mm: spans.reduce((a, s) => a + s[1] - s[0], 0), holes_cut: cuts.length, thickness_mm: +total.toFixed(4) } };
 }
 
+/** The cavity table: each cavity of the board (fab/cavities.ts) with its layers, depth and parts. */
+function drawCavityTable(it: Item, doc: KDoc, out: PlotItem[]): Drawn {
+  const x = num(it.x, 20), y = num(it.y, 20);
+  let m: EmbeddedOut | null = null; try { m = embeddedOut(doc as never); } catch { m = null; }
+  const f3 = (v: number): string => String(Math.round(v * 1000) / 1000);
+  const rows = (m ? m.cavities : []).map((c, i) => ({
+    cavity: `CAV${i + 1}`, layers: `${c.spec.floor} to ${c.spec.ceiling}`, opens: c.spec.open ? (c.side === "bottom" ? "Bottom" : "Top") : "Closed",
+    depth: c.depth && c.depth.mill !== null ? `${f3(c.depth.mill)} mm` : "-", room: c.depth ? `${f3(c.depth.height)} mm` : "?",
+    dielectric: c.depth ? c.depth.dielectrics.join(", ") : "", area: `${f3(c.area)} mm²`, parts: c.parts.join(", ") || "-",
+  }));
+  const cols = Array.isArray(it.columns) ? (it.columns as unknown[]).map(String).filter((k) => k in CAVITY_COLUMN_TITLES) : ["cavity", "layers", "opens", "depth", "room", "parts"];
+  if (!rows.length) rows.push({ cavity: "", layers: "No cavities", opens: "", depth: "", room: "", dielectric: "", area: "", parts: "" });
+  const b = table(out, x, y, strOf(it.title, "CAVITY TABLE"), cols, CAVITY_COLUMN_TITLES, rows, { width: typeof it.w === "number" ? it.w : undefined, wrap: ["parts"], align: { depth: "right", room: "right", area: "right" } });
+  return { box: b };
+}
+
 function drawDrillTable(it: Item, m: BoardModel, doc: KDoc, out: PlotItem[], log: string[]): Drawn {
   const D = DMod(); const x = num(it.x, 20), y = num(it.y, 20);
   if (!D) { log.push("The drill model is not loaded: no drill table."); return { box: [x, y, x + 40, y + 5] }; }
@@ -746,6 +763,7 @@ export function renderDrawing(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}
         else if (it.type === "section_view") d = drawSection(it, m, doc, facts, items);
         else if (it.type === "drill_table") d = drawDrillTable(it, m, doc, items, log);
         else if (it.type === "layer_stack") d = drawStack(it, doc, facts, items);
+        else if (it.type === "cavity_table") d = drawCavityTable(it, doc, items);
         else if (it.type === "bom_table") d = drawBom(it, m, items);
         else if (it.type === "notes") d = drawNotes(it, facts, tbv, items);
         else if (it.type === "text") { const x = num(it.x, 20), y = num(it.y, 20), sz = num(it.size, 3.5), s2 = expandNote(strOf(it.text), facts, tbv); const f = items.length; text(items, s2, x, y, sz, "left", "top", INK, it.bold === true); d = { box: itemsBox(items, f) || [x, y, x + 5, y + sz] }; }

@@ -30,6 +30,7 @@ Junction is KiCad underneath, with many of Altium's and Cadence's tools added. I
 | Manufacturer Portal, share with manufacturer | **Share with Manufacturer...** |
 | Component clearance (3D) | [3D body clearance](/docs/analysis/body-clearance) |
 | Rigid-flex, bending lines | [Rigid-flex](/docs/design/rigid-flex) |
+| Embedded components, cavities | [Embedded components](/docs/design/embedded-components) |
 | Workspace collaboration, comments | [Live editing](/docs/collaboration/live-editing), [comments](/docs/collaboration/comments-review) |
 | Manufacturer part search, lifecycle | [Vendor parts](/docs/design/vendor-parts) |
 | MCAD CoDesigner | [IDX exchange](/docs/fab/mcad-exchange) or a [part studio](/docs/mech/part-studio) |
@@ -48,6 +49,7 @@ Junction is KiCad underneath, with many of Altium's and Cadence's tools added. I
 | Celsius thermal | [Thermal map](/docs/analysis/thermal-map) |
 | PSpice, Monte Carlo, smoke | [SPICE simulation](/docs/analysis/spice) |
 | IDX / EDMD | [MCAD exchange](/docs/fab/mcad-exchange) |
+| Embedded components, cavities, depth routing | [Embedded components](/docs/design/embedded-components) |
 
 ## Keys
 

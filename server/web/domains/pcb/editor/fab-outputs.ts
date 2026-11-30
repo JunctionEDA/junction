@@ -55,7 +55,10 @@ export async function fabContext(): Promise<FabContext | null> {
   // a rigid-flex board (Place > Rigid-Flex) adds its regions, bends and flex stackups to the package
   let rigidFlex: FabContext["rigidFlex"] = null;
   try { const rf = (window as unknown as { PcbTools?: { rigidFlex?: { rigidFlexModel(d: unknown, pro: unknown): FabContext["rigidFlex"] } } }).PcbTools?.rigidFlex; rigidFlex = rf ? rf.rigidFlexModel(doc, E.proSettings) : null; } catch (e) { rigidFlex = null; }
-  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem, rigidFlex };
+  // cavities and embedded parts (Place > Embedded Components), with the part heights the checks use
+  let embedded: FabContext["embedded"] = undefined;
+  try { const em = (window as unknown as { PcbTools?: { embedded?: { embeddedModel(d: unknown, pro: unknown): FabContext["embedded"] } } }).PcbTools?.embedded; if (em) embedded = em.embeddedModel(doc, E.proSettings); } catch (e) { embedded = undefined; }
+  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem, rigidFlex, embedded };
 }
 
 const PRESET_KEY = "kicad.fab.preset";

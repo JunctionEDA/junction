@@ -13,7 +13,7 @@ import * as THREE from "three";
 import { Body, BodyClass, boardBodies } from "./bodies";
 import { ModelRef, ModelStore, placeMesh } from "./models";
 import { EXTRA_LAYERS, RGBA, colorStamp, layerColor } from "./colors";
-import { DEFAULT_RENDER_OPTIONS, type Board3D, type LayerMesh, type RenderOptions3D, board3D } from "./layers3d";
+import { DEFAULT_RENDER_OPTIONS, type Board3D, type LayerMesh, type RenderOptions3D, board3D, layerZPos } from "./layers3d";
 import { BoardShape, Hole, Pt, boardShape, polyArea } from "./outline";
 
 /** The rows of the Appearance panel (KiCad: 3d-viewer/dialogs/appearance_controls_3D.cpp). */
@@ -266,11 +266,14 @@ export function slabGeometries(shape: BoardShape, perOutline: Hole[][], thicknes
   return { top: g(d.top), bottom: g(d.bottom), edge: g(d.edge), barrels: g(d.barrels) };
 }
 
+/** The scene Z of the face a part stands on: the board's front (0) or back (−thickness), or an embedded part's floor. */
+const faceZ = (body: Body, thickness: number): number => (body.face !== undefined ? body.face : body.back ? -thickness : 0);
+
 /** A footprint's loaded models, placed as KiCad's viewer places them, added to `m`; false when none has loaded. */
 function addBodyModels(m: MeshData, body: Body, models: ModelStore | null, toModel: (p: Pt) => Pt, thickness: number, lift: number): boolean {
   if (!models) return false;
   let drawn = false; const [px, py] = toModel([body.x, body.y]);
-  const at = { x: px, y: py, z: body.back ? -thickness - lift : lift, rot: body.rot, back: body.back };
+  const f = faceZ(body, thickness), at = { x: px, y: py, z: body.back ? f - lift : f + lift, rot: body.rot, back: body.back };
   for (const ref of body.models) {
     const mesh = models.get(ref.url); if (!mesh || mesh === "missing") continue;
     const base = m.pos.length / 3; const c: RGBA = [0, 0, 0, 1];
@@ -287,7 +290,7 @@ function addBodyModels(m: MeshData, body: Body, models: ModelStore | null, toMod
 function addBodySolids(m: MeshData, body: Body, toModel: (p: Pt) => Pt, thickness: number, lift: number): void {
   if (body.solids && body.solids.length) {
     // heights are from the face the part sits on: up from the front, down from the back
-    const sgn = body.back ? -1 : 1, zOf = (h: number) => (body.back ? -thickness - lift - h : lift + h);
+    const f = faceZ(body, thickness), sgn = body.back ? -1 : 1, zOf = (h: number) => (body.back ? f - lift - h : f + lift + h);
     for (const so of body.solids) {
       if (so.k === "prism") prismSolid(m, so.pts.map(toModel), zOf(so.z0), zOf(so.z1), sgn, so.color, !!so.round, so.bevel || 0);
       else if (so.k === "sweep") { const sec = (loop: Pt[]): Pt[] => loop.map((p) => [p[0], zOf(p[1])] as Pt); sweepSolid(m, toModel(so.a), toModel(so.b), sec(so.outer), so.inner ? sec(so.inner) : null, so.color, !!so.smooth, !!so.capA, !!so.capB); }
@@ -296,7 +299,7 @@ function addBodySolids(m: MeshData, body: Body, toModel: (p: Pt) => Pt, thicknes
     return;
   }
   const pts = body.pts.map(toModel);
-  const z0 = body.back ? -thickness - lift : lift, z1 = body.back ? -thickness - lift - body.height : lift + body.height;
+  const f = faceZ(body, thickness), z0 = body.back ? f - lift : f + lift, z1 = body.back ? f - lift - body.height : f + lift + body.height;
   const round = pts.length > 8; let centre: Pt | undefined;
   if (round) { let sx = 0, sy = 0; for (const p of pts) { sx += p[0]; sy += p[1]; } centre = [sx / pts.length, sy / pts.length]; }
   wall(m, pts, z0, z1, body.color, false, centre);
@@ -437,7 +440,10 @@ export class BoardScene {
     let cutouts = 0; for (const o of shape.outlines) cutouts += o.cutouts.length;
     const body = this.layers.meshes.find((m) => m.kind === "body");
     const holes = body ? body.polys.length - shape.outlines.length - cutouts : 0;
-    this.bodyList = boardBodies(doc, true); this.toModel = toModel; this.thickness = thickness; this.models = models || null; this.vis = vis;
+    this.bodyList = boardBodies(doc, true);
+    // embedded parts stand on their inner layer's copper, inside their cavity (fab/cavities.ts)
+    for (const b of this.bodyList) if (b.inner && this.layers.stack.z.has(b.inner)) { const z = layerZPos(this.layers.stack, b.inner); b.face = (b.back ? z.bot : z.top) + zShift; }
+    this.toModel = toModel; this.thickness = thickness; this.models = models || null; this.vis = vis;
     this.stats = { outlines: shape.outlines.length, cutouts, holes: Math.max(0, holes), bodies: this.bodyList.length, models: 0, missingModels: [], replacedModels: [],
       fallbackOutline: shape.fallback, thickness, layers: this.layers.meshes.length, triangles };
     this.buildBodies();

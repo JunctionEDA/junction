@@ -327,6 +327,7 @@ const TOOL_HINT: Record<F.ObjectType, string> = {
   detail_view: "Click the area of a board view to enlarge.",
   section_view: "Click a board view where the cut goes (along its width).",
   drill_table: "Click where the drill table's top left corner goes.",
+  cavity_table: "Click where the cavity table's top left corner goes.",
   layer_stack: "Click where the layer stack legend's top left corner goes.",
   bom_table: "Click where the bill of materials' top left corner goes.",
   notes: "Click where the notes go.",
@@ -466,7 +467,7 @@ function contextMenu(x: number, y: number): void {
 
 // ---------------------------------------------------------------- chrome
 
-const PLACE_ICONS: Record<F.ObjectType, string> = { board_view: "insert_module_board", detail_view: "zoom_area", section_view: "select_layer_pair", drill_table: "pad_table", layer_stack: "layers_manager", bom_table: "post_bom", notes: "add_textbox", text: "text", dimension: "add_aligned_dimension" };
+const PLACE_ICONS: Record<F.ObjectType, string> = { board_view: "insert_module_board", detail_view: "zoom_area", section_view: "select_layer_pair", drill_table: "pad_table", layer_stack: "layers_manager", cavity_table: "pad_table", bom_table: "post_bom", notes: "add_textbox", text: "text", dimension: "add_aligned_dimension" };
 function placeEntries(): MenuEntry[] {
   return F.OBJECT_TYPES.map((o) => ({ id: "drw_" + o.type, label: `Add ${o.title}`, icon: PLACE_ICONS[o.type], tip: o.note, run: () => setTool(o.type), enabled: () => canEdit() && !!S.r, check: () => S.tool === o.type }));
 }
@@ -653,6 +654,7 @@ function fieldsFor(it: Item, d: ItemDoc): Field[] {
       { key: "axis", label: "Cut along", kind: "select", options: [["x", "X (horizontal line)"], ["y", "Y (vertical line)"]], group: "Section" }, { key: "at", label: "At (board mm)", kind: "num", group: "Section" },
       { key: "scale", label: "Scale", kind: "select", options: SCALE_OPTS, group: "Section" }, { key: "exaggerate", label: "Thickness ×", kind: "num", group: "Section" }, { key: "label", label: "Label", kind: "text", group: "Section" }];
     case "drill_table": return [...base, ...pos, { key: "title", label: "Title", kind: "text", group: "Table" }, { key: "units", label: "Units", kind: "select", options: [["mm", "mm"], ["inch", "inch"]], group: "Table" }, { key: "symbols", label: "Symbols", kind: "check", group: "Table" }, { key: "w", label: "Width (mm)", kind: "num", group: "Table" }];
+    case "cavity_table": return [...base, ...pos, { key: "title", label: "Title", kind: "text", group: "Table" }, { key: "columns", label: "Columns", kind: "list", group: "Table" }, { key: "w", label: "Width (mm)", kind: "num", group: "Table" }];
     case "layer_stack": return [...base, ...pos, { key: "title", label: "Title", kind: "text", group: "Table" }, { key: "columns", label: "Columns", kind: "list", group: "Table" }, { key: "graphic", label: "Stack drawing", kind: "check", group: "Table" }, { key: "w", label: "Width (mm)", kind: "num", group: "Table" }];
     case "bom_table": return [...base, ...pos, { key: "title", label: "Title", kind: "text", group: "Table" }, { key: "side", label: "Parts", kind: "select", options: [["all", "Both sides"], ["top", "Top side"], ["bottom", "Bottom side"]], group: "Table" },
       { key: "columns", label: "Columns", kind: "list", group: "Table" }, { key: "startRow", label: "From line", kind: "num", group: "Table" }, { key: "maxRows", label: "Max lines (0: all)", kind: "num", group: "Table" }, { key: "w", label: "Width (mm)", kind: "num", group: "Table" }];

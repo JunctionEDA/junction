@@ -8,6 +8,7 @@
 // Both are read from the board, so they describe exactly what the Gerbers describe.  A footprint marked
 // "exclude from position files" or "exclude from BOM" is left out of that table, and "do not populate"
 // parts are left out of both unless asked for.
+import { embeddedLayerOf } from "./cavities";
 import { type BoardModel, type Footprint } from "./model";
 import { type Pt, rot } from "./prims";
 
@@ -51,6 +52,9 @@ export interface PlacementOptions {
   excludeDnp: boolean;
   /** Positions relative to the drill / place origin. */
   useAuxOrigin: boolean;
+  /** Embedded parts (fab/cavities.ts: footprints on an inner layer): left out of the assembly files (the default), or
+   *  the only ones listed, for the fabricator who places them before lamination. */
+  embedded?: "exclude" | "only" | "include";
   negateBottomX: boolean;
 }
 export interface Placement { ref: string; value: string; pkg: string; x: number; y: number; rot: number; side: "top" | "bottom"; fp: Footprint }
@@ -63,6 +67,8 @@ export function placements(m: BoardModel, opt: PlacementOptions): Placement[] {
     if (opt.side === "front" && back) continue;
     if (opt.side === "back" && !back) continue;
     if (fp.excludeFromPos) continue;
+    const emb = !!embeddedLayerOf(fp.node), want = opt.embedded || "exclude";
+    if ((want === "exclude" && emb) || (want === "only" && !emb)) continue;
     if (opt.smdOnly && !fp.smd) continue;
     if (opt.excludeThroughHole && fp.pads.some((p) => p.type === "thru_hole")) continue;
     if (opt.excludeDnp && fp.dnp) continue;

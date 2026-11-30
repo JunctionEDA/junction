@@ -13,6 +13,7 @@
 // rigid body.  The folded check then looks for bodies of different pieces that meet, and bodies that hit the board.
 // Pure geometry in board millimetres (Y down, Z up out of the front face); static/tests/gaps-batch2.test.js.
 import { boardBodies, type Body } from "../viewer3d/bodies";
+import { stackGeometry } from "../fab/cavities";
 import { boardShape, pointInPolygon } from "../viewer3d/outline";
 
 export type Pt = [number, number];
@@ -54,8 +55,9 @@ function hull(pts: Pt[]): Pt[] {
   return lo.slice(0, -1).concat(up.slice(0, -1));
 }
 /** A box over a board-plane outline from z0 to z1 above the face (the back face mirrored below the board). */
-function prismBox(pts: Pt[], z0: number, z1: number, back: boolean, thick: number): Box3 {
-  const r = minRect(pts); const lo = back ? -thick - z1 : z0, hi = back ? -thick - z0 : z1;
+function prismBox(pts: Pt[], z0: number, z1: number, back: boolean, thick: number, face?: number): Box3 {
+  const f = face !== undefined ? face : back ? -thick : 0;
+  const r = minRect(pts); const lo = back ? f - z1 : f + z0, hi = back ? f - z0 : f + z1;
   return { c: [r.c[0], r.c[1], (lo + hi) / 2], ax: [[r.u[0], r.u[1], 0], [-r.u[1], r.u[0], 0], [0, 0, 1]], h: [Math.max(r.hu, 0.005), Math.max(r.hv, 0.005), Math.max((hi - lo) / 2, 0.005)] };
 }
 
@@ -63,24 +65,27 @@ function prismBox(pts: Pt[], z0: number, z1: number, back: boolean, thick: numbe
 export function bodyParts(doc: KDoc, thickness = 1.6, bodies?: Body[]): BodyPart[] {
   const out: BodyPart[] = []; const K = (globalThis as unknown as { KiCadCanvas: { kids(n: SNode, k: string): SNode[]; str(v: unknown): string } }).KiCadCanvas;
   const byRef = new Map<string, KItem>(); for (const it of doc.items.values()) if (it.kind === "footprint" && it.ref) byRef.set(it.ref, it);
+  let geo: ReturnType<typeof stackGeometry> | null = null;
   for (const b of bodies || boardBodies(doc, false)) {
     const it = byRef.get(b.ref); if (!it || b.pts.length < 3) continue;
+    // an embedded part stands on its inner copper (fab/cavities.ts), at its depth from the stackup
+    if (b.inner && b.face === undefined) { geo = geo || stackGeometry(doc); if (geo.top.has(b.inner)) b.face = -(b.back ? geo.bot.get(b.inner)! : geo.top.get(b.inner)!); }
     let field: number | null = null;
     for (const p of K.kids(it.node, "property")) if (/^height$/i.test(K.str(p[1]))) { const m = /^\s*(\d+(?:[.,]\d+)?)\s*(mm)?\s*$/i.exec(K.str(p[2])); if (m) field = Number(m[1].replace(",", ".")) || null; }
     const boxes: Box3[] = []; let top = 0; let source: BodyPart["source"] = "estimate";
-    if (field !== null) { boxes.push(prismBox(b.pts, 0, field, b.back, thickness)); top = field; source = "field"; }
+    if (field !== null) { boxes.push(prismBox(b.pts, 0, field, b.back, thickness, b.face)); top = field; source = "field"; }
     else if (b.solids && b.solids.length) {
       source = "model";
       for (const s of b.solids) {
-        if (s.k === "prism") { if (s.pts.length >= 3 && s.z1 > s.z0) { boxes.push(prismBox(s.pts, s.z0, s.z1, b.back, thickness)); top = Math.max(top, s.z1); } }
+        if (s.k === "prism") { if (s.pts.length >= 3 && s.z1 > s.z0) { boxes.push(prismBox(s.pts, s.z0, s.z1, b.back, thickness, b.face)); top = Math.max(top, s.z1); } }
         else if (s.k === "cyl") { const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], l = Math.hypot(dx, dy) || 1; const nx = -dy / l * s.r, ny = dx / l * s.r;
-          boxes.push(prismBox([[s.a[0] + nx, s.a[1] + ny], [s.b[0] + nx, s.b[1] + ny], [s.b[0] - nx, s.b[1] - ny], [s.a[0] - nx, s.a[1] - ny]], Math.max(0, s.z - s.r), s.z + s.r, b.back, thickness)); top = Math.max(top, s.z + s.r); }
+          boxes.push(prismBox([[s.a[0] + nx, s.a[1] + ny], [s.b[0] + nx, s.b[1] + ny], [s.b[0] - nx, s.b[1] - ny], [s.a[0] - nx, s.a[1] - ny]], Math.max(0, s.z - s.r), s.z + s.r, b.back, thickness, b.face)); top = Math.max(top, s.z + s.r); }
         else { const sw = s as unknown as { a: Pt; b: Pt; outer: [number, number][] }; const off = Math.max(0, ...sw.outer.map((o) => Math.abs(o[0]))), z1 = Math.max(0, ...sw.outer.map((o) => o[1])), z0 = Math.max(0, Math.min(...sw.outer.map((o) => o[1])));
           const dx = sw.b[0] - sw.a[0], dy = sw.b[1] - sw.a[1], l = Math.hypot(dx, dy) || 1; const nx = -dy / l * off, ny = dx / l * off;
-          if (z1 > z0) { boxes.push(prismBox([[sw.a[0] + nx, sw.a[1] + ny], [sw.b[0] + nx, sw.b[1] + ny], [sw.b[0] - nx, sw.b[1] - ny], [sw.a[0] - nx, sw.a[1] - ny]], z0, z1, b.back, thickness)); top = Math.max(top, z1); } }
+          if (z1 > z0) { boxes.push(prismBox([[sw.a[0] + nx, sw.a[1] + ny], [sw.b[0] + nx, sw.b[1] + ny], [sw.b[0] - nx, sw.b[1] - ny], [sw.a[0] - nx, sw.a[1] - ny]], z0, z1, b.back, thickness, b.face)); top = Math.max(top, z1); } }
       }
     }
-    if (!boxes.length) { boxes.push(prismBox(b.pts, 0, b.height, b.back, thickness)); top = b.height; }
+    if (!boxes.length) { boxes.push(prismBox(b.pts, 0, b.height, b.back, thickness, b.face)); top = b.height; }
     let cx = 0, cy = 0; for (const p of b.pts) { cx += p[0]; cy += p[1]; }
     out.push({ id: it.id, ref: b.ref, back: b.back, height: r3(top), source, boxes, x: cx / b.pts.length, y: cy / b.pts.length });
   }
