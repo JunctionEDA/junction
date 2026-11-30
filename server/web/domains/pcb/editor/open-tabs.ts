@@ -103,6 +103,12 @@ export function stepOpenTab(dir: number): boolean {
   if (tabs.length < 2 || !host) return false;
   go(stepTab(tabs, host.current(), dir)); return true;
 }
+// A press on the bar is the bar's, not the canvas's: the stage's own pointerdown listeners (selection, panning,
+// pointer capture) would otherwise take it, and the capture retargets the click to the stage so no tab ever switches.
+if (typeof window !== "undefined") window.addEventListener("pointerdown", (ev) => {
+  const t = ev.target as Element | null;
+  if (t && t.closest && t.closest(".kc-open-tabs")) ev.stopPropagation();
+}, true);
 if (typeof window !== "undefined") window.addEventListener("keydown", (ev) => {
   if (!ev.altKey || !ev.shiftKey || ev.ctrlKey || ev.metaKey || (ev.key !== "PageDown" && ev.key !== "PageUp")) return;
   if (stepOpenTab(ev.key === "PageDown" ? 1 : -1)) { ev.preventDefault(); ev.stopPropagation(); }

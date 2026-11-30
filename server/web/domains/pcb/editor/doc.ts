@@ -611,8 +611,19 @@ async function openPcbOnly(wanted: string | null): Promise<void> {
   }
   const doc = firstDoc(state.docs!, state.project!.docs, wanted);
   if (!doc) { nothingToShow(); return; }
-  if (pcb && pcbs.length > 1) toast(`This project has ${pcbs.length} PCBs and this is "${pcb.name}". Turn on Mechanical CAD in your settings to have a tab for each.`, 6000);
+  if (pcb && pcbs.length > 1) toast(otherPcbsNote(pcb, pcbs), 8000);
   await openDoc(doc);
+}
+
+/**
+ * What the editor says when the project holds more PCBs than the one it opened (Mechanical CAD off): which one is
+ * open, what the others are called and where their folders are, and where the switch that gives each a tab lives
+ * (the "Junction" menu, MenuBar.tsx).  Each PCB is a KiCad project in its own folder (platform/doctabs/pcbs.ts).
+ */
+export function otherPcbsNote(pcb: Pcb<DocEntry>, pcbs: Pcb<DocEntry>[]): string {
+  const others = pcbs.filter((p) => p !== pcb).map((p) => `"${p.name}"` + (p.dir ? ` (folder ${p.dir}/)` : " (at the project's root)"));
+  const list = others.length === 1 ? others[0] : others.slice(0, -1).join(", ") + " and " + others[others.length - 1];
+  return `You're on "${pcb.name}". This project also has ${others.length === 1 ? "another PCB" : others.length + " other PCBs"}: ${list}. To switch between them, turn on Mechanical CAD in the Junction menu.`;
 }
 
 /** Without the project shell: open the PCB's first document (what a project opens on), in place of Home or a BOM tab. */

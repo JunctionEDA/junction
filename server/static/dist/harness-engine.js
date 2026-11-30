@@ -166529,6 +166529,10 @@ var init_open_tabs = __esm({
     storeKey = (p) => "kc.openTabs." + p;
     prevActive = null;
     dragId = null;
+    if (typeof window !== "undefined") window.addEventListener("pointerdown", (ev) => {
+      const t = ev.target;
+      if (t && t.closest && t.closest(".kc-open-tabs")) ev.stopPropagation();
+    }, true);
     if (typeof window !== "undefined") window.addEventListener("keydown", (ev) => {
       if (!ev.altKey || !ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.key !== "PageDown" && ev.key !== "PageUp") return;
       if (stepOpenTab(ev.key === "PageDown" ? 1 : -1)) {
@@ -213320,6 +213324,7 @@ __export(doc_exports, {
   openDoc: () => openDoc,
   openDocId: () => openDocId,
   openEditor: () => openEditor,
+  otherPcbsNote: () => otherPcbsNote,
   projectPathOf: () => projectPathOf,
   projectPcbs: () => projectPcbs,
   projectTextVars: () => projectTextVars2,
@@ -213929,8 +213934,13 @@ async function openPcbOnly(wanted2) {
     nothingToShow();
     return;
   }
-  if (pcb && pcbs.length > 1) toast(`This project has ${pcbs.length} PCBs and this is "${pcb.name}". Turn on Mechanical CAD in your settings to have a tab for each.`, 6e3);
+  if (pcb && pcbs.length > 1) toast(otherPcbsNote(pcb, pcbs), 8e3);
   await openDoc(doc2);
+}
+function otherPcbsNote(pcb, pcbs) {
+  const others = pcbs.filter((p) => p !== pcb).map((p) => `"${p.name}"` + (p.dir ? ` (folder ${p.dir}/)` : " (at the project's root)"));
+  const list = others.length === 1 ? others[0] : others.slice(0, -1).join(", ") + " and " + others[others.length - 1];
+  return `You're on "${pcb.name}". This project also has ${others.length === 1 ? "another PCB" : others.length + " other PCBs"}: ${list}. To switch between them, turn on Mechanical CAD in the Junction menu.`;
 }
 function openPlainStart() {
   const pcb = boundPcb() ? void 0 : plainPcb(projectPcbs(), null);
