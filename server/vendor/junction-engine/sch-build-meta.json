@@ -1,7 +1,7 @@
 {
   "engine": "junction-sch-engine",
   "abi": 1,
-  "emscripten": "6.0.6",
+  "emscripten": "",
   "threads": false,
   "wasmBytes": 42719702,
   "sha256": "b5923e8a991530dc0e81da5f22b8acd3724974251d0665c4f5f15b56e3523500"

@@ -34,6 +34,8 @@ function normal(ans, fresh) {
     pv.hidden = (pv.hidden || []).filter((id) => !fresh.has(id)).sort();
   }
   for (const k of ["startItem", "endItem"]) if (out[k] && fresh.has(out[k])) out[k] = "(new)";
+  // the ratsnest's ends name items, and items the router made have new ids on each run
+  if (Array.isArray(out.ends)) out.ends = out.ends.map((e) => (fresh.has(e[0]) ? ["(new)", "(new)", e[2]] : e));
   delete out.ms; delete out.fillMs; delete out.teardropMs;
   return out;
 }

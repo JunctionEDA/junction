@@ -645,6 +645,19 @@ void TEARDROP_MANAGER::setTeardropPriorities()
                 {
                     if( a->GetOutlineArea() != b->GetOutlineArea() )
                         return a->GetOutlineArea() > b->GetOutlineArea();
+                    // new teardrops get random ids: break ties by where they are first
+                    const BOX2I ba = a->GetBoundingBox(), bb = b->GetBoundingBox();
+                    auto        key = []( const BOX2I& r )
+                    {
+                        return std::make_tuple( r.GetX(), r.GetY(), r.GetRight(), r.GetBottom() );
+                    };
+
+                    if( key( ba ) != key( bb ) )
+                        return key( ba ) < key( bb );
+
+                    if( a->GetNetCode() != b->GetNetCode() )
+                        return a->GetNetCode() < b->GetNetCode();
+
                     return a->m_Uuid < b->m_Uuid;  // stable tiebreak
                 }
                 return a->GetFirstLayer() < b->GetFirstLayer();

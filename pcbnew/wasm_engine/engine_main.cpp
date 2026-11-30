@@ -40,6 +40,7 @@
 #include <base_screen.h>
 #include <base_units.h>
 #include <board.h>
+#include <pcb_track.h>
 #include <board_design_settings.h>
 #include <collab/pcb_collab_sync.h>
 #include <board_commit.h>
@@ -841,6 +842,60 @@ EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
         return nlohmann::json::array( { id, id, layers } );
     };
 
+    // Where several items of the cluster end on the edge's point, KiCad's choice of anchor follows
+    // heap order; name one the same way every time: a pad first, then the lowest id
+    auto canonicalEnd = []( const CN_ANCHOR& aAnchor ) -> BOARD_CONNECTED_ITEM*
+    {
+        BOARD_CONNECTED_ITEM* best = aAnchor.Parent();
+
+        if( !aAnchor.GetCluster() )
+            return best;
+
+        auto better = []( BOARD_CONNECTED_ITEM* a, BOARD_CONNECTED_ITEM* b )
+        {
+            bool padA = a->Type() == PCB_PAD_T, padB = b->Type() == PCB_PAD_T;
+
+            if( padA != padB )
+                return padA;
+
+            if( a->Type() != b->Type() )
+                return a->Type() < b->Type();
+
+            // by geometry before the id: ids of items the router just made are random
+            auto key = []( BOARD_CONNECTED_ITEM* i )
+            {
+                VECTOR2I s = i->GetPosition(), e = s;
+
+                if( PCB_TRACK* t = dynamic_cast<PCB_TRACK*>( i ) )
+                {
+                    s = t->GetStart();
+                    e = t->GetEnd();
+                }
+
+                return std::make_tuple( s.x, s.y, e.x, e.y, (int) i->GetLayer(), i->GetNetCode() );
+            };
+
+            if( key( a ) != key( b ) )
+                return key( a ) < key( b );
+
+            return a->m_Uuid.AsString() < b->m_Uuid.AsString();
+        };
+
+        for( CN_ITEM* item : *aAnchor.GetCluster() )
+        {
+            if( !item || !item->Valid() || !item->Parent() )
+                continue;
+
+            for( const std::shared_ptr<CN_ANCHOR>& other : item->Anchors() )
+            {
+                if( other->Pos() == aAnchor.Pos() && better( item->Parent(), best ) )
+                    best = item->Parent();
+            }
+        }
+
+        return best;
+    };
+
     for( int net = 1; net < connectivity->GetNetCount(); ++net )
     {
         RN_NET* rnNet = connectivity->GetRatsnestForNet( net );
@@ -864,8 +919,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
             edges.push_back( b.x );
             edges.push_back( b.y );
             edges.push_back( edge.IsVisible() ? 1 : 0 );
-            ends.push_back( endOf( edge.GetSourceNode()->Parent() ) );
-            ends.push_back( endOf( edge.GetTargetNode()->Parent() ) );
+            ends.push_back( endOf( canonicalEnd( *edge.GetSourceNode() ) ) );
+            ends.push_back( endOf( canonicalEnd( *edge.GetTargetNode() ) ) );
             any = true;
         }
 
