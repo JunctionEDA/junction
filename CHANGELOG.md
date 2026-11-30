@@ -4,9 +4,10 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
-## 2.3.0 (2026-11-30)
+## 2.4.0 (unreleased)
 
-2.2.3 was built but never published; its changes are part of this release.
+Comes after the desktop loads the same KiCad engine as the browser. 2.2.3 and
+2.3.0 were built but never published; their changes are part of this release.
 
 ### Desktop
 - KiCad's C++ is now one shared engine for the desktop and the browser. The
@@ -87,9 +88,9 @@ version it is based on.
 
 | Platform | File | Notes |
 |---|---|---|
-| macOS (Apple Silicon, macOS 15+) | `Junction-2.3.0-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
-| Windows x64 | `Junction-2.3.0-windows-x64.exe` | Installer; upgrades earlier versions in place. |
-| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.3.0-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.0-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.0-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.0-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
 
 ## 2.2.2 (2026-11-22)
 
