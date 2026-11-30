@@ -234,6 +234,8 @@ const schLockMenu = () => new CondMenu("Locking", "locked")
   .item("SCH_ACTIONS::lock", (c) => c.hasUnlocked).item("SCH_ACTIONS::unlock", (c) => c.hasLocked).item("SCH_ACTIONS::toggleLock");
 /** Junction's own context-menu entries (Figma's distribute and align-as-group modes, the measurement): KiCad's spec has no row for them. */
 export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> = {
+  "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
+  "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
   "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
   "SCH_ACTIONS::distributeV": { label: "Distribute Vertically with Even Gaps", icon: "distribute_vertical_gaps" },
   "SCH_ACTIONS::distributeHCenters": { label: "Distribute Horizontally by Centers", icon: "distribute_horizontal_centers" },
@@ -446,7 +448,8 @@ const pcbZoneMenu = () => new CondMenu("Zones", "add_zone")
   .item("PCB_ACTIONS::zonesManager");
 /** NET_CONTEXT_MENU (board_inspection_tool.cpp). */
 const pcbNetMenu = () => new CondMenu("Net Inspection Tools", "show_ratsnest")
-  .item("PCB_ACTIONS::showNetInRatsnest").item("PCB_ACTIONS::hideNetInRatsnest").sep().item("PCB_ACTIONS::highlightNetSelection").item("PCB_ACTIONS::clearHighlight");
+  .item("PCB_ACTIONS::showNetInRatsnest").item("PCB_ACTIONS::hideNetInRatsnest").sep().item("PCB_ACTIONS::highlightNetSelection").item("PCB_ACTIONS::clearHighlight")
+  .sep().item("PCB_ACTIONS::assignNetTool");   // ours: put other copper on the selection's net (pcb-tools/assign-net.ts)
 /** ALIGN_DISTRIBUTE_TOOL's placement menu. */
 const pcbAlignMenu = () => new CondMenu("Align/Distribute", "align_items")
   .item("PCB_ACTIONS::alignLeft", moreThan(1)).item("PCB_ACTIONS::alignCenterX", moreThan(1)).item("PCB_ACTIONS::alignRight", moreThan(1)).sep(moreThan(1))
@@ -457,7 +460,9 @@ const pcbAlignMenu = () => new CondMenu("Align/Distribute", "align_items")
   .item("PCB_ACTIONS::distributeLeft", moreThan(2)).item("PCB_ACTIONS::distributeRight", moreThan(2)).item("PCB_ACTIONS::distributeTop", moreThan(2)).item("PCB_ACTIONS::distributeBottom", moreThan(2))
   .sep(notEmpty).item("PCB_ACTIONS::alignGroupLeft", notEmpty).item("PCB_ACTIONS::alignGroupCenterX", notEmpty).item("PCB_ACTIONS::alignGroupRight", notEmpty)
   .item("PCB_ACTIONS::alignGroupTop", notEmpty).item("PCB_ACTIONS::alignGroupCenterY", notEmpty).item("PCB_ACTIONS::alignGroupBottom", notEmpty)
-  .sep(count(2)).item("PCB_ACTIONS::measureBetween", count(2));
+  .sep(count(2)).item("PCB_ACTIONS::measureBetween", count(2))
+  // ours: Align to Grid (pcb-tools/off-grid.ts), as the schematic's Align Items to Grid
+  .sep().item("PCB_ACTIONS::alignToGrid");
 /** CONVERT_TOOL's menu. */
 const pcbConvertMenu = () => new CondMenu("Create from Selection", "convert")
   .item("PCB_ACTIONS::convertToPoly", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))

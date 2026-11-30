@@ -218,7 +218,7 @@ const saveProj = () => saveJson(projKey(), proj);
 interface NetInfo { name: string; code: number; netclass: string }
 let netCache: { doc: KDoc | null; version: number; pro: unknown; nets: NetInfo[]; classes: string[] } = { doc: null, version: -1, pro: null, nets: [], classes: [] };
 
-interface ProNetSettings { classes?: { name?: string; pcb_color?: string }[]; net_colors?: Record<string, string> | null; netclass_assignments?: Record<string, string | string[]> | null; netclass_patterns?: { netclass?: string; pattern?: string }[] }
+interface ProNetSettings { classes?: { name?: string; pcb_color?: string }[]; net_colors?: Record<string, string> | null; /** ours: track patterns by net name */ junction_net_patterns?: Record<string, string> | null; netclass_assignments?: Record<string, string | string[]> | null; netclass_patterns?: { netclass?: string; pattern?: string }[] }
 function netSettings(): ProNetSettings {
   try { const j = E.proSettings ? JSON.parse(E.proSettings as string) : null; return (j && j.net_settings) || {}; } catch (e) { return {}; }
 }
@@ -304,6 +304,18 @@ function setNetColor(name: string, color: string | null): void {
   void saveProjectEdits([{ path: ["net_settings", "net_colors"], value: map as unknown as Plain }]).then((ok) => {
     if (ok) { delete proj.netColors[name]; saveProj(); applyAppearance(); publishAppearance(); }
   });
+}
+
+/** Ours: the net's track pattern ("junction_net_patterns" in the project's net settings), null when solid. */
+export function netPattern(name: string): string | null {
+  const m = netSettings().junction_net_patterns; const v = m && typeof m === "object" ? m[name] : null;
+  return v === "stripes" || v === "dashes" || v === "dots" ? v : null;
+}
+/** Ours: set a net's track pattern, saved with the project's net settings so everyone sees it. */
+export function setNetPattern(name: string, pattern: string | null): Promise<boolean> {
+  const ns = netSettings(); const map: Record<string, string> = Object.assign({}, ns.junction_net_patterns && typeof ns.junction_net_patterns === "object" ? ns.junction_net_patterns : {});
+  if (pattern) map[name] = pattern; else delete map[name];
+  return saveProjectEdits([{ path: ["net_settings", "junction_net_patterns"], value: map as unknown as Plain }]).then((ok) => { applyAppearance(); publishAppearance(); return ok; });
 }
 
 /** The net class a net belongs to (project net settings: assignments, then patterns, else Default). */
@@ -400,7 +412,7 @@ export function publishAppearance(): void {
   const n = nets(); const s = pcbState();
   const hiddenNets = s ? s.hiddenNets : new Set(proj.hiddenNets);
   // NET_GRID_TABLE::Rebuild: nets with a code above 0, no "unconnected-(" nets, sorted by name
-  const netRows: NetRow[] = appearanceNets(n.nets).map((x) => ({ name: x.name, code: x.code, color: netPcbColor(x.name), visible: !hiddenNets.has(x.name), netclass: x.netclass }))
+  const netRows: NetRow[] = appearanceNets(n.nets).map((x) => ({ name: x.name, code: x.code, color: netPcbColor(x.name), visible: !hiddenNets.has(x.name), netclass: x.netclass, pattern: netPattern(x.name) as NetRow["pattern"] }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const classRows: NetClassRow[] = n.classes.map((name) => ({ name, color: name === "Default" ? null : classPcbColor(name), visible: !proj.hiddenClasses.includes(name), schColor: classSchematicColor(name) }));
   const names = layers.map((l) => l.key);
@@ -460,6 +472,14 @@ export function applyAppearance(): void {
     }
   }
   ro.itemColors = itemColors && itemColors.size ? itemColors : undefined;
+  // ours: the nets' track patterns, by item (tracks and arcs), whatever the net colour mode
+  const pats = netSettings().junction_net_patterns; let patterns: Map<string, string> | undefined;
+  if (pats && typeof pats === "object" && Object.keys(pats).length) {
+    const h = (window.CollabTools.props as unknown as { helpers: { netNameOf(doc: KDoc, n: SNode): string } }).helpers;
+    patterns = new Map();
+    for (const it of doc.items.values()) { if (it.kind !== "segment" && it.kind !== "arc") continue; const p = pats[h.netNameOf(doc, it.node)]; if (p === "stripes" || p === "dashes" || p === "dots") patterns.set(it.id, p); }
+  }
+  ro.netPatterns = patterns && patterns.size ? patterns : undefined;
   const s = pcbState();
   if (s) {
     // the ratsnest hides nets one by one (hideNetInRatsnest); a class eye only writes its nets into that set (showNetclass)
@@ -675,6 +695,7 @@ export function appearanceDispatch(a: PanelAction): boolean {
     case "flip": setFlip(a.on); break;
     case "netVisible": { const s = new Set(proj.hiddenNets); if (a.on) s.delete(a.name); else s.add(a.name); proj.hiddenNets = Array.from(s); saveProj(); break; }
     case "netColor": setNetColor(a.name, a.color); break;
+    case "netPattern": void setNetPattern(a.name, a.pattern); return true;
     case "netCmd":
       if (a.cmd === "showAll") { proj.hiddenNets = []; saveProj(); }
       // NET_GRID_TABLE::HideOtherNets: every listed net but this one

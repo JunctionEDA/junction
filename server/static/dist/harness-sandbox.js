@@ -700,6 +700,30 @@ class _Doc:
         self._edit(e)
         self.flush()
 
+    def set_net(self, ids, net: str) -> None:
+        """Route > Assign Net by Clicking: put tracks, vias, zones or copper shapes (ids) on a net ("" for none)."""
+        ids = [ids] if isinstance(ids, str) else list(ids)
+        self.flush()
+        self._edit({"op": "set_net", "ids": ids, "net": net})
+        self.flush()
+
+    def align_to_grid(self, refs=None, grid: float | tuple = 0.5, origin=None, off_grid: bool = False, **opts) -> None:
+        """Edit > Align to Grid: put footprints / vias (refs or ids) on the grid (mm, a number or (x, y)); tracks and
+        lines go point by point.  off_grid=True fixes everything Inspect > Off-Grid Items lists (opts: tolerance,
+        graphics, footprints, vias, tracks)."""
+        e = {"op": "align_to_grid", "grid": list(grid) if isinstance(grid, (tuple, list)) else grid}
+        if off_grid:
+            e["off_grid"] = True
+            e.update(opts)
+        else:
+            refs = [refs] if isinstance(refs, str) else list(refs or [])
+            e["refs"] = refs
+        if origin is not None:
+            e["origin"] = list(origin)
+        self.flush()
+        self._edit(e)
+        self.flush()
+
     def snap(self, ref: str, to=None, tolerance: float = 0.5, **guides) -> None:
         """Move a part (to a point, or where it is) with the smart guides: it is pulled onto the nearest pin / pad,
         edge, centre, courtyard or equal-spacing alignment within \`tolerance\` mm.  guides: pins, edges, centers,

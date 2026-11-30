@@ -3,6 +3,8 @@
 
 /** One peer's presence state; coordinates are internal units (nm). */
 export interface PresenceState {
+  /** ours: the viewer's pinned rulers, [ax, ay, bx, by] in nm (pinned-rulers.ts) */
+  rulers?: number[][];
   cursor?: number[];
   /** [x, y, w, h] of what the peer is looking at */
   viewport?: number[];

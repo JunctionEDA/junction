@@ -498,6 +498,8 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const layerDraw = layerColors || themeLayers ? new Map<string, string>(themeLayers || []) : null;
   if (layerColors) for (const [k, c] of layerColors) layerDraw!.set(k, minLayerAlpha(c));
   const itemColors = isPcb && opts.itemColors && opts.itemColors.size ? opts.itemColors : null, tint = itemColors ? new Map<Geom, string>() : null;
+  // ours: a net's track pattern (stripes, dashes or dots over the track, Appearance > Nets), by item id
+  const netPatterns = isPcb && opts.netPatterns && opts.netPatterns.size ? opts.netPatterns : null, stripes = netPatterns ? new Map<Geom, string>() : null;
   const W = ctx.canvas.width, H = ctx.canvas.height, dpr = view.dpr || 1;
   const s = view.ppm * view.zoom * dpr;                 // device px per mm
   const sCss = view.ppm * view.zoom;                    // css px per mm (KiCad's LOD rules work in logical pixels)
@@ -669,6 +671,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     const isSel = selPcb ? selPcb.has(it.id) : false;
     const padSel = !isSel && selPadFps && selPadFps.has(it.id) ? it.id + "#" : null;
     const itemTint = itemColors ? itemColors.get(it.id) : null;
+    const itemPattern = netPatterns ? netPatterns.get(it.id) : null;
     const isFp = it.kind === "footprint";
     // PCB_SHAPE / PCB_TEXT / PAD / ZONE::ViewGetLOD: each child of a footprint checks LAYER_FOOTPRINTS_FR / _BK for its own
     // side (a pad on both sides stays while either is shown; a child on no side takes the footprint's)
@@ -780,6 +783,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       }
       const z = busJct ? SCH_Z.busJunction : zOf(g);
       bucket(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z).push(g);
+      if (itemPattern && !g.hole && g.track && (g.t === "line" || g.t === "arc")) stripes!.set(g, itemPattern);
       if (itemTint && !g.hole && (g.track || g.via || g.zoneFill || (g.pad && g.t !== "text"))) { const tc = typeof itemTint === "string" ? itemTint : itemTint[g.padIndex!]; if (tc) tint!.set(g, tc); }
       if (isHl || (padHl && (isPcb ? g.padIndex !== undefined : true) && subHl(it, g))) hlGeoms!.add(g);
       // a pad ("footprintId#padIndex") or a footprint field ("footprintId#field:Name") selected on its own: that part alone
@@ -1000,7 +1004,18 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         ctx.stroke();
       } else strokeG(g);
       if (g.dash) ctx.setLineDash([]);
+      const pat = stripes && (t === "line" || t === "arc") ? stripes.get(g) : undefined;
+      if (pat) strokeNetPattern(g, pat, color!, lw);
     }
+  };
+  /** A net's pattern over its track (ours): stripes across it, a dashed centre line or dots, in a colour that stands off the track's. */
+  const strokeNetPattern = (g: Geom, pat: string, base: string, lw: number) => {
+    const [r, gg, b, a] = parseColor(base), lum = (0.299 * r + 0.587 * gg + 0.114 * b) / 255;
+    setStroke(lum > 0.5 ? rgba(r * 0.35, gg * 0.35, b * 0.35, a) : rgba(r + (255 - r) * 0.65, gg + (255 - gg) * 0.65, b + (255 - b) * 0.65, a));
+    if (pat === "dots") { setWidth(lw * 0.45); setCap("round"); ctx.setLineDash([0, lw * 1.1]); }
+    else if (pat === "dashes") { setWidth(lw * 0.34); setCap("butt"); ctx.setLineDash([lw * 1.6, lw * 1.1]); }
+    else { setWidth(lw); setCap("butt"); ctx.setLineDash([lw * 0.7, lw * 0.7]); }
+    strokeG(g); ctx.setLineDash([]);
   };
   for (const z of ZS) {
     // overlay passes that sit at this depth

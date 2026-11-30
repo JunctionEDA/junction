@@ -31,11 +31,13 @@ import { evalRuleConstraint } from "./dru";
 import { netClearance, netclassName, netclassOf } from "./drc";
 import { pinnedOpt, routedRuleItem } from "./rule-resolver";
 import { strokeForLayer } from "./draw-modes";
+import { neckDownBranch } from "./neckdown";
 
 /** ROUTER::CommitRouting: the route's branch onto the board as one undo step ("Routing", PNS_KICAD_IFACE::Commit). */
 export function commitRoute(ctx: PcbCtx, rt: Route) {
   let b = routeDoc(ctx, rt); if (b === ctx.doc) return false;
   b = removeRedundant(ctx.doc, b, rt);   // DIFF_PAIR_PLACER::FixRoute runs removeLoops on both lines too
+  if (S.rs.neck_down) b = neckDownBranch(ctx.doc, b);   // ours: narrow into pads smaller than the track (neckdown.ts)
   const changes = branchChanges(ctx.doc, b); if (!changes.length) return false;
   ctx.commit(changes, "Routing", rt.amend ? { amend: true } : undefined); return true;   // amend: SetCommitFlags( APPEND_UNDO ) after Continue From End
 }

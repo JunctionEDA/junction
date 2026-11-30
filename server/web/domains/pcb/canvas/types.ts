@@ -319,6 +319,8 @@ export interface RenderOpts {
   /** board: the entered group's member ids; everything else is drawn at outsideGroupOpacity */
   enteredGroup?: Set<string> | null; outsideGroupOpacity?: number;
   ids?: Set<string> | string[] | null; skip?: Set<string> | null;
+  /** ours: a track pattern ("stripes", "dashes", "dots") by item id, drawn over the track (Appearance > Nets) */
+  netPatterns?: Map<string, string> | null;
   netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean;
   ratsnest?: RatsLine[] | null; ratsnestNets?: Set<number> | null; markers?: Marker[] | null;
   /** board: the editor's live ratsnest (RATSNEST_VIEW_ITEM), its lines by colour, drawn in the LAYER_RATSNEST slot; `thickness` in pixels */

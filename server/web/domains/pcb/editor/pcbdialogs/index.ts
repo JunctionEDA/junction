@@ -36,6 +36,8 @@ import { swapGateNets, swapPadNets } from "./swap-nets";
 import { openPinSwaps } from "./pin-swaps";
 import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
+import { openOffGrid } from "./off-grid";
+import { noteLiveDrc } from "../live-drc";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
 import { openPrinted } from "./printed";
@@ -206,7 +208,8 @@ export function installPcbDialogs(): void {
   action("emSimulation", "EM Simulation (openEMS)...", "", openEmSimulation);   // ours: the antenna and RF feed through openEMS on the server
   action("signalIntegrity", "Signal Integrity...", "", openSignalIntegrity);   // ours: reference plane, return vias, via stubs and backdrill (sim/si-check.ts)
   action("powerIntegrity", "Power Integrity...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts), AC PDN impedance (sim/pdn-ac.ts)
-  action("thermalMap", "Thermal Map...", "", openThermalMap);   // ours: the board's temperature from the parts' power and the rails' copper, coupled with the DC drop (sim/thermal.ts)
+  action("thermalMap", "Thermal Map...", "", openThermalMap);
+  action("offGridItems", "Off-Grid Items...", "", openOffGrid);   // ours: footprints, vias and track ends off the grid, and the fix (pcb-tools/off-grid.ts)   // ours: the board's temperature from the parts' power and the rails' copper, coupled with the DC drop (sim/thermal.ts)
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);
   action("showFootprintAssociations", "Show Footprint Associations", "", openFootprintAssociations);
@@ -217,6 +220,7 @@ export function installPcbDialogs(): void {
   (window as unknown as { PcbZoneFill: unknown }).PcbZoneFill = { fillAll: zoneFillAll, fillSelected: zoneFillSelected, run: runZoneFill };
   installBoardCommitHooks();
   commitObservers.push((phase, changes, label) => noteCommit(phase, changes as KChange[], label, () => toolCtx({}) as ToolCtx));
+  commitObservers.push((phase, changes) => noteLiveDrc(phase, changes as KChange[]));   // ours: Live DRC (../live-drc.ts)
 }
 /** The schematic editor's Tools > Update PCB from Schematic… (F8) opens the board and runs the same dialog there. */
 function installSchActions(): void {

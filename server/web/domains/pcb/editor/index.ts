@@ -65,6 +65,7 @@ import { installDesignBlocks } from "./design-blocks";
 import { installPartMarks, partMarksOn } from "./part-marks";
 import { installImageOutlines } from "./image-outlines";
 import { importSymbolLibraries } from "../symedit/dialogs";
+import { pinRuler, unpinRulerAt } from "./pinned-rulers";
 import { comboOf, keyHooks, kicadActionAvailable, primesOnHotkey, runKicadAction, runSpecHotkey, shiftComboBound, typingTarget } from "./hotkeys";
 import { deleteSelectedField } from "./fieldops";
 import { actionState, selectionCount } from "./menu-actions";
@@ -1283,7 +1284,10 @@ document.addEventListener("keydown", (ev) => {
     clearAllSelection(false);
     if (!hadSel && !leftGroup && !schNetHl && E.highlightIds && (isSch() || E.escClearsHighlight)) { E.highlightIds = null; if (CollabTools.pcb && CollabTools.pcb.state) (CollabTools.pcb.state as { highlightNet?: unknown }).highlightNet = null; }
     dragG.replaceChildren(); selectionChanged(); return; }
-  if (E.tool === "measure" && (comboOf(ev) === "Ctrl+C" || k === "Copy")) { ev.preventDefault(); measureCopy(); return; }   // MeasureTool takes ACTIONS::copy (the board module re-posts Ctrl+C as "Copy"): the readout of a live ruler
+  if (E.tool === "measure" && (comboOf(ev) === "Ctrl+C" || k === "Copy")) { ev.preventDefault(); measureCopy(); return; }
+  // ours (pinned-rulers.ts): P pins the ruler on the canvas; Delete / Backspace unpins the pinned ruler under the cursor
+  if (E.tool === "measure" && comboOf(ev) === "P" && pinRuler()) { ev.preventDefault(); toast("Ruler pinned. View > Clear Pinned Rulers removes it.", 2500); requestRender(); return; }
+  if (E.tool === "measure" && (k === "Delete" || k === "Backspace") && E.lastCursorMm) { const c = E.lastCursorMm as number[]; if (unpinRulerAt([c[0] * 1e6, c[1] * 1e6], 6e6 / Math.max(1e-6, pxPerMm()))) { ev.preventDefault(); requestRender(); return; } }   // MeasureTool takes ACTIONS::copy (the board module re-posts Ctrl+C as "Copy"): the readout of a live ruler
   // a schematic field selected on its own: Delete hides it, M / G carry it (SCH_EDIT_TOOL::DoDelete, SCH_MOVE_TOOL); a board
   // field goes on to the board module (Delete: "Hide Field") and the Move action (gestures.ts startFieldMove)
   if (isSch() && E.selField && !selectionIds().length && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {

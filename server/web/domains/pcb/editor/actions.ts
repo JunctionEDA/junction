@@ -1,4 +1,7 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { clearPinnedRulers, pinRuler } from "./pinned-rulers";
+import { toggleMinimap } from "./minimap";
+import { clearLive, toggleLiveDrc } from "./live-drc";
 import { leaveSheet } from "./schnets";
 import { setGroupCurrent, setToggle, setToggles, state, store } from "./appstore";
 import { partMarksOn, setPartMarks } from "./part-marks";
@@ -134,6 +137,13 @@ export const HANDLERS: Record<string, ActionHandler> = {
   selectSetRect: () => { E.selMode = "rect"; setRadio("Selection modes", "selectSetRect"); store.slice("viewport", { selMode: E.selMode }); setTool("select"); },
   selectSetLasso: () => { E.selMode = "lasso"; setRadio("Selection modes", "selectSetLasso"); store.slice("viewport", { selMode: E.selMode }); setTool("select"); },
   selectAll: () => selectAll(),
+  // ours (pinned-rulers.ts): the Measure tool's ruler kept on the canvas; View > Clear Pinned Rulers
+  pinRuler: () => { if (pinRuler()) requestRender(); else toast("Measure something first (Inspect > Measure Tool), then pin the ruler", 3000); },
+  // ours (minimap.ts): the bird's-eye view in the canvas corner
+  // ours (live-drc.ts): check the rules around each edit as it is made
+  toggleLiveDrc: () => { const on = toggleLiveDrc(); toast(on ? "Live DRC on: rule violations are marked as you edit" : "Live DRC off", 2500); },
+  toggleMinimap: () => { toast(toggleMinimap() ? "Minimap on: click or drag in it to move the view" : "Minimap off", 2000); requestRender(); },
+  clearPinnedRulers: () => { const n = clearPinnedRulers(); requestRender(); toast(n ? `${n} pinned ruler${n === 1 ? "" : "s"} removed` : "No rulers are pinned", 2500); },
   save: (a) => runAction("checkpoint", a), refreshHistory: () => loadHistory(),
   // File > Revert (SCH_EDITOR_CONTROL::Revert, BOARD_EDITOR_CONTROL::Revert): back to the last version saved
   revert: () => { void revertToSaved(); },
@@ -171,7 +181,7 @@ export const HANDLERS: Record<string, ActionHandler> = {
   showHiddenText: () => toggleRenderOpt("showHiddenText", "showHiddenText"),
   zoneFillPreview: () => toggleRenderOpt("zoneFill", "zoneFillPreview"),
   showPadNumbers: () => { E.renderOpts.padNumbers = E.renderOpts.padNumbers === false; setToggle("showPadNumbers", E.renderOpts.padNumbers !== false); store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); },
-  clearMarkers: () => { E.markers = []; E.renderOpts.markers = undefined; const m = activeModule(); if (m && m.actions && m.actions.clearMarkers) { try { m.actions.clearMarkers.run(toolCtx()); } catch (e) { /* module without markers */ } } store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); },
+  clearMarkers: () => { E.markers = []; clearLive(); E.renderOpts.markers = undefined; const m = activeModule(); if (m && m.actions && m.actions.clearMarkers) { try { m.actions.clearMarkers.run(toolCtx()); } catch (e) { /* module without markers */ } } store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); },
   plot: () => { if (isSch()) void openPlotSchematic(); else void openPlotDialog(); },
   show3DViewer: () => show3DViewer(),
   // DIALOG_PLOT set to Gerber, DIALOG_GENDRILL, DIALOG_GEN_FOOTPRINT_POSITION; the order-form package is the web's own entry

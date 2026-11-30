@@ -155,6 +155,8 @@ function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
   if (typeof st.sheetFile === "string" && st.sheetFile && st.sheetFile !== sess.entry.path) { out.on = st.sheetFile; return out; }
   if (Array.isArray(st.cursor) && st.cursor.length >= 2) out.cursor = [mm(st.cursor[0]), mm(st.cursor[1])];
   if (Array.isArray(st.viewport) && st.viewport.length >= 4) out.looking_at = [mm(st.viewport[0]), mm(st.viewport[1]), mm(st.viewport[0] + st.viewport[2]), mm(st.viewport[1] + st.viewport[3])];
+  // ours: the rulers they pinned with the Measure tool (pinned-rulers.ts), with their lengths
+  if (Array.isArray(st.rulers) && st.rulers.length) out.pinned_rulers = st.rulers.filter((r: any) => Array.isArray(r) && r.length >= 4).slice(0, 20).map((r: number[]) => ({ from: [mm(r[0]), mm(r[1])], to: [mm(r[2]), mm(r[3])], length: r3(Math.hypot(r[2] - r[0], r[3] - r[1]) / IU), dx: mm(r[2] - r[0]), dy: mm(r[3] - r[1]) }));
   const ids: string[] = Array.isArray(st.selection) ? st.selection : [];
   if (ids.length) {
     const rows: any[] = []; let gone = 0; let box: number[] | null = null;

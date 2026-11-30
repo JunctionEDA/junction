@@ -725,6 +725,17 @@ const NET_HEAD = '(kicad_pcb (version 20240108) (generator "t") (layers (0 "F.Cu
 const V40 = { ppm: 40, zoom: 1, panX: 0, panY: 0, x0: -5, y0: -5, dpr: 1 };   // 40 css px per mm, 1000×800 shows x −5..20, y −5..15
 const textOps = (ctx, t) => ctx.ops.filter((o) => o.op === "fillText" && (t === undefined || o.args[0] === t));
 
+test("net patterns (ours): a striped net's track gets a second dashed stroke across its full width; other tracks stay solid", () => {
+  const pcb = K.parseDoc(NET_HEAD + '(segment (start 0 0) (end 10 0) (width 0.5) (layer "F.Cu") (net 1) (uuid "s1")) (segment (start 0 3) (end 10 3) (width 0.5) (layer "F.Cu") (net 2) (uuid "s2")))');
+  const plain = fullCtx(1000, 800); K.render(pcb, plain, V40, { frame: false });
+  assert.strictEqual(plain.ops.filter((o) => o.op === "stroke" && o.dash.length).length, 0, "no pattern: nothing dashed");
+  for (const [pat, wf] of [["stripes", 1], ["dashes", 0.34], ["dots", 0.45]]) {
+    const ctx = fullCtx(1000, 800); K.render(pcb, ctx, V40, { frame: false, netPatterns: new Map([["s1", pat]]) });
+    const dashed = ctx.ops.filter((o) => o.op === "stroke" && o.dash.length);
+    assert.strictEqual(dashed.length, 1, pat + ": one patterned stroke");
+    near(dashed[0].lw, 0.5 * wf, 1e-6, pat + " width");
+  }
+});
 test("stroke types: dash / dot / dash_dot / dash_dot_dot records, KiCad's ISO 128-2 dash pattern, solid geometry untouched", () => {
   const sch = K.parseDoc(SCH_HEAD + '(polyline (pts (xy 0 0) (xy 10 0)) (stroke (width 0.2) (type dash)) (uuid "p1")) (rectangle (start 0 0) (end 5 5) (stroke (width 0.1) (type dot)) (fill (type none)) (uuid "r1")) (wire (pts (xy 0 5) (xy 10 5)) (stroke (width 0) (type default)) (uuid "w1")) (circle (center 20 20) (radius 2) (stroke (width 0) (type dash_dot_dot)) (fill (type none)) (uuid "c1")))');
   const p1 = sch.items.get("p1").geom[0]; assert.strictEqual(p1.dash, true); assert.strictEqual(p1.dashType, "dash");

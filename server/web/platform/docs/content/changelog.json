@@ -3,6 +3,13 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Live DRC", "summary": "Each edit on the board is checked against the design rules around it, and violations are marked at once. Inspect > Live DRC turns it off.", "doc": "design/live-drc" },
+      { "title": "Minimap", "summary": "View > Show Minimap puts an overview of the whole board or sheet in the canvas corner. Click or drag in it to move the view.", "doc": "design/minimap" },
+      { "title": "Pinned rulers", "summary": "Press P while measuring to keep the ruler on the board after you leave the Measure tool. View > Clear Pinned Rulers removes them.", "doc": "design/pinned-rulers" },
+      { "title": "Striped net colours", "summary": "Right-click a net in Appearance > Nets to draw its tracks striped, dashed or dotted, so nets stand apart even when their colours are close.", "doc": "design/net-patterns" },
+      { "title": "Assign a net by clicking", "summary": "Take a net from a pad or track, then click tracks, vias, zones and copper shapes to put them on it. Route > Assign Net by Clicking.", "doc": "design/assign-net" },
+      { "title": "Neck-down into small pads", "summary": "A track wider than the pad it ends on narrows to the pad's width as it goes in, when you finish the route. Turn it off in the router settings.", "doc": "design/neck-down" },
+      { "title": "Align to grid and off-grid items", "summary": "Put selected footprints, vias and tracks back on the grid, and list everything on the board that is off it with Inspect > Off-Grid Items, fixed in one step.", "doc": "design/off-grid" },
       { "title": "Every manufacturer's stackups, flex and rigid-flex included", "summary": "Board Setup lists the rigid, flex and rigid-flex stackups JLCPCB, PCBWay, OSH Park, Aisler and others publish, each with its source and date, and applying one fills in every row with materials, Er, loss and the fab's colours.", "doc": "fab/manufacturer-stackups" },
       { "title": "KiCad-style stackup table and folding Board Setup tree", "summary": "Stackup rows show KiCad's layer colour bars and colour swatches; Board Setup's sections fold open and shut, remember what is open, and have a search box.", "doc": "basics/board-setup" },
       { "title": "Smart guides, the Figma way", "summary": "Guides now catch at 8 screen pixels at any zoom, line up shape corners, follow edit-point drags and axis locks, and come with Align as a Group, Distribute by edges and Add Measurement Between Items.", "doc": "design/smart-guides" },

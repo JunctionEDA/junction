@@ -525,8 +525,12 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             }
           }
           const have = segKeys(doc);
-          for (let j = 1; j < pts.length; j++) { const node = P.segmentNode(doc, pts[j - 1], pts[j], width, layer, net); const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, node); changes.push(c); ids.push(c.id); }
-          lines.push({ kind: "add", text: `Add ${fmt(width)} mm track on ${layer}, net ${net.name}, ${pts.length - 1} segment${pts.length > 2 ? "s" : ""}`, ids });
+          // neck down into pads narrower than the track (the router's Neck down into small pads), unless neck_down: false
+          const neckPads = e.neck_down === false ? [] : P.neckDown.netPads(doc, net, layer); let necked = 0;
+          const pieces: { a: number[]; b: number[]; width: number }[] = [];
+          for (let j = 1; j < pts.length; j++) { const ps = P.neckDown.neckPieces(neckPads, pts[j - 1], pts[j], width); if (ps.some((q: any) => q.width !== width)) necked++; pieces.push(...ps); }
+          for (const pc of pieces) { const node = P.segmentNode(doc, pc.a, pc.b, pc.width, layer, net); const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, node); changes.push(c); ids.push(c.id); }
+          lines.push({ kind: "add", text: `Add ${fmt(width)} mm track on ${layer}, net ${net.name}, ${pts.length - 1} segment${pts.length > 2 ? "s" : ""}${necked ? `, necked down into ${necked === 1 ? "a smaller pad" : "smaller pads"}` : ""}`, ids });
           break;
         }
         case "add_via": {
@@ -889,6 +893,53 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!node) throw new ToolError("those items have no outline to measure between");
           const c = added(doc, node); changes.push(c);
           lines.push({ kind: "add", text: `Measure between ${items.map(nameOf).join(" and ")}`, ids: [c.id] });
+          break;
+        }
+        case "net_pattern": {
+          // Appearance > Nets, right-click > Striped / Dashed / Dotted Tracks (ours): a pattern over the net's tracks,
+          // kept in the project's net settings (junction_net_patterns) so everyone sees it
+          pcbOnly(e.op); const name = text(e.net, "net"); const pat = e.pattern === null || e.pattern === undefined || e.pattern === "solid" || e.pattern === "none" ? null : String(e.pattern);
+          if (pat && !["stripes", "dashes", "dots"].includes(pat)) throw new ToolError("pattern is stripes, dashes, dots or solid");
+          const r = rules = rules || {}; const list: { path: string[]; value: any }[] = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+          const path = ["net_settings", "junction_net_patterns"]; const prev = list.filter((x) => x.path.join("/") === path.join("/")).pop();
+          let cur: Record<string, string> = {}; if (prev) cur = Object.assign({}, prev.value); else { try { const j = JSON.parse(String(ed.proSettings || "{}")); const m = j && j.net_settings && j.net_settings.junction_net_patterns; if (m && typeof m === "object") cur = Object.assign({}, m); } catch { /* no project file */ } }
+          if (pat) cur[name] = pat; else delete cur[name];
+          list.push({ path, value: cur }); r.pro_edits = JSON.stringify(list);
+          lines.push({ kind: "modify", text: pat ? `Draw net ${name}'s tracks ${pat === "stripes" ? "striped" : pat === "dashes" ? "dashed" : "dotted"}` : `Draw net ${name}'s tracks solid`, ids: [] });
+          break;
+        }
+        case "set_net": {
+          // Route > Assign Net by Clicking (tools/pcb-tools/assign-net.ts): tracks, vias, zones and copper shapes onto a net
+          pcbOnly(e.op); const AN = PCB().assignNet; const name = e.net === undefined || e.net === null ? "" : String(e.net);
+          const net = AN.boardNetByName(doc, name); if (!net) throw new ToolError(`the board has no net named ${name} (list_nets lists them)`);
+          const ids: string[] = (Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String);
+          if (!ids.length) throw new ToolError("give ids of the tracks, vias, zones or copper shapes (get_items lists them)");
+          const items = ids.map((id) => { const it = doc.items.get(id); if (!it) throw new ToolError(`no item ${id}`); if (!AN.takesNet(it)) throw new ToolError(`${nameOf(it)} cannot take a net (tracks, vias, zones and shapes on copper do; a pad's net comes from the schematic)`); if (touched.has(it.id)) throw new ToolError(`${nameOf(it)} is already changed in this call`); return it; });
+          const ch = AN.assignNetChanges(doc, items.map((it: any) => it.id), net);
+          if (!ch.length) { if (e.if_needed === true) break; throw new ToolError(`those items are on ${name || "no net"} already`); }
+          for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
+          lines.push({ kind: "modify", text: `Put ${ch.length} item${ch.length === 1 ? "" : "s"} on ${name ? `net ${name}` : "no net"}`, ids: ch.map((c: any) => c.id) });
+          break;
+        }
+        case "align_to_grid": {
+          // Edit > Align to Grid / Inspect > Off-Grid Items' Fix (tools/pcb-tools/off-grid.ts)
+          if (doc.type === "sch") throw new ToolError("align_to_grid is for the board: schematic items are placed on the 1.27 mm grid already");
+          const g = e.grid; const grid = Array.isArray(g) ? [num(g[0], "grid"), num(g[1] ?? g[0], "grid")] : [num(g, "grid"), num(g, "grid")];
+          if (!(grid[0] > 0) || !(grid[1] > 0)) throw new ToolError("grid is the grid in mm (0.5, or [x, y]), larger than zero");
+          const origin = Array.isArray(e.origin) ? [num(e.origin[0], "origin"), num(e.origin[1], "origin")] : null;
+          const OG = PCB().offGrid; let ch: any[];
+          if (e.off_grid === true) {
+            const rep = OG.offGridReport(doc, { grid, origin, tolerance: e.tolerance, graphics: e.graphics === true, footprints: e.footprints, vias: e.vias, tracks: e.tracks });
+            ch = OG.fixOffGridChanges(doc, rep.rows.filter((r: any) => r.kind === "track_end" || !touched.has(r.id)), { grid, origin });
+          } else {
+            const names: string[] = (Array.isArray(e.refs) ? e.refs : e.ref ? [e.ref] : []).map(String).concat((Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String));
+            if (!names.length) throw new ToolError("give refs / ids of the items to put on the grid, or off_grid: true for everything that is off it");
+            const items = names.map((n) => one(target(doc, doc.items.has(n) ? { op: "align_to_grid", id: n } as Edit : { op: "align_to_grid", ref: n } as Edit), e));
+            ch = OG.alignToGridChanges(doc, items.filter((it: any) => !touched.has(it.id)).map((it: any) => it.id), { grid, origin });
+          }
+          if (!ch.length) { if (e.if_needed === true || e.off_grid === true) break; throw new ToolError("those items are on the grid already"); }
+          for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
+          lines.push({ kind: "modify", text: `Align ${ch.length} item${ch.length === 1 ? "" : "s"} to the ${fmt(grid[0])}${grid[1] !== grid[0] ? ` × ${fmt(grid[1])}` : ""} mm grid`, ids: ch.map((c: any) => c.id) });
           break;
         }
         case "snap": {

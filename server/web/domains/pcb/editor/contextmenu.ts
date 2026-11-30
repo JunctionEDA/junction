@@ -314,7 +314,9 @@ function gridRows(c: MenuCtx): CtxItem[] {
 }
 function row(act: string, check: boolean, c: MenuCtx, disabled?: boolean): CtxItem {
   const meta = metaOf(act), r = resolve(act, c);
-  const it: CtxItem = { act, label: meta ? meta.label : (act.split("::").pop() as string), icon: meta && meta.icon ? meta.icon : undefined, key: r.key || (meta && meta.key) || undefined };
+  // an action that is ours (no KiCad TOOL_ACTION): the board / schematic module's own label
+  const own = meta ? null : (activeModule()?.actions?.[act.split("::").pop() as string] as { label?: string } | undefined);
+  const it: CtxItem = { act, label: meta ? meta.label : own && own.label ? own.label : (act.split("::").pop() as string), icon: meta && meta.icon ? meta.icon : undefined, key: r.key || (meta && meta.key) || undefined };
   if (check) { it.check = true; it.checked = !!c.checks[act]; }
   if (disabled) it.why = r.why || " ";   // greyed by the menu's update() (ACTION_MENU::Enable( id, false ))
   else if (r.run) it.run = runRow(r.run); else it.why = r.why || DESKTOP;

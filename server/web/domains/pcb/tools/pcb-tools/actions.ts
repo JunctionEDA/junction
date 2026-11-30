@@ -37,6 +37,8 @@ export interface CleanupDialogOpts { shorts: boolean; vias: boolean; danglingVia
   net: string | null; netclass: string | null; layer: string | null; selectedOnly: boolean }
 /** RequestSelection's options: the client filter, the lock filter (default on), quiet, and the re-run after Clarify Selection. */
 export interface RequestOpts { filter?(it: KItem): boolean; locks?: boolean; quiet?: boolean; rerun?(ctx: PcbCtx): unknown }
+import { alignToGridChanges } from "./off-grid";
+import { assignNetTool } from "./assign-net";
 import { root } from "../root";
 import { appGlobal, editorState, gfxLayers, sizesOf } from "./app-state";
 import { ARC_MODE_ACTIONS, arcDrawMode, setArcDrawMode, switchArcMode, syncArcDraw } from "./arcs";
@@ -692,6 +694,22 @@ act("measureBetween", "Add Measurement Between Items", "", (ctx: PcbCtx) => {
   if (!node) { ctx.toast && ctx.toast("Select two items to measure between."); return true; }
   ctx.commit([addedChange(ctx.doc, node)], "Add Measurement"); endHover(ctx, sel); ctx.requestRender(); return true;
 });
+act("assignNetTool", "Assign Net by Clicking", "", (ctx: PcbCtx) => {
+  // ours (assign-net.ts): the net of the selection or of the next click, then click tracks, vias, zones and copper
+  // shapes to put them on it, one undo step each, until Escape
+  if (S.route || S.move || !canEdit(ctx)) return true;
+  return assignNetTool(ctx, null);
+}, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+act("alignToGrid", "Align to Grid", "", (ctx: PcbCtx) => {
+  // ours (pcb-tools/off-grid.ts): footprints, vias, text and circles by their anchor, tracks and lines point by point,
+  // onto the current grid from the grid origin; locked items stay, as for the other Align entries
+  if (!canEdit(ctx)) return true;
+  const sel = requestSelection(ctx, { rerun: (c: PcbCtx) => runAction("alignToGrid", c) }); if (!sel) return true;
+  const g = ctx.gridPitch > 0 ? ctx.gridPitch : 0.1, gy = ctx.gridPitchY && ctx.gridPitchY > 0 ? ctx.gridPitchY : g;
+  const ids = sel.ids.filter((x) => { const it = ctx.doc.items.get(x); return !!it && !isLocked(it.node); });
+  const ch = alignToGridChanges(ctx.doc, ids, { grid: [g, gy] }); if (ch.length) ctx.commit(ch, "Align to Grid");
+  endHover(ctx, sel); ctx.requestRender(); return true;
+}, { tip: "Moves the selected items onto the grid" });
 alias("distributeHorizontallyGaps", "distributeH"); alias("distributeVerticallyGaps", "distributeV"); alias("distributeHorizontallyCenters", "distributeHCenters"); alias("distributeVerticallyCenters", "distributeVCenters");
 /**
  * A board footprint the app itself is dragging (its pointer drag) goes over to the module's move first, so a turn

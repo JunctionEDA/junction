@@ -14,7 +14,9 @@ export interface ObjectRow { id: string; label: string; tip: string; spacer?: bo
   /** the row's colour in the user's theme and the theme default: rows with one show a COLOR_SWATCH */
   color?: string; defaultColor?: string }
 
-export interface NetRow { name: string; code: number; color: string | null; visible: boolean; netclass: string }
+/** ours: a net's track pattern (Appearance > Nets, right-click), drawn over its tracks */
+export type NetPattern = "stripes" | "dashes" | "dots";
+export interface NetRow { name: string; code: number; color: string | null; visible: boolean; netclass: string; pattern?: NetPattern | null }
 export interface NetClassRow { name: string; color: string | null; visible: boolean; /** NETCLASS::GetSchematicColor (null: unspecified) */ schColor?: string | null }
 
 export type InactiveMode = "normal" | "dim" | "hide";
@@ -120,6 +122,7 @@ export type PanelAction =
   | { t: "flip"; on: boolean }
   | { t: "netVisible"; name: string; on: boolean }
   | { t: "netColor"; name: string; color: string | null }
+  | { t: "netPattern"; name: string; pattern: NetPattern | null }
   | { t: "netCmd"; cmd: NetCmd; name: string }
   | { t: "classVisible"; name: string; on: boolean }
   | { t: "classColor"; name: string; color: string | null }

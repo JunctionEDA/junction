@@ -441,9 +441,19 @@ export function foldedPicture(doc: any, o: { yaw?: number; pitch?: number; width
   return { svg: foldedSvg(fm, parts, { yaw: o.yaw, pitch: o.pitch, width: o.width, clashes, colors: { bg: "#ffffff" } }), bends: model.bends.length, clashes, warnings: fm.warnings };
 }
 
-export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean; body_clearance?: boolean | number; rule_set?: string | string[] }): Promise<unknown> {
+export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean; body_clearance?: boolean | number; rule_set?: string | string[]; off_grid?: boolean | number | { grid?: number | number[]; tolerance?: number; graphics?: boolean; footprints?: boolean; vias?: boolean; tracks?: boolean } }): Promise<unknown> {
   const { doc, path, docId } = await resolveDoc(input.doc);
   if (input.rule_set !== undefined && input.rule_set !== null) { if (doc.type === "sch") throw new ToolError("Rule sets are the board's custom rules; open the board."); return Object.assign({ document: path }, ruleSetChecks(doc, input.rule_set)); }
+  if (input.off_grid !== undefined && input.off_grid !== false) {   // Inspect > Off-Grid Items (pcb-tools/off-grid.ts)
+    if (doc.type === "sch") throw new ToolError("The off-grid check is for the board; schematic items are always on the 1.27 mm grid (apply_changes align_to_grid moves stray ones).");
+    const o: any = typeof input.off_grid === "object" ? input.off_grid : {}; const g = typeof input.off_grid === "number" ? input.off_grid : o.grid;
+    const grid = Array.isArray(g) ? [Number(g[0]), Number(g[1] ?? g[0])] : typeof g === "number" ? [g, g] : null;
+    if (!grid || !(grid[0] > 0) || !(grid[1] > 0)) throw new ToolError("off_grid needs the grid in mm: off_grid: 0.5, or {grid: 0.5 | [x, y], tolerance?, graphics?, footprints?, vias?, tracks?}");
+    const rep = PCB().offGrid.offGridReport(doc, { grid, tolerance: o.tolerance, graphics: o.graphics === true, footprints: o.footprints, vias: o.vias, tracks: o.tracks });
+    return { document: path, check: "Off-Grid Items", grid: rep.grid, origin: rep.origin, checked: rep.checked, off_grid: rep.rows.length,
+      items: rep.rows.slice(0, 200).map((r: any) => ({ kind: r.kind, ref: r.kind === "footprint" ? r.name : undefined, id: r.id, layer: r.layer, x: r.x, y: r.y, off: [r3(-r.dx), r3(-r.dy)] })), truncated: rep.rows.length > 200 ? `showing 200 of ${rep.rows.length}` : undefined,
+      note: "Track ends on a pad or via are not listed. apply_changes {op: \"align_to_grid\", grid, off_grid: true} fixes all of them, or give refs / ids." };
+  }
   if (input.footprints !== undefined && input.footprints !== false as unknown) {
     if (doc.type === "sch" && !(Array.isArray(input.footprints) && input.footprints.some((f) => f.includes(":")))) throw new ToolError("The footprint checker looks at the board's footprints, or library footprints by lib id: open the board, or give lib ids.");
     return Object.assign({ document: path, check: "Footprint Checker" }, await footprintChecks(doc, Array.isArray(input.footprints) ? input.footprints.map(String) : true));

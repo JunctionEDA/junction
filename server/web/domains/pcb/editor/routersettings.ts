@@ -14,7 +14,7 @@ import "../../../shared/components/kselect";   // <k-select>, the themed drop-do
 
 /** pcb-tools.js's ROUTING_SETTINGS, by the parameter names KiCad stores in pcbnew.json's "tools.pns". */
 export interface RouterSettings {
-  mode: number; shove_vias: boolean; jump_over_obstacles: boolean; remove_loops: boolean; suggest_finish: boolean; smart_pads: boolean;
+  mode: number; shove_vias: boolean; jump_over_obstacles: boolean; remove_loops: boolean; neck_down?: boolean; suggest_finish: boolean; smart_pads: boolean;
   smooth_dragged_segments: boolean; can_violate_drc: boolean; free_angle_mode: boolean; optimize_dragged_track: boolean; auto_posture: boolean;
   fix_all_segments: boolean; restrict_angles: boolean; keep_diff_pair_coupling_when_dragging: boolean;
   [k: string]: unknown;
@@ -36,6 +36,10 @@ export const PNS_ROUTING_ROWS: [keyof RouterSettings, string, string][] = [
   ["smart_pads", "Optimize pad connections", "When enabled, the router tries to break out pads/vias in a clean way, avoiding acute angles and jagged breakout tracks."],
   ["auto_posture", "Use mouse path to set track posture", "When enabled, the posture of tracks will be guided by how the mouse is moved from the starting location"],
   ["fix_all_segments", "Fix all segments on click", "When enabled, all track segments will be fixed in place up to the cursor location.  When disabled, the last segment (closest to the cursor) will remain free and follow the cursor."],
+];
+/** Ours, under the Routing box (not in DIALOG_PNS_SETTINGS_BASE). */
+export const JUNCTION_ROUTING_ROWS: [keyof RouterSettings, string, string][] = [
+  ["neck_down", "Neck down into small pads", "When enabled, a track wider than the pad it ends on narrows to the pad's width inside the pad and for half a track width outside it, when the route is committed."],
 ];
 export const PNS_DRAGGING_ROWS: [keyof RouterSettings, string, string][] = [
   ["smooth_dragged_segments", "Smooth dragged segments", "When enabled, the router attempts to merge several jagged segments into a single straight one (dragging mode)."],
@@ -78,7 +82,7 @@ export function pnsForm(rs: RouterSettings) {
     /** TransferDataFromWindow: every control's value, the disabled ones too (KiCad stores them as they stand). */
     result(): Partial<RouterSettings> {
       const out: Partial<RouterSettings> = { mode: v.mode };
-      for (const k of ["shove_vias", "jump_over_obstacles", "remove_loops", "suggest_finish", "smart_pads", "smooth_dragged_segments", "optimize_dragged_track", "auto_posture",
+      for (const k of ["shove_vias", "jump_over_obstacles", "remove_loops", "neck_down", "suggest_finish", "smart_pads", "smooth_dragged_segments", "optimize_dragged_track", "auto_posture",
         "fix_all_segments", "can_violate_drc", "restrict_angles", "free_angle_mode", "keep_diff_pair_coupling_when_dragging"]) (out as Record<string, unknown>)[k] = !!v[k];
       return out;
     },
@@ -113,6 +117,7 @@ export function openRouterSettings(): void {
         radio(RM_WALK, "Walk around"));
       const routing = KD().staticBox(right, "Routing"); const rr = h("div", { class: "pns-rows" }); routing.appendChild(rr);
       for (const [k, label, tip] of PNS_ROUTING_ROWS) rr.appendChild(check(k, label, tip));
+      for (const [k, label, tip] of JUNCTION_ROUTING_ROWS) rr.appendChild(check(k, label, tip));
       const dragging = KD().staticBox(right, "Dragging"); const dr = h("div", { class: "pns-rows" }); dragging.appendChild(dr);
       for (const [k, label, tip] of PNS_DRAGGING_ROWS) dr.appendChild(check(k, label, tip));
       sync();

@@ -350,7 +350,17 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
       try { undo = await sess.commit(prop.changes, live); }
       catch (e) { if (rules) throw new ToolError(`${e instanceof Error ? e.message : String(e)} The board rules of this change were saved; the other edits were not applied.`); throw e; }
     }
-    return { result: Object.assign({ applied: true, changes: prop.changes.length, board_rules: rules ? "written to the project file" : undefined }, summary),
+    // Live DRC (pcb-tools/live-drc.ts): the rule violations around what this change touched, as the editor marks them
+    let liveDrc: any;
+    const now: any = (sess as any).kdoc || _doc;
+    if (now && now.type === "pcb" && prop.changes.length && args.check !== false) {
+      try {
+        const P = W.PcbTools; const ids = prop.changes.filter((c: any) => c.kind !== "REMOVED").map((c: any) => c.id);
+        const r = P.liveDrc.liveDrc(now, P.designSettings(ed.proSettings || null), ids, { rules: ed.druText || null });
+        liveDrc = r.markers.length ? { count: r.markers.length, violations: r.markers.slice(0, 20).map((m: any) => ({ severity: m.severity, code: m.code, message: m.text, x: r3(m.x), y: r3(m.y) })), note: "Found by the live DRC around the changed items; fix them or run run_checks for the whole board." } : "none around the changed items";
+      } catch { liveDrc = undefined; }
+    }
+    return { result: Object.assign({ applied: true, changes: prop.changes.length, board_rules: rules ? "written to the project file" : undefined, live_drc: liveDrc }, summary),
       record: { docId: sess.entry.docId, title: prop.title, edits: summary.edits, undo: Object.assign({}, undo, rules ? { rules } : {}) } };
   });
 }
@@ -1972,7 +1982,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
       changed = { excluded: r.added.length ? r.added : undefined, brought_back: r.removed.length ? r.removed : undefined };
       record = { docId: sess.entry.docId, title: "DRC exclusions", edits: [...r.added.map((x) => `Exclude ${x}`), ...r.removed.map((x) => `Remove exclusion ${x}`)], undo: { inverse: [], after: {}, rules: was } };
     }
-    const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined });
+    const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined, off_grid: a.off_grid, body_clearance: a.body_clearance });
     if (changed) res.exclusions_changed = changed;
     return { result: res, record };
   })),

@@ -6,7 +6,7 @@
 // watches it to know when a document's layer list was rebuilt.
 import { Select } from "../Select";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { LayerInfo, LayerMenuCmd, NetClassRow, NetCmd, NetRow } from "../../../domains/pcb/panels-api";
+import type { LayerInfo, LayerMenuCmd, NetClassRow, NetCmd, NetPattern, NetRow } from "../../../domains/pcb/panels-api";
 import { dispatch, useApp, type ItemSummary } from "../../store";
 import { cx } from "../../util";
 import { KIcon } from "../Icon";
@@ -178,6 +178,9 @@ function netMenu(n: NetRow, pick: () => void): MenuItem[] {
   const shown = unescapeString(n.name);   // NET_GRID_TABLE::Rebuild: UnescapeString( net->GetNetname() )
   return [
     { label: "Set Net Color", run: pick }, { label: "Clear Net Color", run: () => pdispatch({ t: "netColor", name: n.name, color: null }) }, "-",
+    // ours: a pattern over the net's tracks, so two nets of close colours (or no colours) still tell apart
+    ...([[null, "Solid Tracks"], ["stripes", "Striped Tracks"], ["dashes", "Dashed Tracks"], ["dots", "Dotted Tracks"]] as [NetPattern | null, string][]).map(([p, label]) =>
+      ({ label, radio: true, check: (n.pattern || null) === p, run: () => pdispatch({ t: "netPattern", name: n.name, pattern: p }) }) as MenuItem), "-",
     { label: `Highlight ${shown}`, run: cmd("highlight") }, { label: `Select Tracks and Vias in ${shown}`, run: cmd("select") }, { label: `Unselect Tracks and Vias in ${shown}`, run: cmd("unselect") }, "-",
     { label: "Show All Nets", run: cmd("showAll") }, { label: "Hide All Other Nets", run: cmd("hideOthers") },
   ];

@@ -108,7 +108,7 @@
     "name": "get_selection",
     "title": "See who is here",
     "write": false,
-    "description": "The people who have the project open right now: for each, whether they are in the browser or the desktop editor, what they have selected (references, or item kinds with ids and nets), where their cursor is and the area they are looking at, what they are doing (doing: \"Routing\"), whether their tab is in the background (away) and the property they are typing in (typing_in; leave that property alone until they are done). Call it when the person says \"this\", \"here\" or \"what I selected\", then read those items with the other tools or look with render_view view_of. Without a document it covers every sheet and the board.",
+    "description": "The people who have the project open right now: for each, whether they are in the browser or the desktop editor, what they have selected (references, or item kinds with ids and nets), where their cursor is and the area they are looking at, what they are doing (doing: \"Routing\"), whether their tab is in the background (away) and the property they are typing in (typing_in; leave that property alone until they are done), and the rulers they pinned with the Measure tool (pinned_rulers: from, to, length in mm; a question about \"this distance\" usually means one of them). Call it when the person says \"this\", \"here\" or \"what I selected\", then read those items with the other tools or look with render_view view_of. Without a document it covers every sheet and the board.",
     "input_schema": {
       "type": "object",
       "properties": {

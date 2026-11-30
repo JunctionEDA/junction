@@ -1,4 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { withLive } from "./live-drc";
 import { hotkeyKey } from "../../../shared/keys";
 import { setGroupCurrent, setStatusBar, state, store } from "./appstore";
 import { refreshCrosshair } from "./crosshair";
@@ -132,7 +133,7 @@ export function toolCtx(extra?: Record<string, unknown>) {
     // Hide / Show Net in Ratsnest: the Appearance panel's net list shows the same visibility (OnNetVisibilityChanged)
     setNetsVisible(names: string[], visible: boolean) { for (const name of names) appearanceDispatch({ t: "netVisible", name, on: visible }); },
     setSelection(ids: Iterable<string> | null) { E.selection = new Set([...(ids || [])].filter((id) => E.kdoc && E.kdoc.items.has(id))); E.selected = null; E.selField = null; E.selPins = []; for (const id of E.selection) { const f = E.items.find((x: ItemSummary) => x.id === id); if (f) { E.selected = f; break; } } store.slice("selection", { ids: [...E.selection], primary: E.selected ? E.selected.id : null, version: (state.selection ? state.selection.version || 0 : 0) + 1 }); drawSelection(); renderProps(); renderObjects(); requestRender(); },
-    setMarkers(list: unknown) { E.markers = Array.isArray(list) ? list : []; E.renderOpts.markers = E.markers.length ? E.markers : undefined; store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); if (E.markers.length) toast(`${E.markers.length} marker${E.markers.length === 1 ? "" : "s"}`); },
+    setMarkers(list: unknown) { E.markers = Array.isArray(list) ? list : []; E.renderOpts.markers = withLive(E.markers); store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); if (E.markers.length) toast(`${E.markers.length} marker${E.markers.length === 1 ? "" : "s"}`); },
     // one field of a symbol or sheet as the selection (Find selects the matching SCH_FIELD itself)
     selectField(id: string, name: string) { clearSelection(); E.selField = { id, name }; drawSelection(); renderProps(); renderObjects(); requestRender(); },
     /** select pins themselves (SCH_PIN items: a symbol pin by its number, a sheet pin by its name) */

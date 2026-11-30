@@ -5,6 +5,7 @@
  */
 
 import { rulerOps, shadowColor, type RulerUnits } from "./ruler";
+import { pinnedRulers } from "./pinned-rulers";
 import { areaFill } from "./selmodes";
 import { E } from "./state";
 import { store } from "./appstore";
@@ -110,6 +111,7 @@ export function drawAppOverlays(ctx: CanvasRenderingContext2D, view: OverlayView
   for (const f of overlayHooks) { try { f(ctx); } catch (e) { console.warn(e); } }   // the selected table cells and their COL_WIDTH / ROW_HEIGHT handles
   if (sch) drawFieldUmbilical(ctx, px);
   const ms = E.measure as { a: Pt; b?: Pt } | null;
+  for (const r of pinnedRulers()) drawRuler(ctx, view, sch, r.a, r.b);   // ours: the pinned rulers (pinned-rulers.ts)
   if (ms && ms.b) drawRuler(ctx, view, sch, ms.a, ms.b);
   // the measure tool's PCB_GRID_HELPER: the SNAP_INDICATOR on the anchor the cursor took
   const sn = !sch && E.tool === "measure" ? (E.measureSnap as { p: Pt; t: string } | null) : null;

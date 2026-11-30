@@ -134,6 +134,7 @@ export interface Hover { x: number; y: number; snap: SnapHit | { x: number; y: n
 /** The module state: one in-progress operation at a time, plus a selection of our own. */
 // a type alias rather than an interface: it is handed over as ToolModule.state, a Record<string, unknown>
 export type PcbState = {
+  /** Route > Assign Net by Clicking: the net the clicks put items on (assign-net.ts) */ assignNet?: NetRef | null;
   /** the smart guides of the editor's own footprint drag (smart-move.ts smartDragFrame) */
   smartDrag?: unknown;
   /** an edit-point drag's smart guides (smart-move.ts smartPointFrame) */

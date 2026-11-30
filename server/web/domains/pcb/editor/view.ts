@@ -1,5 +1,6 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
 import { peerActivityText } from "./presence-activity";
+import { minimapFrame } from "./minimap";
 import { updateMsgPanel } from "./msgpanel";
 import { state, store } from "./appstore";
 import { drawCursorLayer, placeCrosshair, refreshCrosshair } from "./crosshair";
@@ -208,6 +209,7 @@ export function drawCanvas() {
   }
   if (E.selField) { const it = E.kdoc.items.get(E.selField.id); if (!it) E.selField = null; }   // its shadow and anchor come from the canvas pass
   drawCursorLayer();   // GAL draws the cursor last, over everything (its own layer: crosshair.ts)
+  minimapFrame(force !== false);   // ours: the bird's-eye view's frame, and its picture after a change (minimap.ts)
 }
 
 
