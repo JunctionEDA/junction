@@ -117,6 +117,11 @@ export function smartPointFrame(ctx: SchCtx, item: KItem, raw: Pt, snapped: Pt, 
   if (!r.snapped[0] && !r.snapped[1]) { if (r.candidates) st.smartPoint = r; return snapped; }
   st.smartPoint = r; return [r.delta[0], r.delta[1]];
 }
+/** The guides of a field text drag in progress (the editor's, editor/field-guides.ts). */
+export function smartTextGuides(): SmartGuideResult | null {
+  const st = S as { smartText?: { result: SmartGuideResult | null; alive: () => boolean } | null };
+  if (!st.smartText) return null; if (!st.smartText.alive()) { st.smartText = null; return null; } return st.smartText.result;
+}
 /** The guides of an edit-point drag in progress. */
 export const smartPointGuides = (): SmartGuideResult | null => (S.pedit && (S as { smartPoint?: SmartGuideResult | null }).smartPoint) || null;
 export function clearSmartPoint() { const st = S as { smartPoint?: unknown; smartPointIdx?: unknown }; st.smartPoint = null; st.smartPointIdx = null; }

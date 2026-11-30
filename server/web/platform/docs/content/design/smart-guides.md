@@ -29,6 +29,10 @@ The nearest guide wins. Pins only line up with pins, pads with pads and corners 
 
 A guide catches the part when it comes within 8 pixels on screen, so snapping feels the same at every zoom: zoomed in, it reaches a shorter distance on the board. Only the parts you can see guide the move.
 
+## Texts
+
+Dragging a field text, such as a symbol's reference or value or a footprint's texts, shows guides too. The text lines up with the edges and centres of the other texts and parts in view, and with the same gap they leave between them.
+
 ## Resizing and edit points
 
 Dragging a corner, an end or a side handle of a line, rectangle, polygon, arc, sheet or zone shows the same guides. The handle lines up with any pin, pad, corner, edge or centre around it, and on a schematic it stays on the grid.

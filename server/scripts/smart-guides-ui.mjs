@@ -172,6 +172,20 @@ check('a pin lines up with the other part', sAt.some((p) => S1.pins.some((q) => 
 
 // ---------------------------------------------------------------- preferences
 await page.keyboard.press('Control+z'); await page.waitForTimeout(400);
+// ---------------------------------------------------------------- texts: a symbol's value field lines up with another's
+const fbox = (id, name) => page.evaluate(([id, name]) => { const it = window.CollabEditor.kdoc.items.get(id); const fb = window.KiCadCanvas.fieldBoxes(it, null).find((b) => b.name === name); if (!fb) return null; const xs = fb.pts.map((p) => p[0]), ys = fb.pts.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }, [id, name]);
+const v1 = await fbox(S1.id, 'Value'), v2 = await fbox(S2.id, 'Value');
+if (v1 && v2) {
+  const c2 = [(v2[0] + v2[2]) / 2, (v2[1] + v2[3]) / 2], want = [c2[0] + (v1[0] - v2[0]) + 0.25, c2[1] + (v1[3] - v2[1]) + 3];
+  await zoomAt([(c2[0] + want[0]) / 2, (c2[1] + want[1]) / 2], 14);
+  const tg = await dragTo(c2, want, { hold: () => { const st = window.CollabTools.sch.state.smartText; return st && st.result ? { snapped: st.result.snapped, how: st.result.how } : null; }, release: false });
+  check('dragging a value text near another shows guides', !!tg && tg.snapped[0], JSON.stringify(tg));
+  await shot('04-sch-text-guide');
+  await page.mouse.up(); await page.waitForTimeout(600);
+  const v2b = await fbox(S2.id, 'Value');
+  check('the text lines up with the other text', !!v2b && [0, 2].some((i) => Math.abs(v2b[0] - v1[i]) < 2e-3) || (!!v2b && Math.abs((v2b[0] + v2b[2]) / 2 - (v1[0] + v1[2]) / 2) < 2e-3), JSON.stringify({ v1, v2b }));
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(400);
+} else check('the parts have value texts', false);
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close(); await db.end();
 console.log(`\n${pass} passed, ${fail} failed`);

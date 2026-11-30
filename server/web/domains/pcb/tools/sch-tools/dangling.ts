@@ -1,5 +1,5 @@
 import { drawSmartGuides } from "../smart-guides";
-import { smartPointGuides } from "./smart-drag";
+import { smartPointGuides, smartTextGuides } from "./smart-drag";
 import { root } from "../root";
 import type { SchCtx, Pt } from "./types";
 import { type SymPin, globalPowerPin, symbolPins } from "./autoplace";
@@ -268,7 +268,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
     paintItems(c, view, doc, [it], { selected: new Set([it.id]), moving: new Set([it.id]) });
   }
   drawSchConstruction(c, px);
-  const spg = smartPointGuides(); if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
+  const spg = smartPointGuides() || smartTextGuides(); if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
   if (S.drag && S.drag.moved && S.drag.smart) drawSmartGuides(c, S.drag.smart, px * (view.dpr || 1), String((root.CollabEditor as { units?: string } | undefined)?.units || "mm"));   // tools/smart-guides.ts
   // EE_GRID_HELPER: a cursor snapped to an object's anchor (a pin, a wire end, a label …) shows the SNAP_INDICATOR,
   // a plain grid snap nothing

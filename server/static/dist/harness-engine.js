@@ -226157,7 +226157,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     schSmartGuideSettings: () => schSmartGuideSettings,
     smartDragFrame: () => smartDragFrame,
     smartPointFrame: () => smartPointFrame,
-    smartPointGuides: () => smartPointGuides
+    smartPointGuides: () => smartPointGuides,
+    smartTextGuides: () => smartTextGuides
   });
   var root5 = typeof window !== "undefined" ? window : globalThis;
   var K23 = root5.KiCadCanvas;
@@ -240103,7 +240104,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       paintItems(c, view, doc2, [it], { selected: /* @__PURE__ */ new Set([it.id]), moving: /* @__PURE__ */ new Set([it.id]) });
     }
     drawSchConstruction(c, px);
-    const spg = smartPointGuides();
+    const spg = smartPointGuides() || smartTextGuides();
     if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root5.CollabEditor?.units || "mm"));
     if (S7.drag && S7.drag.moved && S7.drag.smart) drawSmartGuides(c, S7.drag.smart, px * (view.dpr || 1), String(root5.CollabEditor?.units || "mm"));
     const sp = snapIndicatorAt(ctx);
@@ -245687,6 +245688,15 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     st.smartPoint = r;
     return [r.delta[0], r.delta[1]];
+  }
+  function smartTextGuides() {
+    const st = S7;
+    if (!st.smartText) return null;
+    if (!st.smartText.alive()) {
+      st.smartText = null;
+      return null;
+    }
+    return st.smartText.result;
   }
   var smartPointGuides = () => S7.pedit && S7.smartPoint || null;
   function clearSmartPoint() {

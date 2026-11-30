@@ -48,6 +48,7 @@ import { installPcbRouting, pcbLayerKey } from "./pcbrouting";
 import { installProjectWatch } from "./projectwatch";
 import { breakFollow, sendPresence } from "./peers";
 import { collapseSelectionTo, drawDrag, drawZoomRect, finishGroupDrag, finishZoomRect, measureCopy, measureDown, measureMove, measureUp, moveGroupDrag, openSelectionProperties, startGroupDrag } from "./pointer";
+import { fieldDragFrame } from "./field-guides";
 import { clearSelection, fieldDragMore, pickField, selectedFields, selectedSet, drawBoxSel, drawSelection, fieldLocalDelta, fieldOf, finishBoxSel, groupExpand, hitAny, nearestFootprint, schCands, renderProps, renderPropsInto, hitOpts, finishBoardLasso } from "./selection";
 import { E } from "./state";
 import "./panels/index";
@@ -1026,7 +1027,11 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
       if (at) {
         // a Move (M) brings the text's own position to the snapped cursor; a held-button drag moves it by the snapped delta
         const sp = E.fdrag.sticky ? snapMm(mm) : null;
-        const w = sp ? [sp[0] - E.fdrag.origin[0], sp[1] - E.fdrag.origin[1]] : snapMm([mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]]); const [ldx, ldy] = fieldLocalDelta(it, w[0], w[1]);
+        let w = sp ? [sp[0] - E.fdrag.origin[0], sp[1] - E.fdrag.origin[1]] : snapMm([mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]]);
+        // smart guides: the text lines up with the other texts and the parts around it (editor/field-guides.ts)
+        const rawW: [number, number] = sp ? [mm[0] - E.fdrag.origin[0], mm[1] - E.fdrag.origin[1]] : [mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]];
+        w = fieldDragFrame(E.fdrag, rawW, [w[0], w[1]], !!ev.shiftKey);
+        const [ldx, ldy] = fieldLocalDelta(it, w[0], w[1]);
         at[1] = +(E.fdrag.orig[0] + ldx).toFixed(4); at[2] = +(E.fdrag.orig[1] + ldy).toFixed(4);
         KiCadCanvas.replaceChange(E.kdoc, it);
         for (const m of (E.fdrag.more || []) as { id: string; name: string; orig: number[] }[]) {   // the other selected fields move by the same step

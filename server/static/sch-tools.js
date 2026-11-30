@@ -445,7 +445,8 @@
     schSmartGuideSettings: () => schSmartGuideSettings,
     smartDragFrame: () => smartDragFrame,
     smartPointFrame: () => smartPointFrame,
-    smartPointGuides: () => smartPointGuides
+    smartPointGuides: () => smartPointGuides,
+    smartTextGuides: () => smartTextGuides
   });
 
   // web/domains/pcb/tools/root.ts
@@ -14513,7 +14514,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       paintItems(c, view, doc, [it], { selected: /* @__PURE__ */ new Set([it.id]), moving: /* @__PURE__ */ new Set([it.id]) });
     }
     drawSchConstruction(c, px);
-    const spg = smartPointGuides();
+    const spg = smartPointGuides() || smartTextGuides();
     if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
     if (S.drag && S.drag.moved && S.drag.smart) drawSmartGuides(c, S.drag.smart, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
     const sp = snapIndicatorAt(ctx);
@@ -20127,6 +20128,15 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     st.smartPoint = r;
     return [r.delta[0], r.delta[1]];
+  }
+  function smartTextGuides() {
+    const st = S;
+    if (!st.smartText) return null;
+    if (!st.smartText.alive()) {
+      st.smartText = null;
+      return null;
+    }
+    return st.smartText.result;
   }
   var smartPointGuides = () => S.pedit && S.smartPoint || null;
   function clearSmartPoint() {
