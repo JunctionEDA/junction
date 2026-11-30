@@ -8,6 +8,8 @@ export interface PresenceState {
   /** ours: the open sheet and board tabs (open-tabs.ts), "sheet:<name>" / "board:<name>" */
   tabs?: string[];
   cursor?: number[];
+  /** ours: the viewer's board view turn (View > Rotate View), degrees counter-clockwise; absent when not turned */
+  turn?: number;
   /** [x, y, w, h] of what the peer is looking at */
   viewport?: number[];
   /** the sender's round trip to the server, ms: for diagnostics */

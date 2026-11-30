@@ -15,7 +15,7 @@ import { clearAllSelection, selectItemId, selectionChanged } from "./gestures";
 import { E } from "./state";
 import { setTool } from "./tools";
 import { ago, api, toast } from "./util";
-import { applyView, cmtG, cmtPanel, flipMmX, mmH, mmW, mmX0, mmY0, pxPerMm, requestRender, setCrossHairCursorPosition, stage, world, worldMm } from "./view";
+import { applyView, cmtG, cmtPanel, docToView, mmH, mmW, mmX0, mmY0, pxPerMm, requestRender, setCrossHairCursorPosition, stage, world, worldMm } from "./view";
 import { closeMark } from "../../../shared/components/kicon-dom";
 import { focusScreenPoint } from "../dialogs/erc-rules";
 
@@ -227,8 +227,9 @@ export function drawComments(): void {
 
 export function centerOn(xMm: number, yMm: number): void {
   const w = worldEl.clientWidth, h = (w * mmH()) / mmW();
-  E.panX = stageEl.clientWidth / 2 - ((flipMmX(xMm) - mmX0()) / mmW()) * w * E.zoom;
-  E.panY = stageEl.clientHeight / 2 - ((yMm - mmY0()) / mmH()) * h * E.zoom;
+  const v = docToView(xMm, yMm);   // where the flipped or turned view draws it
+  E.panX = stageEl.clientWidth / 2 - ((v[0] - mmX0()) / mmW()) * w * E.zoom;
+  E.panY = stageEl.clientHeight / 2 - ((v[1] - mmY0()) / mmH()) * h * E.zoom;
   applyView();
 }
 
@@ -253,8 +254,9 @@ function focusView(xMm: number, yMm: number, allowScroll: boolean, dialogs: { le
 
 function panelAt(xMm: number, yMm: number): void {
   const wr = worldEl.getBoundingClientRect(), sr = stageEl.getBoundingClientRect();
-  const px = wr.left - sr.left + ((flipMmX(xMm) - mmX0()) / mmW()) * wr.width;
-  const py = wr.top - sr.top + ((yMm - mmY0()) / mmH()) * wr.height;
+  const v = docToView(xMm, yMm);
+  const px = wr.left - sr.left + ((v[0] - mmX0()) / mmW()) * wr.width;
+  const py = wr.top - sr.top + ((v[1] - mmY0()) / mmH()) * wr.height;
   panel.classList.add("open");
   const pw = panel.offsetWidth || 320, ph = panel.offsetHeight || 200;
   // beside the pin, on whichever side has the room

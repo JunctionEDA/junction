@@ -116,7 +116,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "-", "showFootprintBrowser", "show3DViewer", "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
       ["&Drawing Mode", ["zoneDisplayFilled", "zoneDisplayOutline", "-", "padDisplayMode", "viaDisplayMode", "trackDisplayMode", "-", "graphicsOutlines", "textOutlines"]],
       ["&Contrast Mode", ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]],
-      "flipBoard", "toggleMinimap", "toggleOpenTabs", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding"]],
+      "flipBoard", ["Rotate View", ["rotateViewCCW", "rotateViewCW", "-", "rotateViewAngle", "resetViewRotation"]], "toggleMinimap", "toggleOpenTabs", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding"]],
     ["&Place", ["placeFootprint", "drawVia", "placeViaStack", "makeViaStack", "module:hdiSetup", "module:placeStarNetTie", "module:placeFreePad", "drawZone", "drawCopperThievingZone", "drawRuleArea",
       ["Rigid-Flex", ["module:rigidFlexSetup", "-", "module:drawFlexRegion", "module:drawBendArea", "module:drawStiffener"]],
       ["Embedded Components", ["module:embeddedSetup", "-", "module:drawCavity", "module:placeOnInnerLayer", "module:returnToSurface"]],
@@ -153,7 +153,7 @@ export const FPEDIT_MENUS: [string, MenuEntry[]][] = [
     "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomTool", "zoomRedraw", "-",
     ["&Drawing Mode", ["padDisplayMode", "graphicsOutlines", "textOutlines"]],
     ["&Contrast Mode", ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]],
-    "flipBoard"]],
+    "flipBoard", ["Rotate View", ["rotateViewCCW", "rotateViewCW", "-", "rotateViewAngle", "resetViewRotation"]]]],
   ["&Place", ["placePad", "drawRuleArea", "-", "drawLine", "drawArc", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawPolygon", "drawBezier", "placeReferenceImage", "placeText", "drawTextBox", "drawTable", "placePoint", "placeBarcode", "-",
     "drawOrthogonalDimension", "drawAlignedDimension", "drawCenterDimension", "drawRadialDimension", "drawLeader", "-", "setAnchor", "gridSetOrigin", "-", "gridResetOrigin"]],
   ["&Inspect", ["measureTool", "-", "checkFootprint", "showFootprintUsers", "whereUsedFootprint|Where Used and Revisions...", "-", "showDatasheet"]],
@@ -174,7 +174,7 @@ export const FPEDIT_BLOCKED = new Set(["getAndPlace", "routeSingleTrack", "route
   "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "showDrillGroups"]);
 
 /** The icon KiCad gives a sub-menu (ACTION_MENU::SetIcon in the menubars and the tools' context menus), by its title. */
-export const SUBMENU_ICONS: Record<string, string> = { Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Contrast Mode": "contrast_mode",
+export const SUBMENU_ICONS: Record<string, string> = { Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Rotate View": "rotate_ccw", "Contrast Mode": "contrast_mode",
   "Draw Microwave Shapes": "mw_add_line", "Draw Dimensions": "add_aligned_dimension", "Geometric Constraints": "measurement", "Auto-Place Footprints": "mode_module", "Multi-Channel": "mode_module",
   "External Plugins": "puzzle_piece", "Zone Priority": "swap", Zones: "add_zone", Locking: "locked", "Net Inspection Tools": "show_ratsnest", Grouping: "group", "Symbol Unit": "component_select_unit",
   "Positioning Tools": "special_tools", Routing: "special_tools", "Align/Distribute": "align_items", Align: "align_items", "Create from Selection": "convert", Units: "unit_mm", "Text Justification": "text_align_left" };
@@ -393,7 +393,7 @@ export function pcbEnableWhy(id: string, f: PcbEnableFacts, undoCount: number): 
 /** Entries that never change the document: everything else is greyed out for a view-only visitor, as in a read-only frame. */
 export const READ_ONLY_OK = new Set(["compareSchematicWithFile", "compareSchematicWithHistory", "compareBoardWithFile", "compareBoardWithHistory", "saveCurrSheetCopyAs", "saveCopy", "drawSheetOnClipboard", "exportNetlist", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabLeave", "showProjectManager", "collabLeaveSession", "collabJoinSession", "collabCompare", "collabGithub", "close", "pluginsReload", "pluginsShowFolder", "showGitCommitPane", "archive", "clone",
   "openInKicad", "print", "plot", "home", "copy", "copyAsText", "selectAll", "unselectAll", "selectConnection", "selectNode", "nextNetItem", "previousNetItem", "find", "showDatasheet",
-  "selectNet", "deselectNet", "selectSameSheet", "module:selectAllOnLayer", "selectUnconnected", "filterSelection", "runERC", "runDRC", "clearMarkers", "boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "offGridItems", "clearPinnedRulers", "pinRuler", "toggleMinimap", "toggleOpenTabs", "toggleLiveDrc", "measureTool", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint",
+  "selectNet", "deselectNet", "selectSameSheet", "module:selectAllOnLayer", "selectUnconnected", "filterSelection", "runERC", "runDRC", "clearMarkers", "boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "offGridItems", "clearPinnedRulers", "pinRuler", "toggleMinimap", "rotateViewCCW", "rotateViewCW", "rotateViewAngle", "resetViewRotation", "toggleOpenTabs", "toggleLiveDrc", "measureTool", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint",
   "highlightNetTool", "highlightNet", "clearHighlight", "toggleNetHighlight", "toggleLastNetHighlight", "localRatsnestTool", "hideNetInRatsnest", "showNetInRatsnest", "showPcbNew", "showEeschema", "theme", "themeLight", "themeDark", "themeSystem", "languageEnglish",
   "layerTop", "layerBottom", "layerNext", "layerPrev", ...INNER_LAYER_ACTIONS, "ratsnestModeCycle", "netColorModeCycle", "showNetInspector", "showBusSyntaxHelp", "findNetInInspector", "showPeers", "showComments"]);
 /**
@@ -444,7 +444,7 @@ export const LOCAL_LABELS: Record<string, string> = {
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
   collabLeave: "Leave Session", close: "Close", archive: "Download Project (.zip)", clone: "Clone to My Account", openInKicad: "Open in Junction...", home: "Back to Projects",
   showSelectionFilter: "Selection Filter", showHistory: "History", showPeers: "Collaborators", showComments: "Comments", showAppearance: "Appearance",
-  showNetNames: "Show Net Names", showPadNumbers: "Show Pad Numbers", showHiddenText: "Show Hidden Text", zoneFillPreview: "Zone Fill Preview", flipBoard: "Flip Board View", clearMarkers: "Clear Markers",
+  showNetNames: "Show Net Names", showPadNumbers: "Show Pad Numbers", showHiddenText: "Show Hidden Text", zoneFillPreview: "Zone Fill Preview", flipBoard: "Flip Board View", rotateViewCCW: "Rotate View Counterclockwise", rotateViewCW: "Rotate View Clockwise", rotateViewAngle: "Rotate View by Angle...", resetViewRotation: "Reset View Rotation", clearMarkers: "Clear Markers",
   theme: "Toggle Dark Theme", themeLight: "Light", themeDark: "Dark", themeSystem: "System", downloadDesktop: "Download Desktop App", sourceCode: "Source on GitHub", about: "About Junction",
   languageEnglish: "English", showSearch: "Search", toDLabel: "Change to Directive Label", decrement: "Decrement", netInspector: "Net Inspector",
   // home-view menu entries

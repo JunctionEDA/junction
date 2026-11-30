@@ -16,7 +16,7 @@ import { cursorClickEvents, cursorStepOrigin, heldMods } from "./kicad-input";
 import { interactionBusy, refreshMouse } from "./gestures";
 import { E } from "./state";
 import { activeModule } from "./tools";
-import { applyView, canvas, flipMmX, isSch, mmH, mmW, mmX0, mmY0, stage, viewFlipped, world } from "./view";
+import { applyView, canvas, clientOfMm, docToView, viewDeltaToDoc, viewRotation, worldMm, isSch, mmH, mmW, mmX0, mmY0, stage, viewFlipped, world } from "./view";
 import { IS_MAC } from "../../../shared/keys";
 
 const SMALL = 80;   // OPENGL_GAL::blitCursor: cursorSize = 80 screen (device) pixels
@@ -101,8 +101,9 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D): void {
   if (!(wr.width > 0) || !(wr.height > 0)) return;
   const dpr = window.devicePixelRatio || 1;
   // device pixels, on the pixel centre so a one-pixel line stays crisp
-  const x = Math.round((wr.left - sr.left + ((flipMmX(at[0]) - mmX0()) / mmW()) * wr.width) * dpr) + 0.5;
-  const y = Math.round((wr.top - sr.top + ((at[1] - mmY0()) / mmH()) * wr.height) * dpr) + 0.5;
+  const av = docToView(at[0], at[1]);   // where the flipped or turned view draws the cursor
+  const x = Math.round((wr.left - sr.left + ((av[0] - mmX0()) / mmW()) * wr.width) * dpr) + 0.5;
+  const y = Math.round((wr.top - sr.top + ((av[1] - mmY0()) / mmH()) * wr.height) * dpr) + 0.5;
   const W = ctx.canvas.width, H = ctx.canvas.height, L = W + H;
   const mode = E.crosshairMode === "full" || E.crosshairMode === "45" ? E.crosshairMode : "small";
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -110,7 +111,12 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D): void {
   // Crosshairs) — a hint that no tool is active
   ctx.globalAlpha = cursorEnabled() ? 1 : 0.5;
   ctx.strokeStyle = cursorColor(); ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath();
-  if (mode === "45") { ctx.moveTo(x - L, y - L); ctx.lineTo(x + L, y + L); ctx.moveTo(x - L, y + L); ctx.lineTo(x + L, y - L); }
+  const turn = viewRotation();
+  if (turn) {
+    // a turned board view: the crosshair keeps to the design's axes (it turns with the grid)
+    ctx.translate(x, y); ctx.rotate(-turn * Math.PI / 180); const h = mode === "small" ? SMALL / 2 : L;
+    if (mode === "45") { ctx.moveTo(-h, -h); ctx.lineTo(h, h); ctx.moveTo(-h, h); ctx.lineTo(h, -h); } else { ctx.moveTo(-h, 0); ctx.lineTo(h, 0); ctx.moveTo(0, -h); ctx.lineTo(0, h); }
+  } else if (mode === "45") { ctx.moveTo(x - L, y - L); ctx.lineTo(x + L, y + L); ctx.moveTo(x - L, y + L); ctx.lineTo(x + L, y - L); }
   else if (mode === "full") { ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.moveTo(x, 0); ctx.lineTo(x, H); }
   else { ctx.moveTo(x - SMALL / 2, y); ctx.lineTo(x + SMALL / 2, y); ctx.moveTo(x, y - SMALL / 2); ctx.lineTo(x, y + SMALL / 2); }
   ctx.stroke(); ctx.restore();
@@ -124,7 +130,7 @@ function gridStep(): [number, number] { const [gx, gy] = gridSizeNow(); return [
  * otherwise).  A mouse motion to anywhere else clears it (WX_VIEW_CONTROLS::onMotion, wx_view_controls.cpp:245-259).
  */
 let keyboardCursor: number[] | null = null;
-const toScreen = (q: number[]): number[] => { const wr = world.getBoundingClientRect(); return [wr.left + ((flipMmX(q[0]) - mmX0()) / mmW()) * wr.width, wr.top + ((q[1] - mmY0()) / mmH()) * wr.height]; };
+const toScreen = (q: number[]): number[] => clientOfMm(q[0], q[1]);
 /** A pointer move reached the canvas (index.ts): one away from the keyboard cursor's screen position clears it. */
 export function noteMotion(ev: { clientX: number; clientY: number }): void {
   if (!keyboardCursor) return;
@@ -157,11 +163,15 @@ export function cursorStep(dx: number, dy: number, steps: number): void {
   if (!E.kdoc) return;
   const sr = stage.getBoundingClientRect(), gs = gridStep(), ddx = gs[0] * steps, ddy = gs[1] * steps;
   let from = E.lastCursorMm as number[] | null;
-  if (!from) { const wr = world.getBoundingClientRect(); from = [flipMmX(mmX0() + ((sr.left + sr.width / 2 - wr.left) / wr.width) * mmW()), mmY0() + ((sr.top + sr.height / 2 - wr.top) / wr.height) * mmH()]; }
+  if (!from) from = worldMm({ clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2 });
   // GetCursorPosition, or SELECTION::GetReferencePoint when the keyboard position is not valid (kicad-input cursorStepOrigin)
   const here = snapMm(from), rp = keyboardCursor ? null : selectionReferencePoint();
   const s = cursorStepOrigin(keyboardCursor ? here : null, rp && isFinite(rp[0]) && isFinite(rp[1]) ? rp : null, here) as number[];
-  const mx = viewFlipped() ? -1 : 1, to = [s[0] + mx * dx * ddx, s[1] + dy * ddy];
+  // the key's direction on screen as a design step: a mirrored view turns Left / Right round, a turned one moves
+  // along the design axis nearest the key's direction (whole grid steps either way)
+  const d = viewDeltaToDoc(dx, dy), alongX = Math.abs(d[0]) >= Math.abs(d[1]);
+  const to = alongX ? [s[0] + Math.sign(d[0]) * Math.hypot(dx, dy) * ddx, s[1]] : [s[0], s[1] + Math.sign(d[1]) * Math.hypot(dx, dy) * ddy];
+  if (!viewRotation()) { const mx = viewFlipped() ? -1 : 1; to[0] = s[0] + mx * dx * ddx; to[1] = s[1] + dy * ddy; }
   let [x, y] = toScreen(to);
   if (x < sr.left || x > sr.right || y < sr.top || y > sr.bottom) {
     // m_view->SetCenter( position ); WarpPointer( screen centre )
@@ -186,8 +196,8 @@ export function cursorClick(count: 1 | 2): void {
   if (!E.kdoc) return;
   let mm = E.lastCursorMm as number[] | null;
   const wr = world.getBoundingClientRect(), sr = stage.getBoundingClientRect();
-  if (!mm) mm = [flipMmX(mmX0() + ((sr.left + sr.width / 2 - wr.left) / wr.width) * mmW()), mmY0() + ((sr.top + sr.height / 2 - wr.top) / wr.height) * mmH()];
-  const x = wr.left + ((flipMmX(mm[0]) - mmX0()) / mmW()) * wr.width, y = wr.top + ((mm[1] - mmY0()) / mmH()) * wr.height;
+  if (!mm) mm = worldMm({ clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2 });
+  void wr; const [x, y] = clientOfMm(mm[0], mm[1]);
   // wxGetKeyState( WXK_SHIFT / WXK_CONTROL / WXK_ALT ): the click carries the modifiers held right now
   const mods = heldMods(heldModifiers(), IS_MAC);
   const at = { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 1, ...mods };

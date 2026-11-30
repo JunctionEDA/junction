@@ -801,6 +801,8 @@ export function leaveDoc() {
   E.items = []; E.sheets = []; E.selected = null; E.drag = null; E.boxSel = null; E.measure = null; E.selection = new Set(); E.highlightIds = null; E.peerState = {}; E.comments = []; E.followPeer = null; E.followCursor = false; E.followPresentation = false; E.presenting = false; E.layers = {};
   cancelRemoteFlush(); remote.nextAt = 0;
   engineStop();
+  // the view's turn (View > Rotate View) is about a point of this document: the next one opens unturned
+  if (E.renderOpts) { E.renderOpts.viewRot = 0; E.renderOpts.viewRotAt = null; }
   E.kdoc = null; E.loadedText = null; E.layersSeeded = false; canvas.style.display = "none"; { const cc = document.getElementById("cursorCanvas"); if (cc) cc.style.display = "none"; } if (E.renderReq) { cancelAnimationFrame(E.renderReq); E.renderReq = 0; }
   E.sharedNetHighlight = null;
   releaseLayers();   // the cached pass and the zoom levels of the document left

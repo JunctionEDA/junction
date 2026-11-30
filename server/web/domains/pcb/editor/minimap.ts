@@ -4,7 +4,7 @@
 // The picture is drawn again a moment after the document changes, never on every frame; the frame follows every
 // pan and zoom.
 import { E } from "./state";
-import { contentBoxMm, isSch, mmW, mmX0, mmY0, stage, applyView, zoomBy, flipMmX } from "./view";
+import { contentBoxMm, isSch, mmW, mmX0, mmY0, stage, applyView, zoomBy, docToView, viewToDoc } from "./view";
 
 const KEY = "kc.minimap";
 const W = 220, H = 150, PAD = 6;
@@ -49,13 +49,20 @@ export function viewRectMm(): number[] {
   const ppm = stage.clientWidth / mmW(); const z = E.zoom || 1;
   const x0 = mmX0() + (0 - E.panX) / (z * ppm), y0 = mmY0() + (0 - E.panY) / (z * ppm);
   const x1 = mmX0() + (stage.clientWidth - E.panX) / (z * ppm), y1 = mmY0() + (stage.clientHeight - E.panY) / (z * ppm);
-  const a = flipMmX(x0), b = flipMmX(x1);
-  return [Math.min(a, b), y0, Math.max(a, b), y1];
+  const q = [viewToDoc(x0, y0), viewToDoc(x1, y0), viewToDoc(x0, y1), viewToDoc(x1, y1)];
+  return [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
+}
+/** The view's four corners in design mm (a turned view shows a turned frame). */
+function viewQuadMm(): [number, number][] {
+  const ppm = stage.clientWidth / mmW(); const z = E.zoom || 1;
+  const x0 = mmX0() + (0 - E.panX) / (z * ppm), y0 = mmY0() + (0 - E.panY) / (z * ppm);
+  const x1 = mmX0() + (stage.clientWidth - E.panX) / (z * ppm), y1 = mmY0() + (stage.clientHeight - E.panY) / (z * ppm);
+  return [viewToDoc(x0, y0), viewToDoc(x1, y0), viewToDoc(x1, y1), viewToDoc(x0, y1)];
 }
 /** Centre the main view on a point (mm). */
 export function centreView(x: number, y: number): void {
-  const ppm = stage.clientWidth / mmW(); const z = E.zoom || 1; const fx = flipMmX(x);
-  E.panX = stage.clientWidth / 2 - z * (fx - mmX0()) * ppm; E.panY = stage.clientHeight / 2 - z * (y - mmY0()) * ppm;
+  const ppm = stage.clientWidth / mmW(); const z = E.zoom || 1; const [fx, fy] = docToView(x, y);
+  E.panX = stage.clientWidth / 2 - z * (fx - mmX0()) * ppm; E.panY = stage.clientHeight / 2 - z * (fy - mmY0()) * ppm;
   E.viewTouched = true; applyView();
 }
 function goTo(ev: PointerEvent): void {
@@ -71,7 +78,7 @@ function paintPicture(): void {
   // KiCadCanvas.render's view: screen = ((mm - x0) * ppm * zoom + pan) * dpr
   const view = { ppm: f.s, zoom: 1, panX: f.ox + box[0] * f.s, panY: f.oy + box[1] * f.s, x0: box[0], y0: box[1], dpr };
   try {
-    const opts = Object.assign({}, E.renderOpts || {}, { frame: isSch() ? undefined : false, hidden: E.hiddenLayers, grid: 0, gridY: 0, selected: null, highlight: null, markers: undefined, flip: false });
+    const opts = Object.assign({}, E.renderOpts || {}, { frame: isSch() ? undefined : false, hidden: E.hiddenLayers, grid: 0, gridY: 0, selected: null, highlight: null, markers: undefined, flip: false, viewRot: 0 });
     (KiCadCanvas as unknown as { render(d: KDoc, c: CanvasRenderingContext2D, v: unknown, o: unknown): void }).render(doc, ctx, view, opts);
   } catch (e) { console.warn("minimap", e); }
 }
@@ -88,8 +95,7 @@ function drawFrame(): void {
   if (!el || !pic || !picBox) return;
   const dpr = window.devicePixelRatio || 1; const ctx = el.getContext("2d")!; ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, el.width, el.height); ctx.drawImage(pic, 0, 0);
-  const f = fit(picBox); const v = viewRectMm();
-  const x0 = (v[0] * f.s + f.ox) * dpr, y0 = (v[1] * f.s + f.oy) * dpr, x1 = (v[2] * f.s + f.ox) * dpr, y1 = (v[3] * f.s + f.oy) * dpr;
+  const f = fit(picBox); const q = viewQuadMm().map((p) => [(p[0] * f.s + f.ox) * dpr, (p[1] * f.s + f.oy) * dpr]);
   ctx.fillStyle = "rgba(255, 180, 58, 0.12)"; ctx.strokeStyle = "rgba(255, 180, 58, 0.95)"; ctx.lineWidth = 1.5 * dpr;
-  ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let i = 1; i < 4; i++) ctx.lineTo(q[i][0], q[i][1]); ctx.closePath(); ctx.fill(); ctx.stroke();
 }

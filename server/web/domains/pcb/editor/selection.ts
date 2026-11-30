@@ -5,6 +5,7 @@ import { $, NS } from "./dom";
 import { sendOp } from "./net";
 import { editorId } from "./panes";
 import { E } from "./state";
+import { screenBoxQuad, screenLeftToRight } from "./viewturn";
 import { isPastDragThreshold } from "../tools/drag-threshold";
 import { activeModule, deleteSelected, moveOp, rotateSelected, toolCtx } from "./tools";
 import { esc } from "./util";
@@ -269,6 +270,8 @@ export function boardAreaIds(area: BoardArea): string[] {
 }
 /** DragSelectionArea: a box drawn left to right takes what it encloses, right to left what it touches — turned round in the flipped view. */
 export function boxArea(start: number[], cur: number[]): BoardArea {
+  const quad = screenBoxQuad(start, cur);
+  if (quad) return { poly: quad, contained: screenLeftToRight(start, cur) };   // a turned view: the screen's rectangle, turned in the design
   const P = areaApi(), contained = P && P.boxContains ? P.boxContains(start[0], cur[0], boardFlipped()) : cur[0] >= start[0];
   return { box: [Math.min(start[0], cur[0]), Math.min(start[1], cur[1]), Math.max(start[0], cur[0]), Math.max(start[1], cur[1])], contained };
 }

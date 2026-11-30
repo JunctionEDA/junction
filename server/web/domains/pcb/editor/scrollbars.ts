@@ -10,7 +10,7 @@
 //
 // The bars float over the stage's right and bottom edges, outside the stage element, so no canvas handler sees them.
 import { E } from "./state";
-import { applyView, flipMmX, mmH, mmW, mmX0, mmY0, stage, viewFlipped, world } from "./view";
+import { applyView, docToView, viewRotation, flipMmX, mmH, mmW, mmX0, mmY0, stage, viewFlipped, world } from "./view";
 
 /** VIEW's default boundary (view.cpp:317-325): the whole int range in internal units, the schematic's included. */
 export function viewBoundaryMm(iuPerMm: number): { left: number; top: number; width: number; height: number } {
@@ -42,11 +42,22 @@ function viewport(): { x: number; y: number; w: number; h: number; pw: number; p
   const x = mmX0() + ((sr.left - wr.left) / wr.width) * mmW(), y = mmY0() + ((sr.top - wr.top) / wr.height) * mmH();
   return { x, y, w: (sr.width / wr.width) * mmW(), h: (sr.height / wr.height) * mmH(), pw: sr.width, ph: sr.height };
 }
+/** A turned board view (ours, View > Rotate View): the bars then work along the screen's axes, in view mm. */
+const turned = (): boolean => viewRotation() !== 0;
+/** The scroll boundary: the design's (KiCad's), or in a turned view the box round it as drawn. */
+function boundary(): { left: number; top: number; width: number; height: number } {
+  const b = viewBoundaryMm(E.IU || 1e6); if (!turned()) return b;
+  const c = [docToView(b.left, b.top), docToView(b.left + b.width, b.top), docToView(b.left, b.top + b.height), docToView(b.left + b.width, b.top + b.height)];
+  const x0 = Math.min(...c.map((p) => p[0])), x1 = Math.max(...c.map((p) => p[0])), y0 = Math.min(...c.map((p) => p[1])), y1 = Math.max(...c.map((p) => p[1]));
+  return { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
+}
+/** The view centre the bars move: the design x (as KiCad's view centre), or in a turned view the view-mm centre. */
+const centreX = (vp: { x: number; w: number }): number => turned() ? vp.x + vp.w / 2 : flipMmX(vp.x + vp.w / 2);
 /** SetCenter( centre ): the design point (design x, as KiCad's view centre) to the middle of the stage. */
 function setCentre(cx: number, cy: number): void {
   const w = world.clientWidth, h = (w * mmH()) / mmW();
   E.viewTouched = true;
-  E.panX = stage.clientWidth / 2 - ((flipMmX(cx) - mmX0()) / mmW()) * w * E.zoom;
+  E.panX = stage.clientWidth / 2 - (((turned() ? cx : flipMmX(cx)) - mmX0()) / mmW()) * w * E.zoom;
   E.panY = stage.clientHeight / 2 - ((cy - mmY0()) / mmH()) * h * E.zoom;
   applyView();
 }
@@ -60,8 +71,8 @@ export function updateScrollbars(): void {
   if (!show || !vp) return;
   Object.assign(bars.h.style, { left: sr.left + "px", top: sr.bottom - SIZE + "px", width: sr.width - SIZE + "px", height: SIZE + "px" });
   Object.assign(bars.v.style, { left: sr.right - SIZE + "px", top: sr.top + "px", width: SIZE + "px", height: sr.height - SIZE + "px" });
-  const b = viewBoundaryMm(E.IU || 1e6), mir = viewFlipped();
-  const ax = scrollAxis(flipMmX(vp.x + vp.w / 2), vp.w, b.left, b.width, vp.pw, mir), ay = scrollAxis(vp.y + vp.h / 2, vp.h, b.top, b.height, vp.ph);
+  const b = boundary(), mir = !turned() && viewFlipped();
+  const ax = scrollAxis(centreX(vp), vp.w, b.left, b.width, vp.pw, mir), ay = scrollAxis(vp.y + vp.h / 2, vp.h, b.top, b.height, vp.ph);
   const place = (thumb: HTMLElement, a: { pos: number; range: number; page: number }, len: number, horiz: boolean): void => {
     const t = Math.max(16, Math.min(len, (len * a.page) / a.range)), span = Math.max(1, a.range - a.page);
     const at = Math.max(0, Math.min(len - t, (a.pos / span) * (len - t)));
@@ -77,8 +88,8 @@ function onBarDown(ev: PointerEvent, horiz: boolean): void {
   ev.preventDefault(); ev.stopPropagation();
   const vp = viewport(); if (!vp) return;
   const bar = horiz ? bars.h : bars.v, thumb = horiz ? bars.ht : bars.vt, tr = thumb.getBoundingClientRect(), br = bar.getBoundingClientRect();
-  const b = viewBoundaryMm(E.IU || 1e6), mir = horiz && viewFlipped();
-  const cx = flipMmX(vp.x + vp.w / 2), cy = vp.y + vp.h / 2;
+  const b = boundary(), mir = horiz && !turned() && viewFlipped();
+  const cx = centreX(vp), cy = vp.y + vp.h / 2;
   if (ev.target !== thumb) {
     // a page step moves the view centre in design coordinates, mirrored view or not (onScroll does not flip it)
     const up = horiz ? ev.clientX < tr.left : ev.clientY < tr.top;
@@ -117,7 +128,7 @@ export function initScrollbars(show: boolean): void {
     // the wheel over a bar: a line step per event (LINEUP / LINEDOWN, 5 % of the view)
     bar.addEventListener("wheel", (ev) => {
       ev.preventDefault(); const vp = viewport(); const dl = horiz ? ev.deltaX || ev.deltaY : ev.deltaY; if (!vp || !dl) return;
-      const cx = flipMmX(vp.x + vp.w / 2), cy = vp.y + vp.h / 2, d = scrollStep(horiz ? vp.w : vp.h, false, dl < 0);
+      const cx = centreX(vp), cy = vp.y + vp.h / 2, d = scrollStep(horiz ? vp.w : vp.h, false, dl < 0);
       if (horiz) setCentre(cx + d, cy); else setCentre(cx, cy + d);
     }, { passive: false });
     return [bar, thumb];

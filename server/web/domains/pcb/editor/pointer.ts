@@ -14,7 +14,7 @@ import { showPane } from "./panes";
 
 /** Asked first by openSelectionProperties (Table Cell Properties on a cell selection, editor/tablecells.ts). */
 export const propertiesHooks: (() => boolean)[] = [];
-import { applyView, dragG, fitBox, isSch, mmW, mmX0, mmY0, pxPerMm, requestRender, requestRepaint, stage, svgText, worldMm, zoomBy, zoomLimits } from "./view";
+import { applyView, dragG, fitBox, fitViewBox, docToView, isSch, mmW, mmX0, mmY0, pxPerMm, requestRender, requestRepaint, stage, svgText, worldMm, zoomBy, zoomLimits } from "./view";
 import { isPastDragThreshold } from "../tools/drag-threshold";
 import { zoomRegion } from "./kicad-input";
 /** E: KiCad's "Edit properties" for whatever is selected — a field, the app selection, or a tool module's own selection. */
@@ -130,11 +130,12 @@ export function drawZoomRect(ev: { clientX: number; clientY: number }) {
 export function finishZoomRect(ev: { clientX: number; clientY: number }) {
   const zr = E.zoomRect; E.zoomRect = null; requestRepaint();
   if (!zr || !zr.a) return;   // never became a drag: no area, nothing happens
-  const a = zr.a as number[], b = worldMm(ev), ppm = pxPerMm();
+  // the box as drawn on screen (view mm): a flipped or turned view keeps it the screen's own rectangle
+  const a = docToView((zr.a as number[])[0], (zr.a as number[])[1]), bd = worldMm(ev), b = docToView(bd[0], bd[1]), ppm = pxPerMm();
   const r = zoomRegion({ x: a[0], y: a[1], w: b[0] - a[0], h: b[1] - a[1] }, { w: stage.clientWidth / ppm, h: stage.clientHeight / ppm }, !!zr.out);
   if (!r) return;
   const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
-  if (!zr.out) { fitBox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), w, h], 1); return; }
+  if (!zr.out) { fitViewBox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), w, h], 1); return; }
   // VIEW::SetScale( scale * ratio ) then SetCenter( box centre )
   const lim = zoomLimits(), sw = stage.clientWidth, sh = stage.clientHeight, ppm1 = sw / mmW();
   E.zoom = Math.min(lim[1], Math.max(lim[0], E.zoom * r.factor)); E.viewTouched = true;

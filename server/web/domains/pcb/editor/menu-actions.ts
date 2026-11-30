@@ -41,7 +41,7 @@ import type { Units } from "../../../shared/store";
 import { schKey } from "./tools";
 import { esc, toast } from "./util";
 import type { PcbEnableFacts } from "../tables";
-import { applyView, fitBox, flipMmX, isSch, mmW, mmX0, mmY0, requestRender, stage, world, zoomBy, zoomStep } from "./view";
+import { applyView, fitBox, docToView, isSch, mmW, mmX0, mmY0, requestRender, stage, world, zoomBy, zoomStep } from "./view";
 import { fitMargin } from "./zoomlist";
 import { currentDoc, download, fileStem } from "./download";
 import * as VM from "../canvas/variant-model";
@@ -85,8 +85,8 @@ interface LayerRow { key: string; name: string; color: string }
 // ---------------------------------------------------------------- view
 /** A design point's position in stage pixels. */
 function mmPx(mm: number[]): [number, number] {
-  const r = world.getBoundingClientRect(), s = stage.getBoundingClientRect();
-  return [r.left - s.left + ((flipMmX(mm[0]) - mmX0()) / mmW()) * r.width, r.top - s.top + ((mm[1] - mmY0()) / mmW()) * r.width];
+  const r = world.getBoundingClientRect(), s = stage.getBoundingClientRect(), v = docToView(mm[0], mm[1]);
+  return [r.left - s.left + ((v[0] - mmX0()) / mmW()) * r.width, r.top - s.top + ((v[1] - mmY0()) / mmW()) * r.width];
 }
 /**
  * Zoom In / Out at Cursor (F1 / F2): doZoomInOut( dir, aCenterOnCursor = true ) -> doZoomToPreset: SetScale( scale,

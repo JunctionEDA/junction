@@ -446,6 +446,61 @@ test('board: box select left-to-right encloses, right-to-left touches', async ()
   } finally { await context.close(); }
 });
 
+test('board: Rotate View turns the canvas; the pointer, clicks and box select stay on the design', async () => {
+  const { page, context } = await openEditor(`?doc=${PCB}`);
+  try {
+    // ours (View > Rotate View): a quarter turn counter-clockwise about the middle of the screen, then any angle
+    const mid0 = await page.evaluate(() => { const r = document.getElementById('stage').getBoundingClientRect(); return window.CollabEditor.api.worldMm({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }); });
+    await page.evaluate(() => window.CollabEditor.api.HANDLERS.rotateViewCCW()); await page.waitForTimeout(250);
+    const rot = await page.evaluate(() => window.CollabEditor.renderOpts.viewRot);
+    check('Rotate View Counterclockwise turns the view 90 degrees', rot === 90, String(rot));
+    const mid1 = await page.evaluate(() => { const r = document.getElementById('stage').getBoundingClientRect(); return window.CollabEditor.api.worldMm({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }); });
+    check('the design point in the middle of the screen stays there', Math.hypot(mid1[0] - mid0[0], mid1[1] - mid0[1]) < 0.05, JSON.stringify([mid0, mid1]));
+    // a design point and its screen point agree both ways, and +x on the design points up on screen
+    const cl = (mm) => page.evaluate((p) => window.CollabEditor.api.clientOfMm(p[0], p[1]), mm);
+    const a = await cl([100, 95]), b = await cl([110, 95]);
+    check('design +x is drawn upwards after a counter-clockwise quarter turn', Math.abs(b[0] - a[0]) < 0.5 && b[1] < a[1] - 10, JSON.stringify([a, b]));
+    const back = await page.evaluate((p) => window.CollabEditor.api.worldMm({ clientX: p[0], clientY: p[1] }), b);
+    check('the pointer maps back to the same design point', Math.hypot(back[0] - 110, back[1] - 95) < 1e-6, JSON.stringify(back));
+    await shot(page, 'pcb-rotate-90');
+    // a click on R1's silk selects R1 in the turned view
+    await click(page, await cl([100, 95.8]));
+    check('a click on R1 in the turned view selects it', (await selection(page)).includes(U1), JSON.stringify(await selection(page)));
+    await click(page, await cl([130, 125]));
+    // a box drawn left to right on screen round R1 alone (the turned view: R1 at design x 100 is lower on screen than R2)
+    const r1 = await cl([100, 95]), r2 = await cl([120, 95]);
+    check('R2 is drawn above R1', r2[1] < r1[1] - 20, JSON.stringify([r1, r2]));
+    const pad = Math.abs(r1[1] - r2[1]) / 3;
+    await drag(page, [r1[0] - 60, r1[1] - pad], [r1[0] + 60, r1[1] + pad]);
+    const boxed = await selection(page);
+    check('a window drawn on screen round R1 takes R1 alone', boxed.includes(U1) && !boxed.includes(U2), JSON.stringify(boxed));
+    await click(page, await cl([130, 125]));
+    // a drag of R1 upwards on screen moves it along design +x (the turned view's up)
+    const fpAt = () => page.evaluate((id) => { const it = window.CollabEditor.kdoc.items.get(id); const at = window.KiCadCanvas.kid(it.node, 'at'); return [Number(at[1]), Number(at[2])]; }, U1);
+    const p0 = await fpAt(), g0 = await cl([100, 95.8]), g1 = await cl([105, 95.8]);
+    await click(page, g0); await page.keyboard.press('m'); await page.waitForTimeout(150);
+    for (let i = 1; i <= 8; i++) { await page.mouse.move(g0[0] + (g1[0] - g0[0]) * i / 8, g0[1] + (g1[1] - g0[1]) * i / 8); await page.waitForTimeout(30); }
+    await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(300);
+    const p1 = await fpAt();
+    check('moving R1 up the turned screen moves it 5 mm along design +x', Math.abs(p1[0] - p0[0] - 5) < 0.3 && Math.abs(p1[1] - p0[1]) < 1   /* y: the move snaps R1's grab point, as it does unturned (95.86 there too) */, JSON.stringify([p0, p1]));
+    await page.keyboard.press('Control+z'); await page.waitForTimeout(300);
+    await click(page, await cl([130, 125]));
+    // any angle: the screen box becomes a turned quad in the design
+    await page.evaluate(() => window.CollabEditor.api.setViewRotation(30)); await page.waitForTimeout(250);
+    const q1 = await cl([100, 95]), q2 = await cl([120, 95]);
+    const ang = Math.atan2(-(q2[1] - q1[1]), q2[0] - q1[0]) * 180 / Math.PI;
+    check('a 30 degree turn draws design +x 30 degrees up from the screen\'s x axis', Math.abs(ang - 30) < 0.5, String(ang));
+    await click(page, await cl([100, 95.8]));
+    check('a click on R1 at 30 degrees selects it', (await selection(page)).includes(U1), JSON.stringify(await selection(page)));
+    await shot(page, 'pcb-rotate-30');
+    await click(page, await cl([130, 125]));
+    await page.evaluate(() => window.CollabEditor.api.HANDLERS.resetViewRotation()); await page.waitForTimeout(200);
+    const r0 = await page.evaluate(() => window.CollabEditor.renderOpts.viewRot);
+    const c0 = await cl([100, 95]), c1 = await cl([110, 95]);
+    check('Reset View Rotation turns it back', !r0 && Math.abs(c1[1] - c0[1]) < 0.5 && c1[0] > c0[0], JSON.stringify([r0, c0, c1]));
+  } finally { await context.close(); }
+});
+
 test('board: double-click on a footprint opens Footprint Properties', async () => {
   const { page, context } = await openEditor(`?doc=${PCB}`);
   try {

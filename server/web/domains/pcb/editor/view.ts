@@ -15,6 +15,8 @@ import { drawSelection, selectedFields, selectedSet } from "./selection";
 import { boardChainPaint, schNetChainPaint } from "./netchains";
 import { schNetStyles } from "./schnets";
 import { E } from "./state";
+import { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn } from "./viewturn";
+export { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn };
 import { paintConfig, paintDocument, settledFrame, stats as paintStats } from "./paint";
 import { variantView } from "./variant";
 import { activeModule, toolCtx } from "./tools";
@@ -177,7 +179,8 @@ export function drawCanvas() {
     for (const g of ghosts) {
       if (g.hideOnly) continue;   // a wire whose stretched shape the overlay draws instead
       octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, off.width, off.height);
-      KiCadCanvas.render(E.kdoc, octx, Object.assign({}, view, { panX: view.panX + g.dx * sc, panY: view.panY + g.dy * sc }),
+      const gd = docDeltaToView(g.dx, g.dy);   // the peer's offset is in document mm: as this (flipped / turned) view draws it
+      KiCadCanvas.render(E.kdoc, octx, Object.assign({}, view, { panX: view.panX + gd[0] * sc, panY: view.panY + gd[1] * sc }),
         Object.assign({}, E.renderOpts, { hidden: E.hiddenLayers, grid: 0, frame: false, background: false, ids: g.ids, markers: null, ratsnest: null, highlight: null, selected: g.ids }));
       cctx.setTransform(1, 0, 0, 1, 0, 0); cctx.globalAlpha = 0.6; cctx.drawImage(off, 0, 0); cctx.globalAlpha = 1;
     }
@@ -189,14 +192,15 @@ export function drawCanvas() {
     for (const g of dlgGhosts) {
       octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, off.width, off.height);
       // a ghost of items not on the board (the Repeat Layout preview's copies) brings its own scratch document
-      KiCadCanvas.render(g.doc || E.kdoc, octx, Object.assign({}, view, { panX: view.panX + g.dx * sc, panY: view.panY + g.dy * sc }),
+      const gd = docDeltaToView(g.dx, g.dy);
+      KiCadCanvas.render(g.doc || E.kdoc, octx, Object.assign({}, view, { panX: view.panX + gd[0] * sc, panY: view.panY + gd[1] * sc }),
         Object.assign({}, E.renderOpts, { hidden: E.hiddenLayers, grid: 0, frame: false, background: false, ids: g.ids, markers: null, ratsnest: null, highlight: null, selected: null, brightened: g.bright instanceof Set ? g.bright : g.bright ? g.ids : null }));
       cctx.setTransform(1, 0, 0, 1, 0, 0); cctx.drawImage(off, 0, 0);
     }
   }
   const m = activeModule();
-  if (m && m.drawOverlay) { try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null); m.drawOverlay(cctx, view, toolCtx()); } catch (e) { console.warn(e); } finally { cctx.restore(); } }
-  try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null); drawAppOverlays(cctx, view, isSch()); } catch (e) { console.warn(e); } finally { cctx.restore(); }
+  if (m && m.drawOverlay) { try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null, viewTurn()); m.drawOverlay(cctx, view, toolCtx()); } catch (e) { console.warn(e); } finally { cctx.restore(); } }
+  try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null, viewTurn()); drawAppOverlays(cctx, view, isSch()); } catch (e) { console.warn(e); } finally { cctx.restore(); }
   drawHover(cctx, view);
   if (E.selPins.length && CollabTools.sch && CollabTools.sch._) {
     // the selected pins drawn in the selection colour over their symbols
@@ -288,6 +292,16 @@ export function zoomStep(zoomIn: boolean, cx?: number, cy?: number) {
 }
 
 export function fitBox(box: number[], margin?: number) {
+  // a design box: as the flipped or turned view draws it (the box round its corners)
+  if (viewTurn()) {
+    const c = [docToView(box[0], box[1]), docToView(box[0] + box[2], box[1]), docToView(box[0], box[1] + box[3]), docToView(box[0] + box[2], box[1] + box[3])];
+    const x0 = Math.min(...c.map((p) => p[0])), y0 = Math.min(...c.map((p) => p[1]));
+    box = [x0, y0, Math.max(...c.map((p) => p[0])) - x0, Math.max(...c.map((p) => p[1])) - y0];
+  }
+  fitViewBox(box, margin);
+}
+/** fitBox for a box already in view mm (as drawn). */
+export function fitViewBox(box: number[], margin?: number) {
   if (E.zoomAnim) { cancelAnimationFrame(E.zoomAnim.raf); E.zoomAnim = null; }
   const sw = stage.clientWidth, sh = stage.clientHeight;
   if (!sw || !sh) { setTimeout(fitView, 100); return; }
@@ -339,7 +353,7 @@ export function zoomBy(factor: number, cx?: number, cy?: number) {
 export function focusOnLocation(x: number, y: number): void {
   const s = stage.getBoundingClientRect();
   if (s.width > 0) {
-    const w = world.getBoundingClientRect(), p: [number, number] = [w.left - s.left + ((flipMmX(x) - mmX0()) / mmW()) * w.width, w.top - s.top + ((y - mmY0()) / mmH()) * w.height];
+    const v = docToView(x, y), w = world.getBoundingClientRect(), p: [number, number] = [w.left - s.left + ((v[0] - mmX0()) / mmW()) * w.width, w.top - s.top + ((v[1] - mmY0()) / mmH()) * w.height];
     const to = focusScreenPoint(p, { w: s.width, h: s.height }, openDialogRects().map((r) => ({ x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height })));
     if (to) { E.viewTouched = true; E.panX += to[0] - p[0]; E.panY += to[1] - p[1]; applyView(); }
   }
@@ -356,12 +370,22 @@ export function setCrossHairCursorPosition(x: number, y: number): void {
 
 /** Flip Board View is on: the canvas draws the board mirrored in X about its centre (KiCadCanvas.flipCentre). */
 export function viewFlipped(): boolean { return !isSch() && !!E.kdoc && !!(E.renderOpts && E.renderOpts.flip); }
-/** Document x <-> x as drawn in the view (an involution); the identity while the view is not flipped. */
+/** Document x <-> x as drawn in a flipped (not turned) view; kept for the callers that only move along X. */
 export function flipMmX(x: number): number { return viewFlipped() ? (KiCadCanvas.unflipX as (d: unknown, x: number) => number)(E.kdoc, x) : x; }
+/** A client point as a document point (the pointer, a screen corner): the view's flip and turn undone. */
 export function worldMm(ev: { clientX: number; clientY: number }): [number, number] {
   const r = world.getBoundingClientRect();
-  // the pointer in document coordinates: the flipped view's mirror is undone, as KiCad's view transform does
-  return [flipMmX(mmX0() + ((ev.clientX - r.left) / r.width) * mmW()), mmY0() + ((ev.clientY - r.top) / r.height) * mmH()];
+  // the pointer in document coordinates: the flipped view's mirror (and our turn) is undone, as KiCad's view transform does
+  return viewToDoc(mmX0() + ((ev.clientX - r.left) / r.width) * mmW(), mmY0() + ((ev.clientY - r.top) / r.height) * mmH());
+}
+/** A document point as a client point (docToView, then the world's placement on screen). */
+export function clientOfMm(x: number, y: number): [number, number] {
+  const v = docToView(x, y), r = world.getBoundingClientRect();
+  return [r.left + ((v[0] - mmX0()) / mmW()) * r.width, r.top + ((v[1] - mmY0()) / mmH()) * r.height];
+}
+/** The four corners of a client rectangle as document points (a turned view makes it a turned quad). */
+export function clientRectDocQuad(r: { left: number; top: number; right: number; bottom: number }): [number, number][] {
+  return [worldMm({ clientX: r.left, clientY: r.top }), worldMm({ clientX: r.right, clientY: r.top }), worldMm({ clientX: r.right, clientY: r.bottom }), worldMm({ clientX: r.left, clientY: r.bottom })];
 }
 
 export function pxPerMm() { const r = world.getBoundingClientRect(); return r.width > 0 ? r.width / mmW() : 4; }
@@ -371,9 +395,11 @@ export function pxPerMm() { const r = world.getBoundingClientRect(); return r.wi
  * board view (the mirror is part of the view matrix).  What peers are told and follow.
  */
 export function visibleRectDocNm() {
-  const r = visibleRectNm(); if (!r || !viewFlipped()) return r;
-  const x0 = flipMmX(r[0] / E.IU), x1 = flipMmX((r[0] + r[2]) / E.IU);
-  return [Math.round(Math.min(x0, x1) * E.IU), r[1], r[2], r[3]];
+  const r = visibleRectNm(); if (!r || !viewTurn()) return r;
+  // the same width and height about the view centre's document point: a follower sees the same area, turned or not
+  const c = viewToDoc((r[0] + r[2] / 2) / E.IU, (r[1] + r[3] / 2) / E.IU);
+  const w = viewRotation() % 180 !== 0 && Math.abs(Math.abs(viewRotation()) - 90) < 1e-6 ? [r[3], r[2]] : [r[2], r[3]];
+  return [Math.round(c[0] * E.IU - w[0] / 2), Math.round(c[1] * E.IU - w[1] / 2), w[0], w[1]];
 }
 export function visibleRectNm() {
   const wr = world.getBoundingClientRect(), sr = stage.getBoundingClientRect();
@@ -438,7 +464,7 @@ function peerCursorSpec(cid: string, p: PeerEntry): PeerCursorSpec | null {
   const ai = st.ai && typeof st.ai === "object" ? st.ai : null;
   const note = ai && typeof ai.note === "string" ? ai.note.trim().slice(0, 140) : "";
   const say = typeof st.say === "string" ? st.say.trim().slice(0, 200) : "";
-  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: [flipMmX(st.cursor[0] / E.IU), st.cursor[1] / E.IU], ts: typeof st.ts === "number" ? st.ts : 0 };
+  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
 }
 
 /** Only pointers moved: move them, and leave the rest of the peer overlay (and the canvas) alone. */
@@ -480,7 +506,8 @@ export function drawPeers(peers: Record<string, PeerEntry>) {
     }
     for (const g of st.ghost || []) {
       const line = document.createElementNS(NS, "line");
-      line.setAttribute("x1", flipMmX(mm(g[0]))); line.setAttribute("y1", mm(g[1])); line.setAttribute("x2", flipMmX(mm(g[2]))); line.setAttribute("y2", mm(g[3]));   // drawn where the flipped view shows that place
+      const ga = docToView(mm(g[0]), mm(g[1])), gb = docToView(mm(g[2]), mm(g[3]));   // drawn where the flipped or turned view shows that place
+      line.setAttribute("x1", ga[0]); line.setAttribute("y1", ga[1]); line.setAttribute("x2", gb[0]); line.setAttribute("y2", gb[1]);
       line.setAttribute("stroke", color); line.setAttribute("stroke-opacity", "0.55");
       line.setAttribute("stroke-width", Math.max(mm(g[4] || 0), 2 / s)); line.setAttribute("stroke-linecap", "round");
       peersG.appendChild(line);

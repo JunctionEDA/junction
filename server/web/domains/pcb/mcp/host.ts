@@ -53,7 +53,8 @@ import { harnessBomLines, harnessesTool, sweepSystems, systemsTool, type SystemD
 import { systemBoard } from "../system/boards";
 import { buildPackage, packageZip } from "../fab/index";
 import { preloadHinter } from "../fab/freetype";
-import { renderPicture, textPaths, type Emphasis } from "./picture";
+import { renderPicture, textPaths, turnSvg, type Emphasis } from "./picture";
+import { PCB_BG as PCB_PICTURE_BG } from "../canvas/colors";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
 import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
@@ -1002,6 +1003,7 @@ async function renderView(req: Request): Promise<Reply> {
       const sel: string[] = Array.isArray(st.selection) ? st.selection : []; em.boxes = em.boxes || [];
       for (const id of sel) { const b = doc.items.get(id)?.bbox; if (b) em.boxes.push([b[0], b[1], b[2], b[3], color]); }
       if (Array.isArray(st.cursor)) em.tags = [{ x: st.cursor[0] / IU, y: st.cursor[1] / IU, label: name, color }];
+      if (typeof st.turn === "number" && isFinite(st.turn) && st.turn && typeof a.rotate !== "number") a.rotate = st.turn;   // their view is turned (View > Rotate View)
       result.view_of = name; result.their_selection = sel.length ? sel.map((id) => doc.items.get(id)).filter(Boolean).slice(0, 30).map((it: any) => it.ref || `${it.kind} ${it.id}`) : "nothing selected";
     }
     if (box) { if (box[2] - box[0] < 0.5 || box[3] - box[1] < 0.5) throw new ToolError("The area is too small to draw; give at least half a millimetre each way."); opts.bbox = box; opts.margin = 0; }
@@ -1019,10 +1021,18 @@ async function renderView(req: Request): Promise<Reply> {
       result.violations = listed; result.violations_total = rows.length;
     }
     if (em.dim || (em.boxes && em.boxes.length) || (em.marks && em.marks.length) || (em.tags && em.tags.length)) opts.emphasis = em;
-    const svg: string = renderPicture(doc, opts);
+    let svg: string = renderPicture(doc, opts);
     const vb = /viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"/.exec(svg);
     result.shown_mm = vb ? [Number(vb[1]), Number(vb[2]), Number(vb[1]) + Number(vb[3]), Number(vb[2]) + Number(vb[4])].map(r3) : box;
     result.note = "Coordinates in the image run from the top left of shown_mm, x to the right and y down, in millimetres.";
+    // rotate: the board drawn turned, as View > Rotate View shows it (the design does not change)
+    const turn = typeof a.rotate === "number" && isFinite(a.rotate) ? ((a.rotate % 360) + 360) % 360 : 0;
+    if (turn && doc.type === "pcb") {
+      svg = turnSvg(svg, turn, opts.background === undefined ? PCB_PICTURE_BG : opts.background);
+      const sm = result.shown_mm as number[] | undefined;
+      result.rotated = turn;
+      result.note = `The picture is the area shown_mm turned ${r3(turn)} degrees counter-clockwise about its centre${sm ? ` (${r3((sm[0] + sm[2]) / 2)}, ${r3((sm[1] + sm[3]) / 2)})` : ""}, as View > Rotate View draws it; design coordinates are still millimetres with y down, before the turn.`;
+    } else if (turn) throw new ToolError("rotate is for the board: a schematic sheet is not turned.");
     return { svg, result };
   });
 }

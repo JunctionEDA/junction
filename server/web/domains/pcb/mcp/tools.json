@@ -75,7 +75,8 @@
         "view": { "type": "string", "enum": ["flat", "folded"], "description": "Board only: folded draws the rigid-flex board folded at its bend areas in 3D (the largest rigid piece stays flat), parts that collide in red, and lists the collisions." },
         "yaw": { "type": "number", "description": "With view folded: turn about the vertical, degrees (default -35)." },
         "pitch": { "type": "number", "description": "With view folded: tilt, degrees (default 35)." },
-        "width_px": { "type": "integer", "minimum": 400, "maximum": 2000, "description": "Longest side of the image in pixels (default 1500). 800 is enough for a close-up and costs about a quarter as much to look at." }
+        "width_px": { "type": "integer", "minimum": 400, "maximum": 2000, "description": "Longest side of the image in pixels (default 1500). 800 is enough for a close-up and costs about a quarter as much to look at." },
+        "rotate": { "type": "number", "description": "Board only: draw the picture turned this many degrees counter-clockwise about its centre, as the editor's View > Rotate View shows it (90 turns the board a quarter turn left). The design is not changed." }
       },
       "required": ["project", "document"],
       "additionalProperties": false

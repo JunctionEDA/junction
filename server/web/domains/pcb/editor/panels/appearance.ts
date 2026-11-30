@@ -14,7 +14,7 @@ import { hotkeyCyclePopup } from "../hotkey-popup";
 import { setActiveLayer } from "../doc";
 import { E } from "../state";
 import { toast } from "../util";
-import { fitBox, requestRender, visibleRectNm } from "../view";
+import { fitBox, requestRender, visibleRectDocNm } from "../view";
 import { showPane } from "../panes";
 import { openBoardSetup } from "../pcbdialogs/board-setup";
 import { KC, isSchDoc, kdoc, listPick, loadJson, panelStore, pcbTools, projectId, saveJson, textEntry, tctx } from "./core";
@@ -661,7 +661,7 @@ async function deletePreset(): Promise<void> {
 }
 async function saveViewport(): Promise<void> {
   const name = await textEntry("Save Viewport", "Viewport name:", ""); if (name === null) return; const nm = name.trim(); if (!nm) return;
-  const r = visibleRectNm() as number[] | null; if (!r) return;
+  const r = visibleRectDocNm() as number[] | null; if (!r) return;   // design coordinates, as KiCad keeps a viewport
   const rect = r.map((v) => v / (E.IU as number)) as [number, number, number, number];
   const i = proj.viewports.findIndex((v) => v.name === nm);
   if (i >= 0) proj.viewports[i] = { name: nm, rect }; else proj.viewports.push({ name: nm, rect });

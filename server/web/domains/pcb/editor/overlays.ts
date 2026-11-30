@@ -8,6 +8,7 @@ import { rulerOps, shadowColor, type RulerUnits } from "./ruler";
 import { pinnedRulers } from "./pinned-rulers";
 import { areaFill } from "./selmodes";
 import { E } from "./state";
+import { screenBoxQuad, screenLeftToRight } from "./viewturn";
 import { store } from "./appstore";
 /** Flip Board View is on (view.ts viewFlipped; this module is drawn by view.ts and does not import it). */
 const viewFlipped = (): boolean => !!(E.kdoc && E.renderOpts && E.renderOpts.flip);
@@ -124,10 +125,14 @@ export function drawAppOverlays(ctx: CanvasRenderingContext2D, view: OverlayView
     // points, then the cursor
     const lp = bs.lasso && ((bs as { live?: boolean }).live || (bs as { open?: boolean }).open) ? [...bs.pts, bs.cur] : bs.pts;
     if (bs.lasso) drawSelectionArea(ctx, px, dark, { poly: lp, inside: sch ? lassoArea(lp) > 0 : (lassoArea(bs.pts) > 0) !== (viewFlipped() && lassoArea(bs.pts) !== 0), additive, subtractive });
-    else drawSelectionArea(ctx, px, dark, { rect: [bs.start, bs.cur], inside: (bs.cur[0] >= bs.start[0]) !== (!sch && viewFlipped()), additive, subtractive });
+    else {
+      // a turned board view: the box is the screen's rectangle, a turned quad in the design
+      const inside = sch ? bs.cur[0] >= bs.start[0] : screenLeftToRight(bs.start, bs.cur), quad = sch ? null : screenBoxQuad(bs.start, bs.cur);
+      drawSelectionArea(ctx, px, dark, quad ? { poly: quad, inside, additive, subtractive } : { rect: [bs.start, bs.cur], inside, additive, subtractive });
+    }
   }
   const zr = E.zoomRect as { a?: Pt; b?: Pt } | null;
-  if (zr && zr.a && zr.b) drawSelectionArea(ctx, px, dark, { rect: [zr.a, zr.b], inside: true });
+  if (zr && zr.a && zr.b) { const quad = sch ? null : screenBoxQuad(zr.a, zr.b); drawSelectionArea(ctx, px, dark, quad ? { poly: quad, inside: true } : { rect: [zr.a, zr.b], inside: true }); }
 }
 
 /**

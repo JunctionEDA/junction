@@ -323,7 +323,7 @@ export interface RenderOpts {
   netPatterns?: Map<string, string> | null;
   /** ours: draw order within a layer, item id → rank (canvas/draw-order.ts) */
   drawOrder?: Map<string, number> | null;
-  netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean;
+  netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean; viewRot?: number; viewRotAt?: number[] | null;
   ratsnest?: RatsLine[] | null; ratsnestNets?: Set<number> | null; markers?: Marker[] | null;
   /** board: the editor's live ratsnest (RATSNEST_VIEW_ITEM), its lines by colour, drawn in the LAYER_RATSNEST slot; `thickness` in pixels */
   liveRatsnest?: { batches: { color: string; lines: { a: number[]; b: number[] }[] }[]; curved: boolean; thickness: number } | null;

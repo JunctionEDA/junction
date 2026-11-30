@@ -122,3 +122,22 @@ export function renderPicture(doc: any, opts: any): string {
   out.push("</svg>");
   return out.join("\n");
 }
+
+/**
+ * render_view rotate (ours, the editor's View > Rotate View): the picture turned `deg` degrees counter-clockwise
+ * about its centre.  The view box grows to the turned picture's bounds and the background fills it.  Returns the svg
+ * unchanged for no turn.
+ */
+export function turnSvg(svg: string, deg: number, bg: string | null): string {
+  const r = ((Number(deg) % 360) + 360) % 360; if (!r || !isFinite(r)) return svg;
+  const m = /^(<svg[^>]*?) width="([-\d.]+)mm" height="([-\d.]+)mm" viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"([^>]*>)/.exec(svg);
+  if (!m) return svg;
+  const x0 = Number(m[4]), y0 = Number(m[5]), w = Number(m[6]), h = Number(m[7]), cx = x0 + w / 2, cy = y0 + h / 2;
+  const a = r * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+  const W = w * c + h * sn, H = w * sn + h * c, X = cx - W / 2, Y = cy - H / 2;
+  const body = svg.slice(m[0].length).replace(/<\/svg>\s*$/, "");
+  const head = `${m[1]} width="${fmt(W)}mm" height="${fmt(H)}mm" viewBox="${fmt(X)} ${fmt(Y)} ${fmt(W)} ${fmt(H)}"${m[8]}`;
+  // SVG's rotate() turns clockwise on a y-down page: counter-clockwise is the negative angle
+  return [head, bg ? `<rect x="${fmt(X)}" y="${fmt(Y)}" width="${fmt(W)}" height="${fmt(H)}" fill="${bg}"/>` : "", `<g transform="rotate(${fmt(-r)} ${fmt(cx)} ${fmt(cy)})">`, body, "</g>", "</svg>"].filter(Boolean).join("\n");
+}
+

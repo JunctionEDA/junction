@@ -135,6 +135,9 @@ export function tracePad(ctx: PathSink, g: PadGeom): void {
  *                                side-specific layers (F.* / B.*) mirrors with the board (back text becomes
  *                                readable), text on the other layers keeps its box but is re-mirrored to stay
  *                                readable; pad labels and net names are always kept readable;
+ *   viewRot        (board)     — ours: the board view turned by viewRot degrees counter-clockwise about viewRotAt
+ *                                (document mm; the board bbox centre when absent), after the flip.  viewMatrix()
+ *                                is the whole document → view map; net names and pad labels stay upright;
  *   padNumbers     (board)     — default true; false hides the pad numbers (pad net names stay);
  *   gridAxes       (both)      — GAL's grid axes (window.grid.axes_enabled, off by default): the X and Y axes
  *                                through the document origin in the theme's grid_axes colour, grid shown or not;
@@ -276,6 +279,58 @@ export function flipCentre(doc: { bbox?: Box | null } | null | undefined): numbe
 export function flipX(doc: { bbox?: Box | null } | null | undefined, x: number): number { return 2 * flipCentre(doc) - x; }
 
 export function unflipX(doc: { bbox?: Box | null } | null | undefined, x: number): number { return 2 * flipCentre(doc) - x; }
+
+/** The board view's turn (ours, View > Rotate View): degrees counter-clockwise on screen, and the point it turns about. */
+export interface ViewTurn { flip?: boolean; viewRot?: number; viewRotAt?: number[] | null }
+/** m · n for canvas matrices [a, b, c, d, e, f] (x' = a x + c y + e, y' = b x + d y + f). */
+export function matMul(m: readonly number[], n: readonly number[]): Mat { return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]; }
+/** The inverse of a canvas matrix. */
+export function matInv(m: readonly number[]): Mat { const det = m[0] * m[3] - m[1] * m[2] || 1e-30; return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det]; }
+/** A point through a canvas matrix. */
+export function matApply(m: readonly number[], x: number, y: number): [number, number] { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
+/** The view's turn in degrees, wrapped to (-180, 180]; 0 for a schematic or no turn. */
+export function viewRotDeg(o: ViewTurn | null | undefined): number { let r = o && Number(o.viewRot) || 0; r = ((r % 360) + 360) % 360; if (r > 180) r -= 360; return Math.abs(r) < 1e-9 ? 0 : r; }
+/**
+ * Document mm → view mm (what the canvas scales and pans): KiCad's flip (X mirrored about the board centre), then
+ * ours, the view turned counter-clockwise on screen about viewRotAt.  The identity with neither.
+ */
+export function viewMatrix(doc: { bbox?: Box | null } | null | undefined, o: ViewTurn | null | undefined): Mat {
+  let m: Mat = o && o.flip ? [-1, 0, 0, 1, 2 * flipCentre(doc), 0] : [1, 0, 0, 1, 0, 0];
+  const deg = viewRotDeg(o); if (!deg) return m;
+  const b = doc && doc.bbox, at = o!.viewRotAt && o!.viewRotAt.length === 2 ? o!.viewRotAt : b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
+  const a = deg * Math.PI / 180; let c = Math.cos(a), sn = Math.sin(a);
+  if (Math.abs(c) < 1e-12) c = 0; if (Math.abs(sn) < 1e-12) sn = 0;   // quarter turns stay exact (pixel-aligned strokes)
+  // counter-clockwise on a y-down screen: x' = c x + s y, y' = -s x + c y, about `at`
+  const r: Mat = [c, -sn, sn, c, at[0] - c * at[0] - sn * at[1], at[1] + sn * at[0] - c * at[1]];
+  m = matMul(r, m); return m;
+}
+/**
+ * A text's own frame composed onto a view matrix: translate to (x, y), turn by rot degrees (KiCad: counter-clockwise),
+ * mirror X when mx is -1.  For a diagonal base this is the old base[0] * cos … form.
+ */
+export function localMat(base: readonly number[], x: number, y: number, rot: number, mx: number): Mat {
+  const a = -(rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  return matMul(base, [c * mx, sn * mx, -sn, c, x, y]);
+}
+/** localMat from an angle's cosine and sine already worked out (the text painters' c, sn), as setTransform's arguments. */
+export function localMatC(base: readonly number[], c: number, sn: number, mx: number, x: number, y: number): [number, number, number, number, number, number] {
+  const m = matMul(base, [c * mx, sn * mx, -sn, c, x, y]); return [m[0], m[1], m[2], m[3], m[4], m[5]];
+}
+/** Device px per mm of a view matrix (its uniform scale). */
+export function matScale(m: readonly number[]): number { return Math.hypot(m[0], m[1]) || 1e-9; }
+/**
+ * A label centred both ways kept readable on screen (net names, pad labels): un-mirrored when the view mirrors it,
+ * and turned half round when it would read right to left or downwards.  Returns the rot and mirror to draw with.
+ */
+export function uprightLabel(base: readonly number[], rot: number, mirror: boolean): { rot: number; mirror: boolean } {
+  let mx = mirror ? -1 : 1;
+  const L0 = localMat(base, 0, 0, rot, mx);
+  if (L0[0] * L0[3] - L0[1] * L0[2] < 0) mx = -mx;   // the view mirrors it: draw it mirrored back
+  const L = localMat(base, 0, 0, rot, mx);
+  // the text's reading direction on screen; a right-to-left run, or one straight down, turns half round
+  if (L[0] < -1e-9 || (Math.abs(L[0]) <= 1e-9 && L[1] > 0)) rot += 180;
+  return { rot, mirror: mx < 0 };
+}
 
 /** Canvas factory for offscreen work (zone previews, renderPng); replace KiCadCanvas.createCanvas to inject one (tests). */
 export function defaultCreateCanvas(w: number, h: number): AnyCanvas | null {
@@ -516,20 +571,26 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const holeMap = isPcb ? new Map<string, string>([[VIA_HOLE, boardColor("via_hole")], [NPTH, boardColor("plated_hole")], [PCB_BG, pcbBg]]) : null;
   if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); } else if (!opts.overlay && typeof ctx.clearRect === "function") ctx.clearRect(0, 0, W, H);
   const tx = view.panX * dpr - view.x0 * s, ty = view.panY * dpr - view.y0 * s;
-  // base transform (document mm → device px); the flipped view mirrors X about the board centre
-  const cx = flip ? flipCentre(doc) : 0;
-  const A = flip ? -s : s, E = flip ? tx + 2 * cx * s : tx;
-  ctx.setTransform(A, 0, 0, s, E, ty);
-  const dx0 = -E / A, dx1 = (W - E) / A;
-  const fx0 = Math.min(dx0, dx1), fx1 = Math.max(dx0, dx1), fy0 = -ty / s, fy1 = fy0 + H / s;   // visible mm rect
+  // base transform (document mm → device px): the view's own turn (the flipped view mirrors X about the board
+  // centre; ours turns it) and then the scale and pan
+  const turn = isPcb ? viewMatrix(doc, { flip, viewRot: opts.viewRot, viewRotAt: opts.viewRotAt }) : [1, 0, 0, 1, 0, 0];
+  const VM = matMul([s, 0, 0, s, tx, ty], turn), VI = matInv(VM);
+  ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]);
+  // a device-px rectangle as the document box around it (the visible rect, a repainted region)
+  const docBox = (x0: number, y0: number, x1: number, y1: number): number[] => {
+    const c = [matApply(VI, x0, y0), matApply(VI, x1, y0), matApply(VI, x0, y1), matApply(VI, x1, y1)];
+    return [Math.min(c[0][0], c[1][0], c[2][0], c[3][0]), Math.min(c[0][1], c[1][1], c[2][1], c[3][1]), Math.max(c[0][0], c[1][0], c[2][0], c[3][0]), Math.max(c[0][1], c[1][1], c[2][1], c[3][1])];
+  };
+  const [fx0, fy0, fx1, fy1] = docBox(0, 0, W, H);   // visible mm rect
   // the rect geometry is culled against: the visible one, or the repainted region (plus a margin for strokes
   // and labels that reach into it from outside)
   let vx0 = fx0, vx1 = fx1, vy0 = fy0, vy1 = fy1;
   if (region) {
-    const m = 48, rx0 = (region[0] - m - E) / A, rx1 = (region[2] + m - E) / A;
-    vx0 = Math.max(fx0, Math.min(rx0, rx1)); vx1 = Math.min(fx1, Math.max(rx0, rx1));
-    vy0 = Math.max(fy0, (region[1] - m - ty) / s); vy1 = Math.min(fy1, (region[3] + m - ty) / s);
+    const m = 48, rb = docBox(region[0] - m, region[1] - m, region[2] + m, region[3] + m);
+    vx0 = Math.max(fx0, rb[0]); vx1 = Math.min(fx1, rb[2]);
+    vy0 = Math.max(fy0, rb[1]); vy1 = Math.min(fy1, rb[3]);
   }
+  const setVM = () => ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]);
   // grid: GAL::DrawGrid.  The pitch is multiplied by the coarse tick (10; 2 with Show major grid off) until grid
   // marks are more than grid.min_spacing (10 px; 20 for small crosses) apart; every 10th row / column of the drawn
   // grid is major (none with Show major grid off): twice the dot size, line width or cross size.  Styles: "dots" (KiCad's default), "lines", "crosses".
@@ -593,9 +654,10 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // flipped board view KiCad mirrors the sheet back about the page — "Draw the title block normally
   // even if the view is flipped" (ds_proxy_view_item.cpp:114-128) — so it is drawn unflipped here.
   if (opts.frame !== false && !(doc as { fpEditor?: boolean }).fpEditor) {   // the Footprint Editor has no drawing sheet
-    if (flip) ctx.setTransform(s, 0, 0, s, tx, ty);
+    // (the turned view turns the sheet with the board)
+    if (flip) { const sm = matMul([s, 0, 0, s, tx, ty], viewMatrix(doc, { viewRot: opts.viewRot, viewRotAt: opts.viewRotAt })); ctx.setTransform(sm[0], sm[1], sm[2], sm[3], sm[4], sm[5]); }
     drawDrawingSheet(ctx, doc, s, Math.max(1, dpr) / s, opts.pageLimits !== false);
-    if (flip) ctx.setTransform(A, 0, 0, s, E, ty);
+    if (flip) setVM();
   }
   // LAYER_BOARD_OUTLINE_AREA (Board Area Shadow, off by default): the board outline filled, under the board items
   if (isPcb && opts.boardArea && opts.boardArea.length) {
@@ -840,7 +902,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const rec = !!(ctx as unknown as { __plot?: boolean }).__plot;   // a plot recorder (plot-rec.ts) reads paths, not Path2D objects
   const strokeG = (g: Geom) => { const p = rec ? null : pathOf(g); if (p) ctx.stroke(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.stroke(); } };
   const fillG = (g: Geom) => { const p = rec ? null : pathOf(g); if (p) ctx.fill(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.fill(); } };
-  const base = [A, 0, 0, s, E, ty]; const viewRect = [fx0, fy0, fx1, fy1];
+  const base = VM.slice(); const viewRect = [fx0, fy0, fx1, fy1];
   const dirty = () => { curStroke = curFill = null; curWidth = -1; curCap = "round"; curAlpha = -1; };
   let ratsDone = !rats && !liveRats, previewIdx = 0, ncDone = false, objDone = !objPass;
   // an unfilled zone's preview takes the colour rules of the fills (net highlight darkening, high-contrast mix)
@@ -1067,7 +1129,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   if (hl && !isPcb) drawHalo(ctx, doc, skip ? new Set([...hl].filter((id) => !skip.has(id))) : hl, s, dpr, hidden, { color: hlColor, alpha: 0.15, extraPx: SEL_STYLE.hlThickness, strokesOnly: true });   // skipped items (drawn elsewhere) get none
   // SCH_PAINTER::drawPin: a brightened terminal pin of the highlighted chain gets a circle at its dangling indicator
   if (chainHl && hl && chainHl.terminals.length) {
-    ctx.save(); ctx.setTransform(A, 0, 0, s, E, ty); ctx.globalAlpha = 1; ctx.setLineDash([]);
+    ctx.save(); setVM(); ctx.globalAlpha = 1; ctx.setLineDash([]);
     ctx.lineWidth = SEL_STYLE.hlThickness * Math.max(1, dpr) / s + SEL_STYLE.hlThickness * MIL;   // getShadowWidth( true )
     for (const t of chainHl.terminals) {
       if (!hl.has(t.key)) continue;
@@ -1076,22 +1138,22 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     }
     ctx.restore();
   }
-  if (isPcb && hl && opts.pcbNetChain && opts.pcbNetChain.terminals.size) drawTerminalPads(ctx, doc, opts.pcbNetChain, hidden, layerDraw, hlColor, Math.max(1, dpr) / s, A, E, s, ty);
+  if (isPcb && hl && opts.pcbNetChain && opts.pcbNetChain.terminals.size) drawTerminalPads(ctx, doc, opts.pcbNetChain, hidden, layerDraw, hlColor, Math.max(1, dpr) / s, VM);
   if (schSel) {
     // the selection VIEW_GROUP, over everything else, its layers in SCH_LAYER_ORDER: the backgrounds (bitmaps,
     // shape / symbol / sheet / note fills), then LAYER_SELECTION_SHADOWS, then the items' strokes, then their anchors
     const sz: number[] = []; for (const [z, arr] of SEL_BUCKETS) if (arr.length) sz.push(z);
     sz.sort((a, b) => a - b);
     const bgZ = (z: number) => z < 0;   // LAYER_NOTES_BACKGROUND … LAYER_DRAW_BITMAPS: every layer under LAYER_SELECTION_SHADOWS
-    ctx.setTransform(A, 0, 0, s, E, ty); dirty();
+    setVM(); dirty();
     for (const z of sz) if (bgZ(z)) for (const g of SEL_BUCKETS.get(z)!) drawOne(g, true);
-    ctx.globalAlpha = 1; ctx.setTransform(A, 0, 0, s, E, ty);
+    ctx.globalAlpha = 1; setVM();
     drawSelectionHalo(ctx, doc, schSel, s, dpr, hidden);
     drawLineEndShadows(ctx, doc, schSel, s, dpr);
     if (anchors) drawFieldAnchors(ctx, anchors, s, dpr, true);
-    ctx.setTransform(A, 0, 0, s, E, ty); dirty();
+    setVM(); dirty();
     for (const z of sz) if (!bgZ(z)) for (const g of SEL_BUCKETS.get(z)!) drawOne(g, true);
-    ctx.globalAlpha = 1; ctx.setTransform(A, 0, 0, s, E, ty);
+    ctx.globalAlpha = 1; setVM();
     if (anchors) drawFieldAnchors(ctx, anchors, s, dpr, false);   // LAYER_SCHEMATIC_ANCHOR, over the items
   }
   if (!isPcb) drawSchGroupBoxes(ctx, doc, selWhole, opts.schEnteredGroup || null, s, dpr, base as unknown as Mat);
@@ -1753,13 +1815,15 @@ export function markerAt(markers: (Marker | null)[] | null | undefined, x: numbe
 
 /** One net-name label: KiCad's glyph size is the cap height here too; the label is always kept readable (re-mirrored under flip). */
 export function drawLabel(ctx: Ctx2D, x: number, y: number, text: string, size: number, rot: number, color: string, pen: number, base: Mat, flip: boolean, sizeX?: number): void {
+  // kept readable on screen: un-mirrored under the flipped view, upright in a turned one (flip is implied by base)
+  void flip; const up = uprightLabel(base, rot || 0, false); rot = up.rot;
   if (textMode() === "stroke") {
-    // GAL::BitmapText falls back to the stroke font: centred both ways, un-mirrored under the flipped view
-    drawStrokeText(ctx, base, { x, y, text, size, sizeX, rot, mirror: !!flip, h: "center", v: "middle", pen }, color, 1 / Math.abs(base[0]));
+    // GAL::BitmapText falls back to the stroke font: centred both ways
+    drawStrokeText(ctx, base, { x, y, text, size, sizeX, rot, mirror: up.mirror, h: "center", v: "middle", pen }, color, 1 / matScale(base));
     return;
   }
-  const a = -(rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a); const mx = flip ? -1 : 1;
-  ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * x + base[4], base[3] * y + base[5]);
+  const L = localMat(base, x, y, rot, up.mirror ? -1 : 1);
+  ctx.setTransform(L[0], L[1], L[2], L[3], L[4], L[5]);
   let font = FONT_CACHE.get(size); if (!font) { font = `${size * FONT_EM}px ${FONT_FAMILY}`; if (FONT_CACHE.size < 512) FONT_CACHE.set(size, font); }
   ctx.font = font; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = color;
   ctx.fillText(text, 0, size / 2);
@@ -2105,17 +2169,19 @@ export function textMode(): "stroke" | "native" {
  * re-mirrored with its justification swapped so it stays readable inside the same (mirrored) box.
  */
 export function drawTextStroke(ctx: Ctx2D, g: DrawTextG, minW: number, color: string, base: Mat, flip: boolean, bgColor?: string | null): void {
-  let mirror = !!g.mirror, h = g.h;
-  if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mirror = !mirror; h = flipH(h); }
+  let mirror = !!g.mirror, h = g.h, rot = g.rot || 0;
+  // a pad label (centred) stays readable in a flipped or turned view; other text keeps its box, re-mirrored under flip
+  if (g.padText) { const up = uprightLabel(base, rot, mirror); rot = up.rot; mirror = up.mirror; }
+  else if (flip && !SIDE_SPECIFIC.test(g.layer || "")) { mirror = !mirror; h = flipH(h); }
   const pen = g.w > 0 ? g.w : g.size / 8;
   const text = g.raw || g.text || "";
-  const spec = { x: g.x, y: g.y, text, size: g.size, sizeX: g.sizeX, rot: g.rot || 0, mirror, h, v: g.v, pen, italic: !!g.italic, dy: 0 };
+  const spec = { x: g.x, y: g.y, text, size: g.size, sizeX: g.sizeX, rot, mirror, h, v: g.v, pen, italic: !!g.italic, dy: 0 };
   if (g.knockout) {
     // PCB_TEXT knockout: the text box, inflated by GetKnockoutTextMargin, in the layer colour; the glyphs cut out in the background colour
     const sx = g.sizeX! > 0 ? g.sizeX! : g.size, line = strokeLine(text, !!g.italic);
     const lay = g.layoutW !== undefined ? g.layoutW : pen; const [ox, oy] = strokeOrigin(line.advance, h, g.v, lay / sx, lay / g.size); const m = Math.max(pen / 2, g.size / 9);
-    const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = mirror ? -1 : 1;
-    ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+    const a = -rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = mirror ? -1 : 1;
+    ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
     // the glyph cell: capitals span 20/21 above the layout baseline and 1/21 below it (FONT_OFFSET)
     ctx.fillStyle = color; ctx.fillRect(ox * sx - m, (oy - 20 / 21) * g.size - m, line.width * sx + 2 * m, g.size + 2 * m);
     drawStrokeText(ctx, base, Object.assign(spec, { layoutPen: lay }), bgColor || PCB_BG, minW);
@@ -2139,7 +2205,7 @@ export function drawTextStroke(ctx: Ctx2D, g: DrawTextG, minW: number, color: st
 export function drawRunHover(ctx: Ctx2D, g: DrawTextG, run: { start: number; end: number }, s: number, docType: string, minW: number, base: Mat, bg: string): void {
   const b = urlRunBox(g, run.start, run.end); if (!(b.x1 > b.x0)) return;
   const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
-  const local = () => ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  const local = () => ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   ctx.save(); local();
   ctx.beginPath(); ctx.rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.clip();
   ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
@@ -2159,7 +2225,7 @@ export function drawRunHover(ctx: Ctx2D, g: DrawTextG, run: { start: number; end
 export function drawUnderline(ctx: Ctx2D, g: DrawTextG, color: string, minW: number, base: Mat): void {
   const lines = g.multiline && g.text.indexOf("\n") >= 0 ? splitLines(g.text) : [g.text];
   const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
-  ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   const base0 = g.v === "top" ? g.size : g.v === "bottom" ? 0 : g.size / 2;
   const step = g.size * TEXT_INTERLINE, offs = lineOffsets(lines.length, g.v);
   ctx.strokeStyle = color; ctx.lineWidth = Math.max(g.w || g.size / 8, minW); ctx.lineCap = "round"; ctx.beginPath();
@@ -2187,7 +2253,7 @@ export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, m
     const pen = g.w > 0 ? g.w : g.size / 8, w = textWidth(g.text || g.raw || "", g.sizeX! > 0 ? g.sizeX! : g.size, pen);
     const x0 = g.h === "left" ? 0 : g.h === "right" ? -w : -w / 2, y0 = g.v === "top" ? g.size / 2 : g.v === "bottom" ? -g.size / 2 : 0;
     const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
-    ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+    ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
     ctx.setLineDash([]); ctx.strokeStyle = color; ctx.lineWidth = Math.max(pen, minW); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.stroke();
     ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
     return;
@@ -2205,10 +2271,12 @@ export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, m
     if (!b && typeof ctx.getTransform === "function") { const m = ctx.getTransform(); b = [m.a, m.b, m.c, m.d, m.e, m.f]; }
     if (b) { drawTextStroke(ctx, g, minW, color, b, flip, bgColor); return; }
   }
-  const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-  let mx = g.mirror ? -1 : 1, h = g.h;
-  if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mx = -mx; h = flipH(h); }
-  if (base) ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  let mx = g.mirror ? -1 : 1, h = g.h, rotD = g.rot || 0;
+  // a pad label (centred) stays readable in a flipped or turned view; other text keeps its box, re-mirrored under flip
+  if (g.padText && base) { const up = uprightLabel(base, rotD, mx < 0); rotD = up.rot; mx = up.mirror ? -1 : 1; }
+  else if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mx = -mx; h = flipH(h); }
+  const a = -rotD * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  if (base) ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   else { ctx.save(); ctx.translate(g.x, g.y); if (a) ctx.rotate(a); if (mx < 0) ctx.scale(-1, 1); }
   // KiCad's bold/italic are a thicker and a sheared stroke font; with a real face the equivalent is
   // the face's own weight and slant.  Only geometry that asks for them (the drawing sheet) is affected.
@@ -2264,7 +2332,7 @@ export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, m
  */
 export function drawOutlineText(ctx: Ctx2D, g: DrawTextG, L: OutlineLayout, color: string, base: Mat | null, halo: number): void {
   const a = -L.rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = L.mirror ? -1 : 1;
-  if (base) ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * L.ox + base[4], base[3] * L.oy + base[5]);
+  if (base) ctx.setTransform(...localMatC(base, c, sn, mx, L.ox, L.oy));
   else { ctx.save(); ctx.translate(L.ox, L.oy); if (a) ctx.rotate(a); if (mx < 0) ctx.scale(-1, 1); }
   ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineJoin = "round"; ctx.lineCap = "round";
   if (g.bars && g.bars.length) {
@@ -2364,9 +2432,9 @@ function padUuids(node: unknown[]): string[] {
  * (Brightened( 0.25 ) more without one) at 3 x, with a second frame inset by twice that width at m_outlineWidth (1 IU:
  * every width is the thinnest line).  The pad's colour is that of its top copper layer on show, highlighted.
  */
-function drawTerminalPads(ctx: Ctx2D, doc: Doc, chain: NonNullable<RenderOpts["pcbNetChain"]>, hidden: Set<string>, layerDraw: Map<string, string> | null, hlColor: (c: string) => string, hair: number, A: number, E: number, s: number, ty: number): void {
+function drawTerminalPads(ctx: Ctx2D, doc: Doc, chain: NonNullable<RenderOpts["pcbNetChain"]>, hidden: Set<string>, layerDraw: Map<string, string> | null, hlColor: (c: string) => string, hair: number, VM: readonly number[]): void {
   const IU = 1e-6;
-  ctx.save(); ctx.setTransform(A, 0, 0, s, E, ty); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = hair;
+  ctx.save(); ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = hair;
   for (const it of doc.items.values()) {
     if (it.kind !== "footprint" || !it.geom) continue;
     const uuids = padUuids(it.node as unknown as unknown[]);
@@ -2390,10 +2458,12 @@ function drawTerminalPads(ctx: Ctx2D, doc: Doc, chain: NonNullable<RenderOpts["p
   }
   ctx.restore();
 }
-export function setViewTransform(ctx: Ctx2D, view: View, flipDoc?: { bbox?: Box | null } | null): number {
+export function setViewTransform(ctx: Ctx2D, view: View, flipDoc?: { bbox?: Box | null } | null, turn?: ViewTurn | null): number {
   const dpr = view.dpr || 1, s = view.ppm * view.zoom * dpr;
   const tx = view.panX * dpr - view.x0 * s, ty = view.panY * dpr - view.y0 * s;
-  if (flipDoc) ctx.setTransform(-s, 0, 0, s, tx + 2 * flipCentre(flipDoc) * s, ty); else ctx.setTransform(s, 0, 0, s, tx, ty);
+  // the board view's flip (flipDoc given) and turn (ours): the same document → view map the painter uses
+  const m = matMul([s, 0, 0, s, tx, ty], viewMatrix(flipDoc || (turn as { doc?: { bbox?: Box | null } } | null)?.doc, { flip: !!flipDoc, viewRot: turn ? turn.viewRot : 0, viewRotAt: turn ? turn.viewRotAt : null }));
+  ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
   return s;
 }
 

@@ -7,7 +7,7 @@ import { toast } from "./util";
 import type { PeerEntry, PresenceState } from "./types";
 import { myRtt } from "./peercursors";
 import { amAway, myActivity, peerActivityText, type EditingField } from "./presence-activity";
-import { applyView, canvasSelection, flipMmX, mmH, mmW, mmX0, mmY0, stage, visibleRectDocNm, world } from "./view";
+import { applyView, canvasSelection, docToView, viewRotation, mmH, mmW, mmX0, mmY0, stage, visibleRectDocNm, world } from "./view";
 export function cycleFollow() {
   const ids = Object.keys(E.peerState);
   if (!ids.length) { toast("No one else is here to follow"); return; }
@@ -31,16 +31,19 @@ export function applyFollowWeb(peers: Record<string, PeerEntry>) {
     if (!cursor || cursor.length < 2 || !cursor.every(Number.isFinite)) return;
     const scale = w * E.zoom / mmW();
     // their pointer is in document coordinates: where this view draws it (mirrored while the board view is flipped)
-    E.panX = stage.clientWidth / 2 - (flipMmX(cursor[0] / E.IU) - mmX0()) * scale;
-    E.panY = stage.clientHeight / 2 - (cursor[1] / E.IU - mmY0()) * scale;
+    const v = docToView(cursor[0] / E.IU, cursor[1] / E.IU);
+    E.panX = stage.clientWidth / 2 - (v[0] - mmX0()) * scale;
+    E.panY = stage.clientHeight / 2 - (v[1] - mmY0()) * scale;
     E.suppressBreakout = true; applyView(); E.suppressBreakout = false;
     return;
   }
   const vp = entry.state?.viewport;
   if (!vp || vp.length < 4 || !vp.every(Number.isFinite) || vp[2] <= 0) return;
-  // their viewport is in document coordinates: its left edge in this view is the mirror of its right edge when flipped
-  const wMm = vp[2] / E.IU, xMm = Math.min(flipMmX(vp[0] / E.IU), flipMmX(vp[0] / E.IU + wMm)), yMm = vp[1] / E.IU;
-  E.zoom = Math.min(40, Math.max(0.2, (stage.clientWidth / w) * (mmW() / wMm)));
+  // their viewport is in document coordinates: its centre where this (flipped or turned) view draws it, the same size
+  const wMm = vp[2] / E.IU, hMm = vp[3] / E.IU, c = docToView(vp[0] / E.IU + wMm / 2, vp[1] / E.IU + hMm / 2);
+  const quarter = Math.abs(Math.abs(viewRotation()) - 90) < 1e-6, vw = quarter ? hMm : wMm, vh = quarter ? wMm : hMm;
+  const xMm = c[0] - vw / 2, yMm = c[1] - vh / 2; void vh;
+  E.zoom = Math.min(40, Math.max(0.2, (stage.clientWidth / w) * (mmW() / vw)));
   E.panX = -((xMm - mmX0()) / mmW()) * w * E.zoom;
   E.panY = -((yMm - mmY0()) / mmH()) * (w * mmH() / mmW()) * E.zoom;
   E.suppressBreakout = true; applyView(); E.suppressBreakout = false;
@@ -109,6 +112,7 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   const rtt = myRtt(); if (rtt > 0) st.rtt = Math.round(rtt);
   st.ts = Math.round(performance.now() * 10) / 10;
   const vp = visibleRectDocNm(); if (vp) st.viewport = vp;
+  const turn = viewRotation(); if (turn) st.turn = turn;   // their view's turn: render_view view_of draws it turned too
   if (E.presenting) st.presenting = true;
   if (ghostSegs) st.ghost = ghostSegs;
   if (E.chatSay) st.say = E.chatSay as string;   // cursor chat (chat.ts)

@@ -254,8 +254,9 @@ export function drawStrokeText(ctx: StrokeCtx, base: number[], t: StrokeTextSpec
   const ox = o[0], oy = o[1] + (t.dy || 0) / sy;
   const a = -(t.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = t.mirror ? -1 : 1;
   // device = base · T(x, y) · Rot(a) · MirrorX · Scale(sx, sy) · T(ox, oy)
-  const m0 = base[0] * c * mx * sx, m1 = base[3] * sn * mx * sx, m2 = -base[0] * sn * sy, m3 = base[3] * c * sy;
-  const e = base[0] * t.x + base[4], f = base[3] * t.y + base[5];
+  // (base may turn as well as scale: the board view's rotation)
+  const m0 = (base[0] * c + base[2] * sn) * mx * sx, m1 = (base[1] * c + base[3] * sn) * mx * sx, m2 = (base[2] * c - base[0] * sn) * sy, m3 = (base[3] * c - base[1] * sn) * sy;
+  const e = base[0] * t.x + base[2] * t.y + base[4], f = base[1] * t.x + base[3] * t.y + base[5];
   ctx.strokeStyle = color; ctx.lineCap = "round"; ctx.lineJoin = "round";
   if (Math.abs(sx - sy) < 1e-9) {
     ctx.setTransform(m0, m1, m2, m3, e + m0 * ox + m2 * oy, f + m1 * ox + m3 * oy);

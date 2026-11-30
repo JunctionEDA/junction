@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Rotate the view", "summary": "Turn the board on screen by quarter turns or to any angle without changing the design, for parts at 45 degrees or boards mounted sideways. View > Rotate View.", "doc": "design/rotate-view" },
       { "title": "WRL 3D models converted to STEP", "summary": "Replace on the board-load notice now also finds a STEP model for the WRL models that have none of the same name, converting the VRML model to a STEP solid when that is all there is, and the notice names the models it means.", "doc": "design/wrl-to-step" },
       { "title": "Share button", "summary": "A Share button in the editor's top bar, beside Chat, opens the Share dialog (people, roles, links and access), the same as File > Add Collaborators.", "doc": "collaboration/sharing" },
       { "title": "Free pads", "summary": "Place a single pad anywhere on the board with no component behind it, for test points, contact pads or mounting pads. Place > Free Pad.", "doc": "design/free-pads" },

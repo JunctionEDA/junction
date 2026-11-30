@@ -337,8 +337,9 @@ function viewportOf(ctx: PcbCtx): number[] | null {
   try {
     const st = ctx.stage as HTMLElement | undefined; if (!st || !ctx.worldMm || typeof st.getBoundingClientRect !== "function") return null;
     const r = st.getBoundingClientRect(); if (!r.width || !r.height) return null;
-    const a = ctx.worldMm({ clientX: r.left, clientY: r.top }), b = ctx.worldMm({ clientX: r.right, clientY: r.bottom });
-    return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    // all four corners: a turned view's screen is a turned quad in the design
+    const q = [ctx.worldMm({ clientX: r.left, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.bottom }), ctx.worldMm({ clientX: r.left, clientY: r.bottom })];
+    return [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
   } catch { return null; }
 }
 /** SNAP_INFERENCE_SETTINGS (Preferences > Snapping > Snap Inference). */

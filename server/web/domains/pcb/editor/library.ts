@@ -290,14 +290,17 @@ function drawFootprintCarry(): void {
   c.raf = requestAnimationFrame(drawFootprintCarry);
   const dpr = window.devicePixelRatio || 1, w = stage.clientWidth, h = stage.clientHeight;
   const flip = !!(E.renderOpts && E.renderOpts.flip);
-  const key = [w, h, dpr, E.zoom, E.panX, E.panY, mmX0(), mmY0(), mmW(), c.pos[0], c.pos[1], flip, K().serialize(K().kid(c.node, "at") || [])].join(",");
+  const key = [w, h, dpr, E.zoom, E.panX, E.panY, mmX0(), mmY0(), mmW(), c.pos[0], c.pos[1], flip, (E.renderOpts && E.renderOpts.viewRot) || 0, K().serialize(K().kid(c.node, "at") || [])].join(",");
   if (key === c.drawn) return; c.drawn = key;
   if (c.canvas.width !== Math.round(w * dpr) || c.canvas.height !== Math.round(h * dpr)) { c.canvas.width = Math.round(w * dpr); c.canvas.height = Math.round(h * dpr); }
   const g = c.canvas.getContext("2d"); if (!g) return;
   const view: KView = { ppm: w / mmW(), zoom: E.zoom, panX: E.panX, panY: E.panY, x0: mmX0() - c.pos[0], y0: mmY0() - c.pos[1], dpr };
   if (flip && c.doc.bbox) { const cx = (c.doc.bbox[0] + c.doc.bbox[2]) / 2 - c.pos[0]; c.ghost.bbox = [cx, 0, cx, 0]; }   // mirror about the board's centre, not the ghost's
   g.save(); g.globalAlpha = 1;
-  (K().render as unknown as RenderFn)(c.ghost, g, view, { background: false, frame: false, grid: 0, hidden: E.hiddenLayers, flip });
+  // a turned view (ours): the ghost turns about the same design point as the board, in the ghost's own frame
+  const ro = (E.renderOpts || {}) as { viewRot?: number; viewRotAt?: number[] | null }, b = c.doc.bbox;
+  const at = ro.viewRotAt && ro.viewRotAt.length === 2 ? ro.viewRotAt : b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
+  (K().render as unknown as RenderFn)(c.ghost, g, view, { background: false, frame: false, grid: 0, hidden: E.hiddenLayers, flip, viewRot: ro.viewRot || 0, viewRotAt: [at[0] - c.pos[0], at[1] - c.pos[1]] });
   g.restore();
 }
 

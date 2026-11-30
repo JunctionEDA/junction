@@ -1,6 +1,7 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
 import { clearPinnedRulers, pinRuler } from "./pinned-rulers";
 import { toggleMinimap } from "./minimap";
+import { rotateViewBy, rotateViewDialog, setViewRotation } from "./view-rotate";
 import { toggleOpenTabs } from "./open-tabs";
 import { drawOrderHandlers } from "./draw-order";
 import { clearLive, toggleLiveDrc } from "./live-drc";
@@ -183,6 +184,8 @@ export const HANDLERS: Record<string, ActionHandler> = {
   // on by default (render(): netNames !== false), so the first toggle turns them off
   showNetNames: () => { E.renderOpts.netNames = E.renderOpts.netNames === false; setToggle("showNetNames", E.renderOpts.netNames !== false); store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); },
   flipBoard: () => toggleRenderOpt("flip", "flipBoard"),
+  // ours: View > Rotate View (editor/view-rotate.ts)
+  rotateViewCCW: () => rotateViewBy(90), rotateViewCW: () => rotateViewBy(-90), rotateViewAngle: () => { void rotateViewDialog(); }, resetViewRotation: () => setViewRotation(0),
   showHiddenText: () => toggleRenderOpt("showHiddenText", "showHiddenText"),
   zoneFillPreview: () => toggleRenderOpt("zoneFill", "zoneFillPreview"),
   showPadNumbers: () => { E.renderOpts.padNumbers = E.renderOpts.padNumbers === false; setToggle("showPadNumbers", E.renderOpts.padNumbers !== false); store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) }); requestRender(); },

@@ -67469,8 +67469,8 @@ ${formatComponentList(target.components)}`);
       if (!st2 || !ctx.worldMm || typeof st2.getBoundingClientRect !== "function") return null;
       const r = st2.getBoundingClientRect();
       if (!r.width || !r.height) return null;
-      const a = ctx.worldMm({ clientX: r.left, clientY: r.top }), b = ctx.worldMm({ clientX: r.right, clientY: r.bottom });
-      const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+      const q4 = [ctx.worldMm({ clientX: r.left, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.bottom }), ctx.worldMm({ clientX: r.left, clientY: r.bottom })];
+      const x0 = Math.min(...q4.map((p) => p[0])), y0 = Math.min(...q4.map((p) => p[1])), x1 = Math.max(...q4.map((p) => p[0])), y1 = Math.max(...q4.map((p) => p[1]));
       return [x0, y0, x1, y1];
     } catch {
       return null;
@@ -70396,8 +70396,8 @@ ${formatComponentList(target.components)}`);
     if (!st2 || typeof st2.getBoundingClientRect !== "function" || typeof ctx.worldMm !== "function") return null;
     const b = st2.getBoundingClientRect();
     if (!(b.width > 0 && b.height > 0)) return null;
-    const p = ctx.worldMm({ clientX: b.left, clientY: b.top }), q4 = ctx.worldMm({ clientX: b.right, clientY: b.bottom });
-    return [Math.min(p[0], q4[0]), Math.min(p[1], q4[1]), Math.max(p[0], q4[0]), Math.max(p[1], q4[1])];
+    const c = [ctx.worldMm({ clientX: b.left, clientY: b.top }), ctx.worldMm({ clientX: b.right, clientY: b.top }), ctx.worldMm({ clientX: b.right, clientY: b.bottom }), ctx.worldMm({ clientX: b.left, clientY: b.bottom })];
+    return [Math.min(...c.map((p) => p[0])), Math.min(...c.map((p) => p[1])), Math.max(...c.map((p) => p[0])), Math.max(...c.map((p) => p[1]))];
   }
   function areaAllows(area6, path, v1, v2, bypass) {
     const inA = (p) => p[0] >= area6[0] && p[0] <= area6[2] && p[1] >= area6[1] && p[1] <= area6[3];
@@ -87007,8 +87007,8 @@ Press <esc> to cancel all; double-click to finish`;
       if (!st2 || !ctx.worldMm || typeof st2.getBoundingClientRect !== "function") return null;
       const r = st2.getBoundingClientRect();
       if (!r.width || !r.height) return null;
-      const a = ctx.worldMm({ clientX: r.left, clientY: r.top }), b = ctx.worldMm({ clientX: r.right, clientY: r.bottom });
-      return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+      const q4 = [ctx.worldMm({ clientX: r.left, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.top }), ctx.worldMm({ clientX: r.right, clientY: r.bottom }), ctx.worldMm({ clientX: r.left, clientY: r.bottom })];
+      return [Math.min(...q4.map((p) => p[0])), Math.min(...q4.map((p) => p[1])), Math.max(...q4.map((p) => p[0])), Math.max(...q4.map((p) => p[1]))];
     } catch {
       return null;
     }

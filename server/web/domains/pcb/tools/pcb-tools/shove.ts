@@ -356,8 +356,9 @@ export function visibleViewArea(ctx: PcbCtx): Box | null {
   const st = ctx.stage as HTMLElement | undefined;
   if (!st || typeof st.getBoundingClientRect !== "function" || typeof ctx.worldMm !== "function") return null;
   const b = st.getBoundingClientRect(); if (!(b.width > 0 && b.height > 0)) return null;
-  const p = ctx.worldMm({ clientX: b.left, clientY: b.top }), q = ctx.worldMm({ clientX: b.right, clientY: b.bottom });
-  return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
+  // all four corners: a turned view's screen is a turned quad in the design
+  const c = [ctx.worldMm({ clientX: b.left, clientY: b.top }), ctx.worldMm({ clientX: b.right, clientY: b.top }), ctx.worldMm({ clientX: b.right, clientY: b.bottom }), ctx.worldMm({ clientX: b.left, clientY: b.bottom })];
+  return [Math.min(...c.map((p) => p[0])), Math.min(...c.map((p) => p[1])), Math.max(...c.map((p) => p[0])), Math.max(...c.map((p) => p[1]))];
 }
 /** AREA_CONSTRAINT::Check (not strict) for replacing vertices v1..v2 of `path` by `bypass` inside `area`. */
 export function areaAllows(area: Box, path: Pt[], v1: number, v2: number, bypass: Pt[]) {
