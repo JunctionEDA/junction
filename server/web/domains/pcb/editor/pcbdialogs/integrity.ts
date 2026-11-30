@@ -1,4 +1,4 @@
-// pcbdialogs/integrity — Inspect > Signal Integrity... and Inspect > Power Integrity (DC Drop)...: the board's fast nets
+// pcbdialogs/integrity — Inspect > Signal Integrity... and Inspect > Power Integrity... (DC drop and AC impedance): the board's fast nets
 // checked against the stackup (sim/si-check.ts: the reference plane under every track, return vias, via stubs and a
 // backdrill plan the dialog can carry out) and a supply net's copper solved for its DC voltage drop and current density
 // (sim/ir-drop.ts), drawn over the board as a heat map.  Both run in the browser on the fabrication writers' own model
@@ -9,10 +9,11 @@ import { fabContext, loadFab } from "../fab-outputs";
 import { overlayHooks } from "../overlays";
 import { focusOnLocation } from "./find";
 import { backdrills, setBackdrills } from "./track-via-model";
-import { box, checkField, grid, h, note, numField, openDialog, selectField, textField, type Field, type GridApi } from "./ui";
+import { box, checkField, grid, h, note, notebook, numField, openDialog, selectField, textField, type Field, type GridApi } from "./ui";
 import type { KiCadFabApi } from "../../fab/index";
 import type { SiResult, SiFinding } from "../../sim/si-check";
 import type { IrResult } from "../../sim/ir-drop";
+import type { PdnResult } from "../../sim/pdn-ac";
 
 type Pt = [number, number];
 const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -188,6 +189,7 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
 }
 
 // ---------------------------------------------------------------- Power Integrity (DC drop)
+const acSaved = { net: "", target: 0, ripple: 5, step: 1, load: "", fmax: 100, vrmR: 5, vrmL: 30, suggest: true };
 const piSaved = { net: "", source: "", current: 1, loads: "", maxPct: 3, rise: 10, cell: 0, what: "drop" as "drop" | "density", show: true };
 
 function parseLoads(text: string): Record<string, number> | undefined {
@@ -223,6 +225,49 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
   ], [], { ro: true, height: "120px", key: "pi-copper", onSelect: (i) => { const r = copperRows[i]; if (r) { focusOnLocation(r.at[0], r.at[1]); requestRender(ctx); } } });
   let sortedLoads: IrResult["loads"] = []; let copperRows: { at: Pt }[] = [];
   let runBtn: HTMLButtonElement | null = null;
+  // ---- the AC tab: the PDN's impedance at the load against the target, with the decaps that would meet it (sim/pdn-ac.ts)
+  const acNet = liveSelect("acnet", [["", "(reading the board…)"]]);
+  const acTarget = numField(acSaved.target, { key: "actarget", digits: 4 });
+  const acRipple = numField(acSaved.ripple, { key: "acripple", digits: 2 });
+  const acStep = numField(acSaved.step, { key: "acstep", digits: 3 });
+  const acLoad = textField(acSaved.load, { key: "acload", placeholder: "found: the chips on the net, e.g. U1" });
+  const acFmax = numField(acSaved.fmax, { key: "acfmax", digits: 1 });
+  const acVrmR = numField(acSaved.vrmR, { key: "acvrmr", digits: 2 });
+  const acVrmL = numField(acSaved.vrmL, { key: "acvrml", digits: 1 });
+  const acSuggest = checkField(acSaved.suggest, "Suggest capacitors to meet the target", { key: "acsuggest" });
+  const acSummary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Choose the supply net and run.");
+  const acPlot = h("div", { style: "margin-top:4px" });
+  const acSuggestions = h("div", { style: "font-size:12px;line-height:1.5" });
+  let acCaps: PdnResult["caps"] = [];
+  const capGrid: GridApi = grid([
+    { label: "Capacitor", key: "ref", type: "ro" }, { label: "Value", key: "value", type: "ro" }, { label: "ESR", key: "esr", type: "ro" }, { label: "ESL + mount + spread", key: "l", type: "ro" }, { label: "Resonance", key: "srf", type: "ro" }, { label: "From load", key: "d", type: "ro" },
+  ], [], { ro: true, height: "170px", key: "pi-caps", onSelect: (i) => { const c = acCaps[i]; if (c) { focusOnLocation(c.at[0], c.at[1]); requestRender(ctx); } } });
+  const hz = (f: number): string => (f >= 1e6 ? `${fmt(f / 1e6)} MHz` : `${fmt(f / 1e3)} kHz`);
+  const farad = (c: number): string => (c >= 1e-6 ? `${fmt(c * 1e6, 3)} µF` : c >= 1e-9 ? `${fmt(c * 1e9, 3)} nF` : `${fmt(c * 1e12, 1)} pF`);
+  let page = 0;
+  const runAc = async (): Promise<void> => {
+    if (!acNet.get()) { acSummary.textContent = "Choose the supply net."; return; }
+    Object.assign(acSaved, { net: acNet.get(), target: acTarget.get(), ripple: acRipple.get(), step: acStep.get(), load: acLoad.get(), fmax: acFmax.get(), vrmR: acVrmR.get(), vrmL: acVrmL.get(), suggest: acSuggest.get() });
+    acSummary.textContent = "Solving…"; if (runBtn) runBtn.disabled = true;
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const [f, fctx] = await Promise.all([loadFab(), fabContext()]); if (!fctx) throw new Error("The board is not loaded.");
+      const F = f as unknown as { pdnAc(c: unknown, o: unknown): PdnResult; pdnPlotSvg(r: PdnResult, o?: unknown): string };
+      const r = F.pdnAc(fctx, { net: acNet.get(), target_ohm: acTarget.get() > 0 ? acTarget.get() : undefined, ripple_pct: acRipple.get() > 0 ? acRipple.get() : undefined, transient_a: acStep.get() > 0 ? acStep.get() : undefined,
+        load: acLoad.get().trim() || undefined, f_max: acFmax.get() > 0 ? acFmax.get() * 1e6 : undefined, vrm_r: acVrmR.get() > 0 ? acVrmR.get() / 1000 : undefined, vrm_l_nh: acVrmL.get() > 0 ? acVrmL.get() : undefined, suggest: acSuggest.get() });
+      const cs = getComputedStyle(document.documentElement); const tok = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
+      acSummary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? `Under the target (${r.target_ohm} Ω) up to ${hz(r.f_max)}` : `Over the target (${r.target_ohm} Ω)`),
+        ...r.over.map((o) => h("div", null, `${hz(o.from_hz)} to ${hz(o.to_hz)}: peak ${o.peak_ohm} Ω at ${hz(o.at_hz)}`)),
+        h("div", null, `Load ${r.load.join(", ")}; ${r.caps.length} capacitor${r.caps.length === 1 ? "" : "s"}` + (r.plane ? `; plane pair ${r.plane.layer} / ${r.plane.ground}, ${r.plane.h_mm} mm apart, ${r.plane.c_nf} nF` : "; no plane pair")),
+        ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
+      acPlot.innerHTML = F.pdnPlotSvg(r, { width: 640, colors: { bg: tok("--bench", "#ffffff"), text: tok("--ink", "#333"), grid: tok("--line", "#d0d0d0") } });
+      const svg = acPlot.querySelector("svg"); if (svg) { svg.setAttribute("width", "100%"); svg.removeAttribute("height"); }
+      acCaps = r.caps.slice().sort((a, b) => b.value_f - a.value_f);
+      capGrid.setRows(acCaps.map((c) => ({ ref: c.ref, value: `${farad(c.value_f)} ${c.package}`, esr: `${fmt(c.esr * 1000, 1)} mΩ`, l: `${fmt(c.esl_nh + c.mount_nh + c.spread_nh)} nH`, srf: hz(c.srf_hz), d: `${fmt(c.distance_mm, 1)} mm` })));
+      acSuggestions.replaceChildren(...(r.suggestions.length ? [h("div", { style: "font-weight:600" }, r.ok_after ? "Adding these meets the target:" : "Adding these is the closest it gets:"), ...r.suggestions.map((x) => h("div", null, `${x.count} x ${x.value} ${x.package}: ${x.why}`))] : [h("div", null, r.ok ? "Nothing to add." : "No standard capacitor helps further: look at the plane pair and the mounting.")]));
+    } catch (e) { acSummary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
+    if (runBtn) runBtn.disabled = false;
+  };
 
   const restyle = (): void => {
     if (!res || !fab) return; const w = what.get() === "density" ? "density" : "drop"; const ly = layer.get() || fab.irBestLayer(res) || "";
@@ -263,8 +308,8 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
   };
 
   openDialog({
-    title: "Power Integrity (DC Drop)", width: 1040, height: 780, noOk: true, noEnter: true, modeless: true,
-    extra: [{ label: "Run", fn: () => { void run(); } }],
+    title: "Power Integrity", width: 1040, height: 780, noOk: true, noEnter: true, modeless: true,
+    extra: [{ label: "Run", fn: () => { void (page === 1 ? runAc() : run()); } }],
     cancel: () => { ov.ir = null; requestRender(ctx); return true; },
     build(body, dlg) {
       runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
@@ -276,7 +321,17 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
         note("The net's copper on every layer (pours, tracks, pads and via barrels, at the stackup's copper thickness) is solved as a resistor network: the source holds the voltage and each load pin draws its share of the current. Tracks and vias are held to IPC-2221 for the temperature rise. Fill the zones first."));
       const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
         box("Result", summary, findings), box("Map", picture), box("Loads", loadGrid.el), box("Tracks and vias", copperGrid.el));
-      body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
+      const dc = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right);
+      const acLeft = h("div", { style: "flex:0 0 310px;display:flex;flex-direction:column;gap:6px" },
+        box("Supply", row("Net:", acNet), row("Load:", acLoad)),
+        box("Target", row("Target (Ω, 0 auto):", acTarget), row("Ripple allowed (%):", acRipple), row("Current step (A):", acStep), row("Up to (MHz):", acFmax)),
+        box("Regulator", row("Output R (mΩ):", acVrmR), row("Output L (nH):", acVrmL)), acSuggest.el,
+        note("The power delivery network as the load sees it, from 10 kHz to 1 GHz: the regulator, every capacitor from the net to ground with its ESR and ESL (an ESR or ESL field wins over the package's usual value), its mounting (the run to its via and the via down to the plane) and the plane's spreading inductance to the load, and the capacitance of the plane pair. The target is the voltage times the ripple over the current step. The suggestions add standard MLCCs, mounted as the board's own are, until the curve is under the target."));
+      const acRight = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
+        box("Result", acSummary), box("Impedance", acPlot), box("Capacitors", capGrid.el), box("Suggestions", acSuggestions));
+      const ac = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, acLeft, acRight);
+      const nb = notebook([{ label: "DC Drop", build: (el) => el.append(dc) }, { label: "AC Impedance", build: (el) => el.append(ac) }], { fill: true, onShow: (i) => { page = i; } });
+      body.append(nb.el);
       // the supply nets with copper first, then every other net
       void (async () => {
         try {
@@ -284,6 +339,8 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
           const supplies = f.supplyNets(fctx); const rest = allNets.filter((n) => !supplies.includes(n));
           net.fill([...supplies.map((n) => [n, n] as [string, string]), ...(rest.length ? [["", "---", true] as [string, string, boolean]] : []), ...rest.map((n) => [n, n] as [string, string])]);
           net.set(piSaved.net && allNets.includes(piSaved.net) ? piSaved.net : supplies[0] || "");
+          acNet.fill([...supplies.map((n) => [n, n] as [string, string]), ...(rest.length ? [["", "---", true] as [string, string, boolean]] : []), ...rest.map((n) => [n, n] as [string, string])]);
+          acNet.set(acSaved.net && allNets.includes(acSaved.net) ? acSaved.net : supplies[0] || "");
           if (!supplies.length) summary.textContent = "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net.";
         } catch (e) { summary.textContent = errorText(e); }
       })();

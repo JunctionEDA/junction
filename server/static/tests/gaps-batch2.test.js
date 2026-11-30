@@ -173,4 +173,147 @@ test("BOM alternates: same package, healthy and cheapest first; switching keeps 
   });
 }
 
+// ---------------------------------------------------------------- Query and batch edit
+test("query: a rule expression picks vias, pads as REF.PAD, tracks by width; syntax errors are reported", () => {
+  const doc = board([SEG("GND", 0, 0, 10, 0, 0.2), SEG("VBUS", 0, 1, 10, 1, 0.5),
+    `(via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND") (uuid "${U()}"))`,
+    FP("R1", 3, 3, PAD("1", -1, 0, "VBUS") + PAD("2", 1, 0, "GND"), `(property "Value" "10k" (at 0 0 0) (layer "F.Fab") (uuid "${U()}") (effects (font (size 1 1) (thickness 0.15))))`)].join("\n"));
+  const s = P.designSettings(null);
+  assert.deepEqual(P.query.queryItems(doc, s, "A.Type == 'Via'").rows.map((r) => r.kind), ["via"]);
+  assert.deepEqual(P.query.queryItems(doc, s, "A.NetName == 'GND'").rows.map((r) => r.kind + (r.pad ? r.ref + "." + r.pad : "")).sort(), ["padR1.2", "segment", "via"]);
+  assert.deepEqual(P.query.queryItems(doc, s, "A.Type == 'Track' && A.Width < 0.3mm").rows.map((r) => r.net), ["GND"]);
+  assert.deepEqual(P.query.queryItems(doc, s, "pads").rows.length, 2, "a bare word is a type");
+  assert.equal(P.query.queryItems(doc, s, "A.Value == '10k'").rows[0].ref, "R1");
+  assert.ok(P.query.queryItems(doc, s, "A.Type ==").errors.length);
+  assert.ok(P.query.queryItems(doc, s, "A.Net == B.Net").errors.length, "B is refused");
+});
+test("query: batch edit sets each kind's own properties in one commit and skips what a kind lacks", () => {
+  const doc = board([SEG("GND", 0, 0, 10, 0, 0.2), `(via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND") (uuid "${U()}"))`,
+    FP("R1", 3, 3, PAD("1", -1, 0, "VBUS") + PAD("2", 1, 0, "GND"), `(property "Value" "10k" (at 0 0 0) (layer "F.Fab") (uuid "${U()}") (effects (font (size 1 1) (thickness 0.15)))) (attr smd)`)].join("\n"));
+  const s = P.designSettings(null);
+  const q = P.query.queryItems(doc, s, "A.NetName == 'GND'");
+  const r = P.query.batchEdit(doc, { ids: q.ids, pads: q.rows.filter((x) => x.pad).map((x) => ({ id: x.id, pad: x.pad })) }, { width: 0.4, via_diameter: 0.8, value: "22k", dnp: true, pad_property: "testpoint", locked: true });
+  assert.equal(r.edited.length, 3); commit(doc, r.changes);
+  const after = (kind) => Array.from(doc.items.values()).find((i) => i.kind === kind).node;
+  assert.equal(K.num(K.kid(after("segment"), "width")[1]), 0.4);
+  assert.equal(K.num(K.kid(after("via"), "size")[1]), 0.8);
+  const fp = after("footprint"); assert.ok(K.kid(fp, "attr").includes("dnp"));
+  assert.equal(K.str(K.kids(fp, "property").find((p) => K.str(p[1]) === "Value")[2]), "22k");
+  const pads = K.kids(fp, "pad"); assert.equal(K.kid(pads[0], "property"), null, "only the matched pad"); assert.equal(K.str(K.kid(pads[1], "property")[1]), "pad_prop_testpoint");
+  assert.throws(() => P.query.batchEdit(doc, { ids: q.ids }, { via_drill: 0.9, via_diameter: 0.8 }), /smaller/);
+  assert.throws(() => P.query.batchEdit(doc, { ids: q.ids }, { net: "NOPE" }), /no net/);
+  const t = P.query.batchEdit(doc, { ids: P.query.queryItems(doc, s, "A.Type == 'Track'").ids }, { value: "x" });
+  assert.equal(t.changes.length, 0); assert.match(t.skipped[0].why, /has none/);
+  assert.match(P.query.queryCsv(q.rows), /^kind,ref,pad,net/);
+});
+
+// ---------------------------------------------------------------- Panelize
+{
+  const odd = (text) => { const v = P.panelize.panelPreview(text); const deg = new Map(); for (const [a, b, c, d, l] of v.lines) if (l === "Edge.Cuts") for (const k of [a.toFixed(3) + "," + b.toFixed(3), c.toFixed(3) + "," + d.toFixed(3)]) deg.set(k, (deg.get(k) || 0) + 1); return [...deg].filter(([, n]) => n % 2).length; };
+  const RECT = `(gr_rect (start 100 100) (end 120 110) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts") (uuid "${U()}"))`;
+  const BODY = [RECT, SEG("GND", 105, 105, 115, 105), FP("R1", 110, 103, PAD("1", -1, 0, "GND")), `(group "g" (uuid "grp-1") (members "${"sx-1"}"))`, `(segment (start 101 101) (end 102 101) (width 0.2) (layer "F.Cu") (net "GND") (uuid "sx-1"))`].join("\n");
+  test("panelize: tabs, mouse bites and V-scores give closed outlines, renamed nets and fresh uuids", () => {
+    const doc = board(BODY); const text = `${HEAD}\n${BODY}\n)`;
+    for (const rails of ["tb", "lr", "all", "none"]) for (const separation of ["tabs", "mousebites", "vscore"]) {
+      const r = P.panelize.panelize(doc, text, { nx: 3, ny: 2, separation, rails });
+      assert.equal(odd(r.text), 0, `${separation} ${rails}: every outline line meets another at both ends`);
+      if (separation !== "vscore") assert.ok(r.tabs > 0, `${separation} ${rails} has tabs`); else assert.ok(r.vscores >= 3);
+      if (separation === "mousebites") assert.ok(r.holes > 0);
+    }
+    const r = P.panelize.panelize(doc, text, { nx: 3, ny: 2 });
+    assert.deepEqual([r.width, r.height], [64, 36], "3 x 20 + 2 x 2 channels; 2 x 10 + 3 channels + 2 x 5 rails");
+    assert.equal(r.tabs, 4 + 3 + 3 + 3);
+    const pd = K.parseDoc(r.text, "kicad_pcb");
+    const nets = new Set(); for (const it of pd.items.values()) { const n = K.kid(it.node, "net"); if (n) nets.add(n[1]); }
+    assert.deepEqual([...nets].sort(), [1, 2, 3, 4, 5, 6].map((n) => `Board_${n}-GND`));
+    const uu = [...pd.items.values()].map((i) => i.id); assert.equal(new Set(uu).size, uu.length, "no uuid twice");
+    const groups = [...pd.items.values()].filter((i) => i.kind === "group");
+    assert.equal(groups.length, 6); for (const g of groups) { const m = K.str(K.kid(g.node, "members")[1]); assert.ok(pd.items.has(m), "a group's member is its own copy's track"); }
+    const fps = [...pd.items.values()].filter((i) => i.kind === "footprint").map((i) => K.str(i.node[1]));
+    assert.equal(fps.filter((f) => /Fiducial/.test(f)).length, 3); assert.equal(fps.filter((f) => /ToolingHole/.test(f)).length, 4);
+    assert.throws(() => P.panelize.panelize(doc, text, { nx: 1, ny: 1 }), /2 to 400/);
+  });
+  test("panelize: a rounded outline takes tabs on its straight sides and refuses them on the arcs", () => {
+    const L = (x0, y0, x1, y1) => `(gr_line (start ${x0} ${y0}) (end ${x1} ${y1}) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts") (uuid "${U()}"))`;
+    const A = (sx, sy, mx, my, ex, ey) => `(gr_arc (start ${sx} ${sy}) (mid ${mx} ${my}) (end ${ex} ${ey}) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts") (uuid "${U()}"))`;
+    const m = 0.29289;
+    const body = [L(1, 0, 39, 0), A(39, 0, 40 - m, m, 40, 1), L(40, 1, 40, 19), A(40, 19, 40 - m, 20 - m, 39, 20), L(39, 20, 1, 20), A(1, 20, m, 20 - m, 0, 19), L(0, 19, 0, 1), A(0, 1, m, m, 1, 0)].join("\n");
+    const doc = board(body); const r = P.panelize.panelize(doc, `${HEAD}\n${body}\n)`, { nx: 2, ny: 2 });
+    assert.equal(odd(r.text), 0); assert.ok(r.tabs >= 8); assert.deepEqual(r.board_size, [40, 20]);
+    const v = P.panelize.panelize(doc, null, { nx: 2, ny: 1, separation: "vscore" }); assert.match(v.warnings.join(" "), /arcs/);
+  });
+}
+
+// ---------------------------------------------------------------- 3D body clearance and the folded flex view
+{
+  const B3 = load("domains", "pcb", "mech", "body3d.ts");
+  const BODY = (ref, x, y, w, h, height) => `(footprint "Lib:X" (layer "F.Cu") (uuid "${U()}") (at ${x} ${y}) (property "Reference" "${ref}" (at 0 0 0) (layer "F.SilkS") (uuid "${U()}") (effects (font (size 1 1) (thickness 0.15))))
+    (property "Height" "${height}" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "${U()}") (effects (font (size 1 1)))) (attr smd)
+    (fp_rect (start ${-w / 2} ${-h / 2}) (end ${w / 2} ${h / 2}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd") (uuid "${U()}"))
+    (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu")) (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu")))`;
+  const EDGE = `(gr_rect (start 0 0) (end 40 10) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts") (uuid "${U()}"))`;
+  test("body3d: bodies by their Height field, a gap under the clearance and a collision", () => {
+    const doc = board([EDGE, BODY("U1", 5, 5, 4, 4, 3), BODY("U2", 8.7, 5, 4, 4, 2), BODY("U3", 30, 5, 4, 4, 5), BODY("U4", 32.5, 5, 4, 4, 1)].join("\n"));
+    const parts = B3.bodyParts(doc);
+    assert.deepEqual(parts.map((p) => [p.ref, p.height, p.source]), [["U1", 3, "field"], ["U2", 2, "field"], ["U3", 5, "field"], ["U4", 1, "field"]]);
+    const c = B3.bodyClearance(parts, 0.25);
+    // courtyards shrink by 0.25 a side: U1/U2 bodies 3.5 wide, centres 3.7 apart -> 0.2 mm; U3/U4 centres 2.5 apart -> 1 mm into each other
+    assert.deepEqual(c.map((x) => [x.a, x.b, x.kind, x.gap]), [["U3", "U4", "collision", -1], ["U1", "U2", "clearance", 0.2]]);
+    assert.equal(B3.bodyClearance(parts, 0.1).length, 1);
+  });
+  test("body3d: a 180 degree bend folds the far half over; its tall part hits the board", () => {
+    const doc = board([EDGE, BODY("U1", 5, 5, 4, 4, 0.5), BODY("U3", 30, 5, 4, 4, 5)].join("\n"));
+    const bend = { id: "b", name: "Bend", poly: [[19, 0], [21, 0], [21, 10], [19, 10]], spec: { radius: 0.64, angle: 180, inner: "top" }, line: { a: [20, 0], b: [20, 10] } };
+    const fm = B3.foldModel(doc, [bend]);
+    assert.equal(fm.regions.length, 2); assert.deepEqual(fm.warnings, []);
+    const R = 2 / Math.PI; const p = B3.foldPoint(fm, 30, 5, 0);
+    assert.ok(Math.abs(p[0] - 10) < 1e-6 && Math.abs(p[1] - 5) < 1e-6 && Math.abs(p[2] - 2 * R) < 1e-6, JSON.stringify(p));
+    const mid = B3.foldPoint(fm, 20, 5, 0); assert.ok(Math.abs(mid[0] - (19 + R)) < 0.05 && Math.abs(mid[2] - R) < 0.05, "the middle of the bend is a quarter round");
+    assert.deepEqual(B3.foldPoint(fm, 5, 5, 0), [5, 5, 0], "the anchor piece stays");
+    const parts = B3.bodyParts(doc); const f = B3.foldedClashes(fm, parts, 0.25);
+    assert.ok(f.some((c) => c.a === "U3" && c.b === "board" && c.kind === "collision"), JSON.stringify(f.map((c) => c.text)));
+    const flat = { ...bend, spec: { ...bend.spec, angle: 0 } }; const f0 = B3.foldModel(doc, [flat]);
+    assert.deepEqual(B3.foldPoint(f0, 30, 5, 1), [30, 5, 1]); assert.equal(B3.foldedClashes(f0, parts).length, 0, "unfolded: nothing meets");
+    assert.match(B3.foldedSvg(fm, parts, { clashes: f }), /^<svg[^>]+viewBox/);
+  });
+}
+
+// ---------------------------------------------------------------- AC PDN impedance
+{
+  const PDN = load("domains", "pcb", "sim", "pdn-ac.ts");
+  const FM = load("domains", "pcb", "fab", "model.ts");
+  const CAP = (ref, x, y, value, size, pkg) => FP(ref, x, y, PAD("1", -0.5, 0, "3V3") + PAD("2", 0.5, 0, "GND"), `(property "Value" "${value}" (at 0 0 0) (layer "F.Fab") (uuid "${U()}") (effects (font (size 1 1) (thickness 0.15))))`).replace('"Lib:' + ref + '"', `"Capacitor_SMD:C_${pkg}"`);
+  const VIA = (x, y, net) => `(via (at ${x} ${y}) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "${net}") (uuid "${U()}"))`;
+  const pdnBoard = () => board([`(gr_rect (start 0 0) (end 30 20) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts") (uuid "${U()}"))`,
+    FP("U1", 15, 10, PAD("1", -1, 0, "3V3") + PAD("2", 1, 0, "GND")), CAP("C1", 12, 10, "100n", 0.5, "0402_1005Metric"), CAP("C2", 20, 10, "10u", 0.8, "0805_2012Metric"),
+    VIA(11.5, 11, "3V3"), VIA(12.5, 11, "GND"), VIA(19.5, 11, "3V3"), VIA(20.5, 11, "GND")].join("\n"));
+  test("pdn: capacitance values, ESL by package, via and spreading inductance", () => {
+    assert.ok(Math.abs(PDN.parseCap("100n") - 1e-7) < 1e-18); assert.ok(Math.abs(PDN.parseCap("4.7uF") - 4.7e-6) < 1e-15); assert.ok(Math.abs(PDN.parseCap("4u7") - 4.7e-6) < 1e-15);
+    assert.ok(Math.abs(PDN.parseCap("10 µF 16V") - 1e-5) < 1e-15); assert.equal(PDN.parseCap("10k"), null); assert.equal(PDN.parseCap("10"), null);
+    assert.deepEqual(PDN.packageOf("Capacitor_SMD:C_0402_1005Metric"), { name: "0402", esl: 0.45 });
+    assert.ok(Math.abs(PDN.viaNh(1.6, 0.3) - 0.2 * 1.6 * (Math.log(4 * 1.6 / 0.3) + 1)) < 1e-12);
+    // mu0 h / 2 pi ln(s^2 / (ra rb)): 0.2 mm planes, ports 10 mm apart, 0.15 and 0.25 mm radius -> about 0.32 nH
+    assert.ok(Math.abs(PDN.spreadH(0.2e-3, 10e-3, 0.15e-3, 0.25e-3) * 1e9 - 0.04 * Math.log(100 / 0.0375)) < 1e-9);
+  });
+  test("pdn: the sweep finds the decaps, sits on the regulator at low frequency and meets a loose target", () => {
+    const m = FM.boardModel(pdnBoard(), null);
+    const r = PDN.pdnAc(m, { net: "3V3", target_ohm: 1, f_max: 3e7, suggest: false });
+    assert.deepEqual(r.caps.map((c) => c.ref).sort(), ["C1", "C2"]); assert.deepEqual(r.load, ["U1"]); assert.equal(r.ok, true);
+    assert.equal(r.target_ohm, 1); assert.equal(PDN.pdnAc(m, { net: "3V3", suggest: false }).target_ohm, 0.165, "3.3 V x 5 % / 1 A");
+    const z10k = r.z[r.freqs.findIndex((f) => f >= 1e4 - 1)]; const w = 2 * Math.PI * 1e4; assert.ok(Math.abs(z10k - Math.hypot(0.005, w * 30e-9)) / z10k < 0.05, `${z10k}`);
+    const c1 = r.caps.find((c) => c.ref === "C1"); const L = (c1.esl_nh + c1.mount_nh + c1.spread_nh) * 1e-9;
+    assert.ok(Math.abs(c1.srf_hz - 1 / (2 * Math.PI * Math.sqrt(L * 1e-7))) / c1.srf_hz < 0.01); assert.equal(c1.package, "0402"); assert.ok(c1.mount_nh > 0.5, "the run to its via and the via");
+    assert.match(PDN.pdnPlotSvg(r), /<path d="M/);
+  });
+  test("pdn: a tight target is missed, the suggested caps meet it, and add tries caps before placing them", () => {
+    const m = FM.boardModel(pdnBoard(), null);
+    const r = PDN.pdnAc(m, { net: "3V3", target_ohm: 0.03, f_max: 3e7 });
+    assert.equal(r.ok, false); assert.ok(r.over.length > 0); assert.ok(r.suggestions.length > 0); assert.equal(r.ok_after, true, JSON.stringify(r.suggestions));
+    const n = r.suggestions.reduce((a, x) => a + x.count, 0);
+    const tried = PDN.pdnAc(m, { net: "3V3", target_ohm: 0.03, f_max: 3e7, suggest: false, add: r.suggestions.map((x) => ({ value: x.value, package: x.package, count: x.count })) });
+    assert.equal(tried.ok, true, `adding the ${n} suggested caps meets the target`);
+    assert.throws(() => PDN.pdnAc(m, { net: "NOPE" }), /No pad/);
+  });
+}
+
 if (require.main === module) process.on("exit", () => { console.log(`\n${passed} passed, ${failed} failed`); if (failed) process.exitCode = 1; });

@@ -232,6 +232,10 @@ rv = board.review()                              # every rule below, checked on 
 
 ## Reviewing a design
 
+- Select by query and batch edit: `get_items` with `query` (a KiCad rule expression over A, as in custom rules: `A.Type == 'Via' && A.NetClass == 'Power'`) lists every match as one short row; the `set_where` edit `{query, props}` sets width, layer, net, locked, via sizes, value, fields, dnp, text size, zone priority or clearance, or a pad property on all of them in one change.
+- A panel for assembly: `export_fab` with `panel: {nx, ny, separation: tabs | mousebites | vscore, rails, ...}` makes the fab files of the panel (the copies' nets renamed Board_<n>-<net>, fiducials and tooling holes on the rails) and adds the panel's .kicad_pcb to the zip.
+- 3D fit: `run_checks` with `body_clearance: true` (or a clearance in mm) checks the parts' bodies in 3D, not just courtyards: `body_clearance` errors for bodies that collide, warnings under the clearance; give tall parts a Height field when they have no model. On a rigid-flex board it also folds the board at its bends (`body_clearance_folded`), and `render_view` with `view: "folded"` shows the folded board.
+- AC power integrity: `simulate_power` with `mode: "ac"` and a `net` plots |Z| at the load from 10 kHz to 1 GHz (regulator, each decap's ESR, ESL, mounting and spreading inductance, plane capacitance) against `target_ohm` (else volts x ripple / transient), lists anti-resonances and suggests the standard caps that meet the target; `add` tries caps before placing them.
 - Test coverage: `get_board_info` lists `testpoints` once the board has any. The `assign_testpoints` edit gives every net without one its best probe point (test pad, then through-hole pad, then tented-open via) on `side` (bottom by default), honouring `min_size`, `min_pitch`, `edge_clearance` and `part_clearance`. The `retrace` edit resizes existing tracks (and diff pair gaps) to their net class or rule width without rerouting; pass `nets` or `ids`.
 
 A review is a list of findings, each one proved. The rule that makes it worth reading: **no evidence, no finding.**

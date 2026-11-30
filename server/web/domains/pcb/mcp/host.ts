@@ -857,6 +857,12 @@ async function readDocument(req: Request): Promise<Reply> {
 async function renderView(req: Request): Promise<Reply> {
   const a = req.args || {};
   return withDocument(req, a.document, async (sess, doc) => {
+    if (a.view === "folded") {   // the rigid-flex board folded at its bends, with its 3D body collisions
+      if (doc.type !== "pcb") throw new ToolError("view folded is the board's.");
+      const f = design.foldedPicture(doc, { yaw: typeof a.yaw === "number" ? a.yaw : undefined, pitch: typeof a.pitch === "number" ? a.pitch : undefined, width: typeof a.width_px === "number" ? a.width_px : undefined });
+      return { svg: f.svg, result: { document: sess.entry.path, view: "folded", bends: f.bends, collisions: f.clashes.slice(0, 30).map((c) => c.text), warnings: f.warnings.length ? f.warnings : undefined,
+        note: "Orthographic view of the board folded at its bend areas (the largest rigid piece stays flat); parts in red run into another part or the board. yaw and pitch turn the view (degrees)." } };
+    }
     const k = K(); const opts: any = {}; let box: number[] | null = null; const em: Emphasis = {}; const result: any = { document: sess.entry.path };
     const pad = (b: number[]) => { const m = Math.max(doc.type === "sch" ? 12 : 4, 0.25 * Math.max(b[2] - b[0], b[3] - b[1])); return [b[0] - m, b[1] - m, b[2] + m, b[3] + m]; };
     if (Array.isArray(a.area) && a.area.length === 4 && a.area.every((v: unknown) => typeof v === "number" && isFinite(v as number))) box = [Math.min(a.area[0], a.area[2]), Math.min(a.area[1], a.area[3]), Math.max(a.area[0], a.area[2]), Math.max(a.area[1], a.area[3])];
@@ -987,8 +993,18 @@ async function exportFab(req: Request): Promise<Reply> {
     const checks: any = await design.runChecks({}); const P = W.PcbTools;
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
     let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
-    const ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex };
+    let ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex };
+    // panel: the package is made of the panel (Panelize, pcb-tools/panelize.ts) instead of the single board
+    let panel: any = null;
+    if (a.panel !== undefined && a.panel !== false) {
+      if (!P.panelize) throw new ToolError("the panelize tool is not loaded in this editor");
+      try { panel = P.panelize.panelize(doc, typeof sess.file === "string" ? sess.file : null, a.panel === true ? {} : a.panel); }
+      catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      if (rigidFlex) panel.warnings.push("The board is rigid-flex: the panel carries the rigid stackup only.");
+      ctx = { doc: K().parseDoc(panel.text, "kicad_pcb"), setup: panel.text, projectName: `${p.name}-panel`, rigidFlex: null };
+    }
     const pkg = await buildPackage(ctx, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
+    if (panel) { pkg.bundle.push({ name: `${pkg.name}.kicad_pcb`, data: panel.text, kind: "cad", note: "The panel as a KiCad board" } as any); pkg.files.push({ name: `${pkg.name}.kicad_pcb`, data: panel.text, kind: "cad", note: "The panel as a KiCad board" } as any); pkg.warnings.push(...panel.warnings); }
     const extra = await fabExtras(ctx, sess, pkg.name, Array.isArray(a.outputs) ? a.outputs.map(String) : []);
     for (const f of extra.files) { pkg.bundle.push(f as any); pkg.files.push(f as any); }
     pkg.warnings.push(...extra.warnings);
@@ -1016,7 +1032,7 @@ async function exportFab(req: Request): Promise<Reply> {
         } catch (e) { quote = `The PCBWay upload failed (${e instanceof Error ? e.message : String(e)}). The package below can be uploaded on pcbway.com by hand.`; }
       }
     }
-    return { result: { document: sess.entry.path, preset: pkg.preset.id, quote, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
+    return { result: { document: sess.entry.path, preset: pkg.preset.id, quote, panel: panel ? { boards: panel.boards, board_mm: panel.board_size, panel_mm: [panel.width, panel.height], tabs: panel.tabs || undefined, mouse_bite_holes: panel.holes || undefined, v_scores: panel.vscores || undefined } : undefined, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
       contains: pkg.files.filter((f) => f.note || !/-odb\//.test(f.name)).map((f) => (f.note ? `${f.name} (${f.note})` : f.name)),
       board: { width_mm: r3(sm.width), height_mm: r3(sm.height), copper_layers: sm.copperLayers, holes: sm.holes, slots: sm.slots || undefined, parts: sm.parts, placed: sm.placed, bom_lines: sm.bomLines },
       ready: checks.errors === 0 && open === 0 ? true : `Not ready to order: the design rule check has ${checks.errors} error${checks.errors === 1 ? "" : "s"} and ${open} connection${open === 1 ? " is" : "s are"} still open. The files describe the board as it is now.`,
