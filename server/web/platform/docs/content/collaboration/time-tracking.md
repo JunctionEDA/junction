@@ -9,6 +9,8 @@ keywords: [wakatime, hackatime, wakapi, time, hours, heartbeat, tracking, coding
 ---
 Junction can send your editing time to WakaTime, or to a WakaTime-compatible server such as Hackatime or Wakapi.
 
+![The Time spent page](collab-time.webp)
+
 1. Open **Preferences → Common → WakaTime** (or the **Time** page from the Junction menu).
 2. Paste your API key. For Hackatime or Wakapi also set the API URL.
 3. Press **Send test heartbeat** to check it works.

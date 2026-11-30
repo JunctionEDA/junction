@@ -9,6 +9,8 @@ keywords: [ai, assistant, claude, chatgpt, gemini, copilot, cursor, llm, agent, 
 ---
 Junction does not lock you into one AI. Any assistant that speaks the Model Context Protocol (MCP), such as Claude, ChatGPT, Gemini, Cursor or Copilot, can connect to your account and work in your projects. Setting it up takes a minute, see [The MCP connector](/docs/ai/mcp).
 
+![Connect an AI Assistant](ai-connect.webp)
+
 ## What it can do
 
 Ask in plain words. For example:

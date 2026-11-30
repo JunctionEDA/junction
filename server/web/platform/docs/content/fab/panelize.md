@@ -9,6 +9,8 @@ keywords: [panel, panelize, panelization, array, mouse bites, v-score, tabs, rai
 ---
 **File → Fabrication Outputs → Panelize (Board Array)...** makes a panel of your board for assembly.
 
+![File → Fabrication Outputs → Panelize](fab-panelize.webp)
+
 | Option | Choices |
 |---|---|
 | Copies | Columns × rows, and the spacing between them |

@@ -14,13 +14,19 @@ keywords: [retrace, pin swap, gate swap, swap groups, query, batch edit, find si
 
 Tell Junction which pins of a part are interchangeable in its **Swap Groups** field, for example `IO: 1-8, 11; ADC: A1-A4`. Then **Tools → Optimize Pin and Gate Swaps...** lets those pins (and the identical gates of multi-unit parts) take the nets that make the connections shortest, which untangles the ratsnest before you route. Afterwards **Update Schematic from PCB** carries the swaps back.
 
+![Tools → Optimize Pin and Gate Swaps](design-pin-swap.webp)
+
 ## Query and Batch Edit
 
 **Edit → Query and Batch Edit...** finds items with an expression in KiCad's rule language, for example `A.Type == 'Via' && A.NetClass == 'Power'`, lists them, and sets one property on all of them at once (like Altium's Find Similar Objects).
 
+![Edit → Query and Batch Edit](design-query-batch.webp)
+
 ## Board Insight HUD
 
 **View → Board Insight HUD** shows what is under the cursor right beside it: the item, its net and net class, layer and size, the net's routed length and vias, and the nearest copper of another net with the clearance the rules ask for.
+
+![The Board Insight HUD beside the cursor](design-insight-hud.webp)
 
 ## Timing Vision
 

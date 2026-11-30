@@ -8,6 +8,8 @@ keywords: [gerber, drill, excellon, bom, pick and place, cpl, position file, fab
 ---
 A factory needs:
 
+![File → Fabrication Outputs](fab-outputs-menu.webp)
+
 | File | What it is | Where |
 |---|---|---|
 | Gerbers | One file per layer: copper, mask, silkscreen, outline | **File → Fabrication Outputs → Gerbers** |
@@ -18,6 +20,8 @@ A factory needs:
 ## The quick way
 
 **File → Fabrication Package...** makes all of them in one go with your factory's settings (JLCPCB and PCBWay presets are built in) and downloads one `.zip` to upload to the factory. See [Fabrication package](/docs/fab/fab-package).
+
+![File → Fabrication Package](pcb-fab-package.webp)
 
 ## Before you order
 

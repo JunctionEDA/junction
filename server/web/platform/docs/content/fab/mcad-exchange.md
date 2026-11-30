@@ -11,9 +11,13 @@ keywords: [step, glb, stl, mcad, idx, edmd, solidworks, fusion, creo, nx, enclos
 
 **File → Export → STEP/GLB/BREP/XAO/PLY/STL...** writes the board with its parts' 3D models, in the browser, for your mechanical CAD tool or a renderer.
 
+![File → Export → STEP](fab-step-export.webp)
+
 ## IDX: incremental exchange with MCAD
 
 IDX (the ProStep ECAD/MCAD collaboration format) lets the electrical and mechanical designers trade changes without re-importing the whole board:
+
+![File → Export → MCAD Exchange (IDX)](fab-mcad-exchange.webp)
 
 1. **File → Export → MCAD Exchange (IDX)...** sends a **baseline**: the outline and thickness, cutouts, mounting holes, parts with their place, side, outline and height, and keep-outs.
 2. After that only **what changed** goes back and forth, as proposals.

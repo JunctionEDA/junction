@@ -8,6 +8,8 @@ keywords: [update pcb, netlist, ratsnest, forward annotation, back annotation, s
 ---
 Open the board from the PCB tab, then **Tools → Update PCB from Schematic** ([[F8]]). The dialog lists what will change: footprints added, values and footprints changed, nets renamed. Press **Update PCB**.
 
+![Tools → Update PCB from Schematic](pcb-update.webp)
+
 The footprints arrive in a cluster next to the board, joined by thin **ratsnest** lines that show which pads must be connected.
 
 ## Keep them in step

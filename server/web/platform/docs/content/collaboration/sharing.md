@@ -22,6 +22,8 @@ Press **Share** in the top bar.
 
 Type an email address or a GitHub username, pick a role and press **Invite**. They see the project under **Shared with me**.
 
+![The Share dialog: people, roles, links and access](gs-share.webp)
+
 ## Share links
 
 Make a link for any role, give it a name ("Fab house review") and copy it. Anyone with the link can view straight away, without an account. Joining as a member (and anything above viewing) needs signing in. You see how many times each link was used and can revoke it at any time.

@@ -27,6 +27,14 @@ Blocks: a line "::whats-new", "::learning-path", "::path-choice", "::sections", 
 
 Folders in use: getting-started, basics, collaboration, design, analysis, fab, ai, mech, reference.
 
+## Pictures
+
+Every page shows how to do what it describes: at least one picture per section that has steps, taken from the real app.
+Add a recipe for each picture to `scripts/docs-shots/recipes.mjs` (open a menu, run a command, zoom onto parts, clip
+to the dialog, the menu or the canvas), run `node scripts/docs-shots/run.mjs` (`ONLY=name` for one; the test rig
+server running) and put `![What it shows](name.webp)` under the section. The script uploads the Devboard demo with
+its fonts, so the sheet looks like it does for a new account. Pictures are taken at 2x and shown at their real size.
+
 ## Add a changelog entry
 
 `content/changelog.json`, newest first. Add your item to today's entry (make it if it is not there):

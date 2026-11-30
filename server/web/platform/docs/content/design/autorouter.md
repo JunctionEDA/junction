@@ -11,6 +11,8 @@ keywords: [autorouter, autoroute, auto route, autoplace, auto place, placement, 
 
 **Tools → External Plugins → Autoroute...** routes the connections that are still open. In the dialog choose:
 
+![The Autoroute dialog](design-autoroute.webp)
+
 | Option | Means |
 |---|---|
 | Route | All unrouted nets, or only the nets of the selection |
@@ -37,6 +39,8 @@ Every connection it cannot make is listed with the reason (no room, a rule that 
 ## Auto place
 
 **Tools → External Plugins → Auto Place...** places all unlocked footprints, or only the selected ones, inside the board outline. Small parts are gathered around the larger part they connect to (decoupling capacitors around their chip), each group is laid out as a tight block with the spacing you set, and the blocks are then placed and turned where their connections are shortest. Locked footprints and parts nothing connects to, such as mounting holes, stay where they are and are kept clear of.
+
+![The Auto Place Footprints dialog](design-autoplace.webp)
 
 When it finishes it tells you how many footprints moved and how much connection length is left to route.
 

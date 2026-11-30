@@ -9,4 +9,6 @@ keywords: [import, easyeda, lceda, altium, eagle, cadstar, convert, migrate, non
 - In the editors, **File → Import → Non-KiCad Schematic...** and **File → Open Non-KiCad Board File...** do the same for a single file, as a new online project.
 - KiCad's own importers (Altium, Eagle, CADSTAR, gEDA and more) work in the desktop app: import there, then publish the project online.
 
+![File → Import](ref-import-menu.webp)
+
 Imported symbols are tidied into KiCad library style, and footprints are matched with KiCad standard footprints where they are the same.

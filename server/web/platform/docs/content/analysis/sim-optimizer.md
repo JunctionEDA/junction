@@ -14,6 +14,8 @@ The optimizer moves part values inside the bounds you set until the circuit's me
 
 Open the [simulator](/docs/analysis/spice), set up an analysis, then choose **Simulation > Optimize...**.
 
+![Simulator → Simulation → Optimize](an-sim-menu.webp)
+
 - **Values to move**, one per line: `R2 = 1k .. 100k E96`. A part or a `.param` value, its bounds, and an optional E-series (E6 to E192) to get standard values.
 - **Goals**, one per line: `measurement = target`, `min measurement` or `max measurement`, using the simulator's measurements.
 - **Simulations at most**: how many runs it may spend (60 by default).

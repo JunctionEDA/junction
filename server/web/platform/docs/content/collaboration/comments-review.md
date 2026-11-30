@@ -11,6 +11,8 @@ keywords: [comments, review, design review, threads, resolve, compare, diff, ove
 
 Right-click a part and pick **Add Comment on R1...**, or right-click a track or wire for **Add Comment on Net VCC...**. The thread is pinned to that part or net and follows it when it moves. Everyone with commenter rights can reply.
 
+![The Comments pane](collab-comments.webp)
+
 - The **Comments** pane lists every thread in the project; click one to jump to it.
 - **Resolve** a thread when it is dealt with; reopen it if it comes back.
 - A pin turns grey when the part it was on has been deleted.
@@ -19,6 +21,8 @@ Right-click a part and pick **Add Comment on R1...**, or right-click a track or 
 ## Compare two versions
 
 **File → Compare Schematic with History...** or **File → Compare Board with History...** opens the Compare window. Each side can be:
+
+![File → Compare Board with History](collab-compare.webp)
 
 - the live design,
 - any version or checkpoint from [history](/docs/collaboration/history),

@@ -13,6 +13,8 @@ These pages sit next to the plane and via checks in **Inspect → Signal Integri
 
 Pick a net and see the voltage at the driver and at every receiver.
 
+![The Waveform tab after a run](an-si-waveform.webp)
+
 - Each track is a transmission line with the impedance and delay of its width, layer and stackup. Vias, series resistors and termination are part of the net.
 - The driver and receivers use the part's **IBIS** model when a `.ibs` file sits next to the project. Without one, Junction uses a model for the interface it recognises from the net name (USB, Ethernet, DDR, 3.3 V CMOS and so on).
 - You get the delay to each receiver, overshoot, undershoot and ringback, against the receiver's thresholds.
@@ -22,6 +24,8 @@ Pick a net and see the voltage at the driver and at every receiver.
 
 For a serial link (USB, PCIe, HDMI, SATA, Ethernet, MIPI, LVDS...) Junction builds the channel from the routed pair, sends a long random bit pattern through it and draws the **eye diagram**, with its height, width and the loss at half the bit rate.
 
+![The Eye / Channel tab](an-si-eye.webp)
+
 - The rate comes from the interface. For a net it does not recognise, give the rate.
 - Equalization: transmitter FFE taps, a CTLE and DFE taps, or the parameters of an IBIS-AMI model.
 - The eye is checked against the interface's mask.
@@ -29,6 +33,8 @@ For a serial link (USB, PCIe, HDMI, SATA, Ethernet, MIPI, LVDS...) Junction buil
 ## DDR timing
 
 Junction finds the DDR bus by its net names (DQ, DQS, DM, address, command, clock) and works out each signal's flight time with the reference-load method, including fly-by and VTT termination. It reports the skew within each byte lane, address and command against the clock, and the setup and hold margins.
+
+![The DDR Timing tab](an-si-ddr.webp)
 
 ## Touchstone
 

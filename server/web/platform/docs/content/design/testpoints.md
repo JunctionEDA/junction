@@ -9,6 +9,8 @@ keywords: [testpoint, test point, bed of nails, flying probe, ict, ipc-d-356, te
 ---
 **Tools → Testpoint Manager...** lists every net with its test points, or the reason it has none.
 
+![Tools → Testpoint Manager](design-testpoints.webp)
+
 1. Set the **probe rules**: which side is probed, the smallest pad, the probe pitch, and the clearance to the board edge and to parts.
 2. Press **Assign Missing** to give every net without one a test point (a pad, or a via opened in the solder mask on the probe side). It is one undo step.
 3. **Export CSV** for your test house.

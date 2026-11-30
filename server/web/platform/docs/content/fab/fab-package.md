@@ -9,6 +9,8 @@ keywords: [fabrication, gerber, drill, zip, jlcpcb, pcbway, dkred, oshpark, quot
 ---
 **File → Fabrication Package...** makes every file a factory needs in one step, in the browser, and downloads them as one `.zip`.
 
+![File → Fabrication Package](pcb-fab-package.webp)
+
 ## Pick your manufacturer
 
 Choose **JLCPCB**, **PCBWay**, **DKRed** or plain **KiCad** defaults. The preset sets the Gerber options, the drill format, the column names in the BOM and placement file, and the part rotations the factory expects (JLCPCB's CPL rotations, for example). You can still change each option:
@@ -32,3 +34,5 @@ The files are plotted the way KiCad's own plotter does, layer by layer.
 ## The single files
 
 The usual KiCad entries under **File → Fabrication Outputs** (Gerbers, Drill Files, Component Placement, Bill of Materials) are there too, for one file at a time.
+
+![File → Fabrication Outputs → Gerbers](pcb-gerbers.webp)

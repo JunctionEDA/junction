@@ -14,6 +14,8 @@ Printed electronics boards are made of conductive ink printed in layers on a fil
 
 Open **Tools > Printed Electronics...** in the board editor and tick **This board is printed electronics**. Choose the layer that holds the dielectric (a user layer such as User.1) and the margin: how far the dielectric must reach past the wider trace on every side. **Save** stores the setting in the project.
 
+![Tools → Printed Electronics](design-printed-electronics.webp)
+
 ## Check the crossings
 
 The dialog lists every place where two different nets cross on different copper layers. Each row says whether a filled shape or zone on the dielectric layer covers it with the margin. Click a row to highlight the two traces.

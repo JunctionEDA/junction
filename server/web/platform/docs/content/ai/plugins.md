@@ -23,4 +23,6 @@ If KiCad's repository is down, the catalog still lists KiCad's plugins: it shows
 - Files a plugin writes (a BOM, a panel, a 3D export) are offered to you as downloads or added to the project.
 - Plugins cannot reach your computer or private networks, and must ask before reaching the internet.
 
+![Tools → External Plugins](ai-plugins-menu.webp)
+
 Each catalog card says whether the plugin has been checked to run in the browser.

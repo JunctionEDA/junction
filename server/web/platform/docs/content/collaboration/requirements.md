@@ -16,6 +16,8 @@ Inspect > Requirements... keeps a list of requirements (REQ-1, REQ-2, ...) with 
 - **Link Selection** links the selected requirement to what is selected in the editor: parts, nets, rules, documents or measurements.
 - **Import CSV...** reads a file with the columns key, title, text and status. **Export as CSV...** writes the list.
 
+![Inspect → Requirements](collab-requirements.webp)
+
 The dialog counts the requirements in each status, so you can see at a glance what is left.
 
 ## Coverage

@@ -8,6 +8,8 @@ keywords: [drc, design rules check, clearance, unrouted, errors, markers, exclus
 ---
 **Inspect → Design Rules Checker**, then **Run DRC**. It checks the board against the rules in Board Setup:
 
+![The Design Rules Checker after a run](pcb-drc.webp)
+
 - copper too close to other copper, tracks too thin, holes too small;
 - connections still **unrouted**;
 - parts overlapping (courtyards), silkscreen over pads, copper too near the edge;

@@ -17,6 +17,8 @@ A signal harness is a named bundle of nets, like Altium's Signal Harness. Juncti
 
 Open **Tools > Signal Harnesses...** in the schematic editor. Pick **New**, give the harness a one-word name and list its members, one per line:
 
+![Tools → Signal Harnesses (schematic)](design-signal-harnesses.webp)
+
 - a net: `SDA`
 - a vector bus: `DATA[0..7]`
 - another harness, in braces: `{SWD}`. Write `DBG{SWD}` to give its nets a prefix (`DBG.SWDIO`).

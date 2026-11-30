@@ -13,6 +13,8 @@ keywords: [drawings, fabrication drawing, assembly drawing, draftsman, pdf, dril
 
 Pick **Fabrication**, **Assembly**, **Fabrication and assembly** or **Blank**. A template lays out a sheet with a title block, board views and tables.
 
+![A new drawing: pick a template](fab-drawing-editor.webp)
+
 ## What goes on a sheet
 
 - **Board views:** top, bottom, a layer, the drill map. They redraw from the live board, so the drawing never goes stale.

@@ -13,6 +13,8 @@ Junction can put real, buyable parts straight into your design.
 
 **Tools → Vendor Parts...** (or **File → Vendor Parts...**) opens the parts window. Search by part number, value or description ("100nF 0402", "TPS62840", "USB-C receptacle"). Each result shows the manufacturer part number, package, stock and price breaks from the distributors. Press **Place** and the part comes with:
 
+![Tools → Vendor Parts](design-vendor-parts.webp)
+
 - a KiCad symbol, tidied into KiCad library style;
 - a footprint, the vendor's own or the matching KiCad standard one;
 - a 3D model when the vendor has one;

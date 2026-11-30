@@ -10,6 +10,8 @@ keywords: [reliability, mtbf, fit, failure rate, mil-hdbk-217, sn 29500, lifetim
 
 Inspect > Reliability Analysis... makes a parts-count reliability prediction. Each part gets a base failure rate for its class, scaled for temperature (Arrhenius) and for the environment, plus its solder joints. The total is the board's failure rate in FIT (failures per 10⁹ hours) and its MTBF.
 
+![Inspect → Reliability Analysis](an-reliability.webp)
+
 ## Settings
 
 - **Ambient temperature**: the board's operating temperature.

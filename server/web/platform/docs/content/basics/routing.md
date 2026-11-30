@@ -10,6 +10,8 @@ keywords: [route, routing, track, trace, via, interactive router, push and shove
 
 **Route → Route Single Track** ([[X]]). Click a pad, move towards the pad it should reach (the ratsnest line shows which), click to fix a corner, double-click on the target pad to finish. The router walks around other copper and keeps the clearances from the design rules.
 
+![The Route menu](pcb-route-menu.webp)
+
 While routing:
 
 | Key | Does |
@@ -38,3 +40,5 @@ USB data, Ethernet and other fast pairs are routed together: **Route → Route D
 - Keep the ground under fast signals unbroken.
 - Power tracks wider than signal tracks.
 - Few vias; each one costs space and adds a little inductance.
+
+![Short tracks, 45° bends and a ground pour](pcb-routing.webp)

@@ -16,6 +16,8 @@ Press [[E]] on a symbol and fill in **Footprint**, using the library browser but
 
 **Tools → Assign Footprints** opens the footprint assignment window: symbols on the left, footprint libraries and footprints on the right, filtered to ones that fit. Pick a footprint for each and press **OK**.
 
+![Tools → Assign Footprints](sch-assign-footprints.webp)
+
 ## Check against the datasheet
 
 For chips, check the package name and pin numbering against the part's datasheet (the **Datasheet** field links it). Junction can also open and read datasheets for you, see [Vendor parts](/docs/design/vendor-parts).

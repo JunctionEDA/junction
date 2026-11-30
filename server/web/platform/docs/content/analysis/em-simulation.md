@@ -9,6 +9,8 @@ keywords: [em, electromagnetic, openems, fdtd, antenna, rf, s11, return loss, ma
 ---
 **Inspect → EM Simulation (openEMS)...** runs a full-wave simulation of the board's antenna and the feed that leads to it, on Junction's servers.
 
+![Inspect → EM Simulation, with the chip antenna found](an-em-simulation.webp)
+
 1. Junction finds the antenna and its feed through the matching parts, with the real stackup, copper and vias.
 2. Pick the quality: **Draft** is quick, **Normal** is more accurate.
 3. The job runs in the background. Two-layer boards take a few minutes; four-layer boards with thin prepregs can take tens of minutes.

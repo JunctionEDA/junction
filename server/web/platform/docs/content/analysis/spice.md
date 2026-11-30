@@ -8,6 +8,8 @@ keywords: [spice, ngspice, simulation, simulator, transient, ac, dc, operating p
 ---
 **Inspect → Simulator** in the schematic editor is KiCad's simulator, running ngspice in your browser. Set up an analysis (operating point, DC sweep, AC, transient, noise), run it and probe nets and pins on the schematic to plot them. **View → Show OP Voltages / Currents** writes the operating point onto the schematic.
 
+![The simulator](an-simulator.webp)
+
 ## Junction additions
 
 - **Monte Carlo:** run the analysis many times with every part's value spread over its tolerance, and see the spread of the results.

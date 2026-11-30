@@ -21,9 +21,13 @@ Open a project that someone else has open and you are editing together. There is
 - **What each person is doing**, beside their name on their pointer and in the Collaborators pane: *Routing*, *Drawing wires*, *Moving*, and so on. Someone whose tab is in the background shows as *away*, with a faded pointer. An assistant connected through MCP shows what it is doing the same way (*Running checks*, *Editing*), so you can see when it is working on your design.
   The list shows people's editors only. The background connections a page makes to read another sheet, the project file or a library (when you run DRC or open a schematic, for example) never appear in it. You show up there yourself only from another tab or device.
 
+![The Collaborators pane](collab-peers.webp)
+
 ## Follow someone
 
 Click a person's avatar, or **File → Follow Next Peer**, and your view follows theirs: same document, same pan and zoom. Move the view yourself to stop following. Good for a design review on a call.
+
+![File → Follow Next Peer](collab-follow-menu.webp)
 
 ## Say something at the pointer
 

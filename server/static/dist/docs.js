@@ -17,6 +17,8 @@ Press [[Ctrl+K]] on any page to search the docs. Inside the editor the same keys
 
 Go to [junctioneda.com](https://junctioneda.com) and press **Sign in**. You sign in with your GitHub account; Junction only reads your name, picture and email from it. Repository access is a separate, optional step (see [GitHub sync](/docs/collaboration/github-sync)).
 
+![The projects page](gs-projects.webp)
+
 You can look at public projects and shared links without an account. Editing needs one.
 
 > [!tip]
@@ -25,6 +27,8 @@ You can look at public projects and shared links without an account. Editing nee
 ## Make a project
 
 On the projects page press **New Project**. You get three ways to start:
+
+![New Project: upload, import or start blank](gs-new-project.webp)
 
 | Choice | What it does |
 |---|---|
@@ -42,9 +46,13 @@ A project opens on its **Home** tab, which lists its documents. Each PCB is one 
 
 **Help \u2192 Tutorial: Make an LED Board...** makes a fresh project and walks you through a whole board in ten steps: place a resistor, an LED and a connector, wire them, choose footprints, bring them onto the board, draw the outline, place, route, check and make fabrication files. A small panel in the corner watches what you do in the real editor and ticks each step off when it is done.
 
+![Help \u2192 Tutorial: Make an LED Board](gs-tutorial-menu.webp)
+
 ## Invite someone
 
 Press **Share** in the top bar (or **File \u2192 Add Collaborators**). Invite people by email or GitHub username as viewers, commenters or editors, or make a link. When they open the project you will see their cursor. More in [Sharing and roles](/docs/collaboration/sharing).
+
+![The Share dialog](gs-share.webp)
 
 ## Where next
 
@@ -95,6 +103,8 @@ In the web editor, a menu entry that only runs in the desktop app is shown dimme
 
 From left to right: the **Junction** menu (projects, Explore, part libraries, plugins, GitHub, AI connections, your account), KiCad's menu bar (**File, Edit, View, Place, Route, Inspect, Tools, Preferences, Help**), then the people in the project, **Chat**, **AI** and **Share**.
 
+![The top bar: Junction menu, KiCad menus, the project, search, Chat and AI](ew-top-bar.webp)
+
 ## Document tabs
 
 Below the menus are the project's tabs: **Home**, each PCB (with its schematic, board and BOM inside), and any part studios, assemblies or drawings. Press **+** to add a document.
@@ -103,9 +113,13 @@ Below the menus are the project's tabs: **Home**, each PCB (with its schematic, 
 
 As in KiCad: the main toolbar along the top, display options down the left, and drawing and placing tools down the right. Hover a button to see its name and hotkey.
 
+![The drawing and placing tools on the right](ew-right-toolbar.webp)
+
 ## Panes
 
 Panes dock at the sides and the bottom. **View \u2192 Panels** shows or hides them:
+
+![View \u2192 Panels](ew-panels-menu.webp)
 
 - **Properties** of the selection, **Layers** (Appearance), **Selection Filter**, **Net Inspector**, **Search**, **Hierarchy** (schematic).
 - Junction's own: **Collaborators**, **Comments**, **History** and **Chat**.
@@ -115,6 +129,8 @@ Drag a pane's tab to move it; the layout is remembered per browser.
 ## Status bar
 
 Coordinates, grid, zoom, the current layer, and messages. When a schematic has changes the board has not picked up yet, **Tools \u2192 Update PCB from Schematic** gets a pulsing red dot.
+
+![The status bar](ew-status-bar.webp)
 
 ## Command search
 
@@ -153,6 +169,8 @@ In a Mechanical CAD part studio or assembly, [[Ctrl+K]] opens that editor's own 
 1. The **schematic** says *what is connected to what*. It is a diagram: parts are drawn as **symbols** (a resistor is a zigzag or a box, a chip is a rectangle with pins), and **wires** join their pins. Positions on the schematic mean nothing electrically; it is laid out to be easy to read.
 2. The **board** (PCB) says *where everything physically goes*. Each part is a **footprint**: the copper pads its real pins are soldered to, its outline and its 3D body. Copper **tracks** join the pads, on one or more copper **layers**.
 
+![The board (PCB) of the same project](basics-board.webp)
+
 ## The list between them
 
 Every set of pins joined together in the schematic is a **net** (for example \`GND\`, \`+3V3\`, \`SDA\`). The list of all nets is the **netlist**. When you bring the schematic over to the board (**Tools \u2192 Update PCB from Schematic**), each net becomes thin lines on the board called the **ratsnest**: pads that must be joined but are not yet. Routing is replacing the ratsnest with real copper.
@@ -180,6 +198,10 @@ Every set of pins joined together in the schematic is a **net** (for example \`G
 
 **Place \u2192 Place Symbols** ([[A]]) opens the symbol chooser. Search by name or description ("resistor", "LED", "STM32"), pick one and click to drop it. Before you click:
 
+![Place \u2192 Place Symbols](sch-place-menu.webp)
+
+![The symbol chooser, searching for "LED"](sch-symbol-chooser.webp)
+
 - [[R]] rotates, [[X]] and [[Y]] mirror.
 - [[Esc]] puts it back.
 
@@ -189,17 +211,25 @@ The KiCad libraries have generic parts (\`Device:R\`, \`Device:C\`, \`Device:LED
 
 **Place \u2192 Place Power Symbols** ([[P]]) places power symbols such as \`GND\`, \`+3V3\`, \`+5V\`. Every power symbol with the same name is the same net, everywhere on every sheet, so you do not have to draw a wire to every ground pin.
 
+![Power symbols: +3.3V at the top, GND at the bottom](sch-power.webp)
+
 ## Wires
 
 **Place \u2192 Draw Wires** ([[W]]). Click on a pin to start, click to bend, double-click (or click another pin) to finish. A wire only connects where its end lands exactly on a pin or another wire: a dot (a **junction**) shows a real T-connection. Wires that just cross are not connected.
+
+![Wires; the dot is a junction where three wires meet](sch-wire.webp)
 
 ## Labels instead of long wires
 
 A **label** ([[L]]) names a net. Two labels with the same text on one sheet are connected, so you can join far-apart pins without a wire across the page. **Global labels** ([[Ctrl+L]]) connect across every sheet.
 
+![Net labels (GPIO0, GPIO1, ...) join pins without wires](sch-labels.webp)
+
 ## Pins you leave open
 
 Put a **No Connect** flag ([[Q]]) on a pin you leave unconnected on purpose; the electrical check will then not complain about it.
+
+![No Connect flags (the blue crosses) on unused pins](sch-no-connect.webp)
 
 ## Edit what you placed
 
@@ -211,14 +241,20 @@ Put a **No Connect** flag ([[Q]]) on a pin you leave unconnected on purpose; the
 
 **Place \u2192 Draw Hierarchical Sheets** ([[S]]) makes a box that holds another schematic page. Use one sheet per block (power, MCU, USB) and join them with hierarchical labels and sheet pins. Double-click a sheet to go into it; [[Alt+Backspace]] goes back up.
 
+![Place \u2192 Draw Hierarchical Sheets](sch-sheet-menu.webp)
+
 > [!tip]
 > Draw like a datasheet: inputs on the left, outputs on the right, power up, ground down, decoupling capacitors next to the chip they belong to.`},{slug:"basics/annotate-erc",title:"Annotation and ERC",summary:"Give every part a reference and check the schematic for electrical mistakes.",section:"basics",order:3,track:"basics",new:!1,keywords:["annotate","annotation","erc","electrical rules","references","R?","errors","warnings","pwr_flag"],where:"",body:`## Annotate
 
 A freshly placed part is called \`R?\` or \`U?\`. **Tools \u2192 Annotate Schematic** numbers them all (R1, R2, \u2026). Run it whenever you have added parts; it keeps the numbers you already have.
 
+![Tools \u2192 Annotate Schematic](sch-annotate.webp)
+
 ## Electrical Rules Check
 
 **Inspect \u2192 Electrical Rules Checker** checks the schematic: pins left unconnected, two outputs driving each other, power inputs with nothing driving them, labels that go nowhere. Each problem is listed and marked with an arrow on the sheet; click one to jump to it.
+
+![The Electrical Rules Checker after a run](sch-erc.webp)
 
 - **Errors** need fixing. **Warnings** are worth reading.
 - "Input Power pin not driven" on a supply that comes from a connector or a regulator usually means KiCad cannot tell it is powered: place a \`PWR_FLAG\` symbol on that net.
@@ -237,12 +273,16 @@ Press [[E]] on a symbol and fill in **Footprint**, using the library browser but
 
 **Tools \u2192 Assign Footprints** opens the footprint assignment window: symbols on the left, footprint libraries and footprints on the right, filtered to ones that fit. Pick a footprint for each and press **OK**.
 
+![Tools \u2192 Assign Footprints](sch-assign-footprints.webp)
+
 ## Check against the datasheet
 
 For chips, check the package name and pin numbering against the part's datasheet (the **Datasheet** field links it). Junction can also open and read datasheets for you, see [Vendor parts](/docs/design/vendor-parts).
 
 > [!tip]
 > Parts picked from [Vendor parts](/docs/design/vendor-parts) come with a matching footprint and 3D model already set.`},{slug:"basics/update-pcb",title:"From schematic to board",summary:"Bring the parts and nets onto the board with Update PCB from Schematic.",section:"basics",order:5,track:"basics",new:!1,keywords:["update pcb","netlist","ratsnest","forward annotation","back annotation","sync","schematic to board"],where:"",body:`Open the board from the PCB tab, then **Tools \u2192 Update PCB from Schematic** ([[F8]]). The dialog lists what will change: footprints added, values and footprints changed, nets renamed. Press **Update PCB**.
+
+![Tools \u2192 Update PCB from Schematic](pcb-update.webp)
 
 The footprints arrive in a cluster next to the board, joined by thin **ratsnest** lines that show which pads must be connected.
 
@@ -257,12 +297,18 @@ The other way round, **Tools \u2192 Update Schematic from PCB** carries changes 
 
 Pick the **Edge.Cuts** layer in the Layers pane, then draw the board's shape with **Place \u2192 Draw Rectangle** (or lines, arcs and circles). The outline must be one closed shape. Rounded corners (1 mm is a good default) are kinder to hands and cheap to make.
 
+![Place \u2192 Draw Rectangle (on the Edge.Cuts layer)](pcb-outline.webp)
+
 > [!tip]
 > Make the board as small as the parts allow. Draw a rough outline, place the parts, then shrink the outline to fit.
 
 ## Board Setup
 
 **File \u2192 Board Setup** holds everything the board needs to know: (the sections on the left fold open and shut with their arrows, remember what you left open, and the search box above them finds a page by name):
+
+![File \u2192 Board Setup](pcb-board-setup.webp)
+
+![Board Setup \u2192 Design Rules \u2192 Constraints](pcb-board-setup-rules.webp)
 
 - **Board Stackup \u2192 Physical Stackup:** the number of copper layers (2 or 4 for most boards), board thickness and materials. Junction lists the stackups JLCPCB, PCBWay, OSH Park, Aisler and other fabs publish (rigid, flex and rigid-flex), so you can pick your factory's and get the right layer thicknesses for impedance, see [Manufacturer stackups](/docs/fab/manufacturer-stackups).
 - **Design Rules \u2192 Constraints:** the smallest track width, clearance, via size and drill your factory can make. Start from your factory's capabilities page.
@@ -279,6 +325,8 @@ Pick the **Edge.Cuts** layer in the Layers pane, then draw the board's shape wit
 - Select several and right-click for **Align/Distribute**.
 - **Place \u2192 Auto-Place Footprints** places selected or off-board footprints roughly.
 
+![Two parts selected and the right-click menu](pcb-placement.webp)
+
 ## An order that works
 
 1. **Connectors and fixed parts first**: USB, headers, buttons and mounting holes go where the enclosure needs them, on the edge, facing out.
@@ -290,6 +338,8 @@ Pick the **Edge.Cuts** layer in the Layers pane, then draw the board's shape wit
 > Junction's [autoplacer](/docs/design/autorouter) can do this for you and follows the same rules.`},{slug:"basics/routing",title:"Routing tracks",summary:"Turn the ratsnest into copper tracks and vias, with the interactive router.",section:"basics",order:8,track:"basics",new:!1,keywords:["route","routing","track","trace","via","interactive router","push and shove","differential pair","layer switch","width"],where:"",body:`## Route a track
 
 **Route \u2192 Route Single Track** ([[X]]). Click a pad, move towards the pad it should reach (the ratsnest line shows which), click to fix a corner, double-click on the target pad to finish. The router walks around other copper and keeps the clearances from the design rules.
+
+![The Route menu](pcb-route-menu.webp)
 
 While routing:
 
@@ -318,7 +368,9 @@ USB data, Ethernet and other fast pairs are routed together: **Route \u2192 Rout
 - Short and direct beats pretty. Avoid right angles; use 45\xB0 bends.
 - Keep the ground under fast signals unbroken.
 - Power tracks wider than signal tracks.
-- Few vias; each one costs space and adds a little inductance.`},{slug:"basics/zones",title:"Copper zones and ground planes",summary:"Fill areas with copper, usually ground, and keep them filled as you edit.",section:"basics",order:9,track:"basics",new:!1,keywords:["zone","pour","polygon","ground plane","fill","copper pour","thermal relief","stitching vias","keepout","rule area"],where:"",body:`A **zone** is an area filled with copper connected to one net. Most boards have a ground zone on one or both sides: it gives every signal a short return path and saves routing ground at all.
+- Few vias; each one costs space and adds a little inductance.
+
+![Short tracks, 45\xB0 bends and a ground pour](pcb-routing.webp)`},{slug:"basics/zones",title:"Copper zones and ground planes",summary:"Fill areas with copper, usually ground, and keep them filled as you edit.",section:"basics",order:9,track:"basics",new:!1,keywords:["zone","pour","polygon","ground plane","fill","copper pour","thermal relief","stitching vias","keepout","rule area"],where:"",body:`A **zone** is an area filled with copper connected to one net. Most boards have a ground zone on one or both sides: it gives every signal a short return path and saves routing ground at all.
 
 ## Add a ground zone
 
@@ -326,6 +378,8 @@ USB data, Ethernet and other fast pairs are routed together: **Route \u2192 Rout
 2. Click inside the board. In the dialog pick the layer (B.Cu, say) and the net (\`GND\`).
 3. Draw the shape around the whole board and double-click to close it. It can be larger than the board; it is cut to the outline.
 4. Press [[B]] to fill all zones.
+
+![The zone dialog: layer, net and fill settings](pcb-zone-dialog.webp)
 
 The fill flows around other nets' copper with the clearance from the rules, and joins \`GND\` pads with small spokes (**thermal relief**) so they can still be soldered.
 
@@ -337,6 +391,8 @@ The fill flows around other nets' copper with the clearance from the rules, and 
 
 > [!kicad]
 > In Junction the zone fill is a port of KiCad's own filler, so fills match the desktop exactly, and a fill done by one person shows up for everyone.`},{slug:"basics/drc",title:"Design Rules Check",summary:"Check the board for clearance, width, unrouted and manufacturing problems before you order it.",section:"basics",order:10,track:"basics",new:!1,keywords:["drc","design rules check","clearance","unrouted","errors","markers","exclusions","courtyard","silkscreen"],where:"",body:`**Inspect \u2192 Design Rules Checker**, then **Run DRC**. It checks the board against the rules in Board Setup:
+
+![The Design Rules Checker after a run](pcb-drc.webp)
 
 - copper too close to other copper, tracks too thin, holes too small;
 - connections still **unrouted**;
@@ -350,9 +406,13 @@ Junction runs the same DRC as desktop KiCad on the server, so a clean report her
 > [!kicad]
 > Junction adds checks KiCad does not have: [manufacturing checks](/docs/analysis/manufacturing-checks), [signal and power integrity](/docs/analysis/signal-power-integrity) and a [thermal map](/docs/analysis/thermal-map).`},{slug:"basics/viewer-3d",title:"The 3D viewer",summary:"See the finished board in 3D with real part models.",section:"basics",order:11,track:"basics",new:!1,keywords:["3d","3d viewer","step","model","render","raytrace","enclosure"],where:"",body:`**View \u2192 3D Viewer** ([[Alt+3]]) shows the board as it will be made: board, copper, mask, silkscreen and every part's 3D model. Drag to turn it, scroll to zoom, right-drag to pan.
 
+![The 3D viewer](pcb-3d.webp)
+
 Use it to check that connectors face out, tall parts do not clash and the silkscreen is readable. Parts without a model show as a plain box; [Vendor parts](/docs/design/vendor-parts) usually bring a real model with them.
 
 To take the board into a mechanical CAD tool, use **File \u2192 Export \u2192 STEP**, or design the enclosure right next to it in a [part studio](/docs/mech/part-studio).`},{slug:"basics/fab-outputs",title:"Fabrication files",summary:"Make the Gerbers, drill files, BOM and placement files a factory needs, and order the board.",section:"basics",order:12,track:"basics",new:!1,keywords:["gerber","drill","excellon","bom","pick and place","cpl","position file","fabrication","order","jlcpcb","pcbway","manufacturing","zip"],where:"",body:`A factory needs:
+
+![File \u2192 Fabrication Outputs](fab-outputs-menu.webp)
 
 | File | What it is | Where |
 |---|---|---|
@@ -365,6 +425,8 @@ To take the board into a mechanical CAD tool, use **File \u2192 Export \u2192 ST
 
 **File \u2192 Fabrication Package...** makes all of them in one go with your factory's settings (JLCPCB and PCBWay presets are built in) and downloads one \`.zip\` to upload to the factory. See [Fabrication package](/docs/fab/fab-package).
 
+![File \u2192 Fabrication Package](pcb-fab-package.webp)
+
 ## Before you order
 
 1. Run [DRC](/docs/basics/drc) and fix everything.
@@ -376,13 +438,19 @@ To take the board into a mechanical CAD tool, use **File \u2192 Export \u2192 ST
 
 **Tools \u2192 Symbol Editor**. Make a new symbol in a library, add **pins** ([[P]]) with numbers and names that match the datasheet, draw a body rectangle, and set the fields (reference prefix like \`U\`, value, footprint, datasheet). Pin numbers must match the footprint's pad numbers.
 
+![The Symbol Editor](sch-symbol-editor.webp)
+
 ## Footprint Editor
 
 **Tools \u2192 Footprint Editor** (from the board). Add **pads** with the sizes and spacing from the datasheet's land pattern, a **courtyard** (the keep-out around the part), a **silkscreen** outline and pin 1 mark, and the fab layer outline. **Place \u2192 Footprint Wizard**-style generators make standard packages (QFN, SOIC, BGA, chip parts) from a few numbers, using IPC-7351 rules.
 
+![The Footprint Editor](pcb-footprint-editor.webp)
+
 ## Library tables
 
 **Preferences \u2192 Manage Symbol Libraries / Manage Footprint Libraries** list the libraries a project can use. Libraries stored in the project travel with it, so collaborators and the factory get the same parts.
+
+![Preferences \u2192 Manage Symbol Libraries](sch-lib-table.webp)
 
 > [!kicad]
 > In Junction, project libraries are stored online with the project and shared with everyone in it. [Vendor parts](/docs/design/vendor-parts) can fill them for you.`},{slug:"collaboration/live-editing",title:"Editing together live",summary:"Live cursors, selections, presence and follow mode, in the browser and the desktop app.",section:"collab",order:1,track:"all",new:!0,keywords:["collaboration","realtime","live","cursors","presence","multiplayer","follow","peers","figma","co-editing","conflicts","saved","saving","offline","unsent","away","activity","typing"],where:"Collaborators pane, File \u2192 Follow Next Peer",body:`Open a project that someone else has open and you are editing together. There is no "session" to start and nothing to merge afterwards.
@@ -399,9 +467,13 @@ To take the board into a mechanical CAD tool, use **File \u2192 Export \u2192 ST
 - **What each person is doing**, beside their name on their pointer and in the Collaborators pane: *Routing*, *Drawing wires*, *Moving*, and so on. Someone whose tab is in the background shows as *away*, with a faded pointer. An assistant connected through MCP shows what it is doing the same way (*Running checks*, *Editing*), so you can see when it is working on your design.
   The list shows people's editors only. The background connections a page makes to read another sheet, the project file or a library (when you run DRC or open a schematic, for example) never appear in it. You show up there yourself only from another tab or device.
 
+![The Collaborators pane](collab-peers.webp)
+
 ## Follow someone
 
 Click a person's avatar, or **File \u2192 Follow Next Peer**, and your view follows theirs: same document, same pan and zoom. Move the view yourself to stop following. Good for a design review on a call.
+
+![File \u2192 Follow Next Peer](collab-follow-menu.webp)
 
 ## Say something at the pointer
 
@@ -457,6 +529,8 @@ The desktop app takes part the same way: desktop and browser users see each othe
 
 Type an email address or a GitHub username, pick a role and press **Invite**. They see the project under **Shared with me**.
 
+![The Share dialog: people, roles, links and access](gs-share.webp)
+
 ## Share links
 
 Make a link for any role, give it a name ("Fab house review") and copy it. Anyone with the link can view straight away, without an account. Joining as a member (and anything above viewing) needs signing in. You see how many times each link was used and can revoke it at any time.
@@ -482,6 +556,8 @@ Role changes reach people who have the project open within a second.
 
 Right-click a part and pick **Add Comment on R1...**, or right-click a track or wire for **Add Comment on Net VCC...**. The thread is pinned to that part or net and follows it when it moves. Everyone with commenter rights can reply.
 
+![The Comments pane](collab-comments.webp)
+
 - The **Comments** pane lists every thread in the project; click one to jump to it.
 - **Resolve** a thread when it is dealt with; reopen it if it comes back.
 - A pin turns grey when the part it was on has been deleted.
@@ -490,6 +566,8 @@ Right-click a part and pick **Add Comment on R1...**, or right-click a track or 
 ## Compare two versions
 
 **File \u2192 Compare Schematic with History...** or **File \u2192 Compare Board with History...** opens the Compare window. Each side can be:
+
+![File \u2192 Compare Board with History](collab-compare.webp)
 
 - the live design,
 - any version or checkpoint from [history](/docs/collaboration/history),
@@ -500,6 +578,8 @@ View the two as an **overlay** (changes coloured), **side by side** or with a **
 
 > [!tip]
 > Desktop users get the same comments in their editors, and **File \u2192 Compare Versions...** opens the Compare window in the browser.`},{slug:"collaboration/chat",title:"Project chat",summary:"One conversation per project, with links to parts, nets and places on the design.",section:"collab",order:4,track:"all",new:!0,keywords:["chat","messages","talk","discuss","link to part","cursor chat","unread"],where:"Chat button in the top bar",body:`Press **Chat** in the top bar to open the project's conversation; a badge shows unread messages and a small note pops up for new ones while the pane is closed.
+
+![The project chat](collab-chat.webp)
 
 ## Link to the design
 
@@ -516,6 +596,8 @@ Viewers can read the chat; commenters and editors can write. You can edit your o
 ## The timeline
 
 The timeline shows the document's past. Drag along it to see the design as it was at any moment, or press **Play the history** to watch it being built. The editor turns view-only while you look at the past; pick **Current version** to come back.
+
+![The History pane](collab-history.webp)
 
 ## Versions
 
@@ -558,6 +640,8 @@ When GitHub has changes you have not pulled, the editor shows a red dot on the s
 
 In the [Compare window](/docs/collaboration/comments-review) either side can be any commit of the linked repository.`},{slug:"collaboration/time-tracking",title:"Time tracking (WakaTime)",summary:"Send heartbeats to WakaTime, Hackatime or Wakapi and see the time spent on each project.",section:"collab",order:7,track:"all",new:!0,keywords:["wakatime","hackatime","wakapi","time","hours","heartbeat","tracking","coding time"],where:"Preferences \u2192 Common \u2192 WakaTime, and the Time page",body:`Junction can send your editing time to WakaTime, or to a WakaTime-compatible server such as Hackatime or Wakapi.
 
+![The Time spent page](collab-time.webp)
+
 1. Open **Preferences \u2192 Common \u2192 WakaTime** (or the **Time** page from the Junction menu).
 2. Paste your API key. For Hackatime or Wakapi also set the API URL.
 3. Press **Send test heartbeat** to check it works.
@@ -571,6 +655,8 @@ The desktop app reads and writes the same \`~/.wakatime.cfg\` as other editors a
 1. Choose **File > Releases...**, then **Release...**.
 2. Type a revision name (A, 1.0). Each name can be used once.
 3. Add notes, such as what changed or the build quantity.
+
+![File \u2192 Releases](collab-releases.webp)
 
 Junction runs ERC on the root sheet and DRC on the board first. With errors, it asks before releasing, and the counts stay with the release either way. The files are kept as the named version "Release A", which you can open in [history](/docs/collaboration/history) and compare with later work.
 
@@ -597,6 +683,8 @@ The \`releases\` MCP tool lists, creates and obsoletes releases. In [Python](/do
 - **Link Selection** links the selected requirement to what is selected in the editor: parts, nets, rules, documents or measurements.
 - **Import CSV...** reads a file with the columns key, title, text and status. **Export as CSV...** writes the list.
 
+![Inspect \u2192 Requirements](collab-requirements.webp)
+
 The dialog counts the requirements in each status, so you can see at a glance what is left.
 
 ## Coverage
@@ -613,6 +701,8 @@ The MCP \`requirements\` tool has a \`coverage\` action. It lists requirements w
 3. Pick the events: **Release created** and **Release state changed**.
 4. Optional: name a [project secret](/docs/design/database-libraries#project-secrets) to sign the posts.
 5. Click **Add Webhook**, then **Send Test** to post a \`ping\` event.
+
+![File \u2192 PLM Webhooks](collab-plm-webhooks.webp)
 
 The list shows each webhook's last answer. **Turn Off** pauses one without deleting it.
 
@@ -636,6 +726,8 @@ The \`releases\` MCP tool has \`webhooks\`, \`add_webhook\`, \`update_webhook\`,
 ## Find and place a part
 
 **Tools \u2192 Vendor Parts...** (or **File \u2192 Vendor Parts...**) opens the parts window. Search by part number, value or description ("100nF 0402", "TPS62840", "USB-C receptacle"). Each result shows the manufacturer part number, package, stock and price breaks from the distributors. Press **Place** and the part comes with:
+
+![Tools \u2192 Vendor Parts](design-vendor-parts.webp)
 
 - a KiCad symbol, tidied into KiCad library style;
 - a footprint, the vendor's own or the matching KiCad standard one;
@@ -666,6 +758,8 @@ Add second sources in a symbol's **Part Choices** field. BOM checks then tell yo
 
 **Tools \u2192 External Plugins \u2192 Autoroute...** routes the connections that are still open. In the dialog choose:
 
+![The Autoroute dialog](design-autoroute.webp)
+
 | Option | Means |
 |---|---|
 | Route | All unrouted nets, or only the nets of the selection |
@@ -693,6 +787,8 @@ Every connection it cannot make is listed with the reason (no room, a rule that 
 
 **Tools \u2192 External Plugins \u2192 Auto Place...** places all unlocked footprints, or only the selected ones, inside the board outline. Small parts are gathered around the larger part they connect to (decoupling capacitors around their chip), each group is laid out as a tight block with the spacing you set, and the blocks are then placed and turned where their connections are shortest. Locked footprints and parts nothing connects to, such as mounting holes, stay where they are and are kept clear of.
 
+![The Auto Place Footprints dialog](design-autoplace.webp)
+
 When it finishes it tells you how many footprints moved and how much connection length is left to route.
 
 ## Placing and routing with the AI
@@ -701,6 +797,8 @@ The [AI assistant](/docs/ai/assistant) uses the same engine: it plans which conn
 
 > [!tip]
 > Route the critical nets by hand first (RF feeds, USB, crystals), lock them, then let the autorouter do the rest.`},{slug:"design/constraint-manager",title:"Constraint Manager",summary:"A Cadence-style spreadsheet of every rule: net classes, pairs, net chains, match groups, length and delay targets.",section:"design",order:3,track:"all",new:!0,keywords:["constraint manager","constraints","rules","net class","differential pair","match group","length","delay","skew","phase","net chain","xnet","topology","stub","cadence","allegro"],where:"Inspect \u2192 Constraint Manager...",body:`**Inspect \u2192 Constraint Manager...** shows the board's rules as tables, like Cadence Allegro's Constraint Manager, so you set them in one place instead of writing custom rules by hand.
+
+![Inspect \u2192 Constraint Manager](design-constraint-manager.webp)
 
 ## What you can set
 
@@ -727,6 +825,8 @@ The rules are written to the project's \`.kicad_dru\` as plain KiCad rules, in a
 
 **Inspect \u2192 Design Rule Sets...** groups the project's custom rules into named sets: one for USB, one for the RF section, one per manufacturer. You can:
 
+![Inspect \u2192 Design Rule Sets](design-rule-sets.webp)
+
 - check a single set on its own;
 - switch a set off (its rules stay in the file but are skipped, by desktop KiCad too);
 - move rules between sets and add new ones.
@@ -735,7 +835,9 @@ Each set is a marked block in the \`.kicad_dru\`, so the file stays a normal KiC
 
 ## Clearance Matrix
 
-**Inspect \u2192 Clearance Matrix...** shows every net class against every other in one grid, the way Altium sets clearances. Fill a cell ("HV to Default: 1.5 mm") and Junction writes the matching custom rule. Empty cells add nothing; the net classes' own clearances apply.`},{slug:"design/layout-tools",title:"Layout helpers",summary:"Retrace, pin and gate swapping, query and batch edit, Board Insight HUD, Timing Vision and dynamic shape voiding.",section:"design",order:5,track:"all",new:!0,keywords:["retrace","pin swap","gate swap","swap groups","query","batch edit","find similar","hud","board insight","timing vision","dynamic shapes","refill","altium","allegro"],where:"",body:`## Retrace
+**Inspect \u2192 Clearance Matrix...** shows every net class against every other in one grid, the way Altium sets clearances. Fill a cell ("HV to Default: 1.5 mm") and Junction writes the matching custom rule. Empty cells add nothing; the net classes' own clearances apply.
+
+![Inspect \u2192 Clearance Matrix](design-clearance-matrix.webp)`},{slug:"design/layout-tools",title:"Layout helpers",summary:"Retrace, pin and gate swapping, query and batch edit, Board Insight HUD, Timing Vision and dynamic shape voiding.",section:"design",order:5,track:"all",new:!0,keywords:["retrace","pin swap","gate swap","swap groups","query","batch edit","find similar","hud","board insight","timing vision","dynamic shapes","refill","altium","allegro"],where:"",body:`## Retrace
 
 **Route \u2192 Retrace...** fits tracks you have already routed to the rules as they are now, after you changed a width or a pair gap, without re-routing. Each track keeps its path; widths change, and the two sides of a differential pair move apart or together to the new gap. A preview lists every change, and the changes that would break a clearance are left out and listed.
 
@@ -743,13 +845,19 @@ Each set is a marked block in the \`.kicad_dru\`, so the file stays a normal KiC
 
 Tell Junction which pins of a part are interchangeable in its **Swap Groups** field, for example \`IO: 1-8, 11; ADC: A1-A4\`. Then **Tools \u2192 Optimize Pin and Gate Swaps...** lets those pins (and the identical gates of multi-unit parts) take the nets that make the connections shortest, which untangles the ratsnest before you route. Afterwards **Update Schematic from PCB** carries the swaps back.
 
+![Tools \u2192 Optimize Pin and Gate Swaps](design-pin-swap.webp)
+
 ## Query and Batch Edit
 
 **Edit \u2192 Query and Batch Edit...** finds items with an expression in KiCad's rule language, for example \`A.Type == 'Via' && A.NetClass == 'Power'\`, lists them, and sets one property on all of them at once (like Altium's Find Similar Objects).
 
+![Edit \u2192 Query and Batch Edit](design-query-batch.webp)
+
 ## Board Insight HUD
 
 **View \u2192 Board Insight HUD** shows what is under the cursor right beside it: the item, its net and net class, layer and size, the net's routed length and vias, and the nearest copper of another net with the clearance the rules ask for.
+
+![The Board Insight HUD beside the cursor](design-insight-hud.webp)
 
 ## Timing Vision
 
@@ -759,11 +867,15 @@ Tell Junction which pins of a part are interchangeable in its **Swap Groups** fi
 
 **View \u2192 Dynamic Shape Voiding** refills zones after every edit, so pours clear around new copper as you route, as Allegro's dynamic shapes do.`},{slug:"design/testpoints",title:"Testpoint Manager",summary:"See which nets a bed-of-nails or flying probe can reach, and add a test point to every net that has none.",section:"design",order:6,track:"all",new:!0,keywords:["testpoint","test point","bed of nails","flying probe","ict","ipc-d-356","testing","probe"],where:"Tools \u2192 Testpoint Manager...",body:`**Tools \u2192 Testpoint Manager...** lists every net with its test points, or the reason it has none.
 
+![Tools \u2192 Testpoint Manager](design-testpoints.webp)
+
 1. Set the **probe rules**: which side is probed, the smallest pad, the probe pitch, and the clearance to the board edge and to parts.
 2. Press **Assign Missing** to give every net without one a test point (a pad, or a via opened in the solder mask on the probe side). It is one undo step.
 3. **Export CSV** for your test house.
 
 A test point is a pad marked as "Test point pad" in its fabrication property, a pad of a TestPoint footprint, or an exposed via. They are written to IPC-D-356, IPC-2581 and ODB++ outputs.`},{slug:"design/rigid-flex",title:"Rigid-flex boards",summary:"Flex regions with their own stackup, bend areas and stiffeners, with checks and fab outputs.",section:"design",order:7,track:"all",new:!0,keywords:["rigid flex","flex","flexible","polyimide","coverlay","bend","stiffener","stackup","fold"],where:"Place \u2192 Rigid-Flex",body:`KiCad has one stackup per board. Junction lets parts of the board have their own.
+
+![Place \u2192 Rigid-Flex \u2192 Rigid-Flex Setup](design-rigid-flex.webp)
 
 1. **Place \u2192 Rigid-Flex \u2192 Rigid-Flex Setup...**: define the flex stackups (copper layers, polyimide core, coverlay, adhesive).
 2. **Draw Flex Region**: draw the area that is flex, and pick its stackup. Layers it does not have are kept free of copper.
@@ -773,6 +885,8 @@ A test point is a pad marked as "Test point pad" in its fabrication property, a 
 The fabrication package adds a rigid-flex drawing layer and stackup notes, and IPC-2581 carries the regions. **Inspect \u2192 3D Body Clearance...** can show the board folded at its bends and check that parts do not hit each other when it is folded.`},{slug:"design/design-blocks",title:"Design blocks and multi-channel layouts",summary:"Reuse schematic and layout blocks, and repeat the layout of identical channels.",section:"design",order:8,track:"all",new:!1,keywords:["design blocks","reuse","snippet","multi-channel","repeat layout","channels","rooms","copy layout"],where:"",body:`## Design blocks
 
 The **Design Blocks** pane (View \u2192 Panels) holds reusable pieces of schematic and layout: a USB-C input, a buck converter, an LED driver. Drag one into a sheet to place it; on the board, **Apply Design Block Layout** places its footprints and tracks as they were laid out.
+
+![The Design Blocks pane](design-blocks.webp)
 
 ## Multi-channel layouts
 
@@ -942,6 +1056,8 @@ The MCP tool \`apply_changes\` checks the area it changed the same way and retur
 
 Open **Tools > Signal Harnesses...** in the schematic editor. Pick **New**, give the harness a one-word name and list its members, one per line:
 
+![Tools \u2192 Signal Harnesses (schematic)](design-signal-harnesses.webp)
+
 - a net: \`SDA\`
 - a vector bus: \`DATA[0..7]\`
 - another harness, in braces: \`{SWD}\`. Write \`DBG{SWD}\` to give its nets a prefix (\`DBG.SWDIO\`).
@@ -975,6 +1091,8 @@ A bus labelled \`{NAME}\` carries the whole harness. To send it to another sheet
 ## Turn it on
 
 Open **Tools > Printed Electronics...** in the board editor and tick **This board is printed electronics**. Choose the layer that holds the dielectric (a user layer such as User.1) and the margin: how far the dielectric must reach past the wider trace on every side. **Save** stores the setting in the project.
+
+![Tools \u2192 Printed Electronics](design-printed-electronics.webp)
 
 ## Check the crossings
 
@@ -1048,6 +1166,8 @@ The \`fanout\` edit of \`apply_changes\` does the same, and so does \`board.fano
 3. Fill in the connection string, and the tables and columns of each library. The format is KiCad's, so an existing \`.kicad_dbl\` works as it is.
 4. Put the password in **Project Secrets...** and write it as \`\${secret:NAME}\` in the connection string.
 5. Click **Test Connection**. It connects and reads a few rows of each library.
+
+![File \u2192 Database Libraries](design-database-libraries.webp)
 
 \`\`\`json
 "source": {
@@ -1201,6 +1321,8 @@ h.wire_all("X1", "X2", gauge=24, length=300)
 h.export("pdf")
 \`\`\``},{slug:"analysis/manufacturing-checks",title:"Manufacturing checks",summary:"Factory presets for your design rules, and design-for-assembly checks KiCad's DRC does not have.",section:"analysis",order:1,track:"all",new:!0,keywords:["dfm","dfa","manufacturing","assembly","fab presets","jlcpcb","pcbway","osh park","capabilities","tombstone","via in pad","fiducials","part to edge"],where:"Inspect \u2192 Manufacturing Checks...",body:`**Inspect \u2192 Manufacturing Checks...** does two things.
 
+![Inspect \u2192 Manufacturing Checks](an-manufacturing-checks.webp)
+
 ## Factory presets
 
 Pick your factory (JLCPCB 2 or 4 layer, PCBWay, OSH Park) and Junction sets the board's minimums to what it can make: track and space, drill, annular ring, via size, hole to hole, copper to edge. They are written to the project and a managed block of custom rules, so the regular [DRC](/docs/basics/drc) and desktop KiCad check against them.
@@ -1221,6 +1343,8 @@ Click a finding to zoom to it.`},{slug:"analysis/signal-power-integrity",title:"
 
 **Inspect \u2192 Signal Integrity...** checks fast and RF nets for the things that ruin them:
 
+![Inspect \u2192 Signal Integrity: return paths and stubs](an-signal-integrity.webp)
+
 - **Reference plane:** how much of each track runs over solid ground on the next layer, and where it crosses a gap or a split. Tracks over a gap are drawn on the board. A gap counts against the signal's edge: a short gap under a slow signal such as USB 2.0 is left out or is a warning, and only a long one is an error. The pad entry inside the part a net connects to is not checked, since the pour is cut back round pads there by design. [Waveforms, eyes and DDR timing](/docs/analysis/signal-waveforms) simulate the signal itself.
 - **Return vias:** when a signal changes layers, is there a ground via close by for its return current?
 - **Via stubs:** the unused barrel of a through via on a fast signal, with its length and the frequency it starts to hurt. Mark a via for **backdrill** and the drill files include the backdrill job.
@@ -1230,11 +1354,15 @@ Click a finding to zoom to it.`},{slug:"analysis/signal-power-integrity",title:"
 
 **Inspect \u2192 Power Integrity...**
 
+![Inspect \u2192 Power Integrity: DC drop with its map](an-power-integrity.webp)
+
 - **DC drop:** set the load currents on a rail and its source. Junction solves the voltage across every pour and track and shows the drop as a colour map, with the worst voltage at each load and where the current density is too high.
 - **AC:** the impedance of the power distribution network over frequency, from your decoupling capacitors, planes and vias, against a target impedance.
 
 > [!tip]
 > The DC drop and the [thermal map](/docs/analysis/thermal-map) are solved together: hot copper has more resistance.`},{slug:"analysis/thermal-map",title:"Thermal map",summary:"The board's temperature from the power in each part and the current in the copper, with limits per part.",section:"analysis",order:3,track:"all",new:!0,keywords:["thermal","temperature","heat","hot spot","power dissipation","ldo","regulator","cooling","airflow","theta jb","junction temperature","celsius"],where:"Inspect \u2192 Thermal Map...",body:`**Inspect \u2192 Thermal Map...** shows how hot the board gets.
+
+![Inspect \u2192 Thermal Map](an-thermal-map.webp)
 
 ## Where the heat comes from
 
@@ -1254,6 +1382,8 @@ The map colours the board by temperature, and the table lists each part with its
 
 Pick a net and see the voltage at the driver and at every receiver.
 
+![The Waveform tab after a run](an-si-waveform.webp)
+
 - Each track is a transmission line with the impedance and delay of its width, layer and stackup. Vias, series resistors and termination are part of the net.
 - The driver and receivers use the part's **IBIS** model when a \`.ibs\` file sits next to the project. Without one, Junction uses a model for the interface it recognises from the net name (USB, Ethernet, DDR, 3.3 V CMOS and so on).
 - You get the delay to each receiver, overshoot, undershoot and ringback, against the receiver's thresholds.
@@ -1263,6 +1393,8 @@ Pick a net and see the voltage at the driver and at every receiver.
 
 For a serial link (USB, PCIe, HDMI, SATA, Ethernet, MIPI, LVDS...) Junction builds the channel from the routed pair, sends a long random bit pattern through it and draws the **eye diagram**, with its height, width and the loss at half the bit rate.
 
+![The Eye / Channel tab](an-si-eye.webp)
+
 - The rate comes from the interface. For a net it does not recognise, give the rate.
 - Equalization: transmitter FFE taps, a CTLE and DFE taps, or the parameters of an IBIS-AMI model.
 - The eye is checked against the interface's mask.
@@ -1270,6 +1402,8 @@ For a serial link (USB, PCIe, HDMI, SATA, Ethernet, MIPI, LVDS...) Junction buil
 ## DDR timing
 
 Junction finds the DDR bus by its net names (DQ, DQS, DM, address, command, clock) and works out each signal's flight time with the reference-load method, including fly-by and VTT termination. It reports the skew within each byte lane, address and command against the clock, and the setup and hold margins.
+
+![The DDR Timing tab](an-si-ddr.webp)
 
 ## Touchstone
 
@@ -1282,6 +1416,8 @@ Junction finds the DDR bus by its net names (DQ, DQS, DM, address, command, cloc
 
 > [!tip]
 > Put the vendor's \`.ibs\` and \`.ami\` files next to the project for the most accurate waveforms and eyes.`},{slug:"analysis/em-simulation",title:"EM simulation (openEMS)",summary:"Simulate your antenna and its RF feed with openEMS and get S11, the resonance and a matching network.",section:"analysis",order:4,track:"all",new:!0,keywords:["em","electromagnetic","openems","fdtd","antenna","rf","s11","return loss","matching","pi match","l match","bluetooth","wifi","2.4 ghz"],where:"Inspect \u2192 EM Simulation (openEMS)...",body:`**Inspect \u2192 EM Simulation (openEMS)...** runs a full-wave simulation of the board's antenna and the feed that leads to it, on Junction's servers.
+
+![Inspect \u2192 EM Simulation, with the chip antenna found](an-em-simulation.webp)
 
 1. Junction finds the antenna and its feed through the matching parts, with the real stackup, copper and vias.
 2. Pick the quality: **Draft** is quick, **Normal** is more accurate.
@@ -1296,6 +1432,8 @@ Junction finds the DDR bus by its net names (DQ, DQS, DM, address, command, cloc
 
 Chip antennas, which are small next to the wavelength, are simulated as a 50 \u03A9 line to their pad rather than as radiators.`},{slug:"analysis/spice",title:"SPICE simulation",summary:"Simulate the schematic with ngspice in the browser, including Monte Carlo and smoke analysis.",section:"analysis",order:5,track:"all",new:!1,keywords:["spice","ngspice","simulation","simulator","transient","ac","dc","operating point","monte carlo","tolerance","smoke","stress","models"],where:"Inspect \u2192 Simulator",body:`**Inspect \u2192 Simulator** in the schematic editor is KiCad's simulator, running ngspice in your browser. Set up an analysis (operating point, DC sweep, AC, transient, noise), run it and probe nets and pins on the schematic to plot them. **View \u2192 Show OP Voltages / Currents** writes the operating point onto the schematic.
 
+![The simulator](an-simulator.webp)
+
 ## Junction additions
 
 - **Monte Carlo:** run the analysis many times with every part's value spread over its tolerance, and see the spread of the results.
@@ -1304,6 +1442,8 @@ Chip antennas, which are small next to the wavelength, are simulated as a 50 \u0
 > [!note]
 > Parts need a SPICE model. KiCad's \`Simulation_SPICE\` library and most passives work as they are; for chips, add the manufacturer's model in **Symbol Properties \u2192 Simulation Model**.`},{slug:"analysis/body-clearance",title:"3D body clearance",summary:"Check that the parts' real 3D bodies do not hit each other, including on a folded rigid-flex board.",section:"analysis",order:6,track:"all",new:!0,keywords:["3d clearance","body clearance","collision","interference","height","component clearance","fold","rigid flex"],where:"Inspect \u2192 3D Body Clearance...",body:`KiCad checks parts against each other by their flat courtyards. **Inspect \u2192 3D Body Clearance...** checks their 3D bodies instead: a tall electrolytic overhanging a low chip is fine, two tall parts leaning into each other are not.
 
+![Inspect \u2192 3D Body Clearance](an-body-clearance.webp)
+
 - Bodies come from the parts' 3D models, or a box to the part's height. A footprint's \`Height\` field sets the height outright.
 - Set the minimum gap between bodies.
 - On a [rigid-flex](/docs/design/rigid-flex) board, **folded** checks the board as it will be bent, so parts on facing sections do not collide.`},{slug:"analysis/sim-optimizer",title:"Simulation optimizer",summary:"Let the simulator choose part values that meet your goals, then snap them to values you can buy.",section:"analysis",order:21,track:"all",new:!0,keywords:["optimize","optimizer","spice","goal","tune","e96","e24","values","parameter"],where:"Simulator > Simulation > Optimize...",body:`The optimizer moves part values inside the bounds you set until the circuit's measurements meet their goals. It is like PSpice's Optimizer.
@@ -1311,6 +1451,8 @@ Chip antennas, which are small next to the wavelength, are simulated as a 50 \u0
 ## Set it up
 
 Open the [simulator](/docs/analysis/spice), set up an analysis, then choose **Simulation > Optimize...**.
+
+![Simulator \u2192 Simulation \u2192 Optimize](an-sim-menu.webp)
 
 - **Values to move**, one per line: \`R2 = 1k .. 100k E96\`. A part or a \`.param\` value, its bounds, and an optional E-series (E6 to E192) to get standard values.
 - **Goals**, one per line: \`measurement = target\`, \`min measurement\` or \`max measurement\`, using the simulator's measurements.
@@ -1329,6 +1471,8 @@ project.optimize(params=[{"name": "R2", "min": "1k", "max": "100k", "series": "E
 
 > [!note]
 > The snapped values can miss the goal slightly. Check them in the result before you change the parts.`},{slug:"analysis/reliability",title:"Reliability analysis",summary:"Predict the board's failure rate (FIT) and MTBF from its parts, and see which parts limit it.",section:"analysis",order:22,track:"all",new:!0,keywords:["reliability","mtbf","fit","failure rate","mil-hdbk-217","sn 29500","lifetime"],where:"Inspect > Reliability Analysis... (schematic and board editor)",body:`Inspect > Reliability Analysis... makes a parts-count reliability prediction. Each part gets a base failure rate for its class, scaled for temperature (Arrhenius) and for the environment, plus its solder joints. The total is the board's failure rate in FIT (failures per 10\u2079 hours) and its MTBF.
+
+![Inspect \u2192 Reliability Analysis](an-reliability.webp)
 
 ## Settings
 
@@ -1366,6 +1510,8 @@ Click **Exit**, or choose the command again, to stop the camera.
 
 In the simulator, choose **File > Export to Simulink (.m)...**. Give the model a name, list the nets you want out of the circuit (the open tab's voltage signals are filled in), and name any sources that Simulink should drive. Junction downloads \`<model>.m\`.
 
+![Simulator \u2192 File \u2192 Export to Simulink (.m)](an-sim-file-menu.webp)
+
 Run the script in MATLAB with Simscape installed. It makes a new model with one subsystem, **Circuit**:
 
 - resistors, capacitors, inductors and independent sources become Simscape foundation blocks, joined net by net,
@@ -1379,6 +1525,8 @@ Run the script in MATLAB with Simscape installed. It makes a new model with one 
 ## From the AI assistant and MCP
 
 \`simulate\` with \`export: "simulink"\` returns the script instead of running ngspice. It takes \`probes\` (the outports), \`inputs\` and \`model\`. In Python, \`project.simulink("circuit.m", probes=["out"])\` writes the file.`},{slug:"fab/fab-package",title:"Fabrication package",summary:"Gerbers, drill, placement and BOM for your factory in one zip, made in the browser, with a quote and a share link.",section:"fab",order:1,track:"all",new:!0,keywords:["fabrication","gerber","drill","zip","jlcpcb","pcbway","dkred","oshpark","quote","order","share with manufacturer","cpl","bom","package"],where:"File \u2192 Fabrication Package...",body:`**File \u2192 Fabrication Package...** makes every file a factory needs in one step, in the browser, and downloads them as one \`.zip\`.
+
+![File \u2192 Fabrication Package](pcb-fab-package.webp)
 
 ## Pick your manufacturer
 
@@ -1402,11 +1550,15 @@ The files are plotted the way KiCad's own plotter does, layer by layer.
 
 ## The single files
 
-The usual KiCad entries under **File \u2192 Fabrication Outputs** (Gerbers, Drill Files, Component Placement, Bill of Materials) are there too, for one file at a time.`},{slug:"fab/drawings",title:"Fabrication and assembly drawings",summary:"Drawing documents with live board views, tables, dimensions and notes, exported as PDF.",section:"fab",order:2,track:"all",new:!0,keywords:["drawings","fabrication drawing","assembly drawing","draftsman","pdf","drill table","bom table","stackup table","dimensions","notes","title block"],where:"File \u2192 Fabrication Outputs \u2192 Fabrication Drawings...",body:`**File \u2192 Fabrication Outputs \u2192 Fabrication Drawings...** opens the drawing editor. A drawing is a document of its own in the project (a tab next to the board), so the whole team can edit it.
+The usual KiCad entries under **File \u2192 Fabrication Outputs** (Gerbers, Drill Files, Component Placement, Bill of Materials) are there too, for one file at a time.
+
+![File \u2192 Fabrication Outputs \u2192 Gerbers](pcb-gerbers.webp)`},{slug:"fab/drawings",title:"Fabrication and assembly drawings",summary:"Drawing documents with live board views, tables, dimensions and notes, exported as PDF.",section:"fab",order:2,track:"all",new:!0,keywords:["drawings","fabrication drawing","assembly drawing","draftsman","pdf","drill table","bom table","stackup table","dimensions","notes","title block"],where:"File \u2192 Fabrication Outputs \u2192 Fabrication Drawings...",body:`**File \u2192 Fabrication Outputs \u2192 Fabrication Drawings...** opens the drawing editor. A drawing is a document of its own in the project (a tab next to the board), so the whole team can edit it.
 
 ## Start from a template
 
 Pick **Fabrication**, **Assembly**, **Fabrication and assembly** or **Blank**. A template lays out a sheet with a title block, board views and tables.
+
+![A new drawing: pick a template](fab-drawing-editor.webp)
 
 ## What goes on a sheet
 
@@ -1420,6 +1572,8 @@ Export the drawing as **PDF**, and it is included when you build a fabrication p
 
 **File \u2192 Fabrication Outputs \u2192 Assembly Drawing (PDF)...** makes a one-click PDF assembly drawing of each side with references, without opening the editor.`},{slug:"fab/panelize",title:"Panelization",summary:"Repeat the board into a panel with rails, tabs, mouse bites or V-scores, fiducials and tooling holes.",section:"fab",order:3,track:"all",new:!0,keywords:["panel","panelize","panelization","array","mouse bites","v-score","tabs","rails","fiducials","tooling holes","kikit"],where:"File \u2192 Fabrication Outputs \u2192 Panelize (Board Array)...",body:`**File \u2192 Fabrication Outputs \u2192 Panelize (Board Array)...** makes a panel of your board for assembly.
 
+![File \u2192 Fabrication Outputs \u2192 Panelize](fab-panelize.webp)
+
 | Option | Choices |
 |---|---|
 | Copies | Columns \xD7 rows, and the spacing between them |
@@ -1431,9 +1585,13 @@ The preview shows the panel's outline. Then **download** it as a \`.kicad_pcb\`,
 
 **File \u2192 Export \u2192 STEP/GLB/BREP/XAO/PLY/STL...** writes the board with its parts' 3D models, in the browser, for your mechanical CAD tool or a renderer.
 
+![File \u2192 Export \u2192 STEP](fab-step-export.webp)
+
 ## IDX: incremental exchange with MCAD
 
 IDX (the ProStep ECAD/MCAD collaboration format) lets the electrical and mechanical designers trade changes without re-importing the whole board:
+
+![File \u2192 Export \u2192 MCAD Exchange (IDX)](fab-mcad-exchange.webp)
 
 1. **File \u2192 Export \u2192 MCAD Exchange (IDX)...** sends a **baseline**: the outline and thickness, cutouts, mounting holes, parts with their place, side, outline and height, and keep-outs.
 2. After that only **what changed** goes back and forth, as proposals.
@@ -1532,6 +1690,8 @@ Each stackup shows the page it was read from and the date. A stackup marked **de
 
 \`get_constraints\` with \`fab_stackups\` lists the stackups (filter by vendor, type, layers or words of the name). \`apply_changes\` with \`{op: "set_stackup", fab_stackup: "<id>"}\` applies one, with optional \`mask_color\`, \`silk_color\` and \`coverlay_color\`.`},{slug:"ai/assistant",title:"Designing with an AI",summary:"Let Claude, ChatGPT or another AI assistant read, check and change your projects as a visible teammate.",section:"ai",order:1,track:"all",new:!0,keywords:["ai","assistant","claude","chatgpt","gemini","copilot","cursor","llm","agent","design review","autopilot","proposals","highlight"],where:"Junction menu \u2192 Connect an AI Assistant...",body:`Junction does not lock you into one AI. Any assistant that speaks the Model Context Protocol (MCP), such as Claude, ChatGPT, Gemini, Cursor or Copilot, can connect to your account and work in your projects. Setting it up takes a minute, see [The MCP connector](/docs/ai/mcp).
 
+![Connect an AI Assistant](ai-connect.webp)
+
 ## What it can do
 
 Ask in plain words. For example:
@@ -1559,7 +1719,7 @@ Changes it applies directly can be undone with the AI's own undo, or from [Histo
 
 ## What it knows
 
-The assistant reads Junction's design guide before it lays out a board: decoupling capacitors at their pins, connectors on edges, critical nets first, ground pours stitched, RF feeds fenced, and your project's own rules. It is set up for schematic and PCB work only.`},{slug:"ai/mcp",title:"The MCP connector",summary:"Connect Claude, ChatGPT, Gemini, Cursor, Copilot or any MCP client to Junction, and what each tool does.",section:"ai",order:2,track:"all",new:!0,keywords:["mcp","model context protocol","connector","claude code","claude desktop","codex","chatgpt","gemini cli","cursor","vscode","copilot","oauth","api key","access key","tools"],where:"junctioneda.com/connect",body:'Junction\'s MCP server is at `https://junctioneda.com/mcp`. The [Connect page](https://junctioneda.com/connect) has the exact steps for each app and lists the apps you have connected.\n\n## Connect\n\n| App | How |\n|---|---|\n| Claude (web or desktop) | **Settings \u2192 Connectors \u2192 Add custom connector**, name it Junction, paste the address, **Connect** and sign in |\n| Claude Code | `claude mcp add --transport http junction https://junctioneda.com/mcp` |\n| ChatGPT | **Settings \u2192 Apps and connectors**, turn on **Developer mode**, **Create**, paste the address |\n| Codex CLI | `codex mcp add junction --url https://junctioneda.com/mcp` |\n| Gemini CLI | `gemini mcp add --transport http junction https://junctioneda.com/mcp` |\n| Cursor | Add `{ "mcpServers": { "junction": { "url": "https://junctioneda.com/mcp" } } }` to its MCP settings |\n| VS Code (Copilot) | Add `{ "servers": { "junction": { "type": "http", "url": "https://junctioneda.com/mcp" } } }` |\n| Anything else | A remote MCP server (Streamable HTTP) at that address. Sign-in is standard OAuth |\n\nWhen you connect, Junction asks whether the app may only read, or also **make changes**. You can disconnect an app at any time on the Connect page.\n\n## Access keys\n\nFor a service that cannot open a sign-in page (a model API\'s remote MCP tool, an automation, a CI job), make an **access key** on the Connect page and send it as `Authorization: Bearer <key>`. It is shown once. Keep it out of chats and repositories.\n\n## The tools\n\n| Tool | Does |\n|---|---|\n| `list_projects`, `get_project`, `create_project` | Find and make projects |\n| `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |\n| `render_view` | A picture of a sheet or the board, scoped to an area, parts, nets or what a person is looking at |\n| `highlight`, `get_selection` | Point at things on your canvas; read what you selected |\n| `apply_changes`, `undo_changes`, `redo_changes`, `list_changes` | Edit (with `dry_run`, and `propose` to ask first) |\n| `list_proposals`, `propose_fixes` | Proposals you accept or reject |\n| `run_checks` | ERC, DRC (KiCad\'s engine), manufacturing (DFA) checks |\n| `check_layout`, `review_design` | Schematic layout check and a full design review |\n| `check_signal_integrity`, `simulate_power` | Signal integrity; DC drop, AC PDN and thermal |\n| `simulate`, `simulate_em` | SPICE (with Monte Carlo and smoke) and openEMS |\n| `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |\n| `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |\n| `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |\n| `footprint_wizard`, `design_blocks` | Generate footprints; reuse blocks |\n| `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |\n| `list_comments`, `add_comment`, `resolve_comment` | Review threads |\n| `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |\n| `get_design_guide` | Junction\'s design rules and the Python API reference |\n| `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |\n\n> [!note]\n> Every feature Junction adds is also added to the MCP tools, so an AI can use everything you can.'},{slug:"ai/python",title:"Python scripting",summary:"Script whole designs with the kicad_harness Python package, in Junction's sandbox or on your own machine.",section:"ai",order:3,track:"all",new:!0,keywords:["python","script","scripting","harness","kicad_harness","automation","api","generate","run_python","board.design"],where:"MCP tool run_python",body:'`kicad_harness` is a Python package that describes a design in a few lines and turns it into ordinary edits. It is how AI assistants do big jobs in one step, and you can use it yourself.\n\n```python\nsch = project.schematic()\nu1 = sch.place("MCU_RaspberryPi:RP2040", ref="U1")\nsch.decouple(u1, "100nF", per_pin=True)\nsch.connect(u1.pin("USB_DP"), "USB_D+")\nboard = project.board()\nboard.design()      # cluster, place, route critical nets, pour, stitch, check\nprint(board.check())\n```\n\n## Where it runs\n\n- **Through MCP:** the `run_python` tool runs a script in a sandbox on Junction\'s server, with `project`, `kh` and `parts` ready. A script that fails is rolled back, and every script is one undo step per document. Use `dry_run` to try a script first.\n- **On your machine:** `kh.connect(url, token, project)` drives an online project over MCP, or point it at KiCad files on disk.\n\n## What it covers\n\nPlacing and wiring schematics, decoupling, nets and labels, syncing to the board, outlines, rules and stackups, zones, placement and routing, checks, reviews, silkscreen, signal and power integrity, thermal, EM, fabrication outputs, drawings, panels, and parts from LCSC, Mouser, DigiKey, TI and ADI, including symbols and IPC-7351 footprints made from datasheets.\n\nThe full API reference is the MCP tool `get_design_guide` with topic `python`.'},{slug:"ai/plugins",title:"Plugins",summary:"Run KiCad's own Python plugins in the browser, and install plugins from the catalog and your own repositories.",section:"ai",order:4,track:"all",new:!0,keywords:["plugins","pcm","plugin and content manager","python plugins","action plugins","kikit","interactive html bom","repository","extensions"],where:"Junction menu \u2192 Plugins, Tools \u2192 External Plugins",body:`KiCad's plugins run in the web editor: real Python (CPython compiled to WebAssembly) with KiCad's \`pcbnew\` API, in a sandbox.
+The assistant reads Junction's design guide before it lays out a board: decoupling capacitors at their pins, connectors on edges, critical nets first, ground pours stitched, RF feeds fenced, and your project's own rules. It is set up for schematic and PCB work only.`},{slug:"ai/mcp",title:"The MCP connector",summary:"Connect Claude, ChatGPT, Gemini, Cursor, Copilot or any MCP client to Junction, and what each tool does.",section:"ai",order:2,track:"all",new:!0,keywords:["mcp","model context protocol","connector","claude code","claude desktop","codex","chatgpt","gemini cli","cursor","vscode","copilot","oauth","api key","access key","tools"],where:"junctioneda.com/connect",body:'Junction\'s MCP server is at `https://junctioneda.com/mcp`. The [Connect page](https://junctioneda.com/connect) has the exact steps for each app and lists the apps you have connected.\n\n## Connect\n\n| App | How |\n|---|---|\n| Claude (web or desktop) | **Settings \u2192 Connectors \u2192 Add custom connector**, name it Junction, paste the address, **Connect** and sign in |\n| Claude Code | `claude mcp add --transport http junction https://junctioneda.com/mcp` |\n| ChatGPT | **Settings \u2192 Apps and connectors**, turn on **Developer mode**, **Create**, paste the address |\n| Codex CLI | `codex mcp add junction --url https://junctioneda.com/mcp` |\n| Gemini CLI | `gemini mcp add --transport http junction https://junctioneda.com/mcp` |\n| Cursor | Add `{ "mcpServers": { "junction": { "url": "https://junctioneda.com/mcp" } } }` to its MCP settings |\n| VS Code (Copilot) | Add `{ "servers": { "junction": { "type": "http", "url": "https://junctioneda.com/mcp" } } }` |\n| Anything else | A remote MCP server (Streamable HTTP) at that address. Sign-in is standard OAuth |\n\n![junctioneda.com/connect](ai-connect.webp)\n\nWhen you connect, Junction asks whether the app may only read, or also **make changes**. You can disconnect an app at any time on the Connect page.\n\n## Access keys\n\nFor a service that cannot open a sign-in page (a model API\'s remote MCP tool, an automation, a CI job), make an **access key** on the Connect page and send it as `Authorization: Bearer <key>`. It is shown once. Keep it out of chats and repositories.\n\n## The tools\n\n| Tool | Does |\n|---|---|\n| `list_projects`, `get_project`, `create_project` | Find and make projects |\n| `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |\n| `render_view` | A picture of a sheet or the board, scoped to an area, parts, nets or what a person is looking at |\n| `highlight`, `get_selection` | Point at things on your canvas; read what you selected |\n| `apply_changes`, `undo_changes`, `redo_changes`, `list_changes` | Edit (with `dry_run`, and `propose` to ask first) |\n| `list_proposals`, `propose_fixes` | Proposals you accept or reject |\n| `run_checks` | ERC, DRC (KiCad\'s engine), manufacturing (DFA) checks |\n| `check_layout`, `review_design` | Schematic layout check and a full design review |\n| `check_signal_integrity`, `simulate_power` | Signal integrity; DC drop, AC PDN and thermal |\n| `simulate`, `simulate_em` | SPICE (with Monte Carlo and smoke) and openEMS |\n| `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |\n| `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |\n| `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |\n| `footprint_wizard`, `design_blocks` | Generate footprints; reuse blocks |\n| `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |\n| `list_comments`, `add_comment`, `resolve_comment` | Review threads |\n| `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |\n| `get_design_guide` | Junction\'s design rules and the Python API reference |\n| `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |\n\n> [!note]\n> Every feature Junction adds is also added to the MCP tools, so an AI can use everything you can.'},{slug:"ai/python",title:"Python scripting",summary:"Script whole designs with the kicad_harness Python package, in Junction's sandbox or on your own machine.",section:"ai",order:3,track:"all",new:!0,keywords:["python","script","scripting","harness","kicad_harness","automation","api","generate","run_python","board.design"],where:"MCP tool run_python",body:'`kicad_harness` is a Python package that describes a design in a few lines and turns it into ordinary edits. It is how AI assistants do big jobs in one step, and you can use it yourself.\n\n```python\nsch = project.schematic()\nu1 = sch.place("MCU_RaspberryPi:RP2040", ref="U1")\nsch.decouple(u1, "100nF", per_pin=True)\nsch.connect(u1.pin("USB_DP"), "USB_D+")\nboard = project.board()\nboard.design()      # cluster, place, route critical nets, pour, stitch, check\nprint(board.check())\n```\n\n## Where it runs\n\n- **Through MCP:** the `run_python` tool runs a script in a sandbox on Junction\'s server, with `project`, `kh` and `parts` ready. A script that fails is rolled back, and every script is one undo step per document. Use `dry_run` to try a script first.\n- **On your machine:** `kh.connect(url, token, project)` drives an online project over MCP, or point it at KiCad files on disk.\n\n## What it covers\n\nPlacing and wiring schematics, decoupling, nets and labels, syncing to the board, outlines, rules and stackups, zones, placement and routing, checks, reviews, silkscreen, signal and power integrity, thermal, EM, fabrication outputs, drawings, panels, and parts from LCSC, Mouser, DigiKey, TI and ADI, including symbols and IPC-7351 footprints made from datasheets.\n\nThe full API reference is the MCP tool `get_design_guide` with topic `python`.'},{slug:"ai/plugins",title:"Plugins",summary:"Run KiCad's own Python plugins in the browser, and install plugins from the catalog and your own repositories.",section:"ai",order:4,track:"all",new:!0,keywords:["plugins","pcm","plugin and content manager","python plugins","action plugins","kikit","interactive html bom","repository","extensions"],where:"Junction menu \u2192 Plugins, Tools \u2192 External Plugins",body:`KiCad's plugins run in the web editor: real Python (CPython compiled to WebAssembly) with KiCad's \`pcbnew\` API, in a sandbox.
 
 ## Install
 
@@ -1574,6 +1734,8 @@ If KiCad's repository is down, the catalog still lists KiCad's plugins: it shows
 - A plugin sees the live board. What it changes comes back as ordinary edits, one undo step, visible to everyone in the project.
 - Files a plugin writes (a BOM, a panel, a 3D export) are offered to you as downloads or added to the project.
 - Plugins cannot reach your computer or private networks, and must ask before reaching the internet.
+
+![Tools \u2192 External Plugins](ai-plugins-menu.webp)
 
 Each catalog card says whether the plugin has been checked to run in the browser.`},{slug:"mech/part-studio",title:"Part studios",summary:"Model enclosures, brackets and parts next to your board, with sketches, features and a history tree.",section:"mech",order:1,track:"all",new:!0,keywords:["mechanical","cad","part studio","enclosure","case","sketch","extrude","revolve","fillet","chamfer","step","stl","3mf","onshape","fusion","solidworks","parametric"],where:"Junction menu \u2192 Mechanical CAD, then + \u2192 Part Studio",body:`A **part studio** (\`.jpart\`) is a parametric solid modeller in the browser, on the OpenCascade kernel, synced live like every other document.
 
@@ -1604,6 +1766,8 @@ Measure, section views, mass properties with materials, appearances. Import STEP
 - **Interference** check, **mass properties**, **measure**, and a **bill of materials**.
 - A board of the project is placed like a part and follows the board editor.
 - Search suppliers' 3D models (screws, standoffs, connectors) and insert them.`},{slug:"reference/shortcuts",title:"Keyboard shortcuts",summary:"The hotkeys you will use most in the schematic and board editors.",section:"reference",order:1,track:"all",new:!1,keywords:["hotkeys","shortcuts","keyboard","keys","keymap","bindings"],where:"",body:`Junction uses KiCad's own hotkeys. **Help \u2192 List Hotkeys** shows every one for the editor you are in, and **Preferences \u2192 Hotkeys** changes them (kept per browser). On a Mac, Ctrl is \u2318.
+
+![Help \u2192 List Hotkeys](ref-hotkeys.webp)
 
 ## Everywhere
 
@@ -1656,6 +1820,8 @@ Measure, section views, mass properties with materials, appearances. Import STEP
 | [[Ctrl+Shift+M]] | Measure |`},{slug:"reference/file-compatibility",title:"Files and KiCad compatibility",summary:"Junction keeps your projects as plain KiCad files that stock KiCad 9 and 10 open.",section:"reference",order:2,track:"all",new:!1,keywords:["compatibility","file format","kicad 9","kicad 10","kicad_pcb","kicad_sch","kicad_pro","kicad_dru","download","zip","export","lock in"],where:"",body:"A Junction project is a KiCad project: `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`, `.kicad_dru`, symbol and footprint libraries. There is no other format and nothing to convert.\n\n- **Download** a project as a `.zip` from the Junction menu (if the owner allows it) and open it in stock KiCad.\n- Junction never raises a file's format version on save unless the content needs a newer feature, so files stay readable by the KiCad version that made them.\n- What Junction adds lives in places KiCad ignores or reads as normal rules: marked blocks of plain rules in the `.kicad_dru` (Constraint Manager, rule sets, clearance matrix, factory presets), a `junction` section in the `.kicad_pro`, and ordinary fields on symbols and footprints.\n- Junction's own documents (part studios `.jpart`, assemblies `.jasm`, drawings `.jdrw`) sit next to the KiCad files.\n\n**File \u2192 Export \u2192 For Older KiCad Version...** writes a file an older KiCad can open."},{slug:"reference/importing",title:"Importing other tools' designs",summary:"Bring EasyEDA and other non-KiCad schematics and boards into Junction.",section:"reference",order:3,track:"all",new:!1,keywords:["import","easyeda","lceda","altium","eagle","cadstar","convert","migrate","non-kicad"],where:"",body:`- **Upload** a design on the projects page (**New Project \u2192 Upload**): EasyEDA projects (Standard and Pro, every version) are converted into a KiCad project.
 - In the editors, **File \u2192 Import \u2192 Non-KiCad Schematic...** and **File \u2192 Open Non-KiCad Board File...** do the same for a single file, as a new online project.
 - KiCad's own importers (Altium, Eagle, CADSTAR, gEDA and more) work in the desktop app: import there, then publish the project online.
+
+![File \u2192 Import](ref-import-menu.webp)
 
 Imported symbols are tidied into KiCad library style, and footprints are matched with KiCad standard footprints where they are the same.`},{slug:"reference/from-altium-cadence",title:"Coming from Altium or Cadence",summary:"Altium Designer and OrCAD/Allegro terms, and where to find the same thing in Junction.",section:"reference",order:4,track:"kicad",new:!1,keywords:["altium","cadence","orcad","allegro","pads","switching","terms","glossary","rosetta","rooms","polygon","xsignals","outjob","draftsman","constraint manager"],where:"",body:`Junction is KiCad underneath, with many of Altium's and Cadence's tools added. If you think in their terms, here is where things are.
 
@@ -1732,16 +1898,16 @@ Yes, at [github.com/JunctionEDA/junction](https://github.com/JunctionEDA/junctio
 
 ### Where do I report a bug?
 
-**Help \u2192 Report Bug**, which opens an issue on GitHub.`}],changelog:[{id:"2026-11-30",date:"2026-11-30",items:[{title:"Fusion 360 and FreeCAD add-ins",summary:"Pull the board into Fusion 360 or FreeCAD, and push mechanical changes back for review in Junction.",doc:"fab/mcad-addins"},{title:"Live DRC",summary:"Each edit on the board is checked against the design rules around it, and violations are marked at once. Inspect > Live DRC turns it off.",doc:"design/live-drc"},{title:"Minimap",summary:"View > Show Minimap puts an overview of the whole board or sheet in the canvas corner. Click or drag in it to move the view.",doc:"design/minimap"},{title:"Pinned rulers",summary:"Press P while measuring to keep the ruler on the board after you leave the Measure tool. View > Clear Pinned Rulers removes them.",doc:"design/pinned-rulers"},{title:"Striped net colours",summary:"Right-click a net in Appearance > Nets to draw its tracks striped, dashed or dotted, so nets stand apart even when their colours are close.",doc:"design/net-patterns"},{title:"Assign a net by clicking",summary:"Take a net from a pad or track, then click tracks, vias, zones and copper shapes to put them on it. Route > Assign Net by Clicking.",doc:"design/assign-net"},{title:"Neck-down into small pads",summary:"A track wider than the pad it ends on narrows to the pad's width as it goes in, when you finish the route. Turn it off in the router settings.",doc:"design/neck-down"},{title:"Align to grid and off-grid items",summary:"Put selected footprints, vias and tracks back on the grid, and list everything on the board that is off it with Inspect > Off-Grid Items, fixed in one step.",doc:"design/off-grid"},{title:"Every manufacturer's stackups, flex and rigid-flex included",summary:"Board Setup lists the rigid, flex and rigid-flex stackups JLCPCB, PCBWay, OSH Park, Aisler and others publish, each with its source and date, and applying one fills in every row with materials, Er, loss and the fab's colours.",doc:"fab/manufacturer-stackups"},{title:"KiCad-style stackup table and folding Board Setup tree",summary:"Stackup rows show KiCad's layer colour bars and colour swatches; Board Setup's sections fold open and shut, remember what is open, and have a search box.",doc:"basics/board-setup"},{title:"Smart guides, the Figma way",summary:"Guides now catch at 8 screen pixels at any zoom, line up shape corners, follow edit-point drags and axis locks, and come with Align as a Group, Distribute by edges and Add Measurement Between Items.",doc:"design/smart-guides"},{title:"See when your work is saved",summary:"The status bar says Saved, Saving\u2026 or how many edits wait to be sent while you are offline.",doc:"collaboration/live-editing"},{title:"Unsent edits survive closing the tab",summary:"Edits made offline are kept in the browser. Open the document again and Junction offers to send them.",doc:"collaboration/live-editing"},{title:"Faster reconnects",summary:"After a dropped connection the editor fetches only what changed instead of reloading the whole document.",doc:"collaboration/live-editing"},{title:"See what everyone is doing",summary:"Each pointer and the Collaborators list show what that person or assistant is doing (Routing, Running checks) and who is away.",doc:"collaboration/live-editing"},{title:"No more typing over each other",summary:"Properties marks a field someone else is typing in, and keeps your text if they change it while you type.",doc:"collaboration/live-editing"},{title:"Signal harnesses",summary:"Bundle related nets into named harnesses, nest them, and break one out on any sheet with a Harness Connector.",doc:"design/signal-harnesses"},{title:"Database libraries in the browser",summary:"Connect your company parts database with a .kicad_dbl file and pick its parts in Add Symbol and Add Footprint.",doc:"design/database-libraries"},{title:"PLM webhooks",summary:"Send each release to your PLM system, signed with a project secret.",doc:"collaboration/plm-webhooks"},{title:"AR Inspect",summary:"See the board drawing over the live camera and find parts and nets on the real board.",doc:"analysis/ar-inspect"},{title:"Printed electronics",summary:"Check that every crossing of conductive inks has dielectric under it, and add the missing patches.",doc:"design/printed-electronics"},{title:"Simulink export",summary:"Export a circuit as a MATLAB script that builds a Simscape model for co-simulation.",doc:"analysis/simulink-export"},{title:"Releases, requirements and revisions",summary:"Release the project under a revision name, track requirements, and keep revisions of blocks and parts with where-used.",doc:"collaboration/releases"},{title:"Simulation optimizer",summary:"Let the simulator choose part values that meet your goals, snapped to values you can buy.",doc:"analysis/sim-optimizer"},{title:"Reliability analysis",summary:"Predict the board's failure rate and MTBF and see which parts limit it.",doc:"analysis/reliability"},{title:"BGA fanout and layout candidates",summary:"Fan out a BGA with dogbone vias in one step, and lay a board out several ways to keep the best.",doc:"design/bga-fanout"},{title:"Smart guides",summary:"Drag a part and it lines up Figma-style with the pins, pads, edges, centres and courtyards around it, with equal spacing and distance labels. Hold Shift to move without them.",doc:"design/smart-guides"},{title:"Waveforms, eyes and DDR timing",summary:"Simulate reflections and crosstalk on a net, see a serial link's eye with equalization, check DDR flight times and skew, and save Touchstone files.",doc:"analysis/signal-waveforms"},{title:"Fewer false plane-gap errors",summary:"The reference plane check now scales a gap to the signal's speed, skips pad entries and merges repeats, so slow links like USB 2.0 no longer flag small gaps as errors.",doc:"analysis/signal-power-integrity"},{title:"Multi-board systems",summary:"Place several boards in one system, connect their connectors pin to pin, and check every net across them in 2D and 3D.",doc:"design/multi-board-systems"},{title:"Harness design",summary:"Wiring diagrams between connectors, wires and cables, a harness drawing, the wire cut list and the harness BOM.",doc:"design/harness-design"},{title:"Notifications stay under menus",summary:"The editor's notification bar now sits with the canvas, so menus, dropdowns, context menus and dialogs open over it."},{title:"Plugin catalog survives a KiCad outage",summary:"When KiCad's plugin repository is down, the catalog shows the last list it read and says when that was, instead of an empty list.",doc:"ai/plugins"},{title:"Readable buttons in plugin dialogs",summary:"A plugin's main button, such as Run or OK, now uses the editor's primary style and is readable in the dark theme.",doc:"ai/plugins"},{title:"Documentation and command search",summary:"Docs for everything in Junction, a path for KiCad users and one for beginners, and Ctrl/Cmd+K to run any command or find a docs page.",doc:"getting-started/command-search"},{title:"Thermal map",summary:"See how hot the board gets from each part's power and the current in its copper.",doc:"analysis/thermal-map"},{title:"Fabrication and assembly drawings",summary:"Drawing documents with live board views, drill and BOM tables, dimensions and PDF export.",doc:"fab/drawings"},{title:"Retrace, Testpoint Manager, Query and Batch Edit, Panelize",summary:"Fit routed copper to new rules, assign test points, edit everything a query matches, and make panels.",doc:"design/layout-tools"},{title:"Design Rule Sets, Board Insight HUD, Timing Vision",summary:"Rules grouped into sets, what is under the cursor beside it, and nets coloured by their length margin.",doc:"design/rules-tools"},{title:"No more ghost copies of you in Collaborators",summary:"Running DRC or opening a schematic no longer makes your own name flash up in the Collaborators list.",doc:"collaboration/live-editing"},{title:"Share with Manufacturer",summary:"Send your fabrication package as a link your factory opens without an account.",doc:"fab/fab-package"}]},{id:"2026-11-29",date:"2026-11-29",items:[{title:"Constraint Manager and match-group tuning",summary:"Cadence-style constraint tables and one-click tuning of a whole bus.",doc:"design/constraint-manager"},{title:"Signal and power integrity",summary:"Reference planes, via stubs and backdrill, DC voltage drop and AC PDN impedance.",doc:"analysis/signal-power-integrity"},{title:"EM simulation with openEMS",summary:"Simulate your antenna and feed and get S11 and a matching network.",doc:"analysis/em-simulation"},{title:"Rigid-flex, pin and gate swapping, MCAD exchange",summary:"Flex regions and bends, swap groups, and IDX exchange with mechanical CAD.",doc:"design/rigid-flex"},{title:"Manufacturing checks and part lifecycle",summary:"Factory presets, assembly checks, and warnings for obsolete or short parts.",doc:"analysis/manufacturing-checks"}]}]};var S=e=>e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");function O(e){return e.toLowerCase().replace(/[`*_[\]()]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"")||"section"}function x(e,t){return t?e.replace(/\b(Mod|Ctrl|Cmd)\+/g,"\u2318").replace(/\bAlt\+/g,"\u2325").replace(/\bShift\+/g,"\u21E7"):e.replace(/\bMod\b/g,"Ctrl")}var Q="/docs/img/";function v(e,t){return e.split(/(`[^`]+`)/g).map(o=>{if(o.length>1&&o.startsWith("`")&&o.endsWith("`"))return`<code>${S(o.slice(1,-1))}</code>`;let s=S(o);return s=s.replace(/\[\[([^\]]+)\]\]/g,(c,i)=>i.split(/\s+then\s+/).map(u=>`<span class="kbd">${x(u,t)}</span>`).join(" then ")),s=s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g,(c,i,u)=>`<img src="${/^https?:/.test(u)?u:Q+u}" alt="${i}" loading="lazy">`),s=s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(c,i,u)=>{let l=/^https?:/.test(u);return`<a href="${u}"${l?' target="_blank" rel="noopener"':""}>${i}</a>`}),s=s.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g,"$1<i>$2</i>"),s}).join("")}var J={new:"New in Junction",tip:"Tip",note:"Note",warn:"Careful",kicad:"Coming from KiCad"};function B(e,t=!1){let n=e.replace(/\r/g,"").split(`
-`),o=[],s=[],c=new Map,i=0,u=[],l=()=>{u.length&&(o.push(`<p>${v(u.join(" "),t)}</p>`),u.length=0)};for(;i<n.length;){let a=n[i];if(!a.trim()){l(),i++;continue}let r;if(r=/^```(\w*)/.exec(a)){l();let d=[];for(i++;i<n.length&&!n[i].startsWith("```");)d.push(n[i++]);i++,o.push(`<pre${r[1]?` data-lang="${S(r[1])}"`:""}><code>${S(d.join(`
-`))}</code></pre>`);continue}if(r=/^(#{2,4})\s+(.*)$/.exec(a)){l();let d=r[1].length,g=r[2].trim(),m=O(g),p=c.get(m)||0;c.set(m,p+1),p&&(m+="-"+(p+1)),s.push({level:d,text:g.replace(/[`*]/g,""),id:m}),o.push(`<h${d} id="${m}"><a class="anchor" href="#${m}" aria-hidden="true">#</a>${v(g,t)}</h${d}>`),i++;continue}if(/^>\s?/.test(a)){l();let d=[];for(;i<n.length&&/^>\s?/.test(n[i]);)d.push(n[i++].replace(/^>\s?/,""));let g="note",m=/^\[!(\w+)\]\s*/.exec(d[0]||"");m&&J[m[1]]&&(g=m[1],d[0]=d[0].slice(m[0].length));let p=B(d.join(`
-`),t).html;o.push(`<div class="doc-callout ${g}"><div class="doc-callout-t">${J[g]}</div>${p}</div>`);continue}if(/^\|.*\|\s*$/.test(a)&&i+1<n.length&&/^\|[\s:|-]+\|\s*$/.test(n[i+1])){l();let d=p=>p.trim().replace(/^\||\|$/g,"").split("|").map(f=>f.trim()),g=d(a);i+=2;let m=[];for(;i<n.length&&/^\|.*\|\s*$/.test(n[i]);)m.push(d(n[i++]));o.push(`<div class="doc-table"><table><thead><tr>${g.map(p=>`<th>${v(p,t)}</th>`).join("")}</tr></thead><tbody>${m.map(p=>`<tr>${p.map(f=>`<td>${v(f,t)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);continue}if(/^(\s*)([-*]|\d+\.)\s+/.test(a)){l();let d=g=>{let m=/^\s*\d+\./.test(n[i]),p=[];for(;i<n.length;){let w=n[i],C=/^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(w);if(!C){if(w.trim()&&/^\s+/.test(w)&&p.length&&!/^\s*([-*]|\d+\.)\s/.test(w)){p[p.length-1]+=" "+v(w.trim(),t),i++;continue}break}let b=C[1].length;if(b<g)break;if(b>g){p.length&&(p[p.length-1]+=d(b));continue}p.push(v(C[3],t)),i++}let f=m?"ol":"ul";return`<${f}>${p.map(w=>`<li>${w}</li>`).join("")}</${f}>`};o.push(d(/^(\s*)/.exec(a)[1].length));continue}if(/^!\[[^\]]*\]\([^)]+\)\s*$/.test(a)){l();let d=/^!\[([^\]]*)\]/.exec(a);o.push(`<figure>${v(a.trim(),t)}${d[1]?`<figcaption>${S(d[1])}</figcaption>`:""}</figure>`),i++;continue}u.push(a.trim()),i++}return l(),{html:o.join(`
-`),headings:s}}function $(e){let t=[{heading:"",id:"",text:""}],n=new Map,o=!1;for(let s of e.split(`
-`)){if(s.startsWith("```")){o=!o;continue}let c=!o&&/^(#{2,4})\s+(.*)$/.exec(s);if(c){let u=c[2].replace(/[`*]/g,"").trim(),l=O(c[2].trim()),a=n.get(l)||0;n.set(l,a+1),a&&(l+="-"+(a+1)),t.push({heading:u,id:l,text:""});continue}let i=s.replace(/!\[[^\]]*\]\([^)]*\)/g,"").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/\[\[([^\]]+)\]\]/g,"$1").replace(/^>\s?\[!\w+\]/,"").replace(/^[>|#\-*\d.\s]+/,"").replace(/[`*]/g,"").replace(/\|/g," ").replace(/\s+/g," ").trim();i&&(t[t.length-1].text+=(t[t.length-1].text?" ":"")+i)}return t.filter(s=>s.heading||s.text)}function k(e){return e.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g,"")}function Z(e){return k(e).split(/[^a-z0-9+#.]+/).filter(Boolean)}function M(e,t){let n=e.indexOf(t);for(;n>=0;){if(n===0||!/[a-z0-9]/.test(e[n-1]))return n;n=e.indexOf(t,n+1)}return-1}var I=class{constructor(t){this.data=t;this.pieces=[];for(let n of t.pages){let o=k([n.title,n.keywords.join(" "),n.summary].join(" "));for(let s of $(n.body))this.pieces.push({page:n,heading:s.heading,anchor:s.id,text:s.text,low:k(s.heading+" "+s.text),head:o});n.body.trim()||this.pieces.push({page:n,heading:"",anchor:"",text:n.summary,low:k(n.summary),head:o})}}search(t,n=20){let o=Z(t);if(!o.length)return[];let s=new Map,c=[];for(let a of this.pieces){let r=0,d=-1,g=!0,m=k(a.page.title),p=k(a.heading);for(let b of o){let P=0;M(m,b)>=0&&(P+=m.startsWith(b)?14:10),p&&M(p,b)>=0&&(P+=7),M(a.head,b)>=0&&(P+=4);let _=M(a.low,b);if(_>=0&&(P+=1+Math.min(3,a.low.split(b).length-1)*.5,(d<0||_<d)&&(d=_)),!P){g=!1;break}r+=P}if(!g)continue;k(a.page.title)===k(t.trim())&&(r+=20),a.heading||(r+=2);let f={page:a.page,heading:a.heading,anchor:a.anchor,snippet:ee(a,d),score:r};c.push(f);let w=a.page.slug,C=s.get(w);(!C||C.score<r)&&s.set(w,f)}let i=[...s.values()].sort((a,r)=>r.score-a.score),u=c.filter(a=>s.get(a.page.slug)!==a&&a.heading&&a.score>=s.get(a.page.slug).score*.8).sort((a,r)=>r.score-a.score),l=[];for(let a of i){l.push(a);for(let r of u)r.page===a.page&&l.length<n&&l.filter(d=>d.page===a.page).length<3&&l.push(r);if(l.length>=n)break}return l.slice(0,n)}};function ee(e,t){let n=e.text||e.page.summary;if(t<0)return n.slice(0,140);let o=Math.max(0,t-(e.heading?e.heading.length+1:0)),s=Math.max(0,o-50),c=n.slice(s,s+150);return(s>0?"\u2026":"")+c.replace(/^\S*\s/,s>0?"":"$&")+(s+150<n.length?"\u2026":"")}function L(e){return"/docs/"+e.page.slug+(e.anchor?"#"+e.anchor:"")}var z="kui.theme",te="kui.cad",ne="(prefers-color-scheme: dark)";function ae(){let e=!1;try{e=localStorage.getItem(te)==="1"}catch{}return e?"light":"system"}function oe(){let e=null;try{e=localStorage.getItem(z)}catch{}return e==="light"||e==="dark"||e==="system"?e:ae()}function se(){let e=document.documentElement.dataset.theme;return e==="light"||e==="dark"||e==="system"?e:oe()}function re(){let e=se();return e!=="system"?e:typeof matchMedia=="function"&&matchMedia(ne).matches?"dark":"light"}function ie(e){document.documentElement.dataset.theme=e}function ce(e){try{localStorage.setItem(z,e)}catch{}ie(e)}function G(){ce(re()==="dark"?"light":"dark")}var y=H,de=new I(y),K=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent),le="https://github.com/JunctionEDA/junction/edit/master/server/web/platform/docs/content/",W="junction.docs.track";function he(){try{let e=localStorage.getItem(W);return e==="new"||e==="kicad"?e:null}catch{return null}}function pe(e){try{localStorage.setItem(W,e)}catch{}T=e,F()}var T=he();{let e=new URLSearchParams(location.search).get("path");if(e==="kicad"||e==="new"){T=e;try{localStorage.setItem(W,e)}catch{}}}function ue(e){return y.pages}var R=e=>document.querySelector(e),h=e=>e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");function N(e){return decodeURIComponent(e.replace(/^\/docs\/?/,"").replace(/\/$/,""))}function U(e){return y.pages.find(t=>t.slug===e)}function A(e){return"/docs"+(e.slug?"/"+e.slug:"")}var V=e=>y.sections.find(t=>t.id===e)?.title||e,me='<span class="doc-badge new" title="A Junction feature KiCad does not have">New</span>',ge='<span class="doc-badge" title="Junction basics">Basics</span>';function ye(){let e=(t,n,o)=>`<button type="button" class="doc-path${T===t?" on":""}" data-track="${t}"><b>${n}</b><span>${o}</span></button>`;return`<div class="doc-paths" role="group" aria-label="Choose your path">${e("new","I'm new to KiCad","Start from the beginning: what a schematic and a board are, drawing one, laying it out and making fabrication files, then everything Junction adds.")}${e("kicad","I already know KiCad","Skip the basics. See what Junction adds over KiCad: live collaboration, the web editor, AI, simulation and the new design tools.")}</div>`}function we(){let e=new Map;for(let n of y.pages)if(n.new){let o=e.get(n.section)||[];o.push(n),e.set(n.section,o)}let t="";for(let n of y.sections){let o=e.get(n.id);o&&(t+=`<h3 class="doc-group">${h(n.title)}</h3><div class="doc-cards">${o.map(q).join("")}</div>`)}return t}function q(e){return`<a class="doc-card" href="${A(e)}"><b>${h(e.title)}</b><span>${h(e.summary)}</span>${e.where?`<i>${h(e.where)}</i>`:""}</a>`}function be(){return`<ol class="doc-steps">${y.pages.filter(t=>t.track==="basics").map(t=>`<li><a href="${A(t)}"><b>${h(t.title)}</b></a><span>${h(t.summary)}</span></li>`).join("")}</ol>`}function fe(e){return`<div class="doc-cards">${y.pages.filter(t=>t.section===e&&t.slug!=="").map(q).join("")}</div>`}function ke(){return y.sections.filter(e=>e.blurb).map(e=>{let t=y.pages.find(n=>n.section===e.id);return t?`<a class="doc-card" href="${A(t)}"><b>${h(e.title)}</b><span>${h(e.blurb||"")}</span></a>`:""}).join("")}function ve(){let e=t=>{let n=new Date(t+"T12:00:00Z");return isNaN(+n)?t:n.toLocaleDateString(void 0,{year:"numeric",month:"long",day:"numeric"})};return y.changelog.map(t=>`<h3 class="doc-group">${h(e(t.date))}${t.title?" \xB7 "+h(t.title):""}</h3><div class="doc-cards">${t.items.map(n=>n.doc?`<a class="doc-card" href="/docs/${h(n.doc)}"><b>${h(n.title)}</b><span>${h(n.summary)}</span></a>`:`<div class="doc-card"><b>${h(n.title)}</b><span>${h(n.summary)}</span></div>`).join("")}</div>`).join("")}function Ce(e){return e.replace(/<p>::changelog<\/p>/g,ve).replace(/<p>::path-choice<\/p>/g,ye).replace(/<p>::whats-new<\/p>/g,we).replace(/<p>::learning-path<\/p>/g,be).replace(/<p>::sections<\/p>/g,()=>`<div class="doc-cards">${ke()}</div>`).replace(/<p>::section-pages ([\w-]+)<\/p>/g,(t,n)=>fe(n))}function Pe(e){let t="";for(let n of y.sections){let o=y.pages.filter(c=>c.section===n.id);if(!o.length)continue;let s=o.map(c=>`<a href="${A(c)}" class="${c===e?"cur":""}"${c===e?' aria-current="page"':""}>${h(c.title)}${c.new?'<i class="dot" title="New in Junction"></i>':""}</a>`).join("");t+=`<details class="doc-nav-s" open><summary>${h(n.title)}</summary>${s}</details>`}return t}function Ae(e){let t=e.filter(n=>n.level<=3);return t.length<2?"":`<div class="doc-toc-t">On this page</div>${t.map(n=>`<a href="#${n.id}" class="l${n.level}">${h(n.text)}</a>`).join("")}`}function Te(e){let t=ue(T),n=t.indexOf(e);if(n<0)return"";let o=t[n-1],s=t[n+1];return`<nav class="doc-pn" aria-label="Previous and next">${o?`<a href="${A(o)}"><span>Previous</span><b>${h(o.title)}</b></a>`:"<span></span>"}${s?`<a class="nx" href="${A(s)}"><span>Next</span><b>${h(s.title)}</b></a>`:""}</nav>`}function F(){let e=N(location.pathname),t=U(e),n=R("#doc-main"),o=R("#doc-nav"),s=R("#doc-toc");if(o.innerHTML=Pe(t),!t){document.title="Not found \u2014 Junction Docs",n.innerHTML=`<article class="doc"><h1>No page here</h1><p>There is no page at <code>${h(location.pathname)}</code>. Try the search (${Y()}) or the <a href="/docs">docs home</a>.</p></article>`,s.innerHTML="";return}document.title=(t.slug?t.title+" \u2014 ":"")+"Junction Docs";let{html:c,headings:i}=B(t.body,K),u=t.slug?`<div class="doc-crumbs">${h(V(t.section))}${t.new?me:t.track==="basics"?ge:""}</div>`:"",l=t.where?`<p class="doc-where">In the app: <b>${h(t.where)}</b></p>`:"",a=(!t.slug&&!T,"");if(n.innerHTML=`<article class="doc">${u}<h1>${h(t.title)}</h1>${t.slug?`<p class="doc-lead">${h(t.summary)}</p>`:""}${l}${a}${Ce(c)}</article>${t.slug?Te(t):""}
-    <footer class="doc-foot"><a href="${le}${t.slug||"index"}.md" target="_blank" rel="noopener">Edit this page on GitHub</a></footer>`,s.innerHTML=Ae(i),n.querySelectorAll("article img").forEach(r=>{r.addEventListener("click",()=>window.open(r.src,"_blank"))}),location.hash){let r=document.getElementById(decodeURIComponent(location.hash.slice(1)));r&&r.scrollIntoView()}document.body.classList.remove("nav-open")}function Y(){return`<span class="kbd">${x("Ctrl+K",K)}</span>`}function j(e,t=!0){let n=new URL(e,location.href);if(n.origin!==location.origin||!n.pathname.startsWith("/docs")||n.pathname.startsWith("/docs/img/")){location.href=e;return}let o=n.pathname===location.pathname;t&&history.pushState(null,"",n.pathname+n.search+n.hash),o?n.hash?document.getElementById(decodeURIComponent(n.hash.slice(1)))?.scrollIntoView():window.scrollTo(0,0):(F(),n.hash||window.scrollTo(0,0))}var D=null;function E(e=""){if(D){D.querySelector("input").focus();return}let t=document.createElement("div");t.className="doc-scrim",t.innerHTML=`<div class="doc-pal" role="dialog" aria-label="Search the docs">
+**Help \u2192 Report Bug**, which opens an issue on GitHub.`}],changelog:[{id:"2026-11-30",date:"2026-11-30",items:[{title:"Fusion 360 and FreeCAD add-ins",summary:"Pull the board into Fusion 360 or FreeCAD, and push mechanical changes back for review in Junction.",doc:"fab/mcad-addins"},{title:"Live DRC",summary:"Each edit on the board is checked against the design rules around it, and violations are marked at once. Inspect > Live DRC turns it off.",doc:"design/live-drc"},{title:"Minimap",summary:"View > Show Minimap puts an overview of the whole board or sheet in the canvas corner. Click or drag in it to move the view.",doc:"design/minimap"},{title:"Pinned rulers",summary:"Press P while measuring to keep the ruler on the board after you leave the Measure tool. View > Clear Pinned Rulers removes them.",doc:"design/pinned-rulers"},{title:"Striped net colours",summary:"Right-click a net in Appearance > Nets to draw its tracks striped, dashed or dotted, so nets stand apart even when their colours are close.",doc:"design/net-patterns"},{title:"Assign a net by clicking",summary:"Take a net from a pad or track, then click tracks, vias, zones and copper shapes to put them on it. Route > Assign Net by Clicking.",doc:"design/assign-net"},{title:"Neck-down into small pads",summary:"A track wider than the pad it ends on narrows to the pad's width as it goes in, when you finish the route. Turn it off in the router settings.",doc:"design/neck-down"},{title:"Align to grid and off-grid items",summary:"Put selected footprints, vias and tracks back on the grid, and list everything on the board that is off it with Inspect > Off-Grid Items, fixed in one step.",doc:"design/off-grid"},{title:"Every manufacturer's stackups, flex and rigid-flex included",summary:"Board Setup lists the rigid, flex and rigid-flex stackups JLCPCB, PCBWay, OSH Park, Aisler and others publish, each with its source and date, and applying one fills in every row with materials, Er, loss and the fab's colours.",doc:"fab/manufacturer-stackups"},{title:"KiCad-style stackup table and folding Board Setup tree",summary:"Stackup rows show KiCad's layer colour bars and colour swatches; Board Setup's sections fold open and shut, remember what is open, and have a search box.",doc:"basics/board-setup"},{title:"Smart guides, the Figma way",summary:"Guides now catch at 8 screen pixels at any zoom, line up shape corners, follow edit-point drags and axis locks, and come with Align as a Group, Distribute by edges and Add Measurement Between Items.",doc:"design/smart-guides"},{title:"See when your work is saved",summary:"The status bar says Saved, Saving\u2026 or how many edits wait to be sent while you are offline.",doc:"collaboration/live-editing"},{title:"Unsent edits survive closing the tab",summary:"Edits made offline are kept in the browser. Open the document again and Junction offers to send them.",doc:"collaboration/live-editing"},{title:"Faster reconnects",summary:"After a dropped connection the editor fetches only what changed instead of reloading the whole document.",doc:"collaboration/live-editing"},{title:"See what everyone is doing",summary:"Each pointer and the Collaborators list show what that person or assistant is doing (Routing, Running checks) and who is away.",doc:"collaboration/live-editing"},{title:"No more typing over each other",summary:"Properties marks a field someone else is typing in, and keeps your text if they change it while you type.",doc:"collaboration/live-editing"},{title:"Signal harnesses",summary:"Bundle related nets into named harnesses, nest them, and break one out on any sheet with a Harness Connector.",doc:"design/signal-harnesses"},{title:"Database libraries in the browser",summary:"Connect your company parts database with a .kicad_dbl file and pick its parts in Add Symbol and Add Footprint.",doc:"design/database-libraries"},{title:"PLM webhooks",summary:"Send each release to your PLM system, signed with a project secret.",doc:"collaboration/plm-webhooks"},{title:"AR Inspect",summary:"See the board drawing over the live camera and find parts and nets on the real board.",doc:"analysis/ar-inspect"},{title:"Printed electronics",summary:"Check that every crossing of conductive inks has dielectric under it, and add the missing patches.",doc:"design/printed-electronics"},{title:"Simulink export",summary:"Export a circuit as a MATLAB script that builds a Simscape model for co-simulation.",doc:"analysis/simulink-export"},{title:"Releases, requirements and revisions",summary:"Release the project under a revision name, track requirements, and keep revisions of blocks and parts with where-used.",doc:"collaboration/releases"},{title:"Simulation optimizer",summary:"Let the simulator choose part values that meet your goals, snapped to values you can buy.",doc:"analysis/sim-optimizer"},{title:"Reliability analysis",summary:"Predict the board's failure rate and MTBF and see which parts limit it.",doc:"analysis/reliability"},{title:"BGA fanout and layout candidates",summary:"Fan out a BGA with dogbone vias in one step, and lay a board out several ways to keep the best.",doc:"design/bga-fanout"},{title:"Smart guides",summary:"Drag a part and it lines up Figma-style with the pins, pads, edges, centres and courtyards around it, with equal spacing and distance labels. Hold Shift to move without them.",doc:"design/smart-guides"},{title:"Waveforms, eyes and DDR timing",summary:"Simulate reflections and crosstalk on a net, see a serial link's eye with equalization, check DDR flight times and skew, and save Touchstone files.",doc:"analysis/signal-waveforms"},{title:"Fewer false plane-gap errors",summary:"The reference plane check now scales a gap to the signal's speed, skips pad entries and merges repeats, so slow links like USB 2.0 no longer flag small gaps as errors.",doc:"analysis/signal-power-integrity"},{title:"Multi-board systems",summary:"Place several boards in one system, connect their connectors pin to pin, and check every net across them in 2D and 3D.",doc:"design/multi-board-systems"},{title:"Harness design",summary:"Wiring diagrams between connectors, wires and cables, a harness drawing, the wire cut list and the harness BOM.",doc:"design/harness-design"},{title:"Notifications stay under menus",summary:"The editor's notification bar now sits with the canvas, so menus, dropdowns, context menus and dialogs open over it."},{title:"Plugin catalog survives a KiCad outage",summary:"When KiCad's plugin repository is down, the catalog shows the last list it read and says when that was, instead of an empty list.",doc:"ai/plugins"},{title:"Readable buttons in plugin dialogs",summary:"A plugin's main button, such as Run or OK, now uses the editor's primary style and is readable in the dark theme.",doc:"ai/plugins"},{title:"Documentation and command search",summary:"Docs for everything in Junction, a path for KiCad users and one for beginners, and Ctrl/Cmd+K to run any command or find a docs page.",doc:"getting-started/command-search"},{title:"Thermal map",summary:"See how hot the board gets from each part's power and the current in its copper.",doc:"analysis/thermal-map"},{title:"Fabrication and assembly drawings",summary:"Drawing documents with live board views, drill and BOM tables, dimensions and PDF export.",doc:"fab/drawings"},{title:"Retrace, Testpoint Manager, Query and Batch Edit, Panelize",summary:"Fit routed copper to new rules, assign test points, edit everything a query matches, and make panels.",doc:"design/layout-tools"},{title:"Design Rule Sets, Board Insight HUD, Timing Vision",summary:"Rules grouped into sets, what is under the cursor beside it, and nets coloured by their length margin.",doc:"design/rules-tools"},{title:"No more ghost copies of you in Collaborators",summary:"Running DRC or opening a schematic no longer makes your own name flash up in the Collaborators list.",doc:"collaboration/live-editing"},{title:"Share with Manufacturer",summary:"Send your fabrication package as a link your factory opens without an account.",doc:"fab/fab-package"}]},{id:"2026-11-29",date:"2026-11-29",items:[{title:"Constraint Manager and match-group tuning",summary:"Cadence-style constraint tables and one-click tuning of a whole bus.",doc:"design/constraint-manager"},{title:"Signal and power integrity",summary:"Reference planes, via stubs and backdrill, DC voltage drop and AC PDN impedance.",doc:"analysis/signal-power-integrity"},{title:"EM simulation with openEMS",summary:"Simulate your antenna and feed and get S11 and a matching network.",doc:"analysis/em-simulation"},{title:"Rigid-flex, pin and gate swapping, MCAD exchange",summary:"Flex regions and bends, swap groups, and IDX exchange with mechanical CAD.",doc:"design/rigid-flex"},{title:"Manufacturing checks and part lifecycle",summary:"Factory presets, assembly checks, and warnings for obsolete or short parts.",doc:"analysis/manufacturing-checks"}]}]};var S=e=>e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");function O(e){return e.toLowerCase().replace(/[`*_[\]()]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"")||"section"}function x(e,t){return t?e.replace(/\b(Mod|Ctrl|Cmd)\+/g,"\u2318").replace(/\bAlt\+/g,"\u2325").replace(/\bShift\+/g,"\u21E7"):e.replace(/\bMod\b/g,"Ctrl")}var Q="/docs/img/";function v(e,t){return e.split(/(`[^`]+`)/g).map(s=>{if(s.length>1&&s.startsWith("`")&&s.endsWith("`"))return`<code>${S(s.slice(1,-1))}</code>`;let o=S(s);return o=o.replace(/\[\[([^\]]+)\]\]/g,(d,i)=>i.split(/\s+then\s+/).map(u=>`<span class="kbd">${x(u,t)}</span>`).join(" then ")),o=o.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g,(d,i,u)=>`<img src="${/^https?:/.test(u)?u:Q+u}" alt="${i}" loading="lazy">`),o=o.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(d,i,u)=>{let l=/^https?:/.test(u);return`<a href="${u}"${l?' target="_blank" rel="noopener"':""}>${i}</a>`}),o=o.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g,"$1<i>$2</i>"),o}).join("")}var J={new:"New in Junction",tip:"Tip",note:"Note",warn:"Careful",kicad:"Coming from KiCad"};function B(e,t=!1){let n=e.replace(/\r/g,"").split(`
+`),s=[],o=[],d=new Map,i=0,u=[],l=()=>{u.length&&(s.push(`<p>${v(u.join(" "),t)}</p>`),u.length=0)};for(;i<n.length;){let a=n[i];if(!a.trim()){l(),i++;continue}let r;if(r=/^```(\w*)/.exec(a)){l();let c=[];for(i++;i<n.length&&!n[i].startsWith("```");)c.push(n[i++]);i++,s.push(`<pre${r[1]?` data-lang="${S(r[1])}"`:""}><code>${S(c.join(`
+`))}</code></pre>`);continue}if(r=/^(#{2,4})\s+(.*)$/.exec(a)){l();let c=r[1].length,g=r[2].trim(),m=O(g),p=d.get(m)||0;d.set(m,p+1),p&&(m+="-"+(p+1)),o.push({level:c,text:g.replace(/[`*]/g,""),id:m}),s.push(`<h${c} id="${m}"><a class="anchor" href="#${m}" aria-hidden="true">#</a>${v(g,t)}</h${c}>`),i++;continue}if(/^>\s?/.test(a)){l();let c=[];for(;i<n.length&&/^>\s?/.test(n[i]);)c.push(n[i++].replace(/^>\s?/,""));let g="note",m=/^\[!(\w+)\]\s*/.exec(c[0]||"");m&&J[m[1]]&&(g=m[1],c[0]=c[0].slice(m[0].length));let p=B(c.join(`
+`),t).html;s.push(`<div class="doc-callout ${g}"><div class="doc-callout-t">${J[g]}</div>${p}</div>`);continue}if(/^\|.*\|\s*$/.test(a)&&i+1<n.length&&/^\|[\s:|-]+\|\s*$/.test(n[i+1])){l();let c=p=>p.trim().replace(/^\||\|$/g,"").split("|").map(f=>f.trim()),g=c(a);i+=2;let m=[];for(;i<n.length&&/^\|.*\|\s*$/.test(n[i]);)m.push(c(n[i++]));s.push(`<div class="doc-table"><table><thead><tr>${g.map(p=>`<th>${v(p,t)}</th>`).join("")}</tr></thead><tbody>${m.map(p=>`<tr>${p.map(f=>`<td>${v(f,t)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);continue}if(/^(\s*)([-*]|\d+\.)\s+/.test(a)){l();let c=g=>{let m=/^\s*\d+\./.test(n[i]),p=[];for(;i<n.length;){let b=n[i],C=/^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(b);if(!C){if(b.trim()&&/^\s+/.test(b)&&p.length&&!/^\s*([-*]|\d+\.)\s/.test(b)){p[p.length-1]+=" "+v(b.trim(),t),i++;continue}break}let y=C[1].length;if(y<g)break;if(y>g){p.length&&(p[p.length-1]+=c(y));continue}p.push(v(C[3],t)),i++}let f=m?"ol":"ul";return`<${f}>${p.map(b=>`<li>${b}</li>`).join("")}</${f}>`};s.push(c(/^(\s*)/.exec(a)[1].length));continue}if(/^!\[[^\]]*\]\([^)]+\)\s*$/.test(a)){l();let c=/^!\[([^\]]*)\]/.exec(a);s.push(`<figure>${v(a.trim(),t)}${c[1]?`<figcaption>${S(c[1])}</figcaption>`:""}</figure>`),i++;continue}u.push(a.trim()),i++}return l(),{html:s.join(`
+`),headings:o}}function $(e){let t=[{heading:"",id:"",text:""}],n=new Map,s=!1;for(let o of e.split(`
+`)){if(o.startsWith("```")){s=!s;continue}let d=!s&&/^(#{2,4})\s+(.*)$/.exec(o);if(d){let u=d[2].replace(/[`*]/g,"").trim(),l=O(d[2].trim()),a=n.get(l)||0;n.set(l,a+1),a&&(l+="-"+(a+1)),t.push({heading:u,id:l,text:""});continue}let i=o.replace(/!\[[^\]]*\]\([^)]*\)/g,"").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/\[\[([^\]]+)\]\]/g,"$1").replace(/^>\s?\[!\w+\]/,"").replace(/^[>|#\-*\d.\s]+/,"").replace(/[`*]/g,"").replace(/\|/g," ").replace(/\s+/g," ").trim();i&&(t[t.length-1].text+=(t[t.length-1].text?" ":"")+i)}return t.filter(o=>o.heading||o.text)}function k(e){return e.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g,"")}function Z(e){return k(e).split(/[^a-z0-9+#.]+/).filter(Boolean)}function I(e,t){let n=e.indexOf(t);for(;n>=0;){if(n===0||!/[a-z0-9]/.test(e[n-1]))return n;n=e.indexOf(t,n+1)}return-1}var M=class{constructor(t){this.data=t;this.pieces=[];for(let n of t.pages){let s=k([n.title,n.keywords.join(" "),n.summary].join(" "));for(let o of $(n.body))this.pieces.push({page:n,heading:o.heading,anchor:o.id,text:o.text,low:k(o.heading+" "+o.text),head:s});n.body.trim()||this.pieces.push({page:n,heading:"",anchor:"",text:n.summary,low:k(n.summary),head:s})}}search(t,n=20){let s=Z(t);if(!s.length)return[];let o=new Map,d=[];for(let a of this.pieces){let r=0,c=-1,g=!0,m=k(a.page.title),p=k(a.heading);for(let y of s){let P=0;I(m,y)>=0&&(P+=m.startsWith(y)?14:10),p&&I(p,y)>=0&&(P+=7),I(a.head,y)>=0&&(P+=4);let _=I(a.low,y);if(_>=0&&(P+=1+Math.min(3,a.low.split(y).length-1)*.5,(c<0||_<c)&&(c=_)),!P){g=!1;break}r+=P}if(!g)continue;k(a.page.title)===k(t.trim())&&(r+=20),a.heading||(r+=2);let f={page:a.page,heading:a.heading,anchor:a.anchor,snippet:ee(a,c),score:r};d.push(f);let b=a.page.slug,C=o.get(b);(!C||C.score<r)&&o.set(b,f)}let i=[...o.values()].sort((a,r)=>r.score-a.score),u=d.filter(a=>o.get(a.page.slug)!==a&&a.heading&&a.score>=o.get(a.page.slug).score*.8).sort((a,r)=>r.score-a.score),l=[];for(let a of i){l.push(a);for(let r of u)r.page===a.page&&l.length<n&&l.filter(c=>c.page===a.page).length<3&&l.push(r);if(l.length>=n)break}return l.slice(0,n)}};function ee(e,t){let n=e.text||e.page.summary;if(t<0)return n.slice(0,140);let s=Math.max(0,t-(e.heading?e.heading.length+1:0)),o=Math.max(0,s-50),d=n.slice(o,o+150);return(o>0?"\u2026":"")+d.replace(/^\S*\s/,o>0?"":"$&")+(o+150<n.length?"\u2026":"")}function L(e){return"/docs/"+e.page.slug+(e.anchor?"#"+e.anchor:"")}var z="kui.theme",te="kui.cad",ne="(prefers-color-scheme: dark)";function ae(){let e=!1;try{e=localStorage.getItem(te)==="1"}catch{}return e?"light":"system"}function se(){let e=null;try{e=localStorage.getItem(z)}catch{}return e==="light"||e==="dark"||e==="system"?e:ae()}function oe(){let e=document.documentElement.dataset.theme;return e==="light"||e==="dark"||e==="system"?e:se()}function re(){let e=oe();return e!=="system"?e:typeof matchMedia=="function"&&matchMedia(ne).matches?"dark":"light"}function ie(e){document.documentElement.dataset.theme=e}function ce(e){try{localStorage.setItem(z,e)}catch{}ie(e)}function G(){ce(re()==="dark"?"light":"dark")}var w=H,de=new M(w),K=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent),le="https://github.com/JunctionEDA/junction/edit/master/server/web/platform/docs/content/",W="junction.docs.track";function he(){try{let e=localStorage.getItem(W);return e==="new"||e==="kicad"?e:null}catch{return null}}function pe(e){try{localStorage.setItem(W,e)}catch{}A=e,j()}var A=he();{let e=new URLSearchParams(location.search).get("path");if(e==="kicad"||e==="new"){A=e;try{localStorage.setItem(W,e)}catch{}}}function ue(e){return w.pages}var F=e=>document.querySelector(e),h=e=>e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");function N(e){return decodeURIComponent(e.replace(/^\/docs\/?/,"").replace(/\/$/,""))}function V(e){return w.pages.find(t=>t.slug===e)}function T(e){return"/docs"+(e.slug?"/"+e.slug:"")}var U=e=>w.sections.find(t=>t.id===e)?.title||e,me='<span class="doc-badge new" title="A Junction feature KiCad does not have">New</span>',ge='<span class="doc-badge" title="Junction basics">Basics</span>';function we(){let e=(t,n,s)=>`<button type="button" class="doc-path${A===t?" on":""}" data-track="${t}"><b>${n}</b><span>${s}</span></button>`;return`<div class="doc-paths" role="group" aria-label="Choose your path">${e("new","I'm new to KiCad","Start from the beginning: what a schematic and a board are, drawing one, laying it out and making fabrication files, then everything Junction adds.")}${e("kicad","I already know KiCad","Skip the basics. See what Junction adds over KiCad: live collaboration, the web editor, AI, simulation and the new design tools.")}</div>`}function be(){let e=new Map;for(let n of w.pages)if(n.new){let s=e.get(n.section)||[];s.push(n),e.set(n.section,s)}let t="";for(let n of w.sections){let s=e.get(n.id);s&&(t+=`<h3 class="doc-group">${h(n.title)}</h3><div class="doc-cards">${s.map(q).join("")}</div>`)}return t}function q(e){return`<a class="doc-card" href="${T(e)}"><b>${h(e.title)}</b><span>${h(e.summary)}</span>${e.where?`<i>${h(e.where)}</i>`:""}</a>`}function ye(){return`<ol class="doc-steps">${w.pages.filter(t=>t.track==="basics").map(t=>`<li><a href="${T(t)}"><b>${h(t.title)}</b></a><span>${h(t.summary)}</span></li>`).join("")}</ol>`}function fe(e){return`<div class="doc-cards">${w.pages.filter(t=>t.section===e&&t.slug!=="").map(q).join("")}</div>`}function ke(){return w.sections.filter(e=>e.blurb).map(e=>{let t=w.pages.find(n=>n.section===e.id);return t?`<a class="doc-card" href="${T(t)}"><b>${h(e.title)}</b><span>${h(e.blurb||"")}</span></a>`:""}).join("")}function ve(){let e=t=>{let n=new Date(t+"T12:00:00Z");return isNaN(+n)?t:n.toLocaleDateString(void 0,{year:"numeric",month:"long",day:"numeric"})};return w.changelog.map(t=>`<h3 class="doc-group">${h(e(t.date))}${t.title?" \xB7 "+h(t.title):""}</h3><div class="doc-cards">${t.items.map(n=>n.doc?`<a class="doc-card" href="/docs/${h(n.doc)}"><b>${h(n.title)}</b><span>${h(n.summary)}</span></a>`:`<div class="doc-card"><b>${h(n.title)}</b><span>${h(n.summary)}</span></div>`).join("")}</div>`).join("")}function Ce(e){return e.replace(/<p>::changelog<\/p>/g,ve).replace(/<p>::path-choice<\/p>/g,we).replace(/<p>::whats-new<\/p>/g,be).replace(/<p>::learning-path<\/p>/g,ye).replace(/<p>::sections<\/p>/g,()=>`<div class="doc-cards">${ke()}</div>`).replace(/<p>::section-pages ([\w-]+)<\/p>/g,(t,n)=>fe(n))}function Pe(e){let t="";for(let n of w.sections){let s=w.pages.filter(d=>d.section===n.id);if(!s.length)continue;let o=s.map(d=>`<a href="${T(d)}" class="${d===e?"cur":""}"${d===e?' aria-current="page"':""}>${h(d.title)}${d.new?'<i class="dot" title="New in Junction"></i>':""}</a>`).join("");t+=`<details class="doc-nav-s" open><summary>${h(n.title)}</summary>${o}</details>`}return t}function Te(e){let t=e.filter(n=>n.level<=3);return t.length<2?"":`<div class="doc-toc-t">On this page</div>${t.map(n=>`<a href="#${n.id}" class="l${n.level}">${h(n.text)}</a>`).join("")}`}function Ae(e){let t=ue(A),n=t.indexOf(e);if(n<0)return"";let s=t[n-1],o=t[n+1];return`<nav class="doc-pn" aria-label="Previous and next">${s?`<a href="${T(s)}"><span>Previous</span><b>${h(s.title)}</b></a>`:"<span></span>"}${o?`<a class="nx" href="${T(o)}"><span>Next</span><b>${h(o.title)}</b></a>`:""}</nav>`}function j(){let e=N(location.pathname),t=V(e),n=F("#doc-main"),s=F("#doc-nav"),o=F("#doc-toc");if(s.innerHTML=Pe(t),!t){document.title="Not found \u2014 Junction Docs",n.innerHTML=`<article class="doc"><h1>No page here</h1><p>There is no page at <code>${h(location.pathname)}</code>. Try the search (${Y()}) or the <a href="/docs">docs home</a>.</p></article>`,o.innerHTML="";return}document.title=(t.slug?t.title+" \u2014 ":"")+"Junction Docs";let{html:d,headings:i}=B(t.body,K),u=t.slug?`<div class="doc-crumbs">${h(U(t.section))}${t.new?me:t.track==="basics"?ge:""}</div>`:"",l=t.where?`<p class="doc-where">In the app: <b>${h(t.where)}</b></p>`:"",a=(!t.slug&&!A,"");if(n.innerHTML=`<article class="doc">${u}<h1>${h(t.title)}</h1>${t.slug?`<p class="doc-lead">${h(t.summary)}</p>`:""}${l}${a}${Ce(d)}</article>${t.slug?Ae(t):""}
+    <footer class="doc-foot"><a href="${le}${t.slug||"index"}.md" target="_blank" rel="noopener">Edit this page on GitHub</a></footer>`,o.innerHTML=Te(i),n.querySelectorAll("article img").forEach(r=>{r.addEventListener("click",()=>window.open(r.src,"_blank"));let c=()=>{r.naturalWidth&&(r.style.width=Math.round(r.naturalWidth/2)+"px")};r.complete?c():r.addEventListener("load",c,{once:!0})}),location.hash){let r=document.getElementById(decodeURIComponent(location.hash.slice(1)));r&&r.scrollIntoView()}document.body.classList.remove("nav-open")}function Y(){return`<span class="kbd">${x("Ctrl+K",K)}</span>`}function E(e,t=!0){let n=new URL(e,location.href);if(n.origin!==location.origin||!n.pathname.startsWith("/docs")||n.pathname.startsWith("/docs/img/")){location.href=e;return}let s=n.pathname===location.pathname;t&&history.pushState(null,"",n.pathname+n.search+n.hash),s?n.hash?document.getElementById(decodeURIComponent(n.hash.slice(1)))?.scrollIntoView():window.scrollTo(0,0):(j(),n.hash||window.scrollTo(0,0))}var D=null;function R(e=""){if(D){D.querySelector("input").focus();return}let t=document.createElement("div");t.className="doc-scrim",t.innerHTML=`<div class="doc-pal" role="dialog" aria-label="Search the docs">
     <label class="doc-pal-in"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <input type="text" role="combobox" aria-expanded="true" aria-controls="doc-pal-list" placeholder="Search the docs\u2026" aria-label="Search the docs" autocomplete="off" spellcheck="false"><span class="kbd">Esc</span></label>
     <div class="doc-pal-list" id="doc-pal-list" role="listbox"></div>
-    <div class="doc-pal-foot"><span><span class="kbd">\u2191</span> <span class="kbd">\u2193</span> choose</span><span><span class="kbd">Enter</span> open</span><span class="sp"></span><span>In the editor, ${Y()} also runs commands</span></div></div>`,document.body.appendChild(t),D=t;let n=t.querySelector("input"),o=t.querySelector(".doc-pal-list"),s=[],c=0,i=()=>{t.remove(),D=null},u=()=>(T==="kicad"?["whats-new","collaboration/live-editing","ai/mcp","getting-started/command-search"]:["getting-started/first-project","basics/concepts","basics/schematic","basics/board-layout"]).map(U).filter(r=>!!r),l=()=>{let a=n.value.trim();a?s=de.search(a,30):s=u().map(d=>({page:d,heading:"",anchor:"",snippet:d.summary,score:0})),c=Math.min(c,Math.max(0,s.length-1)),o.innerHTML=(a?"":'<div class="doc-pal-h">Suggested</div>')+(s.length?s.map((r,d)=>`<a role="option" href="${L(r)}" class="${d===c?"cur":""}" aria-selected="${d===c}" data-i="${d}">
+    <div class="doc-pal-foot"><span><span class="kbd">\u2191</span> <span class="kbd">\u2193</span> choose</span><span><span class="kbd">Enter</span> open</span><span class="sp"></span><span>In the editor, ${Y()} also runs commands</span></div></div>`,document.body.appendChild(t),D=t;let n=t.querySelector("input"),s=t.querySelector(".doc-pal-list"),o=[],d=0,i=()=>{t.remove(),D=null},u=()=>(A==="kicad"?["whats-new","collaboration/live-editing","ai/mcp","getting-started/command-search"]:["getting-started/first-project","basics/concepts","basics/schematic","basics/board-layout"]).map(V).filter(r=>!!r),l=()=>{let a=n.value.trim();a?o=de.search(a,30):o=u().map(c=>({page:c,heading:"",anchor:"",snippet:c.summary,score:0})),d=Math.min(d,Math.max(0,o.length-1)),s.innerHTML=(a?"":'<div class="doc-pal-h">Suggested</div>')+(o.length?o.map((r,c)=>`<a role="option" href="${L(r)}" class="${c===d?"cur":""}" aria-selected="${c===d}" data-i="${c}">
         <span class="t">${h(r.page.title)}${r.heading?`<span class="h"> \u203A ${h(r.heading)}</span>`:""}${r.page.new?'<i class="dot"></i>':""}</span>
-        <span class="s">${Se(h(r.snippet),a)}</span><span class="sec">${h(V(r.page.section))}</span></a>`).join(""):`<p class="doc-pal-none">Nothing matches \u201C${h(a)}\u201D.</p>`),o.querySelector(".cur")?.scrollIntoView({block:"nearest"})};n.addEventListener("input",()=>{c=0,l()}),n.addEventListener("keydown",a=>{if(a.key==="Escape")a.preventDefault(),i();else if(a.key==="ArrowDown")a.preventDefault(),c=Math.min(s.length-1,c+1),l();else if(a.key==="ArrowUp")a.preventDefault(),c=Math.max(0,c-1),l();else if(a.key==="Enter"){a.preventDefault();let r=s[c];r&&(i(),j(L(r)))}}),o.addEventListener("pointermove",a=>{let r=a.target.closest("[data-i]");r&&Number(r.dataset.i)!==c&&(c=Number(r.dataset.i),o.querySelectorAll(".cur").forEach(d=>d.classList.remove("cur")),r.classList.add("cur"))}),o.addEventListener("click",a=>{let r=a.target.closest("a[href]");r&&!a.metaKey&&!a.ctrlKey&&(a.preventDefault(),i(),j(r.href))}),t.addEventListener("pointerdown",a=>{a.target===t&&i()}),n.value=e,l(),n.focus()}function Se(e,t){let n=t.toLowerCase().split(/\s+/).filter(o=>o.length>1).map(o=>o.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));return n.length?e.replace(new RegExp(`\\b(${n.join("|")})`,"gi"),"<mark>$1</mark>"):e}document.addEventListener("click",e=>{let t=e.target,n=t.closest("[data-track]");if(n){e.preventDefault();let s=n.dataset.track;pe(s),N(location.pathname)||j(s==="kicad"?"/docs/whats-new":"/docs/getting-started/first-project");return}if(t.closest("#doc-search")){e.preventDefault(),E();return}if(t.closest("#doc-theme")){G();return}if(t.closest("#doc-menu")){document.body.classList.toggle("nav-open");return}let o=t.closest("a[href]");o&&!o.target&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&o.origin===location.origin&&o.pathname.startsWith("/docs")&&!o.pathname.startsWith("/docs/img/")&&(e.preventDefault(),j(o.href))});document.addEventListener("keydown",e=>{let t=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"||!t&&e.key==="/"&&!D)&&(e.preventDefault(),E())});window.addEventListener("popstate",()=>F());R("#doc-search .kh").innerHTML=x("Ctrl+K",K);{let e=new URLSearchParams(location.search).get("q");F(),e&&E(e)}})();
+        <span class="s">${Se(h(r.snippet),a)}</span><span class="sec">${h(U(r.page.section))}</span></a>`).join(""):`<p class="doc-pal-none">Nothing matches \u201C${h(a)}\u201D.</p>`),s.querySelector(".cur")?.scrollIntoView({block:"nearest"})};n.addEventListener("input",()=>{d=0,l()}),n.addEventListener("keydown",a=>{if(a.key==="Escape")a.preventDefault(),i();else if(a.key==="ArrowDown")a.preventDefault(),d=Math.min(o.length-1,d+1),l();else if(a.key==="ArrowUp")a.preventDefault(),d=Math.max(0,d-1),l();else if(a.key==="Enter"){a.preventDefault();let r=o[d];r&&(i(),E(L(r)))}}),s.addEventListener("pointermove",a=>{let r=a.target.closest("[data-i]");r&&Number(r.dataset.i)!==d&&(d=Number(r.dataset.i),s.querySelectorAll(".cur").forEach(c=>c.classList.remove("cur")),r.classList.add("cur"))}),s.addEventListener("click",a=>{let r=a.target.closest("a[href]");r&&!a.metaKey&&!a.ctrlKey&&(a.preventDefault(),i(),E(r.href))}),t.addEventListener("pointerdown",a=>{a.target===t&&i()}),n.value=e,l(),n.focus()}function Se(e,t){let n=t.toLowerCase().split(/\s+/).filter(s=>s.length>1).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));return n.length?e.replace(new RegExp(`\\b(${n.join("|")})`,"gi"),"<mark>$1</mark>"):e}document.addEventListener("click",e=>{let t=e.target,n=t.closest("[data-track]");if(n){e.preventDefault();let o=n.dataset.track;pe(o),N(location.pathname)||E(o==="kicad"?"/docs/whats-new":"/docs/getting-started/first-project");return}if(t.closest("#doc-search")){e.preventDefault(),R();return}if(t.closest("#doc-theme")){G();return}if(t.closest("#doc-menu")){document.body.classList.toggle("nav-open");return}let s=t.closest("a[href]");s&&!s.target&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&s.origin===location.origin&&s.pathname.startsWith("/docs")&&!s.pathname.startsWith("/docs/img/")&&(e.preventDefault(),E(s.href))});document.addEventListener("keydown",e=>{let t=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"||!t&&e.key==="/"&&!D)&&(e.preventDefault(),R())});window.addEventListener("popstate",()=>j());F("#doc-search .kh").innerHTML=x("Ctrl+K",K);{let e=new URLSearchParams(location.search).get("q");j(),e&&R(e)}})();

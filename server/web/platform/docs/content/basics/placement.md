@@ -15,6 +15,8 @@ Good placement is most of a good board. Route nothing until the placement looks 
 - Select several and right-click for **Align/Distribute**.
 - **Place → Auto-Place Footprints** places selected or off-board footprints roughly.
 
+![Two parts selected and the right-click menu](pcb-placement.webp)
+
 ## An order that works
 
 1. **Connectors and fixed parts first**: USB, headers, buttons and mounting holes go where the enclosure needs them, on the edge, facing out.

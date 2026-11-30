@@ -13,6 +13,8 @@ Every change to a project is kept. Open the **History** pane (or **File → Hist
 
 The timeline shows the document's past. Drag along it to see the design as it was at any moment, or press **Play the history** to watch it being built. The editor turns view-only while you look at the past; pick **Current version** to come back.
 
+![The History pane](collab-history.webp)
+
 ## Versions
 
 - **Save version...** keeps the current state for good, under a name ("Sent to fab rev A"). Named versions keep their author and date; you can rename or delete them.

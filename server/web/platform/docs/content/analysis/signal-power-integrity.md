@@ -11,6 +11,8 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 
 **Inspect → Signal Integrity...** checks fast and RF nets for the things that ruin them:
 
+![Inspect → Signal Integrity: return paths and stubs](an-signal-integrity.webp)
+
 - **Reference plane:** how much of each track runs over solid ground on the next layer, and where it crosses a gap or a split. Tracks over a gap are drawn on the board. A gap counts against the signal's edge: a short gap under a slow signal such as USB 2.0 is left out or is a warning, and only a long one is an error. The pad entry inside the part a net connects to is not checked, since the pour is cut back round pads there by design. [Waveforms, eyes and DDR timing](/docs/analysis/signal-waveforms) simulate the signal itself.
 - **Return vias:** when a signal changes layers, is there a ground via close by for its return current?
 - **Via stubs:** the unused barrel of a through via on a fast signal, with its length and the frequency it starts to hurt. Mark a via for **backdrill** and the drill files include the backdrill job.
@@ -19,6 +21,8 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 ## Power integrity
 
 **Inspect → Power Integrity...**
+
+![Inspect → Power Integrity: DC drop with its map](an-power-integrity.webp)
 
 - **DC drop:** set the load currents on a rail and its source. Junction solves the voltage across every pour and track and shows the drop as a colour map, with the worst voltage at each load and where the current density is too high.
 - **AC:** the impedance of the power distribution network over frequency, from your decoupling capacitors, planes and vias, against a target impedance.

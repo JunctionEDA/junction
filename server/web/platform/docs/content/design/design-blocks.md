@@ -9,6 +9,8 @@ keywords: [design blocks, reuse, snippet, multi-channel, repeat layout, channels
 
 The **Design Blocks** pane (View → Panels) holds reusable pieces of schematic and layout: a USB-C input, a buck converter, an LED driver. Drag one into a sheet to place it; on the board, **Apply Design Block Layout** places its footprints and tracks as they were laid out.
 
+![The Design Blocks pane](design-blocks.webp)
+
 ## Multi-channel layouts
 
 For designs with identical channels (eight amplifiers, sixteen LED drivers), lay out one channel and repeat it:

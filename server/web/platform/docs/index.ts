@@ -142,7 +142,12 @@ function draw(): void {
     <footer class="doc-foot"><a href="${EDIT_BASE}${p.slug || "index"}.md" target="_blank" rel="noopener">Edit this page on GitHub</a></footer>`;
   side.innerHTML = toc(headings);
   // a picture opens full size
-  main.querySelectorAll<HTMLImageElement>("article img").forEach((img) => { img.addEventListener("click", () => window.open(img.src, "_blank")); });
+  main.querySelectorAll<HTMLImageElement>("article img").forEach((img) => {
+    img.addEventListener("click", () => window.open(img.src, "_blank"));
+    // the pictures are taken at twice the screen's pixels: show them at their real size, never wider than the page
+    const size = (): void => { if (img.naturalWidth) img.style.width = Math.round(img.naturalWidth / 2) + "px"; };
+    if (img.complete) size(); else img.addEventListener("load", size, { once: true });
+  });
   if (location.hash) { const el = document.getElementById(decodeURIComponent(location.hash.slice(1))); if (el) el.scrollIntoView(); }
   document.body.classList.remove("nav-open");
 }

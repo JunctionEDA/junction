@@ -9,6 +9,8 @@ keywords: [constraint manager, constraints, rules, net class, differential pair,
 ---
 **Inspect → Constraint Manager...** shows the board's rules as tables, like Cadence Allegro's Constraint Manager, so you set them in one place instead of writing custom rules by hand.
 
+![Inspect → Constraint Manager](design-constraint-manager.webp)
+
 ## What you can set
 
 | Sheet | Rules |

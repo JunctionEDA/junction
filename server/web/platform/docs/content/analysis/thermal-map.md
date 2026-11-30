@@ -9,6 +9,8 @@ keywords: [thermal, temperature, heat, hot spot, power dissipation, ldo, regulat
 ---
 **Inspect → Thermal Map...** shows how hot the board gets.
 
+![Inspect → Thermal Map](an-thermal-map.webp)
+
 ## Where the heat comes from
 
 - Each part's power: set it in the dialog, or in the part's `Power` or `Pd` field.

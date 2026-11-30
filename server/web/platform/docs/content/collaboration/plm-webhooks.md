@@ -18,6 +18,8 @@ A PLM webhook sends each [release](/docs/collaboration/releases) to another syst
 4. Optional: name a [project secret](/docs/design/database-libraries#project-secrets) to sign the posts.
 5. Click **Add Webhook**, then **Send Test** to post a `ping` event.
 
+![File → PLM Webhooks](collab-plm-webhooks.webp)
+
 The list shows each webhook's last answer. **Turn Off** pauses one without deleting it.
 
 ## What is posted

@@ -14,6 +14,8 @@ Junction can hand the circuit you simulate to MATLAB Simulink, so you can run it
 
 In the simulator, choose **File > Export to Simulink (.m)...**. Give the model a name, list the nets you want out of the circuit (the open tab's voltage signals are filled in), and name any sources that Simulink should drive. Junction downloads `<model>.m`.
 
+![Simulator → File → Export to Simulink (.m)](an-sim-file-menu.webp)
+
 Run the script in MATLAB with Simscape installed. It makes a new model with one subsystem, **Circuit**:
 
 - resistors, capacitors, inductors and independent sources become Simscape foundation blocks, joined net by net,

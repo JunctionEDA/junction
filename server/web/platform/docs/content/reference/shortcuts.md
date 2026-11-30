@@ -7,6 +7,8 @@ keywords: [hotkeys, shortcuts, keyboard, keys, keymap, bindings]
 ---
 Junction uses KiCad's own hotkeys. **Help → List Hotkeys** shows every one for the editor you are in, and **Preferences → Hotkeys** changes them (kept per browser). On a Mac, Ctrl is ⌘.
 
+![Help → List Hotkeys](ref-hotkeys.webp)
+
 ## Everywhere
 
 | Key | Does |

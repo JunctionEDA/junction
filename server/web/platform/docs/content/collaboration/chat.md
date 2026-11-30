@@ -9,6 +9,8 @@ keywords: [chat, messages, talk, discuss, link to part, cursor chat, unread]
 ---
 Press **Chat** in the top bar to open the project's conversation; a badge shows unread messages and a small note pops up for new ones while the pane is closed.
 
+![The project chat](collab-chat.webp)
+
 ## Link to the design
 
 Press the pin button before you send: the message carries a link to what you have selected (parts, a net, a pin or pad) or to the place you are looking at. Clicking the link opens that document, selects the same items and zooms there.

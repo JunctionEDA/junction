@@ -22,6 +22,8 @@ Junction's MCP server is at `https://junctioneda.com/mcp`. The [Connect page](ht
 | VS Code (Copilot) | Add `{ "servers": { "junction": { "type": "http", "url": "https://junctioneda.com/mcp" } } }` |
 | Anything else | A remote MCP server (Streamable HTTP) at that address. Sign-in is standard OAuth |
 
+![junctioneda.com/connect](ai-connect.webp)
+
 When you connect, Junction asks whether the app may only read, or also **make changes**. You can disconnect an app at any time on the Connect page.
 
 ## Access keys

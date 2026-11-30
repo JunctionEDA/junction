@@ -15,6 +15,8 @@ A **zone** is an area filled with copper connected to one net. Most boards have 
 3. Draw the shape around the whole board and double-click to close it. It can be larger than the board; it is cut to the outline.
 4. Press [[B]] to fill all zones.
 
+![The zone dialog: layer, net and fill settings](pcb-zone-dialog.webp)
+
 The fill flows around other nets' copper with the clearance from the rules, and joins `GND` pads with small spokes (**thermal relief**) so they can still be soldered.
 
 ## Keep it whole

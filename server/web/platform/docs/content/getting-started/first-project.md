@@ -9,6 +9,8 @@ keywords: [sign in, new project, upload, blank, github, start, account, tutorial
 
 Go to [junctioneda.com](https://junctioneda.com) and press **Sign in**. You sign in with your GitHub account; Junction only reads your name, picture and email from it. Repository access is a separate, optional step (see [GitHub sync](/docs/collaboration/github-sync)).
 
+![The projects page](gs-projects.webp)
+
 You can look at public projects and shared links without an account. Editing needs one.
 
 > [!tip]
@@ -17,6 +19,8 @@ You can look at public projects and shared links without an account. Editing nee
 ## Make a project
 
 On the projects page press **New Project**. You get three ways to start:
+
+![New Project: upload, import or start blank](gs-new-project.webp)
 
 | Choice | What it does |
 |---|---|
@@ -34,9 +38,13 @@ A project opens on its **Home** tab, which lists its documents. Each PCB is one 
 
 **Help → Tutorial: Make an LED Board...** makes a fresh project and walks you through a whole board in ten steps: place a resistor, an LED and a connector, wire them, choose footprints, bring them onto the board, draw the outline, place, route, check and make fabrication files. A small panel in the corner watches what you do in the real editor and ticks each step off when it is done.
 
+![Help → Tutorial: Make an LED Board](gs-tutorial-menu.webp)
+
 ## Invite someone
 
 Press **Share** in the top bar (or **File → Add Collaborators**). Invite people by email or GitHub username as viewers, commenters or editors, or make a link. When they open the project you will see their cursor. More in [Sharing and roles](/docs/collaboration/sharing).
+
+![The Share dialog](gs-share.webp)
 
 ## Where next
 

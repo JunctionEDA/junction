@@ -26,6 +26,8 @@ A database library keeps the company's approved parts in a database: each row is
 4. Put the password in **Project Secrets...** and write it as `${secret:NAME}` in the connection string.
 5. Click **Test Connection**. It connects and reads a few rows of each library.
 
+![File → Database Libraries](design-database-libraries.webp)
+
 ```json
 "source": {
   "type": "odbc",

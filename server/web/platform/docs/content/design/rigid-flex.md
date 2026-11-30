@@ -9,6 +9,8 @@ keywords: [rigid flex, flex, flexible, polyimide, coverlay, bend, stiffener, sta
 ---
 KiCad has one stackup per board. Junction lets parts of the board have their own.
 
+![Place → Rigid-Flex → Rigid-Flex Setup](design-rigid-flex.webp)
+
 1. **Place → Rigid-Flex → Rigid-Flex Setup...**: define the flex stackups (copper layers, polyimide core, coverlay, adhesive).
 2. **Draw Flex Region**: draw the area that is flex, and pick its stackup. Layers it does not have are kept free of copper.
 3. **Draw Bend Area**: where the flex bends, with radius, angle and which side is inside. DRC checks the bend radius against the stackup and keeps vias, pads and corners out of bends.

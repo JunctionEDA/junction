@@ -9,6 +9,8 @@ keywords: [dfm, dfa, manufacturing, assembly, fab presets, jlcpcb, pcbway, osh p
 ---
 **Inspect → Manufacturing Checks...** does two things.
 
+![Inspect → Manufacturing Checks](an-manufacturing-checks.webp)
+
 ## Factory presets
 
 Pick your factory (JLCPCB 2 or 4 layer, PCBWay, OSH Park) and Junction sets the board's minimums to what it can make: track and space, drill, annular ring, via size, hole to hole, copper to edge. They are written to the project and a managed block of custom rules, so the regular [DRC](/docs/basics/drc) and desktop KiCad check against them.

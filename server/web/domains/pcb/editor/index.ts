@@ -53,7 +53,7 @@ import "./panels/index";
 import { activeModule, commitChanges, commitObservers, deleteSelected, deleteSelection, moduleTool, moveOp, publishUndo, redoLast, redoStack, rotateSelected, runModuleHotkey, selectAll, setTool, toolCtx, undoLast, undoStack, unlockedForEdit } from "./tools";
 import { api, closePopover, toast } from "./util";
 import { saveTextDocument } from "./projectfile";
-import { applyView, cmtPanel, dragG, fitView, isSch, pxPerMm, requestRender, requestRepaint, stage, world, worldMm, zoomBy } from "./view";
+import { applyView, cmtPanel, dragG, fitBox, fitView, isSch, pxPerMm, requestRender, requestRepaint, stage, world, worldMm, zoomBy } from "./view";
 import type { ItemSummary, SheetEntry } from "./types";
 /** The schematic module's drag in flight (sch-tools S.drag), as far as the app reads it. */
 type SchDrag = { moved?: boolean; last: number[]; kind?: string };
@@ -1430,4 +1430,4 @@ async function saveCustomRules(path: string, text: string): Promise<boolean> {
   } catch (e) { console.warn(e); return false; }
 }
 
-E.api = { importLibraryFiles, saveCustomRules, HANDLERS, applyChanges, applyView, clearSelection, commitChanges, dispatchAction, drawSelection, enterSheet, fitView, hitOpts, nearestFootprint, openDoc, redoLast, renderProps, requestRender, setTool, snapMm, startMove, state, store, toolCtx, undoLast, worldMm };
+E.api = { importLibraryFiles, saveCustomRules, HANDLERS, applyChanges, applyView, clearSelection, commitChanges, dispatchAction, drawSelection, enterSheet, fitView, fitBox, hitOpts, nearestFootprint, openDoc, redoLast, renderProps, requestRender, setTool, snapMm, startMove, state, store, toolCtx, undoLast, worldMm };
