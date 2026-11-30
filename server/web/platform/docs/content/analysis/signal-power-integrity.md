@@ -1,0 +1,27 @@
+---
+title: Signal and power integrity
+summary: Check return paths, via stubs and backdrill on fast signals, and the DC voltage drop and AC impedance of your power rails.
+section: analysis
+order: 2
+new: true
+where: Inspect → Signal Integrity..., Inspect → Power Integrity...
+keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, current density, return path, reference plane, via stub, backdrill, pdn, impedance, decoupling, rf fence]
+---
+## Signal integrity
+
+**Inspect → Signal Integrity...** checks fast and RF nets for the things that ruin them:
+
+- **Reference plane:** how much of each track runs over solid ground on the next layer, and where it crosses a gap or a split. Tracks over a gap are drawn on the board.
+- **Return vias:** when a signal changes layers, is there a ground via close by for its return current?
+- **Via stubs:** the unused barrel of a through via on a fast signal, with its length and the frequency it starts to hurt. Mark a via for **backdrill** and the drill files include the backdrill job.
+- **RF feeds:** a ground via fence on both sides of the feed (within 2.5 mm), with the antenna's own pads and keep-outs left out of the check.
+
+## Power integrity
+
+**Inspect → Power Integrity...**
+
+- **DC drop:** set the load currents on a rail and its source. Junction solves the voltage across every pour and track and shows the drop as a colour map, with the worst voltage at each load and where the current density is too high.
+- **AC:** the impedance of the power distribution network over frequency, from your decoupling capacitors, planes and vias, against a target impedance.
+
+> [!tip]
+> The DC drop and the [thermal map](/docs/analysis/thermal-map) are solved together: hot copper has more resistance.

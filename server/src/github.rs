@@ -3014,7 +3014,7 @@ mod tests {
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "balanced css");
         assert!(!t.contains(".btn {"), "tokens only, no component rules");
         for page in [include_str!("../static/github.html"), include_str!("../static/app.html"), include_str!("../static/landing.html"),
-                     include_str!("../static/styleguide.html")] {
+                     include_str!("../static/styleguide.html"), include_str!("../static/docs.html")] {
             assert!(!page.contains("--bench: #"), "no page carries a palette of its own");
         }
     }

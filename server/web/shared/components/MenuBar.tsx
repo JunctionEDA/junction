@@ -26,6 +26,8 @@ import { ComboArrow, KIcon, MenuArrow, MenuCheck } from "./Icon";
 import { ICON_URL } from "../brand";
 import { CAD_SETTING_LABEL, CAD_SETTING_NOTE, setCadEnabled } from "../cad";
 import { behindTab, frontTabs, subscribeFront } from "../../domains/pcb/editor/pane-tabs";
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
+import { IS_MAC } from "../keys";
 
 // ---------------------------------------------------------------- the menu tree
 interface ItemNode { kind: "item"; id: string; label?: string }
@@ -366,6 +368,41 @@ export function MenuBar() {
   }
 
   const run = useCallback((node: ItemNode, el: Element) => { close(); runUiAction(cRef.current.a, node.id, el); }, [close]);
+  // ---- Ctrl/Cmd+K: the command search (CommandPalette.tsx).  In an editor its commands are these menus' entries.
+  const [palette, setPalette] = useState(false);
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "k" || ev.defaultPrevented) return;
+      if (view === "cad") return;   // a part studio or assembly has a tool search of its own on the same keys
+      ev.preventDefault(); ev.stopPropagation();
+      close(); setPalette((p) => !p);
+    };
+    const onOpen = () => { close(); setPalette(true); };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("junction:palette", onOpen);
+    return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("junction:palette", onOpen); };
+  }, [view, close]);
+  useEffect(() => { if (palette) { setSelCount(window.CollabApp && window.CollabApp.selectionCount ? window.CollabApp.selectionCount() : 0); setAct(window.CollabApp && window.CollabApp.actionState ? window.CollabApp.actionState() : null); } }, [palette]);
+  const commands = useMemo<PaletteCommand[]>(() => {
+    if (!palette || !inEditor) return [];
+    const out: PaletteCommand[] = [], seen = new Set<string>();
+    menus.forEach((m, mi) => {
+      const cc = ctxFor(mi);
+      const walk = (nodes: MenuNode[], path: string) => {
+        for (const n of nodes) {
+          if (n.kind === "sub") { walk(n.nodes, path + " › " + n.title); continue; }
+          if (n.kind !== "item" || seen.has(n.id) || n.id === "commandSearch") continue;
+          seen.add(n.id);
+          const why = unavailable(cc.a, n.id) || disabledWhy(cc, n.id);
+          const id = n.id;
+          out.push({ id, label: n.label || labelFor(cc.a, id), path, key: keyFor(cc.a, id), icon: iconFor(cc.a, id), why, run: (el) => runUiAction(cRef.current.a, id, el) });
+        }
+      };
+      walk(m.nodes, m.title);
+    });
+    return out;
+  }, [palette, inEditor, menus, selCount, act]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const onHover = useCallback((depth: number, idx: number) => {
     const s = stRef.current; if (!s) return;
     const hk = `${s.menu}:${depth}:${idx}`; if (hoverRef.current === hk) return; hoverRef.current = hk;   // once per row entered, however much the pointer moves inside it
@@ -491,6 +528,12 @@ export function MenuBar() {
         </>
       ) : null}
       <div className="spacer flex-1" />
+      <button type="button" id="paletteBtn" className="mr-2 flex-none inline-flex items-center gap-1.5 h-5 pl-1.5 pr-1 rounded-sm border border-line bg-panel text-ink-3 text-xs cursor-pointer hover:border-line-2 hover:text-ink max-[700px]:hidden"
+        title={inEditor ? "Search commands and docs" : "Search the docs"} onClick={() => { close(); setPalette(true); }}>
+        <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m16 16 4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        <span>Search</span><span className="kbd">{IS_MAC ? "⌘K" : "Ctrl+K"}</span>
+      </button>
+      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
       {inEditor && project ? <AttentionPills /> : null}
       {inEditor && project ? <ChatButton /> : null}
       {inProject ? (

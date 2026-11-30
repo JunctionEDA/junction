@@ -203,6 +203,8 @@ export const HANDLERS: Record<string, ActionHandler> = {
   // share dialog, Join Shared Project the home's join box, Vendor Parts the parts window (web/domains/pcb/parts)
   collabStartSession: (a) => runAction("share", a), collabJoinSession: () => runAction("joinLink"), collabGithub: (a) => runAction("github", a),
   ledTutorial: () => { void startLedTutorial(); },
+  // Help > Search Commands and Docs...: the Ctrl/Cmd+K palette (shared/components/CommandPalette.tsx, opened by MenuBar)
+  commandSearch: () => { window.dispatchEvent(new Event("junction:palette")); },
   // View > Show Part Lifecycle Warnings: the badges on symbols whose vendor part is obsolete, NRND or short of stock (part-marks.ts)
   togglePartMarks: () => { const on = !partMarksOn(); setPartMarks(on); setToggle("togglePartMarks", on); },
   collabVendorParts: () => { if (!runModuleAction("vendorParts")) toast("Vendor parts are not loaded yet"); }, collabLeaveSession: () => navigate("/"), close: () => navigate("/"),

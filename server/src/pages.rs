@@ -211,6 +211,35 @@ pub async fn styleguide_page() -> Response {
     let page = PAGE.get_or_init(|| include_str!("../static/styleguide.html").replace("{{THEME}}", THEME_CSS).replace("{{MARK}}", MARK));
     ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
 }
+/// `/docs` and every page under it: the documentation site (static/docs.html, drawn by web/platform/docs from
+/// the Markdown pages in web/platform/docs/content, gathered by scripts/build-docs.mjs).
+pub async fn docs_page() -> Response {
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in include_str!("../static/dist/docs.js").bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        include_str!("../static/docs.html")
+            .replace("{{THEME}}", THEME_CSS)
+            .replace("{{MARK}}", MARK)
+            .replace("/static/dist/docs.js\"", &format!("/static/dist/docs.js?v={h:x}\""))
+    });
+    ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
+}
+pub async fn docs_js() -> Response { js_response(include_str!("../static/dist/docs.js")) }
+/// The pages as data, for the editor's command search (shared/components/CommandPalette.tsx).
+pub async fn docs_pages_json() -> Response {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../web/platform/docs/generated/pages.json")).into_response()
+}
+/// A picture a documentation page shows (web/platform/docs/content/img).
+pub async fn docs_image(Path(name): Path<String>) -> Response {
+    match crate::docs_assets::image(&name) {
+        Some((bytes, kind)) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=3600")], bytes).into_response(),
+        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
+}
 pub async fn styleguide_js() -> Response { js_response(include_str!("../static/dist/styleguide.js")) }
 pub async fn sch_tools_js() -> Response { js_response(include_str!("../static/sch-tools.js")) }
 pub async fn pcb_tools_js() -> Response { js_response(include_str!("../static/pcb-tools.js")) }

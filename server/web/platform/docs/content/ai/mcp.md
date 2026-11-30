@@ -1,0 +1,56 @@
+---
+title: The MCP connector
+summary: Connect Claude, ChatGPT, Gemini, Cursor, Copilot or any MCP client to Junction, and what each tool does.
+section: ai
+order: 2
+new: true
+where: junctioneda.com/connect
+keywords: [mcp, model context protocol, connector, claude code, claude desktop, codex, chatgpt, gemini cli, cursor, vscode, copilot, oauth, api key, access key, tools]
+---
+Junction's MCP server is at `https://junctioneda.com/mcp`. The [Connect page](https://junctioneda.com/connect) has the exact steps for each app and lists the apps you have connected.
+
+## Connect
+
+| App | How |
+|---|---|
+| Claude (web or desktop) | **Settings → Connectors → Add custom connector**, name it Junction, paste the address, **Connect** and sign in |
+| Claude Code | `claude mcp add --transport http junction https://junctioneda.com/mcp` |
+| ChatGPT | **Settings → Apps and connectors**, turn on **Developer mode**, **Create**, paste the address |
+| Codex CLI | `codex mcp add junction --url https://junctioneda.com/mcp` |
+| Gemini CLI | `gemini mcp add --transport http junction https://junctioneda.com/mcp` |
+| Cursor | Add `{ "mcpServers": { "junction": { "url": "https://junctioneda.com/mcp" } } }` to its MCP settings |
+| VS Code (Copilot) | Add `{ "servers": { "junction": { "type": "http", "url": "https://junctioneda.com/mcp" } } }` |
+| Anything else | A remote MCP server (Streamable HTTP) at that address. Sign-in is standard OAuth |
+
+When you connect, Junction asks whether the app may only read, or also **make changes**. You can disconnect an app at any time on the Connect page.
+
+## Access keys
+
+For a service that cannot open a sign-in page (a model API's remote MCP tool, an automation, a CI job), make an **access key** on the Connect page and send it as `Authorization: Bearer <key>`. It is shown once. Keep it out of chats and repositories.
+
+## The tools
+
+| Tool | Does |
+|---|---|
+| `list_projects`, `get_project`, `create_project` | Find and make projects |
+| `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |
+| `render_view` | A picture of a sheet or the board, scoped to an area, parts, nets or what a person is looking at |
+| `highlight`, `get_selection` | Point at things on your canvas; read what you selected |
+| `apply_changes`, `undo_changes`, `redo_changes`, `list_changes` | Edit (with `dry_run`, and `propose` to ask first) |
+| `list_proposals`, `propose_fixes` | Proposals you accept or reject |
+| `run_checks` | ERC, DRC (KiCad's engine), manufacturing (DFA) checks |
+| `check_layout`, `review_design` | Schematic layout check and a full design review |
+| `check_signal_integrity`, `simulate_power` | Signal integrity; DC drop, AC PDN and thermal |
+| `simulate`, `simulate_em` | SPICE (with Monte Carlo and smoke) and openEMS |
+| `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |
+| `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |
+| `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
+| `footprint_wizard`, `design_blocks` | Generate footprints; reuse blocks |
+| `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
+| `list_comments`, `add_comment`, `resolve_comment` | Review threads |
+| `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |
+| `get_design_guide` | Junction's design rules and the Python API reference |
+| `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |
+
+> [!note]
+> Every feature Junction adds is also added to the MCP tools, so an AI can use everything you can.

@@ -3,6 +3,7 @@ mod admin;
 mod ai;
 mod datasheet;
 mod demo;
+mod docs_assets;
 mod downloads;
 mod kicadlib;
 mod modelgen;
@@ -334,6 +335,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/ui.css", get(pages::ui_css))
         .route("/static/theme.css", get(pages::theme_css))
         .route("/styleguide", get(pages::styleguide_page))
+        .route("/docs", get(pages::docs_page))
+        .route("/docs/", get(pages::docs_page))
+        .route("/docs/pages.json", get(pages::docs_pages_json))
+        .route("/docs/img/{name}", get(pages::docs_image))
+        .route("/docs/{*page}", get(pages::docs_page))
+        .route("/static/dist/docs.js", get(pages::docs_js))
         .route("/static/dist/styleguide.js", get(pages::styleguide_js))
         .route("/welcome", get(pages::landing_page))
         .route("/download", get(downloads::releases))
