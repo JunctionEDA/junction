@@ -4,6 +4,15 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## Unreleased
+
+### Online
+- Plugin dialogs in the web editor draw their main button (Run, OK, and the
+  like) in the editor's own primary style in both light and dark themes. In
+  the dark theme it was a light grey block with white text, so the label was
+  nearly invisible. A disabled main button now looks like any other disabled
+  button.
+
 ## 2.2.3 (2026-11-29)
 
 ### Desktop

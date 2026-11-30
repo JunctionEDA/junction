@@ -161892,7 +161892,7 @@ var init_tables = __esm({
       { id: "pan", tool: "pan", name: "Pan the view", key: "", glyph: "<path d='M8 13V6a1.5 1.5 0 013 0v5M11 11V4a1.5 1.5 0 013 0v7M14 11V6a1.5 1.5 0 013 0v8a5 5 0 01-10 0v-2a1.5 1.5 0 013 0'/>" }
     ];
     COLLAB_FILE = ["collabStartSession", "collabJoinSession", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabCompare", "collabGithub", "collabVendorParts", "collabLeaveSession"];
-    HELP_MENU = ["help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "-", "about"];
+    HELP_MENU = ["junctionDocs", "commandSearch", "-", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "-", "about"];
     LANG_MENU = ["Set Language", ["languageEnglish"]];
     PLUGINS_MENU = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
     MENUS = {
@@ -162534,6 +162534,7 @@ var init_tables = __esm({
     };
     for (const id of INNER_LAYER_ACTIONS) EDITOR_ONLY[id] = "pcb";
     LINKS = {
+      junctionDocs: "/docs",
       downloadDesktop: "https://github.com/JunctionEDA/junction/releases",
       sourceCode: "https://github.com/JunctionEDA/junction",
       help: "https://docs.kicad.org/",
@@ -195383,6 +195384,10 @@ var init_actions = __esm({
       collabGithub: (a) => runAction("github", a),
       ledTutorial: () => {
         void startLedTutorial();
+      },
+      // Help > Search Commands and Docs...: the Ctrl/Cmd+K palette (shared/components/CommandPalette.tsx, opened by MenuBar)
+      commandSearch: () => {
+        window.dispatchEvent(new Event("junction:palette"));
       },
       // View > Show Part Lifecycle Warnings: the badges on symbols whose vendor part is obsolete, NRND or short of stock (part-marks.ts)
       togglePartMarks: () => {

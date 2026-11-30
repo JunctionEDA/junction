@@ -416,7 +416,7 @@ const runs = new Map<string, Run>();
 let frameHost: HTMLElement | null = null;
 const keyOf = (p: InstalledPlugin) => `${p.updatedAt || ""}|${p.granted.join(",")}`;
 
-const THEME_VARS = ["--bench", "--paper", "--panel", "--panel-2", "--line", "--line-2", "--ink", "--ink-2", "--ink-3", "--blue", "--copper", "--copper-2", "--teal", "--wire", "--warn", "--err", "--font", "--mono"];
+const THEME_VARS = ["--bench", "--paper", "--panel", "--panel-2", "--line", "--line-2", "--ink", "--ink-2", "--ink-3", "--blue", "--accent", "--accent-2", "--on-accent", "--copper", "--copper-2", "--teal", "--wire", "--warn", "--err", "--font", "--mono"];
 function themeNow() {
   const cs = getComputedStyle(document.documentElement); const vars: Record<string, string> = {};
   for (const v of THEME_VARS) { const val = cs.getPropertyValue(v).trim(); if (val) vars[v] = val; }
