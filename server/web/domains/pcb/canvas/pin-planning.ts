@@ -189,8 +189,8 @@ export function symbolFromPinout(all: PinoutPin[], o: SymbolOptions): { text: st
   parts.push(`(symbol ${q(nm)} (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)`);
   const lay = units.map((u) => layoutUnit(u.pins, nameOf));
   const top0 = lay[0].box[1];
-  parts.push(`  (property "Reference" ${q(o.reference || "U")} (at 0 ${f(top0 + 1.27 + (lay[0].placed.some((p) => p.rot === 270) ? L : 0))} 0) ${FONT})`);
-  parts.push(`  (property "Value" ${q(nm)} (at 0 ${f(lay[0].box[3] - 1.27 - (lay[0].placed.some((p) => p.rot === 90) ? L : 0))} 0) ${FONT})`);
+  parts.push(`  (property "Reference" ${q(o.reference || "U")} (at 0 ${f(top0 + (lay[0].placed.some((p) => p.rot === 270) ? L + 2.54 : 1.27))} 0) ${FONT})`);
+  parts.push(`  (property "Value" ${q(nm)} (at 0 ${f(lay[0].box[3] - (lay[0].placed.some((p) => p.rot === 90) ? L + 2.54 : 1.27))} 0) ${FONT})`);
   parts.push(`  (property "Footprint" ${q(o.footprint || "")} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))`);
   parts.push(`  (property "Datasheet" ${q(o.datasheet || "")} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))`);
   parts.push(`  (property "Description" ${q(`Made from a pinout table (${all.length} pins)`)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))`);

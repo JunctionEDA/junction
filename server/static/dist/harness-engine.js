@@ -166498,7 +166498,7 @@ var init_tables = __esm({
           "-",
           "rescueAutosave",
           "-",
-          ["Import", ["importNetlist|Netlist...", "importSpecctraSession|Specctra Session...", "placeImportedGraphics|Graphics...", "openNonKicadBoard", "module:mcadImport", "module:importPadDelays"]],
+          ["Import", ["importNetlist|Netlist...", "importSpecctraSession|Specctra Session...", "placeImportedGraphics|Graphics...", "openNonKicadBoard", "module:mcadImport", "module:importPadDelays|Pad-to-Die Delays..."]],
           ["Export", [
             "exportSpecctraDSN|Specctra DSN...",
             "exportForOlderVersion|For Older KiCad Version...",

@@ -659,6 +659,33 @@ const libShot = async (page, name) => {
 const symOps = (srv, from = 0) => { const out = {}; for (const o of srv.ops.slice(from)) if (o.docId === SLIB) for (const c of o.changes) if (c.typeName === 'LIB_SYMBOL') out[c.id.replace(/^sym:/, '')] = c.kind === 'REMOVED' ? null : c.sexpr; return out; };
 const propOf = (sexpr, name) => { const m = new RegExp(`\\(property "${name}" "((?:[^"\\\\]|\\\\.)*)"`).exec(sexpr || ''); return m ? m[1] : null; };
 
+test('symbol editor: File > Import > Symbol from Pinout CSV makes a symbol from a pinout table', async () => {
+  const { page, context, srv } = await openEditor(`?doc=${SCH}&symedit=Junc:R`, { deviceScaleFactor: 2 });
+  try {
+    await page.waitForSelector('#se-tree [data-sym="Junc:R"]', { timeout: 15000 }); await page.waitForTimeout(300);
+    const csv = '"Position","Name","Type","Signal","Label"\n"1","VDD","Power","",""\n"2","PA0","I/O","GPIO_Output","LED"\n"3","PA1","I/O","",""\n"4","VSS","Power","",""\n"5","NRST","Reset","",""\n';
+    await page.click('#se-tree [data-sym="Junc:R"]'); await page.waitForTimeout(200);
+    await page.click('.se-menubar [data-menu="File"]'); await page.waitForTimeout(250);
+    await page.locator('.se-menu .se-mi:has-text("Import")').first().hover(); await page.waitForTimeout(300);
+    const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.locator('.se-mi:has-text("Symbol from Pinout CSV...")').first().click()]);
+    await fc.setFiles({ name: 'MYMCU.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#pinout-preview').waitFor({ state: 'visible', timeout: 5000 }); await page.waitForTimeout(500);
+    const status = await page.locator('#pinout-status').textContent();
+    check('the dialog reads the table: 5 pins in 1 unit', /^5 pins in 1 unit/.test(status), status);
+    const painted = await page.evaluate(() => { const c = document.getElementById('pinout-preview'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) n++; return n; });
+    check('the preview draws the symbol', painted > 200, String(painted));
+    await page.locator('#pinout-used').check(); await page.waitForTimeout(200);
+    const st2 = await page.locator('#pinout-status').textContent();
+    check('only pins in use leaves PA1 off', /^4 pins/.test(st2) && /1 unused I\/O left off/.test(st2), st2);
+    if (SHOTS) await page.locator('.kd-dialog, .kd-modal, [role=dialog]').last().screenshot({ path: path.join(SHOTS, 'symbol-from-pinout.png') }).catch(() => 0);
+    const n0 = srv.ops.length;
+    await page.getByRole('button', { name: 'Create Symbol' }).click(); await page.waitForTimeout(1500);
+    const made = symOps(srv, n0).MYMCU || '';
+    check('Create Symbol adds MYMCU to the library with its pins', /\(pin power_in line/.test(made) && /\(number "2"/.test(made) && !/\(number "3"/.test(made), made.slice(0, 300));
+    check('…and opens it', await page.locator('#se-tree [data-sym="Junc:MYMCU"]').count() === 1);
+  } finally { await context.close(); }
+});
+
 test('lib fields: the Symbol Fields Table from the library tree', async () => {
   const { page, context, srv } = await openEditor(`?doc=${SCH}&symedit=Junc:R`, { deviceScaleFactor: 2 });
   try {
