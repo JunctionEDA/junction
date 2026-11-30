@@ -57,7 +57,11 @@
   #world svg#base { display: block; width: 100%; height: auto; }
   #overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }   /* cursors, selection boxes and comments off the sheet are not clipped */
   /* the canvas cursor is the tool's KICURSOR (web/domains/pcb/editor/cursors.ts); panning keeps it, as KiCad does */
-  .kinfobar { position: fixed; z-index: 100; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 30px; background: color-mix(in srgb, var(--blue) 14%, var(--paper)); border-bottom: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); color: var(--ink); font-size: 12px; white-space: pre-line; pointer-events: none; transform: translateY(-100%); opacity: 0; visibility: hidden; transition: transform .16s ease-out, opacity .16s ease-out, visibility 0s linear .16s; }
+  /* The infobar is part of the canvas, as WX_INFOBAR is a child of the frame's canvas area: above the canvas and its
+     overlays (z <= 6, scrollbars 5) but under floating panels (30), drawers (40), menus (50), windows (55) and dialogs (60+).
+     Over the Symbol Editor's canvas it sits just above that frame (.se-root, 50) and under its menus (56) and windows. */
+  .kinfobar { position: fixed; z-index: 20; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 30px; background: color-mix(in srgb, var(--blue) 14%, var(--paper)); border-bottom: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); color: var(--ink); font-size: 12px; white-space: pre-line; pointer-events: none; transform: translateY(-100%); opacity: 0; visibility: hidden; transition: transform .16s ease-out, opacity .16s ease-out, visibility 0s linear .16s; }
+  .kinfobar.in-se { z-index: 51; }
   .kinfobar-ic { position: absolute; left: 7px; top: 50%; margin-top: -8px; width: 16px; height: 16px; }   /* WX_INFOBAR's wxICON_INFORMATION */
   .kinfobar.show { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition: transform .16s ease-out, opacity .16s ease-out; }
   .kinfobar-x { margin-left: auto; flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--ink-2); }
