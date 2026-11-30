@@ -173,6 +173,57 @@ class Project:
                 return Drawing(self, d["drawing"])
         raise HarnessError(f"There is no drawing {name!r}. The drawings: " + (", ".join(d["drawing"] for d in found) or "(none)") + ".")
 
+    def simulate(self, command: str | None = None, probes: list | None = None, **more) -> dict:
+        """Run the schematic through ngspice, as the MCP simulate tool does (an online project: over MCP or inside
+        run_python; local files have no simulator).  command is the analysis line (".tran 10u 20m"); more takes the
+        tool's other arguments: netlist, step, fft, monte_carlo, smoke, optimize."""
+        args = {k: v for k, v in {"command": command, "probes": probes, **more}.items() if v is not None}
+        args["plot"] = False
+        return self.transport.call("simulate", args)
+
+    def optimize(self, params: list, goals: list, command: str | None = None, max_runs: int = 60, **more) -> dict:
+        """The simulator's Optimizer: move part values (by reference) or .param values inside bounds until the goals
+        are met, then the nearest standard values.  params=[{"name": "R2", "min": "1k", "max": "100k", "series": "E96"}],
+        goals=[{"measure": "vout", "target": 3.3}] (a .meas name or a probe figure such as "V(out).end"; or
+        "minimize"/"maximize": True).  Returns {"best": {"values", "measures"}, "ideal", "start", "runs", ...};
+        nothing in the design changes: set the values with sch.set(ref, value=...) afterwards."""
+        return self.simulate(command, optimize={"params": params, "goals": goals, "max_runs": max_runs}, **more).get("optimize")
+
+    # ---- lifecycle (online projects): releases, requirements, part and block revisions, where used
+    def _online(self, what: str) -> None:
+        if getattr(self.transport, "kind", "") == "local":
+            raise HarnessError(f"{what} are kept on the Junction server: open the project online (over MCP or in run_python).")
+
+    def releases(self, action: str = "list", **args) -> dict:
+        """The releases tool: action list, create (revision, notes, fab_token, skip_checks, allow_errors) or obsolete."""
+        self._online("Releases")
+        return self.transport.call("releases", dict(args, action=action))
+
+    def release(self, revision: str, notes: str = "", **args) -> dict:
+        """Release the project as it is now as revision (A, 1.0): ERC and DRC run first, and the files are kept as the
+        named version "Release <revision>"."""
+        return self.releases("create", revision=revision, notes=notes, **args)
+
+    def requirements(self, action: str = "list", **args) -> dict:
+        """The requirements tool: list, add (title, text, key, status, links), update, link / unlink (key, links),
+        delete (key, confirm), import (csv) or coverage (unlinked, broken links, not met)."""
+        self._online("Requirements")
+        return self.transport.call("requirements", dict(args, action=action))
+
+    def part_revisions(self, action: str = "revisions", **args) -> dict:
+        """The part_revisions tool: revisions, release (kind, id, state, note), restore (id, revision) or where_used."""
+        self._online("Part revisions")
+        return self.transport.call("part_revisions", dict(args, action=action))
+
+    def where_used(self, id: str, kind: str = "symbol") -> dict:
+        """The projects you can open whose sheets (symbol) or boards (footprint) place this library part, with the references."""
+        return self.part_revisions("where_used", id=id, kind=kind)
+
+    def design_blocks(self, action: str = "list", **args) -> dict:
+        """The design_blocks tool: list, save, delete, revisions, release (block, state, note) or restore (block, revision)."""
+        self._online("Design block libraries")
+        return self.transport.call("design_blocks", dict(args, action=action))
+
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
 
@@ -435,6 +486,18 @@ class _Doc:
         if note:
             args["note"] = note
         return self._call("trace_net", **args)
+
+    def reliability(self, ambient_c: float = 40, environment: str = "ground_benign", mission_h: float | None = None,
+                    target_mtbf_h: float | None = None, overrides: dict | None = None) -> dict:
+        """Reliability / MTBF of the board (or of this sheet's parts): a parts-count prediction, review_design rule
+        "reliability".  Returns {"fit", "mtbf_h", "mtbf_years", "reliability" (surviving the mission), "by_class",
+        "top": [{ref, class, fit, share}], "findings": [...]}.  environment: ground_benign, ground_fixed,
+        ground_mobile, naval, airborne, automotive or space; overrides={ref: FIT} from a datasheet."""
+        opts = {k: v for k, v in {"ambient_c": ambient_c, "environment": environment, "mission_h": mission_h, "target_mtbf_h": target_mtbf_h, "overrides": overrides}.items() if v is not None}
+        r = self._call("review_design", rule="reliability", reliability=opts)
+        out = dict(r.get("reliability") or {})
+        out["findings"] = [f"{f['level']} {f['rule']}: {f['message']}" for f in r.get("findings", [])]
+        return out
 
     def add_item(self, sexpr: str) -> None:
         """Escape hatch for an item the other calls do not cover: one complete KiCad s-expression."""

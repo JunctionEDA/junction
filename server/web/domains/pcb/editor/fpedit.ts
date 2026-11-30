@@ -1137,6 +1137,16 @@ function showFootprintUsers(): void {
   });
 }
 
+/** Junction: Inspect > Where Used and Revisions...: the projects whose boards place this library footprint, and its
+ *  revisions on the server (pcbdialogs/lifecycle.ts); a revision records the footprint as its library file holds it. */
+let fpSavedText: string | null = null;
+function whereUsedFootprint(): void {
+  if (!E.kdoc || !state.doc || isFpPrivate()) { toast("Where Used is for a footprint of a library"); return; }
+  const name = FD().footprintName(E.kdoc); const lib = fpLibIdOf(state.doc.path).lib; const docId = state.doc.docId;
+  fpSavedText = null; void fetch(`/api/docs/${docId}/content?v=${Date.now()}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).then((t) => { fpSavedText = t; }, () => { fpSavedText = null; });
+  void import("./pcbdialogs/lifecycle").then((L) => L.openWhereUsed("footprint", `${lib}:${name}`, () => fpSavedText));
+}
+
 /** PCB_ACTIONS::loadFpFromBoard: a board footprint (by reference) into the editor. */
 let lastBoardPick = "";
 async function loadFromBoard(): Promise<void> {
@@ -1249,7 +1259,7 @@ export function installFpEditHandlers(HANDLERS: Record<string, ActionHandler>): 
   enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), showLibFootprintFieldsTable: fpOnly(libFootprintFieldsTable), pushPadSettings,
   copyPadSettings, applyPadSettings,
   explodePad: fpOnly(editPad), recombinePad: fpOnly(editPad), exportFootprint: fpOnly(exportFootprint), exportFootprintAsSVG: fpOnly(exportFootprintAsSVG), exportFootprintAsPNG: fpOnly(exportFootprintAsPNG),
-  importFootprint: fpOnly(importFootprint), showFootprintUsers: fpOnly(showFootprintUsers), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),
+  importFootprint: fpOnly(importFootprint), showFootprintUsers: fpOnly(showFootprintUsers), whereUsedFootprint: fpOnly(whereUsedFootprint), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),
   setAnchor: fpOnly(() => setTool("anchor")),
   showLibraryTree: fpOnly(() => showPane("libtree")),
   editFpInFpEditor: () => { if (!isFpEdit()) editFpInFpEditor(); },

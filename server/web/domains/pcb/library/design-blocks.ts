@@ -211,6 +211,8 @@ export function validateProperties(name: string, fields: [string, string][]): { 
 // ---------------------------------------------------------------- the pane's context menu
 /** What the pane's context menu conditions read (DESIGN_BLOCK_CONTROL::getCurrentTreeNode and the frame's selection). */
 export interface DbTreeCtx {
+  /** Junction: offer Revision History... (the project is online) */
+  revisions?: boolean;
   /** the current tree node is a library (TYPE::LIBRARY) */
   isLibrary: boolean;
   /** the current tree node is a design block (TYPE::ITEM) */
@@ -239,6 +241,8 @@ export function designBlockTreeMenu(editor: "sch" | "pcb", c: DbTreeCtx): string
   add(100, editor === "sch" ? "updateDesignBlockFromSheet" : "updateDesignBlockFromBoard", isDb);
   add(100, "updateDesignBlockFromSelection", isDb && c.hasSelection);
   add(100, "deleteDesignBlock", isDb);
+  // Junction: the block's revisions on the server (an online project; KiCad keeps none)
+  add(100, "designBlockRevisions", isDb && !!c.revisions);
   add(100, "-");
   const sorted = rows.map((r, i) => [r, i] as const).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).filter(([r]) => r[2]).map(([r]) => r[1]);
   const out: string[] = [];

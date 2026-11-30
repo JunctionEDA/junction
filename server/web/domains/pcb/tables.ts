@@ -59,14 +59,14 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
     ["&File", ["save", "saveCurrSheetCopyAs", "revert", "-",
       ["Import", ["importNonKicadSchematic|Non-KiCad Schematic...", "importFPAssignments|Footprint Assignments...", "importGraphics|Graphics..."]],
       ["Export", ["drawSheetOnClipboard|Drawing to Clipboard", "exportNetlist|Netlist...", "exportSymbolsToLibrary|Symbols...", "exportForOlderVersion|For Older KiCad Version..."]],
-      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
+      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory", "module:projectReleases", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
     // eeschema/menubar.cpp: the Edit menu ends at Attributes; the item commands live in the context menus and hotkeys
     ["&Edit", ["undo", "redo", "-", "cut", "copy", "copyAsText", "paste", "pasteSpecial", "doDelete", "-",
       "selectAll", "unselectAll", "-",
@@ -79,7 +79,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Place", ["placeSymbol", "placePower", "drawWire", "drawBus", "placeBusWireEntry", "placeNoConnect", "placeJunction", "placeLabel", "placeGlobalLabel", "placeClassLabel", "drawRuleArea",
       "-", "placeHierLabel", "drawSheet", "placeSheetPin", "syncAllSheetsPins", "importSheet",
       "-", "placeSchematicText", "drawTextBox", "drawTable", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawArc", "drawBezier", "drawPolygon", "drawLines", "placeImage"]],
-    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "-", "showSimulator"]],
+    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showPcbNew", "showProjectManager", "showCalculatorTools", "-", "showSymbolEditor", "updateSymbols", "-", "rescueSymbols", "remapSymbols",
       "-", "editSymbolFields", "editSymbolLibraryLinks", "-", "annotate", "incrementAnnotations", "-", "assignFootprints", "generateBOM", "generateBOMLegacy",
       // the web's vendor parts (LCSC, Mouser, DigiKey, Farnell) and saved part libraries
@@ -90,7 +90,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Help", HELP_MENU],
   ],
   pcb: [
-    ["&File", ["appendBoard", "compareBoardWithFile", "compareBoardWithHistory|Compare Board with History...", "-", "save", "saveCopy", "revert", "-", "rescueAutosave", "-",
+    ["&File", ["appendBoard", "compareBoardWithFile", "compareBoardWithHistory|Compare Board with History...", "module:projectReleases", "-", "save", "saveCopy", "revert", "-", "rescueAutosave", "-",
       ["Import", ["importNetlist|Netlist...", "importSpecctraSession|Specctra Session...", "placeImportedGraphics|Graphics...", "openNonKicadBoard", "module:mcadImport"]],
       ["Export", ["exportSpecctraDSN|Specctra DSN...", "exportForOlderVersion|For Older KiCad Version...", "exportGenCAD|GenCAD...", "exportVRML|VRML...", "exportIDF|IDFv3...", "module:mcadExchange", "exportSTEP|STEP/GLB/BREP/XAO/PLY/STL...", "exportCmpFile|Footprint Association (.cmp) File...", "exportHyperlynx|Hyperlynx...",
         "-", "exportFootprints|Footprints..."]],
@@ -116,8 +116,8 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
         "addConstraintCoincident", "addConstraintPointOnLine", "addConstraintMidpoint", "addConstraintSymmetric", "addConstraintFixedPosition", "-", "removeConstraints"]],
       "-", "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "-", "drillOrigin", "drillResetOrigin", "gridSetOrigin", "gridResetOrigin", "-", "placeSubGrid", "-",
       ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]]],
-    ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "-", "routerSettingsDialog"]],
-    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets"]],
+    ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "module:fanoutBga", "-", "routerSettingsDialog"]],
+    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showEeschema", "showProjectManager", "showCalculatorTools", "-", "drcRuleEditor", "showDrillGroups", "-", "showFootprintEditor", "updateFootprints", "migrate3DModels", "editFootprintFields",
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
       "-", "zonesManager", "module:testpointManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
@@ -144,7 +144,7 @@ export const FPEDIT_MENUS: [string, MenuEntry[]][] = [
     "flipBoard"]],
   ["&Place", ["placePad", "drawRuleArea", "-", "drawLine", "drawArc", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawPolygon", "drawBezier", "placeReferenceImage", "placeText", "drawTextBox", "drawTable", "placePoint", "placeBarcode", "-",
     "drawOrthogonalDimension", "drawAlignedDimension", "drawCenterDimension", "drawRadialDimension", "drawLeader", "-", "setAnchor", "gridSetOrigin", "-", "gridResetOrigin"]],
-  ["&Inspect", ["measureTool", "-", "checkFootprint", "showFootprintUsers", "-", "showDatasheet"]],
+  ["&Inspect", ["measureTool", "-", "checkFootprint", "showFootprintUsers", "whereUsedFootprint|Where Used and Revisions...", "-", "showDatasheet"]],
   ["&Tools", ["loadFpFromBoard", "saveFpToBoard", "-", "cleanupGraphics", "repairFootprint", "-", PLUGINS_MENU]],
   ["P&references", ["configurePaths", "showFootprintLibTable", "openPreferences", "-", LANG_MENU]],
   ["&Help", HELP_MENU],

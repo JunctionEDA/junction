@@ -737,7 +737,7 @@
     "name": "simulate",
     "title": "Simulate the circuit",
     "write": false,
-    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields. .meas lines in the netlist or schematic come back as measurements (name: value, with at/targ/trig); fft gives a transient signal's spectrum (fundamental, THD, harmonics in dBc, the largest peaks); .step param lines (or step) run the circuit once per value, at most 20 runs, with each run's numbers and one overlaid plot of the first probe. monte_carlo runs the analysis many times with every resistor, capacitor and inductor drawn from its tolerance (its Tolerance field, else 1 % for R, 10 % for C, 20 % for L, or what tolerances says) and returns, per .meas result and per probe (final, min and max; AC peak and -3 dB point), the nominal, min, max, mean, sigma and the yield within limits (PSpice Advanced Analysis). smoke checks every part against its ratings across the run (Voltage, Power or Current fields, a capacitor voltage in its value like \"10u 16V\", a resistor's package power) derated to 80 % and lists the overstressed ones.",
+    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields. .meas lines in the netlist or schematic come back as measurements (name: value, with at/targ/trig); fft gives a transient signal's spectrum (fundamental, THD, harmonics in dBc, the largest peaks); .step param lines (or step) run the circuit once per value, at most 20 runs, with each run's numbers and one overlaid plot of the first probe. monte_carlo runs the analysis many times with every resistor, capacitor and inductor drawn from its tolerance (its Tolerance field, else 1 % for R, 10 % for C, 20 % for L, or what tolerances says) and returns, per .meas result and per probe (final, min and max; AC peak and -3 dB point), the nominal, min, max, mean, sigma and the yield within limits (PSpice Advanced Analysis). smoke checks every part against its ratings across the run (Voltage, Power or Current fields, a capacitor voltage in its value like \"10u 16V\", a resistor's package power) derated to 80 % and lists the overstressed ones. optimize moves part or .param values within bounds until .meas or probe goals are met (a target, or as small or large as possible) and tries the nearest E-series values.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -760,6 +760,11 @@
           "plot": { "type": "string", "description": "The measure whose distribution is drawn (default the first)." },
           "time_s": { "type": "number", "description": "Seconds for all the runs (default 120, 300 at most)." } } },
         "smoke": { "type": ["boolean", "object"], "description": "true, or {derate: 0.8}: check every part against its ratings across the run.", "properties": { "derate": { "type": "number" } } },
+        "optimize": { "type": "object", "description": "Optimizer (PSpice Advanced Analysis): move part values or .param values inside their bounds until the goals are met, then try the nearest standard values. Nothing in the design changes; the answer has the start, the best values and their measurements.", "properties": {
+          "params": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string", "description": "A part reference (R2, C5) or a .param name the circuit uses as {name}." }, "min": { "type": ["number", "string"] }, "max": { "type": ["number", "string"] }, "series": { "type": "string", "enum": ["E6", "E12", "E24", "E48", "E96", "E192"], "description": "Snap the result to this standard series." } }, "required": ["name", "min", "max"] }, "description": "Up to 8 values to move, with SPICE numbers (\"1k\", 4.7e-6)." },
+          "goals": { "type": "array", "items": { "type": "object", "properties": { "measure": { "type": "string", "description": "A .meas name, or a probe figure: V(out).end, V(out).max, V(out).peak_db, V(out).f_minus_3db." }, "target": { "type": ["number", "string"] }, "minimize": { "type": "boolean" }, "maximize": { "type": "boolean" }, "weight": { "type": "number" } }, "required": ["measure"] }, "description": "What to aim for; several goals are weighed together." },
+          "max_runs": { "type": "integer", "description": "Simulations at most (default 60, 400 at most)." },
+          "time_s": { "type": "number", "description": "Seconds for all the runs (default 120, 300 at most)." } }, "required": ["params", "goals"] },
         "width_px": { "type": "integer", "description": "Width of the plot in pixels (default 1500)." }
       },
       "required": ["project"],
@@ -1087,12 +1092,12 @@
     "name": "design_blocks",
     "title": "Design blocks",
     "write": true,
-    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block.",
+    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "action": { "type": "string", "enum": ["list", "save", "delete"], "description": "list (default), save or delete." },
+        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore"], "description": "list (default), save, delete, revisions, release or restore." },
         "query": { "type": "string", "description": "list: only blocks whose name, description or keywords contain this text." },
         "library": { "type": "string", "description": "save: the library nickname." },
         "create_library": { "type": "boolean", "description": "save: make the library (<nickname>.kicad_blocks in the project, added to the design block library table) when it does not exist." },
@@ -1105,11 +1110,74 @@
         "keywords": { "type": "string", "description": "save: search keywords." },
         "fields": { "type": "object", "description": "save: {field name: value} the block carries." },
         "overwrite": { "type": "boolean", "description": "save: replace a block of that name (Update Design Block)." },
-        "block": { "type": "string", "description": "delete: \"library:name\"." },
+        "block": { "type": "string", "description": "delete, revisions, release, restore: \"library:name\" (revisions without it lists every block's)." },
+        "revision": { "type": "integer", "description": "restore: the revision number to put back." },
+        "state": { "type": "string", "enum": ["released", "obsolete", "draft"], "description": "release: the state to give the block's latest revision (default released)." },
+        "note": { "type": "string", "description": "save, release: a note kept with the revision." },
         "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
       },
       "required": ["project"],
       "additionalProperties": false
+    }
+  },
+  {
+    "name": "releases",
+    "title": "Project releases",
+    "write": true,
+    "description": "The project's releases (Project Releaser): list them, or release the project as it is now under a revision name (A, 1.0). A release keeps the files for good as the named version \"Release <revision>\" (compare_versions and branches can open it), runs ERC and DRC first and stores what they found, and can carry the fabrication share link of the package that went out (export_fab share: true gives the token). obsolete marks an old release as no longer to be built. A revision name is used once.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "obsolete"], "description": "list (default), create or obsolete." },
+        "revision": { "type": "string", "description": "create: the revision name; obsolete: the release to mark." },
+        "notes": { "type": "string", "description": "create: release notes (what changed, the build quantity)." },
+        "fab_token": { "type": "string", "description": "create: the token of a fabrication share link of this project (the last part of its URL)." },
+        "skip_checks": { "type": "boolean", "description": "create: do not run ERC and DRC first (they are stored as not run)." },
+        "allow_errors": { "type": "boolean", "description": "create: release even when ERC or DRC finds errors (they are stored with the release)." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "requirements",
+    "title": "Requirements",
+    "write": true,
+    "description": "Requirements linked to the design (Altium Requirements Portal, Cadence Allegro's requirement links): list them with their status and links, add one (REQ-n unless a key is given), update its text or status (open, met, failed, waived), link it to a part (ref), net, rule, document or measurement, unlink, delete, import a CSV (key,title,text,status), or coverage: which requirements have no links, which link to parts or nets the design no longer has, and which are not yet met.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "add", "update", "link", "unlink", "delete", "import", "coverage"], "description": "list (default), add, update, link, unlink, delete, import or coverage." },
+        "key": { "type": "string", "description": "The requirement (REQ-3); add: the key to give it (default the next REQ-n)." },
+        "title": { "type": "string", "description": "add, update: one line." },
+        "text": { "type": "string", "description": "add, update: the full requirement." },
+        "status": { "type": "string", "enum": ["open", "met", "failed", "waived"], "description": "add, update: the status." },
+        "verification": { "type": "string", "description": "add, update: how it is verified (test, analysis, inspection) and the result." },
+        "links": { "type": "array", "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["ref", "net", "rule", "document", "measure"] }, "target": { "type": "string" }, "note": { "type": "string" } }, "required": ["kind", "target"] }, "description": "add, link, unlink: what meets the requirement: {kind: ref, target: \"U1\"}, {kind: net, target: \"VBUS\"}, {kind: rule, target: a rule name}, {kind: document, target: a path}, {kind: measure, target: \"board width\", note: \"48 mm\"}." },
+        "csv": { "type": "string", "description": "import: CSV text with a header row key,title,text,status (key may be empty); existing keys are updated." },
+        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "part_revisions",
+    "title": "Part revisions and where used",
+    "write": true,
+    "description": "Revisions of the project's own library parts (symbols and footprints in its project libraries), kept on the server like Altium's managed components: revisions lists them, release records the part as the library has it now as the next revision (released, draft or obsolete), restore gives an earlier revision's text back (put it in the library with the symbol or footprint editor, or apply_changes), and where_used lists the projects you can open whose schematics or boards place a part (any library), with the references.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["revisions", "release", "restore", "where_used"], "description": "revisions (default), release, restore or where_used." },
+        "kind": { "type": "string", "enum": ["symbol", "footprint"], "description": "The kind of part (default symbol)." },
+        "id": { "type": "string", "description": "Library:Name (revisions without it lists every part's)." },
+        "revision": { "type": "integer", "description": "restore: the revision number." },
+        "state": { "type": "string", "enum": ["released", "draft", "obsolete"], "description": "release: the state (default released)." },
+        "note": { "type": "string", "description": "release: a note kept with the revision (what changed)." }
+      },
+      "required": ["project"]
     }
   },
   {
@@ -1178,7 +1246,13 @@
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "Which sheet (its path or file name), or \"board\"." },
         "level": { "type": "string", "enum": ["error", "warning", "note"], "description": "List only findings at least this serious (note, the default, lists all)." },
-        "rule": { "type": "string", "description": "List only one rule or family of rules, for example \"power\" or \"caps.voltage\"." }
+        "rule": { "type": "string", "description": "List only one rule or family of rules, for example \"power\" or \"caps.voltage\". \"reliability\" runs the reliability prediction instead of the checklists." },
+        "reliability": { "type": "object", "description": "Reliability / MTBF (rule \"reliability\"): a parts-count prediction (MIL-HDBK-217F method, SN 29500-style rates): FIT and MTBF of the board or sheet, the parts that limit it, findings for a missed target, hot spots and electrolytic wear-out.", "properties": {
+          "ambient_c": { "type": "number", "description": "Operating temperature in °C (default 40); a part's Temperature field overrides it." },
+          "environment": { "type": "string", "enum": ["ground_benign", "ground_fixed", "ground_mobile", "naval", "airborne", "automotive", "space"], "description": "Use environment (default ground_benign)." },
+          "mission_h": { "type": "number", "description": "Mission time in hours for the survival figure (default 5 years)." },
+          "target_mtbf_h": { "type": "number", "description": "Required MTBF in hours: an error when the prediction falls short." },
+          "overrides": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Base failure rate in FIT per reference, from a datasheet or a vendor's reliability report." } } }
       },
       "required": ["project", "document"],
       "additionalProperties": false

@@ -675,8 +675,14 @@ def _segs_dist(a, b, c, d) -> float:
 
 def _fanout(self, ref: str, nets: list | None = None, far: float = 4.0, pad_len: float | None = None, apply: bool = True,
             rows: int | None = None, first: float | None = None, style: str = "ring", length: float = 1.5, spacing: float | None = None,
-            turn: str | None = None, toward=None, vias: bool = False, via: tuple | None = None) -> dict:
-    """Escape a fine-pitch chip (QFN or QFP, 0.5 mm pitch or finer) the way it is done by hand, before anything else is
+            turn: str | None = None, toward=None, vias: bool = False, via: tuple | None = None, kind: str | None = None,
+            skip_rings: int = 1, via_in_pad: bool = False) -> dict:
+    """kind="bga" (or a footprint whose library name says BGA): Route > Fanout BGA instead, a dogbone per ball (a 45
+    degree track to a via between four balls, away from the package centre); the outer `skip_rings` rings escape on the
+    surface except their supply and ground balls; via_in_pad puts the via in the pad where none fits between the balls;
+    via=(size, drill).  Returns {"vias", "skipped", "grid", ...} as apply_changes op "fanout" reports it.
+
+    Escape a fine-pitch chip (QFN or QFP, 0.5 mm pitch or finer) the way it is done by hand, before anything else is
     routed: every pin whose net goes far (another pad more than `far` mm away) gets a short stub straight out of its pad
     and a via in a staggered ring of two rows just outside the pin row, the vias in the order of the pins so no two stubs
     cross.  The router then starts those nets from the via, on whichever layer is free, instead of fighting for the
@@ -711,6 +717,20 @@ def _fanout(self, ref: str, nets: list | None = None, far: float = 4.0, pad_len:
     part = parts.get(ref)
     if not part:
         raise HarnessError(f"fanout: no part {ref} on the board")
+    if kind == "bga" or (kind is None and "bga" in str(part.get("footprint") or part.get("lib_id") or "").lower()):
+        e = {"op": "fanout", "kind": "bga", "ref": ref, "skip_rings": skip_rings, "via_in_pad": via_in_pad}
+        if nets:
+            e["nets"] = list(nets)
+        if via:
+            e["via_size"], e["via_drill"] = float(via[0]), float(via[1])
+        with self.trial() as t:      # apply=False only plans: the tracks and vias go back at the end of the block
+            self._edit(e)
+            r = self.flush() or {}
+            t.keep = apply
+        det = next((d.get("fanout") for d in (r.get("details") or []) if isinstance(d, dict) and d.get("fanout")), None)
+        out = (det or [{}])[0] if det else {}
+        self._geom = None
+        return {"vias": out.get("vias", 0), "skipped": out.get("skipped_why", {}), "grid": out.get("grid"), "pitch_mm": out.get("pitch_mm"), "first_skipped": out.get("first_skipped", [])}
     pads = [q for q in part["pads"] if q[0]]
     if len(pads) < 20:
         return {"vias": 0, "pins": [], "skipped": {}, "note": f"{ref} has fewer than 20 pins"}
@@ -3535,7 +3555,10 @@ def _refan(self, ref: str, band: float = 2.0, tries=None, nets: list | None = No
 
 
 def install(Board) -> None:
-    Board.design = _design
+    Board.design = _design_ranked
+    Board.snapshot = _snapshot
+    Board.restore = _restore
+    Board.score_layout = staticmethod(_layout_score)
     Board.brief = _brief
     Board.fanout = _fanout
     Board.escape_chips = _escape_chips
@@ -3565,4 +3588,114 @@ def _swappable(board) -> list:
             sizes[len(u["pins"])] = sizes.get(len(u["pins"]), 0) + 1
         if p.get("swap_groups") or any(n and c > 1 for n, c in sizes.items()):
             out.append(p["ref"])
+    return out
+
+
+# ---------------------------------------------------------------- ranked layout candidates
+
+def _snapshot(self) -> dict:
+    """Every item of the board as its full s-expression, by id: what board.restore() puts back."""
+    self.flush()
+    return dict(self.project.transport.call("snapshot", {}).get("items") or {})
+
+
+def _restore(self, snap: dict) -> int:
+    """Put the board back to a snapshot: items added since are removed, items removed or changed come back as they
+    were (parts, tracks, vias, zones, graphics).  The design rules, the layer set-up and the project file stay as they
+    are.  Returns how many items changed."""
+    now = _snapshot(self)
+    changed = {i for i in set(now) & set(snap) if now[i] != snap[i]}
+    gone = (set(now) - set(snap)) | changed
+    back = (set(snap) - set(now)) | changed
+    for i in gone:
+        self._edit({"op": "remove", "id": i})
+    self.flush()
+    for i in back:
+        self.add_item(snap[i])
+    self.flush()
+    self._geom = None
+    return len(gone | back)
+
+
+def _layout_score(out: dict) -> float:
+    """One number for a design() result, 100 at best: open connections cost most, then rules errors and review errors,
+    then review warnings, vias, track length and board area; a refused layout loses 20 more."""
+    routed = out.get("routed") or {}
+    left = routed.get("left") or {}
+    open_n = sum(left.values()) if isinstance(left, dict) else int(left or 0)
+    drc = (out.get("drc") or {}).get("errors", 0) or 0
+    rv = out.get("review") or {}
+    vias = routed.get("vias", out.get("vias", 0)) or 0
+    length = routed.get("length_mm", 0) or 0
+    size = out.get("size_mm") or [0, 0]
+    area = float(size[0]) * float(size[1]) if isinstance(size, (list, tuple)) and len(size) == 2 else 0.0
+    sc = 100 - 6 * open_n - 2 * drc - 3 * (rv.get("errors", 0) or 0) - 0.5 * (rv.get("warnings", 0) or 0) - 0.02 * vias - 0.002 * length - 0.01 * area
+    if out.get("refused"):
+        sc -= 20
+    return round(max(0.0, sc), 2)
+
+
+_VARIANTS = [{}, {"edge": "left"}, {"edge": "bottom"}, {"edge": "right"}, {"max_vias": 3}, {"swap_groups": False}, {"untangle": True}, {"edge": "left", "max_vias": 3}]
+
+
+def _design_ranked(self, *args, candidates=None, **kw) -> dict:
+    """board.design(...) with candidates=N (2 to 8) lays the board out N ways and keeps the best (Cadence's and
+    Altium's ranked placement / route candidates): each candidate starts from the board as it was, changes one choice
+    (the edge the connectors face, the via budget, pin and gate swaps, untangling), runs design() and is scored
+    (board.score_layout: open connections, rules and review errors, vias, length, area).  candidates may also be a
+    list of argument dicts, one per candidate.  The board ends as the best one; the result is that design() result
+    with "candidates": [{rank, choice, score, open, drc, review_errors, vias, length_mm, size_mm, refused}] best first
+    and "chosen".  Each candidate costs a whole design() run, so give time_s with it."""
+    if not candidates:
+        return _design(self, *args, **kw)
+    if isinstance(candidates, int):
+        n = max(2, min(8, candidates))
+        base_edge = kw.get("edge", "top")
+        choices = []
+        for v in _VARIANTS:
+            v = dict(v)
+            if v.get("edge") == base_edge:
+                v["edge"] = "top"
+            if v not in choices:
+                choices.append(v)
+        choices = choices[:n]
+    elif isinstance(candidates, (list, tuple)):
+        choices = [dict(c) for c in candidates][:8]
+    else:
+        raise HarnessError("candidates is a number (2 to 8) or a list of argument dicts")
+    start = _snapshot(self)
+    refused0 = list(self.project.refused)
+    runs = []
+    for i, choice in enumerate(choices):
+        if i:
+            _restore(self, start)
+        self.project.refused = list(refused0)
+        try:
+            out = _design(self, *args, **{**kw, **choice})
+        except HarnessError as e:
+            runs.append({"choice": choice, "score": 0.0, "error": str(e).split("\n")[0][:200], "out": None, "snap": None, "refused": None})
+            continue
+        runs.append({"choice": choice, "score": _layout_score(out), "out": out, "snap": _snapshot(self), "refused": list(self.project.refused)})
+    ok = [r for r in runs if r["out"] is not None]
+    if not ok:
+        _restore(self, start)
+        self.project.refused = refused0
+        raise HarnessError("no candidate finished: " + "; ".join(r.get("error", "") for r in runs))
+    ranked = sorted(runs, key=lambda r: -r["score"])
+    best = ranked[0]
+    if best is not runs[-1] or runs[-1]["out"] is None:
+        _restore(self, best["snap"])
+    self.project.refused = best["refused"]
+
+    def row(rank, r):
+        o = r["out"] or {}
+        routed = o.get("routed") or {}
+        left = routed.get("left") or {}
+        return {"rank": rank, "choice": r["choice"] or "as given", "score": r["score"], "open": sum(left.values()) if isinstance(left, dict) else left,
+                "drc": (o.get("drc") or {}).get("errors"), "review_errors": (o.get("review") or {}).get("errors"), "vias": routed.get("vias", o.get("vias")),
+                "length_mm": routed.get("length_mm"), "size_mm": o.get("size_mm"), "refused": [x.split(":")[0] for x in (o.get("refused") or [])] or None, "error": r.get("error")}
+    out = dict(best["out"])
+    out["candidates"] = [{k: v for k, v in row(i + 1, r).items() if v is not None} for i, r in enumerate(ranked)]
+    out["chosen"] = best["choice"] or "as given"
+    self.project.note(f"board: design(candidates={len(choices)}) kept {out['chosen']} (score {best['score']})")
     return out

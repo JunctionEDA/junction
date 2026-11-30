@@ -15,6 +15,7 @@ import { CIRCUIT_MANUAL, CIRCUIT_RULES, reviewCircuit } from "./review-circuit";
 import { CRAFT_MANUAL, CRAFT_RULES, CRAFT_SOURCE, reviewCraft } from "./review-craft";
 
 const W = window as any;
+import { reliability, reliabilityParts, type RelOptions } from "../parts/reliability";
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
 const PCB = (): any => W.PcbTools || null;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -592,8 +593,19 @@ function report(check: string, path: string, rules: Rule[], findings: Finding[],
 }
 
 /** Review the open document (or the one named) against the checklists: a sheet against the schematic list, the board against the layout list. */
-export async function reviewDesign(input: { doc?: string; level?: string; rule?: string; plan?: any } = {}): Promise<unknown> {
+export async function reviewDesign(input: { doc?: string; level?: string; rule?: string; plan?: any; reliability?: RelOptions } = {}): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc);
+  if ((input.rule && /^reliability/.test(input.rule)) || input.reliability) {
+    // Reliability / MTBF (parts/reliability.ts): a parts-count prediction, its findings as review findings
+    const rel = reliability(reliabilityParts(doc), input.reliability || {});
+    let findings = rel.findings.slice(); if (input.rule && input.rule !== "reliability") findings = findings.filter((f) => f.rule === input.rule);
+    if (input.level === "error") findings = findings.filter((f) => f.level === "error"); else if (input.level === "warning") findings = findings.filter((f) => f.level !== "note");
+    const { findings: _f, rows, ...rest } = rel; void _f;
+    return { document: path, check: "Reliability (parts count)", errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warning").length,
+      findings: findings.map((f) => Object.assign({}, f, { severity: severityOf(f.rule, f.level) })), reliability: Object.assign(rest, { top: rows.slice(0, 25), skipped: rel.skipped.length ? rel.skipped.slice(0, 40) : undefined }),
+      note: doc.type === "sch" ? "This sheet's parts only; review the board for the whole design." : undefined,
+      source: "Parts-count method (MIL-HDBK-217F, section 5) with typical commercial failure rates after SN 29500 at 40 °C; Arrhenius temperature factor per class; 0.02 FIT per SMD and 0.04 per through-hole joint." };
+  }
   if (input.plan) { const P = PCB(); if (doc.type === "sch" || !P) throw new ToolError("A layout plan needs the board."); return physicsPlan(doc, P, K(), P.designSettings(ED().proSettings || null), input.plan); }
   const r: any = doc.type === "sch" ? await reviewSchematic(doc, path) : await reviewBoard(doc, path);
   if (input.rule) r.findings = r.findings.filter((f: Finding) => f.rule === input.rule || f.rule.startsWith(input.rule + "."));

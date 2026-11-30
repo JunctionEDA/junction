@@ -389,6 +389,12 @@ async fn create_named(state: &AppState, user: &User, id: Uuid, req: &CreateVersi
     Ok((vid, points))
 }
 
+/// Keep the project as it is now as a named version (a release does this): its id.
+pub(crate) async fn keep_named(state: &AppState, user: &User, id: Uuid, name: &str, description: &str) -> AppResult<Uuid> {
+    let req = CreateVersion { name: name.to_string(), description: description.to_string(), at: None };
+    Ok(create_named(state, user, id, &req).await?.0)
+}
+
 pub async fn create(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,

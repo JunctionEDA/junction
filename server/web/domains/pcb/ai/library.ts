@@ -246,7 +246,11 @@ function briefPart(full: any): unknown {
 }
 
 /** get_library_part: pins of a symbol or pads of a footprint, before it is on the design. */
-export async function getLibraryPart(input: { id?: string; kind?: string; vendor?: string; brief?: boolean }): Promise<unknown> {
+export async function getLibraryPart(input: { id?: string; kind?: string; vendor?: string; brief?: boolean; where_used?: boolean }): Promise<unknown> {
+  if (input.where_used && !input.vendor) {
+    const rest = Object.assign({}, input, { where_used: false }); const facts: any = await getLibraryPart(rest).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    return Object.assign({}, facts && typeof facts === "object" ? facts : { part: facts }, { where_used: await whereUsed(String(input.id || ""), input.kind === "footprint" ? "footprint" : "symbol") });
+  }
   if (input.brief) return briefPart(await getLibraryPart(Object.assign({}, input, { brief: false })));
   if (input.vendor) {
     const id = String(input.id || ""); const part = await vendorPart(input.vendor, id); const out: any = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || undefined, fields: part.fields };
@@ -257,4 +261,14 @@ export async function getLibraryPart(input: { id?: string; kind?: string; vendor
   const id = String(input.id || "");
   if (input.kind === "footprint") return footprintFacts(id, await kicadFootprint(id));
   return symbolFacts(id, await kicadSymbol(id));
+}
+
+/** Where a library part is placed: the caller's projects whose stored schematics (a symbol) or boards (a footprint)
+ *  use it, with the references (lifecycle.rs reads each file's latest stored copy). */
+export async function whereUsed(id: string, kind: "symbol" | "footprint"): Promise<{ projects: { project: string; projectId: string; documents: { document: string; refs: string[] }[] }[]; count: number; note: string }> {
+  splitId(id, kind);
+  const r: any = await getJson(`/api/where-used?item=${encodeURIComponent(id)}&kind=${kind}`, `where ${id} is used`);
+  const projects = (r.projects || []).map((p: any) => ({ project: p.project, projectId: p.projectId, owner: p.owner, documents: p.documents }));
+  const count = projects.reduce((n: number, p: any) => n + p.documents.reduce((m: number, d: any) => m + d.refs.length, 0), 0);
+  return { projects, count, note: `${count} placement${count === 1 ? "" : "s"} in ${projects.length} project${projects.length === 1 ? "" : "s"} (${r.filesRead} ${kind === "footprint" ? "boards" : "sheets"} read; edits from the last few minutes may not be counted yet).` };
 }

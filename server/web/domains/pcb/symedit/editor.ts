@@ -456,6 +456,13 @@ export class SymbolEditor {
   }
 
   // ---------------------------------------------------------------- tabs
+  /** Inspect > Where Used and Revisions... of the open symbol. */
+  async whereUsed(): Promise<void> {
+    const t = this.tab; if (!t || t.origin) return;
+    const L = await import("../editor/pcbdialogs/lifecycle");
+    const pid = (appState.project && (appState.project as { projectId?: string }).projectId) || undefined;
+    L.openWhereUsed("symbol", `${t.lib}:${t.name}`, () => { const s = this.symbol(); return s ? M.text(s) : null; }, pid);
+  }
   async loadSymbol(libNick: string, name: string, unit = 1, body = 1): Promise<boolean> {
     const lib = this.libs.get(libNick);
     if (!lib) { await messageBox(`Library '${libNick}' not found.`); return false; }
@@ -687,7 +694,9 @@ export class SymbolEditor {
       ["Place", ["placeSymbolPin", "placeSymbolText", "drawSymbolTextBox", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawArc", "drawBezier", "drawSymbolLines", "drawSymbolPolygon"].map((id) => a(id, can, () => TOOL_ACTIONS[id] === this.tool))],
       // Tools > External Plugins (the plugin API runs in the desktop app: its rows stay disabled here)
       ["Tools", [{ label: "External Plugins", icon: "puzzle_piece", sub: [a("pluginsReload"), a("pluginsShowFolder")] }]],
-      ["Inspect", [a("showDatasheet", () => has() && !!M.fieldValue(this.symbol()!, "Datasheet")), S, a("checkSymbol", has)]],
+      ["Inspect", [a("showDatasheet", () => has() && !!M.fieldValue(this.symbol()!, "Datasheet")), S, a("checkSymbol", has),
+        // Junction: the projects that place this symbol, and its revisions on the server (pcbdialogs/lifecycle.ts)
+        { id: "whereUsed", label: "Where Used and Revisions...", run: () => void this.whereUsed(), enabled: () => has() && !!this.tab && !this.tab.origin }]],
       ["Preferences", [a("configurePaths"), a("showSymbolLibTable", () => !!appState.project), a("openPreferences"), S, { label: "Set Language" }]],
       // EDA_BASE_FRAME::AddStandardHelpMenu, with the app's own entries (HELP_MENU)
       ["Help", [link("help"), link("gettingStarted"), a("listHotKeys"), link("getInvolved"), link("reportBug"), S,

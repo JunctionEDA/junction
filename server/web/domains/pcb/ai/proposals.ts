@@ -547,7 +547,13 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             return { ref: q.ref, group: q.group, near: q.near, anchor: q.anchor === true ? true : undefined, side: q.side, edge: q.edge, rot: typeof q.rotation === "number" ? q.rotation : undefined,
               fixed: q.fixed && typeof q.fixed.x === "number" && typeof q.fixed.y === "number" ? { x: q.fixed.x, y: q.fixed.y, rot: q.fixed.rotation || 0 } : undefined }; });
           const outline = Array.isArray(e.outline) && e.outline.length === 4 && e.outline.every((v: any) => typeof v === "number") ? e.outline : undefined;
-          const res = R.place(k, P, doc, P.designSettings(ed.proSettings || null), { footprints: specs.length ? specs : undefined, outline, spacing: typeof e.spacing === "number" ? e.spacing : undefined, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : undefined });
+          const popts = { footprints: specs.length ? specs : undefined, outline, spacing: typeof e.spacing === "number" ? e.spacing : undefined, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : undefined };
+          // candidates: N placements ranked, the best one proposed (router/place.ts placeCandidates)
+          let ranking: any[] | undefined;
+          const res = typeof e.candidates === "number" && e.candidates > 1 && R.placeCandidates ? (() => {
+            const list = R.placeCandidates(k, P, doc, P.designSettings(ed.proSettings || null), popts, e.candidates); if (!list.length) throw new ToolError("no placement candidate finished");
+            ranking = list.map((c: any) => ({ rank: c.rank, choice: c.choice, cost: c.cost, ratsnest_mm: c.result.score.ratsnest, clashes: c.result.score.overlaps + c.result.score.courtyardClashes, outside: c.result.score.outside, area_mm2: c.result.score.area }));
+            return list[0].result; })() : R.place(k, P, doc, P.designSettings(ed.proSettings || null), popts);
           const cs: any[] = R.placementChanges(k, P, doc, res.placements); if (!cs.length) throw new ToolError("the placement engine moved nothing");
           for (const c of cs) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
           if (e.fit === true) {
@@ -564,7 +570,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           const byGroup = new Map<string, string[]>(); for (const pl of res.placements) { const g = pl.group || "ungrouped"; if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g)!.push(pl.ref); }
           lines.push({ kind: "modify", text: `Place ${res.placements.length} footprint${res.placements.length === 1 ? "" : "s"} in ${byGroup.size} group${byGroup.size === 1 ? "" : "s"} inside (${res.outline.map(fmt).join(", ")})`, ids: cs.map((c) => c.id) });
-          details.push({ auto_place: { outline: res.outline.map(r4), outline_from_board: res.outlineFromBoard, score: res.score, groups: res.groups, unknown_refs: res.unknown, turned: res.turned, motion_sensors: res.motion_sensors,
+          details.push({ auto_place: { candidates: ranking, outline: res.outline.map(r4), outline_from_board: res.outlineFromBoard, score: res.score, groups: res.groups, unknown_refs: res.unknown, turned: res.turned, motion_sensors: res.motion_sensors,
             placements: res.placements.map((pl: any) => ({ ref: pl.ref, x: r4(pl.x), y: r4(pl.y), rotation: pl.rot, side: pl.side })),
             note: "overlaps, courtyardClashes and outside should be 0; ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor." } });
           break;

@@ -33,7 +33,7 @@ import * as library from "../ai/library";
 import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
-import { monteCarloRuns, smokeOf } from "./simulate-advanced";
+import { monteCarloRuns, optimizeRuns, smokeOf } from "./simulate-advanced";
 import { simulateEm, EmError } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
@@ -53,7 +53,9 @@ import { DocSession, editProjectFile, readRulesDocument, readTextDocument, write
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
 import * as VM from "../canvas/variant-model";
-import { addLibrary, blockLibs } from "../ai/blocks";
+import { addLibrary, blockLibs, blockRevisionContent } from "../ai/blocks";
+import { parseLibTable } from "../symedit/model";
+import { parseRequirementsCsv, symbolBlock } from "../editor/pcbdialogs/lifecycle-csv";
 import { DbError, blockFolder, parseDbLibId, validateProperties, type DbStore } from "../library/design-blocks";
 import { IPC_WIZARDS, ipcWizardCall } from "../plugins/ipc7351";
 import { readMatrix, withMatrix, type MatrixCell } from "../editor/pcbdialogs/clearance-matrix-model";
@@ -515,6 +517,14 @@ async function simulate(req: Request): Promise<Reply> {
     mc.result.analysis = lineOf.trim(); if (notes.length) mc.result.warnings = notes.slice(0, 12);
     return a.plot === false || !mc.svg ? { result: mc.result } : { result: mc.result, svg: mc.svg };
   }
+  // Optimizer: part or .param values moved inside bounds until the goals are met (sim/optimize.ts)
+  if (a.optimize && typeof a.optimize === "object") {
+    const probes = Array.isArray(a.probes) ? a.probes.slice(0, 8).map(String) : [];
+    const deadline = Date.now() + Math.max(10, Math.min(300, Number(a.optimize.time_s) || 120)) * 1000;
+    const res = await optimizeRuns(netlist, simItems, probes, a.optimize, (n) => runSpice(n, files, String(process.env.KC_PYODIDE_DIR || ""), limit), deadline);
+    res.analysis = lineOf.trim(); if (notes.length) res.warnings = notes.slice(0, 12);
+    return { result: res };
+  }
   const withParam = (v: number) => { const ls = netlist.split("\n").filter((l) => !new RegExp(`^\\s*\\.param\\s+${step!.name}\\s*=`, "i").test(l)); let end = ls.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = ls.length; ls.splice(end, 0, `.param ${step!.name}=${v}`); return ls.join("\n"); };
   const runOne = async (text: string): Promise<SimRun> => {
     try { return await runSpice(text, files, String(process.env.KC_PYODIDE_DIR || ""), limit); }
@@ -656,7 +666,8 @@ const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
-  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings",
+  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", simulate: "simulate",
+  releases: "releases", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -751,6 +762,8 @@ async function runPython(req: Request): Promise<Reply> {
       return Object.assign({}, res, { added, connectivity: c && typeof c === "object" ? c.changed : undefined });
     }
     if (tool === "publish") return { drawn: dry ? 0 : await publish() };
+    if (tool === "snapshot") return withDocument(req, "board", (sess, doc) => { const items: Record<string, string> = {}; for (const it of doc.items.values() as Iterable<any>) items[it.id] = W.KiCadCanvas.serialize(it.node); return { document: sess.entry.path, items }; });
+
     if (tool === "timing") return withDocument(req, "board", async (_sess, doc, ed) => ({ nets: W.PcbTools.timingVision.netTimings(doc, W.PcbTools.designSettings(ed.proSettings || null), ed.druText || null).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) }));
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
     sub.tool = name; const r = await TOOLS[name](sub);
@@ -1238,6 +1251,11 @@ function blockStore(req: Request, p: Project): DbStore {
     readOnly: () => !req.canWrite || p.role !== "editor",
   };
 }
+/** Record a design block's files as its next revision on the server (none when they equal the latest one). */
+async function recordBlockRevision(p: Project, libs: Awaited<ReturnType<typeof blockLibs>>, id: { lib: string; name: string }, note: string, state: string): Promise<any> {
+  const content = await blockRevisionContent(libs, id);
+  return post(`/api/projects/${p.projectId}/revisions`, { kind: "block", item: `${id.lib}:${id.name}`, content, note, state });
+}
 async function designBlocksTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list"); const store = blockStore(req, p);
   const libs = await blockLibs(store);
@@ -1252,13 +1270,37 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     }
     return { result: { libraries: out, note: out.length ? "Place one with apply_changes {op: \"place_design_block\", block, x, y} on a sheet or the board." : "The project has no design block library yet: save one with action save and create_library: true." } };
   }
+  if (action === "revisions") {
+    const q = new URLSearchParams({ kind: "block" }); if (a.block) q.set("item", String(a.block).trim());
+    const rows: any[] = (await api(`/api/projects/${p.projectId}/revisions?${q}`)).revisions || [];
+    return { result: { revisions: rows.map((r) => ({ block: r.item, revision: r.revision, state: r.state, note: r.note || undefined, author: r.author || undefined, at: r.createdAt })),
+      note: rows.length ? "restore puts a revision's files back in the library; release marks one released (or obsolete with state)." : "No revisions yet: every save records one, and release records the block as it is now." } };
+  }
   needWrite(req, p);
+  if (action === "release" || action === "restore") {
+    const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
+    const item = `${id.lib}:${id.name}`;
+    if (action === "restore") {
+      const rows: any[] = (await api(`/api/projects/${p.projectId}/revisions?kind=block&item=${encodeURIComponent(item)}`)).revisions || [];
+      const want = a.revision === undefined ? null : Number(a.revision); const r = rows.find((x) => x.revision === want);
+      if (!r) throw new ToolError(want === null ? "Say which revision to restore (revision: n); action revisions lists them." : `${item} has no revision ${want}${rows.length ? ` (it has ${rows.map((x) => x.revision).join(", ")})` : ""}.`);
+      const full = await api(`/api/revisions/${r.id}`); const c = full.content || {};
+      if (!libs.library(id.lib)) throw new ToolError(`There is no design block library "${id.lib}" to restore into.`);
+      await dberr(() => libs.save({ id, description: c.description || "", keywords: c.keywords || "", fields: Array.isArray(c.fields) ? c.fields : [] }, { sch: c.sch || undefined, pcb: c.pcb || undefined }));
+      const back = await recordBlockRevision(p, libs, id, `Restored revision ${want}`, "draft");
+      return { result: { restored: item, from_revision: want, revision: back.revision } };
+    }
+    const st = a.state === "obsolete" ? "obsolete" : a.state === "draft" ? "draft" : "released";
+    const r = await recordBlockRevision(p, libs, id, typeof a.note === "string" ? a.note : "", st);
+    if (r.unchanged && r.state !== st) await post(`/api/revisions/${r.id}`, { state: st, note: typeof a.note === "string" && a.note ? a.note : undefined }, "PATCH");
+    return { result: { block: item, revision: r.revision, state: st, unchanged: r.unchanged || undefined } };
+  }
   if (action === "delete") {
     const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
     if (a.confirm !== true) throw new ToolError(`Deleting ${a.block} removes its folder and files for everyone and cannot be undone here; pass confirm: true.`);
     await dberr(() => libs.remove(id)); return { result: { deleted: String(a.block) } };
   }
-  if (action !== "save") throw new ToolError("action is list, save or delete.");
+  if (action !== "save") throw new ToolError("action is list, save, delete, revisions, release or restore.");
   const nick = String(a.library || "").trim(); const name = String(a.name || "").trim();
   if (!nick || !name) throw new ToolError("library and name are required.");
   if (!libs.library(nick)) {
@@ -1282,8 +1324,117 @@ async function designBlocksTool(req: Request): Promise<Reply> {
   const prev = existing ? await dberr(() => libs.load({ lib: nick, name })) : null;
   await dberr(() => libs.save({ id: { lib: nick, name }, description: typeof a.description === "string" ? a.description : prev ? prev.description : "", keywords: typeof a.keywords === "string" ? a.keywords : prev ? prev.keywords : "",
     fields: fieldsIn.length ? checked.fields : prev ? prev.fields : [] }, files));
-  return { result: { saved: `${nick}:${name}`, folder: blockFolder(libs.library(nick)!.path || "", name), schematic: !!files.sch || undefined, board: !!files.pcb || undefined, updated: existing || undefined,
+  const rev = await recordBlockRevision(p, libs, { lib: nick, name }, typeof a.note === "string" ? a.note : existing ? "Updated" : "Saved", "draft").catch(() => null);
+  return { result: { saved: `${nick}:${name}`, folder: blockFolder(libs.library(nick)!.path || "", name), schematic: !!files.sch || undefined, board: !!files.pcb || undefined, updated: existing || undefined, revision: rev ? rev.revision : undefined,
     note: `Place it with apply_changes {op: "place_design_block", block: "${nick}:${name}", x, y}.` } };
+}
+
+/** releases: Project Releaser.  create runs ERC (root sheet) and DRC (board) first and keeps their counts with the release. */
+async function releasesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const list = async () => ((await api(`/api/projects/${p.projectId}/releases`)).releases || []) as any[];
+  const show = (r: any) => ({ revision: r.revision, state: r.state, notes: r.notes || undefined, checks: r.checks, version_id: r.versionId || undefined, fab_link: r.fabLink || undefined, author: r.author || undefined, at: r.createdAt });
+  if (action === "list") { const rows = await list(); return { result: { releases: rows.map(show), note: rows.length ? undefined : "No releases yet: action create with a revision name releases the project as it is now." } }; }
+  needWrite(req, p);
+  const rev = String(a.revision || "").trim(); if (!rev) throw new ToolError("revision is required (A, 1.0).");
+  if (action === "obsolete") {
+    const r = (await list()).find((x) => x.revision === rev); if (!r) throw new ToolError(`There is no release ${rev}.`);
+    return { result: show(await post(`/api/releases/${r.id}`, { state: "obsolete" }, "PATCH")) };
+  }
+  if (action !== "create") throw new ToolError("action is list, create or obsolete.");
+  const checks: Record<string, unknown> = {};
+  if (a.skip_checks === true) checks.skipped = true;
+  else {
+    const runs: [string, string | undefined][] = [["erc", rootSchematic(p)?.path], ["drc", p.docs.find((d) => d.docType === "kicad_pcb")?.path]];
+    for (const [k, path] of runs) {
+      if (!path) continue;
+      try { const r: any = await withDocument(req, path, async () => ({ result: await design.runChecks({}) })); const res = r.result || r; checks[k] = { errors: res.errors ?? 0, warnings: res.warnings ?? 0, document: path }; }
+      catch (e) { checks[k] = { error: e instanceof Error ? e.message : String(e) }; }
+    }
+    const bad = Object.entries(checks).filter(([, v]: [string, any]) => v && v.errors > 0).map(([k, v]: [string, any]) => `${k.toUpperCase()} ${v.errors} error${v.errors === 1 ? "" : "s"}`);
+    if (bad.length && a.allow_errors !== true) throw new ToolError(`Not released: ${bad.join(", ")}. Fix them (run_checks lists them), or pass allow_errors: true to release with them recorded.`);
+  }
+  const r = await post(`/api/projects/${p.projectId}/releases`, { revision: rev, notes: typeof a.notes === "string" ? a.notes : "", checks, fabToken: typeof a.fab_token === "string" && a.fab_token ? a.fab_token : undefined });
+  return { result: Object.assign(show(r), { note: `Kept as the named version "Release ${rev}".` }) };
+}
+
+/** requirements: requirements linked to the design, and their coverage against the design as it is now. */
+async function requirementsTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const all = async () => ((await api(`/api/projects/${p.projectId}/requirements`)).requirements || []) as any[];
+  const show = (r: any) => ({ key: r.key, title: r.title, text: r.text || undefined, status: r.status, links: r.links, verification: r.verification || undefined, updated: r.updatedAt });
+  const byKey = async (k: unknown) => { const key = String(k || "").trim(); if (!key) throw new ToolError("key is required (REQ-3)."); const r = (await all()).find((x) => x.key === key); if (!r) throw new ToolError(`There is no requirement ${key}.`); return r; };
+  if (action === "list") return { result: { requirements: (await all()).map(show) } };
+  if (action === "coverage") {
+    const rows = await all(); const refs = new Set<string>(), nets = new Set<string>();
+    for (const d of p.docs.filter((x) => x.docType === "kicad_pcb" || x.docType === "kicad_sch")) {
+      try { await withDocument(req, d.path, async (_s, doc) => { for (const it of doc.items.values() as Iterable<any>) if (it.ref) refs.add(String(it.ref)); const nm: Map<number, string> | null = (doc as any).nets || null; if (nm) for (const n of nm.values()) if (n) nets.add(String(n)); return { result: null }; }); } catch { /* a file that does not open counts nothing */ }
+    }
+    const docs = new Set(p.docs.map((d) => d.path));
+    const stale = (l: any) => (l.kind === "ref" && refs.size && !refs.has(l.target)) || (l.kind === "net" && nets.size && !nets.has(l.target) && !nets.has("/" + l.target)) || (l.kind === "document" && !docs.has(l.target));
+    const unlinked = rows.filter((r) => !r.links.length).map((r) => r.key);
+    const broken = rows.flatMap((r) => r.links.filter(stale).map((l: any) => ({ key: r.key, kind: l.kind, target: l.target })));
+    const counts: Record<string, number> = { open: 0, met: 0, failed: 0, waived: 0 }; for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
+    return { result: { requirements: rows.length, status: counts, linked: rows.length - unlinked.length, unlinked, broken_links: broken, not_met: rows.filter((r) => r.status === "open" || r.status === "failed").map((r) => r.key),
+      note: rows.length ? `${rows.length - unlinked.length} of ${rows.length} linked to the design; ${counts.met + counts.waived} met or waived.` : "No requirements yet: action add makes one." } };
+  }
+  needWrite(req, p);
+  const fields = (o: any) => { const out: any = {}; for (const k of ["title", "text", "status", "verification"]) if (typeof a[k] === "string") out[k] = a[k]; return Object.assign(out, o); };
+  if (action === "add") { if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is required."); return { result: show(await post(`/api/projects/${p.projectId}/requirements`, fields({ key: a.key || undefined, links: Array.isArray(a.links) ? a.links : undefined }))) }; }
+  if (action === "import") {
+    const parsed = parseRequirementsCsv(String(a.csv || "")); if (parsed.error) throw new ToolError(parsed.error);
+    const have = new Map((await all()).map((r) => [r.key, r])); let added = 0, updated = 0; const errors: string[] = [];
+    for (const q of parsed.rows) {
+      try { if (q.key && have.has(q.key)) { await post(`/api/requirements/${have.get(q.key).id}`, { title: q.title, text: q.text, status: q.status, verification: q.verification }, "PATCH"); updated++; } else { await post(`/api/projects/${p.projectId}/requirements`, q); added++; } }
+      catch (e) { errors.push(`${q.key || q.title}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    return { result: { added, updated, errors: errors.length ? errors : undefined } };
+  }
+  const r = await byKey(a.key);
+  if (action === "update") return { result: show(await post(`/api/requirements/${r.id}`, fields({}), "PATCH")) };
+  if (action === "link" || action === "unlink") {
+    if (!Array.isArray(a.links) || !a.links.length) throw new ToolError("links is a list of {kind, target}.");
+    const same = (x: any, y: any) => x.kind === y.kind && x.target === y.target;
+    const links = action === "link" ? r.links.concat(a.links.filter((l: any) => !r.links.some((x: any) => same(x, l)))) : r.links.filter((x: any) => !a.links.some((l: any) => same(x, l)));
+    return { result: show(await post(`/api/requirements/${r.id}`, { links }, "PATCH")) };
+  }
+  if (action === "delete") { if (a.confirm !== true) throw new ToolError(`Deleting ${r.key} removes it for everyone; pass confirm: true.`); await api(`/api/requirements/${r.id}`, { method: "DELETE" }); return { result: { deleted: r.key } }; }
+  throw new ToolError("action is list, add, update, link, unlink, delete, import or coverage.");
+}
+
+/** The text of a part in the project's own libraries (sym-lib-table / fp-lib-table ${KIPRJMOD} rows, else by file name). */
+async function projectPartText(p: Project, kind: "symbol" | "footprint", id: string): Promise<{ text: string; document: string }> {
+  const cut = id.indexOf(":"); if (cut <= 0) throw new ToolError("id is Library:Name."); const lib = id.slice(0, cut), name = id.slice(cut + 1);
+  const read = async (d: DocEntry) => { const r = await W.fetch(`/api/docs/${d.docId}/content?v=${Date.now()}`); if (!r.ok) throw new ToolError(`${d.path} could not be read (${r.status}).`); return r.text(); };
+  const table = p.docs.find((d) => d.path === (kind === "symbol" ? "sym-lib-table" : "fp-lib-table"));
+  let path = ""; if (table) { const row = parseLibTable(await read(table)).find((r) => r.nickname === lib); if (row && row.uri.startsWith("${KIPRJMOD}/")) path = row.uri.slice(12); }
+  if (kind === "symbol") {
+    const d = p.docs.find((x) => (path ? x.path === path : x.path.replace(/^.*\//, "") === `${lib}.kicad_sym`)); if (!d) throw new ToolError(`${lib} is not one of this project's symbol libraries; only the project's own parts have revisions here.`);
+    const t = symbolBlock(await read(d), name); if (!t) throw new ToolError(`${d.path} has no symbol ${name}.`); return { text: t, document: d.path };
+  }
+  const dir = path || `${lib}.pretty`; const d = p.docs.find((x) => x.path === `${dir}/${name}.kicad_mod` || x.path.endsWith(`/${dir}/${name}.kicad_mod`));
+  if (!d) throw new ToolError(`${lib}:${name} is not a footprint in this project's libraries; only the project's own parts have revisions here.`);
+  return { text: await read(d), document: d.path };
+}
+
+/** part_revisions: revisions of the project's library parts on the server, and where a part is used. */
+async function partRevisionsTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "revisions"); const kind = a.kind === "footprint" ? "footprint" : "symbol";
+  const id = typeof a.id === "string" ? a.id.trim() : "";
+  if (action === "where_used") { if (!id) throw new ToolError("id is Library:Name."); return { result: await library.whereUsed(id, kind) }; }
+  const rows = async () => { const q = new URLSearchParams({ kind }); if (id) q.set("item", id); return ((await api(`/api/projects/${p.projectId}/revisions?${q}`)).revisions || []) as any[]; };
+  if (action === "revisions") { const r = await rows(); return { result: { revisions: r.map((x) => ({ id: x.item, revision: x.revision, state: x.state, note: x.note || undefined, author: x.author || undefined, at: x.createdAt })), note: r.length ? undefined : "No revisions yet: action release records the part as the library has it now." } }; }
+  if (!id) throw new ToolError("id is Library:Name.");
+  if (action === "restore") {
+    const want = Number(a.revision); const r = (await rows()).find((x) => x.revision === want); if (!r) throw new ToolError(`${id} has no revision ${a.revision}.`);
+    const full = await api(`/api/revisions/${r.id}`); return { result: { id, revision: want, state: r.state, text: full.content && full.content.text, note: "Nothing in the library changed: put this text back with the symbol or footprint editor (or as the library file's part) to restore it." } };
+  }
+  if (action !== "release") throw new ToolError("action is revisions, release, restore or where_used.");
+  needWrite(req, p);
+  const part = await projectPartText(p, kind, id); const st = a.state === "draft" ? "draft" : a.state === "obsolete" ? "obsolete" : "released";
+  const r = await post(`/api/projects/${p.projectId}/revisions`, { kind, item: id, content: { text: part.text, document: part.document }, note: typeof a.note === "string" ? a.note : "", state: st });
+  if (r.unchanged && r.state !== st) await post(`/api/revisions/${r.id}`, { state: st }, "PATCH");
+  return { result: { id, revision: r.revision, state: st, unchanged: r.unchanged || undefined, document: part.document } };
 }
 
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
@@ -1682,7 +1833,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
-  review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan }) })),
+  review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),
   find_datasheets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.findDatasheets(without(req.args)) })),
   get_board_info: (req) => withDocument(req, "board", async () => ({ result: await design.boardInfo() })),
   read_datasheet: async (req) => ({ result: await library.readDatasheet(req.args || {}) }),
@@ -1721,6 +1872,9 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   branches: branchesTool,
   mcad_exchange: mcadExchange,
   design_blocks: designBlocksTool,
+  releases: releasesTool,
+  requirements: requirementsTool,
+  part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)

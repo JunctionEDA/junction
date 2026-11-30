@@ -239,6 +239,13 @@ export class Workspace {
         }, { local: true });
         return Object.assign({}, out.result, out.svg ? { svg: out.svg } : {}, out.svgs ? { svgs: out.svgs } : {}, (out as any).pdf ? { pdf: (out as any).pdf } : {});
       }
+      case "snapshot": {
+        // every item of the board as its full s-expression, by id: board.design(candidates=N) puts a candidate back from it
+        const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board.");
+        const doc = this.open(b).kdoc; const k = K(); const items: Record<string, string> = {};
+        for (const it of doc.items.values() as Iterable<any>) items[it.id] = k.serialize(it.node);
+        return { document: b.path, items };
+      }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }
       default: throw new ToolError(`Unknown harness call ${tool}.`);

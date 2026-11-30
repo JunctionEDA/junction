@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 51 && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 54 && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -446,6 +446,28 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('export_fab adds the assembly drawing, IPC-D-356, IPC-2581 and ODB++', !fabx.isError && ['assembly.pdf', '.d356', 'IPC2581.xml', '-odb/README.txt'].every((n) => fabx.data.contains.some((c) => c.includes(n))), fabx.text.slice(0, 600));
 }
 
+// ------------------------------------------------------------------ releases, requirements, part revisions, where used
+
+{
+  const rq = await call(T(), 'requirements', { project: NAME, action: 'add', title: 'Runs from 5 V', links: [{ kind: 'ref', target: 'R1' }, { kind: 'ref', target: 'U999' }] });
+  const rq2 = await call(T(), 'requirements', { project: NAME, action: 'import', csv: 'key,title,status\nPWR-1,"Under 1 W, idle",met\n,Fits the case,\n' });
+  const cov = await call(T(), 'requirements', { project: NAME, action: 'coverage' });
+  check('requirements add, import and coverage (a link to a part the design lacks is broken)', !rq.isError && rq.data.key === 'REQ-1' && !rq2.isError && rq2.data.added === 2 && !cov.isError && cov.data.requirements === 3 && cov.data.broken_links.some((b) => b.target === 'U999') && !cov.data.broken_links.some((b) => b.target === 'R1') && cov.data.unlinked.length === 2, rq.text.slice(0, 200) + rq2.text.slice(0, 200) + cov.text.slice(0, 400));
+  const lk = await call(T(), 'requirements', { project: NAME, action: 'unlink', key: 'REQ-1', links: [{ kind: 'ref', target: 'U999' }] });
+  check('requirements unlink drops a link', !lk.isError && lk.data.links.length === 1, lk.text.slice(0, 300));
+  const rel = await call(T(), 'releases', { project: NAME, action: 'create', revision: 'A', notes: 'e2e', allow_errors: true });
+  const rels = await call(T(), 'releases', { project: NAME });
+  check('releases create runs the checks, keeps a version and lists it', !rel.isError && rel.data.revision === 'A' && rel.data.version_id && rel.data.checks && (rel.data.checks.drc || rel.data.checks.erc) && rels.data.releases.length === 1, rel.text.slice(0, 400));
+  const rel2 = await call(T(), 'releases', { project: NAME, action: 'create', revision: 'A', skip_checks: true });
+  check('a revision name is released once', rel2.isError && /already released/.test(rel2.text), rel2.text.slice(0, 200));
+  const wu = await call(T(), 'part_revisions', { project: NAME, action: 'where_used', kind: 'footprint', id: 'Resistor_SMD:R_0603_1608Metric' });
+  check('part_revisions where_used answers with the projects and a count', !wu.isError && Array.isArray(wu.data.projects) && typeof wu.data.count === 'number', wu.text.slice(0, 300));
+  const glp = await call(T(), 'get_library_part', { id: 'Device:R', kind: 'symbol', where_used: true });
+  check('get_library_part where_used adds the placements', !glp.isError && glp.data.where_used && Array.isArray(glp.data.where_used.projects), glp.text.slice(0, 300));
+  const pr = await call(T(), 'part_revisions', { project: NAME, action: 'release', kind: 'symbol', id: 'Nope:Missing' });
+  check('part_revisions release of a part the project does not own says so', pr.isError && /project's own|not one of this project's/.test(pr.text), pr.text.slice(0, 200));
+}
+
 // ------------------------------------------------------------------ design blocks, the footprint wizard, SPICE extras
 
 {
@@ -455,6 +477,12 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   const pl = await call(T(), 'apply_changes', { project: NAME, document: 'board', edits: [{ op: 'place_design_block', block: 'blocks:divider', x: 120, y: 120 }] });
   check('place_design_block puts the block on the board', !pl.isError && /blocks:divider/.test(pl.text), pl.text.slice(0, 400));
   if (!pl.isError && pl.data && pl.data.change_id) await call(T(), 'undo_changes', { project: NAME, change_id: pl.data.change_id });
+  check('design_blocks save records revision 1', !sv.isError && sv.data.revision === 1, sv.text.slice(0, 300));
+  const brel = await call(T(), 'design_blocks', { project: NAME, action: 'release', block: 'blocks:divider', note: 'checked' });
+  const brevs = await call(T(), 'design_blocks', { project: NAME, action: 'revisions', block: 'blocks:divider' });
+  check('design_blocks release marks the unchanged block released and revisions lists it', !brel.isError && brel.data.revision === 1 && brel.data.unchanged && brevs.data.revisions[0].state === 'released', brel.text.slice(0, 300) + brevs.text.slice(0, 300));
+  const bres = await call(T(), 'design_blocks', { project: NAME, action: 'restore', block: 'blocks:divider', revision: 1 });
+  check('design_blocks restore puts a revision back', !bres.isError && bres.data.from_revision === 1, bres.text.slice(0, 300));
   const del = await call(T(), 'design_blocks', { project: NAME, action: 'delete', block: 'blocks:divider', confirm: true });
   const ls2 = await call(T(), 'design_blocks', { project: NAME });
   check('design_blocks delete removes the block', !del.isError && !ls2.data.libraries.some((l) => l.blocks.some((b) => b.block === 'blocks:divider')), del.text.slice(0, 300));

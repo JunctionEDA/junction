@@ -4,8 +4,9 @@
 // and power against its ratings.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ToolError } from "../ai/design";
-import { measNames, monteCarloValues, parseMeas, passiveElements, smokeCheck, spiceText, statsOf, withValues, type Stats, type Tolerances } from "../sim/sim-analysis";
+import { measNames, monteCarloValues, parseMeas, parseSpiceNumber, passiveElements, smokeCheck, spiceText, statsOf, withValues, type Stats, type Tolerances } from "../sim/sim-analysis";
 import { eng, findVector, plotSvg, type SimRun, type Vector } from "./simulate";
+import { optimize, type OptGoal, type OptParam } from "../sim/optimize";
 
 type Runner = (netlist: string) => Promise<SimRun>;
 const mag = (v: Vector, i: number) => (v.im ? Math.hypot(v.re[i]!, v.im[i]!) : Math.abs(v.re[i]!));
@@ -89,4 +90,47 @@ export function smokeOf(netlist: string, run: SimRun, items: { name: string; ref
   const row = (s: any) => ({ ref: s.ref, quantity: s.quantity, peak: eng(s.peak, unit(s.quantity)), average: s.average === undefined ? undefined : eng(s.average, unit(s.quantity)), rating: eng(s.rating, unit(s.quantity)), derated_limit: eng(s.derated, unit(s.quantity)), use_pct: Math.round(s.use * 100), rating_from: s.source || undefined });
   return { smoke: { derating_pct: Math.round(derate * 100), checked_parts: r.checked, overstressed: r.over.map(row), highest: r.rows.filter((s) => !s.over).slice(0, 12).map(row), unrated: r.unrated.length ? r.unrated.slice(0, 40) : undefined,
     note: r.unrated.length ? "Unrated parts have no rating to check against: give them a Voltage, Power or Current field (\"16V\", \"0.1W\", \"2A\"); a capacitor's voltage can also be written in its value (\"10u 16V\") and a resistor's power comes from its package size." : undefined } };
+}
+
+/** The simulate tool's optimize mode (sim/optimize.ts): part values (an R, C or L by its reference) or .param values
+ *  moved inside their bounds until the goals are met, the best set of values and its measurements returned. */
+export async function optimizeRuns(netlist: string, items: { name: string; ref: string }[], probes: string[], o: any, run: Runner, deadline: number): Promise<any> {
+  const num = (v: unknown): number | null => (typeof v === "number" ? v : parseSpiceNumber(String(v ?? "")));
+  const els = passiveElements(netlist); const byRef = new Map(items.map((i) => [i.ref.toLowerCase(), i.name]));
+  const params: (OptParam & { element?: string })[] = [];
+  for (const p of Array.isArray(o.params) ? o.params.slice(0, 8) : []) {
+    const name = String(p.name || p.ref || "").trim(); const min = num(p.min), max = num(p.max);
+    if (!name || min === null || max === null) throw new ToolError("optimize.params: each is {name, min, max, series?}: a part reference (R1) or a .param name, with SPICE values (\"1k\", 4.7e-6).");
+    const elName = byRef.get(name.toLowerCase()) || name; const el = els.find((e) => e.name.toLowerCase() === elName.toLowerCase());
+    const series = typeof p.series === "string" && /^E(6|12|24|48|96|192)$/i.test(p.series) ? (p.series.toUpperCase() as OptParam["series"]) : null;
+    const start = el ? el.value : num(p.start) ?? undefined;
+    if (!el && !new RegExp(`\\{\\s*${name}\\b|=\\s*${name}\\b`, "i").test(netlist)) throw new ToolError(`optimize: "${name}" is neither a resistor, capacitor or inductor of the circuit nor a {${name}} parameter it uses.`);
+    params.push({ name, min, max, start: start ?? undefined, series, element: el ? el.name : undefined });
+  }
+  if (!params.length) throw new ToolError("optimize.params lists the values to move, e.g. [{\"name\": \"R2\", \"min\": \"1k\", \"max\": \"100k\", \"series\": \"E96\"}].");
+  const goals: OptGoal[] = [];
+  for (const g of Array.isArray(o.goals) ? o.goals.slice(0, 6) : []) {
+    const measure = String(g.measure || "").trim(); if (!measure) continue;
+    const target = g.target === undefined ? undefined : num(g.target);
+    goals.push({ measure: measure.toLowerCase(), ...(target !== null && target !== undefined ? { target } : g.maximize ? { maximize: true } : { minimize: true }), weight: typeof g.weight === "number" ? g.weight : 1 });
+  }
+  if (!goals.length) throw new ToolError("optimize.goals lists what to aim for: [{measure: \"vout\" (a .meas name, or a probe figure like \"V(out).end\"), target: 3.3}] or {measure, minimize: true}.");
+  const withAll = (values: Record<string, number>) => {
+    const pv = new Map<string, number>(); const lines: string[] = [];
+    for (const p of params) { const v = values[p.name]!; if (p.element) pv.set(p.element, v); else lines.push(`.param ${p.name}=${spiceText(v)}`); }
+    let text = withValues(netlist, pv);
+    if (lines.length) { const ls = text.split("\n").filter((l) => !params.some((p) => !p.element && new RegExp(`^\\s*\\.param\\s+${p.name}\\s*=`, "i").test(l))); let end = ls.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = ls.length; ls.splice(end, 0, ...lines); text = ls.join("\n"); }
+    return text;
+  };
+  const evaluate = async (values: Record<string, number>) => {
+    const r = await run(withAll(values)); const m: Record<string, number | null> = {};
+    for (const x of parseMeas(r.info)) m[x.name] = x.value;
+    for (const pr of probes.concat(goals.map((g) => g.measure.replace(/\.(end|min|max|peak_db|peak_hz|f_minus_3db)$/i, "")))) { const v = findVector(r, pr); if (v) for (const [k, x] of Object.entries(figuresOf(r, v, pr))) m[k.toLowerCase()] = x; }
+    return m;
+  };
+  const res = await optimize(params, goals, evaluate, { maxEvaluations: Number(o.max_runs) || 60, deadline });
+  const show = (st: { values: Record<string, number>; measures: Record<string, number | null>; cost: number }) => ({ values: Object.fromEntries(Object.entries(st.values).map(([k, v]) => [k, eng(v)])), measures: Object.fromEntries(goals.map((g) => [g.measure, st.measures[g.measure] === null || st.measures[g.measure] === undefined ? null : eng(st.measures[g.measure]!)])), cost: +st.cost.toPrecision(4) });
+  return { optimize: { runs: res.evaluations, converged: res.converged, stopped: res.stopped, goals: goals.map((g) => ({ measure: g.measure, aim: g.target !== undefined ? `= ${eng(g.target)}` : g.maximize ? "as large as possible" : "as small as possible" })),
+    start: show(res.start), best: show(res.best), ideal: res.snapped ? show(res.ideal) : undefined, standard_values: res.snapped ? "best holds standard values of each series (the best of the values just below and above the ideal); ideal is the unrounded optimum" : undefined,
+    note: "Nothing in the design was changed. Set the values with apply_changes (set_field Value on each part) once the person agrees." } };
 }

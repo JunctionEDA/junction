@@ -442,3 +442,27 @@ export function placementChanges(K: any, P: any, doc: any, placements: Placement
   }
   return out;
 }
+
+// ---------------------------------------------------------------- ranked placement candidates
+/** One placement run among several: the options it changed, its result and its score (lower is better). */
+export interface PlaceCandidate { rank: number; choice: string; opts: PlaceOptions; result: PlaceResult; cost: number }
+/** How good a placement is, lower better: a clash or a part off the board counts like 50 mm of ratsnest, the board's area a little. */
+export function placementCost(s: PlaceScore): number { return +(s.ratsnest + 50 * (s.overlaps + s.courtyardClashes + s.outside) + 0.02 * s.area).toFixed(2); }
+/** Ranked placement candidates (Cadence's and Altium's ranked placement): the engine run `n` ways (2 to 8) around
+ *  the given options, with the spacing between parts and the share of the board the parts may cover changed; each
+ *  scored by placementCost and the list returned best first.  Nothing is changed on the board. */
+export function placeCandidates(K: any, P: any, doc: any, settings: any, base: PlaceOptions, n: number): PlaceCandidate[] {
+  const sp = base.spacing ?? 0.5, fill = base.maxFill ?? 0.45;
+  const choices: [string, PlaceOptions][] = [["as given", {}], [`spacing ${+(sp * 1.6).toFixed(2)} mm`, { spacing: +(sp * 1.6).toFixed(2) }], [`spacing ${+(sp * 0.6).toFixed(2)} mm`, { spacing: +(sp * 0.6).toFixed(2) }],
+    [`fill ${Math.round(fill * 0.75 * 100)} %`, { maxFill: +(fill * 0.75).toFixed(2) }], [`fill ${Math.round(Math.min(0.6, fill * 1.2) * 100)} %`, { maxFill: +Math.min(0.6, fill * 1.2).toFixed(2) }],
+    [`spacing ${+(sp * 2.4).toFixed(2)} mm`, { spacing: +(sp * 2.4).toFixed(2) }], [`spacing ${+(sp * 1.6).toFixed(2)} mm, fill ${Math.round(fill * 0.75 * 100)} %`, { spacing: +(sp * 1.6).toFixed(2), maxFill: +(fill * 0.75).toFixed(2) }],
+    ["grid 0.5 mm", { grid: 0.5 }]];
+  const out: PlaceCandidate[] = [];
+  for (const [choice, o] of choices.slice(0, Math.max(2, Math.min(8, Math.floor(n))))) {
+    const opts = Object.assign({}, base, o); let result: PlaceResult;
+    try { result = place(K, P, doc, settings, opts); } catch { continue; }
+    out.push({ rank: 0, choice, opts, result, cost: placementCost(result.score) });
+  }
+  out.sort((a, b) => a.cost - b.cost); out.forEach((c, i) => { c.rank = i + 1; });
+  return out;
+}

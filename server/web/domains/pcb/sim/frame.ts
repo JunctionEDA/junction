@@ -6,6 +6,7 @@
 // WebAssembly (plugins/spice.ts); the results come back as ngspice's ASCII raw file.  Probe and Tune pick on the
 // schematic canvas the way SIMULATOR_CONTROL::Probe / Tune do.  The workbook (.wbk JSON, version 8) holds the tabs.
 import { KD, h, popupMenu, promptText, promptFields, download, confirmBox, unsavedChangesBox, type PopItem } from "../dialogs/dom";
+import { optimize, parseGoalSpec, parseParamSpec, type OptGoal, type OptParam } from "./optimize";
 import { histogramSvg, monteCarloValues, parseMeas, parseSpiceNumber, parseTolerance, smokeCheck, spiceText, statsOf, type Stats, type Tolerances } from "./sim-analysis";
 import { E, api, isSch, requestRender, toast, toolCtx } from "../dialogs/editor";
 import { messageBox } from "../dialogs/sch-items";
@@ -642,6 +643,7 @@ function menus(): [string, MenuEntry[]][] {
       A("simProbe", () => startProbe("probe"), hasTab), A("simTune", () => startProbe("tune"), hasTab), SEP,
       // PSpice Advanced Analysis: tolerances and ratings (sim-analysis.ts)
       { id: "simMonteCarlo", label: "Monte Carlo Analysis...", icon: "sim_run", tip: "Run the analysis many times with every resistor, capacitor and inductor drawn from its tolerance", key: "", run: () => void monteCarloAnalysis(), enabled: () => hasTab() && !S.running },
+      { id: "simOptimize", label: "Optimize...", icon: "sim_run", tip: "Move part values inside their bounds until the measurements meet their goals", key: "", run: () => void optimizeAnalysis(), enabled: () => hasTab() && !S.running },
       { id: "simSmoke", label: "Smoke Analysis...", icon: "sim_run", tip: "Check every part's voltage, current and power in this analysis against its ratings", key: "", run: () => void smokeAnalysis(), enabled: () => hasTab() && !S.running }, SEP,
       A("editUserDefinedSignals", () => void editUserSignals()), A("showNetlist", showNetlist)]],
     ["Preferences", [A("openPreferences", () => openPreferences("Simulator"))]],
@@ -1000,6 +1002,78 @@ function showMonteCarlo(rows: { name: string; vs: (number | null)[]; st: Stats }
     b.append(h("div", { style: "margin-top:8px" }, h("button", { class: "btn", type: "button", onclick: csv }, "Export Runs as CSV...")));
     for (const td of Array.from(b.querySelectorAll<HTMLElement>("td"))) td.style.cssText = "padding:3px 6px;border-bottom:1px solid var(--line)" + (td.classList.contains("n") ? ";text-align:right;font-family:var(--mono,monospace)" : "");
   } });
+}
+/** Optimize: part values (resistors, capacitors, inductors with a value) moved inside their bounds until the tab's
+ *  measurements (the Measurements grid) or the netlist's .meas results meet their goals (sim/optimize.ts); the best
+ *  values snapped to an E series when one is given, and written to the parts on request. */
+async function optimizeAnalysis(): Promise<void> {
+  const t = curTab(); if (!t || S.running) return;
+  const first = S.simItems.find((si) => /^r/i.test(si.name) && si.tunerCommand);
+  const meas0 = t.meas.find((m) => m.expr.trim());
+  const f = await promptFields("Optimize", [
+    { key: "params", label: "Values to move, one per line: part = min .. max [E series]", initial: first ? `${first.ref} = 1k .. 100k E96` : "R1 = 1k .. 100k E96", multiline: true },
+    { key: "goals", label: "Goals, one per line: measurement = target, min measurement or max measurement", initial: meas0 ? `${meas0.expr} = 1` : "", multiline: true },
+    { key: "runs", label: "Simulations at most", initial: "60" }], 460);
+  if (!f) return;
+  const params: (OptParam & { si: SimItemLike })[] = []; const bad: string[] = [];
+  for (const line of f.params.split(/\n/).map((x) => x.trim()).filter(Boolean)) {
+    const p = parseParamSpec(line, parseSpiceNumber); if (!p) { bad.push(line); continue; }
+    const si = S.simItems.find((x) => x.ref.toLowerCase() === p.name.toLowerCase() || x.name.toLowerCase() === p.name.toLowerCase());
+    if (!si || !si.tunerCommand) { bad.push(`${line} (not a part with a value the simulator can change)`); continue; }
+    params.push(Object.assign(p, { start: parseSpiceNumber(si.tunerValue) ?? undefined, si }));
+  }
+  const goals: OptGoal[] = []; for (const line of f.goals.split(/\n/).map((x) => x.trim()).filter(Boolean)) { const g = parseGoalSpec(line, parseSpiceNumber); if (g) goals.push(Object.assign(g, { measure: g.measure.toLowerCase() })); else bad.push(line); }
+  if (bad.length) { void messageBox("These lines could not be read:\n" + bad.join("\n")); return; }
+  if (!params.length || !goals.length) { void messageBox("Give at least one value to move and one goal."); return; }
+  S.running = true; S.stopping = false; renderToolbar();
+  try {
+    if (!S.netlist) await loadCircuit();
+    const sp = await session(); let k = 0;
+    log(`\nOptimize: ${params.map((p) => p.name).join(", ")} for ${goals.map((g) => g.measure).join(", ")}.\n`);
+    const res = await optimize(params, goals, async (values) => {
+      setStatus(`Optimize run ${++k}`);
+      const r = await runOnce(sp, t, params.map((p) => p.si.tunerCommand!(values[p.name]!)).filter(Boolean));
+      const m: Record<string, number | null> = {}; for (const x of parseMeas(r.out)) m[x.name] = x.value;
+      const ms = await measureOnce(sp, t); ms.forEach((v, i) => { if (t.meas[i].expr.trim()) m[t.meas[i].expr.trim().toLowerCase()] = v; });
+      return m;
+    }, { maxEvaluations: Math.floor(Number(f.runs) || 60), stop: () => S.stopping });
+    log(`Optimize: ${res.evaluations} runs${res.stopped ? `, stopped (${res.stopped})` : res.converged ? ", converged" : ""}.\n`);
+    showOptimize(params, goals, res);
+  } catch (e) { log("Error: " + (e instanceof Error ? e.message : String(e)) + "\n"); }
+  finally { S.running = false; S.stopping = false; setStatus(""); renderAll(); }
+}
+type SimItemLike = (typeof S.simItems)[number];
+function showOptimize(params: (OptParam & { si: SimItemLike })[], goals: OptGoal[], res: Awaited<ReturnType<typeof optimize>>): void {
+  const fmt = (v: number | null | undefined) => (v === null || v === undefined || !isFinite(v) ? "—" : spiceText(v));
+  KD().open({ title: "Optimizer Results", width: 640, okLabel: "Apply Values", geomKey: "SIM_OPTIMIZE", build(b) {
+    b.append(h("p", { style: "margin:0 0 8px" }, `${res.evaluations} simulations${res.stopped ? ` (stopped: ${res.stopped})` : res.converged ? ", converged" : ""}. Apply Values writes the best values to the parts' Value fields.`));
+    const cell = "padding:3px 6px;border-bottom:1px solid var(--line)"; const num = cell + ";text-align:right;font-family:var(--mono,monospace)";
+    const th = (x: string) => h("th", { style: "text-align:left;" + cell }, x);
+    b.append(h("table", { style: "width:100%;border-collapse:collapse;font-size:12px" }, h("thead", null, h("tr", null, th("Value"), th("Bounds"), th("Start"), th("Best"))),
+      h("tbody", null, ...params.map((p) => h("tr", null, h("td", { style: cell }, p.si.ref), h("td", { style: cell }, `${fmt(p.min)} .. ${fmt(p.max)}${p.series ? " " + p.series : ""}`), h("td", { style: num }, fmt(res.start.values[p.name])), h("td", { style: num }, fmt(res.best.values[p.name])))))));
+    b.append(h("table", { style: "width:100%;border-collapse:collapse;font-size:12px;margin-top:10px" }, h("thead", null, h("tr", null, th("Goal"), th("Aim"), th("Start"), th("Best"))),
+      h("tbody", null, ...goals.map((g) => h("tr", null, h("td", { style: cell }, g.measure), h("td", { style: cell }, g.target !== undefined ? `= ${fmt(g.target)}` : g.maximize ? "maximum" : "minimum"), h("td", { style: num }, fmt(res.start.measures[g.measure])), h("td", { style: num }, fmt(res.best.measures[g.measure])))))));
+  }, ok: () => {
+    for (const p of params) { const tu = S.tuners.find((x) => x.name.toLowerCase() === p.si.name.toLowerCase()); if (tu) tu.value = res.best.values[p.name]!; }
+    void writeOptimizedValues(params.map((p) => ({ ref: p.si.ref, value: spiceText(res.best.values[p.name]!) })));
+    return true;
+  } });
+}
+/** The optimizer's values into the parts' Value fields (the ones on the sheet shown), as one undoable change. */
+async function writeOptimizedValues(rows: { ref: string; value: string }[]): Promise<void> {
+  const doc = E.kdoc as unknown as { items: Map<string, { id: string; kind: string; node: unknown[] }> } | null;
+  const K = (window as unknown as { KiCadCanvas: { replaceChange(d: unknown, it: unknown): unknown; kids(n: unknown, k: string): unknown[][]; str(v: unknown): string } }).KiCadCanvas;
+  if (!doc || !isSch()) return;
+  const changes: unknown[] = []; const missing: string[] = [];
+  for (const r of rows) {
+    let target: { id: string; kind: string; node: unknown[] } | null = null;
+    for (const it of doc.items.values()) { if (it.kind !== "symbol") continue; const ref = K.kids(it.node, "property").find((p) => K.str(p[1]) === "Reference"); if (ref && K.str(ref[2]).toLowerCase() === r.ref.toLowerCase()) { target = it; break; } }
+    if (!target) { missing.push(r.ref); continue; }
+    const node = JSON.parse(JSON.stringify(target.node)) as unknown[]; const val = K.kids(node, "property").find((p) => K.str(p[1]) === "Value"); if (!val) continue;
+    val[2] = r.value; changes.push(K.replaceChange(doc, Object.assign({}, target, { node, geom: [], bbox: null })));
+  }
+  if (changes.length) { toolCtx().commit(changes as never, "Optimizer Values"); requestRender(); }
+  log(`Optimize: ${changes.length} value${changes.length === 1 ? "" : "s"} written${missing.length ? `; ${missing.join(", ")} not on the sheet shown` : ""}.\n`);
 }
 /** Smoke: the tab's analysis once, then each part's voltage, current and power against its ratings (fields, a
  *  capacitor's voltage in its value, a resistor's package power), derated as asked. */

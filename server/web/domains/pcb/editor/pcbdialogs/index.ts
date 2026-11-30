@@ -37,6 +37,9 @@ import { openPinSwaps } from "./pin-swaps";
 import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
+import { openReliability } from "./reliability";
+import { openReleases, openRequirements } from "./lifecycle";
+import { openBgaFanout } from "./bga-fanout";
 import { installBoardInsightHud, toggleBoardInsightHud } from "../hud";
 import { installTimingVision, toggleShapeVoiding, toggleTimingVision } from "../timing-vision";
 import { openQueryEdit } from "./query-edit";
@@ -135,7 +138,11 @@ export function installPcbDialogs(): void {
   action("timingVision", "Timing Vision", "", () => { toggleTimingVision(); });   // nets coloured by length / delay margin (timing-vision.ts)
   action("dynamicShapeVoiding", "Dynamic Shape Voiding", "", () => { toggleShapeVoiding(); });   // refill zones after every edit
   installTimingVision();
-  action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)
+  action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
+  action("fanoutBga", "Fanout BGA...", "", openBgaFanout);   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
+  action("projectReleases", "Releases...", "", () => { openReleases(); });   // the project's releases, each a kept version with its checks (lifecycle.ts)
+  action("requirements", "Requirements...", "", (ctx) => { openRequirements(ctx); });   // requirements linked to parts, nets and rules (lifecycle.ts)
+  action("reliabilityAnalysis", "Reliability Analysis...", "", openReliability);   // parts-count FIT and MTBF (reliability.ts)   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)
   action("queryBatchEdit", "Query and Batch Edit...", "", openQueryEdit);   // select by a rule expression, edit every match at once (query-edit.ts)
   action("panelize", "Panelize (Board Array)...", "", openPanelize);   // nx by ny copies with rails, tabs, mouse bites or V-scores (panelize.ts)
   action("bodyClearance", "3D Body Clearance...", "", openBodyClearance);   // part bodies in 3D, flat and folded at the bends (body-clearance.ts)
@@ -206,6 +213,9 @@ export function installPcbDialogs(): void {
 function installSchActions(): void {
   if (typeof CollabTools === "undefined") return;
   const sch = CollabTools.sch as (ToolModule & { actions?: Record<string, unknown> }) | undefined;
+  if (sch && sch.actions) (sch.actions as Record<string, unknown>).projectReleases = { id: "projectReleases", label: "Releases...", key: null, run: () => { openReleases(); return true; } };
+  if (sch && sch.actions) (sch.actions as Record<string, unknown>).requirements = { id: "requirements", label: "Requirements...", key: null, run: (ctx: ToolCtx) => { openRequirements(ctx); return true; } };
+  if (sch && sch.actions) (sch.actions as Record<string, unknown>).reliabilityAnalysis = { id: "reliabilityAnalysis", label: "Reliability Analysis...", key: null, run: (ctx: ToolCtx) => { openReliability(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).updatePcbFromSchematic = { id: "updatePcbFromSchematic", label: "Update PCB from Schematic...", key: "F8", run: (ctx: ToolCtx) => { void updatePcbFromSchematicEditor(ctx); return true; } };
 }
 installPcbDialogs();

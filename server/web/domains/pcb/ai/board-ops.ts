@@ -32,7 +32,7 @@ export interface BoardOpEnv {
 
 /** Edits of a schematic sheet handled here. */
 export const SHEET_OPS = new Set(["set_variant", "place_design_block"]);
-export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where"]);
+export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout"]);
 
 /** The editor's teardrop and stitch options for this project (board-commit.ts teardropOpts). */
 function projectOpts(): { project: unknown; settings: any } {
@@ -246,6 +246,27 @@ export function boardOp(e: any, env: BoardOpEnv): void {
       env.lines.push({ kind: item ? "modify" : "add", text: `${item ? "Edit" : "Add"} via ${st.mode === 1 ? `guard beside ${st.guardedNetName}` : "stitching"} on ${st.netName}: ${vias} via${vias === 1 ? "" : "s"} placed, pitch ${fmt(st.pitch / IU)} mm`, ids });
       env.details.push({ via_stitch: { id: res.stitch.uuid, net: st.netName, guarded_net: st.guardedNetName || undefined, vias_added: vias, pitch_mm: r4(st.pitch / IU), layout: ["grid", "staggered", "random"][st.layout] || st.layout,
         note: refill || vias ? "Vias land only where the net's copper is: fill the zones first, and run fill_zones after this so the other nets' pours clear the new vias." : undefined } });
+      break;
+    }
+    case "fanout": {
+      // Route > Fanout BGA (pcb-tools/bga-fanout.ts): dogbones and vias for the balls of grid-array footprints
+      if (e.kind !== undefined && e.kind !== "bga") throw new ToolError("fanout kind is bga (a QFN's fanout is the harness's board.fanout)");
+      const B = P.bgaFanout; if (!B) throw new ToolError("the fanout tool is not loaded in this editor");
+      const refs: string[] = Array.isArray(e.refs) ? e.refs.map(String) : typeof e.ref === "string" ? [e.ref] : B.bgaFootprints(doc).map((x: any) => x.ref);
+      if (!refs.length) throw new ToolError("there is no grid-array footprint on the board; give ref");
+      const s = P.designSettings(ED().proSettings || null); const out: any[] = []; const all: string[] = [];
+      for (const ref of refs) {
+        const fp = fpByRef(doc, ref);
+        const plan = B.bgaFanout(doc, fp, s, { skipRings: typeof e.skip_rings === "number" ? e.skip_rings : 1, viaInPad: e.via_in_pad === true, viaSize: typeof e.via_size === "number" ? e.via_size : undefined, viaDrill: typeof e.via_drill === "number" ? e.via_drill : undefined,
+          width: typeof e.width === "number" ? e.width : undefined, nets: Array.isArray(e.nets) ? e.nets.map(String) : null });
+        if (!plan.grid) { if (refs.length === 1) throw new ToolError(plan.note || `${ref} is not a grid array`); continue; }
+        all.push(...take(env, plan.changes, e.op));
+        const skipped = Object.entries(plan.skipped as Record<string, string>); const why: Record<string, number> = {}; for (const [, w] of skipped) why[w.replace(/^ring \d+: /, "outer ring: ")] = (why[w.replace(/^ring \d+: /, "outer ring: ")] || 0) + 1;
+        out.push({ ref, pitch_mm: plan.grid.pitchX, grid: `${plan.grid.cols} x ${plan.grid.rows}`, balls: plan.grid.balls, vias: plan.vias, via_in_pad: plan.inPad || undefined, skipped: skipped.length, skipped_why: why, first_skipped: skipped.filter(([, w]) => !/ring|no net/.test(w)).slice(0, 12).map(([pad, w]) => `${ref}.${pad}: ${w}`) });
+      }
+      if (!all.length) { if (e.if_needed === true) break; throw new ToolError(`nothing to fan out: ${out.map((o) => `${o.ref} ${Object.entries(o.skipped_why).map(([w, n]) => `${n} ${w}`).join(", ")}`).join("; ") || "no grid array"}`); }
+      env.lines.push({ kind: "add", text: `Fanout BGA ${out.map((o) => `${o.ref} (${o.vias} vias)`).join(", ")}`, ids: all });
+      env.details.push({ fanout: out, note: "Route the escapes next (autoroute with the BGA's nets), then run_checks." });
       break;
     }
     case "set_where": {

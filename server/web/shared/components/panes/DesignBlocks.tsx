@@ -9,6 +9,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useApp } from "../../store";
 import { cx } from "../../util";
 import { menuMeta } from "../../../domains/pcb/menuspec";
+
+/** Junction's own entries of the tree menu, which KiCad's action table has no label for. */
+const JUNCTION_LABELS: Record<string, string> = { designBlockRevisions: "Revision History..." };
 import { ContextMenu, Twist, type MenuAt, type MenuItem } from "./widgets";
 import { libTreeFilter, loadSortMode, type LibTreeFilter } from "../libtree-filter";
 import { filterItems, libraryScore, sortLibraries, type SortMode } from "../../../domains/pcb/library/libtree";
@@ -98,9 +101,9 @@ export function DesignBlocksPane() {
     if (row && row.id) select(row.id);
     const isLib = !!row && !row.name && row.lib !== RECENT, isDb = !!row && !!row.name;
     const lib = isLib ? m.libs.find((l) => l.nick === row!.lib) : null;
-    const ids = designBlockTreeMenu(m.editor, { isLibrary: isLib, isDesignBlock: isDb, pinned: !!(lib && lib.pinned), hasSelection });
+    const ids = designBlockTreeMenu(m.editor, { isLibrary: isLib, isDesignBlock: isDb, pinned: !!(lib && lib.pinned), hasSelection, revisions: !!(m as { online?: boolean }).online });
     const a = api();
-    const items: MenuItem[] = ids.map((id): MenuItem => (id === "-" ? "-" : { label: (menuMeta(m.editor, id) || { label: id }).label, icon: (menuMeta(m.editor, id) || { icon: undefined }).icon || undefined, run: () => { if (a) a.run(id); } }));
+    const items: MenuItem[] = ids.map((id): MenuItem => (id === "-" ? "-" : { label: (menuMeta(m.editor, id) || { label: JUNCTION_LABELS[id] || id }).label, icon: (menuMeta(m.editor, id) || { icon: undefined }).icon || undefined, run: () => { if (a) a.run(id); } }));
     setMenu({ x: ev.clientX, y: ev.clientY, items });
   };
   const opt = (k: "repeated" | "group" | "sheet" | "keep", label: string, tip: string) => (

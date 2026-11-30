@@ -95,5 +95,103 @@ test("timing vision: nets with a length rule get their margin state", () => {
   assert.deepEqual(P.timingVision.netTimings(doc, s, ""), []);
 });
 
+// ---------------------------------------------------------------- Reliability / MTBF
+test("reliability: classes, Arrhenius factor, totals and findings", () => {
+  const R = load("domains", "pcb", "parts", "reliability.ts");
+  assert.equal(R.classOf({ ref: "C3", value: "100u", lib: "Device:CP", footprint: "Capacitor_THT:CP_Radial_D8.0mm", pins: 2 }).cls, "cap_electrolytic");
+  assert.equal(R.classOf({ ref: "U1", value: "STM32F405RGT6", lib: "MCU_ST_STM32F4:STM32F405RGTx", pins: 64 }).cls, "ic_mcu");
+  assert.equal(R.classOf({ ref: "U2", value: "AP2112K-3.3", lib: "Regulator_Linear:AP2112K-3.3", pins: 5 }).cls, "ic_power");
+  assert.equal(R.classOf({ ref: "J1", value: "USB_C", lib: "Connector:USB_C_Receptacle", pins: 16 }).cls, "connector");
+  const parts = [{ ref: "R1", value: "10k", lib: "Device:R", pins: 2 }, { ref: "C1", value: "100n", lib: "Device:C", pins: 2 }, { ref: "U1", value: "STM32F405RGT6", lib: "MCU_ST_STM32F4:STM32F405RGTx", pins: 64 }, { ref: "TP1", value: "TP", lib: "Connector:TestPoint", pins: 1 }];
+  const r = R.reliability(parts, { ambient_c: 40 });
+  assert.equal(r.parts, 3); assert.ok(r.skipped.some((x) => x.startsWith("TP1")));
+  const u1 = r.rows.find((x) => x.ref === "U1"); assert.equal(u1.pi_t, 1); assert.equal(u1.base_fit, 20 + 0.02 * 56);
+  assert.ok(Math.abs(r.fit - (0.2 + 0.04 + 0.5 + 0.04 + 21.12 + 1.28)) < 0.01, String(r.fit));
+  assert.equal(r.mtbf_h, Math.round(1e9 / r.fit));
+  assert.ok(r.findings.some((f) => f.rule === "reliability.hotspot" && f.items.includes("U1")));
+  const hot = R.reliability(parts, { ambient_c: 85, environment: "automotive", target_mtbf_h: 1e7 });
+  assert.ok(hot.rows.find((x) => x.ref === "U1").pi_t > 10, "an IC at 85 °C fails far more often");
+  assert.equal(hot.rows[0].pi_e, 8);
+  assert.ok(hot.findings.some((f) => f.rule === "reliability.target" && f.level === "error"));
+  assert.ok(hot.findings.some((f) => f.rule === "reliability.temperature"));
+});
+test("reliability: a board's footprints with their pads", () => {
+  const R = load("domains", "pcb", "parts", "reliability.ts");
+  const fp = (ref, lib, pads) => `(footprint "${lib}" (layer "F.Cu") (uuid "${U()}") (at 10 10) (property "Reference" "${ref}" (at 0 0) (layer "F.SilkS") (uuid "${U()}")) (property "Value" "x" (at 0 0) (layer "F.Fab") (uuid "${U()}")) ${pads})`;
+  const smd = (n) => `(pad "${n}" smd rect (at ${n} 0) (size 0.5 0.5) (layers "F.Cu") (uuid "${U()}"))`;
+  const tht = (n) => `(pad "${n}" thru_hole circle (at ${n} 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu") (uuid "${U()}"))`;
+  const doc = board([fp("R1", "Resistor_SMD:R_0402", smd(1) + smd(2)), fp("J1", "Connector_PinHeader_2.54mm:PinHeader_1x04", tht(1) + tht(2) + tht(3) + tht(4))].join("\n"));
+  const list = R.reliabilityParts(doc);
+  assert.deepEqual(list.map((p) => [p.ref, p.pins, !!p.tht]), [["R1", 2, false], ["J1", 4, true]]);
+  const r = R.reliability(list);
+  assert.equal(r.rows.find((x) => x.ref === "J1").base_fit, 1.6);
+});
+
+// ---------------------------------------------------------------- BGA fanout
+function bgaBoard(n, pitch, padD, extra = "") {
+  const pads = []; let k = 0; const rows = "ABCDEFGHJK";
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { k++; const net = (i + j) % 4 === 0 ? "GND" : `S${k}`; pads.push(`(pad "${rows[j]}${i + 1}" smd circle (at ${((i - (n - 1) / 2) * pitch).toFixed(3)} ${((j - (n - 1) / 2) * pitch).toFixed(3)}) (size ${padD} ${padD}) (layers "F.Cu" "F.Paste" "F.Mask") (net "${net}") (uuid "${U()}"))`); }
+  return board(`(footprint "Package_BGA:BGA-25_5x5" (layer "F.Cu") (uuid "${U()}") (at 50 50) (property "Reference" "U1" (at 0 0) (layer "F.SilkS") (uuid "${U()}")) (property "Value" "FPGA" (at 0 0) (layer "F.Fab") (uuid "${U()}")) ${pads.join(" ")})\n${extra}`);
+}
+test("bga fanout: the grid, a dogbone per inner ball, outer signal balls left, supply balls fanned", () => {
+  const doc = bgaBoard(5, 1.0, 0.5); const s = P.designSettings(PRO);
+  const fp = [...doc.items.values()].find((it) => it.kind === "footprint");
+  const g = P.bgaFanout.bgaGrid(fp); assert.deepEqual([g.cols, g.rows, g.pitchX, g.balls], [5, 5, 1, 25]);
+  const plan = P.bgaFanout.bgaFanout(doc, fp, s, { viaSize: 0.4, viaDrill: 0.2 });
+  // 9 inner balls, plus the outer ring's GND balls ((i + j) % 4 == 0 on the ring: A1, A5, E1, E5, C1... )
+  const inner = plan.balls.filter((b) => b.via && b.ring >= 1).length, outerGnd = plan.balls.filter((b) => b.via && b.ring === 0).length;
+  assert.equal(inner, 9); assert.ok(outerGnd >= 4 && plan.balls.filter((b) => b.via && b.ring === 0).every((b) => b.net === "GND"));
+  assert.equal(plan.changes.length, 2 * plan.vias);
+  const b2 = plan.balls.find((b) => b.pad === "B2"); assert.deepEqual(b2.via, [48.5, 48.5], "B2 is up-left of the centre: its via goes up-left");
+  const d4 = plan.balls.find((b) => b.pad === "D4"); assert.deepEqual(d4.via, [51.5, 51.5]);
+  assert.ok(Object.values(plan.skipped).some((w) => /escapes on/.test(w)));
+  // the default 0.6 mm via does not fit between 0.5 mm balls at 1 mm pitch: skipped, or in the pad when allowed
+  const tight = P.bgaFanout.bgaFanout(doc, fp, s, {});
+  assert.equal(tight.vias, 0); assert.ok(Object.values(tight.skipped).some((w) => /no room between the balls/.test(w)));
+  const doc2 = bgaBoard(5, 1.0, 0.55), fp2 = [...doc2.items.values()].find((it) => it.kind === "footprint");
+  const vip = P.bgaFanout.bgaFanout(doc2, fp2, s, { viaInPad: true, viaSize: 0.5, viaDrill: 0.25 });
+  assert.ok(vip.inPad > 0 && vip.inPad === vip.vias);
+  // a QFN-like ring of pads is not a grid array
+  assert.equal(P.bgaFanout.bgaFootprints(board("")).length, 0);
+  assert.equal(P.bgaFanout.bgaFootprints(doc).length, 1);
+  assert.equal(doc.items.size, 1, "a plan adds nothing to the board");
+});
+
+// ---------------------------------------------------------------- Simulation optimizer
+const tests3 = [];
+const atest = (name, fn) => tests3.push([name, fn]);
+atest("optimizer: a divider's lower resistor found for 3.3 V, then snapped to E96", async () => {
+  const O = load("domains", "pcb", "sim", "optimize.ts");
+  const evals = []; const ev = async (v) => { evals.push(v); return { vout: 5 * v.R2 / (10000 + v.R2) }; };
+  const r = await O.optimize([{ name: "R2", min: 1000, max: 100000, series: "E96" }], [{ measure: "vout", target: 3.3 }], ev, { maxEvaluations: 80 });
+  assert.ok(Math.abs(r.best.measures.vout - 3.3) < 0.02, `vout ${r.best.measures.vout}`);
+  assert.ok(O.seriesMantissas("E96").includes(+(r.best.values.R2 / 10000).toPrecision(3)), `R2 ${r.best.values.R2} is an E96 value`);
+  assert.deepEqual(O.seriesMantissas("E12"), [1, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2]);
+  assert.equal(O.snapToSeries(19400, "E96").nearest, 19600);
+  assert.deepEqual(O.parseParamSpec("R2 = 1k .. 100k E96", (t) => ({ "1k": 1000, "100k": 100000 })[t] ?? null), { name: "R2", min: 1000, max: 100000, series: "E96" });
+  assert.deepEqual(O.parseGoalSpec("max gain", Number), { measure: "gain", maximize: true });
+});
+atest("optimizer: two values, a minimum goal kept inside the bounds", async () => {
+  const O = load("domains", "pcb", "sim", "optimize.ts");
+  const r = await O.optimize([{ name: "a", min: 1, max: 100 }, { name: "b", min: 1, max: 100 }], [{ measure: "f", minimize: true }], async (v) => ({ f: Math.pow(Math.log(v.a / 20), 2) + Math.pow(Math.log(v.b / 5), 2) }), { maxEvaluations: 150 });
+  assert.ok(Math.abs(r.best.values.a - 20) < 1.5 && Math.abs(r.best.values.b - 5) < 0.4, JSON.stringify(r.best.values));
+});
+
+test("requirements CSV: quoted cells, any column order, unknown status left out", () => {
+  const C = load("domains", "pcb", "editor", "pcbdialogs", "lifecycle-csv.ts");
+  assert.deepEqual(C.csvCells('a,"b, c","say ""hi"""'), ["a", "b, c", 'say "hi"']);
+  const r = C.parseRequirementsCsv('\uFEFFstatus,Title,key\r\nmet,"Under 1 W, idle",PWR-1\nmaybe,Fits the case,\n,,\n');
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.rows, [{ key: "PWR-1", title: "Under 1 W, idle", text: undefined, status: "met", verification: undefined }, { key: undefined, title: "Fits the case", text: undefined, status: undefined, verification: undefined }]);
+  assert.match(C.parseRequirementsCsv("key,text\nA,b").error, /title column/);
+  const lib = '(kicad_symbol_lib (version 1) (symbol "R" (property "Value" "(symbol \\"R\\" x)") (symbol "R_0_1" (pin))) (symbol "C" (pin)))';
+  assert.equal(C.symbolBlock(lib, "R"), '(symbol "R" (property "Value" "(symbol \\"R\\" x)") (symbol "R_0_1" (pin)))');
+  assert.equal(C.symbolBlock(lib, "C"), '(symbol "C" (pin))');
+  assert.equal(C.symbolBlock(lib, "R_0_1"), null);
+});
+
+(async () => {
+  for (const [name, fn] of tests3) { try { await fn(); passed++; console.log("  ok   " + name); } catch (e) { failed++; console.log("  FAIL " + name + "\n       " + (e.stack || String(e)).split("\n").slice(0, 14).join("\n       ")); } }
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
+})();

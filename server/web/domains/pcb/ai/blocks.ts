@@ -41,3 +41,10 @@ export async function loadBlockText(id: string, kind: "sch" | "pcb", store: DbSt
   if (!doc) throw new ToolError(kind === "sch" ? "Design block has no schematic to place." : "Design block has no layout to place.");
   return { block, libId: formatDbLibId(lid), text: await libs.text(doc) };
 }
+
+/** A design block as one revision's content: its schematic and board text and its metadata (lifecycle.rs keeps it). */
+export async function blockRevisionContent(libs: DesignBlockLibs, id: { lib: string; name: string }): Promise<{ sch?: string; pcb?: string; description: string; keywords: string; fields: [string, string][] }> {
+  let block: DesignBlock; try { block = await libs.load(id as never); } catch (e) { throw new ToolError(e instanceof DbError ? e.message : String(e)); }
+  return { sch: block.schDoc ? await libs.text(block.schDoc) : undefined, pcb: block.pcbDoc ? await libs.text(block.pcbDoc) : undefined,
+    description: block.description || "", keywords: block.keywords || "", fields: block.fields.slice() as [string, string][] };
+}

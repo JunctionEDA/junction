@@ -67,6 +67,8 @@ export interface DbPaneState {
   /** GenerateInfo of the current block */
   info: string;
   version: number;
+  /** Junction: the project is online, so its blocks have revisions on the server */
+  online?: boolean;
 }
 const OPTS_KEY = (ed: Ed): string => "kui.designBlocks." + ed;
 function loadOpts(ed: Ed): DbPlaceOpts {
@@ -108,7 +110,7 @@ export async function refreshLibs(): Promise<void> {
   if (seq !== loadSeq) return;
   // a history entry whose block went is dropped from the list shown
   const hist = histories[ed].filter((id) => blockCache.has(id));
-  publish({ libs: out, loading: false, history: hist, info: model.current && blockCache.get(model.current) ? blockInfoHtml(blockCache.get(model.current)!) : "" });
+  publish({ online: !!(state.project && state.project.projectId), libs: out, loading: false, history: hist, info: model.current && blockCache.get(model.current) ? blockInfoHtml(blockCache.get(model.current)!) : "" });
 }
 /** DESIGN_BLOCK_PANE::SelectLibId / the tree's selection. */
 export function selectNode(id: string | null): void {
@@ -195,6 +197,27 @@ export async function newLibrary(title = "New Design Block Library"): Promise<st
   await refreshLibs(); selectNode(nick + ":");
   return path;
 }
+/** Junction: a saved block's files as its next revision on the server (none when they equal the latest; quiet when offline). */
+async function recordRevision(id: DbLibId, note: string): Promise<void> {
+  if (!(state.project && state.project.projectId)) return;
+  try {
+    const [{ blockRevisionContent }, L] = await Promise.all([import("../ai/blocks"), import("./pcbdialogs/lifecycle")]);
+    await L.recordBlockRevision(formatDbLibId(id), await blockRevisionContent(libs, id), note);
+  } catch { /* the block is saved; its revision is recorded with the next save */ }
+}
+/** Junction: Revision History... of the current block (pcbdialogs/lifecycle.ts). */
+export async function designBlockRevisions(id: DbLibId | null = selectedLibId()): Promise<void> {
+  if (!id) return;
+  const [{ blockRevisionContent }, L] = await Promise.all([import("../ai/blocks"), import("./pcbdialogs/lifecycle")]);
+  L.openBlockRevisions(formatDbLibId(id), {
+    content: () => blockRevisionContent(libs, id),
+    restore: async (c) => {
+      if (!libs.isWritable(id.lib)) throw new Error(`Library '${id.lib}' is read only.`);
+      await libs.save({ id, description: c.description || "", keywords: c.keywords || "", fields: Array.isArray(c.fields) ? c.fields : [], schDoc: null, pcbDoc: null, jsonDoc: null } as DesignBlock, { sch: c.sch || undefined, pcb: c.pcb || undefined });
+      blockCache.delete(formatDbLibId(id)); await refreshLibs(); selectNode(formatDbLibId(id));
+    },
+  });
+}
 /** DESIGN_BLOCK_PANE::DeleteDesignBlockFromLibrary (with the confirmation). */
 export async function deleteDesignBlock(id: DbLibId | null = selectedLibId()): Promise<boolean> {
   if (!id) return false;
@@ -221,6 +244,7 @@ export async function editDesignBlockProperties(id: DbLibId | null = selectedLib
       await libs.remove(id);
     } else await libs.save(edited, {});
   } catch (e) { await errorBox((e as Error).message); return false; }
+  void recordRevision(edited.id, "Properties edited");
   await refreshLibs(); selectNode(formatDbLibId(edited.id));
   return true;
 }
@@ -329,6 +353,7 @@ export async function saveDocumentAsDesignBlock(): Promise<boolean> {
 async function finishSave(blk: DesignBlock, files: { sch?: string; pcb?: string }): Promise<boolean> {
   let ok = false;
   try { await libs.save(blk, files); ok = true; } catch (e) { await errorBox((e as Error).message); }
+  if (ok) void recordRevision(blk.id, "Saved");
   await refreshLibs(); selectNode(formatDbLibId(blk.id));
   return ok;
 }
@@ -559,6 +584,7 @@ const handlers: Record<string, ActionHandler> = {
   updateDesignBlockFromSelection: () => { void updateDesignBlockFromSelection(); },
   deleteDesignBlock: () => { void deleteDesignBlock(); },
   editDesignBlockProperties: () => { void editDesignBlockProperties(); },
+  designBlockRevisions: () => { void designBlockRevisions(); },
 };
 
 /** The design block actions into the editor's handler table, and window.KcDesignBlocks for the pane. */
