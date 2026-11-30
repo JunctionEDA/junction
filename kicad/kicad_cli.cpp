@@ -110,6 +110,7 @@
 #include "cli/command_gerber_convert_png.h"
 #include "cli/command_gerber_info.h"
 #include "cli/command_gerber_diff.h"
+#include "cli/command_gerber_convert_pcb.h"
 #include "cli/command_api_server.h"
 #include "cli/command_version.h"
 #include "cli/exit_codes.h"
@@ -240,6 +241,7 @@ static CLI::SYM_DOWNGRADE_COMMAND        symDowngradeCmd{};
 static CLI::GERBER_COMMAND          gerberCmd{};
 static CLI::GERBER_CONVERT_COMMAND  gerberConvertCmd{};
 static CLI::GERBER_CONVERT_PNG_COMMAND gerberConvertPngCmd{};
+static CLI::GERBER_CONVERT_PCB_COMMAND gerberConvertPcbCmd{};
 static CLI::GERBER_INFO_COMMAND        gerberInfoCmd{};
 static CLI::GERBER_DIFF_COMMAND        gerberDiffCmd{};
 static CLI::VERSION_COMMAND            versionCmd{};
@@ -404,6 +406,9 @@ static std::vector<COMMAND_ENTRY> commandStack = {
                 {
                     {
                         &gerberConvertPngCmd
+                    },
+                    {
+                        &gerberConvertPcbCmd
                     }
                 }
             },

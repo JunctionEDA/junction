@@ -20,6 +20,9 @@
 
 #include <geometry/shape_poly_set.h>
 #include <layer_ids.h>
+#include <map>
+#include <vector>
+#include <wx/string.h>
 
 
 struct EXPORT_SLOT
@@ -47,6 +50,18 @@ struct EXPORT_VIA
     VECTOR2I m_Pos;
     int      m_Size;
     int      m_Drill;
+};
+
+
+/**
+ * One test point of an IPC-D-356 netlist: the net it belongs to and where it is, in Gerber units
+ * (Y up, as in the Gerber files).  m_Side: 0 = both sides (a through hole), 1 = top, 2 = bottom.
+ */
+struct IPC356_POINT
+{
+    wxString m_Net;
+    VECTOR2I m_Pos;
+    int      m_Side = 0;
 };
 
 
@@ -78,7 +93,39 @@ public:
      */
     bool ExportPcb( const int* aLayerLookUpTable, int aCopperLayers );
 
+    /**
+     * Give the copper nets from an IPC-D-356 netlist: each copper island (merged copper of a layer)
+     * joined by holes to the islands of the other layers takes the net of the test points that land
+     * on it, and the tracks, copper shapes and vias written are on that net.  Without a netlist
+     * everything is on no net, as before.
+     */
+    void SetNetlist( const std::vector<IPC356_POINT>& aPoints ) { m_netPoints = aPoints; }
+
+    /// The net names written, by net code (code 0, no net, is "").
+    const std::vector<wxString>& GetNetNames() const { return m_netNames; }
+
+    /// Copper islands that test points of two different nets landed on (a short in the netlist's eyes).
+    int GetNetConflicts() const { return m_netConflicts; }
+
+    /// Test points that landed on no copper.
+    int GetUnplacedPoints() const { return m_unplacedPoints; }
+
 private:
+    /// Build the copper islands of every copper layer and give them nets from m_netPoints.
+    void buildNets( const int* aLayerLookUpTable );
+
+    /// The island of a copper layer at a Gerber position, or -1.
+    int islandAt( int aLayer, const VECTOR2I& aPos ) const;
+
+    /// The net code of the copper at a Gerber position on a layer (0 when none).
+    int netAt( int aLayer, const VECTOR2I& aPos ) const;
+
+    /// The net code of a copper Gerber item, from a point of its copper.
+    int netOfItem( const GERBER_DRAW_ITEM* aGbrItem, int aLayer ) const;
+
+    /// " (net N)" for a copper item when nets are known, else "".
+    std::string netToken( int aLayer ) const;
+
     /**
      * Collect holes from a drill layer.
      *
@@ -228,6 +275,14 @@ private:
     GERBER_FILE_IMAGE_LIST*  m_images;           // the loaded Gerber layers
     wxWindow*                m_parent;           // parent for error dialogs
     wxString                 m_pcb_file_name;    // BOARD file to write to
+    std::vector<IPC356_POINT>               m_netPoints;
+    std::vector<wxString>                   m_netNames;
+    std::map<int, SHAPE_POLY_SET>           m_islands;       ///< copper layer -> merged copper
+    std::map<int, std::vector<int>>         m_islandNets;    ///< copper layer -> net code per island
+    int                                     m_currentNet = 0;
+    int                                     m_netConflicts = 0;
+    int                                     m_unplacedPoints = 0;
+
     FILE*                    m_fp;               // the board file
     int                      m_pcbCopperLayersCount;
     std::vector<EXPORT_VIA>  m_vias;

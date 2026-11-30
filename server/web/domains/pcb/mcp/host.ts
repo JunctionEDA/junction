@@ -1759,6 +1759,30 @@ async function pinPlanningTool(req: Request): Promise<Reply> {
   return { result: { ...out, id: `${lib}:${name}`, document: path } };
 }
 
+/**
+ * import_gerbers: Gerber and drill files (and an IPC-D-356 netlist) into a new board of the project, as File > Import >
+ * Gerber Files does (editor/pcbdialogs/gerber-import.ts): the server's kicad-cli gerber convert pcb
+ * (gerbview/gerber_to_board.cpp) finds the layers, rebuilds the copper and gives it its nets.
+ */
+async function importGerbersTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; needWrite(req, p);
+  const utf8b64 = (t: string): string => { const b = new TextEncoder().encode(t); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+  if (!Array.isArray(a.files) || !a.files.length) throw new ToolError("files lists the Gerber and drill files: {name, content} (the file's text) or {name, data} (base64).");
+  const files = a.files.map((f: any, i: number) => {
+    if (!f || typeof f.name !== "string" || !f.name.trim()) throw new ToolError(`files[${i}] needs a name.`);
+    if (typeof f.data === "string" && f.data.trim()) return { name: f.name, data: f.data.trim() };
+    if (typeof f.content === "string") return { name: f.name, data: utf8b64(f.content) };
+    throw new ToolError(`${f.name} needs content (its text) or data (base64).`);
+  });
+  const layers: Record<string, string> = {};
+  if (a.layers && typeof a.layers === "object") for (const [k, v] of Object.entries(a.layers)) layers[k] = String(v);
+  const body = { files, netlist: typeof a.netlist === "string" && a.netlist.trim() ? { name: "netlist.ipc", data: utf8b64(a.netlist) } : undefined, layers, name: typeof a.name === "string" ? a.name : undefined, dry_run: a.dry_run === true };
+  const r = await post(`/api/projects/${p.projectId}/import/gerbers`, body);
+  if (r && r.docId && r.path) p.docs.push({ docId: r.docId, path: r.path, docType: "kicad_pcb" } as DocEntry);
+  return { result: { document: r.path || undefined, copper_layers: r.copper_layers, nets: r.nets, net_conflicts: r.net_conflicts || undefined, unplaced_test_points: r.unplaced_test_points || undefined, files: r.files,
+    note: a.dry_run === true ? "Nothing was made; call again without dry_run to make the board." : `Made ${r.path}; open it with the other tools as document "${r.path}".` } };
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2328,6 +2352,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   footprint_wizard: footprintWizardTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
+  import_gerbers: importGerbersTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

@@ -1395,6 +1395,56 @@
     }
   },
   {
+    "name": "import_gerbers",
+    "title": "Import Gerber files as a board",
+    "write": true,
+    "description": "Turn a set of Gerber and Excellon drill files into an editable board of the project, as File > Import > Gerber Files does: each file's layer is found from its X2 attributes, KiCad's or Protel's file name (-F_Cu.gbr, .GTL, .GBL, .G2, .GKO, .DRL ...) or given in layers; tracks, arcs, vias and copper shapes come in editable, flashed pads as copper shapes (Gerbers carry no footprints). With an IPC-D-356 netlist the copper gets its nets (each copper island joined through the holes takes the net of the test points on it). The board is a new document of the project; dry_run reports the layers and nets without making it. Needs a server whose KiCad engine has the Gerber importer.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "files": {
+          "type": "array",
+          "description": "The Gerber and drill files: {name, content} with the file's text, or {name, data} base64.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "content": { "type": "string" },
+              "data": { "type": "string" }
+            },
+            "required": ["name"]
+          }
+        },
+        "netlist": {
+          "type": "string",
+          "description": "The IPC-D-356 netlist's text (optional)."
+        },
+        "layers": {
+          "type": "object",
+          "description": "File name to layer for files whose layer should not be guessed: a KiCad layer (F.Cu, In1.Cu, B.SilkS, Edge.Cuts ...), drill or skip.",
+          "additionalProperties": { "type": "string" }
+        },
+        "name": {
+          "type": "string",
+          "description": "The board's name (default gerber-import)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only report the layers and nets."
+        }
+      },
+      "required": [
+        "project",
+        "files"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pin_planning",
     "title": "Pin planning (pinout tables)",
     "write": true,

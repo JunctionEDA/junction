@@ -35,6 +35,7 @@ private:
     int JobGerberInfo( JOB* aJob );
     int JobGerberExportPng( JOB* aJob );
     int JobGerberDiff( JOB* aJob );
+    int JobGerberConvertPcb( JOB* aJob );
 
     bool checkStrictMode( const wxArrayString& aMessages, bool aStrict );
 };

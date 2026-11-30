@@ -59,6 +59,7 @@ mod proposals;
 mod versions;
 mod ws;
 mod wrl_convert;
+mod gerber_import;
 mod traffic;
 
 use std::sync::atomic::AtomicUsize;
@@ -413,6 +414,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/docs/{id}/items", get(http::doc_items))
         .route("/api/projects/{id}/docs", post(http::create_doc))
         .route("/api/projects/{id}/models/wrl-to-step", post(wrl_convert::wrl_to_step))
+        .route("/api/projects/{id}/import/gerbers", post(gerber_import::import_gerbers).layer(DefaultBodyLimit::max(gerber_import::MAX_BODY_BYTES)))
         .route("/api/projects/{id}/shell", post(shell::ensure_shell))
         .route("/api/projects/{id}/pcbs", post(shell::create_pcb))
         .route("/api/projects/{id}/folders/move", post(shell::move_folder))
