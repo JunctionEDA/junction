@@ -10,7 +10,11 @@ kicad-collab-protocol = { path = "protocol" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "chrono", "uuid", "json"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "chrono", "uuid", "json", "any", "mysql", "sqlite"] }
+# database libraries (dblib.rs): SQL Server through tiberius, other drivers through ODBC with the odbc feature
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+odbc-api = { version = "13", optional = true }
 serde = { version = "1", features = ["derive"] }
 futures-util = "0.3"
 http-body = "1"
@@ -43,6 +47,10 @@ pcb-step = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bd
 pcb-gltf = { git = "https://github.com/diodeinc/pcb", rev = "be95feff745200383bdb37f3a03f862c0b5e436a" }
 
 # glibc malloc kept memory freed by large parses and exports in per-thread arenas; jemalloc returns it (src/main.rs)
+[features]
+# ODBC for database libraries whose driver the server has no native client for (needs unixODBC to build and run)
+odbc = ["dep:odbc-api"]
+
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
 

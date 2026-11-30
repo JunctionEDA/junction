@@ -91,6 +91,8 @@ const KINDS: &[(&str, DocKind)] = &[
     ("worksheet", DocKind { name: "drawing sheet", ..SEXPR_FILE }),
     // a design block library's files (http.rs design_block_file): copied in and out whole, never merged item by item
     ("design_block", DocKind { name: "design block", ..PLAIN_FILE }),
+    // a database library's config (dblib.rs): KiCad's .kicad_dbl, served parts come from the database it names
+    ("database_lib", DocKind { name: "database library", ..PLAIN_FILE }),
 ];
 
 /// The kind of a document type (`documents.doc_type`).  A type not listed is a plain file.

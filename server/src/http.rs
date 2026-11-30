@@ -72,6 +72,8 @@ pub(crate) fn allowed_file(name: &str) -> bool {
             | "in"
             // CvPcb footprint association (equivalence) files (DIALOG_CONFIG_EQUFILES)
             | "equ"
+            // database libraries (DATABASE_LIB's .kicad_dbl) and the SQLite part databases they may name (dblib.rs)
+            | "kicad_dbl" | "sqlite" | "sqlite3"
             // the simulator's workbook (SIMULATOR_FRAME_UI::SaveWorkbook, <project>.wbk)
             | "wbk"
             // Junction's own documents: a part studio, an assembly and the project's own document (JSON item
@@ -115,6 +117,7 @@ pub(crate) fn doc_type_for(path: &str) -> &'static str {
         "kicad_mod" => "footprint",
         "kicad_wks" => "worksheet",
         "kicad_dru" => "design_rules",
+        "kicad_dbl" => "database_lib",
         "jpart" => "part_studio",
         "jasm" => "assembly",
         "jproj" => "project_shell",
@@ -2503,7 +2506,7 @@ pub async fn notify_sheet_changed(state: &AppState, project_id: Uuid, parent: Uu
 /// rename and delete.  A project's own schematic, board and project file stay put.
 fn doc_is_movable(doc_type: &str) -> bool {
     // the project's own document (shell.rs) stays where it is
-    matches!(doc_type, "footprint" | "symbol_lib" | "lib_table" | "model3d" | "worksheet" | "spice_model" | "design_block" | "other")
+    matches!(doc_type, "footprint" | "symbol_lib" | "lib_table" | "model3d" | "worksheet" | "spice_model" | "design_block" | "database_lib" | "other")
         || (crate::itemdoc::is_item_doc(doc_type) && doc_type != "project_shell")
 }
 
@@ -2785,6 +2788,7 @@ mod tests {
         assert!(!allowed_file("notes.txt"));
         assert!(allowed_file("models/opamp.lib") && allowed_file("spice/q.SUB") && allowed_file("x.ibs"));
         assert!(allowed_file("footprints.equ") && allowed_file("libs/Passives.EQU"));
+        assert_eq!(doc_type_for("libs/company.kicad_dbl"), "database_lib");
         assert_eq!(doc_type_for("models/opamp.lib"), "spice_model");
         assert_eq!(doc_type_for("sim/test.CIR"), "spice_model");
         assert!(allowed_file("2n2222.model") && allowed_file("Simulation_SPICE.sp") && allowed_file("state-3bit-count.in"));

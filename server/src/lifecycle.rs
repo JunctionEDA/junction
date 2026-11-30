@@ -276,7 +276,10 @@ async fn create_release(State(state): State<AppState>, AuthUser(user): AuthUser,
         .bind(id).bind(&rev).bind(vid).bind(&notes).bind(&checks).bind(req.fab_token.as_deref()).bind(user.id)
         .fetch_one(&state.pool).await?;
     let r = sqlx::query(&format!("SELECT {REL_COLS} FROM project_releases r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = $1")).bind(rid).fetch_one(&state.pool).await?;
-    Ok(Json(release_json(&state, &r)))
+    let out = release_json(&state, &r);
+    // PLM: the project's webhooks hear of the release (secrets.rs)
+    crate::secrets::fire(&state, id, "release", json!({ "release": out }));
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -297,7 +300,11 @@ async fn update_release(State(state): State<AppState>, AuthUser(user): AuthUser,
     sqlx::query("UPDATE project_releases SET state = COALESCE($2, state), notes = COALESCE($3, notes) WHERE id = $1")
         .bind(rid).bind(req.state.as_deref()).bind(req.notes.as_deref().map(|n| clip(n, 4000))).execute(&state.pool).await?;
     let r = sqlx::query(&format!("SELECT {REL_COLS} FROM project_releases r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = $1")).bind(rid).fetch_one(&state.pool).await?;
-    Ok(Json(release_json(&state, &r)))
+    let out = release_json(&state, &r);
+    if req.state.is_some() {
+        crate::secrets::fire(&state, pid, "release_state", json!({ "release": out }));
+    }
+    Ok(Json(out))
 }
 
 // ---------------------------------------------------------------- requirements
