@@ -55860,12 +55860,18 @@ ${key32}`);
       var at24 = (x, y) => [r28(x), r28(y)];
       var where2 = (p) => p ? `(${p[0]}, ${p[1]})` : "";
       var C_MM_NS2 = 299.792458;
+      var USB_SLOW3 = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
       var FENCE_REACH2 = 2.5;
       function rateOf2(net, o) {
         const b = bare5(net);
         if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface2(b), rate: o.rates[b] };
         if (o.rates && typeof o.rates[net] === "number") return { iface: pairInterface2(b), rate: o.rates[net] };
         let iface = pairInterface2(b);
+        {
+          const u = b.toUpperCase();
+          if (!iface && /(^|[^A-Z])D[+-]$|\dD[+-]$|_D[PNM]$/.test(u)) iface = "usb2";
+          if (iface === "usb2" && USB_SLOW3.test(u)) iface = "";
+        }
         if (!iface) {
           const u = b.toUpperCase();
           if (/^(E?MMC)/.test(u)) iface = "emmc";
@@ -55968,6 +55974,28 @@ ${key32}`);
           const holes = vias2.map((v) => ({ x: v.x, y: v.y, r: v.size / 2 }));
           for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
           const { iface, rate } = rateOf2(net, o);
+          const rfNet = netKind2(net) === "rf";
+          const riseMm = (rate ? Math.max(30, Math.min(1e3, 0.3 * 1e3 / rate)) : 1e3) * 0.16;
+          const warnMm = rfNet ? perf : Math.max(perf, riseMm / 80), errMm = rfNet ? 1 : Math.max(warnMm * 2, riseMm / 25);
+          const boxes = [], rings = [];
+          for (const f52 of m.footprints) {
+            if (!f52.pads.some((pd) => pd.net === net)) continue;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const pd of f52.pads) {
+              const r = Math.max(pd.base.w, pd.base.h) / 2;
+              x0 = Math.min(x0, pd.x - r);
+              y0 = Math.min(y0, pd.y - r);
+              x1 = Math.max(x1, pd.x + r);
+              y1 = Math.max(y1, pd.y + r);
+            }
+            if (Number.isFinite(x0) && Math.hypot(x1 - x0, y1 - y0) <= 12) boxes.push([x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5]);
+            else for (const pd of f52.pads) {
+              const r = Math.max(pd.base.w, pd.base.h) / 2 + 0.5;
+              rings.push([pd.x, pd.y, r]);
+            }
+          }
+          const inPadEntry = (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || rings.some((c) => Math.hypot(x - c[0], y - c[1]) <= c[2]);
+          let entry2 = 0, shortGaps = 0, shortLen = 0;
           const refLen = {};
           let total22 = 0, solid2 = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
           const rf = netKind2(net) === "rf";
@@ -55991,8 +56019,11 @@ ${key32}`);
               if (!run22) return;
               if (run22.state === "gap") {
                 if (run22.len <= perf) perforations++;
-                else gaps.push({ at: run22.at, len: run22.len, layer: t.layer });
-              } else if (run22.state === "edge" && run22.len >= 0.5) edges.push({ at: run22.at, len: run22.len, layer: t.layer });
+                else if (run22.len <= warnMm) {
+                  shortGaps++;
+                  shortLen += run22.len;
+                } else gaps.push({ at: run22.at, len: run22.len, layer: t.layer });
+              } else if (run22.state === "edge" && run22.len >= Math.max(0.5, warnMm)) edges.push({ at: run22.at, len: run22.len, layer: t.layer });
               else if (run22.state === "far" && run22.len >= 0.5) fars.push({ at: run22.at, len: run22.len, layer: t.layer, ref: run22.ref });
               run22 = null;
             };
@@ -56023,8 +56054,13 @@ ${key32}`);
                   if (!unfencedAt) unfencedAt = at24(p.x, p.y);
                 }
               }
-              if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state2 = "skip";
-              else {
+              if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) {
+                state2 = "skip";
+                entry2 += len4;
+              } else if (!rfNet && inPadEntry(p.x, p.y)) {
+                state2 = "skip";
+                entry2 += len4;
+              } else {
                 const r = refAt(t.layer, p.x, p.y, net);
                 ref = nearest(r);
                 let adj = [r.up, r.down].filter((q22) => !!q22 && q22.adjacent);
@@ -56048,7 +56084,7 @@ ${key32}`);
                 else if (coplanar) state2 = "solid";
                 else {
                   ref = adj.reduce((a, b) => b.h < a.h ? b : a);
-                  const off = t.w / 2 + margin * ref.h;
+                  const off = t.w / 2 + Math.min(margin * ref.h, Math.max(1, 4 * t.w));
                   const fi = fills.get(ref.layer);
                   const nx = -p.dy, ny = p.dx;
                   const side = [off, off / 2].every((d) => fi.netAt(p.x + nx * d, p.y + ny * d) === ref.net && fi.netAt(p.x - nx * d, p.y - ny * d) === ref.net);
@@ -56092,24 +56128,60 @@ ${key32}`);
             close();
           }
           const lvl = (len4, hard) => len4 >= hard ? "error" : "warning";
+          const once2 = (list) => {
+            const seen = /* @__PURE__ */ new Set();
+            return list.filter((g2) => {
+              const k = `${g2.layer}|${Math.round(g2.at[0] * 10)}|${Math.round(g2.at[1] * 10)}|${Math.round(g2.len * 10)}`;
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+          };
+          const gapsU = once2(gaps), edgesU = once2(edges);
+          gaps.length = 0;
+          gaps.push(...gapsU);
+          edges.length = 0;
+          edges.push(...edgesU);
+          if (shortGaps) notes.push(`${bare5(net)}: ${shortGaps} gap${shortGaps > 1 ? "s" : ""} under ${r28(warnMm)} mm left out (short against its ${Math.round(riseMm)} mm edge${rate ? ` at ${rate} Gb/s` : ""}).`);
           for (const g2 of gaps) findings.push({
             rule: "plane.gap",
-            level: lvl(g2.len, 1),
+            level: lvl(g2.len, errMm),
             net,
             layer: g2.layer,
             at: g2.at,
             length_mm: r28(g2.len),
             text: `${bare5(net)} runs ${r28(g2.len)} mm on ${g2.layer} with no pour under it on any layer, from ${where2(g2.at)}. Its return current has no plane to follow, so the loop it makes radiates and couples: move the track over the plane, or close the gap (a slot cut by other tracks, the edge of the pour).`
           });
-          for (const e of edges) findings.push({
-            rule: "plane.edge",
-            level: "warning",
-            net,
-            layer: e.layer,
-            at: e.at,
-            length_mm: r28(e.len),
-            text: `${bare5(net)} runs ${r28(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where2(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
-          });
+          const edgeBy = /* @__PURE__ */ new Map();
+          for (const e of edges) {
+            const l = edgeBy.get(e.layer) || [];
+            l.push(e);
+            edgeBy.set(e.layer, l);
+          }
+          for (const [layer4, list] of edgeBy) {
+            if (list.length <= 2) {
+              for (const e of list) findings.push({
+                rule: "plane.edge",
+                level: "warning",
+                net,
+                layer: e.layer,
+                at: e.at,
+                length_mm: r28(e.len),
+                text: `${bare5(net)} runs ${r28(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where2(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
+              });
+              continue;
+            }
+            const sum = list.reduce((a, e) => a + e.len, 0), w = list.reduce((a, e) => e.len > a.len ? e : a);
+            findings.push({
+              rule: "plane.edge",
+              level: "warning",
+              net,
+              layer: layer4,
+              at: w.at,
+              length_mm: r28(sum),
+              text: `${bare5(net)} runs ${r28(sum)} mm on ${layer4} in ${list.length} pieces within ${margin} dielectric heights of the edge of its reference pour (the longest, ${r28(w.len)} mm, from ${where2(w.at)}): the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
+            });
+          }
           for (const f52 of fars) findings.push({
             rule: "plane.far",
             level: "warning",
@@ -56130,7 +56202,8 @@ ${key32}`);
             text: `${bare5(net)} has no ground via within ${FENCE_REACH2} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where2(unfencedAt || void 0)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare5(net)}")).`
           });
           if (antenna > 0) notes.push(`${r28(antenna)} mm of ${bare5(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
-          if (total22 - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare5(net)} has no plane under it anywhere.` });
+          if (total22 - antenna - entry2 > Math.max(0.5, shortLen + 0.5) && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare5(net)} has no plane under it anywhere.` });
+          else if (shortLen >= errMm && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, length_mm: r28(shortLen), text: `${bare5(net)} has no plane under it outside its pads (${r28(shortLen)} mm in short pieces). Pour ground under it.` });
           let worst = 0;
           let limit = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
           if (limit !== null && typeof o.max_stub_mm === "number" && rate) limit = Math.min(limit, 7.62 / rate);
@@ -58333,6 +58406,15 @@ ${key32}`);
       }
       var C_MM_S3 = 299792458e3;
       var RHO_CU2 = 17241e-12;
+      var PROTECT2 = /ESD|TVS|USBLC|PRTR|TPD\d|SRV05|IP42\d\d|RCLAMP|PESD|SP05|ESDA|NUP\d|SMF\d|SMBJ|SMAJ|D3V3|CDSOT/i;
+      function roleOf2(f52) {
+        if (/^TP\d/i.test(f52.ref)) return "test";
+        if (/^SW\d/i.test(f52.ref)) return "switch";
+        if (/^(X|Y)\d/i.test(f52.ref) && !/OSC|TCXO|XO\b|SIT\d|DSC\d/i.test(`${f52.value} ${f52.lib}`)) return "crystal";
+        if (PROTECT2.test(`${f52.value} ${f52.lib}`)) return "protect";
+        if (/^(J|P|CN|CON|USB)\d/i.test(f52.ref)) return "connector";
+        return "chip";
+      }
       var TopologyError2 = class extends Error {
       };
       var K42 = { kid: (n22, k) => kid10(n22, k), kids: (n22, k) => kids7(n22, k), num: (v, d) => num23(v, d), str: (v) => str13(v) };
@@ -58397,6 +58479,14 @@ ${key32}`);
           const next = [];
           for (const f52 of m.footprints) {
             if (!isPassive222(f52) || f52.dnp || series.includes(f52)) continue;
+            if (/^R/i.test(f52.ref) && !/^RN/i.test(f52.ref)) {
+              const v = partValue3(f52.value, "R");
+              if (v !== null && v > 120) continue;
+            }
+            if (/^C/i.test(f52.ref)) {
+              const v = partValue3(f52.value, "C");
+              if (v !== null && v < 1e-9) continue;
+            }
             const ps2 = f52.pads.filter((p) => p.type !== "np_thru_hole" && p.number !== "");
             const [a, b] = ps2;
             if (!a || !b) continue;
@@ -58627,7 +58717,10 @@ ${key32}`);
           }
         }
         const pins2 = [];
-        for (const [p, pt32] of padPt) if (isChip32(p.fp)) pins2.push({ node: nodeAt(pt32), pad: p, name: padName32(p), ref: p.fp.ref, pintype: pinType2(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) });
+        for (const [p, pt32] of padPt) if (isChip32(p.fp)) {
+          const role = roleOf2(p.fp);
+          pins2.push({ node: nodeAt(pt32), pad: p, name: padName32(p), ref: p.fp.ref, pintype: pinType2(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
+        }
         const pours = Array.from(new Set(m.fills.filter((f52) => f52.net && netSet.has(f52.net)).map((f52) => f52.layer)));
         if (pours.length) notes.push(`The net also has poured copper on ${pours.join(", ")}; it is left out of the lines.`);
         if (stack2.assumed) notes.push("The board has no physical stackup: the usual build for its layer count is assumed.");
@@ -58673,7 +58766,7 @@ ${key32}`);
           if (!d) throw new TopologyError2(`${driver} is not a pin of ${t.nets.map(bare5).join(" / ")} (its pins: ${t.pins.map((p) => p.name).slice(0, 12).join(", ")}).`);
         }
         if (!d) {
-          const rank22 = (p) => (p.chip ? 0 : 10) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
+          const rank22 = (p) => (p.chip ? 0 : p.role === "connector" ? 10 : 20) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
           d = t.pins.slice().sort((p, q22) => rank22(p) - rank22(q22) || p.name.localeCompare(q22.name))[0];
         }
         if (!d) throw new TopologyError2(`${bare5(t.nets[0])} has no chip or connector pin to drive it from.`);
@@ -58683,7 +58776,10 @@ ${key32}`);
           if (!p) throw new TopologyError2(`${s2} is not a pin of ${t.nets.map(bare5).join(" / ")}.`);
           return p;
         });
-        else rx = t.pins.filter((p) => p !== d);
+        else {
+          rx = t.pins.filter((p) => p !== d && (p.role === "chip" || p.role === "connector"));
+          if (!rx.length) rx = t.pins.filter((p) => p !== d);
+        }
         if (!rx.length) throw new TopologyError2(`${bare5(t.nets[0])} has only one pin (${d.name}): nothing receives it.`);
         return { driver: d, receivers: rx };
       }
@@ -59191,6 +59287,7 @@ ${key32}`);
         }
         return { t: tt.slice(0, ri), v: vv.map((x) => x.slice(0, ri)) };
       }
+      var USB_SLOW22 = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
       function ifaceDefaults2(net) {
         const u = bare5(net).toUpperCase();
         const tail = u.replace(/^.*[/.]/, "");
@@ -59202,7 +59299,9 @@ ${key32}`);
           const data = /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ|DM)/.test(tail);
           return { name: ddr4 ? "DDR4 POD12" : vdd === 1.8 ? "DDR2 SSTL18" : vdd === 1.35 ? "DDR3L SSTL135" : "DDR3 SSTL15", vdd, ron: 34, rise: 25e-11, c: 1.4, vih: vdd / 2 + (ddr4 ? 0.1 : 0.175), vil: vdd / 2 - (ddr4 ? 0.1 : 0.175), odt: data ? ddr4 ? 48 : 60 : void 0, odtTo: ddr4 ? vdd : vdd / 2 };
         }
-        if (/USB|_D[PN]$|_DP|_DM/.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 5e-10, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
+        if (/MDI|TRD\d|TRX\d|TR\d_?[PN]|ETH\w*_(TX|RX|TD|RD)\w*[PN]$|^(TX|RX|TD|RD)\d?_?[PN]$/.test(u.replace(/^.*[/.]/, "")) && /ETH|MDI|TRD|TRX|PHY|LAN|RJ45/.test(u))
+          return { name: "Ethernet MDI", vdd: 2, ron: 50, rise: 3e-9, c: 2, vih: 1.15, vil: 0.85, odt: 50, odtTo: 1 };
+        if (/USB|_D[PN]$|_DP|_DM|(^|[^A-Z])D[+-]$|\dD[+-]$/.test(u) && !USB_SLOW22.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 5e-10, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
         if (/1V8|_18$/.test(u)) return { name: "LVCMOS18", vdd: 1.8, ron: 40, rise: 8e-10, c: 3 };
         return { name: "LVCMOS33", vdd: 3.3, ron: 30, rise: 1e-9, c: 3 };
       }
@@ -59258,10 +59357,10 @@ ${key32}`);
         const rx = receivers.filter((r) => reach.has(r.node));
         const dm22 = modelFor2(driver, specFor2(o.models, driver), t.nets[0], o.corner);
         const rms = rx.map((p) => ({ pin: p, model: modelFor2(p, specFor2(o.models, p), t.nets[0], o.corner) }));
-        const termed = /* @__PURE__ */ new Set();
-        for (const r of rms) if (!r.pin.chip && r.model.odt && r.model.source === "default") {
-          if (termed.has(r.pin.ref)) r.model = Object.assign({}, r.model, { odt: void 0 });
-          else termed.add(r.pin.ref);
+        {
+          const def = rms.filter((r) => r.model.odt && r.model.source === "default");
+          const keep = def.find((r) => r.pin.role === "connector") || def.find((r) => r.pin.role === "chip");
+          for (const r of def) if (r !== keep) r.model = Object.assign({}, r.model, { odt: void 0 });
         }
         for (const x of [dm22, ...rms.map((r) => r.model)]) for (const n22 of x.notes) if (!notes.includes(n22)) notes.push(n22);
         const fastest = Math.min(dm22.rise, dm22.fall);
@@ -59928,7 +60027,9 @@ ${key32}`);
         const findings = [];
         const ifc = ifaceDefaults2(o.net);
         const iface = rateInterface2(o.net);
-        const rate = (o.rate_gbps ?? iface.rate ?? 1) * 1e9;
+        const given = o.rate_gbps && o.rate_gbps > 0 ? o.rate_gbps : void 0;
+        if (!given && !iface.rate) throw new TopologyError2(`${bare5(o.net)} is not a serial link this knows by its name (USB, PCIe, HDMI, SATA, Ethernet, DDR, MIPI, LVDS ...): give its line rate (rate_gbps) for an eye.`);
+        const rate = (given ?? iface.rate) * 1e9;
         const UI2 = 1 / rate;
         let H2;
         let driverName = o.driver || "driver", rxName = o.receiver || "receiver";
@@ -59963,7 +60064,10 @@ ${key32}`);
           driverName = driver.name;
           rxName = rxPin.name;
           const d = mk5(driver.name, driver.ref, driver.pad.number), rx = mk5(rxPin.name, rxPin.ref, rxPin.pad.number);
-          const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => ({ node: p2.node, model: mk5(p2.name, p2.ref, p2.pad.number) }));
+          const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => {
+            const md = mk5(p2.name, p2.ref, p2.pad.number);
+            return { node: p2.node, model: md.source === "ibis" ? md : Object.assign({}, md, { odt: void 0 }) };
+          });
           const path2 = pathBetween2(t, driver.node, rxPin.node);
           const pd = pathDelay2(t, path2);
           routeMm = r28(pd.len);
@@ -60134,8 +60238,16 @@ ${key32}`);
         const p = applyFfe2(p0, ffe, spu);
         let cur2 = 0;
         for (let i = 1; i < p.length; i++) if (p[i] > p[cur2]) cur2 = i;
+        {
+          const half2 = p[cur2] / 2;
+          let a2 = cur2, b2 = cur2;
+          while (a2 > 0 && p[a2 - 1] >= half2) a2--;
+          while (b2 < p.length - 1 && p[b2 + 1] >= half2) b2++;
+          const mid2 = Math.round((a2 + b2) / 2);
+          if (b2 - a2 <= 1.5 * spu && p[mid2] >= 0.8 * p[cur2]) cur2 = mid2;
+        }
         const main = p[cur2];
-        const pre = Math.min(4, Math.floor(cur2 / spu));
+        const pre = Math.min(5, Math.floor(cur2 / spu) + 1);
         let post22 = 0;
         for (let k = 1; cur2 + k * spu < p.length && k < 400; k++) {
           if (Math.abs(p[cur2 + k * spu]) > 2e-3 * Math.abs(main)) post22 = k;
@@ -60147,7 +60259,7 @@ ${key32}`);
         });
         const nb = bits22.length;
         const lo1 = new Float64Array(spu).fill(Infinity), hi0 = new Float64Array(spu).fill(-Infinity);
-        const ny = 64, nx = 2 * spu;
+        const ny = 180, nx = 280;
         const counts = new Uint32Array(nx * ny);
         let vmin = 0, vmax = swing;
         const vals = [];
@@ -60179,17 +60291,35 @@ ${key32}`);
         vmin = Math.min(...vals.slice(0, 2e4), 0) - 0.05 * swing;
         vmax = Math.max(...vals.slice(0, 2e4), swing * 0.5) + 0.05 * swing;
         const row3 = (y) => Math.max(0, Math.min(ny - 1, Math.floor((y - vmin) / (vmax - vmin) * ny)));
+        const yf = (y) => Math.max(0, Math.min(ny - 1e-6, (y - vmin) / (vmax - vmin) * ny));
+        const tr = new Float64Array(2 * spu + 1);
         for (let n22 = warm, q22 = 0; n22 < nb - 2 && q22 < 2500; n22++, q22++) {
-          let prev = row3(sample2(n22, -spu));
-          for (let j = 0; j < nx; j++) {
-            const ph = j - spu + 1;
-            const cur22 = row3(sample2(n22, ph));
-            if (dfe.length && (ph === -spu / 2 || ph === spu / 2)) prev = cur22;
-            const a2 = Math.min(prev, cur22), b2 = Math.max(prev, cur22);
-            for (let iy = a2; iy <= b2; iy++) counts[iy * nx + j]++;
+          for (let j = 0; j <= 2 * spu; j++) tr[j] = sample2(n22, j - spu);
+          let prev = -1;
+          for (let c = 0; c < nx; c++) {
+            const x = (c + 0.5) / nx * 2 * spu;
+            const j = Math.min(2 * spu - 1, Math.floor(x));
+            const f52 = x - j;
+            const ph = j - spu;
+            const step = dfe.length && (ph === -spu / 2 - 1 || ph === spu / 2 - 1) && f52 > 0;
+            const y = step ? f52 < 0.5 ? tr[j] : tr[j + 1] : tr[j] + (tr[j + 1] - tr[j]) * f52;
+            const cur22 = yf(y);
+            const lo = prev < 0 ? cur22 : Math.min(prev, cur22), hi = prev < 0 ? cur22 : Math.max(prev, cur22);
+            for (let iy = Math.floor(lo); iy <= Math.floor(hi); iy++) counts[iy * nx + c]++;
             prev = cur22;
           }
         }
+        const blurred = new Uint32Array(nx * ny);
+        for (let iy = 0; iy < ny; iy++) for (let c = 0; c < nx; c++) {
+          let acc = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const y2 = iy + dy, x2 = c + dx;
+            if (y2 < 0 || y2 >= ny || x2 < 0 || x2 >= nx) continue;
+            acc += counts[y2 * nx + x2] * (dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1);
+          }
+          blurred[iy * nx + c] = Math.round(acc / 4);
+        }
+        counts.set(blurred);
         const open5 = Array.from({ length: spu }, (_, j) => lo1[j] - hi0[j]);
         let jb = 0;
         for (let j = 1; j < spu; j++) if (open5[j] > open5[jb]) jb = j;
@@ -60198,8 +60328,9 @@ ${key32}`);
           while (a > 0 && open5[a - 1] > 0) a--;
           while (b < spu - 1 && open5[b + 1] > 0) b++;
         }
-        const height = Math.max(0, open5[jb]);
         const width = open5[jb] > 0 ? b - a + 1 : 0;
+        if (width > 0) jb = Math.round((a + b) / 2);
+        const height = Math.max(0, open5[jb]);
         let isi = 0;
         for (let k = -pre; k <= post22; k++) if (k) {
           const i = cur2 + k * spu;
@@ -60213,7 +60344,7 @@ ${key32}`);
         const RATES = [
           [/PCIE|PERP|PETP|PER[NP]\d|PET[NP]\d/, "pcie", 8],
           [/USB3|SSTX|SSRX|SS_?TX|SS_?RX/, "usb3", 5],
-          [/USB|_D[PN]$|_DP$|_DM$/, "usb2", 0.48],
+          [/^(?!.*(CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL)).*(USB|_D[PN]$|_DP$|_DM$|(^|[^A-Z])D[+-]$|\dD[+-]$)/, "usb2", 0.48],
           [/HDMI|TMDS/, "hdmi", 3.4],
           [/SATA/, "sata", 6],
           [/DDR4|LPDDR4/, /LPDDR4/.test(u) ? "lpddr4" : "ddr4", 2.4],
@@ -60231,19 +60362,21 @@ ${key32}`);
         const d = r.density;
         const max = Math.max(1, ...d.counts);
         const cw = (W32 - ml - mr) / d.nx, ch = (H2 - mt - mb) / d.ny;
-        const g2 = [`<rect width="${W32}" height="${H2}" fill="${col.bg}"/>`];
-        const shade22 = (c) => c ? Math.min(7, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * 7)) : 0;
-        const RAMP = ["", "#1a365d", "#2b6cb0", "#3182ce", "#38a169", "#d69e2e", "#dd6b20", "#e53e3e"];
+        const g2 = [`<rect width="${W32}" height="${H2}" fill="${col.bg}"/>`, `<g shape-rendering="crispEdges">`];
+        const RAMP = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
+        const levels2 = RAMP.length - 1;
+        const shade22 = (c) => c ? Math.min(levels2, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * levels2)) : 0;
         for (let iy = 0; iy < d.ny; iy++) {
           let j = 0;
           while (j < d.nx) {
             const s2 = shade22(d.counts[iy * d.nx + j]);
             let k = j + 1;
             while (k < d.nx && shade22(d.counts[iy * d.nx + k]) === s2) k++;
-            if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(1)}" y="${(H2 - mb - (iy + 1) * ch).toFixed(1)}" width="${((k - j) * cw).toFixed(1)}" height="${ch.toFixed(1)}" fill="${RAMP[s2]}"/>`);
+            if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(H2 - mb - (iy + 1) * ch).toFixed(2)}" width="${((k - j) * cw + 0.3).toFixed(2)}" height="${(ch + 0.3).toFixed(2)}" fill="${RAMP[s2]}"/>`);
             j = k;
           }
         }
+        g2.push("</g>");
         const X22 = (ui) => ml + ui / 2 * (W32 - ml - mr), Y = (v) => H2 - mb - (v - d.v0) / (d.v1 - d.v0) * (H2 - mt - mb);
         for (const ui of [0, 0.5, 1, 1.5, 2]) g2.push(`<line x1="${X22(ui)}" y1="${mt}" x2="${X22(ui)}" y2="${H2 - mb}" stroke="${col.grid}"/>`, `<text x="${X22(ui)}" y="${H2 - mb + 15}" font-size="11" text-anchor="middle" fill="${col.text}">${ui} UI</text>`);
         const span = d.v1 - d.v0;
@@ -60293,6 +60426,8 @@ ${key32}`);
         const names2 = Array.from(new Set(m.tracks.map((t) => t.net || "").concat(m.footprints.flatMap((f52) => f52.pads.map((p) => p.net))))).filter(Boolean);
         const bus = names2.map((n22) => ({ net: n22, g: ddrGroup2(n22) })).filter((x) => x.g);
         if (!bus.length) throw new TopologyError2("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
+        if (!bus.some((x) => x.g.group === "dqs") && !(bus.some((x) => x.g.group === "ck" && !x.g.neg) && bus.some((x) => x.g.group === "ck" && x.g.neg)))
+          throw new TopologyError2(`${bus.length} nets are named like a memory bus (${bus.slice(0, 3).map((x) => bare5(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
         const family = o.family || (bus.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
         const rate = o.rate_mts || TOP2[family];
         const ui = 1e6 / rate;
@@ -250157,12 +250292,18 @@ var modelOf2 = (ctx) => boardModel(ctx.doc, typeof ctx.setup === "string" ? boar
 var at2 = (x, y) => [r2(x), r2(y)];
 var where = (p) => p ? `(${p[0]}, ${p[1]})` : "";
 var C_MM_NS = 299.792458;
+var USB_SLOW = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
 var FENCE_REACH = 2.5;
 function rateOf(net, o) {
   const b = bare(net);
   if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface(b), rate: o.rates[b] };
   if (o.rates && typeof o.rates[net] === "number") return { iface: pairInterface(b), rate: o.rates[net] };
   let iface = pairInterface(b);
+  {
+    const u = b.toUpperCase();
+    if (!iface && /(^|[^A-Z])D[+-]$|\dD[+-]$|_D[PNM]$/.test(u)) iface = "usb2";
+    if (iface === "usb2" && USB_SLOW.test(u)) iface = "";
+  }
   if (!iface) {
     const u = b.toUpperCase();
     if (/^(E?MMC)/.test(u)) iface = "emmc";
@@ -250265,6 +250406,28 @@ function siCheckModel(m, o = {}) {
     const holes = vias2.map((v) => ({ x: v.x, y: v.y, r: v.size / 2 }));
     for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
     const { iface, rate } = rateOf(net, o);
+    const rfNet = netKind(net) === "rf";
+    const riseMm = (rate ? Math.max(30, Math.min(1e3, 0.3 * 1e3 / rate)) : 1e3) * 0.16;
+    const warnMm = rfNet ? perf : Math.max(perf, riseMm / 80), errMm = rfNet ? 1 : Math.max(warnMm * 2, riseMm / 25);
+    const boxes = [], rings = [];
+    for (const f5 of m.footprints) {
+      if (!f5.pads.some((pd) => pd.net === net)) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const pd of f5.pads) {
+        const r = Math.max(pd.base.w, pd.base.h) / 2;
+        x0 = Math.min(x0, pd.x - r);
+        y0 = Math.min(y0, pd.y - r);
+        x1 = Math.max(x1, pd.x + r);
+        y1 = Math.max(y1, pd.y + r);
+      }
+      if (Number.isFinite(x0) && Math.hypot(x1 - x0, y1 - y0) <= 12) boxes.push([x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5]);
+      else for (const pd of f5.pads) {
+        const r = Math.max(pd.base.w, pd.base.h) / 2 + 0.5;
+        rings.push([pd.x, pd.y, r]);
+      }
+    }
+    const inPadEntry = (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || rings.some((c) => Math.hypot(x - c[0], y - c[1]) <= c[2]);
+    let entry2 = 0, shortGaps = 0, shortLen = 0;
     const refLen = {};
     let total2 = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
     const rf = netKind(net) === "rf";
@@ -250288,8 +250451,11 @@ function siCheckModel(m, o = {}) {
         if (!run2) return;
         if (run2.state === "gap") {
           if (run2.len <= perf) perforations++;
-          else gaps.push({ at: run2.at, len: run2.len, layer: t.layer });
-        } else if (run2.state === "edge" && run2.len >= 0.5) edges.push({ at: run2.at, len: run2.len, layer: t.layer });
+          else if (run2.len <= warnMm) {
+            shortGaps++;
+            shortLen += run2.len;
+          } else gaps.push({ at: run2.at, len: run2.len, layer: t.layer });
+        } else if (run2.state === "edge" && run2.len >= Math.max(0.5, warnMm)) edges.push({ at: run2.at, len: run2.len, layer: t.layer });
         else if (run2.state === "far" && run2.len >= 0.5) fars.push({ at: run2.at, len: run2.len, layer: t.layer, ref: run2.ref });
         run2 = null;
       };
@@ -250320,8 +250486,13 @@ function siCheckModel(m, o = {}) {
             if (!unfencedAt) unfencedAt = at2(p.x, p.y);
           }
         }
-        if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state2 = "skip";
-        else {
+        if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) {
+          state2 = "skip";
+          entry2 += len;
+        } else if (!rfNet && inPadEntry(p.x, p.y)) {
+          state2 = "skip";
+          entry2 += len;
+        } else {
           const r = refAt(t.layer, p.x, p.y, net);
           ref = nearest(r);
           let adj = [r.up, r.down].filter((q6) => !!q6 && q6.adjacent);
@@ -250345,7 +250516,7 @@ function siCheckModel(m, o = {}) {
           else if (coplanar) state2 = "solid";
           else {
             ref = adj.reduce((a, b) => b.h < a.h ? b : a);
-            const off = t.w / 2 + margin * ref.h;
+            const off = t.w / 2 + Math.min(margin * ref.h, Math.max(1, 4 * t.w));
             const fi = fills.get(ref.layer);
             const nx = -p.dy, ny = p.dx;
             const side = [off, off / 2].every((d) => fi.netAt(p.x + nx * d, p.y + ny * d) === ref.net && fi.netAt(p.x - nx * d, p.y - ny * d) === ref.net);
@@ -250389,24 +250560,60 @@ function siCheckModel(m, o = {}) {
       close();
     }
     const lvl = (len, hard) => len >= hard ? "error" : "warning";
+    const once2 = (list) => {
+      const seen = /* @__PURE__ */ new Set();
+      return list.filter((g2) => {
+        const k = `${g2.layer}|${Math.round(g2.at[0] * 10)}|${Math.round(g2.at[1] * 10)}|${Math.round(g2.len * 10)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    };
+    const gapsU = once2(gaps), edgesU = once2(edges);
+    gaps.length = 0;
+    gaps.push(...gapsU);
+    edges.length = 0;
+    edges.push(...edgesU);
+    if (shortGaps) notes.push(`${bare(net)}: ${shortGaps} gap${shortGaps > 1 ? "s" : ""} under ${r2(warnMm)} mm left out (short against its ${Math.round(riseMm)} mm edge${rate ? ` at ${rate} Gb/s` : ""}).`);
     for (const g2 of gaps) findings.push({
       rule: "plane.gap",
-      level: lvl(g2.len, 1),
+      level: lvl(g2.len, errMm),
       net,
       layer: g2.layer,
       at: g2.at,
       length_mm: r2(g2.len),
       text: `${bare(net)} runs ${r2(g2.len)} mm on ${g2.layer} with no pour under it on any layer, from ${where(g2.at)}. Its return current has no plane to follow, so the loop it makes radiates and couples: move the track over the plane, or close the gap (a slot cut by other tracks, the edge of the pour).`
     });
-    for (const e of edges) findings.push({
-      rule: "plane.edge",
-      level: "warning",
-      net,
-      layer: e.layer,
-      at: e.at,
-      length_mm: r2(e.len),
-      text: `${bare(net)} runs ${r2(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
-    });
+    const edgeBy = /* @__PURE__ */ new Map();
+    for (const e of edges) {
+      const l = edgeBy.get(e.layer) || [];
+      l.push(e);
+      edgeBy.set(e.layer, l);
+    }
+    for (const [layer4, list] of edgeBy) {
+      if (list.length <= 2) {
+        for (const e of list) findings.push({
+          rule: "plane.edge",
+          level: "warning",
+          net,
+          layer: e.layer,
+          at: e.at,
+          length_mm: r2(e.len),
+          text: `${bare(net)} runs ${r2(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
+        });
+        continue;
+      }
+      const sum = list.reduce((a, e) => a + e.len, 0), w = list.reduce((a, e) => e.len > a.len ? e : a);
+      findings.push({
+        rule: "plane.edge",
+        level: "warning",
+        net,
+        layer: layer4,
+        at: w.at,
+        length_mm: r2(sum),
+        text: `${bare(net)} runs ${r2(sum)} mm on ${layer4} in ${list.length} pieces within ${margin} dielectric heights of the edge of its reference pour (the longest, ${r2(w.len)} mm, from ${where(w.at)}): the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.`
+      });
+    }
     for (const f5 of fars) findings.push({
       rule: "plane.far",
       level: "warning",
@@ -250427,7 +250634,8 @@ function siCheckModel(m, o = {}) {
       text: `${bare(net)} has no ground via within ${FENCE_REACH} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where(unfencedAt || void 0)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare(net)}")).`
     });
     if (antenna > 0) notes.push(`${r2(antenna)} mm of ${bare(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
-    if (total2 - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    if (total2 - antenna - entry2 > Math.max(0.5, shortLen + 0.5) && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    else if (shortLen >= errMm && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, length_mm: r2(shortLen), text: `${bare(net)} has no plane under it outside its pads (${r2(shortLen)} mm in short pieces). Pour ground under it.` });
     let worst = 0;
     let limit = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
     if (limit !== null && typeof o.max_stub_mm === "number" && rate) limit = Math.min(limit, 7.62 / rate);
@@ -252542,6 +252750,15 @@ init_sexpr();
 init_impedance();
 var C_MM_S = 299792458e3;
 var RHO_CU = 17241e-12;
+var PROTECT = /ESD|TVS|USBLC|PRTR|TPD\d|SRV05|IP42\d\d|RCLAMP|PESD|SP05|ESDA|NUP\d|SMF\d|SMBJ|SMAJ|D3V3|CDSOT/i;
+function roleOf(f5) {
+  if (/^TP\d/i.test(f5.ref)) return "test";
+  if (/^SW\d/i.test(f5.ref)) return "switch";
+  if (/^(X|Y)\d/i.test(f5.ref) && !/OSC|TCXO|XO\b|SIT\d|DSC\d/i.test(`${f5.value} ${f5.lib}`)) return "crystal";
+  if (PROTECT.test(`${f5.value} ${f5.lib}`)) return "protect";
+  if (/^(J|P|CN|CON|USB)\d/i.test(f5.ref)) return "connector";
+  return "chip";
+}
 var TopologyError = class extends Error {
 };
 var K3 = { kid: (n2, k) => kid(n2, k), kids: (n2, k) => kids(n2, k), num: (v, d) => num(v, d), str: (v) => str(v) };
@@ -252606,6 +252823,14 @@ function chainNets(m, net, hops = 3) {
     const next = [];
     for (const f5 of m.footprints) {
       if (!isPassive22(f5) || f5.dnp || series.includes(f5)) continue;
+      if (/^R/i.test(f5.ref) && !/^RN/i.test(f5.ref)) {
+        const v = partValue(f5.value, "R");
+        if (v !== null && v > 120) continue;
+      }
+      if (/^C/i.test(f5.ref)) {
+        const v = partValue(f5.value, "C");
+        if (v !== null && v < 1e-9) continue;
+      }
       const ps = f5.pads.filter((p) => p.type !== "np_thru_hole" && p.number !== "");
       const [a, b] = ps;
       if (!a || !b) continue;
@@ -252836,7 +253061,10 @@ function netTopology(m, net, o = {}) {
     }
   }
   const pins2 = [];
-  for (const [p, pt4] of padPt) if (isChip3(p.fp)) pins2.push({ node: nodeAt(pt4), pad: p, name: padName3(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) });
+  for (const [p, pt4] of padPt) if (isChip3(p.fp)) {
+    const role = roleOf(p.fp);
+    pins2.push({ node: nodeAt(pt4), pad: p, name: padName3(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role });
+  }
   const pours = Array.from(new Set(m.fills.filter((f5) => f5.net && netSet.has(f5.net)).map((f5) => f5.layer)));
   if (pours.length) notes.push(`The net also has poured copper on ${pours.join(", ")}; it is left out of the lines.`);
   if (stack2.assumed) notes.push("The board has no physical stackup: the usual build for its layer count is assumed.");
@@ -252882,7 +253110,7 @@ function pickEnds(t, driver, receivers) {
     if (!d) throw new TopologyError(`${driver} is not a pin of ${t.nets.map(bare).join(" / ")} (its pins: ${t.pins.map((p) => p.name).slice(0, 12).join(", ")}).`);
   }
   if (!d) {
-    const rank2 = (p) => (p.chip ? 0 : 10) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
+    const rank2 = (p) => (p.chip ? 0 : p.role === "connector" ? 10 : 20) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
     d = t.pins.slice().sort((p, q6) => rank2(p) - rank2(q6) || p.name.localeCompare(q6.name))[0];
   }
   if (!d) throw new TopologyError(`${bare(t.nets[0])} has no chip or connector pin to drive it from.`);
@@ -252892,7 +253120,10 @@ function pickEnds(t, driver, receivers) {
     if (!p) throw new TopologyError(`${s2} is not a pin of ${t.nets.map(bare).join(" / ")}.`);
     return p;
   });
-  else rx = t.pins.filter((p) => p !== d);
+  else {
+    rx = t.pins.filter((p) => p !== d && (p.role === "chip" || p.role === "connector"));
+    if (!rx.length) rx = t.pins.filter((p) => p !== d);
+  }
   if (!rx.length) throw new TopologyError(`${bare(t.nets[0])} has only one pin (${d.name}): nothing receives it.`);
   return { driver: d, receivers: rx };
 }
@@ -253402,6 +253633,7 @@ function transient(c, dt, pre, t1, record2) {
   }
   return { t: tt.slice(0, ri), v: vv.map((x) => x.slice(0, ri)) };
 }
+var USB_SLOW2 = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
 function ifaceDefaults(net) {
   const u = bare(net).toUpperCase();
   const tail = u.replace(/^.*[/.]/, "");
@@ -253413,7 +253645,9 @@ function ifaceDefaults(net) {
     const data = /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ|DM)/.test(tail);
     return { name: ddr4 ? "DDR4 POD12" : vdd === 1.8 ? "DDR2 SSTL18" : vdd === 1.35 ? "DDR3L SSTL135" : "DDR3 SSTL15", vdd, ron: 34, rise: 25e-11, c: 1.4, vih: vdd / 2 + (ddr4 ? 0.1 : 0.175), vil: vdd / 2 - (ddr4 ? 0.1 : 0.175), odt: data ? ddr4 ? 48 : 60 : void 0, odtTo: ddr4 ? vdd : vdd / 2 };
   }
-  if (/USB|_D[PN]$|_DP|_DM/.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 5e-10, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
+  if (/MDI|TRD\d|TRX\d|TR\d_?[PN]|ETH\w*_(TX|RX|TD|RD)\w*[PN]$|^(TX|RX|TD|RD)\d?_?[PN]$/.test(u.replace(/^.*[/.]/, "")) && /ETH|MDI|TRD|TRX|PHY|LAN|RJ45/.test(u))
+    return { name: "Ethernet MDI", vdd: 2, ron: 50, rise: 3e-9, c: 2, vih: 1.15, vil: 0.85, odt: 50, odtTo: 1 };
+  if (/USB|_D[PN]$|_DP|_DM|(^|[^A-Z])D[+-]$|\dD[+-]$/.test(u) && !USB_SLOW2.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 5e-10, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
   if (/1V8|_18$/.test(u)) return { name: "LVCMOS18", vdd: 1.8, ron: 40, rise: 8e-10, c: 3 };
   return { name: "LVCMOS33", vdd: 3.3, ron: 30, rise: 1e-9, c: 3 };
 }
@@ -253469,10 +253703,10 @@ function siWaveform(m, o) {
   const rx = receivers.filter((r) => reach.has(r.node));
   const dm2 = modelFor(driver, specFor(o.models, driver), t.nets[0], o.corner);
   const rms = rx.map((p) => ({ pin: p, model: modelFor(p, specFor(o.models, p), t.nets[0], o.corner) }));
-  const termed = /* @__PURE__ */ new Set();
-  for (const r of rms) if (!r.pin.chip && r.model.odt && r.model.source === "default") {
-    if (termed.has(r.pin.ref)) r.model = Object.assign({}, r.model, { odt: void 0 });
-    else termed.add(r.pin.ref);
+  {
+    const def = rms.filter((r) => r.model.odt && r.model.source === "default");
+    const keep = def.find((r) => r.pin.role === "connector") || def.find((r) => r.pin.role === "chip");
+    for (const r of def) if (r !== keep) r.model = Object.assign({}, r.model, { odt: void 0 });
   }
   for (const x of [dm2, ...rms.map((r) => r.model)]) for (const n2 of x.notes) if (!notes.includes(n2)) notes.push(n2);
   const fastest = Math.min(dm2.rise, dm2.fall);
@@ -254142,7 +254376,9 @@ function siChannel(m, o) {
   const findings = [];
   const ifc = ifaceDefaults(o.net);
   const iface = rateInterface(o.net);
-  const rate = (o.rate_gbps ?? iface.rate ?? 1) * 1e9;
+  const given = o.rate_gbps && o.rate_gbps > 0 ? o.rate_gbps : void 0;
+  if (!given && !iface.rate) throw new TopologyError(`${bare(o.net)} is not a serial link this knows by its name (USB, PCIe, HDMI, SATA, Ethernet, DDR, MIPI, LVDS ...): give its line rate (rate_gbps) for an eye.`);
+  const rate = (given ?? iface.rate) * 1e9;
   const UI2 = 1 / rate;
   let H2;
   let driverName = o.driver || "driver", rxName = o.receiver || "receiver";
@@ -254177,7 +254413,10 @@ function siChannel(m, o) {
     driverName = driver.name;
     rxName = rxPin.name;
     const d = mk(driver.name, driver.ref, driver.pad.number), rx = mk(rxPin.name, rxPin.ref, rxPin.pad.number);
-    const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => ({ node: p2.node, model: mk(p2.name, p2.ref, p2.pad.number) }));
+    const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => {
+      const md = mk(p2.name, p2.ref, p2.pad.number);
+      return { node: p2.node, model: md.source === "ibis" ? md : Object.assign({}, md, { odt: void 0 }) };
+    });
     const path2 = pathBetween(t, driver.node, rxPin.node);
     const pd = pathDelay(t, path2);
     routeMm = r2(pd.len);
@@ -254348,8 +254587,16 @@ function eyeOf(p0, ffe, nDfe, dfeLim, bits2, spu, swing) {
   const p = applyFfe(p0, ffe, spu);
   let cur2 = 0;
   for (let i = 1; i < p.length; i++) if (p[i] > p[cur2]) cur2 = i;
+  {
+    const half = p[cur2] / 2;
+    let a2 = cur2, b2 = cur2;
+    while (a2 > 0 && p[a2 - 1] >= half) a2--;
+    while (b2 < p.length - 1 && p[b2 + 1] >= half) b2++;
+    const mid2 = Math.round((a2 + b2) / 2);
+    if (b2 - a2 <= 1.5 * spu && p[mid2] >= 0.8 * p[cur2]) cur2 = mid2;
+  }
   const main = p[cur2];
-  const pre = Math.min(4, Math.floor(cur2 / spu));
+  const pre = Math.min(5, Math.floor(cur2 / spu) + 1);
   let post2 = 0;
   for (let k = 1; cur2 + k * spu < p.length && k < 400; k++) {
     if (Math.abs(p[cur2 + k * spu]) > 2e-3 * Math.abs(main)) post2 = k;
@@ -254361,7 +254608,7 @@ function eyeOf(p0, ffe, nDfe, dfeLim, bits2, spu, swing) {
   });
   const nb = bits2.length;
   const lo1 = new Float64Array(spu).fill(Infinity), hi0 = new Float64Array(spu).fill(-Infinity);
-  const ny = 64, nx = 2 * spu;
+  const ny = 180, nx = 280;
   const counts = new Uint32Array(nx * ny);
   let vmin = 0, vmax = swing;
   const vals = [];
@@ -254393,17 +254640,35 @@ function eyeOf(p0, ffe, nDfe, dfeLim, bits2, spu, swing) {
   vmin = Math.min(...vals.slice(0, 2e4), 0) - 0.05 * swing;
   vmax = Math.max(...vals.slice(0, 2e4), swing * 0.5) + 0.05 * swing;
   const row3 = (y) => Math.max(0, Math.min(ny - 1, Math.floor((y - vmin) / (vmax - vmin) * ny)));
+  const yf = (y) => Math.max(0, Math.min(ny - 1e-6, (y - vmin) / (vmax - vmin) * ny));
+  const tr = new Float64Array(2 * spu + 1);
   for (let n2 = warm, q6 = 0; n2 < nb - 2 && q6 < 2500; n2++, q6++) {
-    let prev = row3(sample2(n2, -spu));
-    for (let j = 0; j < nx; j++) {
-      const ph = j - spu + 1;
-      const cur22 = row3(sample2(n2, ph));
-      if (dfe.length && (ph === -spu / 2 || ph === spu / 2)) prev = cur22;
-      const a2 = Math.min(prev, cur22), b2 = Math.max(prev, cur22);
-      for (let iy = a2; iy <= b2; iy++) counts[iy * nx + j]++;
+    for (let j = 0; j <= 2 * spu; j++) tr[j] = sample2(n2, j - spu);
+    let prev = -1;
+    for (let c = 0; c < nx; c++) {
+      const x = (c + 0.5) / nx * 2 * spu;
+      const j = Math.min(2 * spu - 1, Math.floor(x));
+      const f5 = x - j;
+      const ph = j - spu;
+      const step = dfe.length && (ph === -spu / 2 - 1 || ph === spu / 2 - 1) && f5 > 0;
+      const y = step ? f5 < 0.5 ? tr[j] : tr[j + 1] : tr[j] + (tr[j + 1] - tr[j]) * f5;
+      const cur22 = yf(y);
+      const lo = prev < 0 ? cur22 : Math.min(prev, cur22), hi = prev < 0 ? cur22 : Math.max(prev, cur22);
+      for (let iy = Math.floor(lo); iy <= Math.floor(hi); iy++) counts[iy * nx + c]++;
       prev = cur22;
     }
   }
+  const blurred = new Uint32Array(nx * ny);
+  for (let iy = 0; iy < ny; iy++) for (let c = 0; c < nx; c++) {
+    let acc = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const y2 = iy + dy, x2 = c + dx;
+      if (y2 < 0 || y2 >= ny || x2 < 0 || x2 >= nx) continue;
+      acc += counts[y2 * nx + x2] * (dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1);
+    }
+    blurred[iy * nx + c] = Math.round(acc / 4);
+  }
+  counts.set(blurred);
   const open5 = Array.from({ length: spu }, (_, j) => lo1[j] - hi0[j]);
   let jb = 0;
   for (let j = 1; j < spu; j++) if (open5[j] > open5[jb]) jb = j;
@@ -254412,8 +254677,9 @@ function eyeOf(p0, ffe, nDfe, dfeLim, bits2, spu, swing) {
     while (a > 0 && open5[a - 1] > 0) a--;
     while (b < spu - 1 && open5[b + 1] > 0) b++;
   }
-  const height = Math.max(0, open5[jb]);
   const width = open5[jb] > 0 ? b - a + 1 : 0;
+  if (width > 0) jb = Math.round((a + b) / 2);
+  const height = Math.max(0, open5[jb]);
   let isi = 0;
   for (let k = -pre; k <= post2; k++) if (k) {
     const i = cur2 + k * spu;
@@ -254427,7 +254693,7 @@ function rateInterface(net) {
   const RATES = [
     [/PCIE|PERP|PETP|PER[NP]\d|PET[NP]\d/, "pcie", 8],
     [/USB3|SSTX|SSRX|SS_?TX|SS_?RX/, "usb3", 5],
-    [/USB|_D[PN]$|_DP$|_DM$/, "usb2", 0.48],
+    [/^(?!.*(CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL)).*(USB|_D[PN]$|_DP$|_DM$|(^|[^A-Z])D[+-]$|\dD[+-]$)/, "usb2", 0.48],
     [/HDMI|TMDS/, "hdmi", 3.4],
     [/SATA/, "sata", 6],
     [/DDR4|LPDDR4/, /LPDDR4/.test(u) ? "lpddr4" : "ddr4", 2.4],
@@ -254445,19 +254711,21 @@ function eyePlotSvg(r, o = {}) {
   const d = r.density;
   const max = Math.max(1, ...d.counts);
   const cw = (W17 - ml - mr) / d.nx, ch = (H2 - mt - mb) / d.ny;
-  const g2 = [`<rect width="${W17}" height="${H2}" fill="${col.bg}"/>`];
-  const shade2 = (c) => c ? Math.min(7, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * 7)) : 0;
-  const RAMP = ["", "#1a365d", "#2b6cb0", "#3182ce", "#38a169", "#d69e2e", "#dd6b20", "#e53e3e"];
+  const g2 = [`<rect width="${W17}" height="${H2}" fill="${col.bg}"/>`, `<g shape-rendering="crispEdges">`];
+  const RAMP = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
+  const levels2 = RAMP.length - 1;
+  const shade2 = (c) => c ? Math.min(levels2, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * levels2)) : 0;
   for (let iy = 0; iy < d.ny; iy++) {
     let j = 0;
     while (j < d.nx) {
       const s2 = shade2(d.counts[iy * d.nx + j]);
       let k = j + 1;
       while (k < d.nx && shade2(d.counts[iy * d.nx + k]) === s2) k++;
-      if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(1)}" y="${(H2 - mb - (iy + 1) * ch).toFixed(1)}" width="${((k - j) * cw).toFixed(1)}" height="${ch.toFixed(1)}" fill="${RAMP[s2]}"/>`);
+      if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(H2 - mb - (iy + 1) * ch).toFixed(2)}" width="${((k - j) * cw + 0.3).toFixed(2)}" height="${(ch + 0.3).toFixed(2)}" fill="${RAMP[s2]}"/>`);
       j = k;
     }
   }
+  g2.push("</g>");
   const X2 = (ui) => ml + ui / 2 * (W17 - ml - mr), Y = (v) => H2 - mb - (v - d.v0) / (d.v1 - d.v0) * (H2 - mt - mb);
   for (const ui of [0, 0.5, 1, 1.5, 2]) g2.push(`<line x1="${X2(ui)}" y1="${mt}" x2="${X2(ui)}" y2="${H2 - mb}" stroke="${col.grid}"/>`, `<text x="${X2(ui)}" y="${H2 - mb + 15}" font-size="11" text-anchor="middle" fill="${col.text}">${ui} UI</text>`);
   const span = d.v1 - d.v0;
@@ -254509,6 +254777,8 @@ function ddrTiming(m, o = {}) {
   const names2 = Array.from(new Set(m.tracks.map((t) => t.net || "").concat(m.footprints.flatMap((f5) => f5.pads.map((p) => p.net))))).filter(Boolean);
   const bus = names2.map((n2) => ({ net: n2, g: ddrGroup(n2) })).filter((x) => x.g);
   if (!bus.length) throw new TopologyError("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
+  if (!bus.some((x) => x.g.group === "dqs") && !(bus.some((x) => x.g.group === "ck" && !x.g.neg) && bus.some((x) => x.g.group === "ck" && x.g.neg)))
+    throw new TopologyError(`${bus.length} nets are named like a memory bus (${bus.slice(0, 3).map((x) => bare(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
   const family = o.family || (bus.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
   const rate = o.rate_mts || TOP[family];
   const ui = 1e6 / rate;

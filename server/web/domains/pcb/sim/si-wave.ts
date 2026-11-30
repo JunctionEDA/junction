@@ -298,6 +298,8 @@ export interface WaveResult {
 }
 
 /** The usual pin of a net's interface: supply, output resistance, edge, C_comp, thresholds and termination. */
+/** USB nets that are not the data pair: configuration, sideband, power, ID and the switches. */
+export const USB_SLOW = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
 export function ifaceDefaults(net: string): { vdd: number; ron: number; rise: number; c: number; vih?: number; vil?: number; odt?: number; odtTo?: number; name: string } {
   const u = bare(net).toUpperCase(); const tail = u.replace(/^.*[/.]/, "");
   // a memory bus net: by its name (DQ3, DQS0_P, MA4), or any bus pin under a DDR prefix or sheet (DDR_A0, /DDR4-PS.CK_P)
@@ -308,7 +310,10 @@ export function ifaceDefaults(net: string): { vdd: number; ron: number; rise: nu
     return { name: ddr4 ? "DDR4 POD12" : vdd === 1.8 ? "DDR2 SSTL18" : vdd === 1.35 ? "DDR3L SSTL135" : "DDR3 SSTL15", vdd, ron: 34, rise: 0.25e-9, c: 1.4, vih: vdd / 2 + (ddr4 ? 0.1 : 0.175), vil: vdd / 2 - (ddr4 ? 0.1 : 0.175), odt: data ? (ddr4 ? 48 : 60) : undefined, odtTo: ddr4 ? vdd : vdd / 2 };
   }
   // a high-speed USB driver is 17.78 mA into its own 45 ohm: 0.8 V behind 45 ohm; the far end is terminated by 45 ohm to ground
-  if (/USB|_D[PN]$|_DP|_DM/.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 0.5e-9, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
+  // Ethernet's MDI pairs: a voltage-mode line driver, about 1 V each way into 50 ohm, terminated at the far end
+  if (/MDI|TRD\d|TRX\d|TR\d_?[PN]|ETH\w*_(TX|RX|TD|RD)\w*[PN]$|^(TX|RX|TD|RD)\d?_?[PN]$/.test(u.replace(/^.*[/.]/, "")) && /ETH|MDI|TRD|TRX|PHY|LAN|RJ45/.test(u))
+    return { name: "Ethernet MDI", vdd: 2, ron: 50, rise: 3e-9, c: 2, vih: 1.15, vil: 0.85, odt: 50, odtTo: 1 };
+  if (/USB|_D[PN]$|_DP|_DM|(^|[^A-Z])D[+-]$|\dD[+-]$/.test(u) && !USB_SLOW.test(u)) return { name: "USB 2.0 HS", vdd: 0.8, ron: 45, rise: 0.5e-9, c: 2, vih: 0.25, vil: 0.15, odt: 45, odtTo: 0 };
   if (/1V8|_18$/.test(u)) return { name: "LVCMOS18", vdd: 1.8, ron: 40, rise: 0.8e-9, c: 3 };
   return { name: "LVCMOS33", vdd: 3.3, ron: 30, rise: 1e-9, c: 3 };
 }
@@ -363,8 +368,11 @@ export function siWaveform(m: BoardModel, o: WaveOptions): WaveResult {
   const dm = modelFor(driver, specFor(o.models, driver), t.nets[0], o.corner);
   const rms = rx.map((p) => ({ pin: p, model: modelFor(p, specFor(o.models, p), t.nets[0], o.corner) }));
   // a connector's pins on one net (USB-C's A6 and B6) lead to one cable and one far-end termination
-  const termed = new Set<string>();
-  for (const r of rms) if (!r.pin.chip && r.model.odt && r.model.source === "default") { if (termed.has(r.pin.ref)) r.model = Object.assign({}, r.model, { odt: undefined }); else termed.add(r.pin.ref); }
+  // and an interface's default termination (USB's 45 ohm, DDR's ODT) is at one end only: the connector if there is
+  // one, else the first chip; ESD parts, test points and the other receivers are loads without it
+  { const def = rms.filter((r) => r.model.odt && r.model.source === "default");
+    const keep = def.find((r) => r.pin.role === "connector") || def.find((r) => r.pin.role === "chip");
+    for (const r of def) if (r !== keep) r.model = Object.assign({}, r.model, { odt: undefined }); }
   for (const x of [dm, ...rms.map((r) => r.model)]) for (const n of x.notes) if (!notes.includes(n)) notes.push(n);
   const fastest = Math.min(dm.rise, dm.fall);
   const dt = o.dt ?? Math.max(0.5e-12, Math.min(5e-12, fastest / 50));

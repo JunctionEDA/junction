@@ -109,6 +109,7 @@ const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.
 const at2 = (x: number, y: number): [number, number] => [r2(x), r2(y)];
 const where = (p: [number, number] | undefined): string => (p ? `(${p[0]}, ${p[1]})` : "");
 const C_MM_NS = 299.792458;
+const USB_SLOW = /CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL/;
 /** a ground via this close on each side of an RF track fences it (a twentieth of a wavelength at 2.4 GHz in FR-4 is about 3 mm) */
 const FENCE_REACH = 2.5;
 
@@ -118,6 +119,10 @@ export function rateOf(net: string, o: SiOptions): { iface: string; rate: number
   if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface(b), rate: o.rates[b] };
   if (o.rates && typeof o.rates[net] === "number") return { iface: pairInterface(b), rate: o.rates[net] };
   let iface = pairInterface(b);
+  { const u = b.toUpperCase();
+    // a hub's port pairs (U1D+, 3D-, D+) are USB; its CC, SBU, VBUS and enable lines are not
+    if (!iface && /(^|[^A-Z])D[+-]$|\dD[+-]$|_D[PNM]$/.test(u)) iface = "usb2";
+    if (iface === "usb2" && USB_SLOW.test(u)) iface = ""; }
   if (!iface) { const u = b.toUpperCase(); if (/^(E?MMC)/.test(u)) iface = "emmc"; else if (/^(U?SD(IO)?\d*|TF)[_.]/.test(u)) iface = "sd"; else if (/QSPI|OSPI|QIO|FLASH_?(IO|D)\d/.test(u)) iface = "qspi"; else if (/^(DDR\d?|DQ\d|DQS|DM\d|MA\d|BA\d|RAS|CAS|ODT|CKE)/.test(u)) iface = "ddr3"; }
   if (typeof o.rate_gbps === "number" && o.rate_gbps > 0) return { iface, rate: o.rate_gbps };
   return { iface, rate: iface && LINE_RATE_GBPS[iface] !== undefined ? LINE_RATE_GBPS[iface] : null };
@@ -198,6 +203,24 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
     const holes: { x: number; y: number; r: number }[] = vias.map((v) => ({ x: v.x, y: v.y, r: v.size / 2 }));
     for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
     const { iface, rate } = rateOf(net, o);
+    // a gap or edge shorter than a fraction of the edge's length on the board is a lumped bump the edge does not see:
+    // the rise time a fifth to a third of the bit (30 ps to 1 ns), about 0.16 mm per ps; an RF feed stays strict
+    const rfNet = netKind(net) === "rf";
+    const riseMm = (rate ? Math.max(30, Math.min(1000, 0.3 * 1000 / rate)) : 1000) * 0.16;
+    const warnMm = rfNet ? perf : Math.max(perf, riseMm / 80), errMm = rfNet ? 1 : Math.max(warnMm * 2, riseMm / 25);
+    // inside the footprints the net's pads belong to (their pads and a courtyard's 0.5 mm round them) the track is
+    // the pad entry: the pour is cut back round the pads there by their clearance, by design
+    const boxes: [number, number, number, number][] = [], rings: [number, number, number][] = [];
+    for (const f of m.footprints) {
+      if (!f.pads.some((pd) => pd.net === net)) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const pd of f.pads) { const r = Math.max(pd.base.w, pd.base.h) / 2; x0 = Math.min(x0, pd.x - r); y0 = Math.min(y0, pd.y - r); x1 = Math.max(x1, pd.x + r); y1 = Math.max(y1, pd.y + r); }
+      // a small part's whole pad field; on a big one (a module, a connector row) only round its pads
+      if (Number.isFinite(x0) && Math.hypot(x1 - x0, y1 - y0) <= 12) boxes.push([x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5]);
+      else for (const pd of f.pads) { const r = Math.max(pd.base.w, pd.base.h) / 2 + 0.5; rings.push([pd.x, pd.y, r]); }
+    }
+    const inPadEntry = (x: number, y: number): boolean => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || rings.some((c) => Math.hypot(x - c[0], y - c[1]) <= c[2]);
+    let entry = 0, shortGaps = 0, shortLen = 0;
     const refLen: Record<string, number> = {}; let total = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
     const rf = netKind(net) === "rf"; let fenceN = 0, unfenced = 0; let unfencedAt: [number, number] | null = null;
     const gaps: { at: [number, number]; len: number; layer: string }[] = []; const edges: { at: [number, number]; len: number; layer: string }[] = [];
@@ -209,8 +232,8 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
       let run: { state: State; ref: string; len: number; at: [number, number] } | null = null; let lastRef: Ref | null = null; let gapSince: [number, number] | null = null;
       const close = (): void => {
         if (!run) return;
-        if (run.state === "gap") { if (run.len <= perf) perforations++; else gaps.push({ at: run.at, len: run.len, layer: t.layer }); }
-        else if (run.state === "edge" && run.len >= 0.5) edges.push({ at: run.at, len: run.len, layer: t.layer });
+        if (run.state === "gap") { if (run.len <= perf) perforations++; else if (run.len <= warnMm) { shortGaps++; shortLen += run.len; } else gaps.push({ at: run.at, len: run.len, layer: t.layer }); }
+        else if (run.state === "edge" && run.len >= Math.max(0.5, warnMm)) edges.push({ at: run.at, len: run.len, layer: t.layer });
         else if (run.state === "far" && run.len >= 0.5) fars.push({ at: run.at, len: run.len, layer: t.layer, ref: run.ref });
         run = null;
       };
@@ -224,7 +247,8 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
           for (const [vx, vy] of gndVias) { const dx = vx - p.x, dy = vy - p.y; if (Math.hypot(dx, dy) > FENCE_REACH) continue; const s = dx * nx + dy * ny; if (s > t.w / 2) l = true; else if (s < -t.w / 2) rt = true; if (l && rt) break; }
           if (!l || !rt) { unfenced++; if (!unfencedAt) unfencedAt = at2(p.x, p.y); }
         }
-        if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state = "skip";   // the plane's antipad round the net's own via
+        if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) { state = "skip"; entry += len; }   // the plane's antipad round the net's own via
+        else if (!rfNet && inPadEntry(p.x, p.y)) { state = "skip"; entry += len; }
         else {
           const r = refAt(t.layer, p.x, p.y, net); ref = nearest(r);
           let adj = [r.up, r.down].filter((q): q is Ref => !!q && q.adjacent);
@@ -243,7 +267,9 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
           else if (coplanar) state = "solid";
           else {
             ref = adj.reduce((a, b) => (b.h < a.h ? b : a));
-            const off = t.w / 2 + margin * ref.h; const fi = fills.get(ref.layer)!;
+            // three dielectric heights, but no wider than the track's own field reaches on a thick two-layer board
+            // (most of the return current is within a millimetre or so of the track there)
+            const off = t.w / 2 + Math.min(margin * ref.h, Math.max(1, 4 * t.w)); const fi = fills.get(ref.layer)!;
             const nx = -p.dy, ny = p.dx;
             const side = [off, off / 2].every((d) => fi.netAt(p.x + nx * d, p.y + ny * d) === ref!.net && fi.netAt(p.x - nx * d, p.y - ny * d) === ref!.net);
             state = side ? "solid" : "edge";
@@ -269,17 +295,31 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
       close();
     }
     const lvl = (len: number, hard: number): "error" | "warning" => (len >= hard ? "error" : "warning");
-    for (const g of gaps) findings.push({ rule: "plane.gap", level: lvl(g.len, 1), net, layer: g.layer, at: g.at, length_mm: r2(g.len),
+    // the same stretch found twice (two track pieces drawn over each other) is one finding
+    const once = <T extends { at: [number, number]; len: number; layer: string }>(list: T[]): T[] => { const seen = new Set<string>(); return list.filter((g) => { const k = `${g.layer}|${Math.round(g.at[0] * 10)}|${Math.round(g.at[1] * 10)}|${Math.round(g.len * 10)}`; if (seen.has(k)) return false; seen.add(k); return true; }); };
+    const gapsU = once(gaps), edgesU = once(edges);
+    gaps.length = 0; gaps.push(...gapsU); edges.length = 0; edges.push(...edgesU);
+    if (shortGaps) notes.push(`${bare(net)}: ${shortGaps} gap${shortGaps > 1 ? "s" : ""} under ${r2(warnMm)} mm left out (short against its ${Math.round(riseMm)} mm edge${rate ? ` at ${rate} Gb/s` : ""}).`);
+    for (const g of gaps) findings.push({ rule: "plane.gap", level: lvl(g.len, errMm), net, layer: g.layer, at: g.at, length_mm: r2(g.len),
       text: `${bare(net)} runs ${r2(g.len)} mm on ${g.layer} with no pour under it on any layer, from ${where(g.at)}. Its return current has no plane to follow, so the loop it makes radiates and couples: move the track over the plane, or close the gap (a slot cut by other tracks, the edge of the pour).` });
-    for (const e of edges) findings.push({ rule: "plane.edge", level: "warning", net, layer: e.layer, at: e.at, length_mm: r2(e.len),
-      text: `${bare(net)} runs ${r2(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.` });
+    // one finding per layer for a net that runs along its pour's edge in many short pieces (the longest piece marks it)
+    const edgeBy = new Map<string, typeof edges>(); for (const e of edges) { const l = edgeBy.get(e.layer) || []; l.push(e); edgeBy.set(e.layer, l); }
+    for (const [layer, list] of edgeBy) {
+      if (list.length <= 2) { for (const e of list) findings.push({ rule: "plane.edge", level: "warning", net, layer: e.layer, at: e.at, length_mm: r2(e.len),
+        text: `${bare(net)} runs ${r2(e.len)} mm on ${e.layer} within ${margin} dielectric heights of the edge of its reference pour, from ${where(e.at)}: the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.` }); continue; }
+      const sum = list.reduce((a, e) => a + e.len, 0), w = list.reduce((a, e) => (e.len > a.len ? e : a));
+      findings.push({ rule: "plane.edge", level: "warning", net, layer, at: w.at, length_mm: r2(sum),
+        text: `${bare(net)} runs ${r2(sum)} mm on ${layer} in ${list.length} pieces within ${margin} dielectric heights of the edge of its reference pour (the longest, ${r2(w.len)} mm, from ${where(w.at)}): the return current crowds at the edge and the impedance rises. Keep the plane at least ${margin} h past both edges of the track.` });
+    }
     for (const f of fars) findings.push({ rule: "plane.far", level: "warning", net, layer: f.layer, at: f.at, length_mm: r2(f.len), refs: [f.ref],
       text: `${bare(net)} runs ${r2(f.len)} mm on ${f.layer} with nothing on the next copper layer under it; its nearest reference is ${f.ref}, a layer further away, from ${where(f.at)}. The impedance steps up there and the return loop grows. Pour the next layer under it.` });
     if (perforations > 2) findings.push({ rule: "plane.perforated", level: "note", net, text: `${bare(net)} passes over ${perforations} short holes in its plane (other nets' via antipads). A row of them under a fast track is a slot; keep vias out from under it.` });
     if (rf && fenceN && total - antenna > 3 && unfenced > fenceN * 0.3) findings.push({ rule: "rf.fence", level: "warning", net, at: unfencedAt || undefined, length_mm: r2((total - antenna) * unfenced / fenceN),
       text: `${bare(net)} has no ground via within ${FENCE_REACH} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where(unfencedAt || undefined)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare(net)}")).` });
     if (antenna > 0) notes.push(`${r2(antenna)} mm of ${bare(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
-    if (total - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    // (a short hop that is all pad entries and short gaps is left to those)
+    if (total - antenna - entry > Math.max(0.5, shortLen + 0.5) && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    else if (shortLen >= errMm && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, length_mm: r2(shortLen), text: `${bare(net)} has no plane under it outside its pads (${r2(shortLen)} mm in short pieces). Pour ground under it.` });
 
     // ---- the vias: return path and stub
     let worst = 0; let limit: number | null = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;

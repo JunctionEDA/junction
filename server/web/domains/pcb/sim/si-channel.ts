@@ -321,7 +321,9 @@ export function siChannel(m: BoardModel | null, o: ChannelOptions): EyeResult {
   const notes: string[] = []; const findings: EyeResult["findings"] = [];
   const ifc = ifaceDefaults(o.net);
   const iface = rateInterface(o.net);
-  const rate = (o.rate_gbps ?? iface.rate ?? 1) * 1e9; const UI = 1 / rate;
+  const given = o.rate_gbps && o.rate_gbps > 0 ? o.rate_gbps : undefined;
+  if (!given && !iface.rate) throw new TopologyError(`${bare(o.net)} is not a serial link this knows by its name (USB, PCIe, HDMI, SATA, Ethernet, DDR, MIPI, LVDS ...): give its line rate (rate_gbps) for an eye.`);
+  const rate = (given ?? iface.rate!) * 1e9; const UI = 1 / rate;
   let H: (f: number) => Cx; let driverName = o.driver || "driver", rxName = o.receiver || "receiver"; let routeMm: number | undefined, routeNs: number | undefined; let partner: string | undefined;
   let diff = false; let model: { d: PinModel; rx: PinModel };
   const spec = (name: string, ref: string) => (o.models ? o.models[name] || o.models[ref] || o.models["*"] || {} : {});
@@ -343,7 +345,9 @@ export function siChannel(m: BoardModel | null, o: ChannelOptions): EyeResult {
     if (!rxPin) throw new TopologyError(`No receiver is joined to ${driver.name} by the routing: finish the route first.`);
     driverName = driver.name; rxName = rxPin.name;
     const d = mk(driver.name, driver.ref, driver.pad.number), rx = mk(rxPin.name, rxPin.ref, rxPin.pad.number);
-    const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p) => ({ node: p.node, model: mk(p.name, p.ref, p.pad.number) }));
+    // the interface's default termination is at the receiver only: another pin of its connector (USB-C's A6 and B6),
+    // an ESD part or another chip on the net is a load without it
+    const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p) => { const md = mk(p.name, p.ref, p.pad.number); return { node: p.node, model: (md as any).source === "ibis" ? md : Object.assign({}, md, { odt: undefined }) }; });
     const path = pathBetween(t, driver.node, rxPin.node)!; const pd = pathDelay(t, path); routeMm = r2(pd.len); routeNs = r3(pd.td * 1e9);
     const pn = partnerNet(m, t.nets[0]); diff = o.diff !== false && !!pn;
     let zodd: Map<number, number> | undefined; let diffTerm: number | undefined;
@@ -435,13 +439,19 @@ function applyFfe(p: Float64Array, c: number[], spu: number): Float64Array {
 function eyeOf(p0: Float64Array, ffe: number[], nDfe: number, dfeLim: number, bits: Uint8Array, spu: number, swing: number): { score: number; height: number; width: number; centre: number; cursor: number; ffe: number[]; dfe: number[]; levels: [number, number]; isi: number; density: EyeResult["density"] } {
   const p = applyFfe(p0, ffe, spu);
   let cur = 0; for (let i = 1; i < p.length; i++) if (p[i] > p[cur]) cur = i;
+  // the cursor: the middle of the pulse between its half-height points (a flat-topped pulse peaks early; its eye
+  // is centred between the crossings, not at the peak)
+  { const half = p[cur] / 2; let a = cur, b = cur; while (a > 0 && p[a - 1] >= half) a--; while (b < p.length - 1 && p[b + 1] >= half) b++; const mid = Math.round((a + b) / 2); if (b - a <= 1.5 * spu && p[mid] >= 0.8 * p[cur]) cur = mid; }
   const main = p[cur];
   // the pulse's cursors, spu apart, for every phase: pre-cursors to where it has died away
-  const pre = Math.min(4, Math.floor(cur / spu)); let post = 0; for (let k = 1; cur + k * spu < p.length && k < 400; k++) { if (Math.abs(p[cur + k * spu]) > 0.002 * Math.abs(main)) post = k; }
+  // one more than the whole UIs before the cursor: the next bit still shows in the picture's second UI
+  // one more than the whole UIs before the cursor: the next bit still shows in the picture's second UI
+  const pre = Math.min(5, Math.floor(cur / spu) + 1); let post = 0; for (let k = 1; cur + k * spu < p.length && k < 400; k++) { if (Math.abs(p[cur + k * spu]) > 0.002 * Math.abs(main)) post = k; }
   post = Math.min(post + 1, Math.floor((p.length - cur - spu) / spu));
   const dfe = Array.from({ length: nDfe }, (_, k) => { const v = cur + (k + 1) * spu < p.length ? p[cur + (k + 1) * spu] : 0; return Math.max(-dfeLim * main, Math.min(dfeLim * main, v)); });
   const nb = bits.length; const lo1 = new Float64Array(spu).fill(Infinity), hi0 = new Float64Array(spu).fill(-Infinity);
-  const ny = 64, nx = 2 * spu; const counts = new Uint32Array(nx * ny);
+  // the picture: fine columns over two UI (the traces interpolated between the samples), fine rows
+  const ny = 180, nx = 280; const counts = new Uint32Array(nx * ny);
   // the voltage range for the picture
   let vmin = 0, vmax = swing; const vals: number[] = [];
   const sample = (n: number, ph: number): number => {
@@ -459,21 +469,44 @@ function eyeOf(p0: Float64Array, ffe: number[], nDfe: number, dfeLim: number, bi
   vmin = Math.min(...vals.slice(0, 20000), 0) - 0.05 * swing; vmax = Math.max(...vals.slice(0, 20000), swing * 0.5) + 0.05 * swing;
   // each bit's trace over two UI, drawn as a line: every row between one sample and the next is hit
   const row = (y: number) => Math.max(0, Math.min(ny - 1, Math.floor((y - vmin) / (vmax - vmin) * ny)));
+  const yf = (y: number) => Math.max(0, Math.min(ny - 1e-6, (y - vmin) / (vmax - vmin) * ny));
+  const tr = new Float64Array(2 * spu + 1);
   for (let n = warm, q = 0; n < nb - 2 && q < 2500; n++, q++) {
-    let prev = row(sample(n, -spu));
-    for (let j = 0; j < nx; j++) { const ph = j - spu + 1; const cur2 = row(sample(n, ph)); if (dfe.length && (ph === -spu / 2 || ph === spu / 2)) prev = cur2; const a = Math.min(prev, cur2), b = Math.max(prev, cur2); for (let iy = a; iy <= b; iy++) counts[iy * nx + j]++; prev = cur2; }
+    for (let j = 0; j <= 2 * spu; j++) tr[j] = sample(n, j - spu);
+    let prev = -1;
+    for (let c = 0; c < nx; c++) {
+      // the column's phase in samples, and the value there between its two samples
+      const x = ((c + 0.5) / nx) * 2 * spu; const j = Math.min(2 * spu - 1, Math.floor(x)); const f = x - j;
+      // a DFE's decision changes at the bit edges (+-spu/2 from the centre): the trace steps there, it is not joined
+      const ph = j - spu; const step = dfe.length && (ph === -spu / 2 - 1 || ph === spu / 2 - 1) && f > 0;
+      const y = step ? (f < 0.5 ? tr[j] : tr[j + 1]) : tr[j] + (tr[j + 1] - tr[j]) * f;
+      const cur2 = yf(y);
+      const lo = prev < 0 ? cur2 : Math.min(prev, cur2), hi = prev < 0 ? cur2 : Math.max(prev, cur2);
+      for (let iy = Math.floor(lo); iy <= Math.floor(hi); iy++) counts[iy * nx + c]++;
+      prev = cur2;
+    }
   }
+  // a light blur (a scope's persistence): the traces read as lines, not as steps of the grid
+  const blurred = new Uint32Array(nx * ny);
+  for (let iy = 0; iy < ny; iy++) for (let c = 0; c < nx; c++) {
+    let acc = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const y2 = iy + dy, x2 = c + dx; if (y2 < 0 || y2 >= ny || x2 < 0 || x2 >= nx) continue; acc += counts[y2 * nx + x2] * (dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1); }
+    blurred[iy * nx + c] = Math.round(acc / 4);
+  }
+  counts.set(blurred);
   const open = Array.from({ length: spu }, (_, j) => lo1[j] - hi0[j]);
   let jb = 0; for (let j = 1; j < spu; j++) if (open[j] > open[jb]) jb = j;
   let a = jb, b = jb; if (open[jb] > 0) { while (a > 0 && open[a - 1] > 0) a--; while (b < spu - 1 && open[b + 1] > 0) b++; }
-  const height = Math.max(0, open[jb]); const width = open[jb] > 0 ? b - a + 1 : 0;
+  const width = open[jb] > 0 ? b - a + 1 : 0;
+  // the sampling point: the middle of the eye's opening (where a CDR samples), and the height there
+  if (width > 0) jb = Math.round((a + b) / 2);
+  const height = Math.max(0, open[jb]);
   let isi = 0; for (let k = -pre; k <= post; k++) if (k) { const i = cur + k * spu; if (i >= 0 && i < p.length) isi += Math.abs(p[i]); } for (const d of dfe) isi -= Math.abs(d);
   return { score: height * Math.max(1, width), height, width, centre: jb - spu / 2, cursor: cur, ffe, dfe, levels: [hi0[jb], lo1[jb]], isi: Math.max(0, isi), density: { nx, ny, v0: vmin, v1: vmax, counts: Array.from(counts) } };
 }
 
 export function rateInterface(net: string): { name: string; rate: number | null } {
   const u = bare(net).toUpperCase();
-  const RATES: [RegExp, string, number][] = [[/PCIE|PERP|PETP|PER[NP]\d|PET[NP]\d/, "pcie", 8], [/USB3|SSTX|SSRX|SS_?TX|SS_?RX/, "usb3", 5], [/USB|_D[PN]$|_DP$|_DM$/, "usb2", 0.48], [/HDMI|TMDS/, "hdmi", 3.4], [/SATA/, "sata", 6],
+  const RATES: [RegExp, string, number][] = [[/PCIE|PERP|PETP|PER[NP]\d|PET[NP]\d/, "pcie", 8], [/USB3|SSTX|SSRX|SS_?TX|SS_?RX/, "usb3", 5], [/^(?!.*(CC\d|SBU|VBUS|_ID$|PWR|_EN|FLT|OC|DET|VCONN|_SEL)).*(USB|_D[PN]$|_DP$|_DM$|(^|[^A-Z])D[+-]$|\dD[+-]$)/, "usb2", 0.48], [/HDMI|TMDS/, "hdmi", 3.4], [/SATA/, "sata", 6],
     [/DDR4|LPDDR4/, /LPDDR4/.test(u) ? "lpddr4" : "ddr4", 2.4], [/DQ\d|DQS|DM\d|DDR/, "ddr3", 1.6], [/ETH|MDI|RGMII|RMII/, "ethernet", 0.25], [/MIPI|CSI|DSI/, "mipi", 1.5], [/LVDS/, "lvds", 1]];
   for (const [re, name, rate] of RATES) if (re.test(u)) return { name, rate };
   return { name: "", rate: null };
@@ -486,12 +519,15 @@ type Colors = { bg?: string; text?: string; grid?: string; ink?: string };
 export function eyePlotSvg(r: EyeResult, o: { width?: number; colors?: Colors } = {}): string {
   const W = o.width || 760, H = Math.round(W * 0.62), ml = 56, mr = 16, mt = 26, mb = 36; const col = { bg: "#0b0f14", text: "#cbd5e0", grid: "#2d3748", ink: "#ffffff", ...(o.colors || {}) };
   const d = r.density; const max = Math.max(1, ...d.counts); const cw = (W - ml - mr) / d.nx, ch = (H - mt - mb) / d.ny;
-  const g: string[] = [`<rect width="${W}" height="${H}" fill="${col.bg}"/>`];
-  const shade = (c: number): number => (c ? Math.min(7, 1 + Math.floor((Math.log(1 + c) / Math.log(1 + max)) * 7)) : 0);
-  const RAMP = ["", "#1a365d", "#2b6cb0", "#3182ce", "#38a169", "#d69e2e", "#dd6b20", "#e53e3e"];
+  const g: string[] = [`<rect width="${W}" height="${H}" fill="${col.bg}"/>`, `<g shape-rendering="crispEdges">`];
+  // a persistence picture: rare paths dim blue, the common ones through green and yellow to red
+  const RAMP = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
+  const levels = RAMP.length - 1;
+  const shade = (c: number): number => (c ? Math.min(levels, 1 + Math.floor((Math.log(1 + c) / Math.log(1 + max)) * levels)) : 0);
   for (let iy = 0; iy < d.ny; iy++) {
-    let j = 0; while (j < d.nx) { const s = shade(d.counts[iy * d.nx + j]); let k = j + 1; while (k < d.nx && shade(d.counts[iy * d.nx + k]) === s) k++; if (s) g.push(`<rect x="${(ml + j * cw).toFixed(1)}" y="${(H - mb - (iy + 1) * ch).toFixed(1)}" width="${((k - j) * cw).toFixed(1)}" height="${ch.toFixed(1)}" fill="${RAMP[s]}"/>`); j = k; }
+    let j = 0; while (j < d.nx) { const s = shade(d.counts[iy * d.nx + j]); let k = j + 1; while (k < d.nx && shade(d.counts[iy * d.nx + k]) === s) k++; if (s) g.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(H - mb - (iy + 1) * ch).toFixed(2)}" width="${((k - j) * cw + 0.3).toFixed(2)}" height="${(ch + 0.3).toFixed(2)}" fill="${RAMP[s]}"/>`); j = k; }
   }
+  g.push("</g>");
   const X = (ui: number) => ml + (ui / 2) * (W - ml - mr), Y = (v: number) => H - mb - ((v - d.v0) / (d.v1 - d.v0)) * (H - mt - mb);
   for (const ui of [0, 0.5, 1, 1.5, 2]) g.push(`<line x1="${X(ui)}" y1="${mt}" x2="${X(ui)}" y2="${H - mb}" stroke="${col.grid}"/>`, `<text x="${X(ui)}" y="${H - mb + 15}" font-size="11" text-anchor="middle" fill="${col.text}">${ui} UI</text>`);
   const span = d.v1 - d.v0; const st = [0.05, 0.1, 0.2, 0.25, 0.5, 1].find((s) => span / s <= 8) || 1;

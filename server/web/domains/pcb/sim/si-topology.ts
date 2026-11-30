@@ -32,7 +32,19 @@ export interface TEdge {
   ref?: string; R?: number; L?: number; C?: number;
 }
 export interface TLoad { node: number; ref: string; R?: number; C?: number; L?: number; /** the rail it goes to, volts (0: ground) */ rail: number; railNet: string }
-export interface TPin { node: number; pad: Pad; name: string; ref: string; pintype: string; chip: boolean }
+export interface TPin { node: number; pad: Pad; name: string; ref: string; pintype: string; chip: boolean;
+  /** what the part is: a chip, a connector, an ESD / TVS part, a crystal, a switch or a test point */
+  role: PinRole }
+export type PinRole = "chip" | "connector" | "protect" | "crystal" | "switch" | "test";
+const PROTECT = /ESD|TVS|USBLC|PRTR|TPD\d|SRV05|IP42\d\d|RCLAMP|PESD|SP05|ESDA|NUP\d|SMF\d|SMBJ|SMAJ|D3V3|CDSOT/i;
+export function roleOf(f: Footprint): PinRole {
+  if (/^TP\d/i.test(f.ref)) return "test";
+  if (/^SW\d/i.test(f.ref)) return "switch";
+  if (/^(X|Y)\d/i.test(f.ref) && !/OSC|TCXO|XO\b|SIT\d|DSC\d/i.test(`${f.value} ${f.lib}`)) return "crystal";
+  if (PROTECT.test(`${f.value} ${f.lib}`)) return "protect";
+  if (/^(J|P|CN|CON|USB)\d/i.test(f.ref)) return "connector";
+  return "chip";
+}
 export interface Topology {
   nets: string[]; nodes: TNode[]; edges: TEdge[]; loads: TLoad[]; pins: TPin[];
   stack: Stack; stackup: Stackup; notes: string[];
@@ -90,6 +102,10 @@ export function chainNets(m: BoardModel, net: string, hops = 3): { nets: string[
     const next: string[] = [];
     for (const f of m.footprints) {
       if (!isPassive2(f) || f.dnp || series.includes(f)) continue;
+      // a series part is a link, a ferrite, an AC coupling capacitor or a low resistor (a termination, up to
+      // 120 ohm): a pull-up or an RC filter's 10 k is not where the signal goes on
+      if (/^R/i.test(f.ref) && !/^RN/i.test(f.ref)) { const v = partValue(f.value, "R"); if (v !== null && v > 120) continue; }
+      if (/^C/i.test(f.ref)) { const v = partValue(f.value, "C"); if (v !== null && v < 1e-9) continue; }
       const ps = f.pads.filter((p) => p.type !== "np_thru_hole" && p.number !== "");
       const [a, b] = ps; if (!a || !b) continue;
       for (const [x, y] of [[a, b], [b, a]] as [Pad, Pad][]) {
@@ -226,7 +242,7 @@ export function netTopology(m: BoardModel, net: string, o: { follow?: boolean } 
     }
   }
   const pins: TPin[] = [];
-  for (const [p, pt] of padPt) if (isChip(p.fp)) pins.push({ node: nodeAt(pt), pad: p, name: padName(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) });
+  for (const [p, pt] of padPt) if (isChip(p.fp)) { const role = roleOf(p.fp); pins.push({ node: nodeAt(pt), pad: p, name: padName(p), ref: p.fp.ref, pintype: pinType(p), chip: /^(U|IC|M|MOD|Q)\d/i.test(p.fp.ref) && role === "chip", role }); }
   const pours = Array.from(new Set(m.fills.filter((f) => f.net && netSet.has(f.net)).map((f) => f.layer)));
   if (pours.length) notes.push(`The net also has poured copper on ${pours.join(", ")}; it is left out of the lines.`);
   if (stack.assumed) notes.push("The board has no physical stackup: the usual build for its layer count is assumed.");
@@ -266,13 +282,15 @@ export function pickEnds(t: Topology, driver?: string, receivers?: string[]): { 
   if (!d) {
     // a chip before a connector (the board's own part drives the cable), an output before a pin that can drive,
     // and the net asked for before the nets past its series parts
-    const rank = (p: TPin): number => (p.chip ? 0 : 10) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
+    const rank = (p: TPin): number => (p.chip ? 0 : p.role === "connector" ? 10 : 20) + (/^output$|^tri_state$/.test(p.pintype) ? 0 : /bidirectional/.test(p.pintype) ? 1 : !/input|passive/.test(p.pintype) ? 2 : 3) + (p.pad.net === t.nets[0] ? 0 : 0.5);
     d = t.pins.slice().sort((p, q) => rank(p) - rank(q) || p.name.localeCompare(q.name))[0];
   }
   if (!d) throw new TopologyError(`${bare(t.nets[0])} has no chip or connector pin to drive it from.`);
   let rx: TPin[];
   if (receivers && receivers.length) rx = receivers.map((s) => { const p = byName(s); if (!p) throw new TopologyError(`${s} is not a pin of ${t.nets.map(bare).join(" / ")}.`); return p; });
-  else rx = t.pins.filter((p) => p !== d);
+  // by default the receivers are the chips and connectors: an ESD part, a crystal, a switch or a test point is a
+  // load on the net (its pad and stub are in the lines) but nothing reads the signal there
+  else { rx = t.pins.filter((p) => p !== d && (p.role === "chip" || p.role === "connector")); if (!rx.length) rx = t.pins.filter((p) => p !== d); }
   if (!rx.length) throw new TopologyError(`${bare(t.nets[0])} has only one pin (${d.name}): nothing receives it.`);
   return { driver: d, receivers: rx };
 }

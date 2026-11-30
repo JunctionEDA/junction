@@ -118,8 +118,26 @@ test("reference plane: crossing from GND to 3V3 is a split; a capacitor across i
 test("reference plane: a slot in the plane is a gap of its width; the band near it is an edge", () => {
   const planes = fill(NETS, "GND", "In1.Cu", rectPts(0, 0, 14, 20)) + fill(NETS, "GND", "In1.Cu", rectPts(16, 0, 30, 20));
   const r = F.siCheck(ctxOf(base(planes, track(NETS, "USB_D+", "F.Cu", [5, 10], [25, 10], 0.2))), { nets: ["USB_D+"] });
-  const g = r.findings.filter((f) => f.rule === "plane.gap"); assert.strictEqual(g.length, 1, JSON.stringify(r.findings)); near(g[0].length_mm, 2, 0.06, "gap length"); assert.strictEqual(g[0].level, "error");
+  // USB 2.0's ~600 ps edge is ~100 mm long on the board: a 2 mm slot is worth a warning, not an error
+  const g = r.findings.filter((f) => f.rule === "plane.gap"); assert.strictEqual(g.length, 1, JSON.stringify(r.findings)); near(g[0].length_mm, 2, 0.06, "gap length"); assert.strictEqual(g[0].level, "warning");
   assert(!r.findings.some((f) => f.rule === "plane.split"), "the same net both sides is not a split");
+  // at 8 Gb/s (a ~6 mm edge) the same slot is an error
+  const fast = F.siCheck(ctxOf(base(planes, track(NETS, "USB_D+", "F.Cu", [5, 10], [25, 10], 0.2))), { nets: ["USB_D+"], rate_gbps: 8 });
+  assert.strictEqual(fast.findings.filter((f) => f.rule === "plane.gap")[0]?.level, "error", JSON.stringify(fast.findings));
+  // a 1 mm slot under USB 2.0 is left out, with a note
+  const narrow = fill(NETS, "GND", "In1.Cu", rectPts(0, 0, 14.5, 20)) + fill(NETS, "GND", "In1.Cu", rectPts(15.5, 0, 30, 20));
+  const n = F.siCheck(ctxOf(base(narrow, track(NETS, "USB_D+", "F.Cu", [5, 10], [25, 10], 0.2))), { nets: ["USB_D+"] });
+  assert(!n.findings.some((f) => f.rule === "plane.gap") && n.notes.some((t) => /left out/.test(t)), JSON.stringify(n));
+});
+
+test("reference plane: a pad entry inside the net's own footprint is not a gap; a doubled track is one finding", () => {
+  const planes = fill(NETS, "GND", "In1.Cu", rectPts(0, 0, 14, 20)) + fill(NETS, "GND", "In1.Cu", rectPts(16, 0, 30, 20));
+  const t = track(NETS, "USB_D+", "F.Cu", [5, 10], [25, 10], 0.2);
+  const two = F.siCheck(ctxOf(base(planes, t + t)), { nets: ["USB_D+"], rate_gbps: 8 });
+  assert.strictEqual(two.findings.filter((f) => f.rule === "plane.gap").length, 1, JSON.stringify(two.findings));
+  const pad = part("U9", "chip", [15, 10], smd(NETS, "1", [0, 0], [0.5, 0.5], "USB_D+"));
+  const r = F.siCheck(ctxOf(base(planes + pad, t)), { nets: ["USB_D+"], rate_gbps: 8 });
+  assert(!r.findings.some((f) => f.rule === "plane.gap"), JSON.stringify(r.findings));
 });
 
 test("reference plane: a track 0.5 mm from the edge of its pour is near the edge (3 h = 0.6 mm)", () => {

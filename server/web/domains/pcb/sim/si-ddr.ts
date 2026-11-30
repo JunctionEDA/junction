@@ -66,6 +66,10 @@ export function ddrTiming(m: BoardModel, o: DdrOptions = {}): DdrResult {
   const names = Array.from(new Set(m.tracks.map((t) => t.net || "").concat(m.footprints.flatMap((f) => f.pads.map((p) => p.net))))).filter(Boolean);
   const bus = names.map((n) => ({ net: n, g: ddrGroup(n) })).filter((x) => x.g) as { net: string; g: NonNullable<ReturnType<typeof ddrGroup>> }[];
   if (!bus.length) throw new TopologyError("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P …).");
+  // a DDR bus has its strobes or at least its differential clock: data lines alone (an older SDRAM or DRAM, a
+  // parallel bus with D0..D7 called DQ) are not checked against DDR timing
+  if (!bus.some((x) => x.g.group === "dqs") && !(bus.some((x) => x.g.group === "ck" && !x.g.neg) && bus.some((x) => x.g.group === "ck" && x.g.neg)))
+    throw new TopologyError(`${bus.length} nets are named like a memory bus (${bus.slice(0, 3).map((x) => bare(x.net)).join(", ")} …) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
   const family = o.family || (bus.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
   const rate = o.rate_mts || TOP[family]; const ui = 1e6 / rate; const tck = 2 * ui;
   // the chips on the bus: the memories by part, the controller the other chip with most bus pins

@@ -84,14 +84,15 @@ test("crosstalk: a track 0.15 mm away couples more than one 0.6 mm away, near en
   assert(a.next_mv > b.next_mv, "near-end noise");
 });
 
-test("eye: a short line at 1 Gb/s is wide open; 300 mm at 10 Gb/s closes it, and CTLE + DFE reopen it", () => {
+test("eye: a short line at 1 Gb/s is wide open; 200 mm at 5 Gb/s closes it, and CTLE + DFE reopen it", () => {
   const open = F.siChannel(line(30), { net: "SIG", rate_gbps: 1, models: { "*": { ron: 50, rise_ns: 0.05, vdd: 1 } } });
   assert(open.eye.width_ui > 0.8, `short eye width ${open.eye.width_ui}`);
   assert(open.eye.height_mv > 400, `short eye height ${open.eye.height_mv}`);
-  const long = F.siChannel(line(300), { net: "SIG", rate_gbps: 10, models: { "*": { ron: 50, rise_ns: 0.02, vdd: 1 } } });
+  const long = F.siChannel(line(200), { net: "SIG", rate_gbps: 5, models: { "*": { ron: 50, rise_ns: 0.02, vdd: 1 } } });
   assert(long.loss_db_nyquist > 3, `loss ${long.loss_db_nyquist}`);
-  const eq = F.siChannel(line(300), { net: "SIG", rate_gbps: 10, ctle_db: "auto", dfe_taps: 3, models: { "*": { ron: 50, rise_ns: 0.02, vdd: 1 } } });
-  assert(eq.eye.height_mv > long.eye.height_mv, `eq ${eq.eye.height_mv} vs ${long.eye.height_mv}`);
+  const eq = F.siChannel(line(200), { net: "SIG", rate_gbps: 5, ctle_db: "auto", dfe_taps: 3, models: { "*": { ron: 50, rise_ns: 0.02, vdd: 1 } } });
+  assert(long.eye.height_mv < 50, `unequalised ${long.eye.height_mv}`);
+  assert(eq.eye.height_mv > 300 && eq.eye.height_mv > long.eye.height_mv + 250, `eq ${eq.eye.height_mv} vs ${long.eye.height_mv}`);
   assert(F.eyePlotSvg(eq).startsWith("<svg"));
 });
 
