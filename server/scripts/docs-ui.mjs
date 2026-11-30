@@ -60,6 +60,15 @@ const created = { status: 200, j: JSON.parse(upText), text: upText };
 const pid = created.j.projectId;
 const pcb = created.j.docs?.find((d) => d.docType === 'kicad_pcb'), sch = created.j.docs?.find((d) => d.docType === 'kicad_sch');
 check('project uploaded', created.status === 200 && !!pcb && !!sch, created.text.slice(0, 200));
+// the sheet's fonts (fonts/<face>/<file> in the seed, as a new account's demo gets them: src/demo.rs)
+const fontDir = path.join(path.dirname(zip), 'fonts');
+execSync(`rm -rf "${fontDir}" && mkdir -p "${fontDir}" && cd "${fontDir}" && unzip -q -o "${zip}" 'fonts/*'`);
+for (const face of fs.readdirSync(path.join(fontDir, 'fonts'))) {
+  for (const file of fs.readdirSync(path.join(fontDir, 'fonts', face))) {
+    const r = execSync(`curl -s -X PUT -H "Authorization: Bearer ${ada}" --data-binary @"${path.join(fontDir, 'fonts', face, file)}" "${BASE}/api/projects/${pid}/fonts/file?family=${encodeURIComponent(face)}"`).toString();
+    check(`font ${face} kept with the project`, /"stored":true|"family"/.test(r), r.slice(0, 200));
+  }
+}
 const link = await api(ada, `/api/projects/${pid}/links`, { json: { role: 'editor' } });
 await api(ben, `/api/join/${link.j.token}`, { method: 'POST' });
 
@@ -179,6 +188,10 @@ async function shot(page, name, opts = {}) {
   // the schematic
   await page.goto(`${BASE}/p/${pid}/edit?doc=${sch.docId}`);
   await ready(page);
+  // the sheet's own fonts drawn before the picture is taken
+  await page.waitForFunction(() => document.fonts.check('20px "Cynatar"') && document.fonts.check('20px "Blender Pro Bold"'), null, { timeout: 20000 }).catch(() => {});
+  check('the sheet fonts are loaded', await page.evaluate(() => document.fonts.check('20px "Cynatar"') && document.fonts.check('20px "Blender Pro Bold"')));
+  await page.waitForTimeout(800);
   await page.mouse.move(700, 450);
   await shot(page, 'editor-sch');
   await page.keyboard.press('Control+k');
