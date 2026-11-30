@@ -1,6 +1,6 @@
 [
   { "id": "start", "title": "Getting started", "blurb": "Sign in, make a project, install the desktop app and pick your way through these docs." },
-  { "id": "basics", "title": "KiCad basics", "blurb": "Schematic to fabrication files, step by step, for people who have never used KiCad." },
+  { "id": "basics", "title": "Junction basics", "blurb": "Schematic to fabrication files, step by step, for people new to designing boards." },
   { "id": "collab", "title": "Working together", "blurb": "Live editing, sharing, comments, chat, version history and GitHub sync." },
   { "id": "design", "title": "Design tools", "blurb": "Parts, autorouting, constraints and the layout tools Junction adds." },
   { "id": "analysis", "title": "Checks and simulation", "blurb": "DRC, manufacturing checks, signal and power integrity, thermal, EM and SPICE." },

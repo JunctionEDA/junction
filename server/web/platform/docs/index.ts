@@ -2,9 +2,8 @@
 // scripts/build-docs.mjs into generated/pages.json and bundled here; the page is drawn in the browser:
 // the sidebar, the page, its table of contents, the reader's path and the search (Ctrl/Cmd+K).
 //
-// Two paths through the same pages.  "New to KiCad" walks the KiCad basics first (schematic to fabrication
-// files), then what Junction adds.  "I know KiCad" folds the basics away and starts at "What's new over
-// KiCad", a list made from every page marked `new: true`, so a feature page added by any thread shows up
+// One sidebar and reading order for everyone.  The home page offers two places to start: the Junction basics
+// (schematic to fabrication files) or "What's new over KiCad", a list made from every page marked `new: true`, so a feature page added by any thread shows up
 // there, in the sidebar and in both searches without touching this file.
 import data from "./generated/pages.json";
 import { render, keyLabel } from "./markdown";
@@ -31,9 +30,11 @@ let track: Track | null = getTrack();
 // ?path=kicad or ?path=new (links from the app) chooses the path too
 { const p = new URLSearchParams(location.search).get("path"); if (p === "kicad" || p === "new") { track = p; try { localStorage.setItem(TRACK_KEY, p); } catch (e) { /* */ } } }
 
-/** The pages in reading order for a path: the KiCad basics are left out of the "I know KiCad" walk. */
+/** The pages in reading order (Previous / Next). */
 function walk(t: Track | null): DocPage[] {
-  return DOCS.pages.filter((p) => (t === "kicad" ? p.track !== "basics" : true));
+  // one reading order for everyone: the sidebar's (the paths on the home page only pick where to start)
+  void t;
+  return DOCS.pages;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -44,7 +45,7 @@ function pageOf(slug: string): DocPage | undefined { return DOCS.pages.find((p) 
 function href(p: DocPage): string { return "/docs" + (p.slug ? "/" + p.slug : ""); }
 const sectionTitle = (id: string) => DOCS.sections.find((s) => s.id === id)?.title || id;
 const BADGE_NEW = '<span class="doc-badge new" title="A Junction feature KiCad does not have">New</span>';
-const BADGE_BASICS = '<span class="doc-badge" title="KiCad basics">Basics</span>';
+const BADGE_BASICS = '<span class="doc-badge" title="Junction basics">Basics</span>';
 
 // ---------------------------------------------------------------- blocks a page can ask for
 function pathChoice(): string {
@@ -76,7 +77,7 @@ function sectionList(id: string): string {
 }
 function allSections(): string {
   return DOCS.sections.filter((s) => s.blurb).map((s) => {
-    const first = DOCS.pages.find((p) => p.section === s.id && (track !== "kicad" || p.track !== "basics"));
+    const first = DOCS.pages.find((p) => p.section === s.id);
     return first ? `<a class="doc-card" href="${href(first)}"><b>${esc(s.title)}</b><span>${esc(s.blurb || "")}</span></a>` : "";
   }).join("");
 }
@@ -97,16 +98,12 @@ function blocks(html: string): string {
 
 // ---------------------------------------------------------------- drawing
 function sidebar(current: DocPage | undefined): string {
-  let h = `<div class="doc-track seg" role="group" aria-label="Your path">
-    <button type="button" data-track="new" class="${track === "new" ? "on" : ""}" aria-pressed="${track === "new"}">New to KiCad</button>
-    <button type="button" data-track="kicad" class="${track === "kicad" ? "on" : ""}" aria-pressed="${track === "kicad"}">I know KiCad</button></div>`;
+  let h = "";
   for (const s of DOCS.sections) {
     const pages = DOCS.pages.filter((p) => p.section === s.id);
     if (!pages.length) continue;
-    const allBasics = pages.every((p) => p.track === "basics");
-    const folded = track === "kicad" && allBasics && !(current && pages.includes(current));
     const items = pages.map((p) => `<a href="${href(p)}" class="${p === current ? "cur" : ""}"${p === current ? ' aria-current="page"' : ""}>${esc(p.title)}${p.new ? '<i class="dot" title="New in Junction"></i>' : ""}</a>`).join("");
-    h += `<details class="doc-nav-s"${folded ? "" : " open"}><summary>${esc(s.title)}${track === "kicad" && allBasics ? ' <span class="muted">refresher</span>' : ""}</summary>${items}</details>`;
+    h += `<details class="doc-nav-s" open><summary>${esc(s.title)}</summary>${items}</details>`;
   }
   return h;
 }

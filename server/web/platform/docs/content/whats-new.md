@@ -17,7 +17,7 @@ What changes is around and on top of that:
 - **AI that works in your design:** an assistant in the editor, and an MCP connector so Claude and other AI tools can read, check and change your projects while you watch.
 
 > [!kicad]
-> Every page below is marked **New** in the sidebar with a dot. KiCad's own basics are folded away under the refresher sections; open them whenever you want a reminder.
+> Every page below is marked **New** in the sidebar with a dot. The basics (schematic to fabrication files) are under **Junction basics** whenever you want a reminder.
 
 ## Every new feature
 

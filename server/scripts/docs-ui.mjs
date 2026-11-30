@@ -96,7 +96,7 @@ async function shot(page, name, opts = {}) {
   check('the KiCad path starts at What\'s new', await page.locator('h1').innerText() === "What's new over KiCad");
   const cards = await page.locator('.doc-card').count();
   check('What\'s new lists the new features', cards >= 20, cards);
-  check('the KiCad basics are folded in the sidebar', await page.evaluate(() => [...document.querySelectorAll('.doc-nav-s')].some((d) => !d.open && /KiCad basics/.test(d.textContent))));
+  check('the sidebar has no path toggle and lists Junction basics', await page.evaluate(() => !document.querySelector('.doc-track') && [...document.querySelectorAll('.doc-nav-s')].some((d) => d.open && /Junction basics/.test(d.textContent) && !/refresher/.test(d.textContent))));
   await shot(page, 'docs-whats-new');
   await page.keyboard.press('Control+k');
   await page.waitForSelector('.doc-pal input');
@@ -108,9 +108,8 @@ async function shot(page, name, opts = {}) {
   await page.keyboard.press('Enter');
   await page.waitForURL(/thermal-map/);
   check('Enter opens the page', await page.locator('h1').innerText() === 'Thermal map');
-  await page.click('.doc-track [data-track="new"]');
   await page.goto(BASE + '/docs/basics/concepts');
-  check('the beginner path walks the basics', /Next/.test(await page.locator('.doc-pn').innerText()) && await page.locator('.doc-steps li').count() >= 10);
+  check('Previous/Next walk the basics', /Next/.test(await page.locator('.doc-pn').innerText()) && await page.locator('.doc-steps li').count() >= 10);
   await page.goto(BASE + '/docs/nothing-here');
   check('a missing page says so', /No page here/.test(await page.locator('h1').innerText()));
   await page.context().close();
@@ -128,7 +127,7 @@ async function shot(page, name, opts = {}) {
   check('What\'s new shows after an update', wn === 1);
   if (wn) {
     const txt = await page.locator('#whatsNew').innerText();
-    check('What\'s new leaves out what was seen', !/Constraint Manager and match-group tuning/.test(txt) && /Thermal map/.test(txt), txt.slice(0, 120));
+    check('What\'s new leaves out what was seen', !/Constraint Manager and match-group tuning/.test(txt) && /things were added since/.test(txt), txt.slice(0, 120));
     await shot(page, 'whats-new-note', { clip: await page.locator('#whatsNew').boundingBox().then((b) => ({ x: b.x - 16, y: b.y - 16, width: b.width + 32, height: b.height + 32 })) });
     await page.click('#whatsNew .btn.primary');
     check('Got it dismisses it', await page.locator('#whatsNew').count() === 0);
