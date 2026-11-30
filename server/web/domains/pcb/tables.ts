@@ -89,7 +89,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       // the web's vendor parts (LCSC, Mouser, DigiKey, Farnell) and saved part libraries
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
       "-", "updateSchematicFromPcb", "-", "createNetChain", "module:signalHarnesses", "-",
-      ["Variants", ["addVariant", "removeVariant", "editVariantDescription", "renameVariant", "copyVariant", "-", "compareVariants|Compare Variants..."]], "-", PLUGINS_MENU]],
+      ["Variants", ["addVariant", "removeVariant", "editVariantDescription", "renameVariant", "copyVariant", "-", "compareVariants|Compare Variants...", "channelPopulation|Per-Channel Population..."]], "-", PLUGINS_MENU]],
     ["P&references", ["configurePaths", "showSymbolLibTable", "showDesignBlockLibTable", "openPreferences", "-", LANG_MENU]],
     ["&Help", HELP_MENU],
   ],
@@ -438,7 +438,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 
 /** Labels for entries that are ours rather than KiCad TOOL_ACTIONs. */
 export const LOCAL_LABELS: Record<string, string> = {
-  togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", libraryDrift: "Library Drift Report...",
+  togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...",
   junctionDocs: "Junction Documentation", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
   ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", toggleOpenTabs: "Show Open Tabs", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",

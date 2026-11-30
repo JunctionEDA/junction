@@ -8,6 +8,7 @@
 // new items are serialised without being added.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import * as VM from "../canvas/variant-model";
 import { moveDrawOrder, pruneRanks, ranksFromProject, type DrawOrderMove } from "../canvas/draw-order";
 import { globalizeLabels } from "./labels";
 import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
@@ -1025,6 +1026,23 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (JSON.stringify(next) === JSON.stringify(cur)) throw new ToolError(how === "front" || how === "forward" ? "those items are in front already" : "those items are at the back already");
           list.push({ path, value: next }); r.pro_edits = JSON.stringify(list);
           lines.push({ kind: "modify", text: `${how === "front" ? "Bring to front" : how === "back" ? "Send to back" : how === "forward" ? "Bring forward" : "Send backward"}: ${ids.length} item${ids.length === 1 ? "" : "s"}`, ids });
+          break;
+        }
+        case "channel_flags": {
+          // ours: Tools > Variants > Per-Channel Population (canvas/variant-model.ts setChannelFlags): Do Not Populate /
+          // Exclude from BOM of one channel's part (the reference that sheet instance gives it) in a design variant
+          schOnly(e.op); const ref = text(e.ref, "ref"); const variant = typeof e.variant === "string" ? e.variant : "";
+          if (e.dnp === undefined && e.exclude_from_bom === undefined) throw new ToolError("give dnp and/or exclude_from_bom (true or false)");
+          let hit: any = null, path: string | null = null;
+          for (const it of doc.items.values()) { if (it.kind !== "symbol") continue; const p = VM.instancePathOfRef(it.node, ref); if (p) { hit = it; path = p; break; } }
+          if (!hit || !path) throw new ToolError(`no part ${ref} on this sheet (a channel's part carries the reference of its sheet instance, as get_bom lists it)`);
+          touch(hit, e.op);
+          const flags: any = {}; if (e.dnp !== undefined) flags.dnp = e.dnp === true; if (e.exclude_from_bom !== undefined) flags.excludedFromBOM = e.exclude_from_bom === true;
+          const r = VM.setChannelFlags(hit.node, variant, path, flags, typeof doc.version === "number" ? doc.version : null);
+          if (r.error) throw new ToolError(`${ref}: ${r.error}`);
+          changes.push(modified(doc, hit, r.node));
+          const what = [flags.dnp !== undefined ? (flags.dnp ? "do not populate" : "populate") : "", flags.excludedFromBOM !== undefined ? (flags.excludedFromBOM ? "exclude from BOM" : "include in BOM") : ""].filter(Boolean).join(", ");
+          lines.push({ kind: "modify", text: `${ref}: ${what}${variant && !VM.isDefaultVariant(variant) ? ` in variant ${variant}` : ""} (this channel only)`, ids: [hit.id] });
           break;
         }
         case "annotate": {

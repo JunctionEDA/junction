@@ -24,7 +24,7 @@ import { contextMenuAction, openArcEditModeMenu, openGridButtonMenu, openZoneBut
 import { cycleFollow, followAction, togglePresenting } from "./peers";
 import { setFilter } from "./selection";
 import { E } from "./state";
-import { addVariant, compareVariants, copyVariant, editVariantDescription, onVariantSelected, removeVariant, renameVariant } from "./variant-ops";
+import { addVariant, channelPopulation, compareVariants, copyVariant, editVariantDescription, onVariantSelected, removeVariant, renameVariant } from "./variant-ops";
 import { activeModule, deleteAction, orientSelected, redoLast, runModuleAction, selectAll, setTool, toolCtx, undoLast } from "./tools";
 import { api, esc, setRadio, showPopover, toast } from "./util";
 import { applyView, fitObjects, fitView, isSch, kicadZoom, requestRender, zoomBy, zoomStep } from "./view";
@@ -203,7 +203,7 @@ export const HANDLERS: Record<string, ActionHandler> = {
   configurePaths: () => { void import("../dialogs/configure-paths").then((m) => m.configurePaths()); },
   // Tools > Variants (SCH_EDIT_FRAME::AddVariant … CopyVariant)
   addVariant: () => { if (isSch()) addVariant(); }, removeVariant: () => { if (isSch()) void removeVariant(); }, editVariantDescription: () => { if (isSch()) void editVariantDescription(); },
-  renameVariant: () => { if (isSch()) void renameVariant(); }, copyVariant: () => { if (isSch()) void copyVariant(); }, compareVariants: () => { if (isSch()) void compareVariants(); },
+  renameVariant: () => { if (isSch()) void renameVariant(); }, copyVariant: () => { if (isSch()) void copyVariant(); }, compareVariants: () => { if (isSch()) void compareVariants(); }, channelPopulation: () => { if (isSch()) void channelPopulation(); },
   // Inspect > Library Drift Report (dialogs/library-drift.ts): every symbol / footprint against its library
   libraryDrift: () => { void import("../dialogs/library-drift").then((m) => m.openLibraryDrift((a) => { void runAction(a); })); },
   // the Line Modes radio: the schematic's wire modes, or the board's angle snap (PCB_ACTIONS::lineModeFree / 90 / 45)

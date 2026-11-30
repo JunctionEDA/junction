@@ -670,3 +670,62 @@ export function variantDiffCsv(rows: VariantDiffRow[], a: string, b: string): st
   for (const r of rows) for (const c of r.changes) out.push([r.ref, r.value, c.what, c.a, c.b].map(q).join(","));
   return out.join("\n") + "\n";
 }
+
+// ---------------------------------------------------------------- per-channel population (Junction, Tools > Variants)
+// A sheet used more than once (a channel of a multi-channel design) has one symbol with an instance per use, each
+// with its own reference (R101, R201 …).  KiCad keeps a variant's DNP / Exclude from BOM per instance path, so a
+// design variant can fit a part in one channel and leave it out of another; the default variant's flags are the
+// symbol's own and cover every channel.
+
+/** One use of a symbol: its instance path, its reference there and its flags in the variant asked for. */
+export interface ChannelUse { path: string; ref: string; flags: SymFlags }
+/** A symbol placed in more than one channel. */
+export interface ChannelRow { uuid: string; libId: string; value: string; channels: ChannelUse[] }
+
+/** The symbols used in more than one channel (power symbols left out), each with its uses in instance-path order. */
+export function channelRows(symbols: N[], variant: string | null | undefined, ver?: number | null): ChannelRow[] {
+  const v = isDefaultVariant(variant) ? "" : String(variant);
+  const out: ChannelRow[] = [];
+  for (const sym of symbols) {
+    const insts = symbolInstancePaths(sym); if (insts.length < 2) continue;
+    const uses: ChannelUse[] = [];
+    for (const inst of insts) {
+      const ref = kid(inst, "reference") ? str((kid(inst, "reference") as N)[1]) : "";
+      if (!ref || ref.startsWith("#")) continue;
+      const path = str(inst[1]);
+      uses.push({ path, ref, flags: symbolFlagsForVariant(sym, v, path, ver) });
+    }
+    if (uses.length < 2) continue;
+    uses.sort((a, b) => strNumCmp(a.ref, b.ref));
+    out.push({ uuid: str((kid(sym, "uuid") || [])[1]), libId: str((kid(sym, "lib_id") || [])[1]), value: symbolFieldForVariant(sym, v, uses[0].path, "Value", null, ver), channels: uses });
+  }
+  return out.sort((a, b) => strNumCmp(a.channels[0].ref, b.channels[0].ref));
+}
+
+/** The instance path at which the symbol carries reference `ref` (any case), or null. */
+export function instancePathOfRef(sym: N, ref: string): string | null {
+  const q = String(ref || "").trim().toLowerCase(); if (!q) return null;
+  for (const inst of symbolInstancePaths(sym)) { const r = kid(inst, "reference"); if (r && str(r[1]).toLowerCase() === q) return str(inst[1]); }
+  return null;
+}
+
+/**
+ * The symbol with one channel's flags set in a design variant (that use only).  A symbol with a single use may take
+ * the default variant (its own flags); a symbol in several channels needs a named variant, since the default's flags
+ * cover every channel.  Returns { node } or { error }.
+ */
+export function setChannelFlags(sym: N, variant: string | null | undefined, path: string, flags: Partial<SymFlags>, ver?: number | null): { node?: N; error?: string } {
+  const insts = symbolInstancePaths(sym);
+  if (!insts.some((p) => str(p[1]) === path)) return { error: `the symbol has no instance ${path}` };
+  if (isDefaultVariant(variant)) {
+    if (insts.length > 1) return { error: "the part is in more than one channel: give a design variant to change one channel only (the default variant's flags cover every channel)" };
+    const out = clone(sym);
+    for (const [key, fk, inv] of SYM_KEYS) {
+      const want = flags[fk]; if (want === undefined) continue;
+      const on = inv ? !want : want; const n = kid(out, key);
+      if (n) n[1] = on ? "yes" : "no"; else out.push([key, on ? "yes" : "no"]);
+    }
+    return { node: out };
+  }
+  return { node: setSymbolVariant(sym, String(variant), { flags }, path, ver) };
+}

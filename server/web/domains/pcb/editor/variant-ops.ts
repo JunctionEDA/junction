@@ -13,7 +13,7 @@ import { applyChanges } from "./doc";
 import { sendOp } from "./net";
 import { toast } from "./util";
 import { listPick, textEntry } from "./panels/core";
-import { download, h, openDialog, selectField } from "./pcbdialogs/ui";
+import { checkField, download, h, openDialog, selectField, textField } from "./pcbdialogs/ui";
 import { loadProject, onProjectChanged, readDoc, saveProject, submitDocOp, type JsonObj } from "../dialogs/project";
 import { sheetList } from "../dialogs/sch-hierarchy";
 import { ADD_VARIANT_ENTRY, VARIANT_SEPARATOR, currentVariant, refreshVariantNames, setCurrentVariant, variantDescription, variantNamesForUI } from "./variant";
@@ -304,3 +304,81 @@ export async function compareVariants(): Promise<void> {
       draw();
     } });
 }
+
+// ---------------------------------------------------------------- Tools > Variants > Per-Channel Population... (Junction)
+/** Instance path → the sheet path people read ("/CH2/"), from the hierarchy. */
+async function channelNames(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  let sheets: Awaited<ReturnType<typeof sheetList>> = [];
+  try { sheets = await sheetList(); } catch (e) { return out; }
+  const root = sheets.length ? String((sheets[0].doc as KDoc & { uuid?: string }).uuid || "") : "";
+  for (const s of sheets) out.set("/" + [root].concat(s.uuidPath || []).filter(Boolean).join("/"), s.sheetPath || s.name || "/");
+  return out;
+}
+
+/**
+ * Per-Channel Population: every part of a sheet used more than once (the channels of a multi-channel design), one row
+ * per channel, with Do Not Populate and Exclude from BOM for one design variant.  KiCad keeps a variant's flags per
+ * sheet instance, so a variant can fit a part in channel 1 and leave it out of channel 2; the default variant's
+ * flags are the symbol's own and cover every channel, so a named variant is needed.
+ */
+export async function channelPopulation(): Promise<void> {
+  const named = variantNamesForUI().slice(1);
+  if (!named.length) { toast("Per-channel population lives in a design variant: add one first (Tools > Variants > Add Design Variant...).", 10000); addVariant(); return; }
+  const { symbols, ver } = await allSymbols(); const where = await channelNames();
+  const cur = currentVariant(); let variant = cur && named.includes(cur) ? cur : named[0];
+  // pending edits: symbol uuid → instance path → flags
+  const pending = new Map<string, Map<string, Partial<VM.SymFlags>>>();
+  let filter = "";
+  openDialog({ title: "Per-Channel Population", width: 680, okLabel: "Apply",
+    build(body) {
+      const list = h("div", { class: "pd-report", "data-k": "channelRows", style: "height:340px;min-height:0;margin-top:8px" });
+      const summary = h("div", { "data-k": "channelSummary", style: "margin-top:6px;color:var(--ink-2)" });
+      const draw = (): void => {
+        const rows = VM.channelRows(symbols, variant, ver);
+        const q = filter.trim().toLowerCase();
+        const shown = q ? rows.filter((r) => r.value.toLowerCase().includes(q) || r.libId.toLowerCase().includes(q) || r.channels.some((c) => c.ref.toLowerCase().includes(q))) : rows;
+        const table = h("table", { class: "pd-layertable", style: "width:100%" },
+          h("tr", null, h("th", { style: "text-align:left" }, "Part"), h("th", { style: "text-align:left" }, "Channel"), h("th", { style: "text-align:left" }, "Reference"), h("th", null, "Do not populate"), h("th", null, "Exclude from BOM")));
+        for (const r of shown) r.channels.forEach((c, i) => {
+          const edits = pending.get(r.uuid)?.get(c.path) || {};
+          const flag = (k: keyof VM.SymFlags): boolean => (edits[k] !== undefined ? !!edits[k] : c.flags[k]);
+          const set = (k: keyof VM.SymFlags) => (v: boolean): void => {
+            let m = pending.get(r.uuid); if (!m) pending.set(r.uuid, m = new Map());
+            const e = Object.assign({}, m.get(c.path) || {}); if (v === c.flags[k]) delete e[k]; else e[k] = v;
+            if (Object.keys(e).length) m.set(c.path, e); else m.delete(c.path);
+            count();
+          };
+          table.append(h("tr", null, h("td", null, i ? "" : `${r.value} (${r.libId})`), h("td", null, where.get(c.path) || c.path), h("td", null, c.ref),
+            h("td", { style: "text-align:center" }, checkField(flag("dnp"), "", { key: `dnp:${c.ref}`, onChange: set("dnp") }).el),
+            h("td", { style: "text-align:center" }, checkField(flag("excludedFromBOM"), "", { key: `bom:${c.ref}`, onChange: set("excludedFromBOM") }).el)));
+        });
+        list.replaceChildren(shown.length ? table : h("div", { style: "padding:8px" }, rows.length ? "No part matches the filter." : "No sheet of this design is used more than once, so there are no channels."));
+        count(rows.length);
+      };
+      let parts = 0;
+      const count = (n?: number): void => {
+        if (n !== undefined) parts = n;
+        let k = 0; for (const m of pending.values()) k += m.size;
+        summary.textContent = `${parts} part${parts === 1 ? "" : "s"} in more than one channel.` + (k ? ` ${k} channel${k === 1 ? "" : "s"} changed, not applied yet.` : "");
+      };
+      const fv = selectField(variant, named.map((n) => [n, n] as [string, string]), { key: "channelVariant", onChange: (v) => { variant = v; pending.clear(); draw(); } });   // a different variant: what was ticked for the last one is dropped
+      const ff = textField("", { key: "channelFilter", placeholder: "Filter by reference or value" });
+      ff.input.addEventListener("input", () => { filter = ff.get(); draw(); });
+      body.append(h("div", { style: "display:flex;gap:8px;align-items:center" }, h("span", null, "Variant"), fv.el, h("span", { style: "flex:1" }), ff.el), list, summary,
+        h("div", { style: "margin-top:4px;color:var(--ink-3);font-size:12px" }, "The default variant's flags cover every channel; a design variant can fit or leave out a part in each channel."));
+      draw();
+    },
+    ok() {
+      if (!pending.size) return;
+      if (E.viewOnly) { toast("View-only access"); return; }
+      const edits = new Map(pending), v = variant;
+      void variantCommand("Per-Channel Population", (n) => {
+        const id = str(kidOf(n, "uuid")); const m = edits.get(id); if (!m) return n;
+        let out = n; for (const [path, flags] of m) { const r = VM.setChannelFlags(out, v, path, flags, ver); if (r.node) out = r.node; }
+        return out;
+      }, () => {}, [v]).then(() => toast(`Per-channel population of ${v} updated.`));
+    } });
+}
+const kidOf = (n: SNode, k: string): SNode | null => (n.find((c) => Array.isArray(c) && c[0] === k) as SNode | undefined) || null;
+const str = (n: SNode | null): string => (n && n.length > 1 ? String(n[1]) : "");
