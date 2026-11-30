@@ -64,6 +64,8 @@ export const PCB_ELEMENT: ElementKind = {
 export const KIND_SUMMARY: Record<string, string> = {
   part_studio: "Sketches and features that make solid parts.",
   assembly: "Parts and boards put together with mates.",
+  system: "Several boards placed together and connected through their connectors.",
+  harness: "Connectors, wires and cables between boards, with drawings and a BOM.",
 };
 
 /** A file stored in a project, as a document made from it refers to it. */
@@ -104,11 +106,23 @@ export const DOMAINS: readonly DomainDescriptor[] = [
     title: "Electronics",
     status: "shipped",
     summary: "Schematics, symbols, footprints and circuit boards, through to fabrication outputs and SPICE.",
-    fileTypes: [".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".kicad_wks", ".jdrw"],
+    fileTypes: [".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".kicad_wks", ".jdrw", ".jsys", ".jhar"],
     reads: [],
     documents: [
       { docType: "kicad_sch", ext: ".kicad_sch", title: "Schematic", icon: '<path d="M3 12h5"/><path d="M16 12h5"/><rect x="8" y="8" width="8" height="8"/><path d="M12 4v4"/><path d="M12 16v4"/>' },
       { docType: "kicad_pcb", ext: ".kicad_pcb", title: "Board", icon: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><circle cx="8.5" cy="9.5" r="1.2"/><circle cx="15.5" cy="14.5" r="1.2"/><path d="M9.5 10.5l5 3"/>' },
+      // a multi-board system and a cable harness (web/domains/pcb/system); the texts are format.ts newSystemText() and
+      // newHarnessText() (a test compares them)
+      {
+        docType: "system", ext: ".jsys", title: "System", bundle: "/static/dist/system.js", newName: "System", tint: "wire",
+        icon: '<rect x="3" y="4" width="8" height="6" rx="1"/><rect x="13" y="14" width="8" height="6" rx="1"/><path d="M7 10v4h10"/><path d="M17 14v-1"/>',
+        newText: '{"junction":"system","version":1,"items":[\n{"id":"system","type":"system","units":"mm"}\n]}\n',
+      },
+      {
+        docType: "harness", ext: ".jhar", title: "Harness", bundle: "/static/dist/system.js", newName: "Harness", tint: "wire",
+        icon: '<rect x="2" y="9" width="5" height="6" rx="1"/><rect x="17" y="9" width="5" height="6" rx="1"/><path d="M7 11c4 0 6-3 10-1"/><path d="M7 13c4 0 6 3 10 1"/>',
+        newText: '{"junction":"harness","version":1,"items":[\n{"allowance":10,"id":"harness","type":"harness","units":"mm"}\n]}\n',
+      },
     ],
   },
   {

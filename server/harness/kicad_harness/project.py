@@ -224,6 +224,46 @@ class Project:
         self._online("Design block libraries")
         return self.transport.call("design_blocks", dict(args, action=action))
 
+    def systems(self, action: str = "list", **args) -> dict:
+        """The systems tool as one call (multi-board systems, .jsys): action list, create, get, check, nets, render,
+        export or edit.  Most scripts use new_system() and system() instead."""
+        return self.transport.call("systems", dict(args, action=action))
+
+    def harnesses(self, action: str = "list", **args) -> dict:
+        """The harnesses tool as one call (cable harnesses, .jhar): action list, create, get, check, bom, wires,
+        render, export or edit.  Most scripts use new_harness() and harness() instead."""
+        return self.transport.call("harnesses", dict(args, action=action))
+
+    def new_system(self, name: str | None = None, boards: list | None = None) -> "System":
+        """A new multi-board system document, with the given boards of the project (paths or names) placed side by side."""
+        args: dict = {}
+        if name:
+            args["name"] = name
+        if boards:
+            args["boards"] = list(boards)
+        return System(self, self.systems("create", **args)["created"])
+
+    def system(self, name: str | None = None) -> "System":
+        """A system of the project by name or path (the only one when name is left out)."""
+        found = [s["system"] for s in self.systems("list")["systems"]]
+        return System(self, _pick(found, name, ".jsys", "system", "new_system() makes one"))
+
+    def new_harness(self, name: str | None = None, title: str | None = None, edits: list | None = None) -> "Harness":
+        """A new harness document; edits (the same as Harness.edit) are applied as it is made."""
+        args: dict = {}
+        if name:
+            args["name"] = name
+        if title is not None:
+            args["title"] = title
+        if edits:
+            args["edits"] = list(edits)
+        return Harness(self, self.harnesses("create", **args)["created"])
+
+    def harness(self, name: str | None = None) -> "Harness":
+        """A harness of the project by name or path (the only one when name is left out)."""
+        found = [s["harness"] for s in self.harnesses("list")["harnesses"]]
+        return Harness(self, _pick(found, name, ".jhar", "harness", "new_harness() makes one"))
+
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
 
@@ -3572,3 +3612,151 @@ class Drawing:
 
     def __repr__(self):
         return f"Drawing({self.path!r})"
+
+
+def _pick(found: list, name, ext: str, what: str, make: str) -> str:
+    import os
+    if name is None:
+        if len(found) != 1:
+            raise HarnessError(f"Say which {what}: " + (", ".join(found) or f"the project has none yet ({make})") + ".")
+        return found[0]
+    q = os.path.basename(str(name)).lower().removesuffix(ext)
+    for f in found:
+        if f.lower() == str(name).lower() or os.path.basename(f).lower().removesuffix(ext) == q:
+            return f
+    raise HarnessError(f"There is no {what} {name!r}. The {what}s: " + (", ".join(found) or "(none)") + ".")
+
+
+def _write_files(project, r: dict, path: str | None = None) -> dict:
+    """Local projects: the files an export returns are written beside the project (or to path)."""
+    files = r.pop("files", None)
+    if not files:
+        return r
+    import base64
+    import os
+    folder = getattr(project, "folder", ".")
+    written = []
+    for f in files:
+        out = path if (path and len(files) == 1) else os.path.join(path or folder, f["name"])
+        data = f["data"]
+        if f["name"].lower().endswith(".pdf"):
+            with open(out, "wb") as fh:
+                fh.write(base64.b64decode(data))
+        else:
+            with open(out, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
+        written.append(out)
+    r["written"] = written[0] if len(written) == 1 else written
+    return r
+
+
+class System:
+    """A multi-board system (a .jsys document): boards of the project placed in 3D, connections between their
+    connectors (pin-to-pin, with a mapping), and the harnesses between them.  Its checks follow every net across
+    the boards: one net name per system net, power never shorted, every mated pin matched, no boards colliding."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.systems(action, system=self.path, **args)
+
+    def get(self, pins: bool = False) -> dict:
+        """Its boards (placement, size, connectors), connections (with each pin pair's nets when pins=True), harnesses."""
+        return self._call("get", pins=pins)
+
+    def check(self, severity: str | None = None, waived: bool = False) -> dict:
+        """The cross-board checks: {"errors", "warnings", "messages": [...]} (waived ones listed with waived=True)."""
+        args: dict = {"waived": waived}
+        if severity:
+            args["severity"] = severity
+        return self._call("check", **args)
+
+    def nets(self, net: str | None = None, all: bool = False) -> dict:   # noqa: A002
+        """The system nets: each with the board nets it joins and the harness wires it runs through."""
+        args: dict = {"all": all}
+        if net:
+            args["net"] = net
+        return self._call("nets", **args)
+
+    def edit(self, *edits: dict, dry_run: bool = False) -> dict:
+        """Apply edits: {"op": "add_board", "board": "sensor"}, {"op": "connect", "a": "Main.J3", "b": "Sensor.J1",
+        "mapping": "reverse", "mate": True}, {"op": "place", "board": "Sensor", "z": 12}, {"op": "waive", "key": ...}."""
+        return self._call("edit", edits=list(edits), dry_run=dry_run)
+
+    def add_board(self, board: str, **place) -> dict:
+        return self.edit(dict({"op": "add_board", "board": board}, **place))
+
+    def connect(self, a: str, b: str, mapping: str = "straight", mate: bool = True, **more) -> dict:
+        """Join connector a ("Board.J1") to b pin by pin and, with mate, move b's board so they meet."""
+        return self.edit(dict({"op": "connect", "a": a, "b": b, "mapping": mapping, "mate": mate}, **more))
+
+    def place(self, board: str, **place) -> dict:
+        """Move a board: x, y, z (mm), rot (degrees), flip, hidden, by=[dx, dy, dz], turn=degrees."""
+        return self.edit(dict({"op": "place", "board": board}, **place))
+
+    def render(self, view: str = "both", **args) -> dict:
+        """The layout (top) and/or the 3D view as SVG: {"svg"} or {"svgs"}."""
+        return self._call("render", view=view, **args)
+
+    def export(self, output: str = "netlist", path: str | None = None) -> dict:
+        """output "netlist" (CSV of system nets, written beside the project when local) or "assembly" (an assembly
+        document with every board where the system places them)."""
+        return _write_files(self.project, self._call("export", output=output), path)
+
+    def __repr__(self):
+        return f"System({self.path!r})"
+
+
+class Harness:
+    """A cable harness (a .jhar document): connectors (one that plugs into a board takes its pins and nets), splices,
+    wires (colour, gauge, length), cables and other parts.  It draws a wiring diagram, a layout with the cut list
+    and a BOM, and checks every wire against the boards' nets."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.harnesses(action, harness=self.path, **args)
+
+    def get(self) -> dict:
+        return self._call("get")
+
+    def check(self) -> dict:
+        return self._call("check")
+
+    def bom(self) -> dict:
+        """The harness BOM: connector housings, terminals, splices, wire by length per gauge and colour, cables, parts."""
+        return self._call("bom")
+
+    def wires(self) -> dict:
+        """The wire cut list: each wire's ends, signal, colour, gauge, length and cut length (with the strip allowance)."""
+        return self._call("wires")
+
+    def edit(self, *edits: dict, dry_run: bool = False) -> dict:
+        """Apply edits: {"op": "add_connector", "name": "X1", "mates": {"board": "main", "ref": "J3"}, "mpn": ...},
+        {"op": "add_wire", "from": "X1.1", "to": "X2.1", "gauge": 24, "color": "RD", "length": 300},
+        {"op": "wire_all", "from": "X1", "to": "X2", "length": 300}, {"op": "add_cable", "cores": 4, "wires": [...]}."""
+        return self._call("edit", edits=list(edits), dry_run=dry_run)
+
+    def add_connector(self, name: str | None = None, **props) -> dict:
+        return self.edit(dict({"op": "add_connector"}, **({"name": name} if name else {}), **props))
+
+    def add_wire(self, frm: str, to: str, **props) -> dict:
+        return self.edit(dict({"op": "add_wire", "from": frm, "to": to}, **props))
+
+    def wire_all(self, frm: str, to: str, **props) -> dict:
+        return self.edit(dict({"op": "wire_all", "from": frm, "to": to}, **props))
+
+    def render(self, sheet: str | None = None) -> dict:
+        """A sheet of the harness drawing as SVG: "diagram", "layout" or "bom"."""
+        return self._call("render", **({"sheet": sheet} if sheet else {}))
+
+    def export(self, output: str = "pdf", path: str | None = None) -> dict:
+        """output "pdf" (the harness drawing), "bom_csv" or "wires_csv"; written beside the project when local."""
+        return _write_files(self.project, self._call("export", output=output), path)
+
+    def __repr__(self):
+        return f"Harness({self.path!r})"

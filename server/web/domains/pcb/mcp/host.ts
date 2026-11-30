@@ -44,6 +44,8 @@ import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
 import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
+import { harnessBomLines, harnessesTool, sweepSystems, systemsTool, type SystemDeps } from "./systems";
+import { systemBoard } from "../system/boards";
 import { buildPackage, packageZip } from "../fab/index";
 import { preloadHinter } from "../fab/freetype";
 import { renderPicture, textPaths, type Emphasis } from "./picture";
@@ -685,7 +687,7 @@ const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
-  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", simulate: "simulate",
+  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
   releases: "releases", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks",
 };
 
@@ -786,7 +788,7 @@ async function runPython(req: Request): Promise<Reply> {
     if (tool === "timing") return withDocument(req, "board", async (_sess, doc, ed) => ({ nets: W.PcbTools.timingVision.netTimings(doc, W.PcbTools.designSettings(ed.proSettings || null), ed.druText || null).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) }));
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
     sub.tool = name; const r = await TOOLS[name](sub);
-    if (name === "drawings" && r.result && typeof r.result === "object") return Object.assign({}, r.result, r.svg ? { svg: r.svg } : {}, r.svgs ? { svgs: r.svgs } : {});
+    if ((name === "drawings" || name === "systems" || name === "harnesses") && r.result && typeof r.result === "object") return Object.assign({}, r.result, r.svg ? { svg: r.svg } : {}, r.svgs ? { svgs: r.svgs } : {});
     return name === "simulate_power" && r.svg && r.result && typeof r.result === "object" ? Object.assign({}, r.result, { svg: r.svg }) : r.result;
   };
 
@@ -996,6 +998,8 @@ async function compareVersions(req: Request): Promise<Reply> {
 /** get_bom: the bill of materials of the whole schematic (or of the board), priced and checked for stock. */
 async function bomTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
+  // a cable harness's BOM (web/domains/pcb/system): connectors, terminals, cable and wire by length
+  if (a.harness !== undefined) return { result: await harnessBomLines(p as any, a.harness, systemDeps(req)) };
   const name = a.document || (rootSchematic(p) || p.docs.find((d) => d.docType === "kicad_pcb") || { path: "" }).path;
   const entry = findDocument(p, name); const others: { name: string; doc: any }[] = [];
   // a schematic's parts are spread over its sheets: the other sheets are read as well
@@ -1036,6 +1040,22 @@ function drawingDeps(req: Request): DrawingDeps {
   };
 }
 const drawingsCall = (req: Request): Promise<Reply> => drawingsTool(req as any, drawingDeps(req));
+
+/** What the systems and harnesses tools need of this host: each board as it is now, and the server. */
+function systemDeps(req: Request): SystemDeps {
+  const p = needProject(req); const d = drawingDeps(req);
+  return {
+    conn: d.conn, site: d.site, store: d.store,
+    boardFacts: async (e) => { const doc = await session(e as DocEntry).current(); return doc ? systemBoard(doc, e.path.replace(/^.*\//, "").replace(/\.kicad_pcb$/i, "")) : null; },
+    create: async (path, text, docType) => {
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType });
+      await api(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
+      return { docId: made.docId, path: made.path || path, docType: made.docType || docType };
+    },
+  };
+}
+const systemsCall = (req: Request): Promise<Reply> => systemsTool(req as any, systemDeps(req)) as Promise<Reply>;
+const harnessesCall = (req: Request): Promise<Reply> => harnessesTool(req as any, systemDeps(req)) as Promise<Reply>;
 
 /**
  * export_fab: the fabrication package of the board (Gerbers, drill files, BOM and placement, as the fabricator
@@ -1830,7 +1850,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   list_components: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listComponents(without(req.args)) })),
   get_component: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getComponent(without(req.args) as any) })),
   list_nets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listNets(without(req.args)) })),
-  run_checks: (req) => withDocument(req, req.args.document, async (sess, doc, ed) => {
+  // scope "system": the checks across the boards of a multi-board system (web/domains/pcb/system)
+  run_checks: (req) => (req.args && req.args.scope === "system" ? systemsCall(Object.assign({}, req, { args: { action: "check", system: req.args.system } })) : withDocument(req, req.args.document, async (sess, doc, ed) => {
     const a = req.args || {}; const ex = Array.isArray(a.exclude) ? a.exclude : [], unex = Array.isArray(a.unexclude) ? a.unexclude : [];
     let record: any, changed: unknown;
     if (ex.length || unex.length) {
@@ -1847,7 +1868,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
     const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined });
     if (changed) res.exclusions_changed = changed;
     return { result: res, record };
-  }),
+  })),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
@@ -1870,6 +1891,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   get_bom: bomTool,
   export_fab: exportFab,
   drawings: drawingsCall,
+  systems: systemsCall,
+  harnesses: harnessesCall,
   get_constraints: getConstraints,
   set_constraints: setConstraints,
   list_proposals: listProposals,
@@ -1983,6 +2006,7 @@ const sweep = setInterval(() => {
   for (const [id, s] of sessions) if (now - s.lastUsed > SESSION_IDLE_MS) { s.close(); sessions.delete(id); }
   for (const d of DOMAIN_TOOLS) if (d.sweep) d.sweep(SESSION_IDLE_MS);
   sweepDrawings(SESSION_IDLE_MS);
+  sweepSystems(SESSION_IDLE_MS);
   if (!busy && now - lastCall > PROCESS_IDLE_MS) process.exit(0);
 }, 30000);
 if (typeof (sweep as any).unref === "function") (sweep as any).unref();

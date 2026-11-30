@@ -20,7 +20,7 @@ import glob as _glob
 import io as _io
 import os as _os
 
-from .project import Board, Drawing, Pin, Project, Schematic
+from .project import Board, Drawing, Harness, Pin, Project, Schematic, System
 from .transport import HarnessError, HostTransport, LocalEngine, McpTransport
 from . import rules as _rules
 
@@ -39,7 +39,7 @@ _twins.install(Board)
 from . import craft as _craft
 _craft.install(Board)
 
-__all__ = ["open", "connect", "current", "Project", "Schematic", "Board", "Drawing", "Pin", "HarnessError", "parts"]
+__all__ = ["open", "connect", "current", "Project", "Schematic", "Board", "Drawing", "System", "Harness", "Pin", "HarnessError", "parts"]
 __version__ = "0.1.0"
 
 
@@ -54,9 +54,11 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     pro = [f for f in files if f.endswith(".kicad_pro")]
     # the board's drawings (Project.drawings), beside it or in drawings/
     files += sorted(_glob.glob(_os.path.join(folder, "*.jdrw")) + _glob.glob(_os.path.join(folder, "drawings", "*.jdrw")))
+    # multi-board systems and harnesses (Project.system, Project.harness)
+    files += sorted(f for ext in ("jsys", "jhar") for f in _glob.glob(_os.path.join(folder, "*." + ext)))
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
-    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name and not f.endswith(".jdrw") else 1, f))
+    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name and not f.endswith((".jdrw", ".jsys", ".jhar")) else 1, f))
     # signal integrity models beside the project (IBIS .ibs, IBIS-AMI .ami, Touchstone .sNp), there or one folder down
     models = sorted(f for pat in ("*.ibs", "*.ami", "*.s[0-9]p", "*.s[0-9][0-9]p", "*/*.ibs", "*/*.ami", "*/*.s[0-9]p")
                     for f in _glob.glob(_os.path.join(folder, pat)) if _os.path.getsize(f) < 20_000_000)

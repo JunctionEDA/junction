@@ -76,6 +76,15 @@
         "doc": {
           "type": "string"
         },
+        "scope": {
+          "type": "string",
+          "enum": ["document", "system"],
+          "description": "system: the checks across the boards of a multi-board system (systems action check): net names across links and harnesses, supplies joined, pins, connectors that do not meet, collisions. document is not used then (give the system's path)."
+        },
+        "system": {
+          "type": "string",
+          "description": "scope system: which system, when the project has several."
+        },
         "engine": {
           "type": "string",
           "enum": ["junction", "kicad"],

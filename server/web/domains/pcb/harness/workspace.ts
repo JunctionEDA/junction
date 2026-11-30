@@ -25,6 +25,8 @@ import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError, To
 import { collect as bomCollect } from "../parts/bom";
 import { bomChecks } from "../parts/bom-checks";
 import { drawingsTool } from "../mcp/drawings";
+import { systemsTool, harnessesTool } from "../mcp/systems";
+import { systemBoard } from "../system/boards";
 import { applyChanges as applyItemChanges, parseItemDoc, serializeItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
 const W = globalThis as any;
@@ -66,6 +68,7 @@ export class Workspace {
       if (docType === "kicad_pro") { this.pro = d.text; this.proPath = d.path; continue; }
       if (/\.kicad_dru$/i.test(d.path)) { this.dru = d.text; continue; }   // the custom rules: the DRC, rule sets and the Constraint Manager read them
       if (/\.jdrw$/i.test(d.path)) { this.drawings.push({ docId: d.docId || `local-d${++n}`, path: d.path, docType: "drawing", text: d.text, doc: null, dirty: false }); continue; }
+      if (/\.(jsys|jhar)$/i.test(d.path)) { this.drawings.push({ docId: d.docId || `local-d${++n}`, path: d.path, docType: /\.jsys$/i.test(d.path) ? "system" : "harness", text: d.text, doc: null, dirty: false }); continue; }
       if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text });
         else if (/\.(ibs|ami|s\d+p)$/i.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "si_model", text: d.text });
         continue; }
@@ -252,6 +255,20 @@ export class Workspace {
         const doc = this.open(b).kdoc; const k = K(); const items: Record<string, string> = {};
         for (const it of doc.items.values() as Iterable<any>) items[it.id] = k.serialize(it.node);
         return { document: b.path, items };
+      }
+      case "systems": case "harnesses": {
+        // multi-board systems (.jsys) and harnesses (.jhar), as files beside the boards (mcp/systems.ts does the work)
+        const project = { projectId: "local", name: this.name, role: this.role, docs: [...this.docs, ...this.drawings].map((d) => ({ docId: d.docId, path: d.path, docType: d.docType })) };
+        const held = (id: string) => { const h = this.drawings.find((x) => x.docId === id)!; if (!h.doc) h.doc = parseItemDoc(h.text, h.docType); return h; };
+        const deps = {
+          conn: () => ({ base: "", token: "", agent: "" }), site: "",
+          boardFacts: async (e: { docId: string; path: string }) => { const h = this.docs.find((d) => d.docId === e.docId); if (!h) return null; try { return systemBoard(this.parsed(h), baseName(h.path).replace(/\.kicad_pcb$/i, "")); } catch { return null; } },
+          open: (e: { docId: string }) => ({ doc: async () => held(e.docId).doc!, commit: async (changes: any[]) => { const h = held(e.docId); applyItemChanges(h.doc!, changes); h.text = serializeItemDoc(h.doc!); h.dirty = true; } }),
+          create: async (path: string, text: string, docType: string) => { const b0 = this.docs.find((d) => d.docType === "kicad_pcb") || this.docs[0]; const dir = b0 && b0.path.includes("/") ? b0.path.slice(0, b0.path.lastIndexOf("/") + 1) : ""; const e = { docId: `local-d${this.drawings.length + 1}-${Date.now() % 1e6}`, path: dir + path, docType }; this.drawings.push({ ...e, text, doc: null, dirty: true }); return e; },
+          store: async () => { throw new ToolError("Here exports are written as files: export returns them."); },
+        };
+        const out: any = await (tool === "systems" ? systemsTool : harnessesTool)({ args: rest(), canWrite: true, project }, deps, { local: true });
+        return Object.assign({}, out.result, out.svg ? { svg: out.svg } : {}, out.svgs ? { svgs: out.svgs } : {}, out.files ? { files: out.files } : {});
       }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }

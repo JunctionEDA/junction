@@ -3,6 +3,8 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Multi-board systems", "summary": "Place several boards in one system, connect their connectors pin to pin, and check every net across them in 2D and 3D.", "doc": "design/multi-board-systems" },
+      { "title": "Harness design", "summary": "Wiring diagrams between connectors, wires and cables, a harness drawing, the wire cut list and the harness BOM.", "doc": "design/harness-design" },
       { "title": "Notifications stay under menus", "summary": "The editor's notification bar now sits with the canvas, so menus, dropdowns, context menus and dialogs open over it." },
       { "title": "Plugin catalog survives a KiCad outage", "summary": "When KiCad's plugin repository is down, the catalog shows the last list it read and says when that was, instead of an empty list.", "doc": "ai/plugins" },
       { "title": "Readable buttons in plugin dialogs", "summary": "A plugin's main button, such as Run or OK, now uses the editor's primary style and is readable in the dark theme.", "doc": "ai/plugins" },

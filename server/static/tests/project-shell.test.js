@@ -304,8 +304,8 @@ test("dropped files: a STEP file is a part studio, a KiCad project is a PCB, loo
 test("Mechanical CAD is offered only to somebody who has it on", () => {
   const X = load("platform/doctabs/actions.ts"), R = load("domains/registry.ts"), C = load("shared/cad.ts");
   const kinds = (cad) => X.creatables(R.KIND_SUMMARY, cad).map((k) => k.type);
-  assert.deepEqual(kinds(false), ["pcb"]);
-  assert.deepEqual(kinds(true), ["pcb", "part_studio", "assembly"]);
+  assert.deepEqual(kinds(false), ["pcb", "system", "harness"]);
+  assert.deepEqual(kinds(true), ["pcb", "system", "harness", "part_studio", "assembly"]);
   assert.ok(R.isCadDocType("part_studio") && R.isCadDocType("assembly"));
   assert.ok(!R.isCadDocType("kicad_pcb") && !R.isCadDocType("kicad_sch") && !R.isCadDocType("project_shell") && !R.isCadDocType("model3d"));
   // what the store's `me` says, and nothing when signed out (the default is off)

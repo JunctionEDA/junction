@@ -319,6 +319,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/mechanical.js", get(pages::mechanical_js))
         .route("/static/dist/assembly.js", get(pages::assembly_js))
         .route("/static/dist/cad-worker.js", get(pages::cad_worker_js))
+        .route("/static/dist/system.js", get(pages::system_js))
+        .route("/static/dist/system.js.map", get(pages::system_js_map))
         .route("/static/dist/cad-render.js", get(pages::cad_render_js))
         .route("/static/dist/sim-ngspice.js", get(pages::sim_ngspice_js))
         .route("/static/dist/newstroke-ext.js", get(pages::newstroke_ext_js))

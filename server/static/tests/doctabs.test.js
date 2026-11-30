@@ -40,8 +40,11 @@ test("the registry says which kinds can be created, which bundle opens them and 
   assert.equal(asm.ext, ".jasm"); assert.equal(asm.bundle, "/static/dist/assembly.js");
   assert.equal(R.documentKind("kicad_pcb").bundle, undefined, "the shell draws KiCad's documents itself");
   assert.equal(R.documentKind("footprint"), undefined);
-  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["part_studio", "assembly"]);
-  for (const k of [part, asm]) { const doc = JSON.parse(k.newText); assert.equal(typeof doc.junction, "string"); assert.ok(Array.isArray(doc.items)); }
+  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["system", "harness", "part_studio", "assembly"]);
+  const sys = R.documentKind("system"), har = R.documentKind("harness");
+  assert.equal(sys.ext, ".jsys"); assert.equal(har.ext, ".jhar"); assert.equal(sys.bundle, "/static/dist/system.js"); assert.equal(har.bundle, "/static/dist/system.js");
+  assert.ok(!R.isCadDocType("system") && !R.isCadDocType("harness"), "systems and harnesses are electronics: offered with CAD off too");
+  for (const k of [part, asm, sys, har]) { const doc = JSON.parse(k.newText); assert.equal(typeof doc.junction, "string"); assert.ok(Array.isArray(doc.items)); }
   assert.equal(R.domainForFile("Enclosure.jpart").id, "mechanical");
   assert.equal(R.domainForFile("Product.jasm").id, "assembly");
   assert.deepEqual(R.DOMAINS.filter((d) => d.status !== "planned").map((d) => d.id), ["pcb", "mechanical", "assembly"]);

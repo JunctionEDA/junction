@@ -87,7 +87,7 @@ fn asset_version() -> &'static str {
                    include_str!("../static/dist/sim-ngspice.js"), include_str!("../static/dist/newstroke-ext.js"), include_str!("../static/dist/autoroute.js"), include_str!("../static/dist/parts.js"),
                    include_str!("../static/dist/boot.js"),
                    include_str!("../static/dist/mechanical.js"), include_str!("../static/dist/assembly.js"), include_str!("../static/dist/cad-worker.js"),
-                   include_str!("../static/dist/cad-render.js")];
+                   include_str!("../static/dist/cad-render.js"), include_str!("../static/dist/system.js")];
         for b in all.iter().flat_map(|s| s.bytes()) {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
@@ -276,6 +276,12 @@ pub async fn viewer3d_js() -> Response { js_response(include_str!("../static/dis
 pub async fn mechanical_js() -> Response { js_response(include_str!("../static/dist/mechanical.js")) }
 pub async fn assembly_js() -> Response { js_response(include_str!("../static/dist/assembly.js")) }
 pub async fn cad_worker_js() -> Response { js_response(include_str!("../static/dist/cad-worker.js")) }
+// The System Editor and the Harness Editor (server/web/domains/pcb/system): fetched when a system (.jsys) or harness
+// (.jhar) tab is first opened, with the same ?v= as the editor bundle; they load fab.js for their drawings.
+pub async fn system_js() -> Response { js_response(include_str!("../static/dist/system.js")) }
+pub async fn system_js_map() -> Response {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../static/dist/system.js.map")).into_response()
+}
 // The render engine (server/web/shared/render/engine: three.js and a path tracer bundled): fetched the first time
 // Render mode is turned on in a part studio or an assembly, never before.
 pub async fn cad_render_js() -> Response { js_response(include_str!("../static/dist/cad-render.js")) }

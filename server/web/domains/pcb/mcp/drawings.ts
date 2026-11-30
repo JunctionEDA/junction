@@ -45,15 +45,16 @@ function agentSocket(agent: () => string): typeof WebSocket {
   } as unknown as typeof WebSocket;
 }
 
-class OpenDrawing {
+/** An item document held open over the collaboration socket as the person (a drawing; systems.ts opens systems and harnesses with it). */
+export class OpenDrawing {
   readonly session: ItemDocSession;
   lastUsed = Date.now();
   private loaded: Promise<void>; private failed = "";
-  constructor(readonly entry: Entry, private conn: () => { base: string; token: string; agent: string }) {
+  constructor(readonly entry: Entry, private conn: () => { base: string; token: string; agent: string }, kind: string = F.DRAWING_KIND) {
     let ok!: () => void; this.loaded = new Promise<void>((r) => { ok = r; });
     const c = conn();
     this.session = new ItemDocSession({
-      docId: entry.docId, signedIn: true, expectKind: F.DRAWING_KIND,
+      docId: entry.docId, signedIn: true, expectKind: kind,
       onChange: (ids) => { if (ids === null) ok(); },
       onStatus: (s) => { if (s.state === "error") { this.failed = s.text; ok(); } },
       socketUrl: c.base.replace(/^http/, "ws") + "/ws",

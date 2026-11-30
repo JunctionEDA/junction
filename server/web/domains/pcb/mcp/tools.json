@@ -169,6 +169,7 @@
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "\"board\" to take the BOM from the board's footprints; the schematic (all sheets) when omitted." },
+        "harness": { "type": "string", "description": "A cable harness of the project (its path or name): its BOM instead (connectors, terminals, splices, cable and wire by length, parts)." },
         "boards": { "type": "integer", "minimum": 1, "description": "How many boards are being built (default 1): sets the price break and the stock needed." },
         "prices": { "type": "boolean", "description": "false lists the parts without asking the vendors, which is faster." },
         "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." },
@@ -363,6 +364,58 @@
       "required": [
         "project"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "systems",
+    "title": "Multi-board systems",
+    "write": true,
+    "description": "Multi-board systems (Altium's multi-board project, Cadence system connectivity): a system document (.jsys) places several boards of the project in space and connects them, straight through mating connectors (a link: mezzanine, stacking header, backplane, card edge, with a pin mapping) or through cable harnesses (see harnesses). The connectivity across the boards is worked out from the boards as they are now. list: the systems, harnesses and the project's boards with their connectors; create: a new system (boards: the boards to put in it); get: its boards (place, size, connectors and where they are), links and harnesses (pins: true adds each connector's nets and every link's pin table); check: the system checks (net names that differ across a link, a net meeting an unconnected pin, ground joined to a supply or two supply voltages joined, pin counts, connectors used twice, harness pins and signals, links whose connectors do not meet where the boards are placed, and parts or boards in each other in 3D: Check Collisions), each with a key to waive it; nets: the system nets (one conductor across boards, with every board net in it and the harness wires it goes through; net filters by name); render: the layout from above or the boards in 3D (view top, 3d or both; azimuth, elevation) as a picture; export: output netlist (CSV download) or assembly (a .jasm with every board placed, for the Mechanical CAD 3D model and interference check); edit: edits applied in order as one change (everyone with the system open sees it). Edits: {op: add_board, board, name?, x?, y?, z?, rot?, flip?}; {op: place, board, x?, y?, z?, rot?, flip?, by?: [dx, dy, dz], turn?, hidden?}; {op: remove_board, board}; {op: connect, a: \"Main.J1\" | {board, ref}, b, mapping?: straight | reverse | swap_rows | custom, pins?: [[pinA, pinB], ...], gap?: mm between the boards' facing surfaces, name?, mate?: true moves b so its connector meets a's (turned over when needed, turned to fit the pins, gap above)}; {op: set_link, link, mapping?, pins?, gap?, name?}; {op: mate, link, gap?}; {op: disconnect, link}; {op: add_harness, harness}; {op: remove_harness, harness}; {op: waive, key, note?}; {op: unwaive, key}; {op: settings, name}. System space is mm, x right, y down as the board editor shows a board, z up; a board is placed by the middle of its outline. run_checks scope: \"system\" runs check.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "get", "check", "nets", "render", "export", "edit"], "description": "What to do (default list)." },
+        "system": { "type": "string", "description": "Which system: its path or name (may be left out when the project has one)." },
+        "name": { "type": "string", "description": "create: the new system's name." },
+        "boards": { "type": "array", "items": { "type": "string" }, "description": "create: boards to put in it, by path or folder name (\"main\", \"sensor/sensor.kicad_pcb\")." },
+        "edits": { "type": "array", "items": { "type": "object" }, "description": "edit: the edits, applied in order (see the description)." },
+        "dry_run": { "type": "boolean", "description": "edit: say what the system would be, without changing it." },
+        "pins": { "type": "boolean", "description": "get: each connector's pins and nets, and every link's pin table." },
+        "severity": { "type": "string", "enum": ["error", "warning", "info"], "description": "check: only these messages." },
+        "waived": { "type": "boolean", "description": "check: list waived messages too." },
+        "net": { "type": "string", "description": "nets: only system nets with this in a name." },
+        "all": { "type": "boolean", "description": "nets: every net, not only those that cross boards." },
+        "view": { "type": "string", "enum": ["top", "3d", "both"], "description": "render: the layout from above (default), the boards in 3D, or both." },
+        "azimuth": { "type": "number", "description": "render 3d: the turn about the vertical, degrees (default -35)." },
+        "elevation": { "type": "number", "description": "render 3d: the angle above the horizon, degrees (default 32)." },
+        "highlight": { "type": "array", "items": { "type": "string" }, "description": "render: board ids, link ids or \"<board id>:<ref>\" to draw in the selection colour." },
+        "output": { "type": "string", "enum": ["netlist", "assembly"], "description": "export: the system netlist as CSV (default), or an assembly document with every board placed." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "harnesses",
+    "title": "Cable harnesses",
+    "write": true,
+    "description": "Cable harnesses (Altium's Harness Design): a harness document (.jhar) of connectors (housings with part number and terminal, splices, flying leads; each may plug into a board connector, mates: {board, ref}, which gives it the board connector's pin count and nets as pin names), the wires between their pins (signal, colour code such as RD or BK/WH, gauge in AWG, length in mm, part number, cable), cables that bundle wires (cores, shield, part number, length) and other parts (heat shrink, labels, ties). The Harness Editor shows the wiring diagram live as it is edited. list; create (title, edits to start with); get: everything in it and the bundle's branches with their lengths; check: the harness checks (wire ends on missing pins, two wires in one terminal, wires without gauge, colour or length, more wires than cable cores, wires shorter than their cable, connectors without part numbers, pin counts against the board connectors they plug into); bom: the harness bill of materials (connectors, terminals counted by the pins used, splices, cable and wire by length with the strip allowance, parts); wires: the cut list (both ends, signal, colour, gauge, cross-section, current rating, length, cut length, cable, terminals); render: a sheet of the drawing as a picture (sheet diagram, layout, bom); export: output pdf (wiring diagram, layout and cut list, BOM on KiCad's drawing sheet), bom_csv or wires_csv as a download link; edit: edits in order as one change. Edits: {op: add_connector, name?, pins?, pin_names?, mpn?, manufacturer?, description?, terminal?: {mpn, manufacturer?}, gender?, mates?: {board, ref}, x?, y?}; {op: add_splice, name?}; {op: add_flying, pins, name?}; {op: add_wire, from: \"X1.3\", to: \"X2.3\", signal?, color?, gauge?, length?, mpn?, cable?, name?}; {op: wire_all, from: \"X1\", to: \"X2\", mapping?: straight | reverse, gauge?, color?, length?, cable?, skip_unnamed?} (a wire per pin, named after the pin names); {op: add_cable, cores, shield?, mpn?, length?, wires?: [names], name?}; {op: add_part, description, mpn?, qty?, unit?: pcs | mm}; {op: update, item, set: {...}}; {op: remove, item} (a connector takes its wires); {op: settings, title?, revision?, company?, drawnBy?, date?, allowance?}. get_bom harness gives the BOM too; systems edit add_harness puts a harness in a system, whose checks then follow the wires across the boards.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "get", "check", "bom", "wires", "render", "export", "edit"], "description": "What to do (default get)." },
+        "harness": { "type": "string", "description": "Which harness: its path or name (may be left out when the project has one)." },
+        "name": { "type": "string", "description": "create: the new harness's file name." },
+        "title": { "type": "string", "description": "create: the title in the drawing's title block." },
+        "edits": { "type": "array", "items": { "type": "object" }, "description": "edit (and create): the edits, applied in order (see the description)." },
+        "dry_run": { "type": "boolean", "description": "edit: say what the harness would be, without changing it." },
+        "sheet": { "type": "string", "description": "render: diagram (default), layout or bom, or a sheet number." },
+        "output": { "type": "string", "enum": ["pdf", "bom_csv", "wires_csv"], "description": "export: what to write (default pdf)." }
+      },
+      "required": ["project"],
       "additionalProperties": false
     }
   },

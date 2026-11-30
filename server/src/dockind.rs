@@ -81,6 +81,10 @@ const KINDS: &[(&str, DocKind)] = &[
     ("project_shell", DocKind { name: "project", thumbnail: false, ..ITEM_DOC }),
     // a board's fabrication / assembly drawing (web/domains/pcb/drawing): its pages are drawn from the live board
     ("drawing", DocKind { name: "drawing", thumbnail: false, ..ITEM_DOC }),
+    // a multi-board system (web/domains/pcb/system): boards of the project placed and connected through their connectors
+    ("system", DocKind { name: "system", thumbnail: false, ..ITEM_DOC }),
+    // a cable harness (web/domains/pcb/system): connectors, wires and cables, its drawings and BOM
+    ("harness", DocKind { name: "harness", thumbnail: false, ..ITEM_DOC }),
     ("kicad_pro", DocKind { name: "project file", ..PLAIN_FILE }),
     ("symbol_lib", DocKind { name: "symbol library", ..SEXPR_FILE }),
     ("footprint", DocKind { name: "footprint", ..SEXPR_FILE }),
