@@ -4,9 +4,55 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
-## Unreleased
+## 2.3.0 (2026-11-30)
 
-### Online
+2.2.3 was built but never published; its changes are part of this release.
+
+### Desktop
+- KiCad's C++ is now one shared engine for the desktop and the browser. The
+  web editor's DRC, zone fill, push and shove router, exporters, importers,
+  netlisting and Update PCB from Schematic run the desktop's own code as
+  WebAssembly (preview, behind Preferences > PCB Editor > KiCad Engine), and
+  on the demo projects they give byte-identical output to this build and to
+  `kicad-cli`. The router is repeatable: the same board and commands give the
+  same tracks every time.
+- `kicad-cli gerber convert pcb FILES -o board.kicad_pcb` turns a set of
+  Gerber files into an editable board: layers from the X2 file function,
+  KiCad's or Protel's names, and nets from an IPC-D-356 netlist
+  (`--netlist`). The server uses it for Gerber import in the browser.
+- WRL 3D models with no STEP equivalent can be converted to STEP: the
+  board-load notice names them and Convert to STEP converts a same-named .wrl
+  in the project folder. `kicad-cli pcb convert-model IN.wrl -o OUT.step` does
+  the same from the command line, and the server uses it for the browser.
+- Hidden net labels: a local, global or hierarchical label marked hidden is
+  saved as hidden, drawn only under Show Hidden Fields and left out of plots.
+- Named differential pairs live in the project file and show in Board Setup.
+- GenCAD, PDF, DXF, schematic plot and netlist output no longer depends on the
+  compiler or memory layout, and matched-length and diff pair DRC items are
+  reported in board order.
+- Page settings and the title block sync with everyone in the project, like
+  the rest of the design. Change the paper size, title, revision, company or
+  comments in Page Settings (or undo it) and the other desktop and web editors
+  update live, and an edit from them reaches you the same way. A title changed
+  online or pulled from GitHub is no longer left stale in a schematic or board
+  that was closed at the time.
+- `kicad-cli sch erc` takes `--show-all-errors` (every pin that needs a driver,
+  as the ERC dialog's Show all errors) and `--progress` (each test phase as it
+  starts), and the JSON report lists every item a violation names.
+
+### Online and GitHub
+- The browser editor can run KiCad's engine (above), and the MCP tools and
+  Python harness reach it too: `run_checks` engine "kicad", `kicad_export`,
+  `project.kicad_export()`.
+- Import Gerber files as an editable board in the browser (File > Import >
+  Gerber Files, MCP `import_gerbers`), and Replace converts leftover WRL models to STEP
+  (with a server on this release's `kicad-cli`).
+- Many new web editor and server features since 2.2.2, among them smart
+  guides, rotate view, fabrication and assembly drawings, board thermal map,
+  signal integrity waveforms and eyes, multi-board systems, pin planning from
+  a pinout CSV, embedded components and cavities, every fab's stackups in
+  Board Setup, Git sync with any host, public design blocks, the ideas board
+  and docs at /docs with Cmd/Ctrl+K search.
 - Signal harnesses: named bundles of nets on KiCad bus aliases, nesting, a
   Harness Connector that breaks a harness out on any sheet (Tools > Signal
   Harnesses..., Place > Harness Connector).
@@ -32,21 +78,6 @@ version it is based on.
   restarts, tries a failing download again before giving up, and refreshes in
   the background with a growing pause. While the repository is not answering,
   the catalog says so and shows when its list was last updated.
-
-## 2.2.3 (2026-11-29)
-
-### Desktop
-- Page settings and the title block sync with everyone in the project, like
-  the rest of the design. Change the paper size, title, revision, company or
-  comments in Page Settings (or undo it) and the other desktop and web editors
-  update live, and an edit from them reaches you the same way. A title changed
-  online or pulled from GitHub is no longer left stale in a schematic or board
-  that was closed at the time.
-- `kicad-cli sch erc` takes `--show-all-errors` (every pin that needs a driver,
-  as the ERC dialog's Show all errors) and `--progress` (each test phase as it
-  starts), and the JSON report lists every item a violation names.
-
-### Online and GitHub
 - Pushing to GitHub writes `.kicad_sch` and `.kicad_pcb` files laid out the way
   KiCad saves them. They were a single line before, so diffs and merges on
   GitHub were useless. Projects already linked show those files as changed
@@ -56,9 +87,9 @@ version it is based on.
 
 | Platform | File | Notes |
 |---|---|---|
-| macOS (Apple Silicon, macOS 15+) | `Junction-2.2.3-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
-| Windows x64 | `Junction-2.2.3-windows-x64.exe` | Installer; upgrades earlier versions in place. |
-| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.2.3-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.3.0-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.3.0-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.3.0-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
 
 ## 2.2.2 (2026-11-22)
 
