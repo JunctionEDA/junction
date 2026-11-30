@@ -1,3 +1,4 @@
+import { cleanRefPrefix, hierarchyRefPrefixes, prefixedUnannotated, sheetRefPrefix } from "./ref-prefix";
 import type { SAtom, SchCtx } from "./types";
 import * as VM from "../../canvas/variant-model";
 import { composeRefSuffix, instanceOf, recomposedRefs, refSuffixCollisions, refSuffixes, storedRef, stripRefSuffix, suffixKey, composedRef, type RefSuffixes } from "../../canvas/ref-suffix";
@@ -452,7 +453,7 @@ export interface AnnotateScope { all: boolean; sheets: { sheet: AnnSheet; only?:
 // opts: { order: "x" | "y", keep: true (incremental) | false (renumber everything), start: 0, sheetInterval: 0 | 100 | 1000, sheetNumber: 1, only: Set of ids,
 //         reserved: references in use on sheets the caller could not hand over as documents }
 /** Annotation options (see annotateChanges). */
-export interface AnnotateOpts { order?: string; keep?: boolean; /** reset only: multi-unit symbols are not kept in their old packages */ regroup?: boolean; start?: number; sheetInterval?: number; sheetNumber?: number; only?: Set<string> | null; reserved?: Iterable<string>; tracker?: RefTracker | null; /** SCHEMATIC_SETTINGS::m_AnnotateReusedSheetSuffixes */ suffixMode?: boolean; /** ours, reset only: a locked symbol (Lock) keeps its reference, and its number stays taken (true when unset) */ keepLocked?: boolean }
+export interface AnnotateOpts { order?: string; keep?: boolean; /** reset only: multi-unit symbols are not kept in their old packages */ regroup?: boolean; start?: number; sheetInterval?: number; sheetNumber?: number; only?: Set<string> | null; reserved?: Iterable<string>; tracker?: RefTracker | null; /** SCHEMATIC_SETTINGS::m_AnnotateReusedSheetSuffixes */ suffixMode?: boolean; /** ours, reset only: a locked symbol (Lock) keeps its reference, and its number stays taken (true when unset) */ keepLocked?: boolean; /** ours (ref-prefix.ts): the prefix the references numbered start with, in place of their sheets' Reference Prefix fields ("": none) */ refPrefix?: string }
 export interface AnnotateResult {
   /** the changes of each document, in the order its symbols were annotated */
   changes: Map<KDoc, KChange[]>;
@@ -531,6 +532,15 @@ export function annotateHierarchy(sheets: AnnSheet[], scope: AnnotateScope, opts
   additional.push(...pinned);
   const pathsOf = (doc: KDoc): AnnSheet[] => sheets.filter((x) => x.doc === doc);
   if (suffixMode) renumberBasesUsedBy(refs, additional, locked, rs!, pathsOf, shares);
+  // ours (ref-prefix.ts): the references a run numbers start with their sheet's Reference Prefix
+  const known = hierarchyRefPrefixes(sheets.map((x) => x.sheets));
+  if (o.refPrefix !== undefined && cleanRefPrefix(o.refPrefix)) known.push(cleanRefPrefix(o.refPrefix));
+  if (known.length) for (const r of refs) {
+    if (!(r.isNew || !/[0-9]$/.test(r.ref)) || r.power) continue;   // new or unannotated (Split has not run yet)
+    const want = o.refPrefix !== undefined ? cleanRefPrefix(o.refPrefix) : sheetRefPrefix(r.sheet ? r.sheet.sheets : null);
+    const libRef = r.libNode ? kids(r.libNode, "property").find((q) => str(q[1]) === "Reference") : null;
+    r.ref = prefixedUnannotated(r.ref, want, known, libRef ? str(libRef[2]).replace(/[0-9?]+$/, "") : undefined);
+  }
   for (const r of refs) splitInto(r);
   annotateList(refs, locked, additional, { order: o.order === "y" ? "y" : "x", sheetInterval: o.sheetInterval, start: o.start, tracker: o.tracker,
     destinationsOf: suffixMode ? (r) => (r.item && shares(r) ? pathsOf(r.sheet!.doc).map((p) => schReference(p, r.item!, rs)) : null) : null });

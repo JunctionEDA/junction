@@ -8,6 +8,7 @@
 // Sheet Properties: the fields grid (Sheetname, Sheetfile and user fields), Border width / color, Background fill,
 // Page number:, Hierarchical path:, the Attributes box, and SCH_EDIT_FRAME::ChangeSheetFile's rules for a new file
 // name (link an existing file, or copy this sheet's contents to the new file).  Drawing a sheet opens it first.
+import { REF_PREFIX_FIELD } from "../tools/sch-tools/ref-prefix";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { E, api, appState, rootSchematic, toast } from "./editor";
 import { KD, checkbox, confirmBox, h, popupMenu, promptText, select, textInput, type PopItem } from "./dom";
@@ -452,7 +453,7 @@ export function openSheetProperties(ctx: Ctx, item: KItem, opts: SheetOpts = {})
         return projectDocs().filter((d) => d.docType === "kicad_sch" && (!here || d.docId !== here.docId)).map((d) => ({ path: relativePath(dir, d.path), here: dir })).sort((a, b) => a.path.localeCompare(b.path));
       };
       // GetSheetFieldsForEditing: a hidden "Reference Suffix" row when the sheet has none, right after the mandatory rows
-      grid = fieldsGrid(fh, L.sheetFieldsForEditing(rowsToRefs(L.fieldRows(staged, origin, ["Sheetname", "Sheetfile", "Sheet name", "Sheet file"]), xref), P.REF_SUFFIX_FIELD), { readOnly: ro, doc, height: 150, shown: [0, 1, 2, 3, 4, 5, 6, 7], browse: { sheetFiles },
+      grid = fieldsGrid(fh, L.sheetFieldsForEditing(L.sheetFieldsForEditing(rowsToRefs(L.fieldRows(staged, origin, ["Sheetname", "Sheetfile", "Sheet name", "Sheet file"]), xref), P.REF_SUFFIX_FIELD), REF_PREFIX_FIELD), { readOnly: ro, doc, height: 150, shown: [0, 1, 2, 3, 4, 5, 6, 7], browse: { sheetFiles },
         // OnAddField: "Field<row count>", hidden, with the Sheetname field's angle; the suffix row neither moves nor goes
         addRow: (rows) => L.newParentFieldRow(rows, ["Sheetname", "Sheet name"]), mandatoryNames: SHEET_MANDATORY, pinned: isSuffix,
         cannotRemove: (r) => (isSuffix(r) ? "The reference suffix field cannot be deleted. Clear its value instead." : null),
@@ -494,7 +495,7 @@ export function openSheetProperties(ctx: Ctx, item: KItem, opts: SheetOpts = {})
     ok() {
       if (ro || !grid) return;
       // a row with neither name nor text is not saved, nor the Reference Suffix row still new and empty
-      const rows = rowsFromRefs(L.withoutBlankRows(grid.rows()).filter((r) => !(isSuffix(r) && !r.src && !r.value)), xref, !!variant);
+      const rows = rowsFromRefs(L.withoutBlankRows(grid.rows()).filter((r) => !((isSuffix(r) || r.name === REF_PREFIX_FIELD) && !r.src && !r.value)), xref, !!variant);   // ours: nor the Reference Prefix row (annotate.ts)
       const dup = L.duplicateFieldName(rows, SHEET_MANDATORY); if (dup) { void messageBox(dup); return false; }
       // the grid's FIELD_VALIDATORs (an emptied Sheetname cell is vetoed: "A sheet must have a name.") and Validate()
       const bad = L.validateFieldRows("sheet", rows); if (bad) { void messageBox(bad.message, bad.title); return false; }

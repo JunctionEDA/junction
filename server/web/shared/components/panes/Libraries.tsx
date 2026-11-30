@@ -86,11 +86,11 @@ export function LibrariesPane() {
       save: () => cmd({ cmd: "save" }), saveAs: () => cmd(docId ? { cmd: "saveAs", docId } : { cmd: "saveAs", lib: lib.name }), revert: () => cmd({ cmd: "revert" }),
       cutFootprint: () => cmd({ cmd: "cut", docId }), copyFootprint: () => cmd({ cmd: "copy", docId }), pasteFootprint: () => cmd({ cmd: "paste", lib: lib.name }),
       duplicateFootprint: () => cmd({ cmd: "duplicate", docId }), renameFootprint: () => cmd({ cmd: "rename", docId }), deleteFootprint: () => cmd({ cmd: "delete", docId }),
-      footprintProperties: () => cmd({ cmd: "properties", docId }), importFootprint: () => cmd({ cmd: "import", lib: lib.name }), exportFootprint: () => cmd({ cmd: "export" }),
+      footprintProperties: () => cmd({ cmd: "properties", docId }), importFootprint: () => cmd({ cmd: "import", lib: lib.name }), exportFootprint: () => cmd({ cmd: "export" }), exportPackedLibrary: () => cmd({ cmd: "exportPacked", lib: lib.name }),
       showLibFootprintFieldsTable: () => cmd({ cmd: "fieldsTable", lib: lib.name }),
       pinLibrary: () => cmd({ cmd: "pin", lib: lib.name }), unpinLibrary: () => cmd({ cmd: "unpin", lib: lib.name }), hideLibraryTree: () => cmd({ cmd: "hideTree" }),
     };
-    const items: MenuItem[] = ids.map((id): MenuItem => (id === "-" ? "-" : { label: (menuMeta("pcb", id) || { label: id }).label, run: run[id] || (() => undefined), disabled: (id === "pinLibrary" || id === "unpinLibrary") && !!docId }));
+    const items: MenuItem[] = ids.map((id): MenuItem => (id === "-" ? "-" : { label: (menuMeta("pcb", id) || { label: id === "exportPackedLibrary" ? "Export as Packed Library..." : id }).label, run: run[id] || (() => undefined), disabled: (id === "pinLibrary" || id === "unpinLibrary") && !!docId }));
     setMenu({ x: ev.clientX, y: ev.clientY, items });
   };
   // the rows as the keyboard walks them

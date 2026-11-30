@@ -200,7 +200,7 @@ test("library tree menu: FOOTPRINT_EDITOR_CONTROL::Init order and conditions, Pi
   const out = esbuild.buildSync({ entryPoints: [webPath("domains", "pcb", "editor", "fptree.ts")], bundle: true, format: "cjs", write: false, platform: "node", logLevel: "silent" });
   const m = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(m, m.exports, require); const T = m.exports;
   assert.deepEqual(T.fpTreeMenu({ libSelected: true, fpSelected: false, hasFootprint: true, allPinned: false, allUnpinned: true }),
-    ["pinLibrary", "-", "newFootprint", "createFootprint", "-", "save", "saveAs", "revert", "-", "pasteFootprint", "-", "importFootprint", "exportFootprint", "-", "showLibFootprintFieldsTable", "-", "hideLibraryTree"]);
+    ["pinLibrary", "-", "newFootprint", "createFootprint", "-", "save", "saveAs", "revert", "-", "pasteFootprint", "-", "importFootprint", "exportFootprint", "exportPackedLibrary", "-", "showLibFootprintFieldsTable", "-", "hideLibraryTree"]);
   assert.deepEqual(T.fpTreeMenu({ libSelected: false, fpSelected: true, hasFootprint: false, allPinned: true, allUnpinned: true }).slice(3),
     ["save", "saveAs", "revert", "-", "cutFootprint", "copyFootprint", "pasteFootprint", "duplicateFootprint", "renameFootprint", "deleteFootprint", "footprintProperties", "-", "importFootprint", "-", "showLibFootprintFieldsTable", "-", "hideLibraryTree"]);
 });

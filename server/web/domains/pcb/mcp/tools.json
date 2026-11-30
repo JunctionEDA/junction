@@ -1393,6 +1393,25 @@
     }
   },
   {
+    "name": "footprint_libraries",
+    "title": "Footprint libraries (packed)",
+    "write": true,
+    "description": "The project's own footprint libraries (its .pretty folders and fp-lib-table rows): list them with their footprints, pack one as a single file, or unpack one into the project. A packed library is <Library>.pretty.zip, a ZIP of the library's .pretty folder with every footprint as KiCad writes it: one file to send, attach or keep, which the KiCad desktop app reads once unzipped. pack stores it with the project's exports and returns its download link (include_data: true also returns it as base64); unpack takes a packed file as base64, adds each footprint as a document of the project under <Library>.pretty/ and adds new libraries to fp-lib-table. Footprints that already exist are left alone and listed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "pack", "unpack"], "description": "list (default), pack or unpack." },
+        "library": { "type": "string", "description": "pack: the library nickname. unpack: a new nickname for the library when the file holds one (default the .pretty folder's name in the file, else the file name)." },
+        "include_data": { "type": "boolean", "description": "pack: also return the packed file as base64." },
+        "data": { "type": "string", "description": "unpack: the packed file (.pretty.zip, or any ZIP of .pretty folders or .kicad_mod files) as base64." },
+        "file_name": { "type": "string", "description": "unpack: the packed file's name; its library name is used for .kicad_mod files outside a .pretty folder." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "footprint_wizard",
     "title": "Footprint wizard (IPC-7351B)",
     "write": false,

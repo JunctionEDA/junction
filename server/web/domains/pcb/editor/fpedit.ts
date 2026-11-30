@@ -30,6 +30,7 @@ import type { DocEntry, ProjectInfo } from "../../../shared/store";
 import { footprintWizardDialog } from "./fpwizard";
 import { showLibFootprintFieldsTable } from "./fp-lib-fields";
 import { wizardFootprintTree } from "./fpwizard-model";
+import { packLibrary, unpackLibrary } from "../tools/pcb-tools/packed-library";
 import type { ActionHandler } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -858,6 +859,8 @@ window.addEventListener("kc-fpedit-lib", ((ev: CustomEvent) => {
   case "properties": if (id) void onOpenFootprint(id, footprintProperties); break;
   case "import": importFootprint(); break;
   case "export": exportFootprint(); break;
+  case "exportPacked": void exportPackedLibrary(m.lib); break;
+  case "importPacked": importPackedLibrary(); break;
   default: break;
   }
 }) as EventListener);
@@ -1119,6 +1122,48 @@ function importFootprint(): void {
   inp.click();
 }
 
+/**
+ * File > Export > Packed Library (ours, tools/pcb-tools/packed-library.ts): the target library (the tree's selection,
+ * else the open footprint's; a project library or a global one) as one <Lib>.pretty.zip, every footprint as KiCad
+ * writes it.  Unzipped, it is the .pretty folder the desktop app reads.
+ */
+async function exportPackedLibrary(libName?: string): Promise<void> {
+  let name = libName || targetLibName();
+  if (!name || !treeLibs().some((l) => l.name === name)) { await libTableRows(); const l = await pickLibrary("Export Packed Library", "Library:"); if (!l) return; name = l.name; }
+  if (!projectFpLibs().some((l) => l.name === name)) await loadOfficialLib(name);
+  const lib = treeLibs().find((l) => l.name === name); if (!lib) return;
+  if (!lib.footprints.length) { toast(`Library '${name}' has no footprints to pack.`, 4000); return; }
+  setStatusBar({ message: `Packing ${lib.footprints.length} footprints of '${name}'...` });
+  const texts = await Promise.all(lib.footprints.map(async (f) => ({ name: f.name, text: (await footprintTextOf(f.docId)) || "" })));
+  const missing = texts.filter((t) => !t.text).length;
+  const r = await packLibrary(name, texts.filter((t) => t.text));
+  saveBlob(new Blob([r.bytes as BlobPart], { type: "application/zip" }), r.fileName);
+  setStatusBar({ message: `Library '${name}' packed to file '${r.fileName}' (${r.count} footprint${r.count === 1 ? "" : "s"}${missing ? `, ${missing} could not be read` : ""}).` });
+}
+/**
+ * File > Import > Packed Library (ours): a <Lib>.pretty.zip (or any zip of .pretty folders or .kicad_mod files) into
+ * the project: each footprint becomes a document under <Lib>.pretty/ and each new library gets its fp-lib-table row.
+ * Footprints that already exist in the project are replaced after a confirmation.
+ */
+function importPackedLibrary(): void {
+  if (E.viewOnly || !state.project) { toast("You can view this project but not change it"); return; }
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,application/zip";
+  inp.addEventListener("change", async () => {
+    const f = inp.files && inp.files[0]; if (!f || !state.project) return;
+    let res: Awaited<ReturnType<typeof unpackLibrary>>;
+    try { res = await unpackLibrary(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { toast((e as Error).message, 5000); return; }
+    if (!res.files.length) { toast(`File '${f.name}' holds no KiCad footprints.`, 4000); return; }
+    const project = state.project;
+    const clash = res.files.filter((x) => project.docs.some((d) => d.path === x.path));
+    if (clash.length && !(await confirmBox("Import Packed Library", `${clash.length} footprint${clash.length === 1 ? "" : "s"} of ${res.libraries.join(", ")} already exist${clash.length === 1 ? "s" : ""} in this project and will be replaced by the packed version${clash.length === 1 ? "" : "s"}. Continue?`, "Replace"))) return;
+    setStatusBar({ message: `Importing ${res.files.length} footprints...` });
+    const out = await importFootprintFiles(res.files.map((x) => ({ path: x.path, text: x.text })));
+    const msg = `Imported ${res.libraries.join(", ")}: ${out.added.length} added, ${out.updated.length} replaced${out.failed.length ? `, ${out.failed.length} failed` : ""}${res.skipped.length ? `, ${res.skipped.length} skipped` : ""}.`;
+    setStatusBar({ message: msg }); toast(msg, 5000);
+  });
+  inp.click();
+}
+
 /** DIALOG_FOOTPRINT_USERS: the symbols of the project's symbol libraries (its *.kicad_sym documents, nicknamed by
  *  file name as the sym-lib-table rows of a project library are) that use this footprint. */
 function showFootprintUsers(): void {
@@ -1259,7 +1304,7 @@ export function installFpEditHandlers(HANDLERS: Record<string, ActionHandler>): 
   enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), showLibFootprintFieldsTable: fpOnly(libFootprintFieldsTable), pushPadSettings,
   copyPadSettings, applyPadSettings,
   explodePad: fpOnly(editPad), recombinePad: fpOnly(editPad), exportFootprint: fpOnly(exportFootprint), exportFootprintAsSVG: fpOnly(exportFootprintAsSVG), exportFootprintAsPNG: fpOnly(exportFootprintAsPNG),
-  importFootprint: fpOnly(importFootprint), showFootprintUsers: fpOnly(showFootprintUsers), whereUsedFootprint: fpOnly(whereUsedFootprint), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),
+  importFootprint: fpOnly(importFootprint), exportPackedLibrary: fpOnly(() => void exportPackedLibrary()), importPackedLibrary: fpOnly(importPackedLibrary), showFootprintUsers: fpOnly(showFootprintUsers), whereUsedFootprint: fpOnly(whereUsedFootprint), loadFpFromBoard: fpOnly(loadFromBoard), saveFpToBoard: fpOnly(insertIntoBoard),
   setAnchor: fpOnly(() => setTool("anchor")),
   showLibraryTree: fpOnly(() => showPane("libtree")),
   editFpInFpEditor: () => { if (!isFpEdit()) editFpInFpEditor(); },

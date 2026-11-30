@@ -4,6 +4,9 @@
     "date": "2026-11-30",
     "items": [
       { "title": "KiCad's engine in the browser (preview)", "summary": "Run the design rules check and zone fills on the desktop app's own engine inside your browser, on the board as it is on your screen. Switch it on in Preferences > PCB Editor > KiCad Engine.", "doc": "analysis/kicad-engine" },
+      { "title": "Reference prefixes per sheet", "summary": "Give a sheet a Reference Prefix such as PWR_ and annotating numbers its parts PWR_R1, PWR_C1 and so on, each prefix on its own.", "doc": "design/reference-prefixes" },
+      { "title": "Shove footprints while moving", "summary": "Move a footprint into a crowded spot and the footprints in the way slide aside, then push the next ones. Edit > Shove Footprints While Moving.", "doc": "design/footprint-shove" },
+      { "title": "Packed footprint libraries", "summary": "Export a whole footprint library as one .pretty.zip file and import one into a project in a step. The KiCad desktop app reads the unzipped folder.", "doc": "design/packed-libraries" },
       { "title": "Star net ties", "summary": "Join two or more nets at one point on the board, such as analog and digital ground, with a board-only net tie and no schematic part. Place > Star Net Tie.", "doc": "design/star-net-tie" },
       { "title": "Live duplicate references, locked references", "summary": "A reference used twice is marked on the schematic as you edit, and resetting the annotation leaves the references of locked symbols alone.", "doc": "design/live-duplicates" },
       { "title": "Current-carrying capacity check", "summary": "Set the current a net class, net, pair or chain carries, and the rules check flags every track too narrow and every via too small for it (IPC-2221 at the stackup's copper).", "doc": "design/current-capacity" },

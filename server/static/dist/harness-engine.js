@@ -75224,6 +75224,33 @@ ${key32}`);
         void writer.close();
         return new Uint8Array(await new Response(cs.readable).arrayBuffer());
       }
+      async function unzip2(data) {
+        const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        let end = data.length - 22;
+        while (end >= 0 && v.getUint32(end, true) !== 101010256) end--;
+        if (end < 0) throw new Error("not a zip archive");
+        const count3 = v.getUint16(end + 10, true);
+        let p = v.getUint32(end + 16, true);
+        const out2 = [];
+        const dec = new TextDecoder();
+        for (let i = 0; i < count3; i++) {
+          if (p + 46 > data.length || v.getUint32(p, true) !== 33639248) throw new Error("damaged zip archive");
+          const method = v.getUint16(p + 10, true), size2 = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+          const extra2 = v.getUint16(p + 30, true), comment2 = v.getUint16(p + 32, true), local2 = v.getUint32(p + 42, true);
+          const name = dec.decode(data.subarray(p + 46, p + 46 + nameLen));
+          p += 46 + nameLen + extra2 + comment2;
+          if (name.endsWith("/")) continue;
+          const start = local2 + 30 + v.getUint16(local2 + 26, true) + v.getUint16(local2 + 28, true);
+          let body = data.subarray(start, start + size2);
+          if (method === 8) {
+            const DS3 = globalThis.DecompressionStream;
+            if (!DS3) throw new Error("this browser cannot read deflated zip entries");
+            body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DS3("deflate-raw"))).arrayBuffer());
+          } else if (method !== 0) throw new Error(`zip entry ${name} uses an unsupported compression method (${method})`);
+          out2.push({ name, data: body });
+        }
+        return out2;
+      }
       function rgbOf3(c) {
         let m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(c);
         if (m) {
@@ -103461,6 +103488,152 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return out2;
       }
+      var KEY14 = "junction_fp_shove";
+      function shoveOn() {
+        const s2 = S7;
+        if (s2.fpShove === void 0) {
+          try {
+            s2.fpShove = globalThis.localStorage ? localStorage.getItem(KEY14) === "1" : false;
+          } catch {
+            s2.fpShove = false;
+          }
+        }
+        return !!s2.fpShove;
+      }
+      function setShove(on2) {
+        S7.fpShove = on2;
+        try {
+          if (globalThis.localStorage) localStorage.setItem(KEY14, on2 ? "1" : "0");
+        } catch {
+        }
+      }
+      function shoveBox(it) {
+        let b = null;
+        try {
+          const cy = courtyardOutlines(it);
+          for (const k of Object.keys(cy)) for (const loop of cy[k].loops) for (const p of loop) b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])] : [p[0], p[1], p[0], p[1]];
+        } catch {
+        }
+        if (b && b[2] - b[0] > 1e-6 && b[3] - b[1] > 1e-6) return b;
+        const f52 = footprintBox(it);
+        return f52 ? [f52[0], f52[1], f52[2], f52[3]] : null;
+      }
+      function sidesOf(it) {
+        const l = K22.kid(it.node, "layer");
+        const back = l && K22.str(l[1]) === "B.Cu";
+        let th = false;
+        for (const c of it.node) if (Array.isArray(c) && c[0] === "pad" && (c[2] === "thru_hole" || c[2] === "np_thru_hole")) {
+          th = true;
+          break;
+        }
+        return th ? 3 : back ? 2 : 1;
+      }
+      function shovePlan(doc2, moving, o = {}) {
+        const gap = Math.max(0, o.gap || 0), limit = o.limit || 400;
+        const fps = /* @__PURE__ */ new Map();
+        const mv22 = new Set(moving);
+        for (const it of doc2.items.values()) {
+          if (it.kind !== "footprint") continue;
+          const box3 = shoveBox(it);
+          if (!box3) continue;
+          fps.set(it.id, { id: it.id, ref: String(it.ref || ""), box: box3, sides: sidesOf(it), fixed: mv22.has(it.id) || !o.overrideLocks && isLocked3(it.node), dx: 0, dy: 0 });
+        }
+        const queue3 = [...mv22].map((id) => fps.get(id)).filter((f52) => !!f52);
+        const blocked = /* @__PURE__ */ new Set();
+        let pushes = 0;
+        while (queue3.length) {
+          const p = queue3.shift();
+          for (const q32 of fps.values()) {
+            if (q32 === p || mv22.has(q32.id) || !(q32.sides & p.sides)) continue;
+            const a = p.box, b = q32.box;
+            const ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]) + gap, oy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]) + gap;
+            if (ox <= 1e-6 || oy <= 1e-6) continue;
+            if (q32.fixed) {
+              if (!mv22.has(p.id)) blocked.add(p.ref || p.id);
+              continue;
+            }
+            if (++pushes > limit) {
+              blocked.add(q32.ref || q32.id);
+              continue;
+            }
+            const pcx = (a[0] + a[2]) / 2, pcy = (a[1] + a[3]) / 2, qcx = (b[0] + b[2]) / 2, qcy = (b[1] + b[3]) / 2;
+            const sx = qcx > pcx + 1e-9 ? 1 : qcx < pcx - 1e-9 ? -1 : p.dx < 0 ? -1 : 1;
+            const sy = qcy > pcy + 1e-9 ? 1 : qcy < pcy - 1e-9 ? -1 : p.dy < 0 ? -1 : 1;
+            const needX = sx > 0 ? a[2] + gap - b[0] : b[2] - (a[0] - gap), needY = sy > 0 ? a[3] + gap - b[1] : b[3] - (a[1] - gap);
+            const alongX = needX < needY || Math.abs(needX - needY) < 1e-9 && Math.abs(qcx - pcx) >= Math.abs(qcy - pcy);
+            const dx = alongX ? sx * needX : 0, dy = alongX ? 0 : sy * needY;
+            q32.box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+            q32.dx += dx;
+            q32.dy += dy;
+            queue3.push(q32);
+          }
+        }
+        const moves = [];
+        for (const f52 of fps.values()) if (!mv22.has(f52.id) && (Math.abs(f52.dx) > 1e-9 || Math.abs(f52.dy) > 1e-9)) moves.push({ id: f52.id, ref: f52.ref, dx: r66(f52.dx), dy: r66(f52.dy) });
+        return { moves, blocked: [...blocked] };
+      }
+      function shoveChanges(doc2, plan2, from) {
+        const out2 = [];
+        for (const m of plan2.moves) {
+          const it = doc2.items.get(m.id);
+          if (!it) continue;
+          const n22 = clone7(from && from.get(m.id) || it.node);
+          translateNode(n22, m.dx, m.dy);
+          out2.push(replacedChange(it, n22));
+        }
+        return out2;
+      }
+      var shoving = (m) => m.shove || (m.shove = { orig: /* @__PURE__ */ new Map(), plan: null });
+      var movingFootprints = (doc2, m) => m.ids.filter((id) => {
+        const it = doc2.items.get(id);
+        return !!it && it.kind === "footprint";
+      });
+      function shoveRestore(ctx, m) {
+        const sh = m.shove;
+        if (!sh) return;
+        for (const [id, node2] of sh.orig) {
+          const it = ctx.doc.items.get(id);
+          if (!it) continue;
+          it.node.length = 0;
+          it.node.push(...clone7(node2));
+          K22.replaceChange(ctx.doc, it);
+        }
+        sh.orig.clear();
+        sh.plan = null;
+      }
+      function shoveFrame(ctx, m) {
+        if (!m.shove && !shoveOn()) return;
+        shoveRestore(ctx, m);
+        if (!shoveOn() || m.gen) return;
+        const ids = movingFootprints(ctx.doc, m);
+        if (!ids.length) return;
+        const sh = shoving(m);
+        const plan2 = shovePlan(ctx.doc, ids);
+        for (const mv22 of plan2.moves) {
+          const it = ctx.doc.items.get(mv22.id);
+          if (!it) continue;
+          sh.orig.set(mv22.id, clone7(it.node));
+          const n22 = clone7(it.node);
+          translateNode(n22, mv22.dx, mv22.dy);
+          it.node.length = 0;
+          it.node.push(...n22);
+          K22.replaceChange(ctx.doc, it);
+        }
+        sh.plan = plan2;
+      }
+      function shoveCommit(ctx, m) {
+        const sh = m.shove;
+        if (!sh || !sh.plan) {
+          shoveRestore(ctx, m);
+          return [];
+        }
+        const plan2 = sh.plan;
+        const orig = new Map(sh.orig);
+        shoveRestore(ctx, m);
+        if (plan2.blocked.length) ctx.toast(`Shove stopped at locked footprints: ${plan2.blocked.slice(0, 6).join(", ")}${plan2.blocked.length > 6 ? "\u2026" : ""} still overlap`);
+        return shoveChanges(ctx.doc, plan2, orig);
+      }
+      var fpShoveApi = { shovePlan, shoveChanges, shoveBox, shoveOn, setShove };
       var isTuningPattern = (it) => !!it && it.kind === "generated" && K22.str((K22.kid(it.node, "type") || [])[1]) === "tuning_pattern";
       function tuningPatternInfo(gen2) {
         const n22 = gen2.node;
@@ -104484,6 +104657,7 @@ Press <esc> to cancel all; double-click to finish`;
           m.smart = null;
           clearSnapFeedback();
         }
+        shoveFrame(ctx, m);
         ctx.requestRender();
       }
       var sameGuide = (a, b) => !a && !b || !!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]);
@@ -104508,6 +104682,7 @@ Press <esc> to cancel all; double-click to finish`;
           ctx.requestRender();
           return false;
         }
+        const pushed = commit ? shoveCommit(ctx, m) : (shoveRestore(ctx, m), []);
         const [dx, dy] = m.last;
         moveRestore(ctx, m);
         const cs = m.constraints;
@@ -104543,6 +104718,7 @@ Press <esc> to cancel all; double-click to finish`;
         const changes = moveNodesAt(m, dx, dy).map(({ id, node: node2 }) => replacedChange(ctx.doc.items.get(id), node2));
         if (solved && cs) changes.push(...cs.live.changes(solved, new Set(m.orig.keys())));
         if (m.conns && m.conns.length) changes.push(...dragChanges(ctx, { sol: { lines: connLines(m, dx, dy) } }));
+        changes.push(...pushed);
         ctx.commit(changes, m.conns && m.conns.length ? "Routing" : m.label || "Move", m.placing || m.amend ? { amend: true } : void 0);
         if (cs) diagnoseAfterMove(ctx, cs.shapes);
         unhover();
@@ -127629,6 +127805,12 @@ Press <esc> to cancel all; double-click to finish`;
         if (S7.route || S7.move || !canEdit2(ctx)) return true;
         return assignNetTool(ctx, null);
       }, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+      act2("toggleFootprintShove", "Shove Footprints While Moving", "", (ctx) => {
+        const on2 = !shoveOn();
+        setShove(on2);
+        ctx.toast(on2 ? "Shove on: moving footprints push the footprints in their way aside (locked ones stay put)" : "Shove off: moving footprints pass over the others");
+        return true;
+      }, { tip: "Moving footprints push the footprints in their way aside, as the router shoves tracks" });
       act2("placeStarNetTie", "Star Net Tie", "", (ctx) => {
         if (!canEdit2(ctx)) return true;
         const sel = requestSelection(ctx, { locks: false, rerun: (c) => runAction2("placeStarNetTie", c) });
@@ -137355,6 +137537,84 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         return lines.join("\n") + "\n";
       }
       var testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
+      var PACKED_EXT2 = ".pretty.zip";
+      var FP_RE2 = /^\s*\((footprint|module)\b/;
+      var BAD2 = /[\\/:"*?<>|\t\n\r]/g;
+      var cleanName2 = (s2) => s2.replace(BAD2, "_").trim();
+      var packedFileName2 = (lib) => cleanName2(lib) + PACKED_EXT2;
+      function libraryFromFileName2(fileName) {
+        const base22 = fileName.split(/[\\/]/).pop() || "";
+        return cleanName2(base22.replace(/\.zip$/i, "").replace(/\.pretty$/i, "")) || "Imported";
+      }
+      function packEntries2(lib, footprints2) {
+        const dir = cleanName2(lib) + ".pretty/";
+        const seen = /* @__PURE__ */ new Set();
+        const out2 = [];
+        const sorted2 = footprints2.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        for (const f52 of sorted2) {
+          const name = cleanName2(f52.name);
+          if (!name || seen.has(name.toLowerCase()) || !FP_RE2.test(f52.text)) continue;
+          seen.add(name.toLowerCase());
+          out2.push({ name: dir + name + ".kicad_mod", data: f52.text.endsWith("\n") ? f52.text : f52.text + "\n" });
+        }
+        return out2;
+      }
+      async function packLibrary2(lib, footprints2) {
+        const entries = packEntries2(lib, footprints2);
+        const head22 = { name: cleanName2(lib) + ".pretty/", data: new Uint8Array(0) };
+        return { bytes: await zip2([head22, ...entries]), fileName: packedFileName2(lib), count: entries.length };
+      }
+      function unpackEntries2(entries, fallbackLib, rename) {
+        const dec = new TextDecoder();
+        const files = [];
+        const skipped = [];
+        const taken = /* @__PURE__ */ new Set();
+        for (const e of entries) {
+          const name = e.name.replace(/\\/g, "/");
+          if (name.endsWith("/") || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+          if (!/\.kicad_mod$/i.test(name)) {
+            if (!/fp-lib-table$/i.test(name)) skipped.push({ name, why: "not a .kicad_mod file" });
+            continue;
+          }
+          const parts = name.split("/");
+          const file = parts.pop();
+          const dir = parts.pop() || "";
+          const lib = /\.pretty$/i.test(dir) ? cleanName2(dir.replace(/\.pretty$/i, "")) : cleanName2(fallbackLib);
+          const fp = cleanName2(file.replace(/\.kicad_mod$/i, ""));
+          const text52 = typeof e.data === "string" ? e.data : dec.decode(e.data);
+          if (!FP_RE2.test(text52)) {
+            skipped.push({ name, why: "not a KiCad footprint" });
+            continue;
+          }
+          const key32 = (lib + "/" + fp).toLowerCase();
+          if (taken.has(key32)) {
+            skipped.push({ name, why: "a footprint of that name is in the archive twice" });
+            continue;
+          }
+          taken.add(key32);
+          files.push({ path: `${lib}.pretty/${fp}.kicad_mod`, lib, name: fp, text: text52 });
+        }
+        let libraries2 = [...new Set(files.map((f52) => f52.lib))];
+        const nick = rename ? cleanName2(rename) : "";
+        if (nick && libraries2.length === 1 && nick !== libraries2[0]) {
+          for (const f52 of files) {
+            f52.lib = nick;
+            f52.path = `${nick}.pretty/${f52.name}.kicad_mod`;
+          }
+          libraries2 = [nick];
+        }
+        return { files, libraries: libraries2, skipped };
+      }
+      async function unpackLibrary2(bytes, fileName, rename) {
+        let entries;
+        try {
+          entries = await unzip2(bytes);
+        } catch (e) {
+          throw new Error(`${fileName} is not a packed footprint library (${e.message})`);
+        }
+        return unpackEntries2(entries, libraryFromFileName2(fileName), rename);
+      }
+      var packedLibraryApi = { PACKED_EXT: PACKED_EXT2, packedFileName: packedFileName2, libraryFromFileName: libraryFromFileName2, packEntries: packEntries2, packLibrary: packLibrary2, unpackEntries: unpackEntries2, unpackLibrary: unpackLibrary2, cleanName: cleanName2 };
       var SKIP = /* @__PURE__ */ new Set(["unconnected_items", "track_dangling", "via_dangling", "invalid_outline", "length_out_of_range", "skew_out_of_range", "diff_pair_uncoupled_length_too_long", "missing_footprint", "extra_footprint", "net_conflict", "lib_footprint_mismatch", "lib_footprint_issues", "footprint_symbol_mismatch", "duplicate_footprints"]);
       var grow42 = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
       var meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
@@ -140505,6 +140765,8 @@ ${setEnd3(b.name)}`);
         assignNet: assignNetApi,
         keepoutShapes: keepoutShapesApi,
         starNetTie: starNetTieApi,
+        packedLibrary: packedLibraryApi,
+        fpShove: fpShoveApi,
         liveDrc: liveDrcApi,
         query: queryApi,
         panelize: panelizeApi,
@@ -154651,6 +154913,33 @@ async function gzip(data) {
   void writer.close();
   return new Uint8Array(await new Response(cs.readable).arrayBuffer());
 }
+async function unzip(data) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let end = data.length - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 101010256) end--;
+  if (end < 0) throw new Error("not a zip archive");
+  const count3 = v.getUint16(end + 10, true);
+  let p = v.getUint32(end + 16, true);
+  const out2 = [];
+  const dec = new TextDecoder();
+  for (let i = 0; i < count3; i++) {
+    if (p + 46 > data.length || v.getUint32(p, true) !== 33639248) throw new Error("damaged zip archive");
+    const method = v.getUint16(p + 10, true), size2 = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+    const extra = v.getUint16(p + 30, true), comment = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+    const name = dec.decode(data.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extra + comment;
+    if (name.endsWith("/")) continue;
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    let body = data.subarray(start, start + size2);
+    if (method === 8) {
+      const DS3 = globalThis.DecompressionStream;
+      if (!DS3) throw new Error("this browser cannot read deflated zip entries");
+      body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DS3("deflate-raw"))).arrayBuffer());
+    } else if (method !== 0) throw new Error(`zip entry ${name} uses an unsupported compression method (${method})`);
+    out2.push({ name, data: body });
+  }
+  return out2;
+}
 var CRC_TABLE;
 var init_zip = __esm({
   "web/domains/pcb/fab/zip.ts"() {
@@ -165097,6 +165386,7 @@ var init_tables = __esm({
           "changeFootprints",
           "swapLayers",
           "gridOrigin",
+          "module:toggleFootprintShove",
           "-",
           "zoneFillAll",
           "zoneUnfillAll",
@@ -165281,6 +165571,8 @@ var init_tables = __esm({
       "footprintProperties",
       "importFootprint",
       "exportFootprint",
+      "importPackedLibrary",
+      "exportPackedLibrary",
       "exportFootprintAsSVG",
       "exportFootprintAsPNG",
       "compareFpLibraryWithFile",
@@ -179768,6 +180060,13 @@ var init_sync_units = __esm({
   }
 });
 
+// web/domains/pcb/tools/sch-tools/ref-prefix.ts
+var init_ref_prefix = __esm({
+  "web/domains/pcb/tools/sch-tools/ref-prefix.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/dialogs/field-templates.ts
 function globalFieldTemplates() {
   return (prefs().schFieldNames || []).filter((t) => t && String(t.name || "").trim()).map((t) => ({ name: String(t.name).trim(), visible: !!t.visible, url: !!t.url }));
@@ -180749,6 +181048,7 @@ var init_browse_cells = __esm({
 var init_sch_symbol_sheet = __esm({
   "web/domains/pcb/dialogs/sch-symbol-sheet.ts"() {
     "use strict";
+    init_ref_prefix();
     init_kicon_dom();
     init_editor();
     init_dom2();
@@ -203442,6 +203742,92 @@ var init_fp_lib_fields = __esm({
   }
 });
 
+// web/domains/pcb/tools/pcb-tools/packed-library.ts
+function libraryFromFileName(fileName) {
+  const base3 = fileName.split(/[\\/]/).pop() || "";
+  return cleanName(base3.replace(/\.zip$/i, "").replace(/\.pretty$/i, "")) || "Imported";
+}
+function packEntries(lib, footprints) {
+  const dir = cleanName(lib) + ".pretty/";
+  const seen = /* @__PURE__ */ new Set();
+  const out2 = [];
+  const sorted2 = footprints.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const f5 of sorted2) {
+    const name = cleanName(f5.name);
+    if (!name || seen.has(name.toLowerCase()) || !FP_RE.test(f5.text)) continue;
+    seen.add(name.toLowerCase());
+    out2.push({ name: dir + name + ".kicad_mod", data: f5.text.endsWith("\n") ? f5.text : f5.text + "\n" });
+  }
+  return out2;
+}
+async function packLibrary(lib, footprints) {
+  const entries = packEntries(lib, footprints);
+  const head3 = { name: cleanName(lib) + ".pretty/", data: new Uint8Array(0) };
+  return { bytes: await zip([head3, ...entries]), fileName: packedFileName(lib), count: entries.length };
+}
+function unpackEntries(entries, fallbackLib, rename) {
+  const dec = new TextDecoder();
+  const files = [];
+  const skipped = [];
+  const taken = /* @__PURE__ */ new Set();
+  for (const e of entries) {
+    const name = e.name.replace(/\\/g, "/");
+    if (name.endsWith("/") || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+    if (!/\.kicad_mod$/i.test(name)) {
+      if (!/fp-lib-table$/i.test(name)) skipped.push({ name, why: "not a .kicad_mod file" });
+      continue;
+    }
+    const parts = name.split("/");
+    const file = parts.pop();
+    const dir = parts.pop() || "";
+    const lib = /\.pretty$/i.test(dir) ? cleanName(dir.replace(/\.pretty$/i, "")) : cleanName(fallbackLib);
+    const fp = cleanName(file.replace(/\.kicad_mod$/i, ""));
+    const text7 = typeof e.data === "string" ? e.data : dec.decode(e.data);
+    if (!FP_RE.test(text7)) {
+      skipped.push({ name, why: "not a KiCad footprint" });
+      continue;
+    }
+    const key4 = (lib + "/" + fp).toLowerCase();
+    if (taken.has(key4)) {
+      skipped.push({ name, why: "a footprint of that name is in the archive twice" });
+      continue;
+    }
+    taken.add(key4);
+    files.push({ path: `${lib}.pretty/${fp}.kicad_mod`, lib, name: fp, text: text7 });
+  }
+  let libraries2 = [...new Set(files.map((f5) => f5.lib))];
+  const nick = rename ? cleanName(rename) : "";
+  if (nick && libraries2.length === 1 && nick !== libraries2[0]) {
+    for (const f5 of files) {
+      f5.lib = nick;
+      f5.path = `${nick}.pretty/${f5.name}.kicad_mod`;
+    }
+    libraries2 = [nick];
+  }
+  return { files, libraries: libraries2, skipped };
+}
+async function unpackLibrary(bytes, fileName, rename) {
+  let entries;
+  try {
+    entries = await unzip(bytes);
+  } catch (e) {
+    throw new Error(`${fileName} is not a packed footprint library (${e.message})`);
+  }
+  return unpackEntries(entries, libraryFromFileName(fileName), rename);
+}
+var PACKED_EXT, FP_RE, BAD, cleanName, packedFileName;
+var init_packed_library = __esm({
+  "web/domains/pcb/tools/pcb-tools/packed-library.ts"() {
+    "use strict";
+    init_zip();
+    PACKED_EXT = ".pretty.zip";
+    FP_RE = /^\s*\((footprint|module)\b/;
+    BAD = /[\\/:"*?<>|\t\n\r]/g;
+    cleanName = (s2) => s2.replace(BAD, "_").trim();
+    packedFileName = (lib) => cleanName(lib) + PACKED_EXT;
+  }
+});
+
 // web/domains/pcb/editor/fpedit.ts
 function fpLibIdOf(path2) {
   const parts = path2.split("/");
@@ -203999,6 +204385,66 @@ function libFootprintFieldsTable() {
     syncTree: () => publishLibs()
   });
 }
+async function importFootprintFiles(files) {
+  const out2 = { added: [], updated: [], failed: [] };
+  const project4 = state.project;
+  if (!project4 || E.viewOnly) {
+    out2.failed = files.map((f5) => f5.path);
+    return out2;
+  }
+  const rows3 = await libTableRows2(true);
+  const libs2 = /* @__PURE__ */ new Set();
+  for (const f5 of files) {
+    const m = /^((?:[^/]+\/)*)([^/]+)\.pretty\/([^/]+)\.kicad_mod$/i.exec(f5.path);
+    if (!m || !/^\s*\((footprint|module)\b/.test(f5.text)) {
+      out2.failed.push(f5.path);
+      continue;
+    }
+    const have = project4.docs.find((d) => d.path === f5.path);
+    try {
+      if (have) {
+        const live4 = await liveDocument(have.docId);
+        const fd = KiCadCanvas.parseDoc(live4.file, "footprint");
+        let seq2 = live4.seq;
+        for (const op of live4.ops) {
+          seq2 = Math.max(seq2, op.seq || 0);
+          for (const c of op.changes || []) {
+            try {
+              KiCadCanvas.applyChange(fd, c, 1e6);
+            } catch {
+            }
+          }
+        }
+        const ch = changesBetween(fd, f5.text);
+        if (ch.length) {
+          seq2 = await sendDocOps(have.docId, ch);
+          for (const c of ch) KiCadCanvas.applyChange(fd, c, 1e6);
+        }
+        const r = await fetch(`/api/docs/${have.docId}/snapshots?seq=${seq2}&saved=true`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: FD().serializeFootprintDoc(fd) });
+        if (!r.ok) throw new Error(String(r.status));
+        out2.updated.push(f5.path);
+      } else {
+        const res = await api4(`/api/projects/${project4.projectId}/docs`, { method: "POST", body: JSON.stringify({ path: f5.path, docType: "footprint" }) });
+        if (!res.docId) throw new Error("no document");
+        const r = await fetch(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: f5.text });
+        if (!r.ok) throw new Error(String(r.status));
+        if (!project4.docs.some((d) => d.docId === res.docId)) project4.docs.push({ docId: res.docId, path: res.path || f5.path, docType: "footprint" });
+        out2.added.push(f5.path);
+      }
+      libs2.add(m[1] + m[2]);
+    } catch (e) {
+      console.warn(e);
+      out2.failed.push(f5.path);
+    }
+  }
+  for (const lib of libs2) {
+    const nick = lib.split("/").pop();
+    if (!rows3.some((r) => r.name === nick)) await newLibraryRow(nick, "${KIPRJMOD}/" + lib + ".pretty");
+  }
+  if (out2.added.length) store.set({ project: Object.assign({}, project4) });
+  publishLibs();
+  return out2;
+}
 function openFootprintDoc(docId3) {
   const url = `/p/${state.project.projectId}/edit?fp=${encodeURIComponent(docId3)}`;
   if (location.pathname + location.search === url) return;
@@ -204544,6 +204990,61 @@ function importFootprint() {
   });
   inp.click();
 }
+async function exportPackedLibrary(libName) {
+  let name = libName || targetLibName();
+  if (!name || !treeLibs().some((l) => l.name === name)) {
+    await libTableRows2();
+    const l = await pickLibrary("Export Packed Library", "Library:");
+    if (!l) return;
+    name = l.name;
+  }
+  if (!projectFpLibs().some((l) => l.name === name)) await loadOfficialLib(name);
+  const lib = treeLibs().find((l) => l.name === name);
+  if (!lib) return;
+  if (!lib.footprints.length) {
+    toast(`Library '${name}' has no footprints to pack.`, 4e3);
+    return;
+  }
+  setStatusBar({ message: `Packing ${lib.footprints.length} footprints of '${name}'...` });
+  const texts = await Promise.all(lib.footprints.map(async (f5) => ({ name: f5.name, text: await footprintTextOf(f5.docId) || "" })));
+  const missing = texts.filter((t) => !t.text).length;
+  const r = await packLibrary(name, texts.filter((t) => t.text));
+  saveBlob2(new Blob([r.bytes], { type: "application/zip" }), r.fileName);
+  setStatusBar({ message: `Library '${name}' packed to file '${r.fileName}' (${r.count} footprint${r.count === 1 ? "" : "s"}${missing ? `, ${missing} could not be read` : ""}).` });
+}
+function importPackedLibrary() {
+  if (E.viewOnly || !state.project) {
+    toast("You can view this project but not change it");
+    return;
+  }
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = ".zip,application/zip";
+  inp.addEventListener("change", async () => {
+    const f5 = inp.files && inp.files[0];
+    if (!f5 || !state.project) return;
+    let res;
+    try {
+      res = await unpackLibrary(new Uint8Array(await f5.arrayBuffer()), f5.name);
+    } catch (e) {
+      toast(e.message, 5e3);
+      return;
+    }
+    if (!res.files.length) {
+      toast(`File '${f5.name}' holds no KiCad footprints.`, 4e3);
+      return;
+    }
+    const project4 = state.project;
+    const clash = res.files.filter((x) => project4.docs.some((d) => d.path === x.path));
+    if (clash.length && !await confirmBox("Import Packed Library", `${clash.length} footprint${clash.length === 1 ? "" : "s"} of ${res.libraries.join(", ")} already exist${clash.length === 1 ? "s" : ""} in this project and will be replaced by the packed version${clash.length === 1 ? "" : "s"}. Continue?`, "Replace")) return;
+    setStatusBar({ message: `Importing ${res.files.length} footprints...` });
+    const out2 = await importFootprintFiles(res.files.map((x) => ({ path: x.path, text: x.text })));
+    const msg = `Imported ${res.libraries.join(", ")}: ${out2.added.length} added, ${out2.updated.length} replaced${out2.failed.length ? `, ${out2.failed.length} failed` : ""}${res.skipped.length ? `, ${res.skipped.length} skipped` : ""}.`;
+    setStatusBar({ message: msg });
+    toast(msg, 5e3);
+  });
+  inp.click();
+}
 async function canLeaveFootprint() {
   if (!isFpEdit() || !E.kdoc || !FD().footprintModified(E.kdoc)) return true;
   if (!isFpPrivate() && !isFpReadOnlyLib()) return true;
@@ -204577,6 +205078,7 @@ var init_fpedit = __esm({
     init_fpwizard();
     init_fp_lib_fields();
     init_fpwizard_model();
+    init_packed_library();
     W11 = window;
     FD = () => KiCadCanvas.footprintDoc;
     PT9 = () => W11.PcbTools;
@@ -204761,6 +205263,12 @@ var init_fpedit = __esm({
           break;
         case "export":
           exportFootprint();
+          break;
+        case "exportPacked":
+          void exportPackedLibrary(m.lib);
+          break;
+        case "importPacked":
+          importPackedLibrary();
           break;
         default:
           break;
@@ -218281,8 +218789,37 @@ function build3(input) {
             throw new ToolError("side is front or back");
           })();
           if (side && !(doc2.type === "pcb" && it.kind === "footprint")) throw new ToolError("side applies to footprints on the board");
-          changes.push(moveItem2(doc2, it, x, y, rot3, side));
+          const mc = moveItem2(doc2, it, x, y, rot3, side);
+          changes.push(mc);
           lines.push({ kind: "modify", text: `Move ${nameOf2(it)} to (${fmt8(x)}, ${fmt8(y)})${rot3 !== void 0 ? `, rotated ${rot3}\xB0` : ""}${side ? `, ${side} side` : ""}`, ids: [it.id] });
+          if (e.shove === true) {
+            if (!(doc2.type === "pcb" && it.kind === "footprint")) throw new ToolError("shove applies to footprints on the board");
+            const SH = PCB6().fpShove;
+            const was = it.node.slice();
+            const moved = K6().parse(mc.sexpr);
+            const fpNode = moved && moved[0] === "kicad_pcb" ? moved.find((c) => Array.isArray(c) && c[0] === "footprint") : moved;
+            let plan2;
+            try {
+              it.node.length = 0;
+              it.node.push(...fpNode || was);
+              K6().replaceChange(doc2, it);
+              plan2 = SH.shovePlan(doc2, [it.id]);
+            } finally {
+              it.node.length = 0;
+              it.node.push(...was);
+              K6().replaceChange(doc2, it);
+            }
+            for (const m of plan2.moves) {
+              const o = doc2.items.get(m.id);
+              if (!o) continue;
+              touch(o, e.op);
+              const n3 = K6().cloneNode(o.node);
+              PCB6().translateNode(n3, m.dx, m.dy);
+              changes.push(modified(doc2, o, n3));
+            }
+            if (plan2.moves.length) lines.push({ kind: "modify", text: `Shove ${plan2.moves.map((m) => m.ref || m.id).join(", ")} out of the way`, ids: plan2.moves.map((m) => m.id) });
+            if (plan2.blocked.length) lines.push({ kind: "modify", text: `Still overlapping (locked footprints stop the shove): ${plan2.blocked.join(", ")}`, ids: [] });
+          }
           break;
         }
         case "remove": {
@@ -219206,7 +219743,7 @@ function build3(input) {
           if (!S22 || !S22.annotateChanges) throw new ToolError("the schematic tools are still loading");
           const reset2 = e.reset === true;
           const order = e.order === "y" ? "y" : "x";
-          const ch = S22.annotateChanges(doc2, { keep: !reset2, order, start: typeof e.start === "number" ? Math.max(0, Math.trunc(e.start)) : 0, keepLocked: e.keep_locked !== false });
+          const ch = S22.annotateChanges(doc2, { keep: !reset2, order, start: typeof e.start === "number" ? Math.max(0, Math.trunc(e.start)) : 0, keepLocked: e.keep_locked !== false, refPrefix: typeof e.ref_prefix === "string" ? e.ref_prefix : void 0 });
           if (!ch.length) throw new ToolError(reset2 ? "annotating again changes no reference" : "every symbol on this sheet is annotated already (reset: true renumbers them)");
           for (const c of ch) {
             const it = doc2.items.get(c.id);
@@ -227458,6 +227995,40 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var KICAD_BASE_VERSION2 = "10.99.0";
   var SEXPR_SCHEMATIC_FILE_VERSION2 = 20261106;
   var GENERATOR_VERSION2 = KICAD_BASE_VERSION2.split(".").slice(0, 2).join(".");
+  var REF_PREFIX_FIELD2 = "Reference Prefix";
+  var str22 = (v) => v === void 0 || v === null ? "" : String(v);
+  var fieldOf6 = (sheet, name) => {
+    if (!sheet) return "";
+    for (const c of sheet) if (Array.isArray(c) && c[0] === "property" && str22(c[1]) === name) return str22(c[2]).trim();
+    return "";
+  };
+  var cleanRefPrefix = (p) => str22(p).replace(/[\s?]+/g, "").replace(/[0-9]+$/, "");
+  function sheetRefPrefix(sheets2) {
+    if (!sheets2) return "";
+    for (let i = sheets2.length - 1; i >= 0; i--) {
+      const p = cleanRefPrefix(fieldOf6(sheets2[i], REF_PREFIX_FIELD2));
+      if (p) return p;
+    }
+    return "";
+  }
+  function hierarchyRefPrefixes(chains) {
+    const out2 = /* @__PURE__ */ new Set();
+    for (const ch of chains) for (const s2 of ch || []) {
+      const p = cleanRefPrefix(fieldOf6(s2, REF_PREFIX_FIELD2));
+      if (p) out2.add(p);
+    }
+    return [...out2].sort((a, b) => b.length - a.length);
+  }
+  function prefixedUnannotated(ref, prefix, known, lib) {
+    let letters = str22(ref).replace(/[0-9?]+$/, "");
+    if (prefix && lib && letters.endsWith(lib)) letters = lib;
+    else for (const k of known) if (letters.length > k.length && letters.startsWith(k) && (!lib || letters.slice(k.length) === lib || letters.slice(k.length).endsWith(lib))) {
+      letters = letters.slice(k.length);
+      break;
+    }
+    if (prefix && !(letters.startsWith(prefix) && letters.length > prefix.length)) letters = prefix + letters;
+    return letters + "?";
+  }
   var MAX_EXPANDED_PADS2 = 65536;
   var special2 = "[],-\\";
   var escapedAt2 = (s2, i) => s2[i] === "\\" && i + 1 < s2.length && special2.includes(s2[i + 1]);
@@ -227506,7 +228077,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     return out2.length ? { pins: out2, valid: true } : { pins: [pad2], valid: false };
   }
   var isList13 = Array.isArray;
-  var str22 = (v) => v === void 0 || v === null ? "" : String(v);
+  var str32 = (v) => v === void 0 || v === null ? "" : String(v);
   var kid22 = (n3, key4) => {
     if (!n3) return null;
     for (let i = 1; i < n3.length; i++) {
@@ -227517,7 +228088,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   };
   var kids22 = (n3, key4) => n3 ? n3.filter((c) => isList13(c) && c[0] === key4) : [];
   var clone7 = (n3) => JSON.parse(JSON.stringify(n3));
-  var boolOf3 = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str22(k[1])) : dflt;
+  var boolOf3 = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str32(k[1])) : dflt;
   var cmpCode2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   var lower2 = (s2) => s2.toLowerCase();
   var DEFAULT_VARIANT_NAME3 = "< Default >";
@@ -227541,9 +228112,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function symbolInstance4(sym, path2) {
     const all2 = symbolInstancePaths2(sym);
-    return (path2 ? all2.find((p) => str22(p[1]) === path2) : null) || all2[0] || null;
+    return (path2 ? all2.find((p) => str32(p[1]) === path2) : null) || all2[0] || null;
   }
-  var symVariantIn2 = (inst2, name) => kids22(inst2, "variant").find((v) => str22((kid22(v, "name") || [])[1]) === name) || null;
+  var symVariantIn2 = (inst2, name) => kids22(inst2, "variant").find((v) => str32((kid22(v, "name") || [])[1]) === name) || null;
   function symbolVariant2(sym, name, path2, ver) {
     if (isDefaultVariant3(name)) return null;
     const v = symVariantIn2(symbolInstance4(sym, path2), name);
@@ -227555,8 +228126,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     }
     const fields = /* @__PURE__ */ new Map();
     for (const f5 of kids22(v, "field")) {
-      const nm4 = str22((kid22(f5, "name") || [])[1]);
-      if (nm4) fields.set(nm4, str22((kid22(f5, "value") || [])[1]));
+      const nm4 = str32((kid22(f5, "name") || [])[1]);
+      if (nm4) fields.set(nm4, str32((kid22(f5, "value") || [])[1]));
     }
     return { flags, fields };
   }
@@ -227569,21 +228140,21 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const out2 = clone7(sym), inst2 = symbolInstance4(out2, path2);
     if (!inst2) return out2;
     const keys = out2[0] === "sheet" ? variantKeys2(ver).filter(([k]) => k !== "on_board" && k !== "in_pos_files") : variantKeys2(ver);
-    const base3 = symbolFlags2(out2), st = symbolVariant2(out2, name, str22(inst2[1]), ver) || { flags: { ...base3 }, fields: /* @__PURE__ */ new Map() };
+    const base3 = symbolFlags2(out2), st = symbolVariant2(out2, name, str32(inst2[1]), ver) || { flags: { ...base3 }, fields: /* @__PURE__ */ new Map() };
     for (const [, f5] of SYM_KEYS2) if (patch.flags && patch.flags[f5] !== void 0) st.flags[f5] = !!patch.flags[f5];
     const baseField = (k) => {
-      const p = kids22(out2, "property").find((q6) => str22(q6[1]) === k);
-      return p ? str22(p[2]) : "";
+      const p = kids22(out2, "property").find((q6) => str32(q6[1]) === k);
+      return p ? str32(p[2]) : "";
     };
     if (patch.fields) for (const [k, v] of Object.entries(patch.fields)) {
-      if (v === baseField(k) && kids22(out2, "property").some((q6) => str22(q6[1]) === k)) st.fields.delete(k);
+      if (v === baseField(k) && kids22(out2, "property").some((q6) => str32(q6[1]) === k)) st.fields.delete(k);
       else st.fields.set(k, v);
     }
     const old = symVariantIn2(inst2, name);
     const node2 = ["variant", ["name", name]];
     for (const [key4, f5, inv] of keys) if (st.flags[f5] !== base3[f5]) node2.push([key4, (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no"]);
     for (const k of [...st.fields.keys()].sort(cmpCode2)) node2.push(["field", ["name", k], ["value", st.fields.get(k)]]);
-    const rest = old ? old.slice(1).filter((c) => isList13(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str22(c[0]))) : out2[0] === "symbol" && kid22(out2, "pin_map_override") ? [clone7(kid22(out2, "pin_map_override"))] : [];
+    const rest = old ? old.slice(1).filter((c) => isList13(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str32(c[0]))) : out2[0] === "symbol" && kid22(out2, "pin_map_override") ? [clone7(kid22(out2, "pin_map_override"))] : [];
     const rank22 = (c) => c[0] === "symbol_override" ? 0 : c[0] === "pin_map_override" ? 1 : 2;
     node2.push(...rest.map((c, i) => [c, i]).sort((a, b) => rank22(a[0]) - rank22(b[0]) || a[1] - b[1]).map(([c]) => c));
     const differs = keepEmpty || node2.length > 2 && (keys.some(([, f5]) => st.flags[f5] !== base3[f5]) || [...st.fields].some(([k, v]) => baseField(k) !== v) || node2.slice(2).some((c) => isList13(c) && c[0] !== "field" && (c[0] !== "pin_map_override" || !pinMapOverrideIsDefault2(pinMapOverrideOf2(["variant", c])))));
@@ -227592,7 +228163,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       else inst2.splice(inst2.indexOf(old), 1);
     } else if (differs) {
       const others = kids22(inst2, "variant");
-      const after2 = others.filter((v) => cmpCode2(str22((kid22(v, "name") || [])[1]), name) < 0).pop();
+      const after2 = others.filter((v) => cmpCode2(str32((kid22(v, "name") || [])[1]), name) < 0).pop();
       inst2.splice(after2 ? inst2.indexOf(after2) + 1 : others.length ? inst2.indexOf(others[0]) : inst2.length, 0, node2);
     }
     return out2;
@@ -227602,9 +228173,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const o = kid22(n3, "pin_map_override");
     if (!o) return defaultPinMapOverride2();
     const m = kid22(o, "mode"), mp = kid22(o, "map"), edits = /* @__PURE__ */ new Map();
-    for (const e of kids22(o, "edit")) edits.set(str22(e[1]), str22(e[2]));
-    const mode2 = m ? str22(m[1]) : "library_default";
-    return { mode: ["library_default", "named_map", "identity", "delegate"].includes(mode2) ? mode2 : "library_default", map: mp ? str22(mp[1]) : "", edits };
+    for (const e of kids22(o, "edit")) edits.set(str32(e[1]), str32(e[2]));
+    const mode2 = m ? str32(m[1]) : "library_default";
+    return { mode: ["library_default", "named_map", "identity", "delegate"].includes(mode2) ? mode2 : "library_default", map: mp ? str32(mp[1]) : "", edits };
   }
   var pinMapOverrideIsDefault2 = (o) => o.mode === "library_default" && !o.edits.size;
   function libPinMaps2(lib) {
@@ -227612,13 +228183,13 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const pm = kid22(lib, "pin_maps");
     if (pm) for (const m of kids22(pm, "pin_map")) {
       const e = /* @__PURE__ */ new Map();
-      for (const en of kids22(m, "entry")) e.set(str22(en[1]), str22(en[2]));
-      if (!maps.has(str22(m[1]))) maps.set(str22(m[1]), e);
+      for (const en of kids22(m, "entry")) e.set(str32(en[1]), str32(en[2]));
+      if (!maps.has(str32(m[1]))) maps.set(str32(m[1]), e);
     }
     const af = kid22(lib, "associated_footprints");
     if (af) for (const f5 of kids22(af, "footprint")) {
       const m = kid22(f5, "map");
-      footprints.push({ footprint: str22(f5[1]), map: m ? str22(m[1]) : "" });
+      footprints.push({ footprint: str32(f5[1]), map: m ? str32(m[1]) : "" });
     }
     return { maps, footprints };
   }
@@ -227650,11 +228221,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function libGraphicalPins2(lib) {
     const out2 = [];
     for (const sub5 of kids22(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str22(sub5[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str32(sub5[1]));
       const unit3 = m ? +m[1] : 0, bodyStyle2 = m ? +m[2] : 0;
       for (const p of kids22(sub5, "pin")) {
         const at24 = kid22(p, "at"), nm4 = kid22(p, "number");
-        out2.push({ number: nm4 ? str22(nm4[1]) : "", unit: unit3, bodyStyle: bodyStyle2, x: kiRound22(+(at24 ? at24[1] : 0) * SCH_IU_PER_MM2), y: kiRound22(-+(at24 ? at24[2] : 0) * SCH_IU_PER_MM2), type: isList13(p[1]) ? "unspecified" : str22(p[1]) || "unspecified" });
+        out2.push({ number: nm4 ? str32(nm4[1]) : "", unit: unit3, bodyStyle: bodyStyle2, x: kiRound22(+(at24 ? at24[1] : 0) * SCH_IU_PER_MM2), y: kiRound22(-+(at24 ? at24[2] : 0) * SCH_IU_PER_MM2), type: isList13(p[1]) ? "unspecified" : str32(p[1]) || "unspecified" });
       }
     }
     return out2;
@@ -227662,21 +228233,21 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function libUnitCount2(lib) {
     let n3 = 1;
     for (const s2 of kids22(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str22(s2[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str32(s2[1]));
       if (m) n3 = Math.max(n3, +m[1]);
     }
     const uc = kid22(lib, "unit_count");
-    return uc ? Math.max(n3, +str22(uc[1]) || 1) : n3;
+    return uc ? Math.max(n3, +str32(uc[1]) || 1) : n3;
   }
   function libBodyStyleCount2(lib) {
     const bs = kid22(lib, "body_styles");
     if (bs) {
-      const names2 = bs.slice(1).filter((v) => !isList13(v)).map(str22);
+      const names2 = bs.slice(1).filter((v) => !isList13(v)).map(str32);
       return names2.length === 1 && names2[0] === "demorgan" ? 2 : Math.max(1, names2.length);
     }
     let n3 = 1;
     for (const s2 of kids22(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str22(s2[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str32(s2[1]));
       if (m) n3 = Math.max(n3, +m[2]);
     }
     return n3;
@@ -228008,7 +228579,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const x = Number(v);
     return isNaN(x) ? d : x;
   }
-  function str32(v) {
+  function str42(v) {
     return v === void 0 || v === null ? "" : String(v);
   }
   function ellipseLength(g2) {
@@ -229214,7 +229785,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     return text7.split(ESC_DOLLAR2).join(internal ? "\\${" : "${").split(ESC_AT2).join(internal ? "\\@{" : "@{");
   }
   function expandTextVars2(text7, resolve2, depth2, opts2) {
-    const src = str32(text7);
+    const src = str42(text7);
     if (!hasTextVars2(src)) return src;
     const erc = !!(opts2 && opts2.erc);
     if (depth2) return expandRaw2(src, resolve2, depth2, erc);
@@ -229224,15 +229795,15 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   var REF_SUFFIX_FIELD3 = "Reference Suffix";
   var MANDATORY22 = /* @__PURE__ */ new Set(["Sheetname", "Sheetfile", "Sheet name", "Sheet file"]);
-  var field5 = (sheet, name) => sheet ? kids32(sheet, "property").find((p) => str32(p[1]) === name) || null : null;
+  var field5 = (sheet, name) => sheet ? kids32(sheet, "property").find((p) => str42(p[1]) === name) || null : null;
   function resolveRefSuffix2(text7, sheet, parents) {
     if (!text7) return "";
     let depth2 = 0;
     const resolver = (token2) => {
       let f5 = field5(sheet, token2);
       for (let ii = parents.length; !f5 && ii > 0; --ii) f5 = field5(parents[ii - 1], token2);
-      if (!f5 || str32(f5[1]) === REF_SUFFIX_FIELD3 || MANDATORY22.has(str32(f5[1]))) return null;
-      let value = unescapeText2(str32(f5[2]));
+      if (!f5 || str42(f5[1]) === REF_SUFFIX_FIELD3 || MANDATORY22.has(str42(f5[1]))) return null;
+      let value = unescapeText2(str42(f5[2]));
       if (value.includes("${") && depth2 < RESOLVE_TEXT_RECURSION_DEPTH2) {
         ++depth2;
         value = expandTextVars2(value, resolver, depth2, { erc: true });
@@ -229244,11 +229815,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function sheetRefSuffix2(sheet, parents) {
     const f5 = field5(sheet, REF_SUFFIX_FIELD3);
-    return f5 ? resolveRefSuffix2(str32(f5[2]), sheet, parents) : "";
+    return f5 ? resolveRefSuffix2(str42(f5[2]), sheet, parents) : "";
   }
   function refSuffixText2(sheet) {
     const f5 = field5(sheet, REF_SUFFIX_FIELD3);
-    return f5 ? str32(f5[2]) : "";
+    return f5 ? str42(f5[2]) : "";
   }
   function composeRefSuffix3(sheets2) {
     let s2 = "";
@@ -229303,14 +229874,14 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function instanceOf2(node2, path2) {
     for (const inst2 of kids32(node2, "instances")) for (const pr of kids32(inst2, "project")) for (const e of kids32(pr, "path")) {
-      if (str32(e[1]) !== path2) continue;
+      if (str42(e[1]) !== path2) continue;
       const r = kid32(e, "reference"), u = kid32(e, "unit"), own2 = kid32(node2, "unit");
-      return { ref: r ? str32(r[1]) : "", unit: u ? num23(u[1], 1) : own2 ? num23(own2[1], 1) : 1, entry: true };
+      return { ref: r ? str42(r[1]) : "", unit: u ? num23(u[1], 1) : own2 ? num23(own2[1], 1) : 1, entry: true };
     }
-    const p = kids32(node2, "property").find((q6) => str32(q6[1]) === "Reference"), own = kid32(node2, "unit");
-    return { ref: p ? str32(p[2]) : "", unit: own ? num23(own[1], 1) : 1, entry: false };
+    const p = kids32(node2, "property").find((q6) => str42(q6[1]) === "Reference"), own = kid32(node2, "unit");
+    return { ref: p ? str42(p[2]) : "", unit: own ? num23(own[1], 1) : 1, entry: false };
   }
-  var libIdOf3 = (node2) => str32((kid32(node2, "lib_id") || [])[1]);
+  var libIdOf3 = (node2) => str42((kid32(node2, "lib_id") || [])[1]);
   var suffixKey2 = (uuid, path2) => uuid + "\0" + path2;
   function refSuffixes2(paths, mode2, unitCount2) {
     const composed = /* @__PURE__ */ new Map();
@@ -230897,6 +231468,14 @@ installStrokeFontExt(NEWSTROKE_EXT);
     additional.push(...pinned);
     const pathsOf = (doc2) => sheets2.filter((x) => x.doc === doc2);
     if (suffixMode) renumberBasesUsedBy(refs, additional, locked2, rs, pathsOf, shares);
+    const known = hierarchyRefPrefixes(sheets2.map((x) => x.sheets));
+    if (o.refPrefix !== void 0 && cleanRefPrefix(o.refPrefix)) known.push(cleanRefPrefix(o.refPrefix));
+    if (known.length) for (const r of refs) {
+      if (!(r.isNew || !/[0-9]$/.test(r.ref)) || r.power) continue;
+      const want2 = o.refPrefix !== void 0 ? cleanRefPrefix(o.refPrefix) : sheetRefPrefix(r.sheet ? r.sheet.sheets : null);
+      const libRef = r.libNode ? kids7(r.libNode, "property").find((q6) => str13(q6[1]) === "Reference") : null;
+      r.ref = prefixedUnannotated(r.ref, want2, known, libRef ? str13(libRef[2]).replace(/[0-9?]+$/, "") : void 0);
+    }
     for (const r of refs) splitInto(r);
     annotateList(refs, locked2, additional, {
       order: o.order === "y" ? "y" : "x",

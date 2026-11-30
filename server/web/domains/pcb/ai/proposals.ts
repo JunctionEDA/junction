@@ -456,8 +456,22 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const x = num(e.x, "x"), y = num(e.y, "y"); const rot = e.rotation === undefined ? undefined : num(e.rotation, "rotation");
           const side = e.side === undefined ? undefined : e.side === "back" || e.side === "front" ? e.side : (() => { throw new ToolError("side is front or back"); })();
           if (side && !(doc.type === "pcb" && it.kind === "footprint")) throw new ToolError("side applies to footprints on the board");
-          changes.push(moveItem(doc, it, x, y, rot, side));
+          const mc = moveItem(doc, it, x, y, rot, side); changes.push(mc);
           lines.push({ kind: "modify", text: `Move ${nameOf(it)} to (${fmt(x)}, ${fmt(y)})${rot !== undefined ? `, rotated ${rot}°` : ""}${side ? `, ${side} side` : ""}`, ids: [it.id] });
+          if (e.shove === true) {
+            // ours: Shove Footprints While Moving (tools/pcb-tools/fp-shove.ts): the footprints in the way pushed aside
+            if (!(doc.type === "pcb" && it.kind === "footprint")) throw new ToolError("shove applies to footprints on the board");
+            const SH = PCB().fpShove; const was = it.node.slice(); const moved = K().parse(mc.sexpr); const fpNode = moved && moved[0] === "kicad_pcb" ? moved.find((c: any) => Array.isArray(c) && c[0] === "footprint") : moved;
+            let plan: any;
+            try { it.node.length = 0; it.node.push(...(fpNode || was)); K().replaceChange(doc, it); plan = SH.shovePlan(doc, [it.id]); }
+            finally { it.node.length = 0; it.node.push(...was); K().replaceChange(doc, it); }
+            for (const m of plan.moves) {
+              const o = doc.items.get(m.id); if (!o) continue; touch(o, e.op);
+              const n = K().cloneNode(o.node); PCB().translateNode(n, m.dx, m.dy); changes.push(modified(doc, o, n));
+            }
+            if (plan.moves.length) lines.push({ kind: "modify", text: `Shove ${plan.moves.map((m: any) => m.ref || m.id).join(", ")} out of the way`, ids: plan.moves.map((m: any) => m.id) });
+            if (plan.blocked.length) lines.push({ kind: "modify", text: `Still overlapping (locked footprints stop the shove): ${plan.blocked.join(", ")}`, ids: [] });
+          }
           break;
         }
         case "remove": {
@@ -996,7 +1010,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           // a locked symbol keeps its reference on a reset unless keep_locked is false (ours)
           schOnly(e.op); const S2 = SCH(); if (!S2 || !S2.annotateChanges) throw new ToolError("the schematic tools are still loading");
           const reset = e.reset === true; const order = e.order === "y" ? "y" : "x";
-          const ch: any[] = S2.annotateChanges(doc, { keep: !reset, order, start: typeof e.start === "number" ? Math.max(0, Math.trunc(e.start)) : 0, keepLocked: e.keep_locked !== false });
+          const ch: any[] = S2.annotateChanges(doc, { keep: !reset, order, start: typeof e.start === "number" ? Math.max(0, Math.trunc(e.start)) : 0, keepLocked: e.keep_locked !== false, refPrefix: typeof e.ref_prefix === "string" ? e.ref_prefix : undefined });
           if (!ch.length) throw new ToolError(reset ? "annotating again changes no reference" : "every symbol on this sheet is annotated already (reset: true renumbers them)");
           for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
           lines.push({ kind: "modify", text: `Annotate ${ch.length} symbol${ch.length === 1 ? "" : "s"}${reset ? " (reset" + (e.keep_locked !== false ? ", locked symbols kept)" : ")") : ""}`, ids: ch.map((c: any) => c.id) });

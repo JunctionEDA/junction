@@ -61,7 +61,8 @@ import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
 import * as VM from "../canvas/variant-model";
 import { addLibrary, blockLibs, blockRevisionContent } from "../ai/blocks";
-import { parseLibTable } from "../symedit/model";
+import { formatLibTable, parseLibTable } from "../symedit/model";
+import { packLibrary, unpackLibrary } from "../tools/pcb-tools/packed-library";
 import { parseRequirementsCsv, symbolBlock } from "../editor/pcbdialogs/lifecycle-csv";
 import { DbError, blockFolder, parseDbLibId, validateProperties, type DbStore } from "../library/design-blocks";
 import { IPC_WIZARDS, ipcWizardCall } from "../plugins/ipc7351";
@@ -764,7 +765,7 @@ const HARNESS_CALLS: Record<string, string> = {
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
   check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
-  releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks",
+  releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -1600,6 +1601,70 @@ async function partRevisionsTool(req: Request): Promise<Reply> {
   return { result: { id, revision: r.revision, state: st, unchanged: r.unchanged || undefined, document: part.document } };
 }
 
+/**
+ * footprint_libraries: the project's footprint libraries (its .pretty folders and fp-lib-table rows), packed as one
+ * file and back (tools/pcb-tools/packed-library.ts).  pack stores <Lib>.pretty.zip with the project's exports and
+ * returns its download link; unpack takes a packed file (base64) and makes each footprint a document of the project.
+ */
+const b64encode = (u: Uint8Array): string => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const b64decode = (t: string): Uint8Array => { let s: string; try { s = atob(t.replace(/^data:[^,]*,/, "").replace(/\s+/g, "")); } catch { throw new ToolError("data is not base64."); } const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+async function footprintLibrariesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const read = async (d: DocEntry) => { const r = await W.fetch(`/api/docs/${d.docId}/content?v=${Date.now()}`); if (!r.ok) throw new ToolError(`${d.path} could not be read (${r.status}).`); return r.text(); };
+  const table = p.docs.find((d) => d.path === "fp-lib-table");
+  const rows = table ? parseLibTable(await read(table)) : [];
+  // every library of the project: fp-lib-table's ${KIPRJMOD} rows, then any other .pretty folder
+  const libs = new Map<string, { dir: string; inTable: boolean; descr: string }>();
+  for (const r of rows) if (r.uri.startsWith("${KIPRJMOD}/")) libs.set(r.nickname, { dir: r.uri.slice(12).replace(/\/+$/, ""), inTable: true, descr: r.descr || "" });
+  for (const d of p.docs) { const m = /^(.*?)([^/]+)\.pretty\/[^/]+\.kicad_mod$/i.exec(d.path); if (m && ![...libs.values()].some((l) => l.dir === m[1] + m[2] + ".pretty")) libs.set(m[2], { dir: m[1] + m[2] + ".pretty", inTable: false, descr: "" }); }
+  const fpsOf = (dir: string) => p.docs.filter((d) => d.path.startsWith(dir + "/") && /\.kicad_mod$/i.test(d.path) && !d.path.slice(dir.length + 1).includes("/"));
+  if (action === "list") {
+    return { result: { libraries: [...libs].map(([nick, l]) => ({ library: nick, folder: l.dir, description: l.descr || undefined, in_table: l.inTable || undefined, footprints: fpsOf(l.dir).map((d) => d.path.slice(l.dir.length + 1).replace(/\.kicad_mod$/i, "")) })),
+      note: libs.size ? "pack gives a library as one <Lib>.pretty.zip (unzipped, the .pretty folder KiCad reads); unpack brings one in." : "The project has no footprint library of its own yet." } };
+  }
+  if (action === "pack") {
+    const nick = String(a.library || "").trim(); const l = libs.get(nick);
+    if (!l) throw new ToolError(`${nick ? `"${nick}" is not` : "library names"} one of the project's footprint libraries${libs.size ? ` (${[...libs.keys()].join(", ")})` : ""}.`);
+    const docs = fpsOf(l.dir); if (!docs.length) throw new ToolError(`${nick} has no footprints to pack.`);
+    const fps = await Promise.all(docs.map(async (d) => ({ name: d.path.slice(l.dir.length + 1).replace(/\.kicad_mod$/i, ""), text: await read(d) })));
+    const packed = await packLibrary(nick, fps);
+    let stored: any;
+    try {
+      const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(packed.fileName)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: packed.bytes });
+      if (!r.ok) throw new Error(String(r.status)); stored = await r.json();
+    } catch { throw new ToolError("The library was packed but could not be stored on the server. Try again."); }
+    return { result: { library: nick, footprints: packed.count, file: stored.name, download: `${a.__site || conn.base}${stored.path}`, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
+      base64: a.include_data === true ? b64encode(packed.bytes) : undefined } };
+  }
+  if (action !== "unpack") throw new ToolError("action is list, pack or unpack.");
+  needWrite(req, p);
+  if (typeof a.data !== "string" || !a.data) throw new ToolError("data is the packed library (a .pretty.zip) as base64.");
+  const fileName = typeof a.file_name === "string" && a.file_name ? a.file_name : "Imported.pretty.zip";
+  let res: Awaited<ReturnType<typeof unpackLibrary>>;
+  try { res = await unpackLibrary(b64decode(a.data), fileName, typeof a.library === "string" ? a.library : undefined); } catch (e) { throw new ToolError((e as Error).message); }
+  if (!res.files.length) throw new ToolError(`${fileName} holds no KiCad footprints${res.skipped.length ? ` (${res.skipped.slice(0, 5).map((x) => `${x.name}: ${x.why}`).join("; ")})` : ""}.`);
+  const added: string[] = [], existing: string[] = [], failed: string[] = [];
+  for (const f of res.files) {
+    if (p.docs.some((d) => d.path === f.path)) { existing.push(`${f.lib}:${f.name}`); continue; }
+    try {
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path: f.path, docType: "footprint" }); if (!made || !made.docId) throw new Error("no document");
+      const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: f.text }); if (!r.ok) throw new Error(String(r.status));
+      p.docs.push({ docId: made.docId, path: made.path || f.path, docType: "footprint" } as DocEntry); added.push(`${f.lib}:${f.name}`);
+    } catch { failed.push(`${f.lib}:${f.name}`); }
+  }
+  // each library that is new gets its fp-lib-table row (the editor's importFootprintFiles does the same)
+  const newRows = res.libraries.filter((nick) => !rows.some((r) => r.nickname === nick));
+  if (newRows.length && added.length) {
+    const text = formatLibTable(rows.concat(newRows.map((nick) => ({ nickname: nick, uri: "${KIPRJMOD}/" + nick + ".pretty", type: "KiCad", options: "", descr: "", enabled: true, visible: true }))), "fp_lib_table");
+    let ok = false;
+    if (table) ok = await writeTextDocument(conn, table.docId, text, "Footprint library table");
+    else { const made = await post(`/api/projects/${p.projectId}/docs`, { path: "fp-lib-table" }).catch(() => null); if (made && made.docId) { const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text }); ok = r.ok; if (ok) p.docs.push({ docId: made.docId, path: made.path || "fp-lib-table", docType: made.docType || "lib_table" } as DocEntry); } }
+    if (!ok) failed.push("fp-lib-table");
+  }
+  return { result: { libraries: res.libraries, added, existing: existing.length ? existing : undefined, failed: failed.length ? failed : undefined, skipped: res.skipped.length ? res.skipped : undefined,
+    note: existing.length ? "Footprints that already exist were left as they are: delete or rename them first, or import the file in the Footprint Editor (File > Import > Packed Library), which replaces them." : undefined } };
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2166,6 +2231,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   requirements: requirementsTool,
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
+  footprint_libraries: footprintLibrariesTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

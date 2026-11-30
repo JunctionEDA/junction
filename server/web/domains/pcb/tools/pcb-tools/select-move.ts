@@ -29,6 +29,7 @@ import { blockPointerMove, blockPointerUp } from "./block-drag";
 import { padCovers, padsOf } from "./route-geom";
 import { showViolations } from "./route-tool";
 import { smartMoveFrame } from "./smart-move";
+import { shoveCommit, shoveFrame, shoveRestore } from "./fp-shove";
 import { RM_MARK } from "./router-settings";
 import { K, S, lastCtx } from "./state";
 import { bboxUnion, flipNode, mirrorNode, rotateNode, translateNode } from "./transforms";
@@ -117,6 +118,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // for Move Individually); a frame the cluster cannot follow is undone and the cursor stays where it was
   const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
   if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; m.smart = null; clearSnapFeedback(); }
+  shoveFrame(ctx, m);   // ours (fp-shove.ts): the footprints in the way pushed aside, as a preview
   ctx.requestRender();
 }
 const sameGuide = (a: [Pt, Pt] | null | undefined, b: [Pt, Pt] | null) => (!a && !b) || (!!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]));
@@ -133,6 +135,7 @@ function finishMove(ctx: PcbCtx, m: SelectMove, commit: boolean, force?: boolean
     if (commit && m.moved && (m.last[0] || m.last[1])) genFinishEdit(ctx); else genCancelEdit(ctx);
     if (m.hover) applySelection(ctx, []); ctx.requestRender(); return false;
   }
+  const pushed = commit ? shoveCommit(ctx, m) : (shoveRestore(ctx, m), []);   // the shoved footprints back first too (fp-shove.ts)
   const [dx, dy] = m.last; moveRestore(ctx, m);            // originals back first, so commit() records a true inverse
   const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
   const solved = cs ? cs.live.takeBack() : null;          // the neighbours the solver moved, back too (commit.Revert on a cancel)
@@ -151,6 +154,7 @@ function finishMove(ctx: PcbCtx, m: SelectMove, commit: boolean, force?: boolean
   const changes = moveNodesAt(m, dx, dy).map(({ id, node }) => replacedChange(ctx.doc.items.get(id)!, node));
   if (solved && cs) changes.push(...cs.live.changes(solved, new Set(m.orig.keys())));   // the last frame's constrained cluster, in the same step
   if (m.conns && m.conns.length) changes.push(...dragChanges(ctx, { sol: { lines: connLines(m, dx, dy) } }));
+  changes.push(...pushed);
   ctx.commit(changes, m.conns && m.conns.length ? "Routing" : m.label || "Move", m.placing || m.amend ? { amend: true } : undefined);
   if (cs) diagnoseAfterMove(ctx, cs.shapes);   // EDIT_TOOL::Move: CONSTRAINT_EDIT_TOOL::DiagnoseAfterMove
   unhover(); ctx.requestRender(); return true;

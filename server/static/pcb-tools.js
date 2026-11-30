@@ -48051,6 +48051,33 @@ ${key3}`);
     void writer.close();
     return new Uint8Array(await new Response(cs.readable).arrayBuffer());
   }
+  async function unzip(data) {
+    const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let end = data.length - 22;
+    while (end >= 0 && v.getUint32(end, true) !== 101010256) end--;
+    if (end < 0) throw new Error("not a zip archive");
+    const count = v.getUint16(end + 10, true);
+    let p = v.getUint32(end + 16, true);
+    const out = [];
+    const dec = new TextDecoder();
+    for (let i = 0; i < count; i++) {
+      if (p + 46 > data.length || v.getUint32(p, true) !== 33639248) throw new Error("damaged zip archive");
+      const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+      const extra2 = v.getUint16(p + 30, true), comment2 = v.getUint16(p + 32, true), local2 = v.getUint32(p + 42, true);
+      const name = dec.decode(data.subarray(p + 46, p + 46 + nameLen));
+      p += 46 + nameLen + extra2 + comment2;
+      if (name.endsWith("/")) continue;
+      const start = local2 + 30 + v.getUint16(local2 + 26, true) + v.getUint16(local2 + 28, true);
+      let body = data.subarray(start, start + size);
+      if (method === 8) {
+        const DS = globalThis.DecompressionStream;
+        if (!DS) throw new Error("this browser cannot read deflated zip entries");
+        body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DS("deflate-raw"))).arrayBuffer());
+      } else if (method !== 0) throw new Error(`zip entry ${name} uses an unsupported compression method (${method})`);
+      out.push({ name, data: body });
+    }
+    return out;
+  }
 
   // web/domains/pcb/fab/plotter.ts
   function rgbOf(c) {
@@ -76433,6 +76460,154 @@ Press <esc> to cancel all; double-click to finish`;
     return out;
   }
 
+  // web/domains/pcb/tools/pcb-tools/fp-shove.ts
+  var KEY = "junction_fp_shove";
+  function shoveOn() {
+    const s = S;
+    if (s.fpShove === void 0) {
+      try {
+        s.fpShove = globalThis.localStorage ? localStorage.getItem(KEY) === "1" : false;
+      } catch {
+        s.fpShove = false;
+      }
+    }
+    return !!s.fpShove;
+  }
+  function setShove(on) {
+    S.fpShove = on;
+    try {
+      if (globalThis.localStorage) localStorage.setItem(KEY, on ? "1" : "0");
+    } catch {
+    }
+  }
+  function shoveBox(it) {
+    let b = null;
+    try {
+      const cy = courtyardOutlines(it);
+      for (const k of Object.keys(cy)) for (const loop of cy[k].loops) for (const p of loop) b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])] : [p[0], p[1], p[0], p[1]];
+    } catch {
+    }
+    if (b && b[2] - b[0] > 1e-6 && b[3] - b[1] > 1e-6) return b;
+    const f5 = footprintBox(it);
+    return f5 ? [f5[0], f5[1], f5[2], f5[3]] : null;
+  }
+  function sidesOf(it) {
+    const l = K.kid(it.node, "layer");
+    const back = l && K.str(l[1]) === "B.Cu";
+    let th = false;
+    for (const c of it.node) if (Array.isArray(c) && c[0] === "pad" && (c[2] === "thru_hole" || c[2] === "np_thru_hole")) {
+      th = true;
+      break;
+    }
+    return th ? 3 : back ? 2 : 1;
+  }
+  function shovePlan(doc, moving, o = {}) {
+    const gap = Math.max(0, o.gap || 0), limit = o.limit || 400;
+    const fps = /* @__PURE__ */ new Map();
+    const mv2 = new Set(moving);
+    for (const it of doc.items.values()) {
+      if (it.kind !== "footprint") continue;
+      const box = shoveBox(it);
+      if (!box) continue;
+      fps.set(it.id, { id: it.id, ref: String(it.ref || ""), box, sides: sidesOf(it), fixed: mv2.has(it.id) || !o.overrideLocks && isLocked(it.node), dx: 0, dy: 0 });
+    }
+    const queue = [...mv2].map((id) => fps.get(id)).filter((f5) => !!f5);
+    const blocked = /* @__PURE__ */ new Set();
+    let pushes = 0;
+    while (queue.length) {
+      const p = queue.shift();
+      for (const q3 of fps.values()) {
+        if (q3 === p || mv2.has(q3.id) || !(q3.sides & p.sides)) continue;
+        const a = p.box, b = q3.box;
+        const ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]) + gap, oy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]) + gap;
+        if (ox <= 1e-6 || oy <= 1e-6) continue;
+        if (q3.fixed) {
+          if (!mv2.has(p.id)) blocked.add(p.ref || p.id);
+          continue;
+        }
+        if (++pushes > limit) {
+          blocked.add(q3.ref || q3.id);
+          continue;
+        }
+        const pcx = (a[0] + a[2]) / 2, pcy = (a[1] + a[3]) / 2, qcx = (b[0] + b[2]) / 2, qcy = (b[1] + b[3]) / 2;
+        const sx = qcx > pcx + 1e-9 ? 1 : qcx < pcx - 1e-9 ? -1 : p.dx < 0 ? -1 : 1;
+        const sy = qcy > pcy + 1e-9 ? 1 : qcy < pcy - 1e-9 ? -1 : p.dy < 0 ? -1 : 1;
+        const needX = sx > 0 ? a[2] + gap - b[0] : b[2] - (a[0] - gap), needY = sy > 0 ? a[3] + gap - b[1] : b[3] - (a[1] - gap);
+        const alongX = needX < needY || Math.abs(needX - needY) < 1e-9 && Math.abs(qcx - pcx) >= Math.abs(qcy - pcy);
+        const dx = alongX ? sx * needX : 0, dy = alongX ? 0 : sy * needY;
+        q3.box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+        q3.dx += dx;
+        q3.dy += dy;
+        queue.push(q3);
+      }
+    }
+    const moves = [];
+    for (const f5 of fps.values()) if (!mv2.has(f5.id) && (Math.abs(f5.dx) > 1e-9 || Math.abs(f5.dy) > 1e-9)) moves.push({ id: f5.id, ref: f5.ref, dx: r6(f5.dx), dy: r6(f5.dy) });
+    return { moves, blocked: [...blocked] };
+  }
+  function shoveChanges(doc, plan, from) {
+    const out = [];
+    for (const m of plan.moves) {
+      const it = doc.items.get(m.id);
+      if (!it) continue;
+      const n2 = clone(from && from.get(m.id) || it.node);
+      translateNode(n2, m.dx, m.dy);
+      out.push(replacedChange(it, n2));
+    }
+    return out;
+  }
+  var shoving = (m) => m.shove || (m.shove = { orig: /* @__PURE__ */ new Map(), plan: null });
+  var movingFootprints = (doc, m) => m.ids.filter((id) => {
+    const it = doc.items.get(id);
+    return !!it && it.kind === "footprint";
+  });
+  function shoveRestore(ctx, m) {
+    const sh = m.shove;
+    if (!sh) return;
+    for (const [id, node] of sh.orig) {
+      const it = ctx.doc.items.get(id);
+      if (!it) continue;
+      it.node.length = 0;
+      it.node.push(...clone(node));
+      K.replaceChange(ctx.doc, it);
+    }
+    sh.orig.clear();
+    sh.plan = null;
+  }
+  function shoveFrame(ctx, m) {
+    if (!m.shove && !shoveOn()) return;
+    shoveRestore(ctx, m);
+    if (!shoveOn() || m.gen) return;
+    const ids = movingFootprints(ctx.doc, m);
+    if (!ids.length) return;
+    const sh = shoving(m);
+    const plan = shovePlan(ctx.doc, ids);
+    for (const mv2 of plan.moves) {
+      const it = ctx.doc.items.get(mv2.id);
+      if (!it) continue;
+      sh.orig.set(mv2.id, clone(it.node));
+      const n2 = clone(it.node);
+      translateNode(n2, mv2.dx, mv2.dy);
+      it.node.length = 0;
+      it.node.push(...n2);
+      K.replaceChange(ctx.doc, it);
+    }
+    sh.plan = plan;
+  }
+  function shoveCommit(ctx, m) {
+    const sh = m.shove;
+    if (!sh || !sh.plan) {
+      shoveRestore(ctx, m);
+      return [];
+    }
+    const plan = sh.plan;
+    const orig = new Map(sh.orig);
+    shoveRestore(ctx, m);
+    if (plan.blocked.length) ctx.toast(`Shove stopped at locked footprints: ${plan.blocked.slice(0, 6).join(", ")}${plan.blocked.length > 6 ? "\u2026" : ""} still overlap`);
+    return shoveChanges(ctx.doc, plan, orig);
+  }
+  var fpShoveApi = { shovePlan, shoveChanges, shoveBox, shoveOn, setShove };
+
   // web/domains/pcb/tools/pcb-tools/tuning-patterns.ts
   var isTuningPattern = (it) => !!it && it.kind === "generated" && K.str((K.kid(it.node, "type") || [])[1]) === "tuning_pattern";
   function tuningPatternInfo(gen) {
@@ -77461,6 +77636,7 @@ Press <esc> to cancel all; double-click to finish`;
       m.smart = null;
       clearSnapFeedback();
     }
+    shoveFrame(ctx, m);
     ctx.requestRender();
   }
   var sameGuide = (a, b) => !a && !b || !!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]);
@@ -77485,6 +77661,7 @@ Press <esc> to cancel all; double-click to finish`;
       ctx.requestRender();
       return false;
     }
+    const pushed = commit ? shoveCommit(ctx, m) : (shoveRestore(ctx, m), []);
     const [dx, dy] = m.last;
     moveRestore(ctx, m);
     const cs = m.constraints;
@@ -77520,6 +77697,7 @@ Press <esc> to cancel all; double-click to finish`;
     const changes = moveNodesAt(m, dx, dy).map(({ id, node }) => replacedChange(ctx.doc.items.get(id), node));
     if (solved && cs) changes.push(...cs.live.changes(solved, new Set(m.orig.keys())));
     if (m.conns && m.conns.length) changes.push(...dragChanges(ctx, { sol: { lines: connLines(m, dx, dy) } }));
+    changes.push(...pushed);
     ctx.commit(changes, m.conns && m.conns.length ? "Routing" : m.label || "Move", m.placing || m.amend ? { amend: true } : void 0);
     if (cs) diagnoseAfterMove(ctx, cs.shapes);
     unhover();
@@ -100720,6 +100898,12 @@ Press <esc> to cancel all; double-click to finish`;
     if (S.route || S.move || !canEdit(ctx)) return true;
     return assignNetTool(ctx, null);
   }, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+  act("toggleFootprintShove", "Shove Footprints While Moving", "", (ctx) => {
+    const on = !shoveOn();
+    setShove(on);
+    ctx.toast(on ? "Shove on: moving footprints push the footprints in their way aside (locked ones stay put)" : "Shove off: moving footprints pass over the others");
+    return true;
+  }, { tip: "Moving footprints push the footprints in their way aside, as the router shoves tracks" });
   act("placeStarNetTie", "Star Net Tie", "", (ctx) => {
     if (!canEdit(ctx)) return true;
     const sel = requestSelection(ctx, { locks: false, rerun: (c) => runAction("placeStarNetTie", c) });
@@ -110516,6 +110700,86 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
   }
   var testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
 
+  // web/domains/pcb/tools/pcb-tools/packed-library.ts
+  var PACKED_EXT = ".pretty.zip";
+  var FP_RE = /^\s*\((footprint|module)\b/;
+  var BAD = /[\\/:"*?<>|\t\n\r]/g;
+  var cleanName = (s) => s.replace(BAD, "_").trim();
+  var packedFileName = (lib) => cleanName(lib) + PACKED_EXT;
+  function libraryFromFileName(fileName) {
+    const base2 = fileName.split(/[\\/]/).pop() || "";
+    return cleanName(base2.replace(/\.zip$/i, "").replace(/\.pretty$/i, "")) || "Imported";
+  }
+  function packEntries(lib, footprints2) {
+    const dir = cleanName(lib) + ".pretty/";
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    const sorted = footprints2.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const f5 of sorted) {
+      const name = cleanName(f5.name);
+      if (!name || seen.has(name.toLowerCase()) || !FP_RE.test(f5.text)) continue;
+      seen.add(name.toLowerCase());
+      out.push({ name: dir + name + ".kicad_mod", data: f5.text.endsWith("\n") ? f5.text : f5.text + "\n" });
+    }
+    return out;
+  }
+  async function packLibrary(lib, footprints2) {
+    const entries = packEntries(lib, footprints2);
+    const head2 = { name: cleanName(lib) + ".pretty/", data: new Uint8Array(0) };
+    return { bytes: await zip([head2, ...entries]), fileName: packedFileName(lib), count: entries.length };
+  }
+  function unpackEntries(entries, fallbackLib, rename) {
+    const dec = new TextDecoder();
+    const files = [];
+    const skipped = [];
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of entries) {
+      const name = e.name.replace(/\\/g, "/");
+      if (name.endsWith("/") || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+      if (!/\.kicad_mod$/i.test(name)) {
+        if (!/fp-lib-table$/i.test(name)) skipped.push({ name, why: "not a .kicad_mod file" });
+        continue;
+      }
+      const parts = name.split("/");
+      const file = parts.pop();
+      const dir = parts.pop() || "";
+      const lib = /\.pretty$/i.test(dir) ? cleanName(dir.replace(/\.pretty$/i, "")) : cleanName(fallbackLib);
+      const fp = cleanName(file.replace(/\.kicad_mod$/i, ""));
+      const text5 = typeof e.data === "string" ? e.data : dec.decode(e.data);
+      if (!FP_RE.test(text5)) {
+        skipped.push({ name, why: "not a KiCad footprint" });
+        continue;
+      }
+      const key3 = (lib + "/" + fp).toLowerCase();
+      if (taken.has(key3)) {
+        skipped.push({ name, why: "a footprint of that name is in the archive twice" });
+        continue;
+      }
+      taken.add(key3);
+      files.push({ path: `${lib}.pretty/${fp}.kicad_mod`, lib, name: fp, text: text5 });
+    }
+    let libraries = [...new Set(files.map((f5) => f5.lib))];
+    const nick = rename ? cleanName(rename) : "";
+    if (nick && libraries.length === 1 && nick !== libraries[0]) {
+      for (const f5 of files) {
+        f5.lib = nick;
+        f5.path = `${nick}.pretty/${f5.name}.kicad_mod`;
+      }
+      libraries = [nick];
+    }
+    return { files, libraries, skipped };
+  }
+  async function unpackLibrary(bytes, fileName, rename) {
+    let entries;
+    try {
+      entries = await unzip(bytes);
+    } catch (e) {
+      throw new Error(`${fileName} is not a packed footprint library (${e.message})`);
+    }
+    return unpackEntries(entries, libraryFromFileName(fileName), rename);
+  }
+  var packedLibraryApi = { PACKED_EXT, packedFileName, libraryFromFileName, packEntries, packLibrary, unpackEntries, unpackLibrary, cleanName };
+
   // web/domains/pcb/tools/pcb-tools/live-drc.ts
   var SKIP = /* @__PURE__ */ new Set(["unconnected_items", "track_dangling", "via_dangling", "invalid_outline", "length_out_of_range", "skew_out_of_range", "diff_pair_uncoupled_length_too_long", "missing_footprint", "extra_footprint", "net_conflict", "lib_footprint_mismatch", "lib_footprint_issues", "footprint_symbol_mismatch", "duplicate_footprints"]);
   var grow4 = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
@@ -113679,6 +113943,8 @@ ${setEnd3(b.name)}`);
     assignNet: assignNetApi,
     keepoutShapes: keepoutShapesApi,
     starNetTie: starNetTieApi,
+    packedLibrary: packedLibraryApi,
+    fpShove: fpShoveApi,
     liveDrc: liveDrcApi,
     query: queryApi,
     panelize: panelizeApi,

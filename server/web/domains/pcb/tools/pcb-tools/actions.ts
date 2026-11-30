@@ -40,6 +40,7 @@ export interface RequestOpts { filter?(it: KItem): boolean; locks?: boolean; qui
 import { alignToGridChanges } from "./off-grid";
 import { useAsKeepoutChanges } from "./keepout-shapes";
 import { selectionNets as tieSelectionNets, starNetTieChange } from "./star-net-tie";
+import { setShove, shoveOn } from "./fp-shove";
 import { assignNetTool } from "./assign-net";
 import { root } from "../root";
 import { appGlobal, editorState, gfxLayers, sizesOf } from "./app-state";
@@ -702,6 +703,12 @@ act("assignNetTool", "Assign Net by Clicking", "", (ctx: PcbCtx) => {
   if (S.route || S.move || !canEdit(ctx)) return true;
   return assignNetTool(ctx, null);
 }, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+act("toggleFootprintShove", "Shove Footprints While Moving", "", (ctx: PcbCtx) => {
+  // ours (pcb-tools/fp-shove.ts): while footprints move, the ones in their way are pushed aside, and push the next
+  const on = !shoveOn(); setShove(on);
+  ctx.toast(on ? "Shove on: moving footprints push the footprints in their way aside (locked ones stay put)" : "Shove off: moving footprints pass over the others");
+  return true;
+}, { tip: "Moving footprints push the footprints in their way aside, as the router shoves tracks" });
 act("placeStarNetTie", "Star Net Tie", "", (ctx: PcbCtx) => {
   // ours (pcb-tools/star-net-tie.ts): the selected tracks', vias' and zones' nets joined at one point by a board-only
   // net-tie footprint, placed at the selection's centre on the active side

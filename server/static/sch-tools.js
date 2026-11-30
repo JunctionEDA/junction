@@ -3051,6 +3051,42 @@
   var SEXPR_SCHEMATIC_FILE_VERSION = 20261106;
   var GENERATOR_VERSION = KICAD_BASE_VERSION.split(".").slice(0, 2).join(".");
 
+  // web/domains/pcb/tools/sch-tools/ref-prefix.ts
+  var REF_PREFIX_FIELD = "Reference Prefix";
+  var str2 = (v) => v === void 0 || v === null ? "" : String(v);
+  var fieldOf = (sheet, name) => {
+    if (!sheet) return "";
+    for (const c of sheet) if (Array.isArray(c) && c[0] === "property" && str2(c[1]) === name) return str2(c[2]).trim();
+    return "";
+  };
+  var cleanRefPrefix = (p) => str2(p).replace(/[\s?]+/g, "").replace(/[0-9]+$/, "");
+  function sheetRefPrefix(sheets) {
+    if (!sheets) return "";
+    for (let i = sheets.length - 1; i >= 0; i--) {
+      const p = cleanRefPrefix(fieldOf(sheets[i], REF_PREFIX_FIELD));
+      if (p) return p;
+    }
+    return "";
+  }
+  function hierarchyRefPrefixes(chains) {
+    const out = /* @__PURE__ */ new Set();
+    for (const ch of chains) for (const s of ch || []) {
+      const p = cleanRefPrefix(fieldOf(s, REF_PREFIX_FIELD));
+      if (p) out.add(p);
+    }
+    return [...out].sort((a, b) => b.length - a.length);
+  }
+  function prefixedUnannotated(ref, prefix, known, lib) {
+    let letters = str2(ref).replace(/[0-9?]+$/, "");
+    if (prefix && lib && letters.endsWith(lib)) letters = lib;
+    else for (const k of known) if (letters.length > k.length && letters.startsWith(k) && (!lib || letters.slice(k.length) === lib || letters.slice(k.length).endsWith(lib))) {
+      letters = letters.slice(k.length);
+      break;
+    }
+    if (prefix && !(letters.startsWith(prefix) && letters.length > prefix.length)) letters = prefix + letters;
+    return letters + "?";
+  }
+
   // web/domains/pcb/canvas/stacked-pins.ts
   var MAX_EXPANDED_PADS = 65536;
   var special = "[],-\\";
@@ -3102,7 +3138,7 @@
 
   // web/domains/pcb/canvas/variant-model.ts
   var isList = Array.isArray;
-  var str2 = (v) => v === void 0 || v === null ? "" : String(v);
+  var str3 = (v) => v === void 0 || v === null ? "" : String(v);
   var kid2 = (n, key) => {
     if (!n) return null;
     for (let i = 1; i < n.length; i++) {
@@ -3113,7 +3149,7 @@
   };
   var kids2 = (n, key) => n ? n.filter((c) => isList(c) && c[0] === key) : [];
   var clone = (n) => JSON.parse(JSON.stringify(n));
-  var boolOf = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str2(k[1])) : dflt;
+  var boolOf = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str3(k[1])) : dflt;
   var cmpCode = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   var lower = (s) => s.toLowerCase();
   var DEFAULT_VARIANT_NAME = "< Default >";
@@ -3137,9 +3173,9 @@
   }
   function symbolInstance(sym, path) {
     const all = symbolInstancePaths(sym);
-    return (path ? all.find((p) => str2(p[1]) === path) : null) || all[0] || null;
+    return (path ? all.find((p) => str3(p[1]) === path) : null) || all[0] || null;
   }
-  var symVariantIn = (inst, name) => kids2(inst, "variant").find((v) => str2((kid2(v, "name") || [])[1]) === name) || null;
+  var symVariantIn = (inst, name) => kids2(inst, "variant").find((v) => str3((kid2(v, "name") || [])[1]) === name) || null;
   function symbolVariant(sym, name, path, ver) {
     if (isDefaultVariant(name)) return null;
     const v = symVariantIn(symbolInstance(sym, path), name);
@@ -3151,8 +3187,8 @@
     }
     const fields = /* @__PURE__ */ new Map();
     for (const f of kids2(v, "field")) {
-      const nm = str2((kid2(f, "name") || [])[1]);
-      if (nm) fields.set(nm, str2((kid2(f, "value") || [])[1]));
+      const nm = str3((kid2(f, "name") || [])[1]);
+      if (nm) fields.set(nm, str3((kid2(f, "value") || [])[1]));
     }
     return { flags, fields };
   }
@@ -3165,21 +3201,21 @@
     const out = clone(sym), inst = symbolInstance(out, path);
     if (!inst) return out;
     const keys = out[0] === "sheet" ? variantKeys(ver).filter(([k]) => k !== "on_board" && k !== "in_pos_files") : variantKeys(ver);
-    const base = symbolFlags(out), st = symbolVariant(out, name, str2(inst[1]), ver) || { flags: { ...base }, fields: /* @__PURE__ */ new Map() };
+    const base = symbolFlags(out), st = symbolVariant(out, name, str3(inst[1]), ver) || { flags: { ...base }, fields: /* @__PURE__ */ new Map() };
     for (const [, f] of SYM_KEYS) if (patch.flags && patch.flags[f] !== void 0) st.flags[f] = !!patch.flags[f];
     const baseField = (k) => {
-      const p = kids2(out, "property").find((q) => str2(q[1]) === k);
-      return p ? str2(p[2]) : "";
+      const p = kids2(out, "property").find((q) => str3(q[1]) === k);
+      return p ? str3(p[2]) : "";
     };
     if (patch.fields) for (const [k, v] of Object.entries(patch.fields)) {
-      if (v === baseField(k) && kids2(out, "property").some((q) => str2(q[1]) === k)) st.fields.delete(k);
+      if (v === baseField(k) && kids2(out, "property").some((q) => str3(q[1]) === k)) st.fields.delete(k);
       else st.fields.set(k, v);
     }
     const old = symVariantIn(inst, name);
     const node = ["variant", ["name", name]];
     for (const [key, f, inv] of keys) if (st.flags[f] !== base[f]) node.push([key, (inv ? !st.flags[f] : st.flags[f]) ? "yes" : "no"]);
     for (const k of [...st.fields.keys()].sort(cmpCode)) node.push(["field", ["name", k], ["value", st.fields.get(k)]]);
-    const rest = old ? old.slice(1).filter((c) => isList(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str2(c[0]))) : out[0] === "symbol" && kid2(out, "pin_map_override") ? [clone(kid2(out, "pin_map_override"))] : [];
+    const rest = old ? old.slice(1).filter((c) => isList(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str3(c[0]))) : out[0] === "symbol" && kid2(out, "pin_map_override") ? [clone(kid2(out, "pin_map_override"))] : [];
     const rank2 = (c) => c[0] === "symbol_override" ? 0 : c[0] === "pin_map_override" ? 1 : 2;
     node.push(...rest.map((c, i) => [c, i]).sort((a, b) => rank2(a[0]) - rank2(b[0]) || a[1] - b[1]).map(([c]) => c));
     const differs = keepEmpty || node.length > 2 && (keys.some(([, f]) => st.flags[f] !== base[f]) || [...st.fields].some(([k, v]) => baseField(k) !== v) || node.slice(2).some((c) => isList(c) && c[0] !== "field" && (c[0] !== "pin_map_override" || !pinMapOverrideIsDefault(pinMapOverrideOf(["variant", c])))));
@@ -3188,7 +3224,7 @@
       else inst.splice(inst.indexOf(old), 1);
     } else if (differs) {
       const others = kids2(inst, "variant");
-      const after = others.filter((v) => cmpCode(str2((kid2(v, "name") || [])[1]), name) < 0).pop();
+      const after = others.filter((v) => cmpCode(str3((kid2(v, "name") || [])[1]), name) < 0).pop();
       inst.splice(after ? inst.indexOf(after) + 1 : others.length ? inst.indexOf(others[0]) : inst.length, 0, node);
     }
     return out;
@@ -3198,9 +3234,9 @@
     const o = kid2(n, "pin_map_override");
     if (!o) return defaultPinMapOverride();
     const m = kid2(o, "mode"), mp = kid2(o, "map"), edits = /* @__PURE__ */ new Map();
-    for (const e of kids2(o, "edit")) edits.set(str2(e[1]), str2(e[2]));
-    const mode2 = m ? str2(m[1]) : "library_default";
-    return { mode: ["library_default", "named_map", "identity", "delegate"].includes(mode2) ? mode2 : "library_default", map: mp ? str2(mp[1]) : "", edits };
+    for (const e of kids2(o, "edit")) edits.set(str3(e[1]), str3(e[2]));
+    const mode2 = m ? str3(m[1]) : "library_default";
+    return { mode: ["library_default", "named_map", "identity", "delegate"].includes(mode2) ? mode2 : "library_default", map: mp ? str3(mp[1]) : "", edits };
   }
   var pinMapOverrideIsDefault = (o) => o.mode === "library_default" && !o.edits.size;
   function libPinMaps(lib) {
@@ -3208,13 +3244,13 @@
     const pm = kid2(lib, "pin_maps");
     if (pm) for (const m of kids2(pm, "pin_map")) {
       const e = /* @__PURE__ */ new Map();
-      for (const en of kids2(m, "entry")) e.set(str2(en[1]), str2(en[2]));
-      if (!maps.has(str2(m[1]))) maps.set(str2(m[1]), e);
+      for (const en of kids2(m, "entry")) e.set(str3(en[1]), str3(en[2]));
+      if (!maps.has(str3(m[1]))) maps.set(str3(m[1]), e);
     }
     const af = kid2(lib, "associated_footprints");
     if (af) for (const f of kids2(af, "footprint")) {
       const m = kid2(f, "map");
-      footprints.push({ footprint: str2(f[1]), map: m ? str2(m[1]) : "" });
+      footprints.push({ footprint: str3(f[1]), map: m ? str3(m[1]) : "" });
     }
     return { maps, footprints };
   }
@@ -3246,11 +3282,11 @@
   function libGraphicalPins(lib) {
     const out = [];
     for (const sub of kids2(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str2(sub[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str3(sub[1]));
       const unit = m ? +m[1] : 0, bodyStyle = m ? +m[2] : 0;
       for (const p of kids2(sub, "pin")) {
         const at2 = kid2(p, "at"), nm = kid2(p, "number");
-        out.push({ number: nm ? str2(nm[1]) : "", unit, bodyStyle, x: kiRound2(+(at2 ? at2[1] : 0) * SCH_IU_PER_MM), y: kiRound2(-+(at2 ? at2[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str2(p[1]) || "unspecified" });
+        out.push({ number: nm ? str3(nm[1]) : "", unit, bodyStyle, x: kiRound2(+(at2 ? at2[1] : 0) * SCH_IU_PER_MM), y: kiRound2(-+(at2 ? at2[2] : 0) * SCH_IU_PER_MM), type: isList(p[1]) ? "unspecified" : str3(p[1]) || "unspecified" });
       }
     }
     return out;
@@ -3258,21 +3294,21 @@
   function libUnitCount(lib) {
     let n = 1;
     for (const s of kids2(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str2(s[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str3(s[1]));
       if (m) n = Math.max(n, +m[1]);
     }
     const uc = kid2(lib, "unit_count");
-    return uc ? Math.max(n, +str2(uc[1]) || 1) : n;
+    return uc ? Math.max(n, +str3(uc[1]) || 1) : n;
   }
   function libBodyStyleCount(lib) {
     const bs = kid2(lib, "body_styles");
     if (bs) {
-      const names = bs.slice(1).filter((v) => !isList(v)).map(str2);
+      const names = bs.slice(1).filter((v) => !isList(v)).map(str3);
       return names.length === 1 && names[0] === "demorgan" ? 2 : Math.max(1, names.length);
     }
     let n = 1;
     for (const s of kids2(lib, "symbol")) {
-      const m = /_(\d+)_(\d+)$/.exec(str2(s[1]));
+      const m = /_(\d+)_(\d+)$/.exec(str3(s[1]));
       if (m) n = Math.max(n, +m[2]);
     }
     return n;
@@ -3610,7 +3646,7 @@
     const x = Number(v);
     return isNaN(x) ? d : x;
   }
-  function str3(v) {
+  function str4(v) {
     return v === void 0 || v === null ? "" : String(v);
   }
   function ellipseLength(g) {
@@ -4838,7 +4874,7 @@
     return text.split(ESC_DOLLAR).join(internal ? "\\${" : "${").split(ESC_AT).join(internal ? "\\@{" : "@{");
   }
   function expandTextVars(text, resolve, depth, opts) {
-    const src = str3(text);
+    const src = str4(text);
     if (!hasTextVars(src)) return src;
     const erc = !!(opts && opts.erc);
     if (depth) return expandRaw(src, resolve, depth, erc);
@@ -4850,15 +4886,15 @@
   // web/domains/pcb/canvas/ref-suffix.ts
   var REF_SUFFIX_FIELD = "Reference Suffix";
   var MANDATORY2 = /* @__PURE__ */ new Set(["Sheetname", "Sheetfile", "Sheet name", "Sheet file"]);
-  var field = (sheet, name) => sheet ? kids3(sheet, "property").find((p) => str3(p[1]) === name) || null : null;
+  var field = (sheet, name) => sheet ? kids3(sheet, "property").find((p) => str4(p[1]) === name) || null : null;
   function resolveRefSuffix(text, sheet, parents) {
     if (!text) return "";
     let depth = 0;
     const resolver = (token) => {
       let f = field(sheet, token);
       for (let ii = parents.length; !f && ii > 0; --ii) f = field(parents[ii - 1], token);
-      if (!f || str3(f[1]) === REF_SUFFIX_FIELD || MANDATORY2.has(str3(f[1]))) return null;
-      let value = unescapeText(str3(f[2]));
+      if (!f || str4(f[1]) === REF_SUFFIX_FIELD || MANDATORY2.has(str4(f[1]))) return null;
+      let value = unescapeText(str4(f[2]));
       if (value.includes("${") && depth < RESOLVE_TEXT_RECURSION_DEPTH) {
         ++depth;
         value = expandTextVars(value, resolver, depth, { erc: true });
@@ -4870,11 +4906,11 @@
   }
   function sheetRefSuffix(sheet, parents) {
     const f = field(sheet, REF_SUFFIX_FIELD);
-    return f ? resolveRefSuffix(str3(f[2]), sheet, parents) : "";
+    return f ? resolveRefSuffix(str4(f[2]), sheet, parents) : "";
   }
   function refSuffixText(sheet) {
     const f = field(sheet, REF_SUFFIX_FIELD);
-    return f ? str3(f[2]) : "";
+    return f ? str4(f[2]) : "";
   }
   function composeRefSuffix(sheets) {
     let s = "";
@@ -4929,14 +4965,14 @@
   }
   function instanceOf(node, path) {
     for (const inst of kids3(node, "instances")) for (const pr of kids3(inst, "project")) for (const e of kids3(pr, "path")) {
-      if (str3(e[1]) !== path) continue;
+      if (str4(e[1]) !== path) continue;
       const r = kid3(e, "reference"), u = kid3(e, "unit"), own2 = kid3(node, "unit");
-      return { ref: r ? str3(r[1]) : "", unit: u ? num2(u[1], 1) : own2 ? num2(own2[1], 1) : 1, entry: true };
+      return { ref: r ? str4(r[1]) : "", unit: u ? num2(u[1], 1) : own2 ? num2(own2[1], 1) : 1, entry: true };
     }
-    const p = kids3(node, "property").find((q) => str3(q[1]) === "Reference"), own = kid3(node, "unit");
-    return { ref: p ? str3(p[2]) : "", unit: own ? num2(own[1], 1) : 1, entry: false };
+    const p = kids3(node, "property").find((q) => str4(q[1]) === "Reference"), own = kid3(node, "unit");
+    return { ref: p ? str4(p[2]) : "", unit: own ? num2(own[1], 1) : 1, entry: false };
   }
-  var libIdOf = (node) => str3((kid3(node, "lib_id") || [])[1]);
+  var libIdOf = (node) => str4((kid3(node, "lib_id") || [])[1]);
   var suffixKey = (uuid, path) => uuid + "\0" + path;
   function refSuffixes(paths, mode2, unitCount) {
     const composed = /* @__PURE__ */ new Map();
@@ -6531,6 +6567,14 @@
     additional.push(...pinned);
     const pathsOf = (doc) => sheets.filter((x) => x.doc === doc);
     if (suffixMode) renumberBasesUsedBy(refs, additional, locked, rs, pathsOf, shares);
+    const known = hierarchyRefPrefixes(sheets.map((x) => x.sheets));
+    if (o.refPrefix !== void 0 && cleanRefPrefix(o.refPrefix)) known.push(cleanRefPrefix(o.refPrefix));
+    if (known.length) for (const r of refs) {
+      if (!(r.isNew || !/[0-9]$/.test(r.ref)) || r.power) continue;
+      const want = o.refPrefix !== void 0 ? cleanRefPrefix(o.refPrefix) : sheetRefPrefix(r.sheet ? r.sheet.sheets : null);
+      const libRef = r.libNode ? kids(r.libNode, "property").find((q) => str(q[1]) === "Reference") : null;
+      r.ref = prefixedUnannotated(r.ref, want, known, libRef ? str(libRef[2]).replace(/[0-9?]+$/, "") : void 0);
+    }
     for (const r of refs) splitInto(r);
     annotateList(refs, locked, additional, {
       order: o.order === "y" ? "y" : "x",
