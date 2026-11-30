@@ -39,6 +39,7 @@ import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
 import { openPrinted } from "./printed";
+import { toggleArInspect } from "./ar-inspect";
 import { openDatabaseLibraries, openProjectSecrets, openWebhooks } from "./dblib";
 import { openReliability } from "./reliability";
 import { openReleases, openRequirements } from "./lifecycle";
@@ -144,6 +145,7 @@ export function installPcbDialogs(): void {
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
   action("fanoutBga", "Fanout BGA...", "", openBgaFanout);
   action("printedElectronics", "Printed Electronics...", "", openPrinted);   // crossings of inks on different layers need dielectric (printed.ts)   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
+  action("arInspect", "AR Inspect", "", (ctx) => { void toggleArInspect(ctx); });   // the board over the live camera (ar-inspect.ts)
   action("databaseLibraries", "Database Libraries...", "", openDatabaseLibraries);   // .kicad_dbl parts served by the server (dblib.ts)
   action("projectSecrets", "Project Secrets...", "", openProjectSecrets);
   action("plmWebhooks", "PLM Webhooks...", "", openWebhooks);

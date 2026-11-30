@@ -10,6 +10,9 @@ keywords: [harness, signal harness, bus alias, bus group, harness connector, bun
 
 A signal harness is a named bundle of nets, like Altium's Signal Harness. Junction keeps it as a KiCad **bus alias**, so desktop KiCad opens the same project and sees the same nets.
 
+> [!note]
+> A signal harness is a bundle of nets inside a schematic. For the physical cables and wires between boards, see [Harness design](/docs/design/harness-design).
+
 ## Define a harness
 
 Open **Tools > Signal Harnesses...** in the schematic editor. Pick **New**, give the harness a one-word name and list its members, one per line:

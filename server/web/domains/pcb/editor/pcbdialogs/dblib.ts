@@ -147,7 +147,7 @@ export function openWebhooks(ctx: ToolCtx): void {
   }
   openDialog({ title: "PLM Webhooks", width: 680, okLabel: "Add Webhook", readOnly: !!E.viewOnly,
     build(body) {
-      body.append(h("p", { class: "pd-note" }, "When a release is created or changes state, Junction posts it as JSON (project, release, BOM link, fab outputs) to each webhook. Point one at your PLM (Arena, Windchill, Teamcenter, Propel) or a middleware. With a secret the post carries x-junction-signature: sha256=HMAC of the body."),
+      body.append(h("p", { class: "pd-note" }, "When a release is created or changes state, Junction posts it as JSON (the project, the revision, its state, notes, check results and fabrication link) to each webhook. Point one at your PLM (Arena, Windchill, Teamcenter, Propel) or a middleware. With a secret the post carries x-junction-signature: sha256=HMAC of the body."),
         list, form([["Name:", name.el], ["URL:", url.el], ["Signing secret:", secret.el]]), evRelease.el, evState.el);
       void load();
     },

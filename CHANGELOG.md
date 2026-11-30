@@ -7,6 +7,21 @@ version it is based on.
 ## Unreleased
 
 ### Online
+- Signal harnesses: named bundles of nets on KiCad bus aliases, nesting, a
+  Harness Connector that breaks a harness out on any sheet (Tools > Signal
+  Harnesses..., Place > Harness Connector).
+- Database libraries in the browser: the server connects to the parts database
+  a project's .kicad_dbl names (PostgreSQL, MySQL/MariaDB, SQL Server, SQLite,
+  ODBC on servers built with it) and its parts show in Add Symbol and Add
+  Footprint. Passwords live in encrypted Project Secrets. MCP tool
+  database_libraries.
+- PLM webhooks: each release and release state change is posted to the
+  project's webhooks, signed with HMAC-SHA256 (File > PLM Webhooks...; MCP
+  releases webhook actions).
+- AR Inspect: the board drawn over the live camera, with part and net search,
+  flip and freeze (Inspect > AR Inspect).
+- Printed electronics crossover check with dielectric patches, and Simulink
+  (.m) export from the simulator.
 - Plugin dialogs in the web editor draw their main button (Run, OK, and the
   like) in the editor's own primary style in both light and dark themes. In
   the dark theme it was a light grey block with white text, so the label was
