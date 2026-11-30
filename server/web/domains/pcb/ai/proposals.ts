@@ -8,6 +8,7 @@
 // new items are serialised without being added.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { moveDrawOrder, pruneRanks, ranksFromProject, type DrawOrderMove } from "../canvas/draw-order";
 import { globalizeLabels } from "./labels";
 import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
 import { ED, K, ToolError, centreOn, fieldsOf, findByRef, openEntry, partModels, schNets } from "./design";
@@ -908,6 +909,23 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "modify", text: pat ? `Draw net ${name}'s tracks ${pat === "stripes" ? "striped" : pat === "dashes" ? "dashed" : "dotted"}` : `Draw net ${name}'s tracks solid`, ids: [] });
           break;
         }
+        case "draw_order": {
+          // Edit > Draw Order (ours, editor/draw-order.ts): stacking within a layer, kept in the project file
+          // (board.junction_draw_order) so everyone sees the same order
+          pcbOnly(e.op); const how = String(e.move || "");
+          if (!["front", "back", "forward", "backward"].includes(how)) throw new ToolError("move is front, back, forward or backward");
+          const ids: string[] = (Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String);
+          if (!ids.length) throw new ToolError("give ids of the board items to restack (get_items lists them)");
+          for (const id of ids) { const it = doc.items.get(id); if (!it) throw new ToolError(`no item ${id}`); if (it.kind === "footprint") throw new ToolError(`${nameOf(it)} is a footprint: draw order is for shapes, text, images, tracks and zones`); }
+          const r = rules = rules || {}; const list: { path: string[]; value: any }[] = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+          const path = ["board", "junction_draw_order"]; const prev = list.filter((x) => x.path.join("/") === path.join("/")).pop();
+          let cur: Record<string, number> = {}; if (prev) cur = Object.assign({}, prev.value); else { try { cur = ranksFromProject(JSON.parse(String(ed.proSettings || "{}"))); } catch { /* no project file */ } }
+          const next = pruneRanks(moveDrawOrder(doc.items.values(), cur, ids, how as DrawOrderMove), (id) => doc.items.has(id));
+          if (JSON.stringify(next) === JSON.stringify(cur)) throw new ToolError(how === "front" || how === "forward" ? "those items are in front already" : "those items are at the back already");
+          list.push({ path, value: next }); r.pro_edits = JSON.stringify(list);
+          lines.push({ kind: "modify", text: `${how === "front" ? "Bring to front" : how === "back" ? "Send to back" : how === "forward" ? "Bring forward" : "Send backward"}: ${ids.length} item${ids.length === 1 ? "" : "s"}`, ids });
+          break;
+        }
         case "set_net": {
           // Route > Assign Net by Clicking (tools/pcb-tools/assign-net.ts): tracks, vias, zones and copper shapes onto a net
           pcbOnly(e.op); const AN = PCB().assignNet; const name = e.net === undefined || e.net === null ? "" : String(e.net);
@@ -919,6 +937,32 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!ch.length) { if (e.if_needed === true) break; throw new ToolError(`those items are on ${name || "no net"} already`); }
           for (const c of ch) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
           lines.push({ kind: "modify", text: `Put ${ch.length} item${ch.length === 1 ? "" : "s"} on ${name ? `net ${name}` : "no net"}`, ids: ch.map((c: any) => c.id) });
+          break;
+        }
+        case "keepout": {
+          // ours: shapes as keep-outs (tools/pcb-tools/keepout-shapes.ts, canvas/keepout-layer.ts): existing shapes moved to
+          // the keep-out layer, or a new rectangle / circle / polygon / line drawn on it; the layer is made when missing
+          pcbOnly(e.op); const KS = PCB().keepoutShapes; const k = K(); const target = e.target === undefined || e.target === null ? "all" : String(e.target);
+          const ids: string[] = (Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String);
+          if (ids.length) {
+            for (const id of ids) { const it = doc.items.get(id); if (!it) throw new ToolError(`no item ${id}`); if (touched.has(id)) throw new ToolError(`${nameOf(it)} is already changed in this call`); }
+            const r = KS.useAsKeepoutChanges(doc, ids, target); if (r.error) throw new ToolError(r.error);
+            for (const c of r.changes) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
+            lines.push({ kind: "modify", text: `${r.moved} shape${r.moved === 1 ? "" : "s"} to the keep-out layer ${r.layer}${r.created ? " (new)" : ""}`, ids });
+            break;
+          }
+          const got = KS.keepoutLayerChange(doc, target); if (got.error) throw new ToolError(got.error);
+          const w = e.width === undefined ? 0.1 : num(e.width, "width"); const r4k = (v: number) => Math.round(v * 1e4) / 1e4; const L = JSON.stringify(got.layer);
+          const stroke = `(stroke (width ${r4k(w)}) (type solid))`; let sx = "";
+          const P2 = (p: any, what: string): number[] => { if (!Array.isArray(p) || p.length < 2) throw new ToolError(`${what} points are [x, y] pairs in mm`); return [num(p[0], what), num(p[1], what)]; };
+          if (Array.isArray(e.rect)) { const [x0, y0, x1, y1] = e.rect.map((v: unknown) => num(v, "rect")); sx = `(gr_rect (start ${r4k(x0)} ${r4k(y0)}) (end ${r4k(x1)} ${r4k(y1)}) ${stroke} (fill no) (layer ${L}))`; }
+          else if (e.circle && typeof e.circle === "object") { const x = num(e.circle.x, "circle.x"), y = num(e.circle.y, "circle.y"), r = num(e.circle.r, "circle.r"); if (!(r > 0)) throw new ToolError("circle.r is the radius in mm"); sx = `(gr_circle (center ${r4k(x)} ${r4k(y)}) (end ${r4k(x + r)} ${r4k(y)}) ${stroke} (fill no) (layer ${L}))`; }
+          else if (Array.isArray(e.polygon)) { const pts = e.polygon.map((p: any) => P2(p, "polygon")); if (pts.length < 3) throw new ToolError("a polygon needs three points or more"); sx = `(gr_poly (pts ${pts.map((p: number[]) => `(xy ${r4k(p[0])} ${r4k(p[1])})`).join(" ")}) ${stroke} (fill no) (layer ${L}))`; }
+          else if (Array.isArray(e.line)) { const pts = e.line.map((p: any) => P2(p, "line")); if (pts.length < 2) throw new ToolError("a line needs two points or more"); for (let i = 1; i < pts.length; i++) { const c = added(doc, k.parse(`(gr_line (start ${r4k(pts[i - 1][0])} ${r4k(pts[i - 1][1])}) (end ${r4k(pts[i][0])} ${r4k(pts[i][1])}) ${stroke} (layer ${L}))`)); changes.push(c); } }
+          else throw new ToolError("give ids of shapes to use as keep-outs, or a new one: rect [x0, y0, x1, y1], circle {x, y, r}, polygon [[x, y], ...] or line [[x, y], ...]");
+          if (got.change) changes.unshift(got.change);
+          if (sx) changes.push(added(doc, k.parse(sx)));
+          lines.push({ kind: "add", text: `Keep-out ${e.rect ? "rectangle" : e.circle ? "circle" : e.polygon ? "polygon" : "barrier line"} on ${got.layer}${got.change ? " (new keep-out layer)" : ""}, keeping copper out on ${target === "all" ? "every copper layer" : target}`, ids: [] });
           break;
         }
         case "align_to_grid": {

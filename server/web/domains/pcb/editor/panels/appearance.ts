@@ -5,6 +5,7 @@
 // colours (with their opacity) in the user's colour theme and the rest in the project's local settings
 // (.kicad_prl) — and reaches the canvas through E.renderOpts (web/domains/pcb/canvas/render.ts) and the pcb tool module's
 // ratsnest state.  Nothing here is written into the board file.
+import { ranksFromProject } from "../../canvas/draw-order";
 import type { AppearanceState, InactiveMode, LayerInfo, LayerMenuCmd, NetClassRow, NetCmd, NetColorMode, NetRow, ObjectRow, PanelAction, RatsnestMode } from "../../panels-api";
 import { parseColor, rgba } from "../../canvas/colors";
 import { confirmBox } from "../../dialogs/dom";
@@ -277,7 +278,7 @@ function netPcbColor(name: string): string | null {
   return m && typeof m === "object" ? projColor(m[name]) : null;
 }
 /** Write project-file edits and make the editor use the new file; false when it could not be saved. */
-async function saveProjectEdits(edits: ProjectEdit[]): Promise<boolean> {
+export async function saveProjectEdits(edits: ProjectEdit[]): Promise<boolean> {
   const text = (E.proSettings as string | null) || null; if (!text || !canWriteProject()) return false;
   let res: { text: string; changed: ProjectEdit[] };
   try { res = editProject(text, edits); } catch (e) { return false; }
@@ -480,6 +481,9 @@ export function applyAppearance(): void {
     for (const it of doc.items.values()) { if (it.kind !== "segment" && it.kind !== "arc") continue; const p = pats[h.netNameOf(doc, it.node)]; if (p === "stripes" || p === "dashes" || p === "dots") patterns.set(it.id, p); }
   }
   ro.netPatterns = patterns && patterns.size ? patterns : undefined;
+  // ours: draw order within a layer (canvas/draw-order.ts), kept in the project file
+  let ranks: Record<string, number> = {}; try { ranks = ranksFromProject(E.proSettings ? JSON.parse(E.proSettings as string) : null); } catch (e) { ranks = {}; }
+  ro.drawOrder = Object.keys(ranks).length ? new Map(Object.entries(ranks)) : undefined;
   const s = pcbState();
   if (s) {
     // the ratsnest hides nets one by one (hideNetInRatsnest); a class eye only writes its nets into that set (showNetclass)

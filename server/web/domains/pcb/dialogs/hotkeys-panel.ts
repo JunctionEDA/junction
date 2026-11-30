@@ -10,11 +10,14 @@ import { keyName, keyNameExists, numpadKey, parseKeyName } from "../../../shared
 import { allHotkeyActions, normKey, saveUserHotkeys, type UserHotkeys } from "../menuspec";
 import { h, popupMenu } from "./dom";
 import { messageBox } from "../editor/pcbdialogs/ui";
+import { PRESETS, currentKeymap, joinChains, normChain, presetById, saveKeymapChoice, splitChains, type KeymapId } from "../keymaps";
 
 export interface HotkeyEntry {
   /** the table name ("SCH_ACTIONS::placeSymbol"); "" for the read-only commands and gestures */
   name: string; section: string; label: string; tip: string;
   key: string; alt: string;
+  /** Junction's chained hotkeys ("P,T|P,R", keymaps.ts) and those in use when the dialog opened */
+  chain: string; origChain: string;
   /** the hotkeys in use when the dialog opened (Undo Changes) and KiCad's defaults (Restore Defaults) */
   origKey: string; origAlt: string; defKey: string; defAlt: string;
   /** the action's TOOL_ACTION name ("eeschema.InteractiveDrawing.placeSymbol"), as a user.hotkeys file names it */
@@ -29,7 +32,7 @@ const APP_OF_CLASS: Record<string, string> = { ACTIONS: "common", SCH_ACTIONS: "
 /** HOTKEY_STORE::GetSectionName. */
 export function sectionName(toolName: string): string { const app = toolName.split(".")[0]; return APP_SECTIONS[app] || app; }
 
-const pseudo = (label: string, key: string, alt = ""): HotkeyEntry => ({ name: "", section: "", label, tip: "", key, alt, origKey: key, origAlt: alt, defKey: key, defAlt: alt, toolName: "" });
+const pseudo = (label: string, key: string, alt = ""): HotkeyEntry => ({ name: "", section: "", label, tip: "", key, alt, chain: "", origChain: "", origKey: key, origAlt: alt, defKey: key, defAlt: alt, toolName: "" });
 /** g_standardPlatformCommands (Close is not one on Windows) and g_gesturePseudoActions. */
 const isWindows = (): boolean => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent || "");
 export const PLATFORM_COMMANDS = (): HotkeyEntry[] => [...(isWindows() ? [] : [pseudo("Close", "Ctrl+W")]), pseudo("Quit", "Ctrl+Q")];
@@ -49,7 +52,7 @@ export function hotkeySections(): HotkeySection[] {
     // EDA_BASE_FRAME::ShowPreferences collects the common, schematic, board, Gerber and drawing sheet kifaces'
     // actions only: CvPcb's (cvpcb.*) keep their hotkeys but are not listed
     if (toolName.startsWith("cvpcb.")) continue;
-    entries.push({ name, section: sectionName(toolName), label: a.label, tip: a.tip || "", key: a.key || "", alt: a.alt || "", origKey: a.key || "", origAlt: a.alt || "", defKey: a.defKey || "", defAlt: a.defAlt || "", toolName, ctx: !!a.ctx });
+    entries.push({ name, section: sectionName(toolName), label: a.label, tip: a.tip || "", key: a.key || "", alt: a.alt || "", chain: a.chain || "", origChain: a.chain || "", origKey: a.key || "", origAlt: a.alt || "", defKey: a.defKey || "", defAlt: a.defAlt || "", toolName, ctx: !!a.ctx });
   }
   entries.sort((x, y) => (x.toolName < y.toolName ? -1 : x.toolName > y.toolName ? 1 : 0));
   const out: HotkeySection[] = [];
@@ -64,14 +67,39 @@ export function hotkeySections(): HotkeySection[] {
 }
 
 /** The command column: the label without its ellipsis, " *" while the hotkey differs from the one in use (updateFromClientData). */
-export function commandText(e: HotkeyEntry): string { return e.label.replace(/\.\.\.|…/g, "") + (e.key !== e.origKey ? " *" : ""); }
+export function commandText(e: HotkeyEntry): string { return e.label.replace(/\.\.\.|…/g, "") + (e.key !== e.origKey || e.chain !== e.origChain ? " *" : ""); }
 /** HOTKEY_FILTER::FilterMatches: the command's name or the hotkey's name contains the filter (any case, not trimmed). */
 export function filterMatches(e: HotkeyEntry, filter: string): boolean {
   const f = filter.toUpperCase(); if (!f) return true;
-  return e.label.toUpperCase().includes(f) || hotkeyText(e.key).toUpperCase().includes(f);
+  return e.label.toUpperCase().includes(f) || hotkeyText(e.key).toUpperCase().includes(f) || chainText(e.chain).toUpperCase().includes(f);
 }
 /** KeyNameFromKeyCode in this platform's names: Ctrl, Alt, Shift, then KiCad's key name ("Return", "Back"); "Ctrl+" is a modifier on its own. */
 export function hotkeyText(key: string): string { return key ? keyName(key) : ""; }
+/** The chain column: "P, T  ·  P, R". */
+export function chainText(chain: string): string { return splitChains(chain).map((c) => c.split(",").join(", ")).join("  ·  "); }
+/**
+ * Another action of the same section (or Common) with the same chain, or a chain that is a prefix of this one or
+ * has it as a prefix (P,T and P,T,R cannot both work: P,T runs at once).
+ */
+export function chainConflict(sections: HotkeySection[], entry: HotkeyEntry, chain: string): HotkeyEntry | null {
+  for (const s of sections) {
+    if (!(s.name === entry.section || s.name === "Common" || entry.section === "Common")) continue;
+    for (const e of s.rows) {
+      if (e === entry) continue;
+      for (const c of splitChains(e.chain)) if (c === chain || c.startsWith(chain + ",") || chain.startsWith(c + ",")) return e;
+    }
+  }
+  return null;
+}
+/** Lay a keymap preset over KiCad's defaults: every row back to its default, then the preset's keys and chains. */
+export function applyPreset(sections: HotkeySection[], id: KeymapId): void {
+  const p = presetById(id); if (!p) return;
+  for (const s of sections) for (const e of s.rows) {
+    if (!e.name) continue;
+    const k = p.keys[e.name], c = p.chains[e.name];
+    e.key = k ? k[0] : e.defKey; e.alt = k ? k[1] : e.defAlt; e.chain = c ? joinChains(c) : "";
+  }
+}
 /** WIDGET_HOTKEY_LIST's reserved keys. */
 export const RESERVED = ["Ctrl+Tab", "Ctrl+Shift+Tab"];
 /** TOOL_ACTION::GetToolName: "pcbnew.InteractiveRouter.routeSingleTrack" → "pcbnew.InteractiveRouter" (a one-dot name is its own tool). */
@@ -110,13 +138,13 @@ export function parseHotkeyFile(text: string): Map<string, [string, string]> {
 /** The user's hotkeys the panel stands for, by table name. */
 export function userHotkeysOf(sections: HotkeySection[]): UserHotkeys {
   const out: UserHotkeys = {};
-  for (const s of sections) for (const e of s.rows) if (e.name) out[e.name] = [e.key, e.alt];
+  for (const s of sections) for (const e of s.rows) if (e.name) out[e.name] = e.chain ? [e.key, e.alt, e.chain] : [e.key, e.alt];
   return out;
 }
 
 /** The text of a hotkey list column (updateFromClientData). */
 export function columnText(e: HotkeyEntry, col: number): string {
-  return col === 0 ? commandText(e) : col === 1 ? hotkeyText(e.key) : col === 2 ? hotkeyText(e.alt) : e.tip.replace(/[\r\n]/g, " ");
+  return col === 0 ? commandText(e) : col === 1 ? hotkeyText(e.key) : col === 2 ? hotkeyText(e.alt) : col === 3 ? chainText(e.chain) : e.tip.replace(/[\r\n]/g, " ");
 }
 /** wxTreeListCtrl's sort of a sortable column: each section's rows by the column's text (wxString::Cmp), stable. */
 export function sortRows(rows: HotkeyEntry[], col: number, asc: boolean): HotkeyEntry[] {
@@ -172,11 +200,46 @@ export function promptForKey(command: string, current: string): Promise<string |
   });
 }
 
-const COLS = ["Command (double-click to edit)", "Hotkey", "Alternate", "Description"];
+/**
+ * The chain prompt: plain keys pressed one after another build the chain ("P, T"), Backspace takes the last off,
+ * Enter keeps it, Esc cancels.  Resolves the chain ("P,T"), "" for Clear, null for cancel.
+ */
+export function promptForChain(command: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const keys: string[] = [];
+    const shown = h("b", { "data-k": "hk-chain-keys", style: "min-width:80px;display:inline-block" }, "");
+    const panel = h("div", { tabindex: 0, "data-k": "hk-chain-capture", style: "outline:none;padding:5px" },
+      h("div", { style: "display:grid;grid-template-columns:max-content auto;gap:10px 10px;align-items:center" }, h("span", null, "Command:"), h("b", null, command), h("span", null, "Chain:"), shown));
+    const ok = h("button", { class: "btn primary", type: "button", "data-k": "hk-chain-ok" }, "OK");
+    const clear = h("button", { class: "btn", type: "button", "data-k": "hk-chain-clear" }, "Clear");
+    const body = h("div", { class: "kd-body", style: "text-align:center" }, h("p", { style: "margin:10px" }, "Press keys one after another (for example P then T), then Enter. Backspace removes the last key, Esc cancels."),
+      h("hr", { style: "border:none;border-top:1px solid var(--line);margin:2px" }), panel, h("div", { style: "margin:5px;display:flex;gap:6px;justify-content:center" }, clear, ok));
+    const dlg = h("div", { class: "kd-dialog", role: "dialog", "aria-label": "Set Chained Hotkey", style: "width:auto;min-width:340px" }, h("div", { class: "kd-title" }, h("span", null, "Set Chained Hotkey")), body);
+    const ov = h("div", { class: "kd-overlay kd-prompt", style: "z-index:10040", "data-k": "hk-chain-prompt" }, dlg);
+    const done = (v: string | null): void => { ov.remove(); resolve(v); };
+    const draw = (): void => { shown.textContent = keys.join(", "); };
+    clear.addEventListener("click", () => done(""));
+    ok.addEventListener("click", () => done(keys.length ? keys.join(",") : null));
+    ov.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if ((ev.target === clear || ev.target === ok) && (ev.key === " ")) return;
+      ev.preventDefault();
+      if (ev.key === "Escape") { done(null); return; }
+      if (ev.key === "Enter") { done(keys.length ? keys.join(",") : null); return; }
+      if (ev.key === "Backspace") { keys.pop(); draw(); return; }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const k = keyOfEvent(ev); if (!k || k.includes("+") && k.length > 1) return;
+      if (keys.length < 4) { keys.push(k); draw(); }
+    });
+    document.body.append(ov); panel.focus();
+  });
+}
+
+const COLS = ["Command (double-click to edit)", "Hotkey", "Alternate", "Chain", "Description"];
 /** The panel inside a Preferences page; apply() on OK. */
 export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): void; resetToDefaults(): void; staged(): UserHotkeys } {
   const sections = hotkeySections();
-  if (staged) for (const s of sections) for (const e of s.rows) { const v = e.name ? staged[e.name] : undefined; if (v) { e.key = v[0]; e.alt = v[1]; } }
+  if (staged) for (const s of sections) for (const e of s.rows) { const v = e.name ? staged[e.name] : undefined; if (v) { e.key = v[0]; e.alt = v[1]; e.chain = v[2] || ""; } }
   const filter = h("input", { type: "search", id: "kd-pref-hotkey-filter", placeholder: "Type filter text", style: "width:100%;margin:5px 5px 0 0" }) as HTMLInputElement;
   const tb = h("tbody", { id: "kd-pref-hotkeys" });
   const collapsed = new Set<string>();
@@ -199,7 +262,7 @@ export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): 
     grip.addEventListener("click", (ev) => ev.stopPropagation());
     ths.push(cell); return cell;
   };
-  const table = h("table", { class: "kd-grid kd-hotkeys", style: "width:100%" }, h("thead", null, h("tr", null, th(COLS[0], 0), th(COLS[1], 1, 120), th(COLS[2], 2, 120), th(COLS[3], 3))), tb);
+  const table = h("table", { class: "kd-grid kd-hotkeys", style: "width:100%" }, h("thead", null, h("tr", null, th(COLS[0], 0), th(COLS[1], 1, 120), th(COLS[2], 2, 120), th(COLS[3], 3, 90), th(COLS[4], 4))), tb);
   const draw = (): void => {
     const rows: HTMLElement[] = [];
     for (const c of ths) { const i = Number(c.dataset.col), mark = c.querySelector(".hk-sort") as HTMLElement; mark.textContent = i === sortCol ? (sortAsc ? " \u25B2" : " \u25BC") : ""; }
@@ -207,14 +270,14 @@ export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): 
       const shown = sortRows(s.rows.filter((e) => filterMatches(e, filter.value)), sortCol, sortAsc);
       const open = !collapsed.has(s.name);
       const tw = h("span", { class: open ? "kd-twist" : "kd-twist shut", "aria-hidden": "true" });
-      const head = h("tr", { class: "hk-sec", "data-section": s.name }, h("td", { colspan: 4, style: "font-weight:600;background:var(--panel-2);cursor:default" }, tw, s.name));
+      const head = h("tr", { class: "hk-sec", "data-section": s.name }, h("td", { colspan: 5, style: "font-weight:600;background:var(--panel-2);cursor:default" }, tw, s.name));
       head.addEventListener("click", () => { if (open) collapsed.add(s.name); else collapsed.delete(s.name); draw(); });
       rows.push(head);
       if (!open) continue;
       for (const e of shown) {
         const tr = h("tr", { "data-hk": e.name || e.label, class: e === selected ? "sel" : "" },
           h("td", { class: "ro", style: "padding-left:22px;white-space:nowrap" }, commandText(e)), h("td", { class: "ro", style: "white-space:nowrap" }, hotkeyText(e.key)),
-          h("td", { class: "ro", style: "white-space:nowrap" }, hotkeyText(e.alt)), h("td", { class: "ro", style: "color:var(--ink-2);white-space:nowrap" }, e.tip.replace(/[\r\n]/g, " ")));
+          h("td", { class: "ro", style: "white-space:nowrap" }, hotkeyText(e.alt)), h("td", { class: "ro", "data-k": "hk-chain", style: "white-space:nowrap" }, chainText(e.chain)), h("td", { class: "ro", style: "color:var(--ink-2);white-space:nowrap" }, e.tip.replace(/[\r\n]/g, " ")));
         tr.addEventListener("click", () => { selected = e; for (const r of Array.from(tb.querySelectorAll("tr.sel"))) r.classList.remove("sel"); tr.classList.add("sel"); });
         tr.addEventListener("dblclick", () => { void edit(e, false); });
         tr.addEventListener("contextmenu", (ev) => {
@@ -222,9 +285,10 @@ export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): 
           ev.preventDefault(); selected = e; tr.classList.add("sel");
           popupMenu(ev.clientX, ev.clientY, [
             { label: "Edit...", run: () => void edit(e, false) }, { label: "Edit Alternate...", run: () => void edit(e, true) },
-            { label: "Undo Changes", run: () => void resetItem(e, e.origKey, e.origAlt) },
+            ...(e.name ? [{ label: "Add Chained Hotkey...", run: () => void editChain(e) }, { label: "Clear Chained Hotkeys", run: () => { e.chain = ""; draw(); } }] : []),
+            { label: "Undo Changes", run: () => { e.chain = e.origChain; void resetItem(e, e.origKey, e.origAlt); } },
             { label: "Clear Assigned Hotkey", run: () => { e.key = ""; draw(); } }, { label: "Clear Assigned Alternate", run: () => { e.alt = ""; draw(); } },
-            { label: "Restore Defaults", run: () => void resetItem(e, e.defKey, e.defAlt) }]);
+            { label: "Restore Defaults", run: () => { e.chain = ""; void resetItem(e, e.defKey, e.defAlt); } }]);
         });
         rows.push(tr);
       }
@@ -252,6 +316,19 @@ export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): 
     if (RESERVED.some((r) => normKey(r) === normKey(key))) { messageBox("Error", `'${hotkeyText(key)}' is a reserved hotkey in KiCad and cannot be assigned.`); return; }
     await changeHotkey(e, key, alternate);
   };
+  /** Add a chain to a row: a chain another row already has (or one that starts the other) asks first and moves it. */
+  const editChain = async (e: HotkeyEntry): Promise<void> => {
+    const got = await promptForChain(commandText(e));
+    if (got === null) return;
+    if (got === "") { e.chain = ""; draw(); return; }
+    const c = normChain(got); if (!c) return;
+    if (splitChains(e.chain).includes(c)) return;
+    const add = (): void => { e.chain = joinChains([...splitChains(e.chain), c]); draw(); };
+    const other = chainConflict(sections, e, c);
+    if (!other) { add(); return; }
+    messageBox("Hotkey conflict", `'${c.split(",").join(", ")}' clashes with the chain of '${other.label}' in section '${other.section}'.  Take it off '${other.label}'?`,
+      [{ label: "Yes", fn: () => { other.chain = joinChains(splitChains(other.chain).filter((x) => !(x === c || x.startsWith(c + ",") || c.startsWith(x + ",")))); add(); } }, { label: "No", fn: () => draw() }], 1);
+  };
   const fileInput = h("input", { type: "file", accept: ".hotkeys", style: "display:none" }) as HTMLInputElement;
   fileInput.addEventListener("change", () => {
     const f = fileInput.files && fileInput.files[0]; fileInput.value = ""; if (!f) return;
@@ -271,15 +348,20 @@ export function hotkeysPanel(pg: HTMLElement, staged?: UserHotkeys): { apply(): 
   filter.addEventListener("input", () => { collapsed.clear(); draw(); });
   const undoAll = h("button", { class: "btn", type: "button", id: "kd-pref-hk-undo", title: "Undo all changes made so far in this dialog" }, "Undo All Changes");
   const imp = h("button", { class: "btn", type: "button", id: "kd-pref-hk-import", title: "Import hotkey definitions from an external file, replacing the current values" }, "Import Hotkeys...");
-  undoAll.addEventListener("click", () => { for (const s of sections) for (const e of s.rows) { e.key = e.origKey; e.alt = e.origAlt; } draw(); });
+  undoAll.addEventListener("click", () => { for (const s of sections) for (const e of s.rows) { e.key = e.origKey; e.alt = e.origAlt; e.chain = e.origChain; } draw(); });
+  // Junction: the keymap presets (keymaps.ts), laid over KiCad's defaults when picked
+  let keymap: KeymapId = currentKeymap();
+  const presetSel = h("k-select", { id: "kd-pref-keymap", "data-k": "hk-keymap", style: "margin-left:6px" }, ...PRESETS.map((p) => h("option", { value: p.id, title: p.summary }, p.label))) as HTMLSelectElement;
+  presetSel.value = keymap;
+  presetSel.addEventListener("change", () => { keymap = presetSel.value as KeymapId; applyPreset(sections, keymap); collapsed.clear(); draw(); });
   imp.addEventListener("click", () => fileInput.click());
   pg.style.display = "flex"; pg.style.flexDirection = "column";
-  pg.append(filter, h("div", { class: "kd-grid-wrap", style: "flex:1;min-height:300px;height:380px;margin-top:5px;overflow:auto" }, table),
+  pg.append(h("label", { style: "display:flex;align-items:center;margin:2px 0 4px", title: "Lay another tool's hotkeys over KiCad's: its single keys and its chained hotkeys (P then T)" }, "Keymap:", presetSel), filter, h("div", { class: "kd-grid-wrap", style: "flex:1;min-height:300px;height:380px;margin-top:5px;overflow:auto" }, table),
     h("div", { style: "display:flex;gap:6px;margin-top:8px" }, undoAll, imp), fileInput);
   draw();
   return {
-    apply(): void { saveUserHotkeys(userHotkeysOf(sections)); },
-    resetToDefaults(): void { for (const s of sections) for (const e of s.rows) { e.key = e.defKey; e.alt = e.defAlt; } draw(); },
+    apply(): void { saveUserHotkeys(userHotkeysOf(sections)); saveKeymapChoice(keymap); },
+    resetToDefaults(): void { for (const s of sections) for (const e of s.rows) { e.key = e.defKey; e.alt = e.defAlt; e.chain = ""; } keymap = "kicad"; presetSel.value = "kicad"; draw(); },
     staged: () => userHotkeysOf(sections),
   };
 }

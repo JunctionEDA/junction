@@ -1,6 +1,7 @@
 // Autorouter — the run: what to connect, in which order, with rip-up and retry, and the tracks and vias that
 // come out.  Pure: reads a parsed board and the design rules, returns item nodes; nothing is written to the board
 // here (the caller commits them as ordinary edits).
+import { keepoutShapes } from "../canvas/keepout-layer";
 import { bboxOf, buildClass, domainGap, DX, DY, fillPoly, Grid, growFor, growVia, Obstacle, pickGrid, pointGap, Pt, RuleClass, Shape, stamp, stampClass, viaFits } from "./grid";
 import { minCut } from "./ripcut";
 import { costOf, dirOf, Features, featuresOf, Node, probe, ProbeResult, Terminal, Win, work } from "./probe";
@@ -408,6 +409,13 @@ export class Router {
         if (no("tracks")) for (const l of layers) { const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
         if (no("vias")) for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
       } else if (layers.length) { const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness"); zones.push({ net: nl.table.key(P.netOf(n)), layers, polys, clr: cc ? K.num(cc[1], 0) : 0, minW: mt ? K.num(mt[1], 0.25) : 0.25 }); }
+    }
+    // ours: shapes on a keep-out layer (canvas/keepout-layer.ts) keep tracks, vias and pours out like such a rule area
+    for (const k of keepoutShapes({ items: doc.items, layers: doc.layers, copper } as never)) {
+      const polys = [k.pts]; const t = cellsIn(polys); const m0 = G.noPour || (G.noPour = new Uint8Array(W * H)); for (let i = 0; i < t.length; i++) if (t[i]) m0[i] = 1;
+      const tt = band(polys, t, maxTrack / 2), tv = band(polys, t, maxVia / 2);
+      for (const nm of k.layers) { const l = copper.indexOf(nm); if (l < 0) continue; const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
+      for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
     }
     for (const ko of this.opts.keepouts || []) {
       const b = this.cellBox(ko.box); if (!b) continue; const ls = ko.layers && ko.layers.length ? ko.layers.map((nm) => copper.indexOf(nm)).filter((i) => i >= 0) : all;

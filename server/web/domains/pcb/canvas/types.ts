@@ -321,6 +321,8 @@ export interface RenderOpts {
   ids?: Set<string> | string[] | null; skip?: Set<string> | null;
   /** ours: a track pattern ("stripes", "dashes", "dots") by item id, drawn over the track (Appearance > Nets) */
   netPatterns?: Map<string, string> | null;
+  /** ours: draw order within a layer, item id → rank (canvas/draw-order.ts) */
+  drawOrder?: Map<string, number> | null;
   netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean;
   ratsnest?: RatsLine[] | null; ratsnestNets?: Set<number> | null; markers?: Marker[] | null;
   /** board: the editor's live ratsnest (RATSNEST_VIEW_ITEM), its lines by colour, drawn in the LAYER_RATSNEST slot; `thickness` in pixels */

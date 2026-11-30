@@ -854,7 +854,8 @@ fn guide(topic: &str) -> Result<String, String> {
         "layout" => "## Laying out a board by the physics",
         "review" => "## Reviewing a design",
         "python" => "## Scripting with Python",
-        other => return Err(format!("There is no topic \"{other}\". Topics: all, quick, python, schematic, board, routing, layout, review.")),
+        "shortcuts" => "## Keyboard shortcuts and keymaps",
+        other => return Err(format!("There is no topic \"{other}\". Topics: all, quick, python, schematic, board, routing, layout, review, shortcuts.")),
     };
     // Every topic comes with the opening section: how changes work here applies to all of them.
     let section = |h: &str| -> &str {
@@ -1333,6 +1334,8 @@ mod tests {
         assert!(layout.contains("board.plan(") && layout.contains("board.stackup(") && !layout.contains("## Routing a board"));
         let quick = guide("quick").unwrap();
         assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.len() < 4000, "{}", quick.len());
+        let keys = guide("shortcuts").unwrap();
+        assert!(keys.contains("P T Route Single Track") && keys.contains("P W Draw Wires") && !keys.contains("## Reviewing a design"));
         assert!(guide("nope").is_err());
     }
 

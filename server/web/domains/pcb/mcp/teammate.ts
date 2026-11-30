@@ -152,6 +152,8 @@ export async function highlight(sess: DocSession, doc: any, a: any): Promise<unk
 function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
   const u = p.user || {}, st = p.state || {}; const IU = sess.IU; const mm = (v: number) => r3(v / IU);
   const out: any = { name: u.name || u.login || "someone", login: u.login || undefined, with: u.client === "web" ? "browser" : u.client === "mcp" ? "assistant" : "desktop" };
+  // ours: the sheets and boards they have open as tabs (open-tabs.ts), in their order: "sheet:Power", "board:main"
+  if (Array.isArray(st.tabs) && st.tabs.length) out.open_tabs = st.tabs.filter((t: unknown) => typeof t === "string").slice(0, 24);
   if (typeof st.sheetFile === "string" && st.sheetFile && st.sheetFile !== sess.entry.path) { out.on = st.sheetFile; return out; }
   if (Array.isArray(st.cursor) && st.cursor.length >= 2) out.cursor = [mm(st.cursor[0]), mm(st.cursor[1])];
   if (Array.isArray(st.viewport) && st.viewport.length >= 4) out.looking_at = [mm(st.viewport[0]), mm(st.viewport[1]), mm(st.viewport[0] + st.viewport[2]), mm(st.viewport[1] + st.viewport[3])];

@@ -21,6 +21,7 @@ import { PlotLog, footprintGeoms, geomPrims, padPrims, textKnockout } from "./pl
 import { arcBandOutside, fracture, fractureKiCad, primPolys, primPolysOutside, roundRectOutside, stadium, stadiumOutside } from "./poly";
 import { connectNearbyPolys } from "./nearby";
 import { courtyardLoops } from "./pnp";
+import { keepoutShapes } from "../canvas/keepout-layer";
 import { type Prim, type Pt, arcPoints, circlePoints, circlePointsOutside, rot } from "./prims";
 
 /** pcbnew's internal unit: 1 nm. */
@@ -200,6 +201,12 @@ export interface ZoneModel {
 
 const CONNECT: Record<string, string> = { yes: "FULL", no: "NONE", thru_hole_only: "THT_THERMAL" };
 
+/** A keep-out shape as the rule area it acts as: no fills, nothing else. */
+function keepoutZone(id: string, pts: Pt[], layers: string[]): ZoneModel {
+  const outline = booleanOpD(ClipType.Union, [toPath(pts)], null, FillRule.NonZero, PREC);
+  return { id, node: ["keepout_shape"] as unknown as Node, uuid: id, net: "", layers, priority: 0, contours: [pts], outline, bbox: bboxOf(outline), ruleArea: true, noFills: true, teardrop: false,
+    connect: "NONE", clearance: 0, minThickness: 0, thermalGap: 0, spokeWidth: 0, smoothing: "", radius: 0, islandMode: 0, islandAreaMin: 0, hatch: null, thieving: null, stored: new Map() };
+}
 export function readZone(item: KItem, copper: string[]): ZoneModel | null {
   const n = item.node as Node;
   const single = K(n, "layer"), multi = K(n, "layers");
@@ -338,6 +345,8 @@ export class ZoneFiller {
     this.maxError = rules.maxError || MAX_ERROR;
     this.zones = [];
     for (const it of m.doc.items.values()) if (it.kind === "zone") { const z = readZone(it, m.copper); if (z && z.contours.length) this.zones.push(z); }
+    // ours: shapes on a keep-out layer keep copper pours out like a rule area (canvas/keepout-layer.ts)
+    for (const k of keepoutShapes({ items: m.doc.items as never, layers: (m.doc as { layers?: Map<string, { userName?: string }> }).layers, copper: m.copper })) this.zones.push(keepoutZone(k.id, k.pts, Array.from(k.layers)));
     const { loops, polylines } = this.edgeOutline();
     this.edges = polylines;
     this.board = loops.length ? booleanOpD(ClipType.Union, loops.map(toPath), null, FillRule.EvenOdd, PREC) : null;

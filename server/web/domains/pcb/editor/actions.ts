@@ -1,6 +1,8 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
 import { clearPinnedRulers, pinRuler } from "./pinned-rulers";
 import { toggleMinimap } from "./minimap";
+import { toggleOpenTabs } from "./open-tabs";
+import { drawOrderHandlers } from "./draw-order";
 import { clearLive, toggleLiveDrc } from "./live-drc";
 import { leaveSheet } from "./schnets";
 import { setGroupCurrent, setToggle, setToggles, state, store } from "./appstore";
@@ -142,6 +144,9 @@ export const HANDLERS: Record<string, ActionHandler> = {
   // ours (minimap.ts): the bird's-eye view in the canvas corner
   // ours (live-drc.ts): check the rules around each edit as it is made
   toggleLiveDrc: () => { const on = toggleLiveDrc(); toast(on ? "Live DRC on: rule violations are marked as you edit" : "Live DRC off", 2500); },
+  // ours (draw-order.ts): stacking within a layer
+  ...drawOrderHandlers,
+  toggleOpenTabs: () => { toast(toggleOpenTabs() ? "Open tabs on: each sheet and board you open gets a tab over the canvas" : "Open tabs off", 2000); },
   toggleMinimap: () => { toast(toggleMinimap() ? "Minimap on: click or drag in it to move the view" : "Minimap off", 2000); requestRender(); },
   clearPinnedRulers: () => { const n = clearPinnedRulers(); requestRender(); toast(n ? `${n} pinned ruler${n === 1 ? "" : "s"} removed` : "No rulers are pinned", 2500); },
   save: (a) => runAction("checkpoint", a), refreshHistory: () => loadHistory(),

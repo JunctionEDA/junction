@@ -5,7 +5,7 @@ section: reference
 order: 1
 keywords: [hotkeys, shortcuts, keyboard, keys, keymap, bindings]
 ---
-Junction uses KiCad's own hotkeys. **Help → List Hotkeys** shows every one for the editor you are in, and **Preferences → Hotkeys** changes them (kept per browser). On a Mac, Ctrl is ⌘.
+Junction uses KiCad's own hotkeys. **Help → List Hotkeys** shows every one for the editor you are in, and **Preferences → Hotkeys** changes them (kept per browser). Coming from Altium? Switch to its keys, chained hotkeys like P then T included: see [Altium keymap and chained hotkeys](/docs/reference/keymaps). On a Mac, Ctrl is ⌘.
 
 ![Help → List Hotkeys](ref-hotkeys.webp)
 

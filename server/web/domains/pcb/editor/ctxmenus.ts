@@ -236,6 +236,9 @@ const schLockMenu = () => new CondMenu("Locking", "locked")
 export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> = {
   "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
   "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
+  "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
+  "PCB_ACTIONS::bringToFront": { label: "Bring to Front" }, "PCB_ACTIONS::bringForward": { label: "Bring Forward" },
+  "PCB_ACTIONS::sendBackward": { label: "Send Backward" }, "PCB_ACTIONS::sendToBack": { label: "Send to Back" },
   "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
   "SCH_ACTIONS::distributeV": { label: "Distribute Vertically with Even Gaps", icon: "distribute_vertical_gaps" },
   "SCH_ACTIONS::distributeHCenters": { label: "Distribute Horizontally by Centers", icon: "distribute_horizontal_centers" },
@@ -463,10 +466,14 @@ const pcbAlignMenu = () => new CondMenu("Align/Distribute", "align_items")
   .sep(count(2)).item("PCB_ACTIONS::measureBetween", count(2))
   // ours: Align to Grid (pcb-tools/off-grid.ts), as the schematic's Align Items to Grid
   .sep().item("PCB_ACTIONS::alignToGrid");
+/** Ours: Draw Order (editor/draw-order.ts). */
+const pcbDrawOrderMenu = () => new CondMenu("Draw Order", "")
+  .item("PCB_ACTIONS::bringToFront", notEmpty).item("PCB_ACTIONS::bringForward", notEmpty).item("PCB_ACTIONS::sendBackward", notEmpty).item("PCB_ACTIONS::sendToBack", notEmpty);
 /** CONVERT_TOOL's menu. */
 const pcbConvertMenu = () => new CondMenu("Create from Selection", "convert")
   .item("PCB_ACTIONS::convertToPoly", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))
   .item("PCB_ACTIONS::convertToZone", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone"))).item("PCB_ACTIONS::convertToKeepout", hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")))
+  .item("PCB_ACTIONS::useAsKeepout", hasTypes(PCB_SHAPES))   // ours: the shapes themselves on the keep-out layer (keepout-shapes.ts)
   .item("PCB_ACTIONS::convertToLines", hasTypes(PCB_POLY)).item("PCB_ACTIONS::outsetItems", hasTypes(PCB_SHAPES)).sep()
   .item("PCB_ACTIONS::convertToTracks", hasTypes(PCB_TO_TRACK)).item("PCB_ACTIONS::convertToArc", and(count(1), onlyTypes(set("gr_line", "segment", "arc")))).sep()
   .item("PCB_ACTIONS::createArray", notEmpty);
@@ -556,6 +563,8 @@ function pcbSelectionMenu(): CondMenu {
   // ALIGN_DISTRIBUTE_TOOL::Init, CONVERT_TOOL::Init, PCB_GROUP_TOOL::Init, CONSTRAINT_EDIT_TOOL::Init
   m.sub(pcbAlignMenu(), notEmpty, 100).sub(pcbConvertMenu(), hasTypes(set(...PCB_SHAPES, "segment", "arc", "zone")), 100);
   m.sub(GROUP_MENU, notEmpty, 100).sub(pcbConstraintMenu(), always, 100);
+  // ours: stacking within a layer (editor/draw-order.ts), for anything but footprints
+  m.sub(pcbDrawOrderMenu(), and(notEmpty, board, (c) => !c.kinds.every((k) => k === "footprint")), 100);
   // MULTICHANNEL_TOOL::Init
   m.sub(pcbMultichannelMenu(), and(hasTypes(set("footprint", "group", "zone")), board), 100);
   // MATCH_PROPERTIES_TOOL::Init

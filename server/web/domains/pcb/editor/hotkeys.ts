@@ -14,7 +14,9 @@
 //   runSpecHotkey(ev)  from index.ts's keydown handler after the module had its turn: the generic table.
 // Nothing fires while the user types in a field, a dialog or an open menu (typingTarget).
 import { hotkeyKey, numpadKey, shiftedPunctCombo } from "../../../shared/keys";
-import { hotkeyOwners, userTouchedKey, type EditorKind } from "../menuspec";
+import { chainBindings, hotkeyOwners, menuMeta, userTouchedKey, type EditorKind } from "../menuspec";
+import { chainStep } from "../keymaps";
+import { chainPopup, hideChainPopup } from "./hotkey-popup";
 import { EDITOR_ONLY, FPEDIT_BLOCKED, FPEDIT_ONLY, KICAD_KEY_WINS, MODULE_ALIAS, toolFor } from "../tables";
 import { HANDLERS } from "./actions";
 import { state, store } from "./appstore";
@@ -191,8 +193,9 @@ export function runSpecHotkey(ev: KeyboardEvent): boolean {
 /** Capture hooks ahead of the table below (the table cell selection, editor/tablecells.ts): true takes the key. */
 export const keyHooks: ((ev: KeyboardEvent) => boolean)[] = [];
 export function preemptKey(ev: KeyboardEvent): void {
-  if ((state as { view?: string }).view !== "editor" || !E.kdoc || typingTarget(ev)) return;
+  if ((state as { view?: string }).view !== "editor" || !E.kdoc || typingTarget(ev)) { if (pendingChain.length) cancelChain(); return; }
   for (const hook of keyHooks) { let took = false; try { took = hook(ev); } catch (e) { console.warn(e); } if (took) { ev.stopImmediatePropagation(); return; } }
+  if (chainKeyDown(ev)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
   // a number pad key that a hotkey names goes to the table (runSpecHotkey); otherwise it is the character it types
   const pad = numpadKey(ev) ? comboOf(ev, true) : "";
   if (pad && (userTouchedKey(pad) || hotkeyOwners(editorKind(), pad).length)) { runSpecHotkey(ev); ev.preventDefault(); ev.stopImmediatePropagation(); return; }
@@ -211,4 +214,38 @@ export function preemptKey(ev: KeyboardEvent): void {
   ev.preventDefault(); ev.stopImmediatePropagation();
 }
 
-if (typeof window !== "undefined") window.addEventListener("keydown", preemptKey, true);
+// ---------------------------------------------------------------- chained hotkeys (keymaps.ts)
+let pendingChain: string[] = [];
+function cancelChain(): void { pendingChain = []; hideChainPopup(); }
+/** A key with no Ctrl, Alt or Cmd as a chain key ("P", "3", "*"), or null. */
+function plainKeyOf(ev: KeyboardEvent): string | null {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return null;
+  const c = comboOf(ev);
+  if (!c || c.startsWith("Shift+")) return null;
+  return c;
+}
+/**
+ * Feed a key to the chain matcher: true when the key belongs to a chain (it starts one, continues one, finishes
+ * one and runs its action, or ends a pending one with Esc or a key no chain has).  A chain only starts while no
+ * tool is mid-edit, so the keys a tool takes while drawing (V for a via while routing) stay the tool's.
+ */
+export function chainKeyDown(ev: KeyboardEvent): boolean {
+  const ed = editorKind(), bindings = chainBindings(ed);
+  if (!bindings.length) { if (pendingChain.length) cancelChain(); return false; }
+  if (pendingChain.length && ev.key === "Escape") { cancelChain(); return true; }
+  const key = plainKeyOf(ev);
+  if (!key) { if (pendingChain.length && !/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { cancelChain(); return true; } return false; }
+  if (!pendingChain.length && E.hooks && E.hooks.busy && E.hooks.busy()) return false;
+  const step = chainStep(bindings, pendingChain, key);
+  if (step.kind === "none") return false;
+  if (step.kind === "cancel") { cancelChain(); return true; }
+  if (step.kind === "run") { cancelChain(); runKicadAction(step.id, true); return true; }
+  pendingChain = step.seq;
+  chainPopup(step.seq.join(", "), step.next.map((n) => ({ key: n.key, label: n.ids.length ? (menuMeta(ed, n.ids[0]) || { label: n.ids[0] }).label.replace(/\.\.\.$|…$/, "") : "…", more: n.more && !n.ids.length })));
+  return true;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", preemptKey, true);
+  window.addEventListener("mousedown", () => { if (pendingChain.length) cancelChain(); }, true);
+}

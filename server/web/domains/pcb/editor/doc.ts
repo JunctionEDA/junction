@@ -33,6 +33,7 @@ import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/
 import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
 import { wrlOfferApplies } from "./pcbdialogs/migrate-3d-models-logic";
 import { ensurePcbTools, noteBoardOpened, preloadPcbToolsWhenIdle } from "./pcbtools-loader";
+import { noteOpenedDoc, setOpenTabsHost } from "./open-tabs";
 import type { Boot } from "./boot";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
 import type { GridDef } from "../../../shared/units";
@@ -794,6 +795,13 @@ export function leaveDoc() {
 }
 
 
+/** An open tab's name: a sheet by its Sheetname (the root sheet and a sheet not yet placed by its file), a board by its file. */
+function openTabTitle(doc: DocEntry): string {
+  const stem = doc.path.split("/").pop()!.replace(/\.[^.]+$/, "");
+  return doc.docType === "kicad_sch" ? sheetNames.get(doc.path) || stem : stem;
+}
+setOpenTabsHost({ docs: () => (state.docs || []) as DocEntry[], current: () => state.docId || null, open: (d) => { void openDoc(d as DocEntry); }, projectId: () => (state.project ? state.project.projectId : null) });
+
 export async function openDoc(doc: DocEntry) {
   const probe = probeForSwitch(doc.docType);
   leaveDoc();
@@ -822,6 +830,7 @@ export async function openDoc(doc: DocEntry) {
   // SCH_NAVIGATE_TOOL::pushToHistory: the forward entries go, a sheet already on top is not pushed again; only sheets are history
   if (!docNav.lock && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
   setupEditorChrome(); publishDocs();
+  noteOpenedDoc(doc, openTabTitle(doc));   // ours: the open sheet and board tabs over the canvas (open-tabs.ts)
   // the address names the document whenever the project has more than one thing to open
   const several = state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir) || (shellOn() && allDocs().some((d) => isHostedDoc(d)));
   const url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
@@ -905,6 +914,7 @@ export async function openDoc(doc: DocEntry) {
     else fitView();
     if (ok && probe) receiveProbe(probe);
   }, 0);
+  if (state.docId === docId) noteOpenedDoc(doc, openTabTitle(doc));   // the sheet's name, learned from its parent by now
   if (isFpPrivate()) setConn("", "private copy of a board footprint");   // nothing goes over the socket until Save
   else if (isFpReadOnlyLib()) setConn("", "read-only library footprint");   // a global library's footprint: Save As makes a project copy
   else if (E.canJoin) connect().catch(() => setConn("err", "connection failed"));

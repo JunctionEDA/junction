@@ -5,6 +5,7 @@
 // geometry, sch-tools for pins, connectivity and ERC, pcb-tools for the board netlist, ratsnest
 // and DRC — so what the assistant is told agrees with what the person sees on the canvas.
 
+import { ranksFromProject } from "../canvas/draw-order";
 import { footprintModels, guessedModel } from "../viewer3d/models";
 import { kicadFootprint, modelMatch, modelNames } from "./library";
 import { silkBoxes } from "./silkscreen";
@@ -677,6 +678,8 @@ export async function getItems(input: { doc?: string; kinds?: string[]; ids?: st
   const kinds = input.kinds ? new Set(input.kinds) : null; const ids = input.ids ? new Set(input.ids) : null; const near = input.near;
   let NT: any = null; if (input.net && doc.type === "pcb") NT = PCB().netTable(doc);
   const rows: any[] = []; let total = 0, budget = 60000;
+  // ours: draw order within a layer (canvas/draw-order.ts): a ranked item says so
+  let ranks: Record<string, number> = {}; if (doc.type === "pcb") { try { ranks = ranksFromProject(ED().proSettings ? JSON.parse(ED().proSettings) : null); } catch { ranks = {}; } }
   for (const it of doc.items.values()) {
     if (kinds && !kinds.has(it.kind)) continue; if (ids && !ids.has(it.id)) continue;
     if (near) { const b = it.bbox; if (!b || b[2] < near.x - near.radius || b[0] > near.x + near.radius || b[3] < near.y - near.radius || b[1] > near.y + near.radius) continue; }
@@ -685,7 +688,7 @@ export async function getItems(input: { doc?: string; kinds?: string[]; ids?: st
     if (total <= (input.offset || 0) || rows.length >= 150 || budget <= 0) continue;
     // a footprint or symbol is mostly drawing data: its fields say more in less
     const big = it.kind === "footprint" || it.kind === "symbol" || it.kind === "zone";
-    const row: any = { id: it.id, kind: it.kind }; if (it.ref) row.ref = it.ref; if (it.bbox) row.bbox = it.bbox.map(r3);
+    const row: any = { id: it.id, kind: it.kind }; if (it.ref) row.ref = it.ref; if (it.bbox) row.bbox = it.bbox.map(r3); if (ranks[it.id]) row.draw_order = ranks[it.id];
     if (it.kind === "footprint" || it.kind === "symbol") row.fields = fieldsOf(it.node);
     row.sexpr = clip(k.serialize(it.node), big && !ids ? 400 : 4000); budget -= row.sexpr.length;
     rows.push(row);

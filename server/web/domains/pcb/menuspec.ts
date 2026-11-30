@@ -14,7 +14,7 @@ const G = globalThis as { KiCadMenuSpec?: unknown };
 const raw = typeof MENU_SPEC_SHARED !== "undefined" && MENU_SPEC_SHARED ? G.KiCadMenuSpec || { actions: {} } : (G.KiCadMenuSpec = bundled);
 
 export type EditorKind = "sch" | "pcb";
-export interface MenuActionMeta { id: string; label: string; tip: string | null; icon: string | null; key: string | null; alt?: string; name?: string; defKey?: string | null; defAlt?: string; /** TOOL_ACTION_SCOPE AS_CONTEXT */ ctx?: number }
+export interface MenuActionMeta { id: string; label: string; tip: string | null; icon: string | null; key: string | null; alt?: string; name?: string; defKey?: string | null; defAlt?: string; /** TOOL_ACTION_SCOPE AS_CONTEXT */ ctx?: number; /** Junction: the action's chained hotkeys ("P,T|P,R"), keymaps.ts */ chain?: string }
 
 /** KiCad gives a handful of actions another default on macOS (redo, the zoom keys, Add Filled Zone, Repeat Last Item). */
 export { IS_MAC };
@@ -26,7 +26,7 @@ const CLASS: Record<EditorKind, string> = { sch: "SCH_ACTIONS", pcb: "PCB_ACTION
 // Preferences > Hotkeys edits each action's hotkey and alternate; KiCad writes them to user.hotkeys and every
 // TOOL_ACTION reads them back (ReadHotKeyConfigIntoActions).  Here they are kept per viewer in browser storage,
 // keyed by the action's table name ("SCH_ACTIONS::placeSymbol"), and laid over the defaults on load.
-export type UserHotkeys = Record<string, [string, string]>;
+export type UserHotkeys = Record<string, [string, string] | [string, string, string]>;
 const HOTKEYS_STORE = "kui.hotkeys";
 for (const a of Object.values(ACTIONS)) if (a.defKey === undefined) { a.defKey = a.key; a.defAlt = a.alt || ""; }
 /** The stored hotkeys ({} when none, or storage is unavailable). */
@@ -39,14 +39,19 @@ export function applyUserHotkeys(user: UserHotkeys): void {
     const o = user[name];
     a.key = o ? o[0] || null : a.defKey ?? null;
     a.alt = o ? o[1] || "" : a.defAlt || "";
+    a.chain = o ? o[2] || "" : "";
   }
   for (const k of Object.keys(OWNERS) as EditorKind[]) delete OWNERS[k];
+  for (const k of Object.keys(CHAINS) as EditorKind[]) delete CHAINS[k];
   TOUCHED = null;
 }
 /** Save the hotkeys (only those that differ from the defaults are kept) and use them from now on. */
 export function saveUserHotkeys(user: UserHotkeys): void {
   const out: UserHotkeys = {};
-  for (const [name, v] of Object.entries(user)) { const a = ACTIONS[name]; if (!a) continue; if ((v[0] || "") !== (a.defKey || "") || (v[1] || "") !== (a.defAlt || "")) out[name] = [v[0] || "", v[1] || ""]; }
+  for (const [name, v] of Object.entries(user)) {
+    const a = ACTIONS[name]; if (!a) continue;
+    if ((v[0] || "") !== (a.defKey || "") || (v[1] || "") !== (a.defAlt || "") || (v[2] || "")) out[name] = v[2] ? [v[0] || "", v[1] || "", v[2]] : [v[0] || "", v[1] || ""];
+  }
   try { if (typeof localStorage !== "undefined") { if (Object.keys(out).length) localStorage.setItem(HOTKEYS_STORE, JSON.stringify(out)); else localStorage.removeItem(HOTKEYS_STORE); } } catch (e) { /* no storage: the change lasts for this page */ }
   applyUserHotkeys(out);
 }
@@ -96,6 +101,20 @@ export function normKey(key: string): string {
 }
 
 const OWNERS: Partial<Record<EditorKind, Map<string, string[]>>> = {};
+const CHAINS: Partial<Record<EditorKind, [string, string][]>> = {};
+/** Every chained hotkey an editor's actions carry as [sequence "P,T", action id], the editor's own actions first. */
+export function chainBindings(editor: EditorKind): [string, string][] {
+  let l = CHAINS[editor];
+  if (!l) {
+    l = [];
+    for (const cls of [CLASS[editor], "ACTIONS"]) for (const [name, a] of Object.entries(ACTIONS)) {
+      if (!name.startsWith(cls + "::") || !a.chain) continue;
+      for (const seq of a.chain.split("|")) if (seq.trim()) l.push([seq.trim(), a.id]);
+    }
+    CHAINS[editor] = l;
+  }
+  return l;
+}
 applyUserHotkeys(loadUserHotkeys());
 /** The ids of the actions whose default hotkey is `key` in an editor, the editor's own actions first. */
 export function hotkeyOwners(editor: EditorKind, key: string): string[] {

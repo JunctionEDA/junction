@@ -1,4 +1,5 @@
 // pcb-tools/walkaround.ts — the interactive router's Walk around mode and its obstacles.
+import { keepoutShapes } from "../../canvas/keepout-layer";
 import type { Box, BoardDoc, Conductor, CopperShape, DesignSettings, LegFn, Obstacle, ObstacleIndex, PadInfo, PolyShape, Pt, RouterWorld, WorldItem } from "./types";
 import { copperOf } from "./dialogs";
 import { boxesTouch, padShape, polySegDist, rectCore, shapeBBox, shapeGap, shapeOffset } from "./distances";
@@ -48,6 +49,8 @@ export function routerWorld(doc: BoardDoc): RouterWorld {
       const shape: CopperShape = { t: "poly", pts }; keepouts.push({ id: it.id, kind: "keepout", layers, shape, bbox: shapeBBox(shape) });
     }
   }
+  // ours: shapes on a keep-out layer (canvas/keepout-layer.ts) are walls like a rule area's
+  for (const k of keepoutShapes({ items: doc.items, layers: doc.layers, copper } as never)) { const shape: CopperShape = { t: "poly", pts: k.pts }; keepouts.push({ id: k.id, kind: "keepout", layers: k.layers, shape, bbox: shapeBBox(shape) }); }
   const edges = edgeShapes(doc).shapes.map((shape): WorldItem => ({ id: null, kind: "edge", shape, bbox: shapeBBox(shape) }));
   const W = { doc, ver: S.docVer, conds, holes, keepouts, edges, copper };
   if (doc.__bc) doc.__bc.rworld = W; else { S.rworld = W; S.sworld = null; }

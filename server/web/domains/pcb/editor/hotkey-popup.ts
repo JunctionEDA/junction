@@ -40,3 +40,33 @@ export function hotkeyCyclePopup(title: string, items: string[], selection: numb
 
 // the board tools (static/pcb-tools.js, a separate bundle) flash their cycles through the same popup
 if (typeof window !== "undefined") (window as unknown as { kcHotkeyCyclePopup?: typeof hotkeyCyclePopup }).kcHotkeyCyclePopup = hotkeyCyclePopup;
+
+// ---------------------------------------------------------------- chained hotkeys (Junction, keymaps.ts)
+// While a chain is pending (P pressed, waiting for T) a small list of the keys that can follow and what each does
+// sits at the canvas's lower left, like the letters of Altium's popup menus.  It stays until the chain ends.
+let chainBox: HTMLDivElement | null = null;
+export function chainPopup(prefix: string, rows: { key: string; label: string; more: boolean }[]): void {
+  if (typeof document === "undefined") return;
+  if (!chainBox) {
+    chainBox = document.createElement("div");
+    chainBox.className = "khotkey-chain"; chainBox.dataset.k = "hotkey-chain";
+    chainBox.style.cssText = "position:fixed;z-index:450;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-2);" +
+      "box-shadow:var(--shadow);font:var(--fs-sm)/1.4 var(--font);color:var(--ink);pointer-events:none;min-width:160px;max-height:60vh;overflow:hidden";
+    chainBox.setAttribute("role", "status");
+    document.body.appendChild(chainBox);
+  }
+  const head = document.createElement("div"); head.style.cssText = "font-weight:600;margin-bottom:4px"; head.textContent = prefix + ", …";
+  const list = document.createElement("div"); list.style.cssText = "display:grid;grid-template-columns:max-content auto;gap:1px 10px";
+  for (const r of rows) {
+    const k = document.createElement("b"); k.textContent = r.key; k.dataset.chainKey = r.key;
+    const l = document.createElement("span"); l.style.color = "var(--ink-2)"; l.textContent = r.label + (r.more ? " ▸" : "");
+    list.append(k, l);
+  }
+  const foot = document.createElement("div"); foot.style.cssText = "margin-top:4px;color:var(--ink-3);font-size:var(--fs-2xs)"; foot.textContent = "Esc cancels";
+  chainBox.replaceChildren(head, list, foot);
+  const host = document.getElementById("stage") || document.getElementById("canvas"), r = host ? host.getBoundingClientRect() : null;
+  chainBox.style.display = "block";
+  chainBox.style.left = Math.round((r ? r.left : 0) + 12) + "px";
+  chainBox.style.top = Math.round((r ? r.bottom : window.innerHeight) - chainBox.offsetHeight - 12) + "px";
+}
+export function hideChainPopup(): void { if (chainBox) chainBox.style.display = "none"; }

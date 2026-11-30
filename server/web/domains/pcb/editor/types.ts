@@ -5,6 +5,8 @@
 export interface PresenceState {
   /** ours: the viewer's pinned rulers, [ax, ay, bx, by] in nm (pinned-rulers.ts) */
   rulers?: number[][];
+  /** ours: the open sheet and board tabs (open-tabs.ts), "sheet:<name>" / "board:<name>" */
+  tabs?: string[];
   cursor?: number[];
   /** [x, y, w, h] of what the peer is looking at */
   viewport?: number[];

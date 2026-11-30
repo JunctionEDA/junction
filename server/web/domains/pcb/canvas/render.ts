@@ -1,4 +1,5 @@
 // kicad-canvas — GENERATED SOURCE MODULE (split from the former static/kicad-canvas.js; static/kicad-canvas.js is now the esbuild output of web/domains/pcb/canvas/index.ts — edit these modules, not the bundle).
+import { orderedItems } from "./draw-order";
 import { root } from "./env";
 import { HOLE_WALL, NPTH, PAD_TEXT, PAD_TEXT_DARK, PCB_BG, SCH, SCH_DEFAULT, SCH_Z, VIA_HOLE, DARK_CACHE, boardColor, boardLayerOverrides, boardThemeStamp, colorBrightness, darkened, invertedColor, liveNetnameColor, livePcbColor, parseColor, pcbColor, pcbZ, rgba } from "./colors";
 import { POINT_COLOR } from "./geom-pcb";
@@ -656,7 +657,9 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // PAD::ViewGetLOD for the hole layers: some physical layer (copper, F/B Adhes, Paste, SilkS, Mask) shown
   let physVis = !isPcb;
   if (isPcb) for (const l of doc.layers.keys()) if ((/\.Cu$/.test(l) || /^[FB]\.(Adhes|Paste|SilkS|Mask)$/.test(l)) && !hidden.has(l)) { physVis = true; break; }
-  for (const it of doc.items.values()) {
+  // ours: draw order within a layer (canvas/draw-order.ts), items of a rank in file order
+  const drawOrder = isPcb && opts.drawOrder && opts.drawOrder.size ? opts.drawOrder : null;
+  for (const it of drawOrder ? orderedItems(doc.items.values(), drawOrder) : doc.items.values()) {
     if ((ids && !ids.has(it.id)) || (skip && skip.has(it.id))) continue;
     const b = it.bbox; if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
     const isHl = hl ? hl.has(it.id) : false;

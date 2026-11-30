@@ -1,5 +1,6 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
 import { presenceRulers } from "./pinned-rulers";
+import { openTabs } from "./open-tabs";
 import { state, store } from "./appstore";
 import { E } from "./state";
 import { toast } from "./util";
@@ -148,6 +149,7 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   const doc = ((state.project && state.project.allDocs) || state.docs || []).find((d) => d.docId === state.docId);
   if (doc && doc.path) st.sheetFile = doc.path;
   const pr = presenceRulers(); if (pr) st.rulers = pr;   // ours: the pinned rulers (nm), for get_selection
+  const ot = openTabs(); if (ot.length > 1) st.tabs = ot.map((t) => (t.kind === "pcb" ? "board:" : "sheet:") + t.title);   // ours: their open sheet and board tabs (open-tabs.ts)
   E.ws.send(JSON.stringify({ type: "presence", docId: state.docId, state: fitPresence(st) }));
 }
 

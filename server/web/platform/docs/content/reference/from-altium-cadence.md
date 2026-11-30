@@ -51,4 +51,4 @@ Junction is KiCad underneath, with many of Altium's and Cadence's tools added. I
 
 ## Keys
 
-Junction uses KiCad's hotkeys, not Altium's chained ones. **Preferences → Hotkeys** lets you rebind any of them, and [[Ctrl+K]] finds any command by name.
+Junction uses KiCad's hotkeys by default. Pick **Altium Designer** in **Preferences → Hotkeys → Keymap** to get Altium's keys back, chained ones like P then T included ([Altium keymap and chained hotkeys](/docs/reference/keymaps)). [[Ctrl+K]] finds any command by name.

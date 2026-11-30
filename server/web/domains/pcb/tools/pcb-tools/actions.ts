@@ -38,6 +38,7 @@ export interface CleanupDialogOpts { shorts: boolean; vias: boolean; danglingVia
 /** RequestSelection's options: the client filter, the lock filter (default on), quiet, and the re-run after Clarify Selection. */
 export interface RequestOpts { filter?(it: KItem): boolean; locks?: boolean; quiet?: boolean; rerun?(ctx: PcbCtx): unknown }
 import { alignToGridChanges } from "./off-grid";
+import { useAsKeepoutChanges } from "./keepout-shapes";
 import { assignNetTool } from "./assign-net";
 import { root } from "../root";
 import { appGlobal, editorState, gfxLayers, sizesOf } from "./app-state";
@@ -700,6 +701,17 @@ act("assignNetTool", "Assign Net by Clicking", "", (ctx: PcbCtx) => {
   if (S.route || S.move || !canEdit(ctx)) return true;
   return assignNetTool(ctx, null);
 }, { tip: "Take a net from a pad or track, then click tracks, vias and zones to put them on it" });
+act("useAsKeepout", "Use as Keep-Out", "", (ctx: PcbCtx) => {
+  // ours (pcb-tools/keepout-shapes.ts): the selected shapes go to the keep-out layer (made when the board has none)
+  // and keep tracks, vias, pads and pours out of their area on every copper layer
+  if (!canEdit(ctx)) return true;
+  const sel = requestSelection(ctx, { rerun: (c: PcbCtx) => runAction("useAsKeepout", c) }); if (!sel) return true;
+  const r = useAsKeepoutChanges(ctx.doc, sel.ids.filter((x) => { const it = ctx.doc.items.get(x); return !!it && !isLocked(it.node); }));
+  if ("error" in r) { ctx.toast(r.error); return true; }
+  if (r.changes.length) ctx.commit(r.changes, "Use as Keep-Out");
+  ctx.toast(`${r.moved} shape${r.moved === 1 ? "" : "s"} on ${r.layer}${r.created ? " (new keep-out layer)" : ""}: copper stays out of ${r.moved === 1 ? "it" : "them"} on every copper layer`);
+  return true;
+}, { tip: "Puts the selected shapes on the keep-out layer, so tracks, vias, pads and copper pours stay out of them" });
 act("alignToGrid", "Align to Grid", "", (ctx: PcbCtx) => {
   // ours (pcb-tools/off-grid.ts): footprints, vias, text and circles by their anchor, tracks and lines point by point,
   // onto the current grid from the grid origin; locked items stay, as for the other Align entries

@@ -14,6 +14,7 @@ import { unflashedLayers } from "./drc-flash";
 import type { DruRule, RuleHit } from "./dru";
 import { evalRuleConstraint } from "./dru";
 import { zoneLayers } from "./nodes";
+import { keepoutShapes } from "../../canvas/keepout-layer";
 import { padsOf } from "./route-geom";
 import { K } from "./state";
 import { DRC_EPS } from "./transforms";
@@ -326,7 +327,7 @@ export function textVarMarkers(doc: BoardDoc): DrcMarker[] {
   return out;
 }
 
-interface Keepout { id: string; name: string; layers: Set<string>; pts: Pt[]; fp: KItem | null; tracks: boolean; vias: boolean; pads: boolean }
+interface Keepout { id: string; name: string; layers: Set<string>; pts: Pt[]; fp: KItem | null; tracks: boolean; vias: boolean; pads: boolean; /** ours: a shape on a keep-out layer (canvas/keepout-layer.ts) */ shapeLayer?: string }
 function keepouts(doc: BoardDoc): Keepout[] {
   const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]; const out: Keepout[] = [];
   const take = (z: SNode, id: string, tf: Tf, fp: KItem | null) => {
@@ -342,11 +343,14 @@ function keepouts(doc: BoardDoc): Keepout[] {
     if (it.kind === "zone") take(it.node, it.id, ident, null);
     else if (it.kind === "footprint") { const tf = fpTf(it); for (const g of it.node) if (isList(g) && g[0] === "zone") take(g, it.id, tf, it); }
   }
+  // ours: the shapes on a layer named Keep-Out keep tracks, vias and pads out (Altium's Keep-Out layer)
+  for (const k of keepoutShapes(doc as never)) out.push({ id: k.id, name: "", layers: k.layers, pts: k.pts, fp: k.fpId ? (doc.items.get(k.fpId) as KItem | undefined) || null : null, tracks: true, vias: true, pads: true, shapeLayer: k.layer });
   return out;
 }
 /** DRC_ENGINE's implicit keepout rule names: keepout area, keepout area 'name', … of R1. */
 function keepoutRuleName(k: Keepout) {
   const ref = k.fp ? k.fp.ref || "" : "";
+  if (k.shapeLayer) return ref ? `keep-out shape on ${k.shapeLayer} of ${ref}` : `keep-out shape on ${k.shapeLayer}`;
   if (k.name) return ref ? `keepout area '${k.name}' of ${ref}` : `keepout area '${k.name}'`;
   return ref ? `keepout area of ${ref}` : "keepout area";
 }

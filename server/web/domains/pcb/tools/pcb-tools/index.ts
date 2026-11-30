@@ -177,6 +177,7 @@ import { testpointsApi } from "./testpoints";
 import { offGridApi } from "./off-grid";
 import { neckDownApi } from "./neckdown";
 import { assignNetApi } from "./assign-net";
+import { keepoutShapesApi } from "./keepout-shapes";
 import { liveDrcApi } from "./live-drc";
 import { ruleSetsApi } from "./rule-sets";
 import { hudApi } from "./hud";
@@ -824,7 +825,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
   constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper, smartGuides, smartMove,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
-  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi,
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, keepoutShapes: keepoutShapesApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi,
   groupProps, groupAddMember, groupPropsChanges,
   // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
   constraintManager: Object.assign({}, constraintManager, { tuneGroup }),
