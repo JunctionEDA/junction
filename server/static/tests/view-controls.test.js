@@ -45,7 +45,7 @@ const INDEX = src("editor", "index.ts"), DOC = src("editor", "doc.ts");
 test("1. zoom limits are VIEW::SetScaleLimits' (0.01-100 schematic, 0.1-50000 board), not the zoom list's ends, for every zoom and the fit", () => {
   const zl = fnBody(VIEW, "zoomLimits");
   assert.ok(/isSch\(\) \? \[0\.01, 100\] : \[0\.1, 50000\]/.test(zl), "ZOOM_MIN/MAX_LIMIT_EESCHEMA / _PCBNEW");
-  const fit = fnBody(VIEW, "fitBox");
+  const fit = fnBody(VIEW, "fitViewBox");   // fitBox maps a design box through the flip / turn, then fitViewBox zooms
   assert.ok(/Math\.min\(zhi, Math\.max\(zlo,/.test(fit) && !/1e-4/.test(fit), "the fit clamps to both limits");
   const zb = fnBody(VIEW, "zoomBy");
   assert.ok(/Math\.min\(hi, Math\.max\(lo, E\.zoom \* factor\)\)/.test(zb), "SetScale clamps every zoom to [min, max]");
@@ -290,18 +290,21 @@ test("22. Show scrollbars in editors: UpdateScrollbars' position / range and onS
 });
 
 // ---------------------------------------------------------------- flipped board view: peers in document coordinates
-test("flipped view: peer pointers, ghosts and followed viewports are document coordinates, mirrored into the view", () => {
-  // visibleRectDocNm: VIEW::GetViewport's world box, its x span mirrored back while the view is flipped
+test("flipped or turned view: peer pointers, ghosts and followed viewports are document coordinates, mapped into the view", () => {
+  // visibleRectDocNm: VIEW::GetViewport's world box, its centre mapped back to the document while the view is flipped
+  // or turned (editor/viewturn.ts), the same width and height (swapped for a quarter turn)
   const body = fnBody(VIEW, "visibleRectDocNm"), code = esbuild.transformSync(body.replace(/^export /, ""), { loader: "ts" }).code;
-  const mk = (flipped) => new Function("visibleRectNm", "viewFlipped", "flipMmX", "E", code + "\nreturn visibleRectDocNm;")(() => [10e6, 5e6, 20e6, 8e6], () => flipped, (x) => (flipped ? 100 - x : x), { IU: 1e6 });
+  const mk = (flipped, rot = 0) => new Function("visibleRectNm", "viewTurn", "viewToDoc", "viewRotation", "E", code + "\nreturn visibleRectDocNm;")(
+    () => [10e6, 5e6, 20e6, 8e6], () => (flipped || rot ? {} : null), (x, y) => (flipped ? [100 - x, y] : rot ? [y, -x] : [x, y]), () => rot, { IU: 1e6 });
   assert.deepStrictEqual(mk(false)(), [10e6, 5e6, 20e6, 8e6]);
   assert.deepStrictEqual(mk(true)(), [70e6, 5e6, 20e6, 8e6], "the view's 10..30 is the board's 70..90");
+  assert.deepStrictEqual(mk(false, 90)(), [5e6, -30e6, 8e6, 20e6], "a quarter turn swaps width and height about the centre");
   const PEERS = src("editor", "peers.ts");
   assert.ok(/st\.viewport = vp/.test(PEERS) && /const vp = visibleRectDocNm\(\)/.test(PEERS), "the viewport sent is the document's");
-  assert.ok(/flipMmX\(cursor\[0\] \/ E\.IU\)/.test(fnBody(PEERS, "applyFollowWeb")), "following a pointer centres where this view draws it");
-  assert.ok(/Math\.min\(flipMmX\(vp\[0\] \/ E\.IU\), flipMmX\(vp\[0\] \/ E\.IU \+ wMm\)\)/.test(fnBody(PEERS, "applyFollowWeb")), "a followed viewport is mirrored");
-  assert.ok(/at: \[flipMmX\(st\.cursor\[0\] \/ E\.IU\)/.test(VIEW), "a peer's pointer is drawn mirrored");
-  assert.ok(/"x1", flipMmX\(mm\(g\[0\]\)\)/.test(VIEW), "a peer's drawing ghost too");
+  assert.ok(/docToView\(cursor\[0\] \/ E\.IU, cursor\[1\] \/ E\.IU\)/.test(fnBody(PEERS, "applyFollowWeb")), "following a pointer centres where this view draws it");
+  assert.ok(/docToView\(vp\[0\] \/ E\.IU \+ wMm \/ 2, vp\[1\] \/ E\.IU \+ hMm \/ 2\)/.test(fnBody(PEERS, "applyFollowWeb")), "a followed viewport is mapped into the view");
+  assert.ok(/at: docToView\(st\.cursor\[0\] \/ E\.IU/.test(VIEW), "a peer's pointer is drawn where this view shows it");
+  assert.ok(/docToView\(mm\(g\[0\]\), mm\(g\[1\]\)\)/.test(VIEW), "a peer's drawing ghost too");
 });
 
 (async () => {
