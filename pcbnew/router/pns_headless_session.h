@@ -23,6 +23,8 @@
 #include <set>
 #include <vector>
 
+#include <board_connected_item.h>
+#include <eda_units.h>
 #include <layer_ids.h>
 #include <lset.h>
 #include <math/vector2d.h>

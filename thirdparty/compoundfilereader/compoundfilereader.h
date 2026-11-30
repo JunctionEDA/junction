@@ -52,7 +52,7 @@
  **********************************************************************************************************************/
 
 #if defined( _LIBCPP_VERSION )
-#if _LIBCPP_VERSION >= 190102
+#if _LIBCPP_VERSION >= 190102 && !defined( __EMSCRIPTEN__ )   // Emscripten's libc++ still has this one
 
 template <>
 struct std::char_traits<uint16_t>

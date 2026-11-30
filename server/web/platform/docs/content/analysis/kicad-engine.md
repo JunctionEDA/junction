@@ -1,6 +1,6 @@
 ---
 title: KiCad's engine in the browser
-summary: Run the design rules check, zone fills and the interactive router on the desktop app's own engine, in your browser, on the board as it is on your screen.
+summary: Run the design rules check, zone fills, the interactive router and the exporters on the desktop app's own engine, in your browser, on the board as it is on your screen.
 section: analysis
 order: 8
 new: true
@@ -31,6 +31,9 @@ The engine is downloaded once, about 6 MB, the first time a board needs it. Afte
 | Refill all zones before performing DRC | Fills on the engine, then checks. |
 | Route Single Track, Route Differential Pair | KiCad's push and shove router lays the track. |
 | Drag (45 degree mode), Drag Free Angle | KiCad's dragger moves the track or via, shoving what is in the way. |
+| Plot, Drill Files, Component Placement, IPC-2581, ODB++, IPC-D-356, Specctra DSN, GenCAD, IDFv3 | KiCad's exporters write the files. See [KiCad's exporters in the browser](/docs/fab/kicad-exporters). |
+| Export Netlist, Update PCB from Schematic | KiCad's netlist exporters and board updater. |
+| Export > For Older KiCad Version | KiCad's compatibility report and writer, in the browser. |
 
 The schematic parity test still compares against the schematic in the editor, and live hints while you edit are unchanged for now.
 
@@ -74,6 +77,8 @@ Three things make the engine read its board again, each taking about as long as 
 | MCP `apply_changes` with a `route` edit | KiCad's router lays a track through the points you give |
 | Python harness `board.push_route([...])` | The same, from a `run_python` script |
 | MCP `list_nets` with `engine: "kicad"`, harness `board.nets(engine="kicad")` | KiCad's ratsnest: the connections still to route |
+| MCP `kicad_export`, harness `project.kicad_export(...)` | KiCad's exporters: Gerbers, drill, placement, IPC-2581, ODB++, netlists and more |
+| MCP `apply_changes` with `update_from_schematic` and `engine: "kicad"`, harness `board.sync(engine="kicad")` | KiCad's netlist and board updater |
 
 So a rule or a fix written once in the engine reaches all of them.
 

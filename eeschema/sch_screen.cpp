@@ -1068,14 +1068,28 @@ void SCH_SCREEN::Plot( PLOTTER* aPlotter, const SCH_PLOT_OPTS& aPlotOpts, const 
     }
 
     /// Sort to ensure plot-order consistency with screen drawing
+    /// Items of one type and layer go in the order of their UUIDs: the order they come out of the item tree in is
+    /// not the same from one build of the program to the next, and the plot must be
     std::sort( other.begin(), other.end(),
                []( const SCH_ITEM* a, const SCH_ITEM* b )
                {
-                    if( a->Type() == b->Type() )
+                    if( a->Type() != b->Type() )
+                        return a->Type() > b->Type();
+
+                    if( a->GetLayer() != b->GetLayer() )
                         return a->GetLayer() > b->GetLayer();
 
-                    return a->Type() > b->Type();
+                    return a->m_Uuid < b->m_Uuid;
                 } );
+
+    auto byUuid = []( const SCH_ITEM* a, const SCH_ITEM* b )
+                  {
+                      return a->m_Uuid < b->m_Uuid;
+                  };
+
+    std::sort( junctions.begin(), junctions.end(), byUuid );
+    std::sort( bitmaps.begin(), bitmaps.end(), byUuid );
+    std::sort( symbols.begin(), symbols.end(), byUuid );
 
     auto* renderSettings = static_cast<SCH_RENDER_SETTINGS*>( aPlotter->RenderSettings() );
     constexpr bool background = true;

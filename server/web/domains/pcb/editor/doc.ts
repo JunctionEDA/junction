@@ -206,7 +206,8 @@ export function setDocFromText(text: string, then?: WireChange[] | null) {
   if (d.type === "pcb") { try { (d as KDoc & { variantsNode?: SNode | null }).variantsNode = (KiCadCanvas as unknown as { boardSetup: { boardHeader(t: string): { variants?: SNode | null } } }).boardSetup.boardHeader(text).variants || null; } catch (e) { /* none */ } }
   E.kdoc = d; E.vbPerMm = 1; notePreviewDirty();
   // KiCad's engine (wasm) starts over from this text, then follows every change mutateDoc takes (engine/bridge.ts)
-  if (d.type === "pcb" && E.DOC_TYPE === "kicad_pcb") { installEngineHost(); engineReset(text); } else engineStop();
+  installEngineHost();   // schematic jobs (the netlist) need the host too
+  if (d.type === "pcb" && E.DOC_TYPE === "kicad_pcb") engineReset(text); else engineStop();
   applyVariantToDoc(d); refreshVariantNames();
   if (then && then.length) { mutateDoc(then); if (!isSch()) KiCadCanvas.computeBBox(E.kdoc); }
   // the open's in-memory cleanup (open-cleanup.ts): shown here, sent with the first change committed

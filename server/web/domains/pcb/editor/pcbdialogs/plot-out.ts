@@ -5,10 +5,30 @@
 // dialog at a time, where KiCad stacks a modal over its parent.
 import type { KiCadFabApi } from "../../fab/index";
 import { state } from "../appstore";
+import { engineJob, engineUsable, schEngineJob, schEngineUsable } from "../../engine/bridge";
 import { editProject } from "../../canvas/project-file";
 import { adoptProjectFile, canWriteProject, loadProjectFile, saveProjectFile } from "../projectfile";
 
 export interface OutputFile { name: string; path: string; data: string | Uint8Array }
+
+/**
+ * The output of one of KiCad's own jobs when the KiCad Engine is switched on (Preferences > PCB Editor > KiCad
+ * Engine): the board job `job` (pcbnew/wasm_engine/engine_jobs.cpp) with the settings a jobset stores, on the board
+ * as it is now.  The job's messages go to `say` and its files to the browser, one file as itself and several as
+ * `zipName`.  Null when the engine is off or cannot run, and the caller writes the files the way it did before.
+ */
+export async function engineOutput(fab: KiCadFabApi, job: string, settings: Record<string, unknown>, output: string, zipName: string,
+  say: (severity: string, text: string) => void, o: { dir?: string; schematic?: boolean } = {}): Promise<boolean | null> {
+  if (o.schematic ? !schEngineUsable() : !engineUsable()) return null;
+  const r = o.schematic ? await schEngineJob(job, settings, output) : await engineJob(job, settings, output);
+  if (!r) return null;
+  for (const m of r.answer.messages || []) { const t = m.text.replace(/\/out\//g, "").trim(); if (t) say(m.severity, t); }
+  if (r.answer.error) say("error", r.answer.error);
+  if (!r.files.length) { if (r.answer.ok) say("warning", "Nothing was written."); return false; }
+  const dir = (o.dir || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  await deliver(fab, r.files.map((f) => ({ name: f.name.split("/").pop() || f.name, path: (dir ? dir + "/" : "") + f.name, data: f.data })), zipName);
+  return r.answer.ok;
+}
 
 const typeOf = (name: string): string => {
   const ext = (/\.([^.]+)$/.exec(name) || ["", ""])[1].toLowerCase();

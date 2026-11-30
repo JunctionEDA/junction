@@ -1,6 +1,8 @@
 // editor/engine-host — gives the wasm engine bridge (../engine/bridge.ts) what it needs from the running editor.
 import { E } from "./state";
-import { loadProjectFile } from "./projectfile";
+import { loadProjectFile, settlePendingOps } from "./projectfile";
+import { state } from "./appstore";
+import { api } from "./util";
 import { installEngine } from "../engine/bridge";
 import { fontsForPlot } from "./fonts";
 import { textFaces } from "../fonts-used";
@@ -34,5 +36,15 @@ export function installEngineHost(): void {
     },
     base: new URL("/static/pyodide/", location.href).href,   // served beside the other runtimes (server src/pcm.rs)
     workerUrl: assetUrl("/static/dist/engine-worker.js"),
+    schWorkerUrl: assetUrl("/static/dist/sch-engine-worker.js"),
+    // the schematic as the server holds it once this editor's own edits have arrived: every sheet of the project
+    schProject: async () => {
+      const project = state.project; if (!project) return null;
+      await settlePendingOps();
+      try {
+        const r = await (api(`/api/projects/${project.projectId}/engine-files?v=${Date.now()}`) as Promise<{ root?: string | null; files?: Record<string, string> }>);
+        return r && r.root && r.files ? { root: r.root, files: r.files } : null;
+      } catch (e) { return null; }
+    },
   });
 }

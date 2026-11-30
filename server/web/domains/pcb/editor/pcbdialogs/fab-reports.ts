@@ -5,7 +5,7 @@
 import type { KiCadFabApi } from "../../fab/index";
 import { E } from "../state";
 import { fabContext, loadFab } from "../fab-outputs";
-import { loadPrefs, saveBlob, savePrefs } from "./plot-out";
+import { loadPrefs, saveBlob, savePrefs, engineOutput } from "./plot-out";
 import { checkField, h, messageBox, openDialog, textField } from "./ui";
 
 async function prepared(ctx: ToolCtx, what: string): Promise<{ fab: KiCadFabApi; fctx: NonNullable<Awaited<ReturnType<typeof fabContext>>>; board: string } | null> {
@@ -57,8 +57,14 @@ export async function generateD356(ctx: ToolCtx): Promise<void> {
     ok() {
       savePrefs("kicad.d356", { skipUnconnected: skip.get() });
       const n = file.get().trim().replace(/\\/g, "/").split("/").pop() || `${p.board}.d356`;
-      saveBlob(p.fab.reports.d356(p.fctx, skip.get()), /\.d356$/i.test(n) ? n : n + ".d356");
-      ctx.toast(`IPC-D-356 netlist file created:\n'${n}'.`);
+      const name = /\.d356$/i.test(n) ? n : n + ".d356";
+      void (async (): Promise<void> => {
+        // KiCad Engine on: the desktop's own writer (JOB_EXPORT_PCB_IPCD356); the pad filter is this dialog's alone
+        const done = skip.get() ? null : await engineOutput(p.fab, "ipcd356", {}, name, name, () => undefined);
+        if (done === null) saveBlob(p.fab.reports.d356(p.fctx, skip.get()), name);
+        else if (!done) { ctx.toast(`Failed to create file '${name}'.`); return; }
+        ctx.toast(`IPC-D-356 netlist file created:\n'${n}'.`);
+      })();
     } });
 }
 

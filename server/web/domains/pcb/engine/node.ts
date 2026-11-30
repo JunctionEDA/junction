@@ -4,6 +4,7 @@
 // keep it in, so here the engine reads the board as it stands for the call, from its text, runs, and is let go
 // after a short idle time.  The module is the same file the browser fetches (static/dist/pyodide).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { clearDir, putFiles, runJob, type JobAnswer, type JobFile } from "./jobfs";
 declare const require: any; declare const __dirname: string; declare const process: any;
 
 export interface NodeEngineInput {
@@ -14,7 +15,7 @@ export interface NodeEngineInput {
 }
 export interface NodeEngineResult { report: any; version: { abi: number; kicad: string }; loadMs: number; fillMs: number; drcMs: number }
 
-const ABI = 2, IDLE_MS = 120000;
+const ABI = 3, SCH_ABI = 1, IDLE_MS = 120000;
 let held: Promise<any> | null = null, timer: any = 0;
 
 function engineDir(): string | null {
@@ -94,4 +95,111 @@ export async function nodeEngineRoute(input: { pcb: string; pro: string | null; 
 /** KiCad's ratsnest of a board given as text (RN_NET edges in nm, by net code), or null. */
 export async function nodeEngineRatsnest(input: { pcb: string; pro: string | null; dru: string | null }): Promise<NodeEngineRouteResult["ratsnest"] | null> {
   const r = await nodeEngineRoute(input, []); return r ? r.ratsnest : null;
+}
+
+/** What a job hands back: kicad-cli's exit code and messages, and the files the job wrote. */
+export interface NodeEngineJobResult { answer: JobAnswer; files: JobFile[]; version: { abi: number; kicad: string } }
+function putFonts(M: any, fonts: [string, ArrayBuffer | Uint8Array][] | undefined): void {
+  let fresh = false;
+  for (const [name, bytes] of fonts || []) {
+    const n = name.replace(/[\/\\]/g, "_"); if (M.jxFonts.has(n)) continue;
+    M.FS.writeFile("/fonts/" + n, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)); M.jxFonts.add(n); fresh = true;
+  }
+  if (fresh && M._jx_fonts_changed) M.ccall("jx_fonts_changed", null, [], []);
+}
+/**
+ * One of KiCad's board jobs (pcbnew/wasm_engine/engine_jobs.cpp: "gerbers", "drill", "pos", "ipc2581", "odb",
+ * "gencad", "specctra_dsn", "ipcd356", "svg", "pdf", "dxf", "stats", …) on a board given as text, with the settings a
+ * jobset stores for it; `output` is the file or folder name the job writes under.  `files` are other files of the
+ * project the job reads (a drawing sheet), by path beside the board.  Null when there is no engine here.
+ */
+export async function nodeEngineJob(input: { pcb: string; pro: string | null; dru: string | null; stem?: string; files?: Record<string, string>; fonts?: [string, ArrayBuffer | Uint8Array][] },
+  job: string, settings: Record<string, unknown>, output = "", vars: Record<string, string> = {}): Promise<NodeEngineJobResult | null> {
+  if (!nodeEngineAvailable()) return null;
+  const M = await open(); putFonts(M, input.fonts);
+  // the board under its own name: the job names its files after it
+  const stem = (input.stem || "board").replace(/[\/\\]/g, "_"), dir = "/job";
+  clearDir(M.FS, dir);
+  const project: Record<string, string> = { ...(input.files || {}), [stem + ".kicad_pcb"]: input.pcb };
+  if (input.pro !== null) project[stem + ".kicad_pro"] = input.pro;
+  if (input.dru !== null) project[stem + ".kicad_dru"] = input.dru;
+  putFiles(M.FS, dir, project);
+  const run = (j: string): string => { const req = JSON.parse(j); req.input = `${dir}/${stem}.kicad_pcb`; return M.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]); };
+  const r = runJob(M.FS, run, { job, settings, output, vars });
+  return { answer: r.answer, files: r.files, version: M.jxVersion };
+}
+/** A board file of another tool read by KiCad's importers ("pcb_import"): the .kicad_pcb and what else the import wrote. */
+export async function nodeEngineImport(name: string, data: Uint8Array | string, settings: Record<string, unknown> = {}, output = ""): Promise<NodeEngineJobResult | null> {
+  if (!nodeEngineAvailable()) return null;
+  const M = await open();
+  const r = runJob(M.FS, (j: string) => M.ccall("jx_job", "string", ["string"], [j]), { job: "pcb_import", settings, output, input: name }, { [name]: data });
+  return { answer: r.answer, files: r.files, version: M.jxVersion };
+}
+/**
+ * Tools > Update PCB from Schematic with KiCad's own updater on a board given as text: `netlist` is the schematic's
+ * netlist in KiCad format, `libs` the footprint library files its new footprints come from, by path beside the
+ * board.  The answer carries the updater's report and the wire changes it made.  Null when there is no engine here.
+ */
+export async function nodeEngineNetlistUpdate(input: { pcb: string; pro: string | null; dru: string | null }, netlist: string, options: Record<string, unknown> = {}, libs: Record<string, string> = {}): Promise<any | null> {
+  if (!nodeEngineAvailable()) return null;
+  const M = await open();
+  const put = (name: string, text: string | null): void => { const p = "/work/" + name; if (text === null) { if (M.FS.analyzePath(p).exists) M.FS.unlink(p); } else M.FS.writeFile(p, text); };
+  // the footprint library table is only read for a board that has a project file, so one without gets an empty one
+  put("board.kicad_pcb", input.pcb); put("board.kicad_pro", input.pro ?? (Object.keys(libs).length ? "{}" : null)); put("board.kicad_dru", input.dru);
+  put("fp-lib-table", null); putFiles(M.FS, "/work", libs);
+  M.FS.writeFile("/work/update.net", netlist);
+  if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");
+  return JSON.parse(M.ccall("jx_netlist", "string", ["string"], [JSON.stringify({ ...options, netlist: "/work/update.net" })]));
+}
+
+// ---- the schematic engine (eeschema/wasm_engine) ----
+let schHeld: Promise<any> | null = null, schTimer: any = 0;
+function schEngineDir(): string | null {
+  const fs = require("node:fs"), path = require("node:path");
+  const tries = [process.env.JX_ENGINE_DIR, typeof __dirname === "string" ? path.join(__dirname, "pyodide") : "", process.env.KC_PYODIDE_DIR];
+  for (const d of tries) if (d && fs.existsSync(path.join(d, "junction-sch-engine.js")) && fs.existsSync(path.join(d, "junction-sch-engine.wasm"))) return d;
+  return null;
+}
+/** Whether this server was built with the schematic engine. */
+export function nodeSchEngineAvailable(): boolean { try { return schEngineDir() !== null; } catch { return false; } }
+function schOpen(): Promise<any> {
+  if (!schHeld) {
+    const dir = schEngineDir(); if (!dir) return Promise.reject(new Error("no schematic engine"));
+    const path = require("node:path");
+    schHeld = (async () => {
+      const make = require(path.join(dir, "junction-sch-engine.js"));
+      const M = await make({ print: () => undefined, printErr: () => undefined });
+      M.FS.mkdirTree("/work"); M.FS.mkdirTree("/fonts");
+      if (!M.ccall("jx_init", "number", ["number"], [1])) throw new Error("the schematic engine did not start");
+      const v = JSON.parse(M.ccall("jx_version", "string", [], []));
+      if (v.abi !== SCH_ABI) throw new Error(`schematic engine interface ${v.abi}, expected ${SCH_ABI}`);
+      M.jxVersion = v; M.jxFonts = new Set<string>();
+      return M;
+    })();
+    schHeld.catch(() => { schHeld = null; });
+  }
+  clearTimeout(schTimer); schTimer = setTimeout(() => { schHeld = null; }, IDLE_MS); if (schTimer && schTimer.unref) schTimer.unref();
+  return schHeld;
+}
+/**
+ * One of KiCad's schematic jobs (eeschema/wasm_engine/sch_engine_main.cpp: "netlist", "bom", "plot_pdf",
+ * "plot_svg", "plot_dxf", "plot_ps", "erc", "pythonbom") on a project given as its files by path, `root` being the
+ * root sheet.  Null when there is no schematic engine here.
+ */
+export async function nodeSchEngineJob(project: { root: string; files: Record<string, string | Uint8Array>; fonts?: [string, ArrayBuffer | Uint8Array][] },
+  job: string, settings: Record<string, unknown>, output = "", vars: Record<string, string> = {}): Promise<NodeEngineJobResult | null> {
+  if (!nodeSchEngineAvailable()) return null;
+  const M = await schOpen(); putFonts(M, project.fonts);
+  clearDir(M.FS, "/work"); putFiles(M.FS, "/work", project.files);
+  const run = (j: string): string => { const req = JSON.parse(j); req.input = "/work/" + project.root; return M.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]); };
+  const r = runJob(M.FS, run, { job, settings, output, vars });
+  return { answer: r.answer, files: r.files, version: M.jxVersion };
+}
+/** A schematic file of another tool read by KiCad's importers ("sch_import"). */
+export async function nodeSchEngineImport(name: string, data: Uint8Array | string, settings: Record<string, unknown> = {}, output = ""): Promise<NodeEngineJobResult | null> {
+  if (!nodeSchEngineAvailable()) return null;
+  const M = await schOpen();
+  clearDir(M.FS, "/work");
+  const r = runJob(M.FS, (j: string) => M.ccall("jx_job", "string", ["string"], [j]), { job: "sch_import", settings, output, input: name }, { [name]: data });
+  return { answer: r.answer, files: r.files, version: M.jxVersion };
 }

@@ -22,12 +22,55 @@ header.  zlib's `zlib.h`, `zconf.h` and `libz.a` go into the emsdk sysroot.
 4. `gen-ninja.py`    rewrites the native compile commands for em++ into `build/wasm/build.ninja`
 5. `cd $JX_WASM_ROOT/build/wasm && ninja -k 0`   (some files cannot build for the browser: OpenGL, STEP, git
    dialogs, the Altium importer; they are not linked)
-6. `link.sh`         links `build/wasm/out/junction-engine.{js,wasm}`
-7. `package.sh`      packs them into `server/vendor/junction-engine` (brotli + build-meta.json); commit those
+6. `link.sh`         links `build/wasm/out/junction-engine.{js,wasm}` (the board engine)
+7. `link-sch.sh`     links `build/wasm/out/junction-sch-engine.{js,wasm}` (the schematic engine) from the archives
+   `link.sh` made: run it after `link.sh`
+8. `package.sh`      packs both into `server/vendor/junction-engine` (brotli + build-meta.json and
+   sch-build-meta.json); commit those
 
 The build is single-threaded (`-DKICAD_SINGLE_THREAD_POOL`), so the page needs no cross-origin isolation.
 Raise `ENGINE_ABI` in engine_main.cpp, and `ABI` in `server/web/domains/pcb/engine/{worker,node}.ts`, when an
 exported function changes its meaning.
+
+## Exporters, importers, netlists
+
+KiCad's jobs (what `kicad-cli` runs) are exposed as one call, `jx_job({job, input, output, settings, vars, list})`:
+`pcbnew/wasm_engine/engine_jobs.cpp` for the board (Gerbers, drill, placement, SVG/PDF/DXF/PS plots, IPC-2581,
+IPC-D-356, ODB++, GenCAD, Specctra, IDF, statistics, stackup, BOM, DRC, older-version export, imports from other
+tools, footprint upgrade) and `eeschema/wasm_engine/sch_engine_main.cpp` for the schematic (netlists, BOM, plots,
+ERC, older-version export, imports, symbol upgrade).  The schematic engine is a module of its own because the two
+editors' kifaces define the same symbols.  `settings` are the names a `.kicad_jobset` stores; a setting left out
+starts where `kicad-cli`'s command starts.  `job: "plot"` on the board engine is the Plot dialog's path instead:
+the open board with its stored plot settings.  `jx_netlist` is Update PCB from Schematic (BOARD_NETLIST_UPDATER)
+on the open board, answered as the collab protocol's wire changes.
+
+A board job parks the open board (saves it, runs the job on the file, loads it again) because the settings manager
+holds one project at a time.
+
+`-DJUNCTION_ENGINE_CLI=ON` also adds `junction_sch_engine`, the schematic engine's native twin.
+
+    LC_ALL=C.UTF-8 JX_ENGINE_DIR=$JX_WASM_ROOT/build/wasm/out \
+      node compare/export-compare.cjs <design-folder> $JX_WASM_ROOT/build/native <work-folder> [job,job]
+
+runs every job on the module and on the twin and compares the files byte for byte (the time of the run and ids
+made for items that had none are left out).  `JX_FONT_FILES=a.otf:b.otf` hands the module the font files the
+desktop side finds through fontconfig, for a design that uses outline fonts.  When fontconfig substitutes
+another family for the face the design asks for, name the file after the asked face
+(`"Ubuntu Sans__00.otf=/path/Inter-Regular.otf"`, the two digits being bold and italic), or the module falls back
+to the stroke font where the desktop draws the substitute.  Run with `LC_ALL=C.UTF-8`.
+
+What made a file differ between the two builds, so it is not written again:
+
+- `std::sort` with a comparator under which two entries can be equal (libstdc++ and libc++ order them
+  differently): `std::stable_sort`, or a comparator with a last word (a UUID).
+- Two calls with side effects in one argument list (`f( next(), next() )`): GCC evaluates right to left, Clang
+  left to right.  Take them into variables first.
+- A three-way compare that returns `a < b` (0 or 1): no ordering, and a sort by it is anyone's guess.
+- Anything walked in the order of a set of pointers, or of the item R-tree (its node splits sort with ties).
+- `std::hypot`, and the other libm functions, in a number printed to seventeen digits (DXF): glibc and musl
+  differ in the last bit.  `std::sqrt` is exact everywhere.
+- The locale.  The module sets `C.UTF-8` itself; the twin takes the caller's, so run it under a UTF-8 one, or a
+  value like `100µF` is dropped where the C library converts text.
 
 ## The router
 

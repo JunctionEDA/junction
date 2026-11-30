@@ -14,7 +14,7 @@ import type { OdbLayerOverride, OdbMatrixRow } from "../../fab/odb";
 import { E } from "../state";
 import { toolCtx } from "../tools";
 import { fabContext, loadFab } from "../fab-outputs";
-import { loadPrefs, saveBlob, savePrefs } from "./plot-out";
+import { loadPrefs, saveBlob, savePrefs, engineOutput } from "./plot-out";
 import { bitmapButton, checkField, grid, h, openDialog, radioBox, reportPanel, selectField, spinField, subDialog, textField, type CellValue, type ReportLine } from "./ui";
 import { runZoneFill, zoneFillsDirty } from "./zonefill";
 import * as M from "./odbpp-model";
@@ -179,6 +179,17 @@ export async function openOdbpp(): Promise<void> {
     if (legal.renamed.length) lines.push({ severity: "warning", text: `ODB++ variant names adjusted after conversion:${legal.renamed.map((n) => ` '${n}'`).join("")}` });
     if (!legal.listsFit) lines.push({ severity: "warning", text: "ODB++ variant list exceeds 1000 characters; list attributes omitted." });
     const o = jobOptions();
+    // KiCad Engine on: the desktop's own ODB++ writer (JOB_EXPORT_PCB_ODB), with this dialog's settings; it names and
+    // packs each variant's package itself
+    {
+      const file = fn.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || `${board}-odb`;
+      const done = await engineOutput(fab, "odb", { units: o.inch ? "in" : "mm", precision: o.precision, compression: ["none", "zip", "tgz"][compress.get()] || "zip", origin: o.origin, product_name: o.productName,
+        board_metadata: o.boardMetadata, data_set: mode().toLowerCase(), net_names: o.anonymizeNets ? "anonymize" : "include", "field_bom_map.mfg_pn": o.mpnField, variant_names: chosenVariants(),
+        variant_packaging: combined() ? "combined" : "separate", layers: overrides.map((v) => ({ layer: v.layer, include: v.include, odb_name: v.odbName, odb_type: v.odbType })),
+        ...(sectionKey !== null ? { sections: sectionKey, custom_sections: sectionKey === "" } : {}) }, file, `${file.replace(/\.(zip|tgz)$/i, "")}.zip`,
+        (sev, text) => { lines.push({ severity: (sev === "error" || sev === "warning" || sev === "action" ? sev : "info") as ReportLine["severity"], text }); });
+      if (done !== null) { report.set(lines); return; }
+    }
     const { packages, error } = M.odbPackages({ variants: chosenVariants(), boardVariants, currentVariant: String((E as { currentVariant?: string }).currentVariant || ""), rawPath: fn,
       separate: !combined(), productBase: M.odbProductBase(o.productName, board, fab.odbSections.legalEntityName), legalName: legal.legal, legalEntityName: fab.odbSections.legalEntityName });
     if (error) { lines.push({ severity: "error", text: error }); report.set(lines); return; }

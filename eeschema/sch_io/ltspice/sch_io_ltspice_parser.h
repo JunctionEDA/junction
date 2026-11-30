@@ -65,7 +65,7 @@ class SCH_IO_LTSPICE_PARSER
 {
 public:
     // Field for storing LTspice symbol's InstName in SCH_SHEET.
-    static constexpr const wxChar* LT_INSTNAME_FIELD = wxS( "LT_InstName" );
+    static constexpr const wxChar* LT_INSTNAME_FIELD = wxT( "LT_InstName" );
 
     explicit SCH_IO_LTSPICE_PARSER( LTSPICE_SCHEMATIC* aLTSchematic ) :
             m_lt_schematic( aLTSchematic ),

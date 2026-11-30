@@ -267,9 +267,26 @@ struct DIFF_PAIR_COUPLED_SEGMENTS
 };
 
 
+/**
+ * The items of a pair in the order of their ids.  A set of pointers is ordered by address, and the item a violation
+ * is pinned to, and the order it lists its items in, then follow where the heap put each track: not the same from
+ * one build of the program to the next.
+ */
+struct DP_ITEM_ORDER
+{
+    bool operator()( const BOARD_CONNECTED_ITEM* a, const BOARD_CONNECTED_ITEM* b ) const
+    {
+        if( a->m_Uuid != b->m_Uuid )
+            return a->m_Uuid < b->m_Uuid;
+
+        return a < b;
+    }
+};
+
+
 struct DIFF_PAIR_ITEMS
 {
-    std::set<BOARD_CONNECTED_ITEM*> itemsP, itemsN;
+    std::set<BOARD_CONNECTED_ITEM*, DP_ITEM_ORDER> itemsP, itemsN;
     std::vector<DIFF_PAIR_COUPLED_SEGMENTS> coupled;
     int totalCoupled;
     int totalLengthN;

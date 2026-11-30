@@ -1330,22 +1330,22 @@ bool LIB_SYMBOL::ResolveTextVar( wxString* token, int aDepth ) const
     }
     else if( token->IsSameAs( wxT( "EXCLUDE_FROM_BOM" ) ) )
     {
-        *token = this->GetExcludedFromBOM() ? wxS( "Excluded from BOM" ) : wxEmptyString;
+        *token = this->GetExcludedFromBOM() ? wxString( wxS( "Excluded from BOM" ) ) : wxString();
         return true;
     }
     else if( token->IsSameAs( wxT( "EXCLUDE_FROM_BOARD" ) ) )
     {
-        *token = this->GetExcludedFromBoard() ? wxS( "Excluded from board" ) : wxEmptyString;
+        *token = this->GetExcludedFromBoard() ? wxString( wxS( "Excluded from board" ) ) : wxString();
         return true;
     }
     else if( token->IsSameAs( wxT( "EXCLUDE_FROM_SIM" ) ) )
     {
-        *token = this->GetExcludedFromSim() ? wxS( "Excluded from simulation" ) : wxEmptyString;
+        *token = this->GetExcludedFromSim() ? wxString( wxS( "Excluded from simulation" ) ) : wxString();
         return true;
     }
     else if( token->IsSameAs( wxT( "DNP" ) ) )
     {
-        *token = this->GetDNP() ? wxS( "DNP" ) : wxEmptyString;
+        *token = this->GetDNP() ? wxString( wxS( "DNP" ) ) : wxString();
         return true;
     }
 
@@ -1582,7 +1582,8 @@ std::vector<LIB_SYMBOL::UNIT_PIN_INFO> LIB_SYMBOL::GetUnitPinInfo() const
 
         std::vector<SCH_PIN*> pinList = GetGraphicalPins( unitIdx, 0 );
 
-        std::sort( pinList.begin(), pinList.end(), compareByPosition );
+        // stable: stacked pins sit at one position, and they must come out in the same order on every platform
+        std::stable_sort( pinList.begin(), pinList.end(), compareByPosition );
 
         std::unordered_set<wxString> seenNumbers;
 

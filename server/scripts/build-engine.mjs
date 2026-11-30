@@ -16,3 +16,9 @@ mkdirSync(out, { recursive: true });
 for (const f of ["junction-engine.wasm", "junction-engine.js"]) { writeFileSync(join(out, f), brotliDecompressSync(readFileSync(join(src, f + ".br")))); copyFileSync(join(src, f + ".br"), join(out, f + ".br")); }
 copyFileSync(join(src, "build-meta.json"), join(out, "junction-engine.json"));
 console.log("build-engine:", readFileSync(join(src, "build-meta.json"), "utf8").trim());
+// the schematic half (eeschema/wasm_engine): netlists, BOM, plots, ERC and imports
+if (existsSync(join(src, "junction-sch-engine.wasm.br"))) {
+  for (const f of ["junction-sch-engine.wasm", "junction-sch-engine.js"]) { writeFileSync(join(out, f), brotliDecompressSync(readFileSync(join(src, f + ".br")))); copyFileSync(join(src, f + ".br"), join(out, f + ".br")); }
+  copyFileSync(join(src, "sch-build-meta.json"), join(out, "junction-sch-engine.json"));
+  console.log("build-engine:", readFileSync(join(src, "sch-build-meta.json"), "utf8").trim());
+}

@@ -252,6 +252,20 @@ class Project:
         Returns {"lines", "parts", "checks": [{"code", "severity", "refs", "text"}]}."""
         return self.transport.call("bom_checks", {"boards": boards})
 
+    # ---- KiCad's own exporters (the wasm engine: the code kicad-cli runs)
+    def kicad_export(self, format: str, path: str | None = None, document: str | None = None, **args) -> dict:
+        """One of KiCad's own exporters on the design as it is now: gerbers, drill, position, svg, pdf, dxf, ps,
+        ipc2581, ipc_d356, odb, gencad, specctra_dsn, idf, stats, stackup from the board; netlist (settings
+        {"format": "kicad", "xml", "orcadpcb2", "cadstar", "pads", "allegro", "spice" or "spicemodel"}), bom,
+        sch_pdf, sch_svg, sch_dxf, sch_ps from the schematic.  settings={...} overrides the exporter's options by
+        the names a KiCad jobset stores; layers="F.Cu,B.Cu" picks layers; variant names a design variant.  Online
+        it returns a download link (and the text of a small file); on a local project the files are written
+        beside it (or to path)."""
+        a = dict(args, format=format)
+        if document:
+            a["document"] = document
+        return _write_files(self, self.transport.call("kicad_export", a), path)
+
     # ---- drawings (Draftsman): fabrication and assembly drawing documents, drawn from the board
     def drawings(self, action: str = "list", **args) -> dict:
         """The drawings tool as one call: action list, create, get, render, export, add, update, remove or add_sheet,
@@ -2557,11 +2571,18 @@ class Board(_Doc):
         return dict(next((x["align_models"] for x in res.get("details") or [] if "align_models" in x), {"checked": 0, "aligned": 0, "turned": [], "misaligned": [], "not_loaded": []}))
 
     # ---- setting up
-    def sync(self, placements: dict | None = None) -> dict:
+    def sync(self, placements: dict | None = None, engine: str | None = None, **options) -> dict:
         """Update the board from the schematic: missing footprints are added, pad nets and values brought into line.
         A net the sheet renamed (a redrawn sheet, a label added or dropped) keeps its tracks, vias and zones: they take the
-        new name with the pads, listed under "nets_renamed"."""
+        new name with the pads, listed under "nets_renamed".
+        engine="kicad" runs the desktop's own Update PCB from Schematic (KiCad's netlist exporter and board updater on
+        the wasm engine); options are replace_footprints, delete_unused, override_locks, update_fields,
+        remove_extra_fields, transfer_groups, relink_by_reference.  It returns {"engine", "added", "changed",
+        "removed", "new_footprints", "errors", "warnings", "report"}; new footprints sit in a block at the origin."""
         e: dict = {"op": "update_from_schematic"}
+        if engine:
+            e["engine"] = engine
+            e.update({k: v for k, v in options.items() if v is not None})
         if placements:
             e["placements"] = {r: ({"x": v[0], "y": v[1], **({"rotation": v[2]} if len(v) > 2 else {})} if not isinstance(v, dict) else v) for r, v in placements.items()}
         if self.project.footprints:
@@ -2579,6 +2600,10 @@ class Board(_Doc):
             extra = re.search(r"not in the schematic: (.*)$", str(err))      # nothing to do is a result, not a failure
             return {"added": 0, "updated": 0, "nets": None, "problems": [], "not_in_schematic": [x.strip() for x in extra.group(1).split(",")] if extra else []}
         d = next((x["update_from_schematic"] for x in res.get("details") or [] if "update_from_schematic" in x), {})
+        if d.get("engine") == "kicad":
+            self.__dict__.pop("_names", None)
+            self.project.note(f"board: synced from the schematic with KiCad's updater, {d.get('added', 0)} added, {d.get('changed', 0)} changed, {d.get('removed', 0)} removed")
+            return {k: v for k, v in d.items() if k != "note"}
         out = {"added": len(d.get("added", [])), "updated": len(d.get("updated", [])), "nets": d.get("nets"), "problems": d.get("problems") or [], "not_in_schematic": d.get("not_in_schematic") or []}
         if d.get("nets_renamed"):      # nets the sheet now calls something else: their tracks, vias and zones were renamed with the pads
             out["nets_renamed"] = d["nets_renamed"]
@@ -3959,7 +3984,8 @@ def _write_files(project, r: dict, path: str | None = None) -> dict:
     for f in files:
         out = path if (path and len(files) == 1) else os.path.join(path or folder, f["name"])
         data = f["data"]
-        if f["name"].lower().endswith(".pdf"):
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        if f.get("base64") or f["name"].lower().endswith(".pdf"):
             with open(out, "wb") as fh:
                 fh.write(base64.b64decode(data))
         else:
@@ -14025,7 +14051,7 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),W=globalThis,K=p.constants;process.binding=e=>{if(e==="constants")return{fs:K};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete W[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),E=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
+`;var p=require("node:fs"),K=globalThis,W=p.constants;process.binding=e=>{if(e==="constants")return{fs:W};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete K[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),E=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
 `);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(E,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
 `,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(E,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
 import json, sys, traceback

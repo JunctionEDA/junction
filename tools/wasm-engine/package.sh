@@ -20,4 +20,20 @@ cat > $DST/build-meta.json <<META
   "sha256": "${SHA}"
 }
 META
+# the schematic half (link-sch.sh), when it was built
+if [ -f $OUT/junction-sch-engine.wasm ]; then
+  for f in junction-sch-engine.wasm junction-sch-engine.js; do brotli -q 11 -f -o $DST/$f.br $OUT/$f; done
+  SHA=$(cat $OUT/junction-sch-engine.wasm $OUT/junction-sch-engine.js | sha256sum | cut -d' ' -f1)
+  ABI=$(grep -o 'SCH_ENGINE_ABI = [0-9]*' $HERE/../../eeschema/wasm_engine/sch_engine_main.cpp | grep -o '[0-9]*$')
+  cat > $DST/sch-build-meta.json <<META
+{
+  "engine": "junction-sch-engine",
+  "abi": ${ABI:-1},
+  "emscripten": "${EMV}",
+  "threads": false,
+  "wasmBytes": $(stat -c %s $OUT/junction-sch-engine.wasm),
+  "sha256": "${SHA}"
+}
+META
+fi
 ls -la $DST; cat $DST/build-meta.json

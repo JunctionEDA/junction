@@ -11,7 +11,7 @@ import { toolCtx } from "../tools";
 import { fabContext, loadFab } from "../fab-outputs";
 import { loadBoardHeader } from "./board-setup";
 import { PLOT } from "./canvas";
-import { deliver, docDir, loadPrefs, savePrefs } from "./plot-out";
+import { deliver, docDir, engineOutput, loadPrefs, savePrefs } from "./plot-out";
 import { bitmapButton, checkField, ensureCss, h, messageBox, reportPanel, selectField, textField, type ReportLine } from "./ui";
 
 interface PosPrefs { format: number; mm: boolean; smdOnly: boolean; excludeTH: boolean; excludeDnp: boolean; excludeBom: boolean; boardEdge: boolean; auxOrigin: boolean; negateX: boolean; single: boolean; outputDir: string | null }
@@ -66,6 +66,11 @@ function show(fab: KiCadFabApi, boardOutDir: string, plotAux: boolean, variants:
     const fctx = await fabContext(); if (!fctx) return;
     fctx.variant = selectedVariant();
     const say = (severity: string, text: string): void => { lines.push({ severity, text }); report.set(lines.slice()); };
+    // KiCad Engine on: the desktop's own placement writer (JOB_EXPORT_PCB_POS), with this dialog's settings
+    const done = await engineOutput(fab, "pos", { format: ["ascii", "csv", "gerber"][format.get()] || "ascii", units: units.get() === 0 ? "in" : "mm", side: "both", single_file: format.get() !== 2 && single.get(), naked_filename: false,
+      smd_only: smdOnly.get(), exclude_footprints_with_th: excludeTH.get(), exclude_dnp: excludeDnp.get(), exclude_bom: excludeBom.get(), use_drill_place_file_origin: format.get() === 2 ? plotAux : auxOrigin.get(),
+      negate_bottom_x: negateX.get(), gerber_board_edge: boardEdge.get(), variant: selectedVariant() || "" }, "", `${fctx.projectName}-${format.get() === 2 ? "pnp" : "pos"}.zip`, say, { dir: outDir.get() });
+    if (done !== null) { say("info", "Done."); return; }
     if (format.get() === 2) { await createGerberFiles(fctx, say); return; }
     const csv = format.get() === 1, inch = units.get() === 0;
     const rows = (side: "both" | "front" | "back"): Placement[] => fab.positions(fctx, { side, smdOnly: smdOnly.get(), excludeThroughHole: excludeTH.get(), excludeDnp: excludeDnp.get(), useAuxOrigin: auxOrigin.get(), negateBottomX: negateX.get() })

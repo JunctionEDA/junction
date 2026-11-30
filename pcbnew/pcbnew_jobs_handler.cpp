@@ -2951,6 +2951,10 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
     bool         checkParity = drcJob->m_parity;
     std::string  netlist_str;
 
+    // no kiway: a headless engine that holds the board side alone cannot ask the schematic
+    if( checkParity && !m_kiway )
+        checkParity = false;
+
     if( checkParity )
     {
         wxString annotateMsg = _( "Schematic parity tests require a fully annotated schematic." );

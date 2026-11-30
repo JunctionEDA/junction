@@ -1155,6 +1155,9 @@ add_subdirectory( thirdparty )
 add_subdirectory( libs )
 add_subdirectory( common )
 add_subdirectory( 3d-viewer )
+# The headless engines of the web editor as native programs (pcbnew/wasm_engine, eeschema/wasm_engine).
+option( JUNCTION_ENGINE_CLI "Build junction_engine and junction_sch_engine, the native twins of the wasm engines (default OFF)" OFF )
+
 add_subdirectory( eeschema )
 add_subdirectory( gerbview )
 add_subdirectory( pcbnew )

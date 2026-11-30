@@ -67,6 +67,11 @@
 #include <wx/choicdlg.h>
 #include <wx/evtloop.h>
 #include <wx/fswatcher.h>
+
+#if defined( __EMSCRIPTEN__ ) && !wxUSE_FSWATCHER
+// The wasm wxWidgets port has no file system watcher; the frame only needs a complete type to destroy.
+class wxPollingFileSystemWatcher {};
+#endif
 #include <wx/log.h>
 #include <wx/msgdlg.h>
 #include <trace_helpers.h>
@@ -806,6 +811,10 @@ const TOOL_ACTION* SCH_BASE_FRAME::drawArcAction( ARC_DRAW_MODE aMode ) const
 
 void SCH_BASE_FRAME::setSymWatcher( const LIB_ID* aID )
 {
+#ifdef __EMSCRIPTEN__
+    // No file system watcher in the browser.
+    return;
+#else
     std::optional<wxString> uri;
 
     if( aID )
@@ -894,11 +903,13 @@ void SCH_BASE_FRAME::setSymWatcher( const LIB_ID* aID )
         wxLogNull silence;
         m_watcher->Add( fn );
     }
+#endif
 }
 
 
 void SCH_BASE_FRAME::OnSymChange( wxFileSystemWatcherEvent& aEvent )
 {
+#ifndef __EMSCRIPTEN__
     wxLogTrace( traceLibWatch, "OnSymChange: %s, watcher file: %s",
                 aEvent.GetPath().GetFullPath(), m_watcherFileName.GetFullPath() );
 
@@ -926,6 +937,7 @@ void SCH_BASE_FRAME::OnSymChange( wxFileSystemWatcherEvent& aEvent )
         wxLogTrace( traceLibWatch, "Failed to start the debounce timer" );
         return;
     }
+#endif
 }
 
 

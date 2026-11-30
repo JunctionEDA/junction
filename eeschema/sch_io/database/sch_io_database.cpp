@@ -644,7 +644,9 @@ bool SCH_IO_DATABASE::connectionStopped() const
 
 void SCH_IO_DATABASE::backgroundRefreshWorker()
 {
+#ifndef __EMSCRIPTEN__
     BS::this_thread::set_os_thread_name( "dblib bg" );
+#endif
 
     std::minstd_rand jitter( std::random_device{}() );
     int              busyRetries = 0;

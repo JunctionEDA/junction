@@ -27,7 +27,9 @@ import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { textFaces } from "../fonts-used";
-import { nodeEngineAvailable, nodeEngineDrc, nodeEngineRatsnest, nodeEngineRoute } from "../engine/node";
+import { nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob } from "../engine/node";
+import { runKicadExport } from "../engine/exports";
+import { zip as zipFiles } from "../fab/zip";
 import { checkLayout } from "../ai/layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
@@ -171,7 +173,7 @@ const ACTIVITY: Record<string, string> = {
   render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
   list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
   get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
-  check_signal_integrity: "Checking signal integrity", export_fab: "Exporting fab files", get_bom: "Reading the BOM", find_parts: "Finding parts",
+  check_signal_integrity: "Checking signal integrity", export_fab: "Exporting fab files", kicad_export: "Exporting with KiCad", get_bom: "Reading the BOM", find_parts: "Finding parts",
   find_datasheets: "Reading datasheets", read_datasheet: "Reading a datasheet", view_datasheet: "Reading a datasheet", add_comment: "Commenting",
   create_checkpoint: "Saving a checkpoint", compare_versions: "Comparing versions", set_constraints: "Setting constraints", get_constraints: "Reading constraints",
 };
@@ -293,6 +295,13 @@ function editorFor(req: Request, p: Project, sess: DocSession | null, pro: strin
     // KiCad's interactive router and ratsnest on the wasm engine in this process, on the live board as it stands
     engineRoutePlan: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (commands: Record<string, unknown>[]) => nodeEngineRoute({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, commands) : undefined,
     engineRatsnest: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? () => nodeEngineRatsnest({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }) : undefined,
+    // Update PCB from Schematic on the engine: KiCad's netlist of the project's schematic, and KiCad's updater on the live board
+    engineSchNetlist: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() && nodeSchEngineAvailable() ? async (): Promise<string | null> => {
+      const proj = await engineProjectFiles(p); if (!proj.root) return null;
+      const r = await nodeSchEngineJob({ root: proj.root, files: proj.files }, "netlist", { format: "kicad" }, "update.net");
+      return r && r.answer.ok && r.files.length === 1 ? new TextDecoder().decode(r.files[0].data) : null;
+    } : undefined,
+    engineNetlistPlan: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (netlist: string, options: Record<string, unknown>, libs: Record<string, string>) => nodeEngineNetlistUpdate({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, netlist, options, libs) : undefined,
     api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
 }
 
@@ -772,7 +781,7 @@ const HARNESS_CALLS: Record<string, string> = {
   overview: "get_design_overview", list_components: "list_components", get_component: "get_component", list_nets: "list_nets", get_geometry: "get_geometry", check_layout: "check_layout", review_design: "review_design",
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
-  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
+  check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", kicad_export: "kicad_export", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
   releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries", pin_planning: "pin_planning",
 };
 
@@ -1393,6 +1402,45 @@ async function storeExport(p: Project, name: string, data: string | Uint8Array, 
     if (!r.ok) throw new Error(String(r.status)); stored = await r.json();
   } catch { throw new ToolError(`${name} was made but could not be stored on the server. Try again.`); }
   return { download: `${site || conn.base}${stored.path}`, file: stored.name };
+}
+
+/** The project's schematic and project files as the server holds them now (kicad_jobs.rs engine_files). */
+async function engineProjectFiles(p: Project): Promise<{ root: string | null; files: Record<string, string> }> {
+  const r = await W.fetch(`/api/projects/${p.projectId}/engine-files`);
+  if (!r.ok) throw new ToolError(`The project's files could not be read (${r.status}).`);
+  const body: any = await r.json(); return { root: body.root || null, files: body.files || {} };
+}
+/**
+ * kicad_export: one of KiCad's own exporters on the design as it is now, run by KiCad's C++ compiled to
+ * WebAssembly in this process (the code behind kicad-cli's `pcb export ...` and `sch export ...`), so the file is
+ * the one the desktop writes.  One file comes back as a link; several as a zip.
+ */
+async function kicadExport(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  const format = String(a.format || "");
+  const done = await runKicadExport(format, a, {
+    schematic: async () => { const proj = await engineProjectFiles(p); return proj.root ? { root: proj.root, files: proj.files } : null; },
+    board: () => withDocument(req, a.document || "board", async (sess, doc, ed) => {
+      if (!doc || doc.type !== "pcb") throw new ToolError(`${format} is made from a board: name the board (document "board").`);
+      try { await K().loadFontsFor(doc); } catch { /* text without its font is plotted in the stroke font */ }
+      const fonts: [string, ArrayBuffer][] = [];
+      try { for (const [face, , , held] of K().allFontData() as [string, boolean, boolean, { data: ArrayBuffer; bold: boolean; italic: boolean }][]) if (held && held.data) fonts.push([`${face}__${held.bold ? "b" : ""}${held.italic ? "i" : ""}.ttf`, held.data]); } catch { /* none */ }
+      // drawing sheets the project file names, beside the board
+      let files: Record<string, string> = {};
+      try { const proj = await engineProjectFiles(p); for (const [path, text] of Object.entries(proj.files)) if (/\.kicad_wks$/.test(path)) files[baseName(path)] = text; } catch { files = {}; }
+      return { path: sess.entry.path, pcb: engineBoardText(sess, doc), pro: ed.proSettings ?? null, dru: ed.druText || null, files, fonts };
+    }),
+  });
+  const one = done.files.length === 1 ? done.files[0] : null;
+  const name = one ? baseName(one.name) : `${done.stem}-${format}.zip`;
+  const data = one ? one.data : await zipFiles(done.files.map((f) => ({ name: f.name, data: f.data })));
+  const stored = await storeExport(p, name, data, a.__site);
+  // a small text file is also given as text, so a netlist or a report can be read without the download
+  let text: string | undefined;
+  if (one && one.data.length <= 24000 && a.inline !== false) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(one.data); } catch { text = undefined; } }
+  return { result: { document: done.document, format, engine: "kicad", kicad_version: done.kicad, download: stored.download, file: stored.file, size_kb: Math.max(1, Math.round(data.length / 1024)),
+    contains: one ? undefined : done.files.map((f) => f.name), text, messages: done.messages.length ? done.messages : undefined,
+    note: `${done.what}, written by KiCad's own exporter. Give the person the download link: it opens for members of the project signed in to the site.` } };
 }
 
 /**
@@ -2411,6 +2459,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   hdi: hdiTool,
   bom_export: bomExportTool,
   export_fab: exportFab,
+  kicad_export: kicadExport,
   drawings: drawingsCall,
   systems: systemsCall,
   harnesses: harnessesCall,

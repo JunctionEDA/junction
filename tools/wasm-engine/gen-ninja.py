@@ -12,7 +12,9 @@ NAT=ROOT+'/build/native'
 OBJ=ROOT+('/build/wasm-mt/obj' if MT else '/build/wasm/obj')
 TARGETS={'core','kimath','sexpr','kicommon','common','pcbcommon','connectivity','pnsrouter',
  'pcbnew_kiface_objects','kiapi','clipper2','fmt','tinyspline_lib','delaunator',
- 'nlohmann_json_schema_validator','netlist_reader_obj','gal','nanosvg','potrace','markdown_lib','ipc2581','odbpp','pcad2kicadpcb','cadstar2pcbnew','easyeda','easyedapro','fabmaster','pads2pcbnew','pads_common','autotrax2pcbnew','diptrace2pcbnew','easypc2pcbnew','sprint_layout2pcbnew','target30012pcbnew','altium2pcbnew','allegro2pcbnew'}
+ 'nlohmann_json_schema_validator','netlist_reader_obj','gal','nanosvg','potrace','markdown_lib','ipc2581','odbpp','pcad2kicadpcb','cadstar2pcbnew','easyeda','easyedapro','fabmaster','pads2pcbnew','pads_common','autotrax2pcbnew','diptrace2pcbnew','easypc2pcbnew','sprint_layout2pcbnew','target30012pcbnew','altium2pcbnew','allegro2pcbnew',
+ # the schematic engine (link-sch.sh)
+ 'eeschema_kiface_objects','pcm','libwmf_orcad','emf2svg'}
 WXI=['-I'+ROOT+'/build/wx/lib/wx/include/emscripten-wasm-unicode-static-3.2','-I'+ROOT+'/wxwidgets/include']
 SYSI={'/usr/include/cairo':'cairo','/usr/include/pixman-1':'pixman-1','/usr/include/freetype2':'freetype2',
       '/usr/include/harfbuzz':'harfbuzz','/usr/include/poppler/glib':'poppler/glib','/usr/include/poppler':'poppler'}
@@ -56,6 +58,8 @@ for e in cc:
         i+=1
     c = f.endswith('.c')
     flags=' '.join(fl)+' '+BASE.replace(f'-include {ROOT}/pcbjam/wasm/stubs/char_traits_uint16_workaround.h','') if c else ' '.join(fl)+' '+BASE+' '+' '.join(WXI)
+    # the image code of the OrCAD and Altium schematic importers reads PNG and JPEG with wx's own copies of the libraries
+    if tgt in('libwmf_orcad','emf2svg'): flags+=f' -I{ROOT}/wxwidgets/src/png -I{ROOT}/wxwidgets/src/jpeg -I{ROOT}/build/wx/lib/wx/include/emscripten-wasm-unicode-static-3.2'
     ob=f'{OBJ}/{tgt}/{m.group(3)}'
     out.append(f'build {ob}: {"cc" if c else "cxx"} {f}\n  flags = {flags}\n')
     objs.append((tgt,f,ob)); n+=1

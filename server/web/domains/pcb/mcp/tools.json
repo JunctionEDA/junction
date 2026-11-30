@@ -187,6 +187,27 @@
     }
   },
   {
+    "name": "kicad_export",
+    "title": "Export with KiCad's own exporters",
+    "write": false,
+    "description": "One export of the design as it is now, written by KiCad's own C++ exporters (the code behind kicad-cli, compiled to WebAssembly and run in this server), so the file is byte for byte what Junction desktop writes. Board formats: gerbers, drill, position, svg, pdf, dxf, ps, ipc2581, ipc_d356, odb, gencad, specctra_dsn, idf, stats, stackup. Schematic formats (the whole hierarchy from the root sheet): netlist (settings.format kicad, xml, orcadpcb2, cadstar, pads, allegro, spice, spicemodel), bom, sch_pdf, sch_svg, sch_dxf, sch_ps. One file comes back as a download link (and as text when it is small, such as a netlist); several come back as one zip. Use export_fab for a fabricator's order package (it names and bundles the files for JLCPCB or PCBWay); use this for a single output, for another tool's format, or when the file must match the desktop exactly.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "format": { "type": "string", "enum": ["gerbers", "drill", "position", "svg", "pdf", "dxf", "ps", "ipc2581", "ipc_d356", "odb", "gencad", "specctra_dsn", "idf", "stats", "stackup", "netlist", "bom", "sch_pdf", "sch_svg", "sch_dxf", "sch_ps"], "description": "What to write." },
+        "document": { "type": "string", "description": "The board, for a project with more than one (default \"board\"). Schematic formats always start at the root sheet." },
+        "layers": { "type": "string", "description": "For gerbers, svg, pdf, dxf and ps: the layers to plot, comma separated, as kicad-cli --layers takes them (\"F.Cu,B.Cu,Edge.Cuts\", \"*.Cu\"). Default: for gerbers the layers the board's plot settings name, otherwise every layer." },
+        "variant": { "type": "string", "description": "The design variant to export." },
+        "settings": { "type": "object", "description": "KiCad's own settings for the job, by the names a jobset file stores them under, laid over the defaults. Examples: drill {\"format\": \"gerber\", \"units\": \"in\", \"generate_map\": true}; position {\"format\": \"ascii\", \"side\": \"front\", \"smd_only\": true}; gerbers {\"use_protel_file_extension\": true, \"subtract_solder_mask_from_silk\": true}; ipc2581 {\"version\": \"B\", \"compress\": true}; odb {\"compression\": \"tgz\"}; netlist {\"format\": \"spice\"}; pdf {\"black_and_white\": true, \"plot_drawing_sheet\": true}." },
+        "vars": { "type": "object", "description": "Text variables to override for this export: {\"REV\": \"B\"}." },
+        "inline": { "type": "boolean", "description": "false leaves the text of a small file out of the answer." }
+      },
+      "required": ["project", "format"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "export_fab",
     "title": "Make fabrication files",
     "write": false,

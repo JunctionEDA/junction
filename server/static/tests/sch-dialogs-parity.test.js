@@ -99,7 +99,7 @@ test("export netlist: SPICE Model is .sub, the SPICE options start unticked, Rea
   assert.ok(/openAnnotate\(\{ message: annotateMessage \}\)/.test(t));
   assert.strictEqual((t.match(/await readyToNetlist\(/g) || []).length, 1, "ReadyToNetlist runs once per export");
   assert.ok(/S\.checkAnnotate\(/.test(t), "the schematic module's CheckAnnotate");
-  assert.ok((t.match(/if \(dlg\) dlg\.close\(\);/g) || []).length === 2, "both success paths end the dialog");
+  assert.ok((t.match(/if \(dlg\) dlg\.close\(\);/g) || []).length === 3, "every success path (the KiCad engine, SPICE, the others) ends the dialog");
 });
 
 // ---------------------------------------------------------------- Find

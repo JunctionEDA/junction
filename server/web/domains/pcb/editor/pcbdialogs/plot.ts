@@ -29,7 +29,7 @@ import { BS, PLOT } from "./canvas";
 import { openDrc } from "./inspect";
 import { runZoneFill, zoneFillsDirty } from "./zonefill";
 import { openGendrill } from "./gendrill";
-import { deliver, docDir, loadPrefs, projectLastPlotPath, savePrefs, saveProjectLastPlotPath, whenDialogsClosed } from "./plot-out";
+import { deliver, docDir, engineOutput, loadPrefs, projectLastPlotPath, savePrefs, saveProjectLastPlotPath, whenDialogsClosed } from "./plot-out";
 import { bitmapButton, box, checkField, ensureCss as kitCss, errorMessage, h, iconButton, numField, reportPanel, selectField, textField, type Field, type ReportLine } from "./ui";
 import { kicadIcon } from "../../../../shared/components/kicon-dom";
 import { boardColorsOf, boardThemeId, prefs, schThemeList } from "../../dialogs/prefs";
@@ -352,6 +352,14 @@ function show(fab: KiCadFabApi, ctx: ToolCtx, p: PlotParams, stored: PlotParams,
       const sheetColor = themeColors.worksheet || "#C872AB";
       if (theme !== EDITOR_THEME) for (const l of new Set([...Object.keys(colors), ...enabled])) if (themeColors[l]) colors[l] = themeColors[l];
       const vars = (E.proSettings ? ((): Record<string, string> => { try { return JSON.parse(E.proSettings).text_variables || {}; } catch (e) { return {}; } })() : {}) as Record<string, string>;
+      // KiCad Engine on: the desktop's own plotter (DIALOG_PLOT::Plot → PCB_PLOTTER) on the plot settings just stored in
+      // the board: the format, the layers, the layers plotted on all, every option.  The colours are this dialog's.
+      if (!ro && P.samePlotParams(stored, Object.assign({}, t, { fineScaleX: undefined, fineScaleY: undefined, widthAdjust: undefined }))) {
+        const done = await engineOutput(fab, "plot", { variant: selectedVariant() || "", colors: Object.assign({}, colors, { worksheet: sheetColor, background: t.backgroundColor }),
+          fine_scale_x: t.fineScaleX || 0, fine_scale_y: t.fineScaleY || 0, width_adjust: Math.round((t.widthAdjust || 0) * 1e6) }, "", `${fctx.projectName}-plot.zip`,
+          (sev, text) => say((sev === "error" || sev === "warning" || sev === "action" ? sev : "info") as ReportLine["severity"], text), { dir: t.outputDirectory });
+        if (done !== null) return;
+      }
       const res = await fab.plotBoard(fctx, { params: t, layers: [...enabled.filter((l) => t.layerSelection.includes(l)), ...t.layerSelection.filter((l) => !enabled.includes(l))], common: t.plotOnAllLayers, colors, sheetColor, background: t.backgroundColor,
         outputDir: t.outputDirectory, boardDir: docDir(), author: vars.AUTHOR, subject: vars.SUBJECT });
       for (const l of res.report) say(l.severity, l.text);

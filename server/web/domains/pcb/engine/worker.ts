@@ -5,18 +5,21 @@
 // document item by item.  "fill" and "drc" run KiCad's zone filler and DRC engine on it and answer with what the
 // desktop would: the zones as whole-item changes, and kicad-cli's JSON report.  "route" runs one command of the
 // interactive router (pcbnew/router/pns_headless_session: KiCad's PNS router with ROUTER_TOOL's steps as calls) and
-// "ratsnest" answers with the board's unrouted connections.
+// "ratsnest" answers with the board's unrouted connections.  "job" runs one of KiCad's board jobs (the work behind
+// kicad-cli's exports and imports: Gerbers, drill files, placement, IPC-2581, ODB++, GenCAD, Specctra, an import from
+// another tool) and answers with the files it wrote; "netlist" is Tools > Update PCB from Schematic.
 //
 // Messages are { id, t, ... } and every one is answered with { id, ok, ... }; they run strictly in order.
+import { putFiles, runJob, type EngineFS } from "./jobfs";
 declare function importScripts(...urls: string[]): void;
 interface EngineModule {
   ccall(name: string, ret: string | null, argTypes: string[], args: unknown[]): unknown;
-  FS: { mkdirTree(p: string): void; writeFile(p: string, d: string | Uint8Array): void; readFile(p: string, o: { encoding: "utf8" }): string; unlink(p: string): void; analyzePath(p: string): { exists: boolean } };
+  FS: EngineFS;
 }
 declare const JunctionEngine: (o: Record<string, unknown>) => Promise<EngineModule>;
 
 /** The interface version this worker speaks (ENGINE_ABI in engine_main.cpp). */
-const ABI = 2;
+const ABI = 3;
 const BOARD = "/work/board.kicad_pcb";
 let M: EngineModule | null = null;
 let booting: Promise<EngineModule> | null = null;
@@ -57,7 +60,8 @@ function load(): void {
   if (!loaded) throw new Error("the engine could not read the board");
 }
 
-type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[]; cmd?: Record<string, unknown> };
+type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[]; cmd?: Record<string, unknown>;
+  request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; netlist?: string; libs?: Record<string, string> };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(str("jx_version")) }; }
@@ -109,6 +113,23 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
       const summary = JSON.parse(str("jx_drc", ["string", "number", "number"], ["/work/drc.json", d.allTrackErrors ? 1 : 0, u])) as Record<string, unknown>;
       return { summary, report: JSON.parse(M.FS.readFile("/work/drc.json", { encoding: "utf8" })) };
     }
+    case "job": {   // one board job on the board as it is now (or on the input file the request names)
+      const r = runJob(M.FS, (j) => str("jx_job", ["string"], [j]), d.request || {}, d.inputs);
+      if (loaded && r.answer.reloaded === false) { loaded = false; throw new Error("the engine could not read its board back after the job"); }
+      return { answer: r.answer, files: r.files, transfer: r.files.map((f) => f.data.buffer) };
+    }
+    case "netlist": {   // Update PCB from Schematic: the netlist text, the footprint libraries it needs, the options
+      if (!loaded) throw new Error("no board is loaded");
+      M.FS.writeFile("/work/update.net", d.netlist || "");
+      if (d.libs && Object.keys(d.libs).length) {
+        // new library files: the project's footprint library table is read with the board, so the board is read again
+        if (!M.ccall("jx_save", "number", ["string"], [BOARD])) throw new Error("the engine could not write the board");
+        // the table is only read for a board that has a project file, so a board without one gets an empty one
+        if (!M.FS.analyzePath("/work/board.kicad_pro").exists) M.FS.writeFile("/work/board.kicad_pro", "{}");
+        putFiles(M.FS, "/work", d.libs); load();
+      }
+      return { answer: JSON.parse(str("jx_netlist", ["string"], [JSON.stringify({ ...(d.request || {}), netlist: "/work/update.net" })])) };
+    }
     case "save": {
       if (!M.ccall("jx_save", "number", ["string"], ["/work/out.kicad_pcb"])) throw new Error("the engine could not write the board");
       return { text: M.FS.readFile("/work/out.kicad_pcb", { encoding: "utf8" }) };
@@ -154,7 +175,10 @@ if (typeof self !== "undefined" && typeof (self as unknown as { importScripts?: 
   self.onmessage = (ev: MessageEvent) => {
     const d = ev.data as Msg;
     chain = chain.then(async () => {
-      try { (self as unknown as { postMessage(m: unknown): void }).postMessage({ id: d.id, ok: true, ...(await handle(d)) }); }
+      try {
+        const r = await handle(d), transfer = (r.transfer as Transferable[] | undefined) || []; delete r.transfer;
+        (self as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage({ id: d.id, ok: true, ...r }, transfer);
+      }
       catch (e) { (self as unknown as { postMessage(m: unknown): void }).postMessage({ id: d.id, ok: false, error: String((e as Error).message || e) }); }
     });
   };

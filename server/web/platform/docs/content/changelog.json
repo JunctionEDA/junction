@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "KiCad's exporters in the browser (preview)", "summary": "With the KiCad engine switched on, Plot, Drill Files, Component Placement, IPC-2581, ODB++, IPC-D-356, Specctra, GenCAD, IDF, Export Netlist and Update PCB from Schematic run the desktop app's own code in your browser. The MCP gets kicad_export and the Python harness project.kicad_export().", "doc": "fab/kicad-exporters" },
       { "title": "Differential pairs by name", "summary": "Make any two nets a differential pair, whatever they are called. List them in Schematic Setup > Project > Differential Pairs and the router, the length tuner and the rules treat them as a pair.", "doc": "design/named-diff-pairs" },
       { "title": "KiCad's router in the browser (preview)", "summary": "With the KiCad engine switched on, Route Single Track, Route Differential Pair and the track drag run the desktop app's own push and shove router, and the MCP and the Python harness can route with it too.", "doc": "analysis/kicad-engine" },
       { "title": "Ideas board", "summary": "Post ideas for Junction, vote for the ones you want and comment; each idea shows whether it is planned, in progress or done. Ideas, in the projects page's sidebar.", "doc": "getting-started/ideas-board" },

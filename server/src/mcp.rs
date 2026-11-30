@@ -272,7 +272,7 @@ fn build_catalog() -> Vec<Tool> {
     // The order a model reads them in: find the project, read, look, change, then the rest.
     let order = [
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
-        "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "simulate", "simulate_em", "export_fab", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "apply_changes", "propose_fixes", "list_proposals",
+        "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
         "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "ideas", "create_project", "get_geometry",
     ];
@@ -605,7 +605,7 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
         "resources/list" => Ok(json!({ "resources": resources(cad_on(state, caller).await) })),
         "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
             "uriTemplate": "junction://exports/{id}", "name": "export", "title": "An exported file",
-            "description": "A file a tool made for a project (cad_export, export_fab), by the id in the tool's result. Kept for two weeks.",
+            "description": "A file a tool made for a project (cad_export, export_fab, kicad_export), by the id in the tool's result. Kept for two weeks.",
         }] })),
         "resources/read" => resource_read(state, caller, params["uri"].as_str().unwrap_or("")).await,
         "logging/setLevel" => Ok(json!({})),
@@ -1008,7 +1008,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         }
         args["__site"] = json!(site);
     }
-    if name == "export_fab" || name == "cad_export" || name == "drawings" || name == "systems" || name == "harnesses" {
+    if name == "export_fab" || name == "kicad_export" || name == "cad_export" || name == "drawings" || name == "systems" || name == "harnesses" {
         args["__site"] = json!(site);
     }
 
@@ -1266,7 +1266,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "ideas"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "ideas"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.

@@ -11,9 +11,22 @@ HERE=$(cd "$(dirname "$0")" && pwd); ENG=$HERE/../../pcbnew/wasm_engine
 mkdir -p $X
 FLAGS=$(grep -A1 "/drc/drc_engine.cpp.o:" $W/build.ninja | tail -1 | sed 's/^  flags = //')
 rm -f $X/kp_*.o
-for f in engine_main; do
+for f in engine_main engine_jobs engine_kiface; do
   if [ ! -f $X/$f.o ] || [ $ENG/$f.cpp -nt $X/$f.o ]; then em++ $FLAGS -c $ENG/$f.cpp -o $X/$f.o; fi
 done
+# the jobs read the 3D viewer's settings (render jobs, plot defaults); its class is all the engine takes of the viewer
+V3=$HERE/../../3d-viewer
+if [ ! -f $X/eda_3d_viewer_settings.o ] || [ $V3/3d_viewer/eda_3d_viewer_settings.cpp -nt $X/eda_3d_viewer_settings.o ]; then
+  em++ $FLAGS -I$V3 -c $V3/3d_viewer/eda_3d_viewer_settings.cpp -o $X/eda_3d_viewer_settings.o
+fi
+# the 3D model cache is made for every board the exporters open, though nothing here loads a model
+for f in $V3/3d_cache/3d_cache.cpp $V3/3d_cache/3d_plugin_manager.cpp $V3/3d_cache/model_substitution_helpers.cpp; do
+  o=$X/$(basename $f .cpp).o
+  if [ ! -f $o ] || [ $f -nt $o ]; then em++ $FLAGS -I$V3 -I$V3/3d_cache -I$HERE/../.. -c $f -o $o; fi
+done
+if [ ! -f $X/engine_3d_stub.o ] || [ $ENG/engine_3d_stub.cpp -nt $X/engine_3d_stub.o ]; then
+  em++ $FLAGS -I$V3 -c $ENG/engine_3d_stub.cpp -o $X/engine_3d_stub.o
+fi
 # KIPLATFORM for the browser (libs/kiplatform/os/wasm, from pcbjam) and the parts of it every system shares
 KP=$HERE/../../libs/kiplatform
 for f in $KP/os/wasm/*.cpp $KP/os/common/*.cpp; do
@@ -23,7 +36,8 @@ done
 mkdir -p $L $OUT
 rm -f $L/*.a
 for d in $O/*/; do t=$(basename $d); find $d -name '*.o' | grep -v -f $HERE/exclude.txt | sort > $L/$t.list; emar rcs $L/lib$t.a @$L/$t.list; done
-REST=$(ls $L/*.a | grep -v libpcbcommon.a)
+# the schematic engine's own libraries are linked by link-sch.sh only
+REST=$(ls $L/*.a | grep -v -e libpcbcommon.a -e libeeschema_kiface_objects.a -e libpcm.a -e liblibwmf_orcad.a -e libemf2svg.a)
 # DRC tests register themselves from static constructors, so they are linked as objects
 DRCP="$(find $O/pcbnew_kiface_objects/drc -name 'drc_test_provider*.o') $O/pcbnew_kiface_objects/generators/pcb_tuning_pattern.cpp.o $O/pcbnew_kiface_objects/generators/pcb_via_stitch.cpp.o $O/pcbnew_kiface_objects/generators/pcb_via_stack.cpp.o"
 EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sWASM_LEGACY_EXCEPTIONS=1"
@@ -41,6 +55,6 @@ em++ ${OPT:--O2} $EH $TH -o $OUT/junction-engine.js \
   -sMALLOC=mimalloc -sMODULARIZE=1 -sEXPORT_NAME=JunctionEngine \
   -sENVIRONMENT=web,worker,node -sEXIT_RUNTIME=0 \
   -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString,ENV \
-  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_load,_jx_apply,_jx_item,_jx_conn,_jx_fonts_changed,_jx_counts,_jx_fill,_jx_zone_changes,_jx_drc,_jx_save,_jx_ratsnest,_jx_route,_jx_route_start,_jx_route_move,_jx_route_fix,_jx_route_cancel \
+  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_load,_jx_apply,_jx_item,_jx_conn,_jx_fonts_changed,_jx_counts,_jx_fill,_jx_zone_changes,_jx_drc,_jx_save,_jx_job,_jx_netlist,_jx_ratsnest,_jx_route,_jx_route_start,_jx_route_move,_jx_route_fix,_jx_route_cancel \
   --pre-js $ENG/pre.js ${EXTRA}
 ls -la $OUT

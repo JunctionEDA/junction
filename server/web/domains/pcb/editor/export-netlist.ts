@@ -11,6 +11,7 @@ import { openAnnotate } from "../dialogs/annotate";
 import { footprintPadsOf, projectNetlist } from "./pcbdialogs/update-pcb";
 import { liveDocument, loadProjectFile, projectDocs } from "./projectfile";
 import { download, fileStem } from "./download";
+import { schEngineJob, schEngineUsable } from "../engine/bridge";
 import * as NK from "../sim/netlist-kicad";
 import { schVariantNames } from "../dialogs/sch-variants";
 import { zip } from "../fab/zip";
@@ -320,6 +321,20 @@ export function openExportNetlist(): void {
       void (async () => {
         if (!(await readyToNetlist("Exporting netlist requires a fully annotated schematic."))) return;
         let text: string | null = null;
+        // KiCad Engine on: the desktop's own netlist exporters (JOB_EXPORT_SCH_NETLIST), on every sheet as it is now
+        const engineFormat = ({ KiCad: "kicad", OrcadPCB2: "orcadpcb2", Allegro: "allegro", CadStar: "cadstar", PADS: "pads" } as Record<string, string>)[name];
+        if (engineFormat && schEngineUsable()) {
+          const r = await schEngineJob("netlist", { format: engineFormat }, fname);
+          if (r && r.answer.ok && r.files.length) {
+            for (const m of r.answer.messages || []) if (m.severity === "error" || m.severity === "warning") say(m.text, m.severity);
+            if (r.files.length === 1) download(new Blob([r.files[0].data as BlobPart], { type: "text/plain" }), fname);
+            else download(new Blob([(await zip(r.files.map((f) => ({ name: f.name, data: f.data })))) as BlobPart], { type: "application/zip" }), `${stem}-${engineFormat}.zip`);
+            say(`Netlist exported to '${fname}'.`, "info");
+            if (dlg) dlg.close();
+            return;
+          }
+          if (r) for (const m of r.answer.messages || []) if (m.severity === "error") console.warn("engine netlist:", m.text);
+        }
         try {
           if (name === "KiCad" || name === "Allegro") {
             const inp = await projectNlInput();

@@ -693,6 +693,13 @@ add_custom_target(pcb_text_help_md_gen DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pcb_t
 add_dependencies( pcbcommon pcb_text_help_md_gen )
 
 # Add pcb_text_help_md.h as a dependency for source files that will include it
+# GCC 13 and 14 stop with an internal error in -Wmismatched-tags on Eigen's sparse block
+# evaluators, which these two files pull in through planegcs.
+if( CMAKE_CXX_COMPILER_ID STREQUAL "GNU" )
+    set_property( SOURCE constraints/board_constraint_adapter.cpp constraints/constraint_system_2d.cpp
+                  APPEND PROPERTY COMPILE_OPTIONS "-Wno-mismatched-tags" )
+endif()
+
 set_source_files_properties(pcb_text.cpp
     PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pcb_text_help_md.h)
 set_source_files_properties(dialogs/dialog_text_properties.cpp
@@ -863,11 +870,10 @@ add_dependencies( pcbnew pcbnew_kiface )
 # The headless engine of the web editor (wasm_engine/engine_main.cpp) as a native program: the
 # same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to check that
 # the wasm module answers what a desktop build of the same source answers, and to time it.
-option( JUNCTION_ENGINE_CLI "Build junction_engine, the native twin of the wasm engine (default OFF)" OFF )
-
 if( JUNCTION_ENGINE_CLI )
     add_executable( junction_engine
         wasm_engine/engine_main.cpp
+        wasm_engine/engine_jobs.cpp
         pcbnew.cpp
         )
 

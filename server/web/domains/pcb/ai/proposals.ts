@@ -364,6 +364,44 @@ export async function buildProposal(input: { title?: string; rationale?: string;
   return build(input);
 }
 
+/** What KiCad's netlist updater answered for an `update_from_schematic` edit with engine "kicad". */
+interface KicadSyncPlan { changes: any[]; report: { severity: string; text: string }[]; errors: number; warnings: number; newFootprints: number; error?: string }
+/**
+ * `update_from_schematic` with engine "kicad": Tools > Update PCB from Schematic as the desktop runs it.  KiCad's
+ * netlist exporter writes the schematic's netlist, KiCad's updater (BOARD_NETLIST_UPDATER) applies it to the board,
+ * and the changes come back for the proposal.  The footprints the netlist names that the board does not hold go
+ * to the engine as a footprint library.  Undefined when there is no engine here.
+ */
+async function planKicadSync(board: any, e: Edit): Promise<KicadSyncPlan | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const eng = ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() ? ed.engine : null;
+  const netlistOf: (() => Promise<string | null>) | null = typeof ed.engineSchNetlist === "function" ? ed.engineSchNetlist : eng && typeof eng.schNetlist === "function" ? eng.schNetlist : null;
+  const update: ((netlist: string, options: Record<string, unknown>, libs: Record<string, string>) => Promise<any | null>) | null =
+    typeof ed.engineNetlistPlan === "function" ? ed.engineNetlistPlan : eng && typeof eng.netlistPlan === "function" ? eng.netlistPlan : null;
+  if (!netlistOf || !update) return undefined;
+  const netlist = await netlistOf(); if (!netlist) return { changes: [], report: [], errors: 0, warnings: 0, newFootprints: 0, error: "KiCad could not write the schematic's netlist (is the schematic annotated and free of errors?)" };
+  // the footprints the netlist names: the ones the board has none of are read from the libraries
+  const k = K(); const have = new Set<string>();
+  for (const it of board.items.values() as Iterable<any>) if (it.kind === "footprint") have.add(k.str(it.node[1]));
+  const wanted = new Set<string>(); for (const m of netlist.matchAll(/\(footprint "((?:[^"\\]|\\.)*)"\)/g)) { const id = m[1].replace(/\\(.)/g, "$1"); if (id && (!have.has(id) || e.replace_footprints === true)) wanted.add(id); }
+  const libs: Record<string, string> = {}; const nicks = new Set<string>();
+  for (const fpid of wanted) {
+    const i = fpid.indexOf(":"); if (i <= 0) continue;
+    const nick = fpid.slice(0, i), name = fpid.slice(i + 1); if (/[\\/]/.test(nick) || /[\\/]/.test(name)) continue;
+    const given = e.footprints && typeof e.footprints === "object" ? e.footprints[fpid] : undefined;
+    let sexpr = typeof given === "string" ? given : "";
+    if (!sexpr) { try { sexpr = await kicadFootprint(fpid); } catch { sexpr = ""; } }
+    if (!sexpr) continue;   // the updater reports the footprint as not found
+    libs[`jx-libs/${nick}.pretty/${name}.kicad_mod`] = sexpr; nicks.add(nick);
+  }
+  if (nicks.size) libs["fp-lib-table"] = "(fp_lib_table\n  (version 7)\n" + [...nicks].sort().map((n) => `  (lib (name ${JSON.stringify(n)})(type "KiCad")(uri ${JSON.stringify("${KIPRJMOD}/jx-libs/" + n + ".pretty")})(options "")(descr ""))\n`).join("") + ")\n";
+  const a = await update(netlist, { lookup_by_timestamp: e.relink_by_reference !== true, replace_footprints: e.replace_footprints === true, delete_unused: e.delete_unused === true, override_locks: e.override_locks === true,
+    update_fields: e.update_fields !== false, remove_extra_fields: e.remove_extra_fields === true, transfer_groups: e.transfer_groups === true }, libs);
+  if (!a) return undefined;
+  if (a.busy) return { changes: [], report: [], errors: 0, warnings: 0, newFootprints: 0, error: "a route is in progress on this board; finish or cancel it first" };
+  return { changes: a.changes || [], report: a.report || [], errors: a.errors || 0, warnings: a.warnings || 0, newFootprints: a.new_footprints || 0, error: a.ok ? undefined : a.error || "KiCad's updater stopped with errors" };
+}
+
 /** What KiCad's router answered for a `route` edit. */
 interface KicadRoutePlan { changes: any[]; nets: string[]; mode: string; width?: number; finished: boolean; note?: string; error?: string }
 const ROUTER_MODES: Record<string, number> = { highlight: 0, shove: 1, walkaround: 2 };   // PNS::PNS_MODE: RM_MarkObstacles, RM_Shove, RM_Walkaround
@@ -409,7 +447,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
         if (typeof e.symbol === "string" && e.symbol) e.__lib = inlineSymbol(e);   // a definition that comes with the edit (the harness's generated parts)
         else if (e.part && typeof e.part === "object") e.__lib = await vendorSymbol(String(e.part.vendor || "lcsc"), String(e.part.id || ""));
         else if (typeof e.lib_id === "string" && !K().resolveLib(doc, e.lib_id)) e.__lib = { libId: e.lib_id, node: await kicadSymbol(e.lib_id) };
-      } else if (e.op === "update_from_schematic" && doc.type === "pcb") e.__sync = await planSync(doc, e);
+      } else if (e.op === "update_from_schematic" && doc.type === "pcb") { if (e.engine === "kicad") e.__ksync = await planKicadSync(doc, e); else e.__sync = await planSync(doc, e); }
       else if (e.op === "fill_zones" && doc.type === "pcb") e.__fill = await planFill(doc, edits.length);
       else if (e.op === "assign_models" && doc.type === "pcb") e.__models = await partModels(doc);
       else if (e.op === "migrate_wrl_models" && doc.type === "pcb") e.__wrl = await (await import("../editor/pcbdialogs/migrate-3d-models")).planWrlEdit(doc, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
@@ -667,6 +705,25 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           break;
         }
         case "update_from_schematic": {
+          if (e.engine === "kicad") {
+            // KiCad's own updater on the wasm engine: what Tools > Update PCB from Schematic does on the desktop
+            pcbOnly(e.op); const kp = e.__ksync as KicadSyncPlan | undefined;
+            if (!kp) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it is switched off in this editor (Preferences > PCB Editor > KiCad Engine). Leave engine out to update without it.");
+            if (kp.error && !kp.changes.length) throw new ToolError(kp.error + (kp.report.length ? ": " + kp.report.filter((m) => m.severity === "error").map((m) => m.text).slice(0, 6).join("; ") : ""));
+            const ids: string[] = []; let addedN = 0, removedN = 0, modifiedN = 0; const addedIds: string[] = [];
+            for (const c of kp.changes) {
+              if (c.kind === "REMOVED") { const it = doc.items.get(c.id); if (!it) continue; touch(it, e.op); changes.push(removed(doc, it)); removedN++; continue; }
+              const it = doc.items.get(c.id); if (it) touch(it, e.op);
+              changes.push(c); ids.push(c.id);
+              if (c.kind === "ADDED") { addedN++; addedIds.push(c.id); } else modifiedN++;
+            }
+            const said = kp.report.filter((m) => m.severity === "action" || m.severity === "warning" || m.severity === "error").map((m) => m.text.trim()).filter(Boolean);
+            if (!changes.length && !kp.changes.length) throw new ToolError("the board already matches the schematic" + (said.length ? `: ${said.slice(0, 6).join("; ")}` : ""));
+            details.push({ update_from_schematic: { engine: "kicad", added: addedN, changed: modifiedN, removed: removedN, new_footprints: kp.newFootprints, errors: kp.errors, warnings: kp.warnings, report: said.slice(0, 60),
+              note: kp.newFootprints ? "KiCad's updater put the new footprints in a block at the origin, as the desktop does before it hands them to the cursor; place them next (move edits or auto_place)." : undefined } });
+            lines.push({ kind: "modify", text: `Update the board from the schematic with KiCad's updater: ${addedN} added, ${modifiedN} changed, ${removedN} removed`, ids });
+            break;
+          }
           pcbOnly(e.op); const plan = e.__sync as SyncPlan | undefined; if (!plan) throw new ToolError("the schematic could not be read");
           if (plan.problems.length && !plan.adds.length && !plan.updates.length) throw new ToolError(plan.problems.join("; "));
           for (const a of plan.adds) { const c = added(doc, a.node); c.padNets = a.padNets; changes.push(c); lines.push({ kind: "add", text: `Add ${a.ref} ${a.value} (${a.fpid}) at (${fmt(a.x)}, ${fmt(a.y)})`, ids: [c.id] }); }

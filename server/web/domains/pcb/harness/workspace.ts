@@ -27,6 +27,7 @@ import { bomChecks } from "../parts/bom-checks";
 import { drawingsTool } from "../mcp/drawings";
 import { systemsTool, harnessesTool } from "../mcp/systems";
 import { systemBoard } from "../system/boards";
+import { runKicadExport } from "../engine/exports";
 import { applyChanges as applyItemChanges, parseItemDoc, serializeItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
 const W = globalThis as any;
@@ -234,6 +235,22 @@ export class Workspace {
         const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board."); const ed = this.open(b);
         const PZ = (W.PcbTools || {}).panelize; if (!PZ) throw new ToolError("the panelize tool is not loaded");
         try { return Object.assign({ document: b.path }, PZ.panelize(ed.kdoc, this.textOf(b), rest())); } catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      }
+      case "kicad_export": {
+        // KiCad's own exporters (engine/exports.ts) on the files as this script has them now
+        const done = await runKicadExport(String(args.format || ""), rest(), {
+          board: async () => { const b = args.document ? this.find(args.document) : this.docs.find((d) => d.docType === "kicad_pcb"); if (!b || b.docType !== "kicad_pcb") throw new ToolError("This project has no board."); return { path: b.path, pcb: this.textOf(b), pro: this.pro, dru: this.dru }; },
+          schematic: async () => {
+            const sheets = this.docs.filter((d) => d.docType === "kicad_sch"); if (!sheets.length) return null;
+            const root = sheets.find((d) => baseName(d.path).replace(/\.kicad_sch$/, "") === this.name) || sheets[0];
+            const files: Record<string, string> = {}; for (const d of sheets) files[d.path] = this.textOf(d);
+            if (this.pro) files[root.path.replace(/\.kicad_sch$/, ".kicad_pro")] = this.pro;
+            return { root: root.path, files };
+          },
+        });
+        const B = (globalThis as any).Buffer;
+        return { document: done.document, format: args.format, engine: "kicad", kicad_version: done.kicad, messages: done.messages.length ? done.messages : undefined,
+          files: done.files.map((f) => { let text: string | null = null; try { text = new TextDecoder("utf-8", { fatal: true }).decode(f.data); } catch { text = null; } return text !== null ? { name: f.name, data: text } : { name: f.name, data: B.from(f.data).toString("base64"), base64: true }; }) };
       }
       case "drawings": {
         // the board's Draftsman drawings, as files beside it (mcp/drawings.ts does the work; here they are held as text)

@@ -1535,8 +1535,10 @@ int PADSTACK::Compare( const PADSTACK* aLeft, const PADSTACK* aRight )
 
     TEST( (int) aLeft->m_mode, (int) aRight->m_mode );
 
+    // -1 or 1: this returned 1 for "less" and 0 for "greater", which is no ordering at all, and a sort by it
+    // came out differently from one C++ library to the next
     if( aLeft->m_layerSet != aRight->m_layerSet )
-        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq();
+        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq() ? -1 : 1;
 
     if( ( diff = wxString( aLeft->CustomName() ).Cmp( aRight->CustomName() ) ) != 0 )
         return diff;

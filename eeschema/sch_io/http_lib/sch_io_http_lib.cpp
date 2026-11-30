@@ -101,7 +101,9 @@ void SCH_IO_HTTP_LIB::startBackgroundRefresh()
 
 void SCH_IO_HTTP_LIB::backgroundRefreshWorker()
 {
+#ifndef __EMSCRIPTEN__
     BS::this_thread::set_os_thread_name( "httplib bg" );
+#endif
 
     while( m_refreshRunning.load() )
     {

@@ -279,6 +279,9 @@ pub async fn cad_worker_js() -> Response { js_response(include_str!("../static/d
 // The web worker that runs KiCad's wasm board engine (server/web/domains/pcb/engine/worker.ts); the engine itself is
 // served beside the other runtimes as /static/pyodide/junction-engine.* (src/pcm.rs).
 pub async fn engine_worker_js() -> Response { js_response(include_str!("../static/dist/engine-worker.js")) }
+// Its schematic half (server/web/domains/pcb/engine/sch-worker.ts, /static/pyodide/junction-sch-engine.*): fetched the
+// first time a netlist, a schematic export or Update PCB from Schematic is run on the engine.
+pub async fn sch_engine_worker_js() -> Response { js_response(include_str!("../static/dist/sch-engine-worker.js")) }
 // The System Editor and the Harness Editor (server/web/domains/pcb/system): fetched when a system (.jsys) or harness
 // (.jhar) tab is first opened, with the same ?v= as the editor bundle; they load fab.js for their drawings.
 pub async fn system_js() -> Response { js_response(include_str!("../static/dist/system.js")) }

@@ -33,7 +33,7 @@ use std::time::Duration;
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -49,7 +49,34 @@ use crate::AppState;
 const JOB_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/docs/{id}/kicad-job", post(job))
+    Router::new().route("/api/docs/{id}/kicad-job", post(job)).route("/api/projects/{id}/engine-files", get(engine_files))
+}
+
+/// The text files a schematic job reads, for KiCad's engine in the browser (web/domains/pcb/engine/sch-worker.ts).
+const ENGINE_FILE_TYPES: [&str; 7] = [".kicad_sch", ".kicad_pro", ".kicad_sym", ".kicad_wks", ".kicad_dru", "sym-lib-table", "fp-lib-table"];
+
+/// `GET /api/projects/{id}/engine-files` — the project's schematic as it is now, as the files kicad-cli would be
+/// given: every sheet, the project file, the library tables, the project's symbol libraries (one the tables name
+/// and the project does not hold is rebuilt from the schematics' own copies, as a download rebuilds it) and its
+/// drawing sheets.  `{ root: "<path of the root sheet>", files: { "<path>": "<text>" } }`.
+async fn engine_files(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    access::resolve(&state.pool, &viewer, id).await?.ok_or(AppError::NotFound)?;
+    crate::compact::fold_project(&state.pool, id).await;
+    let docs = persist::project_documents(&state.pool, id).await?;
+    let root = crate::http::root_schematic(&docs).map(|d| d.path.clone());
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for d in &docs {
+        if !ENGINE_FILE_TYPES.iter().any(|t| d.path.ends_with(t)) { continue; }
+        if let Some((_, content)) = persist::latest_snapshot(&state.pool, d.id).await? {
+            entries.push((d.path.clone(), content));
+        }
+    }
+    entries.extend(crate::projectlibs::rebuild_symbol_libraries(&entries));
+    let mut files = serde_json::Map::new();
+    for (path, content) in entries {
+        if let Ok(text) = String::from_utf8(content) { files.insert(path, Value::String(text)); }
+    }
+    Ok(Json(json!({ "root": root, "files": files })))
 }
 
 #[derive(Deserialize, Default, Debug)]

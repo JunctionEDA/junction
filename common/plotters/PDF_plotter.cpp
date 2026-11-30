@@ -1195,7 +1195,7 @@ void PDF_PLOTTER::ClosePage()
             addOutlineNode( groupOutlineNode, actionHandle, ref );
         }
 
-        std::sort( groupOutlineNode->children.begin(), groupOutlineNode->children.end(),
+        std::stable_sort( groupOutlineNode->children.begin(), groupOutlineNode->children.end(),
                    []( const OUTLINE_NODE* a, const OUTLINE_NODE* b ) -> bool
                    {
                        return a->title < b->title;

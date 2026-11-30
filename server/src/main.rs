@@ -329,6 +329,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/assembly.js", get(pages::assembly_js))
         .route("/static/dist/cad-worker.js", get(pages::cad_worker_js))
         .route("/static/dist/engine-worker.js", get(pages::engine_worker_js))
+        .route("/static/dist/sch-engine-worker.js", get(pages::sch_engine_worker_js))
         .route("/static/dist/system.js", get(pages::system_js))
         .route("/static/dist/system.js.map", get(pages::system_js_map))
         .route("/static/dist/cad-render.js", get(pages::cad_render_js))

@@ -4,3 +4,6 @@ pcb_draw_panel_gal.cpp.o
 generators/pcb_tuning_pattern.cpp.o
 generators/pcb_via_stitch.cpp.o
 generators/pcb_via_stack.cpp.o
+sch_preview_panel.cpp.o
+widget_diff_canvas.cpp.o
+sch_draw_panel.cpp.o

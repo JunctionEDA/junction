@@ -23,28 +23,14 @@
  * PARTICULAR PURPOSE.  See the GNU General Public License for more details.
  */
 
+#include <clocale>
+#include <cstdlib>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <unordered_set>
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#else
-// The same engine as a native program (the junction_engine target): what the desktop's own
-// build of this code answers, for comparing with the wasm module and timing it.
-#include <chrono>
-#include <iostream>
-#include <bs_thread_pool.hpp>
-#define EMSCRIPTEN_KEEPALIVE
-static double emscripten_get_now()
-{
-    using namespace std::chrono;
-    return duration<double, std::milli>( steady_clock::now().time_since_epoch() ).count();
-}
-#endif
 
 #include <wx/filename.h>
 #include <wx/image.h>
@@ -76,6 +62,13 @@ static double emscripten_get_now()
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <pcb_marker.h>
+#include <autorouter/spread_footprints.h>
+#include <component_classes/component_class_manager.h>
+#include <netlist_reader/board_netlist_updater.h>
+#include <netlist_reader/netlist_reader.h>
+#include <netlist_reader/pcb_netlist.h>
+#include <netlist_reader/pcb_netlist_utils.h>
+#include <map>
 #include <build_version.h>
 #include <string_utils.h>
 #include <wildcards_and_files_ext.h>
@@ -95,25 +88,25 @@ static double emscripten_get_now()
 
 #include <nlohmann/json.hpp>
 
+#include <junction_engine/job_util.h>
+#include <junction_engine/runtime.h>
+
+#include "engine_jobs.h"
+#include <pcbnew_settings.h>
+#include <footprint_editor_settings.h>
+#include <settings/cvpcb_settings.h>
+#include <pcb_plotter.h>
+#include <pcb_plot_params.h>
+#include <settings/color_settings.h>
+#include <lset.h>
+
+using JX::kiRuntime;
+using JX::trace;
+
 namespace
 {
-class ENGINE_PGM : public PGM_BASE
-{
-public:
-    void MacOpenFile( const wxString& ) override {}
-    void CreateSettingsManager() { m_settings_manager = std::make_unique<SETTINGS_MANAGER>(); }
-#ifdef __EMSCRIPTEN__
-    void CreateSingleton() { m_singleton.Init(); }
-#else
-    // KICAD_SINGLETON::Init is not exported from kicommon; the native twin makes the pool itself
-    void CreateSingleton() { m_singleton.m_ThreadPool = new BS::priority_thread_pool( 1 ); }
-#endif
-    void CreateLibraryManager() { m_library_manager = std::make_unique<LIBRARY_MANAGER>(); }
-};
-
 BOARD*      g_board = nullptr;
 std::string g_result;
-int         g_threads = 1;
 bool        g_connDirty = false; ///< the board changed in a way connectivity was not told of
 
 /// The interactive router on g_board (made when first asked for, gone with the board).
@@ -122,52 +115,8 @@ std::unique_ptr<PNS_HEADLESS_SESSION> g_router;
 /// Interface version: bumped when a jx_ function changes shape.  The host checks it.
 /// 2: jx_apply keeps connectivity in step (and refuses while a route is in progress),
 ///    jx_ratsnest, jx_route.
-const int   ENGINE_ABI = 2;
-
-void trace( const char* aMsg )
-{
-    if( std::getenv( "JX_TRACE" ) )
-        std::fprintf( stderr, "[engine] %s\n", aMsg );
-}
-
-SETTINGS_MANAGER& kiRuntime()
-{
-    static SETTINGS_MANAGER* s_manager = nullptr;
-
-    if( !s_manager )
-    {
-        setenv( "KICAD_CONFIG_HOME", "/tmp/jx-config", 0 );
-
-        // The thread pool size is latched by the first ADVANCED_CFG read.
-        {
-            wxFileName advCfg( wxString::FromUTF8( std::getenv( "KICAD_CONFIG_HOME" ) ),
-                               wxS( "kicad_advanced" ) );
-
-            if( !advCfg.DirExists() )
-                advCfg.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
-
-            if( FILE* f = std::fopen( advCfg.GetFullPath().ToUTF8(), "wb" ) )
-            {
-                std::fprintf( f, "MaximumThreads=%d\n", g_threads );
-                std::fclose( f );
-            }
-        }
-
-        trace( "runtime: pgm" );
-        ENGINE_PGM* pgm = new ENGINE_PGM();
-        SetPgm( pgm );
-        trace( "runtime: settings manager" );
-        pgm->CreateSettingsManager();
-        trace( "runtime: thread pool" );
-        pgm->CreateSingleton();
-        trace( "runtime: library manager" );
-        pgm->CreateLibraryManager();
-        s_manager = &pgm->GetSettingsManager();
-        trace( "runtime: ready" );
-    }
-
-    return *s_manager;
-}
+/// 3: jx_job (exporters, importers, format conversion), jx_netlist (update from a netlist).
+const int   ENGINE_ABI = 3;
 
 std::string jsonEscape( const wxString& aText )
 {
@@ -200,13 +149,32 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE int jx_init( int aThreads )
 {
-    g_threads = aThreads > 0 ? aThreads : 1;
+    JX::Threads() = aThreads > 0 ? aThreads : 1;
+
+#ifdef __EMSCRIPTEN__
+    // One locale wherever the module runs: UTF-8 text (this wxWidgets build converts through the C library, and in
+    // the "C" locale a value like 100µF does not convert at all) and "." as the decimal point.  A desktop build takes
+    // the user's locale, which is UTF-8 everywhere KiCad runs.
+    setenv( "LC_ALL", "C.UTF-8", 1 );
+    setenv( "LANG", "C.UTF-8", 1 );
+    setlocale( LC_ALL, "C.UTF-8" );
+#else
+    // the native twin: text in the caller's encoding, as a desktop run has it; numbers stay in the C locale
+    setlocale( LC_CTYPE, "" );
+#endif
 
     if( !wxInitialize() )
         return 0;
 
     wxInitAllImageHandlers();
-    kiRuntime();
+
+    // What IFACE::OnKifaceStart registers for a kicad-cli run: the jobs read the editors' settings
+    // (their defaults here: the engine keeps no settings files of its own).
+    SETTINGS_MANAGER& manager = kiRuntime();
+
+    manager.RegisterSettings( new PCBNEW_SETTINGS );
+    manager.RegisterSettings( new FOOTPRINT_EDITOR_SETTINGS );
+    manager.RegisterSettings( new CVPCB_SETTINGS );
     return 1;
 }
 
@@ -303,7 +271,8 @@ void syncConnectivity()
 EMSCRIPTEN_KEEPALIVE const char* jx_version()
 {
     nlohmann::json out = { { "abi", ENGINE_ABI },
-                           { "kicad", std::string( GetBuildVersion().ToUTF8() ) } };
+                           { "kicad", std::string( GetBuildVersion().ToUTF8() ) },
+                           { "jobs", EngineJobTypes() } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -865,6 +834,375 @@ EMSCRIPTEN_KEEPALIVE int jx_save( const char* aPath )
     return 1;
 }
 
+
+/**
+ * Run one of KiCad's board jobs: a fabrication export, an import from another tool, a format
+ * conversion (engine_jobs.h has the request and the answer).
+ *
+ * With no "input" the job runs on the open board as it is now.  The job handler loads the board
+ * it works on itself, with its project as the active one, and the settings manager holds one
+ * active project: so the open board is written to its file and let go first, and read back when
+ * the job has ended.  A route in progress is dropped, as a board reload drops it.
+ */
+/**
+ * File > Plot on the open board, as the desktop's dialog runs it (DIALOG_PLOT::Plot): the plot
+ * settings kept in the board (format, layers, the layers plotted on all, every option), through
+ * PCB_PLOTTER.  The request adds what the dialog holds outside the board:
+ *
+ *   { "job": "plot", "output": "<folder>", "list": "<folder>", "settings": {
+ *       "variant": "", "colors": { "F.Cu": "#C83434", "worksheet": "#…", "background": "#…" },
+ *       "fine_scale_x": 1.0, "fine_scale_y": 1.0, "width_adjust": 0 } }
+ */
+static nlohmann::json plotOpenBoard( const nlohmann::json& aRequest )
+{
+    nlohmann::json settings = aRequest.value( "settings", nlohmann::json::object() );
+    wxString       outDir = JX::str( aRequest, "output" );
+    wxString       listDir = JX::str( aRequest, "list" );
+    JX::JOB_LOG    log;
+
+    PCB_PLOT_PARAMS opts = g_board->GetPlotOptions();
+
+    // The colours of the theme the dialog shows: the default theme with the dialog's colours over it.
+    COLOR_SETTINGS colors( *::GetColorSettings( DEFAULT_THEME ) );
+
+    if( settings.contains( "colors" ) && settings["colors"].is_object() )
+    {
+        for( auto it = settings["colors"].begin(); it != settings["colors"].end(); ++it )
+        {
+            if( !it.value().is_string() )
+                continue;
+
+            COLOR4D color( wxString::FromUTF8( it.value().get<std::string>() ) );
+            int     layer = UNDEFINED_LAYER;
+
+            if( it.key() == "worksheet" )
+                layer = LAYER_DRAWINGSHEET;
+            else if( it.key() == "background" )
+                layer = LAYER_PCB_BACKGROUND;
+            else
+                {
+                wxString name = wxString::FromUTF8( it.key() );
+                layer = LSET::NameToLayer( name );
+            }
+
+            if( layer != UNDEFINED_LAYER )
+                colors.SetColor( layer, color );
+        }
+    }
+
+    opts.SetColorSettings( &colors );
+    opts.SetSketchPadLineWidth( g_board->GetDesignSettings().GetLineThickness( F_Fab ) );
+
+    if( !opts.GetLayerSelection().any() )
+        return { { "ok", false }, { "code", 1 }, { "error", "No layer selected, Nothing to plot" } };
+
+    opts.SetAutoScale( false );
+
+    switch( opts.GetScaleSelection() )
+    {
+    default: opts.SetScale( 1 );        break;
+    case 0:  opts.SetAutoScale( true ); break;
+    case 2:  opts.SetScale( 1.5 );      break;
+    case 3:  opts.SetScale( 2 );        break;
+    case 4:  opts.SetScale( 3 );        break;
+    }
+
+    if( opts.GetFormat() == PLOT_FORMAT::POST )
+    {
+        double fx = settings.value( "fine_scale_x", 0.0 );
+        double fy = settings.value( "fine_scale_y", 0.0 );
+
+        if( fx != 0.0 )
+            opts.SetFineScaleAdjustX( fx );
+
+        if( fy != 0.0 )
+            opts.SetFineScaleAdjustY( fy );
+
+        opts.SetWidthAdjust( settings.value( "width_adjust", 0 ) );
+    }
+
+    wxFileName dir = wxFileName::DirName( outDir );
+
+    if( !dir.DirExists() )
+        dir.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+    wxString oldVariant = g_board->GetCurrentVariant();
+    bool     ok = false;
+    std::string error;
+
+    g_board->SetCurrentVariant( JX::str( settings, "variant" ) );
+
+    try
+    {
+        PCB_PLOTTER plotter( g_board, &log, opts );
+        LSEQ        layers = opts.GetLayerSelection().UIOrder();
+        LSEQ        common = opts.GetPlotOnAllLayersSequence();
+        bool        oneFile = opts.m_PDFSingle || opts.GetDXFMultiLayeredExportOption();
+
+        ok = plotter.Plot( dir.GetPath(), layers, common, opts.GetUseGerberProtelExtensions(), oneFile, false );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        error = std::string( ioe.What().ToUTF8() );
+    }
+    catch( const std::exception& e )
+    {
+        error = e.what();
+    }
+
+    g_board->SetCurrentVariant( oldVariant );
+
+    nlohmann::json out = { { "ok", ok && error.empty() }, { "code", ok && error.empty() ? 0 : 1 }, { "messages", log.m_lines } };
+
+    if( !error.empty() )
+        out["error"] = error;
+
+    if( !listDir.IsEmpty() )
+    {
+        nlohmann::json files = nlohmann::json::array();
+
+        JX::listFiles( listDir, wxEmptyString, files );
+        out["files"] = files;
+    }
+
+    return out;
+}
+
+
+EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
+{
+    nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+
+    if( !request.is_object() )
+    {
+        g_result = "{\"ok\":false,\"code\":1,\"error\":\"the job request is not JSON\"}";
+        return g_result.c_str();
+    }
+
+    // The Plot dialog's plot runs on the open board itself, with the plot settings it holds
+    if( request.value( "job", std::string() ) == "plot" )
+    {
+        if( !g_board )
+        {
+            g_result = "{\"ok\":false,\"code\":1,\"error\":\"no board is open\"}";
+            return g_result.c_str();
+        }
+
+        double         t0 = emscripten_get_now();
+        nlohmann::json answer = plotOpenBoard( request );
+
+        answer["ms"] = emscripten_get_now() - t0;
+        g_result = answer.dump();
+        return g_result.c_str();
+    }
+
+    SETTINGS_MANAGER& manager = kiRuntime();
+    std::string       open;
+
+    if( g_board )
+    {
+        open = std::string( g_board->GetFileName().ToUTF8() );
+
+        if( !jx_save( open.c_str() ) )
+        {
+            g_result = "{\"ok\":false,\"code\":2,\"error\":\"the open board could not be written\"}";
+            return g_result.c_str();
+        }
+
+        g_router.reset();
+        g_board->ClearProject();
+        delete g_board;
+        g_board = nullptr;
+    }
+
+    if( manager.IsProjectOpen() )
+        manager.UnloadProject( &manager.Prj(), false );
+
+    double         t0 = emscripten_get_now();
+    nlohmann::json answer = RunEngineJob( request, open );
+
+    answer["ms"] = emscripten_get_now() - t0;
+
+    if( manager.IsProjectOpen() )
+        manager.UnloadProject( &manager.Prj(), false );
+
+    if( !open.empty() )
+        answer["reloaded"] = jx_load( open.c_str() ) == 1;
+
+    g_result = answer.dump();
+    return g_result.c_str();
+}
+
+
+/// Every item the board owns as the whole-item wire change that would carry it, by id.
+static std::map<std::string, std::string> boardSnapshot()
+{
+    std::map<std::string, std::string> out;
+
+    for( BOARD_ITEM* item : g_board->GetItemSet() )
+    {
+        if( item->Type() == PCB_MARKER_T || item->Type() == PCB_NETINFO_T )
+            continue;
+
+        out[std::string( item->m_Uuid.AsString().ToUTF8() )] = PCB_COLLAB::WholeItemChange( item, "MODIFIED" ).dump();
+    }
+
+    return out;
+}
+
+
+/**
+ * Tools > Update PCB from Schematic on the open board: read a netlist file (the schematic
+ * engine's "netlist" job in KiCad format writes it) and bring the board in line with it, with
+ * BOARD_NETLIST_UPDATER, the updater of the desktop's dialog and API.
+ *
+ *   { "netlist": "<file>", "dry_run": false, "lookup_by_timestamp": true,
+ *     "replace_footprints": false, "delete_unused": false, "override_locks": false,
+ *     "update_fields": true, "remove_extra_fields": false, "transfer_groups": false }
+ *
+ * Footprints the netlist adds are read from the project's and the global footprint library
+ * tables, as on the desktop: the host puts the libraries the netlist names in the file system
+ * first.  New footprints are spread beside the board the way the headless API spreads them.
+ *
+ * The answer: { ok, report: [ { severity, text } ], errors, warnings, new_footprints,
+ * changes: [ wire changes that carry the board from what it was to what it is ] }.
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_netlist( const char* aRequestJson )
+{
+    nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+
+    if( !g_board || !request.is_object() )
+    {
+        g_result = "{\"ok\":false,\"error\":\"no board is open\"}";
+        return g_result.c_str();
+    }
+
+    if( g_router && g_router->Active() )
+    {
+        g_result = "{\"ok\":false,\"busy\":true}";
+        return g_result.c_str();
+    }
+
+    syncConnectivity();
+
+    wxString path = wxString::FromUTF8( request.value( "netlist", std::string() ) );
+    bool     dryRun = request.value( "dry_run", false );
+    bool     byTimestamp = request.value( "lookup_by_timestamp", true );
+    bool     replace = request.value( "replace_footprints", false );
+
+    JX::JOB_LOG log;
+    NETLIST     netlist;
+
+    netlist.SetFindByTimeStamp( byTimestamp );
+    netlist.SetReplaceFootprints( replace );
+
+    // HEADLESS_PCB_CONTEXT::ReadNetlistFromFile
+    try
+    {
+        std::unique_ptr<NETLIST_READER> reader( NETLIST_READER::GetNetlistReader( &netlist, path, wxEmptyString ) );
+
+        if( !reader )
+        {
+            nlohmann::json err = { { "ok", false }, { "error", "the netlist file could not be opened" } };
+            g_result = err.dump();
+            return g_result.c_str();
+        }
+
+        reader->LoadNetlist();
+        LoadNetlistFootprints( g_board, netlist, log );
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        nlohmann::json err = { { "ok", false }, { "error", std::string( ioe.What().ToUTF8() ) } };
+        g_result = err.dump();
+        return g_result.c_str();
+    }
+
+    std::map<std::string, std::string> before;
+
+    if( !dryRun )
+        before = boardSnapshot();
+
+    BOARD_NETLIST_UPDATER updater( toolManager(), g_board );
+
+    updater.SetReporter( &log );
+    updater.SetIsDryRun( dryRun );
+    updater.SetWillDrag( false );
+    updater.SetLookupByTimestamp( byTimestamp );
+    updater.SetDeleteUnusedFootprints( request.value( "delete_unused", false ) );
+    updater.SetReplaceFootprints( replace );
+    updater.SetTransferGroups( request.value( "transfer_groups", false ) );
+    updater.SetOverrideLocks( request.value( "override_locks", false ) );
+    updater.SetUpdateFields( request.value( "update_fields", true ) );
+    updater.SetRemoveExtraFields( request.value( "remove_extra_fields", false ) );
+
+    // Copper that touches a pad whose net changed takes the new net, as on the desktop: the
+    // changes below are read off the board afterwards, so they carry that too.
+    bool ok = updater.UpdateNetlist( netlist );
+
+    nlohmann::json changes = nlohmann::json::array();
+
+    if( !dryRun && ok )
+    {
+        // HEADLESS_PCB_CONTEXT::OnNetlistChanged
+        g_board->SynchronizeNetsAndNetClasses( false );
+        g_board->GetComponentClassManager().InvalidateComponentClasses();
+        g_board->GetComponentClassManager().RebuildRequiredCaches();
+
+        if( std::shared_ptr<DRC_ENGINE> drcEngine = g_board->GetDesignSettings().m_DRCEngine )
+        {
+            try
+            {
+                drcEngine->InitEngine( g_board->GetDesignRulesPath() );
+            }
+            catch( PARSE_ERROR& )
+            {
+            }
+        }
+
+        std::vector<FOOTPRINT*> newFootprints = updater.GetAddedFootprints();
+
+        SpreadFootprints( &newFootprints, { 0, 0 }, true );
+        g_board->CompileRatsnest();
+    }
+
+    if( !dryRun )
+    {
+        std::map<std::string, std::string> after = boardSnapshot();
+
+        for( const auto& [id, was] : before )
+        {
+            if( !after.count( id ) )
+            {
+                nlohmann::json old = nlohmann::json::parse( was, nullptr, false );
+                changes.push_back( { { "kind", "REMOVED" }, { "id", id }, { "typeName", old.value( "typeName", std::string() ) } } );
+            }
+        }
+
+        for( const auto& [id, now] : after )
+        {
+            auto it = before.find( id );
+
+            if( it != before.end() && it->second == now )
+                continue;
+
+            nlohmann::json change = nlohmann::json::parse( now, nullptr, false );
+
+            change["kind"] = it == before.end() ? "ADDED" : "MODIFIED";
+            changes.push_back( std::move( change ) );
+        }
+    }
+
+    nlohmann::json out = { { "ok", ok },
+                           { "report", log.m_lines },
+                           { "errors", updater.GetErrorCount() },
+                           { "warnings", updater.GetWarningCount() },
+                           { "new_footprints", updater.GetNewFootprintCount() },
+                           { "changes", std::move( changes ) } };
+    g_result = out.dump();
+    return g_result.c_str();
+}
+
 } // extern "C"
 
 #ifdef __EMSCRIPTEN__
@@ -883,6 +1221,8 @@ int main()
  *   { "fn": "drc", "path": "out.json", "allTrackErrors": false, "units": 0 }
  *   { "fn": "save", "path": "out.kicad_pcb" }        1 / 0
  *   { "fn": "item", "id": "<uuid>" }                 { "sexpr": "..." }
+ *   { "fn": "job", "request": { "job": "gerbers", ... } }   jx_job's answer
+ *   { "fn": "netlist", "request": { "netlist": "x.net", ... } }   jx_netlist's answer
  */
 int main()
 {
@@ -924,6 +1264,10 @@ int main()
                 out = jx_drc( path.c_str(), cmd.value( "allTrackErrors", false ) ? 1 : 0, cmd.value( "units", 0 ) );
             else if( fn == "save" )
                 out = std::to_string( jx_save( path.c_str() ) );
+            else if( fn == "netlist" )
+                out = jx_netlist( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
+            else if( fn == "job" )
+                out = jx_job( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
             else if( fn == "item" )
                 out = nlohmann::json( { { "sexpr", jx_item( cmd.value( "id", std::string() ).c_str() ) } } ).dump();
             else

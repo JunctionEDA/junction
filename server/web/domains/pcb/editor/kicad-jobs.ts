@@ -12,10 +12,52 @@ import { isSch } from "./view";
 import { variantNamesForUI } from "./variant";
 import { zip } from "../fab/zip";
 import { loadProject, saveProject, sub, type JsonObj } from "../dialogs/project";
-import { DOWNGRADE_TARGETS, GENCAD_OPTIONS, SCH_VER_VARIANTS, idfFieldNames, idfJobBody, idfSettings, kicadJob, reportRows, variantChoiceEnabled, type CompatReport, type IdfSettings } from "./kicad-jobs-logic";
+import { DOWNGRADE_TARGETS, GENCAD_OPTIONS, SCH_VER_VARIANTS, idfFieldNames, idfJobBody, idfSettings, kicadJob as serverKicadJob, reportRows, variantChoiceEnabled, type CompatReport, type IdfSettings } from "./kicad-jobs-logic";
 import { STEP_DEFAULTS, STEP_FORMATS, scaledModels, stepFormatOfName, stepJobBody, withStepExtension, type StepOptions } from "./kicad-jobs-logic";
 import { loadPrefs, savePrefs } from "./pcbdialogs/plot-out";
-export { DOWNGRADE_TARGETS, GENCAD_OPTIONS, SCH_VER_VARIANTS, idfFieldNames, idfJobBody, idfSettings, kicadJob, reportRows, variantChoiceEnabled };
+export { DOWNGRADE_TARGETS, GENCAD_OPTIONS, SCH_VER_VARIANTS, idfFieldNames, idfJobBody, idfSettings, reportRows, variantChoiceEnabled };
+import { engineJob, engineUsable, schEngineJob, schEngineUsable } from "../engine/bridge";
+
+/**
+ * The job on KiCad's engine in this browser (engine/bridge.ts), answered as the server answers it.  Null when the
+ * engine is off, cannot run the job, or the job is one only the server runs (the 3D exports).
+ */
+async function engineKicadJob(body: Record<string, unknown>): Promise<{ report?: CompatReport; blob?: Blob; name?: string; error?: string } | null> {
+  const cur = currentDoc();
+  const path = cur ? String((cur as unknown as { path?: string }).path || "") : "", board = /\.kicad_pcb$/i.test(path), sch = /\.kicad_sch$/i.test(path);
+  const stem = (path.split("/").pop() || "board").replace(/\.kicad_(pcb|sch)$/i, "");
+  const job = String(body.job || "");
+  if (!["specctra", "gencad", "idf", "downgrade"].includes(job)) return null;
+  if (job !== "downgrade" && !board) return null;
+  if (job === "idf" && !body.explicitHeight) return null;   // heights from the 3D models: the server holds the model library
+  if (board ? !engineUsable() : !(sch && schEngineUsable())) return null;
+  const run = (name: string, settings: Record<string, unknown>, output: string) => (board ? engineJob(name, settings, output) : schEngineJob(name, settings, output));
+  let r: Awaited<ReturnType<typeof engineJob>> = null, name = "";
+  if (job === "specctra") { name = `${stem}.dsn`; r = await run("specctra_dsn", {}, name); }
+  else if (job === "gencad") { name = `${stem}.cad`; r = await run("gencad", { flip_bottom_pads: !!body.flipBottomPads, use_unique_pins: !!body.uniquePins, use_individual_shapes: !!body.individualShapes, use_drill_origin: !!body.useDrillOrigin, store_origin_coords: !!body.storeOriginCoords }, name); }
+  else if (job === "idf") {
+    name = `${stem}-idf.zip`;
+    r = await run("idf", { units: body.units === "mils" ? "mils" : "mm", origin: String(body.origin || "center"), "user_origin.x": Number(body.userOriginX) || 0, "user_origin.y": Number(body.userOriginY) || 0,
+      include_unspecified: !body.noUnspecified, include_dnp: !body.noDnp, calculate_height_from_models: !body.explicitHeight, part_number_field: String(body.partNumberField || "") }, `${stem}.emn`);
+  } else {
+    name = board ? `${stem}.kicad_pcb` : `${stem}.zip`;
+    r = await run("downgrade", { target: String(body.target || ""), variant: String(body.variant || ""), drop_approximations: !!body.dropApproximations, dry_run: !!body.dryRun, force: true }, body.dryRun ? "" : board ? name : stem);
+    if (r && body.dryRun) { const rep = (r.answer as unknown as { compat?: CompatReport }).compat; return rep ? { report: rep } : null; }
+  }
+  if (!r) return null;
+  if (!r.answer.ok || !r.files.length) {
+    const why = [r.answer.error || "", ...(r.answer.messages || []).filter((m) => m.severity === "error").map((m) => m.text)].filter(Boolean).join("\n");
+    return why ? { error: why } : null;
+  }
+  if (r.files.length === 1 && !/\.zip$/.test(name)) return { blob: new Blob([r.files[0].data as BlobPart]), name };
+  return { blob: new Blob([(await zip(r.files.map((f) => ({ name: f.name, data: f.data })))) as BlobPart], { type: "application/zip" }), name: /\.zip$/.test(name) ? name : name + ".zip" };
+}
+
+/** One KiCad job: on the engine in this browser when the KiCad Engine is switched on, else kicad-cli on the server. */
+export async function kicadJob(docId: string, body: Record<string, unknown>): Promise<{ report?: CompatReport; blob?: Blob; name?: string; error?: string }> {
+  return (await engineKicadJob(body)) || serverKicadJob(docId, body);
+}
+
 
 const TITLE = "Export for Older KiCad Version";
 

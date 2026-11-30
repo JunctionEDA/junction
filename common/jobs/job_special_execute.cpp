@@ -51,10 +51,10 @@ wxString JOB_SPECIAL_EXECUTE::GetDefaultDescription() const
 wxString FindBundledPython( const std::vector<wxString>& aToolDirs )
 {
 #ifdef __WXMSW__
-    const wxChar* names[] = { wxS( "python.exe" ) };
+    const wxChar* names[] = { wxT( "python.exe" ) };
 #else
     // A framework bin directory ships python3 only
-    const wxChar* names[] = { wxS( "python3" ), wxS( "python" ) };
+    const wxChar* names[] = { wxT( "python3" ), wxT( "python" ) };
 #endif
 
     for( const wxString& dir : aToolDirs )

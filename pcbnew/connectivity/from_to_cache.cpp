@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 
@@ -99,7 +100,19 @@ static PATH_STATUS uniquePathBetweenNodes( CN_ITEM* u, CN_ITEM* v, std::vector<C
             pathFound = true;
         }
 
-        for( CN_ITEM* ci : last->ConnectedItems() )
+        // The neighbours are kept sorted by address, so walking them as they are makes the path that is
+        // found depend on where the heap put each item: one board gave different from-to paths from run to
+        // run and from build to build.  Walk them in the order the items were added to the connectivity
+        // (the board's own order) instead.
+        std::vector<CN_ITEM*> neighbours( last->ConnectedItems() );
+
+        std::stable_sort( neighbours.begin(), neighbours.end(),
+                          []( const CN_ITEM* a, const CN_ITEM* b )
+                          {
+                              return a->ListIndex() < b->ListIndex();
+                          } );
+
+        for( CN_ITEM* ci : neighbours )
         {
             bool vertexVisited = isVertexVisited( ci, path );
 

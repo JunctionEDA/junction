@@ -1025,7 +1025,7 @@ SCH_SHEET* SCH_IO_LTSPICE_PARSER::AddAscSymAsSubsheet( LTSPICE_SCHEMATIC::LT_ASC
 
     for( const LTSPICE_SCHEMATIC::LT_PIN& pin : aLTSymbol.Pins )
     {
-        wxString name = get_def( pin.PinAttribute, wxS( "PinName" ) );
+        wxString name = get_def( pin.PinAttribute, wxString( wxS( "PinName" ) ) );
         VECTOR2I absPinPosLT = aLTSymbol.Offset + RotateMirror( aLTSymbol, pin.PinLocation );
 
         SCH_SHEET_PIN* sheetPin = new SCH_SHEET_PIN( sch_sheet, absPinPosLT, name );
@@ -1325,11 +1325,11 @@ SCH_LABEL_BASE* SCH_IO_LTSPICE_PARSER::CreateSCH_LABEL( KICAD_T aType, const VEC
 void SCH_IO_LTSPICE_PARSER::AddSymFields( const LTSPICE_SCHEMATIC::LT_SYMBOL& aLTSymbol, SCH_SYMBOL* aSymbol )
 {
     wxString symbolName = aLTSymbol.Name.Upper();
-    wxString type = get_def( aLTSymbol.SymAttributes, wxS( "TYPE" ) ).Upper();
-    wxString prefix = get_def( aLTSymbol.SymAttributes, wxS( "PREFIX" ) ).Upper();
-    wxString instName = get_def( aLTSymbol.SymAttributes, wxS( "INSTNAME" ) ).Upper();
-    wxString value = get_def( aLTSymbol.SymAttributes, wxS( "VALUE" ) );
-    wxString value2 = get_def( aLTSymbol.SymAttributes, wxS( "VALUE2" ) );
+    wxString type = get_def( aLTSymbol.SymAttributes, wxString( wxS( "TYPE" ) ) ).Upper();
+    wxString prefix = get_def( aLTSymbol.SymAttributes, wxString( wxS( "PREFIX" ) ) ).Upper();
+    wxString instName = get_def( aLTSymbol.SymAttributes, wxString( wxS( "INSTNAME" ) ) ).Upper();
+    wxString value = get_def( aLTSymbol.SymAttributes, wxString( wxS( "VALUE" ) ) );
+    wxString value2 = get_def( aLTSymbol.SymAttributes, wxString( wxS( "VALUE2" ) ) );
 
     if( value.IsEmpty() )
     {
@@ -1479,7 +1479,7 @@ void SCH_IO_LTSPICE_PARSER::AddSymFields( const LTSPICE_SCHEMATIC::LT_SYMBOL& aL
     }
     else
     {
-        wxString libFile = get_def( aLTSymbol.SymAttributes, wxS( "MODELFILE" ) );
+        wxString libFile = get_def( aLTSymbol.SymAttributes, wxString( wxS( "MODELFILE" ) ) );
 
         if( prefix == wxS( "X" ) )
         {
@@ -1498,7 +1498,7 @@ void SCH_IO_LTSPICE_PARSER::AddSymFields( const LTSPICE_SCHEMATIC::LT_SYMBOL& aL
             addField( wxS( "Sim.Name" ), symbolName );
         }
 
-        wxString spiceLine = get_def( aLTSymbol.SymAttributes, wxS( "SPICELINE" ) );
+        wxString spiceLine = get_def( aLTSymbol.SymAttributes, wxString( wxS( "SPICELINE" ) ) );
 
         if( type == wxS( "X" ) )
         {
@@ -1669,7 +1669,7 @@ void SCH_IO_LTSPICE_PARSER::CreateSymRect( const LTSPICE_SCHEMATIC::LT_SYMBOL& a
     aRectangle->SetEnd( ToKicadCoords( lt_rect.TopLeft ) );
     aRectangle->SetStroke( getStroke( lt_rect.LineWidth, lt_rect.LineStyle ) );
 
-    if( get_def( aLTSymbol.SymAttributes, wxS( "PREFIX" ) ) == wxS( "X" ) )
+    if( get_def( aLTSymbol.SymAttributes, wxString( wxS( "PREFIX" ) ) ) == wxS( "X" ) )
         aRectangle->SetFillMode( FILL_T::FILLED_WITH_BG_BODYCOLOR );
 }
 
@@ -1688,7 +1688,7 @@ void SCH_IO_LTSPICE_PARSER::CreateSymPin( const LTSPICE_SCHEMATIC::LT_SYMBOL& aL
     }
     else
     {
-        aPin->SetName( get_def( lt_pin.PinAttribute, wxS( "PinName" ) ) );
+        aPin->SetName( get_def( lt_pin.PinAttribute, wxString( wxS( "PinName" ) ) ) );
 
         if( lt_pin.PinJustification == LTSPICE_SCHEMATIC::JUSTIFICATION::NONE )
             aPin->SetNameTextSize( 0 );
@@ -1697,7 +1697,7 @@ void SCH_IO_LTSPICE_PARSER::CreateSymPin( const LTSPICE_SCHEMATIC::LT_SYMBOL& aL
     aPin->SetNumber( wxString::Format( wxS( "%d" ), aIndex + 1 ) );
 
     // Prefer LTspice SpiceOrder for pin numbers
-    wxString spiceOrder = get_def( lt_pin.PinAttribute, wxS( "SpiceOrder" ) );
+    wxString spiceOrder = get_def( lt_pin.PinAttribute, wxString( wxS( "SpiceOrder" ) ) );
     long     spiceOrderNum = 0;
 
     if( spiceOrder.ToLong( &spiceOrderNum ) && spiceOrderNum > 0 )

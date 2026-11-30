@@ -559,7 +559,7 @@ void GENCAD_EXPORTER::createPadsShapesSection()
 
     // Enumerate and sort the pads
     std::vector<PAD*> pads = m_board->GetPads();
-    std::sort( pads.begin(), pads.end(), []( const PAD* a, const PAD* b )
+    std::stable_sort( pads.begin(), pads.end(), []( const PAD* a, const PAD* b )
                                          {
                                              return PAD::Compare( a, b ) < 0;
                                          } );
@@ -571,7 +571,7 @@ void GENCAD_EXPORTER::createPadsShapesSection()
             vias.push_back( via );
     }
 
-    std::sort( vias.begin(), vias.end(), viaSort );
+    std::stable_sort( vias.begin(), vias.end(), viaSort );
     vias.erase( std::unique( vias.begin(), vias.end(), []( const PCB_VIA* a, const PCB_VIA* b )
                                                        {
                                                            return viaSort( a, b ) == false;
@@ -1005,7 +1005,7 @@ void GENCAD_EXPORTER::createRoutesSection()
     int     cu_count = m_board->GetCopperLayerCount();
     TRACKS  tracks( m_board->Tracks() );
 
-    std::sort( tracks.begin(), tracks.end(),
+    std::stable_sort( tracks.begin(), tracks.end(),
                []( const PCB_TRACK* a, const PCB_TRACK* b )
                {
                    int widthA = 0;
@@ -1136,16 +1136,21 @@ void GENCAD_EXPORTER::createDevicesSection()
     // not always the same between runs, but this is much better than no sort
     wxArrayString data;
 
-    for( const auto& componentShape : componentShapes )
+    // Walk the footprints in board order, not in the order of the map (which is keyed by
+    // address), so the footprint that stands for a device is the same on every run.
+    for( FOOTPRINT* footprint : m_board->Footprints() )
     {
-        const wxString& shapeName = shapeNames[componentShape.second];
+        auto itShape = componentShapes.find( footprint );
+
+        if( itShape == componentShapes.end() )
+            continue;
+
+        const wxString& shapeName = shapeNames[itShape->second];
         bool newDevice;
         std::tie( std::ignore, newDevice ) = emitted.insert( shapeName );
 
         if( !newDevice )        // do not repeat device definitions
             continue;
-
-        const FOOTPRINT* footprint = componentShape.first;
 
         wxString txt;
         txt.Printf( "\nDEVICE \"DEV_%s\"\n", escapeString( shapeName ) );

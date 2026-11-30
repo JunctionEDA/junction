@@ -13,11 +13,12 @@ import type { Netlist, SheetFile, UpdateOptions, UpdatePlan } from "../../canvas
 import { liveDocument, projectDocs, type ProjectDocInfo } from "../projectfile";
 import { BS, NL } from "./canvas";
 import { topLevelSheetsOf } from "../bootpick";
-import { box, checkField, confirmBox, h, messageBox, openDialog, reportPanel, type Field } from "./ui";
+import { box, checkField, confirmBox, h, messageBox, openDialog, reportPanel, type Field, type ReportLine } from "./ui";
 import { store } from "../appstore";
 import { messageText } from "../../../../shared/units";
 import { applyNetlistChains, netlistChainsOf } from "../netchains";
 import { applyDesignBlockLayoutsToGroups } from "./multichannel";
+import { engineNetlistUpdate, engineUsable, schEngineJob, schEngineUsable, type EngineNetlistAnswer } from "../../engine/bridge";
 
 interface SchModuleInternals { _?: { symbolPins(doc: KDoc, item: KItem): { x: number; y: number; number: string; name: string; type: string; hidden: boolean }[]; isPowerSymbol(doc: KDoc, libId: string): boolean } }
 const SCH_IU = 10000;
@@ -200,6 +201,25 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
     for (const [k, f] of fields) (o as Record<string, unknown>)[k] = f.get();
     return o;
   };
+  // KiCad Engine on: KiCad's own updater (BOARD_NETLIST_UPDATER) on the engine's board.  The netlist is the schematic's
+  // KiCad netlist; the library footprints the update may place go to the engine as a footprint library beside the board.
+  let netlistText: string | null = null, engineReady = false;
+  const sentLibs = new Set<string>(), sentNicks = new Set<string>();
+  const engineUpdate = async (dry: boolean, wanted: string[]): Promise<EngineNetlistAnswer | null> => {
+    const o = options();
+    if (!engineUsable() || !netlistText || o.applyDesignBlockLayouts) return null;
+    const libs: Record<string, string> = {};
+    for (const fpid of wanted) {
+      if (sentLibs.has(fpid)) continue;
+      const node = libCache.get(fpid), i = fpid.indexOf(":"); if (!node || node === "missing" || i <= 0) continue;
+      const nick = fpid.slice(0, i), name = fpid.slice(i + 1); if (/[\\/]/.test(name) || /[\\/]/.test(nick)) continue;
+      libs[`jx-libs/${nick}.pretty/${name}.kicad_mod`] = KiCadCanvas.serialize(node) + "\n"; sentLibs.add(fpid); sentNicks.add(nick);
+    }
+    if (Object.keys(libs).length) libs["fp-lib-table"] = "(fp_lib_table\n  (version 7)\n" + [...sentNicks].sort().map((n) => `  (lib (name ${JSON.stringify(n)})(type "KiCad")(uri ${JSON.stringify("${KIPRJMOD}/jx-libs/" + n + ".pretty")})(options "")(descr ""))\n`).join("") + ")\n";
+    return engineNetlistUpdate(netlistText, { dry_run: dry, lookup_by_timestamp: !o.relinkByRef, replace_footprints: !!o.replaceFootprints, delete_unused: !!o.deleteUnused,
+      override_locks: !!o.overrideLocks, update_fields: !!o.updateFields, remove_extra_fields: !!o.removeExtraFields, transfer_groups: !!o.transferGroups }, libs);
+  };
+  const engineLines = (a: EngineNetlistAnswer): ReportLine[] => (a.report || []).map((m) => ({ severity: (m.severity === "error" || m.severity === "warning" || m.severity === "action" ? m.severity : "info") as ReportLine["severity"], text: m.text }));
   const dryRun = async (): Promise<void> => {
     if (!netlist || busy) return;
     busy = true;
@@ -208,6 +228,14 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
       const toLoad = wanted.length;
       if (toLoad) report.set([{ severity: "info", text: `Loading ${toLoad} footprint${toLoad === 1 ? "" : "s"} from the libraries…`, busy: true }]);
       await fetchFootprints(wanted);
+      engineReady = false;
+      const a = await engineUpdate(true, wanted);
+      if (a && !a.busy && !a.error) {
+        engineReady = true; plan = NL().planUpdate(doc, netlist, options());   // kept so the dialog can still update without the engine
+        report.set(engineLines(a));
+        if (okBtn && !E.viewOnly) okBtn.disabled = false;
+        return;
+      }
       // planned against a copy of nothing: planUpdate reads the document and returns new nodes
       plan = NL().planUpdate(doc, netlist, options());
       report.set(plan.report);
@@ -236,6 +264,21 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
       if (E.tool !== "select") void import("../tools").then((T) => T.setTool("select"));
       (ctx as unknown as { setSelection?(ids: string[]): void }).setSelection?.([]);
       const P = (window as unknown as { PcbTools?: { applySelection?(c: ToolCtx, ids: string[]): void } }).PcbTools; if (P && P.applySelection) P.applySelection(ctx, []);
+      if (engineReady) {
+        const nl = netlist;
+        void (async (): Promise<void> => {
+          const a = await engineUpdate(false, footprintsToLoad(doc, nl, options()));
+          if (!a || a.busy || a.error) { report.set([{ severity: "error", text: a && a.error ? a.error : "KiCad's engine could not update the board. Switch the KiCad Engine off in Preferences to update without it." }]); return; }
+          const changes = (a.changes || []) as unknown as KChange[];
+          const added = changes.filter((c) => c.kind === "ADDED" && /^\s*\(footprint\b/.test(String((c as unknown as { sexpr?: string }).sexpr || ""))).map((c) => c.id);
+          if (changes.length) { newFootprints.splice(0, newFootprints.length, ...added); ctx.commit(changes, "Update Netlist"); }
+          const shown = engineLines(a); report.set(shown);
+          void applyNetlistChains(chains).then((warnings) => { if (warnings.length) report.set([...shown, ...warnings.map((text) => ({ severity: "warning" as const, text }))]); });
+        })();
+        plan = null; engineReady = false;
+        if (okBtn) okBtn.disabled = true;
+        return false;
+      }
       const real = NL().planUpdate(doc, netlist, { ...options(), applied: true });
       // OnNetlistChanged: SpreadFootprints( new footprints, { 0, 0 }, true ) before they are handed to Move
       const fresh = real.added.filter((n) => n[0] === "footprint");
@@ -283,7 +326,11 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
   netlist = res.netlist;
   // MAIL_SCH_GET_NETLIST: the board reads the schematic's KiCad netlist, with its component classes, groups and
   // design variant registry
-  try { const X = await import("../export-netlist"); const text = await X.kicadNetlistText(); if (text) NL().readKicadNetlistExtras(netlist, text); } catch (e) { console.warn(e); }
+  try { const X = await import("../export-netlist"); const text = await X.kicadNetlistText(); if (text) { NL().readKicadNetlistExtras(netlist, text); netlistText = text; } } catch (e) { console.warn(e); }
+  // with the engine on, the netlist the board reads is the one KiCad's own exporter writes
+  if (engineUsable() && schEngineUsable()) {
+    try { const r = await schEngineJob("netlist", { format: "kicad" }, "update.net"); if (r && r.answer.ok && r.files.length === 1) netlistText = new TextDecoder().decode(r.files[0].data); } catch (e) { console.warn(e); }
+  }
   chains = netlistChainsOf(res.netlist, res.files, res.chainsPath, res.pro);
   await dryRun();
 }

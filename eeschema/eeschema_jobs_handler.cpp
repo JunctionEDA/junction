@@ -1538,7 +1538,9 @@ int EESCHEMA_JOBS_HANDLER::JobSchErc( JOB* aJob )
     if( editFrame )
         editFrame->ClearErcMarkers();
 
-    ercTester.RunTests( drawingSheet.get(), editFrame, m_kiway->KiFACE( KIWAY::FACE_CVPCB ), &sch->Project(),
+    // no kiway: a headless engine that holds the schematic side alone (the footprint tests are skipped)
+    ercTester.RunTests( drawingSheet.get(), editFrame,
+                        m_kiway ? m_kiway->KiFACE( KIWAY::FACE_CVPCB ) : nullptr, &sch->Project(),
                         m_progressReporter );
 
     if( editFrame )

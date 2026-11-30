@@ -796,6 +796,29 @@ set_source_files_properties( eeschema.cpp PROPERTIES
 # if building eeschema, then also build eeschema_kiface if out of date.
 add_dependencies( eeschema eeschema_kiface )
 
+# The headless schematic engine of the web editor (wasm_engine/sch_engine_main.cpp) as a native
+# program: the same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to
+# check that the wasm module writes what a desktop build of the same source writes.
+if( JUNCTION_ENGINE_CLI )
+    add_executable( junction_sch_engine
+        wasm_engine/sch_engine_main.cpp
+        eeschema.cpp
+        )
+
+    target_link_libraries( junction_sch_engine
+        PRIVATE
+            common
+            eeschema_kiface_objects
+            pads_common
+            pcm
+            markdown_lib
+            core
+            Boost::headers
+            ${wxWidgets_LIBRARIES}
+            ${NGSPICE_LIBRARY}
+        )
+endif()
+
 # Generate link map with cross reference
 target_link_options( eeschema_kiface PRIVATE
     $<$<BOOL:${KICAD_MAKE_LINK_MAPS}>:-Wl,--cref,-Map=${KIFACE_PREFIX}eeschema${KIFACE_SUFFIX}.map>

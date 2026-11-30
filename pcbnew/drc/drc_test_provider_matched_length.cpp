@@ -17,6 +17,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <unordered_map>
+#include <climits>
 #include <common.h>
 #include <numeric>
 #include <board.h>
@@ -92,12 +94,62 @@ private:
     // across rules.
     SHAPE_POLY_SET* zoneUnionFor( PCB_LAYER_ID aRefLayer, const wxString& aRefNet );
 
+    // The items of a connection in the order the board holds them.  The sets they are gathered in are ordered
+    // by address, so which item a violation is pinned to, and the order it lists its items in, followed where
+    // the heap happened to put each track: not the same from one build of the program to the next.
+    std::vector<BOARD_CONNECTED_ITEM*> inBoardOrder( const std::set<BOARD_CONNECTED_ITEM*>& aItems );
+
 private:
     BOARD*                                                  m_board;
     DRC_LENGTH_REPORT                                       m_report;
     std::map<wxString, std::shared_ptr<CHAIN_TOPOLOGY>>     m_chainTopoCache;
     std::map<std::pair<PCB_LAYER_ID, wxString>, SHAPE_POLY_SET> m_refUnionCache;
+
+    // Where each track and pad sits in the board's own lists, for inBoardOrder()
+    std::unordered_map<const BOARD_ITEM*, int> m_boardOrder;
 };
+
+
+std::vector<BOARD_CONNECTED_ITEM*>
+DRC_TEST_PROVIDER_MATCHED_LENGTH::inBoardOrder( const std::set<BOARD_CONNECTED_ITEM*>& aItems )
+{
+    if( m_boardOrder.empty() )
+    {
+        int n = 0;
+
+        for( PCB_TRACK* track : m_board->Tracks() )
+            m_boardOrder[track] = n++;
+
+        for( FOOTPRINT* footprint : m_board->Footprints() )
+        {
+            for( PAD* pad : footprint->Pads() )
+                m_boardOrder[pad] = n++;
+        }
+    }
+
+    std::vector<BOARD_CONNECTED_ITEM*> items( aItems.begin(), aItems.end() );
+
+    auto order =
+            [&]( const BOARD_CONNECTED_ITEM* aItem )
+            {
+                auto it = m_boardOrder.find( aItem );
+                return it == m_boardOrder.end() ? INT_MAX : it->second;
+            };
+
+    std::stable_sort( items.begin(), items.end(),
+                      [&]( const BOARD_CONNECTED_ITEM* a, const BOARD_CONNECTED_ITEM* b )
+                      {
+                          int oa = order( a );
+                          int ob = order( b );
+
+                          if( oa != ob )
+                              return oa < ob;
+
+                          return a->m_Uuid < b->m_Uuid;
+                      } );
+
+    return items;
+}
 
 void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkLengths( const DRC_CONSTRAINT& aConstraint,
                                                      const std::vector<CONNECTION>& aMatchedConnections )
@@ -164,12 +216,14 @@ void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkLengths( const DRC_CONSTRAINT& aCons
                                                     dataType ) );
             }
 
-            for( auto offendingTrack : ent.items )
+            std::vector<BOARD_CONNECTED_ITEM*> items = inBoardOrder( ent.items );
+
+            for( BOARD_CONNECTED_ITEM* offendingTrack : items )
                 drcItem->AddItem( offendingTrack );
 
             drcItem->SetViolatingRule( aConstraint.GetParentRule() );
 
-            reportViolation( drcItem, ( *ent.items.begin() )->GetPosition(), ( *ent.items.begin() )->GetLayer() );
+            reportViolation( drcItem, items.front()->GetPosition(), items.front()->GetLayer() );
         }
     }
 }
@@ -257,12 +311,14 @@ void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkSkews( const DRC_CONSTRAINT& aConstr
 
                 drcItem->SetErrorDetail( msg );
 
-                for( BOARD_CONNECTED_ITEM* offendingTrack : ent.items )
+                std::vector<BOARD_CONNECTED_ITEM*> items = inBoardOrder( ent.items );
+
+                for( BOARD_CONNECTED_ITEM* offendingTrack : items )
                     drcItem->SetItems( offendingTrack );
 
                 drcItem->SetViolatingRule( aConstraint.GetParentRule() );
 
-                reportViolation( drcItem, ( *ent.items.begin() )->GetPosition(), ( *ent.items.begin() )->GetLayer() );
+                reportViolation( drcItem, items.front()->GetPosition(), items.front()->GetLayer() );
             }
         }
     };
@@ -336,12 +392,14 @@ void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkViaCounts( const DRC_CONSTRAINT& aCo
 
         if( drcItem )
         {
-            for( const BOARD_CONNECTED_ITEM* offendingTrack : ent.items )
+            std::vector<BOARD_CONNECTED_ITEM*> items = inBoardOrder( ent.items );
+
+            for( const BOARD_CONNECTED_ITEM* offendingTrack : items )
                 drcItem->SetItems( offendingTrack );
 
             drcItem->SetViolatingRule( aConstraint.GetParentRule() );
 
-            reportViolation( drcItem, ( *ent.items.begin() )->GetPosition(), ( *ent.items.begin() )->GetLayer() );
+            reportViolation( drcItem, items.front()->GetPosition(), items.front()->GetLayer() );
         }
     }
 }
@@ -359,6 +417,7 @@ bool DRC_TEST_PROVIDER_MATCHED_LENGTH::runInternal( bool aDelayReportMode )
     m_report.Clear();
     m_chainTopoCache.clear();
     m_refUnionCache.clear();
+    m_boardOrder.clear();
 
     if( !aDelayReportMode )
     {
@@ -823,16 +882,18 @@ void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkStubLengths( const DRC_CONSTRAINT& a
                                                  netInfo->GetNetname() ) );
         item->SetViolatingRule( aRule );
 
-        for( BOARD_CONNECTED_ITEM* connItem : conn.items )
+        std::vector<BOARD_CONNECTED_ITEM*> connItems = inBoardOrder( conn.items );
+
+        for( BOARD_CONNECTED_ITEM* connItem : connItems )
             item->AddItem( connItem );
 
         VECTOR2I     pos;
         PCB_LAYER_ID layer = UNDEFINED_LAYER;
 
-        if( !conn.items.empty() )
+        if( !connItems.empty() )
         {
-            pos = ( *conn.items.begin() )->GetPosition();
-            layer = ( *conn.items.begin() )->GetLayer();
+            pos = connItems.front()->GetPosition();
+            layer = connItems.front()->GetLayer();
         }
 
         reportViolation( item, pos, layer );
@@ -882,7 +943,7 @@ void DRC_TEST_PROVIDER_MATCHED_LENGTH::checkReturnPath( const DRC_CONSTRAINT& aC
     {
         std::vector<FlaggedRegion> flagged;
 
-        for( BOARD_CONNECTED_ITEM* item : agg.items )
+        for( BOARD_CONNECTED_ITEM* item : inBoardOrder( agg.items ) )
         {
             if( !item )
                 continue;

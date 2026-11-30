@@ -18,6 +18,8 @@
 // Nothing here runs unless the engine is switched on (engineEnabled): Preferences > Junction engine, the
 // `?engine=wasm` page parameter, or localStorage "junction.engine" = "wasm".
 import type { WireChange } from "../canvas/types";
+import type { JobAnswer, JobFile } from "./jobfs";
+export type { JobAnswer, JobFile } from "./jobfs";
 /** What the bridge needs of a document: its items by id. */
 export interface EngineDoc { items: Map<string, unknown> }
 
@@ -35,6 +37,13 @@ export interface EngineHost {
   base: string;
   /** The worker script. */
   workerUrl: string;
+  /** The worker script of the schematic engine (sch-worker.ts). */
+  schWorkerUrl?: string;
+  /**
+   * The project's schematic as it is now, for a schematic job: every sheet, the project file and what else the job
+   * reads (a drawing sheet, the symbol library table), by path relative to the project, and the root sheet's path.
+   */
+  schProject?(): Promise<{ root: string; files: Record<string, string | ArrayBuffer> } | null>;
 }
 
 type Phase = "off" | "base" | "loading" | "live" | "failed";
@@ -288,4 +297,116 @@ export async function engineRoutePlan(commands: Record<string, unknown>[]): Prom
     if (ids.length && !(await heal(ids))) throw new Error("the engine's board could not be put back");
     return { answers, changes };
   } catch (e) { console.warn("engine route plan:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return null; }
+}
+
+/** What a job hands back: kicad-cli's exit code and messages, and the files the job wrote. */
+export interface EngineJobResult { answer: JobAnswer; files: JobFile[] }
+/**
+ * One of KiCad's board jobs on the board as it is now (pcbnew/wasm_engine/engine_jobs.cpp: "gerbers", "drill",
+ * "pos", "svg", "pdf", "dxf", "ps", "ipc2581", "ipcd356", "odb", "gencad", "specctra_dsn", "idf", "stats",
+ * "stackup", "bom", …) with the settings a jobset stores for it.  `output` is the file or folder name the job
+ * writes under ("" for a folder of files).  Null when the engine cannot be used.
+ */
+export async function engineJob(job: string, settings: Record<string, unknown>, output = "", o: { vars?: Record<string, string> } = {}): Promise<EngineJobResult | null> {
+  if (S.routing || !(await engineSync())) return null;
+  try {
+    await syncProject();
+    const r = await send({ t: "job", request: { job, settings, output, vars: o.vars || {} } });
+    return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
+  } catch (e) { console.warn("engine job:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return null; }
+}
+
+// ---- the schematic engine: its own worker, started the first time a schematic job is asked for ----
+const SCH = { worker: null as Worker | null, nextId: 1, waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(), booted: null as Promise<void> | null };
+function schSend(msg: Record<string, unknown>): Promise<Reply> {
+  const w = SCH.worker; if (!w) return Promise.reject(new Error("no schematic engine worker"));
+  const id = SCH.nextId++;
+  return new Promise<Reply>((ok, fail) => { SCH.waiting.set(id, { ok, fail }); w.postMessage({ id, ...msg }); })
+    .then((r) => { if (!r.ok) throw new Error(r.error || "schematic engine error"); return r; });
+}
+function schStop(e: Error): void { for (const p of SCH.waiting.values()) p.fail(e); SCH.waiting.clear(); if (SCH.worker) { SCH.worker.terminate(); SCH.worker = null; } SCH.booted = null; }
+function schBoot(): Promise<void> {
+  const host = S.host; if (!host || !host.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
+  if (!SCH.booted) {
+    const w = new Worker(host.schWorkerUrl, { name: "junction-sch-engine" });
+    w.onmessage = (ev: MessageEvent) => { const r = ev.data as Reply, p = SCH.waiting.get(r.id); if (p) { SCH.waiting.delete(r.id); p.ok(r); } };
+    w.onerror = (ev) => { ev.preventDefault(); schStop(new Error(ev.message || "schematic engine worker failed")); };
+    SCH.worker = w;
+    SCH.booted = (async () => {
+      let v = ""; try { const meta = await (await fetch(host.base + "junction-sch-engine.json", { cache: "no-cache" })).json() as { sha256?: string }; v = String(meta.sha256 || "").slice(0, 16); } catch (e) { throw new Error("this server has no schematic engine"); }
+      await schSend({ t: "boot", base: host.base, v });
+    })();
+    SCH.booted.catch((e: unknown) => { schStop(e instanceof Error ? e : new Error(String(e))); });
+  }
+  return SCH.booted;
+}
+/** Whether schematic jobs can run on the engine here (the engine is switched on and the editor gave it the project). */
+export function schEngineUsable(): boolean { return engineEnabled() && !!S.host && !!S.host.schWorkerUrl && !!S.host.schProject; }
+/**
+ * One of KiCad's schematic jobs on the project's schematic as it is now (eeschema/wasm_engine/sch_engine_main.cpp:
+ * "netlist", "bom", "plot_pdf", "plot_svg", "plot_dxf", "plot_ps", "erc", "pythonbom").  Null when the engine
+ * cannot be used.
+ */
+export async function schEngineJob(job: string, settings: Record<string, unknown>, output = "", o: { vars?: Record<string, string>; fonts?: Record<string, ArrayBuffer> } = {}): Promise<EngineJobResult | null> {
+  if (!schEngineUsable()) return null;
+  try {
+    const project = await S.host!.schProject!(); if (!project) return null;
+    await schBoot();
+    const r = await schSend({ t: "job", project: project.files, fonts: o.fonts || {}, request: { job, settings, output, root: project.root, vars: o.vars || {} } });
+    return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
+  } catch (e) { console.warn("schematic engine job:", e); return null; }
+}
+/** A file from another tool read by the engine's importers ("pcb_import" on the board engine, "sch_import" on the schematic one). */
+export async function engineImport(kind: "pcb" | "sch", name: string, data: ArrayBuffer | string, settings: Record<string, unknown> = {}, output = ""): Promise<EngineJobResult | null> {
+  try {
+    if (kind === "sch") {
+      if (!engineEnabled() || !S.host || !S.host.schWorkerUrl) return null;
+      await schBoot();
+      const r = await schSend({ t: "job", project: {}, inputs: { [name]: data }, request: { job: "sch_import", settings, output, input: name } });
+      return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
+    }
+    if (S.routing || !(await engineSync())) return null;
+    const r = await send({ t: "job", inputs: { [name]: data }, request: { job: "pcb_import", settings, output, input: name } });
+    return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
+  } catch (e) { console.warn("engine import:", e); return null; }
+}
+
+/** What Update PCB from Schematic answers (jx_netlist): the updater's report and the changes it made. */
+export interface EngineNetlistAnswer { ok: boolean; error?: string; busy?: boolean; report?: { severity: string; text: string }[]; errors?: number; warnings?: number; new_footprints?: number; changes?: WireChange[] }
+export interface EngineNetlistOptions { dry_run?: boolean; lookup_by_timestamp?: boolean; replace_footprints?: boolean; delete_unused?: boolean; override_locks?: boolean; update_fields?: boolean; remove_extra_fields?: boolean; transfer_groups?: boolean }
+/**
+ * Tools > Update PCB from Schematic with KiCad's own updater (BOARD_NETLIST_UPDATER) on the engine's board: `netlist`
+ * is the schematic's netlist in KiCad format (schEngineJob("netlist")), `libs` the footprint library files the
+ * netlist's new footprints come from, by path beside the board ("fp-lib-table", "libs/<nick>.pretty/<name>.kicad_mod").
+ * The changes come back for the document to take, as a routing commit's do.  Null when the engine cannot be used.
+ */
+export async function engineNetlistUpdate(netlist: string, o: EngineNetlistOptions = {}, libs: Record<string, string> = {}): Promise<EngineNetlistAnswer | null> {
+  if (S.routing || !(await engineSync())) return null;
+  try {
+    await syncProject();
+    const a = (await send({ t: "netlist", netlist, libs, request: o })).answer as EngineNetlistAnswer;
+    for (const c of a.changes || []) { if (c.kind === "REMOVED") S.echoGone.add(c.id); else if (c.sexpr) S.echo.set(c.id, c.sexpr); }
+    return a;
+  } catch (e) { console.warn("engine netlist:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return null; }
+}
+
+/**
+ * Update PCB from Schematic run for its result only (a tool proposing it): the changes KiCad's updater would make
+ * come back and the engine's board is put back to the document, so nothing has changed until the document takes
+ * them.  Null when the engine cannot be used.
+ */
+export async function engineNetlistPlan(netlist: string, o: EngineNetlistOptions = {}, libs: Record<string, string> = {}): Promise<EngineNetlistAnswer | null> {
+  if (S.routing || !(await engineSync())) return null;
+  try {
+    await syncProject();
+    const a = (await send({ t: "netlist", netlist, libs, request: Object.assign({}, o, { dry_run: false }) })).answer as EngineNetlistAnswer;
+    const ids = Array.from(new Set((a.changes || []).map((c) => c.id)));
+    if (ids.length && !(await heal(ids))) throw new Error("the engine's board could not be put back");
+    return a;
+  } catch (e) { console.warn("engine netlist plan:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return null; }
+}
+/** The schematic's netlist in KiCad format, written by KiCad's own exporter on the schematic engine; null without it. */
+export async function engineSchNetlist(): Promise<string | null> {
+  const r = await schEngineJob("netlist", { format: "kicad" }, "update.net");
+  return r && r.answer.ok && r.files.length === 1 ? new TextDecoder().decode(r.files[0].data) : null;
 }

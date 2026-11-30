@@ -1141,6 +1141,11 @@ bool DXF_PLOTTER::StartPlot( const wxString& aPageNumber )
 
     for( const DXF_LAYOUT& l : m_dxfLayouts )
     {
+        // The two handles are taken in this order whatever order the compiler evaluates arguments in
+        // (GCC and Clang differ, and the files must not)
+        std::string blockHandle = nextHandle();
+        std::string endBlockHandle = nextHandle();
+
         fmt::print( m_outputFile,
                     "  0\n"
                     "BLOCK\n"
@@ -1163,12 +1168,12 @@ bool DXF_PLOTTER::StartPlot( const wxString& aPageNumber )
                     "{}"
                     "  8\n0\n"
                     "100\nAcDbBlockEnd\n",
-                    nextHandle(),
+                    blockHandle,
                     l.blockRecordHandle,
                     l.isPaperSpace ? " 67\n1\n" : "",
                     l.blockName,
                     l.blockName,
-                    nextHandle(),
+                    endBlockHandle,
                     l.blockRecordHandle,
                     l.isPaperSpace ? " 67\n1\n" : "" );
     }
