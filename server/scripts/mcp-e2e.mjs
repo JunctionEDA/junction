@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 46 && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 50 && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -444,6 +444,24 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('undo_changes takes the constraints back', !unc.isError && c2.data.constraint_manager.objects.length === c0.data.constraint_manager.objects.length && !c2.data.net_classes.some((c) => c.name === 'PWR') && !c2.data.fab.applied, unc.text.slice(0, 200) + ' ' + c2.text.slice(0, 300));
   const fabx = await call(T(), 'export_fab', { project: NAME, outputs: ['assembly_pdf', 'ipc_d356', 'ipc2581', 'odb'] });
   check('export_fab adds the assembly drawing, IPC-D-356, IPC-2581 and ODB++', !fabx.isError && ['assembly.pdf', '.d356', 'IPC2581.xml', '-odb/README.txt'].every((n) => fabx.data.contains.some((c) => c.includes(n))), fabx.text.slice(0, 600));
+}
+
+// ------------------------------------------------------------------ design blocks, the footprint wizard, SPICE extras
+
+{
+  const sv = await call(T(), 'design_blocks', { project: NAME, action: 'save', library: 'blocks', create_library: true, name: 'divider', document: 'board', refs: ['R1', 'R2'], description: 'A divider' });
+  const ls = await call(T(), 'design_blocks', { project: NAME });
+  check('design_blocks saves part of the board as a block in a new library and lists it', !sv.isError && ls.data.libraries.some((l) => l.library === 'blocks' && l.blocks.some((b) => b.block === 'blocks:divider' && b.board)), sv.text.slice(0, 300) + ls.text.slice(0, 300));
+  const pl = await call(T(), 'apply_changes', { project: NAME, document: 'board', edits: [{ op: 'place_design_block', block: 'blocks:divider', x: 120, y: 120 }] });
+  check('place_design_block puts the block on the board', !pl.isError && /blocks:divider/.test(pl.text), pl.text.slice(0, 400));
+  if (!pl.isError && pl.data && pl.data.change_id) await call(T(), 'undo_changes', { project: NAME, change_id: pl.data.change_id });
+  const del = await call(T(), 'design_blocks', { project: NAME, action: 'delete', block: 'blocks:divider', confirm: true });
+  const ls2 = await call(T(), 'design_blocks', { project: NAME });
+  check('design_blocks delete removes the block', !del.isError && !ls2.data.libraries.some((l) => l.blocks.some((b) => b.block === 'blocks:divider')), del.text.slice(0, 300));
+  const wz = await call(T(), 'footprint_wizard', { wizard: 'ipc_gullwing', values: {} });
+  check('footprint_wizard builds an IPC-7351B footprint', !wz.isError && /^\(footprint /.test(wz.data.footprint) && wz.data.pads > 0, wz.text.slice(0, 300));
+  const sim = await call(T(), 'simulate', { project: NAME, netlist: 'rc\nV1 in 0 SIN(0 1 1k)\nR1 in out {R}\nC1 out 0 100n\n.param R=1k\n.tran 2u 5m\n.meas tran vmax MAX V(out)\n.end\n', probes: ['V(out)'], step: 'R list 1k 4.7k', fft: true });
+  check('simulate: .meas results, a .step sweep and an FFT', !sim.isError && sim.data.measurements && sim.data.measurements.vmax && sim.data.step && sim.data.step.runs.length === 2 && sim.data.fft && sim.data.fft.fundamental, sim.text.slice(0, 500));
 }
 
 // ------------------------------------------------------------------ comments and checkpoints

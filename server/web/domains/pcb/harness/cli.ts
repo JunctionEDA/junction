@@ -235,7 +235,7 @@ async function handle(req: any): Promise<unknown> {
     const files: string[] = req.files || []; if (!files.length) throw new ToolError("No files to open.");
     const root = path.dirname(files[0]);
     cur = { ws: null as any, root, libs: req.libs || [], server: req.server || "", token: req.token || "" };
-    cur.ws = new Workspace(req.name || path.basename(files[0]).replace(/\.kicad_\w+$/, ""), files.map((f) => ({ path: path.basename(f), text: fs.readFileSync(f, "utf8") })), backend);
+    cur.ws = new Workspace(req.name || path.basename(files[0]).replace(/\.kicad_\w+$/, ""), files.map((f) => ({ path: (() => { const r = path.relative(root, f).split(path.sep).join("/"); return !r || r.startsWith("..") ? path.basename(f) : r; })(), text: fs.readFileSync(f, "utf8") })), backend);
     return cur.ws.call("documents", {});
   }
   if (!cur) throw new ToolError("No project is open.");

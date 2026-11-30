@@ -6,7 +6,7 @@
 // and DRC — so what the assistant is told agrees with what the person sees on the canvas.
 
 import { footprintModels, guessedModel } from "../viewer3d/models";
-import { modelMatch, modelNames } from "./library";
+import { kicadFootprint, modelMatch, modelNames } from "./library";
 import { silkBoxes } from "./silkscreen";
 import { applySeverities } from "../dialogs/erc-rules";
 
@@ -364,8 +364,58 @@ async function kicadDrc(docId: string): Promise<{ rows: any[]; cli: string } | {
   return { rows, cli: String(j.cli || rep.kicad_version || "kicad-cli") };
 }
 
-export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean }): Promise<unknown> {
+/**
+ * DRC exclusions to add (exclude: violations by code and position, with a comment) and take back (unexclude, the same
+ * way) as the project's new drc_exclusions list (DRC dialog, Exclude this violation / Remove exclusion).
+ */
+export function exclusionEdit(doc: any, entries: unknown[], exclude: any[] = [], unexclude: any[] = []): { entries: unknown[]; added: string[]; removed: string[] } {
+  const P = PCB(); const markers = boardDrc(doc); P.applyExclusions(doc, markers, entries);
+  const pick = (q: any, excludedNow: boolean) => {
+    if (!q || typeof q !== "object" || typeof q.code !== "string") throw new ToolError("each exclusion is {code, x, y, comment?}: a violation as run_checks lists it");
+    const at = (m: any) => Math.hypot(m.x - Number(q.x), m.y - Number(q.y));
+    const hits = markers.filter((m: any) => m.code === q.code && !!m.excluded === excludedNow && (q.x === undefined || at(m) < 0.05));
+    if (!hits.length) throw new ToolError(`no ${excludedNow ? "excluded " : ""}${q.code} violation at (${q.x}, ${q.y}); run_checks${excludedNow ? " with show_excluded" : ""} lists them`);
+    return q.x === undefined ? hits : [hits.sort((a: any, b: any) => at(a) - at(b))[0]];
+  };
+  let list = entries.slice(); const added: string[] = [], removed: string[] = [];
+  for (const q of unexclude) for (const m of pick(q, true)) { const key = P.exclusionKey(P.exclusionOf(doc, m)); list = P.withoutExclusions(list, new Set([key])); removed.push(`${m.code} at (${r3(m.x)}, ${r3(m.y)})`); }
+  for (const q of exclude) for (const m of pick(q, false)) { list = P.withExclusion(list, P.exclusionOf(doc, m, typeof q.comment === "string" ? q.comment : "")); added.push(`${m.code} at (${r3(m.x)}, ${r3(m.y)})`); }
+  return { entries: list, added, removed };
+}
+
+/**
+ * Footprint Checker (the footprint editor's Inspect > Footprint Checker) on the board's footprints (true, or the
+ * references given) or on library footprints (lib ids such as "Resistor_SMD:R_0402_1005Metric").
+ */
+async function footprintChecks(doc: any, which: true | string[]): Promise<unknown> {
+  const P = PCB(); const k = K(); if (!P || !P.fpCheck) throw new ToolError("The footprint checker is not loaded.");
+  const out: unknown[] = []; let errors = 0, warnings = 0, clean = 0;
+  const check = (name: string, fd: any) => {
+    const ms: any[] = P.fpCheck.checkFootprint(fd); if (!ms.length) { clean++; return; }
+    for (const m of ms) { if (m.severity === "error") errors++; else warnings++; }
+    out.push({ footprint: name, problems: ms.slice(0, 20).map((m) => ({ severity: m.severity, code: m.code, message: m.detail ? `${m.title}: ${m.detail}` : m.title, x: r3(m.at[0]), y: r3(m.at[1]) })) });
+  };
+  const local = (node: any) => k.parseDoc(k.serialize(k.cloneNode(node).filter((c: any) => !(Array.isArray(c) && ["at", "path", "sheetname", "sheetfile"].includes(c[0])))), "kicad_mod");
+  const wanted = which === true ? null : which;
+  for (const id of wanted ? wanted.filter((w) => w.includes(":")) : []) {
+    let text: string; try { text = await kicadFootprint(id); } catch (e) { out.push({ footprint: id, error: e instanceof Error ? e.message : String(e) }); continue; }
+    check(id, k.parseDoc(text, "kicad_mod"));
+  }
+  const refs = wanted ? new Set(wanted.filter((w) => !w.includes(":"))) : null;
+  if (!refs || refs.size) for (const it of doc.items.values() as Iterable<any>) {
+    if (it.kind !== "footprint" || (refs && !refs.has(it.ref))) continue;
+    if (doc.type === "sch") break;
+    check(`${it.ref || "?"} (${k.str(it.node[1])})`, local(it.node));
+  }
+  return { checked: clean + out.length, clean, errors, warnings, footprints: out.slice(0, 80), note: "Inspect > Footprint Checker of the footprint editor: courtyards, pads, pad numbers, attributes and graphics of each footprint on its own (board footprints in their own coordinates)." };
+}
+
+export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean }): Promise<unknown> {
   const { doc, path, docId } = await resolveDoc(input.doc);
+  if (input.footprints !== undefined && input.footprints !== false as unknown) {
+    if (doc.type === "sch" && !(Array.isArray(input.footprints) && input.footprints.some((f) => f.includes(":")))) throw new ToolError("The footprint checker looks at the board's footprints, or library footprints by lib id: open the board, or give lib ids.");
+    return Object.assign({ document: path, check: "Footprint Checker" }, await footprintChecks(doc, Array.isArray(input.footprints) ? input.footprints.map(String) : true));
+  }
   if (doc.type !== "sch" && input.engine === "kicad") {
     const k = await kicadDrc(docId);
     if ("rows" in k) {
@@ -380,6 +430,9 @@ export async function runChecks(input: { doc?: string; engine?: string; dfa?: bo
   let markers: any[];
   if (doc.type === "sch") markers = await projectErc(doc, path);
   else markers = boardDrc(doc);
+  // Board Setup's DRC exclusions (the project's drc_exclusions): an excluded violation is left out of the counts
+  let excluded: any[] = [];
+  if (doc.type !== "sch") { try { const P = PCB(); P.applyExclusions(doc, markers, P.projectExclusions(ED().proSettings || null)); excluded = markers.filter((m) => m.excluded); markers = markers.filter((m) => !m.excluded); } catch { /* no exclusions */ } }
   const refs = (ids: string[]) => Array.from(new Set((ids || []).map((id) => doc.items.get(id)).filter(Boolean).map((it: any) => it.ref).filter(Boolean)));
   const rows: { severity: string; code: string; message: string; x: number; y: number; refs: string[] }[] = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r3(m.x), y: r3(m.y), refs: refs(m.ids) as string[] }));
   if (doc.type !== "sch" && input.dfa) {   // Fab Capabilities' design-for-assembly checks
@@ -395,7 +448,8 @@ export async function runChecks(input: { doc?: string; engine?: string; dfa?: bo
   rows.sort((a, b) => (a.severity === "error" ? 0 : 1) - (b.severity === "error" ? 0 : 1));
   return { document: path, check: doc.type === "sch" ? "ERC" : "DRC", errors, warnings: rows.length - errors, by_kind: byKind, warnings_by_kind: warnKind, violations: rows.slice(0, cap), truncated: rows.length > cap ? `showing ${cap} of ${rows.length}` : undefined,
     note: doc.type === "sch" ? "This ERC covers the one sheet; nets that leave it through hierarchical or global labels are treated as driven elsewhere. The tests across sheets (symbol units, footprints and values of a multi-unit symbol, label names) look at every sheet of the hierarchy." : "This DRC is the editor's: the board's rules and net classes plus the project's custom rules (.kicad_dru: Constraint Manager, clearance matrix, fab rules; custom_rules says what it holds), plus Junction's own track_right_angle (no square corners outside antenna and RF nets). engine: \"kicad\" runs KiCad's own kicad-cli DRC instead; dfa: true adds the design-for-assembly checks." ,
-    custom_rules: doc.type === "sch" ? undefined : customRulesSummary(ED() && ED().druText) };
+    custom_rules: doc.type === "sch" ? undefined : customRulesSummary(ED() && ED().druText),
+    excluded: excluded.length ? (input.show_excluded ? excluded.slice(0, 100).map((m) => ({ code: m.code, message: m.text, x: r3(m.x), y: r3(m.y), comment: m.comment || undefined, refs: refs(m.ids) })) : `${excluded.length} violation${excluded.length === 1 ? " is" : "s are"} excluded in the project (show_excluded: true lists them)`) : undefined };
 }
 
 export async function boardInfo(): Promise<unknown> {

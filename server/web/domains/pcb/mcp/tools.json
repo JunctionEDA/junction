@@ -168,7 +168,8 @@
         "document": { "type": "string", "description": "\"board\" to take the BOM from the board's footprints; the schematic (all sheets) when omitted." },
         "boards": { "type": "integer", "minimum": 1, "description": "How many boards are being built (default 1): sets the price break and the stock needed." },
         "prices": { "type": "boolean", "description": "false lists the parts without asking the vendors, which is faster." },
-        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." }
+        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." },
+        "variant": { "type": "string", "description": "A design variant's BOM (Tools > Variants): each part as that variant has it, with its own DNP, Exclude from BOM and field overrides. The result lists the project's variants." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -202,6 +203,10 @@
         "placement": {
           "type": "boolean",
           "description": "false leaves the placement (pick and place) file out."
+        },
+        "quote": {
+          "type": "boolean",
+          "description": "With preset pcbway: also send the Gerbers to PCBWay (the editor's Order button) and answer with PCBWay's quote and order link for this board's size and layers."
         },
         "outputs": {
           "type": "array",
@@ -599,7 +604,7 @@
     "name": "simulate",
     "title": "Simulate the circuit",
     "write": false,
-    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields.",
+    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields. .meas lines in the netlist or schematic come back as measurements (name: value, with at/targ/trig); fft gives a transient signal's spectrum (fundamental, THD, harmonics in dBc, the largest peaks); .step param lines (or step) run the circuit once per value, at most 20 runs, with each run's numbers and one overlaid plot of the first probe.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -610,6 +615,8 @@
         "netlist": { "type": "string", "description": "A complete SPICE netlist to simulate instead of the schematic." },
         "netlist_only": { "type": "boolean", "description": "Return the netlist that would be run, without running it." },
         "plot": { "type": "boolean", "description": "false leaves the picture out." },
+        "step": { "type": "string", "description": "A parameter sweep, run once per value: \"R 1k 10k 1k\", \"R dec 1k 1meg 5\" or \"R list 1k 2k 5k\" (a .step param line works too). Parts use it as {R}. Replaces any .step line in the netlist." },
+        "fft": { "type": ["boolean", "object"], "properties": { "signal": { "type": "string", "description": "The signal to transform (default the first probe)." }, "fundamental": { "type": "number", "description": "The fundamental in Hz (default the largest peak)." }, "points": { "type": "integer", "description": "Points to resample to, rounded up to a power of two (default the run's)." } }, "description": "true or {signal, fundamental, points}: the spectrum of a transient signal (Hann window)." },
         "timeout_s": { "type": "number", "description": "Seconds the run may take (default 40, 120 at most)." },
         "width_px": { "type": "integer", "description": "Width of the plot in pixels (default 1500)." }
       },
@@ -863,6 +870,93 @@
         "project": { "type": "string", "description": "Project id or exact name." }
       },
       "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "mcad_exchange",
+    "title": "MCAD exchange (IDX)",
+    "write": true,
+    "description": "Exchange the board with a mechanical CAD tool (SolidWorks, Creo, NX, Fusion, Inventor) in ProStep IDX, as File > Export > MCAD Exchange and File > Import > IDX from MCAD do: status says what the exchange holds and what changed mechanically since the baseline; send_baseline sends the whole board once (outline and thickness, cutouts, holes, parts with place, side, outline and height, keep-outs); send_changes sends only what changed as a proposal; import reads a file from the MCAD side, either the answer to our proposal or its own proposal, whose changes are listed and then taken or rejected with decide. Files to send come back as download links.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["status", "send_baseline", "send_changes", "import"], "description": "status (default), send_baseline, send_changes or import." },
+        "idx": { "type": "string", "description": "import: the text of the IDX file from the MCAD side." },
+        "decide": { "type": "object", "description": "import of an MCAD proposal: {proposal id: \"accept\" | \"reject\" | \"reject: why\"}; a proposal not named is rejected. Without it, import only lists the proposals." },
+        "confirm": { "type": "boolean", "description": "send_baseline when a baseline exists: true once the person agreed to replace it." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "branches",
+    "title": "Branches",
+    "write": true,
+    "description": "The project's branches, as the editor's Branches panel has them: list them (with how far each is ahead of and behind the main line), create one from the project as it is now or from a checkpoint, rename or describe one, delete one, or merge one with the main line in either direction. A branch is a project of its own: pass its project_id as project to any tool to work on it. Merge with dry_run: true first: it reports each document's incoming changes and the conflicts (items both sides changed), each with an id that choices can settle as incoming or current. Changing branches needs write access.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name (the main project or any of its branches)." },
+        "action": { "type": "string", "enum": ["list", "create", "rename", "describe", "delete", "merge"], "description": "list (default), create, rename, describe, delete or merge." },
+        "branch": { "type": "string", "description": "The branch to rename, describe, delete or merge: its name or project_id (the project itself when it is a branch)." },
+        "name": { "type": "string", "description": "create: the new branch's name; rename: its new name." },
+        "description": { "type": "string", "description": "What the branch is for." },
+        "from_checkpoint": { "type": "string", "description": "create: start the branch from this checkpoint (name or id from list_checkpoints) instead of the project as it is now." },
+        "direction": { "type": "string", "enum": ["into_main", "from_main"], "description": "merge: into_main (default) brings the branch's work to the main line; from_main brings the main line's newer work into the branch." },
+        "mode": { "type": "string", "enum": ["merge", "replace"], "description": "merge (default) replays the changes; replace makes the receiving side read exactly as the other one." },
+        "prefer": { "type": "string", "enum": ["incoming", "current"], "description": "merge: which side wins on items both changed (default incoming)." },
+        "choices": { "type": "object", "description": "merge: {conflict id: \"incoming\" | \"current\"} for the conflicts a dry run reported." },
+        "dry_run": { "type": "boolean", "description": "merge: report what would merge and the conflicts, change nothing." },
+        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "design_blocks",
+    "title": "Design blocks",
+    "write": true,
+    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "save", "delete"], "description": "list (default), save or delete." },
+        "query": { "type": "string", "description": "list: only blocks whose name, description or keywords contain this text." },
+        "library": { "type": "string", "description": "save: the library nickname." },
+        "create_library": { "type": "boolean", "description": "save: make the library (<nickname>.kicad_blocks in the project, added to the design block library table) when it does not exist." },
+        "library_description": { "type": "string", "description": "save with create_library: the new library's description." },
+        "name": { "type": "string", "description": "save: the block's name." },
+        "document": { "type": "string", "description": "save: the sheet or \"board\" to save from." },
+        "refs": { "type": "array", "items": { "type": "string" }, "description": "save: only these parts (Save Selection as Design Block); default the whole document." },
+        "ids": { "type": "array", "items": { "type": "string" }, "description": "save: only these items, by id." },
+        "description": { "type": "string", "description": "save: what the block is." },
+        "keywords": { "type": "string", "description": "save: search keywords." },
+        "fields": { "type": "object", "description": "save: {field name: value} the block carries." },
+        "overwrite": { "type": "boolean", "description": "save: replace a block of that name (Update Design Block)." },
+        "block": { "type": "string", "description": "delete: \"library:name\"." },
+        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "footprint_wizard",
+    "title": "Footprint wizard (IPC-7351B)",
+    "write": false,
+    "description": "The Footprint Wizard's IPC-7351B land pattern calculators: chip (R, C, L), gull wing (SOIC, SOP, TSSOP, SSOP, QFP), flat no-lead (QFN, DFN, SON, with an exposed pad) and BGA. Without wizard it lists each wizard with its parameters and defaults; with wizard and values (the package's min / max dimensions from the datasheet drawing, the density level M, N or L) it builds the footprint: pads from the IPC-7351B equations, Fab outline, silkscreen, courtyard, named the IPC way (e.g. SOIC127P600X175-8N). The footprint text goes on the board through apply_changes update_from_schematic's footprints, or the harness's parts.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "wizard": { "type": "string", "description": "The wizard's id from the list (ipc_chip, ipc_gullwing, ipc_nolead, ipc_bga) or its name." },
+        "values": { "type": "object", "description": "{parameter name: value} (or \"Page/Name\" when two pages share a name); lengths in mm. Parameters left out keep their defaults." },
+        "library": { "type": "string", "description": "The library nickname for the fpid the result names (default Wizard)." }
+      },
       "additionalProperties": false
     }
   },
