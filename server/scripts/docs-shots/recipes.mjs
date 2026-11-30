@@ -7,7 +7,7 @@
 //   margin: px around a selector clip (14);  fresh: false keeps the page of the recipe before (default: reload);  who: 'ada' | 'ben'
 const TOP = { x: 0, y: 0, width: 1440, height: 96 };
 // the Devboard demo's board outline in mm, with a margin [x, y, w, h]
-const BOARD = [118.5, 65.5, 55.5, 25];
+const BOARD = [114, 61, 64.5, 33];
 
 export const RECIPES = [
   // ---------------------------------------------------------------- getting started
