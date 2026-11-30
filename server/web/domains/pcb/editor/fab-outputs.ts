@@ -11,6 +11,7 @@ import { E } from "./state";
 import { toast } from "./util";
 import { download, fileStem } from "./download";
 import { loadBoardHeader } from "./pcbdialogs/board-setup";
+import { openFabShare } from "./fab-share";
 import { box, checkField, h, note, openDialog, reportPanel, selectField, type Field, type ReportLine } from "./pcbdialogs/ui";
 
 export type FabFocus = "gerber" | "drill" | "placement" | "bom";
@@ -293,6 +294,15 @@ function show(fab: KiCadFabApi, ctx: FabContext, focus: FabFocus): void {
     build(body, dialog) {
       applyPreset();
       dialog.okButton?.before(order);
+      // Share with Manufacturer: the package behind a link the fab opens without an account (fab-share.ts)
+      const share = h("button", { type: "button", class: "btn", "data-k": "fab-share", title: "A link to this package for the manufacturer, with a note; no account needed to open it" }, "Share with Manufacturer...") as HTMLButtonElement;
+      share.addEventListener("click", () => {
+        if (!pkg) return; const p = pkg; const s = p.summary;
+        openFabShare(async () => { const z = await fab.packageZip(p); return { name: z.name, data: z.data as Uint8Array }; },
+          { size: `${s.width.toFixed(2)} × ${s.height.toFixed(2)} mm`, copperLayers: s.copperLayers, holes: s.holes, slots: s.slots, parts: s.placed, bomLines: s.bomLines, preset: p.preset.name,
+            thickness: specs.thickness ? `${specs.thickness} mm` : undefined, finish: specs.finish || undefined });
+      });
+      order.before(share);
       const details = h("details", null, h("summary", null, "Board stackup"),
         note([specs.thickness && `${specs.thickness} mm board thickness`, specs.finish].filter(Boolean).join(" · ") || "Board thickness and finish are unspecified."),
         ...specs.layers.filter((l) => l.thickness !== null).map((l) => note([l.layer, l.material, `${l.thickness} mm`].filter(Boolean).join(" · "))));

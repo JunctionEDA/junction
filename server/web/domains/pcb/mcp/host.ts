@@ -1016,7 +1016,20 @@ async function exportFab(req: Request): Promise<Reply> {
         } catch (e) { quote = `The PCBWay upload failed (${e instanceof Error ? e.message : String(e)}). The package below can be uploaded on pcbway.com by hand.`; }
       }
     }
-    return { result: { document: sess.entry.path, preset: pkg.preset.id, quote, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
+    // Share with Manufacturer: a link the fab opens without an account (server/src/fab_share.rs)
+    let share: unknown;
+    if (a.share === true || (a.share && typeof a.share === "object")) {
+      const so = typeof a.share === "object" ? a.share : {};
+      const q = new URLSearchParams({ name: zipped.name, days: String(Number(so.days) || 30), note: typeof so.note === "string" ? so.note : "",
+        summary: JSON.stringify({ size: `${sm.width.toFixed(2)} × ${sm.height.toFixed(2)} mm`, copperLayers: sm.copperLayers, holes: sm.holes, slots: sm.slots, parts: sm.placed, bomLines: sm.bomLines, preset: pkg.preset.name }) });
+      try {
+        const r = await W.fetch(`/api/projects/${p.projectId}/fab-shares?${q}`, { method: "POST", headers: { "content-type": "application/zip" }, body: zipped.data });
+        const body: any = await r.json().catch(() => null);
+        share = r.ok && body ? { link: body.url.replace(/^https?:\/\/[^/]+/, a.__site || conn.base), expires: String(body.expiresAt).slice(0, 10), note: "Anyone with this link can open the board's summary and download the package without an account, until it expires. Revoke it in File > Fabrication Outputs > Share with Manufacturer." }
+          : `The share link was not made${body && body.message ? `: ${body.message}` : ""}.`;
+      } catch (e) { share = `The share link was not made (${e instanceof Error ? e.message : String(e)}).`; }
+    }
+    return { result: { document: sess.entry.path, preset: pkg.preset.id, quote, share, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
       contains: pkg.files.filter((f) => f.note || !/-odb\//.test(f.name)).map((f) => (f.note ? `${f.name} (${f.note})` : f.name)),
       board: { width_mm: r3(sm.width), height_mm: r3(sm.height), copper_layers: sm.copperLayers, holes: sm.holes, slots: sm.slots || undefined, parts: sm.parts, placed: sm.placed, bom_lines: sm.bomLines },
       ready: checks.errors === 0 && open === 0 ? true : `Not ready to order: the design rule check has ${checks.errors} error${checks.errors === 1 ? "" : "s"} and ${open} connection${open === 1 ? " is" : "s are"} still open. The files describe the board as it is now.`,

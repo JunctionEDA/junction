@@ -185,6 +185,7 @@
     "input_schema": {
       "type": "object",
       "properties": {
+        "share": { "type": ["boolean", "object"], "description": "Share with Manufacturer: also make a link the fab opens without an account (the board's summary and the package download). true, or {days (default 30, at most 180), note} with a note for the manufacturer." },
         "project": {
           "type": "string",
           "description": "Project id or exact name."

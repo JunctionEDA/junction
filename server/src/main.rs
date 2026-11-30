@@ -48,6 +48,7 @@ mod relay;
 mod templates;
 mod timetrack;
 mod exports;
+mod fab_share;
 mod proposals;
 mod versions;
 mod ws;
@@ -449,6 +450,7 @@ async fn main() -> anyhow::Result<()> {
         // Version history and branches (versions.rs); the checkpoint routes are the old names
         .merge(versions::routes())
         .merge(exports::routes())
+        .merge(fab_share::routes())
         .merge(kicad_check::routes())
         .merge(kicad_jobs::routes())
         .merge(em_sim::routes())
