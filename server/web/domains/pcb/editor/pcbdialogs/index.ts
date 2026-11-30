@@ -37,6 +37,7 @@ import { openPinSwaps } from "./pin-swaps";
 import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
+import { openHarnesses, placeHarnessConnector } from "./harnesses";
 import { openReliability } from "./reliability";
 import { openReleases, openRequirements } from "./lifecycle";
 import { openBgaFanout } from "./bga-fanout";
@@ -215,6 +216,8 @@ function installSchActions(): void {
   const sch = CollabTools.sch as (ToolModule & { actions?: Record<string, unknown> }) | undefined;
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).projectReleases = { id: "projectReleases", label: "Releases...", key: null, run: () => { openReleases(); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).requirements = { id: "requirements", label: "Requirements...", key: null, run: (ctx: ToolCtx) => { openRequirements(ctx); return true; } };
+  if (sch && sch.actions) (sch.actions as Record<string, unknown>).signalHarnesses = { id: "signalHarnesses", label: "Signal Harnesses...", key: null, run: (ctx: ToolCtx) => { openHarnesses(ctx); return true; } };   // harness definitions on bus aliases (harnesses.ts)
+  if (sch && sch.actions) (sch.actions as Record<string, unknown>).placeHarnessConnector = { id: "placeHarnessConnector", label: "Harness Connector", key: null, run: (ctx: ToolCtx) => { placeHarnessConnector(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).reliabilityAnalysis = { id: "reliabilityAnalysis", label: "Reliability Analysis...", key: null, run: (ctx: ToolCtx) => { openReliability(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).updatePcbFromSchematic = { id: "updatePcbFromSchematic", label: "Update PCB from Schematic...", key: "F8", run: (ctx: ToolCtx) => { void updatePcbFromSchematicEditor(ctx); return true; } };
 }

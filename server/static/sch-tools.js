@@ -4780,12 +4780,12 @@
       while (stem > 0 && isTail(text[stem - 1])) --stem;
       return stem;
     };
-    const isDigit3 = (c) => c >= "0" && c <= "9", isUpper = (c) => c >= "A" && c <= "Z", isLower = (c) => c >= "a" && c <= "z";
-    const digitStem = splitTail(suffix, isDigit3);
+    const isDigit4 = (c) => c >= "0" && c <= "9", isUpper = (c) => c >= "A" && c <= "Z", isLower = (c) => c >= "a" && c <= "z";
+    const digitStem = splitTail(suffix, isDigit4);
     if (digitStem < suffix.length) {
       const stem = suffix.slice(0, digitStem), width = suffix.length - digitStem;
       let highest = 0n;
-      for (const u of used) if (u.startsWith(stem) && u.length > stem.length && splitTail(u, isDigit3) === stem.length) {
+      for (const u of used) if (u.startsWith(stem) && u.length > stem.length && splitTail(u, isDigit4) === stem.length) {
         const v = BigInt(u.slice(stem.length));
         if (v > highest) highest = v;
       }
@@ -20435,6 +20435,341 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
   }
 
+  // web/domains/pcb/canvas/busname.ts
+  var isSuperSubOverbar = (c) => c === "_" || c === "^" || c === "~";
+  var isDigit3 = (c) => c >= "0" && c <= "9";
+  function isEscaped(s, pos) {
+    let n = 0;
+    while (pos > 0 && s[pos - 1] === "\\") {
+      n++;
+      pos--;
+    }
+    return n % 2 === 1;
+  }
+  function parseBusVector(bus) {
+    const len2 = bus.length;
+    let i = 0, nest = 0, inQuotes = false, prefix = "", suffix = "", tmp = "", begin = 0, end = 0, parsedEnd = false, fmtWrapsName = false, padded = false, width = 0;
+    for (; i < len2; ++i) {
+      const c = bus[i];
+      if (c === '"' && !isEscaped(bus, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) prefix += bus[++i];
+        else prefix += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar(bus[i - 1])) {
+          nest++;
+          prefix += "{";
+          continue;
+        }
+        return null;
+      }
+      if (c === "}") {
+        nest--;
+        prefix += "}";
+        continue;
+      }
+      if (c === "\\" && i + 1 < len2 && bus[i + 1] === " ") {
+        prefix += bus[++i];
+        continue;
+      }
+      if (c === " " || c === "]") return null;
+      if (c === "[") {
+        if (nest > 0) {
+          const fmtStart = prefix.lastIndexOf("{");
+          if (fmtStart > 0 && isSuperSubOverbar(prefix[fmtStart - 1])) {
+            if (fmtStart === prefix.length - 1) prefix = prefix.slice(0, fmtStart - 1);
+            else fmtWrapsName = true;
+          }
+        }
+        break;
+      }
+      prefix += c;
+    }
+    i++;
+    if (i >= len2) return null;
+    for (; i < len2; ++i) {
+      if (bus[i] === "." && i + 1 < len2 && bus[i + 1] === ".") {
+        if (!tmp) return null;
+        begin = parseInt(tmp, 10);
+        width = tmp.length;
+        padded = width > 1 && tmp[0] === "0";
+        i += 2;
+        break;
+      }
+      if (!isDigit3(bus[i])) return null;
+      tmp += bus[i];
+    }
+    tmp = "";
+    if (i >= len2) return null;
+    for (; i < len2; ++i) {
+      if (bus[i] === "]") {
+        if (!tmp) return null;
+        end = parseInt(tmp, 10);
+        padded = padded || tmp.length > 1 && tmp[0] === "0";
+        width = Math.max(width, tmp.length);
+        parsedEnd = true;
+        ++i;
+        break;
+      }
+      if (!isDigit3(bus[i])) return null;
+      tmp += bus[i];
+    }
+    if (!parsedEnd) return null;
+    for (; i < len2; ++i) {
+      const c = bus[i];
+      if (c === "}") {
+        nest--;
+        if (fmtWrapsName) suffix += c;
+      } else if (c === "+" || c === "-" || c === "P" || c === "N") suffix += c;
+      else return null;
+    }
+    if (nest !== 0) return null;
+    if (begin === end) return null;
+    if (begin > end) {
+      const t = begin;
+      begin = end;
+      end = t;
+    }
+    const members = [];
+    for (let idx = begin; idx <= end && members.length <= 65536; ++idx) {
+      const number = String(idx);
+      members.push(prefix + (padded && number.length < width ? "0".repeat(width - number.length) : "") + number + suffix);
+    }
+    return { prefix, members };
+  }
+  var escNet = (s) => s.replace(/\//g, "{slash}").replace(/[\r\n]/g, "");
+  function parseBusGroup(group) {
+    const len2 = group.length;
+    let i = 0, nest = 0, inQuotes = false, prefix = "", tmp = "";
+    const push = (out) => {
+      if (tmp) out.push(escNet(tmp.replace(/ /g, "\\ ")));
+    };
+    for (; i < len2; ++i) {
+      const c = group[i];
+      if (c === '"' && !isEscaped(group, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) prefix += group[++i];
+        else prefix += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar(group[i - 1])) {
+          nest++;
+          prefix += "{";
+          continue;
+        }
+        break;
+      }
+      if (c === "}") {
+        nest--;
+        prefix += "}";
+        continue;
+      }
+      if (c === "\\" && i + 1 < len2 && group[i + 1] === " ") {
+        prefix += group[++i];
+        continue;
+      }
+      if (c === " " || c === "[" || c === "]") return null;
+      prefix += c;
+    }
+    if (nest !== 0) return null;
+    i++;
+    if (i >= len2) return null;
+    inQuotes = false;
+    const members = [];
+    for (; i < len2; ++i) {
+      const c = group[i];
+      if (c === '"' && !isEscaped(group, i)) {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) {
+        if (c === "\\" && i + 1 < len2) tmp += group[++i];
+        else tmp += c;
+        continue;
+      }
+      if (c === "{") {
+        if (i > 0 && isSuperSubOverbar(group[i - 1])) {
+          nest++;
+          tmp += "{";
+          continue;
+        }
+        return null;
+      }
+      if (c === "}") {
+        if (nest) {
+          nest--;
+          tmp += "}";
+          continue;
+        }
+        push(members);
+        return { prefix, members };
+      }
+      if (c === "\\" && i + 1 < len2 && group[i + 1] === " ") {
+        tmp += group[++i];
+        continue;
+      }
+      if (c === " " || c === ",") {
+        push(members);
+        tmp = "";
+        continue;
+      }
+      tmp += c;
+    }
+    return null;
+  }
+  function aliasOf(aliases, name) {
+    if (!aliases) return null;
+    const m = aliases instanceof Map ? aliases.get(name) : Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : void 0;
+    return Array.isArray(m) ? m : null;
+  }
+  function busConnection(label, aliases, depth = 0) {
+    const u = unescapeText(label);
+    const v = parseBusVector(u);
+    if (v) return { type: "vector", prefix: v.prefix, aliases: [], members: v.members.map((m, k) => {
+      const e = escNet(m);
+      return { local: e, full: e, vectorIndex: k, nested: false };
+    }) };
+    const g = parseBusGroup(u);
+    if (!g) return null;
+    const prefix = g.prefix ? g.prefix + "." : "", out = { type: "group", prefix: g.prefix, members: [], aliases: [] };
+    const member = (text) => {
+      const sub = depth < 8 ? busConnection(text, aliases, depth + 1) : null;
+      if (!sub) {
+        out.members.push({ local: text, full: prefix + text, vectorIndex: 0, nested: false });
+        return;
+      }
+      for (const m of sub.members) out.members.push({ local: m.local, full: prefix + m.full, vectorIndex: m.vectorIndex, nested: true });
+      out.aliases.push(...sub.aliases);
+    };
+    for (const gm of g.members) {
+      const al = aliasOf(aliases, gm);
+      if (al) {
+        out.aliases.push({ name: gm, members: al.slice() });
+        for (const am of al) member(escNet(am));
+      } else member(gm);
+    }
+    return out;
+  }
+
+  // web/domains/pcb/tools/sch-tools/harness.ts
+  var NAME_RE = /^[^\s{}[\]]+$/;
+  function nestedNames(member, aliases) {
+    const g = member.match(/^[^\s{}[\]]*\{(.*)\}$/);
+    if (!g) return [];
+    return g[1].split(/[\s,]+/).filter((t) => t && Object.prototype.hasOwnProperty.call(aliases, t));
+  }
+  function unknownNested(member, aliases) {
+    const g = member.match(/^[^\s{}[\]]*\{(.*)\}$/);
+    if (!g) return [];
+    const toks = g[1].split(/[\s,]+/).filter(Boolean);
+    return toks.length === 1 && !Object.prototype.hasOwnProperty.call(aliases, toks[0]) && !/\[\d+\.\.\d+\]/.test(toks[0]) ? toks : [];
+  }
+  function harnessLabel(name, prefix) {
+    return (prefix ? String(prefix).trim() : "") + "{" + name + "}";
+  }
+  function harnessNets(name, aliases, prefix) {
+    const c = busConnection(harnessLabel(name, prefix), aliases);
+    return c ? c.members.map((m) => m.full) : [];
+  }
+  function harnessList(aliases) {
+    const al = aliases || {};
+    const names = Object.keys(al).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    return names.map((name) => {
+      const members = (al[name] || []).map(String);
+      const harnesses = [];
+      for (const m of members) for (const n of nestedNames(m, al)) if (!harnesses.includes(n)) harnesses.push(n);
+      const problems = [];
+      if (!NAME_RE.test(name)) problems.push(`"${name}" has a space, brace or bracket: a harness name is one word`);
+      if (!members.length) problems.push("it has no members");
+      for (const m of members) for (const u of unknownNested(m, al)) problems.push(`${m} names ${u}, which is no harness`);
+      if (harnessLoop(name, al)) problems.push("it contains itself through its nested harnesses");
+      const nets = problems.some((p) => p.startsWith("it contains itself")) ? [] : harnessNets(name, al);
+      const seen = /* @__PURE__ */ new Set();
+      for (const n of nets) {
+        if (seen.has(n)) {
+          problems.push(`net ${n} is in it twice`);
+          break;
+        }
+        seen.add(n);
+      }
+      return { name, members, harnesses, nets, problems };
+    });
+  }
+  function harnessLoop(name, aliases) {
+    const seen = /* @__PURE__ */ new Set();
+    const walk = (n, depth) => {
+      if (depth > 16) return true;
+      for (const m of aliases[n] || []) for (const sub of nestedNames(String(m), aliases)) {
+        if (sub === name) return true;
+        if (!seen.has(sub)) {
+          seen.add(sub);
+          if (walk(sub, depth + 1)) return true;
+        }
+      }
+      return false;
+    };
+    return walk(name, 0);
+  }
+  function harnessEditError(name, members, aliases) {
+    if (!name || !NAME_RE.test(name)) return "a harness name is one word without spaces, braces or brackets";
+    const ms = members.map((m) => String(m).trim()).filter(Boolean);
+    if (!ms.length) return "a harness needs at least one member (a net, a vector bus like DATA[0..7], or another harness as {NAME})";
+    for (const m of ms) if (/^[^\s{}[\]]*\{/.test(m) && !/\}$/.test(m)) return `member ${m} opens a brace it does not close`;
+    const after = Object.assign({}, aliases, { [name]: ms });
+    for (const m of ms) for (const u of unknownNested(m, after)) return `member ${m} names ${u}, which is no harness (define it first, or write the net without braces)`;
+    if (harnessLoop(name, after)) return `${name} would contain itself through its nested harnesses`;
+    const nets = harnessNets(name, after);
+    const seen = /* @__PURE__ */ new Set();
+    for (const n of nets) {
+      if (seen.has(n)) return `net ${n} would be in ${name} twice`;
+      seen.add(n);
+    }
+    return null;
+  }
+  function harnessConnectorNodes(name, aliases, at, opts = {}) {
+    const nets = harnessNets(name, aliases, opts.prefix);
+    if (!nets.length) return { nodes: [], nets, label: harnessLabel(name, opts.prefix) };
+    const pitch = opts.pitch && opts.pitch > 0 ? opts.pitch : 2.54, dir = opts.side === "left" ? -1 : 1;
+    const x = at[0], y = at[1], stub = 7.62;
+    const label = harnessLabel(name, opts.prefix), kind = opts.labelKind || "label";
+    const nodes = [];
+    const sx = x - dir * stub;
+    nodes.push(lineNode("bus", [sx, y], [x, y]));
+    nodes.push(lineNode("bus", [x, y], [x, y + (nets.length + 1) * pitch]));
+    const lrot = kind === "label" ? dir > 0 ? 0 : 180 : dir > 0 ? 180 : 0;
+    const hl = labelNode(kind, label, [sx, y], lrot);
+    if (kind !== "label") {
+      const sh = hl.find((c) => Array.isArray(c) && c[0] === "shape");
+      if (sh) sh[1] = "bidirectional";
+    }
+    nodes.push(hl);
+    nets.forEach((net, i) => {
+      const py = y + (i + 1) * pitch;
+      nodes.push(busEntryNode([x, py], 2.54 * dir, 2.54));
+      nodes.push(labelNode("label", net, [x + 2.54 * dir, py + 2.54], dir > 0 ? 0 : 180));
+    });
+    return { nodes, nets, label };
+  }
+  function harnessUses(doc, name) {
+    const out = [];
+    const re = new RegExp("^[^\\s{}\\[\\]]*\\{(?:.*[\\s,])?" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[\\s,].*)?\\}$");
+    for (const it of doc.items.values()) {
+      if (it.kind !== "label" && it.kind !== "global_label" && it.kind !== "hierarchical_label" && it.kind !== "sheet_pin") continue;
+      const text = String(it.kind === "sheet_pin" ? it.node[1] : it.node[1] || "");
+      if (re.test(text)) out.push({ id: it.id, kind: it.kind, text });
+    }
+    return out;
+  }
+
   // web/domains/pcb/tools/sch-tools/index.ts
   root.CollabTools = root.CollabTools || {};
   var sch = {
@@ -20719,6 +21054,12 @@ was dropped because the destination already has the sheet or one of its subsheet
       busLabelsOf,
       unfoldBus,
       unfoldAction,
+      harnessConnectorNodes,
+      harnessEditError,
+      harnessLabel,
+      harnessList,
+      harnessNets,
+      harnessUses,
       areaCandidates,
       candInPoly,
       crossProbeZoomRatio,

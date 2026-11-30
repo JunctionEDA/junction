@@ -59,7 +59,7 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
@@ -76,7 +76,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "-", "showSymbolBrowser", "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw",
       "-", "navigateBack", "navigateUp", "navigateForward", "navigatePrevious", "navigateNext",
       "-", "toggleHiddenPins", "toggleHiddenFields", "toggleDirectiveLabels", "toggleERCErrors", "toggleERCWarnings", "toggleERCExclusions", "markSimExclusions", "toggleOPVoltages", "toggleOPCurrents", "togglePinAltIcons", "togglePartMarks|Show Part Lifecycle Warnings"]],
-    ["&Place", ["placeSymbol", "placePower", "drawWire", "drawBus", "placeBusWireEntry", "placeNoConnect", "placeJunction", "placeLabel", "placeGlobalLabel", "placeClassLabel", "drawRuleArea",
+    ["&Place", ["placeSymbol", "placePower", "drawWire", "drawBus", "placeBusWireEntry", "placeNoConnect", "placeJunction", "placeLabel", "placeGlobalLabel", "placeClassLabel", "drawRuleArea", "module:placeHarnessConnector",
       "-", "placeHierLabel", "drawSheet", "placeSheetPin", "syncAllSheetsPins", "importSheet",
       "-", "placeSchematicText", "drawTextBox", "drawTable", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawArc", "drawBezier", "drawPolygon", "drawLines", "placeImage"]],
     ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
@@ -84,7 +84,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "-", "editSymbolFields", "editSymbolLibraryLinks", "-", "annotate", "incrementAnnotations", "-", "assignFootprints", "generateBOM", "generateBOMLegacy",
       // the web's vendor parts (LCSC, Mouser, DigiKey, Farnell) and saved part libraries
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
-      "-", "updateSchematicFromPcb", "-", "createNetChain", "-",
+      "-", "updateSchematicFromPcb", "-", "createNetChain", "module:signalHarnesses", "-",
       ["Variants", ["addVariant", "removeVariant", "editVariantDescription", "renameVariant", "copyVariant"]], "-", PLUGINS_MENU]],
     ["P&references", ["configurePaths", "showSymbolLibTable", "showDesignBlockLibTable", "openPreferences", "-", LANG_MENU]],
     ["&Help", HELP_MENU],

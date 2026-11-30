@@ -1049,6 +1049,34 @@ class Schematic(_Doc):
             return None
         return end
 
+    def harness(self, name: str, members=None, rename: str | None = None, remove: bool = False) -> None:
+        """Define, change, rename or delete a signal harness: a named bundle of nets kept as a KiCad bus alias in the
+        project file.  members are nets ("SDA"), vector buses ("DATA[0..7]") or other harnesses as "{SWD}" (or
+        "DBG{SWD}" for nets named DBG.SWDIO), so harnesses nest.  The harness travels on a bus labelled {NAME}."""
+        e = {"op": "harness", "name": name}
+        if members is not None:
+            e["members"] = [members] if isinstance(members, str) else list(members)
+        if rename:
+            e["rename"] = rename
+        if remove:
+            e["remove"] = True
+        self._edit(e, "harness:" + name)
+        self.flush()
+
+    def harness_connector(self, harness: str, at, prefix: str | None = None, side: str = "right", label_kind: str = "label") -> dict:
+        """The Harness Connector: the harness broken out at \`at\` into a bus stub carrying {NAME}, a bus line down and
+        one bus entry with its net label per net.  Returns {"label", "nets", "ends": [{net, x, y}]}: wire each end to
+        its pin.  label_kind global_label or hierarchical_label sends the harness off the sheet."""
+        e = {"op": "place_harness", "harness": harness, "x": _r(at[0]), "y": _r(at[1]), "side": side, "label_kind": label_kind}
+        if prefix:
+            e["prefix"] = prefix
+        self._edit(e)
+        r = self.flush() or {}
+        for d in r.get("details") or []:
+            if isinstance(d, dict) and "place_harness" in d:
+                return d["place_harness"]
+        return {}
+
     def label(self, pin, name: str, kind: str | None = None, shape: str | None = None) -> None:
         """Put a net's name on a pin, on a short stub away from the symbol.  \`pin\` may name several pins ("U1.GND").
         A stub that reaches one pin and carries on elsewhere by name gets a global label (a hierarchical one with

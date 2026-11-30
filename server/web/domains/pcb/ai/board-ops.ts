@@ -31,7 +31,7 @@ export interface BoardOpEnv {
 }
 
 /** Edits of a schematic sheet handled here. */
-export const SHEET_OPS = new Set(["set_variant", "place_design_block"]);
+export const SHEET_OPS = new Set(["set_variant", "place_design_block", "harness", "place_harness"]);
 export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout"]);
 
 /** The editor's teardrop and stitch options for this project (board-commit.ts teardropOpts). */
@@ -84,6 +84,8 @@ function padKeyOf(doc: any, v: unknown): string {
  */
 export function sheetOp(e: any, env: BoardOpEnv): void {
   if (e.op === "place_design_block") { placeBlockSheet(e, env); return; }
+  if (e.op === "harness") { harnessDefine(e, env); return; }
+  if (e.op === "place_harness") { harnessPlace(e, env); return; }
   const { doc } = env; const k = K();
   const name = str(e.variant, "variant"); if (VM.isDefaultVariant(name)) throw new ToolError("variant names a design variant, not the default");
   const reg = VM.variantRegistry(obj(projectOpts().project)); const after = new Map(reg);
@@ -111,6 +113,64 @@ export function sheetOp(e: any, env: BoardOpEnv): void {
   const what = [...Object.entries(flags).map(([f, v]) => `${f} ${v ? "on" : "off"}`), ...Object.entries(fields).map(([f, v]) => `${f} "${v}"`)].join(", ");
   env.lines.push({ kind: "modify", text: e.remove_variant === true ? `Delete design variant ${name}${ids.length ? ` from ${said.join(", ")}` : ""}` : `Design variant ${name}${reg.has(name) ? "" : " (new)"}${said.length ? `: ${said.join(", ")}${e.clear === true ? " back to the default" : ""}${what ? " " + what : ""}` : ""}`, ids });
   env.details.push({ set_variant: { variant: name, variants: [...after.keys()], note: "Symbols on other sheets are changed with a set_variant on their own sheet. get_bom with variant shows the BOM as this variant builds it." } });
+}
+
+// ---------------------------------------------------------------- signal harnesses (sch-tools/harness.ts)
+/** The bus aliases as this proposal leaves them: the project's, with the harness edits made earlier in it. */
+const pendingAliases = new WeakMap<any[], Record<string, string[]>>();
+function aliasesNow(env: BoardOpEnv): Record<string, string[]> {
+  const had = pendingAliases.get(env.changes); if (had) return had;
+  const ba = obj(obj(obj(projectOpts().project).schematic).bus_aliases); const out: Record<string, string[]> = {};
+  for (const [k2, v] of Object.entries(ba)) if (k2 && Array.isArray(v)) out[k2] = v.map(String);
+  // a sheet's own (bus_alias …) from older files counts too, as SCHEMATIC::GetBusAlias reads it
+  const own = env.doc && env.doc.busAliases; if (own) for (const [k2, v] of Object.entries(own)) if (!(k2 in out) && Array.isArray(v)) out[k2] = (v as unknown[]).map(String);
+  return out;
+}
+const schTools = (): any => { const G = globalThis as any; const s = G.CollabTools && G.CollabTools.sch && G.CollabTools.sch._ ? G.CollabTools.sch._ : null; if (!s || !s.harnessList) throw new ToolError("the schematic tools are not loaded in this editor"); return s; };
+/** {op: harness, name, members?, remove?, rename?}: define, change, rename or delete a harness (a project bus alias). */
+function harnessDefine(e: any, env: BoardOpEnv): void {
+  const s = schTools(); const name = str(e.name, "name").trim(); const al = Object.assign({}, aliasesNow(env));
+  const had = Object.prototype.hasOwnProperty.call(al, name);
+  let text: string;
+  if (e.remove === true) {
+    if (!had) throw new ToolError(`there is no harness ${name}`);
+    const users = Object.entries(al).filter(([n, ms]) => n !== name && ms.some((m) => new RegExp("\\{(?:.*[\\s,])?" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[\\s,].*)?\\}$").test(m))).map(([n]) => n);
+    if (users.length) throw new ToolError(`${name} is nested in ${users.join(", ")}: take it out of those first`);
+    delete al[name]; text = `Delete harness ${name}`;
+  } else {
+    const ms: string[] = e.members === undefined ? (had ? al[name] : []) : Array.isArray(e.members) ? e.members.map((m: unknown) => String(m).trim()).filter(Boolean) : String(e.members).split(/[\s,]+/).filter(Boolean);
+    let target = name;
+    if (typeof e.rename === "string" && e.rename.trim() && e.rename.trim() !== name) {
+      if (!had) throw new ToolError(`there is no harness ${name} to rename`);
+      target = e.rename.trim(); if (Object.prototype.hasOwnProperty.call(al, target)) throw new ToolError(`there is already a harness ${target}`);
+      delete al[name];
+      for (const [n, list] of Object.entries(al)) al[n] = list.map((m) => m.replace(new RegExp("(\\{|[\\s,])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[\\s,}])", "g"), "$1" + target));
+    }
+    const err = s.harnessEditError(target, ms, al); if (err) throw new ToolError(err);
+    if (had && target === name && JSON.stringify(al[name]) === JSON.stringify(ms)) { if (e.if_needed === true) return; throw new ToolError(`harness ${name} already has those members`); }
+    al[target] = ms;
+    const nets = s.harnessNets(target, al);
+    text = `${had ? (target !== name ? `Rename harness ${name} to ${target}` : `Harness ${name}`) : `New harness ${target}`}: ${ms.join(" ")} (${nets.length} net${nets.length === 1 ? "" : "s"})`;
+    env.details.push({ harness: { name: target, members: ms, nets, label: s.harnessLabel(target) } });
+  }
+  pendingAliases.set(env.changes, al);
+  env.pro(["schematic", "bus_aliases"], al);
+  env.lines.push({ kind: "modify", text, ids: [] });
+}
+/** {op: place_harness, harness, x, y, prefix?, side?, label_kind?}: the Harness Connector, the harness broken out to one labelled entry per net. */
+function harnessPlace(e: any, env: BoardOpEnv): void {
+  const s = schTools(); const name = str(e.harness, "harness").trim(); const al = aliasesNow(env);
+  if (!Object.prototype.hasOwnProperty.call(al, name)) throw new ToolError(`there is no harness ${name}${Object.keys(al).length ? ` (the harnesses are ${Object.keys(al).join(", ")})` : ": define it with op harness first"}`);
+  const side = e.side === "left" ? "left" : "right";
+  const kind = e.label_kind === undefined ? "label" : String(e.label_kind);
+  if (!["label", "global_label", "hierarchical_label"].includes(kind)) throw new ToolError("label_kind is label, global_label or hierarchical_label");
+  const r = s.harnessConnectorNodes(name, al, [num(e.x, "x"), num(e.y, "y")], { prefix: typeof e.prefix === "string" ? e.prefix : null, side, labelKind: kind, pitch: typeof e.pitch === "number" ? e.pitch : undefined });
+  if (!r.nodes.length) throw new ToolError(`harness ${name} carries no nets`);
+  const sc = scratchOf(env.doc); const changes = r.nodes.map((n: any) => s.addNode(sc, n).change);
+  const ids = take(env, changes, e.op);
+  env.lines.push({ kind: "add", text: `Harness connector ${r.label} at (${fmt(num(e.x, "x"))}, ${fmt(num(e.y, "y"))}): ${r.nets.length} net${r.nets.length === 1 ? "" : "s"}`, ids });
+  const pitch = typeof e.pitch === "number" && e.pitch > 0 ? e.pitch : 2.54, dir = side === "left" ? -1 : 1;
+  env.details.push({ place_harness: { label: r.label, nets: r.nets, ends: r.nets.map((n: string, i: number) => ({ net: n, x: r4(e.x + 2.54 * dir), y: r4(e.y + (i + 1) * pitch + 2.54) })), note: "Each net's label sits on its bus entry's end (ends): run a wire from there to the pin." } });
 }
 
 // ---------------------------------------------------------------- the edits
