@@ -3110,9 +3110,16 @@ def _repair(self, budget_s: float = 2400, layers: list | None = None, vias_over:
     parts = {q["ref"]: q for q in self.geometry()["parts"]}
     # the corridors keep a share of the budget even when untangle and unbox ran over theirs
     t0 = min(t0, _time.time() - budget_s + max(budget_s * 0.35, 900)) if left() < max(budget_s * 0.35, 900) else t0
-    for n in sorted(self.unrouted() or {}):
-        if n not in (self.unrouted() or {}) or _kept_net(n):
-            continue
+    # a kept try may trade its pin for a neighbour's (as many open, fewer errors): the neighbour is tried next, each
+    # net at most once per set of open nets so the trades cannot cycle
+    seen: set = set()
+    while left() >= 60:
+        state = frozenset(self.unrouted() or {})
+        todo = [n for n in sorted(state) if not _kept_net(n) and (n, state) not in seen]
+        if not todo:
+            break
+        n = todo[0]
+        seen.add((n, state))
         tries = [_straight_paths(self, [n])] + [_dogleg_paths(self, n, st, ly, parts) for ly in lays for st in (0.9, 1.4)]
         for sp in tries:
             if left() < 60:
@@ -3124,6 +3131,8 @@ def _repair(self, budget_s: float = 2400, layers: list | None = None, vias_over:
                 r = _cross_grow(self, sp, own or None, grow=3, as_paths=True, strict=False, log=say, layers=layers)
             if r.get("kept"):
                 kept.append(n)
+                with contextlib.suppress(HarnessError):      # the copper just laid is what the next try's neighbours return to
+                    own.update(_paths_of(self, [x for x in r.get("unit") or [n] if x not in (self.unrouted() or {})]))
                 break
     if kept:
         steps["pulled"] = kept
