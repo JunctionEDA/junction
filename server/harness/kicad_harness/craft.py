@@ -12,6 +12,7 @@ get, and hands back one short result, so a model does not carry the rules or nin
 from __future__ import annotations
 
 import contextlib
+import time as _time
 import math
 import re
 
@@ -45,7 +46,7 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
-            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=None, em: bool = True) -> dict:
+            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=None, em: bool = True, repair: bool | float = True) -> dict:
     """Lay the whole board out in one call and say how it came out.
 
     em=True (the default): once the board is routed and poured, a board with an antenna or an RF feed is sent to
@@ -95,7 +96,12 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     under the chip for a pad behind it): the first routing pass lays the escapes and holds the corridors, the later
     passes keep the corridors.  With the gate the board is also routed without it and the better run stays.
     refan=["U9"] (or True: every fine-pitch chip still holding an open pin) lays such a chip's fan-out again at the
-    end, after untangle and unbox (board.refan, keep-best).  After any of these repairs the escape vias no route went
+    end, after untangle and unbox (board.refan, keep-best).
+    repair=True (default; or a budget in seconds, default max(2400, 6 * time_s)): what is still open after all that
+    gets board.repair(), which needs no board to copy from: untangle, unbox, then a corridor per open two-pad net
+    (straight, else out from the chip pin to a via and across on another layer), then a straighter pull of nets with
+    more than two vias.  Benchmark from the router's own output: Cyberboard 6 -> 1 open (as by hand), Ember 11 -> 6.
+    After any of these repairs the escape vias no route went
     on from come up with their stubs (gated: kept when nothing opens and no error is added).
 
     fanout=True escapes every fine-pitch chip (20 pins or more, 0.65 mm pitch or finer) to a staggered ring of vias
@@ -260,7 +266,13 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     if not _has_ground(self):
         copper = self.info().get("copper_layers") or ["F.Cu", "B.Cu"]
         names = [c if isinstance(c, str) else c.get("name") for c in copper]
+        try:      # a layer that already has a ground pour (one zone on several layers too) gets no second one on top
+            grounded = {lay for z in self.zones() if not z.get("keepout") and _GROUNDISH.match(z.get("net") or "") for lay in z.get("layers") or []}
+        except HarnessError:
+            grounded = set()
         for layer in names:
+            if layer in grounded:
+                continue
             inner = [x for x in names if x.startswith("In")]
             # four layers: both inner layers ground; six and up: the inner layer next to each outer one, the middle ones left for power and signals
             if layer in ("F.Cu", "B.Cu") or (len(names) <= 4 and layer in INNER_GROUND) or (len(names) > 4 and inner and layer in (inner[0], inner[-1])):
@@ -485,9 +497,26 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
                             step("thermals again", self.fix_thermals)
                             gated("corners again", self.fix_corners)
             out["routed"]["left"] = step("unrouted", self.unrouted) or {}
+        # what is still open, repaired with no board to copy from (board.repair: untangle, unbox, corridors), keep-best
+        if (out.get("routed") or {}).get("left") and repair:
+            def _rep():
+                try:
+                    return self.repair(budget_s=float(repair) if not isinstance(repair, bool) else max(2400, 6 * (time_s or 60)),
+                                       layers=None if auto_layers else route_layers)
+                except HarnessError:
+                    raise
+                except Exception as e:      # noqa: BLE001  every try is taken back
+                    raise HarnessError(f"repair: {type(e).__name__}: {e}") from e
+            rp = step("repair", _rep)
+            if rp:
+                out["routed"]["repair"] = rp
+                gated("finish again", self.finish)
+                step("thermals again", self.fix_thermals)
+                gated("corners again", self.fix_corners)
+                out["routed"]["left"] = step("unrouted", self.unrouted) or {}
         # the repairs leave escape vias no route went on from (a try's escape kept with a route that left elsewhere):
         # each comes up with its stub, kept when nothing opens and no error is added (a dangling via is one)
-        if out.get("routed") and (untangle or unbox or refan or chip_escapes):
+        if out.get("routed") and (untangle or unbox or refan or chip_escapes or repair):
             gone = gated("unused escapes", lambda: _drop_unused_escapes(self))
             if gone:
                 out["routed"]["unused_escapes_removed"] = gone
@@ -3022,6 +3051,98 @@ def _straight_paths(self, nets) -> dict:
     return out
 
 
+def _dogleg_paths(self, net: str, stub: float = 0.9, layer: str = "B.Cu", parts: dict | None = None) -> dict:
+    """{net: [path]} for a two-pad net whose pin sits on a fine-pitch chip: out from the pin `stub` mm away from the
+    chip's centre, a via there, across on `layer`, and up by a via beside the other pad (a through-hole pad is met on
+    `layer`).  The escape corridor a boxed-in pin wants when no board to copy from is at hand; board.repair() tries it
+    on B.Cu and the inner layers with stubs of 0.9 and 1.4 mm."""
+    pads = self.trace(net).get("pads") or []
+    if len(pads) != 2:
+        return {}
+    parts = parts if parts is not None else {q["ref"]: q for q in self.geometry()["parts"]}
+    ends = []
+    for q in pads:
+        pt = parts.get(q["pad"].split(".")[0])
+        top = "B.Cu" if q.get("side") == "back" else "F.Cu"
+        if q.get("side") == "through":
+            seg = [[q["x"], q["y"], layer]]
+        elif pt and len(pt.get("pads") or []) >= 16:
+            dx, dy = q["x"] - pt["x"], q["y"] - pt["y"]
+            d = math.hypot(dx, dy) or 1.0
+            sx, sy = round(q["x"] + dx / d * stub, 3), round(q["y"] + dy / d * stub, 3)
+            seg = [[q["x"], q["y"], top], [sx, sy, top]] + ([[sx, sy, layer]] if layer != top else [])
+        else:
+            seg = [[q["x"], q["y"], top]] + ([[q["x"], q["y"], layer]] if layer != top else [])
+        ends.append(seg)
+    return {self._net(net): [ends[0] + list(reversed(ends[1]))]}
+
+
+def _repair(self, budget_s: float = 2400, layers: list | None = None, vias_over: int = 2, log=None) -> dict:
+    """What one design() call does about pins left open, with no board to copy from: board.untangle(), then
+    board.unbox() on fine-pitch chips, then each open two-pad net pulled along a corridor with board.cross_grow(as_paths=True):
+    straight, then out from the chip pin to a via and across on B.Cu or an inner layer (board.dogleg_paths), each
+    neighbour a try opens joining the unit along its own copper from before; then the
+    finished two-pad nets with more than `vias_over` vias pulled straight with judge="copper".  Every step is
+    keep-best, the whole within budget_s.  Returns {"open": "a -> b", "steps": {...}}."""
+    say = log or (lambda s: None)
+    t0 = t_begin = _time.time()
+    left = lambda: budget_s - (_time.time() - t0)
+    start = len(self.unrouted() or {})
+    steps: dict = {}
+    if self.unrouted() and left() > 60:
+        with contextlib.suppress(HarnessError):
+            r = self.untangle(budget_s=min(left(), max(600, budget_s * 0.3)), layers=layers)
+            steps["untangle"] = f"{r['before']} -> {r['after']}"
+    if self.unrouted() and left() > 60:
+        with contextlib.suppress(HarnessError):
+            r = self.unbox(budget_s=min(left(), max(600, budget_s * 0.25)), layers=layers)
+            steps["unbox"] = f"{r['before']} -> {r['after']}"
+    kept = []
+    own: dict = {}
+    if self.unrouted():      # a neighbour a try opens is laid again along its own copper from before the try
+        with contextlib.suppress(HarnessError):
+            nets = [n for n, v in self.nets().items() if not _kept_net(n) and not v.get("unrouted")]
+            own = _paths_of(self, nets) if nets else {}
+            own.update({k: v for k, v in _straight_paths(self, [n for n in nets if not own.get(n)]).items()})
+    lays = [c if isinstance(c, str) else c.get("name") for c in (self.info().get("copper_layers") or ["F.Cu", "B.Cu"])]
+    lays = [x for x in (layers or lays) if x != "F.Cu"]
+    lays = (["B.Cu"] if "B.Cu" in lays else []) + [x for x in reversed(lays) if x != "B.Cu"]
+    parts = {q["ref"]: q for q in self.geometry()["parts"]}
+    # the corridors keep a share of the budget even when untangle and unbox ran over theirs
+    t0 = min(t0, _time.time() - budget_s + max(budget_s * 0.35, 900)) if left() < max(budget_s * 0.35, 900) else t0
+    for n in sorted(self.unrouted() or {}):
+        if n not in (self.unrouted() or {}) or _kept_net(n):
+            continue
+        tries = [_straight_paths(self, [n])] + [_dogleg_paths(self, n, st, ly, parts) for ly in lays for st in (0.9, 1.4)]
+        for sp in tries:
+            if left() < 60:
+                break
+            if not sp:
+                continue
+            r = {}
+            with contextlib.suppress(HarnessError):
+                r = _cross_grow(self, sp, own or None, grow=3, as_paths=True, strict=False, log=say, layers=layers)
+            if r.get("kept"):
+                kept.append(n)
+                break
+    if kept:
+        steps["pulled"] = kept
+    trimmed = []
+    if not self.unrouted() and left() > 120:
+        heavy = sorted((-int(v.get("vias") or 0), n) for n, v in self.nets().items()
+                       if not _kept_net(n) and len(v.get("pads") or []) == 2 and int(v.get("vias") or 0) > vias_over)
+        for _, n in sorted(heavy):
+            if left() < 120:
+                break
+            with contextlib.suppress(HarnessError):
+                r = _cross_grow(self, _straight_paths(self, [n]), None, grow=2, as_paths=True, judge="copper", log=say, layers=layers)
+                if r.get("kept"):
+                    trimmed.append(n)
+    if trimmed:
+        steps["trimmed"] = trimmed
+    return {"open": f"{start} -> {len(self.unrouted() or {})}", "steps": steps, "seconds": round(_time.time() - t_begin)}
+
+
 def _cross_grow(self, draw: dict, source: dict | None = None, grow: int = 3, log=None, as_paths: bool = False, **kw) -> dict:
     """board.cross(draw=...) that grows its unit: when a try is not kept and opened nets that `source` holds copper
     for (board.paths_of of a board you trust, near the chip), those nets' pieces join the drawn unit and it is tried
@@ -3575,6 +3696,8 @@ def install(Board) -> None:
     Board.nudge = _nudge
     Board.drop_supplies = _drop_supplies
     Board.cross_grow = _cross_grow
+    Board.repair = _repair
+    Board.dogleg_paths = _dogleg_paths
     Board.shorten = _shorten
     Board.straight_paths = _straight_paths
 
