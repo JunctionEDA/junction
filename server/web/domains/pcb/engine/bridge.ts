@@ -55,6 +55,10 @@ const S = {
   going: null as Promise<boolean> | null,
   /** zones the engine itself just produced (id → fragment): the document's copy of them is not sent back */
   echo: new Map<string, string>(),
+  /** items the engine's router just removed: the document's removal of them is not sent back */
+  echoGone: new Set<string>(),
+  /** the engine's router holds a route or a drag: document changes wait until it ends (KiCad's board does not change under a router either) */
+  routing: false,
   idle: 0,
   stats: { loads: 0, reloads: 0, applied: 0, healed: 0, failed: 0, lastLoadMs: 0 },
 };
@@ -90,14 +94,14 @@ function startWorker(): void {
 }
 function failAll(e: Error): void { for (const p of S.waiting.values()) p.fail(e); S.waiting.clear(); if (S.worker) { S.worker.terminate(); S.worker = null; } }
 /** Stop the engine and forget its board (the editor left the board, or the engine was switched off). */
-export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); }
+export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false; }
 
 /** The board was (re)opened from `text`: the engine starts over from it. */
 export function engineReset(text: string): void {
   if (!engineEnabled() || !S.host) { if (S.phase !== "off") engineStop(); return; }
   failAll(new Error("document replaced"));   // a fresh worker: the old board's memory goes with it
   S.fonts.clear();
-  S.phase = "base"; S.baseText = text; S.queue = []; S.header = {}; S.going = null;
+  S.phase = "base"; S.baseText = text; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false;
   whenIdle();
 }
 
@@ -108,6 +112,7 @@ export function engineNote(changes: readonly WireChange[] | null | undefined): v
     if (!c) continue;
     if (c.typeName === "BOARD_SETUP") { for (const p of c.properties || []) if (p && p.after && typeof p.after.v === "string" && (p.name === "general" || p.name === "layers" || p.name === "setup")) S.header[p.name] = p.after.v; continue; }
     if (c.sexpr && S.echo.get(c.id) === c.sexpr) { S.echo.delete(c.id); continue; }
+    if (c.kind === "REMOVED" && S.echoGone.delete(c.id)) continue;
     S.queue.push(c);
   }
   whenIdle();
@@ -146,9 +151,11 @@ async function sync(): Promise<boolean> {
     S.files = files; S.baseText = null; S.phase = "live"; S.stats.loads++; S.stats.lastLoadMs = Number(r.ms) || 0;
   }
   if (S.phase !== "live") return false;
+  if (S.routing) return true;
   while (S.queue.length) {
     const batch = S.queue; S.queue = [];
     const r = await send({ t: "apply", changes: batch });
+    if (r.busy) { S.queue = batch.concat(S.queue); S.routing = true; return true; }
     S.stats.applied += Number(r.applied) || 0;
     const failed = (r.failed as string[] | undefined) || [];
     if (failed.length && !(await heal(failed))) throw new Error(`engine refused ${failed.length} change(s)`);
@@ -220,4 +227,65 @@ export async function engineText(): Promise<string | null> {
 export async function engineItem(id: string): Promise<string | null> {
   if (!(await engineSync())) return null;
   try { return String((await send({ t: "item", ids: [id] })).sexpr) || null; } catch (e) { return null; }
+}
+
+/** What a router command answers (PNS_HEADLESS_SESSION::status): lengths in nm, layers by name. */
+export interface EngineRouteAnswer {
+  ok: boolean; state: "idle" | "route" | "drag"; activeLayer: string; error?: string; finished?: boolean; changes?: WireChange[];
+  cursor?: [number, number]; startItem?: string; endItem?: string; layer?: string; placingVia?: boolean; nets?: string[];
+  sizes?: { width: number; widthSource: string; clearance: number; clearanceSource: string; viaDiameter: number; viaDrill: number; dpWidth: number; dpGap: number; dpWidthSource: string; dpGapSource: string };
+  start?: [number, number]; end?: [number, number]; placed?: boolean; violatesDrc?: boolean;
+  preview?: { items: EnginePreviewItem[]; hidden: string[] };
+}
+export interface EnginePreviewItem {
+  k: "line" | "via" | "solid" | "path" | "rat"; layer?: string; layer2?: string; w?: number; pts?: number[]; clr?: number; head?: boolean; coll?: boolean; semi?: boolean; edit?: boolean;
+  id?: string; net?: string; arc?: number[]; at?: [number, number]; d?: number; drill?: number; polys?: number[][]; importance?: number;
+}
+/** Whether the engine can take router commands for this document (it may still be loading: the command waits). */
+export function engineUsable(): boolean { return engineEnabled() && !!S.host && S.phase !== "off" && S.phase !== "failed"; }
+/**
+ * One command of KiCad's interactive router on the engine's board.  The board is brought up to the document
+ * first unless a route is in progress; while one is, document changes wait.  The changes a routing commit made
+ * come back in the answer for the document to take (they are not sent to the engine again).  Null when the
+ * engine cannot be used.
+ */
+export async function engineRoute(cmd: Record<string, unknown>): Promise<EngineRouteAnswer | null> {
+  if (!S.routing && !(await engineSync())) return null;
+  if (S.phase !== "live") return null;
+  try {
+    const a = (await send({ t: "route", cmd })).answer as EngineRouteAnswer;
+    for (const c of a.changes || []) { if (c.kind === "REMOVED") S.echoGone.add(c.id); else if (c.sexpr) S.echo.set(c.id, c.sexpr); }
+    const was = S.routing; S.routing = a.state !== "idle";
+    if (was && !S.routing) whenIdle();
+    return a;
+  } catch (e) { console.warn("engine route:", e); S.routing = false; return null; }
+}
+/** The engine's ratsnest. */
+export interface EngineRatsnest { names: Record<string, string>; edges: number[]; unconnected: number }
+/** KiCad's ratsnest of the board as it is now (RN_NET edges, nm), or null. */
+export async function engineRatsnest(): Promise<EngineRatsnest | null> {
+  if (!(await engineSync())) return null;
+  try { return (await send({ t: "ratsnest" })).ratsnest as EngineRatsnest; } catch (e) { console.warn("engine ratsnest:", e); return null; }
+}
+
+/**
+ * Router commands run for their result only (a tool proposing a route): the changes the router would commit come
+ * back and the engine's board is put back to the document, so nothing has changed until the document takes them.
+ * Null when the engine cannot be used or a route is in progress.
+ */
+export async function engineRoutePlan(commands: Record<string, unknown>[]): Promise<{ answers: EngineRouteAnswer[]; changes: WireChange[] } | null> {
+  if (S.routing || !(await engineSync())) return null;
+  const answers: EngineRouteAnswer[] = [], changes: WireChange[] = [];
+  try {
+    let last: EngineRouteAnswer | null = null;
+    for (const cmd of commands) {
+      last = (await send({ t: "route", cmd })).answer as EngineRouteAnswer;
+      if (last.changes) changes.push(...last.changes);
+      const brief = Object.assign({}, last); delete brief.preview; delete brief.changes; answers.push(brief);
+    }
+    if (last && last.state !== "idle") { const a = (await send({ t: "route", cmd: { op: "cancel" } })).answer as EngineRouteAnswer; if (a.changes) changes.push(...a.changes); }
+    const ids = Array.from(new Set(changes.map((c) => c.id)));
+    if (ids.length && !(await heal(ids))) throw new Error("the engine's board could not be put back");
+    return { answers, changes };
+  } catch (e) { console.warn("engine route plan:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return null; }
 }

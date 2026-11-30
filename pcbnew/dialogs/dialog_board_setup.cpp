@@ -45,6 +45,7 @@
 #include <dialogs/panel_setup_teardrops.h>
 #include <dialogs/panel_setup_zones.h>
 #include <dialogs/panel_setup_tuning_patterns.h>
+#include <dialogs/panel_setup_diff_pairs.h>
 #include <dialogs/panel_setup_netclasses.h>
 #include <dialogs/panel_assign_component_classes.h>
 #include <dialogs/panel_setup_tuning_profiles.h>
@@ -277,6 +278,12 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                                                    board->GetNetClassAssignmentCandidates(),
                                                    false );
             }, _( "Net Classes" ) );
+
+    m_treebook->AddLazySubPage(
+            [this]( wxWindow* aParent ) -> wxWindow*
+            {
+                return new PANEL_SETUP_DIFF_PAIRS( aParent, m_frame->Prj().GetProjectFile().NetSettings() );
+            }, _( "Differential Pairs" ) );
 
     m_componentClassesPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(

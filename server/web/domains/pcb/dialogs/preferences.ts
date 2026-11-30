@@ -640,7 +640,7 @@ export function openPreferences(page?: string, staged?: Staged): void {
           { label: "KiCad Engine", build(pg) {
             const box = KD().staticBox(pg, "KiCad Engine (preview)");
             box.append(
-              checkbox("Run the design rules check and zone fills on KiCad's engine in this browser", engineOn, (on) => { engineOn = on; }, { id: "kd-pref-engine", title: "The desktop app's own C++ engine, compiled to WebAssembly. It checks and fills the board as it is on your screen, without the server." }),
+              checkbox("Run the design rules check, zone fills and the router on KiCad's engine in this browser", engineOn, (on) => { engineOn = on; }, { id: "kd-pref-engine", title: "The desktop app's own C++ engine, compiled to WebAssembly. It checks and fills the board as it is on your screen, without the server." }),
               h("div", { style: "color:var(--ink-2);margin:8px 0 0 22px;max-width:560px;line-height:1.45" }, "The engine is downloaded once (about 6 MB) the first time a board needs it. When it is off, or cannot start, checks run as before. The setting is kept in this browser and takes effect the next time a board is opened."));
           } },
         ] },

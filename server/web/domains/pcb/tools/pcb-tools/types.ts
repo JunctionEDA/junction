@@ -405,6 +405,8 @@ export interface Route {
   ratAnchor?: { p: Pt; layers: string[]; through: boolean } | null; loopHidden?: Set<string> | null;
   /** m_originalActiveLayer: the active layer before the route, restored when it ends; amend: the commit joins the previous undo step (APPEND_UNDO after Continue From End) */
   originalLayer?: string; amend?: boolean;
+  /** KiCad's router on the wasm engine routes this one (engine-route.ts): the fields here only mirror its answers */
+  engine?: boolean;
   /** LINE_PLACER's head / tail model of the leg being routed (branch.ts walkPlacer) */
   walk?: import("./branch").WalkPlacer | null;
   /** SIZES_SETTINGS clearance and the sources the message panel names (updateSizesAfterRouterEvent / ImportSizes) */

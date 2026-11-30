@@ -716,6 +716,7 @@ set( COMMON_DLG_SRCS
     dialogs/panel_packages_and_updates_base.cpp
     dialogs/panel_plugin_settings.cpp
     dialogs/panel_plugin_settings_base.cpp
+    dialogs/panel_setup_diff_pairs.cpp
     dialogs/panel_setup_netclasses.cpp
     dialogs/panel_printer_list.cpp
     dialogs/panel_printer_list_base.cpp

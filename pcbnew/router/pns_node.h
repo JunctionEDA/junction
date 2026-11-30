@@ -111,11 +111,16 @@ struct OBSTACLE
 
     bool operator<(const OBSTACLE& other) const
     {
-        if( (uintptr_t)m_head < (uintptr_t)other.m_head )
-            return true;
-        else if ( m_head == other.m_head )
-            return (uintptr_t)m_item < (uintptr_t)other.m_item;
-        return false;
+        // By the order the obstacles were made, not by their address: a search then gives
+        // its obstacles in the same order on every run.  The head only tells two entries of
+        // one obstacle apart (it is often a temporary), so its address orders nothing else.
+        uint64_t item = m_item ? m_item->Serial() : 0;
+        uint64_t otherItem = other.m_item ? other.m_item->Serial() : 0;
+
+        if( item != otherItem )
+            return item < otherItem;
+
+        return (uintptr_t) m_head < (uintptr_t) other.m_head;
     }
 };
 
@@ -521,7 +526,7 @@ public:
     /// Destroy all child nodes. Applicable only to the root node.
     void KillChildren();
 
-    void AllItemsInNet( NET_HANDLE aNet, std::set<ITEM*>& aItems, int aKindMask = -1 );
+    void AllItemsInNet( NET_HANDLE aNet, ITEMS_IN_ORDER& aItems, int aKindMask = -1 );
 
     void ClearRanks( int aMarkerMask = MK_HEAD | MK_VIOLATION );
 
@@ -554,7 +559,7 @@ public:
         add( aItem, aAllowRedundant );
     }
 
-    const std::unordered_set<ITEM*>& GetOverrides() const
+    const ORDERED_ITEM_SET<ITEM>& GetOverrides() const
     {
         return m_override;
     }
@@ -628,7 +633,7 @@ private:
     NODE*           m_root;             ///< root node of the whole hierarchy
     std::set<NODE*> m_children;         ///< list of nodes branched from this one
 
-    std::unordered_set<ITEM*> m_override;   ///< hash of root's items that have been changed
+    ORDERED_ITEM_SET<ITEM> m_override;   ///< hash of root's items that have been changed
                                             ///< in this node
 
     int             m_maxClearance;     ///< worst case item-item clearance
@@ -639,7 +644,7 @@ private:
 
     std::vector< std::unique_ptr<SHAPE> > m_edgeExclusions;
 
-    std::unordered_set<ITEM*> m_garbageItems;
+    ORDERED_ITEM_SET<ITEM> m_garbageItems;
 };
 
 }

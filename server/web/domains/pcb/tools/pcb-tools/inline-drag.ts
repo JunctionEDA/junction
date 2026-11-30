@@ -1,4 +1,5 @@
 // pcb-tools/inline-drag.ts — ROUTER_TOOL::InlineDrag: the router's drag of tracks and vias.
+import { engineBeginDrag, engineDrag, engineDragMove, engineFinishDrag, engineHiddenIds, engineRouting } from "./engine-route";
 import type { CopperShape, DragSub, Obstacle, PcbChange, PcbCtx, Pt } from "./types";
 import { highlightIds, overrideLocks } from "./actions";
 import { netNameOf, netlistCached, sizesOf } from "./app-state";
@@ -29,6 +30,8 @@ export function beginInlineDrag(ctx: PcbCtx, its: KItem[] | null | undefined, mm
   if (!its || !its.length) return false;
   const sorted = its.slice().sort((a: KItem, b: KItem) => distToItem(a, mm) - distToItem(b, mm));
   if (!lockOk && isLocked(sorted[0].node) && !overrideLocks()) return askDragLocked(ctx, () => beginInlineDrag(ctx, its, mm, free, "tool", true));
+  // KiCad's own dragger on the wasm engine (engine-route.ts) when it is switched on
+  if (engineRouting()) { cancelOps(); return engineBeginDrag(ctx, sorted.map((it: KItem) => it.id), mm, free, how, netTable(ctx.doc).key(netOf(sorted[0].node))); }
   const lead = dragStart(ctx, sorted[0], mm, free); if (!lead) return false;
   const subs = [lead], taken = new Set(lead.ids);
   for (const it of sorted.slice(1)) {
@@ -106,7 +109,7 @@ export function beginToolDrag(ctx: PcbCtx, free: boolean) {
 export function dragHighlight(ctx: PcbCtx, d: DragSub) { if (!d.netKey) return; d.keepHighlight = S.highlightNet === d.netKey; highlightIds(ctx, netHighlightIds(ctx.doc, d.netKey, netlistCached(ctx.doc))); }
 /** ROUTER::Move while dragging: every sub-drag to the snapped cursor (the followers by the lead's displacement). */
 export function dragMove(ctx: PcbCtx, mm: Pt) {
-  const D = S.drag; if (!D) return; const p = ctx.snapOn ? ctx.snap(mm.slice()) : mm.slice();
+  const D = S.drag; if (!D) return; if (engineDrag(D)) { engineDragMove(ctx, mm); return; } const p = ctx.snapOn ? ctx.snap(mm.slice()) : mm.slice();
   D.cursor = mm.slice(); const lead = D.subs[0];
   if (!D.moved && peq(p, lead.start)) return;
   D.moved = true; const dx = p[0] - lead.start[0], dy = p[1] - lead.start[1];
@@ -149,6 +152,7 @@ export function dragFixChanges(ctx: PcbCtx, d: DragSub, force: boolean) {
 }
 /** End the drag: commit (Ctrl forces a drag in violation) or put everything back; the net highlight goes. */
 export function finishDrag(ctx: PcbCtx, commit: unknown, force: boolean) {
+  if (engineDrag(S.drag)) return engineFinishDrag(ctx, commit, force);
   const D = S.drag; if (!D) return false; S.drag = null; let done = false;
   if (commit && D.moved && !ctx.viewOnly) {
     const all: PcbChange[] = []; let ok = true;
@@ -164,5 +168,6 @@ export function finishDrag(ctx: PcbCtx, commit: unknown, force: boolean) {
 export function dragHiddenIds() {
   if (S.move && S.move.conns && S.move.conns.length && S.move.moved) { const out = new Set<string>(); for (const c of S.move.conns) for (const id of c.l.ids) out.add(id); return out; }
   const D = S.drag; if (!D || !D.moved) return null;
+  if (engineDrag(D)) return engineHiddenIds();
   const out = new Set<string>(); for (const d of D.subs) { for (const id of d.ids) out.add(id); if (d.shove) for (const id of d.shove.preview.hidden) out.add(id); } return out;
 }

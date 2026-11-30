@@ -21,6 +21,7 @@
 //
 // Built by 'npm run build:pcb-tools' into static/pcb-tools.js, a classic script (IIFE) that registers
 // window.CollabTools.pcb and window.PcbTools; the modules follow the sections of the original file.
+import { engineNotePointer, engineRoute, engineRouteOp, engineRouteSettled, engineRouteState, setEngineRouterApi } from "./engine-route";
 import type { BoardDoc, FormSpec, Hover, PcbChange, PcbCtx, Pt, PtrEvent, DesignSettings } from "./types";
 import type { RequestOpts, RoutingDialogs } from "./actions";
 import type { NewItemDialog } from "./assistants";
@@ -39,7 +40,7 @@ import { textOfItem, annotate, clearNets, clipboardText, cursorPoint, duplicateC
 import { connectedRun } from "./connected";
 import { boardStatistics, convertChanges, convertPolys, convertSettings, createLinesChanges, setConvertDialogs, footprintAttrChanges, justifyChanges, padAt, selectionLoops, segmentToArcChanges, zonePriorityChanges } from "./convert";
 import { formImpl, padProperties, setFormImpl } from "./dialogs";
-import { DP_MSG_GAP, DP_MSG_NETS, DP_MSG_NOWHERE, DP_MSG_START, DP_MSG_START_FINAL, dpGateway, dpNetPair, dpPrimitives, dpSizes, findDpPrimitivePair, matchDpSuffix, offsetPts } from "./diffpair";
+import { DP_MSG_GAP, DP_MSG_NETS, DP_MSG_NOWHERE, DP_MSG_START, DP_MSG_START_FINAL, dpGateway, dpNetPair, dpPrimitives, dpSizes, findDpPrimitivePair, matchDpSuffix, setExplicitDiffPairs, explicitDiffPairs, offsetPts } from "./diffpair";
 import { ARROW_LEN, DIM_CLASS, DIM_TYPE, EXT_HEIGHT, EXT_OFFSET, dimBaseText, dimEditNode, dimEditPoints, dimGeometry, dimRead, dimUpdate, dimValueText, dimWrite, dimensionNode, readableAngle, snap45, snap90, snapVec45 } from "./dimensions";
 import { arcLength, arcPoints, boxGrid, boxesTouch, coreDist, padCopperLayers, padShape, firstEdgeConflict, polyPolyDist, segSegDist, segsIntersect, shapeGap, viaLayers } from "./distances";
 import { applySelMode, closeTextPrompt, pickClick, pickInteractively, pickTwoPoints, twoPointMove, twoPointUp, vectorSnapped, refreshChip, setPickerImpl, setPromptImpl, routerKeyAction, selMode, undoRedoInFlight } from "./dom";
@@ -74,7 +75,7 @@ import * as microwaveApi from "./microwave";
 import { isMwTool, mwActivate, mwClick, mwMove, mwProperties, mwUp, setShapeFilePickerImpl, MW } from "./microwave";
 import { viaStackMarkers } from "./drc-via-stack";
 import { base64Bytes, imageInfo, imageMm } from "./images";
-import { beginToolDrag, dpCoupledSegment, dragCandidate, dragHiddenIds, dragMove, finishDrag } from "./inline-drag";
+import { beginInlineDrag, beginToolDrag, dpCoupledSegment, dragCandidate, dragHiddenIds, dragMove, finishDrag } from "./inline-drag";
 import { blockAnchorEditingEnabled, blockAreaDrag, blockClick, blockDragApi, blockDragKey, blockHiddenIds, blockPickCount, blockSolverBrightened } from "./block-drag";
 import { LENGTH_UNCONSTRAINED, TUNE_IU, TUNE_MSG_INSIDE, TUNE_MSG_PICK, TUNE_MSG_SELECT, chLength, chPoints, coupledSegmentPairs, dpMeanderMove, meanderDefaults, meanderMove, setTargetLength, setTargetLengthDelay, setTargetSkew, splitChain, splitLine } from "./meander";
 import { assembleTuningPath, boardTrackLength, ldContext, lengthForDelay, missingTuningProfileMarkers, origPathDelay, origPathLength, tuningProfileRules } from "./length-delay";
@@ -339,7 +340,7 @@ export const pcb = {
     if (t === "viastack") { viaStackClick(ctx, mm, ev); return true; }
     if (t === "spread") { spreadClick(ctx, mm); return true; }
     if (isMwTool(t)) { mwClick(ctx, t, [hv.x, hv.y]); return true; }
-    if (t === "route" || t === "routediff") routeClick(ctx, hv, mm);
+    if (t === "route" || t === "routediff") { engineNotePointer(mm, ev); routeClick(ctx, hv, mm); }
     else if (isTuneTool(t)) tuneClick(ctx, mm);
     else if (t === "gridorigin") { setBoardOrigin(ctx, "grid", [hv.x, hv.y], "Grid Origin"); ctx.setTool("select"); }
     else if (t === "drillorigin") { if (!ctx.viewOnly) setBoardOrigin(ctx, "aux", [hv.x, hv.y], "Drill/Place File Origin"); ctx.setTool("select"); }
@@ -468,6 +469,7 @@ export const pcb = {
     if (isMwTool(t)) mwMove(ctx, t, [hv.x, hv.y]);
     if (GE_OPS[t]) geMove(ctx, [hv.x, hv.y]);
     if (S.violations && Math.hypot(hv.x - S.violations.at[0], hv.y - S.violations.at[1]) > 0.5) S.violations = null;
+    engineNotePointer(mm, ev);
     if (S.route) { S.route.cursor = [hv.x, hv.y]; updateHead(ctx); }
     if (S.drag) dragMove(ctx, mm);
     if (isTuneTool(t)) tuneMove(ctx, mm);
@@ -525,6 +527,7 @@ export const pcb = {
     case "Flip": return editing() && flipSelected(ctx);
     case "/": if ((ev.ctrlKey || ev.metaKey) && (S.modTool === "route" || S.modTool === "routediff")) return runAction("ACT_SwitchCornerModeToNext", ctx);
       if (S.modTool === "garc" && !(ev.ctrlKey || ev.metaKey)) return runAction(ev.altKey ? "cycleArcDrawMode" : "arcPosture", ctx);
+      if (engineRoute(S.route)) { engineRouteOp(ctx, "posture"); return true; }   // ACT_SwitchPosture on KiCad's router
       if (S.route && S.route.dp) { S.route.diagFirst = !S.route.diagFirst; updateHead(ctx); ctx.requestRender(); return true; }   // DIFF_PAIR_PLACER::FlipPosture
       if (S.route) { const rt = S.route; tracerFlip(rt.tracer, rt.head && rt.head.length > 1 ? dir8(rt.head[0], rt.head[1]) : -1); updateHead(ctx); ctx.requestRender(); return true; } return false;   // ACT_SwitchPosture, until the next fix
     case "PageUp": return runAction("layerTop", ctx);
@@ -693,7 +696,7 @@ export const pcb = {
    */
   diffPairMenu(ctx: PcbCtx) {
     bind(ctx); const R = sizesOf(ctx); const u = sizeUnits(); const fmt = (v: number) => messageText(v, u === "mil" ? "mil" : u === "in" ? "in" : "mm", "pcb", true);
-    const pick = (i: number) => () => { R.setDiffPairIndex(i); if (S.route && S.route.dp && lastCtx) { S.route.dpSizes = dpSizes(lastCtx, { P: S.route.net }); S.route.width = S.route.dpSizes.width; updateHead(lastCtx); lastCtx.requestRender(); } };
+    const pick = (i: number) => () => { R.setDiffPairIndex(i); if (engineRoute(S.route) && lastCtx) engineRouteOp(lastCtx, "sizes"); else if (S.route && S.route.dp && lastCtx) { S.route.dpSizes = dpSizes(lastCtx, { P: S.route.net }); S.route.width = S.route.dpSizes.width; updateHead(lastCtx); lastCtx.requestRender(); } };
     const rows: ({ label: string; tip?: string; checked: boolean; run: () => void; sep?: undefined } | { sep: true; label?: undefined })[] = [
       { label: "Use Net Class Values", tip: "Use differential pair dimensions from the net class", checked: !R.useCustomDiffPair && R.diffPairIndex === 0, run: pick(0) },
       { label: "Use Custom Values...", tip: "Specify custom differential pair dimensions", checked: R.useCustomDiffPair, run: () => { R.setDiffPairIndex("custom"); runAction("routerDiffPairDialog", lastCtx || ctx); } },
@@ -711,7 +714,7 @@ export const pcb = {
     bind(ctx); const R = sizesOf(ctx);
     const u = sizeUnits(), fmt = (v: number) => messageText(v, u === "mil" ? "mil" : u === "in" ? "in" : "mm", "pcb", true);
     const useIndex = !R.useConnectedWidth && !R.useCustomTrackVia;
-    const changed = () => { if (lastCtx) { const rt = S.route; if (rt) { rt.width = R.routeWidth(netNameOf(lastCtx, rt.net), rt.connected); updateHead(lastCtx); } lastCtx.requestRender(); } };
+    const changed = () => { if (lastCtx) { const rt = S.route; if (engineRoute(rt)) engineRouteOp(lastCtx, "sizes"); else if (rt) { rt.width = R.routeWidth(netNameOf(lastCtx, rt.net), rt.connected); updateHead(lastCtx); } lastCtx.requestRender(); } };
     const rows: ({ label: string; tip?: string; checked: boolean; run: () => void; sep?: undefined } | { sep: true; label?: undefined })[] = [
       { label: "Use Starting Track Width", tip: "Route using the width of the starting track.", checked: R.useConnectedWidth && !R.useCustomTrackVia,
         run: () => { R.setUseCustomTrackVia(false); R.setUseConnectedWidth(true); R.tempOverride = false; changed(); } },
@@ -755,14 +758,16 @@ export const pcb = {
   replaceTerminalPad(ctx: PcbCtx, prev: string, next: string) { return replaceTerminalPad(ctx, prev, next); },
   /** Update PCB from Schematic's net chain steps (BOARD_NETLIST_UPDATER::ApplyChainAssignments and the terminal pads) */
   netlistChainUpdate(ctx: PcbCtx, chains: { name: string; members: string[]; terminals: { ref: string; pin: string }[] }[]) { return netlistChainUpdate(ctx, chains); },
-  trackViaSizeChanged(ctx: PcbCtx) { ctx = ctx || lastCtx; if (!ctx) return; bind(ctx); const rt = S.route; if (rt) { rt.width = sizesOf(ctx).routeWidth(netNameOf(ctx, rt.net), rt.connected); updateHead(ctx); } ctx.requestRender(); },
+  trackViaSizeChanged(ctx: PcbCtx) { ctx = ctx || lastCtx; if (!ctx) return; bind(ctx); const rt = S.route; if (engineRoute(rt)) engineRouteOp(ctx, "sizes"); else if (rt) { rt.width = sizesOf(ctx).routeWidth(netNameOf(ctx, rt.net), rt.connected); updateHead(ctx); } ctx.requestRender(); },
   /** The net being routed (the first of a pair), "" with none: what the size dialogs resolve the netclass of. */
   routedNet() { return S.route && S.route.net ? S.route.net.name || "" : ""; },
   /** The router's pair sizes changed (the Differential Pair Dimensions dialog): a pair being routed takes them at once. */
-  diffPairSizesChanged(ctx: PcbCtx) { ctx = ctx || lastCtx; if (!ctx) return; bind(ctx); const rt = S.route; if (rt && rt.dp) { rt.dpSizes = dpSizes(ctx, { P: rt.net }); rt.width = rt.dpSizes.width; updateHead(ctx); ctx.requestRender(); } },
+  diffPairSizesChanged(ctx: PcbCtx) { ctx = ctx || lastCtx; if (!ctx) return; bind(ctx); const rt = S.route; if (engineRoute(rt)) engineRouteOp(ctx, "sizes"); else if (rt && rt.dp) { rt.dpSizes = dpSizes(ctx, { P: rt.net }); rt.width = rt.dpSizes.width; updateHead(ctx); ctx.requestRender(); } },
   /** The layer picker the Select Layer and Place Via commands open (PCB_EDIT_FRAME::SelectOneLayer). */
   /** CONVERT_SETTINGS_DIALOG: the editor installs the themed dialog (tests a stub). */
   setConvertDialogs, convertPolys, convertSettings, createLinesChanges,
+  /** KiCad's router on the wasm engine (engine-route.ts): its last answer, waiting for queued commands, a stand-in engine for the tests */
+  engineRouteState, engineRouteSettled, setEngineRouterApi,
   setLayerPicker(fn: LayerPicker | null | undefined) { setLayerPickerImpl(fn || ((o, done) => done(null))); },
   netlist, ratsnest, localRatsnest, netInspector, netLengths, copperStack, stackupItems, layerDistance, netItemIds, netHighlightIds, msgPanelInfo, boardLayerName, drc, designSettings, inspectClearance, boardStatistics,
   padAt, padProperties, tunerProperties, draftProperties, groupOf, expandGroups, groupMembers: (doc: BoardDoc, id: string) => { const it = doc.items.get(id); return it && it.kind === "group" ? groupMembers(it.node) : []; },
@@ -780,11 +785,11 @@ root.CollabTools.pcb = pcb;
 const constraintApi = { ...constraintModel, ...constraintAdapter, ...constraintTool, planegcs };
 root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: microwaveApi, spread: spreadApi, viaStackMarkers, ellipse: Ellipse, boardItems: { placePointAt, subGridClick }, shoveOptimize, areaAllows, startRefusal, obtuseOnly, routeHasOtherEnd, magneticOption, setMagneticOption, routerHover, pickSingleItem, snapToItem, zonePriorityPlan, zonePriorityAbility, zoneMergeChanges, zoneDuplicateNode, pruneItemLayers, OffsetItemState, snapAnchors, textGraphics: textGraphicsApi, layerStyle, globalDeletion: globalDeletionApi, enabledLayerPairs, resetLayerPairCycle, itemOnLayer, itemRatsnestAnchors, uniqueZoneName, subtractOutline, footprintRefChoices, footprintByRef, netNameCmp, fieldEdit: { requestField, rotateFieldChange, flipFieldChange, hideFieldChanges, footprintFieldNode }, boardFindHits, edaMatches, findStep, unescapeKiCad, nearestSnapLinePoint, angleSnapDirections, MOVE_SNAP_MSG, ANGLE_SNAP_MSG, DRAWING_TOOL_IDS, useFootprintEditorDefaults, LINE_W, TEXT_STYLE, state: S, pad: padToolApi, exchange: exchangeApi, fpProps: fpPropsApi, fpPads: fpPadsApi, fpCheck: fpCheckApi, fpUsers: fpUsersApi, setEnumParams, openForm: (spec: FormSpec) => formImpl(spec), arcEditMode, setArcEditMode, arcEditGeometry, editPoints, editPointNode, ArcGeom, arcDrawMode, setArcDrawMode, arcFromStartEndMidDrag, arcFromStartEndCenterDrag, arcFromStartTangentEnd, arcTangentSeedAt, arcTangentSeedNear, snapVec45, netTable, zoneTemplate, build45Leader, polyOutline, angleSnapMode, setAngleSnap, constrainDraw, snap90, undoChainSegment, stepDrawWidth, withStroke, dimensionLabel, unfillChanges, alignBox, splitChanges, WIDTHS, BOARD_VERSION, routeLeg, segmentNode, viaNode, lineNode, rectNode, circleNode, arcNode, polyNode, textNode, netOf, netNode, netStyle,
   wrapBoard, addedChange, replacedChange, removedChange, padsOf, snapTarget, netUnder, hitTestItem, itemAt, deleteAt, connectedRun, rotateFootprintNode, flipFootprintNode,
-  flipLayerName, pt, selectMoveTo, finishSelectMove, assembleLine, dragStart, startPendingDrag, finishDrag, dragMove, dragTo, dragSolution, dragChanges, dragSegment45, optimizeDragged, changedArea, componentDragHits, isFreePad, dragCorner45, dragCornerFree, initialTrace, routableItems, nextWidth, norm180, norm360, DELETE_CURSOR,
+  flipLayerName, pt, selectMoveTo, finishSelectMove, assembleLine, dragStart, startPendingDrag, beginInlineDrag, finishDrag, dragMove, dragTo, dragSolution, dragChanges, dragSegment45, optimizeDragged, changedArea, componentDragHits, isFreePad, dragCorner45, dragCornerFree, initialTrace, routableItems, nextWidth, norm180, norm360, DELETE_CURSOR,
   // the interactive router (Highlight collisions, Shove, Walk around)
   RS_DEFAULTS, parseRouterSettings, setRouterSettings, routerChecks, foldMicro, cornerStyleName, cornerLeg, roundCorners, elemsPts, headElems, branchDoc, branchChanges, viaPlan,
   octagon, walkAroundHull, selfIntersecting, shoveWorld, shoveRun, shoveLine, shoveOps, insideConvex, routerKeyAction, splitOps, adoptNetOps, branchOpFresh, undoRedoInFlight, nextLineMode, guessCandidates, fieldCandidateId, hitTestDistance,
-  matchDpSuffix, dpNetPair, dpPrimitives, findDpPrimitivePair, dpGateway, offsetPts, DP_MSG_NETS, DP_MSG_START, DP_MSG_START_FINAL, DP_MSG_NOWHERE, DP_MSG_GAP,
+  matchDpSuffix, setExplicitDiffPairs, explicitDiffPairs, dpNetPair, dpPrimitives, findDpPrimitivePair, dpGateway, offsetPts, DP_MSG_NETS, DP_MSG_START, DP_MSG_START_FINAL, DP_MSG_NOWHERE, DP_MSG_GAP,
   padBreakouts, smartPadsSingle, runSmartPads, cornerCost, dpCoupledSegment, loopRemovals, antennaRemovals, removeRedundant, isTuningPattern, tuningPatternInfo, regenerateTuningChanges, selectedTuningPattern, editTuningPattern, tuningEditNode, tuningEditPoints, tuningOutline, genStartEdit, genUpdateEdit, genFinishEdit, genCancelEdit, topParentOf, tuningRemoveChanges, setTargetSkew, coupledLength, TUNE_MSG_SKEW_PICK, TUNE_MSG_SKEW_NETS, TUNE_MSG_DP_NETS, dpMeanderMove, coupledSegmentPairs, assembleDiffPair, tuneHiddenIds, chPoints, setCustomRules, zoneFillRules, parseDru, rulesPlausibility, evalRuleConstraint,
   /** PANEL_SETUP_RULES::OnShowMatching: the ids of the board items (footprints for their pads) a named rule's condition and layer select. */
   ruleMatchingItems: (doc: BoardDoc, s: Parameters<typeof matchedLengthMarkers>[1], text: string, name: string): string[] | null => {

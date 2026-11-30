@@ -61,6 +61,13 @@ namespace PCB_COLLAB
 std::string FormatItemSexpr( const BOARD_ITEM* aItem );
 
 /**
+ * One item as a whole-item wire change of kind @p aKind ("ADDED", "MODIFIED" or "REMOVED"):
+ * its id and class, and for the first two its fragment, net name, pad nets (a footprint) and
+ * members (a group).  The shape PCB_COLLAB_SYNC sends when it has no property-level delta.
+ */
+nlohmann::json WholeItemChange( const BOARD_ITEM* aItem, const char* aKind );
+
+/**
  * Apply one wire-format change object to a board.
  *
  * The change is a JSON object shaped like ITEM_CHANGE::ToJson() with an upper-case
@@ -132,12 +139,17 @@ bool ReadDocProps( const nlohmann::json& aDocProps, PAGE_INFO& aPage, TITLE_BLOC
  * ordinary, undoable push (so the undo list owns what it removes and nothing is freed
  * here), which the capture hooks send to the others like anything the person drew.  That
  * is how an accepted proposal lands -- see PCB_COLLAB_SYNC::ApplyLocalChanges().
+ *
+ * A host without a frame (the wasm engine) passes its own @p aCommit (one made as a board
+ * editor's, so the push keeps connectivity and the ratsnest in step item by item), extra
+ * @p aPushFlags, and @p aFailedIds to learn which changes could not be applied.
  */
 void ApplyRemoteOp( BOARD* aBoard, const nlohmann::json& aChanges,
                     const std::vector<const nlohmann::json*>& aNewerOwnChanges,
                     TOOL_MANAGER* aToolMgr, KIGFX::PCB_VIEW* aView = nullptr,
                     const std::function<void( BOARD_ITEM* )>& aBeforeFree = {},
-                    const wxString& aLocalMessage = wxEmptyString );
+                    const wxString& aLocalMessage = wxEmptyString, BOARD_COMMIT* aCommit = nullptr,
+                    int aPushFlags = 0, std::vector<std::string>* aFailedIds = nullptr );
 
 } // namespace PCB_COLLAB
 

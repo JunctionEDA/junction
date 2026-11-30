@@ -1,4 +1,5 @@
 // pcb-tools/branch.ts — the route's branch: the router's NODE until CommitRouting, and the head it carries.
+import { engineRoute, engineRouteMove } from "./engine-route";
 import type { BoardDoc, BranchCache, BranchOp, Obstacle, ObstacleIndex, PcbChange, PcbCtx, Pt, Route, ShoveResult, TrackLine } from "./types";
 import { shapeOffset } from "./distances";
 import { pointInPoly } from "./hit";
@@ -266,6 +267,7 @@ function routeStep(W: WalkPlacer, aP: Pt, routeHead: (W: WalkPlacer) => { head: 
  */
 export function updateHead(ctx: PcbCtx) {
   const rt = S.route; if (!rt || !ctx.doc) return;
+  if (engineRoute(rt)) { engineRouteMove(ctx); return; }
   if (rt.dp) { dpUpdateHead(ctx, S.hover); return; }
   const rs = S.rs, rc = routeCtx(ctx, rt), O = routeObs(ctx, rt); const r = rt.width / 2;
   trailAdd(rt.tracer, rt.cursor);

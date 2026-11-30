@@ -27,6 +27,7 @@
  */
 
 #ifdef PROFILE
+#include <unordered_map>
 #include <core/profile.h>
 #endif
 
@@ -180,8 +181,14 @@ public:
 
         std::shared_ptr<CN_ANCHOR> prev = nullptr;
 
+        // Clusters in the order their first anchor comes, to sort a chain by cluster without
+        // looking at addresses (which differ from run to run)
+        std::unordered_map<const CN_CLUSTER*, size_t> clusterOrder;
+
         for( const std::shared_ptr<CN_ANCHOR>& n : m_allNodes )
         {
+            clusterOrder.emplace( n->GetCluster().get(), clusterOrder.size() );
+
             if( !prev || prev->Pos() != n->Pos() )
             {
                 node_pts.push_back( n->Pos().x );
@@ -250,10 +257,10 @@ public:
             if( chain.size() < 2 )
                 continue;
 
-            std::sort( chain.begin(), chain.end(),
-                    [] ( const std::shared_ptr<CN_ANCHOR>& a, const std::shared_ptr<CN_ANCHOR>& b )
+            std::stable_sort( chain.begin(), chain.end(),
+                    [&] ( const std::shared_ptr<CN_ANCHOR>& a, const std::shared_ptr<CN_ANCHOR>& b )
                     {
-                        return a->GetCluster().get() < b->GetCluster().get();
+                        return clusterOrder[a->GetCluster().get()] < clusterOrder[b->GetCluster().get()];
                     } );
 
             for( unsigned int j = 1; j < chain.size(); j++ )
@@ -455,7 +462,7 @@ void RN_NET::OptimizeRNEdges()
             }
         }
 
-        std::sort( pairsToTest.begin(), pairsToTest.end(),
+        std::stable_sort( pairsToTest.begin(), pairsToTest.end(),
                    []( const DIST_PAIR& dp_a, const DIST_PAIR& dp_b )
                    {
                        return dp_a.dist_sq < dp_b.dist_sq;

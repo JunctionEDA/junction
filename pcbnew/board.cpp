@@ -2862,6 +2862,17 @@ NETINFO_ITEM* BOARD::FindOrAddNet( const wxString& aNetName, int aNetCode, ADD_M
 
 int BOARD::MatchDpSuffix( const wxString& aNetName, wxString& aComplementNet )
 {
+    // A differential pair defined by name in the design (the schematic's Differential Pairs
+    // list, "diff_pairs" in the project's net settings) comes before the suffix rule.
+    if( const std::shared_ptr<NET_SETTINGS>& netSettings = GetDesignSettings().m_NetSettings )
+    {
+        if( !netSettings->GetExplicitDiffPairs().empty() )
+        {
+            wxString base;
+            return netSettings->MatchDiffPair( aNetName, aComplementNet, base );
+        }
+    }
+
     int rv = 0;
     int count = 0;
 

@@ -47,8 +47,10 @@
 #include <zone.h>
 #include <page_info.h>
 #include <title_block.h>
+#include <tool/tool_manager.h>
 
 #include <wx/log.h>
+#include <wx/utils.h>
 
 using namespace KICAD_DIFF;
 using namespace PCB_COLLAB_INTERNAL;
@@ -289,6 +291,45 @@ std::string PCB_COLLAB::FormatItemSexpr( const BOARD_ITEM* aItem )
     }
 }
 
+
+
+nlohmann::json PCB_COLLAB::WholeItemChange( const BOARD_ITEM* aItem, const char* aKind )
+{
+    nlohmann::json wire = { { "id", aItem->m_Uuid.AsStdString() },
+                            { "kind", aKind },
+                            { "typeName", std::string( aItem->GetClass().ToUTF8() ) } };
+
+    if( std::string( aKind ) == "REMOVED" )
+        return wire;
+
+    wire["sexpr"] = FormatItemSexpr( aItem );
+
+    // Nets travel by name: the fragment only carries the sender's net number.
+    if( const BOARD_CONNECTED_ITEM* conn = dynamic_cast<const BOARD_CONNECTED_ITEM*>( aItem ) )
+        wire["netName"] = conn->GetNetname().ToStdString( wxConvUTF8 );
+
+    if( aItem->Type() == PCB_FOOTPRINT_T )
+    {
+        nlohmann::json padNets = nlohmann::json::object();
+
+        for( PAD* pad : static_cast<const FOOTPRINT*>( aItem )->Pads() )
+            padNets[pad->GetNumber().ToStdString( wxConvUTF8 )] = pad->GetNetname().ToStdString( wxConvUTF8 );
+
+        wire["padNets"] = std::move( padNets );
+    }
+
+    if( const PCB_GROUP* group = dynamic_cast<const PCB_GROUP*>( aItem ) )
+    {
+        nlohmann::json members = nlohmann::json::array();
+
+        for( EDA_ITEM* member : group->GetItems() )
+            members.push_back( member->m_Uuid.AsStdString() );
+
+        wire["groupMembers"] = std::move( members );
+    }
+
+    return wire;
+}
 
 namespace
 {
@@ -680,5 +721,199 @@ bool PCB_COLLAB::ApplyItemChange( BOARD* aBoard, const nlohmann::json& aChange,
         wxLogTrace( traceCollab, wxS( "ApplyItemChange: malformed change: %s" ),
                     wxString::FromUTF8( e.what() ) );
         return false;
+    }
+}
+
+
+void PCB_COLLAB::ApplyRemoteOp( BOARD* aBoard, const nlohmann::json& aChanges,
+                                const std::vector<const nlohmann::json*>& aNewerOwnChanges,
+                                TOOL_MANAGER* aToolMgr, KIGFX::PCB_VIEW* aView,
+                                const std::function<void( BOARD_ITEM* )>& aBeforeFree,
+                                const wxString& aLocalMessage, BOARD_COMMIT* aCommit,
+                                int aPushFlags, std::vector<std::string>* aFailedIds )
+{
+    BOARD_COMMIT  ownCommit( aToolMgr );
+    BOARD_COMMIT& commit = aCommit ? *aCommit : ownCommit;
+
+    // Stage one change list.  Some flows (the IPC API among them) express a move as
+    // REMOVED + ADDED of the same id in one batch; applying both would stage the same
+    // live object as both a removal and a modification -- the removal wins and the item
+    // is destroyed.  Collapse the pair: the ADDED alone upserts.  Two passes: a group
+    // change resolves member uuids against the board, so members added in the same
+    // list must land first.
+    auto stage = [&]( const nlohmann::json& aList, const std::set<std::string>* aOnlyIds )
+    {
+        if( !aList.is_array() )
+            return;
+
+        std::set<std::string> reAdded;
+
+        for( const nlohmann::json& change : aList )
+        {
+            if( change.is_object() && change.value( "kind", "" ) == "ADDED" )
+                reAdded.insert( change.value( "id", "" ) );
+        }
+
+        // Groups after everything else, and a group that is a member of another before
+        // the one holding it.
+        std::vector<const nlohmann::json*> ordered;
+        std::vector<const nlohmann::json*> groups;
+
+        for( const nlohmann::json& change : aList )
+        {
+            if( !change.is_object() )
+                continue;
+
+            if( change.contains( "groupMembers" ) )
+                groups.push_back( &change );
+            else
+                ordered.push_back( &change );
+        }
+
+        while( !groups.empty() )
+        {
+            size_t pick = 0;
+
+            for( size_t ii = 0; ii < groups.size(); ++ii )
+            {
+                bool holdsPending = false;
+
+                for( const nlohmann::json& member : ( *groups[ii] )[ "groupMembers" ] )
+                {
+                    for( size_t jj = 0; jj < groups.size(); ++jj )
+                    {
+                        if( jj != ii && member.is_string()
+                            && groups[jj]->value( "id", "" ) == member.get<std::string>() )
+                        {
+                            holdsPending = true;
+                        }
+                    }
+                }
+
+                if( !holdsPending )
+                {
+                    pick = ii;
+                    break;
+                }
+            }
+
+            ordered.push_back( groups[pick] );
+            groups.erase( groups.begin() + pick );
+        }
+
+        {
+            for( const nlohmann::json* changePtr : ordered )
+            {
+                const nlohmann::json& change = *changePtr;
+
+                std::string id = change.value( "id", "" );
+
+                if( change.value( "kind", "" ) == "REMOVED" && reAdded.count( id ) )
+                    continue;
+
+                if( aOnlyIds && !aOnlyIds->count( id ) )
+                    continue;
+
+                bool applied = false;
+
+                try
+                {
+                    applied = ApplyItemChange( aBoard, change, &commit, aView );
+                }
+                catch( ... )
+                {
+                    // Only a host that asked for the failures goes on after a throwing change
+                    if( !aFailedIds )
+                        throw;
+                }
+
+                if( !applied )
+                {
+                    if( aFailedIds )
+                        aFailedIds->push_back( id );
+
+                    if( wxGetEnv( wxS( "KICAD_LOG_TO_STDERR" ), nullptr ) )
+                    {
+                        fprintf( stderr, "COLLAB apply failed: kind=%s type=%s id=%s\n",
+                                 change.value( "kind", "?" ).c_str(),
+                                 change.value( "typeName", "?" ).c_str(), id.c_str() );
+                    }
+                }
+            }
+        }
+    };
+
+    stage( aChanges, nullptr );
+
+    // Last-writer-wins repair: every own change list here is provably NEWER than this op.
+    // Re-assert it over the items the op touched, or a concurrent older edit would
+    // clobber ours on our side only and the boards would diverge.  Oldest first, so
+    // where two own edits touch one item the later one is what stands.
+    std::set<std::string> remoteIds;
+
+    if( aChanges.is_array() )
+    {
+        for( const nlohmann::json& change : aChanges )
+        {
+            if( change.is_object() )
+                remoteIds.insert( change.value( "id", "" ) );
+        }
+    }
+
+    for( const nlohmann::json* own : aNewerOwnChanges )
+    {
+        if( own )
+            stage( *own, &remoteIds );
+    }
+
+    // What the push will detach is what the commit ends up staging as a removal -- not
+    // what was asked for along the way: a re-asserted own upsert turns a staged removal
+    // back into a modification and the item stays on the board, and the same item can be
+    // asked for twice.  Freeing by request left freed items in the board's containers.
+    std::vector<BOARD_ITEM*> detached;
+
+    for( const COMMIT::COMMIT_LINE& entry : commit.GetEntries() )
+    {
+        if( ( entry.m_type & CHT_TYPE ) != CHT_REMOVE )
+            continue;
+
+        BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( entry.m_item );
+
+        if( item && std::find( detached.begin(), detached.end(), item ) == detached.end() )
+            detached.push_back( item );
+    }
+
+    if( !aLocalMessage.IsEmpty() )
+    {
+        // A local edit: the undo list takes what the push removes, so nothing is freed.
+        if( !commit.Empty() )
+            commit.Push( aLocalMessage );
+
+        return;
+    }
+
+    if( !commit.Empty() )
+        commit.Push( _( "Remote Edit" ), SKIP_UNDO | aPushFlags );
+
+    for( BOARD_ITEM* item : detached )
+    {
+        // The push detached removed items from the board, view and selection but did
+        // not free them (SKIP_UNDO).  One it left on the board after all is not ours to
+        // free: a freed item still in the board's containers is a crash in waiting.
+        if( aBoard->ResolveItem( item->m_Uuid, true ) == item )
+        {
+            wxLogTrace( traceCollab, wxS( "ApplyRemoteOp: %s still on the board; not freed" ),
+                        item->m_Uuid.AsString() );
+            continue;
+        }
+
+        // Nothing may still list it as a member once it is gone.
+        if( EDA_GROUP* holder = item->GetParentGroup() )
+            holder->RemoveItem( item );
+
+        if( aBeforeFree )
+            aBeforeFree( item );
+
+        delete item;
     }
 }

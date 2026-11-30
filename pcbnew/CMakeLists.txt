@@ -860,6 +860,23 @@ target_link_options( pcbnew_kiface PRIVATE
 #if building pcbnew, then also build pcbnew_kiface if out of date.
 add_dependencies( pcbnew pcbnew_kiface )
 
+# The headless engine of the web editor (wasm_engine/engine_main.cpp) as a native program: the
+# same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to check that
+# the wasm module answers what a desktop build of the same source answers, and to time it.
+option( JUNCTION_ENGINE_CLI "Build junction_engine, the native twin of the wasm engine (default OFF)" OFF )
+
+if( JUNCTION_ENGINE_CLI )
+    add_executable( junction_engine
+        wasm_engine/engine_main.cpp
+        pcbnew.cpp
+        )
+
+    target_link_libraries( junction_engine
+        PRIVATE
+            ${PCBNEW_KIFACE_LIBRARIES}
+        )
+endif()
+
 if( WIN32 )
 #Copy dynamic lib dependency to build dir to allow running directly
     add_custom_command( TARGET pcbnew POST_BUILD

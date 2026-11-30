@@ -184,7 +184,7 @@ bool TOPOLOGY::LeadingRatLine( const LINE* aTrack, SHAPE_LINE_CHAIN& aRatLine )
 
 ITEM* TOPOLOGY::NearestUnconnectedItem( const JOINT* aStart, int* aAnchor, int aKindMask )
 {
-    std::set<ITEM*>          disconnected;
+    ITEMS_IN_ORDER           disconnected;
     std::vector<const ITEM*> joined;
 
     m_world->AllItemsInNet( aStart->Net(), disconnected );
@@ -1061,7 +1061,7 @@ bool TOPOLOGY::AssembleDiffPair( ITEM* aStart, DIFF_PAIR& aPair )
             pItems.push_back( item );
     }
 
-    std::set<ITEM*> coupledItems;
+    ITEMS_IN_ORDER coupledItems;
     m_world->AllItemsInNet( coupledNet, coupledItems );
 
     for( ITEM* item : coupledItems )

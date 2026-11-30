@@ -53,12 +53,30 @@ export const DP_MSG_START_FINAL = "Can't find a suitable starting point for the 
 export const DP_MSG_NOWHERE = "Cannot start a differential pair in the middle of nowhere.";
 export const DP_MSG_GAP = "Diff pair gap is less than board minimum clearance.";
 export const TAN_22_5 = Math.tan(Math.PI / 8);
+/** One differential pair defined by name ("diff_pairs" of the project's net settings, EXPLICIT_DIFF_PAIR). */
+export interface ExplicitDiffPair { name: string; p: string; n: string }
+const explicitPairs = new Map<string, { rv: number; complement: string; base: string }>();
+/** The project's named differential pairs (the schematic's Differential Pairs list): matchDpSuffix answers with them first. */
+export function setExplicitDiffPairs(pairs: unknown) {
+  explicitPairs.clear();
+  if (!Array.isArray(pairs)) return;
+  for (const e of pairs as Partial<ExplicitDiffPair>[]) {
+    if (!e || typeof e.p !== "string" || typeof e.n !== "string" || !e.p || !e.n || e.p === e.n) continue;
+    const base = typeof e.name === "string" && e.name ? e.name : e.p;
+    if (!explicitPairs.has(e.p)) explicitPairs.set(e.p, { rv: 1, complement: e.n, base });
+    if (!explicitPairs.has(e.n)) explicitPairs.set(e.n, { rv: -1, complement: e.p, base });
+  }
+}
+/** The named pairs as given (for the dialogs and the tools that list them). */
+export function explicitDiffPairs(): ExplicitDiffPair[] { const out: ExplicitDiffPair[] = []; for (const [net, v] of explicitPairs) if (v.rv === 1) out.push({ name: v.base, p: net, n: v.complement }); return out; }
 /**
  * BOARD::MatchDpSuffix: scanning the name from its end past digits and '_', a final '+' / 'P' makes it the pair's
  * positive net (1) and '-' / 'N' its negative (-1); the complement swaps that character.  { rv, complement }.
  */
 export function matchDpSuffix(name: string) {
   name = String(name || ""); let rv = 0, count = 0, comp = "";
+  // NET_SETTINGS::MatchDiffPair: a pair defined by name in the design comes before the suffix rule
+  const ex = explicitPairs.get(name); if (ex) return { rv: ex.rv, complement: ex.complement, base: ex.base };
   for (let i = name.length - 1; i >= 0 && rv === 0; i--, count++) {
     const ch = name[i];
     if ((ch >= "0" && ch <= "9") || ch === "_") continue;

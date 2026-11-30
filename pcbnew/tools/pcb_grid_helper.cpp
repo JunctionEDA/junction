@@ -318,7 +318,8 @@ void PCB_GRID_HELPER::AddConstructionItems( std::vector<BOARD_ITEM*> aItems, boo
 
 VECTOR2I PCB_GRID_HELPER::Align( const VECTOR2I& aPoint, GRID_HELPER_GRIDS aGrid ) const
 {
-    if( !canUseGrid() )
+    // No tool manager: a headless host (the wasm engine's router session) set the grid by hand
+    if( !canUseGrid() || !m_toolMgr )
         return GRID_HELPER::Align( aPoint, aGrid );
 
     BOARD* board = static_cast<BOARD*>( m_toolMgr->GetModel() );
@@ -1367,6 +1368,10 @@ GRID_HELPER_GRIDS PCB_GRID_HELPER::GetItemGrid( const EDA_ITEM* aItem ) const
 
 VECTOR2D PCB_GRID_HELPER::GetGridSize( GRID_HELPER_GRIDS aGrid ) const
 {
+    // No tool manager: a headless host set the grid by hand
+    if( !m_toolMgr )
+        return GRID_HELPER::GetGridSize( aGrid );
+
     const GRID_SETTINGS& grid = m_toolMgr->GetSettings()->m_Window.grid;
     int                  idx = -1;
 

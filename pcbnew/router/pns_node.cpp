@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <tuple>
 #include <vector>
 #include <cassert>
 #include <utility>
@@ -485,6 +486,7 @@ NODE::OPT_OBSTACLE NODE::NearestObstacle( const LINE* aLine,
                 break;
         }
     }
+
 
     if( nearest.m_distFirst == INT_MAX )
         nearest = obstacles[0];
@@ -1288,7 +1290,18 @@ void NODE::FinalizeBulkAdd()
 void NODE::FixupVirtualVias()
 {
     const SEGMENT* locked_seg = nullptr;
-    std::vector<VVIA*> vvias;
+    // What to add is listed first and sorted by place: the joints come out of a hash map in an
+    // order that depends on the standard library, and the order items are made in is the
+    // order searches return them in.
+    struct VVIA_SPEC
+    {
+        VECTOR2I   pos;
+        int        layer;
+        int        diameter;
+        NET_HANDLE net;
+    };
+
+    std::vector<VVIA_SPEC> vvias;
 
     for( auto& jointPair : m_joints )
     {
@@ -1352,8 +1365,7 @@ void NODE::FixupVirtualVias()
         {
             // fixme: the hull margin here is an ugly temporary workaround. The real fix
             // is to use octagons for via force propagation.
-            vvias.push_back( new VVIA( joint.Pos(), joint.Layers().Start(),
-                                       max_w + 2 * PNS_HULL_MARGIN, joint.Net() ) );
+            vvias.push_back( { joint.Pos(), joint.Layers().Start(), max_w + 2 * PNS_HULL_MARGIN, joint.Net() } );
         }
 
         if( is_locked )
@@ -1362,15 +1374,19 @@ void NODE::FixupVirtualVias()
                                         locked_seg->Seg().B :
                                         locked_seg->Seg().A;
 
-            vvias.push_back( new VVIA( secondPos, joint.Layers().Start(),
-                                       max_w + 2 * PNS_HULL_MARGIN, joint.Net() ) );
+            vvias.push_back( { secondPos, joint.Layers().Start(), max_w + 2 * PNS_HULL_MARGIN, joint.Net() } );
         }
     }
 
-    for( auto vvia : vvias )
-    {
-        Add( ItemCast<VIA>( std::unique_ptr<VVIA>( vvia ) ) );
-    }
+    std::stable_sort( vvias.begin(), vvias.end(),
+                      []( const VVIA_SPEC& a, const VVIA_SPEC& b )
+                      {
+                          return std::tie( a.pos.x, a.pos.y, a.layer, a.diameter )
+                                 < std::tie( b.pos.x, b.pos.y, b.layer, b.diameter );
+                      } );
+
+    for( const VVIA_SPEC& spec : vvias )
+        Add( ItemCast<VIA>( std::make_unique<VVIA>( spec.pos, spec.layer, spec.diameter, spec.net ) ) );
 }
 
 
@@ -1432,27 +1448,33 @@ JOINT& NODE::touchJoint( const VECTOR2I& aPos, const PNS_LAYER_RANGE& aLayers, N
     // now insert and combine overlapping joints
     JOINT jt( aPos, aLayers, aNet );
 
-    bool merged;
+    // The joints at this point that share a layer with the new one go into it, lowest layer
+    // first: the order joints with equal tags come back from the map depends on the standard
+    // library, and the order of a joint's links decides which line a shove takes first.
+    range = m_joints.equal_range( tag );
 
-    do
+    std::vector<JOINT_MAP::iterator> overlapping;
+
+    for( f = range.first; f != range.second; ++f )
     {
-        merged  = false;
-        range   = m_joints.equal_range( tag );
+        if( aLayers.Overlaps( f->second.Layers() ) )
+            overlapping.push_back( f );
+    }
 
-        if( range.first == m_joints.end() )
-            break;
+    std::stable_sort( overlapping.begin(), overlapping.end(),
+                      []( const JOINT_MAP::iterator& a, const JOINT_MAP::iterator& b )
+                      {
+                          if( a->second.Layers().Start() != b->second.Layers().Start() )
+                              return a->second.Layers().Start() < b->second.Layers().Start();
 
-        for( f = range.first; f != range.second; ++f )
-        {
-            if( aLayers.Overlaps( f->second.Layers() ) )
-            {
-                jt.Merge( f->second );
-                m_joints.erase( f );
-                merged = true;
-                break;
-            }
-        }
-    } while( merged );
+                          return a->second.Layers().End() < b->second.Layers().End();
+                      } );
+
+    for( JOINT_MAP::iterator& it : overlapping )
+        jt.Merge( it->second );
+
+    for( JOINT_MAP::iterator& it : overlapping )
+        m_joints.erase( it );
 
     return m_joints.insert( TagJointPair( tag, jt ) )->second;
 }
@@ -1674,7 +1696,7 @@ void NODE::KillChildren()
 }
 
 
-void NODE::AllItemsInNet( NET_HANDLE aNet, std::set<ITEM*>& aItems, int aKindMask )
+void NODE::AllItemsInNet( NET_HANDLE aNet, ITEMS_IN_ORDER& aItems, int aKindMask )
 {
     INDEX::NET_ITEMS_LIST* l_cur = m_index->GetItemsForNet( aNet );
 
@@ -1831,6 +1853,14 @@ int NODE::QueryJoints( const BOX2I& aBox, std::vector<JOINT*>& aJoints, PNS_LAYE
             }
         }
     }
+
+    // By place, not in the hash map's order (which depends on the standard library)
+    std::stable_sort( aJoints.begin(), aJoints.end(),
+                      []( const JOINT* a, const JOINT* b )
+                      {
+                          return std::make_tuple( a->Pos().x, a->Pos().y, a->Layers().Start(), a->Layers().End() )
+                                 < std::make_tuple( b->Pos().x, b->Pos().y, b->Layers().Start(), b->Layers().End() );
+                      } );
 
     return n;
 }

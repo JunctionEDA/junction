@@ -49,7 +49,7 @@ export function routeNext(ctx: PcbCtx): boolean {
     if (!ratsnest(ctx.doc, netlist(ctx.doc)).some((l) => samePt(l.a, p) || samePt(l.b, p))) continue;
     if (S.layer !== q.layer) setLayer(ctx, q.layer);   // back to the layer the user started on
     const hv = hoverPoint(ctx, p, true);
-    routeClick(ctx, { x: p[0], y: p[1], snap: hv.snap }, p);
+    routeClick(ctx, { x: p[0], y: p[1], snap: hv.snap }, p, { ts: true });
     if (!S.route) continue;
     if (q.mode === "auto") { attemptFinish(ctx); if (S.route) return true; continue; }
     if (q.mode === "otherEnd") continueFromEnd(ctx);

@@ -20,6 +20,8 @@
  */
 
 #include "pns_node.h"
+#include <atomic>
+
 #include "pns_item.h"
 #include "pns_line.h"
 #include "pns_router.h"
@@ -335,6 +337,13 @@ std::string ITEM::KindStr() const
 
 ITEM::~ITEM()
 {
+}
+
+
+uint64_t ITEM_SERIAL::next()
+{
+    static std::atomic<uint64_t> s_serial( 0 );
+    return ++s_serial;
 }
 
 

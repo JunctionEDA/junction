@@ -30,7 +30,21 @@
 #include <string>
 #include <unordered_set>
 
+#ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#else
+// The same engine as a native program (the junction_engine target): what the desktop's own
+// build of this code answers, for comparing with the wasm module and timing it.
+#include <chrono>
+#include <iostream>
+#include <bs_thread_pool.hpp>
+#define EMSCRIPTEN_KEEPALIVE
+static double emscripten_get_now()
+{
+    using namespace std::chrono;
+    return duration<double, std::milli>( steady_clock::now().time_since_epoch() ).count();
+}
+#endif
 
 #include <wx/filename.h>
 #include <wx/image.h>
@@ -72,6 +86,8 @@
 #include <project/project_file.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
+#include <ratsnest/ratsnest_data.h>
+#include <router/pns_headless_session.h>
 #include <settings/settings_manager.h>
 #include <widgets/report_severity.h>
 #include <zone.h>
@@ -86,17 +102,27 @@ class ENGINE_PGM : public PGM_BASE
 public:
     void MacOpenFile( const wxString& ) override {}
     void CreateSettingsManager() { m_settings_manager = std::make_unique<SETTINGS_MANAGER>(); }
+#ifdef __EMSCRIPTEN__
     void CreateSingleton() { m_singleton.Init(); }
+#else
+    // KICAD_SINGLETON::Init is not exported from kicommon; the native twin makes the pool itself
+    void CreateSingleton() { m_singleton.m_ThreadPool = new BS::priority_thread_pool( 1 ); }
+#endif
     void CreateLibraryManager() { m_library_manager = std::make_unique<LIBRARY_MANAGER>(); }
 };
 
 BOARD*      g_board = nullptr;
 std::string g_result;
 int         g_threads = 1;
-bool        g_connDirty = false; ///< jx_apply() changed copper since connectivity was built
+bool        g_connDirty = false; ///< the board changed in a way connectivity was not told of
+
+/// The interactive router on g_board (made when first asked for, gone with the board).
+std::unique_ptr<PNS_HEADLESS_SESSION> g_router;
 
 /// Interface version: bumped when a jx_ function changes shape.  The host checks it.
-const int   ENGINE_ABI = 1;
+/// 2: jx_apply keeps connectivity in step (and refuses while a route is in progress),
+///    jx_ratsnest, jx_route.
+const int   ENGINE_ABI = 2;
 
 void trace( const char* aMsg )
 {
@@ -198,6 +224,8 @@ EMSCRIPTEN_KEEPALIVE int jx_load( const char* aPath )
     // The settings manager keeps a project it has already loaded, by path, and every board the
     // host loads sits at the same path: without this the second board ran on the first one's
     // project file (rules, severities, net classes).
+    g_router.reset();
+
     if( g_board )
     {
         g_board->ClearProject();
@@ -251,6 +279,17 @@ EMSCRIPTEN_KEEPALIVE int jx_load( const char* aPath )
 }
 
 
+/// The tool manager kicad-cli gives its headless jobs: no tools, no frame, only the board, so
+/// BOARD_COMMIT can find its model.
+static TOOL_MANAGER* toolManager()
+{
+    static TOOL_MANAGER* mgr = new TOOL_MANAGER();
+
+    mgr->SetEnvironment( g_board, nullptr, nullptr, nullptr, nullptr );
+    return mgr;
+}
+
+
 void syncConnectivity()
 {
     if( g_board && g_connDirty )
@@ -274,6 +313,15 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
  * Apply wire changes to the loaded board: a JSON array of the change objects an op
  * carries ({ kind: ADDED | REMOVED | MODIFIED, id, sexpr?, netName?, ... }), in order.
  * Last writer wins, exactly as on the desktop.  Returns { applied, failed: [ids] }.
+ *
+ * The changes go through PCB_COLLAB::ApplyRemoteOp, the desktop's applier of a remote op, on a
+ * board editor's commit: the push tells connectivity of each item and recalculates the ratsnest,
+ * so neither is rebuilt for an edit.  Teardrops are left to the host, which sends them as
+ * changes like everything else.
+ *
+ * While a route is in progress the board belongs to the router (its world points into it):
+ * the call answers { busy: true } and applies nothing; the host sends the changes again once
+ * the route has ended.
  */
 EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
 {
@@ -281,6 +329,12 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
 
     if( !g_board )
         return g_result.c_str();
+
+    if( g_router && g_router->Active() )
+    {
+        g_result = "{\"applied\":0,\"failed\":[],\"busy\":true}";
+        return g_result.c_str();
+    }
 
     nlohmann::json changes = nlohmann::json::parse( aChangesJson, nullptr, false );
 
@@ -290,48 +344,64 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
     if( !changes.is_array() )
         return g_result.c_str();
 
-    int            applied = 0;
-    nlohmann::json failed = nlohmann::json::array();
+    int                      applied = 0;
+    std::vector<std::string> failedIds;
+    nlohmann::json           itemChanges = nlohmann::json::array();
 
     for( const nlohmann::json& change : changes )
     {
-        bool ok = false;
+        if( PCB_COLLAB::IsDocPropsChange( change ) )
+        {
+            PAGE_INFO   page = g_board->GetPageSettings();
+            TITLE_BLOCK title = g_board->GetTitleBlock();
+
+            if( PCB_COLLAB::ReadDocProps( change["docProps"], page, title ) )
+            {
+                g_board->SetPageSettings( page );
+                g_board->SetTitleBlock( title );
+            }
+
+            applied++;
+        }
+        else
+        {
+            itemChanges.push_back( change );
+        }
+    }
+
+    if( !itemChanges.empty() )
+    {
+        // Connectivity has to be whole before it can be kept in step
+        syncConnectivity();
 
         try
         {
-            if( PCB_COLLAB::IsDocPropsChange( change ) )
-            {
-                PAGE_INFO   page = g_board->GetPageSettings();
-                TITLE_BLOCK title = g_board->GetTitleBlock();
+            BOARD_COMMIT commit( toolManager(), true, false );
 
-                if( PCB_COLLAB::ReadDocProps( change["docProps"], page, title ) )
-                {
-                    g_board->SetPageSettings( page );
-                    g_board->SetTitleBlock( title );
-                }
-
-                ok = true;
-            }
-            else
-            {
-                ok = PCB_COLLAB::ApplyItemChange( g_board, change, nullptr, nullptr );
-            }
+            // The board mirrors the document: a track keeps the net the document gives it, also
+            // where it now touches another net's pad
+            CN_CONNECTIVITY_ALGO::SetNetPropagation( false );
+            PCB_COLLAB::ApplyRemoteOp( g_board, itemChanges, {}, toolManager(), nullptr, {}, wxEmptyString, &commit,
+                                       SKIP_TEARDROPS | SKIP_SET_DIRTY, &failedIds );
+            CN_CONNECTIVITY_ALGO::SetNetPropagation( true );
         }
         catch( ... )
         {
-            ok = false;
+            CN_CONNECTIVITY_ALGO::SetNetPropagation( true );
+            // The push itself failed: nothing is known of connectivity now
+            g_connDirty = true;
+
+            for( const nlohmann::json& change : itemChanges )
+                failedIds.push_back( change.value( "id", "" ) );
         }
 
-        if( ok )
-            applied++;
-        else
-            failed.push_back( change.value( "id", "" ) );
+        applied += (int) itemChanges.size() - (int) failedIds.size();
+
+        if( g_router )
+            g_router->BoardChanged();
     }
 
-    if( applied )
-        g_connDirty = true;
-
-    nlohmann::json out = { { "applied", applied }, { "failed", failed } };
+    nlohmann::json out = { { "applied", std::max( applied, 0 ) }, { "failed", failedIds } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -419,17 +489,6 @@ EMSCRIPTEN_KEEPALIVE const char* jx_counts()
 }
 
 
-/// The tool manager kicad-cli gives its headless jobs: no tools, no frame, only the board, so
-/// BOARD_COMMIT can find its model.
-static TOOL_MANAGER* toolManager()
-{
-    static TOOL_MANAGER* mgr = new TOOL_MANAGER();
-
-    mgr->SetEnvironment( g_board, nullptr, nullptr, nullptr, nullptr );
-    return mgr;
-}
-
-
 /// Refill every zone; returns a JSON summary of the fill, one row per zone and layer.
 ///
 /// The steps are ZONE_FILLER_TOOL::FillAllZones( headless ), which is what kicad-cli's
@@ -477,7 +536,11 @@ EMSCRIPTEN_KEEPALIVE const char* jx_fill( int aTeardrops )
 
     double t1 = emscripten_get_now();
     g_board->BuildConnectivity();
+    g_connDirty = false;
     double t2 = emscripten_get_now();
+
+    if( g_router )
+        g_router->BoardChanged();
 
     char buf[512];
     std::snprintf( buf, sizeof( buf ), "{\"ok\":%s,\"fill_ms\":%.1f,\"connectivity_ms\":%.1f,\"zones\":[",
@@ -643,6 +706,146 @@ EMSCRIPTEN_KEEPALIVE const char* jx_drc( const char* aOutPath, int aAllTrackErro
 }
 
 
+/**
+ * The ratsnest as it stands: { names: { netcode: name }, edges: [ netcode, x1, y1, x2, y2,
+ * visible, ... ] } in internal units, one row of six numbers per missing connection.  It is the
+ * connectivity graph's own (RN_NET), the lines the desktop draws.
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
+{
+    g_result = "{\"names\":{},\"edges\":[]}";
+
+    if( !g_board )
+        return g_result.c_str();
+
+    syncConnectivity();
+
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = g_board->GetConnectivity();
+    nlohmann::json                     names = nlohmann::json::object();
+    nlohmann::json                     edges = nlohmann::json::array();
+
+    for( int net = 1; net < connectivity->GetNetCount(); ++net )
+    {
+        RN_NET* rnNet = connectivity->GetRatsnestForNet( net );
+
+        if( !rnNet )
+            continue;
+
+        bool any = false;
+
+        for( const CN_EDGE& edge : rnNet->GetEdges() )
+        {
+            if( !edge.GetSourceNode() || !edge.GetTargetNode() )
+                continue;
+
+            const VECTOR2I a = edge.GetSourcePos();
+            const VECTOR2I b = edge.GetTargetPos();
+
+            edges.push_back( net );
+            edges.push_back( a.x );
+            edges.push_back( a.y );
+            edges.push_back( b.x );
+            edges.push_back( b.y );
+            edges.push_back( edge.IsVisible() ? 1 : 0 );
+            any = true;
+        }
+
+        if( any )
+        {
+            if( NETINFO_ITEM* info = g_board->FindNet( net ) )
+                names[std::to_string( net )] = std::string( info->GetNetname().ToUTF8() );
+        }
+    }
+
+    nlohmann::json out = { { "names", std::move( names ) },
+                           { "edges", std::move( edges ) },
+                           { "unconnected", connectivity->GetUnconnectedCount( false ) } };
+    g_result = out.dump();
+    return g_result.c_str();
+}
+
+
+/**
+ * KiCad's interactive router (push and shove) on the loaded board, one command per call:
+ * a JSON object { op, x, y, ... } answered with the router's state, what it shows, and, when
+ * a command committed, the wire changes the host's document takes.  The ops and the answer
+ * are PNS_HEADLESS_SESSION's (pcbnew/router/pns_headless_session.cpp): start, move, fix,
+ * finish, cancel, undo, via, layer, posture, sizes, continue, attemptFinish, drag, hover,
+ * path.  Lengths are internal units; layers are names.
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_route( const char* aCommandJson )
+{
+    g_result = "{\"ok\":false,\"error\":\"no board\"}";
+
+    if( !g_board )
+        return g_result.c_str();
+
+    nlohmann::json cmd = nlohmann::json::parse( aCommandJson, nullptr, false );
+
+    if( !cmd.is_object() )
+    {
+        g_result = "{\"ok\":false,\"error\":\"not a command\"}";
+        return g_result.c_str();
+    }
+
+    syncConnectivity();
+
+    if( !g_router )
+        g_router = std::make_unique<PNS_HEADLESS_SESSION>( g_board, toolManager() );
+
+    try
+    {
+        g_result = g_router->Run( cmd ).dump();
+    }
+    catch( const std::exception& e )
+    {
+        // The router's state is unknown: start over from the board
+        g_router.reset();
+        g_connDirty = true;
+
+        nlohmann::json err = { { "ok", false }, { "error", e.what() }, { "state", "idle" }, { "reset", true } };
+        g_result = err.dump();
+    }
+
+    return g_result.c_str();
+}
+
+
+/// The named forms of jx_route's first commands, for hosts that bind functions and not JSON.
+EMSCRIPTEN_KEEPALIVE const char* jx_route_start( int aX, int aY, const char* aOptionsJson )
+{
+    nlohmann::json cmd = nlohmann::json::parse( aOptionsJson ? aOptionsJson : "{}", nullptr, false );
+
+    if( !cmd.is_object() )
+        cmd = nlohmann::json::object();
+
+    cmd["op"] = "start";
+    cmd["x"] = aX;
+    cmd["y"] = aY;
+    return jx_route( cmd.dump().c_str() );
+}
+
+
+EMSCRIPTEN_KEEPALIVE const char* jx_route_move( int aX, int aY )
+{
+    nlohmann::json cmd = { { "op", "move" }, { "x", aX }, { "y", aY } };
+    return jx_route( cmd.dump().c_str() );
+}
+
+
+EMSCRIPTEN_KEEPALIVE const char* jx_route_fix( int aX, int aY, int aFinish )
+{
+    nlohmann::json cmd = { { "op", aFinish ? "finish" : "fix" }, { "x", aX }, { "y", aY } };
+    return jx_route( cmd.dump().c_str() );
+}
+
+
+EMSCRIPTEN_KEEPALIVE const char* jx_route_cancel()
+{
+    return jx_route( "{\"op\":\"cancel\"}" );
+}
+
+
 /// Write the board (with its current fills) back as a .kicad_pcb.
 EMSCRIPTEN_KEEPALIVE int jx_save( const char* aPath )
 {
@@ -664,7 +867,76 @@ EMSCRIPTEN_KEEPALIVE int jx_save( const char* aPath )
 
 } // extern "C"
 
+#ifdef __EMSCRIPTEN__
 int main()
 {
     return 0;
 }
+#else
+/**
+ * The native engine: one JSON command per line on stdin, one line of answer on stdout.
+ *
+ *   { "fn": "load", "path": "board.kicad_pcb" }      1 / 0
+ *   { "fn": "apply", "changes": [ ... ] }            jx_apply's answer
+ *   { "fn": "route", "cmd": { "op": ... } }          jx_route's answer
+ *   { "fn": "ratsnest" } / "counts" / "fill" / "zone_changes" / "version"
+ *   { "fn": "drc", "path": "out.json", "allTrackErrors": false, "units": 0 }
+ *   { "fn": "save", "path": "out.kicad_pcb" }        1 / 0
+ *   { "fn": "item", "id": "<uuid>" }                 { "sexpr": "..." }
+ */
+int main()
+{
+    if( !jx_init( 1 ) )
+        return 1;
+
+    std::string line;
+
+    while( std::getline( std::cin, line ) )
+    {
+        if( line.empty() )
+            continue;
+
+        std::string out;
+
+        try
+        {
+            nlohmann::json cmd = nlohmann::json::parse( line );
+            std::string    fn = cmd.value( "fn", std::string() );
+            std::string    path = cmd.value( "path", std::string() );
+
+            if( fn == "load" )
+                out = std::to_string( jx_load( path.c_str() ) );
+            else if( fn == "apply" )
+                out = jx_apply( cmd.value( "changes", nlohmann::json::array() ).dump().c_str() );
+            else if( fn == "route" )
+                out = jx_route( cmd.value( "cmd", nlohmann::json::object() ).dump().c_str() );
+            else if( fn == "ratsnest" )
+                out = jx_ratsnest();
+            else if( fn == "counts" )
+                out = jx_counts();
+            else if( fn == "version" )
+                out = jx_version();
+            else if( fn == "fill" )
+                out = jx_fill( cmd.value( "teardrops", 1 ) );
+            else if( fn == "zone_changes" )
+                out = jx_zone_changes();
+            else if( fn == "drc" )
+                out = jx_drc( path.c_str(), cmd.value( "allTrackErrors", false ) ? 1 : 0, cmd.value( "units", 0 ) );
+            else if( fn == "save" )
+                out = std::to_string( jx_save( path.c_str() ) );
+            else if( fn == "item" )
+                out = nlohmann::json( { { "sexpr", jx_item( cmd.value( "id", std::string() ).c_str() ) } } ).dump();
+            else
+                out = "{\"error\":\"unknown fn\"}";
+        }
+        catch( const std::exception& e )
+        {
+            out = nlohmann::json( { { "error", e.what() } } ).dump();
+        }
+
+        std::cout << out << std::endl;
+    }
+
+    return 0;
+}
+#endif

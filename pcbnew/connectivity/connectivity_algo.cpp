@@ -505,7 +505,7 @@ CN_CONNECTIVITY_ALGO::SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZo
         clusters = std::move( keep );
     }
 
-    std::sort( clusters.begin(), clusters.end(),
+    std::stable_sort( clusters.begin(), clusters.end(),
                []( const std::shared_ptr<CN_CLUSTER>& a, const std::shared_ptr<CN_CLUSTER>& b )
                {
                    return a->OriginNet() < b->OriginNet();
@@ -682,8 +682,15 @@ void CN_CONNECTIVITY_ALGO::LocalBuild( const std::shared_ptr<CONNECTIVITY_DATA>&
 }
 
 
+bool               CN_CONNECTIVITY_ALGO::s_propagateNets = true;
+std::vector<KIID>* CN_CONNECTIVITY_ALGO::s_propagationLog = nullptr;
+
+
 void CN_CONNECTIVITY_ALGO::propagateConnections( BOARD_COMMIT* aCommit )
 {
+    if( !s_propagateNets )
+        return;
+
     for( const std::shared_ptr<CN_CLUSTER>& cluster : m_connClusters )
     {
         if( cluster->IsConflicting() )
@@ -709,6 +716,9 @@ void CN_CONNECTIVITY_ALGO::propagateConnections( BOARD_COMMIT* aCommit )
 
                     if( aCommit )
                         aCommit->Modify( item->Parent() );
+
+                    if( s_propagationLog )
+                        s_propagationLog->push_back( item->Parent()->m_Uuid );
 
                     item->Parent()->SetNetCode( cluster->OriginNet() );
                     n_changed++;

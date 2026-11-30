@@ -612,7 +612,7 @@ bool SHAPE_LINE_CHAIN::ClosestSegmentsFast( const SHAPE_LINE_CHAIN& aOther, VECT
         }
     }
 
-    std::sort( pairsToTest.begin(), pairsToTest.end(),
+    std::stable_sort( pairsToTest.begin(), pairsToTest.end(),
                []( const DIST_PAIR& a, const DIST_PAIR& b )
                {
                    return a.dist < b.dist;
@@ -1837,7 +1837,7 @@ int SHAPE_LINE_CHAIN::Intersect( const SHAPE_LINE_CHAIN& aChain, std::vector<INT
                        std::min( s.A.y, s.B.y ), std::max( s.A.y, s.B.y ), i };
     }
 
-    std::sort( sorted.begin(), sorted.end(),
+    std::stable_sort( sorted.begin(), sorted.end(),
                []( const SEG_EXTENT& a, const SEG_EXTENT& b )
                {
                    return a.minX < b.minX;
@@ -2579,13 +2579,13 @@ bool SHAPE_LINE_CHAIN::CompareGeometry( const SHAPE_LINE_CHAIN& aOther, bool aCy
                 };
 
         // sort by angle around centroid so that cyclic vertex order doesn't matter
-        std::sort( aVerts.begin(), aVerts.end(),
+        std::stable_sort( aVerts.begin(), aVerts.end(),
                    [&]( const VECTOR2I& p1, const VECTOR2I& p2 )
                    {
                        return angleCmp( aC, p1, p2 );
                    } );
 
-        std::sort( bVerts.begin(), bVerts.end(),
+        std::stable_sort( bVerts.begin(), bVerts.end(),
                    [&]( const VECTOR2I& p1, const VECTOR2I& p2 )
                    {
                        return angleCmp( bC, p1, p2 );

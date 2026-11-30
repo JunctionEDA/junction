@@ -24,7 +24,7 @@ import { assertionMarkers, disallowMarkers, ruleItems, sizeMarkers, trackAngleMa
 import type { DruRule } from "./dru";
 import { missingTuningProfileMarkers, netTuningProfileName, tuningProfileRules } from "./length-delay";
 import { moreDrcMarkers } from "./drc-more";
-import { matchDpSuffix } from "./diffpair";
+import { matchDpSuffix, setExplicitDiffPairs } from "./diffpair";
 import { silkMaskMarkers } from "./drc-silk";
 import { isolatedCopperMarkers, starvedThermalMarkers } from "./drc-zones";
 import { unflashedLayers } from "./drc-flash";
@@ -66,6 +66,7 @@ export function designSettings(src: string | DesignSource | DesignSettings | nul
   const tp = (src as { tuning_profiles?: { tuning_profiles_impedance_geometric?: unknown } }).tuning_profiles; if (tp && Array.isArray(tp.tuning_profiles_impedance_geometric)) s.tuningProfiles = tp.tuning_profiles_impedance_geometric;   // TUNING_PROFILES (length-delay.ts reads them)
   const dflt = src.board && src.board.design_settings && src.board.design_settings.defaults; if (dflt) layerDefaults(dflt);   // Board Setup > Text & Graphics > Defaults: what a new item gets
   const ns = src.net_settings;
+  setExplicitDiffPairs(ns && (ns as { diff_pairs?: unknown }).diff_pairs);   // NET_SETTINGS "diff_pairs": pairs defined by name
   if (ns && ns.net_chain_classes && typeof ns.net_chain_classes === "object") { const m: Record<string, string> = {}; for (const [k, v] of Object.entries(ns.net_chain_classes as Record<string, unknown>)) if (typeof v === "string" && v) m[k] = v; s.netChainClasses = m; }
   if (ns && isList(ns.classes)) {
     // a class that leaves a value out takes the Default class's (NETCLASS composite: fields unset in every assigned class come from Default)

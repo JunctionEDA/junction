@@ -1,4 +1,5 @@
 // pcb-tools/edit-commands.ts — edit commands on the selection: layer steps, rotate, flip, delete, track width and via size cycling.
+import { engineRoute, engineRouteOp } from "./engine-route";
 import type { BoardDoc, PcbChange, PcbCtx, Pt } from "./types";
 import { requestSelection, runAction, unlockedIds } from "./actions";
 import { appGlobal, editorState, netNameOf, sizesOf } from "./app-state";
@@ -72,7 +73,8 @@ export function sizeSelection(ctx: PcbCtx) {
 export function cycleWidth(ctx: PcbCtx, dir: number) {
   const R = sizesOf(ctx), fwd = dir !== -1;
   if (S.route) {
-    R.stepTrackWidth(fwd, true); S.route.width = R.routeWidth(netNameOf(ctx, S.route.net), S.route.connected);
+    R.stepTrackWidth(fwd, true); if (engineRoute(S.route)) { engineRouteOp(ctx, "sizes"); refreshChip(ctx); return; }
+    S.route.width = R.routeWidth(netNameOf(ctx, S.route.net), S.route.connected);
     refreshChip(ctx); ctx.requestRender(); return;
   }
   const sel = sizeSelection(ctx);

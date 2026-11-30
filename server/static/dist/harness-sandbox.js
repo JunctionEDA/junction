@@ -2473,10 +2473,11 @@ class Board(_Doc):
             self.project.note("board: bypass capacitors placed " + ", ".join(f"{k} {len(v)}" for k, v in out.items()))
         return out
 
-    def nets(self, filter: str | None = None) -> dict:
-        """name -> {"pads": [...], "unrouted": n, "length_mm": x, "vias": n}"""
-        r = self._call("list_nets", limit=1000000, **({"filter": filter} if filter else {}))
-        return {n["name"]: {"pads": n["pads"], "unrouted": n["unrouted_connections"], "length_mm": n["routed_length_mm"], "vias": n.get("vias", 0)} for n in r.get("nets", [])}
+    def nets(self, filter: str | None = None, engine: str | None = None) -> dict:
+        """name -> {"pads": [...], "unrouted": n, "length_mm": x, "vias": n}.  engine="kicad" counts the unrouted
+        connections with KiCad's own ratsnest and adds "ratsnest": [[x1, y1, x2, y2], ...] to a net that has some."""
+        r = self._call("list_nets", limit=1000000, **({"filter": filter} if filter else {}), **({"engine": engine} if engine else {}))
+        return {n["name"]: {"pads": n["pads"], "unrouted": n["unrouted_connections"], "length_mm": n["routed_length_mm"], "vias": n.get("vias", 0), **({"ratsnest": n["ratsnest"]} if n.get("ratsnest") else {})} for n in r.get("nets", [])}
 
     def unrouted(self) -> dict:
         """Nets that still have missing connections: name -> how many."""
@@ -3002,6 +3003,53 @@ class Board(_Doc):
         if width:
             e["width"] = width
         self._edit(e)
+
+    def diff_pairs(self, pairs: list) -> None:
+        """Name the differential pairs whose nets do not end in _P / _N or + / -: pairs is [(p, n)] or [(name, p, n)] or
+        [{"name", "p", "n"}] with full net names.  The list replaces the project's; [] removes them all.  The router,
+        the length tuner and the rules then treat each as a differential pair."""
+        rows = []
+        for d in pairs:
+            if isinstance(d, dict):
+                rows.append({k: d[k] for k in ("name", "p", "n") if d.get(k)})
+            elif len(d) == 3:
+                rows.append({"name": d[0], "p": d[1], "n": d[2]})
+            else:
+                rows.append({"p": d[0], "n": d[1]})
+        self._edit({"op": "set_diff_pairs", "pairs": rows})
+        self.flush()
+
+    def push_route(self, points, layer: str | None = None, layers: list | None = None, mode: str = "walkaround", width: float | None = None, diff_pair: bool = False) -> dict:
+        """A track laid by KiCad's own interactive router (the desktop's push and shove router, on the KiCad engine)
+        from the first point to the last through the ones between; a point may be a pad written "REF.pad".  The net is
+        the one found at the start.  mode: "walkaround" goes round what is in the way, "shove" pushes other tracks aside,
+        "highlight" goes straight and marks collisions.  layer is the layer to start on; layers gives, per point, the layer
+        the track leaves that point on (a change places a via there).  width overrides the net class; diff_pair routes the
+        pair.  Returns {"tracks", "vias", "pushed", "nets", "finished"}; finished False means the router stopped short."""
+        pts = []
+        for p in points:
+            if isinstance(p, str):
+                q = self.pad(p)
+                pts.append([q["x"], q["y"]])
+            else:
+                pts.append([_r(p[0]), _r(p[1])])
+        e: dict = {"op": "route", "points": pts, "router_mode": mode}
+        if layer:
+            e["layer"] = layer
+        if layers:
+            e["layers"] = list(layers)
+        if width:
+            e["width"] = width
+        if diff_pair:
+            e["diff_pair"] = True
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        self._geom = None
+        d = next((x["route"] for x in res.get("details") or [] if "route" in x), {})
+        out = {"tracks": d.get("tracks", 0), "vias": d.get("vias", 0), "pushed": d.get("pushed", 0) or 0, "nets": d.get("nets") or [], "finished": bool(d.get("finished"))}
+        self.project.note(f"board: KiCad router laid {out['tracks']} segments, {out['vias']} vias" + ("" if out["finished"] else " (stopped short)"))
+        return out
 
     def via(self, net: str, at, size: float | None = None, drill: float | None = None) -> None:
         """A via of \`net\` at (x, y); size and drill default to the net class (a smaller one fits a tight spot when the rules

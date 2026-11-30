@@ -49,9 +49,44 @@ enum class NET_CHAIN_SOURCE
  * NET_SETTINGS stores various net-related settings in a project context.  These settings are
  * accessible and editable from both the schematic and PCB editors.
  */
+/**
+ * A differential pair named in the design instead of by its net names: two nets that are a
+ * pair whatever they are called (the schematic's Differential Pairs list).  The router, the
+ * length tuner and the rules treat them exactly as a pair found by the _P / _N or + / - suffix.
+ */
+struct KICOMMON_API EXPLICIT_DIFF_PAIR
+{
+    wxString name;      ///< the pair's base name (what inDiffPair('…') matches)
+    wxString positive;  ///< the full name of the positive net
+    wxString negative;  ///< the full name of the negative net
+
+    bool operator==( const EXPLICIT_DIFF_PAIR& aOther ) const
+    {
+        return name == aOther.name && positive == aOther.positive && negative == aOther.negative;
+    }
+};
+
+
 class KICOMMON_API NET_SETTINGS : public NESTED_SETTINGS
 {
 public:
+    /// The differential pairs defined by name ("diff_pairs" in the project file).
+    const std::vector<EXPLICIT_DIFF_PAIR>& GetExplicitDiffPairs() const { return m_explicitDiffPairs; }
+    void SetExplicitDiffPairs( const std::vector<EXPLICIT_DIFF_PAIR>& aPairs ) { m_explicitDiffPairs = aPairs; }
+
+    /**
+     * Whether @p aNetName is one net of a differential pair: a pair defined by name first, then
+     * the suffix rule (_P / _N, + / -, P / N, each with optional trailing digits).
+     *
+     * @return 1 when it is the positive net, -1 the negative, 0 when it is not in a pair.
+     * @param aComplementNet the other net's name.
+     * @param aBaseDpName the pair's base name.
+     */
+    int MatchDiffPair( const wxString& aNetName, wxString& aComplementNet, wxString& aBaseDpName ) const;
+
+    /// The suffix rule alone (what DRC_ENGINE::MatchDpSuffix and BOARD::MatchDpSuffix hold).
+    static int MatchDiffPairSuffix( const wxString& aNetName, wxString& aComplementNet, wxString& aBaseDpName );
+
     NET_SETTINGS( JSON_SETTINGS* aParent, const std::string& aPath );
 
     virtual ~NET_SETTINGS();
@@ -412,6 +447,8 @@ private:
      * Serialised under "net_chain_classes" in the net_settings JSON.
      */
     std::map<wxString, wxString> m_netChainClasses;
+
+    std::vector<EXPLICIT_DIFF_PAIR> m_explicitDiffPairs;
 
     /**
      * Map of net-chain name -> netclass name applied to every net in the chain.  This is the

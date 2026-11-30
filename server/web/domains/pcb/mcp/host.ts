@@ -27,7 +27,7 @@ import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { textFaces } from "../fonts-used";
-import { nodeEngineAvailable, nodeEngineDrc } from "../engine/node";
+import { nodeEngineAvailable, nodeEngineDrc, nodeEngineRatsnest, nodeEngineRoute } from "../engine/node";
 import { checkLayout } from "../ai/layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
@@ -290,6 +290,9 @@ function editorFor(req: Request, p: Project, sess: DocSession | null, pro: strin
   const nothing = () => undefined;
   return { kdoc: sess ? sess.kdoc : null, IU: sess ? sess.IU : 1e6, proSettings: pro, druText: dru, viewOnly, selection: new Set<string>(), selected: null, zoom: 1,
     engineDrc: sess && sess.entry.docType === "kicad_pcb" ? (o: { refill?: boolean; allTrackErrors?: boolean }) => engineDrcOf(sess, pro, dru, o || {}) : undefined,
+    // KiCad's interactive router and ratsnest on the wasm engine in this process, on the live board as it stands
+    engineRoutePlan: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (commands: Record<string, unknown>[]) => nodeEngineRoute({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, commands) : undefined,
+    engineRatsnest: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? () => nodeEngineRatsnest({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }) : undefined,
     api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
 }
 

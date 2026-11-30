@@ -14,7 +14,7 @@ export interface NodeEngineInput {
 }
 export interface NodeEngineResult { report: any; version: { abi: number; kicad: string }; loadMs: number; fillMs: number; drcMs: number }
 
-const ABI = 1, IDLE_MS = 120000;
+const ABI = 2, IDLE_MS = 120000;
 let held: Promise<any> | null = null, timer: any = 0;
 
 function engineDir(): string | null {
@@ -66,4 +66,32 @@ export async function nodeEngineDrc(input: NodeEngineInput): Promise<NodeEngineR
   M.ccall("jx_drc", "string", ["string", "number", "number"], ["/work/drc.json", input.allTrackErrors ? 1 : 0, 0]);
   const report = JSON.parse(M.FS.readFile("/work/drc.json", { encoding: "utf8" }));
   return { report, version: M.jxVersion, loadMs, fillMs, drcMs: now() - t };
+}
+
+/** What a routing call hands back: each command's answer, every change the router committed, and the ratsnest left. */
+export interface NodeEngineRouteResult { answers: any[]; changes: any[]; ratsnest: { names: Record<string, string>; edges: number[]; unconnected: number }; version: { abi: number; kicad: string } }
+/**
+ * KiCad's interactive router on a board given as text: the commands of pcbnew/router/pns_headless_session.cpp in
+ * order ({ op: "path", points: [[x, y, layer?] …] } routes through points; start / move / fix / via / layer / drag
+ * drive it step by step; lengths in nm).  A route still open after the last command is cancelled.  The changes
+ * are the collaboration protocol's wire changes, for the caller to apply to its document.  Null when there is no
+ * engine here.
+ */
+export async function nodeEngineRoute(input: { pcb: string; pro: string | null; dru: string | null }, commands: Record<string, unknown>[]): Promise<NodeEngineRouteResult | null> {
+  if (!nodeEngineAvailable()) return null;
+  const M = await open();
+  const put = (name: string, text: string | null): void => { const p = "/work/" + name; if (text === null) { if (M.FS.analyzePath(p).exists) M.FS.unlink(p); } else M.FS.writeFile(p, text); };
+  put("board.kicad_pcb", input.pcb); put("board.kicad_pro", input.pro); put("board.kicad_dru", input.dru);
+  if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");
+  const answers: any[] = [], changes: any[] = [];
+  const run = (cmd: Record<string, unknown>): any => { const a = JSON.parse(M.ccall("jx_route", "string", ["string"], [JSON.stringify(cmd)])); if (a && Array.isArray(a.changes)) changes.push(...a.changes); return a; };
+  let last: any = null;
+  for (const cmd of commands) { last = run(cmd); const brief = Object.assign({}, last); delete brief.preview; delete brief.changes; answers.push(brief); }
+  if (last && last.state && last.state !== "idle") run({ op: "cancel" });
+  const ratsnest = JSON.parse(M.ccall("jx_ratsnest", "string", [], []));
+  return { answers, changes, ratsnest, version: M.jxVersion };
+}
+/** KiCad's ratsnest of a board given as text (RN_NET edges in nm, by net code), or null. */
+export async function nodeEngineRatsnest(input: { pcb: string; pro: string | null; dru: string | null }): Promise<NodeEngineRouteResult["ratsnest"] | null> {
+  const r = await nodeEngineRoute(input, []); return r ? r.ratsnest : null;
 }

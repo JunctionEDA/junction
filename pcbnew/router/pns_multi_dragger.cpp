@@ -712,7 +712,7 @@ bool MULTI_DRAGGER::multidragWalkaround( std::vector<MDRAG_LINE>& aCompletedLine
         return a.dragDist < b.dragDist;
     };
 
-    std::sort( aCompletedLines.begin(), aCompletedLines.end(), compareDragStartDist );
+    std::stable_sort( aCompletedLines.begin(), aCompletedLines.end(), compareDragStartDist );
 
 
     NODE* preWalkNode = m_world->Branch();
@@ -871,7 +871,7 @@ bool MULTI_DRAGGER::multidragShove( std::vector<MDRAG_LINE>& aCompletedLines )
         return a.dragDist < b.dragDist;
     };
 
-    std::sort( aCompletedLines.begin(), aCompletedLines.end(), compareDragStartDist );
+    std::stable_sort( aCompletedLines.begin(), aCompletedLines.end(), compareDragStartDist );
 
     auto iface = Router()->GetInterface();
 

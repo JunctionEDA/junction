@@ -523,8 +523,8 @@ static inline bool Collide( const SHAPE_LINE_CHAIN_BASE& aA, const SHAPE_LINE_CH
                 return a.A.x < b.A.x || ( a.A.x == b.A.x && a.A.y < b.A.y );
             };
 
-            std::sort( a_segs.begin(), a_segs.end(), seg_sort );
-            std::sort( b_segs.begin(), b_segs.end(), seg_sort );
+            std::stable_sort( a_segs.begin(), a_segs.end(), seg_sort );
+            std::stable_sort( b_segs.begin(), b_segs.end(), seg_sort );
 
             const bool use_index = aClearance >= 0 && a_segs.size() >= 32 && b_segs.size() >= 64
                                    && pair_count >= 4096 && !dense_candidates( a_segs, b_segs );
@@ -575,7 +575,7 @@ static inline bool Collide( const SHAPE_LINE_CHAIN_BASE& aA, const SHAPE_LINE_CH
 
                     // Candidate IDs restore the legacy order that determines tied witness locations
                     if( !scan_direct )
-                        std::sort( candidates.begin(), candidates.end() );
+                        std::stable_sort( candidates.begin(), candidates.end() );
 
                     const size_t candidate_count = scan_direct ? index.size() : candidates.size();
 

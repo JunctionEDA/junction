@@ -458,7 +458,7 @@ void DRC_ENGINE::loadImplicitRules()
     //
     // The item-specific netclass rules are all unary, so there's no 'A' vs 'B' issue.
 
-    std::sort( netclassClearanceRules.begin(), netclassClearanceRules.end(),
+    std::stable_sort( netclassClearanceRules.begin(), netclassClearanceRules.end(),
                []( const std::shared_ptr<DRC_RULE>& lhs, const std::shared_ptr<DRC_RULE>& rhs )
                {
                    return lhs->m_Constraints[0].m_Value.Min() < rhs->m_Constraints[0].m_Value.Min();
@@ -2603,7 +2603,11 @@ bool DRC_ENGINE::IsNetADiffPair( BOARD* aBoard, const NETINFO_ITEM* aNet, int& a
     const wxString& refName = aNet->GetNetname();
     wxString        dummy, coupledNetName;
 
-    if( int polarity = MatchDpSuffix( refName, coupledNetName, dummy ) )
+    // Pairs defined by name in the design first, then the suffix rule (NET_SETTINGS::MatchDiffPair)
+    const std::shared_ptr<NET_SETTINGS>& netSettings = aBoard->GetDesignSettings().m_NetSettings;
+
+    if( int polarity = netSettings ? netSettings->MatchDiffPair( refName, coupledNetName, dummy )
+                                   : MatchDpSuffix( refName, coupledNetName, dummy ) )
     {
         NETINFO_ITEM* net = aBoard->FindNet( coupledNetName );
 

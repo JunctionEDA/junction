@@ -48,7 +48,7 @@ class INDEX
 public:
     typedef std::list<ITEM*>            NET_ITEMS_LIST;
     typedef SHAPE_INDEX<ITEM*>          ITEM_SHAPE_INDEX;
-    typedef std::unordered_set<ITEM*>   ITEM_SET;
+    typedef ORDERED_ITEM_SET<ITEM>      ITEM_SET;
 
     INDEX() : m_deferred( false ) {};
 

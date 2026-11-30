@@ -1413,8 +1413,15 @@ static void isCoupledDiffPairFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                 wxString coupledNet;
                 wxString dummy;
 
-                if( !DRC_ENGINE::MatchDpSuffix( netinfo->GetNetname(), coupledNet, dummy ) )
+                const BOARD* dpBoard = a->GetBoard();
+                const std::shared_ptr<NET_SETTINGS>& dpSettings =
+                        dpBoard ? dpBoard->GetDesignSettings().m_NetSettings : nullptr;
+
+                if( !( dpSettings ? dpSettings->MatchDiffPair( netinfo->GetNetname(), coupledNet, dummy )
+                                  : DRC_ENGINE::MatchDpSuffix( netinfo->GetNetname(), coupledNet, dummy ) ) )
+                {
                     return 0.0;
+                }
 
                 if( context->GetConstraint() == DRC_CONSTRAINT_T::DIFF_PAIR_GAP_CONSTRAINT
                         || context->GetConstraint() == DRC_CONSTRAINT_T::LENGTH_CONSTRAINT
@@ -1475,7 +1482,10 @@ static void inDiffPairFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                     wxString refName = netinfo->GetNetname();
                     wxString arg = argv->AsString();
                     wxString baseName, coupledNet;
-                    int      polarity = DRC_ENGINE::MatchDpSuffix( refName, coupledNet, baseName );
+                    const std::shared_ptr<NET_SETTINGS>& dpSettings =
+                            item->GetBoard() ? item->GetBoard()->GetDesignSettings().m_NetSettings : nullptr;
+                    int      polarity = dpSettings ? dpSettings->MatchDiffPair( refName, coupledNet, baseName )
+                                                   : DRC_ENGINE::MatchDpSuffix( refName, coupledNet, baseName );
 
                     if( polarity != 0 && item->GetBoard()->FindNet( coupledNet ) )
                     {

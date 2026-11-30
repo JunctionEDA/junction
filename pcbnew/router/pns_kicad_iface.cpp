@@ -3011,9 +3011,23 @@ void PNS_KICAD_IFACE::AddItem( PNS::ITEM* aItem )
 }
 
 
+EDA_GROUP* PNS_KICAD_IFACE::enteredGroup() const
+{
+    PCB_SELECTION_TOOL* selTool = m_tool ? m_tool->GetManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+
+    return selTool ? selTool->GetEnteredGroup() : nullptr;
+}
+
+
+void PNS_KICAD_IFACE::pushCommit()
+{
+    m_commit->Push( _( "Routing" ), m_commitFlags | SKIP_ENTERED_GROUP );
+    m_commit = std::make_unique<BOARD_COMMIT>( m_tool );
+}
+
+
 void PNS_KICAD_IFACE::Commit()
 {
-    PCB_SELECTION_TOOL*  selTool = m_tool->GetManager()->GetTool<PCB_SELECTION_TOOL>();
     std::set<FOOTPRINT*> processedFootprints;
 
     EraseView();
@@ -3049,7 +3063,7 @@ void PNS_KICAD_IFACE::Commit()
         EDA_GROUP* group = nullptr;
 
         if( src == ENTERED_GROUP_MAGIC_NUMBER )
-            group = selTool ? selTool->GetEnteredGroup() : nullptr;
+            group = enteredGroup();
         else if( auto it = m_itemGroups.find( src ); it != m_itemGroups.end() )
             group = it->second;
 
@@ -3066,8 +3080,7 @@ void PNS_KICAD_IFACE::Commit()
     m_removedItems.clear();
     m_replacementMap.clear();
 
-    m_commit->Push( _( "Routing" ), m_commitFlags | SKIP_ENTERED_GROUP );
-    m_commit = std::make_unique<BOARD_COMMIT>( m_tool );
+    pushCommit();
 }
 
 
@@ -3258,7 +3271,7 @@ long long PNS_KICAD_IFACE_BASE::GetNetBoardLength( PNS::NET_HANDLE aNet ) const
 
 
 void PNS_KICAD_IFACE_BASE::RemoveBoardConnected( const std::vector<const PNS::ITEM*>& aJoined,
-                                                 std::set<PNS::ITEM*>& aItems ) const
+                                                 PNS::ITEMS_IN_ORDER& aItems ) const
 {
     if( !m_board )
         return;

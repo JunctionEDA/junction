@@ -144,7 +144,7 @@ enum DRAG_MODE
      * Remove from @a aItems every item the board already joins to one of @a aJoined through
      * objects the router does not model, such as zones.
      */
-    virtual void RemoveBoardConnected( const std::vector<const ITEM*>& aJoined, std::set<ITEM*>& aItems ) const {}
+    virtual void RemoveBoardConnected( const std::vector<const ITEM*>& aJoined, ITEMS_IN_ORDER& aItems ) const {}
 
     /** Copper zones are absent from NODE joints, so tail pruning must keep items that touch one. */
     virtual bool TouchesCopperZone( const ITEM* aItem ) const { return true; }

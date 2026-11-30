@@ -300,5 +300,20 @@ test("getStartLayer: B.Cu active, a pair started on F.Cu pads routes on F.Cu (th
   assert.ok(!log.toasts.includes(P.DP_MSG_START_FINAL));
 });
 
+test("NET_SETTINGS::MatchDiffPair: a pair defined by name (net_settings.diff_pairs) comes before the suffix rule", () => {
+  const pro = { net_settings: { classes: [{ name: "Default" }], diff_pairs: [{ name: "USB", p: "/USB_DP", n: "/USB_DM" }, { p: "CLK_P", n: "REFCLK" }, { p: "bad", n: "bad" }] } };
+  P.designSettings(JSON.stringify(pro));
+  try {
+    assert.deepEqual(P.matchDpSuffix("/USB_DP"), { rv: 1, complement: "/USB_DM", base: "USB" });
+    assert.deepEqual(P.matchDpSuffix("/USB_DM"), { rv: -1, complement: "/USB_DP", base: "USB" });
+    assert.deepEqual(P.matchDpSuffix("CLK_P"), { rv: 1, complement: "REFCLK", base: "CLK_P" }, "a listed net pairs with the net named, not its suffix partner");
+    assert.equal(P.matchDpSuffix("bad").rv, 0, "a pair of one net is dropped");
+    assert.deepEqual([P.matchDpSuffix("D_N").rv, P.matchDpSuffix("D_N").complement], [-1, "D_P"], "unlisted nets keep the suffix rule");
+    assert.deepEqual(P.explicitDiffPairs(), [{ name: "USB", p: "/USB_DP", n: "/USB_DM" }, { name: "CLK_P", p: "CLK_P", n: "REFCLK" }]);
+  } finally { P.designSettings(JSON.stringify({ net_settings: { classes: [{ name: "Default" }] } })); }
+  assert.equal(P.matchDpSuffix("/USB_DP").complement, "/USB_DN", "a project without the list is back to the suffix rule");
+  assert.equal(P.matchDpSuffix("REFCLK").rv, 0);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

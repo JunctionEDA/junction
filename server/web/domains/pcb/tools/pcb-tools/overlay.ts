@@ -1,4 +1,5 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
+import { drawEngineRoute, engineRouteGuard } from "./engine-route";
 import { drawSmartGuides, type SmartGuideResult } from "../smart-guides";
 import { sizeUnits } from "./edit-commands";
 import { smartDragGuides } from "./smart-move";
@@ -429,6 +430,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   // route in progress (ROUTER::movePlacing): what is fixed on the route's branch, what the shove pushed, the head since
   // the last click (and the via it carries) over its clearance halo, the collisions it marks, then the leading ratsnest line
   if (S.route) drawRoute(c, ctx, px);
+  engineRouteGuard(ctx); drawEngineRoute(c, ctx, px);   // KiCad's router on the wasm engine: its own preview
   if (isTuneTool(S.modTool)) drawTune(c, ctx, px);
   // drawing preview
   if (S.draw) {

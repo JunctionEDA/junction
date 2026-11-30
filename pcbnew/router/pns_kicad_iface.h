@@ -108,7 +108,7 @@ public:
                              long long& aExtraLength, long long& aExtraDelay ) const override;
     long long GetNetBoardLength( PNS::NET_HANDLE aNet ) const override;
     void RemoveBoardConnected( const std::vector<const PNS::ITEM*>& aJoined,
-                               std::set<PNS::ITEM*>& aItems ) const override;
+                               PNS::ITEMS_IN_ORDER& aItems ) const override;
     bool TouchesCopperZone( const PNS::ITEM* aItem ) const override;
 
     void SetStartLayerFromPCBNew( PCB_LAYER_ID aLayer );
@@ -189,6 +189,13 @@ public:
 protected:
     BOARD_CONNECTED_ITEM* createBoardItem( PNS::ITEM* aItem );
     void                  modifyBoardItem( PNS::ITEM* aItem, BOARD_COMMIT& aCommit );
+
+    /// The group new items join (the one entered in the selection tool); none without a tool.
+    virtual EDA_GROUP* enteredGroup() const;
+
+    /// Push the staged routing commit to the board and open the next one.  A host without a
+    /// frame (the headless engine) overrides this to push through its own commit.
+    virtual void pushCommit();
 
     void clearPreviewItems();
 

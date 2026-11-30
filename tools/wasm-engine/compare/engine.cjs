@@ -22,6 +22,9 @@ exports.open = async () => {
     item: (id) => str("jx_item", ["string"], [id]),
     conn: (id) => str("jx_conn", ["string"], [id]),
     counts: () => JSON.parse(str("jx_counts")),
+    /** One command of the interactive router (pcbnew/router/pns_headless_session.cpp). */
+    route: (cmd) => JSON.parse(str("jx_route", ["string"], [JSON.stringify(cmd)])),
+    ratsnest: () => JSON.parse(str("jx_ratsnest")),
     /** teardrops: rebuild them first, as kicad-cli --refill-zones does (the web editor rebuilds its own) */
     fill: (teardrops = true) => JSON.parse(str("jx_fill", ["number"], [teardrops ? 1 : 0])),
     zoneChanges: () => JSON.parse(str("jx_zone_changes")),

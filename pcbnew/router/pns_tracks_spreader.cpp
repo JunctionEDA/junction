@@ -572,7 +572,7 @@ bool TRACKS_SPREADER::prepareSpreadableLines()
 
 void TRACKS_SPREADER::determineWalkOrder()
 {
-    std::sort(
+    std::stable_sort(
             m_lines.begin(), m_lines.end(),
             [this]( const SPREADABLE_LINE& aA, const SPREADABLE_LINE& aB )
             {

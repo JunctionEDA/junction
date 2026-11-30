@@ -364,6 +364,41 @@ export async function buildProposal(input: { title?: string; rationale?: string;
   return build(input);
 }
 
+/** What KiCad's router answered for a `route` edit. */
+interface KicadRoutePlan { changes: any[]; nets: string[]; mode: string; width?: number; finished: boolean; note?: string; error?: string }
+const ROUTER_MODES: Record<string, number> = { highlight: 0, shove: 1, walkaround: 2 };   // PNS::PNS_MODE: RM_MarkObstacles, RM_Shove, RM_Walkaround
+/**
+ * A `route` edit run on KiCad's interactive router: {points: [[x, y] …], layer?, layers?, router_mode?, width?, diff_pair?}.
+ * The MCP host runs the engine on the board's text (engine/node.ts); the page runs its own engine when it is
+ * switched on and puts its board back afterwards (engine/bridge.ts engineRoutePlan).  Undefined when neither has one.
+ */
+async function planKicadRoute(doc: any, e: Edit): Promise<KicadRoutePlan | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const run: ((commands: Record<string, unknown>[]) => Promise<{ answers: any[]; changes: any[] } | null>) | null =
+    typeof ed.engineRoutePlan === "function" ? ed.engineRoutePlan : ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() && typeof ed.engine.routePlan === "function" ? ed.engine.routePlan : null;
+  if (!run) return undefined;
+  const pts: any[] = Array.isArray(e.points) ? e.points : [];
+  if (pts.length < 2 || pts.some((p) => !Array.isArray(p) || !isFinite(Number(p[0])) || !isFinite(Number(p[1])))) return { changes: [], nets: [], mode: "", finished: false, error: "route: points is [[x, y], [x, y], …] in mm, two or more: the start (on a pad, via or track of the net), the corners to pass, the end" };
+  const mode = typeof e.router_mode === "string" ? e.router_mode : "walkaround";
+  if (!(mode in ROUTER_MODES)) return { changes: [], nets: [], mode, finished: false, error: "route: router_mode is walkaround, shove or highlight" };
+  const copper: string[] = (doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]);
+  const layers: (string | null)[] = Array.isArray(e.layers) ? e.layers.map((l: any) => (typeof l === "string" ? l : null)) : [];
+  const first = typeof e.layer === "string" ? e.layer : layers[0] || copper[0];
+  for (const l of [first, ...layers]) if (l && !copper.includes(l)) return { changes: [], nets: [], mode, finished: false, error: `route: ${l} is not a copper layer of this board (${copper.join(", ")})` };
+  const nm = (v: unknown) => Math.round(Number(v) * 1e6);
+  // a point whose layer differs from the one before carries the layer the track goes on to: a via there
+  let cur = first; const points = pts.map((p, i) => { const next = i > 0 && i < pts.length - 1 && layers[i] && layers[i] !== cur ? layers[i] : null; if (next) cur = next; return next ? [nm(p[0]), nm(p[1]), next] : [nm(p[0]), nm(p[1])]; });
+  const editor: Record<string, unknown> = { activeLayer: first, layerPair: [copper[0], copper[copper.length - 1]], visibleLayers: copper, grid: { size: [1000, 1000], origin: [0, 0], snap: false }, magneticPads: true, magneticTracks: true };
+  if (typeof e.width === "number" && e.width > 0) { editor.useCustomTrackVia = true; editor.customTrackWidth = nm(e.width); editor.useConnectedWidth = false; }
+  const cmd = { op: "path", mode: e.diff_pair === true ? "diffpair" : "single", points, noGrid: true, settings: { mode: ROUTER_MODES[mode], free_angle_mode: false }, editor };
+  const r = await run([cmd]); if (!r) return undefined;
+  const a = r.answers[r.answers.length - 1] || {};
+  if (!r.changes.length && a.error) return { changes: [], nets: [], mode, finished: false, error: `KiCad's router: ${a.error}` };
+  // the nets come from the tracks laid; the change's own net name is what the engine wrote
+  const nets = Array.from(new Set(r.changes.map((c: any) => c.netName).filter(Boolean))) as string[];
+  return { changes: r.changes, nets, mode, finished: !!a.finished, note: a.error, width: typeof e.width === "number" ? e.width : undefined };
+}
+
 /** What an edit needs from a library or a vendor is fetched first, so that building stays one synchronous pass over the document. */
 async function fetchSources(edits: Edit[] | undefined): Promise<void> {
   const doc = ED()?.kdoc; if (!doc || !Array.isArray(edits)) return;
@@ -379,6 +414,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "assign_models" && doc.type === "pcb") e.__models = await partModels(doc);
       else if (e.op === "migrate_wrl_models" && doc.type === "pcb") e.__wrl = await (await import("../editor/pcbdialogs/migrate-3d-models")).planWrlEdit(doc, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
+      else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
@@ -643,6 +679,23 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
               : "New footprints without a position in placements are parked in rows beside the board; place them next (move edits, or give placements with this edit)." } });
           break;
         }
+        case "route": {
+          // KiCad's own interactive router (the desktop's PNS, on the wasm engine): the track it lays through the points
+          pcbOnly(e.op); const plan = e.__kroute as KicadRoutePlan | undefined; if (!plan) throw new ToolError("KiCad's router is not available here: this server was built without the engine, or it is switched off in this editor (Preferences > PCB Editor > KiCad Engine)");
+          if (plan.error) throw new ToolError(plan.error);
+          const ids: string[] = []; let tracks = 0, vias = 0, removedN = 0;
+          for (const c of plan.changes) {
+            if (c.kind === "REMOVED") { const it = doc.items.get(c.id); if (!it) continue; touch(it, e.op); changes.push(removed(doc, it)); removedN++; continue; }
+            const it = doc.items.get(c.id); if (it) touch(it, e.op);
+            changes.push(c); ids.push(c.id);
+            if (c.kind === "ADDED") { if (c.typeName === "PCB_VIA") vias++; else tracks++; }
+          }
+          if (!ids.length) throw new ToolError("KiCad's router laid nothing between those points" + (plan.note ? `: ${plan.note}` : ""));
+          details.push({ route: { engine: "kicad", mode: plan.mode, tracks, vias, pushed: plan.changes.filter((c) => c.kind === "MODIFIED").length || undefined, removed: removedN || undefined, nets: plan.nets, width_mm: plan.width, finished: plan.finished,
+            note: plan.finished ? "Routed with KiCad's interactive router (the desktop's own code): what dragging the Route tool through these points gives." : "The router stopped short of the last point (something is in the way in this mode); what it did lay is in the edit. Try router_mode \"shove\", another layer, or points that lead round the obstacle." } });
+          lines.push({ kind: "add", text: `Route ${plan.nets.join(", ") || "a track"} with KiCad's router (${plan.mode}): ${tracks} track segment${tracks === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}`, ids });
+          break;
+        }
         case "autoroute": {
           pcbOnly(e.op); const P = PCB(); const R = (window as any).PcbAutoRouter;
           if (!R || !R.route) throw new ToolError("the autorouter is not loaded in this editor");
@@ -720,6 +773,23 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const cls = typeof e.net_class === "string" && e.net_class ? e.net_class : "Default"; out.net_class = cls;
           rules = Object.assign(rules || {}, out);
           lines.push({ kind: "modify", text: `Board rules (net class ${cls}): ${said.join(", ")}`, ids: [] });
+          break;
+        }
+        case "set_diff_pairs": {
+          // Schematic Setup > Project > Differential Pairs: nets that are a pair whatever their names, written to the project's
+          // net settings ("diff_pairs") when accepted; the router, the length tuner and the rules then treat them as a pair
+          const rows: any[] = Array.isArray(e.pairs) ? e.pairs : null as any; if (!rows) throw new ToolError("set_diff_pairs: pairs is a list of {name?, p, n}: the positive and the negative net's full names; an empty list removes them all");
+          const known = doc.type === "pcb" ? new Set<string>(Array.from((doc.nets as Map<number, string>).values())) : null; const seen = new Set<string>(); const out: { name: string; p: string; n: string }[] = [];
+          for (const r of rows) {
+            const p = r && typeof r.p === "string" ? r.p.trim() : "", n = r && typeof r.n === "string" ? r.n.trim() : "";
+            if (!p || !n || p === n) throw new ToolError("set_diff_pairs: every pair needs p and n, two different net names");
+            for (const net of [p, n]) { if (seen.has(net)) throw new ToolError(`set_diff_pairs: ${net} is in two pairs`); seen.add(net); if (known && !known.has(net)) throw new ToolError(`set_diff_pairs: the board has no net ${net} (list_nets gives the names)`); }
+            out.push({ name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : p, p, n });
+          }
+          const r = rules = rules || {}; const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+          list.push({ path: ["net_settings", "diff_pairs"], value: out }); r.pro_edits = JSON.stringify(list);
+          lines.push({ kind: "modify", text: out.length ? `Differential pairs by name: ${out.map((d) => `${d.name} (${d.p} / ${d.n})`).join(", ")}` : "Remove the differential pairs defined by name", ids: [] });
+          details.push({ diff_pairs: { pairs: out, note: "These nets now route, tune and check as differential pairs (Route Differential Pair, the route edit with diff_pair, diff pair gap and skew rules). Nets ending in _P / _N or + / - are pairs without being listed." } });
           break;
         }
         case "set_rigid_flex": {

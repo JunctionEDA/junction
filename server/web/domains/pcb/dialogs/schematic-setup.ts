@@ -87,6 +87,7 @@ interface NameRow { name: string }
 interface NetClassRow { name: string; wire: string; bus: string; color: string; style: number; src: JsonObj }
 interface PatternRow { pattern: string; netclass: string }
 interface VarRow { name: string; value: string }
+interface DiffPairRow { name: string; p: string; n: string }
 
 export function openSchematicSetup(page?: string): void {
   if (!proDoc()) { toast("This project has no .kicad_pro file"); return; }
@@ -182,6 +183,9 @@ function build(pro: JsonObj, page?: string, root?: Promise<string>): void {
   const patterns: PatternRow[] = (Array.isArray(net.netclass_patterns) ? net.netclass_patterns as JsonObj[] : []).map((p) => ({ pattern: str(p.pattern), netclass: str(p.netclass) }));
   const aliases: { name: string; members: NameRow[] }[] = sortAliases(Object.entries(obj(sch.bus_aliases)).map(([name, m]) => ({ name, members: (Array.isArray(m) ? m : []).map((x) => ({ name: str(x) })) })));
   let connGrid = numOf(sch.connection_grid_size, 50);
+  // NET_SETTINGS "diff_pairs": differential pairs defined by name (two nets that are a pair whatever they are called)
+  const diffPairs: DiffPairRow[] = (Array.isArray(net.diff_pairs) ? net.diff_pairs as JsonObj[] : []).map((d) => ({ name: str(d.name), p: str(d.p), n: str(d.n) }));
+  const diffPairs0 = JSON.stringify(diffPairs);
   const vars: VarRow[] = Object.entries(obj(pro.text_variables)).map(([name, value]) => ({ name, value: str(value) }));
   const annotation = annotationOf(sch), parity = parityOf(sch), annotation0 = JSON.stringify(annotation), parity0 = JSON.stringify(parity);
   const chainClasses = obj(net.net_chain_classes);
@@ -220,6 +224,7 @@ function build(pro: JsonObj, page?: string, root?: Promise<string>): void {
     n.classes = classes.filter((c) => c.name.trim()).map((c, i) => Object.assign({}, c.src, moved ? { priority: c.name.trim() === "Default" ? 2147483647 : i } : {}, { name: c.name.trim(), wire_width: parseFloat(c.wire) || 6, bus_width: parseFloat(c.bus) || 12, schematic_color: c.color || "rgba(0, 0, 0, 0.000)", line_style: c.style }));
     n.netclass_patterns = patterns.filter((x) => x.pattern.trim()).map((x) => ({ netclass: x.netclass, pattern: x.pattern.trim() }));
     const cc = applyChainEdits(chains, chains.chains.map((c) => c.origName ?? c.name), chainClasses).classes; if (chainsLoaded && JSON.stringify(cc) !== JSON.stringify(chainClasses)) n.net_chain_classes = cc;
+    if (JSON.stringify(diffPairs) !== diffPairs0) n.diff_pairs = diffPairs.filter((d) => d.p.trim() && d.n.trim() && d.p.trim() !== d.n.trim()).map((d) => ({ name: d.name.trim() || d.p.trim(), p: d.p.trim(), n: d.n.trim() }));
     const tv: JsonObj = {}; for (const v of vars) if (v.name.trim()) tv[v.name.trim()] = v.value; p.text_variables = tv;
   };
   let tb: { current(): string | null; select(label: string): void } | null = null;
@@ -405,6 +410,13 @@ function build(pro: JsonObj, page?: string, root?: Promise<string>): void {
             R.append(rtitle, mhost); if (aliases.length) ag.select(0); else show(null);
           } },
           { label: "Net Chains", build(pg) { const wait = h("div", { class: "ro" }, "Loading..."); pg.append(wait); void chainsReady.then(() => { wait.remove(); netChainsPage(pg, chains, () => classes.map((c) => c.name), ro, colorCell); }); } },
+          { label: "Differential Pairs", build(pg) {
+            // not a KiCad page: two nets named here are a differential pair for the router, the length tuner and the rules,
+            // whatever their names (KiCad pairs nets only by a _P / _N or + / - suffix)
+            pg.append(h("div", { style: "margin:0 0 8px;color:var(--ink-2);line-height:1.45;max-width:640px" }, "Nets whose names end in _P and _N, or + and -, are differential pairs already. List here the pairs whose net names do not follow that rule. Give each net's full name as the board shows it."));
+            KD().grid<DiffPairRow>(pg, [{ key: "name", label: "Pair Name", type: "text", width: 180 }, { key: "p", label: "Positive Net", type: "text" }, { key: "n", label: "Negative Net", type: "text" }], diffPairs,
+              { readOnly: ro, height: 300, buttons: { add: () => ({ name: "", p: "", n: "" }), remove: true } });
+          } },
           { label: "Text Variables", build(pg) {
             KD().grid<VarRow>(pg, [{ key: "name", label: "Variable Name", type: "text", width: 260 }, { key: "value", label: "Text Substitution", type: "text" }], vars, { readOnly: ro, height: 330, buttons: { add: () => ({ name: "", value: "" }), remove: true } });
           } },

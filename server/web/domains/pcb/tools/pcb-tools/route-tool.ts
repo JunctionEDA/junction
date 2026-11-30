@@ -32,6 +32,7 @@ import { netClearance, netclassName, netclassOf } from "./drc";
 import { pinnedOpt, routedRuleItem } from "./rule-resolver";
 import { strokeForLayer } from "./draw-modes";
 import { neckDownBranch } from "./neckdown";
+import { engineRoute, engineRouteClick, engineRouteLayer, engineRouteOp, engineRouteVia, engineRouting } from "./engine-route";
 
 /** ROUTER::CommitRouting: the route's branch onto the board as one undo step ("Routing", PNS_KICAD_IFACE::Commit). */
 export function commitRoute(ctx: PcbCtx, rt: Route) {
@@ -120,6 +121,7 @@ export function resizeAfterEvent(ctx: PcbCtx, rt: Route, layer: string) {
 /** End the route: fix the head when asked (End / double click: FixRoute( forceFinish )), then commit everything fixed. */
 export function endRoute(ctx: PcbCtx, fixCurrent: boolean): boolean {
   const rt = S.route; if (!rt) return false;
+  if (engineRoute(rt)) return engineRouteOp(ctx, fixCurrent ? "finish" : "cancel");   // KiCad's router (engine-route.ts): End fixes and finishes; with nothing to fix the route is dropped
   if (rt.dp) { if (fixCurrent && rt.dpLines) dpFix(ctx, { finish: true }); }
   else if (fixCurrent && ((rt.els && rt.els.length) || rt.placingVia)) fixHead(ctx, { finish: true });
   S.route = null; const committed = commitRoute(ctx, rt); restoreActiveLayer(ctx, rt); routeUnhighlight(ctx, rt); sizesOf(ctx).endRoute(); refreshChip(ctx); ctx.requestRender();
@@ -132,6 +134,7 @@ let routeQueueNext: ((ctx: PcbCtx) => unknown) | null = null;
 export function setRouteQueueNext(fn: (ctx: PcbCtx) => unknown) { routeQueueNext = fn; }
 /** Escape / another tool (ROUTER::AbortPlacement): the route and everything fixed in it are dropped. */
 export function abortRoute(ctx: PcbCtx) {
+  if (engineRoute(S.route)) { engineRouteOp(ctx, "cancel"); return; }
   const rt = S.route; if (!rt) return; S.route = null; S.violations = null; S.routeQueue = null;   // RouteSelected stops (m_cancelled)
   restoreActiveLayer(ctx, rt);
   if (ctx) { routeUnhighlight(ctx, rt); sizesOf(ctx).endRoute(); refreshChip(ctx); ctx.requestRender(); } else if (K.pcbSizes) K.pcbSizes.state.endRoute();
@@ -141,6 +144,7 @@ export function abortRoute(ctx: PcbCtx) {
  * comes off the branch and routing carries on from where it began.  Silent when nothing is fixed.
  */
 export function undoRouteLeg(ctx: PcbCtx) {
+  if (engineRoute(S.route)) return engineRouteOp(ctx, "undo");
   if (S.route && S.route.dp) return dpUndoLeg(ctx);
   const rt = S.route; const st = rt && rt.stages.pop(); if (!st) return false;
   rt.bdoc = null; rt.obs = null;
@@ -221,7 +225,9 @@ export function startRefusal(ctx: PcbCtx, p: Pt, mm: Pt, net: NetRef, width: num
   if (hits.length) { showViolations(hits, p); return "The routing start point violates DRC."; }
   return null;
 }
-export function routeClick(ctx: PcbCtx, hv: Hover, mm: Pt, opts?: { enter?: boolean } | null) {
+export function routeClick(ctx: PcbCtx, hv: Hover, mm: Pt, opts?: { enter?: boolean; /** route with the TypeScript router even when KiCad's engine is on (the scripted routers, which run synchronously) */ ts?: boolean } | null) {
+  // KiCad's own router on the wasm engine (engine-route.ts) when it is switched on
+  if (S.route ? engineRoute(S.route) : engineRouting() && !(opts && opts.ts)) { engineRouteClick(ctx, opts && opts.enter ? null : mm, opts); return; }
   if ((S.route && S.route.dp) || (!S.route && S.modTool === "routediff")) { dpClick(ctx, hv, mm, opts as { enter?: boolean } | undefined); return; }
   opts = opts || {}; const now = Date.now(); let p = [hv.x, hv.y];
   S.violations = null;
@@ -312,6 +318,7 @@ export function viaPlan(ctx: PcbCtx, rt: Route, type: string, target?: string | 
  */
 export function toggleViaPlacement(ctx: PcbCtx, type?: string, target?: string | null) {
   const rt = S.route;
+  if (engineRoute(rt)) return engineRouteVia(ctx, type, target);
   if (rt && rt.dp) return dpToggleVia(ctx, type, target!);
   if (!rt) { if (S.modTool === "routediff") return true; startWithVia(ctx); return true; }
   if (rt.placingVia && !target) { rt.placingVia = null; S.layer = rt.layer; sizesOf(ctx).setActiveLayer(rt.layer); if (rt.cursor) updateHead(ctx); refreshChip(ctx); ctx.requestRender(); return true; }
@@ -327,7 +334,7 @@ export function startWithVia(ctx: PcbCtx) { runAction("layerToggle", ctx); }
 export function selectLayerAndPlaceVia(ctx: PcbCtx, type: string) {
   const rt = S.route; if (!rt) return false;
   if (rt.placingVia) return toggleViaPlacement(ctx);   // onViaCommand: any via action with a via armed takes it off
-  const doc = routeDoc(ctx, rt); const cu = K.pcbSizes.copperStack(copperOf(doc));
+  const doc = engineRoute(rt) ? ctx.doc : routeDoc(ctx, rt); const cu = K.pcbSizes.copperStack(copperOf(doc));
   const disallow = new Set(type === "through" ? [] : [rt.layer]);
   const at = rt.target || rt.last;
   layerPickerImpl({ layers: cu, current: rt.layer, disallow, at, client: S.client }, (layer: string | null) => {
@@ -510,6 +517,7 @@ export function placeVia(ctx: PcbCtx, hv: Hover, mm?: Pt | null, ev?: { shiftKey
  */
 export function setLayer(ctx: PcbCtx, layer: string) {
   const rt = S.route;
+  if (engineRoute(rt)) { engineRouteLayer(ctx, layer); return; }
   if (rt && rt.dp) { dpSetLayer(ctx, layer); return; }
   if (rt) {
     if (layer === rt.layer) return;   // handleLayerSwitch: targetLayer == currentLayer returns, an armed via stays
@@ -549,13 +557,14 @@ export function setLayerPickerImpl(fn: LayerPicker) { layerPickerImpl = fn; }
  * there).  False when nothing is routed or there is no anchor to go to.
  */
 export function attemptFinish(ctx: PcbCtx): boolean {
+  if (engineRoute(S.route)) return engineRouteOp(ctx, "attemptFinish");
   const rt = S.route; if (!rt || rt.dp) return false;
   leadingRatline(ctx, rt); const a = rt.ratAnchor; if (!a) return false;
   const goal: Pt = a.p.slice();
   for (let tries = 5; tries > 0; tries--) { const before = rt.target.slice(); rt.cursor = goal.slice(); updateHead(ctx); if (samePt(rt.target, before)) break; }
   if (samePt(rt.target, goal) && (a.layers.includes(rt.layer) || a.layers.includes("*.Cu"))) {
     const hv = hoverPoint(ctx, goal, true);
-    routeClick(ctx, { x: goal[0], y: goal[1], snap: hv.snap }, goal, { enter: true });
+    routeClick(ctx, { x: goal[0], y: goal[1], snap: hv.snap }, goal, { enter: true, ts: true });
     if (S.route === rt) endRoute(ctx, false);
     return true;
   }
@@ -567,6 +576,7 @@ export function attemptFinish(ctx: PcbCtx): boolean {
  * head is pulled back to where the route had got to.
  */
 export function continueFromEnd(ctx: PcbCtx): boolean {
+  if (engineRoute(S.route)) return engineRouteOp(ctx, "continue");
   const rt = S.route; if (!rt || rt.dp) return false;
   leadingRatline(ctx, rt); const a = rt.ratAnchor; if (!a) return true;   // ShowInfoBarError( FailureReason() ): empty here
   const currentEnd = rt.target.slice(), layer = rt.layer, originalLayer = rt.originalLayer;
@@ -574,7 +584,7 @@ export function continueFromEnd(ctx: PcbCtx): boolean {
   const next = a.layers.includes(layer) || a.layers.includes("*.Cu") || !a.layers.length ? layer : a.layers[0];
   if (next !== S.layer) setLayer(ctx, next);
   const hv = hoverPoint(ctx, a.p.slice(), true);
-  routeClick(ctx, { x: a.p[0], y: a.p[1], snap: hv.snap }, a.p.slice());
+  routeClick(ctx, { x: a.p[0], y: a.p[1], snap: hv.snap }, a.p.slice(), { ts: true });
   const nr = S.route as Route | null; if (!nr) { if (originalLayer) restoreActiveLayer(ctx, { originalLayer } as unknown as Route); return true; }
   nr.originalLayer = originalLayer; nr.amend = needsAppend;
   nr.cursor = currentEnd; updateHead(ctx); ctx.requestRender(); return true;

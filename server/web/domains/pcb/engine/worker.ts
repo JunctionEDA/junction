@@ -3,7 +3,9 @@
 // The worker holds one BOARD.  The page loads it once from file text ("load") and then sends every change the
 // document takes ("apply": the same wire changes a collaboration op carries), so the board here follows the
 // document item by item.  "fill" and "drc" run KiCad's zone filler and DRC engine on it and answer with what the
-// desktop would: the zones as whole-item changes, and kicad-cli's JSON report.
+// desktop would: the zones as whole-item changes, and kicad-cli's JSON report.  "route" runs one command of the
+// interactive router (pcbnew/router/pns_headless_session: KiCad's PNS router with ROUTER_TOOL's steps as calls) and
+// "ratsnest" answers with the board's unrouted connections.
 //
 // Messages are { id, t, ... } and every one is answered with { id, ok, ... }; they run strictly in order.
 declare function importScripts(...urls: string[]): void;
@@ -14,7 +16,7 @@ interface EngineModule {
 declare const JunctionEngine: (o: Record<string, unknown>) => Promise<EngineModule>;
 
 /** The interface version this worker speaks (ENGINE_ABI in engine_main.cpp). */
-const ABI = 1;
+const ABI = 2;
 const BOARD = "/work/board.kicad_pcb";
 let M: EngineModule | null = null;
 let booting: Promise<EngineModule> | null = null;
@@ -55,7 +57,7 @@ function load(): void {
   if (!loaded) throw new Error("the engine could not read the board");
 }
 
-type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[] };
+type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[]; cmd?: Record<string, unknown> };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(str("jx_version")) }; }
@@ -85,6 +87,14 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     case "apply": {
       if (!loaded) throw new Error("no board is loaded");
       return JSON.parse(str("jx_apply", ["string"], [JSON.stringify(d.changes || [])])) as Record<string, unknown>;
+    }
+    case "route": {   // one router command: start / move / fix / via / layer / drag / … (see pns_headless_session.cpp)
+      if (!loaded) throw new Error("no board is loaded");
+      return { answer: JSON.parse(str("jx_route", ["string"], [JSON.stringify(d.cmd || {})])) };
+    }
+    case "ratsnest": {
+      if (!loaded) throw new Error("no board is loaded");
+      return { ratsnest: JSON.parse(str("jx_ratsnest")) };
     }
     case "counts": return { counts: JSON.parse(str("jx_counts")) };
     case "item": return { sexpr: str("jx_item", ["string"], [d.ids && d.ids[0] || ""]) };

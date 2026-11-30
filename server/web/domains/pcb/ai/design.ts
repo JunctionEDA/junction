@@ -207,7 +207,7 @@ export async function getComponent(input: { ref: string; doc?: string }): Promis
 }
 function flag(node: any, name: string, dflt = true): boolean { const k = K(); const n = k.kid(node, name); return n ? k.str(n[1]) !== "no" : dflt; }
 
-export async function listNets(input: { doc?: string; filter?: string; limit?: number }): Promise<unknown> {
+export async function listNets(input: { doc?: string; filter?: string; limit?: number; engine?: string }): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc); const q = (input.filter || "").toLowerCase(); const cap = Math.max(1, Math.floor(Number(input.limit) || 300));
   if (doc.type === "sch") {
     const rows = schNets(doc).map((n) => ({ name: n.name, pins: n.pins.map((p) => `${p.ref}.${p.number}${p.name ? `(${p.name})` : ""}`), also_labelled: n.labels.filter((l) => l !== n.name).length ? n.labels.filter((l) => l !== n.name) : undefined }))
@@ -220,8 +220,21 @@ export async function listNets(input: { doc?: string; filter?: string; limit?: n
     let len = 0; for (const t of n.tracks) len += t.length || 0;
     rows.push({ name: n.name, pads, tracks: n.tracks.length, vias: n.vias.length, zones: n.zones.length || undefined, routed_length_mm: r3(len), unrouted_connections: n.unconnected || 0, shorted: n.shorts.length ? true : undefined });
   }
+  // engine "kicad": the unrouted connections as KiCad's own ratsnest counts them (the wasm engine: in this process
+  // for the MCP, in the page when it is switched on), each with the two points it joins
+  let kicad: { unconnected: number; note?: string } | undefined;
+  if (input.engine === "kicad") {
+    const ed = ED(); let rn: any = null;
+    try { rn = ed && typeof ed.engineRatsnest === "function" ? await ed.engineRatsnest() : ed && ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() ? await ed.engine.ratsnest() : null; } catch { rn = null; }
+    if (rn && Array.isArray(rn.edges)) {
+      const by = new Map<string, number[][]>();
+      for (let i = 0; i + 5 < rn.edges.length; i += 6) { const name = String((rn.names || {})[rn.edges[i]] || ""); if (!by.has(name)) by.set(name, []); by.get(name)!.push([r3(rn.edges[i + 1] / 1e6), r3(rn.edges[i + 2] / 1e6), r3(rn.edges[i + 3] / 1e6), r3(rn.edges[i + 4] / 1e6)]); }
+      for (const n of rows) { const e = by.get(n.name) || []; n.unrouted_connections = e.length; if (e.length) n.ratsnest = e.slice(0, 20); }
+      kicad = { unconnected: Number(rn.unconnected) || 0 };
+    } else kicad = { unconnected: -1, note: "KiCad's engine is not available here; the counts are the default engine's." };
+  }
   const out = rows.filter((n) => !q || n.name.toLowerCase().includes(q) || n.pads.some((p: string) => p.toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
-  return { document: path, count: out.length, nets: out.slice(0, cap), truncated: out.length > cap ? `showing ${cap} of ${out.length}; narrow with filter` : undefined };
+  return { document: path, count: out.length, engine: kicad && kicad.unconnected >= 0 ? "kicad" : undefined, unrouted_connections: kicad && kicad.unconnected >= 0 ? kicad.unconnected : undefined, engine_note: kicad && kicad.note, nets: out.slice(0, cap), truncated: out.length > cap ? `showing ${cap} of ${out.length}; narrow with filter` : undefined };
 }
 
 /**

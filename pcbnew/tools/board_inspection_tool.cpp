@@ -43,6 +43,8 @@
 #include <pcb_painter.h>
 #include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
+#include <board_design_settings.h>
+#include <project/net_settings.h>
 #include <dialogs/dialog_board_statistics.h>
 #include <dialogs/dialog_book_reporter.h>
 #include <dialogs/panel_setup_rules_base.h>
@@ -1326,7 +1328,10 @@ void BOARD_INSPECTION_TOOL::reportClearance( const BOARD_ITEM* aItemA, const BOA
         wxString      coupledNet;
         wxString      dummy;
 
-        if( DRC_ENGINE::MatchDpSuffix( refNet->GetNetname(), coupledNet, dummy )
+        const std::shared_ptr<NET_SETTINGS>& dpSettings = m_frame->GetBoard()->GetDesignSettings().m_NetSettings;
+
+        if( ( dpSettings ? dpSettings->MatchDiffPair( refNet->GetNetname(), coupledNet, dummy )
+                         : DRC_ENGINE::MatchDpSuffix( refNet->GetNetname(), coupledNet, dummy ) )
                 && bc->GetNetname() == coupledNet )
         {
             LSET         dpIntersection = ac->GetLayerSet() & bc->GetLayerSet() & LSET::AllCuMask();

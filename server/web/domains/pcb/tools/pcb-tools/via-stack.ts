@@ -597,7 +597,7 @@ function resumeRouting(ctx: PcbCtx) {
   const P = placing!; const at = P.lastViaPos, end = P.st.end; placing = null;
   S.layer = end; sizesOf(ctx).setActiveLayer(end);
   ctx.setTool("route");
-  if (at && S.modTool === "route") { S.layer = end; const hv = hoverPoint(ctx, at, true); S.hover = hv; routeClick(ctx, hv, at); }
+  if (at && S.modTool === "route") { S.layer = end; const hv = hoverPoint(ctx, at, true); S.hover = hv; routeClick(ctx, hv, at, { ts: true }); }
   ctx.requestRender();
 }
 /** The preview (the members at the cursor) for the overlay. */

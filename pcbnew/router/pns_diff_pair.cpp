@@ -1199,7 +1199,7 @@ bool commonParallelProjection( SEG p, SEG n, SEG &pClip, SEG& nClip )
 
     int64_t t[4] = { 0, p.TCoef( p.B ), p.TCoef( n_proj_p.A ), p.TCoef( n_proj_p.B ) };
     std::vector<int64_t> tv( t, t + 4 );
-    std::sort( tv.begin(), tv.end() ); // fixme: awful and disgusting way of finding 2 midpoints
+    std::stable_sort( tv.begin(), tv.end() ); // fixme: awful and disgusting way of finding 2 midpoints
 
     int64_t pLenSq = p.SquaredLength();
 

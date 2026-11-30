@@ -163,6 +163,18 @@ private:
 class CN_CONNECTIVITY_ALGO
 {
 public:
+    /**
+     * Hosts that mirror a document (the wasm engine applying collab changes) turn net
+     * propagation off for the push: the board keeps the nets the document gave it.
+     */
+    static void SetNetPropagation( bool aEnable ) { s_propagateNets = aEnable; }
+
+    /**
+     * Where the ids of the items whose net a propagation changed are noted (nullptr: nowhere).
+     * A host that reports a commit as changes reads them after the push.
+     */
+    static void SetPropagationLog( std::vector<KIID>* aLog ) { s_propagationLog = aLog; }
+
     enum CLUSTER_SEARCH_MODE
     {
         CSM_PROPAGATE,
@@ -309,6 +321,10 @@ public:
     void SetProgressReporter( PROGRESS_REPORTER* aReporter );
 
 private:
+    static bool               s_propagateNets;
+    static std::vector<KIID>* s_propagationLog;
+
+
     void searchConnections();
 
     void propagateConnections( BOARD_COMMIT* aCommit = nullptr );

@@ -25,6 +25,7 @@
 #include <schematic_settings.h>
 #include <kiface_base.h>
 #include <dialog_sch_import_settings.h>
+#include <dialogs/panel_setup_diff_pairs.h>
 #include <dialogs/panel_setup_netclasses.h>
 #include <dialogs/panel_setup_severities.h>
 #include <dialogs/panel_setup_buses.h>
@@ -129,6 +130,12 @@ DIALOG_SCHEMATIC_SETUP::DIALOG_SCHEMATIC_SETUP( SCH_EDIT_FRAME* aFrame ) :
                 return new PANEL_SETUP_NETCLASSES( aParent, m_frame, m_frame->Prj().GetProjectFile().NetSettings(),
                                                    schematic.GetNetClassAssignmentCandidates(), true );
             }, _( "Net Classes" ) );
+
+    m_treebook->AddLazySubPage(
+            [this]( wxWindow* aParent ) -> wxWindow*
+            {
+                return new PANEL_SETUP_DIFF_PAIRS( aParent, m_frame->Prj().GetProjectFile().NetSettings() );
+            }, _( "Differential Pairs" ) );
 
     m_busesPage = m_treebook->GetPageCount();
     m_treebook->AddLazySubPage(

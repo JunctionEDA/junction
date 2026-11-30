@@ -301,7 +301,8 @@ Delaunator::Delaunator(std::vector<double> const& in_coords)
         dists.push_back(dist(p.x(), p.y(), m_center.x(), m_center.y()));
 
     // sort the points by distance from the seed triangle circumcenter
-    std::sort(ids.begin(), ids.end(),
+    // stable: points at the same distance keep their order with every standard library
+    std::stable_sort(ids.begin(), ids.end(),
         [&dists](std::size_t i, std::size_t j)
             { return dists[i] < dists[j]; });
 
