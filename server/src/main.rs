@@ -22,6 +22,7 @@ mod em_sim;
 mod error;
 mod fab_quote;
 mod fonts;
+mod git_remote;
 mod github;
 mod github_app;
 mod http;
@@ -514,6 +515,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/github/push", post(github::push))
         .route("/api/projects/{id}/github/settings", post(github::settings))
         .route("/api/projects/{id}/github/pull", post(github::pull))
+        .route("/api/projects/{id}/git-remote", get(git_remote::get_link).put(git_remote::put_link).delete(git_remote::delete_link))
+        .route("/api/projects/{id}/git-remote/status", post(git_remote::status))
+        .route("/api/projects/{id}/git-remote/push", post(git_remote::push))
+        .route("/api/projects/{id}/git-remote/pull", post(git_remote::pull))
         .route("/api/projects/{id}/github/relocate", post(github::relocate))
         .route("/api/projects/{id}/github/restore-file", post(github::restore_file))
         // The design assistant (ai.rs)

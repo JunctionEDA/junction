@@ -1809,6 +1809,34 @@ async function importGerbersTool(req: Request): Promise<Reply> {
     note: a.dry_run === true ? "Nothing was made; call again without dry_run to make the board." : `Made ${r.path}; open it with the other tools as document "${r.path}".` } };
 }
 
+/** git_sync: any git host over SSH or HTTPS, as File > Git Sync (SSH / Any Host) does (editor/git-remote.ts, src/git_remote.rs). */
+async function gitSyncTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const base = `/api/projects/${p.projectId}/git-remote`;
+  const action = String(a.action || "info");
+  const link = (j: any) => j && j.linked ? { url: j.url, branch: j.branch, folder: j.subdir || "", auth: j.auth, public_key: j.publicKey || undefined, host_key_pinned: j.hostKeyPinned, linked_by: j.linkedBy || undefined, synced_at: j.syncedAt || undefined } : { linked: false };
+  if (action === "info") { const j = await api(base); return { result: { ...link(j), note: j.linked ? undefined : "Not linked: action link with url (and auth) links it." } }; }
+  if (action === "status") {
+    const j = await post(`${base}/status`, {});
+    return { result: { ...link(j), head: j.head, counts: j.counts, files: j.files, note: j.counts && j.counts.conflict ? "Files changed on both sides: pull merges them item by item, or resolve {path: online|remote|merge} picks a side." : undefined } };
+  }
+  needWrite(req, p);
+  if (action === "link") {
+    if (typeof a.url !== "string" || !a.url.trim()) throw new ToolError("url is the clone URL: git@host:path, ssh://... or https://...");
+    const j = await post(base, { url: a.url, branch: a.branch || "", subdir: a.folder || "", auth: a.auth, username: a.username, token: a.token, new_key: a.new_key === true }, "PUT");
+    return { result: { ...link(j), note: j.auth === "ssh" ? "Ask the person to add public_key to the repository as a deploy key (with write access to push), then call status." : "Call status to see what differs." } };
+  }
+  if (action === "unlink") { await api(base, { method: "DELETE" }); return { result: { linked: false } }; }
+  if (action === "pull") {
+    const j = await post(`${base}/pull`, { paths: Array.isArray(a.paths) ? a.paths : undefined, resolve: a.resolve && typeof a.resolve === "object" ? a.resolve : {} });
+    return { result: { updated: j.updated, skipped: j.skipped, head: j.head, checkpoint: j.checkpoint || undefined } };
+  }
+  if (action === "push") {
+    const j = await post(`${base}/push`, { paths: Array.isArray(a.paths) ? a.paths : undefined, message: typeof a.message === "string" ? a.message : undefined });
+    return { result: { pushed: j.pushed, commit: j.commit, conflicts: j.conflicts || undefined, note: j.note } };
+  }
+  throw new ToolError("action is info, link, status, pull, push or unlink.");
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2379,6 +2407,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,
+  git_sync: gitSyncTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

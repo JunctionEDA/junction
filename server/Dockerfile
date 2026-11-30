@@ -43,7 +43,7 @@ RUN cargo build --release && cp target/release/kicad-collab-server /srv-bin
 # Debian 12, whose glibc is older, so they run here unchanged.
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl poppler-utils \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl poppler-utils git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 # The newest Junction desktop release for Linux and the Ubuntu packages it lists; JUNCTION_RELEASE pins a tag
 # (v2.2.0), and an image without it still builds and serves everything but the import.

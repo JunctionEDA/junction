@@ -1447,6 +1447,93 @@
     }
   },
   {
+    "name": "git_sync",
+    "title": "Sync with a git repository on any host",
+    "write": true,
+    "description": "Sync the project with a repository on any git host (GitLab, Gitea, Forgejo, Bitbucket, a self-hosted server) over SSH or HTTPS, as File > Git Sync (SSH / Any Host) does; GitHub repositories also have their own GitHub sync. info shows the link; link sets the clone URL (git@host:path, ssh://... or https://...), branch, folder and sign-in: ssh makes a deploy key for the project whose public_key the person adds to the repository (write access to push), https takes a user name and access token, none is a public repository (pull only). status fetches and lists each file to push, to pull, or changed on both sides; pull brings the host's changes in (files changed on both sides are merged item by item, or resolve picks online, remote or merge per path; replaced files are kept as versions); push commits what changed online onto the branch, never forced (a branch that moved has to be pulled first); unlink stops syncing. Pushing and linking change things outside Junction: do them when the person asked.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "info",
+            "link",
+            "status",
+            "pull",
+            "push",
+            "unlink"
+          ],
+          "description": "info (default), link, status, pull, push or unlink."
+        },
+        "url": {
+          "type": "string",
+          "description": "link: the clone URL."
+        },
+        "branch": {
+          "type": "string",
+          "description": "link: the branch (default main)."
+        },
+        "folder": {
+          "type": "string",
+          "description": "link: the folder inside the repository that holds the project ('' = the root)."
+        },
+        "auth": {
+          "type": "string",
+          "enum": [
+            "ssh",
+            "https",
+            "none"
+          ],
+          "description": "link: ssh (a deploy key, the default for SSH URLs), https (username + token) or none."
+        },
+        "username": {
+          "type": "string",
+          "description": "link with https: the user name (default oauth2)."
+        },
+        "token": {
+          "type": "string",
+          "description": "link with https: an access token that can read and, to push, write the repository."
+        },
+        "new_key": {
+          "type": "boolean",
+          "description": "link with ssh: make a new deploy key instead of keeping the project's."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "pull, push: only these files."
+        },
+        "resolve": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "online",
+              "remote",
+              "merge"
+            ]
+          },
+          "description": "pull: for a file changed on both sides, which version to keep."
+        },
+        "message": {
+          "type": "string",
+          "description": "push: the commit message."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pin_planning",
     "title": "Pin planning (pinout tables)",
     "write": true,

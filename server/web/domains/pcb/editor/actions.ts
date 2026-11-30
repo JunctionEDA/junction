@@ -1,4 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { gitRemoteSync } from "./git-remote";
 import { clearPinnedRulers, pinRuler } from "./pinned-rulers";
 import { toggleMinimap } from "./minimap";
 import { rotateViewBy, rotateViewDialog, setViewRotation } from "./view-rotate";
@@ -83,6 +84,7 @@ export async function runAction(act: string, el?: ActionAnchor) {
       if (store.get().can && !store.get().can!.copy) { toast("The owner does not let viewers download this project", 4000); break; }
       location.href = `/api/projects/${id}/archive`; break;
     case "github": location.href = id ? `/p/${id}/github` : "/github"; break;
+    case "gitRemote": void gitRemoteSync(); break;   // any git host over SSH or HTTPS (git-remote.ts)
     case "clone": if (!id) break; if (!state.me) { toast("Sign in to clone"); break; }
       try { const j = await api(`/api/projects/${id}/clone`, { method: "POST" }); toast("Cloned"); navigate(`/p/${j.projectId}/edit`); } catch (e) { toast("Clone failed: " + (e as Error).message, 4000); } break;
     // The share dialog (people, roles, links) is the home's React dialog; anyone in the project can open it
@@ -231,7 +233,7 @@ export const HANDLERS: Record<string, ActionHandler> = {
   // Tools > External Plugins: Refresh Plugins reloads the installed list, Open Plugin Directory shows it (the plugin manager)
   pluginsReload: () => { const P = (window as unknown as { KcPlugins?: { refresh?: () => Promise<void> } }).KcPlugins; if (P && P.refresh) void P.refresh(); },
   pluginsShowFolder: () => { const P = (window as unknown as { KcPlugins?: { openManager?: (tab?: string) => void } }).KcPlugins; if (P && P.openManager) P.openManager("installed"); else toast("Plugins are not loaded yet"); },
-  collabLeave: () => navigate("/"), archive: (a) => runAction("archive", a), github: (a) => runAction("github", a), clone: (a) => runAction("clone", a), openInKicad: (a) => runAction("kicad", a), home: () => navigate("/"),
+  collabLeave: () => navigate("/"), archive: (a) => runAction("archive", a), github: (a) => runAction("github", a), gitRemote: () => runAction("gitRemote"), clone: (a) => runAction("clone", a), openInKicad: (a) => runAction("kicad", a), home: () => navigate("/"),
   theme: () => toggleTheme(), themeLight: () => setTheme("light"), themeDark: () => setTheme("dark"), themeSystem: () => setTheme("system"), about: (a) => runAction("about", a),
   // the app menu (the "Junction" title in the menu bar): places outside the current editor
   explore: () => navigate("/gallery"), connectAI: () => { location.href = "/connect"; },

@@ -607,21 +607,21 @@ async fn drop_base(state: &AppState, project_id: Uuid, paths: &[String]) -> AppR
 
 /// The project's own file: the document's latest snapshot, laid out the way KiCad saves it
 /// (editors send compact snapshots), so what is pushed and compared reads like the user's file.
-async fn snapshot_file(state: &AppState, doc: &Document) -> AppResult<Option<(i64, Vec<u8>)>> {
+pub(crate) async fn snapshot_file(state: &AppState, doc: &Document) -> AppResult<Option<(i64, Vec<u8>)>> {
     Ok(persist::latest_snapshot(&state.pool, doc.id).await?.map(|(seq, c)| (seq, crate::prettify::kicad_file(&doc.path, c))))
 }
 
 /// The project's own file: the document's latest snapshot.
-struct LocalFile {
-    doc: Document,
-    sha: String,
-    size: usize,
-    snapshot_seq: i64,
+pub(crate) struct LocalFile {
+    pub(crate) doc: Document,
+    pub(crate) sha: String,
+    pub(crate) size: usize,
+    pub(crate) snapshot_seq: i64,
     /// Ops applied after that snapshot — edits the file does not contain yet.
-    unsaved_ops: i64,
+    pub(crate) unsaved_ops: i64,
 }
 
-async fn local_files(state: &AppState, project_id: Uuid) -> AppResult<BTreeMap<String, LocalFile>> {
+pub(crate) async fn local_files(state: &AppState, project_id: Uuid) -> AppResult<BTreeMap<String, LocalFile>> {
     let mut out = BTreeMap::new();
     for doc in persist::project_documents(&state.pool, project_id).await? {
         // A document whose journal this server folds itself (a part studio, an assembly) is read
@@ -648,7 +648,7 @@ async fn local_files(state: &AppState, project_id: Uuid) -> AppResult<BTreeMap<S
 
 /// Ask connected desktop clients to save any document that has edits newer than its
 /// snapshot, and give them a few seconds to do it.
-async fn freshen(state: &AppState, project_id: Uuid) -> AppResult<()> {
+pub(crate) async fn freshen(state: &AppState, project_id: Uuid) -> AppResult<()> {
     let mut waiting = Vec::new();
     for doc in persist::project_documents(&state.pool, project_id).await? {
         let head = persist::head_seq(&state.pool, doc.id).await?;
@@ -682,7 +682,7 @@ async fn freshen(state: &AppState, project_id: Uuid) -> AppResult<()> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Change {
+pub(crate) enum Change {
     Synced,
     /// Only the online project changed it (or has it at all).
     Push,
@@ -693,7 +693,7 @@ enum Change {
 }
 
 impl Change {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Change::Synced => "synced",
             Change::Push => "push",
@@ -705,7 +705,7 @@ impl Change {
 
 /// What carrying a change over does to the other side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Op {
+pub(crate) enum Op {
     /// The file's content (or the file itself, where it is new) goes across.
     Edit,
     /// The file was deleted on one side; carrying that over deletes it on the other.
@@ -714,7 +714,7 @@ enum Op {
 
 /// Where a file stands, from its blob id online, on GitHub and at the last sync.
 /// A file one side no longer has, that both had at the last sync, was deleted there.
-fn classify(local: Option<&str>, remote: Option<&str>, base: Option<&str>) -> Option<(Change, Op, &'static str)> {
+pub(crate) fn classify(local: Option<&str>, remote: Option<&str>, base: Option<&str>) -> Option<(Change, Op, &'static str)> {
     Some(match (local, remote) {
         (None, None) => return None,
         (Some(l), Some(r)) if l == r => (Change::Synced, Op::Edit, "identical"),
@@ -1107,7 +1107,7 @@ fn project_missing(m: &Missing) -> AppError {
 }
 
 /// A file a pull is about to remove: keep its content so it can be put back.
-async fn keep_removed(state: &AppState, project_id: Uuid, user_id: i64, doc: &Document) -> AppResult<()> {
+pub(crate) async fn keep_removed(state: &AppState, project_id: Uuid, user_id: i64, doc: &Document) -> AppResult<()> {
     let Some((_, content)) = snapshot_file(state, &doc).await? else { return Ok(()) };
     sqlx::query(
         "INSERT INTO project_github_removed (project_id, path, doc_type, content, removed_by) VALUES ($1, $2, $3, $4, $5)",
@@ -1132,13 +1132,13 @@ async fn keep_removed(state: &AppState, project_id: Uuid, user_id: i64, doc: &Do
 
 // ------------------------------------------------------------------ access
 
-struct Access {
-    project: persist::Project,
-    role: String,
-    is_owner: bool,
+pub(crate) struct Access {
+    pub(crate) project: persist::Project,
+    pub(crate) role: String,
+    pub(crate) is_owner: bool,
 }
 
-async fn access(state: &AppState, user: &User, project_id: Uuid) -> AppResult<Access> {
+pub(crate) async fn access(state: &AppState, user: &User, project_id: Uuid) -> AppResult<Access> {
     let project = persist::get_project(&state.pool, project_id).await?.ok_or(AppError::NotFound)?;
     let role = persist::effective_role(&state.pool, user.id, project_id)
         .await?
@@ -1147,7 +1147,7 @@ async fn access(state: &AppState, user: &User, project_id: Uuid) -> AppResult<Ac
     Ok(Access { project, role, is_owner })
 }
 
-fn require_editor(a: &Access) -> AppResult<()> {
+pub(crate) fn require_editor(a: &Access) -> AppResult<()> {
     if a.role != "editor" {
         return Err(api_err(StatusCode::FORBIDDEN, "forbidden", "Only editors can sync a project with GitHub."));
     }

@@ -121,6 +121,7 @@ function appEntries(me: AppState["me"], project: AppState["project"], inEditor: 
     { id: "pluginManager", label: "Plugin and Content Manager", icon: "puzzle_piece" },
     "-",
     { id: "github", label: inEditor && project ? "GitHub Sync for This Project..." : "GitHub Sync...", icon: "import" },
+    ...(inEditor && project ? [{ id: "gitRemote", label: "Git Sync (SSH / Any Host)...", icon: "", why: !me ? "Sign in to sync with a git repository" : null }] : []),
     { id: "connectAI", label: "Connect an AI Assistant...", icon: "special_tools" },
     "-",
     ...(me ? [{ id: CAD_ENTRY, label: CAD_SETTING_LABEL, note: CAD_SETTING_NOTE, icon: "", checked: !!me.cad }, "-" as const] : []),
