@@ -186,7 +186,7 @@ export type PcbState = {
     /** a two-point pick (TWO_POINT_GEOMETRY_MANAGER): the prompts, the preview drawn between the points, the first point once set, the end under the cursor */
     two?: { first: string; second: string; preview: "axis" | "ruler"; done: (a: Pt | null, b: Pt | null) => void }; from?: Pt | null; cur?: Pt | null; dragged?: boolean } | null;
   /** the interactive offset's arrow, left in place while its dialog is open ([cursor end, arrow end]) */ pickKeep?: [Pt, Pt] | null; popup?: { text: string; at: Pt; until: number } | null;
-  drawRaw?: Pt; drawCtrl?: boolean; cursorBefore?: string; ratsnestColors?: Map<string, string> | null; /** LAYER_RATSNEST in the user's theme (Appearance > Objects) */ ratsnestBase?: string | null; netColorMode?: string; trackClearance?: number; padClearance?: boolean; showCourtyardConflicts?: boolean;
+  drawRaw?: Pt; drawCtrl?: boolean; cursorBefore?: string; ratsnestColors?: Map<string, string> | null; /** LAYER_RATSNEST in the user's theme (Appearance > Objects) */ ratsnestBase?: string | null; netColorMode?: string; trackClearance?: number; padClearance?: boolean; showCourtyardConflicts?: boolean; /** View > Timing Vision (timing-vision.ts) */ timingVision?: boolean;
   /** PCBNEW_SETTINGS m_RotationAngle (Preferences > Editing Options > Step for rotate commands, degrees; 90) */ rotationAngle?: number;
   /** FOOTPRINT_EDITOR_SETTINGS m_RotationAngle: the Footprint Editor's own rotate step (90) */ fpRotationAngle?: number;
   /** PCBNEW_SETTINGS m_FlipDirection (Editing Options > Flip board items): "tb" top / bottom (the default), "lr" left / right */ flipDirection?: "tb" | "lr";

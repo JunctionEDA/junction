@@ -49,13 +49,13 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     path = _os.path.abspath(path)
     folder = path if _os.path.isdir(path) else _os.path.dirname(path)
     stem = None if _os.path.isdir(path) else _os.path.splitext(_os.path.basename(path))[0]
-    files = sorted(f for ext in ("kicad_sch", "kicad_pcb", "kicad_pro") for f in _glob.glob(_os.path.join(folder, "*." + ext)))
+    files = sorted(f for ext in ("kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru") for f in _glob.glob(_os.path.join(folder, "*." + ext)))
     if not files:
         raise HarnessError(f"There are no KiCad files in {folder}.")
     pro = [f for f in files if f.endswith(".kicad_pro")]
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
-    files.sort(key=lambda f: (0 if _os.path.splitext(_os.path.basename(f))[0] == name else 1, f))
+    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name else 1, f))
     p = Project(LocalEngine(files, name=name, libs=libs, server=server, token=token))
     p.folder = folder
     return p
@@ -2450,6 +2450,35 @@ class Board(_Doc):
             self.fill()
         return super().check(limit, kind, warnings)
 
+    def check_rule_sets(self, *sets: str) -> dict:
+        """Check Design Rule Sets on their own (Inspect > Design Rule Sets): the named sets, or every set with rules.
+        Each set's custom rules run alone, so its count shows what that interface or fab's rules flag.
+        Returns {set: {"errors", "warnings", "first": [...]}}; Board Setup's own constraints are left out (check() has them)."""
+        r = self._call("run_checks", rule_set=list(sets) if sets else "*")
+        out = {}
+        for s in r.get("sets", []):
+            out[s["set"]] = {"errors": s["errors"], "warnings": s["warnings"], "enabled": s.get("enabled", True),
+                             "first": [f"{v['severity']} {v['code']}: {v['message']} at ({v['x']}, {v['y']})" for v in s.get("violations", [])[:6]]}
+            if s.get("error"):
+                out[s["set"]]["error"] = s["error"]
+        return out
+
+    def timing(self) -> list:
+        """View > Timing Vision as data: every net with a length or delay rule, its measured value ("mm" or "ps"),
+        the rule's min and max, the margin to the nearer bound and its state: ok, near (within 5 % of a bound),
+        short or long.  Use it while tuning to see which nets still need meanders."""
+        r = self.project.transport.call("timing", {})
+        return r.get("nets") or r.get("timing") or []   # get_constraints answers it as "timing" over a server
+
+    def insight(self, at, layer: str | None = None) -> dict | None:
+        """What View > Board Insight HUD shows at a point: the copper there ("item"), its net, net class, layer,
+        width or size, the net's routed length and vias, and "nearest_net" {net, gap_mm, required_mm, violation}.
+        None when there is no copper at the point."""
+        a = {"x": _r(at[0]), "y": _r(at[1])}
+        if layer:
+            a["layer"] = layer
+        return self._call("get_items", insight_at=a).get("insight")
+
     # ---- placing
     def place(self, ref: str, at, rotation: float | None = None, side: str | None = None) -> None:
         """Put a footprint at a point, optionally turned and on a side ("front" or "back")."""
@@ -3514,7 +3543,7 @@ class McpTransport(Transport):
     """An online project on a Junction server, through its MCP endpoint."""
     kind = "mcp"
     live = True
-    _NAMES = {"apply": "apply_changes", "overview": "get_design_overview"}
+    _NAMES = {"apply": "apply_changes", "overview": "get_design_overview", "timing": "get_constraints"}
 
     def __init__(self, url: str, token: str, project: str, live: bool = True):
         self.live_edits = live   # draw each batch step by step with a cursor, for the people watching

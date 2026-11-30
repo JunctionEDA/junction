@@ -77,7 +77,7 @@ export async function openRuleSets(ctx: ToolCtx): Promise<void> {
   const bDelete = btn("Delete", "deleteSet", () => { const st = sets[sel]; messageBox("Delete Rule Set", `Delete the rule set "${st.name}"? Its ${st.rules.length} rule${st.rules.length === 1 ? "" : "s"} go back to Custom rules.`, [{ label: "Cancel" }, { label: "Delete", fn: () => apply({ set: st.name, remove: true }, A.CUSTOM_SET) }], 0); });
   const bCheck = btn("Check Set", "checkSet", () => runCheck([sets[sel].name]));
   const bCheckAll = btn("Check Each Set", "checkAll", () => runCheck(null));
-  const moveTo = h("select", { "data-k": "moveTo" }) as HTMLSelectElement;
+  const moveTo = h("k-select", { "data-k": "moveTo" }) as HTMLSelectElement;
   const bMove = btn("Move to", "moveRules", () => { const to = moveTo.value; if (!to || !selRules.size) return; apply({ set: to, rules: [...selRules] }, sets[sel].name); });
 
   function apply(e: Parameters<Api["editRuleSets"]>[1], selectName: string): void {

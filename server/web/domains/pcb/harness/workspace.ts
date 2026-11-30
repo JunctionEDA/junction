@@ -207,6 +207,12 @@ export class Workspace {
         const lines = bomCollect(K(), docs[0].doc, true, docs.slice(1));
         return { lines: lines.length, parts: lines.reduce((n, l) => n + l.refs.length, 0), checks: bomChecks(lines, Number(args.boards) || 1).map((c) => ({ code: c.code, severity: c.severity, refs: c.refs, text: c.text })) };
       }
+      case "timing": {
+        // View > Timing Vision: each net with a length or delay rule, and where it stands against it
+        const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board.");
+        const doc = this.open(b).kdoc; const P = W.PcbTools;
+        return { nets: P.timingVision.netTimings(doc, P.designSettings(this.pro || null), this.dru).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) };
+      }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }
       default: throw new ToolError(`Unknown harness call ${tool}.`);

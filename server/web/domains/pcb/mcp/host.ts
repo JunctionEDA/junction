@@ -750,6 +750,7 @@ async function runPython(req: Request): Promise<Reply> {
       return Object.assign({}, res, { added, connectivity: c && typeof c === "object" ? c.changed : undefined });
     }
     if (tool === "publish") return { drawn: dry ? 0 : await publish() };
+    if (tool === "timing") return withDocument(req, "board", async (_sess, doc, ed) => ({ nets: W.PcbTools.timingVision.netTimings(doc, W.PcbTools.designSettings(ed.proSettings || null), ed.druText || null).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) }));
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
     sub.tool = name; const r = await TOOLS[name](sub);
     return name === "simulate_power" && r.svg && r.result && typeof r.result === "object" ? Object.assign({}, r.result, { svg: r.svg }) : r.result;
@@ -1455,6 +1456,7 @@ async function getConstraints(req: Request): Promise<Reply> {
       fab: { applied: applied ? applied.id : null, minimums: capRows(applied || suggestProcess(doc.copperLayers || 2), rules).map((x) => ({ key: x.key, fab: x.value, board: x.current, board_allows_less: x.tighter || undefined })),
         processes: FAB_PROCESSES.map((f) => ({ id: f.id, name: f.name, url: f.url })) },
       custom_rules: design.customRulesSummary(dru),
+      timing: P.timingVision ? P.timingVision.netTimings(doc, s, dru).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) : undefined,
       rule_sets: P.ruleSets ? P.ruleSets.ruleSets(dru).filter((x: any) => x.kind !== "custom" || x.rules.length).map((x: any) => ({ name: x.name, kind: x.kind, enabled: x.enabled, rules: x.rules })) : undefined,
       note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it." } };
   });

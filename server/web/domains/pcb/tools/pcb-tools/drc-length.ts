@@ -38,7 +38,7 @@ function itemLayer(c: Conductor): string {
   if (c.kind === "via") return "F.Cu";
   const ls = (c as Extract<Conductor, { kind: "pad" }>).pad.layers; const own = ls.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")); return own || (ls.some((l) => l === "*.Cu" || l === "F&B.Cu") ? "F.Cu" : ls[0] || "F.Cu");
 }
-const ruleItem = (c: Conductor): RuleItem => (c.kind === "pad" ? { kind: "pad", node: c.pad.node, parent: c.item, layer: itemLayer(c), shape: c.shape } : { kind: c.kind, node: c.item.node, item: c.item, layer: itemLayer(c), shape: c.shape });
+export const ruleItem = (c: Conductor): RuleItem => (c.kind === "pad" ? { kind: "pad", node: c.pad.node, parent: c.item, layer: itemLayer(c), shape: c.shape } : { kind: c.kind, node: c.item.node, item: c.item, layer: itemLayer(c), shape: c.shape });
 const report = (code: string, at: Pt, layer: string, text: string, items: Conductor[], rule: DruRule): DrcMarker => {
   const m = withKiids(marker(code, "error", at[0], at[1], text, Array.from(new Set(items.map((c) => c.id)))), items.map(uidOf)); m.layer = layer; m.rule = rule.name;
   return ruled(m, rule.severity);

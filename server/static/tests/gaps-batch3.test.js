@@ -80,5 +80,20 @@ test("hud: the track under the cursor, its net, width and the nearest other net"
   assert.equal(P.hud.hudInfo(doc, s, 5, 3, { slop: 0.05 }), null);
 });
 
+// ---------------------------------------------------------------- Timing Vision
+test("timing vision: nets with a length rule get their margin state", () => {
+  const doc = board([SEG("CLK", 0, 0, 10, 0), SEG("D0", 0, 2, 25, 2), SEG("D1", 0, 4, 15, 4), SEG("FREE", 0, 6, 5, 6)].join("\n"));
+  const s = P.designSettings(PRO);
+  const rules = `(version 1)
+(rule "bus" (constraint length (min 12mm) (max 20mm)) (condition "A.NetName == 'D*' || A.NetName == 'CLK'"))`;
+  const t = P.timingVision.netTimings(doc, s, rules);
+  const by = Object.fromEntries(t.map((x) => [x.net, x]));
+  assert.deepEqual(Object.keys(by).sort(), ["CLK", "D0", "D1"], "FREE has no rule");
+  assert.equal(by.CLK.state, "short"); assert.equal(by.CLK.value, 10); assert.equal(by.CLK.min, 12);
+  assert.equal(by.D0.state, "long"); assert.equal(by.D1.state, "ok"); assert.equal(by.D1.margin, 3);
+  assert.equal(by.D1.rule, "bus");
+  assert.deepEqual(P.timingVision.netTimings(doc, s, ""), []);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

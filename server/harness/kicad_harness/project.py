@@ -2358,6 +2358,13 @@ class Board(_Doc):
                 out[s["set"]]["error"] = s["error"]
         return out
 
+    def timing(self) -> list:
+        """View > Timing Vision as data: every net with a length or delay rule, its measured value ("mm" or "ps"),
+        the rule's min and max, the margin to the nearer bound and its state: ok, near (within 5 % of a bound),
+        short or long.  Use it while tuning to see which nets still need meanders."""
+        r = self.project.transport.call("timing", {})
+        return r.get("nets") or r.get("timing") or []   # get_constraints answers it as "timing" over a server
+
     def insight(self, at, layer: str | None = None) -> dict | None:
         """What View > Board Insight HUD shows at a point: the copper there ("item"), its net, net class, layer,
         width or size, the net's routed length and vias, and "nearest_net" {net, gap_mm, required_mm, violation}.

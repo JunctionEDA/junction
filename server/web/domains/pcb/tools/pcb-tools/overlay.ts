@@ -1,4 +1,5 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
+import { netTimings, paintTiming, timingSettings } from "./timing-vision";
 import { bendLine, flexAreas, zoneName } from "./rigid-flex";
 import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapAnchor, SnapType } from "./types";
 import { appGlobal, editorState, netlistCached, netNameOf, sizesOf } from "./app-state";
@@ -385,6 +386,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   }
   // rigid-flex areas (rigid-flex.ts): the flex tinted, stiffeners shaded, and each bend's fold line dashed across it
   drawRigidFlex(c, doc, px);
+  // View > Timing Vision (timing-vision.ts): constrained nets in the colour of their length / delay margin
+  if (S.timingVision) { try { paintTiming(c, doc, netTimings(doc, timingSettings(ctx.designSettings || null), ctx.customRules), px); } catch { /* a rules file that will not compile: nothing to colour */ } }
   // PCB_PAINTER::draw(FOOTPRINT) on LAYER_CONFLICTS_SHADOW: the courtyards of footprints flagged COURTYARD_CONFLICT.  The
   // flags come from DRC_INTERACTIVE_COURTYARD_CLEARANCE, which the move runs only with m_ShowCourtyardCollisions; the
   // shadow layer has its own eye in the Appearance panel

@@ -38,6 +38,7 @@ import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
 import { installBoardInsightHud, toggleBoardInsightHud } from "../hud";
+import { installTimingVision, toggleShapeVoiding, toggleTimingVision } from "../timing-vision";
 import { importIdx, openMcadExchange } from "./mcad-exchange";
 import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
 import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
@@ -127,6 +128,9 @@ export function installPcbDialogs(): void {
   action("retraceSelected", "Retrace...", "", openRetrace);   // fit routed copper to the current width and pair gap rules (retrace.ts)
   action("boardInsightHud", "Board Insight HUD", "", () => { toggleBoardInsightHud(); });   // what is under the cursor, beside it (hud.ts)
   installBoardInsightHud();
+  action("timingVision", "Timing Vision", "", () => { toggleTimingVision(); });   // nets coloured by length / delay margin (timing-vision.ts)
+  action("dynamicShapeVoiding", "Dynamic Shape Voiding", "", () => { toggleShapeVoiding(); });   // refill zones after every edit
+  installTimingVision();
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)
   action("testpointManager", "Testpoint Manager...", "", openTestpointManager);   // test point per net for a fixture or flying probe (testpoints.ts)
   action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)

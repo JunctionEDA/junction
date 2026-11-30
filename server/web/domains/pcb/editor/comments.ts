@@ -46,10 +46,10 @@ function taskRow(root: CommentRow, write: boolean): HTMLElement {
     if (write) { const b = el("button", "btn sm", "Make task"); b.type = "button"; b.dataset.makeTask = ""; b.addEventListener("click", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: "todo" } }); }); row.append(el("span", "lbl", "Task"), b); }
     return row;
   }
-  const state = el("select") as HTMLSelectElement; state.dataset.taskState = ""; state.disabled = !write;
+  const state = document.createElement("k-select") as unknown as HTMLSelectElement; state.dataset.taskState = ""; state.disabled = !write;
   for (const [v, l] of TASK_STATES) { const o = el("option", "", l) as HTMLOptionElement; o.value = v; o.selected = v === t.state; state.appendChild(o); }
   state.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: state.value } }); });
-  const who = el("select") as HTMLSelectElement; who.dataset.taskAssignee = ""; who.disabled = !write;
+  const who = document.createElement("k-select") as unknown as HTMLSelectElement; who.dataset.taskAssignee = ""; who.disabled = !write;
   const none = el("option", "", "Unassigned") as HTMLOptionElement; none.value = ""; who.appendChild(none);
   if (t.assignee) { const o = el("option", "", t.assignee) as HTMLOptionElement; o.value = t.assignee; o.selected = true; who.appendChild(o); }
   const pid = project()?.projectId as string | undefined;

@@ -8,6 +8,7 @@ import { conductors } from "./netlist";
 import { shapeGap, shareLayer } from "./distances";
 import { netClearance, netclassName } from "./drc";
 import { S } from "./state";
+import { netLabel } from "./timing-vision";
 
 export interface HudRow { k: string; v: string; warn?: boolean }
 export interface HudInfo { title: string; rows: HudRow[]; ids: string[]; near?: { id: string; net: string; gap: number; required: number; x: number; y: number } }
@@ -36,13 +37,13 @@ export function hudInfo(doc: BoardDoc, s: DesignSettings, x: number, y: number, 
     if (score < bd) { bd = score; best = c; }
   }
   if (!best) return null;
-  const c: Conductor = best; const it = c.item as KItem | undefined; const net = c.net || "";
+  const c: Conductor = best; const it = c.item as KItem | undefined; const net = c.net || ""; const netName = netLabel(doc, net);
   const layer = o.layer && c.layers.has(o.layer) ? o.layer : [...c.layers][0] || "";
   const rows: HudRow[] = [];
   const kind = KIND[c.kind] || c.kind;
   const title = c.kind === "pad" ? `${kind} ${(it && it.ref) || "?"}.${c.pad.number}` : kind;
-  rows.push({ k: "Net", v: net || "<no net>" });
-  if (net) rows.push({ k: "Net class", v: netclassName(s, net) || "Default" });
+  rows.push({ k: "Net", v: netName || "<no net>" });
+  if (net) rows.push({ k: "Net class", v: netclassName(s, netName) || "Default" });
   const ls = [...c.layers];
   rows.push({ k: "Layer", v: c.kind === "via" || ls.length > 2 ? `${ls[0]} – ${ls[ls.length - 1]}` : layer });
   if (c.kind === "segment" || c.kind === "arc") rows.push({ k: "Width", v: fmt(c.width, units) });
@@ -55,12 +56,12 @@ export function hudInfo(doc: BoardDoc, s: DesignSettings, x: number, y: number, 
     rows.push({ k: "Routed", v: `${fmt(len, units)}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}` });
   }
   // nearest other-net copper sharing a layer
-  const need0 = netClearance(s, net); let near: HudInfo["near"]; let nd = Infinity; const reach = Math.max(2, need0 * 6);
+  const need0 = netClearance(s, netName); let near: HudInfo["near"]; let nd = Infinity; const reach = Math.max(2, need0 * 6);
   const cb = c.bbox!;
   for (const q of conds(doc)) {
     if (q === c || (q.id === c.id && q.kind !== "pad") || (net && q.net === net) || !shareLayer(q.layers, c.layers)) continue;
     const b = q.bbox; if (!b || b[0] > cb[2] + reach || b[2] < cb[0] - reach || b[1] > cb[3] + reach || b[3] < cb[1] - reach) continue;
-    const g = shapeGap(c.shape, q.shape); if (g < nd) { nd = g; const required = Math.max(need0, netClearance(s, q.net), s.minClearance || 0); near = { id: q.id, net: q.net || "<no net>", gap: r3(Math.max(0, g)), required: r3(required), x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }; }
+    const g = shapeGap(c.shape, q.shape); if (g < nd) { nd = g; const required = Math.max(need0, netClearance(s, netLabel(doc, q.net)), s.minClearance || 0); near = { id: q.id, net: q.net ? netLabel(doc, q.net) : "<no net>", gap: r3(Math.max(0, g)), required: r3(required), x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }; }
   }
   if (near) rows.push({ k: "Nearest", v: `${near.net}: ${fmt(near.gap, units)} (needs ${fmt(near.required, units)})`, warn: near.gap + 1e-6 < near.required });
   else rows.push({ k: "Nearest", v: `nothing within ${fmt(reach, units)}` });
