@@ -47,9 +47,11 @@ import { preloadHinter } from "../fab/freetype";
 import { renderPicture, textPaths, type Emphasis } from "./picture";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
-import { DocSession, editProjectFile, readTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
+import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
+import { readMatrix, withMatrix, type MatrixCell } from "../editor/pcbdialogs/clearance-matrix-model";
+import { FAB_PROCESSES, appliedFab, capRows, fabById, fabRules, projectEdits, suggestProcess, withFabBlock, type FabProcess } from "../editor/pcbdialogs/fab-capabilities-model";
 
 declare const process: any;
 declare function require(name: string): any;
@@ -172,6 +174,22 @@ async function projectFile(p: Project, fresh = false): Promise<string | null> {
   catch (e) { console.warn("mcp host: project file not read", e); return hit ? hit.text : null; }
 }
 
+const druCache = new Map<string, { at: number; text: string }>();
+/** The project's custom rules file (.kicad_dru) as it stands: the newest snapshot with the rules edits journalled
+ *  after it (each carries the whole new text).  null when the project has none. */
+async function rulesFile(p: Project, fresh = false): Promise<string | null> {
+  const dru = rulesDoc(p); if (!dru) return null;
+  const hit = druCache.get(dru.docId); if (hit && !fresh && Date.now() - hit.at < 4000) return hit.text;
+  try { const text = await readRulesDocument(conn, dru.docId); druCache.set(dru.docId, { at: Date.now(), text }); return text; }
+  catch (e) { console.warn("mcp host: rules file not read", e); return hit ? hit.text : null; }
+}
+/** The rules document of the project: the one beside the board when there are several. */
+function rulesDoc(p: Project): DocEntry | undefined {
+  const all = p.docs.filter((d) => d.docType === "design_rules" || /\.kicad_dru$/i.test(d.path)); if (all.length < 2) return all[0];
+  const board = p.docs.find((d) => d.docType === "kicad_pcb"); const stem = board ? board.path.replace(/\.kicad_pcb$/i, ".kicad_dru") : "";
+  return all.find((d) => d.path === stem) || all[0];
+}
+
 /** What the drawing sheet and the text variables need to know about where a document sits in its project. */
 function sheetContext(doc: any, entry: DocEntry, p: Project, pro: string | null): void {
   doc.fileName = baseName(entry.path); doc.filePath = entry.path; doc.projectName = p.name;
@@ -189,12 +207,12 @@ function sheetContext(doc: any, entry: DocEntry, p: Project, pro: string | null)
 }
 
 /** The object the shared modules know as the editor (window.CollabEditor), for one document of one project. */
-function editorFor(req: Request, p: Project, sess: DocSession | null, pro: string | null): any {
+function editorFor(req: Request, p: Project, sess: DocSession | null, pro: string | null, dru: string | null = null): any {
   const tabs = p.docs.filter(drawable);
   const viewOnly = !req.canWrite || p.role !== "editor" || (!!sess && sess.role !== "editor");
   const state = { project: { projectId: p.projectId, name: p.name, docs: p.docs }, docs: tabs, doc: sess ? sess.entry : null, docId: sess ? sess.entry.docId : null, role: p.role, me: req.user };
   const nothing = () => undefined;
-  return { kdoc: sess ? sess.kdoc : null, IU: sess ? sess.IU : 1e6, proSettings: pro, viewOnly, selection: new Set<string>(), selected: null, zoom: 1,
+  return { kdoc: sess ? sess.kdoc : null, IU: sess ? sess.IU : 1e6, proSettings: pro, druText: dru, viewOnly, selection: new Set<string>(), selected: null, zoom: 1,
     api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
 }
 
@@ -205,7 +223,8 @@ async function withDocument<T>(req: Request, name: unknown, fn: (sess: DocSessio
   sheetContext(doc, entry, p, pro);
   // a board text set in a font is written with its outlines, as pcbnew stores them: the font files have to be here
   if (doc && doc.type === "pcb" && req.canWrite) { try { await K().loadFontsFor(doc); } catch { /* written without outlines */ } }
-  const ed = editorFor(req, p, sess, pro); W.CollabEditor = ed;
+  const dru = entry.docType === "kicad_pcb" ? await rulesFile(p) : null;
+  const ed = editorFor(req, p, sess, pro, dru); W.CollabEditor = ed;
   try { return await fn(sess, doc, ed); } finally { W.CollabEditor = null; }
 }
 
@@ -375,7 +394,7 @@ async function proposeFixes(req: Request): Promise<Reply> {
     if (ed.viewOnly) throw new ToolError(`You have view-only access to ${p.name}.`);
     let markers: any[];
     if (doc.type === "sch") markers = await design.projectErc(doc, sess.entry.path);
-    else { const P = W.PcbTools; if (!P || !P.drc) throw new ToolError("The DRC is not available."); markers = P.drc(doc, P.designSettings(ed.proSettings || null), {}); }
+    else markers = design.boardDrc(doc);
     const rows = markers.filter((m) => m.severity === "error" || m.severity === "warning");
     const { plans, left } = planFixes(doc, rows, Array.isArray(a.codes) ? a.codes.map(String) : undefined);
     const waiting = (await api(`/api/docs/${sess.entry.docId}/proposals?status=pending`)).proposals || [];
@@ -554,11 +573,18 @@ async function undoChanges(req: Request): Promise<Reply> {
         const saved = await editProjectFile(conn, pro.docId, (j) => restoreRules(j, rec.undo.rules), "board rules"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
       }
     }
+    // a set_constraints change: the rules file and the project file's net classes and minimums as they were
+    const u: any = rec.undo; let druNow: unknown, proNow: unknown;
+    if (u.dru) { const text = await readRulesDocument(conn, u.dru.docId).catch(() => ""); druNow = { docId: u.dru.docId, text }; await writeRulesDocument(conn, u.dru.docId, u.dru.text, "Constraints"); druCache.delete(u.dru.docId); }
+    if (u.pro) {
+      const pro = p.docs.find((d) => d.docType === "kicad_pro");
+      if (pro) { proNow = proSections(await projectFile(p, true)); const saved = await editProjectFile(conn, pro.docId, (j) => restoreSections(j, u.pro), "Constraints"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); }
+    }
     let back: UndoRecord = { inverse: [], after: {} };
     if (rec.undo.inverse && rec.undo.inverse.length) back = await sess.commit(rec.undo.inverse);
     return { result: { [word]: rec.title, document: entry.path, changes: (rec.undo.inverse || []).length, [redo ? "board_rules_set_again" : "board_rules_restored"]: rec.undo.rules ? true : undefined,
         note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." },
-      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}) };
+      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}, druNow ? { dru: druNow } : {}, proNow ? { pro: proNow } : {}) };
   });
 }
 
@@ -886,12 +912,19 @@ async function bomTool(req: Request): Promise<Reply> {
  */
 async function exportFab(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
-  return withDocument(req, "board", async (sess, doc) => {
+  return withDocument(req, "board", async (sess, doc, ed) => {
     const preset = ["jlcpcb", "pcbway", "kicad"].includes(a.preset) ? a.preset : "jlcpcb";
     const checks: any = await design.runChecks({}); const P = W.PcbTools;
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
     let rigidFlex: unknown = null; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; } catch { rigidFlex = null; }
-    const pkg = await buildPackage({ doc, setup: sess.file, projectName: p.name, rigidFlex } as any, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
+    const ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex };
+    const pkg = await buildPackage(ctx, { preset, includeBom: a.bom !== false, includePlacement: a.placement !== false });
+    const extra = await fabExtras(ctx, sess, pkg.name, Array.isArray(a.outputs) ? a.outputs.map(String) : []);
+    for (const f of extra.files) { pkg.bundle.push(f as any); pkg.files.push(f as any); }
+    pkg.warnings.push(...extra.warnings);
+    // the fab's own rules: the package is for this fab, the rules check is against what the board's rules say
+    const fabNow = appliedFab(ed.druText || "");
+    if (!fabNow && preset !== "kicad") pkg.warnings.push(`The board's rules are not ${preset === "pcbway" ? "PCBWay" : "JLCPCB"}'s: the rules check above used the board's own minimums. set_constraints fab_process: "${preset === "pcbway" ? "pcbway" : (doc.copperLayers || 2) > 2 ? "jlcpcb-4" : "jlcpcb-2"}" applies the fab's capabilities, then run export_fab again.`);
     const zipped = await packageZip(pkg);
     let stored: any;
     try {
@@ -900,12 +933,44 @@ async function exportFab(req: Request): Promise<Reply> {
     } catch { throw new ToolError("The package was built but could not be stored on the server. Try again."); }
     const sm = pkg.summary;
     return { result: { document: sess.entry.path, preset: pkg.preset.id, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
-      contains: pkg.files.map((f) => (f.note ? `${f.name} (${f.note})` : f.name)),
+      contains: pkg.files.filter((f) => f.note || !/-odb\//.test(f.name)).map((f) => (f.note ? `${f.name} (${f.note})` : f.name)),
       board: { width_mm: r3(sm.width), height_mm: r3(sm.height), copper_layers: sm.copperLayers, holes: sm.holes, slots: sm.slots || undefined, parts: sm.parts, placed: sm.placed, bom_lines: sm.bomLines },
       ready: checks.errors === 0 && open === 0 ? true : `Not ready to order: the design rule check has ${checks.errors} error${checks.errors === 1 ? "" : "s"} and ${open} connection${open === 1 ? " is" : "s are"} still open. The files describe the board as it is now.`,
       warnings: pkg.warnings.length ? pkg.warnings : undefined,
       note: "Give the person the download link: it opens for members of the project signed in to the site. Zone fills are plotted as stored; run a fill_zones edit first when the board changed since the last fill." } };
   });
+}
+
+/** What export_fab can add to the package, beside the Gerbers, drill files, BOM and placement. */
+const FAB_EXTRAS = ["assembly_pdf", "odb", "ipc2581", "ipc_d356", "step", "glb", "gencad", "idf", "specctra", "hyperlynx"];
+/** The extra outputs of export_fab: the editor's own writers, and KiCad's exporters run by the server (kicad_jobs.rs). */
+async function fabExtras(ctx: any, sess: DocSession, name: string, want: string[]): Promise<{ files: { name: string; data: Uint8Array | string; kind: string; note?: string }[]; warnings: string[] }> {
+  const files: { name: string; data: Uint8Array | string; kind: string; note?: string }[] = [], warnings: string[] = [];
+  const bad = want.filter((w) => !FAB_EXTRAS.includes(w)); if (bad.length) throw new ToolError(`Unknown output${bad.length > 1 ? "s" : ""} ${bad.join(", ")}. outputs takes: ${FAB_EXTRAS.join(", ")}.`);
+  const F = W.KiCadFab; const has = (w: string) => want.includes(w);
+  const run = async (w: string, fn: () => Promise<void> | void) => { try { await fn(); } catch (e) { warnings.push(`${w} could not be written: ${e instanceof Error ? e.message : String(e)}`); } };
+  if (has("assembly_pdf")) await run("The assembly drawing", () => { files.push({ name: `${name}-assembly.pdf`, data: F.assemblyPdf(ctx), kind: "assembly", note: "Assembly drawing: one page per side, parts and parts tables" }); });
+  if (has("ipc_d356")) await run("The IPC-D-356 netlist", () => { files.push({ name: `${name}.d356`, data: F.reports.d356(ctx, false), kind: "netlist", note: "IPC-D-356A netlist for the fab's electrical test" }); });
+  if (has("ipc2581") && !files.some((f) => /IPC2581/.test(f.name))) await run("The IPC-2581 file", () => {
+    const x = F.ipc2581(ctx, { rev: "C", inch: false, precision: 6, mode: "USERDEF", sections: new Set(F.ipc2581Sections.KEYS.split("")), anonymizeNets: false, omitRefDes: false, internalId: "", mpn: "MPN", mfg: "Manufacturer", distPn: "", dist: "", bomRev: "" });
+    if (x.errors.length) throw new Error(x.errors.join("; ")); files.push({ name: `${name}-IPC2581.xml`, data: x.xml, kind: "cam", note: "IPC-2581C: the whole board in one file" }); warnings.push(...x.warnings.slice(0, 5));
+  });
+  if (has("odb")) await run("The ODB++ job", () => {
+    const o = F.odb(ctx, {}); const top = `${name}-odb`;
+    for (const e of F.archiveSources(top, o.dirs, o.files.map((f: any) => ({ path: f.path, data: f.text })))) files.push({ name: e.name, data: e.data, kind: "cam" });
+    files.push({ name: `${top}/README.txt`, data: "ODB++ job as PCB_IO_ODBPP writes it. Zip or tar this folder for fabricators that want one archive.\n", kind: "cam", note: `ODB++ job (${o.files.length} files)` }); warnings.push(...o.warnings.slice(0, 5));
+  });
+  if (has("hyperlynx")) await run("The HyperLynx file", () => { files.push({ name: `${name}.hyp`, data: F.reports.hyperlynx(ctx, `${name}.hyp`), kind: "si", note: "HyperLynx board file for SI tools" }); });
+  // KiCad's own exporters, on the server
+  const jobs: [string, any, string, string][] = [["step", { job: "3d", format: "step", substModels: true }, `${name}.step`, "Board STEP with the parts' 3D models"], ["glb", { job: "3d", format: "glb", substModels: true }, `${name}.glb`, "Board GLB (3D) with the parts' models"],
+    ["gencad", { job: "gencad" }, `${name}.cad`, "GenCAD"], ["idf", { job: "idf", units: "mm", origin: "drill" }, `${name}-idf.zip`, "IDFv3 board and library files"], ["specctra", { job: "specctra" }, `${name}.dsn`, "Specctra DSN for an outside autorouter"]];
+  for (const [w, body, file, note] of jobs) if (has(w)) await run(note, async () => {
+    const r = await W.fetch(`/api/docs/${sess.entry.docId}/kicad-job`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.status === 501) throw new Error("this server has no kicad-cli");
+    if (!r.ok) { let m = ""; try { m = (await r.json()).message || ""; } catch { /* none */ } throw new Error(m || `the server answered ${r.status}`); }
+    files.push({ name: file, data: new Uint8Array(await r.arrayBuffer()), kind: "cad", note });
+  });
+  return { files, warnings };
 }
 
 /** Who is in the project's documents right now: one document when named, else every sheet and the board. */
@@ -1002,6 +1067,218 @@ async function createProject(req: Request): Promise<Reply> {
     note: "An empty project: one schematic sheet and one board. Design it with run_python (sch.build for the schematic, then board.sync, autoplace and route), or edit by edit with apply_changes." } };
 }
 
+// ---------------------------------------------------------------- constraints: Constraint Manager, clearance matrix, net classes, fab rules
+
+const CM = () => { const c = W.PcbTools && W.PcbTools.constraintManager; if (!c) throw new ToolError("The Constraint Manager is not available."); return c; };
+const MOM_KEYS = ["width", "gap", "length"] as const;
+const CM_FIELDS: Record<string, string> = { width: "width", clearance: "clearance", via_diameter: "viaDiameter", via_drill: "viaDrill", gap: "gap", uncoupled: "uncoupled", length: "length", length_unit: "lengthUnit", via_count: "viaCount", stub: "stub", phase: "phase", phase_unit: "phaseUnit" };
+const CLASS_KEYS = ["clearance", "track_width", "via_diameter", "via_drill", "diff_pair_width", "diff_pair_gap", "microvia_diameter", "microvia_drill"];
+/** The parts of the project file set_constraints writes, as they were. */
+function proSections(text: string | null): { net_settings: unknown; rules: unknown } {
+  const pro = text ? JSON.parse(text) : {}; const ds = ((pro.board || {}).design_settings || {});
+  return { net_settings: pro.net_settings === undefined ? null : JSON.parse(JSON.stringify(pro.net_settings)), rules: ds.rules === undefined ? null : JSON.parse(JSON.stringify(ds.rules)) };
+}
+function restoreSections(pro: any, was: { net_settings: unknown; rules: unknown }): void {
+  if (was.net_settings === null) delete pro.net_settings; else pro.net_settings = JSON.parse(JSON.stringify(was.net_settings));
+  const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {};
+  if (was.rules === null) delete ds.rules; else ds.rules = JSON.parse(JSON.stringify(was.rules));
+}
+/** Store a rules file: the project's rules document, or a new one beside the board. Returns its docId. */
+async function saveRules(p: Project, text: string, label: string): Promise<string> {
+  const have = rulesDoc(p);
+  if (have) { await writeRulesDocument(conn, have.docId, text, label); druCache.set(have.docId, { at: Date.now(), text }); return have.docId; }
+  const board = p.docs.find((d) => d.docType === "kicad_pcb"); const path = board ? board.path.replace(/\.kicad_pcb$/i, ".kicad_dru") : "board.kicad_dru";
+  const res = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "design_rules" });
+  if (!res.docId) throw new ToolError("The rules file could not be created.");
+  const r = await W.fetch(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
+  if (!r.ok) throw new ToolError("The rules file could not be saved.");
+  p.docs.push({ docId: res.docId, path, docType: "design_rules" } as DocEntry); druCache.set(res.docId, { at: Date.now(), text });
+  return res.docId;
+}
+const momOut = (w: any) => (w ? { min: w.min ?? undefined, opt: w.opt ?? undefined, max: w.max ?? undefined } : undefined);
+function cmObjectOut(o: any): any {
+  const out: any = { kind: o.kind, name: o.kind === "pair" ? CM().pairLabel(o.name) : o.name };
+  if (o.kind === "pair") { const [, P, N] = String(o.name).split("|"); out.nets = [P, N]; }
+  for (const [k, f] of Object.entries(CM_FIELDS)) { const v = o[f]; if (v === undefined || v === null) continue; out[k] = (MOM_KEYS as readonly string[]).includes(f) ? momOut(v) : v; }
+  return out;
+}
+
+/** get_constraints: everything the Constraint Manager, the clearance matrix and Fab Capabilities hold, with the board's actual figures. */
+async function getConstraints(req: Request): Promise<Reply> {
+  const p = needProject(req);
+  return withDocument(req, "board", async (sess, doc, ed) => {
+    const C = CM(); const P = W.PcbTools; const dru: string = ed.druText || ""; const model = C.pruneModel(C.readModel(dru));
+    const s = P.designSettings(ed.proSettings || null); const act = C.boardActuals(doc, s);
+    const pro = ed.proSettings ? JSON.parse(ed.proSettings) : {}; const ns = pro.net_settings || {};
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    const actualOf = (o: any): any => {
+      if (o.kind === "net") { const a = act.net(o.name); return { length_mm: r(a.length), delay_ps: r(a.delay), vias: a.vias, routed: a.routed }; }
+      if (o.kind === "pair") { const pr = act.pairs.find((x: any) => C.pairName(x) === o.name); return pr ? { length_mm: r(pr.actual.length), phase_mm: r(pr.actual.phase || 0), phase_ps: r(pr.actual.phaseDelay || 0), vias: pr.actual.vias, routed: pr.actual.routed } : undefined; }
+      if (o.kind === "chain") { const c = act.chainRows.find((x: any) => x.name === o.name); return c ? { length_mm: r(c.actual.length), delay_ps: r(c.actual.delay), vias: c.actual.vias, topology: c.actual.status, longest_stub_mm: r(c.actual.maxStub || 0), nets: c.actual.nets, terminals: c.actual.terminals } : undefined; }
+      return undefined;
+    };
+    const objects = model.objects.map((o: any) => {
+      const out = cmObjectOut(o); const a = actualOf(o); if (a) out.actual = a;
+      if (a && o.length) { const v = (o.lengthUnit === "ps" ? a.delay_ps : a.length_mm) ?? 0; const why = C.windowCheck(v, o.length, o.lengthUnit || "mm"); if (why) out.violation = why; }
+      return out;
+    });
+    const groups = model.groups.map((g: any) => {
+      let st: any = null; try { st = C.groupStatus(doc, act.ld, model, g, act.nets, act.chains); } catch { st = null; }
+      return { name: g.name, tolerance: g.tolerance, unit: g.unit, target: g.target || { kind: "longest" }, members: g.members.map((m: any) => ({ kind: m.kind, name: m.kind === "pair" ? C.pairLabel(m.name) : m.name })),
+        checked_by: st ? (st.native ? "KiCad skew rule (desktop DRC checks it too)" : "Junction's DRC") : undefined,
+        status: st ? { ok: st.ok, target: r(st.target), target_from: st.targetFrom, missing: st.missing.length ? st.missing : undefined, members: st.entries.map((e: any) => ({ member: e.label, value: r(e.value), delta: r(e.delta), ok: e.ok })) } : undefined };
+    });
+    const applied = appliedFab(dru); const rules = ((pro.board || {}).design_settings || {}).rules || {};
+    return { result: { document: sess.entry.path, rules_file: (rulesDoc(p) || { path: null }).path,
+      net_classes: (ns.classes || []).map((c: any) => { const o: any = { name: c.name }; for (const k of CLASS_KEYS) if (typeof c[k] === "number") o[k] = c[k]; return o; }),
+      net_class_patterns: (ns.netclass_patterns || []).map((x: any) => ({ pattern: x.pattern, net_class: x.netclass })),
+      constraint_manager: { objects, groups },
+      pairs_on_board: act.pairs.map((x: any) => ({ name: C.pairLabel(C.pairName(x)), nets: [x.P, x.N] })).slice(0, 60),
+      chains_on_board: act.chainRows.map((c: any) => c.name).slice(0, 60),
+      clearance_matrix: readMatrix(dru),
+      fab: { applied: applied ? applied.id : null, minimums: capRows(applied || suggestProcess(doc.copperLayers || 2), rules).map((x) => ({ key: x.key, fab: x.value, board: x.current, board_allows_less: x.tighter || undefined })),
+        processes: FAB_PROCESSES.map((f) => ({ id: f.id, name: f.name, url: f.url })) },
+      custom_rules: design.customRulesSummary(dru),
+      note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it." } };
+  });
+}
+
+/** A pair named as the Constraint Manager stores it (base|P|N), from its base name, either net, or the stored name. */
+function resolvePair(C: any, names: string[], name: string): string {
+  if (String(name).split("|").length === 3) return name;
+  const pairs = C.boardPairs(names); const q = String(name).trim();
+  const hit = pairs.find((x: any) => x.base === q || C.pairLabel(C.pairName(x)) === q || x.P === q || x.N === q);
+  if (!hit) throw new ToolError(`There is no differential pair "${name}" on the board (a pair is two nets named …P/…N or …+/…-). pairs_on_board in get_constraints lists them.`);
+  return C.pairName(hit);
+}
+function cmPatch(o: any, a: any): void {
+  for (const [k, f] of Object.entries(CM_FIELDS)) {
+    if (!(k in a)) continue; const v = a[k];
+    if (v === null) { delete o[f]; continue; }
+    if ((MOM_KEYS as readonly string[]).includes(f)) {
+      const w = typeof v === "number" ? { max: v } : v; if (!w || typeof w !== "object") throw new ToolError(`${k} is a {min, opt, max} window in mm (length may be ps with length_unit ps).`);
+      o[f] = { min: typeof w.min === "number" ? w.min : null, opt: typeof w.opt === "number" ? w.opt : null, max: typeof w.max === "number" ? w.max : null };
+    } else if (f === "lengthUnit" || f === "phaseUnit") { if (v !== "mm" && v !== "ps") throw new ToolError(`${k} is mm or ps.`); o[f] = v; }
+    else { if (typeof v !== "number" || !isFinite(v) || v < 0) throw new ToolError(`${k} must be a number (mm, or ps for a delay).`); o[f] = v; }
+  }
+}
+
+/** set_constraints: write the Constraint Manager, net classes and their members, the clearance matrix and a fab process. */
+async function setConstraints(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!a.dry_run) needWrite(req, p);
+  return withDocument(req, "board", async (sess, doc, ed) => {
+    if (!a.dry_run && ed.viewOnly) throw new ToolError(`You have view-only access to ${p.name}.`);
+    const C = CM(); const P = W.PcbTools; const pro = p.docs.find((d) => d.docType === "kicad_pro");
+    const druBefore: string = (await rulesFile(p, true)) || ""; const proBefore = pro ? await projectFile(p, true) : null;
+    const done: string[] = [];
+    const names: string[] = [...new Set(((doc.nets || new Map()) as Map<number, string>).values())].filter(Boolean) as string[];
+    const chainNames = new Set<string>(); try { for (const c of P.constraintManager.boardActuals(doc, P.designSettings(ed.proSettings || null)).chainRows) chainNames.add(c.name); } catch { /* no chains */ }
+    // ---- the Constraint Manager model (.kicad_dru block)
+    const model = C.pruneModel(C.readModel(druBefore));
+    const objName = (kind: string, name: string): string => {
+      if (kind === "pair") return resolvePair(C, names, name);
+      if (kind === "net" && !names.includes(name)) throw new ToolError(`There is no net "${name}" on the board.`);
+      if (kind === "chain" && !chainNames.has(name)) throw new ToolError(`There is no net chain "${name}" on the board (chains_on_board in get_constraints lists them).`);
+      return name;
+    };
+    for (const o of Array.isArray(a.objects) ? a.objects : []) {
+      if (!["class", "chain", "pair", "net"].includes(o.kind)) throw new ToolError("Each object needs kind: class, chain, pair or net.");
+      const name = objName(o.kind, String(o.name || "")); let have = model.objects.find((x: any) => x.kind === o.kind && x.name === name);
+      if (!have) { have = { kind: o.kind, name }; model.objects.push(have); }
+      cmPatch(have, o); done.push(`Constraint Manager: ${o.kind} ${o.name} set`);
+    }
+    for (const o of Array.isArray(a.remove_objects) ? a.remove_objects : []) {
+      const name = o.kind === "pair" ? resolvePair(C, names, String(o.name)) : String(o.name); const n = model.objects.length;
+      model.objects = model.objects.filter((x: any) => !(x.kind === o.kind && x.name === name)); if (model.objects.length < n) done.push(`Constraint Manager: ${o.kind} ${o.name} removed`);
+    }
+    for (const g of Array.isArray(a.groups) ? a.groups : []) {
+      if (!g || typeof g.name !== "string" || !g.name.trim()) throw new ToolError("Each match group needs a name.");
+      let have = model.groups.find((x: any) => x.name === g.name);
+      if (!have) { have = { name: g.name, members: [], tolerance: 0.1, unit: "mm" }; model.groups.push(have); }
+      if (Array.isArray(g.members)) have.members = g.members.map((m: any) => { const mm = typeof m === "string" ? { kind: "net", name: m } : m; if (!["net", "pair", "chain"].includes(mm.kind)) throw new ToolError("A group member is a net, pair or chain."); return { kind: mm.kind, name: objName(mm.kind, String(mm.name)) }; });
+      if (typeof g.tolerance === "number") have.tolerance = g.tolerance;
+      if (g.unit === "mm" || g.unit === "ps") have.unit = g.unit;
+      if (g.target !== undefined) {
+        const t = g.target; if (t === null || t === "longest" || (t && t.kind === "longest")) delete have.target;
+        else if (typeof t === "number" || (t && t.kind === "value")) have.target = { kind: "value", value: typeof t === "number" ? t : Number(t.value) };
+        else if (typeof t === "string" || (t && t.kind === "member")) { const n = typeof t === "string" ? t : String(t.name); have.target = { kind: "member", name: n }; }
+      }
+      if (!have.members.length) throw new ToolError(`Match group ${g.name} has no members.`);
+      done.push(`Match group ${g.name}: ${have.members.length} members, ±${have.tolerance} ${have.unit}`);
+    }
+    for (const n of Array.isArray(a.remove_groups) ? a.remove_groups : []) { const k = model.groups.length; model.groups = model.groups.filter((x: any) => x.name !== n); if (model.groups.length < k) done.push(`Match group ${n} removed`); }
+    let dru = C.withModel(druBefore, C.pruneModel(model));
+    // ---- the clearance matrix
+    if (a.clearance_matrix !== undefined) {
+      const cells = new Map<string, MatrixCell>(); const key = (x: string, y: string) => [x, y].sort().join("\u0000");
+      if (!a.clearance_matrix_replace) for (const c of readMatrix(dru)) cells.set(key(c.a, c.b), c);
+      for (const c of Array.isArray(a.clearance_matrix) ? a.clearance_matrix : []) {
+        if (typeof c.a !== "string" || typeof c.b !== "string") throw new ToolError("A clearance matrix cell is {a, b, mm} with two net class names.");
+        if (!c.mm) cells.delete(key(c.a, c.b)); else cells.set(key(c.a, c.b), { a: c.a, b: c.b, mm: Number(c.mm) });
+      }
+      dru = withMatrix(dru, [...cells.values()]); done.push(`Clearance matrix: ${cells.size} cell${cells.size === 1 ? "" : "s"}`);
+    }
+    // ---- a fab process: its minimums into the project file, the rest as rules
+    let fab: FabProcess | null | undefined;
+    if (a.fab_process !== undefined) {
+      if (a.fab_process === null || a.fab_process === "none") { fab = null; dru = withFabBlock(dru, null); done.push("Fab rules removed"); }
+      else { fab = fabById(String(a.fab_process)); if (!fab) throw new ToolError(`There is no fab process "${a.fab_process}". The processes: ${FAB_PROCESSES.map((f) => f.id).join(", ")}.`);
+        dru = withFabBlock(dru, fabRules(fab, typeof a.part_spacing === "number" ? { partSpacing: a.part_spacing } : null)); done.push(`Fab process ${fab.name} applied (minimums and rules)`); }
+    }
+    // ---- net classes and their members (.kicad_pro)
+    const classes = Array.isArray(a.net_classes) ? a.net_classes : []; const assign = Array.isArray(a.assign) ? a.assign : []; const unassign = Array.isArray(a.unassign) ? a.unassign : [];
+    const proChange = classes.length || assign.length || unassign.length || fab || (Array.isArray(a.remove_net_classes) && a.remove_net_classes.length);
+    if (proChange && (!pro || !proBefore)) throw new ToolError("This project has no .kicad_pro file, so its net classes and minimums cannot be changed.");
+    const mutatePro = (j: any) => {
+      for (const c of classes) { if (!c || typeof c.name !== "string") throw new ToolError("A net class needs a name."); writeRules(j, { net_class: c.name });
+        const cls = j.net_settings.classes.find((x: any) => x.name === c.name); for (const k of CLASS_KEYS) if (typeof c[k] === "number") cls[k] = c[k]; }
+      const ns = j.net_settings = j.net_settings || { classes: [], meta: { version: 0 } };
+      for (const n of Array.isArray(a.remove_net_classes) ? a.remove_net_classes : []) if (n !== "Default") { ns.classes = (ns.classes || []).filter((x: any) => x.name !== n); ns.netclass_patterns = (ns.netclass_patterns || []).filter((x: any) => x.netclass !== n); }
+      if (assign.length || unassign.length) {
+        const pats: any[] = ns.netclass_patterns = Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns : [];
+        for (const u of unassign) { const i = pats.findIndex((x) => x.pattern === (typeof u === "string" ? u : u.pattern)); if (i >= 0) pats.splice(i, 1); }
+        for (const x of assign) {
+          if (!x || typeof x.pattern !== "string" || typeof x.net_class !== "string") throw new ToolError("assign takes {pattern, net_class}: a net name or a wildcard pattern (DQ*, /USB_D?) and the class.");
+          if (!(ns.classes || []).some((c: any) => c.name === x.net_class) && x.net_class !== "Default") throw new ToolError(`There is no net class "${x.net_class}"; add it under net_classes first.`);
+          const i = pats.findIndex((y) => y.pattern === x.pattern); if (i >= 0) pats[i].netclass = x.net_class; else pats.push({ netclass: x.net_class, pattern: x.pattern });
+        }
+      }
+      if (fab) { const ds = ((j.board = j.board || {}).design_settings = j.board.design_settings || {}); const rules = ds.rules = ds.rules || {}; for (const e of projectEdits(fab)) rules[e.path[e.path.length - 1]] = e.value; }
+    };
+    if (classes.length) done.push(`Net classes set: ${classes.map((c: any) => c.name).join(", ")}`);
+    if (assign.length) done.push(`Assigned: ${assign.map((x: any) => `${x.pattern} → ${x.net_class}`).join(", ")}`);
+    if (unassign.length) done.push(`Unassigned: ${unassign.map((x: any) => (typeof x === "string" ? x : x.pattern)).join(", ")}`);
+    let proAfter = proBefore; if (proChange && proBefore) { const j = JSON.parse(proBefore); mutatePro(j); proAfter = JSON.stringify(j); }
+    const tune: string[] = Array.isArray(a.tune_groups) ? a.tune_groups.map(String) : [];
+    for (const n of tune) if (!C.pruneModel(C.readModel(dru)).groups.some((g: any) => g.name === n)) throw new ToolError(`There is no match group "${n}" to tune.`);
+    if (!done.length && !tune.length) throw new ToolError("Nothing to change: pass objects, groups, net_classes, assign, clearance_matrix, fab_process or tune_groups.");
+    // what the rules check says with the new rules
+    const checkWith = (text: string, proText: string | null) => { const was = [ed.druText, ed.proSettings]; ed.druText = text; ed.proSettings = proText; try { const m = design.boardDrc(doc); return { errors: m.filter((x: any) => x.severity === "error").length, warnings: m.filter((x: any) => x.severity === "warning").length }; } catch { return undefined; } finally { [ed.druText, ed.proSettings] = was; } };
+    const compiled = design.customRulesSummary(dru);
+    if (compiled && Array.isArray(compiled.errors) && compiled.errors.length) throw new ToolError(`The rules would not compile: ${(compiled.errors as string[]).join("; ")}. Nothing was changed.`);
+    if (a.dry_run) return { result: { applied: false, would: done.concat(tune.map((n: string) => `Tune Group ${n}`)), checks_before: checkWith(druBefore, proBefore), checks_after: checkWith(dru, proAfter), note: "Dry run: nothing was changed. Call again without dry_run to write it." } };
+    // ---- write: the rules file, the project file, then the tuning patterns
+    const undo: any = { inverse: [], after: {} };
+    if (dru !== druBefore) { const docId = await saveRules(p, dru, "Constraints"); undo.dru = { docId, text: druBefore }; ed.druText = dru; }
+    if (proChange && pro) { undo.pro = proSections(proBefore); const saved = await editProjectFile(conn, pro.docId, mutatePro, "Constraints"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text; }
+    const tuned: any[] = [];
+    for (const n of tune) {
+      // Tune Match Group on a copy of the board; its patterns are then sent as one edit
+      const scratch = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) }); let acc: any[] = [];
+      const ctx: any = { doc: scratch, designSettings: ed.proSettings || null, customRules: dru, snap: (q: number[]) => q, requestRender: () => undefined, toast: () => undefined, setHighlight: () => undefined, setSelection: () => undefined,
+        commit: (changes: any[]) => { for (const c of changes) K().applyChange(scratch, c, sess.IU); acc = P.foldChanges(acc, changes); } };
+      let rep: any; try { rep = C.tuneGroup(ctx, n, C.pruneModel(C.readModel(dru))); } catch (e) { tuned.push({ group: n, error: e instanceof Error ? e.message : String(e) }); continue; }
+      if (acc.length) { const u = await sess.commit(acc); undo.inverse = u.inverse.concat(undo.inverse); Object.assign(undo.after, u.after); }
+      tuned.push({ group: n, patterns: rep.patterns, target: rep.target, target_from: rep.targetFrom, tolerance: rep.tolerance, unit: rep.unit, ok: rep.ok, members: rep.lines.map((l: any) => ({ member: l.member, before: l.before, after: l.after, ok: l.ok, note: l.note })) });
+    }
+    const after = checkWith(ed.druText || "", ed.proSettings || null);
+    return { result: { applied: true, changed: done, tuned: tuned.length ? tuned : undefined, rules_file: (rulesDoc(p) || { path: null }).path, checks: after,
+        note: "Written where the editor's Constraint Manager, Clearance Matrix and Fab Capabilities keep them (.kicad_dru blocks and the .kicad_pro net classes); everyone's DRC uses them now. undo_changes takes it back." },
+      record: { docId: sess.entry.docId, title: a.title || "Constraints", edits: done, undo } };
+  });
+}
+
 // ---------------------------------------------------------------- dispatch
 
 const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
@@ -1013,7 +1290,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   list_components: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listComponents(without(req.args)) })),
   get_component: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getComponent(without(req.args) as any) })),
   list_nets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listNets(without(req.args)) })),
-  run_checks: (req) => withDocument(req, req.args.document, async () => ({ result: await design.runChecks({}) })),
+  run_checks: (req) => withDocument(req, req.args.document, async () => ({ result: await design.runChecks({ engine: req.args.engine, dfa: req.args.dfa === true }) })),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
@@ -1035,6 +1312,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   compare_versions: compareVersions,
   get_bom: bomTool,
   export_fab: exportFab,
+  get_constraints: getConstraints,
+  set_constraints: setConstraints,
   list_proposals: listProposals,
   simulate,
   simulate_em: simulateEmTool,

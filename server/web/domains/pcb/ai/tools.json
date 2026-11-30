@@ -69,12 +69,21 @@
   },
   {
     "name": "run_checks",
-    "description": "Run the electrical rules check on a schematic sheet or the design rules check on the board and return the violations: severity, message, position and the references involved. The same checks the editor's Inspect menu runs.",
+    "description": "Run the electrical rules check on a schematic sheet or the design rules check on the board and return the violations: severity, message, position and the references involved. The same checks the editor's Inspect menu runs; the board's DRC includes the project's custom rules (.kicad_dru: Constraint Manager, clearance matrix, fab rules).",
     "input_schema": {
       "type": "object",
       "properties": {
         "doc": {
           "type": "string"
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["junction", "kicad"],
+          "description": "Board only: kicad runs KiCad's own kicad-cli DRC on the server (zones refilled, schematic parity), exactly what the desktop reports; default is the editor's DRC."
+        },
+        "dfa": {
+          "type": "boolean",
+          "description": "Board only: also run the design-for-assembly checks (part to edge, via in pad, tombstoning, fiducials, two-sided assembly)."
         }
       },
       "additionalProperties": false
