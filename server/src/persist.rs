@@ -726,6 +726,11 @@ pub struct Comment {
     /// For a net: the item the thread was started on.
     pub anchor_item: Option<String>,
     pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// A task (root comments only): who it is assigned to, its state and due date.
+    pub assignee_id: Option<i64>,
+    pub assignee_login: Option<String>,
+    pub task_state: Option<String>,
+    pub due_on: Option<chrono::NaiveDate>,
 }
 
 /// What a new thread is pinned to.
@@ -757,17 +762,26 @@ impl Comment {
                 "label": self.anchor_label,
                 "item": self.anchor_item,
             })),
+            "task": self.task_state.as_ref().map(|state| serde_json::json!({
+                "state": state,
+                "assigneeId": self.assignee_id,
+                "assignee": self.assignee_login,
+                "due": self.due_on.map(|d| d.to_string()),
+            })),
         })
     }
 }
 
 const COMMENT_COLS: &str = "c.id, c.doc_id, c.parent_id, c.author_id, u.login AS author_login,
                             c.x_nm, c.y_nm, c.body, c.resolved, c.created_at,
-                            c.anchor_kind, c.anchor_id, c.anchor_label, c.anchor_item, c.edited_at";
+                            c.anchor_kind, c.anchor_id, c.anchor_label, c.anchor_item, c.edited_at,
+                            c.assignee_id, asg.login AS assignee_login, c.task_state, c.due_on";
+/// The assignee's login, joined beside the author's.
+const ASSIGNEE_JOIN: &str = "LEFT JOIN users asg ON asg.id = c.assignee_id";
 
 pub async fn list_comments(pool: &PgPool, doc_id: Uuid) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          WHERE c.doc_id = $1 ORDER BY c.id"
     ))
     .bind(doc_id)
@@ -791,8 +805,7 @@ pub async fn insert_comment(
                                   anchor_kind, anchor_id, anchor_label, anchor_item)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *
          )
-         SELECT {} FROM ins c JOIN users u ON u.id = c.author_id",
-        COMMENT_COLS
+         SELECT {COMMENT_COLS} FROM ins c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}"
     ))
     .bind(doc_id)
     .bind(parent_id)
@@ -811,7 +824,7 @@ pub async fn insert_comment(
 /// Every comment of every document in a project, oldest first.
 pub async fn list_project_comments(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          JOIN documents d ON d.id = c.doc_id
          WHERE d.project_id = $1 ORDER BY c.id"
     ))
@@ -857,12 +870,34 @@ pub async fn set_comment_anchor(
 
 pub async fn get_comment(pool: &PgPool, id: i64) -> DbResult<Option<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          WHERE c.id = $1"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// Make a thread's first comment a task, change it, or (state None) make it a plain comment again.
+pub async fn set_comment_task(
+    pool: &PgPool,
+    id: i64,
+    assignee_id: Option<i64>,
+    state: Option<&str>,
+    due_on: Option<chrono::NaiveDate>,
+) -> DbResult<bool> {
+    let res = sqlx::query(
+        "UPDATE comments SET assignee_id = $2, task_state = $3, due_on = $4,
+                             resolved = CASE WHEN $3 = 'done' THEN TRUE WHEN $3 IS NOT NULL AND task_state = 'done' THEN FALSE ELSE resolved END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(assignee_id)
+    .bind(state)
+    .bind(due_on)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 pub async fn set_comment_resolved(pool: &PgPool, id: i64, resolved: bool) -> DbResult<bool> {

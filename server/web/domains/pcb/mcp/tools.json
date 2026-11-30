@@ -822,13 +822,15 @@
     "name": "list_comments",
     "title": "List comments",
     "write": false,
-    "description": "The review comments people have pinned on a schematic sheet or the board: each thread with what it is pinned to (on: a component or item, net: a net), its position in millimetres, author, text, replies and whether it is resolved. Resolved threads are left out unless include_resolved is true.",
+    "description": "The review comments people have pinned on a schematic sheet or the board: each thread with what it is pinned to (on: a component or item, net: a net), its position in millimetres, author, text, replies, whether it is resolved, and its task (assignee, state, due) when it is one; tasks: true lists the open tasks. Resolved threads are left out unless include_resolved is true.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "Document path as listed by get_project, or \"board\"." },
-        "include_resolved": { "type": "boolean" }
+        "include_resolved": { "type": "boolean" },
+        "tasks": { "type": "boolean", "description": "Only threads that are tasks (not done unless include_resolved)." },
+        "assignee": { "type": "string", "description": "Only tasks assigned to this login." }
       },
       "required": ["project", "document"],
       "additionalProperties": false
@@ -849,7 +851,8 @@
         "net": { "type": "string", "description": "Pin it on this net, by the name list_nets gives." },
         "x": { "type": "number" },
         "y": { "type": "number" },
-        "reply_to": { "type": "integer", "description": "The id of the thread to reply to, from list_comments." }
+        "reply_to": { "type": "integer", "description": "The id of the thread to reply to, from list_comments." },
+        "task": { "type": "object", "properties": { "assignee": { "type": "string", "description": "A login with access to the project; \"\" unassigns." }, "state": { "type": "string", "enum": ["todo", "in_progress", "done"] }, "due": { "type": "string", "description": "YYYY-MM-DD, \"\" for none." } }, "description": "Make the thread a task (Altium's Tasks): assignee, state (done resolves the thread) and due date." }
       },
       "required": ["project", "document", "text"],
       "additionalProperties": false
@@ -859,13 +862,15 @@
     "name": "resolve_comment",
     "title": "Resolve comment",
     "write": true,
-    "description": "Mark a comment thread resolved once what it asked for is done, or reopen it with resolved false.",
+    "description": "Mark a comment thread resolved once what it asked for is done, or reopen it with resolved false. With task, assign the thread or move its task along (todo, in_progress, done); clear_task makes it a plain comment.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "comment_id": { "type": "integer", "description": "The thread's id, from list_comments." },
-        "resolved": { "type": "boolean", "description": "Default true." }
+        "resolved": { "type": "boolean", "description": "Default true." },
+        "task": { "type": "object", "properties": { "assignee": { "type": "string", "description": "A login with access to the project; \"\" unassigns." }, "state": { "type": "string", "enum": ["todo", "in_progress", "done"] }, "due": { "type": "string", "description": "YYYY-MM-DD, \"\" for none." } }, "description": "Make the thread a task or change it (Altium's Tasks): assignee, state (done resolves the thread) and due date." },
+        "clear_task": { "type": "boolean", "description": "Make a task a plain comment again." }
       },
       "required": ["project", "comment_id"],
       "additionalProperties": false

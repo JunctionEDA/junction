@@ -1074,10 +1074,12 @@ async function listComments(req: Request): Promise<Reply> {
   const p = needProject(req); const entry = findDocument(p, req.args.document); const IU = entry.docType === "kicad_sch" ? 1e4 : 1e6;
   const all: any[] = (await api(`/api/docs/${entry.docId}/comments`)).comments || [];
   const row = (c: any) => ({ id: c.id, author: c.authorLogin, text: c.body, at: c.createdAt });
+  const taskOf = (c: any) => (c.task ? { task: { state: c.task.state, assignee: c.task.assignee || null, due: c.task.due || null } } : {});
+  const wantTask = (c: any) => (!req.args.tasks || (c.task && (req.args.include_resolved || c.task.state !== "done"))) && (!req.args.assignee || (c.task && String(c.task.assignee || "").toLowerCase() === String(req.args.assignee).replace(/^@/, "").toLowerCase()));
   // what the thread is pinned to: a component (or other item) or a net; absent for a thread pinned to a place
   const pinned = (c: any) => (c.anchor ? (c.anchor.kind === "net" ? { net: c.anchor.label || c.anchor.id } : { on: c.anchor.label || "item" }) : {});
-  const threads = all.filter((c) => !c.parentId).filter((c) => req.args.include_resolved || !c.resolved)
-    .map((c) => Object.assign(row(c), pinned(c), { x: r3(c.x / IU), y: r3(c.y / IU), resolved: !!c.resolved, replies: all.filter((r) => r.parentId === c.id).map(row) }));
+  const threads = all.filter((c) => !c.parentId).filter((c) => req.args.include_resolved || !c.resolved || (req.args.tasks && c.task)).filter(wantTask)
+    .map((c) => Object.assign(row(c), pinned(c), taskOf(c), { x: r3(c.x / IU), y: r3(c.y / IU), resolved: !!c.resolved, replies: all.filter((r) => r.parentId === c.id).map(row) }));
   return { result: { document: entry.path, count: threads.length, comments: threads } };
 }
 
@@ -1101,8 +1103,9 @@ async function addComment(req: Request): Promise<Reply> {
       anchor = { kind: "net", id: on.name, label: on.name, item: on.item.kind === "footprint" || on.item.kind === "symbol" ? undefined : on.item.id };
     }
     if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) throw new ToolError("Say what the comment is about: ref, net, or x and y in millimetres.");
-    const c = await post(`/api/docs/${sess.entry.docId}/comments`, { body: a.text, x: Math.round(x * sess.IU), y: Math.round(y * sess.IU), anchor });
-    return { result: { id: c.id, document: sess.entry.path, x: r3(x), y: r3(y), on: anchor && anchor.kind === "item" ? anchor.label : undefined, net: anchor && anchor.kind === "net" ? anchor.label : undefined } };
+    const task = a.task && typeof a.task === "object" ? { assignee: a.task.assignee ?? undefined, state: a.task.state ?? undefined, due: a.task.due ?? undefined } : a.assignee !== undefined ? { assignee: String(a.assignee) } : undefined;
+    const c = await post(`/api/docs/${sess.entry.docId}/comments`, { body: a.text, x: Math.round(x * sess.IU), y: Math.round(y * sess.IU), anchor, task });
+    return { result: { id: c.id, document: sess.entry.path, task: c.task || undefined, x: r3(x), y: r3(y), on: anchor && anchor.kind === "item" ? anchor.label : undefined, net: anchor && anchor.kind === "net" ? anchor.label : undefined } };
   });
 }
 
@@ -1123,8 +1126,12 @@ function netAnchorItem(doc: any, name: string): { name: string; item: any } | nu
 
 async function resolveComment(req: Request): Promise<Reply> {
   if (!req.canWrite) throw new ToolError("This connection was allowed to read only.");
-  const c = await post(`/api/comments/${Number(req.args.comment_id)}`, { resolved: req.args.resolved !== false }, "PATCH");
-  return { result: { id: c.id, resolved: c.resolved } };
+  const a = req.args || {};
+  // a task's assignee, state or due date (Altium's Tasks); without them the thread is resolved or reopened
+  const t = a.task && typeof a.task === "object" ? a.task : null;
+  const body: any = t ? { task: { assignee: t.assignee ?? undefined, state: t.state ?? undefined, due: t.due ?? undefined } } : a.clear_task === true ? { clearTask: true } : { resolved: a.resolved !== false };
+  const c = await post(`/api/comments/${Number(a.comment_id)}`, body, "PATCH");
+  return { result: { id: c.id, resolved: c.resolved, task: c.task || undefined } };
 }
 
 async function listCheckpoints(req: Request): Promise<Reply> {

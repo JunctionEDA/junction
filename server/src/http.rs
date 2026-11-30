@@ -1114,6 +1114,51 @@ pub struct NewCommentRequest {
     pub parent_id: Option<i64>,
     /// The part or net a new thread is about; replies have none.
     pub anchor: Option<AnchorRequest>,
+    /// Make the new thread a task (Altium's Tasks): an assignee, a state, a due date.
+    pub task: Option<TaskRequest>,
+}
+
+/// A comment task: `assignee` is a login with access to the project ("" or null leaves it unassigned), `state` is
+/// todo, in_progress or done, `due` an ISO date (YYYY-MM-DD, "" for none).
+#[derive(Deserialize, Default, Clone)]
+pub struct TaskRequest {
+    pub assignee: Option<String>,
+    pub state: Option<String>,
+    pub due: Option<String>,
+}
+
+/// A checked task: the assignee's user id, the state, and the due date.
+async fn checked_task(
+    state: &AppState,
+    project_id: Uuid,
+    t: &TaskRequest,
+    was: Option<&persist::Comment>,
+) -> Result<(Option<i64>, String, Option<chrono::NaiveDate>), AppError> {
+    let task_state = match t.state.as_deref() {
+        None => was.and_then(|c| c.task_state.clone()).unwrap_or_else(|| "todo".into()),
+        Some(s @ ("todo" | "in_progress" | "done")) => s.to_string(),
+        Some(_) => return Err(AppError::BadRequest("a task's state is todo, in_progress or done".into())),
+    };
+    let assignee = match t.assignee.as_deref().map(str::trim) {
+        None => was.and_then(|c| c.assignee_id),
+        Some("") => None,
+        Some(login) => {
+            let user = persist::find_user_by_login(&state.pool, login.trim_start_matches('@')).await?
+                .ok_or_else(|| AppError::BadRequest(format!("there is no user {login}")))?;
+            // the assignee must be able to answer: comment on the project, not only view it
+            if !access::resolve_for(&state.pool, Some(user.id), &[], project_id).await?.is_some_and(|a| a.can_comment()) {
+                return Err(AppError::BadRequest(format!("{login} cannot comment on this project; share it with them first")));
+            }
+            Some(user.id)
+        }
+    };
+    let due = match t.due.as_deref().map(str::trim) {
+        None => was.and_then(|c| c.due_on),
+        Some("") => None,
+        Some(d) => Some(chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| AppError::BadRequest("a task's due date is YYYY-MM-DD".into()))?),
+    };
+    Ok((assignee, task_state, due))
 }
 
 #[derive(Deserialize)]
@@ -1128,6 +1173,11 @@ pub struct UpdateCommentRequest {
     /// true drops the anchor, leaving the thread pinned to its position.
     #[serde(default)]
     pub unpin: bool,
+    /// Make the thread a task, or change its assignee, state or due date.
+    pub task: Option<TaskRequest>,
+    /// true makes a task a plain comment again.
+    #[serde(default, rename = "clearTask")]
+    pub clear_task: bool,
 }
 
 /// Comment access (access.rs): anyone who can see the project reads its comments;
@@ -1203,7 +1253,7 @@ pub async fn create_comment(
     Path(doc_id): Path<Uuid>,
     LenientJson(req): LenientJson<NewCommentRequest>,
 ) -> AppResult<Response> {
-    let (_, user) = comment_access(&state, &viewer, doc_id, true).await?;
+    let (doc, user) = comment_access(&state, &viewer, doc_id, true).await?;
     let user = user.ok_or(AppError::Forbidden)?;
 
     let body = req.body.trim();
@@ -1228,9 +1278,19 @@ pub async fn create_comment(
         _ => None,
     };
 
-    let comment = persist::insert_comment(&state.pool, doc_id, req.parent_id, user.id, req.x,
+    let task = match (&req.task, req.parent_id) {
+        (Some(t), None) => Some(checked_task(&state, doc.project_id, t, None).await?),
+        (Some(_), Some(_)) => return Err(AppError::BadRequest("only a thread's first comment can be a task".into())),
+        _ => None,
+    };
+
+    let mut comment = persist::insert_comment(&state.pool, doc_id, req.parent_id, user.id, req.x,
                                           req.y, body, anchor.as_ref())
         .await?;
+    if let Some((assignee, task_state, due)) = task {
+        persist::set_comment_task(&state.pool, comment.id, assignee, Some(&task_state), due).await?;
+        comment = persist::get_comment(&state.pool, comment.id).await?.ok_or(AppError::NotFound)?;
+    }
 
     state
         .doc_event(doc_id, crate::doc_actor::DocMsg::Comment {
@@ -1251,8 +1311,22 @@ pub async fn update_comment(
     let (doc, user) = comment_access(&state, &viewer, comment.doc_id, true).await?;
     let user = user.ok_or(AppError::Forbidden)?;
 
-    let _ = doc;
     let mut any = false;
+
+    // Anyone who can comment may make a thread a task, assign it, or move it along (Altium's Tasks).
+    if req.task.is_some() || req.clear_task {
+        if comment.parent_id.is_some() {
+            return Err(AppError::BadRequest("only a thread's first comment can be a task".into()));
+        }
+        match &req.task {
+            Some(t) if !req.clear_task => {
+                let (assignee, task_state, due) = checked_task(&state, doc.project_id, t, Some(&comment)).await?;
+                persist::set_comment_task(&state.pool, id, assignee, Some(&task_state), due).await?;
+            }
+            _ => { persist::set_comment_task(&state.pool, id, None, None, None).await?; }
+        }
+        any = true;
+    }
 
     // Anyone who can comment may resolve/unresolve (the Figma model).
     if let Some(resolved) = req.resolved {

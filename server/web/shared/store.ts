@@ -56,6 +56,8 @@ export interface CommentAnchor { kind: "item" | "net"; id: string; label: string
 export interface Comment {
   id: number; docId?: string; parentId?: number | null; body: string; authorId?: number; authorLogin: string; createdAt: string; editedAt?: string | null;
   resolved?: boolean; x: number; y: number; anchor?: CommentAnchor | null;
+  /** a task (Altium's Tasks): its state, assignee and due date */
+  task?: { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null } | null;
 }
 /** Where a chat message points: a part or other item, a net, or a spot, on one of the project's documents (nm). */
 export interface ChatLink {

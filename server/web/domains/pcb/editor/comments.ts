@@ -23,6 +23,43 @@ export interface Anchor { kind: "item" | "net"; id: string; label: string; item?
 export interface CommentRow {
   id: number; docId: string; parentId: number | null; authorId: number; authorLogin: string;
   x: number; y: number; body: string; resolved: boolean; createdAt: string; editedAt?: string | null; anchor?: Anchor | null;
+  /** a task (Altium's Tasks): who it is assigned to, its state and due date */
+  task?: Task | null;
+}
+export interface Task { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null }
+export const TASK_STATES: [Task["state"], string][] = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"]];
+
+/** The people a task can go to: the project's owner and members (cached per project). */
+let peopleFor: { id: string; logins: Promise<string[]> } | null = null;
+function people(projectId: string): Promise<string[]> {
+  if (peopleFor && peopleFor.id === projectId) return peopleFor.logins;
+  const logins = fetch(`/api/projects/${projectId}/members`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : {})).then((j: { owner?: { login: string }; members?: { login: string }[] }) =>
+    Array.from(new Set([...(j.owner ? [j.owner.login] : []), ...(j.members || []).map((m) => m.login)])).sort()).catch(() => [] as string[]);
+  peopleFor = { id: projectId, logins }; return logins;
+}
+
+/** The thread's task row: Make task, or the assignee, state and due date with Remove task. */
+function taskRow(root: CommentRow, write: boolean): HTMLElement {
+  const row = el("div", "cmt-task"); row.dataset.task = root.task ? root.task.state : "";
+  const t = root.task;
+  if (!t) {
+    if (write) { const b = el("button", "btn sm", "Make task"); b.type = "button"; b.dataset.makeTask = ""; b.addEventListener("click", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: "todo" } }); }); row.append(el("span", "lbl", "Task"), b); }
+    return row;
+  }
+  const state = el("select") as HTMLSelectElement; state.dataset.taskState = ""; state.disabled = !write;
+  for (const [v, l] of TASK_STATES) { const o = el("option", "", l) as HTMLOptionElement; o.value = v; o.selected = v === t.state; state.appendChild(o); }
+  state.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: state.value } }); });
+  const who = el("select") as HTMLSelectElement; who.dataset.taskAssignee = ""; who.disabled = !write;
+  const none = el("option", "", "Unassigned") as HTMLOptionElement; none.value = ""; who.appendChild(none);
+  if (t.assignee) { const o = el("option", "", t.assignee) as HTMLOptionElement; o.value = t.assignee; o.selected = true; who.appendChild(o); }
+  const pid = project()?.projectId as string | undefined;
+  if (pid && write) void people(pid).then((list) => { for (const l of list) if (l !== t.assignee) { const o = el("option", "", l) as HTMLOptionElement; o.value = l; who.appendChild(o); } });
+  who.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { assignee: who.value } }); });
+  const due = el("input") as HTMLInputElement; due.type = "date"; due.value = t.due || ""; due.dataset.taskDue = ""; due.disabled = !write;
+  due.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { due: due.value } }); });
+  row.append(el("span", "lbl", "Task"), state, who, due);
+  if (write) { const x = el("button", "del", "Remove"); x.type = "button"; x.title = "Make it a plain comment again"; x.addEventListener("click", () => { void call(`/api/comments/${root.id}`, "PATCH", { clearTask: true }); }); row.appendChild(x); }
+  return row;
 }
 type Mm = [number, number];
 interface Me { id: number; login: string }
@@ -292,6 +329,7 @@ export function showThread(rootId: number, keepPlace = false): void {
     const what = root.anchor.kind === "net" ? `Net ${root.anchor.label || root.anchor.id}` : root.anchor.label || "The item";
     panel.appendChild(el("div", "cmt-gone", `${what} is no longer on this ${E.DOC_TYPE === "kicad_sch" ? "sheet" : "board"}. The thread stays where it was.`));
   }
+  panel.appendChild(taskRow(root, write));
   const listEl = el("div", "cmt-list");
   for (const c of thread) {
     const item = el("div", "cmt-item"); item.dataset.comment = String(c.id);
