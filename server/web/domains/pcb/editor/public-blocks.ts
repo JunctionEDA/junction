@@ -8,6 +8,7 @@ import { state } from "./appstore";
 import { E } from "./state";
 import { toast } from "./util";
 import { KD, h } from "../dialogs/dom";
+import { selectField } from "./pcbdialogs/ui";
 import type { DbLibId, DesignBlock } from "../library/design-blocks";
 import { PUBLIC_LICENSES, type PublicBlock, publicBlockLine } from "./public-blocks-logic";
 
@@ -43,21 +44,21 @@ export async function shareDesignBlockPublicly(host: PublicBlocksHost, id: DbLib
   } catch { await host.error("The design block's files could not be read."); return false; }
   if (!sch && !pcb) { await host.error("This design block has no schematic or board to share."); return false; }
   return new Promise<boolean>((resolve) => {
-    let lic: HTMLSelectElement | null = null, desc: HTMLTextAreaElement | null = null;
+    const lic = selectField<string>("CC-BY-4.0", PUBLIC_LICENSES, { key: "pub-license" });
+    let desc: HTMLTextAreaElement | null = null;
     KD().open({ title: `Share '${id.name}' Publicly`, width: 520, okLabel: "Share",
       build(b) {
         desc = h("textarea", { rows: 3, style: "width:100%" }) as HTMLTextAreaElement; desc.value = blk.description;
-        lic = h("select", { id: "pub-license" }, ...PUBLIC_LICENSES.map(([v, l]) => h("option", { value: v }, l))) as HTMLSelectElement;
         b.append(
           h("p", null, `Anyone, signed in or not, will be able to find, preview and copy this block${sch && pcb ? " (schematic and board)" : sch ? " (schematic)" : " (board)"}, with your GitHub name on it. Sharing it again replaces the public copy; you can take it down from Browse Public Design Blocks.`),
           h("label", null, "Description:"), desc,
-          h("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, h("label", null, "License:"), lic));
+          h("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, h("label", null, "License:"), lic.el));
       },
       ok() {
         void (async () => {
           try {
             const r = await api<{ id: string }>("/api/public/design-blocks", { method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({ name: id.name, description: desc ? desc.value : blk.description, keywords: blk.keywords, sch, pcb, meta, license: lic ? lic.value : "CC-BY-4.0" }) });
+              body: JSON.stringify({ name: id.name, description: desc ? desc.value : blk.description, keywords: blk.keywords, sch, pcb, meta, license: lic.get() }) });
             toast(`'${id.name}' is shared publicly.`, 5000, { text: "Browse", run: () => { void browsePublicDesignBlocks(host); } });
             resolve(!!r);
           } catch (e) { await host.error((e as Error).message); resolve(false); }
