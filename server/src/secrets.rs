@@ -140,15 +140,15 @@ fn hook_json(r: &sqlx::postgres::PgRow) -> Value {
 const HOOK_COLS: &str = "id, name, url, events, secret_name, enabled, last_status, last_error, last_at";
 
 /// An endpoint a hook may call: https on a public address (http and private ones only with KC_WEBHOOK_ALLOW_LOCAL=1, for the test rig and self-hosting).
-async fn vet_url(raw: &str) -> AppResult<reqwest::Url> {
-    let url = reqwest::Url::parse(raw.trim()).map_err(|_| bad("The webhook address is not a URL."))?;
+pub(crate) async fn vet_url(raw: &str) -> AppResult<reqwest::Url> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|_| bad("The address is not a URL."))?;
     let local = matches!(std::env::var("KC_WEBHOOK_ALLOW_LOCAL").as_deref(), Ok("1"));
     match url.scheme() {
         "https" => {}
         "http" if local => {}
-        _ => return Err(bad("The webhook address must be an https link.")),
+        _ => return Err(bad("The address must be an https link.")),
     }
-    let host = url.host_str().ok_or_else(|| bad("The webhook address has no host."))?.to_string();
+    let host = url.host_str().ok_or_else(|| bad("The address has no host."))?.to_string();
     if !local {
         let port = url.port_or_known_default().unwrap_or(443);
         let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.trim_matches(|c| c == '[' || c == ']'), port)).await.map(|a| a.collect()).unwrap_or_default();

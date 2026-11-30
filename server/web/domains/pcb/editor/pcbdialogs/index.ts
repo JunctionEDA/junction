@@ -53,6 +53,7 @@ import { openPanelize } from "./panelize";
 import { openBodyClearance } from "./body-clearance";
 import { importIdx, openMcadExchange } from "./mcad-exchange";
 import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
+import { openHdiSetup } from "./hdi";
 import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
 import { repairBoard } from "./repair";
 import { groupPropertiesDialog } from "./group-props";
@@ -135,6 +136,7 @@ export function installPcbDialogs(): void {
   action("swapPadNets", "Swap Pad Nets", "", swapPadNets);   // EDIT_TOOL::SwapPadNets
   action("swapGateNets", "Swap Gate Nets", "", (ctx) => swapGateNets(ctx));   // EDIT_TOOL::SwapGateNets
   action("rigidFlexSetup", "Rigid-Flex Setup...", "", (ctx) => { void openRigidFlexSetup(ctx); });   // flex stackups and the areas that use them (rigid-flex.ts)
+  action("hdiSetup", "HDI Setup...", "", (ctx) => { void openHdiSetup(ctx); });   // build-up layers, sequential lamination, microvia limits, via-in-pad (hdi.ts)
   action("drawFlexRegion", "Draw Flex Region", "", (ctx) => { void drawFlexArea(ctx, "flex"); });
   action("drawBendArea", "Draw Bend Area", "", (ctx) => { void drawFlexArea(ctx, "bend"); });
   action("drawStiffener", "Draw Stiffener", "", (ctx) => { void drawFlexArea(ctx, "stiffener"); });

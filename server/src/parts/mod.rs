@@ -777,6 +777,159 @@ pub async fn part_status(State(state): State<AppState>, AuthUser(user): AuthUser
     Ok(Json(json!({ "parts": out })))
 }
 
+#[derive(Deserialize)]
+pub struct QuoteBody {
+    #[serde(default)]
+    items: Vec<QuoteItem>,
+    /// only these vendors (default: every vendor this person can ask)
+    #[serde(default)]
+    vendors: Option<Vec<String>>,
+    /// ask the vendors again instead of answering from the last half hour's answers
+    #[serde(default)]
+    refresh: bool,
+}
+#[derive(Deserialize, Clone)]
+pub struct QuoteItem {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    mpn: String,
+    #[serde(default)]
+    manufacturer: String,
+    #[serde(default)]
+    vendor: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+/// What each vendor said about a manufacturer part number, by "vendor\nMPN", kept half an hour: a BOM is quoted
+/// again and again while people pick parts, and the vendors' request limits are small.
+type QuoteMemo = std::collections::HashMap<String, (Vec<PartInfo>, std::time::Instant)>;
+static QUOTE_MEMO: std::sync::Mutex<Option<QuoteMemo>> = std::sync::Mutex::new(None);
+const QUOTE_TTL: std::time::Duration = std::time::Duration::from_secs(1800);
+
+async fn offers_by_mpn(keys: &Keys, vendor: &'static str, mpn: &str, refresh: bool) -> Result<Vec<PartInfo>, AppError> {
+    let memo = format!("{vendor}\n{}", vendors::norm_mpn(mpn));
+    if !refresh {
+        let g = QUOTE_MEMO.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((v, t)) = g.as_ref().and_then(|m| m.get(&memo)) {
+            if t.elapsed() < QUOTE_TTL {
+                return Ok(v.clone());
+            }
+        }
+    }
+    let want = vendors::norm_mpn(mpn);
+    let hits: Vec<PartInfo> = vendors::search(vendor, keys, mpn, 10).await.map_err(AppError::from)?.into_iter().filter(|h| vendors::norm_mpn(&h.mpn) == want).collect();
+    let mut g = QUOTE_MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(Default::default);
+    if m.len() > 20_000 {
+        m.retain(|_, (_, t)| t.elapsed() < QUOTE_TTL);
+    }
+    m.insert(memo, (hits.clone(), std::time::Instant::now()));
+    Ok(hits)
+}
+
+/// Two makers' names name the same company when one's first word starts the other ("Texas Instruments" / "TI" do
+/// not; "Murata" / "Murata Electronics" do).  An empty name agrees with anything.
+fn same_maker(a: &str, b: &str) -> bool {
+    let w = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric()).find(|t| !t.is_empty()).unwrap_or("").to_ascii_lowercase();
+    let (x, y) = (w(a), w(b));
+    x.is_empty() || y.is_empty() || x.starts_with(&y) || y.starts_with(&x)
+}
+
+async fn quote_item(state: &AppState, keys: &Keys, it: QuoteItem, wanted: &[&'static str], refresh: bool) -> Value {
+    let mut offers: Vec<PartInfo> = Vec::new();
+    let mut errors: Vec<Value> = Vec::new();
+    let mut mpn = it.mpn.trim().to_string();
+    let mut maker = it.manufacturer.trim().to_string();
+    // the part the line names: always an offer, and the MPN to look for elsewhere when the line has none
+    if let (Some(v), Some(id)) = (it.vendor.as_deref(), it.id.as_deref()) {
+        if let (Ok(v), Ok(id)) = (check_vendor(v), clean_id(v, id).or_else(|_| Err(()))) {
+            match ensure_part(state, keys, v, &id, refresh).await {
+                Ok((row, _)) => {
+                    let info = info_of(&row);
+                    if mpn.is_empty() {
+                        mpn = info.mpn.clone();
+                    }
+                    if maker.is_empty() {
+                        maker = info.manufacturer.clone();
+                    }
+                    offers.push(info);
+                }
+                Err(AppError::Api(_, code, msg)) => errors.push(json!({ "vendor": v, "code": code, "message": msg })),
+                Err(e) => errors.push(json!({ "vendor": v, "code": "error", "message": e.to_string() })),
+            }
+        }
+    }
+    if mpn.len() >= 2 && mpn.len() <= 120 {
+        let calls = wanted.iter().map(|v| {
+            let mpn = mpn.clone();
+            async move { (*v, offers_by_mpn(keys, v, &mpn, refresh).await) }
+        });
+        for (vendor, res) in futures_util::future::join_all(calls).await {
+            match res {
+                Ok(hits) => {
+                    for h in hits.into_iter().filter(|h| same_maker(&h.manufacturer, &maker)).take(3) {
+                        if !offers.iter().any(|o| o.vendor == h.vendor && o.vendor_id.eq_ignore_ascii_case(&h.vendor_id)) {
+                            offers.push(h);
+                        }
+                    }
+                }
+                Err(AppError::Api(_, code, msg)) => errors.push(json!({ "vendor": vendor, "code": code, "message": msg })),
+                Err(e) => errors.push(json!({ "vendor": vendor, "code": "error", "message": e.to_string() })),
+            }
+        }
+    }
+    let offers: Vec<Value> = offers
+        .iter()
+        .map(|o| {
+            let mut v = serde_json::to_value(o).unwrap_or_else(|_| json!({}));
+            v["vendor_name"] = json!(vendors::vendor_label(&o.vendor));
+            for k in ["attributes", "image", "category"] {
+                if let Some(m) = v.as_object_mut() {
+                    m.remove(k);
+                }
+            }
+            v
+        })
+        .collect();
+    json!({ "key": it.key, "mpn": mpn, "manufacturer": maker, "offers": offers, "errors": errors })
+}
+
+/// POST /api/parts/quote {items: [{key, mpn, manufacturer, vendor, id}], vendors?, refresh?} — live pricing and
+/// availability of a BOM across distributors: for each line, the part it names and every listing of its
+/// manufacturer part number at each vendor this person can ask (LCSC always; Mouser, DigiKey and Farnell with an
+/// API key), with stock, price breaks, lifecycle and lead time.  The browser and the MCP score the supply risk
+/// from these (web/domains/pcb/parts/supply.ts).  At most 300 lines.
+pub async fn quote(State(state): State<AppState>, AuthUser(user): AuthUser, LenientJson(body): LenientJson<QuoteBody>) -> AppResult<Json<Value>> {
+    if body.items.len() > 300 {
+        return Err(AppError::BadRequest("at most 300 BOM lines at a time".into()));
+    }
+    let keys = keys_for(&state, user.id).await?;
+    let wanted: Vec<&'static str> = VENDORS
+        .iter()
+        .copied()
+        .filter(|v| keys.has(v))
+        .filter(|v| body.vendors.as_ref().is_none_or(|l| l.iter().any(|x| x.eq_ignore_ascii_case(v))))
+        .collect();
+    let skipped: Vec<&'static str> = VENDORS.iter().copied().filter(|v| !keys.has(v)).collect();
+    let keys = std::sync::Arc::new(keys);
+    let mut out: Vec<Value> = Vec::with_capacity(body.items.len());
+    for chunk in body.items.chunks(4) {
+        let jobs = chunk.iter().cloned().map(|it| {
+            let (state, keys, wanted) = (state.clone(), keys.clone(), wanted.clone());
+            async move { quote_item(&state, &keys, it, &wanted, body.refresh).await }
+        });
+        out.extend(futures_util::future::join_all(jobs).await);
+    }
+    Ok(Json(json!({
+        "lines": out,
+        "vendors": wanted,
+        "not_configured": skipped,
+        "quoted_at": chrono::Utc::now().to_rfc3339(),
+    })))
+}
+
 /// The footprints Junction writes name their model ${KICAD_COLLAB_3DMODELS}/<lib>.3dshapes/<name>.step: kept here by
 /// that name, so a desktop app that meets the path can ask for the file (GET /api/parts/model-file).
 async fn remember_model(state: &AppState, d: &Drawings) {
@@ -1538,3 +1691,11 @@ pub struct ExportQuery {
     #[serde(default)]
     models: Option<String>,
 }
+
+    #[test]
+    fn makers_match_loosely() {
+        assert!(same_maker("Murata", "Murata Electronics"));
+        assert!(same_maker("", "Yageo"));
+        assert!(same_maker("YAGEO", "Yageo Corporation"));
+        assert!(!same_maker("Texas Instruments", "Microchip"));
+    }

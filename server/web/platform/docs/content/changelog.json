@@ -3,6 +3,9 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Live BOM pricing and supply risk", "summary": "Ask every distributor about every part, see the best offer per line, and get a supply-risk score from stock, lead time, sources and lifecycle.", "doc": "design/bom-pricing" },
+      { "title": "HDI boards", "summary": "Plan build-up layers and sequential lamination, set microvia and via-in-pad rules, and check that every blind, buried and micro via can be made.", "doc": "design/hdi" },
+      { "title": "BOM to ERP and PLM", "summary": "Export the BOM for SAP, NetSuite, Arena or Duro, or push it straight into Arena or Duro.", "doc": "fab/erp-plm-export" },
       { "title": "Fusion 360 and FreeCAD add-ins", "summary": "Pull the board into Fusion 360 or FreeCAD, and push mechanical changes back for review in Junction.", "doc": "fab/mcad-addins" },
       { "title": "Live DRC", "summary": "Each edit on the board is checked against the design rules around it, and violations are marked at once. Inspect > Live DRC turns it off.", "doc": "design/live-drc" },
       { "title": "Minimap", "summary": "View > Show Minimap puts an overview of the whole board or sheet in the canvas corner. Click or drag in it to move the view.", "doc": "design/minimap" },

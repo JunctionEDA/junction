@@ -45,6 +45,8 @@ import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
 import { BOARD_TYPES, CHECKED, FAB_STACKUPS, VENDORS, buildThickness, layerCount } from "../editor/pcbdialogs/fab-stackups";
+import { collect as bomCollect } from "../parts/bom";
+import { BUILTIN_TEMPLATES, cleanTemplate, plmLines, renderTemplate, templateJson, templatesOf } from "../parts/bom-templates";
 import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
 import { harnessBomLines, harnessesTool, sweepSystems, systemsTool, type SystemDeps } from "./systems";
 import { systemBoard } from "../system/boards";
@@ -1062,7 +1064,7 @@ async function bomTool(req: Request): Promise<Reply> {
       for (const [id, it] of d.items as Map<string, any>) items.set(id, it.kind === "symbol" ? Object.assign({}, it, { node: VM.symbolViewForVariant(it.node, v, null, d.version) }) : it.kind === "footprint" ? Object.assign({}, it, { node: VM.footprintViewForVariant(it.node, v) }) : it);
       return Object.assign(Object.create(d), { items });
     };
-    const bom = await getBom(K(), view(doc), others.map((o) => ({ name: o.name, doc: view(o.doc) })), a, (path) => api(path)) as object;
+    const bom = await getBom(K(), view(doc), others.map((o) => ({ name: o.name, doc: view(o.doc) })), a, (path) => api(path), (path, body) => post(path, body)) as object;
     return { result: Object.assign({ document: sess.entry.path, variant: v || undefined, variants: reg.length ? reg : undefined }, bom) };
   });
 }
@@ -1592,6 +1594,87 @@ async function footprintWizardTool(req: Request): Promise<Reply> {
     note: `Put it on the board by giving the symbol's Footprint field "${lib}:${fpName}" and passing footprints {"${lib}:${fpName}": footprint} to apply_changes update_from_schematic.` } };
 }
 
+/**
+ * hdi: the board's HDI construction (pcb-tools/hdi.ts): report (structure, IPC-2226 type, the presses of its
+ * sequential lamination with what is drilled after each, vias by span, via-in-pad), check (the HDI checks alone),
+ * set (the settings, written to the project file under junction.hdi), fix_via_in_pad (fill and cap the vias in pads).
+ */
+async function hdiTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "report");
+  return withDocument(req, "board", async (sess, doc, ed) => {
+    const H = W.PcbTools && W.PcbTools.hdi; if (!H) throw new ToolError("The HDI tools are not loaded.");
+    const pro = p.docs.find((d) => d.docType === "kicad_pro");
+    const text = pro ? await projectFile(p, true) : null; let s = H.hdiSettings(text);
+    const view = (st: any) => { const r = H.hdiReport(doc, st); return Object.assign({}, r, { settings: H.hdiJson(st) }); };
+    const findings = (st: any) => H.hdiMarkers(doc, null, st).slice(0, 150).map((m: any) => ({ code: m.code, severity: m.severity, text: m.text, at: [r3(m.x), r3(m.y)], items: m.ids.length ? m.ids : undefined }));
+    if (action === "report") return { result: Object.assign(view(s), { note: s.buildUp || s.anyLayer ? "The HDI checks also run with run_checks. set changes the structure or limits; fix_via_in_pad fills and caps vias in pads." : "The board is not set up as HDI (build_up 0): set build_up (layers laminated onto each side of the core) or any_layer to plan a sequential lamination and turn on the HDI checks." }) };
+    if (action === "check") { const f = findings(s); return { result: { structure: H.hdiReport(doc, s).structure || "not HDI", problems: f, note: f.length ? "Each problem names the via (items) and where it is; highlight shows it to the person." : "No HDI problems." } }; }
+    needWrite(req, p);
+    if (action === "set") {
+      if (!pro) throw new ToolError("This project has no .kicad_pro file to keep the HDI settings in.");
+      const next = H.mergeHdi(s, a.settings && typeof a.settings === "object" ? a.settings : {});
+      const was = rulesBefore(text || "{}", [["junction", "hdi"]]);
+      const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, ["junction", "hdi"], H.hdiJson(next)), "HDI settings"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
+      s = next;
+      return { result: Object.assign(view(s), { problems: findings(s) }), record: { docId: sess.entry.docId, title: "HDI settings", edits: ["HDI settings"], undo: { inverse: [], after: {}, rules: was } } };
+    }
+    if (action === "fix_via_in_pad") {
+      const ch = H.viaInPadFixes(doc, s);
+      if (!ch.length) return { result: { fixed: 0, note: "Every via in a pad is already filled as the settings ask." } };
+      if (a.dry_run === true) return { result: { would_fix: ch.length, dry_run: true } };
+      const undo = await sess.commit(ch);
+      return { result: { fixed: ch.length, via_in_pad: s.viaInPad, note: "The vias in pads now carry (filling yes)" + (s.viaInPad === "filled" ? "" : " and (capping yes)") + ": the fabrication outputs mark them IPC-4761. undo_changes takes it back." },
+        record: { docId: sess.entry.docId, title: "Fill and cap vias in pads", edits: [`${ch.length} vias filled`], undo } };
+    }
+    throw new ToolError("action is report, check, set or fix_via_in_pad.");
+  });
+}
+
+/**
+ * bom_export: the BOM for an ERP or a PLM (parts/bom-templates.ts): templates (the built-in ones and the project's,
+ * junction.bom_templates), export (a template's file, stored with the project, as a download link), save_template /
+ * delete_template, and push (to Arena or Duro, server/src/plm.rs; dry_run first, the default).
+ */
+async function bomExportTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "templates");
+  const pro = p.docs.find((d) => d.docType === "kicad_pro");
+  const text = pro ? await projectFile(p, true) : null;
+  const list = templatesOf(text);
+  const brief = (t: any) => ({ id: t.id, name: t.name, system: t.system || undefined, project: t.builtin ? undefined : true, delimiter: t.delimiter === "\t" ? "tab" : t.delimiter, per_ref: t.perRef || undefined, columns: t.columns.map((c: any) => `${c.header} = ${c.value}`), note: t.note });
+  if (action === "templates") return { result: { templates: list.map(brief), tokens: "{line} {line10} {refs} {refs_space} {qty} {qty_total} {value} {footprint} {footprint_lib} {mpn} {manufacturer} {description} {datasheet} {ipn} {category} {vendor} {vendor_part} {field:NAME}; plain text is copied as is." } };
+  if (action === "save_template" || action === "delete_template") {
+    needWrite(req, p); if (!pro) throw new ToolError("This project has no .kicad_pro file to keep templates in.");
+    const mine = list.filter((t: any) => !t.builtin);
+    let next: any[];
+    if (action === "save_template") { const t = cleanTemplate(a.template); if (!t) throw new ToolError("template needs a name and columns: [{header, value}] (value is text with {tokens}; see action templates)."); next = [...mine.filter((m: any) => m.id !== t.id), t]; }
+    else { const id = String(a.template_id || ""); if (!mine.some((m: any) => m.id === id)) throw new ToolError(BUILTIN_TEMPLATES.some((b) => b.id === id) ? "Built-in templates cannot be deleted (save one with the same id to replace it in this project)." : `The project has no template ${id}.`); next = mine.filter((m: any) => m.id !== id); }
+    const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, ["junction", "bom_templates"], next.map(templateJson)), "BOM templates"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
+    return { result: { templates: templatesOf(saved.text).map(brief) } };
+  }
+  // the lines: every sheet of the schematic, or the board
+  const name = a.document || (rootSchematic(p) || p.docs.find((d) => d.docType === "kicad_pcb") || { path: "" }).path;
+  const entry = findDocument(p, name); const others: { name: string; doc: any }[] = [];
+  if (entry.docType === "kicad_sch") for (const d of p.docs.filter((x) => x.docType === "kicad_sch" && x.docId !== entry.docId).slice(0, 40)) { try { others.push({ name: d.path, doc: await session(d).current() }); } catch { /* left out */ } }
+  return withDocument(req, entry.path, async (_sess, doc) => {
+    const lines = bomCollect(K(), doc, doc.type === "sch", others);
+    if (!lines.length) throw new ToolError("The design has no parts on its BOM yet.");
+    if (action === "export") {
+      const t = list.find((x: any) => x.id === String(a.template || "erp-generic")); if (!t) throw new ToolError(`There is no template ${a.template}: action templates lists them.`);
+      const boards = Math.max(1, Math.min(100000, Math.floor(Number(a.boards) || 1)));
+      const file = renderTemplate(t, lines, boards); const ext = t.delimiter === "\t" ? "tsv" : "csv";
+      const out = await storeExport(p, `${p.name.replace(/[^\w.-]+/g, "_")}-${t.id}.${ext}`, file, a.__site);
+      return { result: Object.assign({ template: t.name, lines: lines.length, rows: file.split("\r\n").length - 2 }, out, { preview: file.split("\r\n").slice(0, 6).join("\n"), note: "Give the person the download link. The ERP's or PLM's import wizard maps the columns by header." }) };
+    }
+    if (action === "push") {
+      needWrite(req, p);
+      const system = String(a.system || ""); if (system !== "arena" && system !== "duro") throw new ToolError("system is arena or duro.");
+      const r = await post(`/api/projects/${p.projectId}/plm/push`, { system, dry_run: a.dry_run !== false, create_missing: a.create_missing !== false, assembly: { number: String(a.assembly_number || ""), name: String(a.assembly_name || p.name), revision: String(a.revision || ""), description: String(a.description || "") }, lines: plmLines(lines) });
+      return { result: Object.assign({}, r, { note: r.dry_run ? "Nothing was written: this is the plan. Show it to the person, and push again with dry_run: false when they agree." : "Written to the PLM." }) };
+    }
+    throw new ToolError("action is templates, export, save_template, delete_template or push.");
+  });
+}
+
 async function mcadExchange(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "status");
   return withDocument(req, "board", async (sess, doc, ed) => {
@@ -2025,6 +2108,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   get_selection: getSelection,
   compare_versions: compareVersions,
   get_bom: bomTool,
+  hdi: hdiTool,
+  bom_export: bomExportTool,
   export_fab: exportFab,
   drawings: drawingsCall,
   systems: systemsCall,

@@ -11,6 +11,8 @@ export interface BomLine {
   elsewhere: string[];
   /** the "Part Choices" field: approved alternates (bom-checks.ts) */
   choices?: string;
+  /** every field of the line's first part, for the ERP / PLM export templates (bom-templates.ts) */
+  fields?: Record<string, string>;
 }
 
 /** Field names people and tools use for a vendor's part number. */
@@ -62,7 +64,7 @@ export function collect(K: KiCadCanvasApi, doc: KDoc, isSch: boolean, others: { 
     const v = vendorRef(f); const value = f.Value || it.value || ""; const footprint = isSch ? f.Footprint || "" : K.str(it.node[1]);
     const key = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
     let line = lines.get(key);
-    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined }; lines.set(key, line); }
+    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined, fields: f }; lines.set(key, line); }
     else if (!line.choices && f["Part Choices"]) line.choices = f["Part Choices"];
     line.refs.push(ref);
     if (!src.name) line.ids.push(it.id); else if (!line.elsewhere.includes(src.name)) line.elsewhere.push(src.name);

@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { collect, priceAt, type BomLine } from "../parts/bom";
 import { alternateQuery, bomChecks, parseChoices, choiceText, rankAlternates, CHOICES_FIELD } from "../parts/bom-checks";
+import { quoteItems, summarize, type QuoteReply } from "../parts/supply";
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
@@ -28,7 +29,7 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Prom
  * A line that names a vendor part is priced from that vendor; one that only has a manufacturer part number is
  * looked up by it (the first vendor that stocks it); the rest are listed as not yet chosen.
  */
-export async function getBom(K: any, doc: any, others: { name: string; doc: any }[], a: any, get: (path: string) => Promise<any>): Promise<unknown> {
+export async function getBom(K: any, doc: any, others: { name: string; doc: any }[], a: any, get: (path: string) => Promise<any>, post?: (path: string, body: unknown) => Promise<any>): Promise<unknown> {
   const isSch = doc.type === "sch"; const lines: BomLine[] = collect(K, doc, isSch, others);
   const boards = Math.max(1, Math.min(100000, Math.floor(Number(a.boards) || 1))); const priced = a.prices !== false;
   const errors = new Set<string>();
@@ -74,6 +75,28 @@ export async function getBom(K: any, doc: any, others: { name: string; doc: any 
       } catch (e) { alternates!.push({ refs: runs(l.refs), error: e instanceof Error ? e.message : String(e) }); }
     });
   }
+  // quote: true — live pricing and availability at every distributor, best offer and supply risk per line (parts/supply.ts)
+  let supply: any;
+  if (a.quote === true && post) {
+    try {
+      const q: QuoteReply = await post("/api/parts/quote", { items: quoteItems(lines), refresh: a.refresh === true || undefined });
+      const sum = summarize(lines.map((l) => ({ key: l.key, need: l.refs.length * boards, alternates: parseChoices(l.choices).length, chosen: !!(l.vendor || l.mpn) })), q.lines);
+      const byKey = new Map(sum.lines.map((x) => [x.key, x]));
+      lines.forEach((l, i) => {
+        const s = byKey.get(l.key); if (!s) return; const row = rows[i];
+        if (s.best) row.best_offer = { distributor: s.best.offer.vendor_name || s.best.offer.vendor, part: s.best.offer.vendor_id, buy: s.best.buy, unit: s.best.unit === null ? undefined : r4(s.best.unit), total: s.best.total === null ? undefined : r4(s.best.total), currency: s.best.currency, stock: s.best.offer.stock, covers: s.best.covers };
+        if (a.offers === true) row.offers = s.offers.map((o) => ({ distributor: o.offer.vendor_name || o.offer.vendor, part: o.offer.vendor_id, stock: o.offer.stock, lead_weeks: o.offer.lead_weeks || undefined, lifecycle: o.offer.lifecycle || undefined, unit: o.unit === null ? undefined : r4(o.unit), currency: o.currency }));
+        if (s.risk) row.supply_risk = { score: s.risk.score, level: s.risk.level, distributors: s.risk.distributors, stock: s.risk.stock, lead_weeks: s.risk.lead_weeks ?? undefined, why: s.risk.factors.map((f) => `+${f.points} ${f.text}`) };
+      });
+      const errs = new Set<string>(); for (const l of q.lines) for (const e of l.errors || []) errs.add(`${e.vendor}: ${e.message}`);
+      supply = { quoted_at: q.quoted_at, distributors_asked: q.vendors, not_configured: q.not_configured.length ? q.not_configured : undefined,
+        best_mix_usd: r4(sum.best_total_usd), priced_lines: sum.priced, unpriced_lines: sum.unpriced,
+        single_distributor: sum.by_vendor.map((v) => ({ distributor: v.vendor_name, lines: v.lines, total: r4(v.total), currency: v.currency, complete: v.complete })),
+        risk: sum.risk, highest_risk: sum.lines.filter((x) => x.risk && (x.risk.level === "high" || x.risk.level === "critical")).sort((x, y) => y.risk!.score - x.risk!.score).slice(0, 15).map((x) => ({ refs: runs(lines.find((l) => l.key === x.key)!.refs), score: x.risk!.score, why: x.risk!.factors.map((f) => f.text).join("; ") })),
+        errors: errs.size ? [...errs].slice(0, 6) : undefined,
+        note: "best_mix_usd adds each line's best offer (cheapest distributor with stock for all of it), other currencies converted at fixed rough rates; single_distributor is the order placed at one distributor only. Supply risk 0-100 adds stock depth, lead time, single source (one distributor, no approved alternate in Part Choices) and lifecycle." };
+    } catch (e) { supply = { error: e instanceof Error ? e.message : String(e) }; }
+  }
   const cap = 250; const parts = lines.reduce((n, l) => n + l.refs.length, 0);
   return { bom_of: isSch ? "the schematic (every sheet)" : "the board", boards, lines: rows.slice(0, cap), truncated: rows.length > cap ? `showing ${cap} of ${rows.length} lines` : undefined,
     totals: { parts, lines: lines.length, priced: priced ? matched : undefined, cost: priced && matched ? `${r4(cost)} ${currency || "USD"} for ${boards} board${boards > 1 ? "s" : ""}` : undefined, per_board: priced && matched ? r4(cost / boards) : undefined },
@@ -81,7 +104,7 @@ export async function getBom(K: any, doc: any, others: { name: string; doc: any 
     no_part_chosen: unchosen.length ? unchosen : undefined,
     vendor_errors: errors.size ? Array.from(errors).slice(0, 4) : undefined,
     checks: checks.length ? checks.slice(0, 100).map((c) => ({ code: c.code, severity: c.severity, refs: runs(c.refs), text: c.text, alternate: c.alternate ? choiceText(c.alternate) : undefined })) : undefined,
-    alternates,
+    alternates, supply,
     part_choices_field: checks.length || alternates ? `Approved alternates live in the "${CHOICES_FIELD}" field ("LCSC:C25804; Mouser:603-RC0402FR-0710KL; MPN:..."): set_field writes it, and switching a line to another part is a set_field of its vendor field (LCSC, Mouser, DigiKey or MPN).` : undefined,
     note: !priced ? undefined : unchosen.length ? "Lines under no_part_chosen carry no vendor part number or manufacturer part number, so they have no price: find_parts searches the vendors, and a set_field edit (LCSC, Mouser, DigiKey or MPN field) chooses one." : "Prices are the vendor's break for the quantity needed; stock is what the vendor listed when last asked." };
 }

@@ -52,6 +52,7 @@ mod exports;
 mod mcad_addins;
 mod fab_share;
 mod lifecycle;
+mod plm;
 mod secrets;
 mod dblib;
 mod proposals;
@@ -468,6 +469,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(fab_share::routes())
         .merge(lifecycle::routes())
         .merge(secrets::routes())
+        .merge(plm::routes())
         .merge(dblib::routes())
         .merge(kicad_check::routes())
         .merge(kicad_jobs::routes())
@@ -529,6 +531,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/parts/search", get(parts::search))
         .route("/api/parts/part", get(parts::get_part))
         .route("/api/parts/status", post(parts::part_status))
+        .route("/api/parts/quote", post(parts::quote))
         .route("/api/parts/cad", axum::routing::put(parts::link_cad))
         .route("/api/parts/model.step", get(parts::get_model))
         .route("/api/parts/image", get(parts::get_image))

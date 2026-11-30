@@ -172,6 +172,28 @@ pub struct PartInfo {
     /// JLCPCB's assembly class for an LCSC part: "basic", "preferred" or "extended".
     pub assembly: String,
     pub lifecycle: String,
+    /// The factory lead time in weeks when the vendor gives one (Mouser LeadTime, DigiKey ManufacturerLeadWeeks,
+    /// Farnell stock.leastLeadTime in days); what a buyer waits once the stock is gone.
+    pub lead_weeks: Option<f64>,
+}
+
+/// A lead time as vendors word it ("12 Weeks", "84 Days", "12", 12) in weeks; `days` reads a bare number as days.
+pub fn lead_weeks_of(v: Option<&Value>, days: bool) -> Option<f64> {
+    let v = v?;
+    let (n, unit) = match v {
+        Value::Number(n) => (n.as_f64()?, String::new()),
+        Value::String(t) => {
+            let t = t.trim().to_ascii_lowercase();
+            let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            (num.parse::<f64>().ok()?, t[num.len()..].trim().to_string())
+        }
+        _ => return None,
+    };
+    if !n.is_finite() || n <= 0.0 {
+        return None;
+    }
+    let w = if unit.starts_with("day") || (unit.is_empty() && days) { n / 7.0 } else { n };
+    Some((w * 10.0).round() / 10.0)
 }
 
 pub fn vendor_label(vendor: &str) -> &'static str {
@@ -549,6 +571,7 @@ fn mouser_part(p: &Value) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: s(p, "LifecycleStatus"),
+        lead_weeks: lead_weeks_of(p.get("LeadTime"), true),
         ..Default::default()
     })
 }
@@ -695,6 +718,7 @@ fn digikey_part(p: &Value) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: nested("ProductStatus", "Status"),
+        lead_weeks: lead_weeks_of(p.get("ManufacturerLeadWeeks"), false),
         ..Default::default()
     })
 }
@@ -846,6 +870,7 @@ fn farnell_part(p: &Value, store: &str) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: s(p, "productStatus"),
+        lead_weeks: lead_weeks_of(p.get("stock").and_then(|st| st.get("leastLeadTime")), true),
         ..Default::default()
     })
 }
@@ -937,6 +962,19 @@ pub async fn fetch_info(vendor: &str, keys: &Keys, id: &str) -> VResult<PartInfo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_lead_times() {
+        assert_eq!(lead_weeks_of(Some(&json!("12 Weeks")), true), Some(12.0));
+        assert_eq!(lead_weeks_of(Some(&json!("84 Days")), true), Some(12.0));
+        assert_eq!(lead_weeks_of(Some(&json!("14")), true), Some(2.0));
+        assert_eq!(lead_weeks_of(Some(&json!("14")), false), Some(14.0));
+        assert_eq!(lead_weeks_of(Some(&json!(26)), false), Some(26.0));
+        assert_eq!(lead_weeks_of(Some(&json!("")), true), None);
+        assert_eq!(lead_weeks_of(None, true), None);
+        let m = mouser_part(&json!({ "MouserPartNumber": "603-RC0402FR-0710KL", "LeadTime": "70 Days" })).unwrap();
+        assert_eq!(m.lead_weeks, Some(10.0));
+    }
 
     #[test]
     fn parses_prices_and_numbers() {

@@ -163,7 +163,7 @@
     "name": "get_bom",
     "title": "Bill of materials",
     "write": false,
-    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out. Also runs the BOM checks a buyer runs before ordering (Altium's ActiveBOM): no part chosen, obsolete or not recommended, out of or low on stock, a vendor package that does not match the footprint, one part number on lines with different values, and one value bought as several parts; each flagged line names the first approved alternate from its \"Part Choices\" field. alternates: true also searches the vendors for parts in the same package to use instead, cheapest in stock first.",
+    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out. Also runs the BOM checks a buyer runs before ordering (Altium's ActiveBOM): no part chosen, obsolete or not recommended, out of or low on stock, a vendor package that does not match the footprint, one part number on lines with different values, and one value bought as several parts; each flagged line names the first approved alternate from its \"Part Choices\" field. alternates: true also searches the vendors for parts in the same package to use instead, cheapest in stock first. quote: true asks every distributor the person has keys for (LCSC, Mouser, DigiKey, Farnell) about every line by its manufacturer part number: each line gets its best offer (cheapest with stock for all of it) and a supply-risk score 0-100 with the reasons (stock depth, lead time, single source, lifecycle); the result's supply part totals the best mix and each distributor alone. offers: true lists every distributor's offer per line.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -172,10 +172,13 @@
         "harness": { "type": "string", "description": "A cable harness of the project (its path or name): its BOM instead (connectors, terminals, splices, cable and wire by length, parts)." },
         "boards": { "type": "integer", "minimum": 1, "description": "How many boards are being built (default 1): sets the price break and the stock needed." },
         "prices": { "type": "boolean", "description": "false lists the parts without asking the vendors, which is faster." },
-        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." },
+        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey", "farnell"], "description": "Look manufacturer part numbers up at this vendor only." },
         "checks": { "type": "boolean", "description": "false leaves out the BOM checks." },
         "alternates": { "type": "boolean", "description": "true searches for alternates for every line a check flags (obsolete, short of stock, no part chosen): up to three candidates each." },
-        "variant": { "type": "string", "description": "A design variant's BOM (Tools > Variants): each part as that variant has it, with its own DNP, Exclude from BOM and field overrides. The result lists the project's variants." }
+        "variant": { "type": "string", "description": "A design variant's BOM (Tools > Variants): each part as that variant has it, with its own DNP, Exclude from BOM and field overrides. The result lists the project's variants." },
+        "quote": { "type": "boolean", "description": "true: live pricing and availability at every distributor, best offer and supply-risk score per line." },
+        "offers": { "type": "boolean", "description": "With quote: list every distributor's offer on each line (stock, lead time, lifecycle, unit price)." },
+        "refresh": { "type": "boolean", "description": "With quote: ask the distributors again instead of using answers from the last half hour." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -1162,6 +1165,47 @@
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hdi",
+    "title": "HDI construction",
+    "write": true,
+    "description": "The board's HDI construction: how it is pressed (build-up layers laminated onto each side of a core, i+N+i, or any-layer), what that allows and what the vias need. report (default): the structure and IPC-2226 type, the presses of the sequential lamination with what is drilled after each, the mechanical drill spans and laser (microvia) layer pairs, the vias by span and whether each can be built, vias in pads and stacked microvia columns. check: the HDI problems alone (a blind or buried via no press can drill, a microvia between core layers, a microvia drill outside the laser range or too deep for its drill, stacked microvias where staggered are asked for, vias in pads not filled and capped, more presses than the fabricator offers); run_checks reports them too. set: change the settings (build_up, any_layer, stacked allowed|staggered|limited, max_stacked, microvia_drill_min/max mm, microvia_aspect_max, laser_depth_max mm, via_in_pad filled_capped|filled|allowed|forbidden, microvias_copper_filled, max_cycles), kept in the project file. fix_via_in_pad: fill (and cap) every via in a pad.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["report", "check", "set", "fix_via_in_pad"], "description": "report (default), check, set or fix_via_in_pad." },
+        "settings": { "type": "object", "description": "set: the settings to change, e.g. {\"build_up\": 2, \"stacked\": \"staggered\", \"via_in_pad\": \"filled_capped\", \"max_cycles\": 3}." },
+        "dry_run": { "type": "boolean", "description": "fix_via_in_pad: count the vias without changing them." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bom_export",
+    "title": "BOM to ERP or PLM",
+    "write": true,
+    "description": "The bill of materials for an ERP or a PLM. templates (default): the CSV templates, built-in (generic ERP item list, SAP CS01 BOM upload, NetSuite assembly BOM, Arena and Duro BOM import, one row per reference) and the project's own. export: a template's file of the schematic's BOM (or the board's), stored with the project, as a download link. save_template / delete_template: the project's templates (columns of header and value, the value text with {tokens} such as {ipn}, {mpn}, {refs}, {qty}, {field:NAME}). push: send the BOM to Arena or Duro with the project's secrets (Arena: ARENA_EMAIL, ARENA_PASSWORD, ARENA_WORKSPACE_ID, ARENA_CATEGORY_GUID; Duro: DURO_API_TOKEN), finding each part by its internal part number (the Part Number, IPN or CPN field), creating the missing ones and writing the assembly's BOM lines with quantity and reference designators. push is a dry run unless dry_run is false: show the person the plan first.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["templates", "export", "save_template", "delete_template", "push"], "description": "templates (default), export, save_template, delete_template or push." },
+        "document": { "type": "string", "description": "\"board\" for the board's BOM; the schematic (every sheet) when omitted." },
+        "template": { "description": "export: the template id (default erp-generic). save_template: the template, {name, id?, system?, delimiter (\",\", \";\" or \"tab\"), per_ref?, columns: [{header, value}]}." },
+        "template_id": { "type": "string", "description": "delete_template: the project template's id." },
+        "boards": { "type": "integer", "minimum": 1, "description": "export: boards being built, for {qty_total}." },
+        "system": { "type": "string", "enum": ["arena", "duro"], "description": "push: the PLM." },
+        "assembly_number": { "type": "string", "description": "push: the assembly's (PCBA's) item number in the PLM." },
+        "assembly_name": { "type": "string", "description": "push: its name (default the project's)." },
+        "dry_run": { "type": "boolean", "description": "push: false writes; anything else only looks up and reports the plan." },
+        "create_missing": { "type": "boolean", "description": "push: create parts the PLM does not have (default true)." }
       },
       "required": ["project"],
       "additionalProperties": false

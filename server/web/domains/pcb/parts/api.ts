@@ -77,6 +77,7 @@ export const api = {
   search: (q: string, vendor: string) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[] }>("GET", `/api/parts/search?${qs({ q, vendor })}`),
   part: (vendor: string, id: string, opts: { lib?: string; refresh?: boolean } = {}) => call<Part>("GET", `/api/parts/part?${qs({ vendor, id, lib: opts.lib, refresh: opts.refresh ? "1" : undefined })}`),
   status: (items: { vendor: string; id: string }[]) => call<{ parts: PartStatus[] }>("POST", "/api/parts/status", { items }).then((r) => r.parts),
+  quote: (items: import("./supply").QuoteItem[], opts: { vendors?: string[]; refresh?: boolean } = {}) => call<import("./supply").QuoteReply>("POST", "/api/parts/quote", { items, vendors: opts.vendors, refresh: opts.refresh || undefined }),
   linkCad: (vendor: string, id: string, lcsc: string | null, lib?: string) => call<Part>("PUT", `/api/parts/cad?${qs({ vendor, id, lib })}`, { lcsc }),
   libraries: (project?: string | null) => call<{ libraries: LibrarySummary[] }>("GET", `/api/libraries${project ? `?project=${project}` : ""}`).then((r) => r.libraries),
   library: (id: string) => call<Library>("GET", `/api/libraries/${id}`),

@@ -32,7 +32,7 @@ LCSC works out of the box. DigiKey, Mouser and Farnell are available on junction
 
 ## The BOM tab
 
-The **BOM** tab lists every part on the schematic or board with its vendor match, stock and price at your quantity. From there you can assign a vendor part to existing symbols and export a JLCPCB-ready BOM.
+The **BOM** tab lists every part on the schematic or board with its vendor match, stock and price at your quantity. From there you can assign a vendor part to existing symbols and export a JLCPCB-ready BOM. **Live pricing** compares every distributor and scores each part's supply risk (see [Live BOM pricing and supply risk](/docs/design/bom-pricing)), and **ERP / PLM…** exports or pushes the BOM to your business systems (see [BOM to ERP and PLM](/docs/fab/erp-plm-export)).
 
 ### Lifecycle and stock warnings
 
