@@ -53939,8 +53939,8 @@ ${key3}`);
       var GND3 = /^\/?(GND|AGND|DGND|PGND|GNDA|GNDD|GNDPWR|VSS|EARTH|0)$/i;
       var isGnd4 = (n22) => GND3.test(n22) || /^\/?GND[_\-A-Z0-9]*$/i.test(n22);
       var isConnector4 = (f52) => /^(J|P|CN|X)\d/i.test(f52.ref);
-      var isCoax2 = (f52) => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f52.lib + " " + f52.value);
-      var isAntenna3 = (f52) => (/^(AE|ANT)\d/i.test(f52.ref) || /antenna/i.test(f52.lib + " " + f52.value)) && !isCoax2(f52) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f52.lib + " " + f52.value);
+      var isCoax3 = (f52) => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f52.lib + " " + f52.value);
+      var isAntenna4 = (f52) => (/^(AE|ANT)\d/i.test(f52.ref) || /antenna/i.test(f52.lib + " " + f52.value)) && !isCoax3(f52) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f52.lib + " " + f52.value);
       var isPassive22 = (f52) => /^(R|C|L|FB|JP|SJ|NT)\d/i.test(f52.ref) && f52.pads.filter((p) => p.type !== "np_thru_hole" && p.number !== "").length === 2;
       var isChip3 = (f52) => /^(U|IC|M|MOD|Q)\d/i.test(f52.ref);
       var padName3 = (p) => `${p.fp.ref}.${p.number}`;
@@ -54090,7 +54090,7 @@ ${key3}`);
           antenna = fpByRef.get(o.antenna) || null;
           if (!antenna) throw new EmError2(`There is no ${o.antenna} on the board.`);
         } else if (!o.net) {
-          const all2 = m.footprints.filter(isAntenna3);
+          const all2 = m.footprints.filter(isAntenna4);
           if (all2.length > 1) notes.push(`The board has ${all2.length} antennas (${all2.map((a) => a.ref).join(", ")}); ${all2[0].ref} is simulated. Pass antenna to choose another.`);
           antenna = all2[0] || null;
         }
@@ -54123,12 +54123,12 @@ ${key3}`);
         }
         let source = o.source ? padByName(o.source) : null;
         if (!source) {
-          const cands = Array.from(chain2).flatMap((n22) => padsOn.get(n22) || []).filter((p) => p.fp !== antenna && !seenParts.has(p.fp) && !isCoax2(p.fp));
+          const cands = Array.from(chain2).flatMap((n22) => padsOn.get(n22) || []).filter((p) => p.fp !== antenna && !seenParts.has(p.fp) && !isCoax3(p.fp));
           source = cands.find((p) => isChip3(p.fp)) || cands.find((p) => !isConnector4(p.fp)) || cands[0] || null;
         }
         let load22 = o.load ? padByName(o.load) : null;
         if (!load22 && !antenna) {
-          const coax = Array.from(chain2).flatMap((n22) => padsOn.get(n22) || []).find((p) => isCoax2(p.fp) && p !== source);
+          const coax = Array.from(chain2).flatMap((n22) => padsOn.get(n22) || []).find((p) => isCoax3(p.fp) && p !== source);
           if (coax) load22 = coax;
         }
         if (!source) throw new EmError2(`No chip pin drives ${Array.from(chain2).map(bare22).join(", ")}. Pass source (REF.PAD) for the pad the signal comes from.`);
@@ -54890,6 +54890,46 @@ ${key3}`);
         for (const p of polys) if (insideRing2(p, x, y)) n22++;
         return n22 % 2 === 1;
       }
+      function keepouts2(m) {
+        const out2 = [];
+        const read22 = (z22, tf2) => {
+          const ko = kid10(z22, "keepout");
+          if (!ko) return;
+          const rule22 = (k) => {
+            const e = kid10(ko, k);
+            return !!e && str11(e[1]) === "not_allowed";
+          };
+          const one2 = kid10(z22, "layer"), many = kid10(z22, "layers");
+          const layers = new Set(expandLayers3(one2 ? [str11(one2[1])] : many ? many.slice(1).map(str11) : ["F.Cu"], m.copper).filter((l) => m.copper.includes(l)));
+          for (const poly of kids7(z22, "polygon")) {
+            let pts = polyPtsOf2(poly);
+            if (pts.length < 3) continue;
+            if (tf2) pts = pts.map((p) => tf2(p[0], p[1]));
+            const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+            out2.push({ pts, layers, noPour: rule22("copperpour"), noTracks: rule22("tracks"), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+          }
+        };
+        for (const item of m.doc.items.values()) if (item.kind === "zone") read22(item.node, null);
+        for (const f52 of m.footprints) for (const z22 of kids7(f52.node, "zone")) read22(z22, f52.tf);
+        return out2;
+      }
+      var inKeepout2 = (k, x, y) => x >= k.box[0] && x <= k.box[2] && y >= k.box[1] && y <= k.box[3] && insideRing2(k.pts, x, y);
+      var isCoax22 = (f52) => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f52.lib + " " + f52.value);
+      var isAntenna22 = (f52) => (/^(AE|ANT)\d/i.test(f52.ref) || /antenna/i.test(f52.lib + " " + f52.value)) && !isCoax22(f52) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f52.lib + " " + f52.value);
+      function antennaAreas2(m, kos) {
+        const boxes = [];
+        const zones = [];
+        for (const f52 of m.footprints) {
+          if (!isAntenna22(f52)) continue;
+          const pads = f52.pads.filter((p) => p.type !== "np_thru_hole");
+          for (const p of pads) {
+            const r = Math.max(p.base.w, p.base.h) / 2 + 0.3;
+            boxes.push([p.x - r, p.y - r, p.x + r, p.y + r]);
+          }
+          for (const k of kos) if (k.noPour && !zones.includes(k) && (inKeepout2(k, f52.x, f52.y) || pads.some((p) => inKeepout2(k, p.x, p.y)))) zones.push(k);
+        }
+        return (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || zones.some((k) => inKeepout2(k, x, y));
+      }
       function netCopper2(m) {
         const tracks = /* @__PURE__ */ new Map(), pads = /* @__PURE__ */ new Map(), vias2 = /* @__PURE__ */ new Map();
         const push = (mp, k, v) => {
@@ -54956,6 +54996,7 @@ ${key3}`);
       var at23 = (x, y) => [r27(x), r27(y)];
       var where2 = (p) => p ? `(${p[0]}, ${p[1]})` : "";
       var C_MM_NS2 = 299.792458;
+      var FENCE_REACH2 = 2.5;
       function rateOf2(net, o) {
         const b = bare4(net);
         if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface2(b), rate: o.rates[b] };
@@ -55007,6 +55048,16 @@ ${key3}`);
         }) : fastNets2(m, nc, o);
         const names2 = m.copper;
         const idxOf3 = new Map(names2.map((n22, i) => [n22, i]));
+        const kos = keepouts2(m);
+        const inAntenna = antennaAreas2(m, kos);
+        const voidedBetween = (a, b, x, y) => {
+          const i = idxOf3.get(a), j = idxOf3.get(b);
+          const lo = Math.min(i, j), hi = Math.max(i, j);
+          if (hi - lo < 2) return false;
+          for (let q22 = lo + 1; q22 < hi; q22++) if (!kos.some((k) => k.noPour && k.layers.has(names2[q22]) && inKeepout2(k, x, y))) return false;
+          return true;
+        };
+        const gndVias = m.vias.filter((v) => isGround3(v.net)).map((v) => [v.x, v.y]).concat(m.footprints.flatMap((f52) => f52.pads.filter((p) => p.type === "thru_hole" && isGround3(p.net)).map((p) => [p.x, p.y])));
         const refAt = (layer4, x, y, own) => {
           const i = idxOf3.get(layer4);
           if (i === void 0) return { up: null, down: null };
@@ -55054,7 +55105,10 @@ ${key3}`);
           for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
           const { iface, rate } = rateOf2(net, o);
           const refLen = {};
-          let total22 = 0, solid2 = 0, gap = 0, edge = 0, far = 0, splits = 0;
+          let total22 = 0, solid2 = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
+          const rf = netKind2(net) === "rf";
+          let fenceN = 0, unfenced = 0;
+          let unfencedAt = null;
           const gaps = [];
           const edges = [];
           const fars = [];
@@ -55078,20 +55132,56 @@ ${key3}`);
               else if (run22.state === "far" && run22.len >= 0.5) fars.push({ at: run22.at, len: run22.len, layer: t.layer, ref: run22.ref });
               run22 = null;
             };
-            for (let k = 0; k <= n22; k++) {
-              if (k === n22 && n22 > 1) break;
-              const u = n22 === 1 ? 0.5 : (k + 0.5) / n22;
+            for (let k = 0; k < n22; k++) {
+              const u = (k + 0.5) / n22;
               const p = trackAt2(t, u);
-              const len3 = n22 === 1 ? L : ds;
+              const len3 = ds;
               let state2;
               let ref = null;
+              if (inAntenna(p.x, p.y)) {
+                antenna += len3;
+                continue;
+              }
+              if (rf) {
+                fenceN++;
+                const nx = -p.dy, ny = p.dx;
+                let l = false, rt = false;
+                for (const [vx, vy] of gndVias) {
+                  const dx = vx - p.x, dy = vy - p.y;
+                  if (Math.hypot(dx, dy) > FENCE_REACH2) continue;
+                  const s2 = dx * nx + dy * ny;
+                  if (s2 > t.w / 2) l = true;
+                  else if (s2 < -t.w / 2) rt = true;
+                  if (l && rt) break;
+                }
+                if (!l || !rt) {
+                  unfenced++;
+                  if (!unfencedAt) unfencedAt = at23(p.x, p.y);
+                }
+              }
               if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state2 = "skip";
               else {
                 const r = refAt(t.layer, p.x, p.y, net);
                 ref = nearest(r);
-                const adj = [r.up, r.down].filter((q22) => !!q22 && q22.adjacent);
+                let adj = [r.up, r.down].filter((q22) => !!q22 && q22.adjacent);
+                let coplanar = false;
+                if (ref && !adj.length && voidedBetween(t.layer, ref.layer, p.x, p.y)) {
+                  adj = [ref];
+                  const own = fills.get(t.layer);
+                  const nx = -p.dy, ny = p.dx;
+                  const R22 = ref;
+                  const beside = (sg) => {
+                    for (let d = 0.05; d <= 1; d += 0.05) {
+                      const q22 = own ? own.netAt(p.x + sg * nx * (t.w / 2 + d), p.y + sg * ny * (t.w / 2 + d)) : "";
+                      if (q22) return q22 === R22.net || isGround3(q22);
+                    }
+                    return false;
+                  };
+                  coplanar = beside(1) && beside(-1);
+                }
                 if (!ref) state2 = "gap";
                 else if (!adj.length) state2 = "far";
+                else if (coplanar) state2 = "solid";
                 else {
                   ref = adj.reduce((a, b) => b.h < a.h ? b : a);
                   const off = t.w / 2 + margin * ref.h;
@@ -55167,7 +55257,16 @@ ${key3}`);
             text: `${bare4(net)} runs ${r27(f52.len)} mm on ${f52.layer} with nothing on the next copper layer under it; its nearest reference is ${f52.ref}, a layer further away, from ${where2(f52.at)}. The impedance steps up there and the return loop grows. Pour the next layer under it.`
           });
           if (perforations > 2) findings.push({ rule: "plane.perforated", level: "note", net, text: `${bare4(net)} passes over ${perforations} short holes in its plane (other nets' via antipads). A row of them under a fast track is a slot; keep vias out from under it.` });
-          if (total22 > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare4(net)} has no plane under it anywhere.` });
+          if (rf && fenceN && total22 - antenna > 3 && unfenced > fenceN * 0.3) findings.push({
+            rule: "rf.fence",
+            level: "warning",
+            net,
+            at: unfencedAt || void 0,
+            length_mm: r27((total22 - antenna) * unfenced / fenceN),
+            text: `${bare4(net)} has no ground via within ${FENCE_REACH2} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where2(unfencedAt || void 0)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare4(net)}")).`
+          });
+          if (antenna > 0) notes.push(`${r27(antenna)} mm of ${bare4(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
+          if (total22 - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare4(net)} has no plane under it anywhere.` });
           let worst = 0;
           let limit = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
           if (limit !== null && typeof o.max_stub_mm === "number" && rate) limit = Math.min(limit, 7.62 / rate);
@@ -55305,12 +55404,13 @@ ${key3}`);
             length_mm: r27(total22),
             layers,
             reference: Object.fromEntries(Object.entries(refLen).map(([k, v]) => [k, r27(v)])),
-            solid_pct: total22 > 0 ? Math.round(1e3 * solid2 / total22) / 10 : 0,
+            solid_pct: total22 - antenna > 0 ? Math.round(1e3 * solid2 / (total22 - antenna)) / 10 : 0,
             gap_mm: r27(gap),
             edge_mm: r27(edge),
             far_mm: r27(far),
             splits,
             vias: vias2.length,
+            antenna_mm: antenna > 0 ? r27(antenna) : void 0,
             worst_stub_mm: vias2.length ? r322(worst) : void 0,
             max_stub_mm: limit === null ? void 0 : r322(limit)
           });
@@ -76472,7 +76572,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         return out2;
       }
-      function keepouts(doc2) {
+      function keepouts22(doc2) {
         const copper = doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
         const out2 = [];
         const take = (z22, id, tf2, fp) => {
@@ -76524,7 +76624,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       };
       function keepoutMarkers(doc2) {
         const out2 = [];
-        const kos = keepouts(doc2);
+        const kos = keepouts22(doc2);
         if (!kos.length) return out2;
         const sev3 = defaultSeverity2("items_not_allowed");
         const boxes = kos.map((k) => shapeBBox({ t: "poly", pts: k.pts }));
@@ -108482,7 +108582,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (!doc2.__bc && S6.rworld && S6.rworld.doc === doc2 && S6.rworld.ver === S6.docVer) return S6.rworld;
         const copper = copperOf2(doc2);
         const conds = conductors(doc2).filter((c) => c.kind !== "zone");
-        const holes = [], keepouts2 = [];
+        const holes = [], keepouts3 = [];
         for (const it of doc2.items.values()) {
           if (it.kind === "footprint") {
             for (const p of padsOf(it)) {
@@ -108513,11 +108613,11 @@ Press <esc> to cancel all; double-click to finish`;
             const pts = poly ? K21.ptsOf(poly) : [];
             if (pts.length < 3) continue;
             const shape22 = { t: "poly", pts };
-            keepouts2.push({ id: it.id, kind: "keepout", layers, shape: shape22, bbox: shapeBBox(shape22) });
+            keepouts3.push({ id: it.id, kind: "keepout", layers, shape: shape22, bbox: shapeBBox(shape22) });
           }
         }
         const edges = edgeShapes(doc2).shapes.map((shape22) => ({ id: null, kind: "edge", shape: shape22, bbox: shapeBBox(shape22) }));
-        const W12 = { doc: doc2, ver: S6.docVer, conds, holes, keepouts: keepouts2, edges, copper };
+        const W12 = { doc: doc2, ver: S6.docVer, conds, holes, keepouts: keepouts3, edges, copper };
         if (doc2.__bc) doc2.__bc.rworld = W12;
         else {
           S6.rworld = W12;
@@ -201447,14 +201547,14 @@ function build3(input) {
             if (o.kind !== void 0 && !netOpts[net].kind) throw new ToolError(`net_options.${name}.kind must be one of analog, rf, switching, fast, digital, supply`);
           }
           const order = Array.isArray(e.order) ? e.order.map((n2) => boardNet2(doc2, text4(n2, "net")).name) : void 0;
-          const keepouts = Array.isArray(e.keepouts) ? e.keepouts.filter((q6) => q6 && Array.isArray(q6.box) && q6.box.length === 4).map((q6) => ({ layers: Array.isArray(q6.layers) ? q6.layers : void 0, box: q6.box })) : void 0;
+          const keepouts2 = Array.isArray(e.keepouts) ? e.keepouts.filter((q6) => q6 && Array.isArray(q6.box) && q6.box.length === 4).map((q6) => ({ layers: Array.isArray(q6.layers) ? q6.layers : void 0, box: q6.box })) : void 0;
           const num14 = (v) => typeof v === "number" && v >= 0 ? v : void 0;
           const groups = e.groups && typeof e.groups === "object" && !Array.isArray(e.groups) ? Object.fromEntries(Object.entries(e.groups).filter(([, v]) => Array.isArray(v)).map(([n2, v]) => [n2, v.map(String)])) : void 0;
           const separate = e.separate === false ? false : e.separate && typeof e.separate === "object" ? { quiet: num14(e.separate.quiet), noisy: num14(e.separate.noisy) } : void 0;
           const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num14(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n2) => boardNet2(doc2, text4(n2, "net")).name) : void 0, returnVias: e.fence.return_vias === false ? false : void 0 } : void 0;
           const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n2, v]) => [boardNet2(doc2, n2).name, v.filter(Array.isArray)])) : void 0;
           const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num14(e.view.margin) } : void 0;
-          const res = R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), { separate, fence, nets: nets2, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num14(e.escapes.depth), spread: num14(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num14(e.plan.tile), iters: num14(e.plan.iters), layerCost: num14(e.plan.layer_cost), outside: num14(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num14(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num14(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0 });
+          const res = R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), { separate, fence, nets: nets2, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num14(e.escapes.depth), spread: num14(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num14(e.plan.tile), iters: num14(e.plan.iters), layerCost: num14(e.plan.layer_cost), outside: num14(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num14(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num14(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0 });
           const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r45), to: f5.b.map(r45) }));
           if (view) {
             details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : void 0 } });
@@ -238544,6 +238644,46 @@ function inPolys(polys, x, y) {
   for (const p of polys) if (insideRing(p, x, y)) n2++;
   return n2 % 2 === 1;
 }
+function keepouts(m) {
+  const out2 = [];
+  const read3 = (z2, tf2) => {
+    const ko = kid(z2, "keepout");
+    if (!ko) return;
+    const rule2 = (k) => {
+      const e = kid(ko, k);
+      return !!e && str(e[1]) === "not_allowed";
+    };
+    const one2 = kid(z2, "layer"), many = kid(z2, "layers");
+    const layers = new Set(expandLayers2(one2 ? [str(one2[1])] : many ? many.slice(1).map(str) : ["F.Cu"], m.copper).filter((l) => m.copper.includes(l)));
+    for (const poly of kids(z2, "polygon")) {
+      let pts = polyPtsOf(poly);
+      if (pts.length < 3) continue;
+      if (tf2) pts = pts.map((p) => tf2(p[0], p[1]));
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      out2.push({ pts, layers, noPour: rule2("copperpour"), noTracks: rule2("tracks"), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+    }
+  };
+  for (const item of m.doc.items.values()) if (item.kind === "zone") read3(item.node, null);
+  for (const f5 of m.footprints) for (const z2 of kids(f5.node, "zone")) read3(z2, f5.tf);
+  return out2;
+}
+var inKeepout = (k, x, y) => x >= k.box[0] && x <= k.box[2] && y >= k.box[1] && y <= k.box[3] && insideRing(k.pts, x, y);
+var isCoax2 = (f5) => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f5.lib + " " + f5.value);
+var isAntenna2 = (f5) => (/^(AE|ANT)\d/i.test(f5.ref) || /antenna/i.test(f5.lib + " " + f5.value)) && !isCoax2(f5) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f5.lib + " " + f5.value);
+function antennaAreas(m, kos) {
+  const boxes = [];
+  const zones = [];
+  for (const f5 of m.footprints) {
+    if (!isAntenna2(f5)) continue;
+    const pads = f5.pads.filter((p) => p.type !== "np_thru_hole");
+    for (const p of pads) {
+      const r = Math.max(p.base.w, p.base.h) / 2 + 0.3;
+      boxes.push([p.x - r, p.y - r, p.x + r, p.y + r]);
+    }
+    for (const k of kos) if (k.noPour && !zones.includes(k) && (inKeepout(k, f5.x, f5.y) || pads.some((p) => inKeepout(k, p.x, p.y)))) zones.push(k);
+  }
+  return (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || zones.some((k) => inKeepout(k, x, y));
+}
 function netCopper(m) {
   const tracks = /* @__PURE__ */ new Map(), pads = /* @__PURE__ */ new Map(), vias2 = /* @__PURE__ */ new Map();
   const push = (mp, k, v) => {
@@ -238612,6 +238752,7 @@ var modelOf2 = (ctx) => boardModel(ctx.doc, typeof ctx.setup === "string" ? boar
 var at2 = (x, y) => [r2(x), r2(y)];
 var where = (p) => p ? `(${p[0]}, ${p[1]})` : "";
 var C_MM_NS = 299.792458;
+var FENCE_REACH = 2.5;
 function rateOf(net, o) {
   const b = bare(net);
   if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface(b), rate: o.rates[b] };
@@ -238663,6 +238804,16 @@ function siCheckModel(m, o = {}) {
   }) : fastNets(m, nc, o);
   const names2 = m.copper;
   const idxOf3 = new Map(names2.map((n2, i) => [n2, i]));
+  const kos = keepouts(m);
+  const inAntenna = antennaAreas(m, kos);
+  const voidedBetween = (a, b, x, y) => {
+    const i = idxOf3.get(a), j = idxOf3.get(b);
+    const lo = Math.min(i, j), hi = Math.max(i, j);
+    if (hi - lo < 2) return false;
+    for (let q6 = lo + 1; q6 < hi; q6++) if (!kos.some((k) => k.noPour && k.layers.has(names2[q6]) && inKeepout(k, x, y))) return false;
+    return true;
+  };
+  const gndVias = m.vias.filter((v) => isGround(v.net)).map((v) => [v.x, v.y]).concat(m.footprints.flatMap((f5) => f5.pads.filter((p) => p.type === "thru_hole" && isGround(p.net)).map((p) => [p.x, p.y])));
   const refAt = (layer4, x, y, own) => {
     const i = idxOf3.get(layer4);
     if (i === void 0) return { up: null, down: null };
@@ -238710,7 +238861,10 @@ function siCheckModel(m, o = {}) {
     for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
     const { iface, rate } = rateOf(net, o);
     const refLen = {};
-    let total2 = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0;
+    let total2 = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
+    const rf = netKind(net) === "rf";
+    let fenceN = 0, unfenced = 0;
+    let unfencedAt = null;
     const gaps = [];
     const edges = [];
     const fars = [];
@@ -238734,20 +238888,56 @@ function siCheckModel(m, o = {}) {
         else if (run2.state === "far" && run2.len >= 0.5) fars.push({ at: run2.at, len: run2.len, layer: t.layer, ref: run2.ref });
         run2 = null;
       };
-      for (let k = 0; k <= n2; k++) {
-        if (k === n2 && n2 > 1) break;
-        const u = n2 === 1 ? 0.5 : (k + 0.5) / n2;
+      for (let k = 0; k < n2; k++) {
+        const u = (k + 0.5) / n2;
         const p = trackAt(t, u);
-        const len = n2 === 1 ? L : ds;
+        const len = ds;
         let state2;
         let ref = null;
+        if (inAntenna(p.x, p.y)) {
+          antenna += len;
+          continue;
+        }
+        if (rf) {
+          fenceN++;
+          const nx = -p.dy, ny = p.dx;
+          let l = false, rt = false;
+          for (const [vx, vy] of gndVias) {
+            const dx = vx - p.x, dy = vy - p.y;
+            if (Math.hypot(dx, dy) > FENCE_REACH) continue;
+            const s2 = dx * nx + dy * ny;
+            if (s2 > t.w / 2) l = true;
+            else if (s2 < -t.w / 2) rt = true;
+            if (l && rt) break;
+          }
+          if (!l || !rt) {
+            unfenced++;
+            if (!unfencedAt) unfencedAt = at2(p.x, p.y);
+          }
+        }
         if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state2 = "skip";
         else {
           const r = refAt(t.layer, p.x, p.y, net);
           ref = nearest(r);
-          const adj = [r.up, r.down].filter((q6) => !!q6 && q6.adjacent);
+          let adj = [r.up, r.down].filter((q6) => !!q6 && q6.adjacent);
+          let coplanar = false;
+          if (ref && !adj.length && voidedBetween(t.layer, ref.layer, p.x, p.y)) {
+            adj = [ref];
+            const own = fills.get(t.layer);
+            const nx = -p.dy, ny = p.dx;
+            const R3 = ref;
+            const beside = (sg) => {
+              for (let d = 0.05; d <= 1; d += 0.05) {
+                const q6 = own ? own.netAt(p.x + sg * nx * (t.w / 2 + d), p.y + sg * ny * (t.w / 2 + d)) : "";
+                if (q6) return q6 === R3.net || isGround(q6);
+              }
+              return false;
+            };
+            coplanar = beside(1) && beside(-1);
+          }
           if (!ref) state2 = "gap";
           else if (!adj.length) state2 = "far";
+          else if (coplanar) state2 = "solid";
           else {
             ref = adj.reduce((a, b) => b.h < a.h ? b : a);
             const off = t.w / 2 + margin * ref.h;
@@ -238823,7 +239013,16 @@ function siCheckModel(m, o = {}) {
       text: `${bare(net)} runs ${r2(f5.len)} mm on ${f5.layer} with nothing on the next copper layer under it; its nearest reference is ${f5.ref}, a layer further away, from ${where(f5.at)}. The impedance steps up there and the return loop grows. Pour the next layer under it.`
     });
     if (perforations > 2) findings.push({ rule: "plane.perforated", level: "note", net, text: `${bare(net)} passes over ${perforations} short holes in its plane (other nets' via antipads). A row of them under a fast track is a slot; keep vias out from under it.` });
-    if (total2 > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    if (rf && fenceN && total2 - antenna > 3 && unfenced > fenceN * 0.3) findings.push({
+      rule: "rf.fence",
+      level: "warning",
+      net,
+      at: unfencedAt || void 0,
+      length_mm: r2((total2 - antenna) * unfenced / fenceN),
+      text: `${bare(net)} has no ground via within ${FENCE_REACH} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where(unfencedAt || void 0)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare(net)}")).`
+    });
+    if (antenna > 0) notes.push(`${r2(antenna)} mm of ${bare(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
+    if (total2 - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
     let worst = 0;
     let limit = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
     if (limit !== null && typeof o.max_stub_mm === "number" && rate) limit = Math.min(limit, 7.62 / rate);
@@ -238961,12 +239160,13 @@ function siCheckModel(m, o = {}) {
       length_mm: r2(total2),
       layers,
       reference: Object.fromEntries(Object.entries(refLen).map(([k, v]) => [k, r2(v)])),
-      solid_pct: total2 > 0 ? Math.round(1e3 * solid / total2) / 10 : 0,
+      solid_pct: total2 - antenna > 0 ? Math.round(1e3 * solid / (total2 - antenna)) / 10 : 0,
       gap_mm: r2(gap),
       edge_mm: r2(edge),
       far_mm: r2(far),
       splits,
       vias: vias2.length,
+      antenna_mm: antenna > 0 ? r2(antenna) : void 0,
       worst_stub_mm: vias2.length ? r33(worst) : void 0,
       max_stub_mm: limit === null ? void 0 : r33(limit)
     });
@@ -254541,7 +254741,7 @@ function survey(doc2, P5, k) {
   const fps = [];
   const byId = /* @__PURE__ */ new Map();
   const noCourtyard = /* @__PURE__ */ new Set();
-  const keepouts = [];
+  const keepouts2 = [];
   const zoneOutlines = [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   let zones = 0;
@@ -254590,7 +254790,7 @@ function survey(doc2, P5, k) {
         const cp2 = k.kid(ko, "copperpour");
         const kv = k.kid(ko, "vias");
         const nm4 = k.kid(n2, "name");
-        keepouts.push({ box: [a, b, c, d], layers, copper: !!cp2 && k.str(cp2[1]) === "not_allowed", vias: !kv || k.str(kv[1]) === "not_allowed", name: nm4 ? k.str(nm4[1]) : "" });
+        keepouts2.push({ box: [a, b, c, d], layers, copper: !!cp2 && k.str(cp2[1]) === "not_allowed", vias: !kv || k.str(kv[1]) === "not_allowed", name: nm4 ? k.str(nm4[1]) : "" });
       } else {
         zones++;
         const nn = k.kid(n2, "net_name");
@@ -254780,10 +254980,10 @@ function survey(doc2, P5, k) {
     }
     return best;
   };
-  return { copper, conds, fps, keepouts, zoneOutlines, zones, filled, outline, tracks, vias: vias2, stitches, pourAt, gndLayersAt, refLayers, nearestStitch, walk: walk2, tracksOf, viasOf, padsOf, lengthOf, pathLengthOf };
+  return { copper, conds, fps, keepouts: keepouts2, zoneOutlines, zones, filled, outline, tracks, vias: vias2, stitches, pourAt, gndLayersAt, refLayers, nearestStitch, walk: walk2, tracksOf, viasOf, padsOf, lengthOf, pathLengthOf };
 }
 var isConnector3 = (f5) => /^(J|P|CN|X|USB)\d/i.test(f5.ref) || /^Connector/i.test(f5.lib);
-var isAntenna2 = (f5) => (/^(AE|ANT)\d/i.test(f5.ref) || /antenna/i.test(f5.lib + " " + f5.value)) && !isConnector3(f5) && !/u\.?fl|sma|ipex|mmcx|coax/i.test(f5.lib + " " + f5.value) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f5.lib + " " + f5.value);
+var isAntenna3 = (f5) => (/^(AE|ANT)\d/i.test(f5.ref) || /antenna/i.test(f5.lib + " " + f5.value)) && !isConnector3(f5) && !/u\.?fl|sma|ipex|mmcx|coax/i.test(f5.lib + " " + f5.value) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f5.lib + " " + f5.value);
 var isCrystal = (f5) => (/^(Y|XTAL)\d/i.test(f5.ref) || /crystal|xtal|resonator/i.test(f5.lib + " " + f5.value)) && !f5.pads.some((p) => isSup(p.net));
 var isPowerInductor = (f5) => /^L\d/i.test(f5.ref) && (f5.box[2] - f5.box[0]) * (f5.box[3] - f5.box[1]) >= 4;
 var isEsd = (f5) => /(^|[^a-z])(tvs|esd)|usblc|prtr5v|tpd\d|sp05|pesd|srv05|ip4220|pusb|nup\d|rclamp|esda|sm[abc]j\d|smf\d/i.test(f5.lib + " " + f5.value);
@@ -254846,7 +255046,7 @@ function reviewPhysics(doc2, P5, k, settings3, add3) {
     paired.add(e.p);
     paired.add(e.n);
   }
-  const antennas = fps.filter(isAntenna2);
+  const antennas = fps.filter(isAntenna3);
   const feedNets = /* @__PURE__ */ new Set();
   for (const a of antennas) for (const p of a.pads) if (p.net && !isGnd2(p.net)) feedNets.add(p.net);
   const kindOf2 = (net) => isGnd2(net) ? "supply" : feedNets.has(net) ? "rf" : netKind(net, paired.has(net) || void 0);
@@ -254986,7 +255186,7 @@ function reviewPhysics(doc2, P5, k, settings3, add3) {
       if (twoGround && L > 3 && noFence > n2 * 0.3) items.push(`no ground via within ${Math.max(pitch, 2.5)} mm along ${Math.round(100 * noFence / n2)} % of it: fence it (board.fence_net("${name}"))`);
       if (items.length) add3("rf.feed", level, `RF net ${name} (${r23(L)} mm).`, items);
       const pads = padsOf.get(net) || [];
-      if (pads.some((p) => isAntenna2(p.fp)) && pads.some((p) => /^(U|IC)\d/i.test(p.fp.ref))) add3("rf.feed", "note", `${name} runs straight from the chip to the antenna. Leave room for a pi matching network (a series part and a shunt to ground each side, placed at the antenna or the chip as its datasheet says) so the antenna can be tuned on the finished board.`);
+      if (pads.some((p) => isAntenna3(p.fp)) && pads.some((p) => /^(U|IC)\d/i.test(p.fp.ref))) add3("rf.feed", "note", `${name} runs straight from the chip to the antenna. Leave room for a pi matching network (a series part and a shunt to ground each side, placed at the antenna or the chip as its datasheet says) so the antenna can be tuned on the finished board.`);
     }
   }
   const fastWithTracks = rfNets.concat(fastNets2).filter((n2) => (tracksOf.get(n2) || []).length);
@@ -255708,7 +255908,7 @@ function physicsPlan(doc2, P5, k, settings3, plan2) {
   const free = (x, y, gap) => !taken.some((q6) => Math.hypot(q6[0] - x, q6[1] - y) < gap);
   const ground = (x, y) => S6.zones ? S6.gndLayersAt(x, y) >= Math.min(2, S6.copper.length) : true;
   if (plan2.what === "antenna") {
-    const ants = plan2.ref ? [find(plan2.ref)].filter(Boolean) : S6.fps.filter(isAntenna2);
+    const ants = plan2.ref ? [find(plan2.ref)].filter(Boolean) : S6.fps.filter(isAntenna3);
     if (!ants.length) return { error: plan2.ref ? `There is no part ${plan2.ref} on the board.` : "The board has no antenna (a part with reference AE or ANT, or an antenna footprint)." };
     const pitch = Math.max(0.8, plan2.pitch || 1), out2 = [];
     const radio2 = radioGHz(S6.fps, S6.padsOf.keys());
@@ -256006,7 +256206,7 @@ function layoutPlan(S6, doc2, k, plan2) {
     paired.add(e.p);
     paired.add(e.n);
   }
-  const antennas = fps.filter(isAntenna2);
+  const antennas = fps.filter(isAntenna3);
   const feed = /* @__PURE__ */ new Set();
   for (const a of antennas) for (const p of a.pads) if (p.net && !isGnd2(p.net)) feed.add(p.net);
   const kindOf2 = (net) => isGnd2(net) ? "supply" : feed.has(net) ? "rf" : netKind(net, paired.has(net) || void 0);

@@ -27749,6 +27749,46 @@ ${key}`);
     for (const p of polys) if (insideRing(p, x, y)) n2++;
     return n2 % 2 === 1;
   }
+  function keepouts(m) {
+    const out = [];
+    const read2 = (z2, tf) => {
+      const ko = kid(z2, "keepout");
+      if (!ko) return;
+      const rule2 = (k) => {
+        const e = kid(ko, k);
+        return !!e && str(e[1]) === "not_allowed";
+      };
+      const one = kid(z2, "layer"), many = kid(z2, "layers");
+      const layers = new Set(expandLayers(one ? [str(one[1])] : many ? many.slice(1).map(str) : ["F.Cu"], m.copper).filter((l) => m.copper.includes(l)));
+      for (const poly of kids(z2, "polygon")) {
+        let pts = polyPtsOf(poly);
+        if (pts.length < 3) continue;
+        if (tf) pts = pts.map((p) => tf(p[0], p[1]));
+        const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+        out.push({ pts, layers, noPour: rule2("copperpour"), noTracks: rule2("tracks"), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+      }
+    };
+    for (const item of m.doc.items.values()) if (item.kind === "zone") read2(item.node, null);
+    for (const f5 of m.footprints) for (const z2 of kids(f5.node, "zone")) read2(z2, f5.tf);
+    return out;
+  }
+  var inKeepout = (k, x, y) => x >= k.box[0] && x <= k.box[2] && y >= k.box[1] && y <= k.box[3] && insideRing(k.pts, x, y);
+  var isCoax2 = (f5) => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f5.lib + " " + f5.value);
+  var isAntenna2 = (f5) => (/^(AE|ANT)\d/i.test(f5.ref) || /antenna/i.test(f5.lib + " " + f5.value)) && !isCoax2(f5) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f5.lib + " " + f5.value);
+  function antennaAreas(m, kos) {
+    const boxes = [];
+    const zones = [];
+    for (const f5 of m.footprints) {
+      if (!isAntenna2(f5)) continue;
+      const pads = f5.pads.filter((p) => p.type !== "np_thru_hole");
+      for (const p of pads) {
+        const r = Math.max(p.base.w, p.base.h) / 2 + 0.3;
+        boxes.push([p.x - r, p.y - r, p.x + r, p.y + r]);
+      }
+      for (const k of kos) if (k.noPour && !zones.includes(k) && (inKeepout(k, f5.x, f5.y) || pads.some((p) => inKeepout(k, p.x, p.y)))) zones.push(k);
+    }
+    return (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || zones.some((k) => inKeepout(k, x, y));
+  }
   function netCopper(m) {
     const tracks = /* @__PURE__ */ new Map(), pads = /* @__PURE__ */ new Map(), vias = /* @__PURE__ */ new Map();
     const push = (mp, k, v) => {
@@ -27817,6 +27857,7 @@ ${key}`);
   var at2 = (x, y) => [r2(x), r2(y)];
   var where = (p) => p ? `(${p[0]}, ${p[1]})` : "";
   var C_MM_NS = 299.792458;
+  var FENCE_REACH = 2.5;
   function rateOf(net, o) {
     const b = bare(net);
     if (o.rates && typeof o.rates[b] === "number") return { iface: pairInterface(b), rate: o.rates[b] };
@@ -27868,6 +27909,16 @@ ${key}`);
     }) : fastNets(m, nc, o);
     const names = m.copper;
     const idxOf = new Map(names.map((n2, i) => [n2, i]));
+    const kos = keepouts(m);
+    const inAntenna = antennaAreas(m, kos);
+    const voidedBetween = (a, b, x, y) => {
+      const i = idxOf.get(a), j = idxOf.get(b);
+      const lo = Math.min(i, j), hi = Math.max(i, j);
+      if (hi - lo < 2) return false;
+      for (let q2 = lo + 1; q2 < hi; q2++) if (!kos.some((k) => k.noPour && k.layers.has(names[q2]) && inKeepout(k, x, y))) return false;
+      return true;
+    };
+    const gndVias = m.vias.filter((v) => isGround(v.net)).map((v) => [v.x, v.y]).concat(m.footprints.flatMap((f5) => f5.pads.filter((p) => p.type === "thru_hole" && isGround(p.net)).map((p) => [p.x, p.y])));
     const refAt = (layer, x, y, own) => {
       const i = idxOf.get(layer);
       if (i === void 0) return { up: null, down: null };
@@ -27915,7 +27966,10 @@ ${key}`);
       for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
       const { iface, rate } = rateOf(net, o);
       const refLen = {};
-      let total2 = 0, solid2 = 0, gap = 0, edge = 0, far = 0, splits = 0;
+      let total2 = 0, solid2 = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
+      const rf = netKind(net) === "rf";
+      let fenceN = 0, unfenced = 0;
+      let unfencedAt = null;
       const gaps = [];
       const edges = [];
       const fars = [];
@@ -27939,20 +27993,56 @@ ${key}`);
           else if (run2.state === "far" && run2.len >= 0.5) fars.push({ at: run2.at, len: run2.len, layer: t.layer, ref: run2.ref });
           run2 = null;
         };
-        for (let k = 0; k <= n2; k++) {
-          if (k === n2 && n2 > 1) break;
-          const u = n2 === 1 ? 0.5 : (k + 0.5) / n2;
+        for (let k = 0; k < n2; k++) {
+          const u = (k + 0.5) / n2;
           const p = trackAt(t, u);
-          const len3 = n2 === 1 ? L : ds;
+          const len3 = ds;
           let state;
           let ref = null;
+          if (inAntenna(p.x, p.y)) {
+            antenna += len3;
+            continue;
+          }
+          if (rf) {
+            fenceN++;
+            const nx = -p.dy, ny = p.dx;
+            let l = false, rt = false;
+            for (const [vx, vy] of gndVias) {
+              const dx = vx - p.x, dy = vy - p.y;
+              if (Math.hypot(dx, dy) > FENCE_REACH) continue;
+              const s = dx * nx + dy * ny;
+              if (s > t.w / 2) l = true;
+              else if (s < -t.w / 2) rt = true;
+              if (l && rt) break;
+            }
+            if (!l || !rt) {
+              unfenced++;
+              if (!unfencedAt) unfencedAt = at2(p.x, p.y);
+            }
+          }
           if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state = "skip";
           else {
             const r = refAt(t.layer, p.x, p.y, net);
             ref = nearest(r);
-            const adj = [r.up, r.down].filter((q2) => !!q2 && q2.adjacent);
+            let adj = [r.up, r.down].filter((q2) => !!q2 && q2.adjacent);
+            let coplanar = false;
+            if (ref && !adj.length && voidedBetween(t.layer, ref.layer, p.x, p.y)) {
+              adj = [ref];
+              const own = fills.get(t.layer);
+              const nx = -p.dy, ny = p.dx;
+              const R2 = ref;
+              const beside = (sg) => {
+                for (let d = 0.05; d <= 1; d += 0.05) {
+                  const q2 = own ? own.netAt(p.x + sg * nx * (t.w / 2 + d), p.y + sg * ny * (t.w / 2 + d)) : "";
+                  if (q2) return q2 === R2.net || isGround(q2);
+                }
+                return false;
+              };
+              coplanar = beside(1) && beside(-1);
+            }
             if (!ref) state = "gap";
             else if (!adj.length) state = "far";
+            else if (coplanar) state = "solid";
             else {
               ref = adj.reduce((a, b) => b.h < a.h ? b : a);
               const off = t.w / 2 + margin * ref.h;
@@ -28028,7 +28118,16 @@ ${key}`);
         text: `${bare(net)} runs ${r2(f5.len)} mm on ${f5.layer} with nothing on the next copper layer under it; its nearest reference is ${f5.ref}, a layer further away, from ${where(f5.at)}. The impedance steps up there and the return loop grows. Pour the next layer under it.`
       });
       if (perforations > 2) findings.push({ rule: "plane.perforated", level: "note", net, text: `${bare(net)} passes over ${perforations} short holes in its plane (other nets' via antipads). A row of them under a fast track is a slot; keep vias out from under it.` });
-      if (total2 > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+      if (rf && fenceN && total2 - antenna > 3 && unfenced > fenceN * 0.3) findings.push({
+        rule: "rf.fence",
+        level: "warning",
+        net,
+        at: unfencedAt || void 0,
+        length_mm: r2((total2 - antenna) * unfenced / fenceN),
+        text: `${bare(net)} has no ground via within ${FENCE_REACH} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where(unfencedAt || void 0)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare(net)}")).`
+      });
+      if (antenna > 0) notes.push(`${r2(antenna)} mm of ${bare(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
+      if (total2 - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
       let worst = 0;
       let limit = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
       if (limit !== null && typeof o.max_stub_mm === "number" && rate) limit = Math.min(limit, 7.62 / rate);
@@ -28166,12 +28265,13 @@ ${key}`);
         length_mm: r2(total2),
         layers,
         reference: Object.fromEntries(Object.entries(refLen).map(([k, v]) => [k, r2(v)])),
-        solid_pct: total2 > 0 ? Math.round(1e3 * solid2 / total2) / 10 : 0,
+        solid_pct: total2 - antenna > 0 ? Math.round(1e3 * solid2 / (total2 - antenna)) / 10 : 0,
         gap_mm: r2(gap),
         edge_mm: r2(edge),
         far_mm: r2(far),
         splits,
         vias: vias.length,
+        antenna_mm: antenna > 0 ? r2(antenna) : void 0,
         worst_stub_mm: vias.length ? r32(worst) : void 0,
         max_stub_mm: limit === null ? void 0 : r32(limit)
       });
@@ -49451,7 +49551,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     return out;
   }
-  function keepouts(doc) {
+  function keepouts2(doc) {
     const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
     const out = [];
     const take = (z2, id, tf, fp) => {
@@ -49503,7 +49603,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   };
   function keepoutMarkers(doc) {
     const out = [];
-    const kos = keepouts(doc);
+    const kos = keepouts2(doc);
     if (!kos.length) return out;
     const sev3 = defaultSeverity("items_not_allowed");
     const boxes = kos.map((k) => shapeBBox({ t: "poly", pts: k.pts }));
@@ -81586,7 +81686,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (!doc.__bc && S.rworld && S.rworld.doc === doc && S.rworld.ver === S.docVer) return S.rworld;
     const copper = copperOf2(doc);
     const conds = conductors(doc).filter((c) => c.kind !== "zone");
-    const holes = [], keepouts2 = [];
+    const holes = [], keepouts3 = [];
     for (const it of doc.items.values()) {
       if (it.kind === "footprint") {
         for (const p of padsOf(it)) {
@@ -81617,11 +81717,11 @@ Press <esc> to cancel all; double-click to finish`;
         const pts = poly ? K.ptsOf(poly) : [];
         if (pts.length < 3) continue;
         const shape2 = { t: "poly", pts };
-        keepouts2.push({ id: it.id, kind: "keepout", layers, shape: shape2, bbox: shapeBBox(shape2) });
+        keepouts3.push({ id: it.id, kind: "keepout", layers, shape: shape2, bbox: shapeBBox(shape2) });
       }
     }
     const edges = edgeShapes(doc).shapes.map((shape2) => ({ id: null, kind: "edge", shape: shape2, bbox: shapeBBox(shape2) }));
-    const W = { doc, ver: S.docVer, conds, holes, keepouts: keepouts2, edges, copper };
+    const W = { doc, ver: S.docVer, conds, holes, keepouts: keepouts3, edges, copper };
     if (doc.__bc) doc.__bc.rworld = W;
     else {
       S.rworld = W;

@@ -6410,7 +6410,9 @@ def _si_check(self, nets: list | None = None, scope: str | None = None, rate_gbp
               max_stub: float | None = None, margin: float | None = None, return_via: float | None = None, fill: bool = True) -> dict:
     """The fast nets' signal integrity against the stackup (sim/si-check.ts): every track walked over the copper of
     the layers above and below it for gaps, slots, plane edges, a reference a layer further away and split crossings
-    (with or without a stitching capacitor); a return via (or a capacitor) where a fast net changes layer; every via's
+    (with or without a stitching capacitor), an antenna's clear area skipped (antenna_mm), a plane voided on purpose
+    by a keep-out under an RF feed taking the deeper plane as its reference, and RF feeds checked for a ground via
+    fence (rf.fence); a return via (or a capacitor) where a fast net changes layer; every via's
     stub against 300 mil per Gb/s of the net's line rate, with a backdrill planned for each that is too long.
     Returns {"ok", "summary", "nets": [{net, solid_pct, gap_mm, edge_mm, far_mm, splits, worst_stub_mm, ...}],
     "findings": [{rule, level, net, text, at, layer}], "stubs_too_long", "backdrill", "backdrill_edits"}.  The zones

@@ -134,6 +134,44 @@ test("reference plane: with nothing on In1 the return is In2, a layer further: f
   assert(r.findings.some((f) => f.rule === "plane.far" && /In2\.Cu GND/.test(f.text)), JSON.stringify(r.findings)); assert.strictEqual(r.nets[0].far_mm, 20);
 });
 
+// ---------------------------------------------------------------- antennas and RF feeds
+{
+  const RN = ["GND", "RF_ANT"]; const rbase = (body) => board(LAYERS4, STACK4, RN, edge(30, 20) + body);
+  const keep = (layers, pts) => `(zone (net 0) (net_name "") (layers ${layers.map((l) => `"${l}"`).join(" ")}) (uuid "${u()}") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+    (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) (polygon (pts ${pts.map((p) => `(xy ${p[0]} ${p[1]})`).join(" ")})))`;
+  const ant = part("AE1", "2.4GHz chip antenna", [25, 10], smd(RN, "1", [-1, 0], [0.8, 1], "RF_ANT") + smd(RN, "2", [1, 0], [0.8, 1], ""));
+  // ground everywhere but the antenna's clear area (x >= 20) on every layer
+  const gnd = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"].map((l) => fill(RN, "GND", l, l === "F.Cu" ? [[0, 0], [20, 0], [20, 9.5], [0, 9.5]] : rectPts(0, 0, 20, 20))).join(" ")
+    + fill(RN, "GND", "F.Cu", rectPts(0, 10.5, 20, 20));
+  const clear = keep(["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], rectPts(20, 0, 30, 20));
+  const feed = track(RN, "RF_ANT", "F.Cu", [5, 10], [24, 10], 0.3);
+  const fence = [6, 8, 10, 12, 14, 16, 18].map((x) => via(RN, "GND", [x, 8.8], 0.5, 0.2) + via(RN, "GND", [x, 11.2], 0.5, 0.2)).join(" ");
+
+  test("antenna: the feed's end in the antenna's keep-out is part of the antenna, not a gap; a fenced feed passes", () => {
+    const r = F.siCheck(ctxOf(rbase(gnd + clear + ant + feed + fence)), { nets: ["RF_ANT"] });
+    assert(!r.findings.some((f) => f.level !== "note"), JSON.stringify(r.findings)); const n = r.nets[0];
+    near(n.antenna_mm, 4, 0.03, "mm inside the clear area"); assert.strictEqual(n.solid_pct, 100); assert.strictEqual(n.gap_mm, 0);
+    // without the keep-out the same copper free stretch is a gap
+    const r2 = F.siCheck(ctxOf(rbase(gnd + ant + feed + fence)), { nets: ["RF_ANT"] });
+    assert(r2.findings.some((f) => f.rule === "plane.gap"), JSON.stringify(r2.findings));
+  });
+
+  test("RF feed: no ground vias beside it is rf.fence", () => {
+    const r = F.siCheck(ctxOf(rbase(gnd + clear + ant + feed)), { nets: ["RF_ANT"] });
+    assert(r.findings.some((f) => f.rule === "rf.fence"), JSON.stringify(r.findings));
+  });
+
+  test("RF feed: In1 voided on purpose by a keep-out makes In2 the reference; coplanar ground beside it is solid", () => {
+    const g2 = ["In2.Cu", "B.Cu"].map((l) => fill(RN, "GND", l, rectPts(0, 0, 20, 20))).join(" ") + fill(RN, "GND", "In1.Cu", rectPts(0, 0, 20, 8))
+      + fill(RN, "GND", "In1.Cu", rectPts(0, 12, 20, 20)) + fill(RN, "GND", "F.Cu", [[0, 0], [20, 0], [20, 9.5], [0, 9.5]]) + fill(RN, "GND", "F.Cu", rectPts(0, 10.5, 20, 20));
+    const r = F.siCheck(ctxOf(rbase(g2 + clear + keep(["In1.Cu"], rectPts(0, 8, 20, 12)) + ant + feed + fence)), { nets: ["RF_ANT"] });
+    assert(!r.findings.some((f) => f.rule === "plane.far" || f.rule === "plane.gap"), JSON.stringify(r.findings)); assert.strictEqual(r.nets[0].reference["In2.Cu GND"] > 0, true);
+    // the same void with no keep-out is a reference a layer further away
+    const r2 = F.siCheck(ctxOf(rbase(g2 + clear + ant + feed + fence)), { nets: ["RF_ANT"] });
+    assert(r2.findings.some((f) => f.rule === "plane.far"), JSON.stringify(r2.findings));
+  });
+}
+
 // ---------------------------------------------------------------- return vias and via stubs
 test("return via: a fast net going from F.Cu (over In1 GND) to B.Cu (over In2 GND) wants a GND via beside it", () => {
   const planes = fill(NETS, "GND", "In1.Cu", rectPts(0, 0, 30, 20)) + fill(NETS, "GND", "In2.Cu", rectPts(0, 0, 30, 20));

@@ -3,11 +3,11 @@
 // stackup as heights (every copper and dielectric layer with its thickness, top face down from the top of the board,
 // its relative permittivity), the zone fills of each layer as a point index (which net's pour lies under a point),
 // which copper layers a via is really joined on, and KiCad's drill depth of a backdrill.  Read-only.
-import type { BoardModel, Pad, Track, Via, ZoneFill } from "../fab/model";
+import { type BoardModel, type Footprint, type Pad, type Track, type Via, type ZoneFill, expandLayers } from "../fab/model";
 import { PlotLog, geomPrims, padPrims } from "../fab/plot";
 import { primPolys } from "../fab/poly";
 import { type Prim, type Pt, arcPoints, circlePoints } from "../fab/prims";
-import { kid, kids, num, str } from "../canvas/sexpr";
+import { kid, kids, num, polyPtsOf, str } from "../canvas/sexpr";
 import { stackupOf } from "../router/impedance";
 
 export const r2 = (v: number): number => Math.round(v * 100) / 100;
@@ -170,6 +170,47 @@ function insideRing(pts: Pt[], x: number, y: number): boolean {
   return c;
 }
 export function inPolys(polys: Pt[][], x: number, y: number): boolean { let n = 0; for (const p of polys) if (insideRing(p, x, y)) n++; return n % 2 === 1; }
+
+// ---------------------------------------------------------------- keep-outs and antennas
+
+/** A rule area (keep-out) of the board or of a footprint: its outline, the copper layers it is on, and whether it
+ *  keeps zone fills out (a plane voided on purpose: under an antenna, or under an RF feed to reach a deeper reference). */
+export interface Keepout { pts: Pt[]; layers: Set<string>; noPour: boolean; noTracks: boolean; box: [number, number, number, number] }
+export function keepouts(m: BoardModel): Keepout[] {
+  const out: Keepout[] = [];
+  const read = (z: SNode, tf: ((x: number, y: number) => Pt) | null): void => {
+    const ko = kid(z, "keepout"); if (!ko) return;
+    const rule = (k: string): boolean => { const e = kid(ko, k); return !!e && str(e[1]) === "not_allowed"; };
+    const one = kid(z, "layer"), many = kid(z, "layers");
+    const layers = new Set(expandLayers(one ? [str(one[1])] : many ? many.slice(1).map(str) : ["F.Cu"], m.copper).filter((l) => m.copper.includes(l)));
+    for (const poly of kids(z, "polygon") as SNode[]) {
+      let pts = polyPtsOf(poly) as Pt[]; if (pts.length < 3) continue; if (tf) pts = pts.map((p) => tf(p[0], p[1]));
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      out.push({ pts, layers, noPour: rule("copperpour"), noTracks: rule("tracks"), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+    }
+  };
+  for (const item of m.doc.items.values()) if (item.kind === "zone") read(item.node as SNode, null);
+  for (const f of m.footprints) for (const z of kids(f.node as SNode, "zone") as SNode[]) read(z, f.tf);
+  return out;
+}
+export const inKeepout = (k: Keepout, x: number, y: number): boolean => x >= k.box[0] && x <= k.box[2] && y >= k.box[1] && y <= k.box[3] && insideRing(k.pts, x, y);
+
+const isCoax = (f: Footprint): boolean => /u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u/i.test(f.lib + " " + f.value);
+/** A radiating antenna (a chip, PCB trace or wire antenna), not a coax connector or an NFC / wireless-charging loop. */
+export const isAntenna = (f: Footprint): boolean => (/^(AE|ANT)\d/i.test(f.ref) || /antenna/i.test(f.lib + " " + f.value)) && !isCoax(f) && !/NFC|RFID|13\.56|QI\b|WPC|LOOP/i.test(f.lib + " " + f.value);
+
+/** Where an antenna radiates: the antenna's own copper (its pads, 0.3 mm round) and every keep-out that clears pours
+ *  under it.  No plane belongs there, so a track inside is part of the antenna, not a line over a gap. */
+export function antennaAreas(m: BoardModel, kos: Keepout[]): ((x: number, y: number) => boolean) {
+  const boxes: [number, number, number, number][] = []; const zones: Keepout[] = [];
+  for (const f of m.footprints) {
+    if (!isAntenna(f)) continue;
+    const pads = f.pads.filter((p) => p.type !== "np_thru_hole");
+    for (const p of pads) { const r = Math.max(p.base.w, p.base.h) / 2 + 0.3; boxes.push([p.x - r, p.y - r, p.x + r, p.y + r]); }
+    for (const k of kos) if (k.noPour && !zones.includes(k) && (inKeepout(k, f.x, f.y) || pads.some((p) => inKeepout(k, p.x, p.y)))) zones.push(k);
+  }
+  return (x, y) => boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) || zones.some((k) => inKeepout(k, x, y));
+}
 
 export interface NetCopper {
   tracks: Map<string, Track[]>; pads: Map<string, Pad[]>; vias: Map<string, Via[]>;

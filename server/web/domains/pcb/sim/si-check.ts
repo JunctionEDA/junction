@@ -25,6 +25,11 @@
 //                     (BOARD_STACKUP::GetDrillDepth), and what stub is left: `backdrill_residual_mm` (0.2 mm,
 //                     the fab's depth tolerance) short of the layer it must not cut.  board.backdrill() / the set_backdrill
 //                     edit sets it on the via, and the drill files carry it (fab/drill.ts).
+//   antennas          an antenna radiates into the space round it, so the copper of its own pads and every keep-out
+//                     that clears pours under it are not walked: no plane belongs there.  A plane voided on purpose
+//                     under a track (a keep-out on the layers between it and a deeper plane, as under a 50 ohm feed
+//                     made wide enough to hit its impedance) makes that deeper plane the reference, checked as any
+//                     other; an RF feed is also checked for a ground via fence down both sides (rf.fence).
 import type { FabContext } from "../fab";
 import { boardHeader } from "../canvas/board-setup";
 import { boardModel, type BoardModel, type Node, type Via } from "../fab/model";
@@ -33,7 +38,7 @@ import { isSupply, netKind, pairName } from "../router/netkind";
 import { usualImpedance } from "../router/impedance";
 import {
   type NetCopper, backdrillsOf, bare, barrel, between, boardStack, drillDepth, fillIndexes, isGround, joinedLayers, netCopper,
-  r2, r3, trackAt, trackLength, viaNodeOf,
+  r2, r3, trackAt, trackLength, viaNodeOf, keepouts, inKeepout, antennaAreas,
 } from "./integrity-base";
 
 export interface SiOptions {
@@ -61,7 +66,7 @@ export interface SiOptions {
   perforation_mm?: number;
 }
 
-export type SiRule = "plane.gap" | "plane.split" | "plane.edge" | "plane.far" | "plane.none" | "plane.perforated" | "return.via" | "return.cap" | "via.stub" | "zones.unfilled";
+export type SiRule = "plane.gap" | "plane.split" | "plane.edge" | "plane.far" | "plane.none" | "plane.perforated" | "return.via" | "return.cap" | "via.stub" | "rf.fence" | "zones.unfilled";
 export interface SiFinding {
   rule: SiRule; level: "error" | "warning" | "note"; net: string; text: string;
   at?: [number, number]; layer?: string; length_mm?: number;
@@ -73,6 +78,8 @@ export interface SiNet {
   /** mm of the net's tracks over each reference, "In1.Cu GND" */
   reference: Record<string, number>;
   solid_pct: number; gap_mm: number; edge_mm: number; far_mm: number; splits: number; vias: number;
+  /** mm inside an antenna's clear area (part of the antenna, not checked) */
+  antenna_mm?: number;
   worst_stub_mm?: number; max_stub_mm?: number;
 }
 export interface SiVia {
@@ -102,6 +109,8 @@ const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.
 const at2 = (x: number, y: number): [number, number] => [r2(x), r2(y)];
 const where = (p: [number, number] | undefined): string => (p ? `(${p[0]}, ${p[1]})` : "");
 const C_MM_NS = 299.792458;
+/** a ground via this close on each side of an RF track fences it (a twentieth of a wavelength at 2.4 GHz in FR-4 is about 3 mm) */
+const FENCE_REACH = 2.5;
 
 /** The interface a net belongs to and its line rate; a single-ended net of a bus by its prefix. */
 export function rateOf(net: string, o: SiOptions): { iface: string; rate: number | null } {
@@ -144,6 +153,15 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
   if (m.unfilledZones) findings.push({ rule: "zones.unfilled", level: "warning", net: "", text: `${m.unfilledZones} zone${m.unfilledZones > 1 ? "s are" : " is"} not filled, so their copper is not counted as a reference plane. Fill the zones (Edit > Fill All Zones, or the fill_zones edit) and run the check again.` });
   const nets = (o.nets && o.nets.length ? o.nets.map((n) => { const hit = Array.from(nc.tracks.keys()).concat(Array.from(nc.vias.keys())).find((k) => k === n || bare(k) === bare(n)); if (!hit) throw new SiError(`There is no routed net ${n} on the board.`); return hit; }) : fastNets(m, nc, o));
   const names = m.copper; const idxOf = new Map(names.map((n, i) => [n, i]));
+  const kos = keepouts(m); const inAntenna = antennaAreas(m, kos);
+  /** every copper layer between two is voided on purpose (a keep-out of pours) at the point */
+  const voidedBetween = (a: string, b: string, x: number, y: number): boolean => {
+    const i = idxOf.get(a)!, j = idxOf.get(b)!; const lo = Math.min(i, j), hi = Math.max(i, j); if (hi - lo < 2) return false;
+    for (let q = lo + 1; q < hi; q++) if (!kos.some((k) => k.noPour && k.layers.has(names[q]) && inKeepout(k, x, y))) return false;
+    return true;
+  };
+  const gndVias = m.vias.filter((v) => isGround(v.net)).map((v) => [v.x, v.y] as [number, number])
+    .concat(m.footprints.flatMap((f) => f.pads.filter((p) => p.type === "thru_hole" && isGround(p.net)).map((p) => [p.x, p.y] as [number, number])));
 
   // ---- the reference under a point of layer `layer`
   const refAt = (layer: string, x: number, y: number, own: string): { up: Ref | null; down: Ref | null } => {
@@ -180,7 +198,8 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
     const holes: { x: number; y: number; r: number }[] = vias.map((v) => ({ x: v.x, y: v.y, r: v.size / 2 }));
     for (const p of nc.pads.get(net) || []) if (p.drill && p.type === "thru_hole") holes.push({ x: p.x, y: p.y, r: Math.max(p.base.w, p.base.h) / 2 });
     const { iface, rate } = rateOf(net, o);
-    const refLen: Record<string, number> = {}; let total = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0;
+    const refLen: Record<string, number> = {}; let total = 0, solid = 0, gap = 0, edge = 0, far = 0, splits = 0, antenna = 0;
+    const rf = netKind(net) === "rf"; let fenceN = 0, unfenced = 0; let unfencedAt: [number, number] | null = null;
     const gaps: { at: [number, number]; len: number; layer: string }[] = []; const edges: { at: [number, number]; len: number; layer: string }[] = [];
     const fars: { at: [number, number]; len: number; layer: string; ref: string }[] = []; let perforations = 0;
     for (const t of tracks) {
@@ -195,16 +214,33 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
         else if (run.state === "far" && run.len >= 0.5) fars.push({ at: run.at, len: run.len, layer: t.layer, ref: run.ref });
         run = null;
       };
-      for (let k = 0; k <= n; k++) {
-        if (k === n && n > 1) break;
-        const u = n === 1 ? 0.5 : (k + 0.5) / n; const p = trackAt(t, u); const len = n === 1 ? L : ds;
+      for (let k = 0; k < n; k++) {
+        const u = (k + 0.5) / n; const p = trackAt(t, u); const len = ds;
         let state: State; let ref: Ref | null = null;
+        if (inAntenna(p.x, p.y)) { antenna += len; continue; }   // part of the antenna: no plane belongs under it
+        if (rf) {
+          // a ground via within reach on each side of the feed
+          fenceN++; const nx = -p.dy, ny = p.dx; let l = false, rt = false;
+          for (const [vx, vy] of gndVias) { const dx = vx - p.x, dy = vy - p.y; if (Math.hypot(dx, dy) > FENCE_REACH) continue; const s = dx * nx + dy * ny; if (s > t.w / 2) l = true; else if (s < -t.w / 2) rt = true; if (l && rt) break; }
+          if (!l || !rt) { unfenced++; if (!unfencedAt) unfencedAt = at2(p.x, p.y); }
+        }
         if (holes.some((hl) => Math.hypot(hl.x - p.x, hl.y - p.y) < hl.r + 0.35 + t.w / 2)) state = "skip";   // the plane's antipad round the net's own via
         else {
           const r = refAt(t.layer, p.x, p.y, net); ref = nearest(r);
-          const adj = [r.up, r.down].filter((q): q is Ref => !!q && q.adjacent);
+          let adj = [r.up, r.down].filter((q): q is Ref => !!q && q.adjacent);
+          // the layers between voided on purpose: the deeper plane is the reference by design
+          let coplanar = false;
+          if (ref && !adj.length && voidedBetween(t.layer, ref.layer, p.x, p.y)) {
+            adj = [ref];
+            // a grounded coplanar line: its return runs mostly in the ground beside it on its own layer, so ground
+            // there on both sides within a millimetre makes it solid (the deep plane is under it, as found)
+            const own = fills.get(t.layer); const nx = -p.dy, ny = p.dx; const R = ref;
+            const beside = (sg: number): boolean => { for (let d = 0.05; d <= 1; d += 0.05) { const q = own ? own.netAt(p.x + sg * nx * (t.w / 2 + d), p.y + sg * ny * (t.w / 2 + d)) : ""; if (q) return q === R.net || isGround(q); } return false; };
+            coplanar = beside(1) && beside(-1);
+          }
           if (!ref) state = "gap";
           else if (!adj.length) state = "far";
+          else if (coplanar) state = "solid";
           else {
             ref = adj.reduce((a, b) => (b.h < a.h ? b : a));
             const off = t.w / 2 + margin * ref.h; const fi = fills.get(ref.layer)!;
@@ -240,7 +276,10 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
     for (const f of fars) findings.push({ rule: "plane.far", level: "warning", net, layer: f.layer, at: f.at, length_mm: r2(f.len), refs: [f.ref],
       text: `${bare(net)} runs ${r2(f.len)} mm on ${f.layer} with nothing on the next copper layer under it; its nearest reference is ${f.ref}, a layer further away, from ${where(f.at)}. The impedance steps up there and the return loop grows. Pour the next layer under it.` });
     if (perforations > 2) findings.push({ rule: "plane.perforated", level: "note", net, text: `${bare(net)} passes over ${perforations} short holes in its plane (other nets' via antipads). A row of them under a fast track is a slot; keep vias out from under it.` });
-    if (total > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
+    if (rf && fenceN && total - antenna > 3 && unfenced > fenceN * 0.3) findings.push({ rule: "rf.fence", level: "warning", net, at: unfencedAt || undefined, length_mm: r2((total - antenna) * unfenced / fenceN),
+      text: `${bare(net)} has no ground via within ${FENCE_REACH} mm on both sides along ${Math.round(100 * unfenced / fenceN)} % of its length, from ${where(unfencedAt || undefined)}. An RF feed wants a via fence down both sides, tying the ground beside it to the plane under it, no further apart than a twentieth of a wavelength (board.fence_net("${bare(net)}")).` });
+    if (antenna > 0) notes.push(`${r2(antenna)} mm of ${bare(net)} lies in an antenna's clear area: it is part of the antenna, which needs no plane under it, so it is not checked.`);
+    if (total - antenna > 0 && !Object.keys(refLen).length && !gaps.length) findings.push({ rule: "plane.none", level: "warning", net, text: `${bare(net)} has no plane under it anywhere.` });
 
     // ---- the vias: return path and stub
     let worst = 0; let limit: number | null = typeof o.max_stub_mm === "number" && o.max_stub_mm > 0 ? o.max_stub_mm : rate ? 7.62 / rate : null;
@@ -326,7 +365,7 @@ export function siCheckModel(m: BoardModel, o: SiOptions = {}): SiResult {
     }
     const layers = Array.from(new Set(tracks.map((t) => t.layer)));
     report.push({ net: bare(net), kind: netKind(net), interface: iface || undefined, rate_gbps: rate ?? undefined, length_mm: r2(total), layers, reference: Object.fromEntries(Object.entries(refLen).map(([k, v]) => [k, r2(v)])),
-      solid_pct: total > 0 ? Math.round(1000 * solid / total) / 10 : 0, gap_mm: r2(gap), edge_mm: r2(edge), far_mm: r2(far), splits, vias: vias.length,
+      solid_pct: total - antenna > 0 ? Math.round(1000 * solid / (total - antenna)) / 10 : 0, gap_mm: r2(gap), edge_mm: r2(edge), far_mm: r2(far), splits, vias: vias.length, antenna_mm: antenna > 0 ? r2(antenna) : undefined,
       worst_stub_mm: vias.length ? r3(worst) : undefined, max_stub_mm: limit === null ? undefined : r3(limit) });
   }
   if (!nets.length) notes.push(o.nets ? "None of those nets has tracks." : "The board has no fast nets by name (RF feeds, differential pairs, clocks, controlled impedance or a known fast interface). Pass nets (or scope \"all\") to check others.");

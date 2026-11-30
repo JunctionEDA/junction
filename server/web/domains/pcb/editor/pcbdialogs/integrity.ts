@@ -107,7 +107,7 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
   const netGrid: GridApi = grid([
     { label: "Net", key: "net", type: "ro", width: "22%" }, { label: "Interface", key: "iface", type: "ro" }, { label: "Length", key: "len", type: "ro" },
     { label: "Solid %", key: "solid", type: "ro" }, { label: "Gap", key: "gap", type: "ro" }, { label: "Edge", key: "edge", type: "ro" }, { label: "Far", key: "far", type: "ro" },
-    { label: "Splits", key: "splits", type: "ro" }, { label: "Worst stub", key: "stub", type: "ro" }, { label: "Stub limit", key: "limit", type: "ro" },
+    { label: "Antenna", key: "ant", type: "ro" }, { label: "Splits", key: "splits", type: "ro" }, { label: "Worst stub", key: "stub", type: "ro" }, { label: "Stub limit", key: "limit", type: "ro" },
   ], [], { ro: true, height: "150px", key: "si-nets" });
   const findGrid: GridApi = grid([
     { label: "", key: "level", type: "ro", width: "64px" }, { label: "Check", key: "rule", type: "ro", width: "110px" }, { label: "Net", key: "net", type: "ro", width: "120px" }, { label: "Description", key: "text", type: "ro" },
@@ -134,7 +134,7 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
       const r = res;
       summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "No errors" : "Needs work"),
         ...f.siSummary(r).map((t) => h("div", null, t)), h("div", { style: "color:var(--muted)" }, `Stackup: ${r.stackup}`), ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
-      netGrid.setRows(r.nets.map((n) => ({ net: n.net, iface: n.interface || n.kind, len: `${fmt(n.length_mm)} mm`, solid: fmt(n.solid_pct, 1), gap: fmt(n.gap_mm), edge: fmt(n.edge_mm), far: fmt(n.far_mm), splits: n.splits,
+      netGrid.setRows(r.nets.map((n) => ({ net: n.net, iface: n.interface || n.kind, len: `${fmt(n.length_mm)} mm`, solid: fmt(n.solid_pct, 1), gap: fmt(n.gap_mm), edge: fmt(n.edge_mm), far: fmt(n.far_mm), ant: n.antenna_mm ? fmt(n.antenna_mm) : "", splits: n.splits,
         stub: n.worst_stub_mm === undefined ? "" : `${fmt(n.worst_stub_mm, 3)} mm`, limit: n.max_stub_mm === undefined || n.max_stub_mm === null ? "" : `${fmt(n.max_stub_mm, 2)} mm` })));
       const order: Record<string, number> = { error: 0, warning: 1, note: 2 };
       shown = r.findings.slice().sort((a, b) => order[a.level] - order[b.level]);
@@ -178,7 +178,7 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
         box("Nets", scope.el, nets.el),
         box("Limits", row("Line rate (Gb/s):", rate), row("Longest stub (mm):", stub), row("Plane margin (h):", margin), row("Return via within (mm):", reach)),
         show.el,
-        note("Every track of the checked nets is walked over the copper of the layers above and below it, through the board's stackup: the reference plane should be on the next layer, solid for three dielectric heights either side, and not change net under the track. A line rate of 0 takes each net's rate from its interface (USB 2 0.48, USB 3 10, PCIe 16 Gb/s ...); a stub is kept under 300 mil per Gb/s. Fill the zones first."));
+        note("Every track of the checked nets is walked over the copper of the layers above and below it, through the board's stackup: the reference plane should be on the next layer, solid for three dielectric heights either side, and not change net under the track. An antenna and its keep-out need no plane, so tracks there are not checked; a plane cut away on purpose under an RF feed makes the next plane down its reference. A line rate of 0 takes each net's rate from its interface (USB 2 0.48, USB 3 10, PCIe 16 Gb/s ...); a stub is kept under 300 mil per Gb/s. Fill the zones first."));
       const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
         box("Result", summary), box("Nets", netGrid.el), box("Findings", findGrid.el), box("Backdrill plan", drillGrid.el, drillNotes));
       body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
