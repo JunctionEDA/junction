@@ -60,6 +60,9 @@ import { DocSession, editProjectFile, readRulesDocument, readTextDocument, write
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
 import * as VM from "../canvas/variant-model";
+import * as Drift from "../dialogs/library-drift-logic";
+import { lookupLibraryItems } from "../library/lib-lookup";
+import { parityOf } from "../dialogs/schematic-setup-logic";
 import { addLibrary, blockLibs, blockRevisionContent } from "../ai/blocks";
 import { formatLibTable, parseLibTable } from "../symedit/model";
 import { packLibrary, unpackLibrary } from "../tools/pcb-tools/packed-library";
@@ -1072,6 +1075,29 @@ async function compareVersions(req: Request): Promise<Reply> {
   });
 }
 
+/** run_checks library_drift: every symbol (schematic, all sheets) or footprint (board) against its library. */
+async function libraryDriftReport(p: any, sess: any, doc: any): Promise<unknown> {
+  const docs = p.docs as { docId: string; path: string }[];
+  let rows: Drift.DriftRow[];
+  try {
+    if (doc.type === "sch") {
+      const all = [doc];
+      for (const d of p.docs.filter((x: any) => x.docType === "kicad_sch" && x.docId !== sess.entry.docId).slice(0, 60)) { try { all.push(await session(d).current()); } catch { /* a sheet that will not open is left out */ } }
+      const syms = Drift.driftSymbolsOf(all);
+      const look = await lookupLibraryItems({ symbols: syms.map((x) => String((x.node.find((c) => Array.isArray(c) && c[0] === "lib_id") as SNode | undefined || [])[1] || "")).filter(Boolean), footprints: [] }, docs);
+      let parity = parityOf({}); try { parity = parityOf(((JSON.parse(await projectFile(p) || "{}") || {}).schematic) || {}); } catch { /* defaults */ }
+      rows = Drift.symbolDrift(syms, look.symbols, parity);
+    } else {
+      const fps = Drift.driftFootprintsOf(doc);
+      const look = await lookupLibraryItems({ symbols: [], footprints: fps.map((f) => String(f.node[1] || "")).filter((id) => id.includes(":")) }, docs);
+      rows = Drift.footprintDrift(fps, look.footprints, (x, y) => W.PcbTools.footprintDiffLines(x, y, true));
+    }
+  } catch (e) { return { error: `The libraries could not be read (${String((e as Error).message || e).slice(0, 120)}).` }; }
+  const bad = rows.filter((r) => r.status !== "same");
+  return { summary: Drift.driftSummary(rows), items: bad.slice(0, 200).map((r) => ({ id: r.id, kind: r.kind, status: r.status, refs: r.refs, differences: r.lines })), truncated: bad.length > 200 || undefined,
+    note: bad.length ? `Update them with Tools > Update ${doc.type === "sch" ? "Symbols" : "Footprints"} from Library in the editor, or leave a deliberate local change as it is.` : "Every item matches its library." };
+}
+
 /** get_bom: the bill of materials of the whole schematic (or of the board), priced and checked for stock. */
 async function bomTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
@@ -1086,6 +1112,15 @@ async function bomTool(req: Request): Promise<Reply> {
     const reg = (() => { try { return [...VM.variantRegistry(JSON.parse(ed.proSettings || "{}")).keys()]; } catch { return []; } })();
     const v = typeof a.variant === "string" && a.variant && !VM.isDefaultVariant(a.variant) ? a.variant : "";
     if (v && !reg.includes(v)) throw new ToolError(`There is no design variant "${v}"${reg.length ? ` (the project has ${reg.join(", ")})` : " in this project"}.`);
+    // compare_with: how that variant builds the design differently from `variant` (or the default)
+    if (typeof a.compare_with === "string") {
+      const w = VM.isDefaultVariant(a.compare_with) ? "" : a.compare_with;
+      if (w && !reg.includes(w)) throw new ToolError(`There is no design variant "${w}"${reg.length ? ` (the project has ${reg.join(", ")})` : " in this project"}.`);
+      const all = [doc, ...others.map((o) => o.doc)];
+      const pick = (kind: string) => all.flatMap((d: any) => [...(d.items as Map<string, any>).values()].filter((it) => it.kind === kind).map((it) => it.node));
+      const rows = VM.variantDiff(pick("symbol"), pick("footprint"), v, w, typeof doc.version === "number" ? doc.version : null);
+      return { result: { document: sess.entry.path, variant: v || VM.DEFAULT_VARIANT_NAME, compare_with: w || VM.DEFAULT_VARIANT_NAME, variants: reg, parts_differing: rows.length, differences: rows.slice(0, 500), truncated: rows.length > 500 || undefined } };
+    }
     const view = (d: any) => {
       if (!v) return d; const items = new Map();
       for (const [id, it] of d.items as Map<string, any>) items.set(id, it.kind === "symbol" ? Object.assign({}, it, { node: VM.symbolViewForVariant(it.node, v, null, d.version) }) : it.kind === "footprint" ? Object.assign({}, it, { node: VM.footprintViewForVariant(it.node, v) }) : it);
@@ -2177,6 +2212,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
     }
     const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined, off_grid: a.off_grid, body_clearance: a.body_clearance });
     if (changed) res.exclusions_changed = changed;
+    if (a.library_drift === true) res.library_drift = await libraryDriftReport(needProject(req), sess, doc);
     return { result: res, record };
   })),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),

@@ -1042,6 +1042,19 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "add", text: `Star net tie ${t.ref} joining ${nets.join(", ")} at (${at[0]}, ${at[1]}) on ${o.layer}`, ids: [] });
           break;
         }
+        case "free_pad": {
+          // ours: Place > Free Pad (tools/pcb-tools/free-pad.ts): one pad with no component, a board-only footprint
+          pcbOnly(e.op); const FP = PCB().freePad;
+          const x = num(e.x, "x"), y = num(e.y, "y");
+          const o: any = { at: [x, y], layer: e.layer === "B.Cu" ? "B.Cu" : "F.Cu" };
+          if (Array.isArray(e.size)) o.size = [num(e.size[0], "size"), num(e.size[1], "size")]; else if (e.size !== undefined) o.size = num(e.size, "size");
+          if (e.drill !== undefined) o.drill = num(e.drill, "drill");
+          for (const kk of ["shape", "net", "ref"]) if (e[kk] !== undefined && e[kk] !== null) o[kk] = String(e[kk]);
+          const t = FP.freePadText(doc, o); if (t.error) throw new ToolError(t.error);
+          changes.push(added(doc, K().parse(t.text)));
+          lines.push({ kind: "add", text: `Free pad ${t.ref} at (${x}, ${y})${o.drill ? ` drilled ${o.drill} mm` : ` on ${o.layer}`}${o.net ? ` on net ${o.net}` : ""}`, ids: [] });
+          break;
+        }
         case "keepout": {
           // ours: shapes as keep-outs (tools/pcb-tools/keepout-shapes.ts, canvas/keepout-layer.ts): existing shapes moved to
           // the keep-out layer, or a new rectangle / circle / polygon / line drawn on it; the layer is made when missing

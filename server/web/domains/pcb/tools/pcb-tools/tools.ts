@@ -29,6 +29,8 @@ export const TOOLS = [
   { id: "gellipsearc", label: "Draw Elliptical Arc", key: "", cursor: "crosshair", icon: '<path d="M3 12a9 5.5 0 0 1 18 0"/>' },
   // PCB_ACTIONS::placePoint, placeSubGrid (DRAWING_TOOL::PlacePoint, PlaceSubGrid)
   { id: "placepoint", label: "Place Point", key: "", cursor: "PENCIL", icon: '<circle cx="12" cy="12" r="2.5"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4"/>' },
+  // ours (free-pad.ts): Place > Free Pad
+  { id: "freepad", label: "Place Free Pad", key: "", cursor: "PENCIL", hidden: true, icon: '<circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>' },
   { id: "subgrid", label: "Place Sub-grid", key: "", cursor: "BULLSEYE", icon: '<rect x="4" y="4" width="16" height="16"/><path d="M9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/>' },
   // PCB_ACTIONS::microwaveCreate* (MICROWAVE_TOOL, pcb-tools/microwave.ts): the Place menu's Draw Microwave Shapes
   { id: "mwgap", label: "Draw Microwave Gaps", key: "", cursor: "PENCIL", hidden: true, icon: '<path d="M3 10h7v4H3zM14 10h7v4h-7z"/>' },
@@ -81,6 +83,7 @@ export const TOOL_HINT = { route: "Route — click to start and to fix, / postur
   garc: "Arc — click the points the drawing mode asks for; / switches the posture, Alt+/ the mode, Backspace takes back a point", gpoly: "Polygon — click the corners; click the first corner or press Enter to close",
   gcurve: "Bezier — click the start, the first control point, the second control point, then the end",
   placepoint: "Point — click where each point goes",
+  freepad: "Free pad — click where each pad goes (a pad with no component); select one and press E to change its size, shape or net, Esc to leave",
   mwgap: "Microwave gap — click, give the size, then click where it goes; R / F turn and flip it, Esc drops it", mwstub: "Microwave stub — click, give the size, then click where it goes; R / F turn and flip it, Esc drops it",
   mwstubarc: "Microwave arc stub — click, give the radius and the angle, then click where it goes; R / F turn and flip it, Esc drops it",
   mwshape: "Microwave polygonal shape — click, read the shape description file, then click where it goes; R / F turn and flip it, Esc drops it",

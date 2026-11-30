@@ -709,6 +709,11 @@ act("toggleFootprintShove", "Shove Footprints While Moving", "", (ctx: PcbCtx) =
   ctx.toast(on ? "Shove on: moving footprints push the footprints in their way aside (locked ones stay put)" : "Shove off: moving footprints pass over the others");
   return true;
 }, { tip: "Moving footprints push the footprints in their way aside, as the router shoves tracks" });
+act("placeFreePad", "Free Pad", "", (ctx: PcbCtx) => {
+  // ours (pcb-tools/free-pad.ts): the Free Pad tool, one pad with no component per click
+  if (!canEdit(ctx)) return true;
+  ctx.setTool("freepad"); return true;
+}, { tip: "Place single pads with no component (test points, contact or mounting pads)" });
 act("placeStarNetTie", "Star Net Tie", "", (ctx: PcbCtx) => {
   // ours (pcb-tools/star-net-tie.ts): the selected tracks', vias' and zones' nets joined at one point by a board-only
   // net-tie footprint, placed at the selection's centre on the active side

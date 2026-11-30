@@ -608,3 +608,65 @@ export function delegatedPinMapOverrideOf(unit1: { node: N; path: string | null 
   const o = symbolPinMapOverride(unit1.node, variant, unit1.path);
   return o.mode === "delegate" ? defaultPinMapOverride() : o;
 }
+
+// ---------------------------------------------------------------- comparing two variants (Junction)
+/** One attribute or field that reads differently in the two variants. */
+export interface VariantDiffChange { what: string; a: string; b: string }
+/** A part (one symbol instance, or one footprint) that the two variants build differently. */
+export interface VariantDiffRow { ref: string; value: string; changes: VariantDiffChange[] }
+const SYM_FLAG_LABELS: [keyof SymFlags, string][] = [["dnp", "Do not populate"], ["excludedFromBOM", "Exclude from BOM"], ["excludedFromBoard", "Exclude from board"], ["excludedFromSim", "Exclude from simulation"], ["excludedFromPosFiles", "Exclude from position files"]];
+const FP_FLAG_LABELS: [keyof FpFlags, string][] = [["dnp", "Do not populate"], ["exclude_from_bom", "Exclude from BOM"], ["exclude_from_sim", "Exclude from simulation"], ["exclude_from_pos_files", "Exclude from position files"]];
+const yn = (b: boolean): string => (b ? "yes" : "no");
+/** Names of the fields either variant overrides on the instance (or footprint). */
+const overriddenFields = (...states: ({ fields: Map<string, string> } | null)[]): string[] => [...new Set(states.flatMap((s) => (s ? [...s.fields.keys()] : [])))].sort(cmpCode);
+
+/**
+ * How variant `b` builds the design differently from variant `a` (either may be the default): for every symbol
+ * instance of `symbols` (each (path …) of each symbol, power symbols left out) and every footprint of `footprints`,
+ * the attributes (DNP, the exclusions), the overridden fields and the alternate symbol that read differently.  Parts
+ * the two variants build the same are left out; rows come in reference order (StrNumCmp).
+ */
+export function variantDiff(symbols: N[], footprints: N[], a: string, b: string, ver?: number | null): VariantDiffRow[] {
+  const va = isDefaultVariant(a) ? "" : a, vb = isDefaultVariant(b) ? "" : b;
+  const rows: VariantDiffRow[] = [];
+  const prop = (n: N, k: string): string => { const p = kids(n, "property").find((q) => str(q[1]) === k); return p ? str(p[2]) : ""; };
+  for (const sym of symbols) {
+    const insts = symbolInstancePaths(sym); const paths = insts.length ? insts : [null];
+    for (const inst of paths) {
+      const path = inst ? str(inst[1]) : null;
+      const ref = inst && kid(inst, "reference") ? str((kid(inst, "reference") as N)[1]) : prop(sym, "Reference");
+      if (!ref || ref.startsWith("#")) continue;
+      const sa = va ? symbolVariant(sym, va, path, ver) : null, sb = vb ? symbolVariant(sym, vb, path, ver) : null;
+      if (!sa && !sb) continue;
+      const fa = sa ? sa.flags : symbolFlags(sym), fb = sb ? sb.flags : symbolFlags(sym);
+      const changes: VariantDiffChange[] = [];
+      for (const [k, label] of SYM_FLAG_LABELS) if (fa[k] !== fb[k]) changes.push({ what: label, a: yn(fa[k]), b: yn(fb[k]) });
+      for (const f of overriddenFields(sa, sb)) {
+        const ta = symbolFieldForVariant(sym, va, path, f, null, ver), tb = symbolFieldForVariant(sym, vb, path, f, null, ver);
+        if (ta !== tb) changes.push({ what: f, a: ta, b: tb });
+      }
+      const oa = va ? symbolVariantOverride(sym, va, path) : "", ob = vb ? symbolVariantOverride(sym, vb, path) : "";
+      if (oa !== ob) { const own = str((kid(sym, "lib_id") || [])[1]); changes.push({ what: "Symbol", a: oa || own, b: ob || own }); }
+      if (changes.length) rows.push({ ref, value: symbolFieldForVariant(sym, va, path, "Value", null, ver), changes });
+    }
+  }
+  for (const fp of footprints) {
+    const ref = prop(fp, "Reference"); if (!ref) continue;
+    const sa = va ? footprintVariant(fp, va) : null, sb = vb ? footprintVariant(fp, vb) : null;
+    if (!sa && !sb) continue;
+    const fa = sa ? sa.flags : footprintFlags(fp), fb = sb ? sb.flags : footprintFlags(fp);
+    const changes: VariantDiffChange[] = [];
+    for (const [k, label] of FP_FLAG_LABELS) if (fa[k] !== fb[k]) changes.push({ what: label, a: yn(fa[k]), b: yn(fb[k]) });
+    for (const f of overriddenFields(sa, sb)) { const ta = footprintFieldForVariant(fp, va, f), tb = footprintFieldForVariant(fp, vb, f); if (ta !== tb) changes.push({ what: f, a: ta, b: tb }); }
+    if (changes.length) rows.push({ ref, value: footprintFieldForVariant(fp, va, "Value"), changes });
+  }
+  return rows.sort((x, y) => strNumCmp(x.ref, y.ref));
+}
+
+/** The diff as CSV (Reference, Value, Attribute, A, B), one line per change. */
+export function variantDiffCsv(rows: VariantDiffRow[], a: string, b: string): string {
+  const q = (s: string): string => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const out = [["Reference", "Value", "Attribute", isDefaultVariant(a) ? DEFAULT_VARIANT_NAME : a, isDefaultVariant(b) ? DEFAULT_VARIANT_NAME : b].map(q).join(",")];
+  for (const r of rows) for (const c of r.changes) out.push([r.ref, r.value, c.what, c.a, c.b].map(q).join(","));
+  return out.join("\n") + "\n";
+}

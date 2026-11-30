@@ -176,6 +176,7 @@
         "checks": { "type": "boolean", "description": "false leaves out the BOM checks." },
         "alternates": { "type": "boolean", "description": "true searches for alternates for every line a check flags (obsolete, short of stock, no part chosen): up to three candidates each." },
         "variant": { "type": "string", "description": "A design variant's BOM (Tools > Variants): each part as that variant has it, with its own DNP, Exclude from BOM and field overrides. The result lists the project's variants." },
+        "compare_with": { "type": "string", "description": "Compare Variants: instead of the BOM, list the parts that this design variant (\"< Default >\" for the default) builds differently from variant (or from the default): per part (reference and value) each attribute that differs (Do not populate, Exclude from BOM / board / simulation / position files), each overridden field (Value, MPN, ...) and an alternate symbol, with both variants' values." },
         "quote": { "type": "boolean", "description": "true: live pricing and availability at every distributor, best offer and supply-risk score per line." },
         "offers": { "type": "boolean", "description": "With quote: list every distributor's offer on each line (stock, lead time, lifecycle, unit price)." },
         "refresh": { "type": "boolean", "description": "With quote: ask the distributors again instead of using answers from the last half hour." }

@@ -180,6 +180,7 @@ import { neckDownApi } from "./neckdown";
 import { assignNetApi } from "./assign-net";
 import { keepoutShapesApi } from "./keepout-shapes";
 import { starNetTieApi } from "./star-net-tie";
+import { freePadApi, freePadChange } from "./free-pad";
 import { packedLibraryApi } from "./packed-library";
 import { fpShoveApi } from "./fp-shove";
 import { liveDrcApi } from "./live-drc";
@@ -348,6 +349,12 @@ export const pcb = {
     else if (t === "drag") { if (S.drag) { dragMove(ctx, mm); if (S.drag.moved) finishDrag(ctx, true, !!(ev.ctrlKey || ev.metaKey)); } else ctx.setTool("select"); }   // a click after motion fixes the drag
     else if (t === "gtext") placeTextAt(ctx, [hv.x, hv.y]);
     else if (t === "placepoint") placePointAt(ctx, [hv.x, hv.y]);
+    else if (t === "freepad") {   // ours (free-pad.ts): a one-pad board-only footprint per click, on the active side
+      if (!ctx.viewOnly) {
+        const lay = sizesOf(ctx).activeLayer || S.layer; const r = freePadChange(ctx.doc, { at: [hv.x, hv.y], layer: lay === "B.Cu" ? "B.Cu" : "F.Cu" });
+        if ("error" in r) ctx.toast(r.error); else { ctx.commit([r.change], "Place Free Pad"); ctx.requestRender(); }
+      }
+    }
     else if (t === "subgrid") subGridClick(ctx, [hv.x, hv.y]);
     else if (t === "barcode") placeBarcodeAt(ctx, [hv.x, hv.y]);
     else if (t === "image") { if (S.image) placeImage(ctx, hv); else openImagePicker(); }
@@ -829,7 +836,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
   constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper, smartGuides, smartMove,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
-  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, keepoutShapes: keepoutShapesApi, starNetTie: starNetTieApi, packedLibrary: packedLibraryApi, fpShove: fpShoveApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi, embedded: { ...embeddedApi, beginCavity(node: SNode) { S.flexNext = node; } },
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, offGrid: offGridApi, neckDown: neckDownApi, assignNet: assignNetApi, keepoutShapes: keepoutShapesApi, starNetTie: starNetTieApi, freePad: freePadApi, packedLibrary: packedLibraryApi, fpShove: fpShoveApi, liveDrc: liveDrcApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } }, hdi: hdiApi, embedded: { ...embeddedApi, beginCavity(node: SNode) { S.flexNext = node; } },
   groupProps, groupAddMember, groupPropsChanges,
   // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
   constraintManager: Object.assign({}, constraintManager, { tuneGroup }),

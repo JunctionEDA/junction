@@ -13,7 +13,7 @@ import { applyChanges } from "./doc";
 import { sendOp } from "./net";
 import { toast } from "./util";
 import { listPick, textEntry } from "./panels/core";
-import { h, openDialog } from "./pcbdialogs/ui";
+import { download, h, openDialog, selectField } from "./pcbdialogs/ui";
 import { loadProject, onProjectChanged, readDoc, saveProject, submitDocOp, type JsonObj } from "../dialogs/project";
 import { sheetList } from "../dialogs/sch-hierarchy";
 import { ADD_VARIANT_ENTRY, VARIANT_SEPARATOR, currentVariant, refreshVariantNames, setCurrentVariant, variantDescription, variantNamesForUI } from "./variant";
@@ -261,4 +261,46 @@ export function onVariantSelected(name: string): void {
   if (name === VARIANT_SEPARATOR) return;   // the separator restores the selection (the combo shows the current one)
   if (name === ADD_VARIANT_ENTRY) { addVariant(); return; }
   setCurrentVariant(name);
+}
+
+// ---------------------------------------------------------------- Tools > Variants > Compare Variants... (Junction)
+/** Every symbol of the schematic (each sheet file once; the open sheet as it stands) and the file version. */
+async function allSymbols(): Promise<{ symbols: SNode[]; ver: number | null }> {
+  const symbols: SNode[] = []; let ver: number | null = null;
+  const take = (d: KDoc): void => { if (ver === null && typeof (d as { version?: number }).version === "number") ver = (d as { version?: number }).version as number; for (const it of d.items.values()) if (it.kind === "symbol") symbols.push(it.node); };
+  const hereId = String(state.docId || ""); take(E.kdoc as KDoc);
+  let sheets: Awaited<ReturnType<typeof sheetList>> = [];
+  try { sheets = await sheetList(); } catch (e) { sheets = []; }
+  const seen = new Set<string>([hereId]);
+  for (const s of sheets) { if (seen.has(s.docId)) continue; seen.add(s.docId); try { take(await readDoc(s.docId, "kicad_sch")); } catch (e) { toast(`Could not read '${s.path}'.`); } }
+  return { symbols, ver };
+}
+
+/** Compare Variants: the parts two design variants build differently, side by side, with a CSV export. */
+export async function compareVariants(): Promise<void> {
+  const names = variantNamesForUI();
+  if (names.length < 2) { toast("Add a design variant first (Tools > Variants > Add Design Variant...).", 10000); return; }
+  const { symbols, ver } = await allSymbols();
+  const cur = currentVariant(); let a = names[0], b = cur && names.includes(cur) && cur !== names[0] ? cur : names[1];
+  let rows: VM.VariantDiffRow[] = [];
+  openDialog({ title: "Compare Design Variants", width: 640, noOk: true,
+    extra: [{ label: "Export CSV...", fn: () => download(`variants-${a}-vs-${b}.csv`.replace(/[<>\s]+/g, "_"), VM.variantDiffCsv(rows, a, b), "text/csv;charset=utf-8") }],
+    build(body) {
+      const opts = names.map((n) => [n, n] as [string, string]);
+      const list = h("div", { class: "pd-report", "data-k": "variantDiff", style: "height:320px;min-height:0;margin-top:8px" });
+      const summary = h("div", { "data-k": "variantDiffSummary", style: "margin-top:6px;color:var(--ink-2)" });
+      const draw = (): void => {
+        rows = VM.variantDiff(symbols, [], a, b, ver);
+        const table = h("table", { class: "pd-layertable", style: "width:100%" },
+          h("tr", null, h("th", { style: "text-align:left" }, "Reference"), h("th", { style: "text-align:left" }, "Value"), h("th", { style: "text-align:left" }, "Attribute"), h("th", { style: "text-align:left" }, a), h("th", { style: "text-align:left" }, b)));
+        for (const r of rows) r.changes.forEach((c, i) => table.append(h("tr", null, h("td", null, i ? "" : r.ref), h("td", null, i ? "" : r.value), h("td", null, c.what), h("td", null, c.a), h("td", null, c.b))));
+        list.replaceChildren(rows.length ? table : h("div", { style: "padding:8px" }, a === b ? "Pick two different variants." : "The two variants build the same parts."));
+        const n = rows.reduce((t, r) => t + r.changes.length, 0);
+        summary.textContent = rows.length ? `${rows.length} part${rows.length === 1 ? "" : "s"} differ (${n} difference${n === 1 ? "" : "s"}).` : "";
+      };
+      const fa = selectField(a, opts, { key: "variantA", onChange: (v) => { a = v; draw(); } });
+      const fb = selectField(b, opts, { key: "variantB", onChange: (v) => { b = v; draw(); } });
+      body.append(h("div", { style: "display:flex;gap:8px;align-items:center" }, h("span", null, "Compare"), fa.el, h("span", null, "with"), fb.el), list, summary);
+      draw();
+    } });
 }
