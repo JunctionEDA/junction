@@ -694,7 +694,7 @@ const HARNESS_CALLS: Record<string, string> = {
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
   check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
-  releases: "releases", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks",
+  releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -1374,19 +1374,67 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     note: `Place it with apply_changes {op: "place_design_block", block: "${nick}:${name}", x, y}.` } };
 }
 
+/** database_libraries: the project's .kicad_dbl parts databases (connected by the server) and the secrets they use. */
+async function databaseLibrariesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const base = `/api/projects/${p.projectId}`;
+  const dblib = typeof a.dblib === "string" && a.dblib ? `&dblib=${encodeURIComponent(a.dblib)}` : "";
+  if (action === "list") {
+    const r = await api(`${base}/dblibs`);
+    return { result: { dblibs: r.dblibs, note: r.dblibs.length ? undefined : "The project has no .kicad_dbl file. Add one (KiCad's database library format; write passwords as ${secret:NAME}) and set the secret with action set_secret." } };
+  }
+  if (action === "search") {
+    const q = String(a.query || "").trim(); if (q.length < 2) throw new ToolError("query is required (at least two characters, e.g. \"10k 0603\").");
+    const lib = typeof a.library === "string" && a.library ? `&library=${encodeURIComponent(a.library)}` : "";
+    return { result: await api(`${base}/dblibs/search?q=${encodeURIComponent(q)}&limit=${Math.min(200, Math.max(1, Number(a.limit) || 25))}${dblib}${lib}`) };
+  }
+  if (action === "part") {
+    const id = String(a.id || "").trim(); if (!id) throw new ToolError("id is required: library:key (Resistors:R-0001).");
+    const part = await api(`${base}/dblibs/part?id=${encodeURIComponent(id)}${dblib}`);
+    return { result: Object.assign(part, { note: part.symbol ? `Place it with apply_changes add_symbol lib_id ${part.symbol}${part.footprints && part.footprints[0] ? `, footprint ${part.footprints[0]}` : ""} and the fields above.` : undefined }) };
+  }
+  if (action === "list_secrets") return { result: await api(`${base}/secrets`) };
+  needWrite(req, p);
+  if (action === "test") return { result: await post(`${base}/dblibs/test`, typeof a.dblib === "string" && a.dblib ? { dblib: a.dblib } : {}) };
+  const name = String(a.name || "").trim();
+  if (action === "set_secret") {
+    if (!name || typeof a.value !== "string" || !a.value) throw new ToolError("name and value are required.");
+    return { result: await post(`${base}/secrets/${encodeURIComponent(name)}`, { value: a.value }, "PUT") };
+  }
+  if (action === "delete_secret") { if (!name) throw new ToolError("name is required."); return { result: await api(`${base}/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }) }; }
+  throw new ToolError("action is list, search, part, test, list_secrets, set_secret or delete_secret.");
+}
+
+/** releases' webhook actions: release events posted to a PLM. */
+async function releaseWebhooks(req: Request, p: Project, action: string): Promise<Reply> {
+  const a = req.args || {};
+  if (action === "webhooks") return { result: await api(`/api/projects/${p.projectId}/webhooks`) };
+  needWrite(req, p);
+  if (action === "add_webhook") {
+    if (typeof a.url !== "string" || !a.url) throw new ToolError("url is required (https://...).");
+    return { result: await post(`/api/projects/${p.projectId}/webhooks`, { url: a.url, name: typeof a.name === "string" ? a.name : "", events: Array.isArray(a.events) ? a.events : undefined, secret: typeof a.secret === "string" && a.secret ? a.secret : undefined }) };
+  }
+  const id = Number(a.webhook_id); if (!Number.isInteger(id)) throw new ToolError("webhook_id is required (from action webhooks).");
+  if (action === "test_webhook") return { result: await post(`/api/webhooks/${id}/test`, {}) };
+  if (action === "remove_webhook") return { result: await api(`/api/webhooks/${id}`, { method: "DELETE" }) };
+  if (action === "update_webhook") return { result: await post(`/api/webhooks/${id}`, { enabled: typeof a.enabled === "boolean" ? a.enabled : undefined, url: a.url, name: a.name, events: a.events, secret: a.secret }, "PATCH") };
+  throw new ToolError("Unknown webhook action.");
+}
+
 /** releases: Project Releaser.  create runs ERC (root sheet) and DRC (board) first and keeps their counts with the release. */
 async function releasesTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
   const list = async () => ((await api(`/api/projects/${p.projectId}/releases`)).releases || []) as any[];
   const show = (r: any) => ({ revision: r.revision, state: r.state, notes: r.notes || undefined, checks: r.checks, version_id: r.versionId || undefined, fab_link: r.fabLink || undefined, author: r.author || undefined, at: r.createdAt });
   if (action === "list") { const rows = await list(); return { result: { releases: rows.map(show), note: rows.length ? undefined : "No releases yet: action create with a revision name releases the project as it is now." } }; }
+  if (/webhook/.test(action)) return releaseWebhooks(req, p, action);
   needWrite(req, p);
   const rev = String(a.revision || "").trim(); if (!rev) throw new ToolError("revision is required (A, 1.0).");
   if (action === "obsolete") {
     const r = (await list()).find((x) => x.revision === rev); if (!r) throw new ToolError(`There is no release ${rev}.`);
     return { result: show(await post(`/api/releases/${r.id}`, { state: "obsolete" }, "PATCH")) };
   }
-  if (action !== "create") throw new ToolError("action is list, create or obsolete.");
+  if (action !== "create") throw new ToolError("action is list, create, obsolete, webhooks, add_webhook, update_webhook, test_webhook or remove_webhook.");
   const checks: Record<string, unknown> = {};
   if (a.skip_checks === true) checks.skipped = true;
   else {
@@ -1921,6 +1969,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   mcad_exchange: mcadExchange,
   design_blocks: designBlocksTool,
   releases: releasesTool,
+  database_libraries: databaseLibrariesTool,
   requirements: requirementsTool,
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,

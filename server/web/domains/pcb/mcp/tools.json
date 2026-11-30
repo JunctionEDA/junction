@@ -1219,19 +1219,47 @@
     "name": "releases",
     "title": "Project releases",
     "write": true,
-    "description": "The project's releases (Project Releaser): list them, or release the project as it is now under a revision name (A, 1.0). A release keeps the files for good as the named version \"Release <revision>\" (compare_versions and branches can open it), runs ERC and DRC first and stores what they found, and can carry the fabrication share link of the package that went out (export_fab share: true gives the token). obsolete marks an old release as no longer to be built. A revision name is used once.",
+    "description": "The project's releases (Project Releaser): list them, or release the project as it is now under a revision name (A, 1.0). A release keeps the files for good as the named version \"Release <revision>\" (compare_versions and branches can open it), runs ERC and DRC first and stores what they found, and can carry the fabrication share link of the package that went out (export_fab share: true gives the token). obsolete marks an old release as no longer to be built. A revision name is used once. Webhooks post release events to a PLM (Arena, Windchill, Teamcenter): webhooks lists them; add_webhook takes url, name, events (release, release_state) and secret (a project secret that signs the body as x-junction-signature: sha256=HMAC); update_webhook, test_webhook and remove_webhook take webhook_id.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "action": { "type": "string", "enum": ["list", "create", "obsolete"], "description": "list (default), create or obsolete." },
+        "action": { "type": "string", "enum": ["list", "create", "obsolete", "webhooks", "add_webhook", "update_webhook", "test_webhook", "remove_webhook"], "description": "list (default), create, obsolete, or a webhook action." },
         "revision": { "type": "string", "description": "create: the revision name; obsolete: the release to mark." },
         "notes": { "type": "string", "description": "create: release notes (what changed, the build quantity)." },
         "fab_token": { "type": "string", "description": "create: the token of a fabrication share link of this project (the last part of its URL)." },
         "skip_checks": { "type": "boolean", "description": "create: do not run ERC and DRC first (they are stored as not run)." },
-        "allow_errors": { "type": "boolean", "description": "create: release even when ERC or DRC finds errors (they are stored with the release)." }
+        "allow_errors": { "type": "boolean", "description": "create: release even when ERC or DRC finds errors (they are stored with the release)." },
+        "url": { "type": "string", "description": "add_webhook/update_webhook: the https endpoint." },
+        "name": { "type": "string", "description": "add_webhook/update_webhook: a label." },
+        "events": { "type": "array", "items": { "type": "string", "enum": ["release", "release_state"] }, "description": "Webhook events (default release)." },
+        "secret": { "type": "string", "description": "Webhook signing secret: the name of a project secret (database_libraries set_secret); \"\" clears it." },
+        "webhook_id": { "type": "integer", "description": "update_webhook/test_webhook/remove_webhook: the webhook's id." },
+        "enabled": { "type": "boolean", "description": "update_webhook: turn it on or off." }
       },
       "required": ["project"]
+    }
+  },
+  {
+    "name": "database_libraries",
+    "title": "Database libraries",
+    "write": true,
+    "description": "The project's database libraries: .kicad_dbl files (KiCad's format) that the Junction server connects to a company parts database (PostgreSQL, MySQL or MariaDB, SQL Server, a SQLite file in the project, ODBC where the server has it). list shows them; search finds parts (every word must match a shown column); part gives one part (library:key) with its symbol lib id, footprints and fields, to place with apply_changes; test connects and reads a few rows. Passwords live in project secrets, named in the connection string as ${secret:NAME}: list_secrets, set_secret (editors; values are write-only) and delete_secret.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "search", "part", "test", "list_secrets", "set_secret", "delete_secret"], "description": "list (default), search, part, test, list_secrets, set_secret or delete_secret." },
+        "query": { "type": "string", "description": "search: words that must all match (10k 0603)." },
+        "dblib": { "type": "string", "description": "search/part/test: only this database library (its name or .kicad_dbl path)." },
+        "library": { "type": "string", "description": "search: only this library (table) of it." },
+        "limit": { "type": "integer", "description": "search: at most this many parts (default 25, at most 200)." },
+        "id": { "type": "string", "description": "part: library:key (Resistors:R-0001)." },
+        "name": { "type": "string", "description": "set_secret/delete_secret: the secret's name (PARTS_DB_PASSWORD)." },
+        "value": { "type": "string", "description": "set_secret: the value. It is encrypted and never read back." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
     }
   },
   {

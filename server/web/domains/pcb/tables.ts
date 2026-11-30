@@ -59,14 +59,14 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector", "printedElectronics"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "drawingEditor", "reliabilityAnalysis", "fanoutBga", "projectReleases", "requirements", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport", "signalHarnesses", "placeHarnessConnector", "printedElectronics", "databaseLibraries", "projectSecrets", "plmWebhooks"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
     ["&File", ["save", "saveCurrSheetCopyAs", "revert", "-",
       ["Import", ["importNonKicadSchematic|Non-KiCad Schematic...", "importFPAssignments|Footprint Assignments...", "importGraphics|Graphics..."]],
       ["Export", ["drawSheetOnClipboard|Drawing to Clipboard", "exportNetlist|Netlist...", "exportSymbolsToLibrary|Symbols...", "exportForOlderVersion|For Older KiCad Version..."]],
-      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory", "module:projectReleases", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
+      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory", "module:projectReleases", "module:plmWebhooks", "module:databaseLibraries", "module:projectSecrets", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
     // eeschema/menubar.cpp: the Edit menu ends at Attributes; the item commands live in the context menus and hotkeys
     ["&Edit", ["undo", "redo", "-", "cut", "copy", "copyAsText", "paste", "pasteSpecial", "doDelete", "-",
       "selectAll", "unselectAll", "-",
@@ -90,7 +90,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Help", HELP_MENU],
   ],
   pcb: [
-    ["&File", ["appendBoard", "compareBoardWithFile", "compareBoardWithHistory|Compare Board with History...", "module:projectReleases", "-", "save", "saveCopy", "revert", "-", "rescueAutosave", "-",
+    ["&File", ["appendBoard", "compareBoardWithFile", "compareBoardWithHistory|Compare Board with History...", "module:projectReleases", "module:plmWebhooks", "module:databaseLibraries", "module:projectSecrets", "-", "save", "saveCopy", "revert", "-", "rescueAutosave", "-",
       ["Import", ["importNetlist|Netlist...", "importSpecctraSession|Specctra Session...", "placeImportedGraphics|Graphics...", "openNonKicadBoard", "module:mcadImport"]],
       ["Export", ["exportSpecctraDSN|Specctra DSN...", "exportForOlderVersion|For Older KiCad Version...", "exportGenCAD|GenCAD...", "exportVRML|VRML...", "exportIDF|IDFv3...", "module:mcadExchange", "exportSTEP|STEP/GLB/BREP/XAO/PLY/STL...", "exportCmpFile|Footprint Association (.cmp) File...", "exportHyperlynx|Hyperlynx...",
         "-", "exportFootprints|Footprints..."]],

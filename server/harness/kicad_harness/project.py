@@ -226,6 +226,25 @@ class Project:
         self._online("Part revisions")
         return self.transport.call("part_revisions", dict(args, action=action))
 
+    def database_libraries(self, action: str = "list", **args) -> dict:
+        """The database_libraries tool: list, search (query, dblib, library, limit), part (id), test,
+        list_secrets, set_secret (name, value) or delete_secret (name)."""
+        self._online("Database libraries")
+        return self.transport.call("database_libraries", dict(args, action=action))
+
+    def database_parts(self, query: str, limit: int = 25, **args) -> list:
+        """Parts of the project's .kicad_dbl databases matching every word of query."""
+        return self.database_libraries("search", query=query, limit=limit, **args).get("parts", [])
+
+    def database_part(self, id: str, **args) -> dict:
+        """One database part, "library:key": its symbol lib id, footprints and fields."""
+        return self.database_libraries("part", id=id, **args)
+
+    def webhooks(self, action: str = "webhooks", **args) -> dict:
+        """The releases tool's PLM webhooks: webhooks, add_webhook (url, name, events, secret), update_webhook,
+        test_webhook or remove_webhook (webhook_id)."""
+        return self.releases(action, **args)
+
     def where_used(self, id: str, kind: str = "symbol") -> dict:
         """The projects you can open whose sheets (symbol) or boards (footprint) place this library part, with the references."""
         return self.part_revisions("where_used", id=id, kind=kind)

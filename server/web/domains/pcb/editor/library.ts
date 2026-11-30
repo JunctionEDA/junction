@@ -48,6 +48,7 @@ import { isSch, mmW, mmX0, mmY0, stage, worldMm } from "./view";
 import { chooserOpen, closeChooser, openChooser } from "../library/chooser";
 import type { ChooserOptions, Chosen } from "../library/chooser";
 import * as core from "../library/core";
+import { makeDblibSource } from "../library/dblib-source";
 import { fetchItem, officialIndex, officialLibraries, projectFootprintByLibId, projectLibraries, registerSource, rememberRecent, unregisterSource } from "../library/sources";
 import type { FetchedItem, LibItem, LibKind, LibrarySource, SourceContext } from "../library/sources";
 
@@ -70,7 +71,7 @@ type RenderFn = (doc: KDoc, ctx: CanvasRenderingContext2D, view: KView, opts: Re
 
 const K = (): KiCadCanvasApi => window.KiCadCanvas;
 const ctxNow = (): ToolCtx => (toolCtx as unknown as () => ToolCtx)();
-interface AppStateLike { docs?: { docId: string; path: string; docType: string }[]; project?: { name?: string; docs?: { docId: string; path: string; docType: string }[] } | null }
+interface AppStateLike { docs?: { docId: string; path: string; docType: string }[]; project?: { projectId?: string; name?: string; docs?: { docId: string; path: string; docType: string }[] } | null }
 const appState = (): AppStateLike => state as unknown as AppStateLike;
 // every document of the project (its .kicad_sym / .pretty libraries and fp-lib-table among them): appState().docs keeps
 // only the schematics and boards the editor opens (bootpick.ts editorDocs)
@@ -476,6 +477,15 @@ declare global { interface Window { KiCadLibrary: KiCadLibraryApi } }
 /** Publish the API and the actions the menus / toolbars look for (placeFootprint and the two library browsers). */
 export function installLibrary(): void {
   window.KiCadLibrary = KiCadLibrary;
+  // the project's database libraries (.kicad_dbl, served by the Junction server) as a chooser source
+  try {
+    registerSource(makeDblibSource({
+      projectId: () => { const p = appState().project; return (p && p.projectId) || null; },
+      enabled: () => docsNow().some((d) => /\.kicad_dbl$/i.test(d.path)),
+      ctx: sourceCtx, fetchItem,
+      projectLibNames: (kind) => projectLibraries(kind, docsNow()).map((l) => l.name),
+    }));
+  } catch (e) { console.warn("database libraries: could not register the source", e); }
   const guard = (fn: () => Promise<void>) => (): boolean => { void fn().catch((e) => toast(message(e), 4000)); return true; };
   const act = (id: string, label: string, key: string, run: () => boolean) => ({ id, label, key, run });
   const sch = window.CollabTools && window.CollabTools.sch;   // the board's placeFootprint / showFootprintBrowser live in pcb-tools.js (its action table is frozen)

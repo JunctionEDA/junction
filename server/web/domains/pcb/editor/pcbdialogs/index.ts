@@ -39,6 +39,7 @@ import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
 import { openPrinted } from "./printed";
+import { openDatabaseLibraries, openProjectSecrets, openWebhooks } from "./dblib";
 import { openReliability } from "./reliability";
 import { openReleases, openRequirements } from "./lifecycle";
 import { openBgaFanout } from "./bga-fanout";
@@ -143,6 +144,9 @@ export function installPcbDialogs(): void {
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
   action("fanoutBga", "Fanout BGA...", "", openBgaFanout);
   action("printedElectronics", "Printed Electronics...", "", openPrinted);   // crossings of inks on different layers need dielectric (printed.ts)   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
+  action("databaseLibraries", "Database Libraries...", "", openDatabaseLibraries);   // .kicad_dbl parts served by the server (dblib.ts)
+  action("projectSecrets", "Project Secrets...", "", openProjectSecrets);
+  action("plmWebhooks", "PLM Webhooks...", "", openWebhooks);
   action("projectReleases", "Releases...", "", () => { openReleases(); });   // the project's releases, each a kept version with its checks (lifecycle.ts)
   action("requirements", "Requirements...", "", (ctx) => { openRequirements(ctx); });   // requirements linked to parts, nets and rules (lifecycle.ts)
   action("reliabilityAnalysis", "Reliability Analysis...", "", openReliability);   // parts-count FIT and MTBF (reliability.ts)   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)
@@ -220,6 +224,8 @@ function installSchActions(): void {
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).requirements = { id: "requirements", label: "Requirements...", key: null, run: (ctx: ToolCtx) => { openRequirements(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).signalHarnesses = { id: "signalHarnesses", label: "Signal Harnesses...", key: null, run: (ctx: ToolCtx) => { openHarnesses(ctx); return true; } };   // harness definitions on bus aliases (harnesses.ts)
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).placeHarnessConnector = { id: "placeHarnessConnector", label: "Harness Connector", key: null, run: (ctx: ToolCtx) => { placeHarnessConnector(ctx); return true; } };
+  for (const [k, label, fn] of [["databaseLibraries", "Database Libraries...", openDatabaseLibraries], ["projectSecrets", "Project Secrets...", openProjectSecrets], ["plmWebhooks", "PLM Webhooks...", openWebhooks]] as [string, string, (c: ToolCtx) => void][])
+    if (sch && sch.actions) (sch.actions as Record<string, unknown>)[k] = { id: k, label, key: null, run: (ctx: ToolCtx) => { fn(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).reliabilityAnalysis = { id: "reliabilityAnalysis", label: "Reliability Analysis...", key: null, run: (ctx: ToolCtx) => { openReliability(ctx); return true; } };
   if (sch && sch.actions) (sch.actions as Record<string, unknown>).updatePcbFromSchematic = { id: "updatePcbFromSchematic", label: "Update PCB from Schematic...", key: "F8", run: (ctx: ToolCtx) => { void updatePcbFromSchematicEditor(ctx); return true; } };
 }
