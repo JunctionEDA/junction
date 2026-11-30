@@ -33,6 +33,8 @@ import * as library from "../ai/library";
 import { buildProposal, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
 import { eng, findVector, plotOf, runKibisDeckNode, runSpice, summarize, type SimRun, type Vector } from "./simulate";
+import { monteCarloRuns, smokeOf } from "./simulate-advanced";
+import { parseMeas } from "../sim/sim-analysis";
 import { simulateEm, EmError } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
@@ -400,7 +402,7 @@ async function proposeFixes(req: Request): Promise<Reply> {
 const ANALYSIS = /^\s*\.(tran|ac|dc|op)\b/i;
 
 /** KiCad's SPICE netlist of the project's schematic hierarchy (editor/export-netlist.ts projectSpiceNetlist), read from the live documents. */
-async function schematicSpice(req: Request, p: Project, withCommands: boolean, notes: string[]): Promise<{ netlist: string; files: [string, string][] }> {
+async function schematicSpice(req: Request, p: Project, withCommands: boolean, notes: string[], items?: { name: string; ref: string; fields?: Record<string, string> }[]): Promise<{ netlist: string; files: [string, string][] }> {
   const schs = p.docs.filter((d) => d.docType === "kicad_sch"); if (!schs.length) throw new ToolError("This project has no schematic to simulate. Pass a netlist instead.");
   const pro = p.docs.find((d) => d.docType === "kicad_pro"); const stem = (x: string) => x.replace(/\.[^./]+$/, "");
   const root = (req.args.document ? findDocument(p, req.args.document) : null) || (pro && schs.find((d) => stem(d.path) === stem(pro.path)))
@@ -444,7 +446,8 @@ async function schematicSpice(req: Request, p: Project, withCommands: boolean, n
       libs.set(path, text === null ? null : SM.isIbisPath(path) ? SM.parseIbisLibrary(text, path) : SM.parseSpiceLibrary(text));
     }
     let netlist = await SP.spiceNetlistRunningKibis({ symbols, texts, options: SP.OPTION_SAVE_ALL_VOLTAGES | SP.OPTION_SAVE_ALL_CURRENTS | (withCommands ? SP.OPTION_SIM_COMMAND : 0), library: (x) => libs.get(x) || null,
-      report: (m, sev) => { if (notes.length < 12) notes.push(`${sev === "error" ? "Error" : "Warning"}: ${m}`); } },
+      report: (m, sev) => { if (notes.length < 12) notes.push(`${sev === "error" ? "Error" : "Warning"}: ${m}`); },
+      items: (list: any[]) => { if (items) for (const x of list) items.push({ name: x.name, ref: x.ref, fields: x.fields }); } },
       (deck) => runKibisDeckNode(deck, String(process.env.KC_PYODIDE_DIR || ""), 60000));
     for (const d of models) await load(d);
     const given: [string, string][] = [];
@@ -460,14 +463,23 @@ async function simulate(req: Request): Promise<Reply> {
   const cmd = String(a.command || "").trim();
   if (cmd && !ANALYSIS.test(cmd)) throw new ToolError("command is one ngspice analysis line: .op, .tran <step> <stop>, .ac dec <points> <fstart> <fstop> or .dc <source> <start> <stop> <step>.");
   let netlist: string, files: [string, string][] = [];
+  const simItems: { name: string; ref: string; fields?: Record<string, string> }[] = [];   // the parts' fields, for tolerances and ratings
   if (typeof a.netlist === "string" && a.netlist.trim()) { netlist = a.netlist; if (netlist.length > 400000) throw new ToolError("The netlist is too long (400,000 characters at most)."); if (!/^\s*\.end\s*$/im.test(netlist)) netlist += "\n.end\n"; }
-  else ({ netlist, files } = await schematicSpice(req, p, !cmd, notes));
+  else ({ netlist, files } = await schematicSpice(req, p, !cmd, notes, simItems));
   if (cmd) { const lines = netlist.split("\n").filter((l) => !ANALYSIS.test(l)); let end = lines.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = lines.length; lines.splice(end, 0, cmd); netlist = lines.join("\n"); }
   const lineOf = netlist.split("\n").find((l) => ANALYSIS.test(l));
   if (!lineOf) throw new ToolError("There is no analysis to run: the schematic has no simulation command in a text. Pass command, for example \".tran 10u 10m\" or \".ac dec 20 10 1meg\".");
   if (netlist.split("\n").filter((l) => ANALYSIS.test(l)).length > 1) throw new ToolError("One analysis per call: pass command to choose it.");
   if (a.netlist_only === true) return { result: { netlist, notes: notes.length ? notes : undefined } };
   const limit = Math.max(5, Math.min(120, Number(a.timeout_s) || 40)) * 1000;
+  // Monte Carlo: N runs with every R, C and L drawn from its tolerance (sim/sim-analysis.ts, mcp/simulate-advanced.ts)
+  if (a.monte_carlo && typeof a.monte_carlo === "object") {
+    const probes = Array.isArray(a.probes) ? a.probes.slice(0, 8).map(String) : [];
+    const deadline = Date.now() + Math.max(10, Math.min(300, Number(a.monte_carlo.time_s) || 120)) * 1000;
+    const mc = await monteCarloRuns(netlist, simItems, probes, a.monte_carlo, (n) => runSpice(n, files, String(process.env.KC_PYODIDE_DIR || ""), limit), deadline);
+    mc.result.analysis = lineOf.trim(); if (notes.length) mc.result.warnings = notes.slice(0, 12);
+    return a.plot === false || !mc.svg ? { result: mc.result } : { result: mc.result, svg: mc.svg };
+  }
   let run: SimRun;
   try { run = await runSpice(netlist, files, String(process.env.KC_PYODIDE_DIR || ""), limit); }
   catch (e) { if (e instanceof ToolError && typeof a.netlist !== "string") throw new ToolError(`${e.message}${notes.length ? ` Notes from the netlist: ${notes.join(" ")}` : ""}`); throw e; }
@@ -487,6 +499,10 @@ async function simulate(req: Request): Promise<Reply> {
   const result: any = { analysis: lineOf.trim(), points: run.points, sweep: run.kind === "op" ? undefined : `${sweep.name} ${eng(sweep.re[0]!)} to ${eng(sweep.re[sweep.re.length - 1]!)}`, signals,
     not_found: missing.length ? missing : undefined, other_signals: others.length ? others.slice(0, 60) : undefined, more: others.length > 60 ? others.length - 60 : undefined,
     warnings: problems.concat(notes).length ? problems.concat(notes).slice(0, 12) : undefined };
+  // the netlist's .meas results, as ngspice printed them
+  const meas = parseMeas(run.info); if (meas.length) result.measures = Object.fromEntries(meas.map((m) => [m.name, m.failed ? "failed" : m.at !== undefined ? `${eng(m.value!)} at ${eng(m.at)}` : eng(m.value!)]));
+  // smoke: every part against its ratings across this run
+  if (a.smoke) Object.assign(result, smokeOf(netlist, run, simItems, typeof a.smoke === "object" && typeof a.smoke.derate === "number" ? Math.max(0.1, Math.min(1, a.smoke.derate > 1 ? a.smoke.derate / 100 : a.smoke.derate)) : 0.8));
   const svg = a.plot === false ? null : plotOf(run, shown, `${p.name}: ${lineOf.trim()}`);
   return svg ? { result, svg } : { result };
 }

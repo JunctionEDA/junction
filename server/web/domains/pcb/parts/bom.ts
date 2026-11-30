@@ -9,6 +9,8 @@ export interface BomLine {
   part: Part | null; err: string; loading: boolean;
   /** Sheets other than the open one that hold some of this line's parts (they cannot be edited from here). */
   elsewhere: string[];
+  /** the "Part Choices" field: approved alternates (bom-checks.ts) */
+  choices?: string;
 }
 
 /** Field names people and tools use for a vendor's part number. */
@@ -60,7 +62,8 @@ export function collect(K: KiCadCanvasApi, doc: KDoc, isSch: boolean, others: { 
     const v = vendorRef(f); const value = f.Value || it.value || ""; const footprint = isSch ? f.Footprint || "" : K.str(it.node[1]);
     const key = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
     let line = lines.get(key);
-    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [] }; lines.set(key, line); }
+    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined }; lines.set(key, line); }
+    else if (!line.choices && f["Part Choices"]) line.choices = f["Part Choices"];
     line.refs.push(ref);
     if (!src.name) line.ids.push(it.id); else if (!line.elsewhere.includes(src.name)) line.elsewhere.push(src.name);
   }

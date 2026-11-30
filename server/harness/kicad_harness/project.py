@@ -133,6 +133,13 @@ class Project:
     def documents(self) -> list:
         return [d["path"] for d in self._docs]
 
+    def bom_checks(self, boards: int = 1) -> dict:
+        """The bill of materials checks that need no vendor (Altium's ActiveBOM checks; get_bom over MCP adds the ones
+        that ask the vendors: obsolete, stock, package): parts with no vendor part or MPN, parts with no value, one part
+        number on lines with different values or footprints, and one value and footprint bought as several parts.
+        Returns {"lines", "parts", "checks": [{"code", "severity", "refs", "text"}]}."""
+        return self.transport.call("bom_checks", {"boards": boards})
+
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
 
@@ -1874,6 +1881,46 @@ class Board(_Doc):
                     pass
                 self.sync(); self._geom = None
                 self.project.note(f"board: pins and gates swapped on {', '.join(done)} ({out['before_mm']} to {out['after_mm']} mm of connections)")
+        return out
+
+    def retrace(self, *nets: str, widths: bool = True, gaps: bool = True) -> dict:
+        """Fit routed copper to the rules as they stand now, keeping each track's path (Route > Retrace): every track of
+        the nets (all of them when none are named) takes the width its custom rule or net class gives it, a pair member
+        the pair width, and the coupled runs of a differential pair move to the rule's diff_pair_gap.  Call it after
+        changing a net class or rule instead of re-routing.  A change that would break a clearance is left out.
+        Returns {"changed": [{"id", "net", "layer", "what", "from", "to"}], "kept": [{..., "reason"}]}."""
+        e = {"op": "retrace", "widths": widths, "gaps": gaps, "if_needed": True}
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = {"changed": [], "kept": []}
+        for d in res.get("details") or []:
+            if isinstance(d, dict) and d.get("retrace"):
+                out = {"changed": d["retrace"].get("changed") or [], "kept": d["retrace"].get("kept") or []}
+        if out["changed"]:
+            self.project.note(f"board: retraced {len(out['changed'])} track widths and pair gaps" + (f", {len(out['kept'])} kept for clearance" if out["kept"] else ""))
+        return out
+
+    def testpoints(self, *nets: str, side: str = "bottom", min_size: float = 0.8, min_pitch: float = 1.27, edge_clearance: float = 1.0,
+                   part_clearance: float = 0.25, component_pads: bool = False, clear: bool = False) -> dict:
+        """Give every net (or the named nets) a test point a fixture probe reaches from `side` (bottom for a bed of nails,
+        "both" for a flying probe), as Tools > Testpoint Manager does: an existing test pad, then a through-hole pad,
+        then a via opened in the mask on that side, then (component_pads=True) a part's own SMD pad, each at least
+        min_size across and min_pitch from every other test point.  Call it when the routing is final.
+        clear=True takes the test points off again.  Returns {"assigned": [{"net", "kind", "ref", "pad", "x", "y"}],
+        "without": [{"net", "reason"}]}."""
+        e = {"op": "assign_testpoints", "side": side, "min_size": min_size, "min_pitch": min_pitch, "edge_clearance": edge_clearance,
+             "part_clearance": part_clearance, "component_pads": component_pads, "if_needed": True}
+        if clear:
+            e["clear"] = True
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = next((d["assign_testpoints"] for d in res.get("details") or [] if isinstance(d, dict) and "assign_testpoints" in d), {"assigned": [], "without": []})
+        if out["assigned"]:
+            self.project.note(f"board: {len(out['assigned'])} test points assigned ({side})" + (f", {len(out['without'])} nets without one" if out["without"] else ""))
         return out
 
     def place_bypass(self, ref: str | None = None, caps: list | None = None, reach: float = 7.0, apply: bool = True, skip=()) -> dict:

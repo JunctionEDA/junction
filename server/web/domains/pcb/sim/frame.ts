@@ -5,7 +5,8 @@
 // (TUNER_SLIDER).  The circuit is the project's SPICE netlist (editor/export-netlist.ts) run by ngspice compiled to
 // WebAssembly (plugins/spice.ts); the results come back as ngspice's ASCII raw file.  Probe and Tune pick on the
 // schematic canvas the way SIMULATOR_CONTROL::Probe / Tune do.  The workbook (.wbk JSON, version 8) holds the tabs.
-import { KD, h, popupMenu, promptText, download, confirmBox, unsavedChangesBox, type PopItem } from "../dialogs/dom";
+import { KD, h, popupMenu, promptText, promptFields, download, confirmBox, unsavedChangesBox, type PopItem } from "../dialogs/dom";
+import { histogramSvg, monteCarloValues, parseMeas, parseSpiceNumber, parseTolerance, smokeCheck, spiceText, statsOf, type Stats, type Tolerances } from "./sim-analysis";
 import { E, api, isSch, requestRender, toast, toolCtx } from "../dialogs/editor";
 import { messageBox } from "../dialogs/sch-items";
 import { bitmapButton, bitmapToggle, kicadIcon, closeMark } from "../../../shared/components/kicon-dom";
@@ -638,7 +639,11 @@ function menus(): [string, MenuEntry[]][] {
       A("toggleSmithChart", () => { const x = t(); if (x) toggleSmithChart(x); }, () => { const x = t(); return !!x && tabType(x) === "SP"; }, () => { const x = t(); return !!x && tabType(x) === "SP" && !!x.setup.smith; }),
       A("toggleDarkModePlots", () => { S.darkPlots = !S.darkPlots; renderPlot(); }, undefined, () => S.darkPlots)]],
     ["Simulation", [A("newAnalysisTab", () => void newAnalysisTab()), A("simAnalysisProperties", () => void editAnalysisTab(), hasTab), A("runSimulation", () => void runSimulation(), () => !S.running), SEP,
-      A("simProbe", () => startProbe("probe"), hasTab), A("simTune", () => startProbe("tune"), hasTab), SEP, A("editUserDefinedSignals", () => void editUserSignals()), A("showNetlist", showNetlist)]],
+      A("simProbe", () => startProbe("probe"), hasTab), A("simTune", () => startProbe("tune"), hasTab), SEP,
+      // PSpice Advanced Analysis: tolerances and ratings (sim-analysis.ts)
+      { id: "simMonteCarlo", label: "Monte Carlo Analysis...", icon: "sim_run", tip: "Run the analysis many times with every resistor, capacitor and inductor drawn from its tolerance", key: "", run: () => void monteCarloAnalysis(), enabled: () => hasTab() && !S.running },
+      { id: "simSmoke", label: "Smoke Analysis...", icon: "sim_run", tip: "Check every part's voltage, current and power in this analysis against its ratings", key: "", run: () => void smokeAnalysis(), enabled: () => hasTab() && !S.running }, SEP,
+      A("editUserDefinedSignals", () => void editUserSignals()), A("showNetlist", showNetlist)]],
     ["Preferences", [A("openPreferences", () => openPreferences("Simulator"))]],
   ];
 }
@@ -911,6 +916,120 @@ function tunerEl(tu: Tuner): HTMLElement {
 }
 /** SIMULATOR_FRAME_UI::applyTuners: each tuner's value through its model's TunerCommand (SPICE_GENERATOR_IDEAL's
  *  "alter @r1=…", SPICE_GENERATOR_R_POT's "altermod @a…[position]=…", a DC source's "alter @v1=…"). */
+
+// ---------------------------------------------------------------- Monte Carlo and smoke (sim-analysis.ts)
+/** One run of the tab's analysis on the open session with these `alter` commands; its listing and its plot. */
+async function runOnce(sp: SpiceSession, t: Tab, alters: string[]): Promise<{ out: string; plot: RawPlot | null }> {
+  const cir = circuitFor(t);
+  await stageIncludes(sp, cir);
+  sp.write("/sim.cir", forWasmNgspice(cir.replace(/^(\s*\.include\s+")(?!\/)/gim, "$1/"), () => undefined));
+  await sp.exec(["destroy all", "remcirc"]).catch(() => undefined);
+  const r = await sp.exec([...COMPAT_COMMANDS[compatIndex()], "source /sim.cir", ...alters, "run"]);
+  sp.remove("/out.raw"); await sp.exec(["set filetype=binary", "write /out.raw"]);
+  const raw = await sp.read("/out.raw"); const plots = raw ? readRaw(raw) : [];
+  return { out: noPrompts(r.out), plot: plots[plots.length - 1] || null };
+}
+/** The tab's measurements (the Measurements grid) on the run just made. */
+async function measureOnce(sp: SpiceSession, t: Tab): Promise<(number | null)[]> {
+  const out: (number | null)[] = []; const type = tabType(t);
+  for (let i = 0; i < t.meas.length; i++) {
+    const m = t.meas[i]; if (!m.expr.trim()) { out.push(null); continue; }
+    const r = await sp.exec([measCommand(m.expr, type, i)]); const mm = new RegExp(`meas_result_${i}\\s*=\\s*([-+0-9.eE]+)`).exec(r.out);
+    out.push(mm ? Number(mm[1]) : null);
+  }
+  return out;
+}
+/** Monte Carlo: the tab's analysis run N times, each R, C and L drawn from its tolerance (its Tolerance field, else
+ *  the default for its kind), through the same `alter` commands the tuners use; the tab's measurements and the
+ *  netlist's .meas results summarised, every run's traces drawn over each other. */
+async function monteCarloAnalysis(): Promise<void> {
+  const t = curTab(); if (!t || S.running) return;
+  const f = await promptFields("Monte Carlo Analysis", [
+    { key: "runs", label: "Number of runs (the first is the nominal circuit)", initial: "30" },
+    { key: "dist", label: "Distribution: uniform, or gaussian (tolerance at 3 sigma)", initial: "uniform" },
+    { key: "R", label: "Resistor tolerance (parts without a Tolerance field)", initial: "1%" },
+    { key: "C", label: "Capacitor tolerance", initial: "10%" },
+    { key: "L", label: "Inductor tolerance", initial: "20%" },
+    { key: "seed", label: "Random seed", initial: "1" }], 440);
+  if (!f) return;
+  const runs = Math.max(2, Math.min(500, Math.floor(Number(f.runs) || 30)));
+  const tolerances: Tolerances = {}; for (const k of ["R", "C", "L"]) { const v = parseTolerance(f[k]); if (v !== null) tolerances[k] = v; }
+  const dist = /^g/i.test(f.dist.trim()) ? "gaussian" : "uniform";
+  S.running = true; S.stopping = false; renderToolbar();
+  try {
+    if (!S.netlist) await loadCircuit();
+    const sp = await session();
+    const passives = S.simItems.filter((si) => si.enabled !== false && /^[rcl]/i.test(si.name) && si.tunerCommand && parseSpiceNumber(si.tunerValue) !== null);
+    if (!passives.length) { void messageBox("Monte Carlo varies resistors, capacitors and inductors, and this circuit has none with a value to vary."); return; }
+    const els = passives.map((si) => ({ name: si.name, ref: si.ref, kind: si.name[0].toUpperCase(), value: parseSpiceNumber(si.tunerValue)!, fields: si.fields }));
+    const values = monteCarloValues(els, runs, { tolerances, distribution: dist, seed: Math.floor(Number(f.seed) || 1) });
+    const per = new Map<string, (number | null)[]>(); const put = (k: string, v: number | null, i: number) => { let a = per.get(k); if (!a) { a = new Array(runs).fill(null); per.set(k, a); } a[i] = v; };
+    const traces: PlotTrace[] = []; let last: RawPlot | null = null; let done = 0;
+    log(`\nMonte Carlo: ${runs} runs, ${dist}, ${els.length} parts varied.\n`);
+    for (let k = 0; k < runs; k++) {
+      if (S.stopping) { log("Monte Carlo stopped.\n"); break; }
+      setStatus(`Monte Carlo run ${k + 1} of ${runs}`);
+      const alters = passives.map((si) => si.tunerCommand!(values[k].get(si.name)!)).filter(Boolean);
+      const r = await runOnce(sp, t, alters);
+      for (const m of parseMeas(r.out)) put(m.name, m.value, k);
+      const ms = await measureOnce(sp, t);
+      ms.forEach((v, i) => { if (t.meas[i].expr.trim()) put(t.meas[i].expr, v, k); });
+      if (r.plot && isPlottable(tabType(t))) {
+        const save = t.data; t.data = r.plot;
+        for (const tr of t.traces) { const dd = traceData(t, tr.signal); if (dd) traces.push({ name: k ? `${tr.signal} (run ${k + 1})` : `${tr.signal} (nominal)`, xs: dd.xs, ys: dd.ys, color: k ? TRACE_COLORS[(t.traces.indexOf(tr) + 1) % TRACE_COLORS.length] + "66" : TRACE_COLORS[t.traces.indexOf(tr) % TRACE_COLORS.length], axis: axisOf(tr.signal, tabType(t)) }); }
+        t.data = save; last = r.plot;
+      }
+      done++;
+    }
+    if (last) { t.data = last; (t as Tab & { multi?: PlotTrace[] }).multi = traces; S.simulated = true; }
+    const rows = Array.from(per.entries()).map(([name, vs]) => ({ name, vs, st: statsOf(vs, vs[0] ?? null) }));
+    showMonteCarlo(rows, done, dist, els, values);
+  } catch (e) { log("Error: " + (e instanceof Error ? e.message : String(e)) + "\n"); }
+  finally { S.running = false; S.stopping = false; setStatus(""); renderAll(); }
+}
+function showMonteCarlo(rows: { name: string; vs: (number | null)[]; st: Stats }[], runs: number, dist: string, els: { name: string; ref: string; value: number }[], values: Map<string, number>[]): void {
+  const fmt = (v: number) => (isFinite(v) ? spiceText(v) : "—");
+  KD().open({ title: "Monte Carlo Results", width: 720, readOnly: true, geomKey: "SIM_MONTE_CARLO", build(b) {
+    b.append(h("p", { style: "margin:0 0 8px" }, `${runs} runs, ${dist === "gaussian" ? "Gaussian (tolerance at 3 sigma)" : "uniform"} over ${els.length} parts. The first run is the nominal circuit; every run's traces are drawn on the plot.`));
+    if (!rows.length) { b.append(h("p", null, "Nothing was measured. Add measurements in the Measurements grid (for example MAX V(out)), or .meas lines to the schematic's simulation text.")); return; }
+    const tb = h("tbody");
+    for (const r of rows) tb.append(h("tr", { "data-meas": r.name }, h("td", null, r.name), h("td", { class: "n" }, r.st.nominal === null ? "—" : fmt(r.st.nominal)), h("td", { class: "n" }, fmt(r.st.min)), h("td", { class: "n" }, fmt(r.st.max)), h("td", { class: "n" }, fmt(r.st.mean)), h("td", { class: "n" }, fmt(r.st.sigma)), h("td", { class: "n" }, r.st.mean ? `${(100 * (r.st.max - r.st.min) / Math.abs(r.st.mean)).toFixed(2)} %` : "")));
+    b.append(h("table", { class: "sim-mc", style: "width:100%;border-collapse:collapse;font-size:12px" }, h("thead", null, h("tr", null, ...["Measurement", "Nominal", "Min", "Max", "Mean", "Sigma", "Spread"].map((x) => h("th", { style: "text-align:left;border-bottom:1px solid var(--line);padding:3px 6px" }, x)))), tb));
+    for (const r of rows.slice(0, 6)) { const d = h("div", { style: "margin-top:10px;color:var(--ink)" }); d.innerHTML = histogramSvg(r.vs, r.name, "", r.st, fmt, { width: 680, height: 150, bar: "var(--teal, #0969da)" }); b.append(d); }
+    const csv = () => { const head = ["run", ...rows.map((r) => r.name), ...els.map((e) => e.ref)]; const lines = [head.join(",")]; for (let i = 0; i < runs; i++) lines.push([i + 1, ...rows.map((r) => r.vs[i] ?? ""), ...els.map((e) => values[i] ? spiceText(values[i].get(e.name)!) : "")].join(",")); download("monte-carlo.csv", lines.join("\n") + "\n"); };
+    b.append(h("div", { style: "margin-top:8px" }, h("button", { class: "btn", type: "button", onclick: csv }, "Export Runs as CSV...")));
+    for (const td of Array.from(b.querySelectorAll<HTMLElement>("td"))) td.style.cssText = "padding:3px 6px;border-bottom:1px solid var(--line)" + (td.classList.contains("n") ? ";text-align:right;font-family:var(--mono,monospace)" : "");
+  } });
+}
+/** Smoke: the tab's analysis once, then each part's voltage, current and power against its ratings (fields, a
+ *  capacitor's voltage in its value, a resistor's package power), derated as asked. */
+async function smokeAnalysis(): Promise<void> {
+  const t = curTab(); if (!t || S.running) return;
+  const f = await promptFields("Smoke Analysis", [{ key: "derate", label: "Derating: the share of each maximum rating a part may use", initial: "80%" }], 380);
+  if (!f) return;
+  const dr = parseTolerance(f.derate); const derate = dr !== null && dr > 0 && dr <= 1 ? dr : 0.8;
+  S.running = true; renderToolbar();
+  try {
+    await loadCircuit();
+    const sp = await session(); setStatus("Smoke analysis...");
+    const r = await runOnce(sp, t, tunerCommands());
+    if (!r.plot) { log("Error: the simulation produced no results.\n"); return; }
+    const vectors = new Map<string, number[]>(); for (const v of r.plot.vectors) vectors.set(v.name.toLowerCase(), Array.from(v.re));
+    const x = tabType(t) === "TRAN" && r.plot.vectors[0] ? Array.from(r.plot.vectors[0].re) : null;
+    const res = smokeCheck(circuitFor(t), S.simItems.map((si) => ({ name: si.name, ref: si.ref, fields: si.fields })), vectors, x, derate);
+    const unit = (q: string) => (q === "power" ? "W" : q === "current" ? "A" : "V");
+    KD().open({ title: "Smoke Analysis", width: 720, readOnly: true, geomKey: "SIM_SMOKE", build(b) {
+      b.append(h("p", { style: "margin:0 0 8px" }, res.over.length ? `${res.over.length} rating${res.over.length === 1 ? " is" : "s are"} exceeded at ${Math.round(derate * 100)} % derating.` : `No part goes over ${Math.round(derate * 100)} % of its rating. ${res.checked} part${res.checked === 1 ? "" : "s"} checked.`));
+      const tb = h("tbody");
+      for (const s of res.rows.slice(0, 200)) tb.append(h("tr", { "data-ref": s.ref, style: s.over ? "color:var(--err,#d1242f)" : "" }, h("td", null, s.ref), h("td", null, s.quantity), h("td", { class: "n" }, spiceText(s.average ?? s.peak) + unit(s.quantity)), h("td", { class: "n" }, spiceText(s.rating) + unit(s.quantity)), h("td", { class: "n" }, `${Math.round(s.use * 100)} %`), h("td", null, s.source)));
+      b.append(h("table", { style: "width:100%;border-collapse:collapse;font-size:12px" }, h("thead", null, h("tr", null, ...["Part", "Checks", "Actual", "Rating", "Of derated", "Rating from"].map((x2) => h("th", { style: "text-align:left;border-bottom:1px solid var(--line);padding:3px 6px" }, x2)))), tb));
+      if (res.unrated.length) b.append(h("p", { style: "margin-top:8px;color:var(--ink-3)" }, `No rating for ${res.unrated.slice(0, 30).join(", ")}${res.unrated.length > 30 ? "…" : ""}: give them a Voltage, Power or Current field ("16V", "0.1W", "2A").`));
+      for (const td of Array.from(b.querySelectorAll<HTMLElement>("td"))) td.style.cssText += ";padding:3px 6px;border-bottom:1px solid var(--line)" + (td.classList.contains("n") ? ";text-align:right;font-family:var(--mono,monospace)" : "");
+    } });
+    log(`Smoke analysis: ${res.over.length} over, ${res.checked} checked.\n`);
+  } catch (e) { log("Error: " + (e instanceof Error ? e.message : String(e)) + "\n"); }
+  finally { S.running = false; setStatus(""); renderAll(); }
+}
 function tunerCommands(): string[] {
   const out: string[] = [], report: string[] = [];
   const items = (E.kdoc as unknown as { items: Map<string, unknown> }).items;

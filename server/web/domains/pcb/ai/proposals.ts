@@ -862,6 +862,33 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "modify", text: `${nameOf(it)} pad ${want.join(", ")}: zone connection ${e.connect}`, ids: [it.id] });
           break;
         }
+        case "retrace": {
+          // Route > Retrace: fit routed copper to the rules as they stand (widths from the custom rules or net class,
+          // pair gaps from diff_pair_gap), keeping each path; a change that would break a clearance is left out
+          pcbOnly(e.op); const RT = PCB().retrace; if (!RT) throw new ToolError("the retrace tool is not loaded in this editor");
+          const plan = RT.retracePlan(doc, PCB().designSettings(ed.proSettings || null), { ids: Array.isArray(e.ids) ? e.ids.map(String) : null, nets: Array.isArray(e.nets) ? e.nets.map(String) : null, widths: e.widths !== false, gaps: e.gaps !== false });
+          if (!plan.changes.length) { if (e.if_needed === true) break; throw new ToolError(plan.skipped.length ? `Nothing could be retraced: ${plan.skipped.slice(0, 6).map((r: any) => `${r.net} on ${r.layer} (${r.what}): ${r.reason}`).join("; ")}` : "Every track already matches the rules."); }
+          for (const c of plan.changes) { if (c.kind === "MODIFIED") { const it = doc.items.get(c.id); if (it) touch(it, e.op); } changes.push(c); }
+          details.push({ retrace: { changed: plan.rows, kept: plan.skipped } });
+          lines.push({ kind: "modify", text: plan.label + (plan.skipped.length ? ` (${plan.skipped.length} kept: they would break a clearance)` : ""), ids: plan.rows.map((r: any) => r.id) });
+          break;
+        }
+        case "assign_testpoints": {
+          // Tools > Testpoint Manager: one test point per net that has none (a test pad, a through-hole pad, a via
+          // opened in the mask on the probe side, then a part's own pad when allowed), keeping the probe pitch
+          pcbOnly(e.op); const T = PCB().testpoints; if (!T) throw new ToolError("the testpoint tools are not loaded in this editor");
+          const side = e.side === undefined ? undefined : String(e.side); if (side !== undefined && !["top", "bottom", "both"].includes(side)) throw new ToolError("side is top, bottom or both");
+          const opt = (v: unknown, name: string) => v === undefined ? undefined : num(v, name);
+          const rules = { side, minSize: opt(e.min_size, "min_size"), minPitch: opt(e.min_pitch, "min_pitch"), edgeClearance: opt(e.edge_clearance, "edge_clearance"), partClearance: opt(e.part_clearance, "part_clearance"), componentPads: e.component_pads === true ? true : undefined, skipSinglePad: e.single_pad_nets === true ? false : undefined };
+          for (const k of Object.keys(rules)) if ((rules as any)[k] === undefined) delete (rules as any)[k];
+          const nets = Array.isArray(e.nets) ? e.nets.map(String) : null;
+          const r = e.clear === true ? Object.assign(T.clearTestpoints(doc, { nets, vias: true }), { picked: [], left: [] }) : T.assignTestpoints(doc, rules, { nets });
+          if (!r.changes.length) { if (e.if_needed === true) break; throw new ToolError(e.clear === true ? "There is no test point to clear." : r.left.length ? `No test point could be assigned: ${r.left.slice(0, 8).map((l: any) => `${l.net} (${l.reason})`).join("; ")}` : "Every net already has a test point."); }
+          for (const c of r.changes) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); }
+          details.push({ assign_testpoints: { assigned: r.picked.map((p: any) => ({ net: p.net, kind: p.point.kind, ref: p.point.ref || undefined, pad: p.point.pad || undefined, x: p.point.x, y: p.point.y })), without: r.left } });
+          lines.push({ kind: "modify", text: r.label + (r.left.length ? ` (${r.left.length} net${r.left.length === 1 ? "" : "s"} left without one)` : ""), ids: r.changes.map((c: any) => c.id) });
+          break;
+        }
         case "set_backdrill": {
           // Via Properties, Backdrill: drill the barrel out from an outer layer down through `end`, so a fast signal's via
           // leaves no stub past the last layer it is joined on (the secondary drill is the top one, the tertiary the

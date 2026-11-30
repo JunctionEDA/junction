@@ -59,7 +59,7 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "optimizeSwaps", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "optimizeSwaps", "retraceSelected", "testpointManager", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
@@ -116,11 +116,11 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
         "addConstraintCoincident", "addConstraintPointOnLine", "addConstraintMidpoint", "addConstraintSymmetric", "addConstraintFixedPosition", "-", "removeConstraints"]],
       "-", "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "-", "drillOrigin", "drillResetOrigin", "gridSetOrigin", "gridResetOrigin", "-", "placeSubGrid", "-",
       ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]]],
-    ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "routerSettingsDialog"]],
+    ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "-", "routerSettingsDialog"]],
     ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager"]],
     ["&Tools", ["updatePcbFromSchematic", "showEeschema", "showProjectManager", "showCalculatorTools", "-", "drcRuleEditor", "showDrillGroups", "-", "showFootprintEditor", "updateFootprints", "migrate3DModels", "editFootprintFields",
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
-      "-", "zonesManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
+      "-", "zonesManager", "module:testpointManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
       ["Multi-Channel", ["generatePlacementRuleAreas", "expandToMatchingTopology", "expandToLargestTopology", "repeatLayout", "updateLinkedLayouts", "unlinkLayout"]],
       // the web's own autorouter and placer are external tools, listed like the API plugins' actions above KiCad's two entries
       "-", ["External Plugins", ["module:autoroute", "module:autoplace", "-", "pluginsReload", "pluginsShowFolder"]]]],

@@ -2335,19 +2335,19 @@
     };
   }
   function icPointInPolygon(pt3, polygon) {
-    const len3 = polygon.length;
+    const len4 = polygon.length;
     let start = 0;
-    if (len3 < 3)
+    if (len4 < 3)
       return PointInPolygonResult.IsOutside;
-    while (start < len3 && polygon[start].y === pt3.y)
+    while (start < len4 && polygon[start].y === pt3.y)
       start++;
-    if (start === len3)
+    if (start === len4)
       return PointInPolygonResult.IsOutside;
     let isAbove = polygon[start].y < pt3.y;
     const startingAbove = isAbove;
     let val2 = 0;
     let i = start + 1;
-    let end = len3;
+    let end = len4;
     while (true) {
       if (i === end) {
         if (end === 0 || start === 0)
@@ -2365,7 +2365,7 @@
       if (i === end)
         continue;
       const curr = polygon[i];
-      const prev = i > 0 ? polygon[i - 1] : polygon[len3 - 1];
+      const prev = i > 0 ? polygon[i - 1] : polygon[len4 - 1];
       if (curr.y === pt3.y) {
         if (curr.x === pt3.x || curr.y === prev.y && pt3.x < prev.x !== pt3.x < curr.x) {
           return PointInPolygonResult.IsOn;
@@ -2391,9 +2391,9 @@
     if (isAbove === startingAbove) {
       return val2 === 0 ? PointInPolygonResult.IsOutside : PointInPolygonResult.IsInside;
     }
-    if (i === len3)
+    if (i === len4)
       i = 0;
-    const cps = i === 0 ? crossProductSign(polygon[len3 - 1], polygon[0], pt3) : crossProductSign(polygon[i - 1], polygon[i], pt3);
+    const cps = i === 0 ? crossProductSign(polygon[len4 - 1], polygon[0], pt3) : crossProductSign(polygon[i - 1], polygon[i], pt3);
     if (cps === 0)
       return PointInPolygonResult.IsOn;
     if (cps < 0 === isAbove)
@@ -2842,7 +2842,7 @@
       minimaList.push(lm);
     },
     addPathsToVertexList(paths2, polytype, isOpen, minimaList, vertexList) {
-      for (let i = 0, len3 = paths2.length; i < len3; i++) {
+      for (let i = 0, len4 = paths2.length; i < len4; i++) {
         const path = paths2[i];
         let v0 = null;
         let prevV = null;
@@ -3243,7 +3243,7 @@
     }
     upgradeScanlineStructureFromArray() {
       const arr = this.scanlineArr;
-      for (let i = 0, len3 = arr.length; i < len3; i++) {
+      for (let i = 0, len4 = arr.length; i < len4; i++) {
         const y = arr[i];
         this.scanlineHeap.push(y);
       }
@@ -3253,7 +3253,7 @@
     insertScanline(y) {
       if (this.useScanlineArray) {
         const arr = this.scanlineArr;
-        for (let i = 0, len3 = arr.length; i < len3; i++) {
+        for (let i = 0, len4 = arr.length; i < len4; i++) {
           if (arr[i] === y)
             return;
         }
@@ -3275,12 +3275,12 @@
       const locMinY = this.nextLocMinY;
       if (this.useScanlineArray) {
         const arr = this.scanlineArr;
-        const len3 = arr.length;
-        if (len3 === 0)
+        const len4 = arr.length;
+        if (len4 === 0)
           return hasLocMin ? locMinY : null;
         let bestIdx = 0;
         let bestY = arr[0];
-        for (let i = 1; i < len3; i++) {
+        for (let i = 1; i < len4; i++) {
           const v = arr[i];
           if (v > bestY) {
             bestY = v;
@@ -3289,7 +3289,7 @@
         }
         if (hasLocMin && locMinY > bestY)
           return locMinY;
-        arr[bestIdx] = arr[len3 - 1];
+        arr[bestIdx] = arr[len4 - 1];
         arr.pop();
         return bestY;
       }
@@ -3684,7 +3684,7 @@
     convertHorzSegsToJoins() {
       const list = this.horzSegList;
       let k = 0;
-      for (let i = 0, len3 = list.length; i < len3; i++) {
+      for (let i = 0, len4 = list.length; i < len4; i++) {
         const hs = list[i];
         if (this.updateHorzSegment(hs))
           list[k++] = hs;
@@ -4588,17 +4588,17 @@
         return false;
       const maxCoord = InternalClipper.maxCoordForSafeCrossSq;
       if (Math.abs(a) < maxCoord && Math.abs(b) < maxCoord && Math.abs(c) < maxCoord && Math.abs(d) < maxCoord) {
-        const cross5 = a * d - c * b;
-        return cross5 * cross5 / (c * c + d * d) > 0.25;
+        const cross6 = a * d - c * b;
+        return cross6 * cross6 / (c * c + d * d) > 0.25;
       }
       if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && Number.isSafeInteger(c) && Number.isSafeInteger(d)) {
-        const cross5 = BigInt(a) * BigInt(d) - BigInt(c) * BigInt(b);
-        const crossSq = cross5 * cross5;
+        const cross6 = BigInt(a) * BigInt(d) - BigInt(c) * BigInt(b);
+        const crossSq = cross6 * cross6;
         const denom = BigInt(c) * BigInt(c) + BigInt(d) * BigInt(d);
         return B42 * crossSq > denom;
       }
-      const cross4 = a * d - c * b;
-      return cross4 * cross4 / (c * c + d * d) > 0.25;
+      const cross5 = a * d - c * b;
+      return cross5 * cross5 / (c * c + d * d) > 0.25;
     }
     intersectEdges(ae1, ae2, pt3) {
       let resultOp;
@@ -5247,11 +5247,11 @@
       do {
         const p = op2.pt;
         const q2 = op2.next.pt;
-        const cross4 = (q2.x - p.x) * (y - p.y) - (x - p.x) * (q2.y - p.y);
+        const cross5 = (q2.x - p.x) * (y - p.y) - (x - p.x) * (q2.y - p.y);
         if (p.y <= y) {
-          if (q2.y > y && cross4 > 0)
+          if (q2.y > y && cross5 > 0)
             winding++;
-        } else if (q2.y <= y && cross4 < 0) {
+        } else if (q2.y <= y && cross5 < 0) {
           winding--;
         }
         op2 = op2.next;
@@ -6567,7 +6567,7 @@
     const rel = Math.max(1e-6, maxErr) / r;
     const inc = Math.min(Math.PI / 4, Math.acos(Math.max(-1, 1 - rel)) * 2);
     const n2 = Math.max(2, Math.ceil(Math.PI / inc)), d = Math.PI / n2, R2 = r / Math.cos(d / 2);
-    const len3 = Math.hypot(x2 - x1, y2 - y1), a = len3 < 1e-9 ? 0 : Math.atan2(y2 - y1, x2 - x1);
+    const len4 = Math.hypot(x2 - x1, y2 - y1), a = len4 < 1e-9 ? 0 : Math.atan2(y2 - y1, x2 - x1);
     const cap = (cx, cy, a0, out) => {
       out.push([cx + r * Math.cos(a0), cy + r * Math.sin(a0)]);
       for (let i = 0; i < n2; i++) {
@@ -6880,17 +6880,17 @@
       d.tag |= d.source[d.sourceIndex++] << d.bitcount;
       d.bitcount += 8;
     }
-    var sum = 0, cur = 0, len3 = 0;
+    var sum = 0, cur = 0, len4 = 0;
     var tag = d.tag;
     do {
       cur = 2 * cur + (tag & 1);
       tag >>>= 1;
-      ++len3;
-      sum += t.table[len3];
-      cur -= t.table[len3];
+      ++len4;
+      sum += t.table[len4];
+      cur -= t.table[len4];
     } while (cur >= 0);
     d.tag = tag;
-    d.bitcount -= len3;
+    d.bitcount -= len4;
     return t.trans[sum + cur];
   }
   function tinf_decode_trees(d, lt, dt) {
@@ -12405,8 +12405,8 @@
     if (offset < 0) {
       offset = pool.length;
       var i = 0;
-      var len3 = s.length;
-      for (; i < len3; ++i) {
+      var len4 = s.length;
+      for (; i < len4; ++i) {
         pool.push(s[i]);
       }
     }
@@ -14085,26 +14085,26 @@
     }
     return void 0;
   };
-  Substitution.prototype.add = function(feature, sub8, script, language) {
+  Substitution.prototype.add = function(feature, sub9, script, language) {
     if (/ss\d\d/.test(feature)) {
-      return this.addSingle(feature, sub8, script, language);
+      return this.addSingle(feature, sub9, script, language);
     }
     switch (feature) {
       case "aalt":
       case "salt":
-        if (typeof sub8.by === "number") {
-          return this.addSingle(feature, sub8, script, language);
+        if (typeof sub9.by === "number") {
+          return this.addSingle(feature, sub9, script, language);
         }
-        return this.addAlternate(feature, sub8, script, language);
+        return this.addAlternate(feature, sub9, script, language);
       case "dlig":
       case "liga":
       case "rlig":
-        return this.addLigature(feature, sub8, script, language);
+        return this.addLigature(feature, sub9, script, language);
       case "ccmp":
-        if (sub8.by instanceof Array) {
-          return this.addMultiple(feature, sub8, script, language);
+        if (sub9.by instanceof Array) {
+          return this.addMultiple(feature, sub9, script, language);
         }
-        return this.addLigature(feature, sub8, script, language);
+        return this.addLigature(feature, sub9, script, language);
     }
     return void 0;
   };
@@ -19091,9 +19091,9 @@
     const ddx = 2 * c[1][0] - c[0][0] - c[2][0], ddy = 2 * c[1][1] - c[0][1] - c[2][1];
     const u0 = (c[1][0] - c[0][0]) * ddx + (c[1][1] - c[0][1]) * ddy;
     const u2 = (c[2][0] - c[1][0]) * ddx + (c[2][1] - c[1][1]) * ddy;
-    const cross4 = (c[2][0] - c[0][0]) * ddy - (c[2][1] - c[0][1]) * ddx;
-    const x0 = u0 / cross4, x2 = u2 / cross4;
-    const scale = Math.abs(cross4) / (Math.hypot(ddx, ddy) * Math.abs(x2 - x0));
+    const cross5 = (c[2][0] - c[0][0]) * ddy - (c[2][1] - c[0][1]) * ddx;
+    const x0 = u0 / cross5, x2 = u2 / cross5;
+    const scale = Math.abs(cross5) / (Math.hypot(ddx, ddy) * Math.abs(x2 - x0));
     const a0 = approxInt(x0), a2 = approxInt(x2);
     const n2 = Math.ceil(0.5 * Math.abs(a2 - a0) * Math.sqrt(scale / maxError));
     const v0 = approxInvInt(a0), v2 = approxInvInt(a2);
@@ -19428,15 +19428,15 @@
   function runs(line4) {
     const out = [];
     let overCount = 0;
-    const walk2 = (s, sup, sub8, overs, node) => {
+    const walk2 = (s, sup, sub9, overs, node) => {
       let plain = "";
       const flush = () => {
         if (plain) {
-          out.push({ text: plain, sup, sub: sub8, overs });
+          out.push({ text: plain, sup, sub: sub9, overs });
           plain = "";
         }
       };
-      if (node && !s) out.push({ text: "", sup, sub: sub8, overs });
+      if (node && !s) out.push({ text: "", sup, sub: sub9, overs });
       for (let i = 0; i < s.length; i++) {
         const c = s[i];
         if ((c === "^" || c === "_" || c === "~") && s[i + 1] === "{") {
@@ -19447,7 +19447,7 @@
           }
           if (!depth) {
             flush();
-            walk2(s.slice(i + 2, j - 1), sup || c === "^", sub8 || c === "_", c === "~" ? overs.concat(overCount++) : overs, true);
+            walk2(s.slice(i + 2, j - 1), sup || c === "^", sub9 || c === "_", c === "~" ? overs.concat(overCount++) : overs, true);
             i = j - 1;
             continue;
           }
@@ -19865,16 +19865,16 @@
     for (let i = 0; i + 1 < pts.length; i++) {
       let [x, y] = pts[i];
       const [ex, ey] = pts[i + 1];
-      let len3 = Math.hypot(ex - x, ey - y);
-      if (len3 < 1e-9) continue;
-      const ux = (ex - x) / len3, uy = (ey - y) / len3;
-      while (len3 > 1e-9) {
-        const step = Math.min(left, len3);
+      let len4 = Math.hypot(ex - x, ey - y);
+      if (len4 < 1e-9) continue;
+      const ux = (ex - x) / len4, uy = (ey - y) / len4;
+      while (len4 > 1e-9) {
+        const step = Math.min(left, len4);
         const nx = x + ux * step, ny = y + uy * step;
         if (on) out.push({ k: "seg", x1: x, y1: y, x2: nx, y2: ny, w });
         x = nx;
         y = ny;
-        len3 -= step;
+        len4 -= step;
         left -= step;
         if (left <= 1e-9) {
           pi = (pi + 1) % pattern.length;
@@ -20659,12 +20659,12 @@
         const [c, e] = segs2[j];
         const d = segSegDist(a, b, c, e);
         if (!(Math.round(d * 1e6) < Math.round(clr * 1e6))) continue;
-        const near5 = (p2) => {
+        const near6 = (p2) => {
           const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
           const t = l2 ? Math.max(0, Math.min(1, ((p2[0] - a[0]) * dx + (p2[1] - a[1]) * dy) / l2)) : 0;
           return [a[0] + t * dx, a[1] + t * dy];
         };
-        const pc2 = near5(c), pe = near5(e);
+        const pc2 = near6(c), pe = near6(e);
         const p = Math.hypot(pc2[0] - c[0], pc2[1] - c[1]) <= Math.hypot(pe[0] - e[0], pe[1] - e[1]) ? pc2 : pe;
         return { gap: d, p };
       }
@@ -23258,16 +23258,16 @@
   }
   var inside = (p, c) => shapeGap({ t: "circle", x: p[0], y: p[1], r: 0 }, c.shape) <= 1e-9;
   function insideRun(a, b, c) {
-    const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (!len3) return 0;
-    if (inside(b, c)) return len3;
+    const len4 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!len4) return 0;
+    if (inside(b, c)) return len4;
     let lo = 0, hi = 1;
     for (let i = 0; i < 40; i++) {
       const m = (lo + hi) / 2;
       if (inside([a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m], c)) lo = m;
       else hi = m;
     }
-    return lo * len3;
+    return lo * len4;
   }
   var samePt2 = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
   function netLengths(doc, header3, opts = {}, nl) {
@@ -23291,22 +23291,22 @@
       }
       for (const t of net.tracks) {
         const l = [...t.layers][0], [a, b] = t.anchors;
-        let len3 = t.length;
+        let len4 = t.length;
         if (t.kind === "segment") {
           for (const [p, q2] of [[a, b], [b, a]]) {
             if ((ends.get(key(p, l)) || 0) > 1) continue;
             const via = net.vias.find((v) => v.layers.has(l) && inside(p, v));
             if (via) {
-              len3 -= insideRun(p, q2, via);
+              len4 -= insideRun(p, q2, via);
               continue;
             }
             const pad2 = net.pads.find((c) => c.kind === "pad" && c.layers.has(l) && samePt2([c.pad.x, c.pad.y], p) && inside(p, c));
-            if (pad2) len3 -= insideRun(p, q2, pad2);
+            if (pad2) len4 -= insideRun(p, q2, pad2);
           }
         }
-        len3 = Math.max(0, len3);
-        track += len3;
-        layerLengths[l] = (layerLengths[l] || 0) + len3;
+        len4 = Math.max(0, len4);
+        track += len4;
+        layerLengths[l] = (layerLengths[l] || 0) + len4;
       }
       for (const v of net.vias) {
         if (!useHeight) continue;
@@ -23774,7 +23774,7 @@
       edges.push({ a, b, area: f5 });
     }
     const tc = s.transitionClearance;
-    const near5 = (p, r) => {
+    const near6 = (p, r) => {
       let best = null;
       for (const e of edges) {
         const d = segDist(p, e.a, e.b) - r;
@@ -23787,11 +23787,11 @@
         if (it.kind === "via") {
           const at = K.atOf(it.node), sz = K.kid(it.node, "size");
           const r = sz ? K.num(sz[1]) / 2 : 0.3;
-          const h = near5([at[0], at[1]], r);
+          const h = near6([at[0], at[1]], r);
           if (h) push("flex_transition_clearance", [at[0], at[1]], `Via ${fmtMm(Math.max(0, h.d))} mm from the edge of ${h.area.name} (keep ${fmtMm(tc)} mm: the transition flexes)`, [it.id, h.area.id]);
         } else if (it.kind === "footprint") for (const p of padsOf(it)) {
           if (p.type !== "thru_hole" && p.type !== "np_thru_hole") continue;
-          const h = near5([p.x, p.y], Math.max(p.w, p.h) / 2);
+          const h = near6([p.x, p.y], Math.max(p.w, p.h) / 2);
           if (h) push("flex_transition_clearance", [p.x, p.y], `Hole of ${it.ref || "?"} pad ${p.number} ${fmtMm(Math.max(0, h.d))} mm from the edge of ${h.area.name} (keep ${fmtMm(tc)} mm)`, [it.id, h.area.id]);
         }
       }
@@ -25030,9 +25030,9 @@
   var toIU2 = (x, y) => !isFinite(x) || !isFinite(y) || Math.abs(x) > IU_LIMIT || Math.abs(y) > IU_LIMIT ? null : [kiRound(x), kiRound(y)];
   var NO_ARC = Object.freeze({ valid: false });
   function arcOnChord(s, e, side, centerT, radius) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len3 = Math.hypot(cx, cy);
-    if (len3 <= 0 || !isFinite(radius) || radius <= 0) return NO_ARC;
-    const n2 = [-cy / len3, cx / len3], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5], half2 = len3 * 0.5, off = Math.abs(centerT);
+    const cx = e[0] - s[0], cy = e[1] - s[1], len4 = Math.hypot(cx, cy);
+    if (len4 <= 0 || !isFinite(radius) || radius <= 0) return NO_ARC;
+    const n2 = [-cy / len4, cx / len4], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5], half2 = len4 * 0.5, off = Math.abs(centerT);
     const height = side * centerT <= 0 ? half2 * half2 / (radius + off) : radius + off;
     const mid = toIU2(m[0] + n2[0] * (side * height), m[1] + n2[1] * (side * height));
     if (!mid) return NO_ARC;
@@ -25040,9 +25040,9 @@
     return { valid: true, start: s.slice(), end: e.slice(), mid, center: [m[0] + n2[0] * centerT, m[1] + n2[1] * centerT], radius };
   }
   function projectToChordBisector(s, e, cur) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len3 = Math.hypot(cx, cy);
-    if (len3 <= 0) return cur.slice();
-    const n2 = [-cy / len3, cx / len3], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
+    const cx = e[0] - s[0], cy = e[1] - s[1], len4 = Math.hypot(cx, cy);
+    if (len4 <= 0) return cur.slice();
+    const n2 = [-cy / len4, cx / len4], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
     const t = (cur[0] - m[0]) * n2[0] + (cur[1] - m[1]) * n2[1];
     return toIU2(m[0] + n2[0] * t, m[1] + n2[1] * t) || cur.slice();
   }
@@ -25051,8 +25051,8 @@
     if (d === 0) return NO_ARC;
     const bb = b[0] * b[0] + b[1] * b[1], cc = c[0] * c[0] + c[1] * c[1];
     const rel = [(c[1] * bb - b[1] * cc) / (2 * d), (b[0] * cc - c[0] * bb) / (2 * d)];
-    const len3 = Math.hypot(b[0], b[1]);
-    const centerT = (-rel[0] * b[1] + rel[1] * b[0]) / len3;
+    const len4 = Math.hypot(b[0], b[1]);
+    const centerT = (-rel[0] * b[1] + rel[1] * b[0]) / len4;
     return arcOnChord(s, e, d > 0 ? 1 : -1, centerT, Math.hypot(rel[0], rel[1]));
   }
   function arcFromStartEndMidDrag(s, e, cur) {
@@ -25061,21 +25061,21 @@
     return sol.valid ? Object.assign({}, sol, { mid: p }) : sol;
   }
   function arcFromStartEndCenterDrag(s, e, cur, major) {
-    const cx = e[0] - s[0], cy = e[1] - s[1], len3 = Math.hypot(cx, cy);
-    if (len3 <= 0) return NO_ARC;
-    const n2 = [-cy / len3, cx / len3], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
+    const cx = e[0] - s[0], cy = e[1] - s[1], len4 = Math.hypot(cx, cy);
+    if (len4 <= 0) return NO_ARC;
+    const n2 = [-cy / len4, cx / len4], m = [(s[0] + e[0]) * 0.5, (s[1] + e[1]) * 0.5];
     const centerT = (cur[0] - m[0]) * n2[0] + (cur[1] - m[1]) * n2[1];
     let side = centerT < 0 ? -1 : 1;
     if (!major) side = -side;
-    return arcOnChord(s, e, side, centerT, Math.hypot(len3 * 0.5, centerT));
+    return arcOnChord(s, e, side, centerT, Math.hypot(len4 * 0.5, centerT));
   }
   function arcFromStartTangentEnd(s, tan, e) {
     const tl = Math.hypot(tan[0], tan[1]);
     if (!(tl > 0) || !isFinite(tl)) return NO_ARC;
-    const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross4 = crossZExact(d[0], d[1], t[0], t[1]);
-    if (dd <= 0 || cross4 === 0) return NO_ARC;
-    const k = -dd / (2 * cross4), n2 = [-t[1], t[0]], len3 = Math.sqrt(dd), cn = [-d[1] / len3, d[0] / len3];
-    return arcOnChord(s, e, cross4 > 0 ? 1 : -1, k * (n2[0] * cn[0] + n2[1] * cn[1]), Math.abs(k));
+    const t = [tan[0] / tl, tan[1] / tl], d = [e[0] - s[0], e[1] - s[1]], dd = d[0] * d[0] + d[1] * d[1], cross5 = crossZExact(d[0], d[1], t[0], t[1]);
+    if (dd <= 0 || cross5 === 0) return NO_ARC;
+    const k = -dd / (2 * cross5), n2 = [-t[1], t[0]], len4 = Math.sqrt(dd), cn = [-d[1] / len4, d[0] / len4];
+    return arcOnChord(s, e, cross5 > 0 ? 1 : -1, k * (n2[0] * cn[0] + n2[1] * cn[1]), Math.abs(k));
   }
   var degOf = (v) => {
     const [x, y] = v;
@@ -25223,13 +25223,13 @@
       this.cw = true;
     }
     setDirection(p) {
-      const v = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]], len3 = Math.hypot(v[0], v[1]);
-      if (len3 === 0) return false;
+      const v = [p[0] - this.pts[0][0], p[1] - this.pts[0][1]], len4 = Math.hypot(v[0], v[1]);
+      if (len4 === 0) return false;
       this.dir = v;
       if (this.snap) {
         const d = Math.SQRT1_2, units2 = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]];
         const oct = (kiRound(degOf(v) / 45) % 8 + 8) % 8;
-        this.dir = [units2[oct][0] * len3, units2[oct][1] * len3];
+        this.dir = [units2[oct][0] * len4, units2[oct][1] * len4];
       }
       return true;
     }
@@ -25334,9 +25334,9 @@
     shape() {
       if (this.usesExact()) return this.sol.valid ? { start: this.sol.start, mid: this.sol.mid, end: this.sol.end, center: this.sol.center } : null;
       if (this.step < 2 || !this.radius) return null;
-      const sub8 = this.subtended();
-      if (!sub8) return null;
-      const [s, e] = sub8 < 0 ? [this.startRadiusEnd(), this.endRadiusEnd()] : [this.endRadiusEnd(), this.startRadiusEnd()];
+      const sub9 = this.subtended();
+      if (!sub9) return null;
+      const [s, e] = sub9 < 0 ? [this.startRadiusEnd(), this.endRadiusEnd()] : [this.endRadiusEnd(), this.startRadiusEnd()];
       const c = this.origin, a0 = Math.atan2(s[1] - c[1], s[0] - c[0]);
       let sweep = Math.atan2(e[1] - c[1], e[0] - c[0]) - a0;
       while (sweep <= 0) sweep += 2 * Math.PI;
@@ -25379,23 +25379,23 @@
         const bx = BigInt(p[0] - b[0]), by = BigInt(p[1] - b[1]);
         sq2 = bx * bx + by * by;
       } else {
-        const cross4 = Number(abx * apy - aby * apx), g = cross4 * cross4 / Number(f5);
+        const cross5 = Number(abx * apy - aby * apx), g = cross5 * cross5 / Number(f5);
         sq2 = !(g >= 0) || g > 9223372036854776e3 ? 0n : BigInt(kiRound(g));
       }
     }
     return Number(isqrtBig(sq2));
   }
-  function resizeI(v, len3) {
+  function resizeI(v, len4) {
     const [x, y] = v;
     if (x === 0 && y === 0) return [0, 0];
     let nx, ny;
-    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len3) * Math.SQRT1_2;
+    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len4) * Math.SQRT1_2;
     else {
-      const xs = BigInt(x) * BigInt(x), ys = BigInt(y) * BigInt(y), ls = xs + ys, ns = BigInt(len3) * BigInt(len3);
+      const xs = BigInt(x) * BigInt(x), ys = BigInt(y) * BigInt(y), ls = xs + ys, ns = BigInt(len4) * BigInt(len4);
       nx = Math.sqrt(Number(rescaleBig(ns, xs, ls)));
       ny = Math.sqrt(Number(rescaleBig(ns, ys, ls)));
     }
-    const sg = len3 < 0 ? -1 : len3 > 0 ? 1 : 0;
+    const sg = len4 < 0 ? -1 : len4 > 0 ? 1 : 0;
     return [(x < 0 ? -kiRound(nx) : kiRound(nx)) * sg, (y < 0 ? -kiRound(ny) : kiRound(ny)) * sg];
   }
   var vsubA = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -25421,8 +25421,8 @@
     if (turn > 0 === atStart) t = [-t[0], -t[1]];
     return unitOf(t);
   }
-  function arcTangentSeedNear(sh, near5) {
-    const end = nearestEnd(sh.start, sh.end, near5);
+  function arcTangentSeedNear(sh, near6) {
+    const end = nearestEnd(sh.start, sh.end, near6);
     const d = tangentAtEndpoint(sh, end);
     return d ? { start: end.slice(), dir: d, axis: false } : null;
   }
@@ -25523,7 +25523,7 @@
     return Math.max(rnd(Math.abs(arcDeg) / inc), 2);
   }
   var rot2 = (p, deg3) => rotatePointI(p, deg3);
-  var resize = (v, len3) => resizeI(v, Math.trunc(len3));
+  var resize = (v, len4) => resizeI(v, Math.trunc(len4));
   var perp2 = (v) => [-v[1], v[0]];
   function reflect(a, b, p) {
     const dx = BigInt(b[0] - a[0]), dy = BigInt(b[1] - a[1]), l2 = dx * dx + dy * dy;
@@ -25581,19 +25581,19 @@
       startp = end;
     }
     const ang = degOf(endp);
-    const len3 = roundedHypot(endp[0], endp[1]);
+    const len4 = roundedHypot(endp[0], endp[1]);
     const poly = [];
-    app(poly, [len3, radius]);
+    app(poly, [len4, radius]);
     for (let a = delta / 2; a < 180; a += delta) {
       const p = rot2([0, radius], a);
-      app(poly, [p[0] + len3, p[1]]);
+      app(poly, [p[0] + len4, p[1]]);
     }
-    app(poly, [len3, -radius]);
+    app(poly, [len4, -radius]);
     app(poly, [0, -radius]);
     for (let a = delta / 2; a < 180; a += delta) app(poly, rot2([0, -radius], a));
     app(poly, [0, radius]);
     const halfwidth = Math.trunc(width / 2);
-    const bbox2 = [[-radius - 2, halfwidth], [-radius - 2, -halfwidth], [radius + len3 + 2, -halfwidth], [radius + len3 + 2, halfwidth]];
+    const bbox2 = [[-radius - 2, halfwidth], [-radius - 2, -halfwidth], [radius + len4 + 2, -halfwidth], [radius + len4 + 2, halfwidth]];
     const clamped = intersectOutline(poly, bbox2);
     return clamped.map((p) => {
       const q2 = rot2(p, -ang);
@@ -26428,7 +26428,7 @@ ${key}`);
     const x = Number(e);
     return `${m}e${x < 0 ? "-" : "+"}${String(Math.abs(x)).padStart(2, "0")}`;
   }
-  function messageText(mm7, units2, scale, label = true) {
+  function messageText(mm7, units2, scale, label2 = true) {
     const u = UNITS[units2] ? units2 : "mm", short = scale === "sch", iu8 = short ? 1e4 : 1e6;
     const v = UNITS[u].f(Math.round(mm7 * iu8) / iu8);
     const digits = u === "mm" ? short ? 3 : 4 : u === "mil" ? short ? 0 : 2 : short ? 3 : 4;
@@ -26438,21 +26438,21 @@ ${key}`);
       const n2 = text3.length;
       if (n2 > 4 && text3[n2 - 4] === "." && text3[n2 - 1] === "0") text3 = text3.slice(0, -1);
     }
-    return label ? text3 + UNIT_TEXT[u] : text3;
+    return label2 ? text3 + UNIT_TEXT[u] : text3;
   }
   function removeTrailingZeros(text3) {
-    let len3 = text3.length, removeLast = 0;
-    while (--len3 > 0 && text3[len3] === "0") removeLast++;
-    if (len3 >= 0 && (text3[len3] === "." || text3[len3] === ",")) removeLast++;
+    let len4 = text3.length, removeLast = 0;
+    while (--len4 > 0 && text3[len4] === "0") removeLast++;
+    if (len4 >= 0 && (text3[len4] === "." || text3[len4] === ",")) removeLast++;
     return text3.slice(0, text3.length - removeLast);
   }
-  function stringFromValue(mm7, units2, scale, label = true) {
+  function stringFromValue(mm7, units2, scale, label2 = true) {
     const u = UNITS[units2] ? units2 : "mm", iu8 = scale === "sch" ? 1e4 : 1e6;
     const v = UNITS[u].f(Math.round(mm7 * iu8) / iu8);
     const digits = u === "mil" ? scale === "sch" ? 3 : 5 : u === "in" ? scale === "sch" ? 6 : 8 : 10;
     let text3 = removeTrailingZeros(v.toFixed(digits));
     if (v !== 0 && (text3 === "0" || text3 === "-0")) text3 = removeTrailingZeros(v.toFixed(10));
-    return label ? text3 + UNIT_TEXT[u] : text3;
+    return label2 ? text3 + UNIT_TEXT[u] : text3;
   }
 
   // web/domains/pcb/canvas/board-setup.ts
@@ -26587,7 +26587,7 @@ ${key}`);
   function chainLoops(paths2, tol = 0.01) {
     const loops = [], open = [];
     const used = new Array(paths2.length).fill(false);
-    const near5 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
+    const near6 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
     const cell = Math.max(tol * 4, 0.05);
     const key = (p, dx = 0, dy = 0) => Math.floor(p[0] / cell) + dx + ":" + (Math.floor(p[1] / cell) + dy);
     const grid = /* @__PURE__ */ new Map();
@@ -26626,7 +26626,7 @@ ${key}`);
       let chain = paths2[s].slice();
       let closed = false;
       for (; ; ) {
-        if (chain.length > 2 && near5(chain[0], chain[chain.length - 1])) {
+        if (chain.length > 2 && near6(chain[0], chain[chain.length - 1])) {
           closed = true;
           break;
         }
@@ -27100,8 +27100,8 @@ ${key}`);
         }
       } else {
         const cu = layerCopper.get(t.layer) || [];
-        const len3 = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
-        const nx = -(t.y2 - t.y1) / len3, ny = (t.x2 - t.x1) / len3;
+        const len4 = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
+        const nx = -(t.y2 - t.y1) / len4, ny = (t.x2 - t.x1) / len4;
         let gap = Infinity;
         for (const f5 of [0.2, 0.4, 0.6, 0.8]) {
           const mx = t.x1 + (t.x2 - t.x1) * f5, my = t.y1 + (t.y2 - t.y1) * f5;
@@ -27153,11 +27153,11 @@ ${key}`);
         };
         let at = null;
         for (const q2 of chainTracks.filter((q3) => !q3.arc && q3.layer === layer)) {
-          const near5 = Math.hypot(q2.x1 - pad2.x, q2.y1 - pad2.y) <= Math.hypot(q2.x2 - pad2.x, q2.y2 - pad2.y);
-          const [sx, sy, ex, ey] = near5 ? [q2.x1, q2.y1, q2.x2, q2.y2] : [q2.x2, q2.y2, q2.x1, q2.y1];
-          const len3 = Math.hypot(ex - sx, ey - sy);
-          for (let k = 0; k <= len3; k += 0.05) {
-            const x = sx + (ex - sx) * k / len3, y = sy + (ey - sy) * k / len3, i = lower2(x, y), d = Math.hypot(x - pad2.x, y - pad2.y);
+          const near6 = Math.hypot(q2.x1 - pad2.x, q2.y1 - pad2.y) <= Math.hypot(q2.x2 - pad2.x, q2.y2 - pad2.y);
+          const [sx, sy, ex, ey] = near6 ? [q2.x1, q2.y1, q2.x2, q2.y2] : [q2.x2, q2.y2, q2.x1, q2.y1];
+          const len4 = Math.hypot(ex - sx, ey - sy);
+          for (let k = 0; k <= len4; k += 0.05) {
+            const x = sx + (ex - sx) * k / len4, y = sy + (ey - sy) * k / len4, i = lower2(x, y), d = Math.hypot(x - pad2.x, y - pad2.y);
             if (i >= 0) {
               if (!at || d < at.d) at = { x, y, t: q2, i, d };
               break;
@@ -27212,12 +27212,12 @@ ${key}`);
       let gap = Infinity;
       for (const ring2 of padPolys(pad2, layer, m)) for (let i = 0; i < ring2.length; i++) {
         const [x1, y1] = ring2[i], [x2, y2] = ring2[(i + 1) % ring2.length];
-        const len3 = Math.hypot(x2 - x1, y2 - y1);
-        if (len3 < 1e-6) continue;
+        const len4 = Math.hypot(x2 - x1, y2 - y1);
+        if (len4 < 1e-6) continue;
         const cx = (pb[0] + pb[2]) / 2, cy = (pb[1] + pb[3]) / 2;
-        for (let k = 0.5; k * 0.05 < len3; k++) {
-          const x = x1 + (x2 - x1) * k * 0.05 / len3, y = y1 + (y2 - y1) * k * 0.05 / len3;
-          let nx = -(y2 - y1) / len3, ny = (x2 - x1) / len3;
+        for (let k = 0.5; k * 0.05 < len4; k++) {
+          const x = x1 + (x2 - x1) * k * 0.05 / len4, y = y1 + (y2 - y1) * k * 0.05 / len4;
+          let nx = -(y2 - y1) / len4, ny = (x2 - x1) / len4;
           if (nx * (x - cx) + ny * (y - cy) < 0) {
             nx = -nx;
             ny = -ny;
@@ -27245,12 +27245,12 @@ ${key}`);
       let gap = Infinity;
       for (const ring2 of rings) for (let i = 0; i < ring2.length; i++) {
         const [x1, y1] = ring2[i], [x2, y2] = ring2[(i + 1) % ring2.length];
-        const len3 = Math.hypot(x2 - x1, y2 - y1);
-        if (len3 < 1e-6) continue;
-        for (let k = 0.5; k * 0.1 < len3; k++) {
-          const x = x1 + (x2 - x1) * k * 0.1 / len3, y = y1 + (y2 - y1) * k * 0.1 / len3;
+        const len4 = Math.hypot(x2 - x1, y2 - y1);
+        if (len4 < 1e-6) continue;
+        for (let k = 0.5; k * 0.1 < len4; k++) {
+          const x = x1 + (x2 - x1) * k * 0.1 / len4, y = y1 + (y2 - y1) * k * 0.1 / len4;
           for (const sg of [-1, 1]) {
-            const nx = -sg * (y2 - y1) / len3, ny = sg * (x2 - x1) / len3;
+            const nx = -sg * (y2 - y1) / len4, ny = sg * (x2 - x1) / len4;
             if (insideSet(cu, x + nx * 0.015, y + ny * 0.015)) continue;
             let d = 0.02;
             while (d < 0.6 && !insideSet(cu, x + nx * d, y + ny * d)) d += 0.01;
@@ -27306,7 +27306,7 @@ ${key}`);
       const els = [];
       const port2 = ports[1];
       const stopAt = port2 ? [(port2.start[0] + port2.stop[0]) / 2, (port2.start[1] + port2.stop[1]) / 2] : null;
-      const near5 = (ax, ay, bx, by, tol2) => Math.hypot(ax - bx, ay - by) <= tol2;
+      const near6 = (ax, ay, bx, by, tol2) => Math.hypot(ax - bx, ay - by) <= tol2;
       const padTol = (pd) => {
         const b = boxOf(padPolys(pd, padLayer(pd, m), m).flat());
         return Math.max(0.1, Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 + 0.02);
@@ -27328,8 +27328,8 @@ ${key}`);
           break;
         }
         if (ref < 0) return { sec: null, er: 4.5, tand: 0.02, h: 0, note: "no copper under the track" };
-        const len3 = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
-        const nx = -(t.y2 - t.y1) / len3, ny = (t.x2 - t.x1) / len3;
+        const len4 = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
+        const nx = -(t.y2 - t.y1) / len4, ny = (t.x2 - t.x1) / len4;
         const probe = (cu, from, max) => {
           let best = Infinity;
           for (const f5 of [0.3, 0.5, 0.7]) {
@@ -27360,7 +27360,7 @@ ${key}`);
           if (usedParts.has(f5)) continue;
           const pads = f5.pads.filter((q2) => q2.number !== "");
           if (pads.length !== 2) continue;
-          const on = pads.find((q2) => q2.net === net && near5(q2.x, q2.y, px, py, padTol(q2) + 0.3));
+          const on = pads.find((q2) => q2.net === net && near6(q2.x, q2.y, px, py, padTol(q2) + 0.3));
           const other = pads.find((q2) => q2 !== on);
           if (on && other && isGnd(other.net)) {
             usedParts.add(f5);
@@ -27378,14 +27378,14 @@ ${key}`);
       };
       for (let guard = 0; guard < 400; guard++) {
         shuntsAt(x, y);
-        if (stopAt && near5(x, y, stopAt[0], stopAt[1], 0.06)) return done();
-        const t = chainTracks.find((q2) => !used.has(q2) && q2.net === net && q2.layer === layer && (near5(q2.x1, q2.y1, x, y, tol) || near5(q2.x2, q2.y2, x, y, tol)));
+        if (stopAt && near6(x, y, stopAt[0], stopAt[1], 0.06)) return done();
+        const t = chainTracks.find((q2) => !used.has(q2) && q2.net === net && q2.layer === layer && (near6(q2.x1, q2.y1, x, y, tol) || near6(q2.x2, q2.y2, x, y, tol)));
         if (t) {
           used.add(t);
-          const fwd = near5(t.x1, t.y1, x, y, tol);
+          const fwd = near6(t.x1, t.y1, x, y, tol);
           const [ex, ey] = fwd ? [t.x2, t.y2] : [t.x1, t.y1];
           const [sx, sy] = fwd ? [t.x1, t.y1] : [t.x2, t.y2];
-          let len3 = t.arc ? t.arc.r * Math.abs((t.arc.a1 - t.arc.a0 + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI) : Math.hypot(ex - sx, ey - sy);
+          let len4 = t.arc ? t.arc.r * Math.abs((t.arc.a1 - t.arc.a0 + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI) : Math.hypot(ex - sx, ey - sy);
           let end = [ex, ey];
           let stop = false;
           if (stopAt && !t.arc) {
@@ -27393,23 +27393,23 @@ ${key}`);
             const u = ((stopAt[0] - sx) * (ex - sx) + (stopAt[1] - sy) * (ey - sy)) / (L * L);
             const qx = sx + (ex - sx) * u, qy = sy + (ey - sy) * u;
             if (u >= -0.01 && u <= 1.01 && Math.hypot(qx - stopAt[0], qy - stopAt[1]) < 0.05) {
-              len3 = Math.max(0, u) * L;
+              len4 = Math.max(0, u) * L;
               end = [qx, qy];
               stop = true;
             }
           }
           const sc = section(t);
-          if (len3 > 1e-4) els.push({ kind: "line", len: len3, w: t.w, layer: t.layer, section: sc.sec, er: sc.er, tand: sc.tand, h: sc.h, note: sc.note });
+          if (len4 > 1e-4) els.push({ kind: "line", len: len4, w: t.w, layer: t.layer, section: sc.sec, er: sc.er, tand: sc.tand, h: sc.h, note: sc.note });
           x = end[0];
           y = end[1];
           tol = Math.max(0.02, t.w / 2);
           if (stop) return done();
           continue;
         }
-        const v = m.vias.find((q2) => q2.net === net && near5(q2.x, q2.y, x, y, Math.max(tol, q2.size / 2)) && !used.has(q2));
+        const v = m.vias.find((q2) => q2.net === net && near6(q2.x, q2.y, x, y, Math.max(tol, q2.size / 2)) && !used.has(q2));
         if (v) {
           used.add(v);
-          const next = chainTracks.find((q2) => !used.has(q2) && q2.net === net && q2.layer !== layer && (near5(q2.x1, q2.y1, v.x, v.y, v.size / 2 + 0.02) || near5(q2.x2, q2.y2, v.x, v.y, v.size / 2 + 0.02)));
+          const next = chainTracks.find((q2) => !used.has(q2) && q2.net === net && q2.layer !== layer && (near6(q2.x1, q2.y1, v.x, v.y, v.size / 2 + 0.02) || near6(q2.x2, q2.y2, v.x, v.y, v.size / 2 + 0.02)));
           if (next) {
             const h = Math.abs((zOf.get(layer) ?? 0) - (zOf.get(next.layer) ?? 0));
             els.push({ kind: "via", L: viaL(h, v.drill), at: `${layer} to ${next.layer}` });
@@ -27420,8 +27420,8 @@ ${key}`);
             continue;
           }
         }
-        if (load2 && load2.net === net && near5(load2.x, load2.y, x, y, padTol(load2))) return done();
-        const sp = parts.find((f5) => !usedParts.has(f5) && f5.pads.some((q2) => q2.net === net && near5(q2.x, q2.y, x, y, padTol(q2) + 0.05)) && f5.pads.filter((q2) => q2.number !== "").length === 2 && f5.pads.every((q2) => q2.number === "" || live(q2.net)));
+        if (load2 && load2.net === net && near6(load2.x, load2.y, x, y, padTol(load2))) return done();
+        const sp = parts.find((f5) => !usedParts.has(f5) && f5.pads.some((q2) => q2.net === net && near6(q2.x, q2.y, x, y, padTol(q2) + 0.05)) && f5.pads.filter((q2) => q2.number !== "").length === 2 && f5.pads.every((q2) => q2.number === "" || live(q2.net)));
         if (sp) {
           usedParts.add(sp);
           const a = sp.pads.find((q2) => q2.net === net), b = sp.pads.find((q2) => q2 !== a && q2.number !== "");
@@ -27606,18 +27606,18 @@ ${key}`);
     const a = cuOf(s, from), b = cuOf(s, to);
     if (!a || !b || a === b) return { len: 0, er: 4.4 };
     const down = b.z > a.z;
-    let len3 = 0, e = 0, de = 0;
+    let len4 = 0, e = 0, de = 0;
     for (const it of s.items) {
       const z0 = it.l.z, z1 = it.l.z + it.l.t;
       const inside5 = down ? z0 >= a.z + a.t - 1e-9 && z1 <= b.z + b.t + 1e-9 : z0 >= b.z - 1e-9 && z1 <= a.z + 1e-9;
       if (!inside5) continue;
-      len3 += it.l.t;
+      len4 += it.l.t;
       if (it.kind === "diel") {
         e += it.l.t * it.l.er;
         de += it.l.t;
       }
     }
-    return { len: len3, er: de > 0 ? e / de : 4.4 };
+    return { len: len4, er: de > 0 ? e / de : 4.4 };
   }
   function drillDepth(s, start, end) {
     const fromTop = (cuOf(s, start)?.z ?? 0) <= (cuOf(s, end)?.z ?? 0);
@@ -27996,11 +27996,11 @@ ${key}`);
         for (let k = 0; k < n2; k++) {
           const u = (k + 0.5) / n2;
           const p = trackAt(t, u);
-          const len3 = ds;
+          const len4 = ds;
           let state;
           let ref = null;
           if (inAntenna(p.x, p.y)) {
-            antenna += len3;
+            antenna += len4;
             continue;
           }
           if (rf) {
@@ -28055,7 +28055,7 @@ ${key}`);
           if (state === "skip") continue;
           if (ref) {
             const key = `${ref.layer} ${bare(ref.net)}`;
-            refLen[key] = (refLen[key] || 0) + len3;
+            refLen[key] = (refLen[key] || 0) + len4;
             if (lastRef && lastRef.net !== ref.net && (state === "solid" || state === "edge")) {
               splits++;
               const cap = capsBetween(lastRef.net, ref.net, p.x, p.y);
@@ -28075,20 +28075,20 @@ ${key}`);
               gapSince = null;
             }
           } else if (!gapSince) gapSince = at2(p.x, p.y);
-          if (state === "solid") solid2 += len3;
-          else if (state === "edge") edge += len3;
-          else if (state === "gap") gap += len3;
-          else if (state === "far") far += len3;
+          if (state === "solid") solid2 += len4;
+          else if (state === "edge") edge += len4;
+          else if (state === "gap") gap += len4;
+          else if (state === "far") far += len4;
           const refKey = ref ? `${ref.layer} ${bare(ref.net)}` : "";
           if (!run2 || run2.state !== state || state === "far" && run2.ref !== refKey) {
             close();
             run2 = { state, ref: refKey, len: 0, at: at2(p.x, p.y) };
           }
-          run2.len += len3;
+          run2.len += len4;
         }
         close();
       }
-      const lvl = (len3, hard) => len3 >= hard ? "error" : "warning";
+      const lvl = (len4, hard) => len4 >= hard ? "error" : "warning";
       for (const g of gaps) findings.push({
         rule: "plane.gap",
         level: lvl(g.len, 1),
@@ -28189,7 +28189,7 @@ ${key}`);
           const used = side === "top" ? firstUsed : lastUsed, end = side === "top" ? top : bot;
           if (used === end) return none;
           const b = barrel(stack, used, end);
-          let len3 = b.len, drilled = false, atBest = false;
+          let len4 = b.len, drilled = false, atBest = false;
           const d = drills.find((q2) => q2.start === end);
           if (d) {
             const ie = idxOf.get(d.end), iu8 = idxOf.get(used);
@@ -28197,12 +28197,12 @@ ${key}`);
             if (ie !== void 0) {
               const keep = names[side === "top" ? ie + 1 : ie - 1];
               if (keep === used || (side === "top" ? ie >= iu8 : ie <= iu8)) {
-                len3 = Math.min(b.len, residual);
+                len4 = Math.min(b.len, residual);
                 atBest = true;
-              } else len3 = Math.min(b.len, barrel(stack, used, keep).len + residual);
+              } else len4 = Math.min(b.len, barrel(stack, used, keep).len + residual);
             }
           }
-          return { len: len3, er: b.er, raw: b.len, drilled, atBest };
+          return { len: len4, er: b.er, raw: b.len, drilled, atBest };
         };
         const st2 = stubOf("top"), sb = stubOf("bottom");
         const long = st2.len >= sb.len ? st2 : sb;
@@ -28604,8 +28604,8 @@ ${key}`);
     }
     const trackRows = [];
     for (const { t, li } of thin) {
-      const len3 = trackLength(t);
-      if (len3 < 1e-6) continue;
+      const len4 = trackLength(t);
+      if (len4 < 1e-6) continue;
       const cuts = /* @__PURE__ */ new Set([0, 1]);
       if (!t.arc) for (const p of ends.get(li) || []) {
         const vx = t.x2 - t.x1, vy = t.y2 - t.y1;
@@ -28617,12 +28617,12 @@ ${key}`);
       const us = Array.from(cuts).sort((a, b2) => a - b2);
       for (let k = 0; k + 1 < us.length; k++) {
         const u0 = us[k], u1 = us[k + 1];
-        const seg = (u1 - u0) * len3;
+        const seg = (u1 - u0) * len4;
         const n2 = Math.max(2, Math.ceil(seg / (h / 2)));
         let runStart = null;
         const finish = (ua, ub) => {
           const pa = trackAt(t, ua), pb = trackAt(t, ub);
-          const l = (ub - ua) * len3;
+          const l = (ub - ua) * len4;
           if (l < 1e-6) return;
           const a = jointAt2(li, pa.x, pa.y), b2 = jointAt2(li, pb.x, pb.y);
           const gg = sigma * thick[li] * (t.w * 1e-3) / (l * 1e-3);
@@ -28679,8 +28679,8 @@ ${key}`);
       for (const li of ho.span) {
         const n2 = barrelNode(li, ho.x, ho.y, ho.drill / 2 + tp);
         if (prev >= 0) {
-          const len3 = Math.abs(zMid[li] - zMid[prevLi]) * 1e-3;
-          const gg = sigma * area7 / Math.max(len3, 1e-6);
+          const len4 = Math.abs(zMid[li] - zMid[prevLi]) * 1e-3;
+          const gg = sigma * area7 / Math.max(len4, 1e-6);
           edge(prev, n2, gg);
           barrelRows.push({ x: ho.x, y: ho.y, drill: ho.drill, a: prev, b: n2, gg });
         }
@@ -28847,8 +28847,8 @@ ${key}`);
         const jx = comp(face(c - 1, i > 0), face(c + 1, i + 1 < g.nx)), jy = comp(face(c - g.nx, j > 0), face(c + g.nx, j + 1 < g.ny));
         const jj = Math.hypot(jx, jy);
         jm[c] = jj;
-        const near5 = (cc, ok2) => ok2 && no[cc] >= 0 && crowd.has(no[cc]);
-        if (cov[c] >= 0.75 && !crowd.has(n2) && !near5(c - 1, i > 0) && !near5(c + 1, i + 1 < g.nx) && !near5(c - g.nx, j > 0) && !near5(c + g.nx, j + 1 < g.ny) && (!peak || jj > peak.a_mm2)) peak = { a_mm2: jj, a_per_mm: jj * tmm, at: at22(g.x0 + (i + 0.5) * h, g.y0 + (j + 0.5) * h), layer: layers[li] };
+        const near6 = (cc, ok2) => ok2 && no[cc] >= 0 && crowd.has(no[cc]);
+        if (cov[c] >= 0.75 && !crowd.has(n2) && !near6(c - 1, i > 0) && !near6(c + 1, i + 1 < g.nx) && !near6(c - g.nx, j > 0) && !near6(c + g.nx, j + 1 < g.ny) && (!peak || jj > peak.a_mm2)) peak = { a_mm2: jj, a_per_mm: jj * tmm, at: at22(g.x0 + (i + 0.5) * h, g.y0 + (j + 0.5) * h), layer: layers[li] };
       }
       if (any || trackRows.some((r) => r.li === li && reach[r.a])) maps.push({ layer: layers[li], x0: g.x0, y0: g.y0, h, nx: g.nx, ny: g.ny, drop: dm2, j: jm });
     }
@@ -29780,9 +29780,9 @@ ${key}`);
         return new TextEncoder().encode(s.slice(0, i)).length;
       };
       const yp = at(has3("\u5E74") ? "\u5E74" : "\uB144"), mp = at(has3("\u6708") ? "\u6708" : "\uC6D4"), dp = at(has3("\u65E5") ? "\u65E5" : "\uC77C");
-      const sub8 = (a, n2) => dec.decode(bytes.slice(a, n2 < 0 ? a : a + n2));
+      const sub9 = (a, n2) => dec.decode(bytes.slice(a, n2 < 0 ? a : a + n2));
       try {
-        parts = [stoi(sub8(0, yp)), stoi(sub8(yp + 3, mp - yp - 3)), stoi(sub8(mp + 3, dp - mp - 3))];
+        parts = [stoi(sub9(0, yp)), stoi(sub9(yp + 3, mp - yp - 3)), stoi(sub9(mp + 3, dp - mp - 3))];
       } catch (e) {
         return null;
       }
@@ -31119,7 +31119,7 @@ ${key}`);
     const enc = new TextEncoder();
     const blocks = [];
     let total2 = 0;
-    const oct = (n2, len3) => n2.toString(8).padStart(len3 - 1, "0") + "\0";
+    const oct = (n2, len4) => n2.toString(8).padStart(len4 - 1, "0") + "\0";
     for (const e of entries) {
       const hd = new Uint8Array(512);
       let name = e.name, prefix = "";
@@ -31415,8 +31415,8 @@ ${key}`);
     return out;
   }
   function stadium2(a, b, r) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], len3 = Math.hypot(dx, dy);
-    if (len3 < 1e-9) return circlePts(a[0], a[1], r);
+    const dx = b[0] - a[0], dy = b[1] - a[1], len4 = Math.hypot(dx, dy);
+    if (len4 < 1e-9) return circlePts(a[0], a[1], r);
     const ang = Math.atan2(dy, dx), out = [], n2 = 12;
     for (let i = 0; i <= n2; i++) {
       const t = ang - Math.PI / 2 - Math.PI * i / n2;
@@ -31794,8 +31794,8 @@ ${content}endstream`);
         const n2 = alloc();
         annots.push(n2);
         if (ln.menu && ln.menu.length) {
-          const js = "ShM([\n" + ln.menu.map(([label, target]) => target ? `["${jsStr(label)}", "${jsStr(target)}"],
-` : `["${jsStr(label)}"],
+          const js = "ShM([\n" + ln.menu.map(([label2, target]) => target ? `["${jsStr(label2)}", "${jsStr(target)}"],
+` : `["${jsStr(label2)}"],
 `).join("") + "]);";
           set(n2, `<<
 /Type /Annot
@@ -31914,23 +31914,23 @@ ${i > 0 ? `/Prev ${kidsN[i - 1]} 0 R
 /PageLayout /SinglePage
 >>`);
     const parts = [];
-    let len3 = 0;
+    let len4 = 0;
     const offsets = [];
     const push = (s) => {
       const b = typeof s === "string" ? enc.encode(s) : s;
       parts.push(b);
-      len3 += b.length;
+      len4 += b.length;
     };
     push("%PDF-1.5\n");
     push(new Uint8Array([37, 226, 227, 207, 211, 10]));
     objs.forEach((body, i) => {
-      offsets[i] = len3;
+      offsets[i] = len4;
       push(`${i + 1} 0 obj
 ${body}
 endobj
 `);
     });
-    const xref = len3;
+    const xref = len4;
     push(`xref
 0 ${objs.length + 1}
 0000000000 65535 f 
@@ -31940,7 +31940,7 @@ startxref
 ${xref}
 %%EOF
 `);
-    const out = new Uint8Array(len3);
+    const out = new Uint8Array(len4);
     let o = 0;
     for (const p of parts) {
       out.set(p, o);
@@ -32524,12 +32524,12 @@ ${xref}
     const oblong = s.holes.some((h) => h.slot), round = s.holes.some((h) => !h.slot);
     return t + (oblong && round ? ",Mixed" : oblong ? ",Rout" : ",Drill");
   };
-  function gerberDrill(s, m, ctx, req, date, refOf5) {
+  function gerberDrill(s, m, ctx, req, date, refOf6) {
     const prims = [];
     for (const h of toolsOf(s.holes).sorted) {
       const via = h.attr === 1 || h.attr === 2 || h.attr === ATTR.viaBackdrill;
       const af = h.attr === ATTR.viaBackdrill ? "BackDrill" : via ? "ViaDrill" : h.attr === 5 ? "CastellatedDrill" : h.attr === 6 ? "ComponentDrill,PressFit" : "ComponentDrill";
-      const meta2 = via ? { af } : { af, info: 4, ref: refOf5(h) };
+      const meta2 = via ? { af } : { af, info: 4, ref: refOf6(h) };
       if (h.slot) {
         const half2 = Math.abs(h.slot.w - h.slot.h) / 2, r = h.slot.rot * Math.PI / 180, along = h.slot.w >= h.slot.h ? 0 : Math.PI / 2;
         const c = Math.cos(along - r) * half2, sn = Math.sin(along - r) * half2;
@@ -32764,7 +32764,7 @@ ${xref}
     const gerber = req.format === "gerber";
     const refs = /* @__PURE__ */ new Map();
     for (const fp of m.footprints) for (const p of fp.pads) refs.set(`${p.x.toFixed(4)},${p.y.toFixed(4)}`, fp.ref);
-    const refOf5 = (h) => refs.get(`${h.x.toFixed(4)},${h.y.toFixed(4)}`) || "";
+    const refOf6 = (h) => refs.get(`${h.x.toFixed(4)},${h.y.toFixed(4)}`) || "";
     const sp = spans(m, board, req.merge, gerber);
     if (req.genDrill) {
       if (!gerber) {
@@ -32798,11 +32798,11 @@ ${xref}
         if (!s.holes.length) continue;
         if (req.genDrill) {
           const n2 = s.name;
-          files.push({ name: n2, path: path(n2), data: gerberDrill(s, m, ctx, req, date, refOf5) });
+          files.push({ name: n2, path: path(n2), data: gerberDrill(s, m, ctx, req, date, refOf6) });
           report2.push({ severity: "action", text: `Created file '${path(n2)}'.` });
           if (s.backdrill) {
             const t = s.backdrill.twin;
-            files.push({ name: t, path: path(t), data: gerberDrill(s, m, ctx, req, date, refOf5) });
+            files.push({ name: t, path: path(t), data: gerberDrill(s, m, ctx, req, date, refOf6) });
             report2.push({ severity: "action", text: `Created file '${path(t)}'.` });
           }
         }
@@ -33130,8 +33130,8 @@ ${xref}
           const nums2 = dr.slice(1).filter((v) => !Array.isArray(v) && isFinite(num8(v)) && v !== "oval").map(num8);
           const x = nums2[0] || 0, y = dr.includes("oval") && nums2.length > 1 ? nums2[1] : x;
           if (!(x > 0) || !(y > 0)) continue;
-          const w = Math.min(x, y), len3 = Math.abs(x - y);
-          a += len3 * w + Math.PI * 0.25 * w * w;
+          const w = Math.min(x, y), len4 = Math.abs(x - y);
+          a += len4 * w + Math.PI * 0.25 * w * w;
         }
       } else if (it.kind === "via") {
         const dr = kidOf(it.node, "drill");
@@ -33287,13 +33287,13 @@ ${xref}
   }
   var highBit = (v) => 31 - Math.clz32(v);
   var BackBits = class {
-    constructor(src, base2, len3) {
+    constructor(src, base2, len4) {
       this.src = src;
       this.base = base2;
-      if (len3 < 1) throw new Error("zstd: empty bit stream");
-      const last = src[base2 + len3 - 1];
+      if (len4 < 1) throw new Error("zstd: empty bit stream");
+      const last = src[base2 + len4 - 1];
       if (!last) throw new Error("zstd: bit stream without end marker");
-      this.pos = (len3 - 1) * 8 + highBit(last);
+      this.pos = (len4 - 1) * 8 + highBit(last);
     }
     read(n2) {
       if (!n2) return 0;
@@ -33446,8 +33446,8 @@ ${xref}
     });
     return [{ maxBits, sym, bits: bits2 }, used];
   }
-  function huffStream(src, at, len3, h, n2, out, o) {
-    const bs = new BackBits(src, at, len3);
+  function huffStream(src, at, len4, h, n2, out, o) {
+    const bs = new BackBits(src, at, len4);
     for (let i = 0; i < n2; i++) {
       const k = bs.peek(h.maxBits);
       out[o + i] = h.sym[k];
@@ -34377,11 +34377,11 @@ ${xref}
     return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
   };
   libtess.normal.normalize_ = function(v) {
-    var len3 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    len3 = Math.sqrt(len3);
-    v[0] /= len3;
-    v[1] /= len3;
-    v[2] /= len3;
+    var len4 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    len4 = Math.sqrt(len4);
+    v[0] /= len4;
+    v[1] /= len4;
+    v[2] /= len4;
   };
   libtess.normal.longAxis_ = function(v) {
     var i = 0;
@@ -37682,17 +37682,17 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
     const n2 = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
     return Number(n2 < 0n !== d < 0n ? (n2 - h) / d : (n2 + h) / d);
   }
-  function resizeIU(x, y, len3) {
-    len3 = trunc(len3);
+  function resizeIU(x, y, len4) {
+    len4 = trunc(len4);
     if (x === 0 && y === 0) return [0, 0];
     let nx, ny;
-    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len3) * Math.SQRT1_2;
+    if (Math.abs(x) === Math.abs(y)) nx = ny = Math.abs(len4) * Math.SQRT1_2;
     else {
-      const xs = x * x, ys = y * y, ls = xs + ys, ns = len3 * len3;
+      const xs = x * x, ys = y * y, ls = xs + ys, ns = len4 * len4;
       nx = Math.sqrt(rescale64(ns, xs, ls));
       ny = Math.sqrt(rescale64(ns, ys, ls));
     }
-    const s = Math.sign(len3);
+    const s = Math.sign(len4);
     return [(x < 0 ? -kiRound2(nx) : kiRound2(nx)) * s, (y < 0 ? -kiRound2(ny) : kiRound2(ny)) * s];
   }
   function reflectIU(a, b, p) {
@@ -37828,16 +37828,16 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
     const chordLen = Math.sqrt(dx * dx + dy * dy);
     if (chordLen <= 0) return null;
     const mx = m[0] - s[0], my = m[1] - s[1];
-    const cross4 = mx * dy - my * dx;
-    if (cross4 === 0) return null;
-    const sagitta = Math.abs(cross4) / chordLen;
+    const cross5 = mx * dy - my * dx;
+    if (cross5 === 0) return null;
+    const sagitta = Math.abs(cross5) / chordLen;
     if (sagitta <= 0) return null;
     const halfChord = chordLen / 2;
     const radius = (halfChord * halfChord + sagitta * sagitta) / (2 * sagitta);
     if (radius <= 0) return null;
     const ux = dx / chordLen, uy = dy / chordLen;
     let nx = -uy, ny = ux;
-    if (cross4 < 0) {
+    if (cross5 < 0) {
       nx = -nx;
       ny = -ny;
     }
@@ -37904,9 +37904,9 @@ ${T[k][1] + idx2}, ${T[k][0] + idx2}, ${T[k][2] + idx2}, -1`);
     const d22 = dot2 <= 0 || !f5 ? apx * apx + apy * apy : dot2 >= f5 ? (m[0] - e[0]) ** 2 + (m[1] - e[1]) ** 2 : (abx * apy - aby * apx) ** 2 / f5;
     const distanceToMid = trunc(Math.sqrt(kiRound2(d22)));
     if (distanceToMid <= 1) return ovalInsideIU(s[0], s[1], e[0], e[1], aWidth + distanceToMid, aError);
-    const cross4 = apx * aby - apy * abx;
+    const cross5 = apx * aby - apy * abx;
     let p0 = s, p1 = e;
-    if (cross4 < 0) {
+    if (cross5 < 0) {
       p0 = e;
       p1 = s;
     }
@@ -39670,7 +39670,7 @@ ECHAR
     }
     if (inc("Y")) {
       const shapeOf2 = (parent, p, unrot = 0) => shapeRef(parent, p, unrot);
-      const near5 = (a, b) => Math.abs(a - b) < 1e-6;
+      const near6 = (a, b) => Math.abs(a - b) < 1e-6;
       const byNet = /* @__PURE__ */ new Map();
       const exposure = (front, back, fm2, bm) => {
         const fo = !front || fm2, bo = !back || bm;
@@ -39691,7 +39691,7 @@ ECHAR
         const front = v.layers.includes("F.Cu"), back = v.layers.includes("B.Cu");
         if (!v.net || !front && !back) continue;
         const tf = v.tentFront ?? m.settings.tentFront, tb = v.tentBack ?? m.settings.tentBack;
-        const tracks = m.tracks.filter((t) => v.layers.includes(t.layer) && (near5(t.x1, v.x) && near5(t.y1, v.y) || near5(t.x2, v.x) && near5(t.y2, v.y))).length;
+        const tracks = m.tracks.filter((t) => v.layers.includes(t.layer) && (near6(t.x1, v.x) && near6(t.y1, v.y) || near6(t.x2, v.x) && near6(t.y2, v.y))).length;
         const layer = front ? "F.Cu" : "B.Cu", d3 = v.sizes && v.sizes.get(layer) || v.size;
         push(v.net, { x: v.x, y: v.y, layer, secondary: front && back ? "B.Cu" : null, exposure: exposure(front, back, front && !tf, back && !tb), end: tracks < 2, via: true, shape: { k: "circle", x: v.x, y: v.y, d: d3 }, rot: 0 });
       }
@@ -39823,7 +39823,7 @@ ECHAR
         e.refs.push({ name: cmpName(fp), pkg: pkgOf.get(fp) || "", populate: !fp.dnp && !fp.excludeFromBom, layer: layerName5(fp.side) });
         for (const [k, v] of fp.props) if (k !== "Reference" && k !== "Datasheet" && k !== "Description" && k !== "Footprint") e.props.set(k, v);
         const map = [[o.mpn, "MPN"], [o.mfg, "Manufacturer"], [o.distPn, "Distributor P/N"]];
-        for (const [col, label] of map) if (col && fp.props.get(col)) e.props.set(label, fp.props.get(col));
+        for (const [col, label2] of map) if (col && fp.props.get(col)) e.props.set(label2, fp.props.get(col));
         if (o.dist && o.dist !== "N/A") e.props.set("Distributor", o.dist);
       }
       if (entries.size) {
@@ -39949,10 +39949,10 @@ ECHAR
       }
       return c;
     };
-    const cross4 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
+    const cross5 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
     const onSeg3 = (p, q2, r) => Math.min(p[0], q2[0]) - 1e-9 <= r[0] && r[0] <= Math.max(p[0], q2[0]) + 1e-9 && Math.min(p[1], q2[1]) - 1e-9 <= r[1] && r[1] <= Math.max(p[1], q2[1]) + 1e-9;
     const segs2 = (p1, p2, q1, q2) => {
-      const d1 = cross4(q1, q2, p1), d22 = cross4(q1, q2, p2), d3 = cross4(p1, p2, q1), d4 = cross4(p1, p2, q2);
+      const d1 = cross5(q1, q2, p1), d22 = cross5(q1, q2, p2), d3 = cross5(p1, p2, q1), d4 = cross5(p1, p2, q2);
       if ((d1 > 0 && d22 < 0 || d1 < 0 && d22 > 0) && (d3 > 0 && d4 < 0 || d3 < 0 && d4 > 0)) return true;
       return Math.abs(d1) < 1e-12 && onSeg3(q1, q2, p1) || Math.abs(d22) < 1e-12 && onSeg3(q1, q2, p2) || Math.abs(d3) < 1e-12 && onSeg3(p1, p2, q1) || Math.abs(d4) < 1e-12 && onSeg3(p1, p2, q2);
     };
@@ -40081,15 +40081,15 @@ ECHAR
     const poly = pts.slice().sort((a, b) => a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]);
     const n2 = poly.length;
     if (n2 < 2) return [];
-    const cross4 = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const cross5 = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     const H = [];
     let k = 0;
     for (let i = 0; i < n2; i++) {
-      while (k >= 2 && cross4(H[k - 2], H[k - 1], poly[i]) <= 0) k--;
+      while (k >= 2 && cross5(H[k - 2], H[k - 1], poly[i]) <= 0) k--;
       H[k++] = poly[i];
     }
     for (let i = n2 - 2, t = k + 1; i >= 0; i--) {
-      while (k >= t && cross4(H[k - 2], H[k - 1], poly[i]) <= 0) k--;
+      while (k >= t && cross5(H[k - 2], H[k - 1], poly[i]) <= 0) k--;
       H[k++] = poly[i];
     }
     if (k > 1 && H[0][0] === H[k - 1][0] && H[0][1] === H[k - 1][1]) k--;
@@ -41223,12 +41223,12 @@ USER_PARAMS=
             const d3 = Math.abs(a.i - b.i), last2 = a.arc.pts.length - 1;
             return d3 === 1 || a.arc.full && d3 === last2 ? a.arc : null;
           };
-          const label = [];
-          for (let i = 0; i < n2; i++) label.push(arcAt(pts0[i], pts0[(i + 1) % n2]));
+          const label2 = [];
+          for (let i = 0; i < n2; i++) label2.push(arcAt(pts0[i], pts0[(i + 1) % n2]));
           let s0 = 0;
-          while (s0 < n2 && label[s0] && label[(s0 + n2 - 1) % n2] === label[s0]) s0++;
+          while (s0 < n2 && label2[s0] && label2[(s0 + n2 - 1) % n2] === label2[s0]) s0++;
           if (s0 === n2) s0 = 0;
-          const pts = pts0.slice(s0).concat(pts0.slice(0, s0)), lab = label.slice(s0).concat(label.slice(0, s0));
+          const pts = pts0.slice(s0).concat(pts0.slice(0, s0)), lab = label2.slice(s0).concat(label2.slice(0, s0));
           for (let i = 0; i < n2; ) {
             const a = pts[i], arc = lab[i];
             if (!arc) {
@@ -42112,8 +42112,8 @@ $EndPAD
           const mid = [iu2(num2(md[1])), iu2(num2(md[2]))];
           const c = arcFrom3([num2(s[1]), num2(s[2])], [num2(md[1]), num2(md[2])], [num2(e[1]), num2(e[2])]);
           if (!c) continue;
-          const cross4 = (mid[0] - a[0]) * (b[1] - mid[1]) - (mid[1] - a[1]) * (b[0] - mid[0]);
-          if (!(cross4 < 0)) {
+          const cross5 = (mid[0] - a[0]) * (b[1] - mid[1]) - (mid[1] - a[1]) * (b[0] - mid[0]);
+          if (!(cross5 < 0)) {
             const t = a;
             a = b;
             b = t;
@@ -42701,23 +42701,23 @@ $EndPAD
         if (pts.length > 2) loops.push(pts);
       }
     }
-    const eps = 0.02, near5 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps;
+    const eps = 0.02, near6 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps;
     const pool = open.slice();
     while (pool.length) {
       let chain = pool.shift().slice();
-      for (let grew = true; grew && !near5(chain[0], chain[chain.length - 1]); ) {
+      for (let grew = true; grew && !near6(chain[0], chain[chain.length - 1]); ) {
         grew = false;
         for (let i = 0; i < pool.length; i++) {
           const c = pool[i], end = chain[chain.length - 1];
-          if (near5(end, c[0])) chain = chain.concat(c.slice(1));
-          else if (near5(end, c[c.length - 1])) chain = chain.concat(c.slice(0, -1).reverse());
+          if (near6(end, c[0])) chain = chain.concat(c.slice(1));
+          else if (near6(end, c[c.length - 1])) chain = chain.concat(c.slice(0, -1).reverse());
           else continue;
           pool.splice(i, 1);
           grew = true;
           break;
         }
       }
-      if (chain.length < 3 || !near5(chain[0], chain[chain.length - 1])) return null;
+      if (chain.length < 3 || !near6(chain[0], chain[chain.length - 1])) return null;
       loops.push(chain.slice(0, -1));
     }
     return loops;
@@ -45058,14 +45058,14 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (net === st2.netName) continue;
       for (const layer of zoneLayers3(n2, copper)) {
         if (!viaCu.includes(layer)) continue;
-        let near5 = zoneFill(n2, layer);
-        if (!near5.length) continue;
-        near5 = intersect3(near5, queryClip);
-        if (!near5.length) continue;
+        let near6 = zoneFill(n2, layer);
+        if (!near6.length) continue;
+        near6 = intersect3(near6, queryClip);
+        if (!near6.length) continue;
         const zm = Math.max(viaSize2 / 2 + clearance(net, layer), viaDrill2 / 2 + holeClear);
-        near5 = inflate2(near5, mm2(zm), true, POLY_ERR);
-        near5 = subtract2(near5, intersect3(zoneOutline(n2), queryClip));
-        if (near5.length) obs = union3(obs, near5);
+        near6 = inflate2(near6, mm2(zm), true, POLY_ERR);
+        near6 = subtract2(near6, intersect3(zoneOutline(n2), queryClip));
+        if (near6.length) obs = union3(obs, near6);
       }
     }
     allowed = subtract2(allowed, obs);
@@ -45191,15 +45191,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       let cursor = 0, next = pitchIU / 2;
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i], b = pts[(i + 1) % pts.length];
-        const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (len3 < 1) continue;
-        while (next <= cursor + len3) {
-          const t = (next - cursor) / len3;
+        const len4 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len4 < 1) continue;
+        while (next <= cursor + len4) {
+          const t = (next - cursor) / len4;
           const p = [KR2(a[0] + t * (b[0] - a[0])), KR2(a[1] + t * (b[1] - a[1]))];
           next += pitchIU;
           if (valid2(p) && far(p)) acc.push(p);
         }
-        cursor += len3;
+        cursor += len4;
       }
     }
     return acc;
@@ -45426,8 +45426,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           i += 2;
           continue;
         }
-        const len3 = be16(i + 2);
-        if (m === 224 && len3 >= 14 && tag(i + 4) === "JFIF") {
+        const len4 = be16(i + 2);
+        if (m === 224 && len4 >= 14 && tag(i + 4) === "JFIF") {
           const u = b[i + 11], dx = be16(i + 12);
           if (dx > 1) out.ppi = u === 2 ? Math.round(dx * 2.54) : dx;
         }
@@ -45437,7 +45437,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           break;
         }
         if (m === 218) break;
-        i += 2 + len3;
+        i += 2 + len4;
       }
       return out.w && out.h ? out : null;
     }
@@ -47743,8 +47743,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   var boxHit = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   var boxIn = (outer2, inner) => outer2[0] <= inner[0] && outer2[1] <= inner[1] && outer2[2] >= inner[2] && outer2[3] >= inner[3];
   function segSegDist2(a, b, c, d) {
-    const cross4 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
-    const d1 = cross4(c, d, a), d22 = cross4(c, d, b), d3 = cross4(a, b, c), d4 = cross4(a, b, d);
+    const cross5 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
+    const d1 = cross5(c, d, a), d22 = cross5(c, d, b), d3 = cross5(a, b, c), d4 = cross5(a, b, d);
     if ((d1 > 0 && d22 < 0 || d1 < 0 && d22 > 0) && (d3 > 0 && d4 < 0 || d3 < 0 && d4 > 0)) return 0;
     return Math.min(dPS(a, c, d), dPS(b, c, d), dPS(c, a, b), dPS(d, a, b));
   }
@@ -48010,7 +48010,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     let reach = Math.max(s.clearance || 0, s.minClearance || 0, s.holeClearance || 0, s.edgeClearance || 0);
     for (const r of rules) for (const c of r.constraints) if (types.includes(c.type) && c.min != null && typeof c.min === "number") reach = Math.max(reach, c.min);
-    const near5 = (a, b) => !a || !b || !(b[0] > a[2] + reach || b[2] < a[0] - reach || b[1] > a[3] + reach || b[3] < a[1] - reach);
+    const near6 = (a, b) => !a || !b || !(b[0] > a[2] + reach || b[2] < a[0] - reach || b[1] > a[3] + reach || b[3] < a[1] - reach);
     const evalBoth = (type, A, B3) => evalRuleConstraint(rules, type, doc, s, A, B3) || evalRuleConstraint(rules, type, doc, s, B3, A);
     for (const z2 of zones) {
       const zb = bb(z2);
@@ -48019,7 +48019,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const evLayer = layer === "*" ? zoneLayersOf2(z2.node)[0] : layer;
         const A = { kind: "zone", node: z2.node, item: z2, layer: evLayer };
         for (const p of partners) {
-          if (p.item.item === z2 || !near5(zb, p.bbox)) continue;
+          if (p.item.item === z2 || !near6(zb, p.bbox)) continue;
           const B3 = Object.assign({}, p.item, { layer: evLayer });
           for (const type of types) {
             const thermal = type === "thermal_relief_gap" || type === "thermal_spoke_width" || type === "zone_connection";
@@ -48290,7 +48290,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     if (MOM_TYPES.has(src.type)) {
       if (src.implicit) {
-        const om = (label) => v.opt != null ? `Checking ${n2} ${label}: opt ${fmt3(v.opt)}.` : `Checking ${n2} ${label}: min ${fmt3(v.min ?? 0)}.`;
+        const om = (label2) => v.opt != null ? `Checking ${n2} ${label2}: opt ${fmt3(v.opt)}.` : `Checking ${n2} ${label2}: min ${fmt3(v.min ?? 0)}.`;
         switch (src.type) {
           case "track_width":
             return om("track width");
@@ -49229,18 +49229,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       rank[h] = k;
     });
     const query = (i) => {
-      const near5 = [];
+      const near6 = [];
       for (let k = rank[i] - 1; k >= 0; k--) {
         const j = order[k];
         if (boxes[j][0] < boxes[i][0] - 30) break;
-        near5.push(j);
+        near6.push(j);
       }
       for (let k = rank[i] + 1; k < order.length; k++) {
         const j = order[k];
         if (boxes[j][0] > boxes[i][2] + reach) break;
-        near5.push(j);
+        near6.push(j);
       }
-      for (const j of near5) {
+      for (const j of near6) {
         if (!boxesTouch(boxes[i], boxes[j], reach)) continue;
         const key = i < j ? i + ":" + j : j + ":" + i;
         if (seen.has(key)) continue;
@@ -49274,7 +49274,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         else grid.set(k, [i]);
       }
     });
-    const near5 = (b) => {
+    const near6 = (b) => {
       const got = /* @__PURE__ */ new Set();
       for (let gx = cell(b[0] - reach); gx <= cell(b[2] + reach); gx++) for (let gy = cell(b[1] - reach); gy <= cell(b[3] + reach); gy++) for (const i of grid.get(gx + "," + gy) || []) got.add(i);
       return [...got].sort((a, b2) => a - b2).map((i) => conds[i]);
@@ -49291,7 +49291,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const span = h.kind === "via" ? viaSpan(doc, h) : null;
       const own = ownOf.get(h.kind === "via" ? "v:" + h.id : "p:" + h.id + ":" + h.pad.index);
       const hNet = own ? own.net : "";
-      for (const c of near5(hb)) {
+      for (const c of near6(hb)) {
         if (!boxesTouch(c.bbox, hb, reach)) continue;
         if (span && ![...c.layers].some((l) => span.has(l))) continue;
         if (h.kind === "via" && c.kind === "via" && c.id === h.id) continue;
@@ -49966,7 +49966,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return out;
   }
   function splitChain(ch0, a, b) {
-    const near5 = (ch2, p) => {
+    const near6 = (ch2, p) => {
       let best = null;
       for (let i = 1; i < ch2.length; i++) {
         const r = chPieceNearest(ch2, i, p);
@@ -49975,11 +49975,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       }
       return best;
     };
-    let ch = ch0, na = near5(ch, a), nb = near5(ch, b);
+    let ch = ch0, na = near6(ch, a), nb = near6(ch, b);
     if (na.s > nb.s) {
       ch = chReverse(ch0);
-      na = near5(ch, a);
-      nb = near5(ch, b);
+      na = near6(ch, a);
+      nb = near6(ch, b);
     }
     const last = ch.length - 1;
     const pre = na.s > 0 ? chSub(ch, 0, na.s) : [{ p: ch[0].p.slice() }];
@@ -50040,9 +50040,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       pos = w.slice();
       cur = d.slice();
     };
-    const forward = (len3) => {
-      if (len3 < 5) return;
-      pos = vadd(pos, vresize(cur, len3));
+    const forward = (len4) => {
+      if (len4 < 5) return;
+      pos = vadd(pos, vresize(cur, len4));
       chAppend(lc, pos);
     };
     const turn = (cw) => {
@@ -50362,7 +50362,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
   }
   function splitLine(pts, a, b) {
-    const near5 = (p) => {
+    const near6 = (p) => {
       let best = null;
       for (let i = 0; i + 1 < pts.length; i++) {
         const q2 = closestOnSeg(p, pts[i], pts[i + 1]);
@@ -50375,7 +50375,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const s = pts[n2.i];
       return n2.i + Math.hypot(n2.q[0] - s[0], n2.q[1] - s[1]) / Math.max(1e-12, Math.hypot(pts[n2.i + 1][0] - s[0], pts[n2.i + 1][1] - s[1]));
     };
-    let na = near5(a), nb = near5(b);
+    let na = near6(a), nb = near6(b);
     let P7 = pts;
     if (at(na) > at(nb)) {
       P7 = pts.slice().reverse();
@@ -50491,7 +50491,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const spP = split(P7.chP, P7.ptsP), spN = split(P7.chN, P7.ptsN);
     const tunedP0 = chSimplify(spP.mid), tunedN0 = chSimplify(spN.mid);
     const dpLen = Math.max(P7.lengthP, P7.lengthN);
-    const statusOf = (len3) => len3 > st2.target.max ? TOO_LONG : len3 < st2.target.min ? TOO_SHORT : TUNED;
+    const statusOf = (len4) => len4 > st2.target.max ? TOO_LONG : len4 < st2.target.min ? TOO_SHORT : TUNED;
     const asChain = (ch, pts) => ch ? ch.map((n2) => n2.m ? { p: n2.p.slice(), m: n2.m.slice() } : { p: n2.p.slice() }) : pts.map((p) => ({ p: p.slice() }));
     const timeDomain = !!(st2.isTimeDomain && P7.delayOf), dpDelay = P7.lineDelay || 0;
     const base2 = { settings: st2, start: spP.start, end: spP.end, baselineP: spP.mid, baselineN: spN.mid, hasMeanders: false };
@@ -51304,9 +51304,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   }
   function boardChainBridging(doc, ctx, chain, defaultDelay = 0) {
     if (!chain) return [0, 0];
-    const len3 = boardChainBridgingLength(doc, ctx.conds, chain);
-    if (len3 <= 0) return [0, 0];
-    return [len3, chainBridgingDelayPerMm(doc, ctx, chain, defaultDelay) * len3];
+    const len4 = boardChainBridgingLength(doc, ctx.conds, chain);
+    if (len4 <= 0) return [0, 0];
+    return [len4, chainBridgingDelayPerMm(doc, ctx, chain, defaultDelay) * len4];
   }
   var subtractBridgingClamped = (value, delta) => Math.max(0, value - delta);
   function enumerateChainBridges(doc, ctx, chain, defaultDelay = 0) {
@@ -51381,9 +51381,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (it.kind === "segment" || it.kind === "arc") {
         const a = pt(it.item.node, "start"), b = pt(it.item.node, "end"), layer = layerOf(it.item.node);
         if (!a || !b) continue;
-        const nA = addNode(a, layer), nB = addNode(b, layer), len3 = it.length;
-        const dly = len3 > 0 ? single(it).trackDelay : 0;
-        addEdge(nA, nB, len3, dly, it, layer);
+        const nA = addNode(a, layer), nB = addNode(b, layer), len4 = it.length;
+        const dly = len4 > 0 ? single(it).trackDelay : 0;
+        addEdge(nA, nB, len4, dly, it, layer);
       } else if (it.kind === "via") {
         const stack2 = cuStack(ctx, it.layers);
         if (stack2.length < 2) continue;
@@ -51620,20 +51620,20 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return nc >= min ? { v: nc, from: `netclass '${netclassName(s, net)}'` } : { v: min, from: "board setup constraints" };
   }
   function routedLength(doc, id) {
-    let len3 = 0;
+    let len4 = 0;
     for (const rid of connectedRun(doc, [id])) {
       const it = doc.items.get(rid);
       if (!it) continue;
       if (it.kind === "segment") {
         const a = pt(it.node, "start"), b = pt(it.node, "end");
-        if (a && b) len3 += Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (a && b) len4 += Math.hypot(b[0] - a[0], b[1] - a[1]);
       } else if (it.kind === "arc") {
         const a = pt(it.node, "start"), m = pt(it.node, "mid"), b = pt(it.node, "end");
         const arc = a && m && b && K.arcFrom3(a, m, b);
-        len3 += arc ? arcLength(arc) : a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+        len4 += arc ? arcLength(arc) : a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
       }
     }
-    return len3;
+    return len4;
   }
   function humanList(names) {
     if (names.length <= 1) return names[0] || "";
@@ -51647,9 +51647,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const n2 = Math.max(Math.round(360 / inc), 2);
     return Math.floor((n2 + 7) / 8) * 8;
   }
-  function ovalPolygonArea(len3, w, error) {
+  function ovalPolygonArea(len4, w, error) {
     const r = Math.floor(Math.round(w * 1e6) / 2) / 1e6, n2 = circleSegCount(r, error), d = 2 * Math.PI / n2;
-    return len3 * 2 * r + r * r * (2 * Math.sin(d / 2) + (n2 / 2 - 1) * Math.sin(d));
+    return len4 * 2 * r + r * r * (2 * Math.sin(d / 2) + (n2 / 2 - 1) * Math.sin(d));
   }
   function circlePolygonArea(radius, error) {
     const n2 = circleSegCount(radius, error);
@@ -51718,13 +51718,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     if (it.kind === "segment" || it.kind === "arc") {
       const a = pt(n2, "start"), b = pt(n2, "end");
-      let len3 = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+      let len4 = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
       if (it.kind === "arc") {
         const m2 = pt(n2, "mid");
         const arc = a && m2 && b && K.arcFrom3(a, m2, b);
-        if (arc) len3 = arcLength(arc);
+        if (arc) len4 = arcLength(arc);
       }
-      return `${it.kind === "arc" ? "Track (arc)" : "Track"} ${netnameMsg(netOf(n2))} on ${L(layerOf(n2))}, length ${V(len3)}`;
+      return `${it.kind === "arc" ? "Track (arc)" : "Track"} ${netnameMsg(netOf(n2))} on ${L(layerOf(n2))}, length ${V(len4)}`;
     }
     if (it.kind === "via") {
       const ls = K.kid(n2, "layers");
@@ -52012,19 +52012,19 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         add5("Layer", boardLayerName2(doc, layer));
         add5("Width", V(w));
         const a = pt(n2, "start"), b = pt(n2, "end");
-        let len3 = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+        let len4 = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
         if (it.kind === "arc") {
           const m = pt(n2, "mid");
           const arc = a && m && b && K.arcFrom3(a, m, b);
           if (arc) {
-            len3 = arcLength(arc);
+            len4 = arcLength(arc);
             add5("Radius", V(arc.r));
-            add5("Angle", (len3 / arc.r * 180 / Math.PI * (arc.anticlockwise ? -1 : 1)).toFixed(2) + "deg");
+            add5("Angle", (len4 / arc.r * 180 / Math.PI * (arc.anticlockwise ? -1 : 1)).toFixed(2) + "deg");
           }
         }
         const ld = ldContext(doc, s, (opts.nl || netlistCached(doc)).conductors);
         const segDelay = trackDelay(ld, it.id);
-        if (segDelay === 0) add5("Segment Length", V(len3));
+        if (segDelay === 0) add5("Segment Length", V(len4));
         else add5("Segment Delay", msgTime(segDelay));
         if (hasNet(netOf(n2))) {
           const run2 = boardTrackLength(ld, it.id);
@@ -52042,7 +52042,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             }
           }
         }
-        add5("Copper Area", msgArea(it.kind === "arc" ? len3 * w + Math.PI * w * w / 4 : ovalPolygonArea(len3, w, 0.02), units2));
+        add5("Copper Area", msgArea(it.kind === "arc" ? len4 * w + Math.PI * w * w / 4 : ovalPolygonArea(len4, w, 0.02), units2));
         const c = msgClearance(s, net);
         add5(`Min Clearance: ${V(c.v)}`, `(from ${c.from})`);
         const nc = netclassOf2(s, net);
@@ -52790,8 +52790,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (!src || !["gr_line", "gr_arc", "segment", "arc"].includes(src.kind)) return [];
     const n2 = src.node, a = pt(n2, "start"), b = pt(n2, "end"), l = layerOf(n2);
     if (!a || !b) return [];
-    const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const mid = len3 > 0 ? [(a[0] + b[0]) / 2 - (b[1] - a[1]) * 0.1, (a[1] + b[1]) / 2 + (b[0] - a[0]) * 0.1] : [a[0], a[1]];
+    const len4 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const mid = len4 > 0 ? [(a[0] + b[0]) / 2 - (b[1] - a[1]) * 0.1, (a[1] + b[1]) / 2 + (b[0] - a[0]) * 0.1] : [a[0], a[1]];
     const xyz2 = (k, p) => [k, r6(p[0]), r6(p[1])];
     if (src.kind === "gr_line") {
       const c3 = K.arcFrom3(a, mid, b);
@@ -55374,10 +55374,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
       }
       const tmp = this.clist.filter((c) => c.driving && !skipped.has(c));
-      const sub8 = new SubSystem(tmp, pdiag);
-      const res = this.solveDL(sub8, true);
+      const sub9 = new SubSystem(tmp, pdiag);
+      const res = this.solveDL(sub9, true);
       if (res === SolveStatus.Success) {
-        sub8.applySolution();
+        sub9.applySolution();
         for (const c of Array.from(skipped).sort((a, b) => a.seq - b.seq)) {
           const err = c.error();
           if (err * err < this.convergenceRedundant) this.redundant.add(c);
@@ -55891,8 +55891,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   function axisYCandidate(id, priority, subtype, y, residual) {
     return Object.assign(base(id, priority, subtype, residual), { relation: priority === TIER.GRID ? "GRID_Y" : "Y_COORDINATE", origin: [0, y], direction: [0, 1], consumedDof: 1 });
   }
-  function circleCandidate(id, priority, subtype, m, residual, near5) {
-    return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE", origin: near5 ? [near5[0], near5[1]] : [m.center[0], m.center[1]], manifold: { t: "circle", c: [m.center[0], m.center[1]], r: m.radius }, consumedDof: 1 });
+  function circleCandidate(id, priority, subtype, m, residual, near6) {
+    return Object.assign(base(id, priority, subtype, residual), { relation: "POINT_ON_CIRCLE", origin: near6 ? [near6[0], near6[1]] : [m.center[0], m.center[1]], manifold: { t: "circle", c: [m.center[0], m.center[1]], r: m.radius }, consumedDof: 1 });
   }
   var SUBTYPE_RANK = { INTRINSIC_ANCHOR: 0, CONSTRUCTED_POINT: 1, INTERSECTION: 1, TANGENT_NORMAL: 2, BBOX_LAYOUT: 3, FINITE_MANIFOLD: 4, ACTIVE_EXTENSION: 5, ANGLE_BRANCH: 0, GRID_AXIS: 0, CURSOR: 0 };
   var kiRound4 = (v) => (v < 0 ? -Math.round(-v) : Math.round(v)) || 0;
@@ -55956,8 +55956,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   function equationLine(e) {
     const o = Math.abs(e.a) > Math.abs(e.b) ? [e.c / e.a, 0] : [0, e.c / e.b];
     let d = [e.b, -e.a];
-    const len3 = Math.hypot(d[0], d[1]);
-    d = [d[0] * 1e6 / len3, d[1] * 1e6 / len3];
+    const len4 = Math.hypot(d[0], d[1]);
+    d = [d[0] * 1e6 / len4, d[1] * 1e6 / len4];
     return { t: "line", a: [kiRound4(o[0]), kiRound4(o[1])], b: [kiRound4(o[0] + d[0]), kiRound4(o[1] + d[1])] };
   }
   function solveCandidates(ctx, cands) {
@@ -57152,12 +57152,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             if (c.value === null) break;
             const l = ms.length === 1 ? lineFor(ms[0]) : null;
             if (l) {
-              const len3 = pushConstant(c.value);
-              g.addConstraintP2PDistance(l.p1, l.p2, this.P[len3], tag, c.driving);
+              const len4 = pushConstant(c.value);
+              g.addConstraintP2PDistance(l.p1, l.p2, this.P[len4], tag, c.driving);
               this.recordReferenceValue(c);
               if (c.driving) {
                 const v = this.vars.get(ms[0].item);
-                if (v) v.fixedLengthParam = len3;
+                if (v) v.fixedLengthParam = len4;
               }
               mapped = true;
             } else if (ms.length === 2) {
@@ -57166,11 +57166,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
                 const ortho = this.orthogonalDimensionForMembers(ms);
                 if (ortho) {
                   const aAxis = ortho.horizontal ? a.x : a.y, bAxis = ortho.horizontal ? b.x : b.y, gap = this.P[bAxis].v - this.P[aAxis].v;
-                  const len3 = pushConstant((gap >= 0 ? 1 : -1) * c.value);
-                  g.addConstraintDifference(this.P[aAxis], this.P[bAxis], this.P[len3], tag, c.driving);
+                  const len4 = pushConstant((gap >= 0 ? 1 : -1) * c.value);
+                  g.addConstraintDifference(this.P[aAxis], this.P[bAxis], this.P[len4], tag, c.driving);
                 } else {
-                  const len3 = pushConstant(c.value);
-                  g.addConstraintP2PDistance(this.ptFor(a), this.ptFor(b), this.P[len3], tag, c.driving);
+                  const len4 = pushConstant(c.value);
+                  g.addConstraintP2PDistance(this.ptFor(a), this.ptFor(b), this.P[len4], tag, c.driving);
                 }
                 this.recordReferenceValue(c);
                 mapped = true;
@@ -57241,8 +57241,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               const other = ms[la ? 1 : 0];
               const c1 = circleFor(other);
               if (c1) {
-                const ddx = l.p2.x.v - l.p1.x.v, ddy = l.p2.y.v - l.p1.y.v, cross4 = ddx * (c1.center.y.v - l.p1.y.v) - ddy * (c1.center.x.v - l.p1.x.v);
-                g.addConstraintTangentLineCircle(l, c1, cross4 > 0, tag);
+                const ddx = l.p2.x.v - l.p1.x.v, ddy = l.p2.y.v - l.p1.y.v, cross5 = ddx * (c1.center.y.v - l.p1.y.v) - ddy * (c1.center.x.v - l.p1.x.v);
+                g.addConstraintTangentLineCircle(l, c1, cross5 > 0, tag);
                 mapped = true;
               } else {
                 const e = ellipseFor(other);
@@ -57487,19 +57487,19 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       let tx = this.nx(cursor[0]), ty = this.ny(cursor[1]);
       const dv = this.vars.get(dragged.item);
       if (!stabilize && dv && dv.kind === "ARC" && (dragged.anchor === "start" || dragged.anchor === "end")) {
-        const ddx = tx - this.P[dv.startX].v, ddy = ty - this.P[dv.startX + 1].v, len3 = Math.hypot(ddx, ddy);
-        if (len3 > 1e-9) {
+        const ddx = tx - this.P[dv.startX].v, ddy = ty - this.P[dv.startX + 1].v, len4 = Math.hypot(ddx, ddy);
+        if (len4 > 1e-9) {
           const r = this.P[dv.radius].v;
-          tx = this.P[dv.startX].v + ddx * r / len3;
-          ty = this.P[dv.startX + 1].v + ddy * r / len3;
+          tx = this.P[dv.startX].v + ddx * r / len4;
+          ty = this.P[dv.startX + 1].v + ddy * r / len4;
         }
       }
       if (!stabilize && dv && dv.kind === "SEGMENT" && dv.fixedLengthParam >= 0 && (dragged.anchor === "start" || dragged.anchor === "end")) {
         const farX = dragged.anchor === "start" ? dv.endX : dv.startX, segLen = this.P[dv.fixedLengthParam].v;
-        const ddx = tx - this.P[farX].v, ddy = ty - this.P[farX + 1].v, len3 = Math.hypot(ddx, ddy);
-        if (len3 > 1e-9 && segLen > 1e-9) {
-          tx = this.P[farX].v + ddx * segLen / len3;
-          ty = this.P[farX + 1].v + ddy * segLen / len3;
+        const ddx = tx - this.P[farX].v, ddy = ty - this.P[farX + 1].v, len4 = Math.hypot(ddx, ddy);
+        if (len4 > 1e-9 && segLen > 1e-9) {
+          tx = this.P[farX].v + ddx * segLen / len4;
+          ty = this.P[farX + 1].v + ddy * segLen / len4;
         }
       }
       this.P[this.dragX].v = tx;
@@ -57914,8 +57914,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     holdFreeSegmentLengths(tag, shapes2) {
       for (const [id, v] of this.sorted()) {
         if (v.kind !== "SEGMENT" || constraintItemIsLocked(v.item) || !shapes2.has(id)) continue;
-        const len3 = this.temporaryParam(Math.hypot(this.P[v.endX].v - this.P[v.startX].v, this.P[v.endX + 1].v - this.P[v.startX + 1].v));
-        this.gcs.addConstraintP2PDistance(this.pt(v.startX), this.pt(v.endX), this.P[len3], tag);
+        const len4 = this.temporaryParam(Math.hypot(this.P[v.endX].v - this.P[v.startX].v, this.P[v.endX + 1].v - this.P[v.startX + 1].v));
+        this.gcs.addConstraintP2PDistance(this.pt(v.startX), this.pt(v.endX), this.P[len4], tag);
       }
     }
     holdArcRadius(v, tag) {
@@ -58930,7 +58930,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           addContact([center2[0] + delta[0] * base2 - n2[0] * perp5, center2[1] + delta[1] * base2 - n2[1] * perp5], "TANGENT", 1);
         }
         if (normalEnabled) {
-          const len3 = Math.sqrt(d22), rv = [delta[0] * rad3 / len3, delta[1] * rad3 / len3];
+          const len4 = Math.sqrt(d22), rv = [delta[0] * rad3 / len4, delta[1] * rad3 / len4];
           addContact([center2[0] + rv[0], center2[1] + rv[1]], "NORMAL", 0);
           addContact([center2[0] - rv[0], center2[1] - rv[1]], "NORMAL", 1);
         }
@@ -59100,10 +59100,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const n2 = normD(v);
     return [v[0] / n2, v[1] / n2];
   };
-  var resize2 = (v, len3) => {
+  var resize2 = (v, len4) => {
     if (!v[0] && !v[1]) return [0, 0];
     const n2 = normD(v);
-    return [KR3(v[0] * len3 / n2), KR3(v[1] * len3 / n2)];
+    return [KR3(v[0] * len4 / n2), KR3(v[1] * len4 / n2)];
   };
   var vi = (x, y) => [Math.trunc(x), Math.trunc(y)];
   var INT_MAX = 2147483647;
@@ -59169,15 +59169,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const n2 = p.length;
     if (n2 < 3) return p;
-    const cross4 = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const cross5 = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     const H = [];
     let k = 0;
     for (let i = 0; i < n2; i++) {
-      while (k >= 2 && cross4(H[k - 2], H[k - 1], p[i]) <= 0) k--;
+      while (k >= 2 && cross5(H[k - 2], H[k - 1], p[i]) <= 0) k--;
       H[k++] = p[i];
     }
     for (let i = n2 - 2, t = k + 1; i >= 0; i--) {
-      while (k >= t && cross4(H[k - 2], H[k - 1], p[i]) <= 0) k--;
+      while (k >= t && cross5(H[k - 2], H[k - 1], p[i]) <= 0) k--;
       H[k++] = p[i];
     }
     H.length = k - 1;
@@ -59785,9 +59785,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const ref = half(add(pts[0], pts[1]));
       const axis = sub3(pts[3], ref);
       const orient = Math.atan2(axis[1], axis[0]);
-      const len3 = normI(axis);
+      const len4 = normI(axis);
       const c = Math.cos(orient), s = Math.sin(orient);
-      const rect4 = [[0, -hs], [0, hs], [len3, hs], [len3, -hs]].map((p) => [KR3(p[0] * c - p[1] * s) + ref[0], KR3(p[0] * s + p[1] * c) + ref[1]]);
+      const rect4 = [[0, -hs], [0, hs], [len4, hs], [len4, -hs]].map((p) => [KR3(p[0] * c - p[1] * s) + ref[0], KR3(p[0] * s + p[1] * c) + ref[1]]);
       const res = intersect3(buf.map((q2) => q2.map((p) => ({ x: mm5(p[0]), y: mm5(p[1]) }))), [rect4.map((p) => ({ x: mm5(p[0]), y: mm5(p[1]) }))]);
       buf = res.map((path) => path.map((p) => [iu5(p.x), iu5(p.y)]));
     }
@@ -59867,18 +59867,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (hits2.length < 1) return null;
     const inter = hits2[0];
     start = inter;
-    let len3 = Math.min(target, normI(sub3(end, start)));
+    let len4 = Math.min(target, normI(sub3(end, start)));
     const ref = start;
-    if (len3 < target && prm.twoSegments) {
+    if (len4 < target && prm.twoSegments) {
       let consumed = 0;
-      while (len3 + consumed < target) {
+      while (len4 + consumed < target) {
         const f5 = findTouchingTrack(m, track, source, end);
         if (!f5) break;
         const firstDir = unit(sub3(end, ref));
         const secondDir = f5.match === 1 ? unit(sub3(f5.t.end, f5.t.start)) : unit(sub3(f5.t.start, f5.t.end));
         if (firstDir[0] * secondDir[0] + firstDir[1] * secondDir[1] < 0.5) break;
-        consumed += len3;
-        len3 = Math.min(target - consumed, Math.trunc(trackLength2(f5.t)));
+        consumed += len4;
+        len4 = Math.min(target - consumed, Math.trunc(trackLength2(f5.t)));
         track = f5.t;
         end = f5.t.end;
         start = f5.t.start;
@@ -59896,18 +59896,18 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (poly.length > 2) {
         for (let ii = poly.length - 1; ii >= 0; ii--) {
           const d = normI(sub3(poly[ii], start));
-          if (d < len3 || ii === 0) {
+          if (d < len4 || ii === 0) {
             start = poly[ii];
             if (ii < poly.length - 1) end = poly[ii + 1];
-            len3 -= normI(sub3(start, ref));
-            if (len3 < 0) len3 = 0;
-            len3 = Math.min(len3, normI(sub3(end, start)));
+            len4 -= normI(sub3(start, ref));
+            if (len4 < 0) len4 = 0;
+            len4 = Math.min(len4, normI(sub3(end, start)));
             break;
           }
         }
       }
     }
-    return { start, end, inter, track, len: len3 };
+    return { start, end, inter, track, len: len4 };
   }
   function cornerTangent(anchor, center2, bias, desired) {
     const radial = sub3(anchor, center2);
@@ -60156,13 +60156,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   function chordThroughShape(w, t, other, layer, inside5) {
     if (t.arc) return INT_MAX;
     const delta = sub3(t.end, t.start);
-    const len3 = normD(delta);
-    if (len3 === 0) return INT_MAX;
+    const len4 = normD(delta);
+    if (len4 === 0) return INT_MAX;
     const buf = shapeBuffer(w, other, layer, posOf(other));
-    const dir = [delta[0] / len3, delta[1] / len3];
+    const dir = [delta[0] / len4, delta[1] / len4];
     const mid = half(add(t.start, t.end));
     const bb = bboxOf2(buf.flat());
-    const reach = KR3(Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) + len3);
+    const reach = KR3(Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) + len4);
     const s0 = sub3(mid, [KR3(dir[0] * reach), KR3(dir[1] * reach)]), s1 = add(mid, [KR3(dir[0] * reach), KR3(dir[1] * reach)]);
     const hits2 = [];
     for (const o of buf) chainSegHits(o, s0, s1, hits2);
@@ -60878,12 +60878,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (!ref.fp.path.length) return false;
       let best = 0, count = 0, idx = -1;
       matches2.forEach((m, i) => {
-        const len3 = commonPathTailLength(ref.fp.path, m.fp.path);
-        if (len3 > best) {
-          best = len3;
+        const len4 = commonPathTailLength(ref.fp.path, m.fp.path);
+        if (len4 > best) {
+          best = len4;
           count = 1;
           idx = i;
-        } else if (len3 === best && len3 > 0) count++;
+        } else if (len4 === best && len4 > 0) count++;
       });
       if (best === 0 || count !== 1) return false;
       toFront(matches2, idx);
@@ -61162,10 +61162,10 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       return c;
     };
     const onEdge3 = (P7, p) => P7.some((q2, i) => onSeg2(p.map((v) => Math.round(v * NM2)), q2.map((v) => Math.round(v * NM2)), P7[(i + 1) % P7.length].map((v) => Math.round(v * NM2))));
-    const cross4 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
+    const cross5 = (o, p, q2) => (p[0] - o[0]) * (q2[1] - o[1]) - (p[1] - o[1]) * (q2[0] - o[0]);
     for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
       const a0 = a[i], a1 = a[(i + 1) % a.length], b0 = b[j], b1 = b[(j + 1) % b.length];
-      const d1 = cross4(b0, b1, a0), d22 = cross4(b0, b1, a1), d3 = cross4(a0, a1, b0), d4 = cross4(a0, a1, b1);
+      const d1 = cross5(b0, b1, a0), d22 = cross5(b0, b1, a1), d3 = cross5(a0, a1, b0), d4 = cross5(a0, a1, b1);
       if ((d1 > 0 && d22 < 0 || d1 < 0 && d22 > 0) && (d3 > 0 && d4 < 0 || d3 < 0 && d4 > 0)) return true;
     }
     const probe = (P7, Q) => {
@@ -61420,12 +61420,12 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     for (const r of ref) {
       let t = null, best = 0, tied = false;
       for (const c of target) {
-        const len3 = commonPathTailLength(fpPath(r.node), fpPath(c.node));
-        if (len3 > best) {
+        const len4 = commonPathTailLength(fpPath(r.node), fpPath(c.node));
+        if (len4 > best) {
           t = c;
-          best = len3;
+          best = len4;
           tied = false;
-        } else if (len3 === best && len3 > 0) tied = true;
+        } else if (len4 === best && len4 > 0) tied = true;
       }
       if (!t || tied) return null;
       if (fpid(r.node) !== fpid(t.node) || K.kids(r.node, "pad").length !== K.kids(t.node, "pad").length) return null;
@@ -63855,8 +63855,8 @@ ${formatComponentList(target.components)}`);
     }
     return shapes2.length ? shapes2.map((s) => ({ key: s.key, drawables: shapeConstruction(s.shape, true, false) })) : [{ key: it.id, drawables: [] }];
   }
-  function hoveredShape(near5, mm7, only, hidden2) {
-    for (const it of near5) {
+  function hoveredShape(near6, mm7, only, hidden2) {
+    for (const it of near6) {
       if (it.kind === "image") {
         const b = it.bbox;
         if (b && mm7[0] >= b[0] && mm7[0] <= b[2] && mm7[1] >= b[1] && mm7[1] <= b[3]) return { key: it.id, drawables: imageConstruction(it) };
@@ -63877,9 +63877,9 @@ ${formatComponentList(target.components)}`);
     const delta = [cursor[0] - origin[0], cursor[1] - origin[1]];
     let bestPerp = Infinity, best = null;
     for (const dir of dirs) {
-      const len3 = Math.hypot(dir[0], dir[1]);
-      if (!len3) continue;
-      const u = [dir[0] / len3, dir[1] / len3];
+      const len4 = Math.hypot(dir[0], dir[1]);
+      if (!len4) continue;
+      const u = [dir[0] / len4, dir[1] / len4];
       const along = delta[0] * u[0] + delta[1] * u[1];
       const proj = [origin[0] + u[0] * along, origin[1] + u[1] * along];
       const perp5 = Math.hypot(delta[0] - u[0] * along, delta[1] - u[1] * along);
@@ -63915,9 +63915,9 @@ ${formatComponentList(target.components)}`);
     const delta = [cursor[0] - origin[0], cursor[1] - origin[1]];
     let bestPerp = Infinity, bestDist = Infinity, best = null;
     dirs.forEach((dir, ii) => {
-      const len3 = Math.hypot(dir[0], dir[1]);
-      if (!len3) return;
-      const u = [dir[0] / len3, dir[1] / len3];
+      const len4 = Math.hypot(dir[0], dir[1]);
+      if (!len4) return;
+      const u = [dir[0] / len4, dir[1] / len4];
       const along = delta[0] * u[0] + delta[1] * u[1];
       const proj = [origin[0] + u[0] * along, origin[1] + u[1] * along];
       const perp5 = Math.hypot(delta[0] - u[0] * along, delta[1] - u[1] * along);
@@ -65045,10 +65045,10 @@ Press <esc> to cancel all; double-click to finish`;
   function roundCorners(pts) {
     const n2 = pts.length;
     if (n2 < 3) return pts.length > 1 ? [{ t: "seg", a: pts[0].slice(), b: pts[1].slice() }] : [];
-    const len3 = (i) => Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    const len4 = (i) => Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
     const corners2 = [];
     for (let i = 1; i < n2 - 1; i++) {
-      const lp = len3(i - 1) * (i - 1 === 0 ? 1 : 0.5), ln = len3(i) * (i + 1 === n2 - 1 ? 1 : 0.5);
+      const lp = len4(i - 1) * (i - 1 === 0 ? 1 : 0.5), ln = len4(i) * (i + 1 === n2 - 1 ? 1 : 0.5);
       const t = Math.min(lp, ln);
       const u1 = vunit(vsub(pts[i - 1], pts[i])), u2 = vunit(vsub(pts[i + 1], pts[i]));
       const cos = u1[0] * u2[0] + u1[1] * u2[1];
@@ -65408,10 +65408,10 @@ Press <esc> to cancel all; double-click to finish`;
     const path = assembleTuningPath(ld, id);
     return { length: origPathLength(ld, path), delay: origPathDelay(ld, path), path };
   }
-  function coupledLength(doc, pair2, mineKey, near5, ld) {
-    return coupledPath(doc, pair2, mineKey, near5, ld).length;
+  function coupledLength(doc, pair2, mineKey, near6, ld) {
+    return coupledPath(doc, pair2, mineKey, near6, ld).length;
   }
-  function coupledPath(doc, pair2, mineKey, near5, ld) {
+  function coupledPath(doc, pair2, mineKey, near6, ld) {
     const NT = netTable(doc);
     const kP = NT.key(pair2.P), other = kP === mineKey ? NT.key(pair2.N) : kP;
     let best = null, bd = Infinity;
@@ -65419,7 +65419,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (it.kind !== "segment" && it.kind !== "arc" || NT.key(netOf(it.node)) !== other) continue;
       const a = pt(it.node, "start"), b = pt(it.node, "end");
       if (!a || !b) continue;
-      const d = distSeg(near5[0], near5[1], a[0], a[1], b[0], b[1]);
+      const d = distSeg(near6[0], near6[1], a[0], a[1], b[0], b[1]);
       if (d < bd) {
         bd = d;
         best = it;
@@ -65435,8 +65435,8 @@ Press <esc> to cancel all; double-click to finish`;
     if (skew) {
       const target = (td) => {
         const diff = td - (skew.lastDelay - skew.coupledDelay);
-        const len3 = L(Math.abs(diff));
-        return Math.trunc(skew.lastLength - skew.coupledLength + (diff > 0 ? len3 : -len3));
+        const len4 = L(Math.abs(diff));
+        return Math.trunc(skew.lastLength - skew.coupledLength + (diff > 0 ? len4 : -len4));
       };
       st2.skew = { min: target(st2.skewDelay.min), opt: target(st2.skewDelay.opt), max: target(st2.skewDelay.max) };
       return;
@@ -67902,10 +67902,10 @@ Press <esc> to cancel all; double-click to finish`;
       bw = Math.max(...xs) - Math.min(...xs);
       bh = Math.max(...ys) - Math.min(...ys);
     }
-    const len3 = Math.max(bw, bh) / 2 + 5e-6;
+    const len4 = Math.max(bw, bh) / 2 + 5e-6;
     for (let a = 0; a < 360; a += 45) {
       const t = -a * Math.PI / 180;
-      const v = [c[0] + len3 * Math.cos(t), c[1] - len3 * Math.sin(t)];
+      const v = [c[0] + len4 * Math.cos(t), c[1] - len4 * Math.sin(t)];
       let hit = null;
       for (let i = 0; i < poly.length; i++) {
         const q2 = segIntersect4(c, v, poly[i], poly[(i + 1) % poly.length]);
@@ -68071,9 +68071,9 @@ Press <esc> to cancel all; double-click to finish`;
     const a = pts[0], b = pts[pts.length - 1];
     const sp = padOrViaAt(doc, l.layer, l.netKey, a), ep = padOrViaAt(doc, l.layer, l.netKey, b);
     if (!sp || !ep) return null;
-    let len3 = 0;
-    for (let i = 1; i < pts.length; i++) len3 += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    if (len3 >= l.width * 10) return null;
+    let len4 = 0;
+    for (let i = 1; i < pts.length; i++) len4 += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (len4 >= l.width * 10) return null;
     for (let i = 0; i < 2; i++) {
       const t = initialTrace(a, b, -1, i === 1);
       if (t.length >= 2 && pathClear(O2, t, l.width / 2)) return t;
@@ -69085,9 +69085,9 @@ Press <esc> to cancel all; double-click to finish`;
     const L = layerOf(seg.node), w = widthOf(seg.node, 0.25);
     const [a, b] = trackEnds(seg);
     if (!a || !b) return null;
-    const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len3 < 1e-6) return null;
-    const u = [(b[0] - a[0]) / len3, (b[1] - a[1]) / len3];
+    const len4 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len4 < 1e-6) return null;
+    const u = [(b[0] - a[0]) / len4, (b[1] - a[1]) / len4];
     const sz = sizesOf(ctx);
     const dpGap = sz && sz.routeDiffPair ? sz.routeDiffPair(netNameOf(ctx, netOf(seg.node))).gap : 0.25;
     const maxGap = Math.max(dpGap * 2, dpGap + 2 * w);
@@ -69099,12 +69099,12 @@ Press <esc> to cancel all; double-click to finish`;
       const l2 = Math.hypot(d[0] - c[0], d[1] - c[1]);
       if (l2 < 1e-6) continue;
       const v = [(d[0] - c[0]) / l2, (d[1] - c[1]) / l2];
-      if (Math.abs(u[0] * v[1] - u[1] * v[0]) * Math.min(len3, l2) > DP_PARALLELITY_THRESHOLD2 * 1e3) continue;
+      if (Math.abs(u[0] * v[1] - u[1] * v[0]) * Math.min(len4, l2) > DP_PARALLELITY_THRESHOLD2 * 1e3) continue;
       const dist6 = Math.abs((c[0] - a[0]) * u[1] - (c[1] - a[1]) * u[0]);
       const gap = dist6 - (w + widthOf(it.node, 0.25)) / 2;
       if (gap <= 0 || gap > maxGap) continue;
       const t0 = (c[0] - a[0]) * u[0] + (c[1] - a[1]) * u[1], t1 = (d[0] - a[0]) * u[0] + (d[1] - a[1]) * u[1];
-      const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(len3, Math.max(t0, t1));
+      const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(len4, Math.max(t0, t1));
       if (hi - lo <= 1e-6) continue;
       if (!best || dist6 < best.dist) {
         const tm = (lo + hi) / 2;
@@ -69427,7 +69427,7 @@ Press <esc> to cancel all; double-click to finish`;
     const out = [];
     const objs = m.objects.slice().sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
     for (const o of objs) {
-      const label = o.kind === "pair" ? pairLabel2(o.name) : o.name;
+      const label2 = o.kind === "pair" ? pairLabel2(o.name) : o.name;
       const cond = objectCondition(o), cs = [];
       if (o.width && momSet(o.width)) cs.push(`(constraint track_width ${momText(o.width)})`);
       if (has2(o.clearance)) cs.push(`(constraint clearance (min ${val(o.clearance)}))`);
@@ -69436,13 +69436,13 @@ Press <esc> to cancel all; double-click to finish`;
       if (o.length && momSet(o.length)) cs.push(`(constraint ${o.kind === "chain" ? "net_chain_length" : "length"} ${momText(o.length, o.lengthUnit || "mm")})`);
       if (has2(o.viaCount)) cs.push(`(constraint via_count (max ${Math.trunc(o.viaCount)}))`);
       if (o.kind === "chain" && has2(o.stub)) cs.push(`(constraint stub_length (max ${val(o.stub)}))`);
-      if (cs.length) out.push(`(rule "CM ${o.kind} ${rn(label)}"
+      if (cs.length) out.push(`(rule "CM ${o.kind} ${rn(label2)}"
 	${cs.join("\n	")}
 	(condition "${cond}"))`);
       const vs = [];
       if (has2(o.viaDiameter)) vs.push(`(constraint via_diameter (min ${val(o.viaDiameter)}))`);
       if (has2(o.viaDrill)) vs.push(`(constraint hole_size (min ${val(o.viaDrill)}))`);
-      if (vs.length) out.push(`(rule "CM ${o.kind} ${rn(label)} vias"
+      if (vs.length) out.push(`(rule "CM ${o.kind} ${rn(label2)} vias"
 	${vs.join("\n	")}
 	(condition "A.Type == 'Via' && (${cond})"))`);
     }
@@ -69747,7 +69747,7 @@ Press <esc> to cancel all; double-click to finish`;
     lines.forEach((baseCh, li) => {
       if (!baseCh || baseCh.length < 2) return;
       const base2 = baseCh.map((n2) => n2.p);
-      const near5 = (it) => {
+      const near6 = (it) => {
         const a = pt(it.node, "start");
         return a && base2.some((q2, i) => i + 1 < base2.length && distSeg(a[0], a[1], q2[0], q2[1], base2[i + 1][0], base2[i + 1][1]) < Math.max(T.width, 0.01) * 4 + 1.2);
       };
@@ -69757,7 +69757,7 @@ Press <esc> to cancel all; double-click to finish`;
         const pair2 = dpNetPair(doc, mainNet);
         if (pair2) net = NT.key(pair2.P) === NT.key(mainNet) ? pair2.N : pair2.P;
       }
-      const tmpl = (net ? tracks.find((it) => NT.key(netOf(it.node)) === NT.key(net)) : null) || tracks.find((it) => near5(it)) || mem[0];
+      const tmpl = (net ? tracks.find((it) => NT.key(netOf(it.node)) === NT.key(net)) : null) || tracks.find((it) => near6(it)) || mem[0];
       if (!net) net = tmpl ? netOf(tmpl.node) : { code: 0, name: "" };
       if (li === 0) mainNet = net;
       const width = tmpl ? widthOf(tmpl.node, T.width) : T.width;
@@ -69954,7 +69954,7 @@ Press <esc> to cancel all; double-click to finish`;
     const fin = regenerateTuningBranch(ctx, gen);
     return fin ? branchChanges(ctx.doc, fin) : [];
   }
-  function regenerateTuning(ctx, gens, label) {
+  function regenerateTuning(ctx, gens, label2) {
     if (!canEdit(ctx)) return true;
     let changes = [];
     for (const gen of gens) {
@@ -69962,7 +69962,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (!ch.length) continue;
       changes = changes.concat(ch);
     }
-    if (changes.length) ctx.commit(changes, label);
+    if (changes.length) ctx.commit(changes, label2);
     ctx.requestRender();
     return true;
   }
@@ -70021,15 +70021,15 @@ Press <esc> to cancel all; double-click to finish`;
     const U2 = S.tune;
     const doc = ctx.doc;
     const units2 = sizeUnits();
-    let net = null, len3 = null, delay = 0;
+    let net = null, len4 = null, delay = 0;
     const skew = tuneMode() === "skew";
     const st2 = U2.pattern ? U2.pattern.st : S.tuneSettings[tuneMode()];
     const td = !!st2.isTimeDomain;
     if (U2.pattern) {
       const T = U2.pattern;
       net = T.net;
-      len3 = T.res ? T.res.length / TUNE_IU : T.lineLength;
-      if (T.coupled != null) len3 -= T.coupled;
+      len4 = T.res ? T.res.length / TUNE_IU : T.lineLength;
+      if (T.coupled != null) len4 -= T.coupled;
       delay = T.res && td ? T.res.delay : T.lineDelay || 0;
       if (T.coupled != null) delay -= T.coupledDelay || 0;
     } else if (U2.picker) {
@@ -70038,14 +70038,14 @@ Press <esc> to cancel all; double-click to finish`;
       net = netOf(it.node);
       const ld = ldContext(doc, settingsOf(ctx));
       const mine = tuningPathLength(ld, it.id);
-      len3 = mine.length;
+      len4 = mine.length;
       delay = mine.delay;
       if (skew) {
         const pair2 = dpNetPair(doc, net);
         const [a, b] = trackEnds(it);
         if (pair2 && a && b) {
           const cp = coupledPath(doc, pair2, netTable(doc).key(net), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ld);
-          len3 -= cp.length;
+          len4 -= cp.length;
           delay -= cp.delay;
         }
       }
@@ -70080,7 +70080,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
       }
     }
-    const value = td ? msgTime(delay) : msgValue(len3, units2);
+    const value = td ? msgTime(delay) : msgValue(len4, units2);
     const NT = netTable(doc), chainName = net ? netChainOf(doc, NT.key(net)) : "";
     let chain = null;
     if (chainName) {
@@ -70439,8 +70439,8 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return node;
   }
-  function genStartEdit(ctx, gen, label) {
-    const ge = { id: gen.id, orig: clone(gen.node), node: clone(gen.node), fin: null, hidden: /* @__PURE__ */ new Set(), label: label || TUNING_COMMIT_MESSAGE };
+  function genStartEdit(ctx, gen, label2) {
+    const ge = { id: gen.id, orig: clone(gen.node), node: clone(gen.node), fin: null, hidden: /* @__PURE__ */ new Set(), label: label2 || TUNING_COMMIT_MESSAGE };
     S.genEdit = ge;
     return ge;
   }
@@ -72072,7 +72072,7 @@ Press <esc> to cancel all; double-click to finish`;
     };
     if (v !== "ok") return refuse(v === "zone" ? "The move would break a zone outline." : "The move would break the board outline.");
     if (B3.router && !B3.router.status && !allowViolations() && !force) return refuse(drcRefusal());
-    const label = B3.router || B3.rigid.length || B3.deps.length || B3.targets.size > 1 ? "Drag block" : B3.origins.size > 1 ? "Move Points" : "Move Point";
+    const label2 = B3.router || B3.rigid.length || B3.deps.length || B3.targets.size > 1 ? "Drag block" : B3.origins.size > 1 ? "Move Points" : "Move Point";
     const now2 = /* @__PURE__ */ new Map();
     for (const id of B3.base.keys()) now2.set(id, clone(ctx.doc.items.get(id).node));
     if (B3.constraints) {
@@ -72087,7 +72087,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (K.serialize(n2) !== K.serialize(it.node)) changes.push(replacedChange(it, n2));
     }
     if (conn.length) changes.push(...dragChanges(ctx, { sol: { lines: conn } }));
-    if (changes.length) ctx.commit(changes, label);
+    if (changes.length) ctx.commit(changes, label2);
     S.rworld = null;
     S.sworld = null;
     ctx.requestRender();
@@ -76252,7 +76252,7 @@ Press <esc> to cancel all; double-click to finish`;
       const v = K.kid(it.node, k);
       return [K.num(v[1]), K.num(v[2])];
     };
-    const len3 = (it) => {
+    const len4 = (it) => {
       const a = xy3(it, "start"), b = xy3(it, "end");
       if (it.kind === "arc") {
         const m = xy3(it, "mid");
@@ -76306,7 +76306,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         if (!d.failMin && !d.failMax) totalCoupled += d.len;
       }
-      const sum = (l) => l.filter((it) => !inPattern.has(it.id)).reduce((t, it) => t + len3(it), 0);
+      const sum = (l) => l.filter((it) => !inPattern.has(it.id)).reduce((t, it) => t + len4(it), 0);
       const total2 = Math.max(sum(P7), sum(N2)), uncoupled = total2 - totalCoupled;
       let uncFail = false;
       if (uncR && uncR.c.max != null && uncR.c.max >= 0 && uncoupled > uncR.c.max + 1e-6) {
@@ -76627,8 +76627,8 @@ Press <esc> to cancel all; double-click to finish`;
       for (const target of TARGETS[silkLayer]) {
         const tests = byLayer.get(target) || [];
         if (!tests.length) continue;
-        const near5 = elementGrid(tests);
-        for (const ref of refs) for (const test of near5(ref.bbox, largest)) {
+        const near6 = elementGrid(tests);
+        for (const ref of refs) for (const test of near6(ref.bbox, largest)) {
           if (ref === test) continue;
           if (target === silkLayer && ref.uuid > test.uuid) continue;
           if (!touch(ref.bbox, test.bbox, largest)) continue;
@@ -76738,15 +76738,15 @@ Press <esc> to cancel all; double-click to finish`;
           }
         }
         if (clearance < 0) continue;
-        const near5 = mask.filter((m) => touch(e.bbox, m.bbox, clearance + w));
-        if (!near5.length) continue;
-        const gaps = near5.map((m) => elementGap(e, m));
+        const near6 = mask.filter((m) => touch(e.bbox, m.bbox, clearance + w));
+        if (!near6.length) continue;
+        const gaps = near6.map((m) => elementGap(e, m));
         let hit = gaps.findIndex((g) => collides(g, clearance));
         let actual = hit >= 0 ? gaps[hit] : 0;
         if (hit < 0) {
-          for (let i = 0; i < near5.length && hit < 0; i++) for (let j = i + 1; j < near5.length; j++) {
+          for (let i = 0; i < near6.length && hit < 0; i++) for (let j = i + 1; j < near6.length; j++) {
             if (gaps[i] >= w / 2 + clearance || gaps[j] >= w / 2 + clearance) continue;
-            if (elementGap(near5[i], near5[j]) < w - EPS3) {
+            if (elementGap(near6[i], near6[j]) < w - EPS3) {
               hit = i;
               actual = 0;
               break;
@@ -76754,7 +76754,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
         }
         if (hit < 0) continue;
-        const [x, y] = centre2(e.bbox, near5[hit].bbox);
+        const [x, y] = centre2(e.bbox, near6[hit].bbox);
         out.push(withKiids(marker("silk_over_copper", defaultSeverity3("silk_over_copper"), x, y, "Silkscreen clipped by solder mask" + detail(name, clearance, actual), [e.id]), [elKiid(e)]));
       }
     }
@@ -77051,13 +77051,13 @@ Press <esc> to cancel all; double-click to finish`;
       ex = -ex;
       ey = -ey;
     }
-    const len3 = Math.round(Math.hypot(ex, ey)), ang = Math.atan2(ey, ex);
-    const poly = [[len3, R2]];
+    const len4 = Math.round(Math.hypot(ex, ey)), ang = Math.atan2(ey, ex);
+    const poly = [[len4, R2]];
     for (let t = d / 2; t < 180; t += d) {
       const c2 = rotIU(0, R2, t);
-      poly.push([c2[0] + len3, c2[1]]);
+      poly.push([c2[0] + len4, c2[1]]);
     }
-    poly.push([len3, -R2], [0, -R2]);
+    poly.push([len4, -R2], [0, -R2]);
     for (let t = d / 2; t < 180; t += d) poly.push(rotIU(0, -R2, t));
     poly.push([0, R2]);
     const hw = Math.trunc(wIU / 2);
@@ -77117,9 +77117,9 @@ Press <esc> to cancel all; double-click to finish`;
     const s0 = pts[1], e0 = pts[2];
     const mx = Math.trunc((s0[0] + e0[0]) / 2), my = Math.trunc((s0[1] + e0[1]) / 2);
     const sx = e0[0] - s0[0], sy = e0[1] - s0[1];
-    const len3 = Math.hypot(sx, sy);
-    if (len3 <= 25) return false;
-    const px = Math.round(-sy / len3 * 10), py = Math.round(sx / len3 * 10);
+    const len4 = Math.hypot(sx, sy);
+    if (len4 <= 25) return false;
+    const px = Math.round(-sy / len4 * 10), py = Math.round(sx / len4 * 10);
     return !insideAny(polys, mx + px, my + py) && !insideAny(polys, mx - px, my - py);
   }
   function splitCollinearOutlines(polysMm) {
@@ -78040,8 +78040,8 @@ Press <esc> to cancel all; double-click to finish`;
     if (row.some((x) => x !== "")) rows.push(row);
     return rows;
   }
-  function colForLabel(label) {
-    const l = label.trim().toLowerCase();
+  function colForLabel(label2) {
+    const l = label2.trim().toLowerCase();
     const alias3 = { "x position": "x", "y position": "y", "pad->die length": "dieLen", "pad->die delay": "dieDelay" };
     if (alias3[l]) return alias3[l];
     const c = PAD_TABLE_COLS.find(([, lab]) => lab.toLowerCase() === l);
@@ -78062,12 +78062,12 @@ Press <esc> to cancel all; double-click to finish`;
     for (const it of pads) {
       if (!st2.picked.has(it.id)) {
         const val2 = st2.stored.length ? st2.stored.shift() : (st2.next += st2.step, st2.next - st2.step);
-        const label = enumLabel(st2, val2);
+        const label2 = enumLabel(st2, val2);
         st2.old.set(it.id, { val: val2, was: st2.numbers.has(it.id) ? st2.numbers.get(it.id) : str7(it.node[1]) });
-        st2.numbers.set(it.id, label);
+        st2.numbers.set(it.id, label2);
         st2.picked.add(it.id);
         any = true;
-        padMemory.lastNumber = label;
+        padMemory.lastNumber = label2;
       } else if (isClick) {
         const o = st2.old.get(it.id);
         if (o) {
@@ -78094,11 +78094,11 @@ Press <esc> to cancel all; double-click to finish`;
   }
   function enumChanges(doc, st2) {
     const out = [];
-    for (const [id, label] of st2.numbers) {
+    for (const [id, label2] of st2.numbers) {
       const it = doc.items.get(id);
-      if (!it || str7(it.node[1]) === label) continue;
+      if (!it || str7(it.node[1]) === label2) continue;
       const n2 = clone(it.node);
-      n2[1] = label;
+      n2[1] = label2;
       out.push(replacedChange(it, n2));
     }
     return out;
@@ -79174,9 +79174,9 @@ Press <esc> to cancel all; double-click to finish`;
   var cross2 = (a, b) => a[0] * b[1] - a[1] * b[0];
   var dot = (a, b) => a[0] * b[0] + a[1] * b[1];
   var perp4 = (a) => [-a[1], a[0]];
-  var resize4 = (a, len3) => {
+  var resize4 = (a, len4) => {
     const l = norm2(a);
-    return l ? [a[0] * len3 / l, a[1] * len3 / l] : [0, 0];
+    return l ? [a[0] * len4 / l, a[1] * len4 / l] : [0, 0];
   };
   var rI = (a) => [Math.round(a[0]), Math.round(a[1])];
   var eq4 = (a, b) => a[0] === b[0] && a[1] === b[1];
@@ -79361,14 +79361,14 @@ Press <esc> to cancel all; double-click to finish`;
     return out;
   }
   function csp(a, b, _mw, mw2) {
-    const s = a.start, e = a.end, hw = a.width / 2, ta = angleOf2(sub4(e, s)) * RAD2, p = b.pos, len3 = norm2(sub4(s, e));
+    const s = a.start, e = a.end, hw = a.width / 2, ta = angleOf2(sub4(e, s)) * RAD2, p = b.pos, len4 = norm2(sub4(s, e));
     const proj = Math.cos(ta) * (p[0] - s[0]) + Math.sin(ta) * (p[1] - s[1]);
     let np;
     if (proj <= 0) np = rI(add2(s, resize4(sub4(p, s), hw)));
-    else if (proj >= len3) np = rI(add2(e, resize4(sub4(p, e), hw)));
+    else if (proj >= len4) np = rI(add2(e, resize4(sub4(p, e), hw)));
     else {
       let pos = sq(sub4(s, p)) - sq(sub4(e, p));
-      pos = pos / (2 * len3) + len3 / 2;
+      pos = pos / (2 * len4) + len4 / 2;
       np = rI(add2(s, resize4(sub4(e, s), pos)));
       np = rI(add2(np, resize4(sub4(p, np), hw)));
     }
@@ -79377,15 +79377,15 @@ Press <esc> to cancel all; double-click to finish`;
     return [pc(np, p, Math.sqrt(w2))];
   }
   function cscBe(a, b, mw, mw2) {
-    const out = [], s = a.start, e = a.end, hw = a.width / 2, cr = b.radius, cc = b.pos, len3 = norm2(sub4(s, e)), ta = angleOf2(sub4(e, s)) * RAD2;
+    const out = [], s = a.start, e = a.end, hw = a.width / 2, cr = b.radius, cc = b.pos, len4 = norm2(sub4(s, e)), ta = angleOf2(sub4(e, s)) * RAD2;
     let p1 = Math.cos(ta) * (cc[0] - s[0]) + Math.sin(ta) * (cc[1] - s[1]);
     const p2 = p1 + cr;
     p1 = p1 - cr;
     const side = cross2(sub4(e, s), sub4(cc, s)) > 0 ? 1 : -1, dir = sub4(e, s), off = rI(mul(rI(resize4(perp4(dir), hw)), side));
     const onTrack = (pos) => add2(add2(s, rI(resize4(dir, pos))), off);
     if (p1 < 0 && p2 < 0) out.push(...ccbc(cuCircle(s, hw), b, mw, mw2));
-    else if (p1 > len3 && p2 > len3) out.push(...ccbc(cuCircle(e, hw), b, mw, mw2));
-    else if (p1 >= 0 && p1 <= len3 && p2 >= 0 && p2 <= len3) {
+    else if (p1 > len4 && p2 > len4) out.push(...ccbc(cuCircle(e, hw), b, mw, mw2));
+    else if (p1 >= 0 && p1 <= len4 && p2 >= 0 && p2 <= len4) {
       let pt1 = onTrack(p1), pc1 = sub4(cc, rI(resize4(dir, cr)));
       const w2 = sq(sub4(pc1, pt1));
       if (w2 < mw2) {
@@ -79394,19 +79394,19 @@ Press <esc> to cancel all; double-click to finish`;
         pc1 = add2(cc, rI(resize4(dir, cr)));
         out.push(pc(pt1, pc1, Math.sqrt(w2)));
       }
-    } else if (p1 >= 0 && p1 <= len3 && (p2 > len3 || p2 < 0)) {
+    } else if (p1 >= 0 && p1 <= len4 && (p2 > len4 || p2 < 0)) {
       const ps2 = ccbc(cuCircle(e, hw), b, mw, mw2);
       if (ps2.length < 2) return out;
       out.push(ps2[side === 1 ? 1 : 0]);
       const pt1 = onTrack(p1), pc1 = sub4(cc, rI(resize4(dir, cr))), w2 = sq(sub4(pc1, pt1));
       if (w2 < mw2) out.push(pc(pt1, pc1, Math.sqrt(w2)));
-    } else if (p2 >= 0 && p2 <= len3 && (p1 > len3 || p1 < 0)) {
+    } else if (p2 >= 0 && p2 <= len4 && (p1 > len4 || p1 < 0)) {
       const ps2 = ccbc(cuCircle(s, hw), b, mw, mw2);
       if (ps2.length < 2) return out;
       out.push(ps2[side === 1 ? 0 : 1]);
       const pt1 = onTrack(p2), pc1 = add2(cc, rI(resize4(dir, cr))), w2 = sq(sub4(pc1, pt1));
       if (w2 < mw2) out.push(pc(pt1, pc1, Math.sqrt(w2)));
-    } else if (p1 < 0 && p2 > len3) {
+    } else if (p1 < 0 && p2 > len4) {
       const sp = ccbc(cuCircle(s, hw), b, mw, mw2);
       if (sp.length >= 2) out.push(sp[side === 1 ? 0 : 1]);
       const ep = ccbc(cuCircle(e, hw), b, mw, mw2);
@@ -79447,10 +79447,10 @@ Press <esc> to cancel all; double-click to finish`;
     return [pc(add2(rI(resize4(sub4(C22, C1), R1)), C1), add2(rI(resize4(sub4(C1, C22), R2)), C22), Math.max(w, 0))];
   }
   function cscc(a, b, mw, mw2) {
-    const s = a.start, e = a.end, hw = a.width / 2, ta = angleOf2(sub4(e, s)) * RAD2, p = b.pos, len3 = norm2(sub4(s, e));
+    const s = a.start, e = a.end, hw = a.width / 2, ta = angleOf2(sub4(e, s)) * RAD2, p = b.pos, len4 = norm2(sub4(s, e));
     const proj = Math.cos(ta) * (p[0] - s[0]) + Math.sin(ta) * (p[1] - s[1]);
     if (proj <= 0 || eq4(s, e)) return cccc(cuCircle(s, hw), b, mw);
-    if (proj >= len3) return cccc(cuCircle(e, hw), b, mw);
+    if (proj >= len4) return cccc(cuCircle(e, hw), b, mw);
     const r = radiusOf(b), side = cross2(sub4(e, s), sub4(p, s)) > 0 ? 1 : -1;
     const a1 = add2(add2(s, rI(resize4(sub4(e, s), proj))), rI(mul(rI(resize4(perp4(sub4(e, s)), hw)), side)));
     const a2 = add2(rI(resize4(sub4(a1, p), r)), p);
@@ -79546,8 +79546,8 @@ Press <esc> to cancel all; double-click to finish`;
       const weight = Math.max(r - w / 2 - norm2(sub4(p, c)), 0);
       return weight > 0 && weight < mw ? [pc(add2(rI(resize4(sub4(p, c), r - w / 2)), c), p, weight)] : [];
     }
-    const near5 = sq(sub4(p, a.sp)) > sq(sub4(p, a.ep)) ? a.ep : a.sp;
-    return ccbp(cuCircle(near5, w / 2), b, mw);
+    const near6 = sq(sub4(p, a.sp)) > sq(sub4(p, a.ep)) ? a.ep : a.sp;
+    return ccbp(cuCircle(near6, w / 2), b, mw);
   }
   function caca(a, b, mw, mw2) {
     let best = pc([0, 0], [0, 0], Infinity);
@@ -79779,12 +79779,12 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return o;
       };
-      const near5 = (a, from) => {
+      const near6 = (a, from) => {
         const o = arcPts4(a);
         return sq(sub4(o[0], from)) <= sq(sub4(o[o.length - 1], from)) ? o : o.reverse();
       };
       const [endCap, startCap] = sq(sub4(a2.center, s1.end)) < sq(sub4(a1.center, s1.end)) ? [a2, a1] : [a1, a2];
-      pts.push(...near5(endCap, s1.end), s2.end, s2.start, ...near5(startCap, s2.start));
+      pts.push(...near6(endCap, s1.end), s2.end, s2.start, ...near6(startCap, s2.start));
       all.push(pts);
     }
     const onEdge3 = (p, tol) => {
@@ -79967,7 +79967,7 @@ Press <esc> to cancel all; double-click to finish`;
         l.push(g);
       }
       const work = [];
-      const near5 = (g1, g2) => {
+      const near6 = (g1, g2) => {
         const r1 = radiusOf(g1.parent), r22 = radiusOf(g2.parent), th = maxWeight + r1 + r22;
         return sq(sub4(g1.parent.pos, g2.parent.pos)) <= th * th;
       };
@@ -79980,7 +79980,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (dx * dx + dy * dy > md * md) continue;
         for (const [n1, l1] of groups2.get(p1)) for (const [n2, l2] of groups2.get(p2)) {
           if (n1 === n2 && l1.length && l2.length && l1[0].parent.conductive && l2[0].parent.conductive) continue;
-          for (const g1 of l1) for (const g2 of l2) if (near5(g1, g2)) work.push([g1, g2]);
+          for (const g1 of l1) for (const g2 of l2) if (near6(g1, g2)) work.push([g1, g2]);
         }
       }
       for (const par of keys) {
@@ -79990,7 +79990,7 @@ Press <esc> to cancel all; double-click to finish`;
           const g1 = all[i], g2 = all[j];
           if (g1.parent === g2.parent) continue;
           if (g1.parent.conductive && g2.parent.conductive && g1.net === g2.net) continue;
-          if (near5(g1, g2)) work.push([g1, g2]);
+          if (near6(g1, g2)) work.push([g1, g2]);
         }
       }
       for (const [g1, g2] of work) {
@@ -81341,10 +81341,10 @@ Press <esc> to cancel all; double-click to finish`;
               report2(e.id, gkiid(e), eNet, e.bbox, o.id, gkiid(o), oNet, o.bbox, gap, need, name, layer, false, hitAt(shp(e), shp(o)));
             }
           }
-          const near5 = zg.query(e.bbox, maxClr).filter((z2) => z2.layers.has(layer));
-          if (!near5.length) continue;
+          const near6 = zg.query(e.bbox, maxClr).filter((z2) => z2.layers.has(layer));
+          if (!near6.length) continue;
           const byZone = /* @__PURE__ */ new Map();
-          for (const z2 of near5) {
+          for (const z2 of near6) {
             const l = byZone.get(z2.item);
             if (l) l.push(z2);
             else byZone.set(z2.item, [z2]);
@@ -83555,7 +83555,7 @@ Press <esc> to cancel all; double-click to finish`;
     for (const it of ctx.doc.items.values()) if (it.kind === "constraint") return true;
     return false;
   };
-  function commitBoard(ctx, board, label, amend = false) {
+  function commitBoard(ctx, board, label2, amend = false) {
     const changes = [];
     for (const [id, n2] of board.edits) {
       if (board.removed.has(id)) continue;
@@ -83567,7 +83567,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (it) changes.push(removedChange(it));
     }
     for (const n2 of board.added) changes.push(addedChange(ctx.doc, n2));
-    if (changes.length) ctx.commit(changes, label, amend ? { amend: true } : void 0);
+    if (changes.length) ctx.commit(changes, label2, amend ? { amend: true } : void 0);
     return changes.length;
   }
   function constraintRemapChanges(doc, poly, steps) {
@@ -84073,10 +84073,10 @@ Press <esc> to cancel all; double-click to finish`;
     return anchor ? `${text3} (${anchor})` : text3;
   }
   function constraintDisplayLabel(c, units2) {
-    const label = CONSTRAINT_LABELS[c.type];
-    if (c.value === null) return label;
+    const label2 = CONSTRAINT_LABELS[c.type];
+    if (c.value === null) return label2;
     const text3 = constraintValueIsLength(c.type) ? msgValue(c.value / IU_PER_MM2, units2) : `${(+c.value).toFixed(1)}\xB0`;
-    return c.driving ? `${label}: ${text3}` : `${label}: (${text3})`;
+    return c.driving ? `${label2}: ${text3}` : `${label2}: (${text3})`;
   }
   function constraintListRows(ctx) {
     const board = boardOf(ctx);
@@ -84280,7 +84280,7 @@ Press <esc> to cancel all; double-click to finish`;
     for (const b of selectEndpointBindings(board, dimId, dim.start, end, tol)) add5(newConstraint("coincident", [member(dimId, b.sourceAnchor), b.target]));
     return out;
   }
-  function commitDrawn(ctx, add5, label, kind, axisConstraint = false) {
+  function commitDrawn(ctx, add5, label2, kind, axisConstraint = false) {
     const changes = [add5];
     const snaps = [];
     if (kind && add5.id && getAutoConstraints(ctx)) {
@@ -84291,7 +84291,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (e.needsSolve) snaps.push(e.constraint.id);
       }
     }
-    ctx.commit(changes, label);
+    ctx.commit(changes, label2);
     if (snaps.length) {
       const board = boardOf(ctx);
       for (const id of snaps) {
@@ -84360,12 +84360,12 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return null;
   }
-  function resolveDriving(ctx, id, label) {
+  function resolveDriving(ctx, id, label2) {
     const board = boardOf(ctx);
     const c = board.constraints().find((x) => x.id === id);
     if (!c) return;
     applyConstraintImmediately(board, c);
-    commitBoard(ctx, board, label, true);
+    commitBoard(ctx, board, label2, true);
   }
   function commitDimensionEdit(ctx, dimId, node, mode2, drivingText) {
     let length = null;
@@ -84884,8 +84884,8 @@ Press <esc> to cancel all; double-click to finish`;
     const pos = K.atOf(n2), off = imageOriginOffset(n2), ang = imgAngle(n2);
     const tl = [pos[0] - sz.box[0] / 2, pos[1] - sz.box[1] / 2], br = [pos[0] + sz.box[0] / 2, pos[1] + sz.box[1] / 2];
     const tr = [br[0], tl[1]], bl = [tl[0], br[1]], origin = vadd(pos, off);
-    const local2 = rotator(-ang)(off[0], off[1]), len3 = local2[1] + sz.size[1] * 0.7;
-    const toRot = rotator(ang)(0, -len3), rot3 = [origin[0] + toRot[0], origin[1] + toRot[1]];
+    const local2 = rotator(-ang)(off[0], off[1]), len4 = local2[1] + sz.size[1] * 0.7;
+    const toRot = rotator(ang)(0, -len4), rot3 = [origin[0] + toRot[0], origin[1] + toRot[1]];
     return [
       { key: "i0", p: tl, lines: [tr] },
       { key: "i1", p: tr, lines: [br] },
@@ -85201,9 +85201,9 @@ Press <esc> to cancel all; double-click to finish`;
   }
   var nextArcEditMode = (m) => m === ARC_KEEP_CENTER ? ARC_KEEP_RADIUS : m === ARC_KEEP_RADIUS ? ARC_KEEP_ENDPOINTS : ARC_KEEP_CENTER;
   var ARC_MIN_RADIUS = 0.0254;
-  var resized = (v, len3) => {
+  var resized = (v, len4) => {
     const l = Math.hypot(v[0], v[1]);
-    return l ? [v[0] * len3 / l, v[1] * len3 / l] : [0, 0];
+    return l ? [v[0] * len4 / l, v[1] * len4 / l] : [0, 0];
   };
   function arcFromCenter(c, s, e) {
     const r = Math.hypot(s[0] - c[0], s[1] - c[1]);
@@ -85309,12 +85309,12 @@ Press <esc> to cancel all; double-click to finish`;
     const n2 = pts.length, j = (i + 1) % n2, origin = pts[i], end = pts[j], prev = pts[(i - 1 + n2) % n2], next = pts[(j + 1) % n2];
     const originDir = vsub(origin, prev), endDir = vsub(end, next), dragged = vsub(end, origin);
     const center2 = [(origin[0] + end[0]) / 2, (origin[1] + end[1]) / 2], perp5 = [-dragged[1], dragged[0]];
-    const len3 = Math.hypot(dragged[0], dragged[1]), triangle = n2 === 3;
-    if (!len3) return [origin.slice(), end.slice()];
+    const len4 = Math.hypot(dragged[0], dragged[1]), triangle = n2 === 3;
+    if (!len4) return [origin.slice(), end.slice()];
     const originCollinear = lineAngle(dragged, originDir) < 10, endCollinear = lineAngle(dragged, endDir) < 10;
     const convergence = lineX2(origin, originDir, end, endDir) || center2;
     if (gridPitch > 0) {
-      const u = [perp5[0] / len3, perp5[1] / len3], gy = gridPitchY && gridPitchY > 0 ? gridPitchY : gridPitch, step = Math.hypot(gridPitch * u[0], gy * u[1]);
+      const u = [perp5[0] / len4, perp5[1] / len4], gy = gridPitchY && gridPitchY > 0 ? gridPitchY : gridPitch, step = Math.hypot(gridPitch * u[0], gy * u[1]);
       if (step > 0) {
         const off = Math.round(((pos[0] - center2[0]) * u[0] + (pos[1] - center2[1]) * u[1]) / step) * step;
         pos = [center2[0] + u[0] * off, center2[1] + u[1] * off];
@@ -86387,9 +86387,9 @@ Press <esc> to cancel all; double-click to finish`;
       if (hits2.length) {
         const ob = firstHit(O2, pts, r) || hits2[0];
         const H = hullOf(ob, r);
-        const near5 = is90(cm) ? boxNearest(H, rt.cursor) : polyNearest(H, rt.cursor);
-        if (Math.hypot(near5[0] - rt.cursor[0], near5[1] - rt.cursor[1]) < r) {
-          pts = leg(rt.last, rp(near5));
+        const near6 = is90(cm) ? boxNearest(H, rt.cursor) : polyNearest(H, rt.cursor);
+        if (Math.hypot(near6[0] - rt.cursor[0], near6[1] - rt.cursor[1]) < r) {
+          pts = leg(rt.last, rp(near6));
           hits2 = pathHits(O2, pts, r);
         }
       }
@@ -86725,12 +86725,12 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return { p: best, len: bl };
   }
-  function pointAlong(pts, len3) {
+  function pointAlong(pts, len4) {
     let acc = 0;
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (acc + L >= len3) {
-        const k = L > 0 ? (len3 - acc) / L : 0;
+      if (acc + L >= len4) {
+        const k = L > 0 ? (len4 - acc) / L : 0;
         return rp([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
       }
       acc += L;
@@ -86823,17 +86823,17 @@ Press <esc> to cancel all; double-click to finish`;
     for (const l of st2.lines) margin += l.origin.width;
     for (const l of st2.lines) {
       const shape2 = l.origin.pts;
-      let near5 = -1, far = -1;
+      let near6 = -1, far = -1;
       for (const it of st2.items) {
         if (it.kind !== "segment" && it.kind !== "arc" || !l.origin.ids.includes(it.id)) continue;
         for (const a of trackEnds(it)) {
           const pl = nearestOnChain3(shape2, a).len;
-          if (near5 < 0 || pl < near5) near5 = pl;
+          if (near6 < 0 || pl < near6) near6 = pl;
           if (pl > far) far = pl;
         }
       }
       if (far < 0) continue;
-      const L = ptsLength(shape2), l0 = Math.max(0, near5 - margin), l1 = Math.min(L, far + margin);
+      const L = ptsLength(shape2), l0 = Math.max(0, near6 - margin), l1 = Math.min(L, far + margin);
       const whole = chainOf2(l.origin), list = l.origin.arcs ? l.origin.arcs.list : [];
       l.pre = l0 > 0 ? subChainT(whole, list, 0, l0) : EMPTY;
       l.mid = subChainT(whole, list, l0, l1);
@@ -87951,10 +87951,10 @@ Press <esc> to cancel all; double-click to finish`;
     const x = client ? client[0] + 6 : 40, y = client ? client[1] - 14 : 40;
     const box = document.createElement("div");
     box.style.cssText = `position:fixed;left:${Math.max(4, Math.min(x, (window.innerWidth || 800) - 330))}px;top:${Math.max(4, y)}px;z-index:60;display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:3px;border:1px solid #4D7FC4;background:#111D2C;color:#E6E6E6;font:12px var(--mono,ui-monospace,monospace)`;
-    const label = document.createElement("span");
-    label.textContent = title3;
-    label.style.cssText = "color:#9FB3CC;white-space:nowrap";
-    box.appendChild(label);
+    const label2 = document.createElement("span");
+    label2.textContent = title3;
+    label2.style.cssText = "color:#9FB3CC;white-space:nowrap";
+    box.appendChild(label2);
     const inp = document.createElement("input");
     inp.value = initial || "";
     inp.placeholder = "Enter to place, Esc to cancel";
@@ -88456,10 +88456,10 @@ Press <esc> to cancel all; double-click to finish`;
       } else {
         guide(o, g.endRadiusEnd(), false);
         guide(o, g.last, true);
-        const sub8 = g.subtended();
-        let end = g.startAngle() + sub8;
+        const sub9 = g.subtended();
+        let end = g.startAngle() + sub9;
         end = ((end + 180) % 360 + 360) % 360 - 180;
-        strs.push(dimensionLabel("\u0394\u03B8", sub8, true));
+        strs.push(dimensionLabel("\u0394\u03B8", sub9, true));
         strs.push(dimensionLabel("\u03B8", end, true));
       }
     } else {
@@ -88637,16 +88637,16 @@ Press <esc> to cancel all; double-click to finish`;
     const x = +(+v).toPrecision(10);
     return x === 0 ? 0 : x;
   };
-  var kiResize = (v, len3) => {
+  var kiResize = (v, len4) => {
     if (!v[0] && !v[1]) return [0, 0];
     let nx, ny;
-    if (Math.abs(v[0]) === Math.abs(v[1])) nx = ny = Math.abs(len3) * Math.SQRT1_2;
+    if (Math.abs(v[0]) === Math.abs(v[1])) nx = ny = Math.abs(len4) * Math.SQRT1_2;
     else {
       const l2 = v[0] * v[0] + v[1] * v[1];
-      nx = Math.sqrt(len3 * len3 * v[0] * v[0] / l2);
-      ny = Math.sqrt(len3 * len3 * v[1] * v[1] / l2);
+      nx = Math.sqrt(len4 * len4 * v[0] * v[0] / l2);
+      ny = Math.sqrt(len4 * len4 * v[1] * v[1] / l2);
     }
-    const sg = Math.sign(len3);
+    const sg = Math.sign(len4);
     return [(v[0] < 0 ? -kiRound(nx) : kiRound(nx)) * sg, (v[1] < 0 ? -kiRound(ny) : kiRound(ny)) * sg];
   };
   function kiRotate(v, deg3) {
@@ -88800,13 +88800,13 @@ Press <esc> to cancel all; double-click to finish`;
     if (peqNm(ncs, old.cs) && peqNm(nce, old.ce)) return;
     const rotation = kiAngle(ksub(old.ce, old.cs)) - kiAngle(ksub(nce, ncs));
     const T = old.textPos;
-    const near5 = (a, b, p) => {
+    const near6 = (a, b, p) => {
       const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
       if (!L) return a.slice();
       const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L;
       return t <= 0 ? a.slice() : t >= 1 ? b.slice() : [kiRound(a[0] + t * dx), kiRound(a[1] + t * dy)];
     };
-    const proj = near5(old.cs, old.ce, T);
+    const proj = near6(old.cs, old.ce, T);
     let pos;
     if (peqNm(proj, old.cs) || peqNm(proj, old.ce)) {
       const oc = kadd(old.cs, div2(ksub(old.ce, old.cs))), nc = kadd(ncs, div2(ksub(nce, ncs)));
@@ -88825,7 +88825,7 @@ Press <esc> to cancel all; double-click to finish`;
         const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
         const t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0;
         const lp = [a[0] + t * dx, a[1] + t * dy];
-        const o = ksub(lp, near5(a, b, lp));
+        const o = ksub(lp, near6(a, b, lp));
         return o[0] < 0 || o[0] === 0 && o[1] > 0;
       };
       if (side(old.cs, old.ce, T) !== side(ncs, nce, pos)) m.hJustify = m.hJustify === "left" ? "right" : "left";
@@ -90151,8 +90151,8 @@ Press <esc> to cancel all; double-click to finish`;
     const out = { x: g[0], y: g[1], snap: sn.anchor ? { x: g[0], y: g[1], kind: "anchor", type: sn.anchor.t || "none", shape: !!sn.anchor.shape } : null };
     if (magnetic && ctx.doc) {
       const rt = S.route;
-      const near5 = (a, b) => !a ? b : !b ? a : Math.hypot(a.x - mm7[0], a.y - mm7[1]) <= Math.hypot(b.x - mm7[0], b.y - mm7[1]) ? a : b;
-      const s = rt && rt.dp ? near5(snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.net, true), snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.netN, true)) : rt ? S.rs.mode === RM_MARK ? snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.netKey ? rt.net : null, false) : rt.netKey ? snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.net, true) : null : snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, S.layer, null);
+      const near6 = (a, b) => !a ? b : !b ? a : Math.hypot(a.x - mm7[0], a.y - mm7[1]) <= Math.hypot(b.x - mm7[0], b.y - mm7[1]) ? a : b;
+      const s = rt && rt.dp ? near6(snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.net, true), snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.netN, true)) : rt ? S.rs.mode === RM_MARK ? snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.netKey ? rt.net : null, false) : rt.netKey ? snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, rt.layer, rt.net, true) : null : snapTarget(ctx.doc, mm7[0], mm7[1], SNAP_MM, S.layer, null);
       const s2 = s || (rt ? null : otherLayerSnap(ctx, mm7, S.layer));
       if (s2) {
         out.x = s2.x;
@@ -91107,7 +91107,7 @@ Press <esc> to cancel all; double-click to finish`;
     const tracks = () => conds.filter((c) => (c.kind === "segment" || c.kind === "arc") && alive(c));
     const nodeOf = (c) => replace.get(c.id) || c.item.node;
     const layerOfC2 = (c) => c.layers.values().next().value;
-    const near5 = (p, q2) => Math.abs(p[0] - q2[0]) < EPS && Math.abs(p[1] - q2[1]) < EPS;
+    const near6 = (p, q2) => Math.abs(p[0] - q2[0]) < EPS && Math.abs(p[1] - q2[1]) < EPS;
     const touchesPt = (p, layer, self) => conds.filter(alive).some((c) => c !== self && c.layers.has(layer) && boxesTouch(c.bbox, [p[0], p[1], p[0], p[1]], EPS) && shapeGap(c.shape, { t: "circle", x: p[0], y: p[1], r: 0 }) <= EPS);
     for (const c of tracks()) if (c.kind === "segment" && c.length < EPS && !keep(c)) {
       remove.add(c.id);
@@ -91124,7 +91124,7 @@ Press <esc> to cancel all; double-click to finish`;
     }
     if (opts.vias) {
       const vias = conds.filter((c) => c.kind === "via");
-      for (let i = 0; i < vias.length; i++) for (let j = i + 1; j < vias.length; j++) if (alive(vias[j]) && !keep(vias[j]) && near5(vias[i].anchors[0], vias[j].anchors[0]) && Array.from(vias[i].layers).join() === Array.from(vias[j].layers).join()) {
+      for (let i = 0; i < vias.length; i++) for (let j = i + 1; j < vias.length; j++) if (alive(vias[j]) && !keep(vias[j]) && near6(vias[i].anchors[0], vias[j].anchors[0]) && Array.from(vias[i].layers).join() === Array.from(vias[j].layers).join()) {
         remove.add(vias[j].id);
         report2("redundant_via", "Remove redundant via", [vias[j].id]);
       }
@@ -91156,9 +91156,9 @@ Press <esc> to cancel all; double-click to finish`;
           const dir = [b[0] - a[0], b[1] - a[1]];
           const L = Math.hypot(dir[0], dir[1]);
           if (L < EPS) continue;
-          const cross4 = (r) => Math.abs((r[0] - a[0]) * dir[1] - (r[1] - a[1]) * dir[0]) / L;
+          const cross5 = (r) => Math.abs((r[0] - a[0]) * dir[1] - (r[1] - a[1]) * dir[0]) / L;
           const along = (r) => ((r[0] - a[0]) * dir[0] + (r[1] - a[1]) * dir[1]) / L;
-          if (cross4(c) > EPS || cross4(d) > EPS) continue;
+          if (cross5(c) > EPS || cross5(d) > EPS) continue;
           const tc = along(c), td = along(d), lo = Math.min(tc, td), hi = Math.max(tc, td);
           if (lo >= -EPS && hi <= L + EPS && widthOf(qn, 0.25) <= widthOf(pn, 0.25) + 1e-9) {
             remove.add(q2.id);
@@ -91167,10 +91167,10 @@ Press <esc> to cancel all; double-click to finish`;
             break outer;
           }
           if (Math.abs(widthOf(pn, 0.25) - widthOf(qn, 0.25)) > 1e-9) continue;
-          const joint = near5(b, c) ? [b, a, d] : near5(b, d) ? [b, a, c] : near5(a, c) ? [a, b, d] : near5(a, d) ? [a, b, c] : null;
+          const joint = near6(b, c) ? [b, a, d] : near6(b, d) ? [b, a, c] : near6(a, c) ? [a, b, d] : near6(a, d) ? [a, b, c] : null;
           if (!joint) continue;
           if (Math.abs(along(joint[2]) - along(joint[1])) <= Math.abs(along(joint[0]) - along(joint[1])) + EPS && lo > -EPS && hi < L + EPS) continue;
-          if (touchesPt(joint[0], layerOfC2(p), p) && conds.filter(alive).some((o) => o !== p && o !== q2 && o.layers.has(layerOfC2(p)) && (o.kind !== "segment" ? shapeGap(o.shape, { t: "circle", x: joint[0][0], y: joint[0][1], r: 0 }) <= EPS : o.anchors.some((r) => near5(r, joint[0]))))) continue;
+          if (touchesPt(joint[0], layerOfC2(p), p) && conds.filter(alive).some((o) => o !== p && o !== q2 && o.layers.has(layerOfC2(p)) && (o.kind !== "segment" ? shapeGap(o.shape, { t: "circle", x: joint[0][0], y: joint[0][1], r: 0 }) <= EPS : o.anchors.some((r) => near6(r, joint[0]))))) continue;
           const merged = clone(pn);
           K.kid(merged, "start").splice(1, 2, r6(joint[1][0]), r6(joint[1][1]));
           K.kid(merged, "end").splice(1, 2, r6(joint[2][0]), r6(joint[2][1]));
@@ -91486,12 +91486,12 @@ Press <esc> to cancel all; double-click to finish`;
   // web/domains/pcb/tools/pcb-tools/actions.ts
   var VIA_SIZES = [[0.6, 0.3], [0.8, 0.4], [1, 0.5], [1.2, 0.6], [1.6, 0.8]];
   var ACTIONS = {};
-  function act(id, label, key, run2, extra2) {
-    ACTIONS[id] = Object.assign({ id, label, key, run: run2 }, extra2 || {});
+  function act(id, label2, key, run2, extra2) {
+    ACTIONS[id] = Object.assign({ id, label: label2, key, run: run2 }, extra2 || {});
     return ACTIONS[id];
   }
-  var alias2 = (id, of, label, key) => {
-    ACTIONS[id] = Object.assign({}, ACTIONS[of], { id, label: label || ACTIONS[of].label, key: key || ACTIONS[of].key });
+  var alias2 = (id, of, label2, key) => {
+    ACTIONS[id] = Object.assign({}, ACTIONS[of], { id, label: label2 || ACTIONS[of].label, key: key || ACTIONS[of].key });
   };
   function runAction(id, ctx) {
     const a = ACTIONS[id];
@@ -91520,12 +91520,12 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return ids;
   };
-  var commitSel = (ctx, changes, label, keep) => {
+  var commitSel = (ctx, changes, label2, keep) => {
     if (!changes.length) {
-      ctx.toast(`${label}: nothing to change`);
+      ctx.toast(`${label2}: nothing to change`);
       return true;
     }
-    ctx.commit(changes, label);
+    ctx.commit(changes, label2);
     if (keep !== false) ctx.requestRender();
     return true;
   };
@@ -91650,7 +91650,7 @@ Press <esc> to cancel all; double-click to finish`;
     return true;
   });
   var MAX_PASTED_TEXT_LENGTH = 100;
-  function placePasted(ctx, changes, ids, select, label, origin) {
+  function placePasted(ctx, changes, ids, select, label2, origin) {
     const doc = ctx.doc;
     const all = changes.slice();
     let restore2;
@@ -91659,7 +91659,7 @@ Press <esc> to cancel all; double-click to finish`;
       restore2 = [{ id: g.id, node: clone(g.node) }];
       all.push(...groupMembersChanges(doc, g, select, []));
     }
-    ctx.commit(all, label, { tentative: true });
+    ctx.commit(all, label2, { tentative: true });
     applySelection(ctx, select);
     beginCarryMove(ctx, { placing: ids.slice(), restore: restore2, origin });
     if (doc.fpEditor && S.move && S.move.placing) {
@@ -91969,11 +91969,11 @@ Press <esc> to cancel all; double-click to finish`;
   act("grabUnconnected", "Grab Unconnected Footprints", "Shift+O", (ctx) => {
     const ids = Array.from(selectionIds(ctx)).concat(padSelKeys());
     const nl = netlist(ctx.doc);
-    const near5 = nearestUnconnectedFootprints(ctx.doc, ids, nl, ratsnest(ctx.doc, nl));
-    if (!near5.length) return true;
+    const near6 = nearestUnconnectedFootprints(ctx.doc, ids, nl, ratsnest(ctx.doc, nl));
+    if (!near6.length) return true;
     S.padSel = null;
     S.padAlso = null;
-    applySelection(ctx, Array.from(new Set(near5)));
+    applySelection(ctx, Array.from(new Set(near6)));
     return runAction("moveIndividually", ctx);
   });
   act("selectAllOnLayer", "Select All on Active Layer", "", (ctx) => {
@@ -92219,21 +92219,21 @@ Press <esc> to cancel all; double-click to finish`;
     if (S.route || S.move) return true;
     if (appGlobal(() => editorState().DOC_TYPE === "footprint", false) || !canEdit(ctx)) return true;
     const choices = footprintRefChoices(ctx.doc);
-    const refOf5 = (c) => c.split(" ")[0];
+    const refOf6 = (c) => c.split(" ")[0];
     return openForm({
       title: "Get and Move Footprint",
       width: 400,
       fields: [
         { k: "ref", label: "Reference designator:", type: "text", value: "" },
-        { k: "list", label: "Available footprints:", type: "select", value: "", options: choices.map((c) => [refOf5(c), c.replace(/ /g, "\xA0")]) }
+        { k: "list", label: "Available footprints:", type: "select", value: "", options: choices.map((c) => [refOf6(c), c.replace(/ /g, "\xA0")]) }
       ],
       // a wxChoice keeps the spaces an HTML option collapses
       change: (k, v, set) => {
         if (k === "list") set("ref", v);
         else if (k === "ref") {
           const e = String(v).trim().toLowerCase();
-          const hit = choices.find((c) => refOf5(c).toLowerCase() === e);
-          set("list", hit ? refOf5(hit) : "");
+          const hit = choices.find((c) => refOf6(c).toLowerCase() === e);
+          set("list", hit ? refOf6(hit) : "");
         }
       },
       apply: (v) => {
@@ -92279,8 +92279,8 @@ Press <esc> to cancel all; double-click to finish`;
       }
     });
   });
-  for (const [id, mode2, label] of [["alignLeft", "left", "Align to Left"], ["alignRight", "right", "Align to Right"], ["alignTop", "top", "Align to Top"], ["alignBottom", "bottom", "Align to Bottom"], ["alignCenterX", "centerX", "Align to Horizontal Center"], ["alignCenterY", "centerY", "Align to Vertical Center"]])
-    act(id, label, "", (ctx) => {
+  for (const [id, mode2, label2] of [["alignLeft", "left", "Align to Left"], ["alignRight", "right", "Align to Right"], ["alignTop", "top", "Align to Top"], ["alignBottom", "bottom", "Align to Bottom"], ["alignCenterX", "centerX", "Align to Horizontal Center"], ["alignCenterY", "centerY", "Align to Vertical Center"]])
+    act(id, label2, "", (ctx) => {
       if (!canEdit(ctx)) return true;
       const sel = requestSelection(ctx, { locks: false, rerun: (c) => runAction(id, c) });
       if (!sel) return true;
@@ -92297,13 +92297,13 @@ Press <esc> to cancel all; double-click to finish`;
       ctx.requestRender();
       return true;
     });
-  for (const [id, axis, centers, label] of [["distributeH", "x", false, "Distribute Horizontally with Even Gaps"], ["distributeV", "y", false, "Distribute Vertically with Even Gaps"], ["distributeHCenters", "x", true, "Distribute Horizontally by Centers"], ["distributeVCenters", "y", true, "Distribute Vertically by Centers"]])
-    act(id, label, "", (ctx) => {
+  for (const [id, axis, centers, label2] of [["distributeH", "x", false, "Distribute Horizontally with Even Gaps"], ["distributeV", "y", false, "Distribute Vertically with Even Gaps"], ["distributeHCenters", "x", true, "Distribute Horizontally by Centers"], ["distributeVCenters", "y", true, "Distribute Vertically by Centers"]])
+    act(id, label2, "", (ctx) => {
       if (!canEdit(ctx)) return true;
       const sel = requestSelection(ctx, { rerun: (c) => runAction(id, c) });
       if (!sel) return true;
       const ch = sel.items.length < 3 ? [] : distributeChanges(ctx.doc, sel.ids, axis, centers);
-      if (ch.length) ctx.commit(ch, label);
+      if (ch.length) ctx.commit(ch, label2);
       endHover(ctx, sel);
       ctx.requestRender();
       return true;
@@ -92417,7 +92417,7 @@ Press <esc> to cancel all; double-click to finish`;
     ctx.requestRender();
     return true;
   }
-  for (const [id, axis, label] of [["mirrorH", "h", "Mirror Horizontally"], ["mirrorV", "v", "Mirror Vertically"]]) act(id, label, "", (ctx) => mirrorBy(ctx, axis));
+  for (const [id, axis, label2] of [["mirrorH", "h", "Mirror Horizontally"], ["mirrorV", "v", "Mirror Vertically"]]) act(id, label2, "", (ctx) => mirrorBy(ctx, axis));
   var MIRROR_ARBITRARY = "Items that cannot be mirrored about an arbitrary axis were skipped.";
   act("mirrorInteractive", "Mirror Interactive", "", (ctx) => {
     if (S.route || S.move) return true;
@@ -92977,7 +92977,7 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return true;
   }, { menu: "-" });
-  function setBoardOrigin(ctx, which, p, label) {
+  function setBoardOrigin(ctx, which, p, label2) {
     const R2 = sizesOf(ctx);
     if (which === "grid") R2.setGridOrigin([p[0], p[1]]);
     else R2.setAuxOrigin([p[0], p[1]]);
@@ -92986,7 +92986,7 @@ Press <esc> to cancel all; double-click to finish`;
     const before = doc.setupNode || null, after2 = BS.editSetup(before, { origins: { [which]: [p[0], p[1]] } });
     const c = BS.boardSetupChange({ setup: BS.sectionText(after2) });
     c.was = { setup: BS.sectionText(before || BS.editSetup(null, {})) };
-    ctx.commit([c], label || "Grid Origin", label ? void 0 : { noUndo: true });
+    ctx.commit([c], label2 || "Grid Origin", label2 ? void 0 : { noUndo: true });
   }
   function changeTrackLayer(ctx, next, id) {
     if (S.route) return true;
@@ -93054,7 +93054,7 @@ Press <esc> to cancel all; double-click to finish`;
     return openForm({
       title: "Cleanup Tracks and Vias",
       width: 480,
-      fields: labels.map(([k, label]) => ({ k, label, type: "check", value: all[k] })).concat([{ k: "list", type: "table", columns: [{ label: "Action", width: "1fr" }, { label: "Items", width: "60px" }], rows: preview2.map((i) => [i.text, i.ids.length]), empty: "No changes.", onRow: (i) => req.focus(preview2[i].ids) }]),
+      fields: labels.map(([k, label2]) => ({ k, label: label2, type: "check", value: all[k] })).concat([{ k: "list", type: "table", columns: [{ label: "Action", width: "1fr" }, { label: "Items", width: "60px" }], rows: preview2.map((i) => [i.text, i.ids.length]), empty: "No changes.", onRow: (i) => req.focus(preview2[i].ids) }]),
       apply: (v) => {
         req.apply(Object.assign({}, all, v));
       }
@@ -93679,11 +93679,11 @@ Press <esc> to cancel all; double-click to finish`;
     if (!ids) return true;
     return commitSel(ctx, footprintAttrChanges(ctx.doc, ids, "dnp"), "Toggle Attribute");
   });
-  for (const [id, how, label] of [["leftJustify", "left", "Left Justify"], ["centerJustify", "center", "Center Justify"], ["rightJustify", "right", "Right Justify"]])
-    act(id, label, "", (ctx) => {
+  for (const [id, how, label2] of [["leftJustify", "left", "Left Justify"], ["centerJustify", "center", "Center Justify"], ["rightJustify", "right", "Right Justify"]])
+    act(id, label2, "", (ctx) => {
       const ids = selectionOrToast(ctx, "Select text first");
       if (!ids) return true;
-      return commitSel(ctx, justifyChanges(ctx.doc, ids, how), label);
+      return commitSel(ctx, justifyChanges(ctx.doc, ids, how), label2);
     });
   function convertPolysAction(ctx, to) {
     if (S.route) return true;
@@ -93812,8 +93812,8 @@ Press <esc> to cancel all; double-click to finish`;
     ctx.requestRender();
     return true;
   }, { tip: "Creates an arc from the selected line segment" });
-  for (const [id, how, label, commit] of [["zonePriorityMoveToTop", "top", "Move to Top", "Move Zone to Top Priority"], ["zonePriorityRaise", "raise", "Raise", "Raise Zone Priority"], ["zonePriorityLower", "lower", "Lower", "Lower Zone Priority"], ["zonePriorityMoveToBottom", "bottom", "Move to Bottom", "Move Zone to Bottom Priority"]])
-    act(id, label, "", (ctx) => {
+  for (const [id, how, label2, commit] of [["zonePriorityMoveToTop", "top", "Move to Top", "Move Zone to Top Priority"], ["zonePriorityRaise", "raise", "Raise", "Raise Zone Priority"], ["zonePriorityLower", "lower", "Lower", "Lower Zone Priority"], ["zonePriorityMoveToBottom", "bottom", "Move to Bottom", "Move Zone to Bottom Priority"]])
+    act(id, label2, "", (ctx) => {
       if (!canEdit(ctx)) return true;
       const ch = zonePriorityChanges(ctx.doc, selectionUnits(ctx).map((it) => it.id), how);
       if (ch.length) {
@@ -93932,10 +93932,10 @@ Press <esc> to cancel all; double-click to finish`;
     return true;
   }, { tip: "Switch to a different method of editing arcs" });
   ARC_MODE_ACTIONS.forEach((id, m) => {
-    const label = ["Draw Arc: Center, Start, End", "Draw Arc: Start, End, Midpoint", "Draw Arc: Start, End, Center", "Draw Arc: Tangent", "Draw Arc: Start, Direction, End"][m];
+    const label2 = ["Draw Arc: Center, Start, End", "Draw Arc: Start, End, Midpoint", "Draw Arc: Start, End, Center", "Draw Arc: Tangent", "Draw Arc: Start, Direction, End"][m];
     act(
       id,
-      label,
+      label2,
       "",
       (ctx) => {
         if (S.modTool === "garc") switchArcMode(ctx, m);
@@ -94086,7 +94086,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (layerHidden(layer)) ctx.toast(`Layer '${DM().userLayerName(ctx.doc, layer)}' is hidden; nothing will be shown until you make it visible.`);
     return layer;
   }
-  function placeGeneratedTable(ctx, kind, noLayer, label) {
+  function placeGeneratedTable(ctx, kind, noLayer, label2) {
     if (!canEdit(ctx) || ctx.doc.fpEditor) return true;
     const doc = ctx.doc;
     const enabled = (l) => DM().isDocumentationLayer(l) && doc.layers.has(l);
@@ -94111,7 +94111,7 @@ Press <esc> to cancel all; double-click to finish`;
     const changes = [c];
     const before = JSON.stringify(DM().boardProfile(doc));
     if (JSON.stringify(refresh.profile) !== before) changes.push(DM().profileChange(doc, refresh.profile));
-    placePasted(ctx, changes, [c.id], [c.id], label, [0, 0]);
+    placePasted(ctx, changes, [c.id], [c.id], label2, [0, 0]);
     return true;
   }
   act("placeStackup", "Add Stackup Table", "", (ctx) => placeGeneratedTable(ctx, "stackup_table", "No documentation layer is enabled to hold a stackup table.", "Place Board Stackup Table"));
@@ -94216,7 +94216,7 @@ Press <esc> to cancel all; double-click to finish`;
     placePasted(ctx, [c], [c.id], [c.id], "Place Board Characteristics", [0, 0]);
     return true;
   });
-  for (const [id, type, label] of [
+  for (const [id, type, label2] of [
     ["addConstraintParallel", "parallel", "Parallel"],
     ["addConstraintPerpendicular", "perpendicular", "Perpendicular"],
     ["addConstraintEqualLength", "equal_length", "Equal Length"],
@@ -94230,15 +94230,15 @@ Press <esc> to cancel all; double-click to finish`;
     ["addConstraintEqualRadius", "equal_radius", "Equal Radius"],
     ["addConstraintFixedRadius", "fixed_radius", "Fixed Radius"],
     ["addConstraintArcAngle", "arc_angle", "Arc Angle"]
-  ]) act(id, label, "", (ctx) => addConstraint(ctx, type));
-  for (const [id, type, label] of [
+  ]) act(id, label2, "", (ctx) => addConstraint(ctx, type));
+  for (const [id, type, label2] of [
     ["addConstraintCoincident", "coincident", "Coincident..."],
     ["addConstraintPointOnLine", "point_on_line", "Point on Line..."],
     ["addConstraintMidpoint", "midpoint", "Midpoint..."],
     ["addConstraintSymmetric", "symmetric", "Symmetric..."],
     ["addConstraintFixedPosition", "fixed_position", "Fix in Place..."]
   ])
-    act(id, label, "", (ctx) => addPointConstraint(ctx, type));
+    act(id, label2, "", (ctx) => addPointConstraint(ctx, type));
   act("removeConstraints", "Remove Geometric Constraints", "", (ctx) => canEdit(ctx) ? removeConstraints(ctx) : true, { enabled: (ctx) => selectionIsConstrained(ctx) });
   act("showConstraints", "Always Show Geometric Constraints", "", (ctx) => showConstraints(ctx, true));
   act("hideConstraints", "Show Geometric Constraints on Hover Only", "", (ctx) => showConstraints(ctx, false));
@@ -96660,13 +96660,13 @@ Please remove the objects that use these layers first.`, page: 1 };
   function preview(ctx) {
     if (!run || !ctx.doc) return;
     const ch = [];
-    for (const [id, label] of run.st.numbers) {
+    for (const [id, label2] of run.st.numbers) {
       const it = ctx.doc.items.get(id);
       if (!it) continue;
       if (!run.orig.has(id)) run.orig.set(id, clone(it.node));
-      if (String(it.node[1]) === label) continue;
+      if (String(it.node[1]) === label2) continue;
       const n2 = clone(it.node);
-      n2[1] = label;
+      n2[1] = label2;
       ch.push(replacedChange(it, n2));
     }
     if (ch.length && ctx.applyLocal) ctx.applyLocal(ch);
@@ -96871,9 +96871,9 @@ Please remove the objects that use these layers first.`, page: 1 };
     }
     const skip2 = /* @__PURE__ */ new Set();
     const findNext = (shape2, p) => {
-      const near5 = ends.map((e, i) => [d2(p, e[0]), i]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).slice(0, 2);
+      const near6 = ends.map((e, i) => [d2(p, e[0]), i]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).slice(0, 2);
       let best = null, bestD = eps * eps;
-      for (const [d, i] of near5) {
+      for (const [d, i] of near6) {
         const c = ends[i][1];
         if (c === shape2 || skip2.has(c)) continue;
         if (d < bestD) {
@@ -96903,7 +96903,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       if (a.kind === "line" && b.kind === "line") {
         const idx2 = pick4(pa, pb), i0 = idx2 >> 1, i1 = idx2 & 1;
         const ux = pa[1][0] - pa[0][0], uy = pa[1][1] - pa[0][1], vx = pb[1][0] - pb[0][0], vy = pb[1][1] - pb[0][1];
-        const cross4 = ux * vy - uy * vx;
+        const cross5 = ux * vy - uy * vx;
         const n180 = (d) => {
           while (d <= -180) d += 360;
           while (d > 180) d -= 360;
@@ -96916,8 +96916,8 @@ Please remove the objects that use these layers first.`, page: 1 };
           return o(pa[0], pa[1], pb[0]) * o(pa[0], pa[1], pb[1]) <= 0 && o(pb[0], pb[1], pa[0]) * o(pb[0], pb[1], pa[1]) <= 0;
         };
         let ok = false;
-        if ((segsCross4() || angle > Math.PI / 4) && Math.abs(cross4) > 1e-12) {
-          const t = ((pb[0][0] - pa[0][0]) * vy - (pb[0][1] - pa[0][1]) * vx) / cross4;
+        if ((segsCross4() || angle > Math.PI / 4) && Math.abs(cross5) > 1e-12) {
+          const t = ((pb[0][0] - pa[0][0]) * vy - (pb[0][1] - pa[0][1]) * vx) / cross5;
           const x = [pa[0][0] + t * ux, pa[0][1] + t * uy];
           setEndAt(a, i0, x);
           setEndAt(b, i1, x);
@@ -97683,7 +97683,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     return t === 0 || t === 180;
   };
   var rotateAbout2 = (p, c, deg3) => add3(kiRotate(sub5(p, c), deg3), c);
-  var resize5 = (v, len3) => kiResize(v, len3);
+  var resize5 = (v, len4) => kiResize(v, len4);
   function nearestPoint(a, b, p) {
     const dx = B(b[0] - a[0]), dy = B(b[1] - a[1]), l2 = dx * dx + dy * dy;
     if (l2 === 0n) return a.slice();
@@ -97707,8 +97707,8 @@ Please remove the objects that use these layers first.`, page: 1 };
       const bx = p[0] - b[0], by = p[1] - b[1];
       return bx * bx + by * by;
     }
-    const cross4 = Number(B(abx) * B(apy) - B(aby) * B(apx));
-    return cross4 * cross4 / f5;
+    const cross5 = Number(B(abx) * B(apy) - B(aby) * B(apx));
+    return cross5 * cross5 / f5;
   }
   var segContains7 = (a, b, p, sq2 = 3) => segDist22(a, b, p) <= sq2;
   function lineIntersect(a0, a1, b0, b1) {
@@ -97800,11 +97800,11 @@ Please remove the objects that use these layers first.`, page: 1 };
     if (!segContains7(a, b, x)) return null;
     return x;
   }
-  function bisectorEnd(a0, a1, b0, b1, corner, len3) {
+  function bisectorEnd(a0, a1, b0, b1, corner, len4) {
     const away = (s0, s1) => norm3(sub5(s0, corner)) < norm3(sub5(s1, corner)) ? sub5(s1, s0) : sub5(s0, s1);
     const maxLen = Math.max(segLength(a0, a1), segLength(b0, b1));
     const bis = add3(resize5(away(a0, a1), maxLen), resize5(away(b0, b1), maxLen));
-    return add3(corner, resize5(bis, len3));
+    return add3(corner, resize5(bis, len4));
   }
   function computeDogbone(a0, a1, b0, b1, radius, addSlots) {
     const corner = sharedEndpoint(a0, a1, b0, b1);
@@ -97992,12 +97992,12 @@ Please remove the objects that use these layers first.`, page: 1 };
       changes.push(c);
       select.push(c.id);
     }
-    const [label, none, some] = LINE_MSG[op];
+    const [label2, none, some] = LINE_MSG[op];
     let message = ok === 0 ? none : fail2 > 0 || ok < lines.length - 1 ? some : null;
     if (op === "dogboneCorners" && narrow.on) {
       message = (message ? message + " " : "") + "Some of the dogbone corners are too narrow to fit a cutter of the specified radius." + (dogbone && !dogbone.addSlots ? " Consider enabling the 'Add Slots' option." : " Slots were added.");
     }
-    return { changes, label, message, select: changes.length ? select : [] };
+    return { changes, label: label2, message, select: changes.length ? select : [] };
   }
   function lineCheck(doc, ids, op) {
     const n2 = linesOf(doc, ids, []).length;
@@ -98116,8 +98116,8 @@ Please remove the objects that use these layers first.`, page: 1 };
   };
   function booleanPolygons(doc, ids, op) {
     const items = ids.map((id) => doc.items.get(id)).filter((it) => !!it && (it.kind === "gr_poly" || it.kind === "gr_rect" || it.kind === "gr_circle"));
-    const [label, none, some] = BOOL[op];
-    if (items.length < 2) return { changes: [], label, message: none, select: [] };
+    const [label2, none, some] = BOOL[op];
+    if (items.length < 2) return { changes: [], label: label2, message: none, select: [] };
     const order = [], last = items[items.length - 1];
     for (const it of items) {
       order.push(it);
@@ -98174,7 +98174,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       changes.push(c);
       select.push(c.id);
     }
-    return { changes, label, message: r.ok === 0 ? none : r.fail > 0 ? some : null, select };
+    return { changes, label: label2, message: r.ok === 0 ? none : r.fail > 0 ? some : null, select };
   }
   function healShapes(doc, ids, tol) {
     const shapes2 = ids.map((id) => doc.items.get(id)).filter((it) => !!it && (it.kind === "gr_line" || it.kind === "gr_arc" || it.kind === "gr_curve")).map((it) => ({ id: it.id, item: it, node: clone(it.node), kind: it.kind.slice(3), dirty: false }));
@@ -98651,7 +98651,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       return r === void 0 ? [] : (byRoot.get(r) || []).filter((k) => k !== padKey4);
     };
   }
-  function schedule(doc, label, moves) {
+  function schedule(doc, label2, moves) {
     const NT = netTable(doc), k = (n2) => NT.key(n2);
     const newNets = /* @__PURE__ */ new Map(), swapPads = new Set(moves.map((m) => m.key)), unselected = [];
     const put2 = (id, to) => {
@@ -98678,7 +98678,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       const p = padOf(doc, key);
       unselectedPads.push({ key, ref: refOf2(p.fp), number: padNumber2(p.node) });
     }
-    return { label, newNets, swapPads, unselectedPads };
+    return { label: label2, newNets, swapPads, unselectedPads };
   }
   function swapPadNetsPlan(doc, padKeys) {
     const pads = padKeys.filter((key) => padOf(doc, key));
@@ -99649,7 +99649,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     const grid = nm3(o.grid);
     const front = [], back = [];
     const fps = Array.from(doc.items.values()).filter((it) => it.kind === "footprint");
-    const refOf5 = (n2) => {
+    const refOf6 = (n2) => {
       const rf = refField(n2);
       return rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
     };
@@ -99657,7 +99657,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       const p = K.kid(n2, "path");
       return p ? K.str(p[1]) : "";
     };
-    const splits = splitRefSuffixes(fps.map((fp) => ({ id: fp.id, ref: refOf5(fp.node), path: pathOf(fp.node) })), o.suffixes ? parseRefSuffixes(o.suffixes) : null, !!o.suffixMode);
+    const splits = splitRefSuffixes(fps.map((fp) => ({ id: fp.id, ref: refOf6(fp.node), path: pathOf(fp.node) })), o.suffixes ? parseRefSuffixes(o.suffixes) : null, !!o.suffixMode);
     for (const fp of fps) {
       const n2 = fp.node, [fx, fy, rot3] = K.atOf(n2), [sx, sy] = scaleOf2(n2);
       const rf = refField(n2), ref = rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
@@ -100098,10 +100098,10 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       if (NT.key(netOf(it.node)) !== key) continue;
       const a = pt(it.node, "start"), b = pt(it.node, "end");
       if (!a || !b) continue;
-      const len3 = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (len3 < 0.5) continue;
+      const len4 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len4 < 0.5) continue;
       if (tuningPatternOf(doc, it.id)) continue;
-      out.push({ item: it, len: len3, a, b });
+      out.push({ item: it, len: len4, a, b });
     }
     return out.sort((x, y) => y.len - x.len);
   }
@@ -101429,6 +101429,482 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     return null;
   }
 
+  // web/domains/pcb/tools/pcb-tools/retrace.ts
+  var sub8 = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  var len3 = (v) => Math.hypot(v[0], v[1]);
+  var near5 = (a, b, tol = 1e-4) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol;
+  var setPt = (n2, key, p) => {
+    const k = K.kid(n2, key);
+    if (k) {
+      k[1] = r6(p[0]);
+      k[2] = r6(p[1]);
+    }
+  };
+  function setWidth2(n2, w) {
+    const k = K.kid(n2, "width");
+    if (k) k[1] = r6(w);
+    else n2.push(["width", r6(w)]);
+  }
+  function cross4(a0, a1, b0, b1) {
+    const r = sub8(a1, a0), s = sub8(b1, b0), den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((b0[0] - a0[0]) * s[1] - (b0[1] - a0[1]) * s[0]) / den;
+    return [a0[0] + t * r[0], a0[1] + t * r[1]];
+  }
+  function ruleWidth(doc, s, n2) {
+    const net = netName2(doc, n2);
+    const nc = netclassOf2(s, net);
+    const pair2 = !!matchDpSuffix(net).rv && typeof nc.diff_pair_width === "number" && nc.diff_pair_width > 0;
+    const base2 = pair2 ? nc.diff_pair_width : typeof nc.track_width === "number" && nc.track_width > 0 ? nc.track_width : s.trackWidth;
+    return ruleSize(doc, s, n2, "track_width", base2) || base2;
+  }
+  function ruleGap(doc, s, n2) {
+    const nc = netclassOf2(s, netName2(doc, n2));
+    const base2 = typeof nc.diff_pair_gap === "number" && nc.diff_pair_gap > 0 ? nc.diff_pair_gap : void 0;
+    const v = ruleSize(doc, s, n2, "diff_pair_gap", base2);
+    return v && v > 0 ? v : null;
+  }
+  function retracePlan(doc, s, o = {}) {
+    const wantW = o.widths !== false, wantG = o.gaps !== false;
+    const netSet = o.nets && o.nets.length ? new Set(o.nets.map((n2) => String(n2).replace(/^\//, ""))) : null;
+    const idSet = o.ids && o.ids.length ? new Set(o.ids) : null;
+    const all = [];
+    for (const it of doc.items.values()) {
+      if (it.kind !== "segment" && it.kind !== "arc") continue;
+      const a = pt(it.node, "start"), b = pt(it.node, "end");
+      if (!a || !b) continue;
+      all.push({ id: it.id, item: it, node: it.node, net: netName2(doc, it.node), layer: layerOf(it.node), a, b, w: widthOf(it.node, 0.25), arc: it.kind === "arc" });
+    }
+    const picked = all.filter((g) => g.net && (!idSet || idSet.has(g.id)) && (!netSet || netSet.has(g.net.replace(/^\//, ""))));
+    if (wantG) {
+      const have = new Set(picked.map((g) => g.id));
+      const nets = new Set(picked.map((g) => g.net));
+      for (const net of Array.from(nets)) {
+        const m = matchDpSuffix(net);
+        if (m.rv && m.complement && !nets.has(m.complement)) nets.add(m.complement);
+      }
+      for (const g of all) if (!have.has(g.id) && nets.has(g.net) && matchDpSuffix(g.net).rv && (!idSet || picked.some((p) => p.layer === g.layer && matchDpSuffix(p.net).complement === g.net))) {
+        picked.push(g);
+        have.add(g.id);
+      }
+    }
+    const rows = [], skipped = [];
+    const out = /* @__PURE__ */ new Map();
+    const nodeOf = (g) => {
+      let e = out.get(g.id);
+      if (!e) {
+        e = { node: clone(g.node), item: g.item };
+        out.set(g.id, e);
+      }
+      return e.node;
+    };
+    const added = [];
+    const conds = conductors(doc).filter((c) => c.kind !== "zone");
+    const grid = boxGrid(conds, (c) => c.bbox, 2);
+    const conflict = (net, layer, a, b, w, ignore) => {
+      const shape2 = { t: "seg", a, b, r: w / 2 };
+      const bb = shapeBBox(shape2);
+      const myClr = netClearance(s, net);
+      for (const c of grid.query(bb, 2)) {
+        if (!c.net || c.net === net || ignore.has(c.id) || !c.layers.has(layer)) continue;
+        const need = Math.max(myClr, netClearance(s, c.net));
+        if (shapeGap(shape2, c.shape) < need - 1e-4) return `${c.kind === "pad" ? "a pad" : c.kind === "via" ? "a via" : "a track"} of ${c.net} would be ${Math.round(shapeGap(shape2, c.shape) * 1e3) / 1e3} mm away (clearance ${need} mm)`;
+      }
+      return null;
+    };
+    let pairs = 0;
+    const moved = /* @__PURE__ */ new Map();
+    if (wantG) {
+      const byNet = /* @__PURE__ */ new Map();
+      for (const g of picked) if (!g.arc) {
+        const l = byNet.get(g.net);
+        if (l) l.push(g);
+        else byNet.set(g.net, [g]);
+      }
+      for (const [net, segs2] of byNet) {
+        const m = matchDpSuffix(net);
+        if (!(m.rv > 0) || !m.complement) continue;
+        const other = byNet.get(m.complement);
+        if (!other) continue;
+        const gap = ruleGap(doc, s, segs2[0].node);
+        if (gap === null) continue;
+        let any = false;
+        for (const p of segs2) {
+          const dp = sub8(p.b, p.a), lp = len3(dp);
+          if (lp < 0.05) continue;
+          const u = [dp[0] / lp, dp[1] / lp];
+          const nrm2 = [-u[1], u[0]];
+          let best = null, bestD = Infinity;
+          for (const q3 of other) {
+            if (q3.layer !== p.layer) continue;
+            const dq = sub8(q3.b, q3.a), lq = len3(dq);
+            if (lq < 0.05) continue;
+            if (Math.abs((u[0] * dq[1] - u[1] * dq[0]) / lq) > 0.01) continue;
+            const d = (q3.a[0] - p.a[0]) * nrm2[0] + (q3.a[1] - p.a[1]) * nrm2[1];
+            const t0 = (q3.a[0] - p.a[0]) * u[0] + (q3.a[1] - p.a[1]) * u[1], t1 = (q3.b[0] - p.a[0]) * u[0] + (q3.b[1] - p.a[1]) * u[1];
+            const ov = Math.min(lp, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
+            if (ov < 0.5 * Math.min(lp, lq)) continue;
+            const pitch = Math.abs(d);
+            if (pitch > 4 * (gap + Math.max(p.w, q3.w))) continue;
+            if (pitch < bestD) {
+              bestD = pitch;
+              best = q3;
+            }
+          }
+          if (!best) continue;
+          const q2 = best;
+          const wp = wantW ? ruleWidth(doc, s, p.node) : p.w, wq = wantW ? ruleWidth(doc, s, q2.node) : q2.w;
+          const want = gap + (wp + wq) / 2;
+          const side = Math.sign((q2.a[0] - p.a[0]) * nrm2[0] + (q2.a[1] - p.a[1]) * nrm2[1]) || 1;
+          const delta = (want - bestD) / 2;
+          if (Math.abs(delta) < 5e-4) {
+            any = true;
+            continue;
+          }
+          const offP = [-side * nrm2[0] * delta, -side * nrm2[1] * delta], offQ = [side * nrm2[0] * delta, side * nrm2[1] * delta];
+          const pa = [p.a[0] + offP[0], p.a[1] + offP[1]], pb = [p.b[0] + offP[0], p.b[1] + offP[1]];
+          const qa = [q2.a[0] + offQ[0], q2.a[1] + offQ[1]], qb = [q2.b[0] + offQ[0], q2.b[1] + offQ[1]];
+          const ig = /* @__PURE__ */ new Set([p.id, q2.id]);
+          const why = conflict(p.net, p.layer, pa, pb, wp, ig) || conflict(q2.net, q2.layer, qa, qb, wq, ig);
+          if (why) {
+            skipped.push({ id: p.id, net: p.net, layer: p.layer, what: "gap", reason: why });
+            continue;
+          }
+          moved.set(p.id, { a: pa, b: pb });
+          moved.set(q2.id, { a: qa, b: qb });
+          rows.push({ id: p.id, net: `${p.net} / ${q2.net}`, layer: p.layer, what: "gap", from: r6(bestD - (p.w + q2.w) / 2), to: r6(gap) });
+          any = true;
+        }
+        if (any) pairs++;
+      }
+      const ends = (g) => {
+        const m = moved.get(g.id);
+        return m ? [m.a, m.b] : [g.a, g.b];
+      };
+      const byNetAll = /* @__PURE__ */ new Map();
+      for (const g of all) {
+        const l = byNetAll.get(g.net);
+        if (l) l.push(g);
+        else byNetAll.set(g.net, [g]);
+      }
+      const done = /* @__PURE__ */ new Set();
+      for (const [id, m] of moved) {
+        const g = all.find((x) => x.id === id);
+        const nb = byNetAll.get(g.net) || [];
+        for (const [old, now2, key] of [[g.a, m.a, "start"], [g.b, m.b, "end"]]) {
+          if (done.has(id + ":" + key)) continue;
+          let joined = false, at = now2;
+          for (const h of nb) {
+            if (h.id === g.id || h.layer !== g.layer) continue;
+            for (const [hEnd, hKey] of [[h.a, "start"], [h.b, "end"]]) {
+              if (!near5(hEnd, old)) continue;
+              joined = true;
+              if (moved.has(h.id)) {
+                const [ha, hb] = ends(h);
+                const hNow = hKey === "start" ? ha : hb;
+                const x = cross4(m.a, m.b, ha, hb);
+                if (x && len3(sub8(x, now2)) < 5 * (g.w + 0.5)) {
+                  at = x;
+                  setPt(nodeOf(h), hKey, x);
+                } else {
+                  setPt(nodeOf(h), hKey, hNow);
+                  if (!near5(hNow, now2)) added.push(neck(g, now2, hNow));
+                }
+                done.add(h.id + ":" + hKey);
+              } else if (!h.arc) setPt(nodeOf(h), hKey, now2);
+              else if (!near5(old, now2)) added.push(neck(g, now2, old));
+            }
+          }
+          setPt(nodeOf(g), key, at);
+          done.add(id + ":" + key);
+          if (!joined && !near5(old, now2)) added.push(neck(g, now2, old));
+        }
+      }
+    }
+    if (wantW) {
+      for (const g of picked) {
+        const want = ruleWidth(doc, s, g.node);
+        if (Math.abs(want - g.w) < 5e-4) continue;
+        const node = out.get(g.id)?.node || g.node;
+        const a = pt(node, "start"), b = pt(node, "end");
+        if (want > g.w) {
+          const why = g.arc ? null : conflict(g.net, g.layer, a, b, want, /* @__PURE__ */ new Set([g.id]));
+          if (why) {
+            skipped.push({ id: g.id, net: g.net, layer: g.layer, what: "width", reason: why });
+            continue;
+          }
+        }
+        setWidth2(nodeOf(g), want);
+        rows.push({ id: g.id, net: g.net, layer: g.layer, what: "width", from: g.w, to: r6(want) });
+      }
+    }
+    const changes = [];
+    for (const { node, item } of out.values()) changes.push(replacedChange(item, node));
+    for (const n2 of added) {
+      const a = pt(n2, "start"), b = pt(n2, "end");
+      if (len3(sub8(a, b)) > 1e-4) changes.push(addedChange(doc, n2));
+    }
+    const nw = rows.filter((r) => r.what === "width").length, ng = rows.filter((r) => r.what === "gap").length;
+    const label2 = `Retrace ${[nw ? `${nw} track width${nw === 1 ? "" : "s"}` : "", ng ? `${ng} pair gap${ng === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") || "nothing"}`;
+    return { changes, rows, skipped, label: label2, tracks: picked.length, pairs };
+  }
+  function neck(g, from, to) {
+    const n2 = clone(g.node).filter((c) => !(Array.isArray(c) && (c[0] === "uuid" || c[0] === "tstamp" || c[0] === "mid")));
+    n2[0] = "segment";
+    setPt(n2, "start", from);
+    setPt(n2, "end", to);
+    n2.push(["uuid", K.newUuid()]);
+    return n2;
+  }
+  function retraceForCtx(ctx, o) {
+    return retracePlan(ctx.doc, settingsOf(ctx), o);
+  }
+  var retraceApi = { retracePlan, retraceForCtx, ruleWidth, ruleGap };
+
+  // web/domains/pcb/tools/pcb-tools/testpoints.ts
+  var DEFAULT_TP_RULES = { side: "bottom", minSize: 0.8, minPitch: 1.27, edgeClearance: 1, partClearance: 0.25, componentPads: false, skipSinglePad: true };
+  var RANK = { testpad: 0, tht: 1, via: 2, smd: 3 };
+  var r33 = (v) => Math.round(v * 1e3) / 1e3;
+  function isTestFootprint(fp) {
+    return /(^|:)TestPoint/i.test(K.str(fp.node[1] || "")) || /^TP\d/i.test(refOf5(fp));
+  }
+  function padProp(pad2) {
+    const p = K.kid(pad2, "property");
+    return p ? K.str(p[1]) : "";
+  }
+  function tentOpen(n2, side, deflt) {
+    const t = K.kid(n2, "tenting");
+    const s = t ? K.kid(t, side) : null;
+    if (s && K.str(s[1]) !== "none") return K.str(s[1]) === "no";
+    if (t && t.slice(1).some((c) => !Array.isArray(c) && K.str(c) === side)) return false;
+    return !deflt;
+  }
+  function probePoints(doc, rules = {}, tent) {
+    const R2 = Object.assign({}, DEFAULT_TP_RULES, rules);
+    const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
+    let ms = { tentFront: true, tentBack: true };
+    if (!tent) {
+      try {
+        ms = maskSetup(doc, designSettings(null));
+      } catch {
+      }
+    }
+    const tf = tent ? tent.front : ms.tentFront, tb = tent ? tent.back : ms.tentBack;
+    const outline = boardOutline(doc).outline;
+    const yards = [];
+    for (const it of doc.items.values()) if (it.kind === "footprint") {
+      const c = courtyards(it);
+      for (const p of c["F.CrtYd"]) yards.push({ id: it.id, side: "top", poly: p });
+      for (const p of c["B.CrtYd"]) yards.push({ id: it.id, side: "bottom", poly: p });
+    }
+    const nets = /* @__PURE__ */ new Map();
+    const at = (net) => {
+      let e = nets.get(net);
+      if (!e) {
+        e = { pads: 0, points: [] };
+        nets.set(net, e);
+      }
+      return e;
+    };
+    const judge = (p, owner) => {
+      if (p.size + 1e-6 < R2.minSize) p.problems.push(`${r33(p.size)} mm is smaller than the ${R2.minSize} mm a probe needs`);
+      const want = R2.side === "both" ? ["top", "bottom"] : [R2.side];
+      if (!p.sides.some((s) => want.includes(s))) p.problems.push(`not reachable from the ${R2.side === "top" ? "top" : "bottom"}`);
+      if (outline) {
+        let d = Infinity;
+        for (let i = 0; i < outline.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], outline[i], outline[i + 1]));
+        if (d < R2.edgeClearance) p.problems.push(`${r33(d)} mm from the board edge (${R2.edgeClearance} mm)`);
+      }
+      if (p.kind !== "smd") for (const y of yards) {
+        if (y.id === owner || !p.sides.includes(y.side)) continue;
+        if (pointInPoly(y.poly, p.x, p.y)) {
+          p.problems.push(`under ${refOf5(doc.items.get(y.id))}`);
+          break;
+        }
+        let d = Infinity;
+        for (let i = 0; i < y.poly.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], y.poly[i], y.poly[i + 1]));
+        if (d - p.size / 2 < R2.partClearance) {
+          p.problems.push(`${r33(Math.max(0, d - p.size / 2))} mm from ${refOf5(doc.items.get(y.id))} (${R2.partClearance} mm)`);
+          break;
+        }
+      }
+    };
+    for (const it of doc.items.values()) {
+      if (it.kind === "footprint") {
+        const ref = refOf5(it), test = isTestFootprint(it);
+        for (const p of padsOf(it)) {
+          const net = netName2(doc, p.node);
+          if (!net || /^unconnected-/.test(net)) continue;
+          const layers = padCopperLayers(p, copper);
+          if (!layers.size) continue;
+          at(net).pads++;
+          const tht = p.type === "thru_hole", front = layers.has("F.Cu"), bot = layers.has("B.Cu");
+          const sides = [];
+          if (front) sides.push("top");
+          if (bot) sides.push("bottom");
+          if (!front && !bot) continue;
+          const testpad = test || padProp(p.node) === "pad_prop_testpoint";
+          const kind = testpad ? "testpad" : tht ? "tht" : "smd";
+          const pp = { kind, id: it.id, ref, pad: p.number, index: p.index, x: r33(p.x), y: r33(p.y), sides, size: r33(Math.min(p.w, p.h)), assigned: testpad, problems: [] };
+          judge(pp, it.id);
+          if (kind === "smd" && !R2.componentPads) pp.problems.push("a part's own pad (allow part pads to probe it)");
+          at(net).points.push(pp);
+        }
+      } else if (it.kind === "via") {
+        const net = netName2(doc, it.node);
+        if (!net) continue;
+        const a = pt(it.node, "at");
+        if (!a) continue;
+        const ls = K.kid(it.node, "layers");
+        const span = ls ? [K.str(ls[1]), K.str(ls[2])] : ["F.Cu", "B.Cu"];
+        const sides = [];
+        if (span.includes("F.Cu")) sides.push("top");
+        if (span.includes("B.Cu")) sides.push("bottom");
+        if (!sides.length) continue;
+        const openF = sides.includes("top") && tentOpen(it.node, "front", tf), openB = sides.includes("bottom") && tentOpen(it.node, "back", tb);
+        const want = R2.side === "both" ? ["top", "bottom"] : [R2.side];
+        const pp = { kind: "via", id: it.id, ref: "", pad: "", index: -1, x: r33(a[0]), y: r33(a[1]), sides, size: r33(K.num((K.kid(it.node, "size") || [0, 0.6])[1], 0.6)), assigned: openF && want.includes("top") || openB && want.includes("bottom"), problems: [] };
+        judge(pp, "");
+        at(net).points.push(pp);
+      }
+    }
+    return nets;
+  }
+  var refOf5 = (it) => {
+    if (!it) return "?";
+    const r = K.kids(it.node, "property").find((p) => K.str(p[1]) === "Reference");
+    return r ? K.str(r[2]) : it.ref || "?";
+  };
+  function testpointReport(doc, rules = {}, tent) {
+    const R2 = Object.assign({}, DEFAULT_TP_RULES, rules);
+    const all = probePoints(doc, R2, tent);
+    const nets = [];
+    const assigned = [];
+    for (const e of all.values()) for (const p of e.points) if (p.assigned) assigned.push(p);
+    for (const [net, e] of all) {
+      if (R2.skipSinglePad && e.pads < 2) continue;
+      const points = e.points.filter((p) => p.assigned).map((p) => Object.assign({}, p, { problems: p.problems.slice() }));
+      for (const p of points) for (const q2 of assigned) {
+        if (q2.id === p.id && q2.index === p.index) continue;
+        const d = Math.hypot(p.x - q2.x, p.y - q2.y);
+        if (d > 1e-6 && d < R2.minPitch && q2.sides.some((s) => p.sides.includes(s))) {
+          p.problems.push(`${r33(d)} mm from another test point (pitch ${R2.minPitch} mm)`);
+          break;
+        }
+      }
+      const candidates = e.points.filter((p) => !p.assigned && !p.problems.length).sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.size - a.size);
+      const good = points.some((p) => !p.problems.length);
+      const status = good ? "covered" : candidates.length ? "missing" : points.length ? "missing" : "unreachable";
+      nets.push({ net, pads: e.pads, status: points.length && !good && !candidates.length ? "unreachable" : status, points, candidates, problems: points.flatMap((p) => p.problems.map((t) => `${label(p)}: ${t}`)) });
+    }
+    nets.sort((a, b) => (a.status === b.status ? 0 : a.status === "covered" ? 1 : b.status === "covered" ? -1 : a.status === "unreachable" ? -1 : 1) || a.net.localeCompare(b.net, void 0, { numeric: true }));
+    const n2 = (s) => nets.filter((x) => x.status === s).length;
+    return { rules: R2, nets, covered: n2("covered"), missing: n2("missing"), unreachable: n2("unreachable"), total: nets.length };
+  }
+  var label = (p) => p.kind === "via" ? `via at ${p.x}, ${p.y}` : `${p.ref} pad ${p.pad}`;
+  function assignTestpoints(doc, rules = {}, o = {}) {
+    const rep = testpointReport(doc, rules, o.tent);
+    const R2 = rep.rules;
+    const want = o.nets && o.nets.length ? new Set(o.nets.map((n2) => n2.replace(/^\//, ""))) : null;
+    const taken = [];
+    for (const nt of rep.nets) for (const p of nt.points) taken.push(p);
+    const todo = rep.nets.filter((nt) => nt.status !== "covered" && (!want || want.has(nt.net.replace(/^\//, "")))).sort((a, b) => a.candidates.length - b.candidates.length);
+    const picked = [], left = [];
+    const probeSide = (p) => R2.side === "both" ? p.sides[0] : R2.side;
+    for (const nt of todo) {
+      const c = nt.candidates.find((p) => taken.every((q2) => Math.hypot(p.x - q2.x, p.y - q2.y) >= R2.minPitch - 1e-6 || !q2.sides.includes(probeSide(p))));
+      if (!c) {
+        left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R2.minPitch} mm to another test point` : nt.points.concat(probePoints(doc, R2, o.tent).get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach" });
+        continue;
+      }
+      taken.push(c);
+      picked.push({ net: nt.net, point: c });
+    }
+    const nodes = /* @__PURE__ */ new Map();
+    const get = (id) => {
+      let n2 = nodes.get(id);
+      if (!n2) {
+        n2 = clone(doc.items.get(id).node);
+        nodes.set(id, n2);
+      }
+      return n2;
+    };
+    for (const { point: p } of picked) {
+      if (p.kind === "via") {
+        const n2 = get(p.id);
+        const side = probeSide(p) === "top" ? "front" : "back";
+        let t = K.kid(n2, "tenting");
+        if (t && t.slice(1).some((c) => !Array.isArray(c))) {
+          const i = n2.indexOf(t);
+          const was = t.slice(1).filter((c) => !Array.isArray(c)).map((c) => K.str(c));
+          t = ["tenting", ["front", was.includes("front") ? "yes" : "no"], ["back", was.includes("back") ? "yes" : "no"]];
+          n2[i] = t;
+        }
+        if (!t) {
+          t = ["tenting"];
+          const before = n2.findIndex((c) => Array.isArray(c) && ["capping", "covering", "plugging", "filling", "net", "uuid", "tstamp"].includes(c[0]));
+          n2.splice(before >= 0 ? before : n2.length, 0, t);
+        }
+        const s = K.kid(t, side);
+        if (s) s[1] = "no";
+        else t.push([side, "no"]);
+      } else {
+        const n2 = get(p.id);
+        const pad2 = K.kids(n2, "pad")[p.index];
+        if (!pad2) continue;
+        const pr = K.kid(pad2, "property");
+        if (pr) pr[1] = "pad_prop_testpoint";
+        else {
+          const li = pad2.findIndex((c) => Array.isArray(c) && c[0] === "layers");
+          pad2.splice(li >= 0 ? li : pad2.length, 0, ["property", "pad_prop_testpoint"]);
+        }
+      }
+    }
+    const changes = Array.from(nodes.entries()).map(([id, n2]) => replacedChange(doc.items.get(id), n2));
+    return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+  }
+  function clearTestpoints(doc, o = {}) {
+    const want = o.nets && o.nets.length ? new Set(o.nets.map((n2) => n2.replace(/^\//, ""))) : null;
+    const changes = [];
+    let count = 0;
+    for (const it of doc.items.values()) {
+      if (it.kind === "footprint" && !isTestFootprint(it)) {
+        const n2 = clone(it.node);
+        let hit = false;
+        for (const pad2 of K.kids(n2, "pad")) {
+          if (padProp(pad2) !== "pad_prop_testpoint") continue;
+          const net = netName2(doc, pad2);
+          if (want && !want.has(net.replace(/^\//, ""))) continue;
+          pad2.splice(pad2.indexOf(K.kid(pad2, "property")), 1);
+          hit = true;
+          count++;
+        }
+        if (hit) changes.push(replacedChange(it, n2));
+      } else if (it.kind === "via" && o.vias) {
+        const net = netName2(doc, it.node);
+        if (want && !want.has(net.replace(/^\//, ""))) continue;
+        const t = K.kid(it.node, "tenting");
+        if (!t || !t.slice(1).some((c) => Array.isArray(c) && K.str(c[1]) === "no")) continue;
+        const n2 = clone(it.node);
+        const i = n2.findIndex((c) => Array.isArray(c) && c[0] === "tenting");
+        n2.splice(i, 1);
+        changes.push(replacedChange(it, n2));
+        count++;
+      }
+    }
+    return { changes, label: `Clear ${count} test point${count === 1 ? "" : "s"}`, count };
+  }
+  function testpointCsv(rep) {
+    const q2 = (s) => /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    const lines = ["Net,Kind,Reference,Pad,X (mm),Y (mm),Side,Size (mm),Status"];
+    for (const nt of rep.nets) {
+      for (const p of nt.points) lines.push([q2(nt.net), p.kind, q2(p.ref), q2(p.pad), p.x, p.y, p.sides.join("+"), p.size, p.problems.length ? q2(p.problems.join("; ")) : "ok"].join(","));
+      if (!nt.points.length) lines.push([q2(nt.net), "", "", "", "", "", "", "", nt.status === "unreachable" ? "no point a probe can reach" : "no test point"].join(","));
+    }
+    return lines.join("\n") + "\n";
+  }
+  var testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
+
   // web/domains/pcb/tools/pcb-tools/index.ts
   function selectedPadKeys2() {
     if (!S.padSel) return [];
@@ -102284,7 +102760,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       bind(ctx);
       const doc = ctx.doc;
       if (!doc || ctx.viewOnly || !nodes.length) return false;
-      const label = opts.label || "Import Graphics", at = opts.interactive ? cursorPoint(ctx) : null;
+      const label2 = opts.label || "Import Graphics", at = opts.interactive ? cursorPoint(ctx) : null;
       const changes = [], ids = [];
       for (const n2 of nodes) {
         if (at) translateNode(n2, at[0], at[1]);
@@ -102299,11 +102775,11 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         sel = [g.id];
       }
       if (!at) {
-        ctx.commit(changes, label);
+        ctx.commit(changes, label2);
         applySelection(ctx, sel);
         return true;
       }
-      ctx.commit(changes, label, { tentative: true });
+      ctx.commit(changes, label2, { tentative: true });
       applySelection(ctx, sel);
       beginCarryMove(ctx, { placing: ids.slice(), at });
       return true;
@@ -102410,7 +102886,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         } },
         { sep: true }
       ];
-      R2.diffPairLabels(fmt3).forEach((label, k) => rows.push({ label, checked: !R2.useCustomDiffPair && R2.diffPairIndex === k + 1, run: pick(k + 1) }));
+      R2.diffPairLabels(fmt3).forEach((label2, k) => rows.push({ label: label2, checked: !R2.useCustomDiffPair && R2.diffPairIndex === k + 1, run: pick(k + 1) }));
       return rows;
     },
     /**
@@ -103355,6 +103831,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     tangentArc,
     swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits },
     pinSwap: pin_swap_exports,
+    retrace: retraceApi,
+    testpoints: testpointsApi,
     mcadIdx: mcad_idx_exports,
     rigidFlex: { ...rigid_flex_exports, beginArea(node) {
       S.flexNext = node;

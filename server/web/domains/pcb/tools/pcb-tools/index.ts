@@ -168,6 +168,8 @@ import { enabledLayerPairs, resetLayerPairCycle, itemOnLayer, snapAllLayers, mag
 import { zonePriorityAbility, zonePriorityPlan } from "./zone-priority";
 import { zoneDuplicateNode, zoneMergeChanges } from "./zone-modes";
 import { pruneItemLayers } from "./clipboard";
+import { retraceApi } from "./retrace";
+import { testpointsApi } from "./testpoints";
 import { routerHover } from "./app-state";
 import { GE_OPS, applyGeometryNode, geClick, geCommitChanges, geHover, geLitIds, geMove, planExtend, planTrim, refusalMessage } from "./graphic-edit";
 
@@ -806,7 +808,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
   constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
-  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } },
+  filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } },
   groupProps, groupAddMember, groupPropsChanges,
   // the Constraint Manager (constraint-manager.ts) and its match group tuner (bus-tune.ts)
   constraintManager: Object.assign({}, constraintManager, { tuneGroup }),

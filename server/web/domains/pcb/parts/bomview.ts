@@ -13,6 +13,7 @@ import { registerDocumentEditor, type DocumentHostContext } from "../../../platf
 import { pcbsOf, relativePath, type Pcb, type PcbDoc } from "../../../platform/doctabs/pcbs";
 import { api, type Part } from "./api";
 import { collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
+import { bomChecks } from "./bom-checks";
 import { fillLifecycles, partHealth, riskCounts, riskText } from "./lifecycle";
 
 type Child = Node | string | null | undefined | false;
@@ -201,7 +202,13 @@ class BomView {
         body,
         h("tfoot", null, h("tr", null, h("td"), h("td", null, `${t.lines} ${t.lines === 1 ? "line" : "lines"}`), h("td", { class: "num" }, String(t.parts * this.boards)), h("td", { colspan: "6", class: "dim" }, t.matched < t.lines ? `${t.lines - t.matched} ${t.lines - t.matched === 1 ? "line has" : "lines have"} no vendor part: no price for them` : ""), h("td", { class: "num" }, t.matched ? money(t.cost, t.currency) : ""))));
     }
-    this.root.replaceChildren(head, bar, h("div", { class: "bomv-body" }, main));
+    // ActiveBOM-style checks (bom-checks.ts): what to fix before ordering
+    const checks = this.lines && lines.length ? bomChecks(lines, this.boards) : [];
+    const sevCol = (sev: string) => sev === "error" ? "var(--err)" : sev === "warning" ? "var(--warn,#b7791f)" : "var(--teal)";
+    const checkBox = checks.length ? h("details", { class: "bomv-checks", "data-bom-checks": "", open: checks.some((c) => c.severity === "error") ? "" : null, style: "padding:6px 24px;border-bottom:1px solid var(--line)" },
+      h("summary", { style: "cursor:pointer;color:var(--ink-2)" }, `BOM checks: ${checks.filter((c) => c.severity === "error").length} errors, ${checks.filter((c) => c.severity === "warning").length} warnings, ${checks.filter((c) => c.severity === "info").length} notes`),
+      ...checks.map((c) => h("div", { "data-check": c.code, style: "display:flex;gap:10px;padding:2px 0" }, h("span", { style: `color:${sevCol(c.severity)};font:500 var(--fs-2xs) var(--mono);min-width:6em;text-transform:uppercase` }, c.severity), h("span", null, c.text)))) : null;
+    this.root.replaceChildren(head, bar, ...(checkBox ? [checkBox] : []), h("div", { class: "bomv-body" }, main));
     if (focus) { const i = this.root.querySelector<HTMLInputElement>("#bomv-boards"); if (i) { i.focus(); } }
   }
 }

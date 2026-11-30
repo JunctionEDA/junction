@@ -359,7 +359,14 @@ export async function boardInfo(): Promise<unknown> {
     via_sizes_in_use_mm: Object.fromEntries(vias), nets: nl.nets.size, unrouted_connections: unrouted,
     models_3d: await boardModels(doc),
     design_rules: { clearance: s.clearance, edge_clearance: s.edgeClearance, min_track_width: s.minTrackWidth, min_via_diameter: s.minViaDiameter, min_via_drill: s.minThroughDrill, net_classes: s.netclasses },
-    rigid_flex: rigidFlexInfo(doc, s) };
+    rigid_flex: rigidFlexInfo(doc, s), testpoints: testpointInfo(doc) };
+}
+
+/** The Testpoint Manager's count with its default rules (bottom probe), when the board has any test point; undefined otherwise. */
+function testpointInfo(doc: any): unknown {
+  const T = PCB().testpoints; if (!T) return undefined;
+  const rep = T.testpointReport(doc, {}); if (!rep.nets.some((n: any) => n.points.length)) return undefined;
+  return { rules: rep.rules, covered: rep.covered, missing: rep.missing, unreachable: rep.unreachable, nets_without: rep.nets.filter((n: any) => n.status !== "covered").slice(0, 40).map((n: any) => n.net) };
 }
 
 /** A rigid-flex board's flex stackups and areas (Place > Rigid-Flex); undefined for a rigid board. */

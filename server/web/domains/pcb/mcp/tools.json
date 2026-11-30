@@ -160,7 +160,7 @@
     "name": "get_bom",
     "title": "Bill of materials",
     "write": false,
-    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out.",
+    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out. Also runs the BOM checks a buyer runs before ordering (Altium's ActiveBOM): no part chosen, obsolete or not recommended, out of or low on stock, a vendor package that does not match the footprint, one part number on lines with different values, and one value bought as several parts; each flagged line names the first approved alternate from its \"Part Choices\" field. alternates: true also searches the vendors for parts in the same package to use instead, cheapest in stock first.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -168,7 +168,9 @@
         "document": { "type": "string", "description": "\"board\" to take the BOM from the board's footprints; the schematic (all sheets) when omitted." },
         "boards": { "type": "integer", "minimum": 1, "description": "How many boards are being built (default 1): sets the price break and the stock needed." },
         "prices": { "type": "boolean", "description": "false lists the parts without asking the vendors, which is faster." },
-        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." }
+        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." },
+        "checks": { "type": "boolean", "description": "false leaves out the BOM checks." },
+        "alternates": { "type": "boolean", "description": "true searches for alternates for every line a check flags (obsolete, short of stock, no part chosen): up to three candidates each." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -195,7 +197,7 @@
     "name": "simulate",
     "title": "Simulate the circuit",
     "write": false,
-    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields.",
+    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields. The netlist's .meas lines come back under measures. monte_carlo runs the analysis many times with every resistor, capacitor and inductor drawn from its tolerance (its Tolerance field, else 1 % for R, 10 % for C, 20 % for L, or what tolerances says) and returns, per .meas result and per probe (final, min and max; AC peak and -3 dB point), the nominal, min, max, mean, sigma and the yield within limits (PSpice Advanced Analysis). smoke checks every part against its ratings across the run (Voltage, Power or Current fields, a capacitor voltage in its value like \"10u 16V\", a resistor's package power) derated to 80 % and lists the overstressed ones.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -207,6 +209,15 @@
         "netlist_only": { "type": "boolean", "description": "Return the netlist that would be run, without running it." },
         "plot": { "type": "boolean", "description": "false leaves the picture out." },
         "timeout_s": { "type": "number", "description": "Seconds the run may take (default 40, 120 at most)." },
+        "monte_carlo": { "type": "object", "description": "Monte Carlo over the component tolerances.", "properties": {
+          "runs": { "type": "integer", "minimum": 2, "maximum": 200, "description": "Runs including the nominal one (default 25)." },
+          "tolerances": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Per kind (R, C, L) or per reference: a fraction (0.01) or a percentage (\"1%\")." },
+          "distribution": { "type": "string", "enum": ["uniform", "gaussian"], "description": "uniform (PSpice's default) or gaussian with the tolerance at 3 sigma." },
+          "limits": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": ["number", "null"] } }, "description": "Per measure name: [min, max] (null for no bound); the yield counts the runs inside." },
+          "seed": { "type": "integer", "description": "Seed for the draws, so a study can be repeated (default 1)." },
+          "plot": { "type": "string", "description": "The measure whose distribution is drawn (default the first)." },
+          "time_s": { "type": "number", "description": "Seconds for all the runs (default 120, 300 at most)." } } },
+        "smoke": { "type": ["boolean", "object"], "description": "true, or {derate: 0.8}: check every part against its ratings across the run.", "properties": { "derate": { "type": "number" } } },
         "width_px": { "type": "integer", "description": "Width of the plot in pixels (default 1500)." }
       },
       "required": ["project"],

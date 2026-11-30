@@ -238,6 +238,13 @@ class Project:
     def documents(self) -> list:
         return [d["path"] for d in self._docs]
 
+    def bom_checks(self, boards: int = 1) -> dict:
+        """The bill of materials checks that need no vendor (Altium's ActiveBOM checks; get_bom over MCP adds the ones
+        that ask the vendors: obsolete, stock, package): parts with no vendor part or MPN, parts with no value, one part
+        number on lines with different values or footprints, and one value and footprint bought as several parts.
+        Returns {"lines", "parts", "checks": [{"code", "severity", "refs", "text"}]}."""
+        return self.transport.call("bom_checks", {"boards": boards})
+
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
 
@@ -1979,6 +1986,46 @@ class Board(_Doc):
                     pass
                 self.sync(); self._geom = None
                 self.project.note(f"board: pins and gates swapped on {', '.join(done)} ({out['before_mm']} to {out['after_mm']} mm of connections)")
+        return out
+
+    def retrace(self, *nets: str, widths: bool = True, gaps: bool = True) -> dict:
+        """Fit routed copper to the rules as they stand now, keeping each track's path (Route > Retrace): every track of
+        the nets (all of them when none are named) takes the width its custom rule or net class gives it, a pair member
+        the pair width, and the coupled runs of a differential pair move to the rule's diff_pair_gap.  Call it after
+        changing a net class or rule instead of re-routing.  A change that would break a clearance is left out.
+        Returns {"changed": [{"id", "net", "layer", "what", "from", "to"}], "kept": [{..., "reason"}]}."""
+        e = {"op": "retrace", "widths": widths, "gaps": gaps, "if_needed": True}
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = {"changed": [], "kept": []}
+        for d in res.get("details") or []:
+            if isinstance(d, dict) and d.get("retrace"):
+                out = {"changed": d["retrace"].get("changed") or [], "kept": d["retrace"].get("kept") or []}
+        if out["changed"]:
+            self.project.note(f"board: retraced {len(out['changed'])} track widths and pair gaps" + (f", {len(out['kept'])} kept for clearance" if out["kept"] else ""))
+        return out
+
+    def testpoints(self, *nets: str, side: str = "bottom", min_size: float = 0.8, min_pitch: float = 1.27, edge_clearance: float = 1.0,
+                   part_clearance: float = 0.25, component_pads: bool = False, clear: bool = False) -> dict:
+        """Give every net (or the named nets) a test point a fixture probe reaches from \`side\` (bottom for a bed of nails,
+        "both" for a flying probe), as Tools > Testpoint Manager does: an existing test pad, then a through-hole pad,
+        then a via opened in the mask on that side, then (component_pads=True) a part's own SMD pad, each at least
+        min_size across and min_pitch from every other test point.  Call it when the routing is final.
+        clear=True takes the test points off again.  Returns {"assigned": [{"net", "kind", "ref", "pad", "x", "y"}],
+        "without": [{"net", "reason"}]}."""
+        e = {"op": "assign_testpoints", "side": side, "min_size": min_size, "min_pitch": min_pitch, "edge_clearance": edge_clearance,
+             "part_clearance": part_clearance, "component_pads": component_pads, "if_needed": True}
+        if clear:
+            e["clear"] = True
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = next((d["assign_testpoints"] for d in res.get("details") or [] if isinstance(d, dict) and "assign_testpoints" in d), {"assigned": [], "without": []})
+        if out["assigned"]:
+            self.project.note(f"board: {len(out['assigned'])} test points assigned ({side})" + (f", {len(out['without'])} nets without one" if out["without"] else ""))
         return out
 
     def place_bypass(self, ref: str | None = None, caps: list | None = None, reach: float = 7.0, apply: bool = True, skip=()) -> dict:
@@ -11286,7 +11333,7 @@ def _twin_order(self, S, a: str, b: str, r, mid) -> float:
 def install(Board) -> None:
     Board.bridge_twins = _bridge_twins
     Board._twin_order = _twin_order
-`;var x=`"""Parts made without a model: symbols and footprints from datasheets and package dimensions.
+`;var v=`"""Parts made without a model: symbols and footprints from datasheets and package dimensions.
 
     from kicad_harness import parts
     part = parts.from_datasheet("W25Q64JV.pdf", name="W25Q64JV", package="SOIC-8")
@@ -11748,7 +11795,7 @@ def _same_family(header: str, want: dict) -> bool:
 def _title_matches(title: str, pk: dict) -> bool:
     got = ds.packages(title + " ")
     return any(g["family"] == pk["family"] and g["pins"] == pk["pins"] for g in got)
-`;var v=`"""Reading a datasheet without a model: page text, the pin table and the package drawing's numbers.
+`;var x=`"""Reading a datasheet without a model: page text, the pin table and the package drawing's numbers.
 
 Datasheets are laid out for people, so this is a set of careful heuristics, and it says how sure
 it is.  What it cannot read is reported as missing, and only that small remainder needs a
@@ -12919,7 +12966,7 @@ def library(symbols: list) -> str:
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
 `;var p=require("node:fs"),W=globalThis,K=p.constants;process.binding=e=>{if(e==="constants")return{fs:K};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete W[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
 `);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",v],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh

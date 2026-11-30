@@ -9,6 +9,7 @@ import { drawFootprint, drawSymbol } from "./preview";
 import { canPlace, placePart } from "./place";
 import { assignChanges, collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
 import { fillLifecycles, lifecycleOf, partHealth, riskCounts, riskText } from "./lifecycle";
+import { alternateQuery, bomChecks, choiceText, parseChoices, rankAlternates, switchFields, CHOICES_FIELD, type BomCheck } from "./bom-checks";
 
 const LIFE_HINT: Record<string, string> = { obsolete: "no longer made, pick another part", lastbuy: "end of life, pick another part", nrnd: "not recommended for new designs", discontinued: "this vendor no longer stocks it" };
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
@@ -152,6 +153,8 @@ class PartsDialog {
   private lib: Library | null = null; private libBusy = ""; private libNote = "";
   // the bill of materials of the open document, and the line a search is looking for a part for
   private bom: BomLine[] | null = null; private boards = 1; private bomSheets = 1; private assign: { ids: string[]; refs: string[] } | null = null;
+  // ActiveBOM-style checks and a line's alternates (bom-checks.ts)
+  private showChecks = true; private alts: { line: BomLine; rows: (PartInfo & { why: string; unit: number | null })[] | null; err: string; busy: string } | null = null;
   // an open drop-down list takes the first Escape
   private onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape" && !ev.defaultPrevented && !document.querySelector(".kp-ask") && !(ev.target as HTMLElement | null)?.closest?.("[data-popup-open]")) { ev.stopPropagation(); this.close(); return; }
@@ -450,6 +453,68 @@ class PartsDialog {
     this.tab = "search"; this.sel = null; this.part = null; this.partErr = ""; this.results = null; this.render(); void this.search();
   }
 
+  private async alternatesFor(l: BomLine) {
+    this.alts = { line: l, rows: null, err: "", busy: "" }; this.render();
+    try {
+      const r = await api.search(alternateQuery(l), "all"); if (!this.alts || this.alts.line !== l) return;
+      this.alts.rows = rankAlternates(l, r.results || [], this.boards).slice(0, 12);
+      if (!this.alts.rows.length && r.errors && r.errors.length) this.alts.err = r.errors.map((e) => e.message).join("; ");
+    } catch (e) { if (this.alts && this.alts.line === l) { this.alts.rows = []; this.alts.err = errText(e); } }
+    this.render();
+  }
+
+  /** Make an alternate the line's part (keep = false), or add it to the line's Part Choices (keep = true). */
+  private async useAlternate(l: BomLine, p: PartInfo, keep: boolean) {
+    const ctx = this.ctx; if (!ctx || !ctx.doc || !this.alts) return;
+    this.alts.busy = p.vendor + ":" + p.vendor_id; this.render();
+    try {
+      const next = { vendor: p.vendor, id: p.vendor_id, mpn: p.mpn };
+      let fields: Record<string, string>;
+      if (keep) fields = { [CHOICES_FIELD]: [l.choices || "", choiceText(next)].filter(Boolean).join("; ") };
+      else { const full = await api.part(p.vendor, p.vendor_id); fields = switchFields(l, full.fields, next); }
+      const changes = assignChanges(ctx.K, ctx.doc, l.ids, fields);
+      if (!changes.length) { this.toast("Those parts are no longer in the document."); return; }
+      ctx.commit(changes, keep ? "add part choice" : "use alternate part"); ctx.requestRender();
+      ctx.toast(keep ? `${p.mpn || p.vendor_id} added as a choice for ${refList(l.refs)}` : `${refList(l.refs)} now use ${p.mpn || p.vendor_id}`, 3000);
+      this.alts = null; void this.loadBom();
+    } catch (e) { if (this.alts) { this.alts.busy = ""; this.alts.err = errText(e); this.render(); } }
+  }
+
+  private renderChecks(lines: BomLine[]): HTMLElement | null {
+    if (!lines.length || this.bom === null) return null;
+    const checks: BomCheck[] = bomChecks(lines, this.boards);
+    const n = (sev: string) => checks.filter((c) => c.severity === sev).length;
+    const head = h("button", { class: "kp-btn sm", type: "button", id: "kp-bom-checks-toggle", onclick: () => { this.showChecks = !this.showChecks; this.render(); } },
+      checks.length ? `Checks: ${n("error")} error${n("error") === 1 ? "" : "s"}, ${n("warning")} warning${n("warning") === 1 ? "" : "s"}${n("info") ? `, ${n("info")} note${n("info") === 1 ? "" : "s"}` : ""}` : "Checks: nothing to fix");
+    const col = (sev: string) => sev === "error" ? "var(--err)" : sev === "warning" ? "var(--warn,#b7791f)" : "var(--teal)";
+    const list = this.showChecks && checks.length ? h("div", { id: "kp-bom-checks", style: "max-height:120px;overflow:auto;padding:4px 12px;border-bottom:1px solid var(--line)" },
+      checks.map((c) => h("div", { "data-check": c.code, style: "display:flex;gap:8px;padding:2px 0;cursor:pointer", onclick: () => { const ids = lines.filter((l) => c.keys.includes(l.key)).flatMap((l) => l.ids); if (this.ctx) { this.ctx.setHighlight(new Set(ids)); this.ctx.requestRender(); } } },
+        h("span", { style: `color:${col(c.severity)};font:500 var(--fs-2xs) var(--mono);min-width:5.5em;text-transform:uppercase` }, c.severity), h("span", null, c.text),
+        c.alternate && c.keys.length === 1 ? h("button", { class: "kp-btn sm", type: "button", style: "margin-left:auto", onclick: (ev: Event) => { ev.stopPropagation(); const l = lines.find((x) => x.key === c.keys[0]); if (l) void this.alternatesFor(l); } }, "Alternates…") : null))) : null;
+    return h("div", null, h("div", { style: "padding:4px 12px" }, head), list);
+  }
+
+  private renderAlternates(): HTMLElement | null {
+    const a = this.alts; if (!a) return null; const l = a.line; const need = l.refs.length * this.boards;
+    const choices = parseChoices(l.choices);
+    const body = a.rows === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), `Searching for “${alternateQuery(l)}”…`)
+      : !a.rows.length ? h("div", { class: "kp-empty" }, a.err || `No alternate in the same package for “${alternateQuery(l)}”.`)
+      : h("table", { class: "kp-table", id: "kp-alts" }, h("thead", null, h("tr", null, h("th", null, "Part"), h("th", null, "Package"), h("th", null, "Status"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", null, ""))),
+          h("tbody", null, a.rows.map((p) => { const hl = partHealth(p, need); const key = p.vendor + ":" + p.vendor_id;
+            return h("tr", { "data-alt": key },
+              h("td", null, h("div", null, p.mpn || p.vendor_id), h("div", { class: "kp-dim" }, `${p.vendor_name} `, h("span", { class: "kp-mono" }, p.vendor_id), p.manufacturer ? ` · ${p.manufacturer}` : "")),
+              h("td", { class: "kp-dim" }, p.package || ""), h("td", { title: hl.why }, hl.label || "Active"),
+              h("td", { class: "kp-num", style: p.stock !== null && p.stock < need ? "color:var(--err)" : "" }, p.stock !== null ? stockText(p.stock) : ""),
+              h("td", { class: "kp-num" }, p.unit !== null ? money(p.unit, (p.prices[0] && p.prices[0].currency) || "USD") : ""),
+              h("td", { style: "white-space:nowrap" }, a.busy === key ? h("span", { class: "kp-spin" }) : [
+                h("button", { class: "kp-btn sm", type: "button", "data-use": key, disabled: !!a.busy || !l.ids.length, title: `Write this part onto ${l.refs.join(", ")}; the current part stays in ${CHOICES_FIELD}`, onclick: () => void this.useAlternate(l, p, false) }, "Use"),
+                h("button", { class: "kp-btn sm", type: "button", "data-choice": key, disabled: !!a.busy || !l.ids.length, style: "margin-left:4px", title: `Add to ${CHOICES_FIELD} as an approved alternate`, onclick: () => void this.useAlternate(l, p, true) }, "Add as choice")]));
+          })));
+    return h("div", { id: "kp-alt-panel", style: "border-top:1px solid var(--line);max-height:45%;overflow:auto" },
+      h("div", { style: "display:flex;align-items:center;gap:8px;padding:6px 12px" }, h("b", null, `Alternates for ${refList(l.refs)}`), h("span", { class: "kp-dim" }, `${l.value} · ${l.footprint.split(":").pop() || ""}${choices.length ? ` · approved: ${choices.map(choiceText).join(", ")}` : ""}`),
+        h("span", { style: "flex:1" }), h("button", { class: "kp-btn sm", type: "button", onclick: () => { this.alts = null; this.render(); } }, "Close")), body);
+  }
+
   private assignPart() {
     const ctx = this.ctx, p = this.part, a = this.assign; if (!ctx || !ctx.doc || !p || !a) return;
     const changes = assignChanges(ctx.K, ctx.doc, a.ids, p.fields);
@@ -477,7 +542,9 @@ class PartsDialog {
       const need = l.refs.length * this.boards; const p = l.part; const pr = p ? priceAt(p.prices, need) : null;
       const on = !!(this.sel && l.vendor === this.sel.vendor && l.vendorId === this.sel.id);
       const part: Child[] = l.vendor
-        ? [h("div", null, (p && p.mpn) || l.mpn || l.vendorId), h("div", { class: "kp-dim" }, this.vendorBadge(l.vendor, p ? p.vendor_name : l.vendor.toUpperCase()), " ", h("span", { class: "kp-mono" }, l.vendorId), l.loading ? h("span", { class: "kp-spin", style: "margin-left:6px" }) : null, l.err ? h("span", { style: "color:var(--err);margin-left:6px", title: l.err }, "not found") : null)]
+        ? [h("div", null, (p && p.mpn) || l.mpn || l.vendorId), h("div", { class: "kp-dim" }, this.vendorBadge(l.vendor, p ? p.vendor_name : l.vendor.toUpperCase()), " ", h("span", { class: "kp-mono" }, l.vendorId), l.loading ? h("span", { class: "kp-spin", style: "margin-left:6px" }) : null, l.err ? h("span", { style: "color:var(--err);margin-left:6px", title: l.err }, "not found") : null,
+            l.ids.length ? h("button", { class: "kp-btn sm kp-alt", type: "button", style: "margin-left:6px", title: "Parts in the same package to use instead, cheapest in stock first", onclick: (ev: Event) => { ev.stopPropagation(); void this.alternatesFor(l); } }, "Alternates…") : null,
+            l.choices ? h("div", { class: "kp-dim", title: CHOICES_FIELD }, `+${parseChoices(l.choices).length} choice${parseChoices(l.choices).length === 1 ? "" : "s"}`) : null)]
         : !l.ids.length ? [h("span", { class: "kp-dim", title: "Open that sheet to give these parts a vendor part" }, "on " + l.elsewhere.join(", "))] : [h("button", { class: "kp-btn sm kp-find", type: "button", title: "Search the vendors for this part and write the choice onto " + l.refs.join(", "), onclick: (ev: Event) => { ev.stopPropagation(); this.findFor(l); } }, "Find a part…"), l.mpn ? h("span", { class: "kp-dim", style: "margin-left:6px" }, l.mpn) : null];
       body.append(h("tr", { class: "kp-row" + (on ? " on" : "") + (l.vendor ? "" : " kp-nopart"), "data-key": l.key, "data-vendor": l.vendor || "", "data-id": l.vendorId, onclick: () => { if (l.vendor) void this.select(l.vendor, l.vendorId); } },
         h("td", { title: l.refs.join(", ") }, refList(l.refs)), h("td", { class: "kp-num" }, String(need)),
@@ -489,8 +556,8 @@ class PartsDialog {
         h("td", { class: "kp-num", title: p && pr ? `${p.vendor_name} price for ${pr.qty.toLocaleString("en-US")} or more` : "" }, pr ? money(pr.price, pr.currency) : ""), h("td", { class: "kp-num" }, pr ? money(pr.price * need, pr.currency) : "")));
     }
     const empty = !lines.length ? h("div", { class: "kp-empty" }, h("b", null, `No parts on ${what}.`), h("p", null, "Symbols marked “exclude from BOM” or “do not populate”, and power symbols, are left out.")) : null;
-    return h("div", { class: "kp-main" }, bar, this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
-      this.bom === null ? null : h("div", { class: "kp-list" }, empty || table));
+    return h("div", { class: "kp-main" }, bar, this.renderChecks(lines), this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
+      this.bom === null ? null : h("div", { class: "kp-list" }, empty || table), this.renderAlternates());
   }
 
   // ------------------------------------------------------------ libraries

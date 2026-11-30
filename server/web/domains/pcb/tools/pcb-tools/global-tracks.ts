@@ -38,7 +38,7 @@ const kidNum = (n: SNode, key: string, d = 0) => { const c = K.kid(n, key); retu
 function layerOf(n: SNode): string { const l = K.kid(n, n[0] === "via" ? "layers" : "layer"); return l ? K.str(l[1]) : ""; }
 
 /** MINOPTMAX from the custom rules for a track / via of the item's net, else the net class value (GetWidthConstraint / GetDrillConstraint). */
-function ruleSize(doc: BoardDoc, s: DesignSettings, n: SNode, type: "track_width" | "via_diameter" | "hole_size", fallback: number | undefined): number | undefined {
+export function ruleSize(doc: BoardDoc, s: DesignSettings, n: SNode, type: "track_width" | "via_diameter" | "hole_size" | "diff_pair_gap", fallback: number | undefined): number | undefined {
   const d = S.dru;
   if (d && d.rules.length) {
     const item = n[0] === "via" ? routedRuleItem({ kind: "via", net: netName(doc, n), layer: layerOf(n), size: kidNum(n, "size"), drill: kidNum(n, "drill") })
