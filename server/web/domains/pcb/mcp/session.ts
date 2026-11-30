@@ -366,7 +366,7 @@ function withDocument<T>(conn: Conn, docId: string, onJoined: (live: Live, sendO
     });
     try { sock = new W.WebSocket(conn.base.replace(/^http/, "ws") + "/ws"); } catch (e) { done(() => reject(new Error("connection failed"))); return; }
     const s = sock;
-    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: conn.token, clientId: "mcp-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "mcp", agent: conn.agent }));
+    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: conn.token, clientId: "mcp-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "mcp", agent: conn.agent, quiet: true }));
     s.onerror = () => done(() => reject(new Error("connection failed")));
     s.onclose = () => done(() => reject(new Error("connection closed")));
     s.onmessage = (ev: any) => {

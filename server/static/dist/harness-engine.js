@@ -156374,7 +156374,7 @@ async function load() {
     for (const d of r && r.docs || []) {
       const side = BACKGROUND.has(d.docType);
       for (const p of d.peers || []) {
-        if (!p || p.clientId === E.myClientId || /^room-/.test(p.clientId)) continue;
+        if (!p || p.clientId === E.myClientId || /(^|:)room-[a-z0-9]+$/.test(p.clientId)) continue;
         if (d.docId === state.docId) {
           here.add(p.clientId);
           continue;
@@ -159305,7 +159305,7 @@ function sideSession(docId3, changes) {
         }
         fn();
       };
-      sock.onopen = () => sock.send(JSON.stringify({ type: "hello", proto: 1, token: token2, clientId: "web-side-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web" }));
+      sock.onopen = () => sock.send(JSON.stringify({ type: "hello", proto: 1, token: token2, clientId: "web-side-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web", quiet: true }));
       sock.onerror = () => done(() => reject(new Error("connection failed")));
       sock.onmessage = (ev) => {
         let msg;
@@ -205096,7 +205096,7 @@ function withDocument(docId3, onJoined, timeoutMs = 15e3) {
       if (settled) return;
       sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
       const s2 = sock;
-      s2.onopen = () => s2.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web" }));
+      s2.onopen = () => s2.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web", quiet: true }));
       s2.onerror = () => done(() => reject(new Error("connection failed")));
       s2.onclose = () => done(() => reject(new Error("connection closed")));
       s2.onmessage = (ev) => {

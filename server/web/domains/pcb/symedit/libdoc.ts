@@ -147,7 +147,7 @@ export class LibDoc {
     let s: WebSocket;
     try { s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); } catch (e) { await this.loadReadOnly(); return; }
     this.sock = s;
-    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: this.clientId, linkToken: null, client: "web" }));
+    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: this.clientId, linkToken: null, client: "web", quiet: true }));
     s.onclose = () => {
       if (this.sock !== s || my !== this.gen) return; this.sock = null;
       const delay = Math.min(15000, 1000 * Math.pow(2, this.retries++));

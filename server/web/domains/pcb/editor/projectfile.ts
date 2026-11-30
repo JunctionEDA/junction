@@ -66,7 +66,7 @@ function withDocument<T>(docId: string, onJoined: (live: LiveDocument, sendOp: (
       if (settled) return;
       sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
       const s = sock;
-      s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web" }));
+      s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web", quiet: true }));
       s.onerror = () => done(() => reject(new Error("connection failed")));
       s.onclose = () => done(() => reject(new Error("connection closed")));
       s.onmessage = (ev) => {

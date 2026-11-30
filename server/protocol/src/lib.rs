@@ -31,6 +31,12 @@ pub enum ClientMsg {
         /// shown beside their name so peers can tell its edits from the person's own.
         #[serde(default)]
         agent: Option<String>,
+        /// A helper connection of a page that is already in the project (reading another
+        /// sheet, the project file, a library): it joins documents like any client but is
+        /// never shown as a collaborator, so the person does not see a second copy of
+        /// themselves come and go.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     join_doc {
         #[serde(rename = "docId")]

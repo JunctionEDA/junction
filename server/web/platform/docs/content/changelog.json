@@ -10,6 +10,7 @@
       { "title": "Fabrication and assembly drawings", "summary": "Drawing documents with live board views, drill and BOM tables, dimensions and PDF export.", "doc": "fab/drawings" },
       { "title": "Retrace, Testpoint Manager, Query and Batch Edit, Panelize", "summary": "Fit routed copper to new rules, assign test points, edit everything a query matches, and make panels.", "doc": "design/layout-tools" },
       { "title": "Design Rule Sets, Board Insight HUD, Timing Vision", "summary": "Rules grouped into sets, what is under the cursor beside it, and nets coloured by their length margin.", "doc": "design/rules-tools" },
+      { "title": "No more ghost copies of you in Collaborators", "summary": "Running DRC or opening a schematic no longer makes your own name flash up in the Collaborators list.", "doc": "collaboration/live-editing" },
       { "title": "Share with Manufacturer", "summary": "Send your fabrication package as a link your factory opens without an account.", "doc": "fab/fab-package" }
     ]
   },

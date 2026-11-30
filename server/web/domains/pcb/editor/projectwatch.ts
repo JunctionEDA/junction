@@ -105,7 +105,7 @@ function createWatch(docType: string, adopt: (text: string) => void, fromOps: (o
     try { s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); } catch (e) { return; }
     sock = s;
     let joined = false;
-    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId, linkToken: null, client: "web" }));
+    s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token, clientId, linkToken: null, client: "web", quiet: true }));
     s.onclose = () => {
       if (sock !== s || my !== gen) return;
       sock = null;

@@ -18,6 +18,7 @@ Open a project that someone else has open and you are editing together. There is
 - **Drags.** While someone drags parts you see a ghost of them moving.
 - **Edits** land for everyone as they are made: a wire, a moved footprint, a track, a zone fill.
 - **Who is here**, as avatars in the top bar and in the **Collaborators** pane, with the document each person is on.
+  The list shows people's editors only. The background connections a page makes to read another sheet, the project file or a library (when you run DRC or open a schematic, for example) never appear in it. You show up there yourself only from another tab or device.
 
 ## Follow someone
 

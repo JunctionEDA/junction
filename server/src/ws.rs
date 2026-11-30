@@ -212,7 +212,7 @@ async fn handle_socket(
             anyhow::bail!("bad hello");
         }
     };
-    let ClientMsg::hello { proto, token, client_id, link_token, client: client_kind, agent } = hello else {
+    let ClientMsg::hello { proto, token, client_id, link_token, client: client_kind, agent, quiet } = hello else {
         reject(&out_tx, &writer, json!({ "type": "error", "code": "bad_message" })).await;
         anyhow::bail!("first message must be hello");
     };
@@ -325,6 +325,7 @@ async fn handle_socket(
             Some("mcp") => "mcp".into(),
             _ => "desktop".into(),
         },
+        quiet,
     };
     let _ = out_tx.try_send(
         json!({

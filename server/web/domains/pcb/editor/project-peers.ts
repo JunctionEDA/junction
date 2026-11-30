@@ -33,7 +33,7 @@ async function load(): Promise<void> {
     for (const d of (r && r.docs) || []) {
       const side = BACKGROUND.has(d.docType);
       for (const p of d.peers || []) {
-        if (!p || p.clientId === E.myClientId || /^room-/.test(p.clientId)) continue;   // a project room's watcher is nobody (doctabs/room.ts)
+        if (!p || p.clientId === E.myClientId || /(^|:)room-[a-z0-9]+$/.test(p.clientId)) continue;   // a project room's watcher is nobody (doctabs/room.ts)
         if (d.docId === state.docId) { here.add(p.clientId); continue; }   // the open document's people are the presence list's
         if (side) continue;
         where.set(p.clientId, { cid: p.clientId, name: p.name || p.login || "peer", color: p.color || "#4477ee", docId: d.docId, path: d.path });

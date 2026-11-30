@@ -84,7 +84,7 @@ export class BoardSource {
     sock.onopen = () => {
       if (this.ws !== sock) return;
       if (!this.clientId) this.clientId = "web-" + Math.random().toString(36).slice(2, 10);
-      sock.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: this.clientId, linkToken: null, client: "web" }));
+      sock.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: this.clientId, linkToken: null, client: "web", quiet: true }));
     };
     sock.onclose = () => {
       clearTimeout(watchdog);

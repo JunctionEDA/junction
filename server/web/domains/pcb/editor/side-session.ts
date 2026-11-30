@@ -15,7 +15,7 @@ export function sideSession(docId: string, changes?: unknown[]): Promise<SideRes
       const opId = "web-side:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const timer = setTimeout(() => { try { sock.close(); } catch (e) { /* closed */ } reject(new Error("no answer from the server")); }, 8000);
       const done = (fn: () => void) => { clearTimeout(timer); sock.onmessage = null; sock.onerror = null; try { sock.close(); } catch (e) { /* closed */ } fn(); };
-      sock.onopen = () => sock.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: "web-side-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web" }));
+      sock.onopen = () => sock.send(JSON.stringify({ type: "hello", proto: 1, token, clientId: "web-side-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web", quiet: true }));
       sock.onerror = () => done(() => reject(new Error("connection failed")));
       sock.onmessage = (ev) => {
         let msg: { type?: string; code?: string; clientOpId?: string; seq?: number; file?: string; thenOps?: { seq: number; changes: unknown[] }[]; docId?: string };
