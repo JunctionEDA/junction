@@ -146907,17 +146907,109 @@ async function hierarchyDocs(doc2, path2) {
   }
   return [{ doc: doc2, path: path2 }];
 }
+function customRulesSummary(text5) {
+  if (!text5 || !text5.trim()) return void 0;
+  const P5 = PCB3();
+  const out2 = {};
+  try {
+    const r = P5 && P5.parseDru ? P5.parseDru(text5) : null;
+    out2.rules = r && r.rules ? r.rules.length : void 0;
+    if (r && r.errors && r.errors.length) out2.errors = r.errors.slice(0, 5).map((e) => typeof e === "string" ? e : e.message || String(e));
+  } catch (e) {
+    out2.errors = [e instanceof Error ? e.message : String(e)];
+  }
+  if (/# --- Junction constraint manager: begin/.test(text5)) out2.constraint_manager = true;
+  if (/# --- Junction clearance matrix: begin/.test(text5)) out2.clearance_matrix = true;
+  const fab = /# --- Junction fab rules: begin[^\n]*\n# (.+?): https?:/.exec(text5);
+  if (fab) out2.fab_process = fab[1];
+  return out2;
+}
+function boardDrc(doc2, settings3) {
+  const P5 = PCB3();
+  if (!P5 || !P5.drc) throw new ToolError("The DRC is not available.");
+  const s2 = settings3 || P5.designSettings(ED().proSettings || null);
+  const rules = ED() && ED().druText || null;
+  let markers;
+  try {
+    markers = P5.drc(doc2, s2, { rules, footprintOwn: true });
+  } catch (e) {
+    if (!rules) throw e;
+    markers = P5.drc(doc2, s2, {});
+  }
+  if (rules && P5.customRuleMarkers) {
+    try {
+      markers = markers.concat(P5.customRuleMarkers(doc2, s2, rules));
+    } catch {
+    }
+  }
+  return markers;
+}
+async function kicadDrc(docId3) {
+  let r;
+  try {
+    r = await W3.fetch(`/api/docs/${docId3}/drc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parity: true, refill: true, units: "mm" }) });
+  } catch {
+    return { error: "The server could not be reached." };
+  }
+  if (r.status === 501) return { error: "This server has no kicad-cli, so KiCad's own DRC cannot run here; the result below is Junction's DRC." };
+  if (!r.ok) {
+    let m = "";
+    try {
+      m = (await r.json()).message || "";
+    } catch {
+    }
+    return { error: `KiCad's DRC failed (${r.status})${m ? ": " + m : ""}.` };
+  }
+  const j = await r.json();
+  const rep = j.report || {};
+  const rows3 = [];
+  const add3 = (v, code) => {
+    const it = (v.items || [])[0] || {};
+    const pos2 = it.pos || {};
+    rows3.push({ severity: v.severity || "error", code: code || v.type || "drc", message: v.description || "", x: r35(Number(pos2.x) || 0), y: r35(Number(pos2.y) || 0), refs: (v.items || []).map((i) => /\b([A-Z]+\d+)\b/.exec(String(i.description || ""))?.[1]).filter(Boolean) });
+  };
+  for (const v of rep.violations || []) add3(v);
+  for (const v of rep.unconnected_items || []) add3(v, "unconnected_items");
+  for (const v of rep.schematic_parity || []) add3(v, v.type || "schematic_parity");
+  return { rows: rows3, cli: String(j.cli || rep.kicad_version || "kicad-cli") };
+}
 async function runChecks(input) {
-  const { doc: doc2, path: path2 } = await resolveDoc(input.doc);
+  const { doc: doc2, path: path2, docId: docId3 } = await resolveDoc(input.doc);
+  if (doc2.type !== "sch" && input.engine === "kicad") {
+    const k = await kicadDrc(docId3);
+    if ("rows" in k) {
+      const errors2 = k.rows.filter((m) => m.severity === "error").length;
+      const byKind2 = {};
+      for (const m of k.rows) byKind2[m.code] = (byKind2[m.code] || 0) + 1;
+      return {
+        document: path2,
+        check: "DRC",
+        engine: k.cli,
+        errors: errors2,
+        warnings: k.rows.length - errors2,
+        by_kind: byKind2,
+        violations: k.rows.slice(0, 200),
+        truncated: k.rows.length > 200 ? `showing 200 of ${k.rows.length}` : void 0,
+        custom_rules: customRulesSummary(ED() && ED().druText),
+        note: "KiCad's own DRC (kicad-cli pcb drc, zones refilled, schematic parity on) of the project as stored on the server, with its .kicad_dru: exactly what Junction desktop reports. Junction-only checks (match groups with chains, track_right_angle) are in the default engine's run."
+      };
+    }
+    const r = await runChecks({ doc: input.doc, dfa: input.dfa });
+    r.engine_note = k.error;
+    return r;
+  }
   let markers;
   if (doc2.type === "sch") markers = await projectErc(doc2, path2);
-  else {
-    const P5 = PCB3();
-    if (!P5 || !P5.drc) throw new ToolError("The DRC is not available.");
-    markers = P5.drc(doc2, P5.designSettings(ED().proSettings || null), {});
-  }
+  else markers = boardDrc(doc2);
   const refs = (ids) => Array.from(new Set((ids || []).map((id) => doc2.items.get(id)).filter(Boolean).map((it) => it.ref).filter(Boolean)));
   const rows3 = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r35(m.x), y: r35(m.y), refs: refs(m.ids) }));
+  if (doc2.type !== "sch" && input.dfa) {
+    try {
+      const P5 = PCB3();
+      for (const f5 of P5.dfaFindings(doc2, {})) rows3.push({ severity: f5.severity === "info" ? "warning" : f5.severity, code: `dfa_${f5.code}`, message: f5.message, x: r35(f5.x), y: r35(f5.y), refs: f5.ref ? [f5.ref] : refs(f5.ids) });
+    } catch {
+    }
+  }
   if (doc2.type !== "sch") {
     try {
       const R3 = W3.PcbAutoRouter;
@@ -146942,7 +147034,8 @@ async function runChecks(input) {
     warnings_by_kind: warnKind,
     violations: rows3.slice(0, cap),
     truncated: rows3.length > cap ? `showing ${cap} of ${rows3.length}` : void 0,
-    note: doc2.type === "sch" ? "This ERC covers the one sheet; nets that leave it through hierarchical or global labels are treated as driven elsewhere. The tests across sheets (symbol units, footprints and values of a multi-unit symbol, label names) look at every sheet of the hierarchy." : "This DRC is the editor's subset: clearance, edge clearance, unconnected items, shorts, dangling tracks, annular width, courtyards, plus Junction's own track_right_angle (no square corners outside antenna and RF nets)."
+    note: doc2.type === "sch" ? "This ERC covers the one sheet; nets that leave it through hierarchical or global labels are treated as driven elsewhere. The tests across sheets (symbol units, footprints and values of a multi-unit symbol, label names) look at every sheet of the hierarchy." : `This DRC is the editor's: the board's rules and net classes plus the project's custom rules (.kicad_dru: Constraint Manager, clearance matrix, fab rules; custom_rules says what it holds), plus Junction's own track_right_angle (no square corners outside antenna and RF nets). engine: "kicad" runs KiCad's own kicad-cli DRC instead; dfa: true adds the design-for-assembly checks.`,
+    custom_rules: doc2.type === "sch" ? void 0 : customRulesSummary(ED() && ED().druText)
   };
 }
 async function boardInfo() {
@@ -258499,7 +258592,7 @@ async function reviewBoard(doc2, path2) {
       else if (n2 < 3) add3("fiducials", "warning", `The ${side} is machine assembled and has ${n2} fiducial${n2 === 1 ? "" : "s"}; pick and place needs three (board.fiducials()).`);
     }
     try {
-      const marks = P5.drc(doc2, settings3, {});
+      const marks = boardDrc(doc2, settings3);
       const e = marks.filter((m) => m.severity === "error");
       if (e.length) {
         const kinds = /* @__PURE__ */ new Map();

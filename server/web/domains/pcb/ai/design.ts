@@ -321,13 +321,70 @@ async function hierarchyDocs(doc: any, path: string): Promise<{ doc: any; path: 
   return [{ doc, path }];
 }
 
-export async function runChecks(input: { doc?: string }): Promise<unknown> {
-  const { doc, path } = await resolveDoc(input.doc);
+/** What the project's custom rules file (.kicad_dru) holds, as a check reports it: the Constraint Manager, the
+ *  clearance matrix and the fab rules all live in it. */
+export function customRulesSummary(text: string | null | undefined): Record<string, unknown> | undefined {
+  if (!text || !text.trim()) return undefined;
+  const P = PCB(); const out: Record<string, unknown> = {};
+  try { const r = P && P.parseDru ? P.parseDru(text) : null; out.rules = r && r.rules ? r.rules.length : undefined; if (r && r.errors && r.errors.length) out.errors = r.errors.slice(0, 5).map((e: any) => (typeof e === "string" ? e : e.message || String(e))); }
+  catch (e) { out.errors = [e instanceof Error ? e.message : String(e)]; }
+  if (/# --- Junction constraint manager: begin/.test(text)) out.constraint_manager = true;
+  if (/# --- Junction clearance matrix: begin/.test(text)) out.clearance_matrix = true;
+  const fab = /# --- Junction fab rules: begin[^\n]*\n# (.+?): https?:/.exec(text); if (fab) out.fab_process = fab[1];
+  return out;
+}
+
+/**
+ * The board's DRC as Inspect > Design Rules Checker runs it: with the project's custom rules (.kicad_dru, which
+ * the Constraint Manager, the clearance matrix and Fab Capabilities write) and the checks Junction adds for what
+ * KiCad's rules cannot say (matched lengths, pair phase, match groups with chains).
+ */
+export function boardDrc(doc: any, settings?: any): any[] {
+  const P = PCB(); if (!P || !P.drc) throw new ToolError("The DRC is not available.");
+  const s = settings || P.designSettings(ED().proSettings || null); const rules: string | null = (ED() && ED().druText) || null;
+  let markers: any[];
+  try { markers = P.drc(doc, s, { rules, footprintOwn: true }); }
+  catch (e) { if (!rules) throw e; markers = P.drc(doc, s, {}); }   // a rules file that will not compile is reported by customRulesSummary
+  if (rules && P.customRuleMarkers) { try { markers = markers.concat(P.customRuleMarkers(doc, s, rules)); } catch { /* reported as a rules error */ } }
+  return markers;
+}
+
+/** kicad-cli's own DRC of the board as the server has it (src/kicad_check.rs), in the rows runChecks answers with. */
+async function kicadDrc(docId: string): Promise<{ rows: any[]; cli: string } | { error: string }> {
+  let r: any;
+  try { r = await W.fetch(`/api/docs/${docId}/drc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parity: true, refill: true, units: "mm" }) }); }
+  catch { return { error: "The server could not be reached." }; }
+  if (r.status === 501) return { error: "This server has no kicad-cli, so KiCad's own DRC cannot run here; the result below is Junction's DRC." };
+  if (!r.ok) { let m = ""; try { m = (await r.json()).message || ""; } catch { /* no body */ } return { error: `KiCad's DRC failed (${r.status})${m ? ": " + m : ""}.` }; }
+  const j = await r.json(); const rep = j.report || {}; const rows: any[] = [];
+  const add = (v: any, code?: string) => { const it = (v.items || [])[0] || {}; const pos = it.pos || {}; rows.push({ severity: v.severity || "error", code: code || v.type || "drc", message: v.description || "", x: r3(Number(pos.x) || 0), y: r3(Number(pos.y) || 0), refs: (v.items || []).map((i: any) => /\b([A-Z]+\d+)\b/.exec(String(i.description || ""))?.[1]).filter(Boolean) }); };
+  for (const v of rep.violations || []) add(v);
+  for (const v of rep.unconnected_items || []) add(v, "unconnected_items");
+  for (const v of rep.schematic_parity || []) add(v, v.type || "schematic_parity");
+  return { rows, cli: String(j.cli || rep.kicad_version || "kicad-cli") };
+}
+
+export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean }): Promise<unknown> {
+  const { doc, path, docId } = await resolveDoc(input.doc);
+  if (doc.type !== "sch" && input.engine === "kicad") {
+    const k = await kicadDrc(docId);
+    if ("rows" in k) {
+      const errors = k.rows.filter((m) => m.severity === "error").length; const byKind: Record<string, number> = {};
+      for (const m of k.rows) byKind[m.code] = (byKind[m.code] || 0) + 1;
+      return { document: path, check: "DRC", engine: k.cli, errors, warnings: k.rows.length - errors, by_kind: byKind, violations: k.rows.slice(0, 200), truncated: k.rows.length > 200 ? `showing 200 of ${k.rows.length}` : undefined,
+        custom_rules: customRulesSummary(ED() && ED().druText),
+        note: "KiCad's own DRC (kicad-cli pcb drc, zones refilled, schematic parity on) of the project as stored on the server, with its .kicad_dru: exactly what Junction desktop reports. Junction-only checks (match groups with chains, track_right_angle) are in the default engine's run." };
+    }
+    const r: any = await runChecks({ doc: input.doc, dfa: input.dfa }); r.engine_note = k.error; return r;
+  }
   let markers: any[];
   if (doc.type === "sch") markers = await projectErc(doc, path);
-  else { const P = PCB(); if (!P || !P.drc) throw new ToolError("The DRC is not available."); markers = P.drc(doc, P.designSettings(ED().proSettings || null), {}); }
+  else markers = boardDrc(doc);
   const refs = (ids: string[]) => Array.from(new Set((ids || []).map((id) => doc.items.get(id)).filter(Boolean).map((it: any) => it.ref).filter(Boolean)));
   const rows: { severity: string; code: string; message: string; x: number; y: number; refs: string[] }[] = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r3(m.x), y: r3(m.y), refs: refs(m.ids) as string[] }));
+  if (doc.type !== "sch" && input.dfa) {   // Fab Capabilities' design-for-assembly checks
+    try { const P = PCB(); for (const f of P.dfaFindings(doc, {})) rows.push({ severity: f.severity === "info" ? "warning" : f.severity, code: `dfa_${f.code}`, message: f.message, x: r3(f.x), y: r3(f.y), refs: f.ref ? [f.ref] : (refs(f.ids) as string[]) }); } catch { /* not available */ }
+  }
   if (doc.type !== "sch") {   // Junction's own rule on top of KiCad's DRC: no square track corners except on antenna and RF nets
     try { const R = W.PcbAutoRouter; if (R && R.boardSquareCorners) for (const c of R.boardSquareCorners(doc, PCB())) rows.push({ severity: "error", code: "track_right_angle", message: `Track of net '${c.net}' has a ${c.angle}° corner on ${c.layer} (${c.angle < 90 ? "an acute hairpin" : "a square bend"}): bend at 135° (two 45° turns) instead (antenna and RF nets are exempt)`, x: r3(c.x), y: r3(c.y), refs: [] }); } catch { /* router not loaded */ }
   }
@@ -337,7 +394,8 @@ export async function runChecks(input: { doc?: string }): Promise<unknown> {
   for (const m of rows) { const d = m.severity === "error" ? byKind : warnKind; d[m.code] = (d[m.code] || 0) + 1; }
   rows.sort((a, b) => (a.severity === "error" ? 0 : 1) - (b.severity === "error" ? 0 : 1));
   return { document: path, check: doc.type === "sch" ? "ERC" : "DRC", errors, warnings: rows.length - errors, by_kind: byKind, warnings_by_kind: warnKind, violations: rows.slice(0, cap), truncated: rows.length > cap ? `showing ${cap} of ${rows.length}` : undefined,
-    note: doc.type === "sch" ? "This ERC covers the one sheet; nets that leave it through hierarchical or global labels are treated as driven elsewhere. The tests across sheets (symbol units, footprints and values of a multi-unit symbol, label names) look at every sheet of the hierarchy." : "This DRC is the editor's subset: clearance, edge clearance, unconnected items, shorts, dangling tracks, annular width, courtyards, plus Junction's own track_right_angle (no square corners outside antenna and RF nets)." };
+    note: doc.type === "sch" ? "This ERC covers the one sheet; nets that leave it through hierarchical or global labels are treated as driven elsewhere. The tests across sheets (symbol units, footprints and values of a multi-unit symbol, label names) look at every sheet of the hierarchy." : "This DRC is the editor's: the board's rules and net classes plus the project's custom rules (.kicad_dru: Constraint Manager, clearance matrix, fab rules; custom_rules says what it holds), plus Junction's own track_right_angle (no square corners outside antenna and RF nets). engine: \"kicad\" runs KiCad's own kicad-cli DRC instead; dfa: true adds the design-for-assembly checks." ,
+    custom_rules: doc.type === "sch" ? undefined : customRulesSummary(ED() && ED().druText) };
 }
 
 export async function boardInfo(): Promise<unknown> {

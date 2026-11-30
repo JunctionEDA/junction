@@ -392,6 +392,31 @@ export async function readTextDocument(conn: Conn, docId: string): Promise<strin
   try { return K().projectFile.editProject(live.file, edits).text; } catch { return live.file; }
 }
 
+/** A rules file (.kicad_dru) in its current state: the newest snapshot, or the text of the last rules edit after it. */
+export async function readRulesDocument(conn: Conn, docId: string): Promise<string> {
+  const live = await withDocument(conn, docId, (l) => Promise.resolve(l));
+  let text = live.file;
+  for (const op of live.ops) for (const c of op.changes || []) {
+    if (c.typeName !== "DESIGN_RULES_FILE") continue;
+    for (const p of c.properties || []) if (p.name === "text" && p.after && typeof p.after.v === "string") text = p.after.v;
+  }
+  return text;
+}
+
+/**
+ * Store a new rules file (.kicad_dru) the way the editor's Constraint Manager does: an op carrying the whole text,
+ * then the text as the snapshot at that op.
+ */
+export async function writeRulesDocument(conn: Conn, docId: string, text: string, label: string): Promise<void> {
+  const ok = await withDocument(conn, docId, async (live, sendOp) => {
+    if (live.role !== "editor") throw new ToolError("You have view-only access to this project.");
+    const seq = await sendOp([{ id: "rules", kind: "MODIFIED", typeName: "DESIGN_RULES_FILE", note: label, properties: [{ name: "text", after: { type: "string", v: text } }] }]);
+    const r = await W.fetch(`/api/docs/${docId}/snapshots?seq=${seq}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
+    return r.ok;
+  });
+  if (!ok) throw new ToolError("The rules file could not be saved.");
+}
+
 /** The dotted paths at which two plain JSON values differ, with the new value at each (arrays are compared whole). */
 export function jsonDiff(a: any, b: any, path: string[] = [], out: { path: string[]; value: any }[] = []): { path: string[]; value: any }[] {
   const obj = (v: any) => v && typeof v === "object" && !Array.isArray(v);

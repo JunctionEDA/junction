@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 44 && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 46 && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -423,6 +423,27 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('and redoing the route puts the same tracks back', !reroute.isError && info5.data.unrouted_connections === 0 && info5.data.statistics.tracks.count === ar.segments, reroute.text + ' ' + JSON.stringify(info5.data.statistics.tracks));
   const log = await call(T(), 'list_changes', { project: NAME, document: 'board' });
   check('list_changes says what can be undone and redone', log.data.changes.every((c) => c.can_undo && !c.can_redo), log.text.slice(0, 300));
+
+  // the board's constraints: Constraint Manager, net classes, clearance matrix, fab rules (.kicad_dru and .kicad_pro)
+  const nets = await call(T(), 'list_nets', { project: NAME, document: 'board' });
+  const netNames = ((nets.data && (nets.data.nets || nets.data)) || []).map((n) => n.name || n).filter((n) => typeof n === 'string' && n && !/gnd/i.test(n));
+  const netName = netNames[0] || 'GND';
+  const c0 = await call(T(), 'get_constraints', { project: NAME });
+  check('get_constraints reads the board\'s constraints', !c0.isError && Array.isArray(c0.data.constraint_manager.objects) && Array.isArray(c0.data.fab.processes) && c0.data.fab.processes.some((f) => f.id === 'jlcpcb-2'), c0.text.slice(0, 300));
+  const setc = { project: NAME, net_classes: [{ name: 'PWR', clearance: 0.3, track_width: 0.5 }], assign: [{ pattern: netName, net_class: 'PWR' }], clearance_matrix: [{ a: 'PWR', b: 'Default', mm: 0.45 }], fab_process: 'jlcpcb-2', objects: netNames.map((n) => ({ kind: 'net', name: n, length: { max: 0.01 } })) };
+  const dry = await call(T(), 'set_constraints', Object.assign({ dry_run: true }, setc));
+  check('set_constraints dry run reports the checks before and after', !dry.isError && dry.data.applied === false && dry.data.checks_after && dry.data.would.length >= 4, dry.text.slice(0, 400));
+  const sc = await call(T(), 'set_constraints', setc);
+  const c1 = await call(T(), 'get_constraints', { project: NAME });
+  const row = c1.data && c1.data.constraint_manager.objects.find((o) => o.kind === 'net' && o.name === netName);
+  check('set_constraints writes the Constraint Manager, net class, pattern, matrix and fab block', !sc.isError && sc.data.change_id && row && row.length.max === 0.01 && c1.data.net_classes.some((c) => c.name === 'PWR' && c.track_width === 0.5) && c1.data.net_class_patterns.some((x) => x.pattern === netName && x.net_class === 'PWR') && c1.data.clearance_matrix.some((m) => m.mm === 0.45) && c1.data.fab.applied === 'jlcpcb-2', sc.text.slice(0, 300) + ' ' + c1.text.slice(0, 400));
+  const drc2 = await call(T(), 'run_checks', { project: NAME, document: 'board', dfa: true });
+  check('run_checks uses the .kicad_dru: the length window breaks and the custom rules are named', !drc2.isError && drc2.data.custom_rules && drc2.data.custom_rules.constraint_manager && drc2.data.custom_rules.fab_process && drc2.data.violations.some((v) => /length/i.test(v.code)), drc2.text.slice(0, 600));
+  const unc = await call(T(), 'undo_changes', { project: NAME, change_id: sc.data.change_id });
+  const c2 = await call(T(), 'get_constraints', { project: NAME });
+  check('undo_changes takes the constraints back', !unc.isError && c2.data.constraint_manager.objects.length === c0.data.constraint_manager.objects.length && !c2.data.net_classes.some((c) => c.name === 'PWR') && !c2.data.fab.applied, unc.text.slice(0, 200) + ' ' + c2.text.slice(0, 300));
+  const fabx = await call(T(), 'export_fab', { project: NAME, outputs: ['assembly_pdf', 'ipc_d356', 'ipc2581', 'odb'] });
+  check('export_fab adds the assembly drawing, IPC-D-356, IPC-2581 and ODB++', !fabx.isError && ['assembly.pdf', '.d356', 'IPC2581.xml', '-odb/README.txt'].every((n) => fabx.data.contains.some((c) => c.includes(n))), fabx.text.slice(0, 600));
 }
 
 // ------------------------------------------------------------------ comments and checkpoints

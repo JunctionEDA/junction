@@ -8,7 +8,7 @@
 // well and whether the usual mistakes are in it.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { ED, K, ToolError, fieldsOf, projectErc, resolveDoc, schNets } from "./design";
+import { ED, K, ToolError, boardDrc, fieldsOf, projectErc, resolveDoc, schNets } from "./design";
 import { checkLayout } from "./layout";
 import { PHYSICS_MANUAL, PHYSICS_RULES, PHYSICS_SOURCE, physicsPlan, reviewPhysics } from "./review-physics";
 import { CIRCUIT_MANUAL, CIRCUIT_RULES, reviewCircuit } from "./review-circuit";
@@ -550,7 +550,7 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
       if (n < 3 && small) add("fiducials", "note", `The ${side} has ${n} fiducial${n === 1 ? "" : "s"}. The board is too narrow to hold three clear of its parts: have it assembled on a panel and put the three fiducials on the panel rails.`);
       else if (n < 3) add("fiducials", "warning", `The ${side} is machine assembled and has ${n} fiducial${n === 1 ? "" : "s"}; pick and place needs three (board.fiducials()).`);
     }
-    try { const marks: any[] = P.drc(doc, settings, {}); const e = marks.filter((m) => m.severity === "error");
+    try { const marks: any[] = boardDrc(doc, settings); const e = marks.filter((m) => m.severity === "error");
       if (e.length) { const kinds = new Map<string, number>(); for (const m of e) kinds.set(m.code, (kinds.get(m.code) || 0) + 1); add("drc", "error", `The DRC reports ${e.length} error${e.length > 1 ? "s" : ""} (board.check() lists them).`, Array.from(kinds.entries()).map(([c, n]) => `${c}: ${n}`)); }
     } catch { /* no DRC here */ }
   }

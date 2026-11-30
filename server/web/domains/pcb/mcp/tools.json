@@ -180,16 +180,420 @@
     "name": "export_fab",
     "title": "Make fabrication files",
     "write": false,
-    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board.",
+    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name." },
-        "preset": { "type": "string", "enum": ["jlcpcb", "pcbway", "kicad"], "description": "Whose order page the files are for (default jlcpcb); kicad is KiCad's own defaults, for any other fabricator." },
-        "bom": { "type": "boolean", "description": "false leaves the BOM out." },
-        "placement": { "type": "boolean", "description": "false leaves the placement (pick and place) file out." }
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "preset": {
+          "type": "string",
+          "enum": [
+            "jlcpcb",
+            "pcbway",
+            "kicad"
+          ],
+          "description": "Whose order page the files are for (default jlcpcb); kicad is KiCad's own defaults, for any other fabricator."
+        },
+        "bom": {
+          "type": "boolean",
+          "description": "false leaves the BOM out."
+        },
+        "placement": {
+          "type": "boolean",
+          "description": "false leaves the placement (pick and place) file out."
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "assembly_pdf",
+              "odb",
+              "ipc2581",
+              "ipc_d356",
+              "step",
+              "glb",
+              "gencad",
+              "idf",
+              "specctra",
+              "hyperlynx"
+            ]
+          },
+          "description": "More files in the same zip: assembly_pdf (assembly drawing, one page per side), odb (ODB++ job folder), ipc2581 (IPC-2581C), ipc_d356 (IPC-D-356A netlist for electrical test), step / glb (the board with its parts' 3D models), gencad, idf (IDFv3 for MCAD), specctra (DSN for an outside router), hyperlynx (.hyp for SI tools)."
+        }
       },
-      "required": ["project"],
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_constraints",
+    "title": "Read the board's constraints",
+    "write": false,
+    "description": "Everything the board's rules hold beyond the basic minimums, with the board's actual figures: the net classes and which nets belong to them (patterns), the Constraint Manager (per net class, net, differential pair and net chain: width, clearance, via size, pair gap, uncoupled length, length or delay window, via count, stub, phase tolerance; each with the routed length, delay, vias and whether it is in its window), the match groups (members, tolerance, target, each member's delta and whether it passes), the differential pairs and net chains the board has, the clearance matrix between net classes, and the fab process whose capabilities the rules apply (with the board's minimums beside the fab's). Lengths mm, delays ps. Read it before set_constraints, and to answer what a net or bus must meet.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board (default)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_constraints",
+    "title": "Set the board's constraints",
+    "write": true,
+    "description": "Change the board's constraints where the editor's Constraint Manager, Clearance Matrix and Fab Capabilities keep them (marked blocks of the project's .kicad_dru, and the .kicad_pro net classes): every person's DRC, the router and the length tuner use them at once. objects sets Constraint Manager rows (merged into what is there; a null field clears it); groups sets match groups (a memory bus, a parallel interface) whose members' lengths or delays must agree within a tolerance; tune_groups then runs Tune Match Group, adding meanders so each member reaches the target; net_classes adds or changes net classes, assign puts nets in them by name or wildcard pattern; clearance_matrix sets the clearance between two net classes; fab_process applies a fab's capabilities (its minimums and the rules they cannot say: pad annular ring, NPTH drill, silk to pad, mask web, optional part spacing). Everything given is written as one change that undo_changes takes back. dry_run reports the rules check before and after without writing.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board (default)."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "class",
+                  "net",
+                  "pair",
+                  "chain"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The net class, net or net chain name; for a pair its base name (USB_D for USB_D+ / USB_D-) or either net."
+              },
+              "width": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "A {min, opt, max} window in mm (a number is the max); null clears it."
+              },
+              "gap": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's (or a class's pairs') gap window in mm; null clears it."
+              },
+              "length": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "The length window (mm, or ps with length_unit ps); a chain's is the whole chain through its series parts. null clears it."
+              },
+              "length_unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              },
+              "clearance": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "via_diameter": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "via_drill": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "uncoupled": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's longest uncoupled stretch, mm."
+              },
+              "via_count": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Most vias allowed."
+              },
+              "stub": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A chain's longest stub off its trunk, mm."
+              },
+              "phase": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's P to N tolerance (mm, or ps with phase_unit ps)."
+              },
+              "phase_unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ]
+          },
+          "description": "Constraint Manager rows to set."
+        },
+        "remove_objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "class",
+                  "net",
+                  "pair",
+                  "chain"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ]
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "object"
+                  ]
+                },
+                "description": "Net names, or {kind: net | pair | chain, name}."
+              },
+              "tolerance": {
+                "type": "number",
+                "description": "How far a member may be from the target (default 0.1)."
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "number",
+                  "object",
+                  "null"
+                ],
+                "description": "What the members match: \"longest\" (default), a member's name, or a fixed value."
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "remove_groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tune_groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Match groups to tune after writing: Tune Match Group adds meanders (pairs as pairs) so every member reaches the target."
+        },
+        "net_classes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "clearance": {
+                "type": "number"
+              },
+              "track_width": {
+                "type": "number"
+              },
+              "via_diameter": {
+                "type": "number"
+              },
+              "via_drill": {
+                "type": "number"
+              },
+              "diff_pair_width": {
+                "type": "number"
+              },
+              "diff_pair_gap": {
+                "type": "number"
+              },
+              "microvia_diameter": {
+                "type": "number"
+              },
+              "microvia_drill": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "description": "Net classes to add or change (mm)."
+        },
+        "remove_net_classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assign": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "description": "A net name or wildcard (DDR_DQ*, /USB_D?)."
+              },
+              "net_class": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern",
+              "net_class"
+            ]
+          },
+          "description": "Put nets in net classes (the project's netclass patterns)."
+        },
+        "unassign": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Patterns to take out."
+        },
+        "clearance_matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "string"
+              },
+              "b": {
+                "type": "string"
+              },
+              "mm": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "0 or null takes the cell out."
+              }
+            },
+            "required": [
+              "a",
+              "b"
+            ]
+          },
+          "description": "Clearances between two net classes (a may equal b), merged into the matrix."
+        },
+        "clearance_matrix_replace": {
+          "type": "boolean",
+          "description": "true replaces the whole matrix with clearance_matrix."
+        },
+        "fab_process": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "jlcpcb-2",
+            "jlcpcb-4",
+            "pcbway",
+            "oshpark-2",
+            "oshpark-4",
+            "none",
+            null
+          ],
+          "description": "Apply a fab's capabilities; none takes the fab rules out."
+        },
+        "part_spacing": {
+          "type": "number",
+          "description": "With fab_process: the assembler's part to part spacing, mm (a courtyard clearance rule)."
+        },
+        "title": {
+          "type": "string",
+          "description": "What the change is called in list_changes."
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project"
+      ],
       "additionalProperties": false
     }
   },
