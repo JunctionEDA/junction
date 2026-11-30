@@ -7,7 +7,7 @@ new: true
 where: Share button, File → Add Collaborators
 keywords: [share, invite, roles, permissions, viewer, commenter, editor, owner, link, public, private, explore, guest, access, transfer]
 ---
-Press **Share** in the top bar.
+Press **Share** in the top bar, beside **Chat** (or **File → Add Collaborators**).
 
 ## Roles
 

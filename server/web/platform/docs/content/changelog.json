@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Share button", "summary": "A Share button in the editor's top bar, beside Chat, opens the Share dialog (people, roles, links and access), the same as File > Add Collaborators.", "doc": "collaboration/sharing" },
       { "title": "Free pads", "summary": "Place a single pad anywhere on the board with no component behind it, for test points, contact pads or mounting pads. Place > Free Pad.", "doc": "design/free-pads" },
       { "title": "Library drift report", "summary": "Check every symbol or footprint of the design against its library at once, Description and other fields included, and update them from the same window. Inspect > Library Drift Report.", "doc": "design/library-drift" },
       { "title": "Compare design variants", "summary": "See every part two design variants build differently (do not populate, exclusions, values and part numbers, alternate symbols) side by side, and save it as CSV. Tools > Variants > Compare Variants.", "doc": "design/compare-variants" },

@@ -4,6 +4,7 @@
 //   steps: async (h) => …  with h.menu(menu, ...path) / h.run(...) / h.focus([refs], mm) / h.select([refs]) /
 //          h.key / h.type / h.click(sel) / h.hover(sel) / h.wait / h.esc / h.page (Playwright)
 //   clip:  'dialog' | 'menu' | a CSS selector | {x,y,width,height} | nothing for the whole window
+//   maxH/maxW: cap the clip;  focus: a selector the capped clip must still show (it slides down to it)
 //   margin: px around a selector clip (14);  fresh: false keeps the page of the recipe before (default: reload);  who: 'ada' | 'ben'
 const TOP = { x: 0, y: 0, width: 1440, height: 96 };
 // the Devboard demo's board outline in mm, with a margin [x, y, w, h]
@@ -14,7 +15,7 @@ export const RECIPES = [
   { name: 'gs-projects', open: '/', settle: 1500 },
   { name: 'gs-new-project', open: '/', steps: async (h) => { await h.page.getByRole('button', { name: /New Project/i }).first().click(); await h.wait(1000); } },
   { name: 'gs-tutorial-menu', open: 'pcb', steps: async (h) => { await h.menu('Help', 'ledTutorial'); }, clip: 'menu', maxH: 420 },
-  { name: 'gs-share', open: 'pcb', steps: async (h) => { await h.run('File', 'collabStartSession'); await h.wait(1200); } },
+  { name: 'gs-share', open: 'pcb', steps: async (h) => { await h.page.click('#shareBtn'); await h.wait(1200); } },
   { name: 'ew-top-bar', open: 'pcb', clip: TOP },
   { name: 'ew-right-toolbar', open: 'pcb', clip: { x: 1340, y: 60, width: 100, height: 760 } },
   { name: 'ew-panels-menu', open: 'pcb', steps: async (h) => { await h.menu('View', 'Panels', 'showProperties'); }, clip: 'menu', maxH: 460 },
@@ -59,7 +60,7 @@ export const RECIPES = [
 
   // ---------------------------------------------------------------- working together
   { name: 'collab-peers', open: 'pcb', steps: async (h) => { await h.run('View', 'Panels', 'showPeers'); await h.wait(800); }, clip: '[data-pane="peers"]', margin: 0 },
-  { name: 'collab-follow-menu', open: 'pcb', steps: async (h) => { await h.menu('File', 'collabFollow'); }, clip: 'menu', maxH: 620 },
+  { name: 'collab-follow-menu', open: 'pcb', steps: async (h) => { await h.menu('File', 'collabFollow'); }, clip: 'menu', maxH: 620, focus: '#kmenus [data-uiact="collabFollow"]' },
   { name: 'collab-comments', open: 'pcb', steps: async (h) => { await h.run('File', 'collabComments'); await h.wait(1200); }, clip: '[data-pane="comments"]', margin: 0 },
   { name: 'collab-compare', open: 'pcb', steps: async (h) => { await h.run('File', 'compareBoardWithHistory'); await h.wait(2000); } },
   { name: 'collab-chat', open: 'pcb', steps: async (h) => { await h.click('#chatBtn'); await h.wait(1200); }, clip: '#chatPane', margin: 0 },

@@ -144,6 +144,17 @@ function ChatButton() {
     </button>
   );
 }
+/** Share, beside Chat: the Share dialog (people, roles, links, access), the same as File → Add Collaborators. */
+function ShareButton() {
+  const btn = useRef<HTMLButtonElement | null>(null);
+  return (
+    <button type="button" className="chat-btn" id="shareBtn" ref={btn} title="Share: invite people, make share links and choose who can see this project"
+      onClick={() => { const app = window.CollabApp; if (app) app.dispatch({ type: "action", id: "share", anchor: btn.current ? btn.current.getBoundingClientRect() : null }); }}>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 13.5a4.5 4.5 0 019 0" /><path d="M12.5 5v5M10 7.5h5" /></svg>
+      Share
+    </button>
+  );
+}
 function AppMenu({ inEditor }: { inEditor: boolean }) {
   const me = useApp((s) => s.me), project = useApp((s) => s.project), can = useApp((s) => s.can), guest = useApp((s) => s.guest);
   const [open, setOpen] = useState(false), [sel, setSel] = useState(-1);
@@ -535,6 +546,7 @@ export function MenuBar() {
       </button>
       <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
       {inEditor && project ? <AttentionPills /> : null}
+      {inEditor && project ? <ShareButton /> : null}
       {inEditor && project ? <ChatButton /> : null}
       {inProject ? (
         <a id="aiConnect" className="ai-connect" href="/connect" target="_blank" rel="noopener" title="Design with AI: connect any AI model or service that speaks MCP (Claude, ChatGPT, Gemini, Copilot, Cursor, your own) to this project. It edits here live, with its own cursor.">

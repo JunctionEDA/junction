@@ -167,7 +167,12 @@ for (const r of RECIPES) {
     const clipSel = typeof r.clip === 'string' ? (CLIPS[r.clip] || r.clip) : null;
     let clip = r.clip && typeof r.clip === 'object' ? r.clip : clipSel ? await box(page, clipSel, r.margin ?? (r.clip === 'canvas' ? -34 : 14)) : undefined;
     if (clipSel && !clip) throw new Error('nothing to capture for ' + clipSel);
-    if (clip && r.maxH && clip.height > r.maxH) clip = { ...clip, height: r.maxH };
+    if (clip && r.maxH && clip.height > r.maxH) {
+      // keep the entry the picture is about (r.focus) inside the window: slide it down so the entry sits near the bottom
+      const f = r.focus ? await box(page, r.focus, 0) : null;
+      const top = f ? Math.min(clip.y + clip.height - r.maxH, Math.max(clip.y, f.y + f.height + 60 - r.maxH)) : clip.y;
+      clip = { ...clip, y: top, height: r.maxH };
+    }
     if (clip && r.maxW && clip.width > r.maxW) clip = { ...clip, width: r.maxW };
     const png = path.join(PNG, r.name + '.png');
     await page.screenshot({ path: png, clip });

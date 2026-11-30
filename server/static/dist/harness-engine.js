@@ -165266,7 +165266,7 @@ var init_tables = __esm({
           ...COLLAB_FILE,
           "-",
           "compareSchematicWithFile",
-          "compareSchematicWithHistory",
+          "compareSchematicWithHistory|Compare Schematic with History...",
           "module:projectReleases",
           "module:plmWebhooks",
           "module:databaseLibraries",

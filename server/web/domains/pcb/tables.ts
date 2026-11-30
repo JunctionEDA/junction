@@ -66,7 +66,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&File", ["save", "saveCurrSheetCopyAs", "revert", "-",
       ["Import", ["importNonKicadSchematic|Non-KiCad Schematic...", "importFPAssignments|Footprint Assignments...", "importGraphics|Graphics..."]],
       ["Export", ["drawSheetOnClipboard|Drawing to Clipboard", "exportNetlist|Netlist...", "exportSymbolsToLibrary|Symbols...", "exportForOlderVersion|For Older KiCad Version..."]],
-      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory", "module:projectReleases", "module:plmWebhooks", "module:databaseLibraries", "module:projectSecrets", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
+      "-", ...COLLAB_FILE, "-", "compareSchematicWithFile", "compareSchematicWithHistory|Compare Schematic with History...", "module:projectReleases", "module:plmWebhooks", "module:databaseLibraries", "module:projectSecrets", "-", "schematicSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
     // eeschema/menubar.cpp: the Edit menu ends at Attributes; the item commands live in the context menus and hotkeys
     ["&Edit", ["undo", "redo", "-", "cut", "copy", "copyAsText", "paste", "pasteSpecial", "doDelete", "-",
       "selectAll", "unselectAll", "-",
