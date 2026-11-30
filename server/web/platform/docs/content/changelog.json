@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Pin planning from a pinout CSV", "summary": "Make a symbol from an FPGA package file or an STM32CubeMX pinout, one unit or a unit per bank, and put the package's pad-to-die delays on its footprint. Symbol Editor File > Import > Symbol from Pinout CSV.", "doc": "design/pin-planning" },
       { "title": "Per-channel population", "summary": "Fit a part in one channel of a multi-channel design and leave it out of another, per design variant, from one table. Tools > Variants > Per-Channel Population.", "doc": "design/channel-population" },
       { "title": "Rotate the view", "summary": "Turn the board on screen by quarter turns or to any angle without changing the design, for parts at 45 degrees or boards mounted sideways. View > Rotate View.", "doc": "design/rotate-view" },
       { "title": "WRL 3D models converted to STEP", "summary": "Replace on the board-load notice now also finds a STEP model for the WRL models that have none of the same name, converting the VRML model to a STEP solid when that is all there is, and the notice names the models it means.", "doc": "design/wrl-to-step" },

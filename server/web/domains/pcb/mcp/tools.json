@@ -1395,6 +1395,70 @@
     }
   },
   {
+    "name": "pin_planning",
+    "title": "Pin planning (pinout tables)",
+    "write": true,
+    "description": "A device's pinout table: an FPGA vendor's package file, an STM32CubeMX pinout export or any CSV/TSV with a pin or ball column (and optionally name, type, bank, signal, delay and length columns). read lists what the table holds: pins, banks, signals and pad-to-die delays. symbol builds a KiCad symbol from it (one unit, or one unit per I/O bank plus a power unit with split_by_bank; power pins on top, ground below, inputs left, outputs right, pins of one power net stacked), as the Symbol Editor's File > Import > Symbol from Pinout CSV does; with library it is written into that project symbol library (made, with its sym-lib-table row, when missing; a symbol of the same name is replaced), else its text is returned. To put the table's pad-to-die delays and lengths on a footprint's pads, use apply_changes op pad_delays.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "symbol"
+          ],
+          "description": "read (default) or symbol."
+        },
+        "csv": {
+          "type": "string",
+          "description": "The table's text, header row first."
+        },
+        "name": {
+          "type": "string",
+          "description": "symbol: the symbol's name (default Device)."
+        },
+        "library": {
+          "type": "string",
+          "description": "symbol: the project symbol library nickname to write it into."
+        },
+        "split_by_bank": {
+          "type": "boolean",
+          "description": "symbol: a unit per I/O bank, power in its own unit."
+        },
+        "only_used": {
+          "type": "boolean",
+          "description": "symbol: leave off I/O pins with no signal."
+        },
+        "signal_names": {
+          "type": "boolean",
+          "description": "symbol: name pins by their signal."
+        },
+        "reference": {
+          "type": "string",
+          "description": "symbol: the reference prefix (default U)."
+        },
+        "footprint": {
+          "type": "string",
+          "description": "symbol: the Footprint field, Library:Name."
+        },
+        "datasheet": {
+          "type": "string",
+          "description": "symbol: the Datasheet field."
+        }
+      },
+      "required": [
+        "project",
+        "csv"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "footprint_libraries",
     "title": "Footprint libraries (packed)",
     "write": true,

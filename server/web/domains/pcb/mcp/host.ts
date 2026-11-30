@@ -66,6 +66,7 @@ import { lookupLibraryItems } from "../library/lib-lookup";
 import { parityOf } from "../dialogs/schematic-setup-logic";
 import { addLibrary, blockLibs, blockRevisionContent } from "../ai/blocks";
 import { formatLibTable, parseLibTable } from "../symedit/model";
+import * as PP from "../canvas/pin-planning";
 import { packLibrary, unpackLibrary } from "../tools/pcb-tools/packed-library";
 import { parseRequirementsCsv, symbolBlock } from "../editor/pcbdialogs/lifecycle-csv";
 import { DbError, blockFolder, parseDbLibId, validateProperties, type DbStore } from "../library/design-blocks";
@@ -769,7 +770,7 @@ const HARNESS_CALLS: Record<string, string> = {
   run_checks: "run_checks", get_board_info: "get_board_info", get_items: "get_items", find_datasheets: "find_datasheets", find_parts: "find_parts",
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
   check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
-  releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries",
+  releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries", pin_planning: "pin_planning",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -1710,6 +1711,54 @@ async function footprintLibrariesTool(req: Request): Promise<Reply> {
     note: existing.length ? "Footprints that already exist were left as they are: delete or rename them first, or import the file in the Footprint Editor (File > Import > Packed Library), which replaces them." : undefined } };
 }
 
+/**
+ * pin_planning: a device's pinout table (canvas/pin-planning.ts, the Symbol Editor's File > Import > Symbol from Pinout
+ * CSV and the board's File > Import > Pad-to-Die Delays).  read lists the pins and pad delays the table holds; symbol
+ * builds the symbol and, given a library, writes it into the project's <library>.kicad_sym (made, with its
+ * sym-lib-table row, when missing).  The delays go onto a footprint's pads with apply_changes op pad_delays.
+ */
+async function pinPlanningTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "read");
+  if (typeof a.csv !== "string" || !a.csv.trim()) throw new ToolError("csv is the pinout table's text (CSV, TSV or semicolon separated, with a header row).");
+  const table = PP.readTable(a.csv); if (!table) throw new ToolError("The table has no pin column: the header needs Pin, Ball, Pin Number or Position.");
+  const pins = PP.pinoutPins(table);
+  if (action === "read") {
+    const banks: Record<string, number> = {}; for (const x of pins) if (x.bank) banks[x.bank] = (banks[x.bank] || 0) + 1;
+    const delays = PP.padDelays(table);
+    return { result: { columns: table.header, pins: pins.length, banks: Object.keys(banks).length ? banks : undefined, with_signal: pins.filter((x) => x.signal).length, sample: pins.slice(0, 20), pad_delays: delays.length, delays_sample: delays.slice(0, 10) } };
+  }
+  if (action !== "symbol") throw new ToolError("action is read or symbol.");
+  if (!pins.length) throw new ToolError("The table lists no pins.");
+  const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().replace(/[^\w.+-]+/g, "_") : "Device";
+  const built = PP.symbolFromPinout(pins, { name, splitByBank: a.split_by_bank === true, onlyUsed: a.only_used === true, signalNames: a.signal_names === true, reference: typeof a.reference === "string" ? a.reference : "U", footprint: typeof a.footprint === "string" ? a.footprint : undefined, datasheet: typeof a.datasheet === "string" ? a.datasheet : undefined });
+  const out: Record<string, unknown> = { name, units: built.units, pins: built.pins, omitted: built.omitted || undefined };
+  const lib = typeof a.library === "string" ? a.library.trim() : "";
+  if (!lib) return { result: { ...out, symbol: built.text, note: "Pass library to write it into one of the project's symbol libraries." } };
+  needWrite(req, p);
+  const read = async (d: DocEntry) => { const r = await W.fetch(`/api/docs/${d.docId}/content?v=${Date.now()}`); if (!r.ok) throw new ToolError(`${d.path} could not be read (${r.status}).`); return r.text(); };
+  const tableDoc = p.docs.find((d) => d.path === "sym-lib-table"); const rows = tableDoc ? parseLibTable(await read(tableDoc)) : [];
+  const row = rows.find((r) => r.nickname === lib); const path = row && row.uri.startsWith("${KIPRJMOD}/") ? row.uri.slice(12) : `${lib}.kicad_sym`;
+  if (row && !row.uri.startsWith("${KIPRJMOD}/")) throw new ToolError(`${lib} is not one of the project's own libraries.`);
+  const have = p.docs.find((d) => d.path === path);
+  if (have) {
+    let text = await read(have); const old = symbolBlock(text, name);
+    text = old ? text.replace(old, built.text) : text.replace(/\)\s*$/, `  ${built.text}\n)\n`);
+    if (!(await writeTextDocument(conn, have.docId, text, "Symbol from Pinout"))) throw new ToolError(`${path} could not be written.`);
+    out.replaced = old ? true : undefined;
+  } else {
+    const made = await post(`/api/projects/${p.projectId}/docs`, { path }); if (!made || !made.docId) throw new ToolError(`${path} could not be made.`);
+    const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: `(kicad_symbol_lib\n  (version 20241209)\n  (generator "junction")\n  ${built.text}\n)\n` });
+    if (!r.ok) throw new ToolError(`${path} could not be written (${r.status}).`);
+    p.docs.push({ docId: made.docId, path: made.path || path, docType: made.docType || "symbol_lib" } as DocEntry);
+  }
+  if (!row) {
+    const text = formatLibTable(rows.concat([{ nickname: lib, uri: "${KIPRJMOD}/" + path, type: "KiCad", options: "", descr: "", enabled: true, visible: true }]), "sym_lib_table");
+    if (tableDoc) await writeTextDocument(conn, tableDoc.docId, text, "Symbol library table");
+    else { const made = await post(`/api/projects/${p.projectId}/docs`, { path: "sym-lib-table" }).catch(() => null); if (made && made.docId) { const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text }); if (r.ok) p.docs.push({ docId: made.docId, path: made.path || "sym-lib-table", docType: made.docType || "lib_table" } as DocEntry); } }
+  }
+  return { result: { ...out, id: `${lib}:${name}`, document: path } };
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2278,6 +2327,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
   footprint_libraries: footprintLibrariesTool,
+  pin_planning: pinPlanningTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

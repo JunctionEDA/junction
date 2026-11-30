@@ -4,6 +4,7 @@
 // shape properties and the import / export commands.
 import { bitmapButton, setExpander, treeExpander } from "../../../shared/components/kicon-dom";
 import * as M from "./model";
+import * as PP from "../canvas/pin-planning";
 import { KD, h, checkbox, select, textInput, form, promptText, confirmBox, download, popupMenu, type GridColumn, type GridApi, type NotebookApi } from "../dialogs/dom";
 import { messageBox, fieldsGrid, openFieldDialog, openTextDialog, swatch } from "../dialogs/sch-items";
 import * as L from "../dialogs/sch-items-logic";
@@ -1304,4 +1305,75 @@ export async function addToSchematic(se: SymbolEditor): Promise<void> {
 export function hotkeys(): void {
   const rows = hotkeyRows("sch").filter((r) => r.key);
   KD().open({ title: "Hotkey List", width: 560, okLabel: "Close", build(body) { const tb = h("table", { class: "kd-grid" }); for (const r of rows) tb.append(h("tr", null, h("td", null, r.label), h("td", null, keyName(r.key)))); body.append(h("div", { style: "max-height:60vh;overflow:auto" }, tb)); } });
+}
+
+// ---------------------------------------------------------------- File > Import > Symbol from Pinout CSV... (ours)
+/**
+ * A symbol from a device's pinout table (canvas/pin-planning.ts): an FPGA package file, an STM32CubeMX pinout export or
+ * any table with a pin number column.  Options: one unit or a unit per bank plus power, only the pins in use, pins
+ * named by their signal.  The new symbol goes into the library and opens.
+ */
+export async function importPinout(se: SymbolEditor, lib: Lib): Promise<void> {
+  if (!lib.doc || !lib.doc.canEdit) return;
+  const f = await pickFile(".csv,.tsv,.txt"); if (!f) return;
+  const table = PP.readTable(await f.text());
+  if (!table) { await messageBox(`'${f.name}' has no pin column: the table needs a header with Pin, Ball, Pin Number or Position.`); return; }
+  const pins = PP.pinoutPins(table); if (!pins.length) { await messageBox(`'${f.name}' lists no pins.`); return; }
+  const banks = new Set(pins.filter((p) => p.bank && p.type !== "power_in" && p.type !== "no_connect").map((p) => p.bank));
+  const hasSignals = pins.some((p) => p.signal);
+  const o: PP.SymbolOptions = { name: f.name.replace(/\.(csv|tsv|txt)$/i, "").replace(/[^\w.+-]+/g, "_") || "Device", splitByBank: banks.size > 1, onlyUsed: false, signalNames: hasSignals, reference: "U" };
+  const dest = lib.doc.lib;
+  await new Promise<void>((resolve) => {
+    const cv = h("canvas", { id: "pinout-preview", style: "width:100%;height:300px;display:block;border:1px solid var(--line);border-radius:3px" }) as HTMLCanvasElement;
+    const status = h("div", { id: "pinout-status", style: "margin-top:6px;color:var(--ink-2)" });
+    const unitSel = select([], "", undefined, { id: "pinout-unit", style: "min-width:120px" });
+    let built = PP.symbolFromPinout(pins, o);
+    const rebuild = () => {
+      built = PP.symbolFromPinout(pins, o);
+      const prev = unitSel.value || "1"; unitSel.innerHTML = "";
+      const names = Array.from(built.text.matchAll(/\(symbol "[^"]*_(\d+)_1"(?: \(unit_name "([^"]*)"\))?/g)).map((m) => [m[1], m[2] || `Unit ${m[1]}`]);
+      for (const [v, n] of names) unitSel.append(h("option", { value: v }, n));
+      unitSel.value = names.some(([v]) => v === prev) ? prev : "1"; unitSel.disabled = names.length < 2;
+      status.textContent = `${built.pins} pin${built.pins === 1 ? "" : "s"} in ${built.units} unit${built.units === 1 ? "" : "s"}` + (built.omitted ? `, ${built.omitted} unused I/O left off` : "") + (dest.symbols.has(o.name) ? `. '${o.name}' is in the library already and will be replaced.` : ".");
+      preview();
+    };
+    const preview = () => {
+      const dpr = window.devicePixelRatio || 1; const W = cv.clientWidth || 420, H = cv.clientHeight || 300; cv.width = W * dpr; cv.height = H * dpr;
+      const ctx = cv.getContext("2d"); if (!ctx) return; ctx.fillStyle = K().SCH.bg; ctx.fillRect(0, 0, cv.width, cv.height);
+      let node: M.Node; try { node = M.parseLibrary(`(kicad_symbol_lib (version 20241209) (generator "junction")\n${built.text}\n)`).symbols.get(o.name) as M.Node; } catch (e) { return; }
+      if (!node) return;
+      const doc = K().parseLibSymbol(node as unknown as SNode, { unit: Number(unitSel.value) || 1, showHiddenPins: false, showHiddenFields: false, showElectricalTypes: false });
+      const bb = doc.bbox; if (!bb) return;
+      const sc = Math.min(W / ((bb[2] - bb[0]) * 1.1 || 1), H / ((bb[3] - bb[1]) * 1.1 || 1), 60);
+      K().render(doc, ctx, { ppm: 1, zoom: sc, panX: W / 2 - (bb[0] + bb[2]) / 2 * sc, panY: H / 2 - (bb[1] + bb[3]) / 2 * sc, x0: 0, y0: 0, dpr }, { frame: false } as KRenderOpts);
+    };
+    unitSel.addEventListener("change", preview);
+    let done = false; const fin = () => { if (!done) { done = true; resolve(); } };
+    KD().open({
+      title: `Symbol from Pinout ${f.name}`, geomKey: "Symbol from Pinout", width: 780, cls: "kd-wide", okLabel: "Create Symbol",
+      build(body) {
+        const name = textInput(o.name, (v) => { o.name = v.trim(); rebuild(); }, { id: "pinout-name", style: "width:100%" });
+        const ref = textInput(o.reference || "U", (v) => { o.reference = v.trim() || "U"; }, { id: "pinout-ref", style: "width:80px" });
+        const left = h("div", { style: "flex:2;display:flex;flex-direction:column;gap:8px;min-width:0" },
+          h("label", null, "Symbol name", name), h("label", null, "Reference ", ref),
+          checkbox("A unit per I/O bank, power in its own unit", !!o.splitByBank, (v) => { o.splitByBank = v; rebuild(); }, { id: "pinout-banks", disabled: banks.size < 2, title: banks.size < 2 ? "The table has no bank column, or one bank" : "" }),
+          checkbox("Only pins in use (unused I/O left off)", !!o.onlyUsed, (v) => { o.onlyUsed = v; rebuild(); }, { id: "pinout-used", disabled: !hasSignals, title: hasSignals ? "" : "The table has no signal or label column" }),
+          checkbox("Name pins by their signal", !!o.signalNames, (v) => { o.signalNames = v; rebuild(); }, { id: "pinout-signals", disabled: !hasSignals }),
+          h("div", { style: "color:var(--ink-3);font-size:12px" }, `${pins.length} pins read from ${table.rows.length} rows${banks.size ? `, ${banks.size} I/O bank${banks.size === 1 ? "" : "s"}` : ""}${hasSignals ? ", with signals" : ""}.`));
+        const right = h("div", { style: "flex:3;display:flex;flex-direction:column;gap:5px;min-width:0" }, h("div", { style: "display:flex;align-items:center;gap:5px" }, h("span", null, "Unit:"), unitSel), cv);
+        body.append(h("div", { style: "display:flex;gap:12px" }, left, right), status);
+        requestAnimationFrame(rebuild);
+      },
+      ok() {
+        if (!o.name) { void messageBox("Give the symbol a name."); return false; }
+        void (async () => {
+          const node = M.parseLibrary(`(kicad_symbol_lib (version 20241209) (generator "junction")\n${built.text}\n)`).symbols.get(o.name);
+          if (node && lib.doc) { await lib.doc.commit([[o.name, M.text(node)]]).catch(() => 0); lib.rows = null; await se.loadSymbol(lib.nick, o.name); }
+          fin();
+        })();
+        return true;
+      },
+      cancel() { fin(); },
+    });
+  });
 }

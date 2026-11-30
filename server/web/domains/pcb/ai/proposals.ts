@@ -9,6 +9,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as VM from "../canvas/variant-model";
+import * as PP from "../canvas/pin-planning";
 import { moveDrawOrder, pruneRanks, ranksFromProject, type DrawOrderMove } from "../canvas/draw-order";
 import { globalizeLabels } from "./labels";
 import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
@@ -1093,6 +1094,22 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const t = FP.freePadText(doc, o); if (t.error) throw new ToolError(t.error);
           changes.push(added(doc, K().parse(t.text)));
           lines.push({ kind: "add", text: `Free pad ${t.ref} at (${x}, ${y})${o.drill ? ` drilled ${o.drill} mm` : ` on ${o.layer}`}${o.net ? ` on net ${o.net}` : ""}`, ids: [] });
+          break;
+        }
+        case "pad_delays": {
+          // ours: File > Import > Pad-to-Die Delays (canvas/pin-planning.ts): a package delay / length table, or the values
+          // given, onto one footprint's pads as (die_delay ps) / (die_length mm)
+          pcbOnly(e.op); const it = one(target(doc, e), e); if (!it || it.kind !== "footprint") throw new ToolError("ref names a footprint");
+          let rows: PP.PadDelay[] = [];
+          if (typeof e.csv === "string" && e.csv.trim()) { const t = PP.readTable(e.csv); if (!t) throw new ToolError("csv has no pin or ball column"); rows = PP.padDelays(t); }
+          else if (Array.isArray(e.delays)) rows = e.delays.map((d: any) => ({ number: String(d && d.pad !== undefined ? d.pad : ""), delayPs: d && d.delay_ps !== undefined ? num(d.delay_ps, "delay_ps") : undefined, lengthMm: d && d.length_mm !== undefined ? num(d.length_mm, "length_mm") : undefined })).filter((d: PP.PadDelay) => d.number);
+          else throw new ToolError("give csv (a delay / length table) or delays [{pad, delay_ps?, length_mm?}]");
+          if (!rows.length) throw new ToolError("the table gives no pad delays or lengths");
+          touch(it, e.op);
+          const node = k.cloneNode(it.node); const r = PP.applyPadDelays(node, rows, { clear: e.clear === true });
+          if (!r.pads && !e.clear) throw new ToolError(`none of the pads listed are on ${it.ref || "the footprint"}`);
+          changes.push(modified(doc, it, node));
+          lines.push({ kind: "modify", text: `${it.ref || "Footprint"}: pad-to-die values on ${r.pads} pad${r.pads === 1 ? "" : "s"}${r.missing.length ? ` (${r.missing.length} listed pads not on it)` : ""}`, ids: [it.id] });
           break;
         }
         case "keepout": {

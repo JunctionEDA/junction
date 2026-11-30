@@ -46,6 +46,7 @@ import { openDatabaseLibraries, openProjectSecrets, openWebhooks } from "./dblib
 import { openReliability } from "./reliability";
 import { openReleases, openRequirements } from "./lifecycle";
 import { openBgaFanout } from "./bga-fanout";
+import { importPadDelays } from "./pad-delays";
 import { installBoardInsightHud, toggleBoardInsightHud } from "../hud";
 import { installTimingVision, toggleShapeVoiding, toggleTimingVision } from "../timing-vision";
 import { openQueryEdit } from "./query-edit";
@@ -153,6 +154,7 @@ export function installPcbDialogs(): void {
   installTimingVision();
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
   action("fanoutBga", "Fanout BGA...", "", openBgaFanout);
+  action("importPadDelays", "Pad-to-Die Delays...", "", (ctx) => { void importPadDelays(ctx); });   // a package delay table onto a footprint's pads (pad-delays.ts)
   action("printedElectronics", "Printed Electronics...", "", openPrinted);   // crossings of inks on different layers need dielectric (printed.ts)   // dogbone fanout of a grid-array footprint (bga-fanout.ts)
   action("arInspect", "AR Inspect", "", (ctx) => { void toggleArInspect(ctx); });   // the board over the live camera (ar-inspect.ts)
   action("databaseLibraries", "Database Libraries...", "", openDatabaseLibraries);   // .kicad_dbl parts served by the server (dblib.ts)
