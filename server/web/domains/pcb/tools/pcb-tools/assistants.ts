@@ -1,4 +1,5 @@
 // pcb-tools/assistants.ts — the drawing assistants (dimension labels, status popups), text placement and cancelling what is in flight.
+import { engineTuneCancel } from "./engine-tune";
 import type { DrawState, PcbCtx, Pt } from "./types";
 
 /** An editor dialog for a new item: it edits the node and hands it back, or null on Cancel. */
@@ -139,6 +140,6 @@ export function placeBarcodeAt(ctx: PcbCtx, at: Pt) {
     const c = addedChange(ctx.doc, n); ctx.commit([c], "Draw Barcode"); applySelection(ctx, [c.id]); ctx.requestRender();
   });
 }
-export function cancelOps() { engineLetGo(lastCtx && lastCtx.doc ? lastCtx : null); if (S.drag && lastCtx && lastCtx.doc) { const D = S.drag; S.drag = null; routeUnhighlight(lastCtx, D.subs[0]); } if (S.route) { K.pcbSizes.state.endRoute(); const rt = S.route; S.route = null; restoreActiveLayer(lastCtx && lastCtx.doc ? lastCtx : null, rt); if (lastCtx && lastCtx.doc) routeUnhighlight(lastCtx, rt); } S.violations = null; S.routeQueue = null; S.draw = null; S.subGrid = null; drawOriginSync(lastCtx); S.drag = null; S.image = null; S.pending = null; if (S.move && lastCtx) finishSelectMove(lastCtx, false); S.move = null; if (S.pedit && lastCtx) editHandleUp(lastCtx, false); closeTextPrompt(); if (S.tune) S.tune.pattern = null; }
+export function cancelOps() { engineLetGo(lastCtx && lastCtx.doc ? lastCtx : null); if (S.drag && lastCtx && lastCtx.doc) { const D = S.drag; S.drag = null; routeUnhighlight(lastCtx, D.subs[0]); } if (S.route) { K.pcbSizes.state.endRoute(); const rt = S.route; S.route = null; restoreActiveLayer(lastCtx && lastCtx.doc ? lastCtx : null, rt); if (lastCtx && lastCtx.doc) routeUnhighlight(lastCtx, rt); } S.violations = null; S.routeQueue = null; S.draw = null; S.subGrid = null; drawOriginSync(lastCtx); S.drag = null; S.image = null; S.pending = null; if (S.move && lastCtx) finishSelectMove(lastCtx, false); S.move = null; if (S.pedit && lastCtx) editHandleUp(lastCtx, false); closeTextPrompt(); if (S.tune) S.tune.pattern = null; engineTuneCancel(lastCtx && lastCtx.doc ? lastCtx : null); }
 /** pcb.setNewItemDialogs: the editor's dialogs for a new item. */
 export function setNewItemDialogsImpl(d: Record<string, NewItemDialog | undefined>) { newItemDialogs = d; }

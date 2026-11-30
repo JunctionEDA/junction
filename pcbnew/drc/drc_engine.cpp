@@ -31,6 +31,7 @@
 #include <project/net_settings.h>
 #include <component_classes/component_class_manager.h>
 #include <drc/drc_engine.h>
+#include <keepout_shapes.h>
 #include <drc/drc_rtree.h>
 #include <drc/drc_rule_parser.h>
 #include <drc/drc_rule.h>
@@ -675,6 +676,13 @@ void DRC_ENGINE::loadImplicitRules()
             if( isKeepoutZone( zone, true ) )
                 addKeepoutZoneRule( zone, footprint );
         }
+    }
+
+    // Shapes on a keep-out layer (Junction) are rule areas that allow no copper
+    for( ZONE* zone : KEEPOUT_SHAPES::Zones( m_board ) )
+    {
+        if( isKeepoutZone( zone, true ) )
+            addKeepoutZoneRule( zone, zone->GetParentFootprint() );
     }
 }
 

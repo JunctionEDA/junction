@@ -24,7 +24,6 @@ import type { Units } from "../../../shared/store";
 import { getThemeMode, setThemeMode, type ThemeMode } from "../../../shared/theme";
 import { getInactiveMode, layerDisplayName, setInactiveMode } from "../editor/panels/appearance";
 import { wakatimePage, type WakaPage } from "./wakatime";
-import { engineEnabled, setEngineEnabled } from "../engine/bridge";
 import { cleanFieldTemplates, fieldTemplatesPage, symColorsPage, symDisplayPage, symEditingPage } from "./preferences-sym";
 import { assignScrollMod, type ScrollMod } from "../editor/wheel-model";
 import { bitmapButton, kicadIcon } from "../../../shared/components/kicon-dom";
@@ -171,7 +170,6 @@ export function openPreferences(page?: string, staged?: Staged): void {
   // the inactive layer mode is the open board's project setting (.kicad_prl "board.high_contrast_mode"), not a user preference
   let contrast = staged ? staged.contrast : getInactiveMode();
   let waka: WakaPage | null = null;
-  const engineWas = engineEnabled(); let engineOn = engineWas;
   // MAGNETIC_SETTINGS::allLayers: the board tools' own setting (the toolbar toggles it too), staged here until OK
   if (!staged) { p.pcbSnapping.allLayers = snapAllLayersPref(false); p.fpSnapping.allLayers = snapAllLayersPref(true); }
   // PANEL_PCBNEW_ACTION_PLUGINS: the plugin actions in the person's order, saved to their account on OK
@@ -636,13 +634,6 @@ export function openPreferences(page?: string, staged?: Staged): void {
           } },
           { label: "Colors", build(pg) { boardColorsPage(pg, false); } },
           { label: "Action Plugins", build(pg) { actionPluginsPage(pg, plugRows, plug); } },
-          // not a KiCad panel: Junction's switch for running KiCad's own engine in the browser (engine/bridge.ts)
-          { label: "KiCad Engine", build(pg) {
-            const box = KD().staticBox(pg, "KiCad Engine (preview)");
-            box.append(
-              checkbox("Run the design rules check, zone fills and the router on KiCad's engine in this browser", engineOn, (on) => { engineOn = on; }, { id: "kd-pref-engine", title: "The desktop app's own C++ engine, compiled to WebAssembly. It checks and fills the board as it is on your screen, without the server." }),
-              h("div", { style: "color:var(--ink-2);margin:8px 0 0 22px;max-width:560px;line-height:1.45" }, "The engine is downloaded once (about 6 MB) the first time a board needs it. When it is off, or cannot start, checks run as before. The setting is kept in this browser and takes effect the next time a board is opened."));
-          } },
         ] },
         { label: "3D Viewer", pages: [
           { label: "General", build(pg) {
@@ -684,7 +675,6 @@ export function openPreferences(page?: string, staged?: Staged): void {
         try { localStorage.setItem(V3D_KEY, JSON.stringify(all)); } catch { /* no storage */ }
         window.dispatchEvent(new CustomEvent("kui-v3d-render"));
       }
-      if (engineOn !== engineWas) { setEngineEnabled(engineOn); toast(engineOn ? "KiCad's engine will be used the next time a board is opened" : "KiCad's engine is switched off"); }
       if (waka) waka.apply().catch((e) => toast(`WakaTime settings were not saved: ${e instanceof Error ? e.message : String(e)}`)); } });
 }
 

@@ -1,4 +1,5 @@
 // pcb-tools/actions.ts — pcbnew's non-tool commands (pcb.actions): the action table, its dialogs and runAction.
+import { engineTuneSettings } from "./engine-tune";
 import type { BoardDoc, FormField, NetRef, PcbChange, PcbCtx, Pt, SelectMove } from "./types";
 import type { RouterSettings } from "./router-settings";
 import type { MeanderSettings } from "./meander";
@@ -1017,6 +1018,7 @@ export function openTuneSettings(ctx: PcbCtx) {
     if (ruleDriven && !next.overrideCustomRules) { next.target = prior.target; next.targetDelay = prior.targetDelay; next.skew = prior.skew; next.skewDelay = prior.skewDelay; }   // StoreDefaults without the targets
     Object.assign(tool, next);
     const P = S.tune.pattern; if (P) { applyToolSettings(P, tool); tuneUpdate(lastCtx || ctx); }   // applyCommonSettings, updateTuningPattern
+    engineTuneSettings(lastCtx || ctx);   // the engine's pending pattern, when the tuner runs there
     (lastCtx || ctx).requestRender();
   });
   return true;

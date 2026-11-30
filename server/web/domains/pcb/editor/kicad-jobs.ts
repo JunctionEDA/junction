@@ -53,7 +53,7 @@ async function engineKicadJob(body: Record<string, unknown>): Promise<{ report?:
   return { blob: new Blob([(await zip(r.files.map((f) => ({ name: f.name, data: f.data })))) as BlobPart], { type: "application/zip" }), name: /\.zip$/.test(name) ? name : name + ".zip" };
 }
 
-/** One KiCad job: on the engine in this browser when the KiCad Engine is switched on, else kicad-cli on the server. */
+/** One KiCad job: on the engine in this browser when it can run, else kicad-cli on the server. */
 export async function kicadJob(docId: string, body: Record<string, unknown>): Promise<{ report?: CompatReport; blob?: Blob; name?: string; error?: string }> {
   return (await engineKicadJob(body)) || serverKicadJob(docId, body);
 }

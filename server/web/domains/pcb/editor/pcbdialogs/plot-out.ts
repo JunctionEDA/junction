@@ -12,8 +12,7 @@ import { adoptProjectFile, canWriteProject, loadProjectFile, saveProjectFile } f
 export interface OutputFile { name: string; path: string; data: string | Uint8Array }
 
 /**
- * The output of one of KiCad's own jobs when the KiCad Engine is switched on (Preferences > PCB Editor > KiCad
- * Engine): the board job `job` (pcbnew/wasm_engine/engine_jobs.cpp) with the settings a jobset stores, on the board
+ * The output of one of KiCad's own jobs when the KiCad engine runs in this browser: the board job `job` (pcbnew/wasm_engine/engine_jobs.cpp) with the settings a jobset stores, on the board
  * as it is now.  The job's messages go to `say` and its files to the browser, one file as itself and several as
  * `zipName`.  Null when the engine is off or cannot run, and the caller writes the files the way it did before.
  */

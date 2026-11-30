@@ -1,6 +1,6 @@
 // pcb-tools/engine-route.ts — the interactive router and the track dragger on KiCad's own engine.
 //
-// With the KiCad engine switched on (Preferences > PCB Editor > KiCad Engine) the Route tools and the inline
+// With the KiCad engine running (on by default; engine/bridge.ts) the Route tools and the inline
 // drag do not run the TypeScript router: every event of ROUTER_TOOL's loop goes to the engine as one command
 // (pcbnew/router/pns_headless_session.cpp: KiCad's PNS router on the engine's board, the same code the desktop
 // runs) and the answer says what to show: the head, the lines the shove pushed, the collisions, the items to
@@ -28,14 +28,16 @@ export interface EnginePreviewItem {
 }
 /** PNS_HEADLESS_SESSION::status. */
 export interface EngineAnswer {
-  ok: boolean; state: "idle" | "route" | "drag"; activeLayer: string; error?: string; finished?: boolean; changes?: KChange[];
+  ok: boolean; state: "idle" | "route" | "drag" | "tune"; activeLayer: string; error?: string; finished?: boolean; changes?: KChange[];
   cursor?: [number, number]; startItem?: string; endItem?: string; layer?: string; placingVia?: boolean; nets?: string[];
   sizes?: { width: number; widthSource: string; clearance: number; clearanceSource: string; viaDiameter: number; viaDrill: number; dpWidth: number; dpGap: number; dpWidthSource: string; dpGapSource: string };
   start?: [number, number]; end?: [number, number]; placed?: boolean; violatesDrc?: boolean;
   preview?: { items: EnginePreviewItem[]; hidden: string[] };
 }
 type Cmd = Record<string, unknown> & { op: string };
-interface EngineApi { usable?(): boolean; route?(cmd: Cmd): Promise<EngineAnswer | null> }
+/** The engine's ratsnest (jx_ratsnest): per edge [net code, x1, y1, x2, y2, visible] in nm, and each end's item. */
+export interface EngineRatsnestAnswer { names: Record<string, string>; edges: number[]; ends?: [string, string, string[]][]; unconnected: number }
+interface EngineApi { usable?(): boolean; route?(cmd: Cmd): Promise<EngineAnswer | null>; ratsnest?(): Promise<EngineRatsnestAnswer | null> }
 
 const NM = 1e6;
 const nm = (v: number) => Math.round(v * NM);
@@ -48,13 +50,15 @@ const engine = (): EngineApi | null => apiOverride || api();
 
 /** Whether the Route tools and the inline drag run on KiCad's engine. */
 export function engineRouting(): boolean { const a = engine(); return !!(a && a.route && a.usable && a.usable()); }
+/** The engine's ratsnest of the board as it is now (after the changes still on their way), or null. */
+export async function engineRatsnestNow(): Promise<EngineRatsnestAnswer | null> { const a = engine(); return a && a.ratsnest ? a.ratsnest() : null; }
 /** S.route is the engine's stand-in. */
 export const engineRoute = (rt: Route | null | undefined): boolean => !!(rt && (rt as { engine?: boolean }).engine);
 /** S.drag is the engine's stand-in. */
 export const engineDrag = (d: TrackDrag | null | undefined): boolean => !!(d && d.engine);
 
 const X = {
-  queue: [] as { cmd: Cmd; ctx: PcbCtx; done(a: EngineAnswer | null): void }[],
+  queue: [] as { cmd: Cmd; ctx: PcbCtx; done(a: EngineAnswer | null): void; raw?: boolean }[],
   running: false,
   /** a start or a drag was sent and is not answered yet: further clicks wait for it */
   starting: false,
@@ -118,13 +122,15 @@ function pointer(p?: Pt | null): Record<string, unknown> {
  * Queue one command.  A "move" that is still waiting is replaced by a newer one (the mouse only matters where it
  * is now).  The answer has been applied to the tools' state when the promise resolves.
  */
-export function engineSend(ctx: PcbCtx, cmd: Cmd, at?: Pt | null): Promise<EngineAnswer | null> {
+export function engineSend(ctx: PcbCtx, cmd: Cmd, at?: Pt | null, o?: { raw?: boolean } | null): Promise<EngineAnswer | null> {
   const full: Cmd = Object.assign({}, pointer(at), cmd, { settings: settingsOf(), editor: editorOf(ctx) });
-  X.ctx = ctx;
+  X.ctx = ctx; const raw = !!(o && o.raw);
   return new Promise((done) => {
     const tail = X.queue[X.queue.length - 1];
-    if (cmd.op === "move" && tail && tail.cmd.op === "move") { tail.done(null); X.queue[X.queue.length - 1] = { cmd: full, ctx, done }; }
-    else X.queue.push({ cmd: full, ctx, done });
+    // a pointer move still waiting is replaced by the newer one (the tuner's moves and hovers too)
+    const moving = (c: Cmd) => c.op === "move" || (c.op === "tune" && (c.step === "move" || c.step === "hover"));
+    if (moving(cmd) && tail && tail.cmd.op === cmd.op && moving(tail.cmd) && tail.cmd.step === cmd.step) { tail.done(null); X.queue[X.queue.length - 1] = { cmd: full, ctx, done, raw }; }
+    else X.queue.push({ cmd: full, ctx, done, raw });
     void pump();
   });
 }
@@ -137,7 +143,7 @@ async function pump(): Promise<void> {
       if (job.cmd.op === "move" && !X.active && !X.starting) { job.done(null); continue; }
       let a: EngineAnswer | null = null;
       try { a = e && e.route ? await e.route(job.cmd) : null; } catch (err) { console.warn("engine route:", err); a = null; }
-      try { apply(job.ctx, job.cmd, a); } catch (err) { console.warn("engine route:", err); }
+      if (!job.raw) try { apply(job.ctx, job.cmd, a); } catch (err) { console.warn("engine route:", err); }
       job.done(a);
     }
   } finally { X.running = false; }
@@ -170,7 +176,8 @@ function apply(ctx: PcbCtx, cmd: Cmd, a: EngineAnswer | null) {
     drop(ctx, null); return;
   }
   if (a.changes && a.changes.length && !ctx.viewOnly) {
-    ctx.commit(a.changes, "Routing", X.amend ? { amend: true } : undefined);
+    // the engine's commit rebuilt the teardrops of what it routed and sent them along (SKIP_TEARDROPS here)
+    ctx.commit(Object.assign(a.changes, { skipTeardrops: true }), "Routing", X.amend ? { amend: true } : undefined);
     if (cmd.op === "continue") X.amend = true;   // HasPlacedAnything: what follows joins this undo step
   } else if (cmd.op === "continue" && a.state === "route" && X.amend) X.amend = true;
   if (a.error) ctx.toast(a.error);
@@ -213,6 +220,9 @@ function apply(ctx: PcbCtx, cmd: Cmd, a: EngineAnswer | null) {
   }
   ctx.requestRender();
 }
+/** route-selected.ts's next route, handed over at load (RouteSelected: the next item when one ends). */
+let routeDone: ((ctx: PcbCtx) => unknown) | null = null;
+export function setEngineRouteDone(fn: (ctx: PcbCtx) => unknown) { routeDone = fn; }
 /** The route or drag is over (finished, cancelled, refused or lost): the stand-ins go, the frame's layer comes back. */
 function drop(ctx: PcbCtx, a: EngineAnswer | null) {
   const R = sizesOf(ctx); const rt = S.route && engineRoute(S.route) ? S.route : null; const D = S.drag && engineDrag(S.drag) ? S.drag : null;
@@ -222,6 +232,7 @@ function drop(ctx: PcbCtx, a: EngineAnswer | null) {
     const back = (a && a.activeLayer) || rt.originalLayer || S.layer;   // finishInteractive: SetActiveLayer( m_originalActiveLayer )
     S.layer = back; R.setActiveLayer(back);
     unhighlight(ctx, rt.netKey); R.endRoute();
+    if (S.routeQueue && routeDone) { const next = routeDone; Promise.resolve().then(() => next(ctx)); }   // RouteSelected: the next one
   }
   if (D) { S.drag = null; unhighlight(ctx, String(D.netKey || "")); if (D.tool) ctx.setTool("select"); }
   if (was || rt || D) X.last = a && !a.ok ? a : null;
@@ -335,6 +346,10 @@ function itemColor(it: EnginePreviewItem): string {
 /** What the engine's router shows: the head saturated, the rest at 0.8, collisions green over a clearance halo. */
 export function drawEngineRoute(c: CanvasRenderingContext2D, ctx: PcbCtx, px: number) {
   const pv = X.active && X.last && X.last.preview ? X.last.preview : X.idlePreview; if (!pv) return;
+  drawEnginePreview(c, pv, px);
+}
+/** The router's preview items (ROUTER_PREVIEW_ITEM): the route, a drag, the tuner's tuned path. */
+export function drawEnginePreview(c: CanvasRenderingContext2D, pv: NonNullable<EngineAnswer["preview"]>, px: number) {
   const mode = clearanceMode(); const drag = !!(S.drag && engineDrag(S.drag));
   c.save(); c.lineCap = "round"; c.lineJoin = "round";
   for (const it of pv.items) {

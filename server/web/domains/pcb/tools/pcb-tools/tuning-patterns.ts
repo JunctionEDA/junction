@@ -28,6 +28,7 @@ import { HL, K, S, saturated } from "./state";
 import { applyRuleTarget, chainDelayIU, chainExtras, netRepTrack, placerPathDelay, chainMM, coupledPath, fmtG, inTuneOutline, lineChainIU, moveSettings, nearestOnChain, polyPtsText, tuneBegin, tuneDp, tuneFinish, tuneMode, tunePick, tunePieces, tuneTrackLine, tuneUpdate, tuningPathLength } from "./tuning-tool";
 import { clone, color, pt, r6, widthOf } from "./util";
 import { closestOnSeg } from "./point-editor";
+import { drawEngineTune, engineTuneActive, engineTuneCancel, engineTuneClick, engineTuneHiddenIds, engineTuneMove, engineTuneStatus, engineTuneStep, engineTuning } from "./engine-tune";
 import { pathHits, routeObstacles, simplifyPts } from "./walkaround";
 import { readModel } from "./constraint-manager";
 
@@ -233,9 +234,10 @@ export function regenerateTuning(ctx: PcbCtx, gens: Iterable<KItem>, label: stri
   ctx.requestRender(); return true;
 }
 /** Escape / Undo / another tool with a pattern pending: EditCancel, the board untouched. */
-export function tuneCancel(ctx: PcbCtx) { if (!S.tune.pattern) return false; S.tune.pattern = null; if (ctx) ctx.requestRender(); return true; }
+export function tuneCancel(ctx: PcbCtx) { if (engineTuneCancel(ctx)) return true; if (!S.tune.pattern) return false; S.tune.pattern = null; if (ctx) ctx.requestRender(); return true; }
 /** Increase / Decrease Spacing (1 / 2), Increase / Decrease Amplitude (3 / 4): MEANDER_PLACER_BASE::SpacingStep / AmplitudeStep. */
 export function tuneStep(ctx: PcbCtx, what: string, sign: number) {
+  if (engineTuning()) { if (!engineTuneActive()) ctx.toast(TUNE_MSG_SELECT); else engineTuneStep(ctx, what === "spacing" ? "spacing" : "amplitude", sign); return true; }
   const T = S.tune.pattern; if (!T) { ctx.toast(TUNE_MSG_SELECT); return true; }
   const st = T.st, keep = S.tuneSettings[tuneMode()];
   if (what === "spacing") { st.spacing = Math.max(st.spacing + sign * st.step, Math.round(T.width * TUNE_IU) + Math.round(T.clearance * TUNE_IU)); keep.spacing = st.spacing; }
@@ -243,11 +245,13 @@ export function tuneStep(ctx: PcbCtx, what: string, sign: number) {
   tuneUpdate(ctx); ctx.requestRender(); return true;
 }
 export function tuneMove(ctx: PcbCtx, mm: Pt) {
+  if (engineTuning() && !S.tune.pattern) { engineTuneMove(ctx, mm); return; }
   const U = S.tune;
   if (!U.pattern) { const it = tunePick(ctx, mm); U.picker = it ? it.id : null; U.cursor = mm.slice(); return; }
   U.pattern.cursor = mm.slice(); U.cursor = mm.slice(); tuneUpdate(ctx);
 }
 export function tuneClick(ctx: PcbCtx, mm: Pt) {
+  if (engineTuning() && !S.tune.pattern) { engineTuneClick(ctx, mm); return; }
   const U = S.tune; if (ctx.viewOnly) { ctx.toast("View-only access"); return; }
   if (!U.pattern) { const it = U.picker && ctx.doc.items.get(U.picker) || tunePick(ctx, mm); if (it) tuneBegin(ctx, it, mm); ctx.requestRender(); return; }
   U.pattern.cursor = mm.slice(); tuneFinish(ctx);
@@ -256,6 +260,7 @@ export function tuneClick(ctx: PcbCtx, mm: Pt) {
 /** What the tuner's status box shows. */
 export interface TuneStatus { scope: string; label: string; value: string; min: string; max: string; chain?: { value: string; min: string; max: string } | null }
 export function tuneStatus(ctx: PcbCtx): TuneStatus | null {
+  if (engineTuning() && !S.tune.pattern) return engineTuneStatus(ctx);
   const U = S.tune; const doc = ctx.doc; const units = sizeUnits();
   let net = null, len = null, delay = 0; const skew = tuneMode() === "skew";
   const st = U.pattern ? U.pattern.st : S.tuneSettings[tuneMode()]; const td = !!st.isTimeDomain;
@@ -343,7 +348,8 @@ export function drawTuneStatus(c: CanvasRenderingContext2D, at: Pt, px: number, 
 /** The tuner over the board: the picked track's run highlighted, or the pattern's line with its meanders, and the status. */
 export function drawTune(c: CanvasRenderingContext2D, ctx: PcbCtx, px: number) {
   const U = S.tune; const doc = ctx.doc;
-  if (U.pattern && U.pattern.res) {
+  if (!U.pattern && engineTuning() && drawEngineTune(c, px)) { /* the engine's tuned path */ }
+  else if (U.pattern && U.pattern.res) {
     const T = U.pattern;
     c.globalAlpha = 0.8; c.strokeStyle = saturated(color(T.layer)); c.lineWidth = T.width;
     const res = T.res as TuneResult;
@@ -364,7 +370,7 @@ export function drawTune(c: CanvasRenderingContext2D, ctx: PcbCtx, px: number) {
   c.globalAlpha = 1;
 }
 /** What the board render leaves out while the tuner shows the rebuilt line. */
-export function tuneHiddenIds() { const T = S.tune && S.tune.pattern; return T && T.res ? new Set(T.line.ids.concat(T.dp ? T.dp.line.ids : [])) : null; }
+export function tuneHiddenIds() { if (engineTuneActive()) return engineTuneHiddenIds(); const T = S.tune && S.tune.pattern; return T && T.res ? new Set(T.line.ids.concat(T.dp ? T.dp.line.ids : [])) : null; }
 /**
  * The project's custom rules (.kicad_dru text, or null): parsed once, and S.ruleConstraint resolves a constraint for
  * an item pair from them (DRC_ENGINE::EvalRules), its values in the user's units for the message panel.

@@ -1,9 +1,11 @@
 // pcbdialogs/board-commit — what BOARD_COMMIT::Push does to a board edit before it lands (board_commit.cpp): the
 // teardrops of the pads, vias and tracks the edit touched are rebuilt in the same undo step (TEARDROP_MANAGER's
-// RemoveTeardrops / UpdateTeardrops), unless the commit says SKIP_TEARDROPS (the array's skipTeardrops flag).
+// RemoveTeardrops / UpdateTeardrops), unless the commit says SKIP_TEARDROPS (the array's skipTeardrops flag).  KiCad's
+// engine does that itself (TEARDROP_MANAGER in its commit); the TypeScript pass is left for when it cannot run.
 import { E } from "../state";
 import { addCommitRewriter } from "../tools";
 import { parseProject, toPlain } from "../../canvas/project-file";
+import { engineMarkLocal, engineUsable } from "../../engine/bridge";
 
 interface TdOpts { project?: unknown; settings?: unknown }
 interface PcbToolsApi {
@@ -38,7 +40,11 @@ export function teardropRebuild(): KChange[] { const doc = boardDoc(), pt = PT()
 /** The BOARD_COMMIT::Push teardrop pass. */
 function teardropPass(changes: KChange[]): KChange[] {
   const tag = changes as TaggedChanges; if (tag.skipTeardrops) return changes;
-  const doc = boardDoc(), pt = PT(); if (!doc || !pt || E.viewOnly) return changes;
+  const doc = boardDoc(); if (!doc || E.viewOnly) return changes;
+  // KiCad's engine: the edit reaches it as the person's own, and its commit rebuilds the teardrops (engine-host.ts
+  // takes them into this edit's undo step)
+  if (engineUsable()) { engineMarkLocal(); return changes; }
+  const pt = PT(); if (!pt) return changes;
   const more = pt.teardropCommitChanges(doc, changes, teardropOpts());
   return more.length ? pt.foldChanges(changes, more) : changes;
 }

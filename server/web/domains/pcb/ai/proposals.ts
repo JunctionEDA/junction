@@ -437,6 +437,80 @@ async function planKicadRoute(doc: any, e: Edit): Promise<KicadRoutePlan | undef
   return { changes: r.changes, nets, mode, finished: !!a.finished, note: a.error, width: typeof e.width === "number" ? e.width : undefined };
 }
 
+/** KiCad's router session on the engine, for the edits below (the MCP host's or the page's, as planKicadRoute). */
+function kicadRouter(): ((commands: Record<string, unknown>[]) => Promise<{ answers: any[]; changes: any[] } | null>) | null {
+  const ed = ED(); if (!ed) return null;
+  return typeof ed.engineRoutePlan === "function" ? ed.engineRoutePlan : ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() && typeof ed.engine.routePlan === "function" ? ed.engine.routePlan : null;
+}
+/** What KiCad's engine answered for route_selected / tune / teardrops / regenerate. */
+interface KicadEnginePlan { changes: any[]; detail: Record<string, unknown>; line: string; error?: string }
+const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]);
+/**
+ * The edits that run one of KiCad's own tools on the engine (PNS_HEADLESS_SESSION, pcbnew/router):
+ *   route_selected {refs?: [...], ids?: [...]}            Route > Autoroute Selected: every unrouted end of the parts /
+ *                                                          tracks, Attempt Finish on each; what it cannot finish is listed
+ *   tune {at: [x, y], to: [x, y], mode?, target?, min?, max?, spacing?, amplitude?, corner?: round|chamfer, single_sided?}
+ *                                                          the length tuner: a pattern on the track at `at`, stretched to `to`
+ *   teardrops {how?: rebuild | remove}                     Edit > Teardrops on the whole board
+ *   regenerate {ids?: [...]}                               tuning patterns rebuilt on the copper as it is (all when no ids)
+ * Undefined when there is no engine.
+ */
+async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | undefined> {
+  const run = kicadRouter(); if (!run) return undefined;
+  const nm = (v: unknown) => Math.round(Number(v) * 1e6);
+  const fail = (error: string): KicadEnginePlan => ({ changes: [], detail: {}, line: "", error });
+  const okPt = (p: unknown) => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]));
+  if (e.op === "route_selected") {
+    const ids: string[] = [];
+    for (const r of Array.isArray(e.refs) ? e.refs : []) { const it = [...doc.items.values()].find((x: any) => x.kind === "footprint" && x.ref === r); if (!it) return fail(`route_selected: no footprint ${r}`); ids.push(it.id); }
+    for (const id of Array.isArray(e.ids) ? e.ids : []) { if (!doc.items.has(String(id))) return fail(`route_selected: no item ${id}`); ids.push(String(id)); }
+    if (!ids.length) return fail("route_selected: give refs (footprints) or ids (tracks, vias) whose unrouted connections to route");
+    const r = await run([{ op: "routeSelected", ids, mode: "auto" }]); if (!r) return undefined;
+    const a = r.answers[r.answers.length - 1] || {};
+    const failed = Array.isArray(a.failed) ? a.failed.map((f: any) => ({ at: [f.at[0] / 1e6, f.at[1] / 1e6], net: f.net, reason: f.error })) : [];
+    return { changes: r.changes, detail: { routed: a.routed || 0, failed }, line: `Autoroute ${ids.length} selected item${ids.length === 1 ? "" : "s"} with KiCad's router: ${a.routed || 0} connection${a.routed === 1 ? "" : "s"} routed${failed.length ? `, ${failed.length} left` : ""}`, error: !r.changes.length && a.error ? `KiCad's router: ${a.error}` : undefined };
+  }
+  if (e.op === "tune") {
+    if (!okPt(e.at) || !okPt(e.to)) return fail("tune: at is a point on the track to tune and to is where the pattern ends, both [x, y] in mm");
+    const mode = e.mode === "diff_pair" || e.mode === "diffpair" ? "diffpair" : e.mode === "skew" ? "skew" : "single";
+    const meander: Record<string, unknown> = {};
+    const tgt = (v: unknown) => (typeof v === "number" && v > 0 ? nm(v) : null);
+    const t = tgt(e.target), lo = tgt(e.min), hi = tgt(e.max);
+    if (t !== null || lo !== null || hi !== null) {
+      const opt = t !== null ? t : Math.round(((lo || 0) + (hi || lo || 0)) / 2);
+      const range = { min: lo !== null ? lo : opt, opt, max: hi !== null ? hi : opt };
+      if (mode === "skew") meander.targetSkew = range; else meander.targetLength = range;
+      meander.overrideCustomRules = true;
+    }
+    if (typeof e.spacing === "number") meander.spacing = nm(e.spacing);
+    if (typeof e.amplitude === "number") meander.maxAmplitude = nm(e.amplitude);
+    if (e.corner === "round" || e.corner === "chamfer") meander.cornerStyle = e.corner;
+    if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
+    const at = { x: nm(e.at[0]), y: nm(e.at[1]) }, to = { x: nm(e.to[0]), y: nm(e.to[1]) };
+    const cmds = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at }, { op: "tune", step: "start", mode, meander, ...at },
+      { op: "tune", step: "move", mode, ...to }, { op: "tune", step: "fix", mode, ...to }];
+    const r = await run(cmds); if (!r) return undefined;
+    const moved = r.answers[3] || {}, a = r.answers[r.answers.length - 1] || {};
+    if (!r.answers[1] || !r.answers[1].picked) return fail("tune: no track at that point (within 0.5 mm)");
+    if (!r.changes.length) return fail(a.error || (r.answers[2] && r.answers[2].error) || "tune: KiCad's tuner added nothing");
+    const len = typeof moved.length === "number" ? moved.length / 1e6 : null;
+    return { changes: r.changes, detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? undefined : +len.toFixed(4) },
+      line: `Tune a track with KiCad's length tuner (${mode === "diffpair" ? "differential pair" : mode})${moved.statusText ? `: ${moved.statusText}` : ""}` };
+  }
+  if (e.op === "teardrops") {
+    const how = e.how === "remove" ? "remove" : "rebuild";
+    const r = await run([{ op: "teardrops", how }]); if (!r) return undefined;
+    const added = r.changes.filter((c: any) => c.kind === "ADDED").length, gone = r.changes.filter((c: any) => c.kind === "REMOVED").length;
+    if (!r.changes.length) return fail(how === "remove" ? "teardrops: the board has no teardrops" : "teardrops: nothing to change (no pad or via has teardrops switched on, or they are all up to date)");
+    return { changes: r.changes, detail: { added, removed: gone }, line: how === "remove" ? `Remove ${gone} teardrop${gone === 1 ? "" : "s"}` : `Rebuild teardrops: ${added} added, ${gone} removed` };
+  }
+  // regenerate
+  const ids = Array.isArray(e.ids) ? e.ids.map(String) : null;
+  const r = await run([ids ? { op: "regenerate", ids } : { op: "regenerate", all: true }]); if (!r) return undefined;
+  if (!r.changes.length) return fail("regenerate: the tuning patterns already match their copper");
+  return { changes: r.changes, detail: { changed: r.changes.length }, line: `Regenerate ${ids ? ids.length : "every"} tuning pattern${ids && ids.length === 1 ? "" : "s"}` };
+}
+
 /** What an edit needs from a library or a vendor is fetched first, so that building stays one synchronous pass over the document. */
 async function fetchSources(edits: Edit[] | undefined): Promise<void> {
   const doc = ED()?.kdoc; if (!doc || !Array.isArray(edits)) return;
@@ -453,6 +527,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "migrate_wrl_models" && doc.type === "pcb") e.__wrl = await (await import("../editor/pcbdialogs/migrate-3d-models")).planWrlEdit(doc, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
       else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
+      else if (ENGINE_OPS.has(e.op) && doc.type === "pcb") e.__kengine = await planKicadEngine(doc, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
@@ -708,7 +783,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (e.engine === "kicad") {
             // KiCad's own updater on the wasm engine: what Tools > Update PCB from Schematic does on the desktop
             pcbOnly(e.op); const kp = e.__ksync as KicadSyncPlan | undefined;
-            if (!kp) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it is switched off in this editor (Preferences > PCB Editor > KiCad Engine). Leave engine out to update without it.");
+            if (!kp) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it could not start in this editor. Leave engine out to update without it.");
             if (kp.error && !kp.changes.length) throw new ToolError(kp.error + (kp.report.length ? ": " + kp.report.filter((m) => m.severity === "error").map((m) => m.text).slice(0, 6).join("; ") : ""));
             const ids: string[] = []; let addedN = 0, removedN = 0, modifiedN = 0; const addedIds: string[] = [];
             for (const c of kp.changes) {
@@ -738,7 +813,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         }
         case "route": {
           // KiCad's own interactive router (the desktop's PNS, on the wasm engine): the track it lays through the points
-          pcbOnly(e.op); const plan = e.__kroute as KicadRoutePlan | undefined; if (!plan) throw new ToolError("KiCad's router is not available here: this server was built without the engine, or it is switched off in this editor (Preferences > PCB Editor > KiCad Engine)");
+          pcbOnly(e.op); const plan = e.__kroute as KicadRoutePlan | undefined; if (!plan) throw new ToolError("KiCad's router is not available here: this server was built without the engine, or it could not start in this editor");
           if (plan.error) throw new ToolError(plan.error);
           const ids: string[] = []; let tracks = 0, vias = 0, removedN = 0;
           for (const c of plan.changes) {
@@ -751,6 +826,21 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           details.push({ route: { engine: "kicad", mode: plan.mode, tracks, vias, pushed: plan.changes.filter((c) => c.kind === "MODIFIED").length || undefined, removed: removedN || undefined, nets: plan.nets, width_mm: plan.width, finished: plan.finished,
             note: plan.finished ? "Routed with KiCad's interactive router (the desktop's own code): what dragging the Route tool through these points gives." : "The router stopped short of the last point (something is in the way in this mode); what it did lay is in the edit. Try router_mode \"shove\", another layer, or points that lead round the obstacle." } });
           lines.push({ kind: "add", text: `Route ${plan.nets.join(", ") || "a track"} with KiCad's router (${plan.mode}): ${tracks} track segment${tracks === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}`, ids });
+          break;
+        }
+        case "route_selected": case "tune": case "teardrops": case "regenerate": {
+          // one of KiCad's own tools on the engine (planKicadEngine)
+          pcbOnly(e.op); const plan = e.__kengine as KicadEnginePlan | undefined; if (!plan) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it could not start in this editor");
+          if (plan.error) throw new ToolError(plan.error);
+          const ids: string[] = [];
+          for (const c of plan.changes) {
+            const it = doc.items.get(c.id);
+            if (c.kind === "REMOVED") { if (!it) continue; touch(it, e.op); changes.push(removed(doc, it)); continue; }
+            if (it) touch(it, e.op);
+            changes.push(c); ids.push(c.id);
+          }
+          details.push({ [e.op]: Object.assign({ engine: "kicad" }, plan.detail) });
+          lines.push({ kind: e.op === "teardrops" && e.how === "remove" ? "remove" : "add", text: plan.line, ids });
           break;
         }
         case "autoroute": {

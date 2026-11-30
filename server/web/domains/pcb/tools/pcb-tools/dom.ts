@@ -1,4 +1,5 @@
 // pcb-tools/dom.ts — DOM: select-mode picking, stolen keys, the layer chip, the text prompt and the image picker.
+import { engineTuneActive } from "./engine-tune";
 import { spreadCancel, spreading } from "./spread";
 import { stackPlacing, viaStackUndo } from "./via-stack";
 import { mwCancel, mwCarrying } from "./microwave";
@@ -160,7 +161,7 @@ export function cancelInFlight(any?: boolean) {
   if (S.pick) return pickCancel();
   if (S.pedit && lastCtx) { editHandleUp(lastCtx, false); return true; }
   if (blockCancel(lastCtx)) return true;   // a block drag or a handle area pick ends; else the first Escape drops the picked handles
-  if (S.tune.pattern) return tuneCancel(lastCtx!);   // the first Escape drops the pattern, the next leaves the tool
+  if (S.tune.pattern || engineTuneActive()) return tuneCancel(lastCtx!);   // the first Escape drops the pattern, the next leaves the tool
   if (spreading() && lastCtx) return spreadCancel(lastCtx);   // SpreadTracks: IsCancelInteractive restores the selection and ends the tool
   if (mwCancel()) { if (lastCtx) lastCtx.requestRender(); return true; }   // MICROWAVE_TOOL: the carried footprint / the line's origin goes, the tool stays
   // IsCancelInteractive ends every move, one made with the button held as well as one that follows the cursor: the
@@ -182,7 +183,7 @@ export function cancelInFlight(any?: boolean) {
  */
 export function undoRedoInFlight(ctx: PcbCtx, which: string) {
   if (S.blockDrag) return true;   // UndoRedoBlock while a block drag runs
-  if (S.tune.pattern) { if (which === "undo") tuneCancel(ctx); return true; }   // Undo drops the pattern being placed
+  if (S.tune.pattern || engineTuneActive()) { if (which === "undo") tuneCancel(ctx); return true; }   // Undo drops the pattern being placed
   if (S.route) { if (which === "undo" && !ctx.viewOnly) undoRouteLeg(ctx); return true; }
   if (S.modTool === "viastack" && stackPlacing()) { if (which === "undo") viaStackUndo(ctx); return true; }   // PlaceMicroviaStack: undo takes a hop back
   if (mwCarrying()) { if (which === "undo") { mwCancel(); ctx.requestRender(); } return true; }   // doInteractiveItemPlacement: undo drops the new item

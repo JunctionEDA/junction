@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <keepout_shapes.h>
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -724,6 +725,10 @@ bool searchAreas( BOARD* aBoard, const wxString& aArg, PCBEXPR_CONTEXT* aCtx,
 
         if( item && item->Type() == PCB_ZONE_T )
             return aFunc( static_cast<ZONE*>( item ) );
+
+        // A shape on a keep-out layer stands for a rule area of the same id (Junction)
+        if( ZONE* keepout = KEEPOUT_SHAPES::Find( aBoard, target ) )
+            return aFunc( keepout );
 
         return false;
     }

@@ -53,7 +53,9 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// The text files a schematic job reads, for KiCad's engine in the browser (web/domains/pcb/engine/sch-worker.ts).
-const ENGINE_FILE_TYPES: [&str; 7] = [".kicad_sch", ".kicad_pro", ".kicad_sym", ".kicad_wks", ".kicad_dru", "sym-lib-table", "fp-lib-table"];
+/// The project's SPICE model libraries go along too: the SPICE netlist exporters read the models the symbols name.
+const ENGINE_FILE_TYPES: [&str; 15] = [".kicad_sch", ".kicad_pro", ".kicad_sym", ".kicad_wks", ".kicad_dru", "sym-lib-table", "fp-lib-table",
+    ".lib", ".sub", ".cir", ".mod", ".model", ".sp", ".spice", ".ibs"];
 
 /// `GET /api/projects/{id}/engine-files` — the project's schematic as it is now, as the files kicad-cli would be
 /// given: every sheet, the project file, the library tables, the project's symbol libraries (one the tables name

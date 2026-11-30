@@ -268,7 +268,7 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
         const nl = netlist;
         void (async (): Promise<void> => {
           const a = await engineUpdate(false, footprintsToLoad(doc, nl, options()));
-          if (!a || a.busy || a.error) { report.set([{ severity: "error", text: a && a.error ? a.error : "KiCad's engine could not update the board. Switch the KiCad Engine off in Preferences to update without it." }]); return; }
+          if (!a || a.busy || a.error) { report.set([{ severity: "error", text: a && a.error ? a.error : "KiCad's engine could not update the board. Open the board with ?engine=ts in its address to update without it." }]); return; }
           const changes = (a.changes || []) as unknown as KChange[];
           const added = changes.filter((c) => c.kind === "ADDED" && /^\s*\(footprint\b/.test(String((c as unknown as { sexpr?: string }).sexpr || ""))).map((c) => c.id);
           if (changes.length) { newFootprints.splice(0, newFootprints.length, ...added); ctx.commit(changes, "Update Netlist"); }

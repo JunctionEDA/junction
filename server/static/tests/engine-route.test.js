@@ -10,7 +10,10 @@
 //   3. V arms a via and the route carries on on the paired layer;
 //   4. Backspace takes the last fixed segment back, Escape drops the route and leaves the board alone;
 //   5. a drag moves a track and the document's copy equals the engine's;
-//   6. the engine's board equals the document after every commit (each changed item reads back the same).
+//   6. the engine's board equals the document after every commit (each changed item reads back the same);
+//   7. the ratsnest names each edge's ends (the footprint of a pad), Autoroute Selected routes a footprint's open
+//      connection on the engine in one step, the length tuner places a pattern with meanders, and the teardrop
+//      rebuild answers.
 // Skipped (exit 0) when the engine is not built: static/dist/pyodide/junction-engine.{js,wasm}, or JX_ENGINE_DIR.
 "use strict";
 const path = require("path"), assert = require("assert/strict");
@@ -58,9 +61,11 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     };
     pcb.onDocChanged(ctx);
     P.setRouterSettings(Object.assign({}, P.RS_DEFAULTS));
-    pcb.setEngineRouterApi({ usable: () => true, route: async (cmd) => eng.route(cmd) });
+    pcb.setEngineRouterApi({ usable: () => true, route: async (cmd) => eng.route(cmd), ratsnest: async () => eng.ratsnest() });
   }
   const settled = () => pcb.engineRouteSettled();
+  // Route Selected waits for the ratsnest between routes: let every promise run out
+  const idle = async () => { for (let i = 0; i < 30; i++) { await settled(); await new Promise((r) => setTimeout(r, 0)); } };
   const move = async (at) => { pcb.onPointerMove(ev(), at, ctx); await settled(); };
   const click = async (at, extra) => { pcb.onPointerMove(ev(extra), at, ctx); pcb.onPointerDown(ev(extra), at, ctx); await settled(); };
   const key = async (k, extra) => { pcb.onKey(k, ev(extra), ctx); await settled(); };
@@ -153,6 +158,70 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     const ys = segs("C").flatMap((s) => [K.kid(s.node, "start")[2], K.kid(s.node, "end")[2]]);
     assert.ok(ys.some((y) => Math.abs(y - 24) < 1e-6), "the track is at y = 24");
     inStep();
+  });
+
+  await test("the ratsnest names the items at each end of an edge", async () => {
+    const r = eng.ratsnest();
+    assert.equal(r.ends.length, (r.edges.length / 6) * 2, "two ends per edge");
+    const ids = r.ends.map((e) => e[0]);
+    assert.ok(ids.includes("00000000-0000-4000-a000-0000000000f1"), "a pad's end is its footprint");
+    assert.ok(r.ends.some((e) => /#0$/.test(e[1])), "a pad's key is <footprint>#<pad index>");
+    assert.ok(r.ends.every((e) => e[2].every((l) => /\.Cu$/.test(l))), "the ends' copper layers");
+  });
+
+  await test("Autoroute Selected routes the footprint's open connection on the engine", async () => {
+    P.setRouterSettings({ mode: 2 });
+    P.state.sel.clear(); P.state.sel.add("00000000-0000-4000-a000-0000000000f1");
+    P.runAction("routerAutorouteSelected", ctx); await idle();
+    assert.equal(P.state.route, null, "nothing left routing");
+    assert.equal(P.state.routeQueue, null, "the queue is done");
+    assert.equal(log.commits.length, 1, "one commit"); assert.equal(log.commits[0].label, "Routing");
+    assert.equal(unconnected(), 0, "the connection is made");
+    inStep();
+  });
+
+  await test("the length tuner places a pattern with meanders on the engine", async () => {
+    const st = P.state.tuneSettings.single;
+    const keep = JSON.stringify(st);
+    st.target = { min: 59 * IU, opt: 60 * IU, max: 61 * IU }; st.overrideCustomRules = true;
+    ctx.setTool("tunesingle"); P.state.modTool = "tunesingle";
+    await move([20, 20]);
+    assert.equal(P.state.tune.picker, "00000000-0000-4000-a000-00000000005c", "the track under the cursor is picked");
+    await click([20, 20]); await move([45, 20]);
+    const status = pcb.tuneStatus ? pcb.tuneStatus(ctx) : null;
+    if (status) assert.match(status.value, /^Net: /);
+    await click([45, 20]);
+    Object.assign(st, JSON.parse(keep));
+    assert.equal(log.commits.length, 1, "one commit"); assert.equal(log.commits[0].label, "Tune");
+    assert.ok(log.commits[0].changes.some((c) => c.kind === "ADDED" && /tuning_pattern|generator/.test(String(c.sexpr || c.typeName || ""))), "a tuning pattern was added");
+    assert.ok(segs("C").length > 3, "the track has meanders");
+    inStep();
+    ctx.setTool("select");
+  });
+
+  await test("the teardrop rebuild runs on the engine", async () => {
+    const a = eng.route({ op: "teardrops", how: "rebuild" });
+    assert.equal(a.ok, true); assert.ok(Array.isArray(a.changes));
+  });
+
+  await test("the moving items' ratsnest comes from the engine", async () => {
+    const call = (r) => JSON.parse(eng.M.ccall("jx_drag_ratsnest", "string", ["string"], [JSON.stringify(r)]));
+    const a = call({ ids: ["00000000-0000-4000-a000-0000000000f1"], dx: 0, dy: 5 * IU });
+    assert.equal(a.edges.length % 5, 0);
+    assert.ok(a.edges.length >= 5, "a line from the moved pad");
+    assert.equal(a.edges[2], 15 * IU, "it starts at the moved pad (y 10 + 5)");
+    call({ end: true });
+    assert.equal(unconnected(), 1, "the static ratsnest is back");
+  });
+
+  await test("shapes on a Keep-Out layer keep tracks out (DRC)", async () => {
+    const KB = BOARD.replace('(25 "Edge.Cuts" user)', '(25 "Edge.Cuts" user) (39 "User.1" user "Keep-Out")')
+      .replace(/\)\n$/, '  (gr_rect (start 45 18) (end 50 22) (stroke (width 0.1) (type default)) (fill no) (layer "User.1") (uuid "00000000-0000-4000-a000-0000000000k1"))\n)\n'.replace("k1", "d1"));
+    eng.load({ "board.kicad_pcb": KB, "board.kicad_pro": null, "board.kicad_dru": null });
+    const { report } = eng.drc();
+    const hits = (report.violations || []).filter((v) => v.type === "items_not_allowed");
+    assert.ok(hits.length >= 1, "a keep-out violation: " + JSON.stringify((report.violations || []).map((v) => v.type)));
+    assert.ok(hits.some((v) => (v.items || []).some((i) => i.uuid === "00000000-0000-4000-a000-00000000005c")), "it names the track that crosses the shape");
   });
 
   pcb.setEngineRouterApi(null);

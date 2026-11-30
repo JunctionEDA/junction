@@ -14,6 +14,7 @@ import { applySelection, selectionIds } from "./groups";
 import { netlist, ratsnest } from "./netlist";
 import { abortRoute, attemptFinish, continueFromEnd, routeClick, setLayer, setRouteQueueNext } from "./route-tool";
 import { S } from "./state";
+import { engineRatsnestNow, engineRouteOp, engineRouting, engineSend, setEngineRouteDone } from "./engine-route";
 import { pt, samePt } from "./util";
 
 export type RouteSelMode = "manual" | "otherEnd" | "auto";
@@ -33,10 +34,66 @@ export function routeSelected(ctx: PcbCtx, mode: RouteSelMode): boolean {
   applySelection(ctx, []);
   S.routeQueue = { items: ids, idx: 0, anchors: [], mode, layer: S.layer };
   if (S.modTool !== "route") ctx.setTool("route");
+  if (engineRouting()) { void engineRouteSelected(ctx); return true; }
   routeNext(ctx); return true;
 }
+
+// ---------------------------------------------------------------- on KiCad's router (the wasm engine)
+/** The ends (mm) of the engine's ratsnest edges that belong to `id` (a footprint stands for its pads), or every end. */
+async function engineAnchors(id: string | null): Promise<Pt[] | null> {
+  const r = await engineRatsnestNow(); if (!r) return null;
+  const out: Pt[] = [], ends = r.ends || [];
+  for (let i = 0, k = 0; i + 5 < r.edges.length; i += 6, k += 2) {
+    if (!r.edges[i + 5]) continue;
+    if (id === null || (ends[k] && ends[k][0] === id)) out.push([r.edges[i + 1] / 1e6, r.edges[i + 2] / 1e6]);
+    if (id === null || (ends[k + 1] && ends[k + 1][0] === id)) out.push([r.edges[i + 3] / 1e6, r.edges[i + 4] / 1e6]);
+  }
+  return out;
+}
+/**
+ * ROUTER_TOOL::RouteSelected on the engine.  Autoroute Selected runs whole (the engine starts each unrouted end,
+ * Attempt Finish, and commits what it finished as one step); the ends it could not finish wait for the user like
+ * the interactive modes, where each end starts a route on the engine's router and the next starts when it ends.
+ */
+async function engineRouteSelected(ctx: PcbCtx): Promise<void> {
+  const q = S.routeQueue; if (!q) return;
+  if (q.mode === "auto") {
+    const a = await engineSend(ctx, { op: "routeSelected", ids: q.items.slice(), mode: "auto" }) as ({ failed?: { at: [number, number] }[] } | null);
+    if (S.routeQueue !== q) return;
+    const failed = (a && a.failed) || [];
+    if (!a) { S.routeQueue = null; return; }
+    // what is left is routed by hand, one end after the other
+    q.items = []; q.idx = 0; q.mode = "manual"; q.anchors = failed.map((f) => [f.at[0] / 1e6, f.at[1] / 1e6] as Pt);
+    if (failed.length) ctx.toast(`Autoroute Selected: ${failed.length} connection${failed.length === 1 ? "" : "s"} left to route by hand`);
+  }
+  await engineRouteNext(ctx);
+}
+async function engineRouteNext(ctx: PcbCtx): Promise<void> {
+  const q = S.routeQueue; if (!q || S.route) return;
+  for (;;) {
+    if (!q.anchors.length) {
+      if (q.idx >= q.items.length) { if (S.routeQueue === q) S.routeQueue = null; return; }
+      const id = q.items[q.idx++]; if (!ctx.doc.items.has(id)) continue;
+      const got = await engineAnchors(id); if (S.routeQueue !== q) return;
+      q.anchors = got || []; continue;
+    }
+    const p = q.anchors.shift()!;
+    // still unrouted? (an earlier route may have reached it)
+    const open = await engineAnchors(null); if (S.routeQueue !== q || S.route) return;
+    if (open && !open.some((o) => samePt(o, p))) continue;
+    if (S.layer !== q.layer) setLayer(ctx, q.layer);   // back to the layer the user started on
+    const a = await engineSend(ctx, { op: "start", mode: "single" }, p);
+    if (S.routeQueue !== q) return;
+    if (!a || a.state !== "route") continue;
+    if (q.mode === "otherEnd") engineRouteOp(ctx, "continue");
+    return;
+  }
+}
+setEngineRouteDone((ctx) => engineRouteNext(ctx));
+
 /** The next route of the queue (called when one ends): false when the queue is done. */
 export function routeNext(ctx: PcbCtx): boolean {
+  if (engineRouting()) { void engineRouteNext(ctx); return !!S.routeQueue; }
   const q = S.routeQueue; if (!q || S.route) return false;
   for (;;) {
     if (!q.anchors.length) {

@@ -3076,6 +3076,55 @@ class Board(_Doc):
         self.project.note(f"board: KiCad router laid {out['tracks']} segments, {out['vias']} vias" + ("" if out["finished"] else " (stopped short)"))
         return out
 
+    def _engine_edit(self, e: dict) -> dict:
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        self._geom = None
+        return next((x[e["op"]] for x in res.get("details") or [] if e["op"] in x), {})
+
+    def autoroute_selected(self, refs: list | None = None, ids: list | None = None) -> dict:
+        """Route > Autoroute Selected on KiCad's own router (the KiCad engine): every unrouted connection of the
+        footprints \`refs\` (and tracks or vias \`ids\`) is started at its end and finished with Attempt Finish, as the desktop
+        does.  Returns {"routed", "failed": [{"at", "net", "reason"}]}; route the failed ones with push_route."""
+        e: dict = {"op": "route_selected"}
+        if refs:
+            e["refs"] = list(refs)
+        if ids:
+            e["ids"] = list(ids)
+        d = self._engine_edit(e)
+        out = {"routed": d.get("routed", 0), "failed": d.get("failed") or []}
+        self.project.note(f"board: KiCad autoroute selected routed {out['routed']}" + (f", {len(out['failed'])} left" if out["failed"] else ""))
+        return out
+
+    def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
+             spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None) -> dict:
+        """KiCad's length tuner: a tuning pattern on the track at \`at\` (x, y), along it to \`to\`, its meanders fitted to the
+        target length in mm (target, or the window min..max; for mode "skew" the skew).  mode: "single", "diff_pair" or
+        "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}."""
+        e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
+        for k, v in (("target", target), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
+            if v is not None:
+                e[k] = v
+        d = self._engine_edit(e)
+        self.project.note(f"board: KiCad tuner {d.get('status_text') or d.get('status') or 'done'}")
+        return {"status": d.get("status"), "status_text": d.get("status_text"), "length_mm": d.get("length_mm")}
+
+    def teardrops(self, how: str = "rebuild") -> dict:
+        """Edit > Teardrops on the whole board with KiCad's teardrop manager: "rebuild" makes them all again from the pads'
+        and vias' teardrop settings, "remove" takes them off.  Returns {"added", "removed"}."""
+        d = self._engine_edit({"op": "teardrops", "how": how})
+        return {"added": d.get("added", 0), "removed": d.get("removed", 0)}
+
+    def regenerate(self, ids: list | None = None) -> dict:
+        """Tuning patterns rebuilt on the copper as it is now (all, or the generator ids given), as KiCad does after an edit
+        under them.  Returns {"changed"}."""
+        e: dict = {"op": "regenerate"}
+        if ids:
+            e["ids"] = list(ids)
+        d = self._engine_edit(e)
+        return {"changed": d.get("changed", 0)}
+
     def via(self, net: str, at, size: float | None = None, drill: float | None = None) -> None:
         """A via of \`net\` at (x, y); size and drill default to the net class (a smaller one fits a tight spot when the rules
         allow it: size=0.4, drill=0.2).  board.whats_at((x, y)) tells what copper stands in the way first."""

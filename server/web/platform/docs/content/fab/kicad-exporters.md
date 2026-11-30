@@ -4,17 +4,17 @@ summary: Gerbers, drill files, placement, IPC-2581, ODB++, netlists and Update P
 section: fab
 order: 6
 new: true
-where: Preferences > PCB Editor > KiCad Engine; File > Fabrication Outputs; File > Export; Tools > Update PCB from Schematic
+where: File > Fabrication Outputs; File > Export; Tools > Update PCB from Schematic
 keywords: [engine, wasm, webassembly, export, gerber, drill, placement, ipc-2581, odb++, ipc-d-356, gencad, specctra, dsn, idf, netlist, update pcb from schematic, older version, kicad-cli, import]
 ---
 
-The desktop app writes its output files with KiCad's C++ exporters. With the [KiCad engine](/docs/analysis/kicad-engine) switched on, the web editor runs those same exporters, compiled to WebAssembly, in your browser. A Gerber made in the browser is then the Gerber the desktop makes from the same board, and it is made from the board as it is on your screen.
+The desktop app writes its output files with KiCad's C++ exporters. The web editor runs those same exporters, compiled to WebAssembly, in your browser. A Gerber made in the browser is then the Gerber the desktop makes from the same board, and it is made from the board as it is on your screen.
 
-It is part of the engine preview, so it is off until you switch it on in **Preferences > PCB Editor > KiCad Engine**.
+They run on [KiCad's engine in the browser](/docs/analysis/kicad-engine), which is on for every board.
 
 ## What runs on the engine
 
-| Command | With the engine on |
+| Command | What runs |
 | --- | --- |
 | File > Plot, File > Fabrication Outputs > Gerbers | KiCad's plotter in every format of the dialog: Gerber, PostScript, SVG, DXF, PDF and PNG, with the layers and options you set |
 | File > Fabrication Outputs > Drill Files | KiCad's Excellon and Gerber drill writers, with the drill map |

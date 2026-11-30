@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <keepout_shapes.h>
 #include <board.h>
 #include <board_connected_item.h>
 #include <board_design_settings.h>
@@ -2440,6 +2441,10 @@ void PNS_KICAD_IFACE_BASE::SyncWorld( PNS::NODE *aWorld )
     {
         syncZone( aWorld, zone, boardOutline );
     }
+
+    // Shapes on a keep-out layer keep tracks and vias out as rule areas do (Junction)
+    for( ZONE* zone : KEEPOUT_SHAPES::Zones( m_board ) )
+        syncZone( aWorld, zone, boardOutline );
 
     for( FOOTPRINT* footprint : m_board->Footprints() )
     {

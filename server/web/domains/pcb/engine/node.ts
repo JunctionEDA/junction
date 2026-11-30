@@ -15,7 +15,7 @@ export interface NodeEngineInput {
 }
 export interface NodeEngineResult { report: any; version: { abi: number; kicad: string }; loadMs: number; fillMs: number; drcMs: number }
 
-const ABI = 3, SCH_ABI = 1, IDLE_MS = 120000;
+const ABI = 4, SCH_ABI = 1, IDLE_MS = 120000;
 let held: Promise<any> | null = null, timer: any = 0;
 
 function engineDir(): string | null {

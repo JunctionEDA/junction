@@ -21,6 +21,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <keepout_shapes.h>
 #include <iterator>
 #include <algorithm>
 #include <unordered_map>
@@ -331,6 +332,8 @@ void BOARD::bumpDrillModelFor( const std::vector<BOARD_ITEM*>& aItems )
 
 BOARD::~BOARD()
 {
+    KEEPOUT_SHAPES::Forget( this );
+
     // Clears m_owningIndex as it goes. Items that outlive the board rely on that to know
     // ~BOARD_ITEM must not walk their parent chain back into freed memory
     ClearItemByIdCache();

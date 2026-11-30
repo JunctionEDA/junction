@@ -4,6 +4,8 @@ import { loadProjectFile, settlePendingOps } from "./projectfile";
 import { state } from "./appstore";
 import { api } from "./util";
 import { installEngine } from "../engine/bridge";
+import { commitChanges } from "./tools";
+import { skipTeardrops } from "./pcbdialogs/board-commit";
 import { fontsForPlot } from "./fonts";
 import { textFaces } from "../fonts-used";
 
@@ -37,6 +39,13 @@ export function installEngineHost(): void {
     base: new URL("/static/pyodide/", location.href).href,   // served beside the other runtimes (server src/pcm.rs)
     workerUrl: assetUrl("/static/dist/engine-worker.js"),
     schWorkerUrl: assetUrl("/static/dist/sch-engine-worker.js"),
+    // the teardrops KiCad's commit rebuilt for the person's edit: they join that edit's undo step and go to the
+    // collaborators with it (SKIP_TEARDROPS: the commit does not rebuild them again)
+    teardrops: (changes) => {
+      const doc = E.kdoc; if (!doc || doc.type !== "pcb" || !changes.length) return;
+      const take = (changes as KChange[]).filter((c) => c.kind !== "REMOVED" || doc.items.has(c.id));
+      if (take.length) commitChanges(skipTeardrops(take), "Teardrops", { amend: true });
+    },
     // the schematic as the server holds it once this editor's own edits have arrived: every sheet of the project
     schProject: async () => {
       const project = state.project; if (!project) return null;

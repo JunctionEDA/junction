@@ -97,6 +97,21 @@ replaces the real one.
 `cmake -DJUNCTION_ENGINE_CLI=ON` adds the target `junction_engine`: the same engine_main.cpp as a native
 program that reads one JSON command per line on stdin.  It is the desktop build to compare the module with.
 
+## The engine by default (ENGINE_ABI 4)
+
+The web editor runs the engine for every board (`?engine=ts` leaves it off for one visit); the TypeScript versions
+stay only as fallbacks for when it cannot start and for documents the engine does not hold (a route's branch, a plan).
+Besides stage 2's router commands, PNS_HEADLESS_SESSION takes `routeSelected` (Autoroute Selected), `tune` (the
+length tuners, step by step; the meander settings go under `meander`, since `settings` is the router's), `regenerate`
+and `teardrops`. `jx_ratsnest` names each edge's ends, `jx_drag_ratsnest` gives the moving items' lines,
+`jx_apply {changes, local: true}` answers with the teardrops KiCad's commit rebuilt, `jx_teardrops` rebuilds or
+removes them all. Shapes on a user layer named Keep-Out are rule areas in DRC, the router and the filler
+(pcbnew/keepout_shapes.cpp); `board.junction_draw_order` in the project file orders plotted drawings.
+
+Size: `--why-extract` shows that most of the dialog and frame code (about 18 MB of objects) comes in through
+files.cpp, footprint_editor_utils.cpp, board_commit.cpp and pcbnew_jobs_handler.cpp; `-Os` saves nothing after
+brotli. Cutting that needs stand-in frames for those four.
+
 ## Check
 
     compare/route-compare.cjs gen <board> <prefix>   routing and drag sessions on the wasm engine

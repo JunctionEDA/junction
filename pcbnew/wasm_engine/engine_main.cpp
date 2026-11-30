@@ -55,6 +55,7 @@
 #include <drc/drc_item.h>
 #include <drc/drc_report.h>
 #include <footprint.h>
+#include <pad.h>
 #include <ki_exception.h>
 #include <layer_ids.h>
 #include <lset.h>
@@ -116,7 +117,7 @@ std::unique_ptr<PNS_HEADLESS_SESSION> g_router;
 /// 2: jx_apply keeps connectivity in step (and refuses while a route is in progress),
 ///    jx_ratsnest, jx_route.
 /// 3: jx_job (exporters, importers, format conversion), jx_netlist (update from a netlist).
-const int   ENGINE_ABI = 3;
+const int   ENGINE_ABI = 4;
 
 std::string jsonEscape( const wxString& aText )
 {
@@ -146,6 +147,7 @@ std::string jsonEscape( const wxString& aText )
 } // namespace
 
 extern "C" {
+static void endDragRatsnest();
 
 EMSCRIPTEN_KEEPALIVE int jx_init( int aThreads )
 {
@@ -192,6 +194,7 @@ EMSCRIPTEN_KEEPALIVE int jx_load( const char* aPath )
     // The settings manager keeps a project it has already loaded, by path, and every board the
     // host loads sits at the same path: without this the second board ran on the first one's
     // project file (rules, severities, net classes).
+    endDragRatsnest();
     g_router.reset();
 
     if( g_board )
@@ -285,8 +288,12 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
  *
  * The changes go through PCB_COLLAB::ApplyRemoteOp, the desktop's applier of a remote op, on a
  * board editor's commit: the push tells connectivity of each item and recalculates the ratsnest,
- * so neither is rebuilt for an edit.  Teardrops are left to the host, which sends them as
- * changes like everything else.
+ * so neither is rebuilt for an edit.
+ *
+ * The argument may also be { changes: [...], local: true }: the person's own edit, which
+ * rebuilds the teardrops of the copper it touches as the desktop's commit does; the answer then
+ * carries those teardrops as wire changes ({ changes: [...] }) for the host to apply and send
+ * with the edit.  A remote op is not local: its teardrops come with it.
  *
  * While a route is in progress the board belongs to the router (its world points into it):
  * the call answers { busy: true } and applies nothing; the host sends the changes again once
@@ -306,6 +313,13 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
     }
 
     nlohmann::json changes = nlohmann::json::parse( aChangesJson, nullptr, false );
+    bool           local = false;
+
+    if( changes.is_object() && changes.contains( "changes" ) )
+    {
+        local = changes.value( "local", false );
+        changes = nlohmann::json( changes["changes"] );
+    }
 
     if( changes.is_object() )
         changes = nlohmann::json::array( { changes } );
@@ -316,6 +330,7 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
     int                      applied = 0;
     std::vector<std::string> failedIds;
     nlohmann::json           itemChanges = nlohmann::json::array();
+    nlohmann::json           teardrops = nlohmann::json::array();
 
     for( const nlohmann::json& change : changes )
     {
@@ -340,19 +355,37 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
 
     if( !itemChanges.empty() )
     {
+        // A drag's dynamic ratsnest points into the items: the move it showed has landed
+        endDragRatsnest();
+
         // Connectivity has to be whole before it can be kept in step
         syncConnectivity();
 
         try
         {
-            BOARD_COMMIT commit( toolManager(), true, false );
+            BOARD_COMMIT          commit( toolManager(), true, false );
+            std::map<KIID, ZONE*> teardropsBefore;
+
+            if( local )
+                teardropsBefore = SnapshotTeardrops( g_board );
 
             // The board mirrors the document: a track keeps the net the document gives it, also
             // where it now touches another net's pad
             CN_CONNECTIVITY_ALGO::SetNetPropagation( false );
             PCB_COLLAB::ApplyRemoteOp( g_board, itemChanges, {}, toolManager(), nullptr, {}, wxEmptyString, &commit,
-                                       SKIP_TEARDROPS | SKIP_SET_DIRTY, &failedIds );
+                                       ( local ? 0 : SKIP_TEARDROPS ) | SKIP_SET_DIRTY, &failedIds );
             CN_CONNECTIVITY_ALGO::SetNetPropagation( true );
+
+            if( local )
+            {
+                // A teardrop the edit itself names is the document's, not a rebuild
+                std::set<KIID> seen;
+
+                for( const nlohmann::json& change : itemChanges )
+                    seen.insert( KIID( change.value( "id", std::string() ) ) );
+
+                ReportTeardrops( g_board, teardropsBefore, seen, teardrops );
+            }
         }
         catch( ... )
         {
@@ -371,6 +404,48 @@ EMSCRIPTEN_KEEPALIVE const char* jx_apply( const char* aChangesJson )
     }
 
     nlohmann::json out = { { "applied", std::max( applied, 0 ) }, { "failed", failedIds } };
+
+    if( !teardrops.empty() )
+        out["changes"] = std::move( teardrops );
+
+    g_result = out.dump();
+    return g_result.c_str();
+}
+
+
+/**
+ * Teardrops > Add / Remove / Rebuild on the whole board (TEARDROP_MANAGER, as the desktop's
+ * teardrop dialog and its Edit menu run it): { op: "rebuild" | "remove" }.  The pads' and vias'
+ * own teardrop settings are the document's (the host sends those as edits first).  Answered with
+ * the teardrop zones it added and removed as wire changes.
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_teardrops( const char* aRequestJson )
+{
+    nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+
+    if( !g_board )
+    {
+        g_result = "{\"ok\":false,\"error\":\"no board is open\"}";
+        return g_result.c_str();
+    }
+
+    if( g_router && g_router->Active() )
+    {
+        g_result = "{\"ok\":false,\"busy\":true}";
+        return g_result.c_str();
+    }
+
+    syncConnectivity();
+
+    std::string    op = request.is_object() ? request.value( "op", std::string( "rebuild" ) ) : "rebuild";
+    nlohmann::json changes = nlohmann::json::array();
+
+    RebuildTeardrops( g_board, toolManager(), op, changes );
+
+    if( g_router )
+        g_router->BoardChanged();
+
+    nlohmann::json out = { { "ok", true }, { "changes", std::move( changes ) } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -458,6 +533,10 @@ EMSCRIPTEN_KEEPALIVE const char* jx_counts()
 }
 
 
+/// The teardrops the last jx_fill( 1 ) added and removed, for jx_zone_changes.
+static nlohmann::json g_fillTeardrops = nlohmann::json::array();
+static std::set<std::string> g_fillTeardropsAdded;
+
 /// Refill every zone; returns a JSON summary of the fill, one row per zone and layer.
 ///
 /// The steps are ZONE_FILLER_TOOL::FillAllZones( headless ), which is what kicad-cli's
@@ -476,8 +555,15 @@ EMSCRIPTEN_KEEPALIVE const char* jx_fill( int aTeardrops )
     TOOL_MANAGER* toolMgr = toolManager();
     BOARD_COMMIT  commit( toolMgr );
 
+    std::map<KIID, ZONE*> teardropsBefore;
+
+    g_fillTeardrops = nlohmann::json::array();
+    g_fillTeardropsAdded.clear();
+
     if( aTeardrops )
     {
+        teardropsBefore = SnapshotTeardrops( g_board );
+
         TEARDROP_MANAGER teardropMgr( g_board, toolMgr );
         teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true /* forceFullUpdate */ );
     }
@@ -501,6 +587,23 @@ EMSCRIPTEN_KEEPALIVE const char* jx_fill( int aTeardrops )
     else
     {
         commit.Revert();
+    }
+
+    if( aTeardrops )
+    {
+        // What the rebuild added goes out with the fills (as ADDED); what it took away as REMOVED
+        std::set<KIID> seen;
+        nlohmann::json td = nlohmann::json::array();
+
+        ReportTeardrops( g_board, teardropsBefore, seen, td );
+
+        for( nlohmann::json& change : td )
+        {
+            if( change.value( "kind", std::string() ) == "ADDED" )
+                g_fillTeardropsAdded.insert( change.value( "id", std::string() ) );
+            else
+                g_fillTeardrops.push_back( std::move( change ) );
+        }
     }
 
     double t1 = emscripten_get_now();
@@ -560,20 +663,26 @@ EMSCRIPTEN_KEEPALIVE const char* jx_zone_changes()
     if( !g_board )
         return g_result.c_str();
 
-    nlohmann::json out = nlohmann::json::array();
+    // The teardrops a fill with teardrops took away come first
+    nlohmann::json out = g_fillTeardrops;
+
+    g_fillTeardrops = nlohmann::json::array();
 
     for( ZONE* zone : g_board->Zones() )
     {
         if( zone->GetIsRuleArea() )
             continue;
 
-        out.push_back( { { "kind", "MODIFIED" },
-                         { "id", std::string( zone->m_Uuid.AsString().ToUTF8() ) },
+        std::string id( zone->m_Uuid.AsString().ToUTF8() );
+
+        out.push_back( { { "kind", g_fillTeardropsAdded.count( id ) ? "ADDED" : "MODIFIED" },
+                         { "id", id },
                          { "typeName", "ZONE" },
                          { "sexpr", PCB_COLLAB::FormatItemSexpr( zone ) },
                          { "netName", std::string( zone->GetNetname().ToUTF8() ) } } );
     }
 
+    g_fillTeardropsAdded.clear();
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -677,7 +786,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_drc( const char* aOutPath, int aAllTrackErro
 
 /**
  * The ratsnest as it stands: { names: { netcode: name }, edges: [ netcode, x1, y1, x2, y2,
- * visible, ... ] } in internal units, one row of six numbers per missing connection.  It is the
+ * visible, ... ], ends: [ [id, key, layers] of each edge's source, then of its target, ... ] } in
+ * internal units, one row of six numbers per missing connection.  It is the
  * connectivity graph's own (RN_NET), the lines the desktop draws.
  */
 EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
@@ -692,6 +802,44 @@ EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
     std::shared_ptr<CONNECTIVITY_DATA> connectivity = g_board->GetConnectivity();
     nlohmann::json                     names = nlohmann::json::object();
     nlohmann::json                     edges = nlohmann::json::array();
+    nlohmann::json                     ends = nlohmann::json::array();
+
+    // Each end's item: [ item id (a pad's footprint), key (a pad as "<footprint id>#<pad index>"),
+    // its copper layers ], for the host's per-item ratsnest switches and layer visibility
+    auto endOf = []( const BOARD_CONNECTED_ITEM* aItem ) -> nlohmann::json
+    {
+        if( !aItem )
+            return nlohmann::json::array( { "", "", nlohmann::json::array() } );
+
+        nlohmann::json layers = nlohmann::json::array();
+
+        LSET copper = aItem->GetLayerSet() & LSET::AllCuMask();
+
+        for( PCB_LAYER_ID layer : copper.Seq() )
+            layers.push_back( std::string( LSET::Name( layer ).ToUTF8() ) );
+
+        if( aItem->Type() == PCB_PAD_T )
+        {
+            if( const FOOTPRINT* fp = aItem->GetParentFootprint() )
+            {
+                int index = 0;
+
+                for( const PAD* pad : fp->Pads() )
+                {
+                    if( pad == aItem )
+                        break;
+
+                    index++;
+                }
+
+                std::string fpId = fp->m_Uuid.AsStdString();
+                return nlohmann::json::array( { fpId, fpId + "#" + std::to_string( index ), layers } );
+            }
+        }
+
+        std::string id = aItem->m_Uuid.AsStdString();
+        return nlohmann::json::array( { id, id, layers } );
+    };
 
     for( int net = 1; net < connectivity->GetNetCount(); ++net )
     {
@@ -716,6 +864,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
             edges.push_back( b.x );
             edges.push_back( b.y );
             edges.push_back( edge.IsVisible() ? 1 : 0 );
+            ends.push_back( endOf( edge.GetSourceNode()->Parent() ) );
+            ends.push_back( endOf( edge.GetTargetNode()->Parent() ) );
             any = true;
         }
 
@@ -728,7 +878,103 @@ EMSCRIPTEN_KEEPALIVE const char* jx_ratsnest()
 
     nlohmann::json out = { { "names", std::move( names ) },
                            { "edges", std::move( edges ) },
+                           { "ends", std::move( ends ) },
                            { "unconnected", connectivity->GetUnconnectedCount( false ) } };
+    g_result = out.dump();
+    return g_result.c_str();
+}
+
+
+/**
+ * The ratsnest of items being moved (the move tool's dynamic ratsnest, EDIT_TOOL / the collab
+ * ghost): { ids, dx, dy } in internal units, the offset from where the items are on the board.
+ * The first call for a set of ids takes them out of the static ratsnest (BlockRatsnestItems);
+ * { end: true } puts them back.  Answered with { edges: [ netcode, x1, y1, x2, y2, ... ] } (the
+ * dynamic lines, the moved side already offset) and the static ratsnest's edges as jx_ratsnest
+ * gives them, the blocked ones marked hidden.
+ */
+static std::unique_ptr<CONNECTIVITY_DATA> g_dragData;
+static std::vector<BOARD_ITEM*>           g_dragItems;
+static std::vector<std::string>           g_dragIds;
+static VECTOR2I                           g_dragOffset;
+
+static void endDragRatsnest()
+{
+    if( g_board && g_dragData )
+        g_board->GetConnectivity()->ClearLocalRatsnest();
+
+    g_dragData.reset();
+    g_dragItems.clear();
+    g_dragIds.clear();
+    g_dragOffset = VECTOR2I( 0, 0 );
+}
+
+
+EMSCRIPTEN_KEEPALIVE const char* jx_drag_ratsnest( const char* aRequestJson )
+{
+    nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+    g_result = "{\"edges\":[]}";
+
+    if( !g_board || !request.is_object() )
+        return g_result.c_str();
+
+    if( request.value( "end", false ) )
+    {
+        endDragRatsnest();
+        return g_result.c_str();
+    }
+
+    syncConnectivity();
+
+    std::vector<std::string> ids;
+
+    if( request.contains( "ids" ) && request["ids"].is_array() )
+    {
+        for( const nlohmann::json& id : request["ids"] )
+        {
+            if( id.is_string() )
+                ids.push_back( id.get<std::string>() );
+        }
+    }
+
+    std::shared_ptr<CONNECTIVITY_DATA> conn = g_board->GetConnectivity();
+
+    if( ids != g_dragIds || !g_dragData )
+    {
+        endDragRatsnest();
+
+        for( const std::string& id : ids )
+        {
+            if( BOARD_ITEM* item = g_board->ResolveItem( KIID( id ), true ) )
+                g_dragItems.push_back( item );
+        }
+
+        if( g_dragItems.empty() )
+            return g_result.c_str();
+
+        g_dragIds = ids;
+        g_dragData = std::make_unique<CONNECTIVITY_DATA>( conn, g_dragItems, true );
+        conn->BlockRatsnestItems( g_dragItems );
+    }
+
+    VECTOR2I offset( request.value( "dx", 0 ), request.value( "dy", 0 ) );
+
+    g_dragData->Move( offset - g_dragOffset );
+    g_dragOffset = offset;
+    conn->ComputeLocalRatsnest( g_dragItems, g_dragData.get() );
+
+    nlohmann::json edges = nlohmann::json::array();
+
+    for( const RN_DYNAMIC_LINE& line : conn->GetLocalRatsnest() )
+    {
+        edges.push_back( line.netCode );
+        edges.push_back( line.a.x );
+        edges.push_back( line.a.y );
+        edges.push_back( line.b.x );
+        edges.push_back( line.b.y );
+    }
+
+    nlohmann::json out = { { "edges", std::move( edges ) } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -1252,6 +1498,10 @@ int main()
                 out = jx_route( cmd.value( "cmd", nlohmann::json::object() ).dump().c_str() );
             else if( fn == "ratsnest" )
                 out = jx_ratsnest();
+            else if( fn == "drag_ratsnest" )
+                out = jx_drag_ratsnest( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
+            else if( fn == "teardrops" )
+                out = jx_teardrops( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
             else if( fn == "counts" )
                 out = jx_counts();
             else if( fn == "version" )

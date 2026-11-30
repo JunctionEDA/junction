@@ -193,6 +193,8 @@ import { queryApi } from "./query";
 import { panelizeApi } from "./panelize";
 import { routerHover } from "./app-state";
 import { GE_OPS, applyGeometryNode, geClick, geCommitChanges, geHover, geLitIds, geMove, planExtend, planTrim, refusalMessage } from "./graphic-edit";
+import { engineTuneCancel } from "./engine-tune";
+import "./engine-ratsnest";   // the open board's ratsnest from the engine (after the state it reads is made)
 
 /** Every pad picked on its own ("footprintId#padIndex"), the last one picked first; those picked before it with
  *  Shift count while it is still the picked pad. */
@@ -303,7 +305,7 @@ export const pcb = {
     S.violations = null;
     if (t !== "pickpoint" && S.pick && S.pick.two) { S.pick = null; S.popup = null; }   // IsActivate: another tool ends a two-point pick
     if (t !== "pickpoint" && t !== "select") S.pickKeep = null;
-    if (!isTuneTool(t) || t !== S.modTool) { S.tune.pattern = null; S.tune.picker = null; }
+    if (!isTuneTool(t) || t !== S.modTool) { S.tune.pattern = null; S.tune.picker = null; engineTuneCancel(ctx); }
     if (S.drag && t !== "drag") { const D = S.drag; S.drag = null; routeUnhighlight(ctx, D.subs[0]); }
     S.zoneMode = t === "zone" ? S.zoneModeNext || null : null; S.zoneModeNext = null;
     S.flexTemplate = t === "rulearea" ? S.flexNext || null : null; S.flexNext = null;

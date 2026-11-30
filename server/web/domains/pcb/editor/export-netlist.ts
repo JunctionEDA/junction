@@ -322,9 +322,14 @@ export function openExportNetlist(): void {
         if (!(await readyToNetlist("Exporting netlist requires a fully annotated schematic."))) return;
         let text: string | null = null;
         // KiCad Engine on: the desktop's own netlist exporters (JOB_EXPORT_SCH_NETLIST), on every sheet as it is now
-        const engineFormat = ({ KiCad: "kicad", OrcadPCB2: "orcadpcb2", Allegro: "allegro", CadStar: "cadstar", PADS: "pads" } as Record<string, string>)[name];
-        if (engineFormat && schEngineUsable()) {
-          const r = await schEngineJob("netlist", { format: engineFormat }, fname);
+        // SPICE: the project's model libraries go with the files; "current sheet as root" stays with the editor's exporter
+        const engineFormat = ({ KiCad: "kicad", OrcadPCB2: "orcadpcb2", Allegro: "allegro", CadStar: "cadstar", PADS: "pads", SPICE: "spice", "SPICE Model": "spicemodel" } as Record<string, string>)[name];
+        const subSheet = (name === "SPICE" && v("curSheetAsRoot", !!saved.curSheetAsRoot)) || (name === "SPICE Model" && v("modelCurSheetAsRoot", !!saved.modelCurSheetAsRoot));
+        if (engineFormat && !subSheet && schEngineUsable()) {
+          const settings: Record<string, unknown> = { format: engineFormat };
+          if (name === "SPICE") Object.assign(settings, { "spice.save_all_voltages": v("saveAllVoltages", !!saved.saveAllVoltages), "spice.save_all_currents": v("saveAllCurrents", !!saved.saveAllCurrents),
+            "spice.save_all_dissipations": v("saveAllDissipations", !!saved.saveAllDissipations), "spice.save_all_events": v("saveAllEvents", !!saved.saveAllEvents) });
+          const r = await schEngineJob("netlist", settings, fname);
           if (r && r.answer.ok && r.files.length) {
             for (const m of r.answer.messages || []) if (m.severity === "error" || m.severity === "warning") say(m.text, m.severity);
             if (r.files.length === 1) download(new Blob([r.files[0].data as BlobPart], { type: "text/plain" }), fname);

@@ -5,7 +5,9 @@
 // document item by item.  "fill" and "drc" run KiCad's zone filler and DRC engine on it and answer with what the
 // desktop would: the zones as whole-item changes, and kicad-cli's JSON report.  "route" runs one command of the
 // interactive router (pcbnew/router/pns_headless_session: KiCad's PNS router with ROUTER_TOOL's steps as calls) and
-// "ratsnest" answers with the board's unrouted connections.  "job" runs one of KiCad's board jobs (the work behind
+// "ratsnest" answers with the board's unrouted connections, "drag_ratsnest" with the ratsnest of items being moved;
+// "route" also runs Route Selected, the length tuner and generator regeneration ({ op: "routeSelected" | "tune" |
+// "regenerate" }).  "teardrops" rebuilds or removes the board's teardrops.  "job" runs one of KiCad's board jobs (the work behind
 // kicad-cli's exports and imports: Gerbers, drill files, placement, IPC-2581, ODB++, GenCAD, Specctra, an import from
 // another tool) and answers with the files it wrote; "netlist" is Tools > Update PCB from Schematic.
 //
@@ -19,7 +21,7 @@ interface EngineModule {
 declare const JunctionEngine: (o: Record<string, unknown>) => Promise<EngineModule>;
 
 /** The interface version this worker speaks (ENGINE_ABI in engine_main.cpp). */
-const ABI = 3;
+const ABI = 4;
 const BOARD = "/work/board.kicad_pcb";
 let M: EngineModule | null = null;
 let booting: Promise<EngineModule> | null = null;
@@ -61,7 +63,7 @@ function load(): void {
 }
 
 type Msg = { id: number; t: string; base?: string; v?: string; files?: Record<string, string | null>; fonts?: Record<string, ArrayBuffer>; changes?: unknown[]; header?: Record<string, string>; allTrackErrors?: boolean; units?: string; ids?: string[]; cmd?: Record<string, unknown>;
-  request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; netlist?: string; libs?: Record<string, string> };
+  request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; netlist?: string; libs?: Record<string, string>; local?: boolean; teardrops?: boolean };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(str("jx_version")) }; }
@@ -90,7 +92,9 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     }
     case "apply": {
       if (!loaded) throw new Error("no board is loaded");
-      return JSON.parse(str("jx_apply", ["string"], [JSON.stringify(d.changes || [])])) as Record<string, unknown>;
+      // a local edit (the person's own) rebuilds the teardrops of the copper it touches and answers with them
+      const arg = d.local ? { changes: d.changes || [], local: true } : d.changes || [];
+      return JSON.parse(str("jx_apply", ["string"], [JSON.stringify(arg)])) as Record<string, unknown>;
     }
     case "route": {   // one router command: start / move / fix / via / layer / drag / … (see pns_headless_session.cpp)
       if (!loaded) throw new Error("no board is loaded");
@@ -100,11 +104,20 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
       if (!loaded) throw new Error("no board is loaded");
       return { ratsnest: JSON.parse(str("jx_ratsnest")) };
     }
+    case "drag_ratsnest": {   // { ids, dx, dy } or { end: true }
+      if (!loaded) throw new Error("no board is loaded");
+      return { ratsnest: JSON.parse(str("jx_drag_ratsnest", ["string"], [JSON.stringify(d.request || {})])) };
+    }
+    case "teardrops": {   // { op: "rebuild" | "remove" }
+      if (!loaded) throw new Error("no board is loaded");
+      return { answer: JSON.parse(str("jx_teardrops", ["string"], [JSON.stringify(d.request || {})])) };
+    }
     case "counts": return { counts: JSON.parse(str("jx_counts")) };
     case "item": return { sexpr: str("jx_item", ["string"], [d.ids && d.ids[0] || ""]) };
     case "fill": {
       if (!loaded) throw new Error("no board is loaded");
-      const summary = JSON.parse(str("jx_fill", ["number"], [0])) as Record<string, unknown>;
+      // teardrops: rebuild them first, as Fill All Zones does on the desktop (they come back with the zones)
+      const summary = JSON.parse(str("jx_fill", ["number"], [d.teardrops ? 1 : 0])) as Record<string, unknown>;
       return { summary, changes: JSON.parse(str("jx_zone_changes")) };
     }
     case "drc": {

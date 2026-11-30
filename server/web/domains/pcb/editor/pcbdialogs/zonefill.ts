@@ -247,6 +247,11 @@ export interface FillOptions {
   /** the progress reporter's title; none for a quiet refill */
   title?: string | null; phases?: number;
   label: string; amend?: boolean;
+  /**
+   * FillAllZones' teardrops: rebuilt first (UpdateTeardrops( forceFullUpdate )) in the fill's own commit, by the
+   * engine with the fill; the TypeScript fill commits the TypeScript rebuild first and amends it
+   */
+  teardrops?: boolean;
   /** a fill of every zone (FillAllZones / CheckAllZones): the board's fills are clean afterwards */
   all?: boolean;
   /** report into an existing status line instead of a dialog (the DRC dialog) */
@@ -289,19 +294,34 @@ export async function runZoneFill(ctx: ToolCtx, o: FillOptions): Promise<boolean
     else if (o.title) rep = progressDialog(o.title, o.phases || 5);
     // KiCad's own filler (wasm, engine/bridge.ts) when it is switched on: it fills the board it keeps in step with
     // this document and hands back the zones as the desktop sends them after a fill; the zones asked for are taken
-    let changes: KChange[] | null = null;
+    let changes: KChange[] | null = null, amend = !!o.amend, undoTd: KChange[] = [];
     if (engineEnabled()) {
       if (rep) rep.phase(1, "Filling zones with KiCad's engine...");
-      const ef = await engineFill();
+      const ef = await engineFill({ teardrops: !!o.teardrops });
       if (board() !== doc) return false;
-      if (ef) { const want = o.ids ? new Set(o.ids) : null; changes = (ef.changes as KChange[]).filter((c) => doc.items.has(c.id) && (!want || want.has(c.id))); }
+      // the teardrops the engine made or took away come with the fills (ADDED / REMOVED)
+      if (ef) { const want = o.ids ? new Set(o.ids) : null; changes = (ef.changes as KChange[]).filter((c) => (o.teardrops && c.kind !== "MODIFIED") || (doc.items.has(c.id) && (!want || want.has(c.id)))); }
+    }
+    if (!changes && o.teardrops) {
+      const td = teardropRebuild();
+      for (const c of td) {
+        const it = doc.items.get(c.id);
+        if (c.kind === "ADDED") undoTd.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
+        else if (it) undoTd.push({ id: c.id, kind: c.kind === "REMOVED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(doc, it) });
+      }
+      if (td.length) { ctx.commit(skipTeardrops(td), o.label, amend ? { amend: true } : undefined); amend = true; }
     }
     if (!changes) {
-      const results = await computeFill(doc, o.ids, rep, F);
-      if (!results || board() !== doc) return false;
+      const ids = o.teardrops && o.all ? allZoneIds(doc) : o.ids;   // with the teardrops just made
+      const results = await computeFill(doc, ids, rep, F);
+      if (!results || board() !== doc) {
+        // a cancelled fill takes the teardrops back (BOARD_COMMIT::Revert)
+        if (undoTd.length && board() === doc) ctx.commit(skipTeardrops(undoTd), o.label, { amend: true, discard: true } as { amend: boolean });
+        return false;
+      }
       changes = fillChanges(doc, results, F);
     }
-    if (changes.length) ctx.commit(changes, o.label, o.amend ? { amend: true } : undefined);
+    if (changes.length) ctx.commit(o.teardrops ? skipTeardrops(changes) : changes, o.label, amend ? { amend: true } : undefined);
     // an edit that landed while the filler ran (another user's) leaves the fills dirty
     if (o.all && docVersion() === fillOnlyVersion(v0, changes.length > 0)) markZoneFillsClean();
     ctx.requestRender();
@@ -324,18 +344,9 @@ export function zoneFillAll(ctx: ToolCtx): boolean {
   const doc = board(); if (!doc) return false;
   if (inProgress) return true;
   // FillAllZones: the teardrops are rebuilt first (UpdateTeardrops( forceFullUpdate )), in the fill's own commit, and the
-  // new ones are filled with the rest; a cancelled fill takes them back (BOARD_COMMIT::Revert)
-  const td = ctx.viewOnly ? [] : teardropRebuild();
-  const undo: KChange[] = [];
-  for (const c of td) {
-    const it = doc.items.get(c.id);
-    if (c.kind === "ADDED") undo.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
-    else if (it) undo.push({ id: c.id, kind: c.kind === "REMOVED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(doc, it) });
-  }
-  if (td.length) ctx.commit(skipTeardrops(td), "Fill Zone(s)");
-  void runZoneFill(ctx, { ids: allZoneIds(doc), title: "Fill All Zones", phases: 5, label: "Fill Zone(s)", all: true, amend: td.length > 0, rulesCheck: true }).then((ok) => {
-    if (!ok && undo.length && board() === doc) ctx.commit(skipTeardrops(undo), "Fill Zone(s)", { amend: true, discard: true } as { amend: boolean });
-    else if (ok && board() === doc) regenerateAfterFill(ctx, allZoneIds(doc));
+  // new ones are filled with the rest (runZoneFill's teardrops)
+  void runZoneFill(ctx, { ids: allZoneIds(doc), title: "Fill All Zones", phases: 5, label: "Fill Zone(s)", all: true, teardrops: true, rulesCheck: true }).then((ok) => {
+    if (ok && board() === doc) regenerateAfterFill(ctx, allZoneIds(doc));
   });
   return true;
 }

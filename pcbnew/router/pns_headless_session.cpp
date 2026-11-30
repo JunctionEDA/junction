@@ -21,12 +21,16 @@
 #include "pns_debug_decorator.h"
 
 #include <algorithm>
+#include <limits>
+#include <map>
 
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
 #include <collab/pcb_collab_sync.h>
 #include <connectivity/connectivity_algo.h>
+#include <connectivity/connectivity_data.h>
+#include <ratsnest/ratsnest_data.h>
 #include <drc/drc_engine.h>
 #include <eda_group.h>
 #include <footprint.h>
@@ -52,6 +56,13 @@
 #include "pns_solid.h"
 #include "pns_via.h"
 #include "router_preview_item.h"
+#include "pns_meander.h"
+#include "pns_meander_placer_base.h"
+
+#include <generators/pcb_tuning_pattern.h>
+#include <tools/generator_tool.h>
+#include <pcb_generator.h>
+#include <teardrop/teardrop.h>
 
 using namespace PNS;
 
@@ -339,11 +350,85 @@ nlohmann::json PNS_HEADLESS_IFACE::TakeChanges()
 }
 
 
-void PNS_HEADLESS_IFACE::pushCommit()
+std::map<KIID, ZONE*> SnapshotTeardrops( BOARD* aBoard )
 {
-    // What the commit removes is named before the push, while the items are still on the board;
-    // what it adds or changes is read afterwards, as it then stands.  A footprint child is a
-    // change of its footprint, as PCB_COLLAB_SYNC sends it.
+    std::map<KIID, ZONE*> out;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( zone->IsTeardropArea() )
+            out[zone->m_Uuid] = zone;
+    }
+
+    return out;
+}
+
+
+void ReportTeardrops( BOARD* aBoard, const std::map<KIID, ZONE*>& aBefore, std::set<KIID>& aSeen,
+                      nlohmann::json& aChanges )
+{
+    std::set<KIID> after;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( !zone->IsTeardropArea() )
+            continue;
+
+        after.insert( zone->m_Uuid );
+
+        if( !aBefore.count( zone->m_Uuid ) && aSeen.insert( zone->m_Uuid ).second )
+            aChanges.push_back( PCB_COLLAB::WholeItemChange( zone, "ADDED" ) );
+    }
+
+    for( const auto& [id, zone] : aBefore )
+    {
+        if( after.count( id ) || !aSeen.insert( id ).second )
+            continue;
+
+        aChanges.push_back( { { "kind", "REMOVED" }, { "id", id.AsStdString() }, { "typeName", "ZONE" } } );
+
+        // Off the board, and no undo list holds it
+        if( aBoard->ResolveItem( id, true ) != zone )
+            delete zone;
+    }
+}
+
+
+void RebuildTeardrops( BOARD* aBoard, TOOL_MANAGER* aToolMgr, const std::string& aOp, nlohmann::json& aChanges )
+{
+    std::map<KIID, ZONE*> before = SnapshotTeardrops( aBoard );
+    BOARD_COMMIT          commit( aToolMgr, true, false );
+    TEARDROP_MANAGER      teardropMgr( aBoard, aToolMgr );
+
+    if( aOp == "remove" )
+    {
+        for( ZONE* zone : aBoard->Zones() )
+        {
+            if( zone->IsTeardropArea() )
+                commit.Remove( zone );
+        }
+    }
+    else
+    {
+        teardropMgr.UpdateTeardrops( commit, nullptr, nullptr, true /* forceFullUpdate */ );
+    }
+
+    commit.Push( _( "Teardrops" ), SKIP_TEARDROPS | SKIP_UNDO | SKIP_SET_DIRTY );
+
+    std::set<KIID> seen;
+    ReportTeardrops( aBoard, before, seen, aChanges );
+}
+
+
+/**
+ * Push a commit on a headless board and report it as the collaboration protocol's wire changes:
+ * what it removes is named before the push, while the items are still on the board; what it adds
+ * or changes is read afterwards, as it then stands.  A footprint child is a change of its
+ * footprint, as PCB_COLLAB_SYNC sends it.  Removed items are freed (no undo list takes them).
+ */
+void PushHeadlessCommit( BOARD* aBoard, BOARD_COMMIT& aCommit, const wxString& aMessage, int aFlags,
+                         nlohmann::json& aChanges )
+{
     std::vector<BOARD_ITEM*> removed;
     std::vector<KIID>        upserts;
     std::set<KIID>           seen;
@@ -367,7 +452,7 @@ void PNS_HEADLESS_IFACE::pushCommit()
         {
             if( seen.insert( item->m_Uuid ).second )
             {
-                m_changes.push_back( PCB_COLLAB::WholeItemChange( item, "REMOVED" ) );
+                aChanges.push_back( PCB_COLLAB::WholeItemChange( item, "REMOVED" ) );
                 removed.push_back( item );
             }
         }
@@ -379,7 +464,7 @@ void PNS_HEADLESS_IFACE::pushCommit()
 
     std::set<KIID> added;
 
-    for( const COMMIT::COMMIT_LINE& entry : m_commit->GetEntries() )
+    for( const COMMIT::COMMIT_LINE& entry : aCommit.GetEntries() )
     {
         if( ( entry.m_type & CHT_TYPE ) == CHT_ADD && entry.m_item )
             added.insert( entry.m_item->m_Uuid );
@@ -387,17 +472,24 @@ void PNS_HEADLESS_IFACE::pushCommit()
         note( entry );
     }
 
-    // The host rebuilds teardrops for the copper it is told about (as it does after any edit)
+    // The push rebuilds the teardrops of the copper it touches (unless SKIP_TEARDROPS) and adds
+    // those entries mid-push, after which it empties the commit: the board's teardrops are
+    // compared before and after instead
+    std::map<KIID, ZONE*> teardropsBefore;
+
+    if( !( aFlags & SKIP_TEARDROPS ) )
+        teardropsBefore = SnapshotTeardrops( aBoard );
+
     // The push empties the commit; the items whose net it propagated from a pad are noted apart
     std::vector<KIID> propagated;
 
     CN_CONNECTIVITY_ALGO::SetPropagationLog( &propagated );
-    m_commit->Push( _( "Routing" ), m_commitFlags | SKIP_ENTERED_GROUP | SKIP_UNDO | SKIP_TEARDROPS );
+    aCommit.Push( aMessage, aFlags );
     CN_CONNECTIVITY_ALGO::SetPropagationLog( nullptr );
 
     for( const KIID& id : propagated )
     {
-        BOARD_ITEM* item = m_board->ResolveItem( id, true );
+        BOARD_ITEM* item = aBoard->ResolveItem( id, true );
 
         if( !item )
             continue;
@@ -411,14 +503,17 @@ void PNS_HEADLESS_IFACE::pushCommit()
 
     for( const KIID& id : upserts )
     {
-        if( BOARD_ITEM* item = m_board->ResolveItem( id, true ) )
-            m_changes.push_back( PCB_COLLAB::WholeItemChange( item, added.count( id ) ? "ADDED" : "MODIFIED" ) );
+        if( BOARD_ITEM* item = aBoard->ResolveItem( id, true ) )
+            aChanges.push_back( PCB_COLLAB::WholeItemChange( item, added.count( id ) ? "ADDED" : "MODIFIED" ) );
     }
+
+    if( !( aFlags & SKIP_TEARDROPS ) )
+        ReportTeardrops( aBoard, teardropsBefore, seen, aChanges );
 
     // No undo list took the removed items (SKIP_UNDO): they are ours to free once off the board
     for( BOARD_ITEM* item : removed )
     {
-        if( m_board->ResolveItem( item->m_Uuid, true ) == item )
+        if( aBoard->ResolveItem( item->m_Uuid, true ) == item )
             continue;
 
         if( EDA_GROUP* holder = item->GetParentGroup() )
@@ -426,7 +521,15 @@ void PNS_HEADLESS_IFACE::pushCommit()
 
         delete item;
     }
+}
 
+
+void PNS_HEADLESS_IFACE::pushCommit()
+{
+    // The teardrops of the copper it touches are rebuilt in the push, as on the desktop, and
+    // reported with the route
+    PushHeadlessCommit( m_board, *m_commit, _( "Routing" ),
+                        m_commitFlags | SKIP_ENTERED_GROUP | SKIP_UNDO, m_changes );
     m_commit = std::make_unique<BOARD_COMMIT>( m_toolMgr, true, false );
 }
 
@@ -445,7 +548,12 @@ PNS_HEADLESS_SESSION::PNS_HEADLESS_SESSION( BOARD* aBoard, TOOL_MANAGER* aToolMg
         m_magneticPads( true ),
         m_magneticTracks( true ),
         m_dragging( false ),
-        m_finished( false )
+        m_finished( false ),
+        m_toolMgr( aToolMgr ),
+        m_genTool( nullptr ),
+        m_tunePattern( nullptr ),
+        m_tunePicker( nullptr ),
+        m_tuneMode( LENGTH_TUNING_MODE::SINGLE )
 {
     m_iface = std::make_unique<PNS_HEADLESS_IFACE>( aBoard, aToolMgr );
     m_router = std::make_unique<PNS::ROUTER>();
@@ -462,6 +570,8 @@ PNS_HEADLESS_SESSION::PNS_HEADLESS_SESSION( BOARD* aBoard, TOOL_MANAGER* aToolMg
 
 PNS_HEADLESS_SESSION::~PNS_HEADLESS_SESSION()
 {
+    tuneCancel();
+
     if( m_router->RoutingInProgress() )
         m_router->StopRouting();
 }
@@ -469,7 +579,7 @@ PNS_HEADLESS_SESSION::~PNS_HEADLESS_SESSION()
 
 bool PNS_HEADLESS_SESSION::Active() const
 {
-    return m_router->RoutingInProgress();
+    return m_router->RoutingInProgress() || m_tunePattern != nullptr;
 }
 
 
@@ -1724,6 +1834,663 @@ nlohmann::json PNS_HEADLESS_SESSION::path( const nlohmann::json& aCmd )
 }
 
 
+/**
+ * ROUTER_TOOL::RouteSelected without its event loop: { ids, mode?, autoroute?, layer? }.
+ *
+ * For every pad of a named footprint and every named track, via or pad, each ratsnest line that
+ * starts on it is routed: the route starts at the line's anchor and the router is asked to finish
+ * it (routerAttemptFinish, what Autoroute Selected posts).  On the desktop a line the router cannot
+ * finish is left for the person to finish by hand; here it is given up and counted in "failed",
+ * with its start, so the host can show where.  The routes that finish are committed one by one,
+ * as on the desktop, and come back as wire changes.
+ */
+nlohmann::json PNS_HEADLESS_SESSION::routeSelected( const nlohmann::json& aCmd )
+{
+    if( m_router->RoutingInProgress() )
+        return status( false, wxS( "A route is in progress." ) );
+
+    if( !aCmd.contains( "ids" ) || !aCmd["ids"].is_array() || aCmd["ids"].empty() )
+        return status( false, wxS( "Nothing is selected." ) );
+
+    syncWorld();
+
+    std::string      modeName = aCmd.value( "mode", std::string( "single" ) );
+    PNS::ROUTER_MODE mode = modeName == "diffpair" ? PNS::PNS_MODE_ROUTE_DIFF_PAIR : PNS::PNS_MODE_ROUTE_SINGLE;
+    PCB_LAYER_ID     originalLayer = m_activeLayer;
+
+    // The items in selection order, a footprint by its pads
+    std::vector<BOARD_CONNECTED_ITEM*> itemList;
+
+    for( const nlohmann::json& id : aCmd["ids"] )
+    {
+        if( !id.is_string() )
+            continue;
+
+        BOARD_ITEM* item = m_board->ResolveItem( KIID( id.get<std::string>() ), true );
+
+        if( !item )
+            continue;
+
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            for( PAD* pad : static_cast<FOOTPRINT*>( item )->Pads() )
+                itemList.push_back( pad );
+        }
+        else if( BOARD_CONNECTED_ITEM* conn = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+        {
+            itemList.push_back( conn );
+        }
+    }
+
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = m_board->GetConnectivity();
+    nlohmann::json                     changes = nlohmann::json::array();
+    nlohmann::json                     failed = nlohmann::json::array();
+    int                                routed = 0;
+    bool                               groupStart = true;
+
+    auto collect = [&]()
+    {
+        for( nlohmann::json& change : m_iface->TakeChanges() )
+            changes.push_back( std::move( change ) );
+    };
+
+    for( BOARD_CONNECTED_ITEM* item : itemList )
+    {
+        RN_NET* net = connectivity->GetRatsnestForNet( item->GetNetCode() );
+
+        if( !net )
+            continue;
+
+        std::vector<std::shared_ptr<const CN_ANCHOR>> anchors;
+
+        for( const CN_EDGE& edge : net->GetEdges() )
+        {
+            std::shared_ptr<const CN_ANCHOR> target = edge.GetTargetNode();
+            std::shared_ptr<const CN_ANCHOR> source = edge.GetSourceNode();
+
+            if( !source || source->Dirty() || !target || target->Dirty() )
+                continue;
+
+            if( source->Parent() == item )
+                anchors.push_back( source );
+            else if( target->Parent() == item )
+                anchors.push_back( target );
+        }
+
+        for( const std::shared_ptr<const CN_ANCHOR>& anchor : anchors )
+        {
+            if( !anchor->Valid() )
+                continue;
+
+            m_activeLayer = originalLayer;
+            m_startItem = m_router->GetWorld()->FindItemByParent( anchor->Parent() );
+            m_startSnapPoint = anchor->Pos();
+            m_router->SetMode( mode );
+
+            if( groupStart )
+                groupStart = false;
+            else
+                m_iface->SetCommitFlags( APPEND_UNDO );
+
+            wxString error;
+            bool     done = false;
+
+            if( prepareInteractive( m_startSnapPoint, error ) )
+            {
+                // performRouting with routerAttemptFinish posted
+                if( m_router->Finish() )
+                {
+                    endRouting();
+                    done = true;
+                }
+                else
+                {
+                    error = m_router->FailureReason();
+                    m_router->AbortPlacement();
+                    finishInteractive();
+                }
+            }
+
+            collect();
+
+            if( done )
+            {
+                ++routed;
+            }
+            else
+            {
+                groupStart = true;
+                failed.push_back( { { "at", pt( anchor->Pos() ) },
+                                    { "net", utf8( item->GetNetname() ) },
+                                    { "error", utf8( error ) } } );
+            }
+        }
+    }
+
+    m_iface->SetCommitFlags( 0 );
+    m_activeLayer = originalLayer;
+    m_router->ClearViewDecorations();
+
+    nlohmann::json out = status();
+    out["routed"] = routed;
+    out["failed"] = std::move( failed );
+
+    if( !changes.empty() )
+        out["changes"] = std::move( changes );
+
+    return out;
+}
+
+
+/// The board's generator tool, made once on the session's bare tool manager (no frame, no view:
+/// GENERATOR_TOOL_PNS_PROXY::Reset falls back to the global settings, as kicad-cli's api server).
+GENERATOR_TOOL* PNS_HEADLESS_SESSION::generatorTool()
+{
+    if( !m_genTool )
+    {
+        m_genTool = new GENERATOR_TOOL();
+        m_toolMgr->RegisterTool( m_genTool );
+        m_genTool->Reset( ::TOOL_BASE::MODEL_RELOAD );
+    }
+    else if( m_worldDirty && !m_tunePattern )
+    {
+        // The board was edited: the tool's router starts from it again
+        m_genTool->Reset( ::TOOL_BASE::MODEL_RELOAD );
+    }
+
+    return m_genTool;
+}
+
+
+void PNS_HEADLESS_SESSION::tuneCancel()
+{
+    if( !m_tunePattern || !m_genTool )
+        return;
+
+    m_tunePattern->EditCancel( m_genTool, m_board, nullptr );
+    delete m_tunePattern;
+    m_tunePattern = nullptr;
+    m_tunePreview = nlohmann::json();
+}
+
+
+namespace
+{
+nlohmann::json minOptMax( const MINOPTMAX<long long int>& aValue )
+{
+    return { { "min", aValue.HasMin() ? nlohmann::json( aValue.Min() ) : nlohmann::json() },
+             { "opt", aValue.HasOpt() ? nlohmann::json( aValue.Opt() ) : nlohmann::json() },
+             { "max", aValue.HasMax() ? nlohmann::json( aValue.Max() ) : nlohmann::json() } };
+}
+
+
+nlohmann::json minOptMax( const MINOPTMAX<int>& aValue )
+{
+    return { { "min", aValue.HasMin() ? nlohmann::json( aValue.Min() ) : nlohmann::json() },
+             { "opt", aValue.HasOpt() ? nlohmann::json( aValue.Opt() ) : nlohmann::json() },
+             { "max", aValue.HasMax() ? nlohmann::json( aValue.Max() ) : nlohmann::json() } };
+}
+
+
+template <typename T>
+bool readMinOptMax( const nlohmann::json& aJson, MINOPTMAX<T>& aValue )
+{
+    if( !aJson.is_object() )
+        return false;
+
+    MINOPTMAX<T> value;
+
+    if( aJson.contains( "min" ) && aJson["min"].is_number() )
+        value.SetMin( aJson["min"].get<T>() );
+
+    if( aJson.contains( "opt" ) && aJson["opt"].is_number() )
+        value.SetOpt( aJson["opt"].get<T>() );
+
+    if( aJson.contains( "max" ) && aJson["max"].is_number() )
+        value.SetMax( aJson["max"].get<T>() );
+
+    aValue = value;
+    return true;
+}
+
+
+/// The tool's meander settings from the host's dialog (DIALOG_TUNING_PATTERN_PROPERTIES' fields).
+void readMeanderSettings( const nlohmann::json& aJson, PNS::MEANDER_SETTINGS& aSettings )
+{
+    if( !aJson.is_object() )
+        return;
+
+    aSettings.m_minAmplitude = aJson.value( "minAmplitude", aSettings.m_minAmplitude );
+    aSettings.m_maxAmplitude = aJson.value( "maxAmplitude", aSettings.m_maxAmplitude );
+    aSettings.m_spacing = aJson.value( "spacing", aSettings.m_spacing );
+    aSettings.m_cornerRadiusPercentage = aJson.value( "cornerRadiusPercentage", aSettings.m_cornerRadiusPercentage );
+    aSettings.m_singleSided = aJson.value( "singleSided", aSettings.m_singleSided );
+    aSettings.m_overrideCustomRules = aJson.value( "overrideCustomRules", aSettings.m_overrideCustomRules );
+    aSettings.m_isTimeDomain = aJson.value( "isTimeDomain", aSettings.m_isTimeDomain );
+    aSettings.m_lengthTolerance = aJson.value( "lengthTolerance", aSettings.m_lengthTolerance );
+
+    if( aJson.contains( "cornerStyle" ) )
+        aSettings.m_cornerStyle = aJson["cornerStyle"] == "chamfer" ? PNS::MEANDER_STYLE_CHAMFER
+                                                                     : PNS::MEANDER_STYLE_ROUND;
+
+    if( aJson.contains( "initialSide" ) )
+    {
+        std::string side = aJson["initialSide"].is_string() ? aJson["initialSide"].get<std::string>() : "";
+        aSettings.m_initialSide = side == "left"    ? PNS::MEANDER_SIDE_LEFT
+                                  : side == "right" ? PNS::MEANDER_SIDE_RIGHT
+                                                    : PNS::MEANDER_SIDE_DEFAULT;
+    }
+
+    readMinOptMax( aJson.value( "targetLength", nlohmann::json() ), aSettings.m_targetLength );
+    readMinOptMax( aJson.value( "targetLengthDelay", nlohmann::json() ), aSettings.m_targetLengthDelay );
+    readMinOptMax( aJson.value( "targetSkew", nlohmann::json() ), aSettings.m_targetSkew );
+    readMinOptMax( aJson.value( "targetSkewDelay", nlohmann::json() ), aSettings.m_targetSkewDelay );
+}
+
+
+nlohmann::json meanderSettingsJson( const PNS::MEANDER_SETTINGS& aSettings )
+{
+    return { { "minAmplitude", aSettings.m_minAmplitude },
+             { "maxAmplitude", aSettings.m_maxAmplitude },
+             { "spacing", aSettings.m_spacing },
+             { "cornerStyle", aSettings.m_cornerStyle == PNS::MEANDER_STYLE_CHAMFER ? "chamfer" : "round" },
+             { "cornerRadiusPercentage", aSettings.m_cornerRadiusPercentage },
+             { "singleSided", aSettings.m_singleSided },
+             { "initialSide", aSettings.m_initialSide == PNS::MEANDER_SIDE_LEFT    ? "left"
+                              : aSettings.m_initialSide == PNS::MEANDER_SIDE_RIGHT ? "right"
+                                                                                   : "default" },
+             { "overrideCustomRules", aSettings.m_overrideCustomRules },
+             { "isTimeDomain", aSettings.m_isTimeDomain },
+             { "lengthTolerance", aSettings.m_lengthTolerance },
+             { "targetLength", minOptMax( aSettings.m_targetLength ) },
+             { "targetLengthDelay", minOptMax( aSettings.m_targetLengthDelay ) },
+             { "targetSkew", minOptMax( aSettings.m_targetSkew ) },
+             { "targetSkewDelay", minOptMax( aSettings.m_targetSkewDelay ) } };
+}
+} // namespace
+
+
+/// The tuner's state for the host: what the desktop's TUNING_STATUS_VIEW_ITEM shows and the
+/// tuned path the preview draws.
+nlohmann::json PNS_HEADLESS_SESSION::tuneStatus( bool aOk, const wxString& aError )
+{
+    nlohmann::json out = { { "ok", aOk }, { "state", m_tunePattern ? "tune" : "idle" } };
+
+    if( !aError.IsEmpty() )
+        out["error"] = utf8( aError );
+
+    if( m_finished )
+        out["finished"] = true;
+
+    if( m_tunePicker )
+        out["picked"] = m_tunePicker->m_Uuid.AsStdString();
+
+    if( m_tuneSettings )
+        out["settings"] = meanderSettingsJson( *m_tuneSettings );
+
+    if( m_tunePattern )
+    {
+        out["origin"] = pt( m_tunePattern->GetPosition() );
+        out["end"] = pt( m_tunePattern->GetEnd() );
+        out["layer"] = layerName( m_tunePattern->GetLayer() );
+        out["patternSettings"] = meanderSettingsJson( m_tunePattern->GetSettings() );
+        out["ruleTarget"] = m_tunePattern->HasRuleTarget();
+    }
+
+    if( !m_tunePreview.is_null() )
+    {
+        for( const auto& [key, value] : m_tunePreview.items() )
+            out[key] = value;
+    }
+
+    return out;
+}
+
+
+/**
+ * The length tuner (DRAWING_TOOL::PlaceTuningPattern without its event loop), one event per
+ *  command: { op: "tune", step, x, y, mode?, threshold?, meander? }.
+ *
+ *   hover     motion before the first click: the track under the point (within threshold) is
+ *             picked and a pattern is tried on it, so the status shows its length and target
+ *   start     the first click: a pattern starts on the picked track, at its point nearest x, y
+ *   move      motion after it: the pattern ends at x, y (its side from the end), meanders fitted
+ *   fix       the second click: the pattern and its meanders are committed (wire changes); a
+ *             pattern that needs no meanders or fits none is dropped with the reason, as on the
+ *             desktop
+ *   cancel    Esc / undo
+ *   spacing / amplitude   { sign: 1 | -1 } the spacing / amplitude steps (the 1, 2, 3, 4 keys)
+ *   settings  { settings } the tuning dialog's values for the patterns placed from now on
+ *
+ * mode = "single" | "diffpair" | "skew".  The answer has the pattern's settings, the tuned path
+ * as preview items (the router's own shapes), the length or skew reached and the status.
+ */
+nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
+{
+    if( m_router->RoutingInProgress() )
+        return tuneStatus( false, wxS( "A route is in progress." ) );
+
+    std::string step = aCmd.value( "step", std::string() );
+    EVENT       evt = readEvent( aCmd );
+    std::string modeName = aCmd.value( "mode", std::string( "single" ) );
+    int         mode = modeName == "diffpair" ? LENGTH_TUNING_MODE::DIFF_PAIR
+                       : modeName == "skew"   ? LENGTH_TUNING_MODE::DIFF_PAIR_SKEW
+                                              : LENGTH_TUNING_MODE::SINGLE;
+
+    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+
+    if( !m_tunePattern && ( !m_tuneSettings || mode != m_tuneMode ) )
+    {
+        m_tuneMode = mode;
+        m_tuneSettings = std::make_unique<PNS::MEANDER_SETTINGS>(
+                PCB_TUNING_PATTERN::DefaultSettings( bds, (LENGTH_TUNING_MODE) mode ) );
+    }
+
+    if( aCmd.contains( "meander" ) )
+        readMeanderSettings( aCmd["meander"], *m_tuneSettings );
+
+    GENERATOR_TOOL* genTool = generatorTool();
+    PNS::ROUTER*    router = genTool->Router();
+
+    m_worldDirty = true;   // the routing session's world is read again after a tuning edit
+    m_finished = false;
+
+    auto preview = [&]( PCB_TUNING_PATTERN* aPattern, bool aStatusOnly )
+    {
+        m_tunePreview = nlohmann::json::object();
+
+        PNS::MEANDER_PLACER_BASE* placer = dynamic_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+
+        if( !placer )
+            return;
+
+        PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
+
+        m_tunePreview["status"] = status == PNS::MEANDER_PLACER_BASE::TOO_SHORT  ? "too_short"
+                                  : status == PNS::MEANDER_PLACER_BASE::TOO_LONG ? "too_long"
+                                                                                 : "tuned";
+        m_tunePreview["statusText"] = utf8( PCB_TUNING_PATTERN::StatusMessage( status ) );
+        m_tunePreview["length"] = placer->TuningLengthResult();
+        m_tunePreview["delay"] = placer->TuningDelayResult();
+        m_tunePreview["hasMeanders"] = placer->HasMeanders();
+
+        if( !aStatusOnly )
+        {
+            m_iface->EraseView();
+
+            PNS::ITEM_SET tuned = placer->TunedPath();
+
+            for( PNS::ITEM* item : tuned )
+                m_iface->DisplayItem( item, -1, false, 0 );
+
+            m_tunePreview["preview"] = m_iface->Preview();
+            m_iface->EraseView();
+        }
+    };
+
+    if( step == "settings" )
+    {
+        if( m_tunePattern )
+        {
+            m_tunePattern->ApplyToolSettings( *m_tuneSettings );
+            m_tunePattern->EditStart( genTool, m_board, nullptr );
+            m_tunePattern->Update( genTool, m_board, nullptr );
+            preview( m_tunePattern, false );
+        }
+
+        return tuneStatus();
+    }
+
+    if( step == "cancel" )
+    {
+        tuneCancel();
+        m_tunePicker = nullptr;
+        return tuneStatus();
+    }
+
+    if( step == "spacing" || step == "amplitude" )
+    {
+        if( !m_tunePattern )
+            return tuneStatus( false, _( "Select a track to tune first." ) );
+
+        PNS::MEANDER_PLACER_BASE* placer = dynamic_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+
+        if( placer )
+        {
+            int sign = aCmd.value( "sign", 1 ) < 0 ? -1 : 1;
+
+            if( step == "spacing" )
+            {
+                placer->SpacingStep( sign );
+                m_tunePattern->SetSpacing( placer->MeanderSettings().m_spacing );
+                m_tuneSettings->m_spacing = placer->MeanderSettings().m_spacing;
+            }
+            else
+            {
+                placer->AmplitudeStep( sign );
+                m_tunePattern->SetMaxAmplitude( placer->MeanderSettings().m_maxAmplitude );
+                m_tuneSettings->m_maxAmplitude = placer->MeanderSettings().m_maxAmplitude;
+            }
+
+            m_tunePattern->EditStart( genTool, m_board, nullptr );
+            m_tunePattern->Update( genTool, m_board, nullptr );
+            preview( m_tunePattern, true );
+        }
+
+        return tuneStatus();
+    }
+
+    if( step == "hover" && !m_tunePattern )
+    {
+        // The track under the cursor: of the tracks and arcs within reach, the one whose middle
+        // is nearest (DRAWING_TOOL's collector, high contrast keeping to the active layer)
+        int    threshold = aCmd.value( "threshold", 0 );
+        double best = std::numeric_limits<double>::max();
+
+        m_tunePicker = nullptr;
+
+        for( PCB_TRACK* track : m_board->Tracks() )
+        {
+            if( track->Type() != PCB_TRACE_T && track->Type() != PCB_ARC_T )
+                continue;
+
+            if( m_highContrast && !track->IsOnLayer( m_activeLayer ) )
+                continue;
+
+            if( !track->HitTest( evt.pos, threshold ) )
+                continue;
+
+            VECTOR2I c = track->Type() == PCB_ARC_T ? static_cast<PCB_ARC*>( track )->GetMid() : track->GetCenter();
+            double   d = ( evt.pos - c ).SquaredEuclideanNorm();
+
+            if( d < best )
+            {
+                best = d;
+                m_tunePicker = track;
+            }
+        }
+
+        m_tunePreview = nlohmann::json();
+
+        if( m_tunePicker )
+        {
+            std::unique_ptr<PCB_TUNING_PATTERN> dummy( PCB_TUNING_PATTERN::CreateNew(
+                    genTool, nullptr, m_tunePicker, (LENGTH_TUNING_MODE) m_tuneMode ) );
+
+            dummy->SetPosition( m_tunePicker->GetFocusPosition() );
+            dummy->SetEnd( m_tunePicker->GetFocusPosition() );
+            dummy->ApplyToolSettings( *m_tuneSettings );
+            dummy->EditStart( genTool, m_board, nullptr );
+            dummy->Update( genTool, m_board, nullptr );
+            preview( dummy.get(), false );
+            router->StopRouting();
+        }
+
+        return tuneStatus();
+    }
+
+    if( step == "start" && !m_tunePattern )
+    {
+        if( !m_tunePicker || !m_board->ResolveItem( m_tunePicker->m_Uuid, true ) )
+        {
+            m_tunePicker = nullptr;
+            return tuneStatus( false, wxS( "Nothing to tune here." ) );
+        }
+
+        if( dynamic_cast<PCB_TUNING_PATTERN*>( m_tunePicker->GetParentGroup() ) )
+            return tuneStatus( false, _( "Unable to tune segments inside other tuning patterns." ) );
+
+        m_activeLayer = m_tunePicker->GetLayer();
+        m_tunePattern = PCB_TUNING_PATTERN::CreateNew( genTool, nullptr, m_tunePicker, (LENGTH_TUNING_MODE) m_tuneMode );
+        m_tunePattern->GetSettings().m_signalExtraLength = 0;
+        m_tunePattern->GetSettings().m_signalExtraDelay = 0;
+        m_tunePattern->ApplyToolSettings( *m_tuneSettings );
+
+        int      dummyDist;
+        int      dummyClearance = std::numeric_limits<int>::max() / 2;
+        VECTOR2I closestPt;
+
+        if( m_tunePicker->GetEffectiveShape()->Collide( evt.pos, dummyClearance, &dummyDist, &closestPt ) )
+        {
+            m_tunePattern->SetPosition( closestPt );
+            m_tunePattern->SetEnd( closestPt );
+        }
+
+        m_tunePreview = nlohmann::json();
+        return tuneStatus();
+    }
+
+    if( ( step == "move" || step == "hover" ) && m_tunePattern )
+    {
+        m_tunePattern->SetEnd( evt.pos );
+        m_tunePattern->UpdateSideFromEnd();
+
+        if( m_tunePattern->GetPosition() != m_tunePattern->GetEnd() )
+        {
+            m_tunePattern->EditStart( genTool, m_board, nullptr );
+            m_tunePattern->Update( genTool, m_board, nullptr );
+            preview( m_tunePattern, false );
+        }
+
+        return tuneStatus();
+    }
+
+    if( step == "fix" && m_tunePattern )
+    {
+        if( evt.hasPos )
+        {
+            m_tunePattern->SetEnd( evt.pos );
+            m_tunePattern->UpdateSideFromEnd();
+        }
+
+        BOARD_COMMIT   commit( m_toolMgr, true, false );
+        nlohmann::json changes = nlohmann::json::array();
+        wxString       error;
+
+        m_tunePattern->EditStart( genTool, m_board, &commit );
+
+        bool updated = m_tunePattern->Update( genTool, m_board, &commit );
+        auto* placer = dynamic_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+
+        if( updated && placer && !placer->HasMeanders() )
+        {
+            // A pattern without meanders would be an invisible group around a plain track
+            PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
+
+            m_tunePattern->EditCancel( genTool, m_board, &commit );
+            commit.Revert();
+            router->SyncWorld();
+
+            std::set<BOARD_ITEM*> routerItems;
+
+            for( const GENERATOR_PNS_CHANGES& pnsChanges : genTool->GetRouterChanges() )
+                routerItems.insert( pnsChanges.addedItems.begin(), pnsChanges.addedItems.end() );
+
+            genTool->ClearRouterChanges();
+
+            for( BOARD_ITEM* item : routerItems )
+                delete item;
+
+            delete m_tunePattern;
+            error = wxString::Format( _( "No tuning pattern added: no meanders were needed or would fit (%s)." ),
+                                      PCB_TUNING_PATTERN::StatusMessage( status ) );
+        }
+        else
+        {
+            m_tunePattern->EditFinish( genTool, m_board, &commit );
+            PushHeadlessCommit( m_board, commit, _( "Tune" ), SKIP_UNDO, changes );
+        }
+
+        m_tunePattern = nullptr;
+        m_tunePicker = nullptr;
+        m_tunePreview = nlohmann::json();
+        m_finished = true;
+
+        nlohmann::json out = tuneStatus( error.IsEmpty(), error );
+
+        if( !changes.empty() )
+            out["changes"] = std::move( changes );
+
+        return out;
+    }
+
+    return tuneStatus( false, wxString::Format( wxS( "Unknown tuning step '%s'." ), wxString::FromUTF8( step ) ) );
+}
+
+
+/**
+ * Regenerate generators (GENERATOR_TOOL::RegenerateItem, which the desktop runs when the copper
+ * under a tuning pattern changed): { ids } or { all: true }.  Answered with the wire changes.
+ */
+nlohmann::json PNS_HEADLESS_SESSION::regenerate( const nlohmann::json& aCmd )
+{
+    if( Active() )
+        return status( false, wxS( "A route is in progress." ) );
+
+    GENERATOR_TOOL*              genTool = generatorTool();
+    std::vector<PCB_GENERATOR*>  generators;
+
+    if( aCmd.value( "all", false ) )
+    {
+        for( PCB_GENERATOR* gen : m_board->Generators() )
+            generators.push_back( gen );
+    }
+    else if( aCmd.contains( "ids" ) && aCmd["ids"].is_array() )
+    {
+        for( const nlohmann::json& id : aCmd["ids"] )
+        {
+            if( !id.is_string() )
+                continue;
+
+            if( PCB_GENERATOR* gen = dynamic_cast<PCB_GENERATOR*>( m_board->ResolveItem( KIID( id.get<std::string>() ), true ) ) )
+                generators.push_back( gen );
+        }
+    }
+
+    nlohmann::json changes = nlohmann::json::array();
+
+    for( PCB_GENERATOR* gen : generators )
+    {
+        BOARD_COMMIT commit( m_toolMgr, true, false );
+
+        gen->EditStart( genTool, m_board, &commit );
+        gen->Update( genTool, m_board, &commit );
+        gen->EditFinish( genTool, m_board, &commit );
+        PushHeadlessCommit( m_board, commit, _( "Regenerate" ), SKIP_UNDO, changes );
+    }
+
+    m_worldDirty = true;
+
+    nlohmann::json out = status();
+    out["regenerated"] = (int) generators.size();
+
+    if( !changes.empty() )
+        out["changes"] = std::move( changes );
+
+    return out;
+}
+
+
 /// "trace": true writes the router's own debug messages to stderr (where it shoves, what it
 /// collides with), to compare two builds step by step.
 class TRACE_DECORATOR : public PNS::DEBUG_DECORATOR
@@ -1779,6 +2546,30 @@ nlohmann::json PNS_HEADLESS_SESSION::Run( const nlohmann::json& aCmd )
 
     if( op == "path" )
         return path( aCmd );
+
+    if( op == "routeSelected" )
+        return routeSelected( aCmd );
+
+    if( op == "tune" )
+        return tune( aCmd );
+
+    if( op == "regenerate" )
+        return regenerate( aCmd );
+
+    if( op == "teardrops" )
+    {
+        // Edit > Teardrops on the whole board: { how: "rebuild" | "remove" }
+        if( Active() )
+            return status( false, wxS( "A route is in progress." ) );
+
+        nlohmann::json changes = nlohmann::json::array();
+        RebuildTeardrops( m_board, m_toolMgr, aCmd.value( "how", std::string( "rebuild" ) ), changes );
+        m_worldDirty = true;
+
+        nlohmann::json out = status();
+        out["changes"] = std::move( changes );
+        return out;
+    }
 
     if( op == "hover" )
     {

@@ -17,6 +17,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <optional>
+#include <algorithm>
+#include <nlohmann/json.hpp>
+#include <project/project_file.h>
+#include <project.h>
 #include <wx/log.h>
 #include <eda_item.h>
 #include <layer_ids.h>
@@ -45,6 +50,43 @@
 #include <pcb_painter.h>
 #include <gbr_metadata.h>
 #include <advanced_config.h>
+
+
+/**
+ * Draw order within a layer (Junction).  KiCad draws a layer's items in file order and sorts the
+ * file on save, so the ranks Bring to Front / Send to Back give an item are kept in the project
+ * file (board.junction_draw_order: { "<item uuid>": rank }); items are drawn rank by rank, and
+ * items of one rank keep the board's order.  The web editor's draw-order.ts writes them.
+ */
+template <typename CONTAINER>
+static std::vector<typename CONTAINER::value_type> DrawOrdered( const BOARD* aBoard, const CONTAINER& aItems )
+{
+    using ITEM = typename CONTAINER::value_type;
+
+    std::vector<ITEM> out( aItems.begin(), aItems.end() );
+    PROJECT*          project = aBoard ? aBoard->GetProject() : nullptr;
+
+    if( !project )
+        return out;
+
+    std::optional<nlohmann::json> ranks = project->GetProjectFile().Get<nlohmann::json>( "board.junction_draw_order" );
+
+    if( !ranks || !ranks->is_object() || ranks->empty() )
+        return out;
+
+    auto rankOf = [&]( ITEM aItem ) -> double
+    {
+        auto it = ranks->find( aItem->m_Uuid.AsStdString() );
+        return it != ranks->end() && it->is_number() ? it->template get<double>() : 0.0;
+    };
+
+    std::stable_sort( out.begin(), out.end(),
+                      [&]( ITEM a, ITEM b )
+                      {
+                          return rankOf( a ) < rankOf( b );
+                      } );
+    return out;
+}
 
 void GenerateLayerPoly( SHAPE_POLY_SET* aResult, BOARD *aBoard, PLOTTER* aPlotter, PCB_LAYER_ID aLayer,
                         bool aPlotFPText, bool aPlotReferences, bool aPlotValues );
@@ -370,16 +412,19 @@ void PlotStandardLayer( BOARD* aBoard, PLOTTER* aPlotter, const LSET& aLayerMask
     bool sketchPads = ( onFrontFab || onBackFab ) && aPlotOpt.GetSketchPadsOnFabLayers();
     const wxString variantName = aBoard->GetCurrentVariant();
 
-    // Plot edge layer and graphic items
-    for( const BOARD_ITEM* item : aBoard->Drawings() )
+    // Plot edge layer and graphic items, in the board's draw order (Junction: Bring to Front /
+    // Send to Back rank items; one rank keeps the file's order)
+    for( const BOARD_ITEM* item : DrawOrdered( aBoard, aBoard->Drawings() ) )
         itemplotter.PlotBoardGraphicItem( item );
 
+    std::vector<FOOTPRINT*> orderedFootprints = DrawOrdered( aBoard, aBoard->Footprints() );
+
     // Draw footprint texts:
-    for( const FOOTPRINT* footprint : aBoard->Footprints() )
+    for( const FOOTPRINT* footprint : orderedFootprints )
         itemplotter.PlotFootprintTextItems( footprint );
 
     // Draw footprint other graphic items:
-    for( const FOOTPRINT* footprint : aBoard->Footprints() )
+    for( const FOOTPRINT* footprint : orderedFootprints )
         itemplotter.PlotFootprintGraphicItems( footprint );
 
     // Plot footprint pads

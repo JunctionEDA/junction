@@ -9,7 +9,7 @@
 //   2. a job leaves the open board as it was (the board is parked and read again): an edit applied before the job is
 //      still there after it, and the next check runs;
 //   3. the Plot dialog's plot uses the plot settings stored in the board;
-//   4. the schematic engine writes the netlist in each format and the board engine's updater applies it: the pad of
+//   4. the schematic engine writes the netlist in each format (SPICE too) and the board engine's updater applies it: the pad of
 //      the part takes the schematic's net, and a second run changes nothing;
 //   5. the older-version export answers with the compatibility report and writes a board an older KiCad reads.
 // Skipped (exit 0) when the engines are not built: static/dist/pyodide/junction-engine.{js,wasm}, or JX_ENGINE_DIR.
@@ -153,7 +153,7 @@ function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } c
     const sjob = (request) => JSON.parse(S.ccall("jx_job", "string", ["string"], [JSON.stringify(Object.assign({ input: "/work/board.kicad_sch", list: "/out" }, request, { output: "/out/" + (request.output || "") }))]));
     let netlist = "";
     test("the schematic engine writes the netlist in each format", () => {
-      for (const [format, re] of [["kicad", /^\(export\s+\(version "E"\)/], ["orcadpcb2", /^\( \{ EESchema Netlist/], ["cadstar", /^\.HEA/], ["pads", /\*PADS-PCB\*/], ["xml", /<export version="E">/]]) {
+      for (const [format, re] of [["kicad", /^\(export\s+\(version "E"\)/], ["orcadpcb2", /^\( \{ EESchema Netlist/], ["cadstar", /^\.HEA/], ["pads", /\*PADS-PCB\*/], ["xml", /<export version="E">/], ["spice", /^\.title[\s\S]*R1 [\s\S]*\.end\s*$/m]]) {
         const a = sjob({ job: "netlist", settings: { format }, output: "n." + format });
         assert.equal(a.ok, true, format + ": " + JSON.stringify(a.messages || a.error));
         const text = S.FS.readFile("/out/n." + format, { encoding: "utf8" });

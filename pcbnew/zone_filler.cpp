@@ -37,6 +37,7 @@
 #include <board_design_settings.h>
 #include <drc/drc_engine.h>
 #include <zone.h>
+#include <keepout_shapes.h>
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_shape.h>
@@ -350,6 +351,10 @@ void forEachBoardAndFootprintZone( BOARD* aBoard, Func&& aFunc )
         for( ZONE* zone : footprint->Zones() )
             aFunc( zone );
     }
+
+    // Shapes on a keep-out layer keep pours out as rule areas do
+    for( ZONE* zone : KEEPOUT_SHAPES::Zones( aBoard ) )
+        aFunc( zone );
 }
 
 bool isZoneFillKeepout( const ZONE* aZone, PCB_LAYER_ID aLayer, const BOX2I& aBBox )
@@ -754,10 +759,15 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
                 return highestSameNetZone ? highestSameNetZone : highestPriorityZone;
             };
 
+    std::vector<ZONE*> pourKeepoutCandidates( m_board->Zones().begin(), m_board->Zones().end() );
+
+    for( ZONE* zone : KEEPOUT_SHAPES::Zones( m_board ) )
+        pourKeepoutCandidates.push_back( zone );
+
     auto isInPourKeepoutArea =
             [&]( const BOX2I& bbox, PCB_LAYER_ID itemLayer, const VECTOR2I& testPoint ) -> bool
             {
-                for( ZONE* zone : m_board->Zones() )
+                for( ZONE* zone : pourKeepoutCandidates )
                 {
                     if( !zone->GetIsRuleArea() )
                         continue;

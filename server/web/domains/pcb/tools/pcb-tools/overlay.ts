@@ -1,4 +1,5 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
+import { engineDragRatsnest, engineDragRatsnestEnd } from "./engine-ratsnest";
 import { drawEngineRoute, engineRouteGuard } from "./engine-route";
 import { drawSmartGuides, type SmartGuideResult } from "../smart-guides";
 import { sizeUnits } from "./edit-commands";
@@ -237,6 +238,19 @@ export function dynamicRatsnest(doc: BoardDoc, moving: Set<string>) {
   }
   return out;
 }
+/**
+ * The dynamic lines while items move: the engine's (CONNECTIVITY_DATA::ComputeLocalRatsnest on its board, which
+ * keeps the items where they were until the move is committed, moved by the offset) for a plain select-tool move;
+ * the TypeScript port above for a turn or flip in the move, the app's own footprint drag, or before the engine answers.
+ */
+function movingRatsnest(doc: BoardDoc, moving: Set<string>) {
+  const E = editorState(), mv = S.move;
+  if (mv && mv.moved && !mv.xformed && !(mv.conns && mv.conns.length) && !(E && E.drag && E.drag.moved)) {
+    const l = engineDragRatsnest(doc, [...moving], [mv.last[0] - mv.start[0], mv.last[1] - mv.start[1]]);
+    if (l) return l;
+  }
+  return dynamicRatsnest(doc, moving);
+}
 /** Ids moving right now: the app's footprint drag / Move (M) and the module's own select-tool move. */
 export function movingIds() {
   const out = new Set<string>(); const E = editorState();
@@ -360,9 +374,10 @@ export function ratsnestPaint(ctx: PcbCtx): RatsnestPaint | null {
     let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
   }
   const batches: RatsnestBatch[] = [...byColor].map(([color, ls]) => ({ color, lines: ls }));
+  if (!moving.size) engineDragRatsnestEnd();
   if (moving.size) {
     const dyn = new Map<string, { a: Pt; b: Pt }[]>();
-    for (const l of dynamicRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
+    for (const l of movingRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
     for (const [color, ls] of dyn) batches.push({ color, lines: ls });
   }
   if (!batches.length) { lastPaint = null; return null; }

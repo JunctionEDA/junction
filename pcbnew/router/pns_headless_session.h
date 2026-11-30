@@ -19,12 +19,14 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <set>
 #include <vector>
 
 #include <board_connected_item.h>
 #include <eda_units.h>
+#include <kiid.h>
 #include <layer_ids.h>
 #include <lset.h>
 #include <math/vector2d.h>
@@ -34,16 +36,38 @@
 #include "pns_kicad_iface.h"
 
 class BOARD;
+class BOARD_COMMIT;
 class BOARD_ITEM;
+class GENERATOR_TOOL;
+class PCB_TUNING_PATTERN;
+class ZONE;
 class PCB_GRID_HELPER;
 class TOOL_MANAGER;
 
 namespace PNS
 {
 class ITEM;
+class MEANDER_SETTINGS;
 class ROUTER;
 class ROUTING_SETTINGS;
 }
+
+
+/// The board's teardrop zones by id, to report what a push rebuilt (ReportTeardrops).
+std::map<KIID, ZONE*> SnapshotTeardrops( BOARD* aBoard );
+
+/// The teardrops added and removed since aBefore as wire changes (ids in aSeen are skipped and
+/// added to it); removed teardrops are freed.
+void ReportTeardrops( BOARD* aBoard, const std::map<KIID, ZONE*>& aBefore, std::set<KIID>& aSeen,
+                      nlohmann::json& aChanges );
+
+/// Teardrops on the whole board (Edit > Teardrops): "rebuild" (TEARDROP_MANAGER::UpdateTeardrops,
+/// forceFullUpdate) or "remove"; the teardrops added and removed go to aChanges.
+void RebuildTeardrops( BOARD* aBoard, TOOL_MANAGER* aToolMgr, const std::string& aOp, nlohmann::json& aChanges );
+
+/// Push a commit on a headless board and add what it did to aChanges as wire changes.
+void PushHeadlessCommit( BOARD* aBoard, BOARD_COMMIT& aCommit, const wxString& aMessage, int aFlags,
+                         nlohmann::json& aChanges );
 
 
 /**
@@ -122,6 +146,9 @@ public:
     /// The board was edited outside the router: its world is rebuilt before the next start.
     void BoardChanged() { m_worldDirty = true; }
 
+    /// A tuning pattern is being placed (between the first click and the second).
+    bool Tuning() const { return m_tunePattern != nullptr; }
+
     /**
      * Run one command: { op, x, y, ... } plus optional "settings" (ROUTING_SETTINGS by its
      * parameter names) and "editor" (the frame state).  See the .cpp for each op.
@@ -162,6 +189,12 @@ private:
     nlohmann::json start( const nlohmann::json& aCmd );
     nlohmann::json drag( const nlohmann::json& aCmd );
     nlohmann::json path( const nlohmann::json& aCmd );
+    nlohmann::json routeSelected( const nlohmann::json& aCmd );
+    nlohmann::json tune( const nlohmann::json& aCmd );
+    nlohmann::json regenerate( const nlohmann::json& aCmd );
+    nlohmann::json tuneStatus( bool aOk = true, const wxString& aError = wxEmptyString );
+    void           tuneCancel();
+    GENERATOR_TOOL* generatorTool();
     nlohmann::json status( bool aOk = true, const wxString& aError = wxEmptyString );
     void           endRouting();
 
@@ -188,4 +221,13 @@ private:
     bool         m_magneticTracks;
     bool         m_dragging;
     bool         m_finished;   ///< the last command ended the route
+
+    // DRAWING_TOOL::PlaceTuningPattern's state
+    TOOL_MANAGER*                          m_toolMgr;
+    GENERATOR_TOOL*                        m_genTool;
+    PCB_TUNING_PATTERN*                    m_tunePattern;
+    BOARD_CONNECTED_ITEM*                  m_tunePicker;
+    int                                    m_tuneMode;       ///< LENGTH_TUNING_MODE
+    std::unique_ptr<PNS::MEANDER_SETTINGS> m_tuneSettings;   ///< the tool's meanderSettings
+    nlohmann::json                         m_tunePreview;
 };

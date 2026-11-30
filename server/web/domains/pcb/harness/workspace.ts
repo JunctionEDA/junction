@@ -28,6 +28,7 @@ import { drawingsTool } from "../mcp/drawings";
 import { systemsTool, harnessesTool } from "../mcp/systems";
 import { systemBoard } from "../system/boards";
 import { runKicadExport } from "../engine/exports";
+import { nodeEngineAvailable, nodeEngineDrc, nodeEngineRatsnest, nodeEngineRoute } from "../engine/node";
 import { applyChanges as applyItemChanges, parseItemDoc, serializeItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
 const W = globalThis as any;
@@ -120,7 +121,14 @@ export class Workspace {
     const all = (this.proPath ? entries.concat([{ docId: "pro", path: this.proPath, docType: "kicad_pro" }]) : entries).concat(this.extras.map((x) => ({ docId: x.docId, path: x.path, docType: x.docType })));
     const nothing = () => undefined;
     const state = { project: { projectId: "harness", name: this.name, docs: all }, docs: entries, doc: entries.find((e) => e.docId === h.docId), docId: h.docId, role: this.role, me: { id: 0, login: "harness", name: "Harness" } };
+    // KiCad's engine (wasm, in this process) on the board as this script has it now, as the MCP host gives it a live
+    // board: run_checks engine "kicad", the route / route_selected / tune / teardrops / regenerate edits, the ratsnest
+    const board = h.docType === "kicad_pcb" && nodeEngineAvailable();
+    const input = () => ({ pcb: this.textOf(h), pro: this.pro, dru: this.dru });
     const ed = { kdoc: doc, IU: h.docType === "kicad_sch" ? 1e4 : 1e6, proSettings: this.pro, druText: this.dru, viewOnly: false, selection: new Set<string>(), selected: null, zoom: 1,
+      engineDrc: board ? (o: { refill?: boolean; allTrackErrors?: boolean }) => nodeEngineDrc(Object.assign(input(), { refill: !o || o.refill !== false, allTrackErrors: !!(o && o.allTrackErrors) })) : undefined,
+      engineRoutePlan: board ? (commands: Record<string, unknown>[]) => nodeEngineRoute(input(), commands) : undefined,
+      engineRatsnest: board ? () => nodeEngineRatsnest(input()) : undefined,
       api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
     W.CollabEditor = ed; design.forgetDocs();
     return ed;

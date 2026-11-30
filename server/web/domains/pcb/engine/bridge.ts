@@ -15,8 +15,13 @@
 // from the document (or removed when the document no longer has it); if that fails too the engine is set aside
 // for this document and the callers fall back to what they did before it existed.
 //
-// Nothing here runs unless the engine is switched on (engineEnabled): Preferences > Junction engine, the
-// `?engine=wasm` page parameter, or localStorage "junction.engine" = "wasm".
+// The engine is how the board editor checks, fills, routes, tunes and rebuilds teardrops: it is always on.  Only
+// when it cannot run here (a browser without WebAssembly exceptions, a server without the engine files, a board it
+// refused) do the callers fall back to what they did before it existed; the `?engine=ts` page parameter forces that
+// for a diagnosis.
+//
+// The person's own edits are "local": the engine rebuilds the teardrops of the copper they touch, as the desktop's
+// commit does, and hands those back (EngineHost.teardrops) for the document to take into the same undo step.
 import type { WireChange } from "../canvas/types";
 import type { JobAnswer, JobFile } from "./jobfs";
 export type { JobAnswer, JobFile } from "./jobfs";
@@ -44,6 +49,8 @@ export interface EngineHost {
    * reads (a drawing sheet, the symbol library table), by path relative to the project, and the root sheet's path.
    */
   schProject?(): Promise<{ root: string; files: Record<string, string | ArrayBuffer> } | null>;
+  /** Teardrops the engine rebuilt for a local edit: the document takes them into the edit's undo step. */
+  teardrops?(changes: WireChange[]): void;
 }
 
 type Phase = "off" | "base" | "loading" | "live" | "failed";
@@ -57,6 +64,10 @@ const S = {
   phase: "off" as Phase,
   baseText: null as string | null,
   queue: [] as WireChange[],
+  /** for each queued change, whether it is the person's own edit (the engine rebuilds its teardrops) */
+  local: [] as boolean[],
+  /** the next engineNote is the person's own commit (engineMarkLocal) */
+  nextLocal: false,
   header: {} as Record<string, string>,
   files: { pro: null as string | null, dru: null as string | null },
   /** font files the engine already has, by name */
@@ -74,15 +85,12 @@ const S = {
 
 // The page parameter as the page was opened with it: the editor rewrites the address once the board is open.
 const ASKED = ((): string | null => { try { return typeof location !== "undefined" ? new URLSearchParams(location.search).get("engine") : null; } catch (e) { return null; } })();
-/** Whether the wasm engine is switched on for this browser. */
-export function engineEnabled(): boolean {
-  try {
-    const q = ASKED;
-    if (q === "wasm") return true; if (q === "ts") return false;
-    return typeof localStorage !== "undefined" && localStorage.getItem("junction.engine") === "wasm";
-  } catch (e) { return false; }
-}
-export function setEngineEnabled(on: boolean): void { try { if (on) localStorage.setItem("junction.engine", "wasm"); else localStorage.removeItem("junction.engine"); } catch (e) { /* no storage */ } if (!on) engineStop(); }
+/** Whether the board editor runs on KiCad's engine: always, unless the page was opened with `?engine=ts`. */
+export function engineEnabled(): boolean { return ASKED !== "ts"; }
+/** Kept for callers of the old switch: the engine cannot be switched off any more (stopping it only drops its board). */
+export function setEngineEnabled(on: boolean): void { if (!on) engineStop(); }
+/** The changes the document takes next are the person's own edit (commitChanges): their teardrops come from the engine. */
+export function engineMarkLocal(): void { S.nextLocal = true; queueMicrotask(() => { S.nextLocal = false; }); }
 
 export function installEngine(host: EngineHost): void { S.host = host; }
 /** What the bridge has done, for the status line and the tests. */
@@ -103,28 +111,32 @@ function startWorker(): void {
 }
 function failAll(e: Error): void { for (const p of S.waiting.values()) p.fail(e); S.waiting.clear(); if (S.worker) { S.worker.terminate(); S.worker = null; } }
 /** Stop the engine and forget its board (the editor left the board, or the engine was switched off). */
-export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false; }
+export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.local = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false; }
 
 /** The board was (re)opened from `text`: the engine starts over from it. */
 export function engineReset(text: string): void {
   if (!engineEnabled() || !S.host) { if (S.phase !== "off") engineStop(); return; }
   failAll(new Error("document replaced"));   // a fresh worker: the old board's memory goes with it
   S.fonts.clear();
-  S.phase = "base"; S.baseText = text; S.queue = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false;
+  S.phase = "base"; S.baseText = text; S.queue = []; S.local = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false;
   whenIdle();
 }
 
 /** Changes the document just took, in order. */
 export function engineNote(changes: readonly WireChange[] | null | undefined): void {
+  const local = S.nextLocal; S.nextLocal = false;
   if (S.phase === "off" || S.phase === "failed" || !changes) return;
+  let any = false;
   for (const c of changes) {
     if (!c) continue;
     if (c.typeName === "BOARD_SETUP") { for (const p of c.properties || []) if (p && p.after && typeof p.after.v === "string" && (p.name === "general" || p.name === "layers" || p.name === "setup")) S.header[p.name] = p.after.v; continue; }
     if (c.sexpr && S.echo.get(c.id) === c.sexpr) { S.echo.delete(c.id); continue; }
     if (c.kind === "REMOVED" && S.echoGone.delete(c.id)) continue;
-    S.queue.push(c);
+    S.queue.push(c); S.local.push(local); any = true;
   }
-  whenIdle();
+  // the person's edit: its teardrops are wanted soon, not when the page is next idle
+  if (local && any && S.phase === "live" && typeof window !== "undefined") window.setTimeout(() => { void engineSync(); }, 0);
+  else whenIdle();
 }
 
 function whenIdle(): void {
@@ -162,16 +174,22 @@ async function sync(): Promise<boolean> {
   if (S.phase !== "live") return false;
   if (S.routing) return true;
   while (S.queue.length) {
-    const batch = S.queue; S.queue = [];
-    const r = await send({ t: "apply", changes: batch });
-    if (r.busy) { S.queue = batch.concat(S.queue); S.routing = true; return true; }
+    // one run of changes that are all local or all not (a local run rebuilds the teardrops of what it touches)
+    const local = S.local[0]; let n = 1; while (n < S.queue.length && S.local[n] === local) n++;
+    const batch = S.queue.slice(0, n), flags = S.local.slice(0, n); S.queue = S.queue.slice(n); S.local = S.local.slice(n);
+    const r = await send({ t: "apply", changes: batch, local });
+    if (r.busy) { S.queue = batch.concat(S.queue); S.local = flags.concat(S.local); S.routing = true; return true; }
     S.stats.applied += Number(r.applied) || 0;
     const failed = (r.failed as string[] | undefined) || [];
     if (failed.length && !(await heal(failed))) throw new Error(`engine refused ${failed.length} change(s)`);
+    const td = (r.changes as WireChange[] | undefined) || [];
+    if (td.length) { noteEcho(td); if (S.host && S.host.teardrops) S.host.teardrops(td); }
   }
   if (Object.keys(S.header).length) { const header = S.header; S.header = {}; await send({ t: "reload", header }); S.stats.reloads++; }
   return true;
 }
+/** Changes the engine made itself: the document's taking them is not sent back. */
+function noteEcho(changes: readonly WireChange[]): void { for (const c of changes) { if (c.kind === "REMOVED") S.echoGone.add(c.id); else if (c.sexpr) S.echo.set(c.id, c.sexpr); } }
 /** Send the items of refused changes again, whole, from the document. */
 async function heal(ids: string[]): Promise<boolean> {
   const host = S.host!, doc = host.doc(); if (!doc) return false;
@@ -218,14 +236,46 @@ export async function engineDrc(o: { allTrackErrors?: boolean; units?: string; r
   } catch (e) { console.warn("engine drc:", e); return null; }
 }
 
-/** KiCad's zone fill of the whole board: every copper zone as a whole-item change, or null. */
-export async function engineFill(): Promise<{ changes: WireChange[]; summary: Record<string, unknown> } | null> {
+/**
+ * KiCad's zone fill of the whole board: every copper zone as a whole-item change, or null.  With teardrops the
+ * teardrops are rebuilt first (ZONE_FILLER_TOOL::FillAllZones): the ones it adds come as ADDED zones and the ones it
+ * takes away as REMOVED.
+ */
+export async function engineFill(o: { teardrops?: boolean } = {}): Promise<{ changes: WireChange[]; summary: Record<string, unknown> } | null> {
   if (!(await engineSync())) return null;
-  try { await syncProject(); const f = await send({ t: "fill" }); const changes = f.changes as WireChange[];
-    S.echo.clear(); for (const c of changes) if (c.sexpr) S.echo.set(c.id, c.sexpr);
+  try { await syncProject(); const f = await send({ t: "fill", teardrops: !!o.teardrops }); const changes = f.changes as WireChange[];
+    S.echo.clear(); noteEcho(changes);
     return { changes, summary: f.summary as Record<string, unknown> }; }
   catch (e) { console.warn("engine fill:", e); return null; }
 }
+
+/** Edit > Teardrops on the whole board (TEARDROP_MANAGER): rebuild them all from the pads' settings, or remove them.  The changes, or null. */
+export async function engineTeardrops(op: "rebuild" | "remove" = "rebuild"): Promise<WireChange[] | null> {
+  if (S.routing || !(await engineSync())) return null;
+  try {
+    await syncProject();
+    const a = (await send({ t: "teardrops", request: { op } })).answer as { ok: boolean; changes?: WireChange[] };
+    if (!a.ok) return null;
+    const changes = a.changes || []; noteEcho(changes); return changes;
+  } catch (e) { console.warn("engine teardrops:", e); return null; }
+}
+
+/**
+ * The ratsnest of items being moved (the move tool's dynamic ratsnest): the lines from the moved items, offset by
+ * dx, dy (nm), to the nearest of their nets on the rest of the board, as [net, x1, y1, x2, y2, …].  end: the move is
+ * over.  Null when the engine cannot answer now (it is busy or loading): the caller draws the last answer.
+ */
+let dragRatsBusy = false;
+export async function engineDragRatsnest(r: { ids: string[]; dx: number; dy: number } | { end: true }): Promise<{ edges: number[] } | null> {
+  if (S.phase !== "live" || S.routing) return null;
+  if (!("end" in r) && dragRatsBusy) return null;   // moves pile up: only the latest is worth an answer
+  dragRatsBusy = true;
+  try { return (await send({ t: "drag_ratsnest", request: r })).ratsnest as { edges: number[] }; }
+  catch (e) { console.warn("engine drag ratsnest:", e); return null; }
+  finally { dragRatsBusy = false; }
+}
+/** The engine's board is in step with the document (no change waits), so its ratsnest is the document's. */
+export function engineSettled(): boolean { return S.phase === "live" && !S.queue.length && !S.routing && !S.going; }
 
 /** The engine's board as file text (the tests compare it with the document). */
 export async function engineText(): Promise<string | null> {
@@ -240,7 +290,7 @@ export async function engineItem(id: string): Promise<string | null> {
 
 /** What a router command answers (PNS_HEADLESS_SESSION::status): lengths in nm, layers by name. */
 export interface EngineRouteAnswer {
-  ok: boolean; state: "idle" | "route" | "drag"; activeLayer: string; error?: string; finished?: boolean; changes?: WireChange[];
+  ok: boolean; state: "idle" | "route" | "drag" | "tune"; activeLayer: string; error?: string; finished?: boolean; changes?: WireChange[];
   cursor?: [number, number]; startItem?: string; endItem?: string; layer?: string; placingVia?: boolean; nets?: string[];
   sizes?: { width: number; widthSource: string; clearance: number; clearanceSource: string; viaDiameter: number; viaDrill: number; dpWidth: number; dpGap: number; dpWidthSource: string; dpGapSource: string };
   start?: [number, number]; end?: [number, number]; placed?: boolean; violatesDrc?: boolean;
@@ -263,14 +313,18 @@ export async function engineRoute(cmd: Record<string, unknown>): Promise<EngineR
   if (S.phase !== "live") return null;
   try {
     const a = (await send({ t: "route", cmd })).answer as EngineRouteAnswer;
-    for (const c of a.changes || []) { if (c.kind === "REMOVED") S.echoGone.add(c.id); else if (c.sexpr) S.echo.set(c.id, c.sexpr); }
+    noteEcho(a.changes || []);
     const was = S.routing; S.routing = a.state !== "idle";
     if (was && !S.routing) whenIdle();
     return a;
   } catch (e) { console.warn("engine route:", e); S.routing = false; return null; }
 }
 /** The engine's ratsnest. */
-export interface EngineRatsnest { names: Record<string, string>; edges: number[]; unconnected: number }
+export interface EngineRatsnest {
+  names: Record<string, string>; edges: number[]; unconnected: number;
+  /** per edge, its source then its target: [item id (a pad: its footprint's), "<footprint>#<pad index>" for a pad, copper layers] */
+  ends?: [string, string, string[]][];
+}
 /** KiCad's ratsnest of the board as it is now (RN_NET edges, nm), or null. */
 export async function engineRatsnest(): Promise<EngineRatsnest | null> {
   if (!(await engineSync())) return null;
@@ -340,7 +394,7 @@ function schBoot(): Promise<void> {
   }
   return SCH.booted;
 }
-/** Whether schematic jobs can run on the engine here (the engine is switched on and the editor gave it the project). */
+/** Whether schematic jobs can run on the engine here (the engine runs and the editor gave it the project). */
 export function schEngineUsable(): boolean { return engineEnabled() && !!S.host && !!S.host.schWorkerUrl && !!S.host.schProject; }
 /**
  * One of KiCad's schematic jobs on the project's schematic as it is now (eeschema/wasm_engine/sch_engine_main.cpp:

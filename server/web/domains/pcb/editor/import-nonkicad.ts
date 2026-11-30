@@ -1,7 +1,11 @@
 // File > Import > Non-KiCad Board File... (PCB_EDIT_FRAME::OnFileHistory / ImportFile) and Non-KiCad Schematic...
 // (SCH_EDIT_FRAME::importFile).  The desktop opens the file's own importer and makes a new KiCad board or schematic
-// from it; online, the server runs the same importers (server/src/nonkicad_import.rs, `kicad-cli import`) and the
-// result is a new online project, opened on the document asked for.  The open project is never overwritten.
+// from it; online, KiCad's importers run in this browser on the engine (engine/bridge.ts engineImport: the board
+// importers on the board engine, the schematic ones on the schematic engine) and the KiCad files they write become a
+// new online project; when the engine cannot run (several files, an archive, no engine) the server runs the same
+// importers (server/src/nonkicad_import.rs, `kicad-cli import`).  The project is opened on the document asked for.
+// The open project is never overwritten.
+import { engineImport } from "../engine/bridge";
 import { navigate } from "./home";
 import { messageBox } from "./pcbdialogs/ui";
 import { toast } from "./util";
@@ -36,11 +40,29 @@ export function importNonKicad(kind: "board" | "schematic"): void {
   input.click();
 }
 
+/** One file through KiCad's importer on the engine: the KiCad files it wrote, or null (no engine, or it failed). */
+async function importOnEngine(kind: "board" | "schematic", file: File): Promise<{ files: File[]; notes: string[] } | null> {
+  if (/\.zip$/i.test(file.name)) return null;
+  const base = file.name.replace(/\.[^.]*$/, "") || "imported";
+  const out = base + (kind === "board" ? ".kicad_pcb" : ".kicad_sch");
+  const r = await engineImport(kind === "board" ? "pcb" : "sch", file.name, await file.arrayBuffer(), {}, out);
+  if (!r || !r.answer.ok) return null;
+  const made = r.files.filter((f) => /\.kicad_(pcb|sch|pro|prl|dru|sym|mod)$|fp-lib-table$|sym-lib-table$/.test(f.name));
+  if (!made.some((f) => f.name.endsWith(kind === "board" ? ".kicad_pcb" : ".kicad_sch"))) return null;
+  const notes = (r.answer.messages || []).filter((m) => m.severity !== "info").map((m) => m.text);
+  return { files: made.map((f) => new File([f.data as BlobPart], f.name.replace(/^.*\//, ""))), notes };
+}
+
 async function run(kind: "board" | "schematic", files: File[]): Promise<void> {
   const form = new FormData();
-  if (files.length === 1 && /\.zip$/i.test(files[0].name)) form.append("archive", files[0], files[0].name);
-  else for (const f of files) form.append("file", f, f.name);
   toast(`Importing ${files.map((f) => f.name).join(", ")}…`, 60000);
+  let local: { files: File[]; notes: string[] } | null = null;
+  if (files.length === 1) { try { local = await importOnEngine(kind, files[0]); } catch (e) { console.warn("engine import:", e); local = null; } }
+  if (local) {
+    form.append("name", files[0].name.replace(/\.[^.]*$/, ""));
+    for (const f of local.files) form.append("file", f, f.name);
+  } else if (files.length === 1 && /\.zip$/i.test(files[0].name)) form.append("archive", files[0], files[0].name);
+  else for (const f of files) form.append("file", f, f.name);
   let r: Response;
   try {
     r = await fetch("/api/projects", { method: "POST", body: form, credentials: "same-origin" });
@@ -60,7 +82,7 @@ async function run(kind: "board" | "schematic", files: File[]): Promise<void> {
   const want = kind === "board" ? "kicad_pcb" : "kicad_sch";
   const doc = (res.docs || []).filter((d) => d.docType === want && d.docId && d.path)
     .sort((a, b) => a.path!.split("/").length - b.path!.split("/").length || a.path!.length - b.path!.length)[0];
-  const notes = res.converted?.notes || [];
+  const notes = local ? local.notes : res.converted?.notes || [];
   toast(`Imported as the new project “${res.name}”${notes.length ? ` (${notes.length} importer message${notes.length === 1 ? "" : "s"})` : ""}`, 5000);
   navigate(`/p/${res.projectId}/edit` + (doc ? `?doc=${doc.docId}` : ""));
 }
