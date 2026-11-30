@@ -51,13 +51,15 @@ export class Workspace {
   private proDirty = false;
   private rules: Record<string, number | string> | undefined;
   private current: Held | null = null;
+  /** the project's other text files the tools read (library tables, design block metadata) */
+  private extras: { docId: string; path: string; docType: string; text: string }[] = [];
 
   constructor(readonly name: string, inputs: DocInput[], private backend: Backend, private role = "editor") {
     let n = 0;
     for (const d of inputs) {
       const docType = typeOf(d.path);
       if (docType === "kicad_pro") { this.pro = d.text; this.proPath = d.path; continue; }
-      if (!docType) continue;
+      if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text }); continue; }
       this.docs.push({ docId: d.docId || `local-${++n}`, path: d.path, docType, text: d.text, kdoc: null, changes: new Map(), basis: {}, lines: [], dirty: false });
     }
     // the tool modules fetch site-relative addresses: the project's own documents are answered from here
@@ -66,6 +68,8 @@ export class Workspace {
       const m = /^\/api\/docs\/([^/]+)\/(content|ops)/.exec(url);
       if (m) {
         const h = this.docs.find((d) => d.docId === m[1]);
+        const x = h ? null : this.extras.find((d) => d.docId === m[1]);
+        if (x) return response({ ok: true, status: 200, body: m[2] === "ops" ? '{"ops":[]}' : x.text });
         if (!h) return response({ ok: false, status: 404, body: "{}" });
         return response({ ok: true, status: 200, body: m[2] === "ops" ? '{"ops":[]}' : this.textOf(h) });
       }
@@ -100,7 +104,7 @@ export class Workspace {
   private open(h: Held): any {
     const doc = this.parsed(h); this.current = h;
     const entries = this.docs.map((d) => ({ docId: d.docId, path: d.path, docType: d.docType }));
-    const all = this.proPath ? entries.concat([{ docId: "pro", path: this.proPath, docType: "kicad_pro" }]) : entries;
+    const all = (this.proPath ? entries.concat([{ docId: "pro", path: this.proPath, docType: "kicad_pro" }]) : entries).concat(this.extras.map((x) => ({ docId: x.docId, path: x.path, docType: x.docType })));
     const nothing = () => undefined;
     const state = { project: { projectId: "harness", name: this.name, docs: all }, docs: entries, doc: entries.find((e) => e.docId === h.docId), docId: h.docId, role: this.role, me: { id: 0, login: "harness", name: "Harness" } };
     const ed = { kdoc: doc, IU: h.docType === "kicad_sch" ? 1e4 : 1e6, proSettings: this.pro, viewOnly: false, selection: new Set<string>(), selected: null, zoom: 1,

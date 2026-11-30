@@ -417,6 +417,17 @@ export async function writeRulesDocument(conn: Conn, docId: string, text: string
   if (!ok) throw new ToolError("The rules file could not be saved.");
 }
 
+/** Replace a project text file (a library table, a design block's files) the way the editor's writeProjectText does:
+ *  an op that records the new text, then the text as the snapshot at that op. */
+export async function writeTextDocument(conn: Conn, docId: string, text: string, label: string): Promise<boolean> {
+  return withDocument(conn, docId, async (live, sendOp) => {
+    if (live.role !== "editor") throw new ToolError("You have view-only access to this project.");
+    const seq = await sendOp([{ id: "table", kind: "MODIFIED", typeName: "LIB_TABLE", note: label, properties: [{ name: "text", after: { type: "string", v: text } }] }]);
+    const r = await W.fetch(`/api/docs/${docId}/snapshots?seq=${seq}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
+    return r.ok;
+  });
+}
+
 /** The dotted paths at which two plain JSON values differ, with the new value at each (arrays are compared whole). */
 export function jsonDiff(a: any, b: any, path: string[] = [], out: { path: string[]; value: any }[] = []): { path: string[]; value: any }[] {
   const obj = (v: any) => v && typeof v === "object" && !Array.isArray(v);

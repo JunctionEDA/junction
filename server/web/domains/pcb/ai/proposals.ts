@@ -16,6 +16,7 @@ import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
 import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
+import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
@@ -370,6 +371,8 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "fill_zones" && doc.type === "pcb") e.__fill = await planFill(doc, edits.length);
       else if (e.op === "assign_models" && doc.type === "pcb") e.__models = await partModels(doc);
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
+      else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
+      else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
   }));
 }
@@ -999,7 +1002,15 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "modify", text: (e.paper !== undefined ? `Page size ${doc.paper || "A4"} → ${custom ? `${fmt(cw)} x ${fmt(ch)} mm` : paper}` : "Title block") + (lines4.length ? `: ${lines4.map((key) => `${key} "${e[key]}"`).join(", ")}` : ""), ids: [] });
           break;
         }
-        default: throw new ToolError(`unknown op "${e.op}"`);
+        default: {
+          if (!BOARD_OPS.has(e.op) && !SHEET_OPS.has(e.op)) throw new ToolError(`unknown op "${e.op}"`);
+          const both = SHEET_OPS.has(e.op) && BOARD_OPS.has(e.op);
+          if (!both) { if (SHEET_OPS.has(e.op)) schOnly(e.op); else pcbOnly(e.op); }
+          (SHEET_OPS.has(e.op) && (isSch || !both) ? sheetOp : boardOp)(e, { doc, changes, lines, details, touch, touched, modified: (it, node) => modified(doc, it, node), pro: (path, value) => {
+            const r = rules = rules || {}; const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+            list.push({ path, value }); r.pro_edits = JSON.stringify(list);
+          } });
+        }
       }
     } catch (err) {
       if (!(err instanceof ToolError)) console.warn("assistant: edit failed", e, err);
@@ -1053,9 +1064,10 @@ export function staleReason(p: Proposal): string | null {
 }
 
 const RULE_KEYS: [string, string][] = [["clearance", "clearance"], ["track_width", "track width"], ["via_diameter", "via diameter"], ["via_drill", "via drill"],
-  ["min_track_width", "minimum track width"], ["min_clearance", "minimum clearance"], ["edge_clearance", "copper to edge clearance"], ["hole_clearance", "copper to hole clearance"], ["min_text_height", "minimum silkscreen text height"]];
+  ["min_track_width", "minimum track width"], ["min_clearance", "minimum clearance"], ["edge_clearance", "copper to edge clearance"], ["hole_clearance", "copper to hole clearance"], ["min_text_height", "minimum silkscreen text height"], ["min_groove_width", "minimum groove for creepage"]];
 /** The rules of a set_rules edit written into a .kicad_pro: the net class's own values, and the board-wide minimums. */
 export function writeRules(pro: any, r: Record<string, number | string>): void {
+  if (Object.keys(r).every((key) => key === "pro_edits")) { for (const ed of JSON.parse(String(r.pro_edits)) as { path: string[]; value: unknown }[]) setPath(pro, ed.path, ed.value); return; }
   const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; if (!Array.isArray(ns.classes)) ns.classes = [];
   const name = String(r.net_class || "Default"); let c = ns.classes.find((x: any) => x && x.name === name);
   if (!c) { c = { bus_width: 12, clearance: 0.2, diff_pair_gap: 0.25, diff_pair_via_gap: 0.25, diff_pair_width: 0.2, line_style: 0, microvia_diameter: 0.3, microvia_drill: 0.1, name,
@@ -1067,12 +1079,25 @@ export function writeRules(pro: any, r: Record<string, number | string>): void {
   if (typeof r.edge_clearance === "number") rules.min_copper_edge_clearance = r.edge_clearance;
   if (typeof r.hole_clearance === "number") rules.min_hole_clearance = r.hole_clearance;
   if (typeof r.min_text_height === "number") rules.min_text_height = r.min_text_height;
+  if (typeof r.min_groove_width === "number") rules.min_groove_width = r.min_groove_width;
+  // other project settings an edit writes (Edit Teardrops' targets): [{path, value}] from the top of the file
+  if (typeof r.pro_edits === "string") for (const ed of JSON.parse(r.pro_edits) as { path: string[]; value: unknown }[]) setPath(pro, ed.path, ed.value);
   if (typeof r.rigid_flex === "string") { const j = pro.junction = pro.junction && typeof pro.junction === "object" ? pro.junction : {}; j.rigid_flex = JSON.parse(r.rigid_flex); }
   // a via the net class asks for is one the board's minimums allow: lower them to it (KiCad's stock minimums are a 0.5 mm via on a 0.3 mm hole)
   const vd = typeof c.via_diameter === "number" ? c.via_diameter : 0, vh = typeof c.via_drill === "number" ? c.via_drill : 0;
   if (vd > 0 && (rules.min_via_diameter === undefined ? 0.5 : rules.min_via_diameter) > vd) rules.min_via_diameter = vd;
   if (vh > 0 && (rules.min_through_hole_diameter === undefined ? 0.3 : rules.min_through_hole_diameter) > vh) rules.min_through_hole_diameter = vh;
   if (vd > vh && vh > 0) { const ann = +((vd - vh) / 2).toFixed(4); if ((rules.min_via_annular_width === undefined ? 0.1 : rules.min_via_annular_width) > ann) rules.min_via_annular_width = ann; }
+}
+
+/** Set (or with undefined, delete) the value at a path of a project file's JSON. */
+export function setPath(pro: any, path: string[], value: unknown): void {
+  let at = pro; for (const key of path.slice(0, -1)) { if (!at[key] || typeof at[key] !== "object") at[key] = {}; at = at[key]; }
+  const last = path[path.length - 1]; if (value === undefined) delete at[last]; else at[last] = JSON.parse(JSON.stringify(value));
+}
+export function getPath(pro: any, path: string[]): unknown {
+  let at = pro; for (const key of path) { if (!at || typeof at !== "object") return undefined; at = at[key]; }
+  return at === undefined ? undefined : JSON.parse(JSON.stringify(at));
 }
 
 /** Apply an accepted proposal through the editor's own commit path: local apply, op to the server, one undo step. */

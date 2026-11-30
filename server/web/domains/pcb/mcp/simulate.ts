@@ -27,7 +27,7 @@ const { parentPort, workerData } = require('node:worker_threads');
     ? { name: d.name, type: d.type, re: Float64Array.from(d.values, (v) => v.real), im: Float64Array.from(d.values, (v) => v.img) }
     : { name: d.name, type: d.type, re: Float64Array.from(d.values) });
   console.error = quiet;
-  parentPort.postMessage({ ok: true, points: r.numPoints || 0, vectors, errors: sim.getError(), info: String(sim.getInfo() || '').slice(-4000) });
+  parentPort.postMessage({ ok: true, points: r.numPoints || 0, vectors, errors: sim.getError(), info: String(sim.getInfo() || '').slice(-16000) });
 })().catch((e) => parentPort.postMessage({ ok: false, error: String((e && e.message) || e) }));
 `;
 
@@ -141,6 +141,60 @@ export function summarize(run: SimRun, v: Vector): Record<string, unknown> {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------- .meas, FFT, .step
+
+/** The results of the netlist's .meas lines, as ngspice prints them after the run ("name = value at= ..."), and the ones that failed. */
+export function measurements(info: string): { results: Record<string, unknown>; failed: string[] } {
+  const results: Record<string, unknown> = {}; const failed: string[] = [];
+  const at = info.lastIndexOf("Measurements for"); if (at < 0) return { results, failed };
+  for (const raw of info.slice(at).split("\n").slice(1)) {
+    const line = raw.trim(); if (!line) continue; if (/^ngspice \d+ ->/.test(line) || /^Measurements for/.test(line)) { if (/^ngspice/.test(line)) break; continue; }
+    const bad = /^(\S+)\s*(?:=\s*)?failed!?/i.exec(line) || /^Error: measure\s+(\S+)/i.exec(line); if (bad) { failed.push(bad[1]!); continue; }
+    const m = /^(\S+)\s*=\s*([-+0-9.eE]+)(.*)$/.exec(line); if (!m) continue;
+    const extra: Record<string, number> = {}; for (const q of m[3]!.matchAll(/(\w+)\s*=\s*([-+0-9.eE]+)/g)) extra[q[1]!.toLowerCase()] = Number(q[2]);
+    results[m[1]!] = Object.keys(extra).length ? Object.assign({ value: Number(m[2]) }, extra) : Number(m[2]);
+  }
+  return { results, failed };
+}
+
+/** A transient signal's spectrum (ngspice's linearize then fft): resampled evenly, Hann window, magnitude per bin. */
+export function fftOf(run: SimRun, v: Vector, o: { points?: number; fundamental?: number } = {}): Record<string, unknown> & { f: number[]; mag: number[] } {
+  const x = run.vectors[0]!.re, n0 = x.length; if (run.kind !== "tran" || n0 < 8) throw new ToolError("fft needs a transient analysis (.tran) with its points.");
+  let N = 1; while (N < Math.min(65536, Math.max(o.points || n0, 64))) N <<= 1;
+  const t0 = x[0]!, t1 = x[n0 - 1]!, dt = (t1 - t0) / N; const re = new Float64Array(N), im = new Float64Array(N);
+  let j = 0;
+  for (let i = 0; i < N; i++) { const t = t0 + i * dt; while (j + 1 < n0 - 1 && x[j + 1]! < t) j++; const a = x[j]!, b = x[j + 1]!; const y = b > a ? v.re[j]! + ((v.re[j + 1]! - v.re[j]!) * (t - a)) / (b - a) : v.re[j]!; re[i] = y * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)); }
+  // iterative radix-2
+  for (let i = 1, k = 0; i < N; i++) { let bit = N >> 1; for (; k & bit; bit >>= 1) k ^= bit; k ^= bit; if (i < k) { [re[i], re[k]] = [re[k]!, re[i]!]; [im[i], im[k]] = [im[k]!, im[i]!]; } }
+  for (let len = 2; len <= N; len <<= 1) { const ang = (-2 * Math.PI) / len; for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) { const wr = Math.cos(ang * k), wi = Math.sin(ang * k); const ar = re[i + k + len / 2]!, ai = im[i + k + len / 2]!; const tr = ar * wr - ai * wi, ti = ar * wi + ai * wr; re[i + k + len / 2] = re[i + k]! - tr; im[i + k + len / 2] = im[i + k]! - ti; re[i + k] = re[i + k]! + tr; im[i + k] = im[i + k]! + ti; } }
+  const half = N / 2, df = 1 / (N * dt); const f: number[] = [], mag: number[] = [];
+  for (let k = 0; k <= half; k++) { f.push(k * df); mag.push((k === 0 ? 1 : 2) * 2 * Math.hypot(re[k]!, im[k]!) / N); }   // x2 for the Hann window's coherent gain
+  const db = (m: number) => (m > 0 ? 20 * Math.log10(m) : -400);
+  let fk = 0; if (o.fundamental) fk = Math.round(o.fundamental / df); else for (let k = 1; k <= half; k++) if (mag[k]! > mag[fk || 1]!) fk = k;
+  fk = Math.max(1, Math.min(half, fk)); const peak = (k: number) => { let b = k; for (let q = Math.max(1, k - 1); q <= Math.min(half, k + 1); q++) if (mag[q]! > mag[b]!) b = q; return b; };
+  const k1 = peak(fk); const harm: { n: number; f: string; db: number }[] = []; let h2 = 0;
+  for (let h = 2; h <= 9 && h * k1 <= half; h++) { const kh = h * k1; h2 += mag[kh]! ** 2; harm.push({ n: h, f: eng(f[kh]!, "Hz"), db: Math.round((db(mag[kh]!) - db(mag[k1]!)) * 10) / 10 }); }
+  return { f, mag, resolution: eng(df, "Hz"), points: N, window: "hann", dc: eng(mag[0]! / 2, unitOf(v)), fundamental: `${eng(f[k1]!, "Hz")}, ${eng(mag[k1]!, unitOf(v))} peak (${sig(db(mag[k1]!))} dB)`,
+    thd_pct: mag[k1]! > 0 ? Math.round((Math.sqrt(h2) / mag[k1]!) * 1e5) / 1e3 : undefined, harmonics_dbc: harm };
+}
+
+/** LTspice's .step (ngspice has none) as the values to run: ".step param R 1k 10k 1k", ".step dec param R 1k 1meg 5" (points per decade) or ".step param R list 1k 2k 5k". */
+export function stepValues(line: string): { name: string; values: number[] } | null {
+  const m = /^\s*\.step\s+(?:(lin|dec|oct)\s+)?(?:param\s+)?(\w+)\s+(.*)$/i.exec(line); if (!m) return null;
+  const rest = m[3]!.trim().split(/\s+/); const val = (t: string) => parseSpice(t); const name = m[2]!;
+  if (/^list$/i.test(rest[0]!)) return { name, values: rest.slice(1).map(val).filter(Number.isFinite) };
+  const lin = m[1] ? m[1].toLowerCase() : /^(lin|dec|oct)$/i.test(rest[0]!) ? rest.shift()!.toLowerCase() : "lin"; const [a, b, c] = rest.map(val);
+  if (![a, b, c].every((v) => Number.isFinite(v))) return null; const out: number[] = [];
+  if (lin === "lin") { if (!(c! > 0)) return null; for (let v = a!; v <= b! * (1 + 1e-9) && out.length < 1000; v += c!) out.push(v); }
+  else { const per = c!, ratio = lin === "dec" ? 10 : 2; if (!(a! > 0) || !(per > 0)) return null; for (let i = 0; out.length < 1000; i++) { const v = a! * Math.pow(ratio, i / per); if (v > b! * (1 + 1e-9)) break; out.push(v); } }
+  return { name, values: out };
+}
+const SPICE_SUFFIX: Record<string, number> = { t: 1e12, g: 1e9, meg: 1e6, k: 1e3, mil: 25.4e-6, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 };
+function parseSpice(t: string): number {
+  const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|mil|[tgkmunpf])?/i.exec(t.trim()); if (!m) return NaN;
+  return Number(m[1]) * (m[2] ? SPICE_SUFFIX[m[2].toLowerCase()]! : 1);
 }
 
 // ---------------------------------------------------------------- the plot

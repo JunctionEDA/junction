@@ -103714,7 +103714,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     teardropFullUpdate,
     teardropAppliedDoc: appliedDoc,
     viaStitchTile: poissonTile,
-    viaStitch: { clearAllExclusions, excludeViaChanges, gridConfigOf, hasExclusions, isViaStitch, readStitch, stitchOfVia, stitchesDirtiedByFill, viaStitchOverlapMarkers, viaStitchUpdate, writeStitch, zonesNeedingRefill },
+    viaStitch: { clearAllExclusions, excludePosition, newStitch, excludeViaChanges, gridConfigOf, hasExclusions, isViaStitch, readStitch, stitchOfVia, stitchesDirtiedByFill, viaStitchOverlapMarkers, viaStitchUpdate, writeStitch, zonesNeedingRefill },
     deleteTrackToTrackTeardrops,
     addTrackToTrackTeardrops,
     foldChanges,

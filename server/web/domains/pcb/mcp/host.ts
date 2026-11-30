@@ -30,11 +30,10 @@ import { textFaces } from "../fonts-used";
 import { checkLayout } from "../ai/layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
-import { buildProposal, staleReason, writeRules } from "../ai/proposals";
+import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
-import { eng, findVector, plotOf, runKibisDeckNode, runSpice, summarize, type SimRun, type Vector } from "./simulate";
+import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, smokeOf } from "./simulate-advanced";
-import { parseMeas } from "../sim/sim-analysis";
 import { simulateEm, EmError } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
@@ -49,9 +48,13 @@ import { preloadHinter } from "../fab/freetype";
 import { renderPicture, textPaths, type Emphasis } from "./picture";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
-import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
+import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
+import * as VM from "../canvas/variant-model";
+import { addLibrary, blockLibs } from "../ai/blocks";
+import { DbError, blockFolder, parseDbLibId, validateProperties, type DbStore } from "../library/design-blocks";
+import { IPC_WIZARDS, ipcWizardCall } from "../plugins/ipc7351";
 import { readMatrix, withMatrix, type MatrixCell } from "../editor/pcbdialogs/clearance-matrix-model";
 import { FAB_PROCESSES, appliedFab, capRows, fabById, fabRules, projectEdits, suggestProcess, withFabBlock, type FabProcess } from "../editor/pcbdialogs/fab-capabilities-model";
 
@@ -246,17 +249,20 @@ function needWrite(req: Request, p: Project): void {
   if (p.role !== "editor") throw new ToolError(`You have view-only access to ${p.name}.`);
 }
 
-const RULE_PATHS = ["min_track_width", "min_clearance", "min_copper_edge_clearance", "min_hole_clearance", "min_text_height"];
+const RULE_PATHS = ["min_track_width", "min_clearance", "min_copper_edge_clearance", "min_hole_clearance", "min_text_height", "min_groove_width"];
 /** The parts of the project file a set_rules edit writes, as they were, so the edit can be taken back. */
-function rulesBefore(text: string): { classes: unknown; rules: Record<string, unknown>; rigidFlex: unknown } {
+function rulesBefore(text: string, paths: string[][] = []): { classes: unknown; rules: Record<string, unknown>; rigidFlex: unknown; paths: { path: string[]; value: unknown }[] } {
   const pro = JSON.parse(text); const rules: Record<string, unknown> = {};
   const now = (((pro.board || {}).design_settings || {}).rules || {}) as Record<string, unknown>;
   const defaults = (K().projectFile && K().projectFile.RULE_DEFAULTS) || {};
   for (const k of RULE_PATHS) rules[k] = now[k] !== undefined ? now[k] : defaults[k];
   const rf = pro.junction && pro.junction.rigid_flex !== undefined ? JSON.parse(JSON.stringify(pro.junction.rigid_flex)) : null;
-  return { classes: JSON.parse(JSON.stringify(((pro.net_settings || {}).classes) || [])), rules, rigidFlex: rf };
+  return { classes: JSON.parse(JSON.stringify(((pro.net_settings || {}).classes) || [])), rules, rigidFlex: rf, paths: paths.map((path) => ({ path, value: getPath(pro, path) })) };
 }
-function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown>; rigidFlex?: unknown }): void {
+/** The project file paths a change's pro_edits write (Edit Teardrops' targets, DRC exclusions). */
+const proPaths = (r: any): string[][] => (r && typeof r.pro_edits === "string" ? (JSON.parse(r.pro_edits) as { path: string[] }[]).map((x) => x.path) : r && Array.isArray(r.paths) ? r.paths.map((x: any) => x.path) : []);
+function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown>; rigidFlex?: unknown; paths?: { path: string[]; value: unknown }[] }): void {
+  for (const p of was.paths || []) setPath(pro, p.path, p.value);
   if (was.rigidFlex !== undefined) { if (was.rigidFlex === null) { if (pro.junction) delete pro.junction.rigid_flex; } else { pro.junction = pro.junction || {}; pro.junction.rigid_flex = was.rigidFlex; } }
   const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; ns.classes = was.classes;
   const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {}; const rules = ds.rules = ds.rules || {};
@@ -285,7 +291,7 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
     if (prop.rules) {
       if (!pro) throw new ToolError("This project has no .kicad_pro file, so its board rules cannot be changed.");
       const text = await projectFile(p, true); if (!text) throw new ToolError("The project file could not be read.");
-      rules = rulesBefore(text); const r = prop.rules;
+      rules = rulesBefore(text, proPaths(prop.rules)); const r = prop.rules;
       const saved = await editProjectFile(conn, pro.docId, (j) => writeRules(j, r), "board rules");
       proCache.set(pro.docId, { at: Date.now(), text: saved.text });
     }
@@ -489,7 +495,16 @@ async function simulate(req: Request): Promise<Reply> {
   const lineOf = netlist.split("\n").find((l) => ANALYSIS.test(l));
   if (!lineOf) throw new ToolError("There is no analysis to run: the schematic has no simulation command in a text. Pass command, for example \".tran 10u 10m\" or \".ac dec 20 10 1meg\".");
   if (netlist.split("\n").filter((l) => ANALYSIS.test(l)).length > 1) throw new ToolError("One analysis per call: pass command to choose it.");
-  if (a.netlist_only === true) return { result: { netlist, notes: notes.length ? notes : undefined } };
+  // .step (LTspice's; ngspice has none): run once per value with ".param name=value"
+  const STEP = /^\s*\.step\b/i; const stepLine = typeof a.step === "string" && a.step.trim() ? (/^\s*\./.test(a.step) ? a.step : `.step param ${a.step}`) : netlist.split("\n").find((l) => STEP.test(l));
+  netlist = netlist.split("\n").filter((l) => !STEP.test(l)).join("\n");
+  let step: { name: string; values: number[] } | null = null;
+  if (stepLine) {
+    step = stepValues(stepLine); if (!step || !step.values.length) throw new ToolError(`Could not read the step "${stepLine.trim()}": write .step param R 1k 10k 1k, .step dec param R 1k 1meg 5 or .step param R list 1k 2k 5k.`);
+    if (step.values.length > 20) throw new ToolError(`The step has ${step.values.length} values; 20 runs at most. Widen the increment or list the values.`);
+    if (!new RegExp(`\\{\\s*${step.name}\\b|=\\s*${step.name}\\b|\\b${step.name}\\s*[-+*/)]`, "i").test(netlist)) notes.push(`Nothing in the netlist uses {${step.name}}; every run is the same. Write the value as {${step.name}} on the part.`);
+  }
+  if (a.netlist_only === true) return { result: { netlist, step: step ? { name: step.name, values: step.values } : undefined, notes: notes.length ? notes : undefined } };
   const limit = Math.max(5, Math.min(120, Number(a.timeout_s) || 40)) * 1000;
   // Monte Carlo: N runs with every R, C and L drawn from its tolerance (sim/sim-analysis.ts, mcp/simulate-advanced.ts)
   if (a.monte_carlo && typeof a.monte_carlo === "object") {
@@ -499,9 +514,15 @@ async function simulate(req: Request): Promise<Reply> {
     mc.result.analysis = lineOf.trim(); if (notes.length) mc.result.warnings = notes.slice(0, 12);
     return a.plot === false || !mc.svg ? { result: mc.result } : { result: mc.result, svg: mc.svg };
   }
-  let run: SimRun;
-  try { run = await runSpice(netlist, files, String(process.env.KC_PYODIDE_DIR || ""), limit); }
-  catch (e) { if (e instanceof ToolError && typeof a.netlist !== "string") throw new ToolError(`${e.message}${notes.length ? ` Notes from the netlist: ${notes.join(" ")}` : ""}`); throw e; }
+  const withParam = (v: number) => { const ls = netlist.split("\n").filter((l) => !new RegExp(`^\\s*\\.param\\s+${step!.name}\\s*=`, "i").test(l)); let end = ls.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = ls.length; ls.splice(end, 0, `.param ${step!.name}=${v}`); return ls.join("\n"); };
+  const runOne = async (text: string): Promise<SimRun> => {
+    try { return await runSpice(text, files, String(process.env.KC_PYODIDE_DIR || ""), limit); }
+    catch (e) { if (e instanceof ToolError && typeof a.netlist !== "string") throw new ToolError(`${e.message}${notes.length ? ` Notes from the netlist: ${notes.join(" ")}` : ""}`); throw e; }
+  };
+  const t0 = Date.now(); const runs: SimRun[] = [];
+  if (step) for (const v of step.values) { if (Date.now() - t0 > 170000) { notes.push(`Stopped after ${runs.length} of ${step.values.length} runs (3 minutes).`); break; } runs.push(await runOne(withParam(v))); }
+  else runs.push(await runOne(netlist));
+  const run = runs[0]!;
   const problems = run.errors.map((x) => x.trim()).filter((x) => x && !/^(Note:|Using SPARSE|No compatibility mode|Warning: No job)/i.test(x)).slice(0, 10);
   if (!run.vectors.length || !run.points) throw new ToolError(`ngspice produced no result. ${problems.concat(notes).join(" ").slice(0, 1500) || "Check that the circuit has a ground (net 0 or GND), a source, and a model for every part (the Sim fields of each symbol)."} Pass netlist_only: true to read the netlist that was run.`);
   const sweep = run.vectors[0]!, rest = run.kind === "op" ? run.vectors : run.vectors.slice(1);
@@ -518,11 +539,32 @@ async function simulate(req: Request): Promise<Reply> {
   const result: any = { analysis: lineOf.trim(), points: run.points, sweep: run.kind === "op" ? undefined : `${sweep.name} ${eng(sweep.re[0]!)} to ${eng(sweep.re[sweep.re.length - 1]!)}`, signals,
     not_found: missing.length ? missing : undefined, other_signals: others.length ? others.slice(0, 60) : undefined, more: others.length > 60 ? others.length - 60 : undefined,
     warnings: problems.concat(notes).length ? problems.concat(notes).slice(0, 12) : undefined };
-  // the netlist's .meas results, as ngspice printed them
-  const meas = parseMeas(run.info); if (meas.length) result.measures = Object.fromEntries(meas.map((m) => [m.name, m.failed ? "failed" : m.at !== undefined ? `${eng(m.value!)} at ${eng(m.at)}` : eng(m.value!)]));
+  const meas = measurements(run.info); if (Object.keys(meas.results).length) result.measurements = meas.results; if (meas.failed.length) result.measurements_failed = meas.failed;
+  if (a.fft) {
+    const o = typeof a.fft === "object" ? a.fft : {}; const v = o.signal ? findVector(run, String(o.signal)) : shown[0];
+    if (!v || v === sweep) throw new ToolError(`fft: no signal ${o.signal ? `"${o.signal}"` : "to transform"}; name one with fft.signal, like "V(out)".`);
+    const sp = fftOf(run, v, { points: Number(o.points) || undefined, fundamental: Number(o.fundamental) || undefined }); const { f, mag, ...info } = sp;
+    const top = mag.map((m, k) => [m, k] as const).slice(1).sort((x, y) => y[0] - x[0]).slice(0, 8).map(([m, k]) => ({ f: eng(f[k]!, "Hz"), magnitude: eng(m) }));
+    result.fft = Object.assign({ signal: v.name }, info, { peaks: top });
+  }
   // smoke: every part against its ratings across this run
   if (a.smoke) Object.assign(result, smokeOf(netlist, run, simItems, typeof a.smoke === "object" && typeof a.smoke.derate === "number" ? Math.max(0.1, Math.min(1, a.smoke.derate > 1 ? a.smoke.derate / 100 : a.smoke.derate)) : 0.8));
-  const svg = a.plot === false ? null : plotOf(run, shown, `${p.name}: ${lineOf.trim()}`);
+  let shownPlot = shown, plotRun = run;
+  if (step) {
+    result.step = { param: step.name, runs: runs.map((r, i) => {
+      const sig: Record<string, unknown> = {}; for (const v of shown) { const w = findVector(r, v.name); if (w) sig[v.name] = r.kind === "op" ? (summarize(r, w) as any).value : summarize(r, w); }
+      const m = measurements(r.info).results; return { [step!.name]: eng(step!.values[i]!), signals: sig, measurements: Object.keys(m).length ? m : undefined };
+    }) };
+    delete result.signals;
+    // the first probe per run, resampled onto the first run's sweep
+    if (run.kind !== "op" && shown.length) {
+      const x = sweep.re; const lerp = (xs: number[], ys: number[], t: number) => { let lo = 0, hi = xs.length - 1; if (t <= xs[0]!) return ys[0]!; if (t >= xs[hi]!) return ys[hi]!; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid]! <= t) lo = mid; else hi = mid; } return ys[lo]! + ((ys[hi]! - ys[lo]!) * (t - xs[lo]!)) / (xs[hi]! - xs[lo]! || 1); };
+      const traces: Vector[] = []; runs.forEach((r, i) => { const w = findVector(r, shown[0]!.name); if (!w) return; const rx = r.vectors[0]!.re; const same = rx.length === x.length;
+        traces.push({ name: `${w.name} ${step!.name}=${eng(step!.values[i]!)}`, type: w.type, re: same ? w.re : x.map((t) => lerp(rx, w.re, t)), im: same ? w.im : undefined }); });
+      shownPlot = traces.slice(0, 20); plotRun = Object.assign({}, run, { vectors: [sweep, ...traces] });
+    }
+  }
+  const svg = a.plot === false ? null : plotOf(plotRun, shownPlot, `${p.name}: ${lineOf.trim()}${step ? ` (step ${step.name})` : ""}`);
   return svg ? { result, svg } : { result };
 }
 
@@ -585,7 +627,7 @@ async function undoChanges(req: Request): Promise<Reply> {
     if (rec.undo.rules) {
       const pro = p.docs.find((d) => d.docType === "kicad_pro");
       if (pro) {
-        const text = await projectFile(p, true); if (text) rulesNow = rulesBefore(text);
+        const text = await projectFile(p, true); if (text) rulesNow = rulesBefore(text, proPaths(rec.undo.rules));
         const saved = await editProjectFile(conn, pro.docId, (j) => restoreRules(j, rec.undo.rules), "board rules"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
       }
     }
@@ -917,7 +959,19 @@ async function bomTool(req: Request): Promise<Reply> {
   const entry = findDocument(p, name); const others: { name: string; doc: any }[] = [];
   // a schematic's parts are spread over its sheets: the other sheets are read as well
   if (entry.docType === "kicad_sch") for (const d of p.docs.filter((x) => x.docType === "kicad_sch" && x.docId !== entry.docId).slice(0, 40)) { try { others.push({ name: d.path, doc: await session(d).current() }); } catch { /* a sheet that will not open is left out */ } }
-  return withDocument(req, entry.path, async (sess, doc) => ({ result: Object.assign({ document: sess.entry.path }, await getBom(K(), doc, others, a, (path) => api(path)) as object) }));
+  return withDocument(req, entry.path, async (sess, doc, ed) => {
+    // a design variant's BOM: each part as that variant shows it (its DNP, Exclude from BOM and field overrides)
+    const reg = (() => { try { return [...VM.variantRegistry(JSON.parse(ed.proSettings || "{}")).keys()]; } catch { return []; } })();
+    const v = typeof a.variant === "string" && a.variant && !VM.isDefaultVariant(a.variant) ? a.variant : "";
+    if (v && !reg.includes(v)) throw new ToolError(`There is no design variant "${v}"${reg.length ? ` (the project has ${reg.join(", ")})` : " in this project"}.`);
+    const view = (d: any) => {
+      if (!v) return d; const items = new Map();
+      for (const [id, it] of d.items as Map<string, any>) items.set(id, it.kind === "symbol" ? Object.assign({}, it, { node: VM.symbolViewForVariant(it.node, v, null, d.version) }) : it.kind === "footprint" ? Object.assign({}, it, { node: VM.footprintViewForVariant(it.node, v) }) : it);
+      return Object.assign(Object.create(d), { items });
+    };
+    const bom = await getBom(K(), view(doc), others.map((o) => ({ name: o.name, doc: view(o.doc) })), a, (path) => api(path)) as object;
+    return { result: Object.assign({ document: sess.entry.path, variant: v || undefined, variants: reg.length ? reg : undefined }, bom) };
+  });
 }
 
 /**
@@ -948,7 +1002,21 @@ async function exportFab(req: Request): Promise<Reply> {
       if (!r.ok) throw new Error(String(r.status)); stored = await r.json();
     } catch { throw new ToolError("The package was built but could not be stored on the server. Try again."); }
     const sm = pkg.summary;
-    return { result: { document: sess.entry.path, preset: pkg.preset.id, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
+    // Order (PCBWay): the fabrication ZIP sent to PCBWay's KiCad upload, which answers with a quote link (server/src/fab_quote.rs)
+    let quote: unknown;
+    if (a.quote === true || a.quote === "pcbway") {
+      if (preset !== "pcbway") quote = "quote is PCBWay's: give preset \"pcbway\" with it.";
+      else {
+        try {
+          const zip = await W.KiCadFab.pcbwayQuoteZip(ctx, pkg);
+          const q = new URLSearchParams({ width: String(sm.width), height: String(sm.height), layers: String(sm.copperLayers) });
+          const r = await W.fetch(`/api/fabrication/pcbway/quote?${q}`, { method: "POST", headers: { "content-type": "application/zip" }, body: zip });
+          const body: any = await r.json().catch(() => null);
+          quote = r.ok && body && body.url ? { pcbway: body.url, note: "PCBWay's order page with these files and the board's size and layers filled in; the person finishes the order there." } : `PCBWay did not give a quote link${body && body.message ? `: ${body.message}` : ""}. The package below can be uploaded on pcbway.com by hand.`;
+        } catch (e) { quote = `The PCBWay upload failed (${e instanceof Error ? e.message : String(e)}). The package below can be uploaded on pcbway.com by hand.`; }
+      }
+    }
+    return { result: { document: sess.entry.path, preset: pkg.preset.id, quote, download: `${a.__site || conn.base}${stored.path}`, file: stored.name, size_kb: Math.round(stored.bytes / 102.4) / 10, kept_days: stored.keptDays,
       contains: pkg.files.filter((f) => f.note || !/-odb\//.test(f.name)).map((f) => (f.note ? `${f.name} (${f.note})` : f.name)),
       board: { width_mm: r3(sm.width), height_mm: r3(sm.height), copper_layers: sm.copperLayers, holes: sm.holes, slots: sm.slots || undefined, parts: sm.parts, placed: sm.placed, bom_lines: sm.bomLines },
       ready: checks.errors === 0 && open === 0 ? true : `Not ready to order: the design rule check has ${checks.errors} error${checks.errors === 1 ? "" : "s"} and ${open} connection${open === 1 ? " is" : "s are"} still open. The files describe the board as it is now.`,
@@ -1072,6 +1140,218 @@ async function createCheckpoint(req: Request): Promise<Reply> {
   const r = await post(`/api/projects/${p.projectId}/checkpoints`, { name: req.args.name.trim() });
   return { result: { checkpoint: r.name, documents: (r.docs || []).map((d: any) => d.path),
     note: "As in the web editor, a checkpoint marks each document's most recent saved file; edits made since that save (by anyone, through any client) come after it in the history." } };
+}
+
+/** A file kept for download with the project's exports (the same store export_fab uses): its link. */
+async function storeExport(p: Project, name: string, data: string | Uint8Array, site?: string): Promise<{ download: string; file: string }> {
+  let stored: any;
+  try {
+    const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: typeof data === "string" ? new TextEncoder().encode(data) : data });
+    if (!r.ok) throw new Error(String(r.status)); stored = await r.json();
+  } catch { throw new ToolError(`${name} was made but could not be stored on the server. Try again.`); }
+  return { download: `${site || conn.base}${stored.path}`, file: stored.name };
+}
+
+/**
+ * mcad_exchange: File > Export > MCAD Exchange (IDX) and File > Import > IDX from MCAD.  The board goes to the
+ * mechanical CAD side once as a baseline, then as proposals of what changed; a file from the MCAD side is the answer
+ * to ours or its own proposal, whose changes are taken or rejected one by one.  The exchange's state is kept in the
+ * project file (junction.mcad_exchange), as the editor keeps it.
+ */
+/** design_blocks: the project's design block libraries (Design Blocks pane): list, save a sheet / board or some of it as a block, delete one. */
+function blockStore(req: Request, p: Project): DbStore {
+  return {
+    docs: () => p.docs,
+    async read(docId) { const r = await W.fetch(`/api/docs/${docId}/content?v=${Date.now()}`); if (!r.ok) throw new ToolError(`A design block file could not be read (${r.status}).`); return r.text(); },
+    async create(path, text) {
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path }); if (!made || !made.docId) return null;
+      const r = await W.fetch(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text }); if (!r.ok) return null;
+      p.docs.push({ docId: made.docId, path: made.path || path, docType: made.docType || "lib_table" } as DocEntry); return made.docId;
+    },
+    write: (docId, text) => writeTextDocument(conn, docId, text, "Design block"),
+    async remove(docId) { const r = await W.fetch(`/api/docs/${docId}`, { method: "DELETE" }); if (!r.ok) return false; const i = p.docs.findIndex((d) => d.docId === docId); if (i >= 0) p.docs.splice(i, 1); return true; },
+    readOnly: () => !req.canWrite || p.role !== "editor",
+  };
+}
+async function designBlocksTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list"); const store = blockStore(req, p);
+  const libs = await blockLibs(store);
+  const dberr = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (e instanceof DbError) throw new ToolError(e.message); throw e; } };
+  if (action === "list") {
+    const q = typeof a.query === "string" ? a.query.trim().toLowerCase() : "";
+    const out: any[] = [];
+    for (const l of libs.libs()) {
+      const blocks = (await libs.blocks(l.nick)).filter((b) => !q || [b.id.name, b.description, b.keywords].some((t) => t.toLowerCase().includes(q)));
+      out.push({ library: l.nick, description: l.descr || undefined, path: l.path ?? l.uri, writable: libs.isWritable(l.nick), blocks: blocks.map((b) => ({ block: `${l.nick}:${b.id.name}`, description: b.description || undefined, keywords: b.keywords || undefined,
+        fields: b.fields.length ? Object.fromEntries(b.fields) : undefined, schematic: !!b.schDoc, board: !!b.pcbDoc })) });
+    }
+    return { result: { libraries: out, note: out.length ? "Place one with apply_changes {op: \"place_design_block\", block, x, y} on a sheet or the board." : "The project has no design block library yet: save one with action save and create_library: true." } };
+  }
+  needWrite(req, p);
+  if (action === "delete") {
+    const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
+    if (a.confirm !== true) throw new ToolError(`Deleting ${a.block} removes its folder and files for everyone and cannot be undone here; pass confirm: true.`);
+    await dberr(() => libs.remove(id)); return { result: { deleted: String(a.block) } };
+  }
+  if (action !== "save") throw new ToolError("action is list, save or delete.");
+  const nick = String(a.library || "").trim(); const name = String(a.name || "").trim();
+  if (!nick || !name) throw new ToolError("library and name are required.");
+  if (!libs.library(nick)) {
+    if (a.create_library !== true) throw new ToolError(`There is no design block library "${nick}"${libs.libs().length ? ` (they are ${libs.libs().map((l) => l.nick).join(", ")})` : ""}; pass create_library: true to make it.`);
+    await addLibrary(store, nick, typeof a.library_description === "string" ? a.library_description : "");
+    return designBlocksTool(Object.assign({}, req, { args: Object.assign({}, a, { create_library: false }) }));
+  }
+  if (!libs.isWritable(nick)) throw new ToolError(`Design block library ${nick} is not a project library, so it cannot be written.`);
+  const fieldsIn: [string, string][] = Object.entries(a.fields && typeof a.fields === "object" ? a.fields : {}).map(([k, v]) => [k, String(v)]);
+  const checked = validateProperties(name, fieldsIn); if (checked.error) throw new ToolError(checked.error);
+  const existing = libs.exists(nick, name);
+  if (existing && a.overwrite !== true) throw new ToolError(`Design block ${nick}:${name} already exists; pass overwrite: true to replace it (Update Design Block).`);
+  const files = await withDocument(req, a.document, (sess, doc) => {
+    const scoped = (Array.isArray(a.refs) && a.refs.length) || (Array.isArray(a.ids) && a.ids.length);
+    if (!scoped) return doc.type === "sch" ? { sch: sourceText(sess, doc) } : { pcb: sourceText(sess, doc) };
+    const t = resolveTargets(doc, { refs: a.refs, ids: a.ids }); const items: any[] = t.ids.map((id: string) => doc.items.get(id)).filter(Boolean);
+    if (!items.length) throw new ToolError("None of those refs or ids are in this document.");
+    if (doc.type === "sch") return { sch: W.CollabTools.sch.clipboardText(doc, items, { wrap: true }) };
+    return { pcb: W.PcbTools.clipboardText(doc, items.map((it) => it.id), [0, 0]) };
+  });
+  const prev = existing ? await dberr(() => libs.load({ lib: nick, name })) : null;
+  await dberr(() => libs.save({ id: { lib: nick, name }, description: typeof a.description === "string" ? a.description : prev ? prev.description : "", keywords: typeof a.keywords === "string" ? a.keywords : prev ? prev.keywords : "",
+    fields: fieldsIn.length ? checked.fields : prev ? prev.fields : [] }, files));
+  return { result: { saved: `${nick}:${name}`, folder: blockFolder(libs.library(nick)!.path || "", name), schematic: !!files.sch || undefined, board: !!files.pcb || undefined, updated: existing || undefined,
+    note: `Place it with apply_changes {op: "place_design_block", block: "${nick}:${name}", x, y}.` } };
+}
+
+/** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
+async function footprintWizardTool(req: Request): Promise<Reply> {
+  const a = req.args || {};
+  const pagesOf = (out: any) => out.pages.map((pg: any) => ({ page: pg.name, parameters: pg.params.map((q: any) => ({ name: q.name, value: q.value, units: q.units, hint: q.hint || undefined })) }));
+  if (!a.wizard) return { result: { wizards: IPC_WIZARDS.map((w) => { const out: any = ipcWizardCall(w.id, { op: "reset" }); return { wizard: w.id, name: w.name, description: w.description, pages: pagesOf(out) }; }),
+    note: "Build one with wizard and values {parameter name: value} taken from the datasheet's package drawing (min / max dimensions)." } };
+  const w = IPC_WIZARDS.find((x) => x.id === a.wizard || x.name === a.wizard); if (!w) throw new ToolError(`There is no wizard "${a.wizard}"; the wizards are ${IPC_WIZARDS.map((x) => x.id).join(", ")}.`);
+  const base: any = ipcWizardCall(w.id, { op: "reset" }); const given = a.values && typeof a.values === "object" ? a.values as Record<string, unknown> : {};
+  const known = new Set<string>(); const values = base.pages.map((pg: any) => pg.params.map((q: any) => { for (const key of [`${pg.name}/${q.name}`, q.name]) if (key in given) { known.add(key); return String(given[key]); } return q.value; }));
+  const unknown = Object.keys(given).filter((k) => !known.has(k));
+  if (unknown.length) throw new ToolError(`${w.name} has no parameter ${unknown.map((u) => `"${u}"`).join(", ")}; call footprint_wizard without wizard to list each wizard's parameters.`);
+  const out: any = ipcWizardCall(w.id, { op: "build", values }); ipcWizardCall(w.id, { op: "reset" });
+  if (!out.footprint) throw new ToolError(`The wizard did not build a footprint: ${out.messages || "check the values"}`);
+  const fpName = (/\(footprint\s+"([^"]+)"/.exec(out.footprint) || [])[1] || w.id;
+  const pads = (out.footprint.match(/\(pad\s/g) || []).length;
+  const lib = typeof a.library === "string" && a.library.trim() ? a.library.trim() : "Wizard";
+  return { result: { wizard: w.id, name: fpName, fpid: `${lib}:${fpName}`, pads, messages: out.messages || undefined, parameters: pagesOf(out), footprint: out.footprint,
+    note: `Put it on the board by giving the symbol's Footprint field "${lib}:${fpName}" and passing footprints {"${lib}:${fpName}": footprint} to apply_changes update_from_schematic.` } };
+}
+
+async function mcadExchange(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "status");
+  return withDocument(req, "board", async (sess, doc, ed) => {
+    const X = W.PcbTools && W.PcbTools.mcadIdx; if (!X) throw new ToolError("The MCAD exchange is not loaded.");
+    const pro = p.docs.find((d) => d.docType === "kicad_pro");
+    const text = pro ? await projectFile(p, true) : null; const state = X.exchangeState(text ? JSON.parse(text) : null);
+    const save = async (next: unknown) => {
+      if (!pro) throw new ToolError("This project has no .kicad_pro file to keep the exchange in.");
+      const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, ["junction", "mcad_exchange"], next), "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
+    };
+    const items = (list: any[]) => list.slice(0, 60).map((i: any) => ({ kind: i.kind, name: i.name, x: i.x === undefined ? undefined : r3(i.x), y: i.y === undefined ? undefined : r3(i.y), height_estimated: i.heightGuess || undefined }));
+    if (action === "status") {
+      const b = state.baseline, pend = state.pending; const d = b ? X.diffItems(b.items, X.idxItems(doc)) : null;
+      return { result: { baseline: b ? { agreed: b.date, items: b.items.length } : null, waiting_for_answer_to: pend ? { file: pend.file, sent: pend.date, changes: pend.items.length + pend.removed.length } : undefined,
+        since_baseline: d ? { changed: d.changed.map((c: any) => ({ kind: c.now.kind, name: c.now.name, what: c.what })), added: items(d.added), removed: items(d.removed) } : undefined,
+        board_items: items(X.idxItems(doc)).length,
+        note: b ? "send_changes sends what changed since the baseline as a proposal; import takes the MCAD side's file." : "No baseline yet: send_baseline sends the whole board once (outline, thickness, cutouts, holes, parts with place, side, outline and height, keep-outs)." } };
+    }
+    needWrite(req, p);
+    if (action === "send_baseline" || action === "send_changes") {
+      const r = action === "send_baseline" ? X.baselineExport(doc, state) : (state.baseline ? X.changesExport(doc, state) : null);
+      if (!r) throw new ToolError(state.baseline ? "Nothing has changed mechanically since the baseline." : "There is no baseline yet. Send the baseline first.");
+      if (action === "send_baseline" && state.baseline && a.confirm !== true) throw new ToolError("A new baseline replaces the one the MCAD side has, and any proposal still waiting for an answer is dropped. Ask the person, then call again with confirm: true.");
+      const out = await storeExport(p, r.file, r.xml, a.__site); await save(r.state);
+      return { result: Object.assign({ sent: r.file }, out, r.diff ? { changes: { changed: r.diff.changed.length, added: r.diff.added.length, removed: r.diff.removed.length } } : { items: r.items.length },
+        { note: "Give the person the download link to import into the MCAD tool; its answer comes back with action import." }) };
+    }
+    if (action === "import") {
+      if (typeof a.idx !== "string" || !a.idx.trim()) throw new ToolError("idx is the text of the IDX file from the MCAD side.");
+      let f: any; try { f = X.readIdx(a.idx); } catch (e) { throw new ToolError(`The IDX file could not be read: ${e instanceof Error ? e.message : String(e)}`); }
+      // the answer to our proposal: every change carries Accepted
+      if (state.pending && f.kind === "changes" && f.changes.length && f.changes.every((c: any) => c.accepted !== undefined)) {
+        const r = X.takeResponse(state, f); await save(r.state);
+        return { result: { answer_to: state.pending.file, from: f.system || undefined, accepted: r.accepted, rejected: r.rejected,
+          note: r.rejected.length ? "The board still has the rejected changes; they go out again with the next proposal unless they are undone." : undefined } };
+      }
+      const ps: any[] = X.proposalsFor(doc, f);
+      if (!ps.length) return { result: { proposals: [], note: "The MCAD side proposes nothing the board does not already have.", warnings: f.warnings.length ? f.warnings : undefined } };
+      const decide = a.decide && typeof a.decide === "object" ? a.decide as Record<string, unknown> : null;
+      const rows = ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined }));
+      if (!decide) return { result: { from: f.system || undefined, kind: f.kind, proposals: rows, warnings: f.warnings.length ? f.warnings : undefined,
+        note: "Nothing changed yet. Show the person these changes; call again with the same idx and decide: {id: \"accept\" | \"reject\" | \"reject: why\"} (a change not named is rejected) to change the board and write the answer for the MCAD side." } };
+      const take = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v === "accept" || v === true; };
+      const chosen = ps.filter((q) => take(q));
+      const scratch = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) });
+      const r = X.applyProposals(scratch, chosen); let undo: UndoRecord = { inverse: [], after: {} };
+      if (r.changes.length) undo = await sess.commit(r.changes);
+      const failed = new Set(r.skipped.map((x: any) => x.p.id));
+      const reason = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v.startsWith("reject:") ? v.slice(7).trim() : ""; };
+      const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: !take(q) ? (reason(q) || q.why || "Rejected in ECAD") : failed.has(q.id) ? r.skipped.find((x: any) => x.p.id === q.id).why : undefined }));
+      const now = await sess.current(); const next = X.afterProposal(now, state, decided);
+      const resp = X.responseExport(f, decided, next.sequence); const out = await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
+      return { result: Object.assign({ took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, response: resp.file }, out,
+        { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back." }),
+        record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo } : undefined };
+    }
+    throw new ToolError("action is status, send_baseline, send_changes or import.");
+  });
+}
+
+/**
+ * branches: the project's branches (the editor's Branches panel, server/src/versions.rs): list them, start one
+ * (from the project now, or from a checkpoint), rename, delete, and merge one with the main line either way, with a
+ * dry run that reports the conflicts first.  A branch is a project of its own: its project_id works in every tool.
+ */
+async function branchesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const list = async () => api(`/api/projects/${p.projectId}/branches`);
+  const brief = (b: any) => ({ project_id: b.projectId, name: b.name, description: b.description || undefined, ahead: b.ahead, behind: b.behind, merged: b.mergedAt || undefined, created: b.createdAt, by: b.createdBy ? b.createdBy.login || b.createdBy.name : undefined, documents: (b.docs || []).map((d: any) => d.path) });
+  const find = async (key: unknown) => {
+    const all = await list(); const k = String(key || "");
+    if (!k && all.current !== all.main.projectId) { const here = all.branches.find((b: any) => b.projectId === all.current); if (here) return { all, b: here }; }
+    const b = all.branches.find((x: any) => x.projectId === k || (x.name || "").toLowerCase() === k.toLowerCase());
+    if (!b) throw new ToolError(`There is no branch "${k}"${all.branches.length ? ` (the branches are ${all.branches.map((x: any) => x.name).join(", ")})` : "; create one first"}.`);
+    return { all, b };
+  };
+  if (action === "list") {
+    const all = await list();
+    return { result: { project: p.name, main: { project_id: all.main.projectId, name: all.main.name }, current: all.current === all.main.projectId ? "main" : all.current, branches: all.branches.map(brief),
+      note: "A branch is a copy of the project to try something without touching the main line; pass its project_id as project to work on it, and merge it back with action merge." } };
+  }
+  needWrite(req, p);
+  if (action === "create") {
+    if (typeof a.name !== "string" || !a.name.trim()) throw new ToolError("name is required.");
+    let versionId: string | undefined;
+    if (a.from_checkpoint !== undefined) {
+      const rows: any[] = (await api(`/api/projects/${p.projectId}/checkpoints`)).checkpoints || [];
+      const hit = rows.find((c) => c.id === a.from_checkpoint || c.name === a.from_checkpoint); if (!hit) throw new ToolError(`There is no checkpoint "${a.from_checkpoint}".`);
+      versionId = hit.versionId || hit.id;
+    }
+    const r = await post(`/api/projects/${p.projectId}/branches`, { name: a.name.trim(), description: typeof a.description === "string" ? a.description : "", versionId });
+    return { result: { created: r.name, project_id: r.projectId, note: "Work on the branch by passing project_id as project; merge it with action merge when it is ready." } };
+  }
+  const { all, b } = await find(a.branch);
+  if (action === "rename" || action === "describe") {
+    await post(`/api/projects/${all.main.projectId}/branches/${b.projectId}`, { name: typeof a.name === "string" ? a.name : undefined, description: typeof a.description === "string" ? a.description : undefined }, "PATCH");
+    return { result: { branch: typeof a.name === "string" ? a.name : b.name, project_id: b.projectId } };
+  }
+  if (action === "delete") {
+    if (a.confirm !== true) throw new ToolError(`Deleting branch "${b.name}" hides it (it is purged after 30 days). Ask the person, then call again with confirm: true.`);
+    await api(`/api/projects/${all.main.projectId}/branches/${b.projectId}`, { method: "DELETE" });
+    return { result: { deleted: b.name } };
+  }
+  if (action === "merge") {
+    const direction = a.direction === "from_main" ? "from_main" : "into_main";
+    const body: any = { direction, mode: a.mode === "replace" ? "replace" : "merge", prefer: a.prefer === "current" ? "current" : "incoming", choices: a.choices && typeof a.choices === "object" ? a.choices : {}, dryRun: a.dry_run === true };
+    const r = await post(`/api/projects/${b.projectId}/merge`, body);
+    return { result: Object.assign({ branch: b.name, direction, dry_run: a.dry_run === true || undefined }, r,
+      { note: a.dry_run === true ? "Nothing was merged. Each conflict's id can be given in choices (incoming or current); call again without dry_run to merge." : undefined }) };
+  }
+  throw new ToolError("action is list, create, rename, describe, delete or merge.");
 }
 
 async function createProject(req: Request): Promise<Reply> {
@@ -1306,7 +1586,24 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   list_components: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listComponents(without(req.args)) })),
   get_component: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getComponent(without(req.args) as any) })),
   list_nets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.listNets(without(req.args)) })),
-  run_checks: (req) => withDocument(req, req.args.document, async () => ({ result: await design.runChecks({ engine: req.args.engine, dfa: req.args.dfa === true }) })),
+  run_checks: (req) => withDocument(req, req.args.document, async (sess, doc, ed) => {
+    const a = req.args || {}; const ex = Array.isArray(a.exclude) ? a.exclude : [], unex = Array.isArray(a.unexclude) ? a.unexclude : [];
+    let record: any, changed: unknown;
+    if (ex.length || unex.length) {
+      // DRC dialog, Exclude this violation / Remove exclusion: the project's board.design_settings.drc_exclusions
+      const p = needProject(req); needWrite(req, p); if (doc.type === "sch") throw new ToolError("Exclusions are for the board's DRC; open the board.");
+      const pro = p.docs.find((d) => d.docType === "kicad_pro"); if (!pro) throw new ToolError("This project has no .kicad_pro file to keep exclusions in.");
+      const text = await projectFile(p, true); if (!text) throw new ToolError("The project file could not be read.");
+      const path = ["board", "design_settings", "drc_exclusions"]; const was = rulesBefore(text, [path]);
+      const r = design.exclusionEdit(doc, W.PcbTools.projectExclusions(text), ex, unex);
+      const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, path, r.entries), "DRC exclusions"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
+      changed = { excluded: r.added.length ? r.added : undefined, brought_back: r.removed.length ? r.removed : undefined };
+      record = { docId: sess.entry.docId, title: "DRC exclusions", edits: [...r.added.map((x) => `Exclude ${x}`), ...r.removed.map((x) => `Remove exclusion ${x}`)], undo: { inverse: [], after: {}, rules: was } };
+    }
+    const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true });
+    if (changed) res.exclusions_changed = changed;
+    return { result: res, record };
+  }),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
@@ -1346,6 +1643,10 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   resolve_comment: resolveComment,
   list_checkpoints: listCheckpoints,
   create_checkpoint: createCheckpoint,
+  branches: branchesTool,
+  mcad_exchange: mcadExchange,
+  design_blocks: designBlocksTool,
+  footprint_wizard: footprintWizardTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),
