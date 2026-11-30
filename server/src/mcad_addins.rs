@@ -48,7 +48,7 @@ const FREECAD: Files = &[
     ("package.xml", include_bytes!("../mcad/freecad/Junction/package.xml")),
 ];
 
-const LICENSE: &[u8] = include_bytes!("../../LICENSE");
+const LICENSE: &[u8] = include_bytes!("../mcad/LICENSE");
 
 /// The add-in as a zip: everything under one "Junction" folder, the core inside it.
 pub fn zip_for(kind: &str) -> Option<(Vec<u8>, &'static str)> {
