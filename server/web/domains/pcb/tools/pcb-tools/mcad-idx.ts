@@ -35,7 +35,9 @@ export interface IdxItem {
   keepout?: KeepoutType; z0?: number; z1?: number; // keepout: what it keeps out, and its height band (board top = 0)
   thickness?: number;                              // board
 }
-export interface IdxState { version: 1; baseline: { date: string; sequence: number; items: IdxItem[] } | null; pending: { file: string; date: string; items: IdxItem[]; removed: string[] } | null; sequence: number }
+/** inbox: a proposal an MCAD add-in (Fusion 360, FreeCAD) sent to Junction, kept until someone here takes or rejects it. */
+export interface IdxInbox { file: string; date: string; from: string; by?: string; changes: number; idx: string }
+export interface IdxState { version: 1; baseline: { date: string; sequence: number; items: IdxItem[] } | null; pending: { file: string; date: string; items: IdxItem[]; removed: string[] } | null; sequence: number; inbox?: IdxInbox | null }
 export const EMPTY_STATE: IdxState = { version: 1, baseline: null, pending: null, sequence: 0 };
 
 const r4 = (v: number): number => { const x = Math.round(v * 1e4) / 1e4; return x === 0 ? 0 : x; };
@@ -184,7 +186,8 @@ export function exchangeState(pro: unknown): IdxState {
   let j: { junction?: { mcad_exchange?: Partial<IdxState> } } | null = null;
   try { j = typeof pro === "string" ? JSON.parse(pro) : (pro as typeof j); } catch { j = null; }
   const s = j && j.junction && j.junction.mcad_exchange; if (!s || typeof s !== "object") return { ...EMPTY_STATE };
-  return { version: 1, baseline: s.baseline && Array.isArray(s.baseline.items) ? s.baseline : null, pending: s.pending && Array.isArray(s.pending.items) ? s.pending : null, sequence: Number(s.sequence) || 0 };
+  const inbox = s.inbox && typeof s.inbox === "object" && typeof s.inbox.idx === "string" ? s.inbox : null;
+  return { version: 1, baseline: s.baseline && Array.isArray(s.baseline.items) ? s.baseline : null, pending: s.pending && Array.isArray(s.pending.items) ? s.pending : null, sequence: Number(s.sequence) || 0, ...(inbox ? { inbox } : {}) };
 }
 
 // ---------------------------------------------------------------- writing IDX
@@ -526,6 +529,17 @@ export function baselineExport(doc: BoardDoc, state: IdxState, o: { date?: Date;
   const xml = writeIdx({ kind: "baseline", items, date: o.date, creator: o.creator });
   return { xml, file: "ECAD Baseline.idx", items, state: { version: 1, baseline: { date, sequence: 0, items }, pending: null, sequence: 0 } };
 }
+/** The baseline both sides last agreed, as a file (for an MCAD add-in that starts from it); null when there is none. */
+export function agreedBaseline(state: IdxState, o: { date?: Date; creator?: string } = {}): { xml: string; file: string; items: IdxItem[] } | null {
+  if (!state.baseline) return null;
+  return { xml: writeIdx({ kind: "baseline", items: state.baseline.items, date: o.date, creator: o.creator, description: "ECAD agreed baseline" }), file: "ECAD Agreed Baseline.idx", items: state.baseline.items };
+}
+/** An MCAD proposal kept for review here (an add-in sent it); its changes are counted, the file kept as sent. */
+export function holdProposal(state: IdxState, f: IdxFile, idx: string, o: { file?: string; by?: string; date?: Date } = {}): IdxState {
+  const n = f.changes.length || f.items.length;
+  return { ...state, inbox: { file: o.file || `${f.system || "MCAD"} proposal.idx`, date: (o.date || new Date()).toISOString(), from: f.system || "MCAD", by: o.by || f.creator || undefined, changes: n, idx } };
+}
+
 /** The changes since the agreed baseline as an incremental proposal; null when nothing changed. */
 export function changesExport(doc: BoardDoc, state: IdxState, o: { date?: Date; thickness?: number; creator?: string } = {}): { xml: string; file: string; state: IdxState; diff: IdxDiff } | null {
   if (!state.baseline) return null;
@@ -564,12 +578,12 @@ export function responseExport(f: IdxFile, decided: { p: Proposal; accepted: boo
 }
 /** After taking an MCAD proposal: what was accepted joins the baseline (as the board now has it). */
 export function afterProposal(doc: BoardDoc, state: IdxState, decided: { p: Proposal; accepted: boolean }[]): IdxState {
-  const seq = state.sequence + 1; if (!state.baseline) return { ...state, sequence: seq };
+  const seq = state.sequence + 1; if (!state.baseline) return { ...state, inbox: null, sequence: seq };
   const now = new Map(idxItems(doc).map((i) => [i.key, i])); const acc: IdxItem[] = [], rem: string[] = [];
   for (const d of decided) { if (!d.accepted) continue; const k = d.p.was ? d.p.was.key : d.p.item ? d.p.item.key : ""; if (d.p.kind === "removed") rem.push(k); else { const it = now.get(k); if (it) acc.push(it); } }
   // a new item (an MCAD hole or keep-out) has a new key on the board: take every item the baseline does not know yet
   for (const it of now.values()) if (!state.baseline.items.some((b) => b.key === it.key) && decided.some((d) => d.accepted && d.p.kind === "added" && d.p.itemKind === it.kind)) acc.push(it);
-  return { ...state, sequence: seq, baseline: { ...state.baseline, date: new Date().toISOString(), items: mergeBaseline(state.baseline.items, acc, rem) } };
+  return { ...state, inbox: null, sequence: seq, baseline: { ...state.baseline, date: new Date().toISOString(), items: mergeBaseline(state.baseline.items, acc, rem) } };
 }
 
 /** The board items a proposal is about, to highlight while it is looked at. */

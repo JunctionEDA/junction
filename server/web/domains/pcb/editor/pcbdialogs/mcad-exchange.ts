@@ -12,7 +12,8 @@ import { box, download, ensureCss, h, messageBox, note, openDialog, subDialog } 
 
 type Pt = [number, number];
 interface IdxItem { key: string; kind: string; name: string; x?: number; y?: number; poly?: Pt[]; heightGuess?: boolean }
-interface IdxState { version: 1; baseline: { date: string; sequence: number; items: IdxItem[] } | null; pending: { file: string; date: string; items: IdxItem[]; removed: string[] } | null; sequence: number }
+interface IdxInbox { file: string; date: string; from: string; by?: string; changes: number; idx: string }
+interface IdxState { version: 1; baseline: { date: string; sequence: number; items: IdxItem[] } | null; pending: { file: string; date: string; items: IdxItem[]; removed: string[] } | null; sequence: number; inbox?: IdxInbox | null }
 interface IdxDiff { added: IdxItem[]; removed: IdxItem[]; changed: { was: IdxItem; now: IdxItem; what: string[] }[] }
 interface IdxFile { kind: "baseline" | "changes"; system: string; creator: string; date: string; description: string; items: IdxItem[]; changes: { accepted?: boolean }[]; warnings: string[] }
 interface Proposal { id: string; kind: "added" | "changed" | "removed"; itemKind: string; name: string; text: string; item: IdxItem | null; was: IdxItem | null; applicable: boolean; why?: string }
@@ -78,7 +79,9 @@ export async function openMcadExchange(ctx: ToolCtx): Promise<void> {
       b ? h("p", null, h("b", null, "Baseline: "), `agreed ${when(b.date)}, ${b.items.length} items (board, parts, holes, keep-outs).`)
         : h("p", null, h("b", null, "No baseline yet. "), "Send the baseline first: the MCAD side imports the whole board once, and after that only changes go back and forth."),
       p ? h("p", { "data-k": "pending" }, h("b", null, "Waiting for the answer to "), `${p.file} (sent ${when(p.date)}, ${p.items.length + p.removed.length} change${p.items.length + p.removed.length === 1 ? "" : "s"}). Import the MCAD response when it comes; `,
-        ro ? "" : (() => { const a = h("a", { href: "#", "data-k": "assume" }, "take it as accepted"); a.addEventListener("click", (e) => { e.preventDefault(); void assumeAccepted(); }); return a; })(), ".") : null] as (Node | null)[]).filter((x): x is Node => !!x));
+        ro ? "" : (() => { const a = h("a", { href: "#", "data-k": "assume" }, "take it as accepted"); a.addEventListener("click", (e) => { e.preventDefault(); void assumeAccepted(); }); return a; })(), ".") : null,
+      state.inbox ? h("p", { "data-k": "inbox" }, h("b", null, `${state.inbox.from} sent changes: `), `${state.inbox.changes} change${state.inbox.changes === 1 ? "" : "s"}${state.inbox.by ? ` from ${state.inbox.by}` : ""}, ${when(state.inbox.date)}. `,
+        (() => { const a = h("a", { href: "#", "data-k": "review" }, "Review them"); a.addEventListener("click", (e) => { e.preventDefault(); reviewInbox(); }); return a; })(), ".") : null] as (Node | null)[]).filter((x): x is Node => !!x));
     if (!b) { changes.replaceChildren(); return; }
     const d = api.diffItems(b.items, api.idxItems(doc));
     const rows = [...d.changed.map((c) => ({ it: c.now, what: c.what.join(", ") })), ...d.added.map((it) => ({ it, what: "new" })), ...d.removed.map((it) => ({ it, what: "removed" }))];
@@ -86,6 +89,10 @@ export async function openMcadExchange(ctx: ToolCtx): Promise<void> {
       rows.length ? h("div", { class: "scroll" }, h("table", { "data-k": "diff" }, h("thead", null, h("tr", null, h("th", null, "Item"), h("th", null, "Name"), h("th", null, "Change"))),
         h("tbody", null, ...rows.map((r) => { const tr = h("tr", null, h("td", null, KIND[r.it.kind] || r.it.kind), h("td", null, r.it.name), h("td", null, r.what)); tr.addEventListener("click", () => show(ctx, doc.items.has(r.it.key) ? [r.it.key] : [], r.it.x !== undefined ? [r.it.x, r.it.y || 0] : null)); return tr; })))) : null,
       api.idxItems(doc).some((i) => i.heightGuess) ? h("p", { class: "muted" }, "Parts without a Height field go out with an estimated height (marked HEIGHT_ESTIMATED); give them a Height field in mm for the real one.") : null] as (Node | null)[]).filter((x): x is Node => !!x));
+  };
+  const reviewInbox = (): void => {
+    const ib = state.inbox; if (!ib) return;
+    void takeFile(ctx, doc, ib.file, ib.idx, () => { void currentState().then((s) => { state = s; render(); }); }, { inbox: true });
   };
   const assumeAccepted = async (): Promise<void> => {
     if (!state.pending || !state.baseline) return;
@@ -130,7 +137,7 @@ export async function importIdx(ctx: ToolCtx, after?: () => void): Promise<void>
 }
 
 /** One IDX file from the MCAD side, already read (exported for the tests and the assistant). */
-export async function takeFile(ctx: ToolCtx, doc: KDoc, name: string, text: string, after?: () => void): Promise<void> {
+export async function takeFile(ctx: ToolCtx, doc: KDoc, name: string, text: string, after?: () => void, o: { inbox?: boolean } = {}): Promise<void> {
   const api = X()!; let f: IdxFile;
   try { f = api.readIdx(text); } catch (e) { messageBox("Import IDX", `${name} could not be read: ${(e as Error).message}`); return; }
   const state = await currentState();
@@ -142,12 +149,13 @@ export async function takeFile(ctx: ToolCtx, doc: KDoc, name: string, text: stri
     if (after) after(); return;
   }
   if (!state.baseline && f.kind === "changes") messageBox("Import IDX", "This is an incremental proposal, but the board has no baseline yet: its changes are compared with the board as it is.");
-  openProposals(ctx, doc, f, name, state, after);
+  openProposals(ctx, doc, f, name, state, after, o);
 }
 
-function openProposals(ctx: ToolCtx, doc: KDoc, f: IdxFile, name: string, state: IdxState, after?: () => void): void {
+function openProposals(ctx: ToolCtx, doc: KDoc, f: IdxFile, name: string, state: IdxState, after?: () => void, o: { inbox?: boolean } = {}): void {
   const api = X()!; ensureCss(); css();
   const ps = api.proposalsFor(doc, f); const ro = !!E.viewOnly;
+  if (!ps.length && o.inbox && !ro) void saveState(ctx, { ...state, inbox: null }).then(() => { if (after) after(); });
   if (!ps.length) { messageBox("Import IDX", `${name}: the MCAD side proposes nothing the board does not already have.${f.warnings.length ? "\n\n" + f.warnings.join("\n") : ""}`); return; }
   const take = new Map<string, boolean>(ps.map((p) => [p.id, p.applicable]));
   const reason = new Map<string, string>();
@@ -175,11 +183,11 @@ function openProposals(ctx: ToolCtx, doc: KDoc, f: IdxFile, name: string, state:
     const decided = ps.map((p) => ({ p, accepted: !!take.get(p.id) && !failed.has(p.id), comment: !take.get(p.id) ? (reason.get(p.id) || p.why || "Rejected in ECAD") : failed.has(p.id) ? r.skipped.find((s) => s.p.id === p.id)!.why : undefined }));
     const next = api.afterProposal(doc, state, decided);
     const resp = api.responseExport(f, decided, next.sequence);
-    download(resp.file, resp.xml, "application/xml");
+    if (!o.inbox) download(resp.file, resp.xml, "application/xml");
     void saveState(ctx, next).then(() => { if (after) after(); });
     ctx.setHighlight(null); ctx.requestRender();
     const n = decided.filter((d) => d.accepted).length;
-    ctx.toast(`Took ${n} of ${ps.length} MCAD change${ps.length === 1 ? "" : "s"}; saved ${resp.file}`);
+    ctx.toast(o.inbox ? `Took ${n} of ${ps.length} MCAD change${ps.length === 1 ? "" : "s"}; ${f.system || "the MCAD side"} gets them on its next pull` : `Took ${n} of ${ps.length} MCAD change${ps.length === 1 ? "" : "s"}; saved ${resp.file}`);
     if (r.skipped.some((s) => chosen.includes(s.p))) messageBox("Import IDX", r.skipped.filter((s) => chosen.includes(s.p)).map((s) => `${s.p.text}: ${s.why}`).join("\n"));
     return true;
   }, { key: "idxProposals" });

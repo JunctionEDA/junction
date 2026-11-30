@@ -166,5 +166,20 @@ test("the exchange state lives in the project file", () => {
   assert.deepEqual(X.exchangeState("not json"), X.EMPTY_STATE);
 });
 
+test("an add-in's proposal waits in the project (inbox) until it is answered; the agreed baseline reads back", () => {
+  const doc = load(); const b = X.baselineExport(doc, X.exchangeState(null), { date: DATE });
+  assert.equal(X.agreedBaseline(X.exchangeState(null)), null);
+  const ag = X.agreedBaseline(b.state); const back = X.readIdx(ag.xml);
+  assert.deepEqual(X.diffItems(b.items, back.items).changed, []); assert.equal(ag.file, "ECAD Agreed Baseline.idx");
+  const u1 = b.items.find((i) => i.name === "U1");
+  const xml = X.writeIdx({ kind: "changes", items: [], system: "Fusion 360", changes: [{ item: { ...u1, x: 15 }, was: u1 }] });
+  const held = X.holdProposal(b.state, X.readIdx(xml), xml, { by: "ada", date: DATE });
+  assert.deepEqual([held.inbox.from, held.inbox.by, held.inbox.changes], ["Fusion 360", "ada", 1]);
+  const kept = X.exchangeState(JSON.stringify({ junction: { mcad_exchange: held } })); assert.equal(kept.inbox.idx, xml, "the inbox lives in the project file");
+  const ps = X.proposalsFor(doc, X.readIdx(kept.inbox.idx)); const r = X.applyProposals(doc, ps); apply(doc, r.changes);
+  const after = X.afterProposal(doc, kept, ps.map((p) => ({ p, accepted: true })));
+  assert.equal(after.inbox, null, "answered: the inbox is cleared"); assert.equal(after.baseline.items.find((i) => i.name === "U1").x, 15);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

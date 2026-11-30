@@ -1176,8 +1176,11 @@
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "action": { "type": "string", "enum": ["status", "send_baseline", "send_changes", "import"], "description": "status (default), send_baseline, send_changes or import." },
-        "idx": { "type": "string", "description": "import: the text of the IDX file from the MCAD side." },
+        "action": { "type": "string", "enum": ["status", "get_baseline", "send_baseline", "send_changes", "import"], "description": "status (default), get_baseline, send_baseline, send_changes or import." },
+        "idx": { "type": "string", "description": "import: the text of the IDX file from the MCAD side. Left out, import reviews the proposal an MCAD add-in sent (status: inbox)." },
+        "hold": { "type": "boolean", "description": "import: keep the MCAD proposal in the project for someone to review instead of listing it now (what the Fusion 360 and FreeCAD add-ins do)." },
+        "file": { "type": "string", "description": "import with hold: the name the proposal is shown under." },
+        "inline": { "type": "boolean", "description": "get_baseline, send_baseline, send_changes and import with decide: return the IDX file's text as idx instead of a download link." },
         "decide": { "type": "object", "description": "import of an MCAD proposal: {proposal id: \"accept\" | \"reject\" | \"reject: why\"}; a proposal not named is rejected. Without it, import only lists the proposals." },
         "confirm": { "type": "boolean", "description": "send_baseline when a baseline exists: true once the person agreed to replace it." }
       },

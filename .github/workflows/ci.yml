@@ -55,7 +55,7 @@ jobs:
           {
             echo "web=$(has '^server/(web|static|scripts|package(-lock)?\.json|tsconfig\.json|vendor|plugins|harness/kicad_harness)/?|^\.github/workflows/ci\.yml$')"
             echo "server=$(has '^server/(src|protocol|migrations|templates|tests|web|static|Cargo\.(toml|lock))/?|^\.github/workflows/ci\.yml$')"
-            echo "harness=$(has '^server/(harness|web|static)/|^\.github/workflows/ci\.yml$')"
+            echo "harness=$(has '^server/(harness|mcad|web|static)/|^\.github/workflows/ci\.yml$')"
             echo "workflows=$(has '^\.github/workflows/')"
             # Everything outside server/, docs and the GitHub/upstream-sync tooling is the desktop app's.
             echo "desktop=$(echo "$files" | grep -vE '^(server/|docs/|\.github/|tools/upstream-sync/|[^/]*\.md$)' | grep -q . && echo true || echo false)"
@@ -140,6 +140,10 @@ jobs:
         # The engine (server/static/dist/harness-engine.js) is committed; tests that need KiCad's libraries skip.
         working-directory: server/harness
         run: python -m unittest discover -s tests -v
+      - name: MCAD add-in tests
+        # the add-ins' IDX reader and writer against Junction's own (static/pcb-tools.js), and push / pull
+        working-directory: server
+        run: python -m unittest discover -s mcad/tests -v
 
   workflows:
     needs: changes

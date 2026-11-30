@@ -3,6 +3,7 @@
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [
+      { "title": "Fusion 360 and FreeCAD add-ins", "summary": "Pull the board into Fusion 360 or FreeCAD, and push mechanical changes back for review in Junction.", "doc": "fab/mcad-addins" },
       { "title": "Live DRC", "summary": "Each edit on the board is checked against the design rules around it, and violations are marked at once. Inspect > Live DRC turns it off.", "doc": "design/live-drc" },
       { "title": "Minimap", "summary": "View > Show Minimap puts an overview of the whole board or sheet in the canvas corner. Click or drag in it to move the view.", "doc": "design/minimap" },
       { "title": "Pinned rulers", "summary": "Press P while measuring to keep the ruler on the board after you leave the Measure tool. View > Clear Pinned Rulers removes them.", "doc": "design/pinned-rulers" },

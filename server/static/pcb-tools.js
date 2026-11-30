@@ -107224,6 +107224,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
   __export(mcad_idx_exports, {
     EMPTY_STATE: () => EMPTY_STATE,
     afterProposal: () => afterProposal,
+    agreedBaseline: () => agreedBaseline,
     applyProposals: () => applyProposals,
     baselineExport: () => baselineExport,
     changesExport: () => changesExport,
@@ -107231,6 +107232,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     edgeLoops: () => edgeLoops,
     exchangeState: () => exchangeState,
     heightOf: () => heightOf,
+    holdProposal: () => holdProposal,
     idxItems: () => idxItems,
     itemDiff: () => itemDiff,
     localOutline: () => localOutline,
@@ -107501,7 +107503,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     }
     const s = j && j.junction && j.junction.mcad_exchange;
     if (!s || typeof s !== "object") return { ...EMPTY_STATE };
-    return { version: 1, baseline: s.baseline && Array.isArray(s.baseline.items) ? s.baseline : null, pending: s.pending && Array.isArray(s.pending.items) ? s.pending : null, sequence: Number(s.sequence) || 0 };
+    const inbox = s.inbox && typeof s.inbox === "object" && typeof s.inbox.idx === "string" ? s.inbox : null;
+    return { version: 1, baseline: s.baseline && Array.isArray(s.baseline.items) ? s.baseline : null, pending: s.pending && Array.isArray(s.pending.items) ? s.pending : null, sequence: Number(s.sequence) || 0, ...inbox ? { inbox } : {} };
   }
   var NS2 = { foundation: "http://www.prostep.org/EDMD/Foundation", pdm: "http://www.prostep.org/EDMD/PDM", d2: "http://www.prostep.org/EDMD/2D", property: "http://www.prostep.org/EDMD/Property", computational: "http://www.prostep.org/EDMD/Computational", administration: "http://www.prostep.org/EDMD/Administration", xsi: "http://www.w3.org/2001/XMLSchema-instance" };
   var esc5 = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -108061,6 +108064,14 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     const xml = writeIdx({ kind: "baseline", items, date: o.date, creator: o.creator });
     return { xml, file: "ECAD Baseline.idx", items, state: { version: 1, baseline: { date, sequence: 0, items }, pending: null, sequence: 0 } };
   }
+  function agreedBaseline(state, o = {}) {
+    if (!state.baseline) return null;
+    return { xml: writeIdx({ kind: "baseline", items: state.baseline.items, date: o.date, creator: o.creator, description: "ECAD agreed baseline" }), file: "ECAD Agreed Baseline.idx", items: state.baseline.items };
+  }
+  function holdProposal(state, f5, idx, o = {}) {
+    const n2 = f5.changes.length || f5.items.length;
+    return { ...state, inbox: { file: o.file || `${f5.system || "MCAD"} proposal.idx`, date: (o.date || /* @__PURE__ */ new Date()).toISOString(), from: f5.system || "MCAD", by: o.by || f5.creator || void 0, changes: n2, idx } };
+  }
   function changesExport(doc, state, o = {}) {
     if (!state.baseline) return null;
     const now2 = idxItems(doc, { thickness: o.thickness });
@@ -108109,7 +108120,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
   }
   function afterProposal(doc, state, decided) {
     const seq = state.sequence + 1;
-    if (!state.baseline) return { ...state, sequence: seq };
+    if (!state.baseline) return { ...state, inbox: null, sequence: seq };
     const now2 = new Map(idxItems(doc).map((i) => [i.key, i]));
     const acc = [], rem = [];
     for (const d of decided) {
@@ -108122,7 +108133,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       }
     }
     for (const it of now2.values()) if (!state.baseline.items.some((b) => b.key === it.key) && decided.some((d) => d.accepted && d.p.kind === "added" && d.p.itemKind === it.kind)) acc.push(it);
-    return { ...state, sequence: seq, baseline: { ...state.baseline, date: (/* @__PURE__ */ new Date()).toISOString(), items: mergeBaseline(state.baseline.items, acc, rem) } };
+    return { ...state, inbox: null, sequence: seq, baseline: { ...state.baseline, date: (/* @__PURE__ */ new Date()).toISOString(), items: mergeBaseline(state.baseline.items, acc, rem) } };
   }
   function proposalIds(doc, p) {
     const w = p.was;

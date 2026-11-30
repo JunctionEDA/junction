@@ -19,4 +19,6 @@ IDX (the ProStep ECAD/MCAD collaboration format) lets the electrical and mechani
 2. After that only **what changed** goes back and forth, as proposals.
 3. **File → Import → IDX from MCAD...** reads the mechanical side's proposal; you **accept** or **reject** each change (a moved connector, a new keep-out).
 
+To exchange straight from Fusion 360 or FreeCAD without files, use the [Junction add-ins](/docs/fab/mcad-addins).
+
 Or design the enclosure next to the board in Junction itself, see [Part studios](/docs/mech/part-studio).

@@ -30,6 +30,7 @@ The same checks run in CI (`.github/workflows/ci.yml`):
     cd server && npm ci && npm run check && npm run build && node scripts/ci-web-tests.mjs
     cd server && cargo test --locked && cargo clippy --locked --all-targets
     cd server/harness && python3 -m unittest discover -s tests
+    cd server && python3 -m unittest discover -s mcad/tests
 
 After `npm run build`, `git status server/static` should show only the bundles your change was meant to touch.
 

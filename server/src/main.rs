@@ -49,6 +49,7 @@ mod relay;
 mod templates;
 mod timetrack;
 mod exports;
+mod mcad_addins;
 mod fab_share;
 mod lifecycle;
 mod secrets;
@@ -350,6 +351,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/welcome", get(pages::landing_page))
         .route("/download", get(downloads::releases))
         .route("/download/{os}", get(downloads::download))
+        .route("/download/mcad/{kind}", get(mcad_addins::download))
         .route("/api/desktop/latest", get(downloads::latest))
         .route("/favicon.svg", get(pages::favicon))
         .route("/brand/{v}/{name}", get(pages::brand_file))

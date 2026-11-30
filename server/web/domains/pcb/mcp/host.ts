@@ -1608,20 +1608,28 @@ async function mcadExchange(req: Request): Promise<Reply> {
       return { result: { baseline: b ? { agreed: b.date, items: b.items.length } : null, waiting_for_answer_to: pend ? { file: pend.file, sent: pend.date, changes: pend.items.length + pend.removed.length } : undefined,
         since_baseline: d ? { changed: d.changed.map((c: any) => ({ kind: c.now.kind, name: c.now.name, what: c.what })), added: items(d.added), removed: items(d.removed) } : undefined,
         board_items: items(X.idxItems(doc)).length,
+        inbox: state.inbox ? { from: state.inbox.from, by: state.inbox.by, sent: state.inbox.date, changes: state.inbox.changes, note: "An MCAD add-in sent this proposal: import without idx lists its changes, then decide takes or rejects them." } : undefined,
         note: b ? "send_changes sends what changed since the baseline as a proposal; import takes the MCAD side's file." : "No baseline yet: send_baseline sends the whole board once (outline, thickness, cutouts, holes, parts with place, side, outline and height, keep-outs)." } };
+    }
+    if (action === "get_baseline") {
+      const r = X.agreedBaseline(state); if (!r) throw new ToolError("There is no baseline yet. Send the baseline first.");
+      if (a.inline === true) return { result: { file: r.file, items: r.items.length, agreed: state.baseline.date, idx: r.xml } };
+      return { result: Object.assign({ file: r.file, items: r.items.length, agreed: state.baseline.date }, await storeExport(p, r.file, r.xml, a.__site)) };
     }
     needWrite(req, p);
     if (action === "send_baseline" || action === "send_changes") {
       const r = action === "send_baseline" ? X.baselineExport(doc, state) : (state.baseline ? X.changesExport(doc, state) : null);
       if (!r) throw new ToolError(state.baseline ? "Nothing has changed mechanically since the baseline." : "There is no baseline yet. Send the baseline first.");
       if (action === "send_baseline" && state.baseline && a.confirm !== true) throw new ToolError("A new baseline replaces the one the MCAD side has, and any proposal still waiting for an answer is dropped. Ask the person, then call again with confirm: true.");
-      const out = await storeExport(p, r.file, r.xml, a.__site); await save(r.state);
+      const out = a.inline === true ? { file: r.file, idx: r.xml } : await storeExport(p, r.file, r.xml, a.__site); await save(r.state);
       return { result: Object.assign({ sent: r.file }, out, r.diff ? { changes: { changed: r.diff.changed.length, added: r.diff.added.length, removed: r.diff.removed.length } } : { items: r.items.length },
         { note: "Give the person the download link to import into the MCAD tool; its answer comes back with action import." }) };
     }
     if (action === "import") {
-      if (typeof a.idx !== "string" || !a.idx.trim()) throw new ToolError("idx is the text of the IDX file from the MCAD side.");
-      let f: any; try { f = X.readIdx(a.idx); } catch (e) { throw new ToolError(`The IDX file could not be read: ${e instanceof Error ? e.message : String(e)}`); }
+      const fromInbox = (typeof a.idx !== "string" || !a.idx.trim()) && !!state.inbox && a.hold !== true;
+      const text: string = fromInbox ? state.inbox.idx : a.idx;
+      if (typeof text !== "string" || !text.trim()) throw new ToolError(state.inbox ? "idx is the text of the IDX file from the MCAD side." : "idx is the text of the IDX file from the MCAD side (no MCAD add-in proposal is waiting).");
+      let f: any; try { f = X.readIdx(text); } catch (e) { throw new ToolError(`The IDX file could not be read: ${e instanceof Error ? e.message : String(e)}`); }
       // the answer to our proposal: every change carries Accepted
       if (state.pending && f.kind === "changes" && f.changes.length && f.changes.every((c: any) => c.accepted !== undefined)) {
         const r = X.takeResponse(state, f); await save(r.state);
@@ -1629,11 +1637,22 @@ async function mcadExchange(req: Request): Promise<Reply> {
           note: r.rejected.length ? "The board still has the rejected changes; they go out again with the next proposal unless they are undone." : undefined } };
       }
       const ps: any[] = X.proposalsFor(doc, f);
-      if (!ps.length) return { result: { proposals: [], note: "The MCAD side proposes nothing the board does not already have.", warnings: f.warnings.length ? f.warnings : undefined } };
+      if (a.hold === true) {
+        // an MCAD add-in's proposal: kept in the project for someone here to review (File > Export > MCAD Exchange, or decide)
+        if (f.kind === "changes" && f.changes.length && f.changes.every((c: any) => c.accepted !== undefined)) throw new ToolError("This file answers a proposal; import it without hold.");
+        if (!ps.length) return { result: { held: false, proposals: [], note: "The MCAD side proposes nothing the board does not already have." } };
+        await save(X.holdProposal(state, f, text, { file: typeof a.file === "string" && a.file ? a.file : undefined, by: (req.user && req.user.login) || undefined }));
+        return { result: { held: true, proposals: ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined })),
+          note: "Kept for review: the board's MCAD Exchange dialog (File > Export > MCAD Exchange) shows it, and import without idx with decide takes or rejects it." } };
+      }
+      if (!ps.length) {
+        if (fromInbox) await save({ ...state, inbox: null });
+        return { result: { proposals: [], note: "The MCAD side proposes nothing the board does not already have.", warnings: f.warnings.length ? f.warnings : undefined } };
+      }
       const decide = a.decide && typeof a.decide === "object" ? a.decide as Record<string, unknown> : null;
       const rows = ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined }));
       if (!decide) return { result: { from: f.system || undefined, kind: f.kind, proposals: rows, warnings: f.warnings.length ? f.warnings : undefined,
-        note: "Nothing changed yet. Show the person these changes; call again with the same idx and decide: {id: \"accept\" | \"reject\" | \"reject: why\"} (a change not named is rejected) to change the board and write the answer for the MCAD side." } };
+        note: "Nothing changed yet. Show the person these changes; call again with the same idx (or, for a proposal an MCAD add-in sent, again without idx) and decide: {id: \"accept\" | \"reject\" | \"reject: why\"} (a change not named is rejected) to change the board and write the answer for the MCAD side." } };
       const take = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v === "accept" || v === true; };
       const chosen = ps.filter((q) => take(q));
       const scratch = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) });
@@ -1643,12 +1662,12 @@ async function mcadExchange(req: Request): Promise<Reply> {
       const reason = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v.startsWith("reject:") ? v.slice(7).trim() : ""; };
       const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: !take(q) ? (reason(q) || q.why || "Rejected in ECAD") : failed.has(q.id) ? r.skipped.find((x: any) => x.p.id === q.id).why : undefined }));
       const now = await sess.current(); const next = X.afterProposal(now, state, decided);
-      const resp = X.responseExport(f, decided, next.sequence); const out = await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
+      const resp = X.responseExport(f, decided, next.sequence); const out = a.inline === true ? { file: resp.file, idx: resp.xml } : await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
       return { result: Object.assign({ took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, response: resp.file }, out,
         { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back." }),
         record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo } : undefined };
     }
-    throw new ToolError("action is status, send_baseline, send_changes or import.");
+    throw new ToolError("action is status, get_baseline, send_baseline, send_changes or import.");
   });
 }
 

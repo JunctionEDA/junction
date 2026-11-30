@@ -42,7 +42,7 @@ Be a visible collaborator. People are often in the document while you work, and 
 - After a board change, `apply_changes` answers with `live_drc`: the rule violations around the items it touched (the editor's Live DRC). Fix those before going on; `run_checks` is still the whole-board check.
 - Off-grid parts: `run_checks` with `off_grid: 0.5` lists footprints, vias and track ends off a 0.5 mm grid; the `align_to_grid` edit (`grid`, `refs` or `off_grid: true`) puts them on it. In a script: `board.align_to_grid(["U1", "J1"], grid=0.5)`.
 - Reusable circuits are design blocks: `design_blocks` lists, saves (a sheet, the board, or some refs of it) and deletes them; `place_design_block` in `apply_changes` places one. A footprint the libraries lack comes from `footprint_wizard` (IPC-7351B chip, gull wing, no-lead, BGA from the datasheet's dimensions).
-- `branches` lists, creates and merges the project's branches; `mcad_exchange` trades IDX with the mechanical CAD (baseline, changes, import); `export_fab` with `quote: "pcbway"` prices the board.
+- `branches` lists, creates and merges the project's branches; `mcad_exchange` trades IDX with the mechanical CAD (baseline, changes, import; a proposal the Fusion 360 or FreeCAD add-in sent shows as `inbox` in status); `export_fab` with `quote: "pcbway"` prices the board.
 - A datasheet's figures (pinout, typical application circuit, land pattern, graphs) are pictures: `read_datasheet` finds the page, `view_datasheet` shows it.
 - In a script: `sch.highlight(refs=[...], nets=[...], area=[...], note="...")`, `board.highlight(...)`, `doc.clear_highlight()` and `board.trace("NET")` do the same.
 

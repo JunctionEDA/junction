@@ -134008,6 +134008,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       __export2(mcad_idx_exports, {
         EMPTY_STATE: () => EMPTY_STATE,
         afterProposal: () => afterProposal,
+        agreedBaseline: () => agreedBaseline,
         applyProposals: () => applyProposals,
         baselineExport: () => baselineExport,
         changesExport: () => changesExport,
@@ -134015,6 +134016,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         edgeLoops: () => edgeLoops,
         exchangeState: () => exchangeState,
         heightOf: () => heightOf,
+        holdProposal: () => holdProposal,
         idxItems: () => idxItems,
         itemDiff: () => itemDiff,
         localOutline: () => localOutline,
@@ -134285,7 +134287,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         }
         const s2 = j && j.junction && j.junction.mcad_exchange;
         if (!s2 || typeof s2 !== "object") return { ...EMPTY_STATE };
-        return { version: 1, baseline: s2.baseline && Array.isArray(s2.baseline.items) ? s2.baseline : null, pending: s2.pending && Array.isArray(s2.pending.items) ? s2.pending : null, sequence: Number(s2.sequence) || 0 };
+        const inbox = s2.inbox && typeof s2.inbox === "object" && typeof s2.inbox.idx === "string" ? s2.inbox : null;
+        return { version: 1, baseline: s2.baseline && Array.isArray(s2.baseline.items) ? s2.baseline : null, pending: s2.pending && Array.isArray(s2.pending.items) ? s2.pending : null, sequence: Number(s2.sequence) || 0, ...inbox ? { inbox } : {} };
       }
       var NS22 = { foundation: "http://www.prostep.org/EDMD/Foundation", pdm: "http://www.prostep.org/EDMD/PDM", d2: "http://www.prostep.org/EDMD/2D", property: "http://www.prostep.org/EDMD/Property", computational: "http://www.prostep.org/EDMD/Computational", administration: "http://www.prostep.org/EDMD/Administration", xsi: "http://www.w3.org/2001/XMLSchema-instance" };
       var esc52 = (s2) => String(s2).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -134845,6 +134848,14 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         const xml = writeIdx({ kind: "baseline", items, date: o.date, creator: o.creator });
         return { xml, file: "ECAD Baseline.idx", items, state: { version: 1, baseline: { date, sequence: 0, items }, pending: null, sequence: 0 } };
       }
+      function agreedBaseline(state2, o = {}) {
+        if (!state2.baseline) return null;
+        return { xml: writeIdx({ kind: "baseline", items: state2.baseline.items, date: o.date, creator: o.creator, description: "ECAD agreed baseline" }), file: "ECAD Agreed Baseline.idx", items: state2.baseline.items };
+      }
+      function holdProposal(state2, f52, idx, o = {}) {
+        const n22 = f52.changes.length || f52.items.length;
+        return { ...state2, inbox: { file: o.file || `${f52.system || "MCAD"} proposal.idx`, date: (o.date || /* @__PURE__ */ new Date()).toISOString(), from: f52.system || "MCAD", by: o.by || f52.creator || void 0, changes: n22, idx } };
+      }
       function changesExport(doc2, state2, o = {}) {
         if (!state2.baseline) return null;
         const now2 = idxItems(doc2, { thickness: o.thickness });
@@ -134893,7 +134904,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       }
       function afterProposal(doc2, state2, decided) {
         const seq2 = state2.sequence + 1;
-        if (!state2.baseline) return { ...state2, sequence: seq2 };
+        if (!state2.baseline) return { ...state2, inbox: null, sequence: seq2 };
         const now2 = new Map(idxItems(doc2).map((i) => [i.key, i]));
         const acc = [], rem = [];
         for (const d of decided) {
@@ -134906,7 +134917,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           }
         }
         for (const it of now2.values()) if (!state2.baseline.items.some((b) => b.key === it.key) && decided.some((d) => d.accepted && d.p.kind === "added" && d.p.itemKind === it.kind)) acc.push(it);
-        return { ...state2, sequence: seq2, baseline: { ...state2.baseline, date: (/* @__PURE__ */ new Date()).toISOString(), items: mergeBaseline(state2.baseline.items, acc, rem) } };
+        return { ...state2, inbox: null, sequence: seq2, baseline: { ...state2.baseline, date: (/* @__PURE__ */ new Date()).toISOString(), items: mergeBaseline(state2.baseline.items, acc, rem) } };
       }
       function proposalIds(doc2, p) {
         const w = p.was;
