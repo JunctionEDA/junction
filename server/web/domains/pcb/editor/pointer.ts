@@ -170,8 +170,12 @@ export function collapseSelectionTo(id: string) {
   toolCtx().setSelection(keep);
 }
 
-export function moveGroupDrag(mm: [number, number]) {
-  const t = snapMm(mm); const dx = Math.round((t[0] - E.drag.grab[0]) * E.IU), dy = Math.round((t[1] - E.drag.grab[1]) * E.IU);
+export function moveGroupDrag(mm: [number, number], mods?: { shiftKey?: boolean } | null) {
+  let t = snapMm(mm);
+  // smart guides (tools/smart-guides.ts): the group lines up with its neighbours as one box
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.smartDragFrame) {
+    try { const g = CollabTools.pcb.smartDragFrame(toolCtx(), (E.drag.group as GroupMember[]).map((m) => m.fp.id), E.drag.grab, [E.drag.last[0] / E.IU, E.drag.last[1] / E.IU], mm, t, mods || null, () => !!E.drag); t = [g[0], g[1]]; } catch (e) { console.warn(e); }
+  } const dx = Math.round((t[0] - E.drag.grab[0]) * E.IU), dy = Math.round((t[1] - E.drag.grab[1]) * E.IU);
   if (dx === E.drag.last[0] && dy === E.drag.last[1]) return; E.drag.last = [dx, dy]; E.drag.moved = true;
   for (const m of E.drag.group as GroupMember[]) { const nx = m.ox + dx, ny = m.oy + dy; KiCadCanvas.applyChange(E.kdoc, moveOp(m.fp, nx, ny), E.IU); m.fp.x = nx; m.fp.y = ny; }
   requestRender();

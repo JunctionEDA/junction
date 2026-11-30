@@ -503,6 +503,30 @@ class _Doc:
         """Escape hatch for an item the other calls do not cover: one complete KiCad s-expression."""
         self._edit({"op": "add_item", "sexpr": sexpr})
 
+    # ---- smart guides (the editor's Figma-style alignment)
+    def align(self, refs, mode: str, to: str | None = None) -> None:
+        """Align / Distribute parts: mode left, right, top, bottom, center_x, center_y, pins_x, pins_y (pins / pads in
+        a column or row), distribute_x, distribute_y (equal gaps).  The reference is `to`, else the first of refs."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        e = {"op": "align", "refs": refs, "mode": mode}
+        if to:
+            e["to"] = to
+        self.flush()
+        self._edit(e)
+        self.flush()
+
+    def snap(self, ref: str, to=None, tolerance: float = 0.5, **guides) -> None:
+        """Move a part (to a point, or where it is) with the smart guides: it is pulled onto the nearest pin / pad,
+        edge, centre, courtyard or equal-spacing alignment within `tolerance` mm.  guides: pins, edges, centers,
+        courtyard, equal_spacing (each True by default)."""
+        e = {"op": "snap", "ref": ref, "tolerance": tolerance}
+        if to is not None:
+            e["x"], e["y"] = _r(to[0]), _r(to[1])
+        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing"):
+            if k in guides:
+                e[k] = bool(guides[k])
+        self._edit(e, "item:" + ref)
+
 
 class Schematic(_Doc):
     """One schematic sheet."""

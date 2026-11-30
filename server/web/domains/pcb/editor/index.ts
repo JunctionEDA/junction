@@ -1038,7 +1038,7 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
     sendPresence(mm); return;
   }
   if (!E.drag) { sendPresence(mm, liveGhost(modM)); return; }   // a Move / Drag (M / G) or a paste following the cursor ghosts to peers too
-  if (E.drag.group) { moveGroupDrag(mm); sendPresence(mm); return; }
+  if (E.drag.group) { moveGroupDrag(mm, { shiftKey: !!ev.shiftKey }); sendPresence(mm); return; }
   if (E.drag.engine) {
     const d = CollabTools.sch!.state.drag as SchDrag | null;
     if (!d) { E.drag = null; sendPresence(mm); return; }           // cancelled (Escape) or already dropped
@@ -1052,8 +1052,12 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
   if (!E.drag.moved && isPastDragThreshold((mm[0] - E.drag.startMm[0]) * pxPerMm(), (mm[1] - E.drag.startMm[1]) * pxPerMm())) E.drag.moved = true;
   if (!E.drag.moved) return;
   // Keep the grab offset, then snap the item's own anchor to the grid.
-  const off = E.drag.grabOff || [0, 0];
-  const target = snapMm([mm[0] - off[0], mm[1] - off[1]]);
+  const off = E.drag.grabOff || [0, 0], rawT: [number, number] = [mm[0] - off[0], mm[1] - off[1]];
+  let target = snapMm(rawT);
+  // smart guides (tools/smart-guides.ts): the footprint lines up with its neighbours' pads, edges, courtyards and centres
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.smartDragFrame) {
+    try { const st = [E.drag.fp.x / E.IU, E.drag.fp.y / E.IU], cur = E.drag.curMm || st; const g = CollabTools.pcb.smartDragFrame(toolCtx(), [E.drag.fp.id], st, [cur[0] - st[0], cur[1] - st[1]], rawT, target, { shiftKey: !!ev.shiftKey }, () => !!E.drag); target = [g[0], g[1]]; } catch (e) { console.warn(e); }
+  }
   E.drag.curMm = target;
   drawDrag();
   if (E.kdoc) {

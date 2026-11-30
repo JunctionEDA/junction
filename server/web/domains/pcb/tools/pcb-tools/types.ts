@@ -134,6 +134,8 @@ export interface Hover { x: number; y: number; snap: SnapHit | { x: number; y: n
 /** The module state: one in-progress operation at a time, plus a selection of our own. */
 // a type alias rather than an interface: it is handed over as ToolModule.state, a Record<string, unknown>
 export type PcbState = {
+  /** the smart guides of the editor's own footprint drag (smart-move.ts smartDragFrame) */
+  smartDrag?: unknown;
   layer: string; gfxLayer: string;
   sel: Set<string>;
   /** a pad picked on its own, "footprintId#padIndex" (PCB_SELECTION_TOOL selects PCB_PAD_T) */

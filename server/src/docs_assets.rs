@@ -7,6 +7,8 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "docs-search.webp" => (include_bytes!("../web/platform/docs/content/img/docs-search.webp"), "image/webp"),
         "editor-pcb.webp" => (include_bytes!("../web/platform/docs/content/img/editor-pcb.webp"), "image/webp"),
         "editor-sch.webp" => (include_bytes!("../web/platform/docs/content/img/editor-sch.webp"), "image/webp"),
+        "smart-guides-pcb.webp" => (include_bytes!("../web/platform/docs/content/img/smart-guides-pcb.webp"), "image/webp"),
+        "smart-guides-sch.webp" => (include_bytes!("../web/platform/docs/content/img/smart-guides-sch.webp"), "image/webp"),
         "whats-new-note.webp" => (include_bytes!("../web/platform/docs/content/img/whats-new-note.webp"), "image/webp"),
         _ => return None,
     })

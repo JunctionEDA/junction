@@ -28,6 +28,7 @@ import { editHandleMove, editHandleUp } from "./point-editor";
 import { blockPointerMove, blockPointerUp } from "./block-drag";
 import { padCovers, padsOf } from "./route-geom";
 import { showViolations } from "./route-tool";
+import { smartMoveFrame } from "./smart-move";
 import { RM_MARK } from "./router-settings";
 import { K, S, lastCtx } from "./state";
 import { bboxUnion, flipNode, mirrorNode, rotateNode, translateNode } from "./transforms";
@@ -103,7 +104,10 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   if (S.moveSeq && S.popup) S.popup.at = [mm[0], mm[1]];   // Move Individually's popup stays by the cursor
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
   const key = keyboardCursorKey(); if (key) m.axis = axisLockKey(m.axis || newAxisLock(), key);
-  const sN = applyAxisLock(m.axis ? m.axis.lock : "", sn.p, [m.start[0] + m.last[0], m.start[1] + m.last[1]]);
+  // smart guides (tools/smart-guides.ts): pads, edges, courtyards, centres and equal spacing of the parts around
+  const sp = smartMoveFrame(ctx, m, mm, sn.p, false, mods || m.mods);   // a guide beats a magnetic anchor on its axis
+  if (m.smart) m.snapAt = null;
+  const sN = applyAxisLock(m.axis ? m.axis.lock : "", sp, [m.start[0] + m.last[0], m.start[1] + m.last[1]]);
   const dx = r6(sN[0] - m.start[0]), dy = r6(sN[1] - m.start[1]);
   if (dx === m.last[0] && dy === m.last[1]) return;
   const prev = m.last; m.last = [dx, dy]; m.moved = true;
@@ -112,7 +116,7 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // the constrained neighbours follow every frame (BOARD_CONSTRAINT_MOVE_SESSION::Solve, or ReSolveShapeClustersHoldingEdited
   // for Move Individually); a frame the cluster cannot follow is undone and the cursor stays where it was
   const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
-  if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; clearSnapFeedback(); }
+  if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; m.smart = null; clearSnapFeedback(); }
   ctx.requestRender();
 }
 const sameGuide = (a: [Pt, Pt] | null | undefined, b: [Pt, Pt] | null) => (!a && !b) || (!!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]));

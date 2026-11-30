@@ -347,6 +347,8 @@ interface PcbToolModule extends ToolModule {
   /** RequestSelection for an app-side action: the picked ids and items, or null (nothing picked, or all locked) */
   requestSelection(ctx: ToolCtx, opts?: { filter?(it: KItem): boolean; locks?: boolean; quiet?: boolean; rerun?(ctx: ToolCtx): unknown }): { ids: string[]; items: KItem[]; hover?: unknown } | null;
   beginMove(ctx: ToolCtx, at: [number, number], sticky: boolean): boolean;
+  /** smart guides for the editor's own footprint drags: where the dragged reference goes (tools/pcb-tools/smart-move.ts) */
+  smartDragFrame?(ctx: ToolCtx, ids: string[], start: number[], offset: number[], raw: number[], snapped: number[], mods: { shiftKey?: boolean } | null, alive: () => boolean): number[];
   setDesignSettings(src: string | null): void;
   /** the pad under (x, y) mm (pcb-tools convert.ts); `layer` undefined takes any side */
   padAt?(doc: KDoc, x: number, y: number, layer?: string | null): { item: KItem; index: number; pad: unknown } | null;

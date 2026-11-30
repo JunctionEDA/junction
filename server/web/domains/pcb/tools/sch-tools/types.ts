@@ -154,6 +154,9 @@ export interface SchDrag {
   lastCtrl?: boolean;
   /** Ctrl was down when the paste began: the grid stays on until it is released (SCH_MOVE_TOOL's gridSnapDisabled rule) */
   ctrlAtStart?: boolean;
+  /** the smart guides of the last frame (tools/smart-guides.ts) and their index of the items around */
+  smart?: import("../smart-guides").SmartGuideResult | null;
+  smartIdx?: unknown;
 }
 /** S.wire: the wire / bus / line being drawn. */
 export interface SchWire { kind: string; segs: Pt[][]; cur: Pt; quitOnDraw: boolean; stroke: SNode | null }

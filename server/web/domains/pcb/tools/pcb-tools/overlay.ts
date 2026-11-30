@@ -1,4 +1,7 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
+import { drawSmartGuides, type SmartGuideResult } from "../smart-guides";
+import { sizeUnits } from "./edit-commands";
+import { smartDragGuides } from "./smart-move";
 import { netTimings, paintTiming, timingSettings } from "./timing-vision";
 import { bendLine, flexAreas, zoneName } from "./rigid-flex";
 import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapAnchor, SnapType } from "./types";
@@ -509,6 +512,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   const pa = S.pedit && (S.pedit.snapAt as SnapAnchor | null | undefined);   // the point editor's grid helper shows it too
   if (pa) drawSnapIndicator(c, pa, pa.t, cpx);
   drawConstructionGeom(c, cpx);
+  const smart = (S.move && S.move.smart as SmartGuideResult | null) || smartDragGuides();
+  if (smart) drawSmartGuides(c, smart, cpx, sizeUnits());   // tools/smart-guides.ts
   // a move held on an angle snap line: CONSTRUCTION_GEOM's snap line, dashed (12 px on, 6 off) in LAYER_ANCHOR, with
   // a 16 px cross and circle on its origin once it is longer than 8 px; nothing under 10 nm
   const gl = (S.move || S.modTool || S.pedit) ? snapLineSegment() : null;

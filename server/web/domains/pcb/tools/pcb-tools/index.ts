@@ -122,6 +122,8 @@ import { fpModelsApi } from "./fp-models";
 import { inspectConstraints, inspectClearanceReport } from "./inspect-constraints";
 import * as snapResolver from "./snap-resolver";
 import * as snapInference from "./snap-inference";
+import * as smartGuides from "../smart-guides";
+import * as smartMove from "./smart-move";
 import * as snapGeom from "./snap-geom";
 import * as gridHelper from "./grid-helper";
 import * as constraintTool from "./constraint-tool";
@@ -602,6 +604,8 @@ export const pcb = {
   deleteChanges,
   // the app's drag of a mixed selection, and Move: everything selected goes along (sticky = follows the cursor until a click)
   beginMove(ctx: PcbCtx, at: Pt, sticky: boolean) { bind(ctx); return beginCarryMove(ctx, { at, sticky }); },
+  /** smart guides for the editor's own footprint drags (smart-move.ts) */
+  smartDragFrame: smartMove.smartDragFrame,
   /**
    * PCB_POINT_EDITOR sees the selection tool's events first while block anchor editing is on: a drag on empty canvas
    * becomes a handle area pick ("drag", AreaPickStarts), a click picks the handle under it or drops the picks ("click").
@@ -812,7 +816,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   // MULTICHANNEL_TOOL: placement rule areas, Repeat Layout, linked layouts, Apply Design Block Layout
   multichannel: multichannelApi,
   // CONSTRAINT_EDIT_TOOL, the constraint model and the planegcs-based solver (the dimension dialog and the Properties panel use them)
-  constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper,
+  constraints: constraintApi, snapResolver, snapInference, snapGeom, gridHelper, smartGuides, smartMove,
   // the missing edit actions (round 2): Fillet Tracks, Dogbone Corners' geometry, Swap Pad / Gate Nets
   filletTracks, filletTracksCheck, computeDogbone, tangentArc, swapNets: { swapPadNetsPlan, swapGateNetsPlan, applyNetSwap, gateSwapState, footprintUnits }, pinSwap: pinSwapApi, retrace: retraceApi, testpoints: testpointsApi, query: queryApi, panelize: panelizeApi, ruleSets: ruleSetsApi, hud: hudApi, bgaFanout: bgaFanoutApi, timingVision: timingVisionApi, mcadIdx: mcadIdxApi, rigidFlex: { ...rigidFlexApi, beginArea(node: SNode) { S.flexNext = node; } },
   groupProps, groupAddMember, groupPropsChanges,

@@ -1021,6 +1021,22 @@ export function buildSnappingPage(pg: HTMLElement, ed: EditorId, p: Prefs): void
     h("div", { style: "margin-bottom:6px" }, checkbox("Construction extensions", sn.constructionExtensions, (on) => { sn.constructionExtensions = on; }, { id: `${pre}-construction`, title: "Snap to virtual extensions of lines and arcs" })),
     h("div", { style: "margin-bottom:6px" }, checkbox("Tangent and normal contacts", !!sn.tangentNormal, (on) => { sn.tangentNormal = on; }, { id: `${pre}-tangent`, title: "Snap where the dragged geometry meets an arc tangentially or normally" })),
     h("div", null, checkbox("Alignment and equal spacing", !!sn.alignmentDistribution, (on) => { sn.alignmentDistribution = on; }, { id: `${pre}-alignment`, title: "Snap to alignment with, and equal spacing between, nearby objects" })));
+  // Junction: Figma-style smart guides while moving (tools/smart-guides.ts)
+  const sg = (sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, thresholdPx: 6 }, sn.smartGuides || {}));
+  const sgs = snapSection(pg, "Smart Guides"), board = ed === "pcb" || ed === "fp";
+  const opt = (label: string, key: "points" | "edges" | "centers" | "courtyard" | "spacing" | "distances", title: string) =>
+    h("div", { style: "margin:0 0 6px 20px" }, checkbox(label, sg[key] !== false, (on) => { sg[key] = on; }, { id: `${pre}-sg-${key}`, title }));
+  const px = h("input", { type: "number", min: "1", max: "30", step: "1", value: String(sg.thresholdPx), id: `${pre}-sg-px`, style: "width:70px" }) as HTMLInputElement;
+  px.addEventListener("change", () => { const v = Math.round(+px.value); if (v >= 1 && v <= 30) sg.thresholdPx = v; else px.value = String(sg.thresholdPx); });
+  sgs.append(
+    h("div", { style: "margin-bottom:6px" }, checkbox("Show smart guides while moving", sg.enabled, (on) => { sg.enabled = on; }, { id: `${pre}-sg-enabled`, title: "Line moving items up with the items around them, as in Figma. Hold Shift to move without them." })),
+    opt(board ? "Pad centres" : "Pins", "points", board ? "Line up pads with other footprints' pads" : "Line up pins with other symbols' pins"),
+    opt("Edges", "edges", board ? "Line up footprint, graphic and board outline edges" : "Line up symbol body, sheet, label and graphic edges"),
+    opt("Centres", "centers", "Line up the centres of items"),
+    ...(board ? [opt("Courtyards", "courtyard", "Line up courtyard edges")] : []),
+    opt("Equal spacing", "spacing", "Snap to the gap already used between neighbours"),
+    opt("Distances", "distances", "Show the distance to aligned neighbours"),
+    h("div", { style: "margin:2px 0 0 20px;display:flex;gap:8px;align-items:center" }, h("label", { for: `${pre}-sg-px`, style: "color:var(--ink-2)" }, "Snap distance:"), px, h("span", { style: "color:var(--ink-2)" }, "px")));
 }
 
 /** PANEL_PCBNEW_COLOR_SETTINGS::createPreviewItems: g_previewBoard on a 6000 x 5000 mil User page whose title block reads "Color Preview" and today's date. */

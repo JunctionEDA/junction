@@ -9,6 +9,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { globalizeLabels } from "./labels";
+import { SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
 import { ED, K, ToolError, centreOn, fieldsOf, findByRef, openEntry, partModels, schNets } from "./design";
 import { projectDocs, resolveDoc } from "./design";
 import { footprintNode, kicadFootprint, kicadSymbol, vendorPart, vendorSymbol } from "./library";
@@ -842,6 +843,54 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           if (ids.length) lines.push({ kind: "modify", text: `3D models turned onto their pads: ${turned.slice(0, 5).map((t) => `${t.ref} ${t.turn}°`).join(", ")}${turned.length > 5 ? ", ..." : ""}`, ids });
           details.push({ align_models: { checked: plan.checked, aligned: plan.aligned, turned, misaligned: e.fix === false ? plan.misaligned.map((r) => ({ ref: r.ref, model: r.model, off: r.off, turn: r.turn })) : left, not_loaded: plan.not_loaded, note: plan.note } });
+          break;
+        }
+        case "align": {
+          // Align / Distribute (tools/smart-guides.ts alignOffsets): edges, centres, pins / pads in a line, equal gaps
+          const MODES = ["left", "right", "top", "bottom", "center_x", "center_y", "pins_x", "pins_y", "distribute_x", "distribute_y"];
+          const mode = String(e.mode || ""); if (!MODES.includes(mode)) throw new ToolError(`mode is one of ${MODES.join(", ")}`);
+          const names: string[] = (Array.isArray(e.refs) ? e.refs : []).map(String).concat((Array.isArray(e.ids) ? e.ids : []).map(String));
+          const items = names.map((n) => one(target(doc, doc.items.has(n) ? { op: "align", id: n } as Edit : { op: "align", ref: n } as Edit), e));
+          const geo = (it: any) => { const t = doc.type === "sch" ? SCH()._.smartDrag.schGuideTarget(doc, it) : PCB().smartMove.boardGuideTarget(it); if (!t) throw new ToolError(`${nameOf(it)} has no outline to align`); return { id: it.id, box: t.box, points: t.points }; };
+          const to = e.to ? one(target(doc, doc.items.has(String(e.to)) ? { op: "align", id: String(e.to) } as Edit : { op: "align", ref: String(e.to) } as Edit), e) : null;
+          if (items.length < (mode.startsWith("distribute") ? 3 : to ? 1 : 2)) throw new ToolError(mode.startsWith("distribute") ? "distribute needs three or more items" : "give two or more refs (the first is the reference), or refs and to");
+          const offs = alignOffsets(items.map(geo), mode as AlignMode, to ? geo(to) : null);
+          const moved: string[] = [];
+          for (const it of items) {
+            let d = offs.get(it.id); if (!d || touched.has(it.id)) continue;
+            // the schematic keeps pins on the 1.27 mm connection grid
+            if (doc.type === "sch" && geo(it).points?.length) d = [Math.round(d[0] / 1.27) * 1.27, Math.round(d[1] / 1.27) * 1.27];
+            if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) continue;
+            touch(it, e.op); const node = k.cloneNode(it.node);
+            if (doc.type === "sch") SCH()._.shiftNode(it.kind, node, r4(d[0]), r4(d[1])); else PCB().translateNode(node, r4(d[0]), r4(d[1]));
+            changes.push(modified(doc, it, node)); moved.push(it.id);
+          }
+          if (!moved.length) { if (e.if_needed === true) break; throw new ToolError("those items are already aligned that way"); }
+          lines.push({ kind: "modify", text: `Align ${moved.length} item${moved.length === 1 ? "" : "s"} (${mode.replace("_", " ")})${to ? ` to ${nameOf(to)}` : ""}`, ids: moved });
+          break;
+        }
+        case "snap": {
+          // a move with the editor's smart guides: the item goes to x, y (or stays) and is pulled onto the nearest
+          // alignment with the parts around it within tolerance (pins / pads, edges, centres, courtyards, equal spacing)
+          const it = one(target(doc, e), e); if (touched.has(it.id)) throw new ToolError(`${nameOf(it)} is already changed in this call`);
+          const mine = doc.type === "sch" ? SCH()._.smartDrag.schGuideTarget(doc, it) : PCB().smartMove.boardGuideTarget(it);
+          if (!mine) throw new ToolError(`${nameOf(it)} has no outline to snap`);
+          const [ox, oy] = k.atOf(it.node); const x = e.x === undefined ? ox : num(e.x, "x"), y = e.y === undefined ? oy : num(e.y, "y");
+          const tol = e.tolerance === undefined ? 0.5 : num(e.tolerance, "tolerance");
+          const settings = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, distances: true });
+          const others = doc.type === "sch" ? SCH()._.smartDrag.schGuideTargets(doc, new Set([it.id]), null) : PCB().smartMove.boardGuideTargets(doc, new Set([it.id]), null);
+          const conn = doc.type === "sch" ? (mine.points || [])[0] : null;
+          const accept = conn ? (axis: 0 | 1, off: number) => SCH()._.smartDrag.onConnectionGrid(conn[axis], off, 1.27) : undefined;
+          const raw = [x - ox, y - oy];
+          const fb = doc.type === "sch" && conn ? [Math.round((conn[0] + raw[0]) / 1.27) * 1.27 - conn[0], Math.round((conn[1] + raw[1]) / 1.27) * 1.27 - conn[1]] : raw;
+          const r = new SmartGuides(others, settings).solve({ box: mine.box, courtyard: mine.courtyard, points: mine.points }, { raw, fallback: fb, threshold: tol, accept });
+          const d = [r4(r.delta[0]), r4(r.delta[1])];
+          if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) { if (e.if_needed === true) break; throw new ToolError(`${nameOf(it)} is already lined up there (nothing within ${fmt(tol)} mm to snap to, or it is already on it)`); }
+          touch(it, e.op); const node = k.cloneNode(it.node);
+          if (doc.type === "sch") SCH()._.shiftNode(it.kind, node, d[0], d[1]); else PCB().translateNode(node, d[0], d[1]);
+          changes.push(modified(doc, it, node));
+          const how = (a: 0 | 1) => (r.snapped[a] ? ` ${a ? "y" : "x"} on ${r.how[a] === "point" ? (doc.type === "sch" ? "a pin" : "a pad") : r.how[a] === "spacing" ? "equal spacing" : `a ${r.how[a]}`}` : "");
+          lines.push({ kind: "modify", text: `Snap ${nameOf(it)} to (${fmt(ox + d[0])}, ${fmt(oy + d[1])})${r.snapped[0] || r.snapped[1] ? ":" + how(0) + (r.snapped[0] && r.snapped[1] ? "," : "") + how(1) : ", nothing to line up with"}`, ids: [it.id] });
           break;
         }
         case "move_region": {

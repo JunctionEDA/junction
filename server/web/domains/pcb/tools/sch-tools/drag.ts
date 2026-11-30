@@ -16,6 +16,7 @@ import { endBreak } from "./transforms";
 import { addNode, deep, itemSexpr, modChange, r4, same, segDist, segs, typeNameFor } from "./util";
 import { wireModeChanged, mergeOverlap } from "./wire";
 import { isLockedItem } from "./lock";
+import { smartDragFrame } from "./smart-drag";
 import { moveInstanceChanges, type OtherDoc } from "./sheet-instances";
 import { currentDoc, sheetPathHere } from "./sheets";
 
@@ -519,7 +520,9 @@ export function moveDrag(ctx: SchCtx, mm: Pt, ev?: Mods | null) {
   // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
   const key = keyboardCursorKey(); if (key) d.axis = axisLockKey(d.axis || newAxisLock(), key);
   const prev = [d.anchor0[0] + d.last[0], d.anchor0[1] + d.last[1]];
-  const t = applyAxisLock(d.axis ? d.axis.lock : "", snapped(), prev);
+  // smart guides (tools/smart-guides.ts): pins, body edges, centres and equal spacing of the items around
+  const sp = smartDragFrame(ctx, d, raw, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: (ctrl && !d.ctrlAtStart) });
+  const t = applyAxisLock(d.axis ? d.axis.lock : "", sp, prev);
   const dx = r4(t[0] - d.anchor0[0]), dy = r4(t[1] - d.anchor0[1]);
   if (dx === d.last[0] && dy === d.last[1]) return;
   d.last = [dx, dy]; d.moved = true;
