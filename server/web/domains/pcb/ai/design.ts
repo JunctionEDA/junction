@@ -410,8 +410,22 @@ async function footprintChecks(doc: any, which: true | string[]): Promise<unknow
   return { checked: clean + out.length, clean, errors, warnings, footprints: out.slice(0, 80), note: "Inspect > Footprint Checker of the footprint editor: courtyards, pads, pad numbers, attributes and graphics of each footprint on its own (board footprints in their own coordinates)." };
 }
 
-export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean }): Promise<unknown> {
+/** Design Rule Sets: each set of the custom rules checked on its own (pcb-tools/rule-sets.ts). */
+export function ruleSetChecks(doc: any, which: string | string[]): unknown {
+  const P = PCB(); if (!P || !P.ruleSets) throw new ToolError("The rule sets are not loaded in this editor.");
+  const text: string = (ED() && ED().druText) || ""; const s = P.designSettings(ED().proSettings || null);
+  const names = which === "*" || which === "all" ? null : (Array.isArray(which) ? which : [which]).map(String);
+  const drc = (d: any, st: any, rules: string | null) => { let m = P.drc(d, st, { rules, footprintOwn: true }); if (rules && P.customRuleMarkers) m = m.concat(P.customRuleMarkers(d, st, rules)); return m; };
+  let res: any[]; try { res = P.ruleSets.checkRuleSets(doc, s, text, names, drc); } catch (e) { throw new ToolError(e instanceof Error ? e.message : String(e)); }
+  const refs = (ids: string[]) => Array.from(new Set((ids || []).map((id) => doc.items.get(id)).filter(Boolean).map((it: any) => it.ref).filter(Boolean)));
+  return { check: "DRC by rule set", sets: res.map((r) => ({ set: r.set, kind: r.kind, enabled: r.enabled, rules: r.rules, errors: r.errors, warnings: r.warnings, error: r.error,
+    violations: r.markers.slice(0, 100).map((m: any) => ({ severity: m.severity, code: m.code, message: m.text, x: r3(m.x), y: r3(m.y), refs: refs(m.ids) })) })),
+    note: "Each set's rules checked alone (a switched-off set too). Board Setup's own constraints and unrouted nets are the same in every set and are left out: run_checks without rule_set reports them." };
+}
+
+export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean; rule_set?: string | string[] }): Promise<unknown> {
   const { doc, path, docId } = await resolveDoc(input.doc);
+  if (input.rule_set !== undefined && input.rule_set !== null) { if (doc.type === "sch") throw new ToolError("Rule sets are the board's custom rules; open the board."); return Object.assign({ document: path }, ruleSetChecks(doc, input.rule_set)); }
   if (input.footprints !== undefined && input.footprints !== false as unknown) {
     if (doc.type === "sch" && !(Array.isArray(input.footprints) && input.footprints.some((f) => f.includes(":")))) throw new ToolError("The footprint checker looks at the board's footprints, or library footprints by lib id: open the board, or give lib ids.");
     return Object.assign({ document: path, check: "Footprint Checker" }, await footprintChecks(doc, Array.isArray(input.footprints) ? input.footprints.map(String) : true));
@@ -601,9 +615,17 @@ export async function fitsCheck(input: { doc?: string; net: string; via?: { x: n
   return { document: path, fits: !bad.length, blocked_by: bad, nearest: near.filter((r) => r.slack_mm >= -0.0005).slice(0, 5) };
 }
 
-export async function getItems(input: { doc?: string; kinds?: string[]; ids?: string[]; near?: { x: number; y: number; radius: number }; net?: string; offset?: number }): Promise<unknown> {
+export async function getItems(input: { doc?: string; kinds?: string[]; ids?: string[]; near?: { x: number; y: number; radius: number }; net?: string; offset?: number; insight_at?: { x: number; y: number; layer?: string } }): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc); const k = K();
-  if (!input.kinds && !input.ids && !input.near && !input.net) throw new ToolError("Give at least one of kinds, ids, near or net.");
+  if (input.insight_at) {
+    // View > Board Insight HUD: the copper under a point, its net, class, layer and size, and the nearest other net
+    const a = input.insight_at; if (doc.type === "sch" || !PCB().hud) throw new ToolError("insight_at is for the board.");
+    if (typeof a.x !== "number" || typeof a.y !== "number") throw new ToolError("insight_at is {x, y, layer?} in mm.");
+    const info = PCB().hud.hudInfo(doc, PCB().designSettings(ED().proSettings || null), a.x, a.y, { layer: a.layer || null, slop: 0.1, units: "mm" });
+    return { document: path, at: [a.x, a.y], insight: info ? { item: info.title, ids: info.ids, ...Object.fromEntries(info.rows.map((r: any) => [r.k.toLowerCase().replace(/ /g, "_"), r.v])), nearest_net: info.near ? { net: info.near.net, gap_mm: info.near.gap, required_mm: info.near.required, violation: info.near.gap + 1e-6 < info.near.required } : undefined } : null,
+      note: info ? undefined : "No copper at that point." };
+  }
+  if (!input.kinds && !input.ids && !input.near && !input.net) throw new ToolError("Give at least one of kinds, ids, near, net or insight_at.");
   const kinds = input.kinds ? new Set(input.kinds) : null; const ids = input.ids ? new Set(input.ids) : null; const near = input.near;
   let NT: any = null; if (input.net && doc.type === "pcb") NT = PCB().netTable(doc);
   const rows: any[] = []; let total = 0, budget = 60000;

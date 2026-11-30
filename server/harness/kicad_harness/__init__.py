@@ -48,13 +48,13 @@ def open(path: str, libs: list | None = None, server: str | None = None, token: 
     path = _os.path.abspath(path)
     folder = path if _os.path.isdir(path) else _os.path.dirname(path)
     stem = None if _os.path.isdir(path) else _os.path.splitext(_os.path.basename(path))[0]
-    files = sorted(f for ext in ("kicad_sch", "kicad_pcb", "kicad_pro") for f in _glob.glob(_os.path.join(folder, "*." + ext)))
+    files = sorted(f for ext in ("kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru") for f in _glob.glob(_os.path.join(folder, "*." + ext)))
     if not files:
         raise HarnessError(f"There are no KiCad files in {folder}.")
     pro = [f for f in files if f.endswith(".kicad_pro")]
     name = stem or (_os.path.splitext(_os.path.basename(pro[0]))[0] if pro else _os.path.basename(folder))
     # the root sheet (named like the project) first, so it is the default schematic
-    files.sort(key=lambda f: (0 if _os.path.splitext(_os.path.basename(f))[0] == name else 1, f))
+    files.sort(key=lambda f: (f.endswith(".kicad_dru"), 0 if _os.path.splitext(_os.path.basename(f))[0] == name else 1, f))
     p = Project(LocalEngine(files, name=name, libs=libs, server=server, token=token))
     p.folder = folder
     return p

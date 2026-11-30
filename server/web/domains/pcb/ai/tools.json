@@ -101,6 +101,11 @@
         "dfa": {
           "type": "boolean",
           "description": "Board only: also run the design-for-assembly checks (part to edge, via in pad, tombstoning, fiducials, two-sided assembly)."
+        },
+        "rule_set": {
+          "type": ["string", "array"],
+          "items": { "type": "string" },
+          "description": "Board only: check Design Rule Sets on their own (Inspect > Design Rule Sets): a set's name, several names, or \"*\" for every set with rules. Answers each set's errors and violations raised by its own rules; get_constraints lists the sets and set_constraints rule_sets edits them."
         }
       },
       "additionalProperties": false
@@ -165,6 +170,10 @@
             "radius"
           ],
           "additionalProperties": false
+        },
+        "insight_at": {
+          "type": "object",
+          "description": "Board only: what the Board Insight HUD shows for a point {x, y, layer?} (mm): the copper there, its net, net class, layer, width or size, the net's routed length and vias, and the nearest other net with its gap and the clearance required."
         },
         "net": {
           "type": "string",

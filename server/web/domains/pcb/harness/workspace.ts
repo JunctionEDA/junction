@@ -49,6 +49,7 @@ export class Workspace {
   private pro: string | null = null;
   private proPath = "";
   private proDirty = false;
+  private dru: string | null = null;
   private rules: Record<string, number | string> | undefined;
   private current: Held | null = null;
   /** the project's other text files the tools read (library tables, design block metadata) */
@@ -59,6 +60,7 @@ export class Workspace {
     for (const d of inputs) {
       const docType = typeOf(d.path);
       if (docType === "kicad_pro") { this.pro = d.text; this.proPath = d.path; continue; }
+      if (/\.kicad_dru$/i.test(d.path)) { this.dru = d.text; continue; }   // the custom rules: the DRC, rule sets and the Constraint Manager read them
       if (!docType) { if (/(^|\/)(design-block-lib-table|fp-lib-table|sym-lib-table)$|\.kicad_block\/[^/]+\.json$/.test(d.path)) this.extras.push({ docId: `local-x${++n}`, path: d.path, docType: "lib_table", text: d.text }); continue; }
       this.docs.push({ docId: d.docId || `local-${++n}`, path: d.path, docType, text: d.text, kdoc: null, changes: new Map(), basis: {}, lines: [], dirty: false });
     }
@@ -107,7 +109,7 @@ export class Workspace {
     const all = (this.proPath ? entries.concat([{ docId: "pro", path: this.proPath, docType: "kicad_pro" }]) : entries).concat(this.extras.map((x) => ({ docId: x.docId, path: x.path, docType: x.docType })));
     const nothing = () => undefined;
     const state = { project: { projectId: "harness", name: this.name, docs: all }, docs: entries, doc: entries.find((e) => e.docId === h.docId), docId: h.docId, role: this.role, me: { id: 0, login: "harness", name: "Harness" } };
-    const ed = { kdoc: doc, IU: h.docType === "kicad_sch" ? 1e4 : 1e6, proSettings: this.pro, viewOnly: false, selection: new Set<string>(), selected: null, zoom: 1,
+    const ed = { kdoc: doc, IU: h.docType === "kicad_sch" ? 1e4 : 1e6, proSettings: this.pro, druText: this.dru, viewOnly: false, selection: new Set<string>(), selected: null, zoom: 1,
       api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
     W.CollabEditor = ed; design.forgetDocs();
     return ed;

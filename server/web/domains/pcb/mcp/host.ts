@@ -1435,6 +1435,7 @@ async function getConstraints(req: Request): Promise<Reply> {
       fab: { applied: applied ? applied.id : null, minimums: capRows(applied || suggestProcess(doc.copperLayers || 2), rules).map((x) => ({ key: x.key, fab: x.value, board: x.current, board_allows_less: x.tighter || undefined })),
         processes: FAB_PROCESSES.map((f) => ({ id: f.id, name: f.name, url: f.url })) },
       custom_rules: design.customRulesSummary(dru),
+      rule_sets: P.ruleSets ? P.ruleSets.ruleSets(dru).filter((x: any) => x.kind !== "custom" || x.rules.length).map((x: any) => ({ name: x.name, kind: x.kind, enabled: x.enabled, rules: x.rules })) : undefined,
       note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it." } };
   });
 }
@@ -1505,6 +1506,13 @@ async function setConstraints(req: Request): Promise<Reply> {
     }
     for (const n of Array.isArray(a.remove_groups) ? a.remove_groups : []) { const k = model.groups.length; model.groups = model.groups.filter((x: any) => x.name !== n); if (model.groups.length < k) done.push(`Match group ${n} removed`); }
     let dru = C.withModel(druBefore, C.pruneModel(model));
+    // ---- Design Rule Sets: named blocks of the custom rules (pcb-tools/rule-sets.ts)
+    for (const rs of Array.isArray(a.rule_sets) ? a.rule_sets : []) {
+      if (!rs || typeof rs.set !== "string") throw new ToolError("Each rule_sets entry is {set, create?, rules?, rename?, enabled?, remove?}.");
+      try { dru = P.ruleSets.editRuleSets(dru, { set: rs.set, create: rs.create === true, rules: Array.isArray(rs.rules) ? rs.rules.map(String) : undefined, rename: typeof rs.rename === "string" ? rs.rename : undefined, enabled: typeof rs.enabled === "boolean" ? rs.enabled : undefined, remove: rs.remove === true, dropRules: rs.drop_rules === true }); }
+      catch (e) { throw new ToolError(e instanceof Error ? e.message : String(e)); }
+      done.push(`Rule set ${rs.set}: ${rs.remove ? "removed" : [rs.create ? "created" : "", Array.isArray(rs.rules) ? `${rs.rules.length} rule${rs.rules.length === 1 ? "" : "s"} moved in` : "", typeof rs.rename === "string" ? `renamed ${rs.rename}` : "", rs.enabled === false ? "switched off" : rs.enabled === true ? "switched on" : ""].filter(Boolean).join(", ") || "unchanged"}`);
+    }
     // ---- the clearance matrix
     if (a.clearance_matrix !== undefined) {
       const cells = new Map<string, MatrixCell>(); const key = (x: string, y: string) => [x, y].sort().join("\u0000");
@@ -1548,7 +1556,7 @@ async function setConstraints(req: Request): Promise<Reply> {
     let proAfter = proBefore; if (proChange && proBefore) { const j = JSON.parse(proBefore); mutatePro(j); proAfter = JSON.stringify(j); }
     const tune: string[] = Array.isArray(a.tune_groups) ? a.tune_groups.map(String) : [];
     for (const n of tune) if (!C.pruneModel(C.readModel(dru)).groups.some((g: any) => g.name === n)) throw new ToolError(`There is no match group "${n}" to tune.`);
-    if (!done.length && !tune.length) throw new ToolError("Nothing to change: pass objects, groups, net_classes, assign, clearance_matrix, fab_process or tune_groups.");
+    if (!done.length && !tune.length) throw new ToolError("Nothing to change: pass objects, groups, net_classes, assign, clearance_matrix, fab_process, rule_sets or tune_groups.");
     // what the rules check says with the new rules
     const checkWith = (text: string, proText: string | null) => { const was = [ed.druText, ed.proSettings]; ed.druText = text; ed.proSettings = proText; try { const m = design.boardDrc(doc); return { errors: m.filter((x: any) => x.severity === "error").length, warnings: m.filter((x: any) => x.severity === "warning").length }; } catch { return undefined; } finally { [ed.druText, ed.proSettings] = was; } };
     const compiled = design.customRulesSummary(dru);
@@ -1600,7 +1608,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
       changed = { excluded: r.added.length ? r.added : undefined, brought_back: r.removed.length ? r.removed : undefined };
       record = { docId: sess.entry.docId, title: "DRC exclusions", edits: [...r.added.map((x) => `Exclude ${x}`), ...r.removed.map((x) => `Remove exclusion ${x}`)], undo: { inverse: [], after: {}, rules: was } };
     }
-    const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true });
+    const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined });
     if (changed) res.exclusions_changed = changed;
     return { result: res, record };
   }),

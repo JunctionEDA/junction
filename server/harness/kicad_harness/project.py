@@ -2345,6 +2345,28 @@ class Board(_Doc):
             self.fill()
         return super().check(limit, kind, warnings)
 
+    def check_rule_sets(self, *sets: str) -> dict:
+        """Check Design Rule Sets on their own (Inspect > Design Rule Sets): the named sets, or every set with rules.
+        Each set's custom rules run alone, so its count shows what that interface or fab's rules flag.
+        Returns {set: {"errors", "warnings", "first": [...]}}; Board Setup's own constraints are left out (check() has them)."""
+        r = self._call("run_checks", rule_set=list(sets) if sets else "*")
+        out = {}
+        for s in r.get("sets", []):
+            out[s["set"]] = {"errors": s["errors"], "warnings": s["warnings"], "enabled": s.get("enabled", True),
+                             "first": [f"{v['severity']} {v['code']}: {v['message']} at ({v['x']}, {v['y']})" for v in s.get("violations", [])[:6]]}
+            if s.get("error"):
+                out[s["set"]]["error"] = s["error"]
+        return out
+
+    def insight(self, at, layer: str | None = None) -> dict | None:
+        """What View > Board Insight HUD shows at a point: the copper there ("item"), its net, net class, layer,
+        width or size, the net's routed length and vias, and "nearest_net" {net, gap_mm, required_mm, violation}.
+        None when there is no copper at the point."""
+        a = {"x": _r(at[0]), "y": _r(at[1])}
+        if layer:
+            a["layer"] = layer
+        return self._call("get_items", insight_at=a).get("insight")
+
     # ---- placing
     def place(self, ref: str, at, rotation: float | None = None, side: str | None = None) -> None:
         """Put a footprint at a point, optionally turned and on a side ("front" or "back")."""
