@@ -11,7 +11,7 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 
 **Inspect → Signal Integrity...** checks fast and RF nets for the things that ruin them:
 
-- **Reference plane:** how much of each track runs over solid ground on the next layer, and where it crosses a gap or a split. Tracks over a gap are drawn on the board.
+- **Reference plane:** how much of each track runs over solid ground on the next layer, and where it crosses a gap or a split. Tracks over a gap are drawn on the board. A gap counts against the signal's edge: a short gap under a slow signal such as USB 2.0 is left out or is a warning, and only a long one is an error. The pad entry inside the part a net connects to is not checked, since the pour is cut back round pads there by design. [Waveforms, eyes and DDR timing](/docs/analysis/signal-waveforms) simulate the signal itself.
 - **Return vias:** when a signal changes layers, is there a ground via close by for its return current?
 - **Via stubs:** the unused barrel of a through via on a fast signal, with its length and the frequency it starts to hurt. Mark a via for **backdrill** and the drill files include the backdrill job.
 - **RF feeds:** a ground via fence on both sides of the feed (within 2.5 mm), with the antenna's own pads and keep-outs left out of the check.
