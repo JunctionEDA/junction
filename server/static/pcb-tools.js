@@ -2072,21 +2072,21 @@
       throw new RangeError(`Coordinate exceeds Number.MAX_SAFE_INTEGER in ${context}`);
     }
   }
-  function crossProduct(pt1, pt22, pt3) {
+  function crossProduct(pt1, pt22, pt32) {
     const a = pt22.x - pt1.x;
-    const b = pt3.y - pt22.y;
+    const b = pt32.y - pt22.y;
     const c = pt22.y - pt1.y;
-    const d = pt3.x - pt22.x;
+    const d = pt32.x - pt22.x;
     if (Math.abs(a) < maxDeltaForSafeProduct && Math.abs(b) < maxDeltaForSafeProduct && Math.abs(c) < maxDeltaForSafeProduct && Math.abs(d) < maxDeltaForSafeProduct) {
       return a * b - c * d;
     }
     return safeMultiplyDifference(a, b, c, d);
   }
-  function crossProductSign(pt1, pt22, pt3) {
+  function crossProductSign(pt1, pt22, pt32) {
     const a = pt22.x - pt1.x;
-    const b = pt3.y - pt22.y;
+    const b = pt32.y - pt22.y;
     const c = pt22.y - pt1.y;
-    const d = pt3.x - pt22.x;
+    const d = pt32.x - pt22.x;
     if (Math.abs(a) < maxDeltaForSafeProduct && Math.abs(b) < maxDeltaForSafeProduct && Math.abs(c) < maxDeltaForSafeProduct && Math.abs(d) < maxDeltaForSafeProduct) {
       const prod1 = a * b;
       const prod2 = c * d;
@@ -2153,21 +2153,21 @@
     const d = pt22.x - sharedPt.x;
     return productsAreEqual(a, b, c, d);
   }
-  function dotProduct(pt1, pt22, pt3) {
+  function dotProduct(pt1, pt22, pt32) {
     const a = pt22.x - pt1.x;
-    const b = pt3.x - pt22.x;
+    const b = pt32.x - pt22.x;
     const c = pt22.y - pt1.y;
-    const d = pt3.y - pt22.y;
+    const d = pt32.y - pt22.y;
     if (Math.abs(a) < maxDeltaForSafeProduct && Math.abs(b) < maxDeltaForSafeProduct && Math.abs(c) < maxDeltaForSafeProduct && Math.abs(d) < maxDeltaForSafeProduct) {
       return a * b + c * d;
     }
     return safeMultiplySum(a, b, c, d);
   }
-  function dotProductSign(pt1, pt22, pt3) {
+  function dotProductSign(pt1, pt22, pt32) {
     const a = pt22.x - pt1.x;
-    const b = pt3.x - pt22.x;
+    const b = pt32.x - pt22.x;
     const c = pt22.y - pt1.y;
-    const d = pt3.y - pt22.y;
+    const d = pt32.y - pt22.y;
     if (Math.abs(a) < maxDeltaForSafeProduct && Math.abs(b) < maxDeltaForSafeProduct && Math.abs(c) < maxDeltaForSafeProduct && Math.abs(d) < maxDeltaForSafeProduct) {
       const sum = a * b + c * d;
       return sum > 0 ? 1 : sum < 0 ? -1 : 0;
@@ -2187,34 +2187,34 @@
       return 0;
     let allSmall = true;
     for (let i = 0; i < cnt && allSmall; i++) {
-      const pt3 = path[i];
-      if (Math.abs(pt3.x) >= IC_maxCoordForSafeAreaProduct || Math.abs(pt3.y) >= IC_maxCoordForSafeAreaProduct) {
+      const pt4 = path[i];
+      if (Math.abs(pt4.x) >= IC_maxCoordForSafeAreaProduct || Math.abs(pt4.y) >= IC_maxCoordForSafeAreaProduct) {
         allSmall = false;
       }
     }
     let prevPt = path[cnt - 1];
     if (allSmall) {
       let total2 = 0;
-      for (const pt3 of path) {
-        total2 += (prevPt.y + pt3.y) * (prevPt.x - pt3.x);
-        prevPt = pt3;
+      for (const pt4 of path) {
+        total2 += (prevPt.y + pt4.y) * (prevPt.x - pt4.x);
+        prevPt = pt4;
       }
       return total2 * 0.5;
     }
     let totalBig = B0;
-    for (const pt3 of path) {
-      const sum = prevPt.y + pt3.y;
-      const diff = prevPt.x - pt3.x;
+    for (const pt4 of path) {
+      const sum = prevPt.y + pt4.y;
+      const diff = prevPt.x - pt4.x;
       if (Number.isSafeInteger(sum) && Number.isSafeInteger(diff)) {
         totalBig += BigInt(sum) * BigInt(diff);
-      } else if (Number.isSafeInteger(prevPt.y) && Number.isSafeInteger(pt3.y) && Number.isSafeInteger(prevPt.x) && Number.isSafeInteger(pt3.x)) {
-        const sumBig = BigInt(prevPt.y) + BigInt(pt3.y);
-        const diffBig = BigInt(prevPt.x) - BigInt(pt3.x);
+      } else if (Number.isSafeInteger(prevPt.y) && Number.isSafeInteger(pt4.y) && Number.isSafeInteger(prevPt.x) && Number.isSafeInteger(pt4.x)) {
+        const sumBig = BigInt(prevPt.y) + BigInt(pt4.y);
+        const diffBig = BigInt(prevPt.x) - BigInt(pt4.x);
         totalBig += sumBig * diffBig;
       } else {
         totalBig += BigInt(Math.round(sum * diff));
       }
-      prevPt = pt3;
+      prevPt = pt4;
     }
     return Number(totalBig) * 0.5;
   }
@@ -2308,15 +2308,15 @@
       right: Number.MIN_SAFE_INTEGER,
       bottom: Number.MIN_SAFE_INTEGER
     };
-    for (const pt3 of path) {
-      if (pt3.x < result.left)
-        result.left = pt3.x;
-      if (pt3.x > result.right)
-        result.right = pt3.x;
-      if (pt3.y < result.top)
-        result.top = pt3.y;
-      if (pt3.y > result.bottom)
-        result.bottom = pt3.y;
+    for (const pt4 of path) {
+      if (pt4.x < result.left)
+        result.left = pt4.x;
+      if (pt4.x > result.right)
+        result.right = pt4.x;
+      if (pt4.y < result.top)
+        result.top = pt4.y;
+      if (pt4.y > result.bottom)
+        result.bottom = pt4.y;
     }
     return result.left === Number.MAX_SAFE_INTEGER ? { left: 0, top: 0, right: 0, bottom: 0 } : result;
   }
@@ -2334,16 +2334,16 @@
       z: 0
     };
   }
-  function icPointInPolygon(pt3, polygon) {
+  function icPointInPolygon(pt4, polygon) {
     const len4 = polygon.length;
     let start = 0;
     if (len4 < 3)
       return PointInPolygonResult.IsOutside;
-    while (start < len4 && polygon[start].y === pt3.y)
+    while (start < len4 && polygon[start].y === pt4.y)
       start++;
     if (start === len4)
       return PointInPolygonResult.IsOutside;
-    let isAbove = polygon[start].y < pt3.y;
+    let isAbove = polygon[start].y < pt4.y;
     const startingAbove = isAbove;
     let val2 = 0;
     let i = start + 1;
@@ -2356,18 +2356,18 @@
         i = 0;
       }
       if (isAbove) {
-        while (i < end && polygon[i].y < pt3.y)
+        while (i < end && polygon[i].y < pt4.y)
           i++;
       } else {
-        while (i < end && polygon[i].y > pt3.y)
+        while (i < end && polygon[i].y > pt4.y)
           i++;
       }
       if (i === end)
         continue;
       const curr = polygon[i];
       const prev = i > 0 ? polygon[i - 1] : polygon[len4 - 1];
-      if (curr.y === pt3.y) {
-        if (curr.x === pt3.x || curr.y === prev.y && pt3.x < prev.x !== pt3.x < curr.x) {
+      if (curr.y === pt4.y) {
+        if (curr.x === pt4.x || curr.y === prev.y && pt4.x < prev.x !== pt4.x < curr.x) {
           return PointInPolygonResult.IsOn;
         }
         i++;
@@ -2375,11 +2375,11 @@
           break;
         continue;
       }
-      if (pt3.x < curr.x && pt3.x < prev.x) {
-      } else if (pt3.x > prev.x && pt3.x > curr.x) {
+      if (pt4.x < curr.x && pt4.x < prev.x) {
+      } else if (pt4.x > prev.x && pt4.x > curr.x) {
         val2 = 1 - val2;
       } else {
-        const cps2 = crossProductSign(prev, curr, pt3);
+        const cps2 = crossProductSign(prev, curr, pt4);
         if (cps2 === 0)
           return PointInPolygonResult.IsOn;
         if (cps2 < 0 === isAbove)
@@ -2393,7 +2393,7 @@
     }
     if (i === len4)
       i = 0;
-    const cps = i === 0 ? crossProductSign(polygon[len4 - 1], polygon[0], pt3) : crossProductSign(polygon[i - 1], polygon[i], pt3);
+    const cps = i === 0 ? crossProductSign(polygon[len4 - 1], polygon[0], pt4) : crossProductSign(polygon[i - 1], polygon[i], pt4);
     if (cps === 0)
       return PointInPolygonResult.IsOn;
     if (cps < 0 === isAbove)
@@ -2402,8 +2402,8 @@
   }
   function path2ContainsPath1(path1, path2) {
     let pip3 = PointInPolygonResult.IsOn;
-    for (const pt3 of path1) {
-      switch (icPointInPolygon(pt3, path2)) {
+    for (const pt4 of path1) {
+      switch (icPointInPolygon(pt4, path2)) {
         case PointInPolygonResult.IsOutside:
           if (pip3 === PointInPolygonResult.IsOutside)
             return false;
@@ -2470,16 +2470,16 @@
     create(x = 0, y = 0, z2 = 0) {
       return { x: Math.round(x), y: Math.round(y), z: z2 };
     },
-    fromPointD(pt3) {
-      InternalClipper.ensureSafeInteger(pt3.x, "Point64Utils.fromPointD");
-      InternalClipper.ensureSafeInteger(pt3.y, "Point64Utils.fromPointD");
-      return { x: Math.round(pt3.x), y: Math.round(pt3.y), z: pt3.z || 0 };
+    fromPointD(pt4) {
+      InternalClipper.ensureSafeInteger(pt4.x, "Point64Utils.fromPointD");
+      InternalClipper.ensureSafeInteger(pt4.y, "Point64Utils.fromPointD");
+      return { x: Math.round(pt4.x), y: Math.round(pt4.y), z: pt4.z || 0 };
     },
-    scale(pt3, scale) {
+    scale(pt4, scale) {
       return {
-        x: Math.round(pt3.x * scale),
-        y: Math.round(pt3.y * scale),
-        z: pt3.z || 0
+        x: Math.round(pt4.x * scale),
+        y: Math.round(pt4.y * scale),
+        z: pt4.z || 0
       };
     },
     equals(a, b) {
@@ -2503,35 +2503,35 @@
     subtract(a, b) {
       return { x: a.x - b.x, y: a.y - b.y, z: 0 };
     },
-    toString(pt3) {
-      if (pt3.z !== void 0 && pt3.z !== 0) {
-        return `${pt3.x},${pt3.y},${pt3.z} `;
+    toString(pt4) {
+      if (pt4.z !== void 0 && pt4.z !== 0) {
+        return `${pt4.x},${pt4.y},${pt4.z} `;
       }
-      return `${pt3.x},${pt3.y} `;
+      return `${pt4.x},${pt4.y} `;
     }
   };
   var PointDUtils = {
     create(x = 0, y = 0, z2 = 0) {
       return { x, y, z: z2 };
     },
-    fromPoint64(pt3) {
-      return { x: pt3.x, y: pt3.y, z: pt3.z || 0 };
+    fromPoint64(pt4) {
+      return { x: pt4.x, y: pt4.y, z: pt4.z || 0 };
     },
-    scale(pt3, scale) {
-      return { x: pt3.x * scale, y: pt3.y * scale, z: pt3.z || 0 };
+    scale(pt4, scale) {
+      return { x: pt4.x * scale, y: pt4.y * scale, z: pt4.z || 0 };
     },
     equals(a, b) {
       return InternalClipper.isAlmostZero(a.x - b.x) && InternalClipper.isAlmostZero(a.y - b.y);
     },
-    negate(pt3) {
-      pt3.x = -pt3.x;
-      pt3.y = -pt3.y;
+    negate(pt4) {
+      pt4.x = -pt4.x;
+      pt4.y = -pt4.y;
     },
-    toString(pt3, precision = 2) {
-      if (pt3.z !== void 0 && pt3.z !== 0) {
-        return `${pt3.x.toFixed(precision)},${pt3.y.toFixed(precision)},${pt3.z}`;
+    toString(pt4, precision = 2) {
+      if (pt4.z !== void 0 && pt4.z !== 0) {
+        return `${pt4.x.toFixed(precision)},${pt4.y.toFixed(precision)},${pt4.z}`;
       }
-      return `${pt3.x.toFixed(precision)},${pt3.y.toFixed(precision)}`;
+      return `${pt4.x.toFixed(precision)},${pt4.y.toFixed(precision)}`;
     }
   };
   var Rect64Utils = {
@@ -2569,8 +2569,8 @@
         y: Math.round((rect6.top + rect6.bottom) / 2)
       };
     },
-    contains(rect6, pt3) {
-      return pt3.x > rect6.left && pt3.x < rect6.right && pt3.y > rect6.top && pt3.y < rect6.bottom;
+    contains(rect6, pt4) {
+      return pt4.x > rect6.left && pt4.x < rect6.right && pt4.y > rect6.top && pt4.y < rect6.bottom;
     },
     containsRect(rect6, rec) {
       return rec.left >= rect6.left && rec.right <= rect6.right && rec.top >= rect6.top && rec.bottom <= rect6.bottom;
@@ -2614,8 +2614,8 @@
         y: (rect6.top + rect6.bottom) / 2
       };
     },
-    contains(rect6, pt3) {
-      return pt3.x > rect6.left && pt3.x < rect6.right && pt3.y > rect6.top && pt3.y < rect6.bottom;
+    contains(rect6, pt4) {
+      return pt4.x > rect6.left && pt4.x < rect6.right && pt4.y > rect6.top && pt4.y < rect6.bottom;
     },
     containsRect(rect6, rec) {
       return rec.left >= rect6.left && rec.right <= rect6.right && rec.top >= rect6.top && rec.bottom <= rect6.bottom;
@@ -2707,8 +2707,8 @@
     next = null;
     prev = null;
     flags;
-    constructor(pt3, flags2, prev) {
-      this.pt = pt3;
+    constructor(pt4, flags2, prev) {
+      this.pt = pt4;
       this.flags = flags2;
       this.prev = prev;
     }
@@ -2726,8 +2726,8 @@
       return other !== null && this.vertex === other.vertex;
     }
   };
-  function createIntersectNode(pt3, edge1, edge2) {
-    return { pt: pt3, edge1, edge2 };
+  function createIntersectNode(pt4, edge1, edge2) {
+    return { pt: pt4, edge1, edge2 };
   }
   var OutPt = class {
     pt;
@@ -2735,8 +2735,8 @@
     prev;
     outrec;
     horz;
-    constructor(pt3, outrec) {
-      this.pt = pt3;
+    constructor(pt4, outrec) {
+      this.pt = pt4;
       this.outrec = outrec;
       this.next = this;
       this.prev = this;
@@ -2848,17 +2848,17 @@
         let prevV = null;
         let prevPt = null;
         for (let j = 0, len22 = path.length; j < len22; j++) {
-          const pt3 = path[j];
+          const pt4 = path[j];
           if (v0 === null) {
-            v0 = new Vertex(pt3, VertexFlags.None, null);
+            v0 = new Vertex(pt4, VertexFlags.None, null);
             vertexList.push(v0);
             prevV = v0;
-            prevPt = pt3;
-          } else if (!(prevPt.x === pt3.x && prevPt.y === pt3.y)) {
-            const currV2 = new Vertex(pt3, VertexFlags.None, prevV);
+            prevPt = pt4;
+          } else if (!(prevPt.x === pt4.x && prevPt.y === pt4.y)) {
+            const currV2 = new Vertex(pt4, VertexFlags.None, prevV);
             prevV.next = currV2;
             prevV = currV2;
-            prevPt = pt3;
+            prevPt = pt4;
           }
         }
         if (prevV?.prev == null)
@@ -3548,25 +3548,25 @@
             if (isLeftToRight && ae.curX > rightX2 || !isLeftToRight && ae.curX < leftX2)
               break;
             if (ae.curX === horz.top.x && !_ClipperBase.isHorizontal(ae)) {
-              const pt4 = _ClipperBase.nextVertex(horz).pt;
+              const pt5 = _ClipperBase.nextVertex(horz).pt;
               if (_ClipperBase.isOpen(ae) && !_ClipperBase.isSamePolyType(ae, horz) && !_ClipperBase.isHotEdge(ae)) {
-                if (isLeftToRight && _ClipperBase.topX(ae, pt4.y) > pt4.x || !isLeftToRight && _ClipperBase.topX(ae, pt4.y) < pt4.x)
+                if (isLeftToRight && _ClipperBase.topX(ae, pt5.y) > pt5.x || !isLeftToRight && _ClipperBase.topX(ae, pt5.y) < pt5.x)
                   break;
-              } else if (isLeftToRight && _ClipperBase.topX(ae, pt4.y) >= pt4.x || !isLeftToRight && _ClipperBase.topX(ae, pt4.y) <= pt4.x)
+              } else if (isLeftToRight && _ClipperBase.topX(ae, pt5.y) >= pt5.x || !isLeftToRight && _ClipperBase.topX(ae, pt5.y) <= pt5.x)
                 break;
             }
           }
-          const pt3 = { x: ae.curX, y };
+          const pt4 = { x: ae.curX, y };
           if (isLeftToRight) {
-            this.intersectEdges(horz, ae, pt3);
+            this.intersectEdges(horz, ae, pt4);
             this.swapPositionsInAEL(horz, ae);
-            this.checkJoinLeft(ae, pt3);
+            this.checkJoinLeft(ae, pt4);
             horz.curX = ae.curX;
             ae = horz.nextInAEL;
           } else {
-            this.intersectEdges(ae, horz, pt3);
+            this.intersectEdges(ae, horz, pt4);
             this.swapPositionsInAEL(ae, horz);
-            this.checkJoinRight(ae, pt3);
+            this.checkJoinRight(ae, pt4);
             horz.curX = ae.curX;
             ae = horz.prevInAEL;
           }
@@ -3646,17 +3646,17 @@
                 break;
             }
           }
-          const pt3 = { x: ae.curX, y };
+          const pt4 = { x: ae.curX, y };
           if (isLeftToRight) {
-            this.intersectEdges(horz, ae, pt3);
+            this.intersectEdges(horz, ae, pt4);
             this.swapPositionsInAEL(horz, ae);
-            this.checkJoinLeft(ae, pt3);
+            this.checkJoinLeft(ae, pt4);
             horz.curX = ae.curX;
             ae = horz.nextInAEL;
           } else {
-            this.intersectEdges(ae, horz, pt3);
+            this.intersectEdges(ae, horz, pt4);
             this.swapPositionsInAEL(ae, horz);
-            this.checkJoinRight(ae, pt3);
+            this.checkJoinRight(ae, pt4);
             horz.curX = ae.curX;
             ae = horz.prevInAEL;
           }
@@ -3887,45 +3887,45 @@
       } while (op !== op1);
       return InternalClipper.path2ContainsPath1(this.getCleanPath(op1), this.getCleanPath(op2));
     }
-    pointInOpPolygon(pt3, op) {
+    pointInOpPolygon(pt4, op) {
       if (op === op.next || op.prev === op.next) {
         return PointInPolygonResult.IsOutside;
       }
       let op2 = op;
       do {
-        if (op.pt.y !== pt3.y)
+        if (op.pt.y !== pt4.y)
           break;
         op = op.next;
       } while (op !== op2);
-      if (op.pt.y === pt3.y)
+      if (op.pt.y === pt4.y)
         return PointInPolygonResult.IsOutside;
-      let isAbove = op.pt.y < pt3.y;
+      let isAbove = op.pt.y < pt4.y;
       const startingAbove = isAbove;
       let val2 = 0;
       op2 = op.next;
       while (op2 !== op) {
         if (isAbove) {
-          while (op2 !== op && op2.pt.y < pt3.y)
+          while (op2 !== op && op2.pt.y < pt4.y)
             op2 = op2.next;
         } else {
-          while (op2 !== op && op2.pt.y > pt3.y)
+          while (op2 !== op && op2.pt.y > pt4.y)
             op2 = op2.next;
         }
         if (op2 === op)
           break;
-        if (op2.pt.y === pt3.y) {
-          if (op2.pt.x === pt3.x || op2.pt.y === op2.prev.pt.y && pt3.x < op2.prev.pt.x !== pt3.x < op2.pt.x)
+        if (op2.pt.y === pt4.y) {
+          if (op2.pt.x === pt4.x || op2.pt.y === op2.prev.pt.y && pt4.x < op2.prev.pt.x !== pt4.x < op2.pt.x)
             return PointInPolygonResult.IsOn;
           op2 = op2.next;
           if (op2 === op)
             break;
           continue;
         }
-        if (op2.pt.x <= pt3.x || op2.prev.pt.x <= pt3.x) {
-          if (op2.prev.pt.x < pt3.x && op2.pt.x < pt3.x) {
+        if (op2.pt.x <= pt4.x || op2.prev.pt.x <= pt4.x) {
+          if (op2.prev.pt.x < pt4.x && op2.pt.x < pt4.x) {
             val2 = 1 - val2;
           } else {
-            const d = InternalClipper.crossProductSign(op2.prev.pt, op2.pt, pt3);
+            const d = InternalClipper.crossProductSign(op2.prev.pt, op2.pt, pt4);
             if (d === 0)
               return PointInPolygonResult.IsOn;
             if (d < 0 === isAbove)
@@ -3938,7 +3938,7 @@
       if (isAbove === startingAbove)
         return val2 === 0 ? PointInPolygonResult.IsOutside : PointInPolygonResult.IsInside;
       {
-        const d = InternalClipper.crossProductSign(op2.prev.pt, op2.pt, pt3);
+        const d = InternalClipper.crossProductSign(op2.prev.pt, op2.pt, pt4);
         if (d === 0)
           return PointInPolygonResult.IsOn;
         if (d < 0 === isAbove)
@@ -4134,17 +4134,17 @@
     }
     trimHorz(horzEdge, preserveCollinear) {
       let wasTrimmed = false;
-      let pt3 = _ClipperBase.nextVertex(horzEdge).pt;
-      while (pt3.y === horzEdge.top.y) {
-        if (preserveCollinear && pt3.x < horzEdge.top.x !== horzEdge.bot.x < horzEdge.top.x) {
+      let pt4 = _ClipperBase.nextVertex(horzEdge).pt;
+      while (pt4.y === horzEdge.top.y) {
+        if (preserveCollinear && pt4.x < horzEdge.top.x !== horzEdge.bot.x < horzEdge.top.x) {
           break;
         }
         horzEdge.vertexTop = _ClipperBase.nextVertex(horzEdge);
-        horzEdge.top = pt3;
+        horzEdge.top = pt4;
         wasTrimmed = true;
         if (_ClipperBase.isMaximaVertex(horzEdge.vertexTop))
           break;
-        pt3 = _ClipperBase.nextVertex(horzEdge).pt;
+        pt4 = _ClipperBase.nextVertex(horzEdge).pt;
       }
       if (wasTrimmed)
         _ClipperBase.setDx(horzEdge);
@@ -4312,9 +4312,9 @@
     }
     setWindCountForClosedPathEdge(ae) {
       let ae2 = ae.prevInAEL;
-      const pt3 = _ClipperBase.getPolyType(ae);
+      const pt4 = _ClipperBase.getPolyType(ae);
       if (!_ClipperBase.openPathsEnabled) {
-        while (ae2 !== null && _ClipperBase.getPolyType(ae2) !== pt3)
+        while (ae2 !== null && _ClipperBase.getPolyType(ae2) !== pt4)
           ae2 = ae2.prevInAEL;
         if (ae2 === null) {
           ae.windCount = ae.windDx;
@@ -4346,14 +4346,14 @@
         }
         if (this.fillrule === FillRule.EvenOdd) {
           while (ae2 !== ae) {
-            if (_ClipperBase.getPolyType(ae2) !== pt3) {
+            if (_ClipperBase.getPolyType(ae2) !== pt4) {
               ae.windCount2 = ae.windCount2 === 0 ? 1 : 0;
             }
             ae2 = ae2.nextInAEL;
           }
         } else {
           while (ae2 !== ae) {
-            if (_ClipperBase.getPolyType(ae2) !== pt3) {
+            if (_ClipperBase.getPolyType(ae2) !== pt4) {
               ae.windCount2 += ae2.windDx;
             }
             ae2 = ae2.nextInAEL;
@@ -4361,7 +4361,7 @@
         }
         return;
       }
-      while (ae2 !== null && (_ClipperBase.getPolyType(ae2) !== pt3 || _ClipperBase.isOpen(ae2)))
+      while (ae2 !== null && (_ClipperBase.getPolyType(ae2) !== pt4 || _ClipperBase.isOpen(ae2)))
         ae2 = ae2.prevInAEL;
       if (ae2 === null) {
         ae.windCount = ae.windDx;
@@ -4393,14 +4393,14 @@
       }
       if (this.fillrule === FillRule.EvenOdd) {
         while (ae2 !== ae) {
-          if (_ClipperBase.getPolyType(ae2) !== pt3 && !_ClipperBase.isOpen(ae2)) {
+          if (_ClipperBase.getPolyType(ae2) !== pt4 && !_ClipperBase.isOpen(ae2)) {
             ae.windCount2 = ae.windCount2 === 0 ? 1 : 0;
           }
           ae2 = ae2.nextInAEL;
         }
       } else {
         while (ae2 !== ae) {
-          if (_ClipperBase.getPolyType(ae2) !== pt3 && !_ClipperBase.isOpen(ae2)) {
+          if (_ClipperBase.getPolyType(ae2) !== pt4 && !_ClipperBase.isOpen(ae2)) {
             ae.windCount2 += ae2.windDx;
           }
           ae2 = ae2.nextInAEL;
@@ -4463,7 +4463,7 @@
           return false;
       }
     }
-    addLocalMinPoly(ae1, ae2, pt3, isNew = false) {
+    addLocalMinPoly(ae1, ae2, pt4, isNew = false) {
       const outrec = this.newOutRec();
       ae1.outrec = outrec;
       ae2.outrec = outrec;
@@ -4497,7 +4497,7 @@
           }
         }
       }
-      const op = new OutPt(pt3, outrec);
+      const op = new OutPt(pt4, outrec);
       outrec.pts = op;
       return op;
     }
@@ -4510,7 +4510,7 @@
       this.outrecList.push(result);
       return result;
     }
-    startOpenPath(ae, pt3) {
+    startOpenPath(ae, pt4) {
       const outrec = this.newOutRec();
       outrec.isOpen = true;
       if (ae.windDx > 0) {
@@ -4521,11 +4521,11 @@
         outrec.backEdge = ae;
       }
       ae.outrec = outrec;
-      const op = new OutPt(pt3, outrec);
+      const op = new OutPt(pt4, outrec);
       outrec.pts = op;
       return op;
     }
-    checkJoinLeft(ae, pt3, checkCurrX = false) {
+    checkJoinLeft(ae, pt4, checkCurrX = false) {
       const prev = ae.prevInAEL;
       if (prev === null)
         return;
@@ -4533,17 +4533,17 @@
         return;
       if (!_ClipperBase.isHotEdge(ae) || !_ClipperBase.isHotEdge(prev) || _ClipperBase.isHorizontal(ae) || _ClipperBase.isHorizontal(prev) || _ClipperBase.isOpen(ae) || _ClipperBase.isOpen(prev))
         return;
-      if ((pt3.y < ae.top.y + 2 || pt3.y < prev.top.y + 2) && // avoid trivial joins
-      (ae.bot.y > pt3.y || prev.bot.y > pt3.y))
+      if ((pt4.y < ae.top.y + 2 || pt4.y < prev.top.y + 2) && // avoid trivial joins
+      (ae.bot.y > pt4.y || prev.bot.y > pt4.y))
         return;
       if (checkCurrX) {
-        if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt3, prev.bot, prev.top))
+        if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt4, prev.bot, prev.top))
           return;
       }
-      if (!InternalClipper.isCollinear(ae.top, pt3, prev.top))
+      if (!InternalClipper.isCollinear(ae.top, pt4, prev.top))
         return;
       if (ae.outrec.idx === prev.outrec.idx) {
-        this.addLocalMaxPoly(prev, ae, pt3);
+        this.addLocalMaxPoly(prev, ae, pt4);
       } else if (ae.outrec.idx < prev.outrec.idx) {
         this.joinOutrecPaths(ae, prev);
       } else {
@@ -4552,7 +4552,7 @@
       prev.joinWith = JoinWith.Right;
       ae.joinWith = JoinWith.Left;
     }
-    checkJoinRight(ae, pt3, checkCurrX = false) {
+    checkJoinRight(ae, pt4, checkCurrX = false) {
       const next = ae.nextInAEL;
       if (next === null)
         return;
@@ -4560,17 +4560,17 @@
         return;
       if (!_ClipperBase.isHotEdge(ae) || !_ClipperBase.isHotEdge(next) || _ClipperBase.isHorizontal(ae) || _ClipperBase.isHorizontal(next) || _ClipperBase.isOpen(ae) || _ClipperBase.isOpen(next))
         return;
-      if ((pt3.y < ae.top.y + 2 || pt3.y < next.top.y + 2) && // avoid trivial joins
-      (ae.bot.y > pt3.y || next.bot.y > pt3.y))
+      if ((pt4.y < ae.top.y + 2 || pt4.y < next.top.y + 2) && // avoid trivial joins
+      (ae.bot.y > pt4.y || next.bot.y > pt4.y))
         return;
       if (checkCurrX) {
-        if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt3, next.bot, next.top))
+        if (this.perpendicDistFromLineSqrdGreaterThanQuarter(pt4, next.bot, next.top))
           return;
       }
-      if (!InternalClipper.isCollinear(ae.top, pt3, next.top))
+      if (!InternalClipper.isCollinear(ae.top, pt4, next.top))
         return;
       if (ae.outrec.idx === next.outrec.idx) {
-        this.addLocalMaxPoly(ae, next, pt3);
+        this.addLocalMaxPoly(ae, next, pt4);
       } else if (ae.outrec.idx < next.outrec.idx) {
         this.joinOutrecPaths(ae, next);
       } else {
@@ -4579,9 +4579,9 @@
       ae.joinWith = JoinWith.Right;
       next.joinWith = JoinWith.Left;
     }
-    perpendicDistFromLineSqrdGreaterThanQuarter(pt3, line1, line22) {
-      const a = pt3.x - line1.x;
-      const b = pt3.y - line1.y;
+    perpendicDistFromLineSqrdGreaterThanQuarter(pt4, line1, line22) {
+      const a = pt4.x - line1.x;
+      const b = pt4.y - line1.y;
       const c = line22.x - line1.x;
       const d = line22.y - line1.y;
       if (c === 0 && d === 0)
@@ -4600,7 +4600,7 @@
       const cross5 = a * d - c * b;
       return cross5 * cross5 / (c * c + d * d) > 0.25;
     }
-    intersectEdges(ae1, ae2, pt3) {
+    intersectEdges(ae1, ae2, pt4) {
       let resultOp;
       if (this.hasOpenPaths && (_ClipperBase.isOpen(ae1) || _ClipperBase.isOpen(ae2))) {
         if (_ClipperBase.isOpen(ae1) && _ClipperBase.isOpen(ae2))
@@ -4611,7 +4611,7 @@
           ae2 = tmp;
         }
         if (this.isJoined(ae2))
-          this.split(ae2, pt3);
+          this.split(ae2, pt4);
         if (this.cliptype === ClipType.Union) {
           if (!_ClipperBase.isHotEdge(ae2))
             return;
@@ -4632,7 +4632,7 @@
             break;
         }
         if (_ClipperBase.isHotEdge(ae1)) {
-          resultOp = this.addOutPt(ae1, pt3);
+          resultOp = this.addOutPt(ae1, pt4);
           this.setZ(ae1, ae2, resultOp.pt);
           if (_ClipperBase.isFront(ae1)) {
             ae1.outrec.frontEdge = null;
@@ -4640,7 +4640,7 @@
             ae1.outrec.backEdge = null;
           }
           ae1.outrec = null;
-        } else if (pt3.x === ae1.localMin.vertex.pt.x && pt3.y === ae1.localMin.vertex.pt.y && !_ClipperBase.isOpenEndVertex(ae1.localMin.vertex)) {
+        } else if (pt4.x === ae1.localMin.vertex.pt.x && pt4.y === ae1.localMin.vertex.pt.y && !_ClipperBase.isOpenEndVertex(ae1.localMin.vertex)) {
           const ae3 = this.findEdgeWithMatchingLocMin(ae1);
           if (ae3 !== null && _ClipperBase.isHotEdge(ae3)) {
             ae1.outrec = ae3.outrec;
@@ -4651,17 +4651,17 @@
             }
             return;
           }
-          resultOp = this.startOpenPath(ae1, pt3);
+          resultOp = this.startOpenPath(ae1, pt4);
         } else {
-          resultOp = this.startOpenPath(ae1, pt3);
+          resultOp = this.startOpenPath(ae1, pt4);
         }
         this.setZ(ae1, ae2, resultOp.pt);
         return;
       }
       if (this.isJoined(ae1))
-        this.split(ae1, pt3);
+        this.split(ae1, pt4);
       if (this.isJoined(ae2))
-        this.split(ae2, pt3);
+        this.split(ae2, pt4);
       let oldE1WindCount, oldE2WindCount;
       if (ae1.localMin.polytype === ae2.localMin.polytype) {
         if (this.fillrule === FillRule.EvenOdd) {
@@ -4712,28 +4712,28 @@
         return;
       if (_ClipperBase.isHotEdge(ae1) && _ClipperBase.isHotEdge(ae2)) {
         if (oldE1WindCount !== 0 && oldE1WindCount !== 1 || oldE2WindCount !== 0 && oldE2WindCount !== 1 || ae1.localMin.polytype !== ae2.localMin.polytype && this.cliptype !== ClipType.Xor) {
-          resultOp = this.addLocalMaxPoly(ae1, ae2, pt3);
+          resultOp = this.addLocalMaxPoly(ae1, ae2, pt4);
           if (resultOp)
             this.setZ(ae1, ae2, resultOp.pt);
         } else if (_ClipperBase.isFront(ae1) || ae1.outrec === ae2.outrec) {
-          resultOp = this.addLocalMaxPoly(ae1, ae2, pt3);
+          resultOp = this.addLocalMaxPoly(ae1, ae2, pt4);
           if (resultOp)
             this.setZ(ae1, ae2, resultOp.pt);
-          const op2 = this.addLocalMinPoly(ae1, ae2, pt3);
+          const op2 = this.addLocalMinPoly(ae1, ae2, pt4);
           this.setZ(ae1, ae2, op2.pt);
         } else {
-          resultOp = this.addOutPt(ae1, pt3);
+          resultOp = this.addOutPt(ae1, pt4);
           this.setZ(ae1, ae2, resultOp.pt);
-          const op2 = this.addOutPt(ae2, pt3);
+          const op2 = this.addOutPt(ae2, pt4);
           this.setZ(ae1, ae2, op2.pt);
           this.swapOutrecs(ae1, ae2);
         }
       } else if (_ClipperBase.isHotEdge(ae1)) {
-        resultOp = this.addOutPt(ae1, pt3);
+        resultOp = this.addOutPt(ae1, pt4);
         this.setZ(ae1, ae2, resultOp.pt);
         this.swapOutrecs(ae1, ae2);
       } else if (_ClipperBase.isHotEdge(ae2)) {
-        resultOp = this.addOutPt(ae2, pt3);
+        resultOp = this.addOutPt(ae2, pt4);
         this.setZ(ae1, ae2, resultOp.pt);
         this.swapOutrecs(ae1, ae2);
       } else {
@@ -4753,7 +4753,7 @@
             break;
         }
         if (!_ClipperBase.isSamePolyType(ae1, ae2)) {
-          resultOp = this.addLocalMinPoly(ae1, ae2, pt3);
+          resultOp = this.addLocalMinPoly(ae1, ae2, pt4);
           this.setZ(ae1, ae2, resultOp.pt);
         } else if (oldE1WindCount === 1 && oldE2WindCount === 1) {
           resultOp = null;
@@ -4761,20 +4761,20 @@
             case ClipType.Union:
               if (e1Wc2 > 0 && e2Wc2 > 0)
                 return;
-              resultOp = this.addLocalMinPoly(ae1, ae2, pt3);
+              resultOp = this.addLocalMinPoly(ae1, ae2, pt4);
               break;
             case ClipType.Difference:
               if (_ClipperBase.getPolyType(ae1) === PathType.Clip && e1Wc2 > 0 && e2Wc2 > 0 || _ClipperBase.getPolyType(ae1) === PathType.Subject && e1Wc2 <= 0 && e2Wc2 <= 0) {
-                resultOp = this.addLocalMinPoly(ae1, ae2, pt3);
+                resultOp = this.addLocalMinPoly(ae1, ae2, pt4);
               }
               break;
             case ClipType.Xor:
-              resultOp = this.addLocalMinPoly(ae1, ae2, pt3);
+              resultOp = this.addLocalMinPoly(ae1, ae2, pt4);
               break;
             default:
               if (e1Wc2 <= 0 || e2Wc2 <= 0)
                 return;
-              resultOp = this.addLocalMinPoly(ae1, ae2, pt3);
+              resultOp = this.addLocalMinPoly(ae1, ae2, pt4);
               break;
           }
           if (resultOp)
@@ -4859,17 +4859,17 @@
       }
       return result;
     }
-    addOutPt(ae, pt3) {
+    addOutPt(ae, pt4) {
       const outrec = ae.outrec;
       const toFront2 = _ClipperBase.isFront(ae);
       const opFront = outrec.pts;
       const opBack = opFront.next;
-      if (toFront2 && pt3.x === opFront.pt.x && pt3.y === opFront.pt.y) {
+      if (toFront2 && pt4.x === opFront.pt.x && pt4.y === opFront.pt.y) {
         return opFront;
-      } else if (!toFront2 && pt3.x === opBack.pt.x && pt3.y === opBack.pt.y) {
+      } else if (!toFront2 && pt4.x === opBack.pt.x && pt4.y === opBack.pt.y) {
         return opBack;
       }
-      const newOp = new OutPt(pt3, outrec);
+      const newOp = new OutPt(pt4, outrec);
       opBack.prev = newOp;
       newOp.prev = opFront;
       newOp.next = opBack;
@@ -4878,11 +4878,11 @@
         outrec.pts = newOp;
       return newOp;
     }
-    addLocalMaxPoly(ae1, ae2, pt3) {
+    addLocalMaxPoly(ae1, ae2, pt4) {
       if (this.isJoined(ae1))
-        this.split(ae1, pt3);
+        this.split(ae1, pt4);
       if (this.isJoined(ae2))
-        this.split(ae2, pt3);
+        this.split(ae2, pt4);
       if (_ClipperBase.isFront(ae1) === _ClipperBase.isFront(ae2)) {
         if (_ClipperBase.isOpenEnd(ae1)) {
           this.swapFrontBackSides(ae1.outrec);
@@ -4893,7 +4893,7 @@
           return null;
         }
       }
-      const result = this.addOutPt(ae1, pt3);
+      const result = this.addOutPt(ae1, pt4);
       if (ae1.outrec === ae2.outrec) {
         const outrec = ae1.outrec;
         outrec.pts = result;
@@ -5265,12 +5265,12 @@
       let op2 = op;
       do {
         const prev = op2.prev;
-        const pt3 = op2.pt;
-        if (Math.abs(prev.pt.x) >= maxCoord || Math.abs(prev.pt.y) >= maxCoord || Math.abs(pt3.x) >= maxCoord || Math.abs(pt3.y) >= maxCoord) {
+        const pt4 = op2.pt;
+        if (Math.abs(prev.pt.x) >= maxCoord || Math.abs(prev.pt.y) >= maxCoord || Math.abs(pt4.x) >= maxCoord || Math.abs(pt4.y) >= maxCoord) {
           allSmall = false;
           break;
         }
-        area6 += (prev.pt.y + pt3.y) * (prev.pt.x - pt3.x);
+        area6 += (prev.pt.y + pt4.y) * (prev.pt.x - pt4.x);
         op2 = op2.next;
       } while (op2 !== op);
       if (allSmall) {
@@ -5293,19 +5293,19 @@
       } while (op2 !== op);
       return areaBig;
     }
-    areaTriangle(pt1, pt22, pt3) {
+    areaTriangle(pt1, pt22, pt32) {
       const maxCoord = InternalClipper.maxCoordForSafeAreaProduct;
-      if (Math.abs(pt1.x) < maxCoord && Math.abs(pt1.y) < maxCoord && Math.abs(pt22.x) < maxCoord && Math.abs(pt22.y) < maxCoord && Math.abs(pt3.x) < maxCoord && Math.abs(pt3.y) < maxCoord) {
-        const area7 = (pt3.y + pt1.y) * (pt3.x - pt1.x) + (pt1.y + pt22.y) * (pt1.x - pt22.x) + (pt22.y + pt3.y) * (pt22.x - pt3.x);
+      if (Math.abs(pt1.x) < maxCoord && Math.abs(pt1.y) < maxCoord && Math.abs(pt22.x) < maxCoord && Math.abs(pt22.y) < maxCoord && Math.abs(pt32.x) < maxCoord && Math.abs(pt32.y) < maxCoord) {
+        const area7 = (pt32.y + pt1.y) * (pt32.x - pt1.x) + (pt1.y + pt22.y) * (pt1.x - pt22.x) + (pt22.y + pt32.y) * (pt22.x - pt32.x);
         return BigInt(Math.round(area7));
       }
-      if (Number.isSafeInteger(pt1.x) && Number.isSafeInteger(pt1.y) && Number.isSafeInteger(pt22.x) && Number.isSafeInteger(pt22.y) && Number.isSafeInteger(pt3.x) && Number.isSafeInteger(pt3.y)) {
-        const term1 = (BigInt(pt3.y) + BigInt(pt1.y)) * (BigInt(pt3.x) - BigInt(pt1.x));
+      if (Number.isSafeInteger(pt1.x) && Number.isSafeInteger(pt1.y) && Number.isSafeInteger(pt22.x) && Number.isSafeInteger(pt22.y) && Number.isSafeInteger(pt32.x) && Number.isSafeInteger(pt32.y)) {
+        const term1 = (BigInt(pt32.y) + BigInt(pt1.y)) * (BigInt(pt32.x) - BigInt(pt1.x));
         const term2 = (BigInt(pt1.y) + BigInt(pt22.y)) * (BigInt(pt1.x) - BigInt(pt22.x));
-        const term3 = (BigInt(pt22.y) + BigInt(pt3.y)) * (BigInt(pt22.x) - BigInt(pt3.x));
+        const term3 = (BigInt(pt22.y) + BigInt(pt32.y)) * (BigInt(pt22.x) - BigInt(pt32.x));
         return term1 + term2 + term3;
       }
-      const area6 = (pt3.y + pt1.y) * (pt3.x - pt1.x) + (pt1.y + pt22.y) * (pt1.x - pt22.x) + (pt22.y + pt3.y) * (pt22.x - pt3.x);
+      const area6 = (pt32.y + pt1.y) * (pt32.x - pt1.x) + (pt1.y + pt22.y) * (pt1.x - pt22.x) + (pt22.y + pt32.y) * (pt22.x - pt32.x);
       return BigInt(Math.round(area6));
     }
     isValidOwner(outRec, testOwner) {
@@ -5415,11 +5415,11 @@
     }
     scalePathDFromInt(path, scale) {
       const result = [];
-      for (const pt3 of path) {
+      for (const pt4 of path) {
         result.push({
-          x: pt3.x * scale,
-          y: pt3.y * scale,
-          z: pt3.z || 0
+          x: pt4.x * scale,
+          y: pt4.y * scale,
+          z: pt4.z || 0
         });
       }
       return result;
@@ -5549,21 +5549,21 @@
       if (cnt < 3)
         return 0;
       let prevPt = path[cnt - 1];
-      for (const pt3 of path) {
-        a += (prevPt.y + pt3.y) * (prevPt.x - pt3.x);
-        prevPt = pt3;
+      for (const pt4 of path) {
+        a += (prevPt.y + pt4.y) * (prevPt.x - pt4.x);
+        prevPt = pt4;
       }
       return a * 0.5;
     },
     scalePath64(path, scale) {
       const maxAbs = InternalClipper.maxSafeCoordinateForScale(scale);
       const result = [];
-      for (const pt3 of path) {
-        InternalClipper.checkSafeScaleValue(pt3.x, maxAbs, "scalePath64");
-        InternalClipper.checkSafeScaleValue(pt3.y, maxAbs, "scalePath64");
+      for (const pt4 of path) {
+        InternalClipper.checkSafeScaleValue(pt4.x, maxAbs, "scalePath64");
+        InternalClipper.checkSafeScaleValue(pt4.y, maxAbs, "scalePath64");
         result.push({
-          x: Math.round(pt3.x * scale),
-          y: Math.round(pt3.y * scale)
+          x: Math.round(pt4.x * scale),
+          y: Math.round(pt4.y * scale)
         });
       }
       return result;
@@ -5577,10 +5577,10 @@
     },
     scalePathD(path, scale) {
       const result = [];
-      for (const pt3 of path) {
+      for (const pt4 of path) {
         result.push({
-          x: pt3.x * scale,
-          y: pt3.y * scale
+          x: pt4.x * scale,
+          y: pt4.y * scale
         });
       }
       return result;
@@ -5787,8 +5787,8 @@
       const botPt = { x: Number.MAX_SAFE_INTEGER, y: Number.MIN_SAFE_INTEGER };
       for (let i = 0; i < paths2.length; ++i) {
         let a = Number.MAX_VALUE;
-        for (const pt3 of paths2[i]) {
-          if (pt3.y < botPt.y || pt3.y === botPt.y && pt3.x >= botPt.x)
+        for (const pt4 of paths2[i]) {
+          if (pt4.y < botPt.y || pt4.y === botPt.y && pt4.x >= botPt.x)
             continue;
           if (a === Number.MAX_VALUE) {
             a = _ClipperOffset.area(paths2[i]);
@@ -5797,17 +5797,17 @@
             isNegArea = a < 0;
           }
           idx = i;
-          botPt.x = pt3.x;
-          botPt.y = pt3.y;
+          botPt.x = pt4.x;
+          botPt.y = pt4.y;
         }
       }
       return { idx, isNegArea };
     }
-    static translatePoint(pt3, dx, dy) {
-      return { x: pt3.x + dx, y: pt3.y + dy, z: pt3.z };
+    static translatePoint(pt4, dx, dy) {
+      return { x: pt4.x + dx, y: pt4.y + dy, z: pt4.z };
     }
-    static reflectPoint(pt3, pivot) {
-      return { x: pivot.x + (pivot.x - pt3.x), y: pivot.y + (pivot.y - pt3.y), z: pt3.z };
+    static reflectPoint(pt4, pivot) {
+      return { x: pivot.x + (pivot.x - pt4.x), y: pivot.y + (pivot.y - pt4.y), z: pt4.z };
     }
     static almostZero(value, epsilon = 1e-3) {
       return Math.abs(value) < epsilon;
@@ -5848,18 +5848,18 @@
         return { x, y: m1 * x + b1 };
       }
     }
-    getPerpendic(pt3, norm4) {
+    getPerpendic(pt4, norm4) {
       return {
-        x: Math.round(pt3.x + norm4.x * this.groupDelta),
-        y: Math.round(pt3.y + norm4.y * this.groupDelta),
-        z: pt3.z || 0
+        x: Math.round(pt4.x + norm4.x * this.groupDelta),
+        y: Math.round(pt4.y + norm4.y * this.groupDelta),
+        z: pt4.z || 0
       };
     }
-    getPerpendicD(pt3, norm4) {
+    getPerpendicD(pt4, norm4) {
       return {
-        x: pt3.x + norm4.x * this.groupDelta,
-        y: pt3.y + norm4.y * this.groupDelta,
-        z: pt3.z || 0
+        x: pt4.x + norm4.x * this.groupDelta,
+        y: pt4.y + norm4.y * this.groupDelta,
+        z: pt4.z || 0
       };
     }
     doBevel(path, j, k) {
@@ -5904,19 +5904,19 @@
       ptQ = _ClipperOffset.translatePoint(ptQ, absDelta * vec.x, absDelta * vec.y);
       const pt1 = _ClipperOffset.translatePoint(ptQ, this.groupDelta * vec.y, this.groupDelta * -vec.x);
       const pt22 = _ClipperOffset.translatePoint(ptQ, this.groupDelta * -vec.y, this.groupDelta * vec.x);
-      const pt3 = this.getPerpendicD(path[k], this.normals[k]);
+      const pt32 = this.getPerpendicD(path[k], this.normals[k]);
       if (j === k) {
         const pt4 = {
-          x: pt3.x + vec.x * this.groupDelta,
-          y: pt3.y + vec.y * this.groupDelta
+          x: pt32.x + vec.x * this.groupDelta,
+          y: pt32.y + vec.y * this.groupDelta
         };
-        const pt5 = _ClipperOffset.intersectPoint(pt1, pt22, pt3, pt4);
+        const pt5 = _ClipperOffset.intersectPoint(pt1, pt22, pt32, pt4);
         pt5.z = ptQ.z;
         this.pathOut.push(Point64Utils.fromPointD(_ClipperOffset.reflectPoint(pt5, ptQ)));
         this.pathOut.push(Point64Utils.fromPointD(pt5));
       } else {
         const pt4 = this.getPerpendicD(path[j], this.normals[k]);
-        const pt5 = _ClipperOffset.intersectPoint(pt1, pt22, pt3, pt4);
+        const pt5 = _ClipperOffset.intersectPoint(pt1, pt22, pt32, pt4);
         pt5.z = ptQ.z;
         this.pathOut.push(Point64Utils.fromPointD(pt5));
         this.pathOut.push(Point64Utils.fromPointD(_ClipperOffset.reflectPoint(pt5, ptQ)));
@@ -5941,14 +5941,14 @@
           this.stepSin = -this.stepSin;
         this.stepsPerRad = stepsPer360 / (2 * Math.PI);
       }
-      const pt3 = path[j];
-      const ptz = pt3.z || 0;
+      const pt4 = path[j];
+      const ptz = pt4.z || 0;
       let offsetVec = { x: this.normals[k].x * this.groupDelta, y: this.normals[k].y * this.groupDelta };
       if (j === k)
         PointDUtils.negate(offsetVec);
       this.pathOut.push({
-        x: Math.round(pt3.x + offsetVec.x),
-        y: Math.round(pt3.y + offsetVec.y),
+        x: Math.round(pt4.x + offsetVec.x),
+        y: Math.round(pt4.y + offsetVec.y),
         z: ptz
       });
       const steps = Math.ceil(this.stepsPerRad * Math.abs(angle));
@@ -5958,8 +5958,8 @@
           y: offsetVec.x * this.stepSin + offsetVec.y * this.stepCos
         };
         this.pathOut.push({
-          x: Math.round(pt3.x + offsetVec.x),
-          y: Math.round(pt3.y + offsetVec.y),
+          x: Math.round(pt4.x + offsetVec.x),
+          y: Math.round(pt4.y + offsetVec.y),
           z: ptz
         });
       }
@@ -6117,22 +6117,22 @@
           continue;
         this.endType = group.endType;
         if (cnt === 1) {
-          const pt3 = pathIn[0];
+          const pt4 = pathIn[0];
           if (this.deltaCallback !== null) {
             this.groupDelta = this.deltaCallback(pathIn, this.normals, 0, 0);
             if (group.pathsReversed)
               this.groupDelta = -this.groupDelta;
           }
-          const ptz = pt3.z || 0;
+          const ptz = pt4.z || 0;
           if (group.endType === EndType.Round) {
             const steps = Math.ceil(this.stepsPerRad * 2 * Math.PI);
-            this.pathOut = _ClipperOffset.ellipse(pt3, Math.abs(this.groupDelta), Math.abs(this.groupDelta), steps);
+            this.pathOut = _ClipperOffset.ellipse(pt4, Math.abs(this.groupDelta), Math.abs(this.groupDelta), steps);
             if (ptz !== 0)
               for (let i = 0; i < this.pathOut.length; i++)
                 this.pathOut[i].z = ptz;
           } else {
             const d = Math.ceil(Math.abs(this.groupDelta));
-            const r = { left: pt3.x - d, top: pt3.y - d, right: pt3.x + d, bottom: pt3.y + d };
+            const r = { left: pt4.x - d, top: pt4.y - d, right: pt4.x + d, bottom: pt4.y + d };
             this.pathOut = [
               { x: r.left, y: r.top, z: ptz },
               { x: r.right, y: r.top, z: ptz },
@@ -6251,9 +6251,9 @@
     if (cnt < 3)
       return 0;
     let prevPt = path[cnt - 1];
-    for (const pt3 of path) {
-      a += (prevPt.y + pt3.y) * (prevPt.x - pt3.x);
-      prevPt = pt3;
+    for (const pt4 of path) {
+      a += (prevPt.y + pt4.y) * (prevPt.x - pt4.x);
+      prevPt = pt4;
     }
     return a * 0.5;
   }
@@ -6268,8 +6268,8 @@
     if (InternalClipper.isAlmostZero(scale - 1))
       return path;
     const result = [];
-    for (const pt3 of path) {
-      result.push(PointDUtils.scale(pt3, scale));
+    for (const pt4 of path) {
+      result.push(PointDUtils.scale(pt4, scale));
     }
     return result;
   }
@@ -6285,12 +6285,12 @@
   function scalePath64(path, scale) {
     const maxAbs = InternalClipper.maxSafeCoordinateForScale(scale);
     const result = [];
-    for (const pt3 of path) {
-      InternalClipper.checkSafeScaleValue(pt3.x, maxAbs, "scalePath64");
-      InternalClipper.checkSafeScaleValue(pt3.y, maxAbs, "scalePath64");
+    for (const pt4 of path) {
+      InternalClipper.checkSafeScaleValue(pt4.x, maxAbs, "scalePath64");
+      InternalClipper.checkSafeScaleValue(pt4.y, maxAbs, "scalePath64");
       result.push({
-        x: Math.round(pt3.x * scale),
-        y: Math.round(pt3.y * scale)
+        x: Math.round(pt4.x * scale),
+        y: Math.round(pt4.y * scale)
       });
     }
     return result;
@@ -10090,9 +10090,9 @@
     var contours2 = [];
     var currentContour = [];
     for (var i = 0; i < this.points.length; i += 1) {
-      var pt3 = this.points[i];
-      currentContour.push(pt3);
-      if (pt3.lastPointOfContour) {
+      var pt4 = this.points[i];
+      currentContour.push(pt4);
+      if (pt4.lastPointOfContour) {
         contours2.push(currentContour);
         currentContour = [];
       }
@@ -14271,12 +14271,12 @@
   function transformPoints(points, transform) {
     var newPoints = [];
     for (var i = 0; i < points.length; i += 1) {
-      var pt3 = points[i];
+      var pt4 = points[i];
       var newPt = {
-        x: transform.xScale * pt3.x + transform.scale01 * pt3.y + transform.dx,
-        y: transform.scale10 * pt3.x + transform.yScale * pt3.y + transform.dy,
-        onCurve: pt3.onCurve,
-        lastPointOfContour: pt3.lastPointOfContour
+        x: transform.xScale * pt4.x + transform.scale01 * pt4.y + transform.dx,
+        y: transform.scale10 * pt4.x + transform.yScale * pt4.y + transform.dy,
+        onCurve: pt4.onCurve,
+        lastPointOfContour: pt4.lastPointOfContour
       };
       newPoints.push(newPt);
     }
@@ -14286,9 +14286,9 @@
     var contours2 = [];
     var currentContour = [];
     for (var i = 0; i < points.length; i += 1) {
-      var pt3 = points[i];
-      currentContour.push(pt3);
-      if (pt3.lastPointOfContour) {
+      var pt4 = points[i];
+      currentContour.push(pt4);
+      if (pt4.lastPointOfContour) {
         contours2.push(currentContour);
         currentContour = [];
       }
@@ -21747,8 +21747,8 @@
           }
         }
       }
-      for (const pt3 of K.kids(node, "point")) {
-        const a = K.kid(pt3, "at");
+      for (const pt4 of K.kids(node, "point")) {
+        const a = K.kid(pt4, "at");
         if (a) {
           const [x, y] = fn(K.num(a[1]), K.num(a[2]));
           a[1] = r6(x);
@@ -24077,9 +24077,9 @@
             if (gDn > EPS2 && (!dn || gDn < dn.g)) dn = { t, g: gDn };
           }
           const c = (mb[axis] + mb[axis + 2]) / 2;
-          const pt3 = (along, across) => axis === 0 ? [along, across] : [across, along];
-          if (up) res.gaps.push({ a: pt3(c, up.t.box[o + 2]), b: pt3(c, mb[o]), value: up.g, kind: "distance" });
-          if (dn) res.gaps.push({ a: pt3(c, mb[o + 2]), b: pt3(c, dn.t.box[o]), value: dn.g, kind: "distance" });
+          const pt4 = (along, across) => axis === 0 ? [along, across] : [across, along];
+          if (up) res.gaps.push({ a: pt4(c, up.t.box[o + 2]), b: pt4(c, mb[o]), value: up.g, kind: "distance" });
+          if (dn) res.gaps.push({ a: pt4(c, mb[o + 2]), b: pt4(c, dn.t.box[o]), value: dn.g, kind: "distance" });
         }
       }
     }
@@ -24093,15 +24093,15 @@
       if (R2) mine.push({ lo: mb[axis + 2], hi: R2.box[axis], acrossLo: Math.max(R2.box[o], mb[o]), acrossHi: Math.min(R2.box[o + 2], mb[o + 2]) });
       const gaps = mine.map((g) => g.hi - g.lo).filter((g) => g > EPS2);
       if (!gaps.length) return;
-      const pt3 = (along, across) => axis === 0 ? [along, across] : [across, along];
+      const pt4 = (along, across) => axis === 0 ? [along, across] : [across, along];
       const want = (g) => gaps.some((x) => Math.abs(x - g) < 1e-3);
       for (const g of mine) if (want(g.hi - g.lo)) {
         const y = (g.acrossLo + g.acrossHi) / 2;
-        out.push({ a: pt3(g.lo, y), b: pt3(g.hi, y), value: g.hi - g.lo, kind: "spacing" });
+        out.push({ a: pt4(g.lo, y), b: pt4(g.hi, y), value: g.hi - g.lo, kind: "spacing" });
       }
       for (const { a, b, g } of this.rowGaps(axis, row)) if (want(g)) {
         const y = (Math.max(a.box[o], b.box[o]) + Math.min(a.box[o + 2], b.box[o + 2])) / 2;
-        out.push({ a: pt3(a.box[axis + 2], y), b: pt3(b.box[axis], y), value: g, kind: "spacing" });
+        out.push({ a: pt4(a.box[axis + 2], y), b: pt4(b.box[axis], y), value: g, kind: "spacing" });
       }
     }
   };
@@ -26771,11 +26771,11 @@
       }
       let lx = 0, ly = 0, first = true;
       const add5 = (i) => {
-        const pt3 = points[i];
-        if (first || (pt3[0] - lx) * (pt3[0] - lx) + (pt3[1] - ly) * (pt3[1] - ly) > this.simplification) {
-          tail = this.insertVertex(i, pt3[0], pt3[1], tail, userData);
-          lx = pt3[0];
-          ly = pt3[1];
+        const pt4 = points[i];
+        if (first || (pt4[0] - lx) * (pt4[0] - lx) + (pt4[1] - ly) * (pt4[1] - ly) > this.simplification) {
+          tail = this.insertVertex(i, pt4[0], pt4[1], tail, userData);
+          lx = pt4[0];
+          ly = pt4[1];
           first = false;
         }
       };
@@ -26810,29 +26810,29 @@
     if (tail) tail.updateList();
     if (!vs.vertices.length) return [];
     const limit2 = dist6 * dist6;
-    const getPoint = (pt3) => {
-      const maxZ = vs.zOrder(pt3.x + dist6, pt3.y + dist6), minZ = vs.zOrder(pt3.x - dist6, pt3.y - dist6);
+    const getPoint = (pt4) => {
+      const maxZ = vs.zOrder(pt4.x + dist6, pt4.y + dist6), minZ = vs.zOrder(pt4.x - dist6, pt4.y - dist6);
       let minDist = Infinity;
       let ret = null;
       const check2 = (p3) => {
-        if (p3.userData === pt3.userData) {
+        if (p3.userData === pt4.userData) {
           const ds = outlineDistances[p3.userData];
-          const direct = Math.abs(ds[p3.i] - ds[pt3.i]);
+          const direct = Math.abs(ds[p3.i] - ds[pt4.i]);
           if (Math.min(direct, ds[ds.length - 1] - direct) < dist6) return;
         }
-        const dx = p3.x - pt3.x, dy = p3.y - pt3.y;
+        const dx = p3.x - pt4.x, dy = p3.y - pt4.y;
         const d22 = dx * dx + dy * dy;
         if (d22 > 0 && d22 < limit2 && d22 < minDist && p3.isEarMatching()) {
           minDist = d22;
           ret = p3;
         }
       };
-      let p2 = pt3.nextZ;
+      let p2 = pt4.nextZ;
       while (p2 && p2.z <= maxZ) {
         check2(p2);
         p2 = p2.nextZ;
       }
-      p2 = pt3.prevZ;
+      p2 = pt4.prevZ;
       while (p2 && p2.z >= minZ) {
         check2(p2);
         p2 = p2.prevZ;
@@ -26889,7 +26889,7 @@
     for (const [o, verts] of [...insertion.entries()].sort((a, b) => a[0] - b[0])) {
       const sorted = verts.map((v, k) => ({ v, k })).sort((a, b) => b.v[0] - a.v[0] || a.k - b.k).map((e) => e.v);
       const line6 = out[o];
-      for (const [vertex, pt3] of sorted) line6.splice(vertex + 1, 0, [pt3[0], pt3[1]]);
+      for (const [vertex, pt4] of sorted) line6.splice(vertex + 1, 0, [pt4[0], pt4[1]]);
     }
     return out;
   }
@@ -29466,7 +29466,7 @@ ${key3}`);
       const i = Math.floor((x2 - g.x0) / h), j = Math.floor((y - g.y0) / h);
       return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? -1 : j * g.nx + i;
     };
-    const covered = (li, x2, y) => {
+    const covered2 = (li, x2, y) => {
       const c = cellAt(x2, y);
       return c >= 0 && cover[li][c] >= 0.5 ? nodeOf[li][c] : -1;
     };
@@ -29567,7 +29567,7 @@ ${key3}`);
         for (let s = 0; s <= n2; s++) {
           const u = u0 + (u1 - u0) * s / n2;
           const p = trackAt(t, u);
-          const onCu = covered(li, p.x, p.y) >= 0;
+          const onCu = covered2(li, p.x, p.y) >= 0;
           if (!onCu && runStart === null) runStart = s === 0 ? u : u0 + (u1 - u0) * (s - 0.5) / n2;
           if ((onCu || s === n2) && runStart !== null) {
             finish2(runStart, onCu ? u0 + (u1 - u0) * (s - 0.5) / n2 : u);
@@ -46042,9 +46042,9 @@ ECHAR
         const fo = !front || fm2, bo = !back || bm;
         return fo && bo ? "EXPOSED" : bo ? "COVERED_PRIMARY" : fo ? "COVERED_SECONDARY" : "COVERED";
       };
-      const push = (net, pt3) => {
+      const push = (net, pt4) => {
         if (!byNet.has(net)) byNet.set(net, []);
-        byNet.get(net).push(pt3);
+        byNet.get(net).push(pt4);
       };
       for (const fp of m.footprints) for (const p of fp.pads) {
         const front = p.layers.has("F.Cu"), back = p.layers.has("B.Cu");
@@ -46071,12 +46071,12 @@ ECHAR
         const group = step.add("PhyNetGroup").a("name", "NETS");
         for (const net of order) {
           const pn = group.add("PhyNet").a("name", o.anonymizeNets ? (anon.get(net) || "NET_0") + "_PHY" : gen(net + "_PHY", "NET"));
-          for (const pt3 of byNet.get(net)) {
-            const n2 = xy3(pn.add("PhyNetPoint"), pt3.x, pt3.y).a("layerRef", layerName5(pt3.layer));
-            if (pt3.secondary) n2.a("secondaryLayerRef", layerName5(pt3.secondary));
-            n2.a("netNode", pt3.end ? "END" : "MIDDLE").a("exposure", pt3.exposure);
-            if (pt3.via) n2.a("via", "true");
-            shapeOf2(n2, pt3.shape, pt3.rot);
+          for (const pt4 of byNet.get(net)) {
+            const n2 = xy3(pn.add("PhyNetPoint"), pt4.x, pt4.y).a("layerRef", layerName5(pt4.layer));
+            if (pt4.secondary) n2.a("secondaryLayerRef", layerName5(pt4.secondary));
+            n2.a("netNode", pt4.end ? "END" : "MIDDLE").a("exposure", pt4.exposure);
+            if (pt4.via) n2.a("via", "true");
+            shapeOf2(n2, pt4.shape, pt4.rot);
           }
         }
       }
@@ -46827,7 +46827,7 @@ F ${this.recs.length}
       plugF: viaTop(v) && viaFlag(v, v.plugFront, S4.plugFront),
       plugB: viaBottom(v) && viaFlag(v, v.plugBack, S4.plugBack)
     });
-    const ipcType = (filled, capped, plugged, covered, tented) => filled ? capped ? 7 : tented || covered ? 6 : 5 : plugged ? tented || covered ? 4 : 3 : covered ? 2 : tented ? 1 : 0;
+    const ipcType = (filled, capped, plugged, covered2, tented) => filled ? capped ? 7 : tented || covered2 ? 6 : 5 : plugged ? tented || covered2 ? 4 : 3 : covered2 ? 2 : tented ? 1 : 0;
     const rows = [];
     const stepUid = uid();
     const hasTop = m.footprints.some((fp) => fp.side !== "B.Cu"), hasBot = m.footprints.some((fp) => fp.side === "B.Cu");
@@ -56903,13 +56903,13 @@ ${formatComponentList(target.components)}`);
           if (!(t > 1e-4 && t < 1 - 1e-4)) continue;
           const proj = [Math.round((A[0] + ab[0] * t) * 1e6) / 1e6, Math.round((A[1] + ab[1] * t) * 1e6) / 1e6];
           const s = o.src, sa = pt(s.item.node, "start"), sb = pt(s.item.node, "end"), hw = (s.kind === "segment" ? s.width : 0) / 2;
-          const segDist7 = (() => {
+          const segDist8 = (() => {
             const d = [sb[0] - sa[0], sb[1] - sa[1]], l2 = d[0] * d[0] + d[1] * d[1];
             let u = l2 ? ((ep[0] - sa[0]) * d[0] + (ep[1] - sa[1]) * d[1]) / l2 : 0;
             u = Math.max(0, Math.min(1, u));
             return Math.hypot(ep[0] - sa[0] - u * d[0], ep[1] - sa[1] - u * d[1]);
           })();
-          if (!(segDist7 <= hw + EPS7 / 2) && Math.hypot(proj[0] - ep[0], proj[1] - ep[1]) > EPS7) continue;
+          if (!(segDist8 <= hw + EPS7 / 2) && Math.hypot(proj[0] - ep[0], proj[1] - ep[1]) > EPS7) continue;
           const full = o.length, fullD = o.delay, oldA = o.a, oldB = o.b, oldSrc = o.src, oldLayer = o.layer;
           const j = addNode(proj, el);
           if (j === oldA || j === oldB) continue;
@@ -59125,11 +59125,11 @@ ${formatComponentList(target.components)}`);
     const fills = viaCu.map((l) => perLayer.get(l)).filter((f5) => !!f5 && f5.length > 0);
     if (fills.length < 2) return cells;
     let allowed = [];
-    let covered = fills[0];
+    let covered2 = fills[0];
     for (let i = 1; i < fills.length; i++) {
-      const ov = intersect3(fills[i], covered);
+      const ov = intersect3(fills[i], covered2);
       if (ov.length) allowed = union3(allowed, ov);
-      if (i + 1 < fills.length) covered = union3(covered, fills[i]);
+      if (i + 1 < fills.length) covered2 = union3(covered2, fills[i]);
     }
     if (!allowed.length) return cells;
     allowed = intersect3(allowed, [toPath3(st2.outline)]);
@@ -66413,8 +66413,8 @@ ${formatComponentList(target.components)}`);
     if (sliceContains(a, n2)) return n2;
     return (p[0] - a.p0[0]) ** 2 + (p[1] - a.p0[1]) ** 2 <= (p[0] - a.p1[0]) ** 2 + (p[1] - a.p1[1]) ** 2 ? a.p0 : a.p1;
   }
-  function arcCollide2(a, pt3, clearance) {
-    const p = pt3;
+  function arcCollide2(a, pt4, clearance) {
+    const p = pt4;
     if (a.r >= 2147483647 / 2) return Math.min(Math.sqrt(segSqDist(a.p0, a.mid, p)), Math.sqrt(segSqDist(a.mid, a.p1, p))) <= clearance;
     let d = kiRound3(Math.abs(Math.hypot(p[0] - a.c[0], p[1] - a.c[1]) - a.r));
     if (!eq3(a.p0, a.p1) && !sliceContains(a, p)) {
@@ -66683,8 +66683,8 @@ ${formatComponentList(target.components)}`);
   function linearDirection(g) {
     return g.t === "seg" || g.t === "line" || g.t === "half" ? sub3(g.b, g.a) : null;
   }
-  function nearestPointOn(g, pt3) {
-    const p = pt3;
+  function nearestPointOn(g, pt4) {
+    const p = pt4;
     switch (g.t) {
       case "seg":
         return segNearest2(g.a, g.b, p);
@@ -66711,8 +66711,8 @@ ${formatComponentList(target.components)}`);
       }
     }
   }
-  function snapManifoldDistance(g, pt3) {
-    const p = pt3;
+  function snapManifoldDistance(g, pt4) {
+    const p = pt4;
     switch (g.t) {
       case "line":
         return lineDist(g.a, g.b, p);
@@ -66724,8 +66724,8 @@ ${formatComponentList(target.components)}`);
         return dist3(nearestPointOn(g, p), p);
     }
   }
-  function squaredDistanceTo(g, pt3) {
-    const p = pt3;
+  function squaredDistanceTo(g, pt4) {
+    const p = pt4;
     if (g.t === "half" || g.t === "arc") {
       const q2 = nearestPointOn(g, p);
       return (q2[0] - p[0]) ** 2 + (q2[1] - p[1]) ** 2;
@@ -73324,7 +73324,7 @@ Press <esc> to cancel all; double-click to finish`;
   var STACK_NEEDS = "A microvia stack needs two or more microvias on the same net, each spanning one layer step, with no gap between them.";
   var STACK_MIXED_SIZES = "The selected microvias have different diameters or hole sizes. A microvia stack uses one size for every hop.";
   function createFromItems(doc, items) {
-    const vias = [], traces = [];
+    const vias = [], traces2 = [];
     for (const it of items) {
       if (it.kind === "via") {
         if (viaTypeOf(it.node) !== "micro") return { error: null };
@@ -73333,7 +73333,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (vias.length && netKey2(doc, it.node) !== netKey2(doc, vias[0].node)) return { error: null };
         if (vias.length && (Math.abs(viaSize(it.node) - viaSize(vias[0].node)) > 1e-9 || Math.abs(viaDrill(it.node) - viaDrill(vias[0].node)) > 1e-9)) return { error: STACK_MIXED_SIZES };
         vias.push(it);
-      } else if (it.kind === "segment") traces.push(it);
+      } else if (it.kind === "segment") traces2.push(it);
       else return { error: null };
     }
     if (vias.length < 2) return { error: null };
@@ -73381,7 +73381,7 @@ Press <esc> to cancel all; double-click to finish`;
       return p[0] + "," + p[1];
     }));
     const members = vias.map((v) => v.id);
-    for (const t of traces) {
+    for (const t of traces2) {
       const a = pt(t.node, "start"), b = pt(t.node, "end");
       if (landing.has(layerOf(t.node)) && !(a[0] === b[0] && a[1] === b[1]) && netKey2(doc, t.node) === netKey2(doc, top.node) && pos.has(a[0] + "," + a[1]) && pos.has(b[0] + "," + b[1])) members.push(t.id);
     }
@@ -79557,32 +79557,32 @@ Press <esc> to cancel all; double-click to finish`;
     const minTotal = Math.trunc(2 * stubsLen + 2 * Math.PI * ADJUST_SIZE * radius);
     if (minTotal > length) return "TOO_SHORT";
     if (segmLen - 2 * radius < 0) return "NO_REPR";
-    let pt3 = [start[0], start[1]];
-    buf.push(pt3);
-    pt3 = [pt3[0], pt3[1] + stubsLen];
-    buf.push(pt3);
-    let centre3 = [pt3[0] - radius, pt3[1]];
-    genArc(buf, pt3, centre3, -90);
-    pt3 = [buf[buf.length - 1][0], buf[buf.length - 1][1]];
+    let pt4 = [start[0], start[1]];
+    buf.push(pt4);
+    pt4 = [pt4[0], pt4[1] + stubsLen];
+    buf.push(pt4);
+    let centre3 = [pt4[0] - radius, pt4[1]];
+    genArc(buf, pt4, centre3, -90);
+    pt4 = [buf[buf.length - 1][0], buf[buf.length - 1][1]];
     const halfSizeSegLen = Math.trunc(segmLen / 2) - radius;
     if (halfSizeSegLen) {
-      pt3 = [pt3[0] - halfSizeSegLen, pt3[1]];
-      buf.push(pt3);
+      pt4 = [pt4[0] - halfSizeSegLen, pt4[1]];
+      buf.push(pt4);
     }
     let sign = 1;
     segmCount += 1;
     for (let ii = 0; ii < segmCount; ii++) {
       sign = ii & 1 ? -1 : 1;
-      centre3 = [pt3[0], pt3[1] + radius];
-      genArc(buf, pt3, centre3, 180 * sign);
-      pt3 = [buf[buf.length - 1][0] + segmLen * sign, buf[buf.length - 1][1]];
-      buf.push(pt3);
+      centre3 = [pt4[0], pt4[1] + radius];
+      genArc(buf, pt4, centre3, 180 * sign);
+      pt4 = [buf[buf.length - 1][0] + segmLen * sign, buf[buf.length - 1][1]];
+      buf.push(pt4);
     }
     sign *= -1;
     buf[buf.length - 1] = [start[0] + radius * sign, buf[buf.length - 1][1]];
-    pt3 = buf[buf.length - 1];
-    centre3 = [pt3[0], pt3[1] + radius];
-    genArc(buf, pt3, centre3, 90 * sign);
+    pt4 = buf[buf.length - 1];
+    centre3 = [pt4[0], pt4[1] + radius];
+    genArc(buf, pt4, centre3, 90 * sign);
     angle += 90;
     for (let jj = 0; jj < buf.length; jj++) {
       const r = rotatePoint2(buf[jj][0] - start[0], buf[jj][1] - start[1], angle);
@@ -83414,29 +83414,29 @@ Press <esc> to cancel all; double-click to finish`;
     for (let kk = 0; kk < n2; kk += offset) {
       const prior = (n2 + kk - 1) % n2;
       let next = (kk + 1) % n2;
-      let pt3 = pts[kk];
+      let pt4 = pts[kk];
       const ptPrior = pts[prior];
-      let vPrior = [ptPrior[0] - pt3[0], ptPrior[1] - pt3[1]];
+      let vPrior = [ptPrior[0] - pt4[0], ptPrior[1] - pt4[1]];
       let fwd = 1;
       offset = 1;
       while (Math.abs(vPrior[0]) < minLen && Math.abs(vPrior[1]) < minLen && offset < n2) {
-        pt3 = pts[(kk + offset++) % n2];
-        vPrior = [ptPrior[0] - pt3[0], ptPrior[1] - pt3[1]];
+        pt4 = pts[(kk + offset++) % n2];
+        vPrior = [ptPrior[0] - pt4[0], ptPrior[1] - pt4[1]];
       }
       if (offset >= n2) break;
       let ptAfter = pts[next];
-      let vAfter = [ptAfter[0] - pt3[0], ptAfter[1] - pt3[1]];
+      let vAfter = [ptAfter[0] - pt4[0], ptAfter[1] - pt4[1]];
       while (Math.abs(vAfter[0]) < minLen && Math.abs(vAfter[1]) < minLen && fwd < n2) {
         next = (kk + fwd++) % n2;
         ptAfter = pts[next];
-        vAfter = [ptAfter[0] - pt3[0], ptAfter[1] - pt3[1]];
+        vAfter = [ptAfter[0] - pt4[0], ptAfter[1] - pt4[1]];
       }
       if (vPrior[0] * vAfter[0] + vPrior[1] * vAfter[1] <= 0) continue;
       if (!locallyInside(prior, next)) continue;
       const vInc = [ptAfter[0] - ptPrior[0], ptAfter[1] - ptPrior[1]];
       const arm1 = vPrior[0] ** 2 + vPrior[1] ** 2, arm2 = vAfter[0] ** 2 + vAfter[1] ** 2, opp = vInc[0] ** 2 + vInc[1] ** 2;
       const cos = Math.abs((opp - arm1 - arm2) / (Math.sqrt(arm1) * Math.sqrt(arm2)));
-      if (cos > cosTol && 2 - cos > 11920929e-14 && opp > sqW) out.push(pt3);
+      if (cos > cosTol && 2 - cos > 11920929e-14 && opp > sqW) out.push(pt4);
     }
     return out;
   }
@@ -83522,10 +83522,10 @@ Press <esc> to cancel all; double-click to finish`;
       }
       let last = null;
       const add5 = (i) => {
-        const pt3 = pts[i];
-        if (!last || (pt3[0] - last[0]) ** 2 + (pt3[1] - last[1]) ** 2 > 0) {
-          tail = this.insert(i, pt3[0], pt3[1], tail);
-          last = pt3;
+        const pt4 = pts[i];
+        if (!last || (pt4[0] - last[0]) ** 2 + (pt4[1] - last[1]) ** 2 > 0) {
+          tail = this.insert(i, pt4[0], pt4[1], tail);
+          last = pt4;
         }
       };
       if (sum > 0) for (let i = n2 - 1; i >= 0; i--) add5(i);
@@ -85090,9 +85090,9 @@ Press <esc> to cancel all; double-click to finish`;
         }
       }
       for (const [p, actual] of hits2) {
-        const pt3 = fpOffset ? fpOffset(p) : p;
+        const pt4 = fpOffset ? fpOffset(p) : p;
         const [cs, as] = mmPair(clr, actual);
-        report2("clearance", item, null, layer, pt3, `Internal clearance violation (${c.name} clearance ${cs}; actual ${as})`, c.severity);
+        report2("clearance", item, null, layer, pt4, `Internal clearance violation (${c.name} clearance ${cs}; actual ${as})`, c.severity);
       }
     };
     for (const it of items) {
@@ -85275,7 +85275,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       const idx = /* @__PURE__ */ new Map();
       layerRange(doc, st2.start, st2.end).forEach((l, i) => idx.set(l, i));
-      const covered = /* @__PURE__ */ new Set();
+      const covered2 = /* @__PURE__ */ new Set();
       let broken = false;
       for (const v of vias) {
         const ls = viaLayers2(v.node), t = idx.get(ls[0]), b = idx.get(ls[ls.length - 1]);
@@ -85284,13 +85284,13 @@ Press <esc> to cancel all; double-click to finish`;
           break;
         }
         const m = Math.min(t, b);
-        if (covered.has(m)) {
+        if (covered2.has(m)) {
           broken = true;
           break;
         }
-        covered.add(m);
+        covered2.add(m);
       }
-      if (broken || covered.size !== idx.size - 1) bad();
+      if (broken || covered2.size !== idx.size - 1) bad();
     }
     if (on("microvia_stack_depth", "error") || on("microvia_stack_not_filled", "warning")) {
       const fills = boardFillsVias(Object.assign({}, doc, { setupNode: setup }));
@@ -86148,7 +86148,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (!this.outline.contains(mid, 100)) return false;
       if (layer !== "Edge.Cuts") {
         const box = [Math.min(p.a1[0], p.a2[0]), Math.min(p.a1[1], p.a2[1]), Math.max(p.a1[0], p.a2[0]), Math.max(p.a1[1], p.a2[1])];
-        const segDist7 = (a, b, q2) => {
+        const segDist8 = (a, b, q2) => {
           const ab = sub4(b, a), L = sq(ab);
           let t = L ? dot(sub4(q2, a), ab) / L : 0;
           t = Math.max(0, Math.min(1, t));
@@ -86157,7 +86157,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const t of tracks) {
           if (t.box[0] > box[2] || t.box[2] < box[0] || t.box[1] > box[3] || t.box[3] < box[1]) continue;
           if (segSeg2(p.a1, p.a2, t.a, t.b) || collinearOverlap(p.a1, p.a2, t.a, t.b)) return false;
-          if (!ignore.includes(t.parent) && (segDist7(t.a, t.b, rI(p.a1)) + 100 < t.hw || segDist7(t.a, t.b, rI(p.a2)) + 100 < t.hw)) return false;
+          if (!ignore.includes(t.parent) && (segDist8(t.a, t.b, rI(p.a1)) + 100 < t.hw || segDist8(t.a, t.b, rI(p.a2)) + 100 < t.hw)) return false;
         }
       }
       return true;
@@ -93007,7 +93007,7 @@ Press <esc> to cancel all; double-click to finish`;
     const [a, b] = l2(s) < l2(o) ? [o, s] : [s, o];
     const p = a[0][1] - a[1][1], q2 = a[1][0] - a[0][0], L = Math.hypot(p, q2);
     if (!L) return false;
-    const d = (pt3) => Math.abs(p * (pt3[0] - a[0][0]) + q2 * (pt3[1] - a[0][1])) / L;
+    const d = (pt4) => Math.abs(p * (pt4[0] - a[0][0]) + q2 * (pt4[1] - a[0][1])) / L;
     return d(b[0]) <= thr && d(b[1]) <= thr;
   }
   function approxOverlaps(s, o) {
@@ -94468,13 +94468,13 @@ Press <esc> to cancel all; double-click to finish`;
     lsSet(ARC_MODE_KEY, String(m));
   }
   function seedShapeOf(it) {
-    const n2 = it.node, pt3 = (k) => {
+    const n2 = it.node, pt4 = (k) => {
       const c = K.kid(n2, k);
       return c ? toNm([+c[1], +c[2]]) : null;
     };
-    if (it.kind === "gr_line") return { t: "seg", start: pt3("start"), end: pt3("end") };
+    if (it.kind === "gr_line") return { t: "seg", start: pt4("start"), end: pt4("end") };
     if (it.kind === "gr_arc") {
-      const s = pt3("start"), m = pt3("mid"), e = pt3("end");
+      const s = pt4("start"), m = pt4("mid"), e = pt4("end");
       const a = K.arcFrom3(fromNm(s), fromNm(m), fromNm(e));
       return a ? { t: "arc", start: s, mid: m, end: e, center: toNm([a.x, a.y]) } : null;
     }
@@ -106084,9 +106084,131 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     return infos.map((x) => x.i);
   }
 
+  // web/domains/pcb/tools/pcb-tools/printed.ts
+  var DEFAULT_PRINTED = { enabled: false, layer: "User.1", margin: 0.5 };
+  function printedSettings(pro) {
+    let j = pro;
+    if (typeof pro === "string") {
+      try {
+        j = JSON.parse(pro);
+      } catch {
+        j = null;
+      }
+    }
+    const p = j && j.junction && typeof j.junction.printed_electronics === "object" ? j.junction.printed_electronics : null;
+    if (!p) return { ...DEFAULT_PRINTED };
+    return { enabled: p.enabled === true, layer: typeof p.dielectric_layer === "string" && p.dielectric_layer ? p.dielectric_layer : DEFAULT_PRINTED.layer, margin: typeof p.margin === "number" && p.margin >= 0 ? p.margin : DEFAULT_PRINTED.margin };
+  }
+  var pt3 = (n2) => n2 ? [K.num(n2[1]), K.num(n2[2])] : null;
+  function traces(doc) {
+    const out = [];
+    const table4 = netTable(doc);
+    for (const it of doc.items.values()) {
+      const node = it.node;
+      const layer = K.kid(node, "layer");
+      const ln = layer ? K.str(layer[1]) : "";
+      if (!/\.Cu$/.test(ln)) continue;
+      if (it.kind === "segment" || it.kind === "arc" || it.kind === "gr_line") {
+        const a = pt3(K.kid(node, "start")), b = pt3(K.kid(node, "end"));
+        if (!a || !b) continue;
+        const wn = K.kid(node, "width") || (K.kid(node, "stroke") ? K.kid(K.kid(node, "stroke"), "width") : null);
+        out.push({ id: it.id, a, b, w: wn ? K.num(wn[1], 0.2) : 0.2, layer: ln, net: table4.key(netOf(node)) });
+      }
+    }
+    return out;
+  }
+  function intersect4(a, b, c, d) {
+    const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]], den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-12) return null;
+    const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+    return [a[0] + t * r[0], a[1] + t * r[1]];
+  }
+  function dielectricPolys(doc, layer) {
+    const out = [];
+    for (const it of doc.items.values()) {
+      const node = it.node;
+      if (it.kind === "zone") {
+        const ls = K.kid(node, "layers") || K.kid(node, "layer");
+        const names = ls ? ls.slice(1).map((x) => K.str(x)) : [];
+        if (!names.includes(layer)) continue;
+        const poly = K.kid(node, "polygon");
+        const pts = poly ? K.kid(poly, "pts") : null;
+        if (pts) out.push(K.kids(pts, "xy").map((q2) => [K.num(q2[1]), K.num(q2[2])]));
+        continue;
+      }
+      const l = K.kid(node, "layer");
+      if (!l || K.str(l[1]) !== layer) continue;
+      const fill2 = K.kid(node, "fill");
+      const filled = fill2 && (K.str(fill2[1]) === "yes" || K.str(fill2[1]) === "solid" || K.kid(fill2, "type") && K.str(K.kid(fill2, "type")[1]) !== "none");
+      if (!filled) continue;
+      if (it.kind === "gr_rect") {
+        const a = pt3(K.kid(node, "start")), b = pt3(K.kid(node, "end"));
+        if (a && b) out.push([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]);
+      } else if (it.kind === "gr_poly") {
+        const pts = K.kid(node, "pts");
+        if (pts) out.push(K.kids(pts, "xy").map((q2) => [K.num(q2[1]), K.num(q2[2])]));
+      } else if (it.kind === "gr_circle") {
+        const c = pt3(K.kid(node, "center")), e = pt3(K.kid(node, "end"));
+        if (c && e) {
+          const r = Math.hypot(e[0] - c[0], e[1] - c[1]);
+          const p = [];
+          for (let i = 0; i < 32; i++) p.push([c[0] + r * Math.cos(i * Math.PI / 16), c[1] + r * Math.sin(i * Math.PI / 16)]);
+          out.push(p);
+        }
+      }
+    }
+    return out;
+  }
+  var segDist6 = (a, b, p) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+    return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+  };
+  function covered(polys, p, half2) {
+    for (const poly of polys) {
+      if (poly.length < 3 || !pointInPoly(poly, p[0], p[1])) continue;
+      let d = Infinity;
+      for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist6(poly[i], poly[(i + 1) % poly.length], p));
+      if (d >= half2 - 1e-6) return true;
+    }
+    return false;
+  }
+  function crossovers(doc, s = {}) {
+    const o = { ...DEFAULT_PRINTED, ...s };
+    const ts = traces(doc), polys = dielectricPolys(doc, o.layer), out = [];
+    for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+      const A = ts[i], B3 = ts[j];
+      if (A.layer === B3.layer || A.net && A.net === B3.net) continue;
+      const p = intersect4(A.a, A.b, B3.a, B3.b);
+      if (!p) continue;
+      const half2 = Math.max(A.w, B3.w) / 2 + o.margin;
+      out.push({ x: Math.round(p[0] * 1e4) / 1e4, y: Math.round(p[1] * 1e4) / 1e4, layers: [A.layer, B3.layer], nets: [A.net, B3.net], ids: [A.id, B3.id], half: half2, covered: covered(polys, p, half2) });
+    }
+    return out;
+  }
+  function dielectricPatchNodes(doc, s = {}) {
+    const o = { ...DEFAULT_PRINTED, ...s };
+    const open = crossovers(doc, o).filter((c) => !c.covered);
+    const boxes = [];
+    for (const c of open) {
+      const b = { x0: c.x - c.half, y0: c.y - c.half, x1: c.x + c.half, y1: c.y + c.half };
+      const hit = boxes.find((q2) => q2.x0 <= b.x1 && b.x0 <= q2.x1 && q2.y0 <= b.y1 && b.y0 <= q2.y1);
+      if (hit) {
+        hit.x0 = Math.min(hit.x0, b.x0);
+        hit.y0 = Math.min(hit.y0, b.y0);
+        hit.x1 = Math.max(hit.x1, b.x1);
+        hit.y1 = Math.max(hit.y1, b.y1);
+      } else boxes.push(b);
+    }
+    const r = (v) => Math.round(v * 1e4) / 1e4;
+    const nodes = boxes.map((b) => ["gr_rect", ["start", r(b.x0), r(b.y0)], ["end", r(b.x1), r(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K.newUuid()]]);
+    return { nodes, crossings: open };
+  }
+
   // web/domains/pcb/tools/pcb-tools/dfa.ts
   var DEFAULT_DFA = { partToEdge: 0.5, viaInPad: true, tombstone: true, fiducials: true, twoSided: true };
-  var segDist6 = (a, b, p) => {
+  var segDist7 = (a, b, p) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
     const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
     return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
@@ -106102,11 +106224,11 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       for (let j = 0; j < q2.length; j++) {
         const c = q2[j], e = q2[(j + 1) % q2.length];
         if (!crosses2 && cross3(a, b, c, e)) crosses2 = true;
-        for (const [s0, s1, pt3] of [[a, b, c], [c, e, a]]) {
-          const v = segDist6(s0, s1, pt3);
+        for (const [s0, s1, pt4] of [[a, b, c], [c, e, a]]) {
+          const v = segDist7(s0, s1, pt4);
           if (v < d) {
             d = v;
-            at = pt3;
+            at = pt4;
           }
         }
       }
@@ -106197,7 +106319,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
             let inside5 = pointInPoly(poly, v.x, v.y);
             if (!inside5) {
               let d = Infinity;
-              for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist6(poly[i], poly[(i + 1) % poly.length], [v.x, v.y]));
+              for (let i = 0; i < poly.length; i++) d = Math.min(d, segDist7(poly[i], poly[(i + 1) % poly.length], [v.x, v.y]));
               inside5 = d < v.r;
             }
             if (!inside5) continue;
@@ -106296,6 +106418,17 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         y: a[1],
         message: `SMD parts on both sides (${sides.B.length} on the bottom): assembly needs a second pass, which most assemblers charge extra for. Move them to the top if you can`
       });
+    }
+    if (opt.printed) {
+      for (const c of crossovers(doc, opt.printed)) if (!c.covered)
+        out.push({
+          code: "crossover_dielectric",
+          severity: "error",
+          ids: c.ids,
+          x: c.x,
+          y: c.y,
+          message: `${c.nets[0] || "(no net)"} on ${c.layers[0]} crosses ${c.nets[1] || "(no net)"} on ${c.layers[1]} with no dielectric on ${opt.printed.layer} under it (${(2 * c.half).toFixed(2)} mm square needed): add a patch (Tools > Printed Electronics > Add Dielectric Patches)`
+        });
     }
     return out;
   }
@@ -106978,7 +107111,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       return t ? byId2.get(t) : void 0;
     };
     const L = (e) => numOf(e) * scale;
-    const pt3 = (e) => {
+    const pt4 = (e) => {
       if (!e) return null;
       const x = L(kid6(e, "X")), y = L(kid6(e, "Y"));
       return isFinite(x) && isFinite(y) ? [x, -y] : null;
@@ -106986,9 +107119,9 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     const curve2 = (e, depth = 0) => {
       if (!e || depth > 8) return { pts: [] };
       const t = e.name.replace(/^EDMD/, "");
-      if (t === "PolyLine") return { pts: kidsOf(e, "Point").map((p) => pt3(ref(p))).filter((p) => !!p) };
+      if (t === "PolyLine") return { pts: kidsOf(e, "Point").map((p) => pt4(ref(p))).filter((p) => !!p) };
       if (t === "CircleCenter" || t === "Circle") {
-        const c = pt3(ref(kid6(e, "CenterPoint")));
+        const c = pt4(ref(kid6(e, "CenterPoint")));
         const d = L(kid6(e, "Diameter")) || 2 * L(kid6(e, "Radius"));
         if (!c || !(d > 0)) return { pts: [] };
         const pts = [];
@@ -106996,7 +107129,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         return { pts, circle: { c, d } };
       }
       if (t === "Circle3Point") {
-        const P7 = ["Point1", "Point2", "Point3"].map((k) => pt3(ref(kid6(e, k))));
+        const P7 = ["Point1", "Point2", "Point3"].map((k) => pt4(ref(kid6(e, k))));
         if (P7.some((p) => !p)) return { pts: [] };
         const a = K.arcFrom3(P7[0], P7[1], P7[2]);
         if (!a) return { pts: [] };
@@ -107006,7 +107139,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         return { pts, circle: { c, d: 2 * a.r } };
       }
       if (t === "Arc") {
-        const s = pt3(ref(kid6(e, "StartPoint"))), m = pt3(ref(kid6(e, "MidPoint"))), en = pt3(ref(kid6(e, "EndPoint"))), c = pt3(ref(kid6(e, "CenterPoint")));
+        const s = pt4(ref(kid6(e, "StartPoint"))), m = pt4(ref(kid6(e, "MidPoint"))), en = pt4(ref(kid6(e, "EndPoint"))), c = pt4(ref(kid6(e, "CenterPoint")));
         if (s && en && m) {
           const a = K.arcFrom3(s, m, en);
           if (!a) return { pts: [s, en] };
@@ -111089,6 +111222,8 @@ ${setEnd3(b.name)}`);
     unusedPadLayerChanges,
     dfaFindings,
     DEFAULT_DFA,
+    printedSettings,
+    printed: { crossovers, dielectricPatchNodes, printedSettings },
     graphicsCleanup,
     connectShapeNodes,
     teardropEditChanges,

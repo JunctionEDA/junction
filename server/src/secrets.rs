@@ -1,4 +1,4 @@
-//! Project secrets and PLM webhooks (migration 0287).
+//! Project secrets and PLM webhooks (migration 0288).
 //!
 //! - Secrets: a name and a value an editor sets for the project, sealed with the server's key (AES-GCM, the same
 //!   sealing as GitHub tokens) and never sent back: the API lists names and when they changed.  Database libraries

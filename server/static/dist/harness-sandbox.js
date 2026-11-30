@@ -293,6 +293,17 @@ class Project:
         args["plot"] = False
         return self.transport.call("simulate", args)
 
+    def simulink(self, path: str | None = None, probes: list | None = None, inputs: list | None = None, model: str | None = None) -> dict:
+        """Co-simulation with MATLAB Simulink: the circuit as a MATLAB script that builds it as a Simscape subsystem,
+        the probes' nets (["out"] or ["V(out)"]) as outports and the sources in inputs (["V1"]) driven by inports.
+        Written to \`path\` when given.  Returns {"file", "script", "blocks", "outputs", "inputs", "skipped"}."""
+        args = {k: v for k, v in {"export": "simulink", "probes": probes, "inputs": inputs, "model": model}.items() if v is not None}
+        r = self.transport.call("simulate", args)
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(r["script"])
+        return r
+
     def optimize(self, params: list, goals: list, command: str | None = None, max_runs: int = 60, **more) -> dict:
         """The simulator's Optimizer: move part values (by reference) or .param values inside bounds until the goals
         are met, then the nearest standard values.  params=[{"name": "R2", "min": "1k", "max": "100k", "series": "E96"}],
@@ -326,6 +337,25 @@ class Project:
         """The part_revisions tool: revisions, release (kind, id, state, note), restore (id, revision) or where_used."""
         self._online("Part revisions")
         return self.transport.call("part_revisions", dict(args, action=action))
+
+    def database_libraries(self, action: str = "list", **args) -> dict:
+        """The database_libraries tool: list, search (query, dblib, library, limit), part (id), test,
+        list_secrets, set_secret (name, value) or delete_secret (name)."""
+        self._online("Database libraries")
+        return self.transport.call("database_libraries", dict(args, action=action))
+
+    def database_parts(self, query: str, limit: int = 25, **args) -> list:
+        """Parts of the project's .kicad_dbl databases matching every word of query."""
+        return self.database_libraries("search", query=query, limit=limit, **args).get("parts", [])
+
+    def database_part(self, id: str, **args) -> dict:
+        """One database part, "library:key": its symbol lib id, footprints and fields."""
+        return self.database_libraries("part", id=id, **args)
+
+    def webhooks(self, action: str = "webhooks", **args) -> dict:
+        """The releases tool's PLM webhooks: webhooks, add_webhook (url, name, events, secret), update_webhook,
+        test_webhook or remove_webhook (webhook_id)."""
+        return self.releases(action, **args)
 
     def where_used(self, id: str, kind: str = "symbol") -> dict:
         """The projects you can open whose sheets (symbol) or boards (footprint) place this library part, with the references."""
