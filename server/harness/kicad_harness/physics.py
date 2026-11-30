@@ -530,11 +530,38 @@ def _ir_drop(self, net: str | None = None, source=None, loads: dict | None = Non
     return res
 
 
+def _pdn_ac(self, net: str, target_ohm: float | None = None, ripple_pct: float | None = None, transient_a: float | None = None, load: str | None = None,
+            f_max: float | None = None, vrm_r: float | None = None, vrm_l_nh: float | None = None, add: list | None = None, suggest: bool = True,
+            svg: str | None = None, fill: bool = True) -> dict:
+    """AC power integrity of a supply net (sim/pdn-ac.ts; Inspect > Power Integrity, AC Impedance): |Z| at the load
+    from 10 kHz to 1 GHz, built from the regulator (vrm_r ohm, vrm_l_nh), every capacitor from the net to ground (ESR,
+    ESL by package or its ESR / ESL field, mounting: pad run and via to the plane, and plane spreading inductance to
+    the load) and the plane pair's capacitance, against target_ohm (default volts x ripple_pct / transient_a, 5 % of
+    1 A).  Returns {"ok", "target_ohm", "over_target", "anti_resonances", "capacitors", "suggestions" (standard MLCCs
+    that meet the target, with count), "meets_target_with_suggestions", "plane", "notes"}.  add=[{"value": "100n",
+    "package": "0402", "count": 4}] tries capacitors before placing them; svg="z.svg" writes the impedance plot."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="ac", net=net, target_ohm=target_ohm, ripple_pct=ripple_pct, transient_a=transient_a, load=load, f_max=f_max, vrm_r=vrm_r, vrm_l_nh=vrm_l_nh, add=add,
+                suggest=None if suggest else False)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
+    Board.pdn_ac = _pdn_ac
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare

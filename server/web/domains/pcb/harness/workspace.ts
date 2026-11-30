@@ -213,6 +213,13 @@ export class Workspace {
         const doc = this.open(b).kdoc; const P = W.PcbTools;
         return { nets: P.timingVision.netTimings(doc, P.designSettings(this.pro || null), this.dru).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) };
       }
+      case "folded_view": { const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board."); const ed = this.open(b); return Object.assign({ document: b.path }, design.foldedPicture(ed.kdoc, rest())); }
+      case "panelize": {
+        // Panelize (Board Array): the panel board's text and what it holds (pcb-tools/panelize.ts)
+        const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board."); const ed = this.open(b);
+        const PZ = (W.PcbTools || {}).panelize; if (!PZ) throw new ToolError("the panelize tool is not loaded");
+        try { return Object.assign({ document: b.path }, PZ.panelize(ed.kdoc, this.textOf(b), rest())); } catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      }
       case "apply": return this.apply(args);
       case "text": { const h = this.find(args.document); return { document: h.path, text: this.textOf(h) }; }
       default: throw new ToolError(`Unknown harness call ${tool}.`);

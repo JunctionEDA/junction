@@ -39,6 +39,9 @@ import { openTestpointManager } from "./testpoints";
 import { openRuleSets } from "./rule-sets";
 import { installBoardInsightHud, toggleBoardInsightHud } from "../hud";
 import { installTimingVision, toggleShapeVoiding, toggleTimingVision } from "../timing-vision";
+import { openQueryEdit } from "./query-edit";
+import { openPanelize } from "./panelize";
+import { openBodyClearance } from "./body-clearance";
 import { importIdx, openMcadExchange } from "./mcad-exchange";
 import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
 import { openAssignNetclassDialog } from "../../dialogs/assign-netclass";
@@ -132,6 +135,9 @@ export function installPcbDialogs(): void {
   action("dynamicShapeVoiding", "Dynamic Shape Voiding", "", () => { toggleShapeVoiding(); });   // refill zones after every edit
   installTimingVision();
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });   // custom rules grouped into sets, checked one set at a time (rule-sets.ts)
+  action("queryBatchEdit", "Query and Batch Edit...", "", openQueryEdit);   // select by a rule expression, edit every match at once (query-edit.ts)
+  action("panelize", "Panelize (Board Array)...", "", openPanelize);   // nx by ny copies with rails, tabs, mouse bites or V-scores (panelize.ts)
+  action("bodyClearance", "3D Body Clearance...", "", openBodyClearance);   // part bodies in 3D, flat and folded at the bends (body-clearance.ts)
   action("testpointManager", "Testpoint Manager...", "", openTestpointManager);   // test point per net for a fixture or flying probe (testpoints.ts)
   action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)
   action("mcadExchange", "MCAD Exchange (IDX)...", "", (ctx) => { void openMcadExchange(ctx); });   // incremental ECAD/MCAD exchange (mcad-exchange.ts)
@@ -182,7 +188,7 @@ export function installPcbDialogs(): void {
   action("boardStatistics", "Board Statistics", "", openBoardStatistics);
   action("emSimulation", "EM Simulation (openEMS)...", "", openEmSimulation);   // ours: the antenna and RF feed through openEMS on the server
   action("signalIntegrity", "Signal Integrity...", "", openSignalIntegrity);   // ours: reference plane, return vias, via stubs and backdrill (sim/si-check.ts)
-  action("powerIntegrity", "Power Integrity (DC Drop)...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts)
+  action("powerIntegrity", "Power Integrity...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts), AC PDN impedance (sim/pdn-ac.ts)
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);
   action("showFootprintAssociations", "Show Footprint Associations", "", openFootprintAssociations);

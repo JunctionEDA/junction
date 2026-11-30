@@ -8,6 +8,7 @@
 import { footprintModels, guessedModel } from "../viewer3d/models";
 import { kicadFootprint, modelMatch, modelNames } from "./library";
 import { silkBoxes } from "./silkscreen";
+import { bodyClearance, bodyParts, boardThickness, foldModel, foldedClashes, foldedSvg, type BodyClash } from "../mech/body3d";
 import { applySeverities } from "../dialogs/erc-rules";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -423,7 +424,24 @@ export function ruleSetChecks(doc: any, which: string | string[]): unknown {
     note: "Each set's rules checked alone (a switched-off set too). Board Setup's own constraints and unrouted nets are the same in every set and are left out: run_checks without rule_set reports them." };
 }
 
-export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean; rule_set?: string | string[] }): Promise<unknown> {
+/** 3D body clearance (Altium's Component Clearance in 3D), and with the board folded at its bends when it is rigid-flex. */
+export function bodyChecks(doc: any, clearance = 0.25, fold = true): { flat: BodyClash[]; folded: BodyClash[] | null; warnings: string[]; parts: number; estimated: string[] } {
+  const parts = bodyParts(doc, boardThickness(doc)); let folded: BodyClash[] | null = null; const warnings: string[] = [];
+  if (fold) {
+    let model: any = null; try { model = PCB().rigidFlex ? PCB().rigidFlex.rigidFlexModel(doc, ED().proSettings || null) : null; } catch { model = null; }
+    if (model && model.bends.length) { const fm = foldModel(doc, model.bends, boardThickness(doc)); warnings.push(...fm.warnings); folded = foldedClashes(fm, parts, clearance); }
+  }
+  return { flat: bodyClearance(parts, clearance), folded, warnings, parts: parts.length, estimated: parts.filter((p) => p.source === "estimate").map((p) => p.ref) };
+}
+/** The rigid-flex board folded at its bends, as a picture (render_view view: "folded"). */
+export function foldedPicture(doc: any, o: { yaw?: number; pitch?: number; width?: number; clearance?: number } = {}): { svg: string; bends: number; clashes: BodyClash[]; warnings: string[] } {
+  let model: any = null; try { model = PCB().rigidFlex ? PCB().rigidFlex.rigidFlexModel(doc, ED().proSettings || null) : null; } catch { model = null; }
+  if (!model || !model.bends.length) throw new ToolError("The board has no bend areas to fold at (Place > Rigid-Flex > Draw Bend Area, or the add_flex_area edit with kind bend).");
+  const parts = bodyParts(doc, boardThickness(doc)); const fm = foldModel(doc, model.bends, boardThickness(doc)); const clashes = foldedClashes(fm, parts, o.clearance ?? 0.25);
+  return { svg: foldedSvg(fm, parts, { yaw: o.yaw, pitch: o.pitch, width: o.width, clashes, colors: { bg: "#ffffff" } }), bends: model.bends.length, clashes, warnings: fm.warnings };
+}
+
+export async function runChecks(input: { doc?: string; engine?: string; dfa?: boolean; footprints?: true | string[]; show_excluded?: boolean; body_clearance?: boolean | number; rule_set?: string | string[] }): Promise<unknown> {
   const { doc, path, docId } = await resolveDoc(input.doc);
   if (input.rule_set !== undefined && input.rule_set !== null) { if (doc.type === "sch") throw new ToolError("Rule sets are the board's custom rules; open the board."); return Object.assign({ document: path }, ruleSetChecks(doc, input.rule_set)); }
   if (input.footprints !== undefined && input.footprints !== false as unknown) {
@@ -451,6 +469,11 @@ export async function runChecks(input: { doc?: string; engine?: string; dfa?: bo
   const rows: { severity: string; code: string; message: string; x: number; y: number; refs: string[] }[] = markers.map((m) => ({ severity: m.severity, code: m.code, message: m.code === "unconnected_items" && m.net ? `${m.text} (net '${m.net}')` : m.text, x: r3(m.x), y: r3(m.y), refs: refs(m.ids) as string[] }));
   if (doc.type !== "sch" && input.dfa) {   // Fab Capabilities' design-for-assembly checks
     try { const P = PCB(); for (const f of P.dfaFindings(doc, {})) rows.push({ severity: f.severity === "info" ? "warning" : f.severity, code: `dfa_${f.code}`, message: f.message, x: r3(f.x), y: r3(f.y), refs: f.ref ? [f.ref] : (refs(f.ids) as string[]) }); } catch { /* not available */ }
+  }
+  if (doc.type !== "sch" && input.body_clearance !== undefined && input.body_clearance !== false) {   // 3D body clearance, flat and folded
+    const cl = typeof input.body_clearance === "number" && input.body_clearance >= 0 ? input.body_clearance : 0.25;
+    const bc = bodyChecks(doc, cl);
+    for (const c of [...bc.flat, ...(bc.folded || [])]) rows.push({ severity: c.kind === "collision" ? "error" : "warning", code: c.side === "folded" ? "body_clearance_folded" : "body_clearance", message: c.text, x: c.x, y: c.y, refs: c.b === "board" ? [c.a] : [c.a, c.b] });
   }
   if (doc.type !== "sch") {   // Junction's own rule on top of KiCad's DRC: no square track corners except on antenna and RF nets
     try { const R = W.PcbAutoRouter; if (R && R.boardSquareCorners) for (const c of R.boardSquareCorners(doc, PCB())) rows.push({ severity: "error", code: "track_right_angle", message: `Track of net '${c.net}' has a ${c.angle}° corner on ${c.layer} (${c.angle < 90 ? "an acute hairpin" : "a square bend"}): bend at 135° (two 45° turns) instead (antenna and RF nets are exempt)`, x: r3(c.x), y: r3(c.y), refs: [] }); } catch { /* router not loaded */ }
@@ -615,8 +638,18 @@ export async function fitsCheck(input: { doc?: string; net: string; via?: { x: n
   return { document: path, fits: !bad.length, blocked_by: bad, nearest: near.filter((r) => r.slack_mm >= -0.0005).slice(0, 5) };
 }
 
-export async function getItems(input: { doc?: string; kinds?: string[]; ids?: string[]; near?: { x: number; y: number; radius: number }; net?: string; offset?: number; insight_at?: { x: number; y: number; layer?: string } }): Promise<unknown> {
+export async function getItems(input: { doc?: string; kinds?: string[]; ids?: string[]; near?: { x: number; y: number; radius: number }; net?: string; query?: string; offset?: number; insight_at?: { x: number; y: number; layer?: string } }): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc); const k = K();
+  if (typeof input.query === "string") {
+    // Query and Batch Edit's list: one compact row per match, pads as REF.PAD
+    if (doc.type !== "pcb") throw new ToolError("query works on the board (a schematic sheet has no rule expressions)");
+    const Q = PCB().query; if (!Q) throw new ToolError("the query tools are not loaded in this editor");
+    const res = Q.queryItems(doc, PCB().designSettings(ED().proSettings || null), input.query);
+    if (res.errors.length) throw new ToolError(`query: ${res.errors.join("; ")}`);
+    const off = input.offset || 0; const rows = res.rows.slice(off, off + 300);
+    const kinds: Record<string, number> = {}; for (const r of res.rows) kinds[r.kind] = (kinds[r.kind] || 0) + 1;
+    return { document: path, query: input.query, count: res.rows.length, by_kind: kinds, items: rows, truncated: res.rows.length > off + rows.length ? `showing ${rows.length} of ${res.rows.length} from ${off}; pass offset for more` : undefined };
+  }
   if (input.insight_at) {
     // View > Board Insight HUD: the copper under a point, its net, class, layer and size, and the nearest other net
     const a = input.insight_at; if (doc.type === "sch" || !PCB().hud) throw new ToolError("insight_at is for the board.");
@@ -625,7 +658,7 @@ export async function getItems(input: { doc?: string; kinds?: string[]; ids?: st
     return { document: path, at: [a.x, a.y], insight: info ? { item: info.title, ids: info.ids, ...Object.fromEntries(info.rows.map((r: any) => [r.k.toLowerCase().replace(/ /g, "_"), r.v])), nearest_net: info.near ? { net: info.near.net, gap_mm: info.near.gap, required_mm: info.near.required, violation: info.near.gap + 1e-6 < info.near.required } : undefined } : null,
       note: info ? undefined : "No copper at that point." };
   }
-  if (!input.kinds && !input.ids && !input.near && !input.net) throw new ToolError("Give at least one of kinds, ids, near, net or insight_at.");
+  if (!input.kinds && !input.ids && !input.near && !input.net) throw new ToolError("Give at least one of kinds, ids, near, net, query or insight_at.");
   const kinds = input.kinds ? new Set(input.kinds) : null; const ids = input.ids ? new Set(input.ids) : null; const near = input.near;
   let NT: any = null; if (input.net && doc.type === "pcb") NT = PCB().netTable(doc);
   const rows: any[] = []; let total = 0, budget = 60000;

@@ -59,7 +59,7 @@ const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
 /** Module commands a later bundle adds to CollabTools.<m>.actions once it loads (web/domains/pcb/parts adds the vendor parts
  *  entries), so the tool modules themselves do not carry them. */
-export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "optimizeSwaps", "retraceSelected", "testpointManager", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
+export const LATE_MODULE_ACTIONS = new Set<string>(["vendorParts", "vendorLibraries", "vendorBom", "manufacturingChecks", "clearanceMatrix", "constraintManager", "tuneMatchGroup", "generateAssemblyDrawing", "optimizeSwaps", "retraceSelected", "testpointManager", "queryBatchEdit", "panelize", "bodyClearance", "designRuleSets", "boardInsightHud", "timingVision", "dynamicShapeVoiding", "rigidFlexSetup", "drawFlexRegion", "drawBendArea", "drawStiffener", "mcadExchange", "mcadImport"]);
 
 export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
   sch: [
@@ -94,12 +94,12 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       ["Import", ["importNetlist|Netlist...", "importSpecctraSession|Specctra Session...", "placeImportedGraphics|Graphics...", "openNonKicadBoard", "module:mcadImport"]],
       ["Export", ["exportSpecctraDSN|Specctra DSN...", "exportForOlderVersion|For Older KiCad Version...", "exportGenCAD|GenCAD...", "exportVRML|VRML...", "exportIDF|IDFv3...", "module:mcadExchange", "exportSTEP|STEP/GLB/BREP/XAO/PLY/STL...", "exportCmpFile|Footprint Association (.cmp) File...", "exportHyperlynx|Hyperlynx...",
         "-", "exportFootprints|Footprints..."]],
-      ["Fabrication Outputs", ["generateGerbers", "generateDrillFiles", "generateIPC2581File", "generateODBPPFile", "generatePosFile", "generateReportFile", "generateD356File", "generateBOM", "generateBOMLegacy", "-", "module:generateAssemblyDrawing"]],
+      ["Fabrication Outputs", ["generateGerbers", "generateDrillFiles", "generateIPC2581File", "generateODBPPFile", "generatePosFile", "generateReportFile", "generateD356File", "generateBOM", "generateBOMLegacy", "-", "module:generateAssemblyDrawing", "module:panelize"]],
       // the web's one-click fabrication package, beside KiCad's submenu rather than in it
       "fabPackage",
       "-", ...COLLAB_FILE, "-", "boardSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
     ["&Edit", ["undo", "redo", "-", "cut", "copy", "paste", "pasteSpecial", "doDelete", "-", ["&Select", ["selectAll", "unselectAll"]],
-      "-", "find", "findByProperties", "-", "extendGraphic", "trimGraphic", "editTracksAndVias", "editTextAndGraphics", "mirrorInteractive", "editTeardrops", "changeFootprints", "swapLayers", "gridOrigin",
+      "-", "find", "findByProperties", "module:queryBatchEdit", "-", "extendGraphic", "trimGraphic", "editTracksAndVias", "editTextAndGraphics", "mirrorInteractive", "editTeardrops", "changeFootprints", "swapLayers", "gridOrigin",
       "-", "zoneFillAll", "zoneUnfillAll", "regenerateAllTuning", "-", "deleteTool", "globalDeletions"]],
     ["&View", [["Panels", ["showProperties", "showSearch", "showLayersManager", "showNetInspector", "showConstraintsPanel", "showGitCommitPane", "showDesignBlockPanel|Design Blocks", "-", "showPeers", "showComments"]],
       "-", "showFootprintBrowser", "show3DViewer", "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
@@ -117,7 +117,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "-", "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "-", "drillOrigin", "drillResetOrigin", "gridSetOrigin", "gridResetOrigin", "-", "placeSubGrid", "-",
       ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]]],
     ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "-", "routerSettingsDialog"]],
-    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:designRuleSets"]],
+    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "measureTool", "-", "runDRC", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets"]],
     ["&Tools", ["updatePcbFromSchematic", "showEeschema", "showProjectManager", "showCalculatorTools", "-", "drcRuleEditor", "showDrillGroups", "-", "showFootprintEditor", "updateFootprints", "migrate3DModels", "editFootprintFields",
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
       "-", "zonesManager", "module:testpointManager", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
@@ -427,7 +427,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 /** Labels for entries that are ours rather than KiCad TOOL_ACTIONs. */
 export const LOCAL_LABELS: Record<string, string> = {
   togglePartMarks: "Show Part Lifecycle Warnings",
-  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity (DC Drop)...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
+  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
   collabLeave: "Leave Session", close: "Close", archive: "Download Project (.zip)", clone: "Clone to My Account", openInKicad: "Open in Junction...", home: "Back to Projects",
   showSelectionFilter: "Selection Filter", showHistory: "History", showPeers: "Collaborators", showComments: "Comments", showAppearance: "Appearance",

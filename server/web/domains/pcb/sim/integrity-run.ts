@@ -9,8 +9,10 @@ import { isSupply } from "../router/netkind";
 import { siCheckModel, siSummary, SiError, type SiOptions, type SiResult } from "./si-check";
 import { irBestLayer, irDropModel, irMapSvg, irSummary, voltsOf, IrError, type IrOptions, type IrResult } from "./ir-drop";
 import { bare, edgeLines, isGround, netCopper } from "./integrity-base";
+import { pdnAc, pdnBrief, pdnPlotSvg } from "./pdn-ac";
 
 export { SiError, IrError };
+const num = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
 
 const modelOf = (ctx: FabContext): BoardModel => boardModel(ctx.doc, typeof ctx.setup === "string" ? ((boardHeader(ctx.setup).setup as Node | null) || null) : (ctx.setup || null), ctx.variant);
 const LEVEL: Record<string, number> = { error: 0, warning: 1, note: 2 };
@@ -85,6 +87,15 @@ function brief(r: IrResult, all: boolean): any {
 /** simulate_power: DC voltage drop and current density on one supply net (or every one), with a map. */
 export function simulatePower(ctx: FabContext, a: any): { result: any; svg?: string } {
   a = a || {}; const m = modelOf(ctx);
+  if (a.mode === "ac") {
+    // the AC impedance of the net's PDN at its load against the target, with decaps that would meet it (pdn-ac.ts)
+    const nets = typeof a.net === "string" && a.net ? [a.net] : supplyNets(m);
+    if (!nets.length) throw new IrError("The board has no supply net to analyse (3V3, +5V, VBUS …). Name the net.");
+    if (nets.length > 1 && !(typeof a.net === "string" && a.net)) throw new IrError(`mode ac looks at one net: name it (${nets.slice(0, 8).map(bare).join(", ")}).`);
+    const r = pdnAc(m, { net: nets[0], target_ohm: num(a.target_ohm), volts: num(a.volts), ripple_pct: num(a.ripple_pct), transient_a: num(a.transient_a ?? a.current), load: typeof a.load === "string" ? a.load : undefined,
+      vrm_r: num(a.vrm_r), vrm_l_nh: num(a.vrm_l_nh), f_max: num(a.f_max), suggest: a.suggest !== false, add: Array.isArray(a.add) ? a.add : undefined });
+    return { result: Object.assign(pdnBrief(r), { plot: a.plot === false ? undefined : "|Z| against frequency with the target (dashed red) and the curve with the suggested capacitors (dashed green)" }), svg: a.plot === false ? undefined : pdnPlotSvg(r, { width: typeof a.width_px === "number" ? a.width_px : undefined }) };
+  }
   const what: "drop" | "density" = a.map === "density" ? "density" : "drop";
   const nets = typeof a.net === "string" && a.net ? [a.net] : supplyNets(m);
   if (!nets.length) throw new IrError("The board has no supply net with copper to solve (3V3, +5V, VBUS …). Name the net.");

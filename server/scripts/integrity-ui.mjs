@@ -1,4 +1,4 @@
-// Browser test of Inspect > Signal Integrity... and Inspect > Power Integrity (DC Drop)... in the real editor: a
+// Browser test of Inspect > Signal Integrity... and Inspect > Power Integrity... in the real editor: a
 // routed and poured four-layer board is uploaded, the signal integrity check runs on its fast nets and marks the
 // findings on the canvas, a line rate that makes its via stubs too long brings a backdrill plan that the dialog sets
 // on the vias (one commit, stored: a reload still has it, and the drill files carry a backdrill file), and the power
@@ -109,7 +109,7 @@ await page.locator('.kd-foot button', { hasText: /^Close$/ }).click();
 
 // ---------------------------------------------------------------- Power Integrity
 entry = await menu('Power Integrity');
-check('Inspect offers Power Integrity (DC Drop)…', await entry.count() === 1);
+check('Inspect offers Power Integrity…', await entry.count() === 1);
 await entry.click();
 await page.waitForFunction(() => { const s = document.querySelector('k-select[data-k="net"]'); return s && s.options.length > 1; }, null, { timeout: 60000 });
 const pick = (key, v) => page.evaluate(([k, val]) => { const s = document.querySelector(`k-select[data-k="${k}"]`); s.value = val; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; }, [key, v]);

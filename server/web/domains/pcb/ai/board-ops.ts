@@ -32,7 +32,7 @@ export interface BoardOpEnv {
 
 /** Edits of a schematic sheet handled here. */
 export const SHEET_OPS = new Set(["set_variant", "place_design_block"]);
-export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block"]);
+export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where"]);
 
 /** The editor's teardrop and stitch options for this project (board-commit.ts teardropOpts). */
 function projectOpts(): { project: unknown; settings: any } {
@@ -246,6 +246,20 @@ export function boardOp(e: any, env: BoardOpEnv): void {
       env.lines.push({ kind: item ? "modify" : "add", text: `${item ? "Edit" : "Add"} via ${st.mode === 1 ? `guard beside ${st.guardedNetName}` : "stitching"} on ${st.netName}: ${vias} via${vias === 1 ? "" : "s"} placed, pitch ${fmt(st.pitch / IU)} mm`, ids });
       env.details.push({ via_stitch: { id: res.stitch.uuid, net: st.netName, guarded_net: st.guardedNetName || undefined, vias_added: vias, pitch_mm: r4(st.pitch / IU), layout: ["grid", "staggered", "random"][st.layout] || st.layout,
         note: refill || vias ? "Vias land only where the net's copper is: fill the zones first, and run fill_zones after this so the other nets' pours clear the new vias." : undefined } });
+      break;
+    }
+    case "set_where": {
+      // Query and Batch Edit: every item a KiCad rule expression over A matches (the query get_items takes) gets props
+      const Q = P.query; if (!Q) throw new ToolError("the query tools are not loaded in this editor");
+      const q = str(e.query, "query"); const res = Q.queryItems(doc, P.designSettings(ED().proSettings || null), q);
+      if (res.errors.length) throw new ToolError(`query: ${res.errors.join("; ")}`);
+      if (!res.ids.length) { if (e.if_needed === true) break; throw new ToolError(`the query ${q} matches nothing on the board`); }
+      const props = obj(e.props); let r: any;
+      try { r = Q.batchEdit(doc, { ids: res.ids, pads: res.rows.filter((x: any) => x.kind === "pad" && x.pad).map((x: any) => ({ id: x.id, pad: x.pad })) }, props); }
+      catch (err) { throw new ToolError((err as Error).message); }
+      if (!r.changes.length) { if (e.if_needed === true) break; throw new ToolError(r.skipped.length ? `nothing changed: ${[...new Set(r.skipped.map((x: any) => x.why))].slice(0, 4).join("; ")}` : "every matching item already has those values"); }
+      env.lines.push({ kind: "modify", text: `${r.label} where ${q}`, ids: take(env, r.changes, e.op) });
+      env.details.push({ set_where: { matched: res.rows.length, edited: r.edited.length, skipped: r.skipped.slice(0, 30) } });
       break;
     }
     case "zone_priority": {

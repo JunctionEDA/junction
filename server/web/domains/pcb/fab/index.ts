@@ -12,6 +12,7 @@ import { emModel, type EmOptions } from "../sim/em-model";
 import { siCheck, siSummary, type SiOptions } from "../sim/si-check";
 import { irBestLayer, irDrop, irMapSvg, irRange, irSummary, ramp, type IrOptions } from "../sim/ir-drop";
 import { backdrillEdits, supplyNets } from "../sim/integrity-run";
+import { pdnAc, pdnBrief, pdnPlotSvg, type PdnOptions } from "../sim/pdn-ac";
 import { edgeLines } from "../sim/integrity-base";
 import { kid, str } from "../canvas/sexpr";
 import { expandTextVars } from "../canvas/sheet";
@@ -377,7 +378,7 @@ export function assemblyPdf(ctx: FabContext, o: AssemblyOptions = {}): Uint8Arra
   const specs = boardSpecs(ctx); const m = modelOf(ctx);
   return writePdf(assemblyDocument(m, { copperLayers: m.copper.length, thickness: specs.thickness, finish: specs.finish, title: (ctx.doc.titleBlock && ctx.doc.titleBlock.title) || ctx.projectName, ...o }));
 }
-export const api = { siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits,
+export const api = { siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), pdnAc: (ctx: FabContext, o: PdnOptions) => pdnAc(modelOf(ctx), o), pdnPlotSvg, pdnBrief, irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits,
   supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext, o?: AssemblyOptions) => assemblyPages(modelOf(ctx), o), emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
   jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, archiveSources, legalEntityName, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };

@@ -72,6 +72,9 @@
         "view_of": { "type": "string", "description": "The name or login of a person who has the document open (get_selection lists them), or \"anyone\": shows what they are looking at right now, their selection outlined in their colour and their cursor with their name." },
         "violations": { "type": "boolean", "description": "Run the rules check (ERC on a sheet, DRC on the board) and mark each finding in view with its number; the answer lists them." },
         "layers": { "type": "array", "items": { "type": "string" }, "description": "Board only: draw just these layers, for example [\"F.Cu\", \"Edge.Cuts\"]. Default: every layer the editor shows by default." },
+        "view": { "type": "string", "enum": ["flat", "folded"], "description": "Board only: folded draws the rigid-flex board folded at its bend areas in 3D (the largest rigid piece stays flat), parts that collide in red, and lists the collisions." },
+        "yaw": { "type": "number", "description": "With view folded: turn about the vertical, degrees (default -35)." },
+        "pitch": { "type": "number", "description": "With view folded: tilt, degrees (default 35)." },
         "width_px": { "type": "integer", "minimum": 400, "maximum": 2000, "description": "Longest side of the image in pixels (default 1500). 800 is enough for a close-up and costs about a quarter as much to look at." }
       },
       "required": ["project", "document"],
@@ -181,7 +184,7 @@
     "name": "export_fab",
     "title": "Make fabrication files",
     "write": false,
-    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
+    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats; panel makes the files of a panel (nx by ny copies with rails, tabs, mouse bites or V-scores, fiducials and tooling holes) and adds the panel board. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -211,6 +214,19 @@
           "type": "boolean",
           "description": "With preset pcbway: also send the Gerbers to PCBWay (the editor's Order button) and answer with PCBWay's quote and order link for this board's size and layers."
         },
+        "panel": { "type": "object", "description": "Make the package of a panel of the board (Panelize, an embedded board array) instead of one board, and add the panel's .kicad_pcb to the zip.", "properties": {
+          "nx": { "type": "integer", "minimum": 1, "description": "Columns (default 2)." },
+          "ny": { "type": "integer", "minimum": 1, "description": "Rows (default 2)." },
+          "separation": { "type": "string", "enum": ["tabs", "mousebites", "vscore"], "description": "Milled channels bridged by tabs (default), the same tabs perforated by mouse bites, or V-score lines with the copies butted together." },
+          "spacing": { "type": "number", "description": "Channel width between copies and to the rails, mm (default 2; none for vscore)." },
+          "rails": { "type": "string", "enum": ["tb", "lr", "all", "none"], "description": "Sides with a rail (default tb, top and bottom)." },
+          "rail_width": { "type": "number", "description": "mm (default 5)." },
+          "tab_width": { "type": "number", "description": "mm (default 3, 5 for mouse bites)." },
+          "tabs_per_edge": { "type": "integer", "description": "Default one per 35 mm of edge, 1 to 4." },
+          "mousebite_drill": { "type": "number" }, "mousebite_pitch": { "type": "number" },
+          "fiducials": { "type": "string", "enum": ["top", "both", "none"], "description": "Three fiducials on the rails (default top; both when parts sit on the bottom)." },
+          "tooling_holes": { "type": "boolean", "description": "Four non-plated tooling holes on the rails (default true)." },
+          "tooling_drill": { "type": "number", "description": "mm (default 2)." } }, "additionalProperties": false },
         "outputs": {
           "type": "array",
           "items": {
@@ -696,9 +712,9 @@
   },
   {
     "name": "simulate_power",
-    "title": "Simulate DC voltage drop and current density",
+    "title": "Simulate power integrity (DC drop, AC impedance)",
     "write": false,
-    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first.",
+    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first. With mode ac it answers the AC impedance of the net's power delivery network instead, against a target, with decoupling capacitor suggestions and an impedance plot.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -716,7 +732,17 @@
         "cell": { "type": "number", "description": "Solver cell size, mm (default: chosen for the board)." },
         "map": { "type": "string", "enum": ["drop", "density"], "description": "What the picture shows (default drop)." },
         "layer": { "type": "string", "description": "The layer the picture shows (default: where the current is densest)." },
-        "plot": { "type": "boolean", "description": "false leaves the picture out." }
+        "plot": { "type": "boolean", "description": "false leaves the picture out." },
+        "mode": { "type": "string", "enum": ["dc", "ac"], "description": "dc (default): the voltage drop. ac: the impedance of the net's power delivery network at its load from 10 kHz to 1 GHz (regulator, every decoupling capacitor with its ESR, ESL, mounting and plane spreading inductance, and the plane pair's capacitance) against the target, the anti-resonances, and the standard capacitors that would bring it under the target (suggestions)." },
+        "target_ohm": { "type": "number", "description": "mode ac: the impedance allowed, ohm (default volts x ripple_pct / transient_a)." },
+        "ripple_pct": { "type": "number", "description": "mode ac: ripple allowed, % of the voltage (default 5)." },
+        "transient_a": { "type": "number", "description": "mode ac: the load's current step, A (default 1)." },
+        "load": { "type": "string", "description": "mode ac: the part the impedance is seen from, e.g. U1 (default: the chips on the net)." },
+        "f_max": { "type": "number", "description": "mode ac: the highest frequency the target holds to, Hz (default 100 MHz)." },
+        "vrm_r": { "type": "number", "description": "mode ac: the regulator's output resistance, ohm (default 0.005)." },
+        "vrm_l_nh": { "type": "number", "description": "mode ac: the regulator's output inductance, nH (default 30)." },
+        "suggest": { "type": "boolean", "description": "mode ac: false leaves out the capacitor suggestions." },
+        "add": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": ["string", "number"] }, "package": { "type": "string" }, "count": { "type": "integer" } }, "required": ["value"] }, "description": "mode ac: capacitors to try as if placed beside the load, e.g. [{value: \"100n\", package: \"0402\", count: 4}]." }
       },
       "required": ["project"],
       "additionalProperties": false
