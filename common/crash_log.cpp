@@ -26,6 +26,8 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/utils.h>
+#include <wx/timer.h>
+#include <wx/toplevel.h>
 
 #include <algorithm>
 #include <atomic>
@@ -476,6 +478,40 @@ static LONG WINAPI onUnhandledSeh( EXCEPTION_POINTERS* aInfo )
 }
 
 
+/// The unattended smoke test (JX_SMOKE_TEST, pcbnew/smoke_test.cpp): every 20 s, the last actions and the open
+/// windows go in its log, so a run that hangs on a question shows which.
+class SMOKE_WATCH : public wxTimer
+{
+public:
+    void Notify() override
+    {
+        wxString path;
+
+        if( !wxGetEnv( wxS( "JX_SMOKE_TEST" ), &path ) || path.IsEmpty() )
+            return;
+
+        wxString line = wxS( "watch:" );
+        int      next = g_crumbNext.load();
+
+        for( int i = std::max( 0, next - 4 ); i < next; i++ )
+            line << wxS( " [" ) << wxString::FromUTF8( g_crumbs[i % CRUMBS] ) << wxS( "]" );
+
+        line << wxS( " windows:" );
+
+        for( wxWindow* w : wxTopLevelWindows )
+        {
+            if( w && w->IsShown() )
+                line << wxS( " \"" ) << w->GetLabel() << wxS( "\"" );
+        }
+
+        wxFFile f( path, wxS( "a" ) );
+
+        if( f.IsOpened() )
+            f.Write( line + wxS( "\n" ) );
+    }
+};
+
+
 void Install( const wxString& aProgram )
 {
     if( g_installed.exchange( true ) )
@@ -492,6 +528,12 @@ void Install( const wxString& aProgram )
     cat( g_fatalPath, sizeof( g_fatalPath ), 0, fatal.ToUTF8().data() );
 
     std::set_terminate( onTerminate );
+
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) && wxTheApp )
+    {
+        static SMOKE_WATCH watch;
+        watch.Start( 20000 );
+    }
 
 #ifdef _WIN32
     g_previousFilter = SetUnhandledExceptionFilter( onUnhandledSeh );

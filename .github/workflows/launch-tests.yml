@@ -89,10 +89,27 @@ jobs:
             d=$(dirname $b); n=$(basename $b .kicad_pcb)
             rm -rf work/$d; cp -r src/demos/$d work/$d
             log=$PWD/shots/smoke/$n.log; : > $log
-            JX_SMOKE_TEST=$log timeout 900 "$J" pcbnew "$PWD/work/$b" > shots/smoke/$n.out 2>&1 || echo "exit $? (124 = timed out)" >> $log
-            import -window root shots/smoke/$n.png || true
-            cat $log
+            JX_SMOKE_TEST=$log "$J" pcbnew "$PWD/work/$b" > shots/smoke/$n.out 2>&1 &
+            pid=$!
+            for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              echo "timed out" >> $log
+              import -window root shots/smoke/$n.png || true
+              xwininfo -root -tree | grep -E '"[^"]+"' | grep -v 'has no name' | head -30 >> $log || true
+              kill -9 $pid
+            else
+              rc=0; wait $pid || rc=$?; echo "exit $rc" >> $log
+            fi
+            cat $log; echo "--- output"; tail -40 shots/smoke/$n.out
             if ! grep -q '^done' $log || grep -q '^FAIL' $log; then echo "::error::smoke test failed on $n"; fail=1; fi
+          done
+          # name the frames of any crash: the libraries keep their symbol tables
+          for r in $(find "$KICAD_CACHE_HOME" -path '*crash-reports*' -name '*.txt'); do
+            echo "--- symbols for $r"
+            grep -oE '^[^ ]+\(\+0x[0-9a-f]+\)' "$r" | while IFS='(' read -r lib off; do
+              off=${off#+}; off=${off%)}
+              echo "$(basename $lib) $off $(addr2line -f -C -e "$lib" "$off" 2>/dev/null | head -1)"
+            done | tee -a "$r"
           done
           find "$KICAD_CACHE_HOME" -path '*crash-reports*' -name '*.txt' -exec cp {} shots/smoke/ \; -exec echo "::error::crash report {}" \; -exec cat {} \; | tee shots/smoke/reports.txt
           [ -s shots/smoke/reports.txt ] && fail=1
@@ -175,7 +192,11 @@ jobs:
             $log = "$PWD\shots\smoke\$n.log"; Set-Content $log ""
             $env:JX_SMOKE_TEST = $log
             $p = Start-Process "$bin\pcbnew.exe" -ArgumentList "`"$PWD\work\$b`"" -PassThru
-            if (-not $p.WaitForExit(900000)) { Add-Content $log "timed out"; Shot "shots\smoke\$n.png"; Stop-Process -Id $p.Id -Force }
+            if (-not $p.WaitForExit(600000)) {
+              Add-Content $log "timed out"; Shot "shots\smoke\$n.png"
+              Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Add-Content $log "window: $($_.ProcessName) $($_.MainWindowTitle)" }
+              Stop-Process -Id $p.Id -Force
+            }
             else { Add-Content $log "exit $($p.ExitCode)" }
             Remove-Item Env:JX_SMOKE_TEST
             Get-Content $log
@@ -242,9 +263,10 @@ jobs:
             log=$PWD/shots/smoke/$n.log; : > $log
             JX_SMOKE_TEST=$log "$pcbnew" "$PWD/work/$b" > shots/smoke/$n.out 2>&1 &
             pid=$!
-            for i in $(seq 1 900); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             if kill -0 $pid 2>/dev/null; then echo "timed out" >> $log; screencapture -x shots/smoke/$n.png || true; kill -9 $pid; fi
-            cat $log
+            echo "pcbnew: $pcbnew"
+            cat $log; echo "--- output"; tail -40 shots/smoke/$n.out
             if ! grep -q '^done' $log || grep -q '^FAIL' $log; then echo "::error::smoke test failed on $n"; fail=1; fi
           done
           find "$KICAD_CACHE_HOME" -path '*crash-reports*' -name '*.txt' -exec cp {} shots/smoke/ \; -exec echo "::error::crash report {}" \; -exec cat {} \; | tee shots/smoke/reports.txt

@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <crash_log.h>
 #include <confirm.h>
 
 #include <functional>
@@ -191,6 +192,8 @@ int OKOrCancelDialog( wxWindow* aParent, const wxString& aWarning, const wxStrin
 // DisplayError should be deprecated, use DisplayErrorMessage instead
 void DisplayError( wxWindow* aParent, const wxString& aText )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s", aText );
@@ -216,6 +219,8 @@ void DisplayError( wxWindow* aParent, const wxString& aText )
 
 void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxString& aExtraInfo )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s %s", aText, aExtraInfo );
@@ -244,6 +249,8 @@ void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxStri
 
 void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxString& aExtraInfo )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
+
     if( !wxTheApp || !wxTheApp->GetTopWindow() )
     {
         wxLogTrace( traceConfirm, wxS( "%s %s" ), aMessage, aExtraInfo );
@@ -273,6 +280,8 @@ void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxSt
 
 bool IsOK( wxWindow* aParent, const wxString& aMessage )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
+
     // wxMessageDialog no longer responds correctly to the <ESC> key (on at least OSX and MSW)
     // so we're now using wxRichMessageDialog.
     //

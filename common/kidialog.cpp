@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <crash_log.h>
 #include <kidialog.h>
 #include <unordered_map>
 
@@ -93,6 +94,9 @@ int KIDIALOG::ShowModal()
 
     if( it != g_doNotShowAgainDlgs.end() )
         return it->second;
+
+    // the question goes in a crash report's recent actions (common/crash_log.cpp)
+    CRASH_LOG::Breadcrumb( wxS( "question" ), GetTitle() + wxS( ": " ) + GetMessage() );
 
     int ret = KIDIALOG_BASE::ShowModal();
 

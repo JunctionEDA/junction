@@ -60,6 +60,12 @@ public:
 
         if( !dlg || !dlg->IsShown() )
         {
+            if( m_seen )
+            {
+                Stop();   // closed
+                return;
+            }
+
             if( ++m_waited > 100 )
             {
                 smokeLog( wxS( "FAIL board setup did not open" ) );
@@ -69,6 +75,7 @@ public:
             return;
         }
 
+        m_seen = true;
         WX_TREEBOOK* book = dlg->GetTreebook();
 
         if( m_page < (int) book->GetPageCount() )
@@ -91,16 +98,19 @@ public:
 
         if( !m_pressedOk )
         {
-            // as if OK were clicked: the pages write their settings back, then the dialog ends
+            // as OK does: the pages write their settings back (EndQuasiModal validates first), then it ends
             m_pressedOk = true;
             smokeLog( wxS( "board setup OK" ) );
-            wxCommandEvent ok( wxEVT_BUTTON, wxID_OK );
-            ok.SetEventObject( dlg );
-            dlg->GetEventHandler()->ProcessEvent( ok );
-            return;
+            dlg->EndQuasiModal( wxID_OK );
+
+            if( !dlg->IsShown() )
+            {
+                Stop();
+                return;
+            }
         }
 
-        // still open: a page refused its values, which the log says; close it anyway
+        // still open: a page refused its values; close it anyway
         Stop();
         smokeLog( wxS( "FAIL board setup stayed open after OK" ) );
         dlg->EndQuasiModal( wxID_CANCEL );
@@ -111,6 +121,7 @@ private:
     int             m_page = 0;
     int             m_waited = 0;
     bool            m_pressedOk = false;
+    bool            m_seen = false;
 };
 
 } // namespace
