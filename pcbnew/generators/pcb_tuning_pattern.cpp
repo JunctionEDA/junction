@@ -457,6 +457,7 @@ PCB_TUNING_PATTERN::PCB_TUNING_PATTERN( BOARD_ITEM* aParent, PCB_LAYER_ID aLayer
                                         LENGTH_TUNING_MODE aMode ) :
         PCB_GENERATOR( aParent, aLayer ),
         m_trackWidth( 0 ),
+        m_assembledLineWidth( 0 ),
         m_diffPairGap( 0 ),
         m_tuningMode( aMode ),
         m_tuningLength( 0 ),
@@ -1521,7 +1522,10 @@ void PCB_TUNING_PATTERN::EditFinish( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD
                 {
                     PCB_TRACK* newTrack = static_cast<PCB_TRACK*>( item );
 
-                    if( m_assembledLineWidth != newTrack->GetWidth() )
+                    // Only known once the pattern was re-laid on its baseline (resetToBaseline);
+                    // a new pattern never set it, and the garbage it held was written to the
+                    // tracks either side of the pattern (a 73 mm wide track on a DDR strobe pair).
+                    if( m_assembledLineWidth > 0 && m_assembledLineWidth != newTrack->GetWidth() )
                         newTrack->SetWidth( m_assembledLineWidth );
                 }
             }

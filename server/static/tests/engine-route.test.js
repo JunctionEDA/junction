@@ -282,6 +282,9 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     const before = copperIssues();   // the test pads themselves sit closer than the clearance; the meanders add nothing to that
     const a = tune([20, 40], [40, 40], 55, "diffpair"); assert.equal(a[3].statusText, "tuned"); assert.ok(a[4].changes.length > 10, "meanders on both lines");
     assert.equal(copperIssues(), before);
+    // the track either side of the pattern keeps its width (a new pattern stamped an unset width on it: 73 mm on a real board)
+    const widths = a[4].changes.map((c) => /\(segment[\s\S]*?\(width ([\d.]+)\)/.exec(c.sexpr || "")).filter(Boolean).map((m) => +m[1]);
+    assert.ok(widths.length > 10 && widths.every((w) => w > 0.1 && w < 0.3), "widths " + [...new Set(widths)].join(", "));
     // already at its length: refused with the reason, and the pattern is freed once (twice trapped the engine and every later command)
     eng.load({ "board.kicad_pcb": board, "board.kicad_pro": null, "board.kicad_dru": null });
     const b = tune([20, 40], [40, 40], 50, "diffpair"); assert.equal(b[4].ok, false); assert.match(b[4].error, /no meanders were needed/);
