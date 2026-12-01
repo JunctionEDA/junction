@@ -46,8 +46,13 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
-            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=True, em: bool = True, repair: bool | float = True, swap_gpio: bool = True) -> dict:
+            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=True, em: bool = True, repair: bool | float = True, swap_gpio: bool = True,
+            dc_drop: float | bool = 3.0) -> dict:
     """Lay the whole board out in one call and say how it came out.
+
+    dc_drop=3.0 (the default): once routed, every supply rail's DC drop is solved (board.power_check); narrow feed
+    tracks are widened where the rules allow, and a rail still over that many percent is refused ("power.drop", with
+    what feeds it badly: a track round the board edge, a shredded plane).  False skips it.
 
     em=True (the default): once the board is routed and poured, a board with an antenna or an RF feed is sent to
     openEMS (board.em(wait=0)); the answer carries "em": {"job"}, and board.em(job=...) reads the verdict when the
@@ -545,6 +550,11 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             gone = gated("unused escapes", lambda: _drop_unused_escapes(self))
             if gone:
                 out["routed"]["unused_escapes_removed"] = gone
+    power = None
+    if route and dc_drop:      # every rail's DC drop: a rail fed round the board edge or through a shredded plane is caught here
+        power = step("dc drop", lambda: self.power_check(max_drop_pct=3.0 if dc_drop is True else float(dc_drop)))
+        if power and power.get("rails"):
+            out["dc_drop"] = {x["net"]: x.get("after_pct", x["drop_pct"]) for x in power["rails"]}
     info = self.info()
     out["size_mm"], out["layers"], out["vias"] = info.get("size_mm"), len(info.get("copper_layers") or []), info.get("vias")
     chk = step("drc", lambda: self.check(limit=4))
@@ -604,6 +614,9 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             if f.startswith("error ") and not f.startswith("error drc"):
                 rule, _, text = f[6:].partition(": ")
                 refuse(rule, text)
+        for x in (power or {}).get("rails") or []:
+            if not x["ok"]:
+                refuse("power.drop", f"{x['net']} drops {x.get('after_pct', x['drop_pct'])} % at {x.get('worst') or 'its worst load'} (limit {3.0 if dc_drop is True else float(dc_drop):g} %): {x.get('fix', '')}")
     elif "skipped" in out and out["skipped"].get("place"):
         refuse("placement", out["skipped"]["place"])
     if place and not reroute and fit is not False:      # a board laid out with big empty areas is not finished
@@ -3576,7 +3589,9 @@ def _held_supply(srt: list, i: int) -> bool:
 
 def _drop_unused_escapes(self) -> int:
     """Take up each via the rules check finds connected on one layer only (an escape no route went on from), with the
-    stub that leads to it, back to the pad or the next junction.  Returns how many items came up."""
+    stub that leads to it, back to the pad or the next junction.  Where the via sat on the corner of a route that went
+    on along the same layer, that corner is laid again without the hairpin (board._smooth_corner, checked with
+    board.fits).  Returns how many items came up or were relaid.""" 
     gone = 0
     for v in self._call("run_checks").get("violations", []):
         if v.get("code") != "via_dangling" or v.get("x") is None:
@@ -3592,6 +3607,13 @@ def _drop_unused_escapes(self) -> int:
         for _ in range(3):      # the stub back from the via, while nothing else of the net meets it there
             near = [it for it in self.whats_at(end, radius=0.03) if it["kind"] in ("segment", "arc") and it.get("net") == net
                     and any(e and math.hypot(e[0] - end[0], e[1] - end[1]) < 0.01 for e in (it.get("start"), it.get("end")))]
+            if len(near) == 2:
+                # the via sat on the corner of a route that went on along the same layer: without it the escape stub
+                # and the route make a hairpin (track_right_angle), so the corner is laid again as fix_corners lays it
+                self.flush()
+                if self._smooth_corner(end, net, sharper_than=91):
+                    gone += 1
+                break
             if len(near) != 1:
                 break
             seg = near[0]
@@ -3789,6 +3811,7 @@ def install(Board) -> None:
     Board.score_layout = staticmethod(_layout_score)
     Board.brief = _brief
     Board.fanout = _fanout
+    Board.drop_unused_escapes = _drop_unused_escapes
     Board.escape_chips = _escape_chips
     Board.channels = _channels
     Board.escape = _escape

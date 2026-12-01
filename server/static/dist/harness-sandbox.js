@@ -3215,15 +3215,16 @@ class Board(_Doc):
 
     def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
              spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None,
-             replace: bool = True) -> dict:
+             replace: bool = True, tolerance: float | None = None) -> dict:
         """KiCad's length tuner: a tuning pattern on the track at \`at\` (x, y), along it to \`to\`, its meanders fitted to the
-        target length in mm (target, or the window min..max; for mode "skew" the skew).  mode: "single", "diff_pair" or
+        target length in mm (target, or the window min..max; for mode "skew" the skew).  A bare target is met within
+        \`tolerance\` mm (default 0.1, KiCad's own).  mode: "single", "diff_pair" or
         "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}.
         A stretch that already carries a tuning pattern is tuned afresh: the old pattern is taken out and the new one laid
         on the track it stood on ("replaced": True in the result), so a net never carries two patterns on one stretch.
         replace=False refuses instead, as KiCad's own tool does."""
         e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
-        for k, v in (("target", target), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
+        for k, v in (("target", target), ("tolerance", tolerance), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
             if v is not None:
                 e[k] = v
         if not replace:
@@ -3591,60 +3592,76 @@ class Board(_Doc):
         for v in rows:
             if v.get("code") != "track_right_angle":
                 continue
-            x, y = float(v["x"]), float(v["y"])
             m = re.search(r"net '((?:[^'\\\\]|\\\\.)*)'", v.get("message", ""))
-            got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": m.group(1)} if m else {}))
-            segs = []
-            for it in got.get("items", []):
-                s = it.get("sexpr", "")
-                a = re.search(r"\\(start ([\\d.\\-]+) ([\\d.\\-]+)\\)\\s*\\(end ([\\d.\\-]+) ([\\d.\\-]+)\\)", s)
-                if not a:
-                    continue
-                x0, y0, x1, y1 = map(float, a.groups())
-                if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
-                    self._edit({"op": "remove", "id": it["id"]})
-                    continue
-                if math.hypot(x0 - x, y0 - y) < 0.002:
-                    far = (x1, y1)
-                elif math.hypot(x1 - x, y1 - y) < 0.002:
-                    far = (x0, y0)
-                else:
-                    continue
-                nm = re.search(r'\\(net (?:"((?:[^"\\\\]|\\\\.)*)"|(\\d+))\\)', s)      # a name, or a net number in older files
-                segs.append((it["id"], far, float(re.search(r"\\(width ([\\d.]+)\\)", s).group(1)), re.search(r'\\(layer "([^"]+)"\\)', s).group(1),
-                             (m.group(1) if m else None) or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\\s*\\(uuid "[^"]*"\\)', "", s)))
-            if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
-                continue
-            (i1, f1, w1, layer, net, sx1), (i2, f2, w2, _, _, sx2) = segs
-            u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
-            back = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1) > 0.985   # the track doubles back on itself
-            self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
-            # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
-            cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
-            if back:
-                pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
-            elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
-                dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
-                knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
-                pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
-            else:
-                pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
-            if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
-                # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
-                # segments go back as they were and the corner is left for a person
-                self.flush()
-                ok = True
-                with contextlib.suppress(Exception):
-                    ok = bool(self.fits(net, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", True))
-                if not ok:
-                    self.add_item(sx1); self.add_item(sx2); self.flush()
-                    continue
-                self._edit({"op": "add_track", "net": net, "layer": layer, "points": pts, "width": min(w1, w2)})
-            done += 1
+            if self._smooth_corner((float(v["x"]), float(v["y"])), m.group(1) if m else None):
+                done += 1
         if done:
             self.flush()
             self.project.note(f"board: cut {done} square track corners into 45-degree bends")
         return done
+
+    def _smooth_corner(self, at, net: str | None = None, sharper_than: float | None = None) -> bool:
+        """The corner where exactly two tracks of one net meet on one layer at \`at\`, laid again as fix_corners lays it:
+        a track that doubles back loses its dead tip, an acute zigzag becomes one run with a 45-degree knee, a square
+        corner is chamfered.  The new path must pass board.fits(); when it does not, or the check cannot run, the two
+        tracks stay as they were.  sharper_than (degrees): leave a corner whose inside angle is that or wider alone
+        (the hairpins left where an unused fan-out via came up).  True when something changed."""
+        x, y = float(at[0]), float(at[1])
+        got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": net} if net else {}))
+        segs = []
+        for it in got.get("items", []):
+            s = it.get("sexpr", "")
+            a = re.search(r"\\(start ([\\d.\\-]+) ([\\d.\\-]+)\\)\\s*\\(end ([\\d.\\-]+) ([\\d.\\-]+)\\)", s)
+            if not a:
+                continue
+            x0, y0, x1, y1 = map(float, a.groups())
+            if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
+                self._edit({"op": "remove", "id": it["id"]})
+                continue
+            if math.hypot(x0 - x, y0 - y) < 0.002:
+                far = (x1, y1)
+            elif math.hypot(x1 - x, y1 - y) < 0.002:
+                far = (x0, y0)
+            else:
+                continue
+            nm = re.search(r'\\(net (?:"((?:[^"\\\\]|\\\\.)*)"|(\\d+))\\)', s)      # a name, or a net number in older files
+            segs.append((it["id"], far, float(re.search(r"\\(width ([\\d.]+)\\)", s).group(1)), re.search(r'\\(layer "([^"]+)"\\)', s).group(1),
+                         net or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\\s*\\(uuid "[^"]*"\\)', "", s)))
+        if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
+            return False
+        # a via or a pad at the corner holds it: the tracks meet there on purpose
+        if any(it["kind"] in ("via", "pad") and it.get("gap_mm", 1) <= 0.01 for it in self.whats_at((x, y), radius=0.01)):
+            return False
+        (i1, f1, w1, layer, net_, sx1), (i2, f2, w2, _, _, sx2) = segs
+        u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
+        cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
+        if sharper_than is not None and cosa < math.cos(math.radians(sharper_than)):
+            return False
+        back = cosa > 0.985      # the track doubles back on itself
+        # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
+        if back:
+            pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
+        elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
+            dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
+            knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
+            pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
+        else:
+            pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
+        pts = [q for i, q in enumerate(pts) if i == 0 or math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 1e-4]
+        self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
+        if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
+            # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
+            # segments go back as they were and the corner is left for a person
+            self.flush()
+            # a check that cannot be run counts as a refusal: laying the path unchecked shorted BGA balls (FPGA board)
+            ok = False
+            with contextlib.suppress(Exception):
+                ok = bool(self.fits(net_, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", False))
+            if not ok:
+                self.add_item(sx1); self.add_item(sx2); self.flush()
+                return False
+            self._edit({"op": "add_track", "net": net_, "layer": layer, "points": pts, "width": min(w1, w2)})
+        return True
 
     def zones(self) -> list:
         """The copper pours, planes and keep-out areas already on the board, one dict each: {"net", "layers", "name", "id" (board.remove(id) takes it off),
@@ -5701,6 +5718,7 @@ The methods are attached to Schematic, Board and Project when the package is imp
 from __future__ import annotations
 
 import datetime as _dt
+import time as _time
 import math
 import re
 import uuid as _uuid
@@ -6612,7 +6630,8 @@ def _fence(self, path, spacing: float = 1.0, net: str = "GND", offset: float = 0
     return out
 
 
-def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None) -> dict:
+def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None,
+                 time_s: float | None = 240) -> dict:
     """Give the ground pads that reach the plane only through the pour on their own layer (review rule
     ground.pour_only) a via beside them, joined by one short straight track; pads that share an unbroken piece of
     pour share the via (one within 4 mm in the same piece is enough), so the board gets the vias it needs, not one a pad.  A pad on a pour hangs on that piece
@@ -6621,6 +6640,9 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     do not run), at 0.8 to 2.1 mm; any the rules check finds at fault is taken out again and the next spot tried.
     route() calls it before laying signal tracks for the pads of small parts (max_pads=4), so the signals route round
     those vias instead of filling the room; finish() calls it again after routing for every pad.
+    Each spot is checked with board.fits() (via and track) before it is laid, so a round's rules check rarely takes one
+    out again.  time_s bounds the whole call (default 240 s, None for no limit): no new round starts after it, and the
+    pads not reached are under "left" with "timed_out": True.
     Returns {"vias": n, "pads": [...], "left": [...]}."""
     name = self._net(net)
     done: list = []
@@ -6629,7 +6651,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     steps0 = [(dx, dy) for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
     dists = (0.8, 1.05, 1.35, 1.7, 2.1)
     order: dict = {}         # pad -> its directions, outward first
+    t0 = _time.monotonic()
+    timed_out = False
+
+    def fits_here(at, pad, layer) -> bool:
+        # the via and its track against the copper already there; a host without the check falls back to the round's DRC
+        try:
+            if not self.fits(name, via=at, size=size, drill=drill).get("fits"):
+                return False
+            return bool(self.fits(name, track=[(pad["x"], pad["y"]), at], layer=layer, width=width).get("fits"))
+        except HarnessError:
+            return True
+
     for _ in range(rounds):
+        if time_s is not None and _time.monotonic() - t0 > time_s:
+            timed_out = True
+            break
         try:
             self.fill()
         except HarnessError:
@@ -6655,21 +6692,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
                 order[spec] = sorted(steps0, key=lambda d: -((d[0] * ox + d[1] * oy) / math.hypot(*d)))
             steps = order[spec]
             k = state.get(spec, 0)
+            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
+            lay = "B.Cu" if side == "back" else "F.Cu"
             while k < len(steps) * len(dists):
                 dx, dy = steps[k % len(steps)]
                 dist = dists[k // len(steps)]
                 n = math.hypot(dx, dy)
                 at = (_r(q["x"] + dx / n * dist), _r(q["y"] + dy / n * dist))
                 k += 1
-                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2):
+                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2) and fits_here(at, q, lay):
                     break
             else:
                 state[spec] = k
                 continue
             state[spec] = k
-            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
             self.via(name, at, size=size, drill=drill)
-            self.track(name, [(q["x"], q["y"]), at], layer="B.Cu" if side == "back" else "F.Cu", width=width)
+            self.track(name, [(q["x"], q["y"]), at], layer=lay, width=width)
             res = self.flush() or {}
             tried[spec] = (at, (q["x"], q["y"]), list(res.get("added") or []))
         if not tried:
@@ -6687,7 +6725,10 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
         self.flush()
         done += [s for s in tried if s not in bad]
     out = {"vias": len(done), "pads": done, "left": [p for p in left if p not in done]}
-    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else ""))
+    if timed_out:
+        out["timed_out"] = True
+    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else "")
+                      + (f" (stopped after {time_s:g} s)" if timed_out else ""))
     return out
 
 
@@ -7521,6 +7562,91 @@ def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambien
     return res
 
 
+def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
+    """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
+    \`max_drop_pct\` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
+    rules allow: \`widths\` mm, each checked with board.fits before it is laid again), and its tracks that run along the
+    board edge (within \`edge_mm\`, the long way round a board, the FPGA board's +1V0 fed by a track round the whole edge).
+    heal=True widens what fits and solves again.  design() runs it after routing and refuses a board whose rail is
+    still over the limit (accept=["power.drop"] waives it).
+    Returns {"ok", "rails": [{"net", "drop_pct", "ok", "worst", "widened", "edge_mm", "after_pct"}], "notes"}."""
+    try:
+        self.fill()
+    except HarnessError:
+        pass
+    try:
+        res = self._call("simulate_power", plot=False)
+    except HarnessError as e:
+        return {"ok": True, "rails": [], "notes": [f"no DC drop solve: {str(e).splitlines()[0][:200]}"]}
+    rows = res.get("nets") or ([res] if res.get("net") else [])
+    out: dict = {"ok": True, "rails": [], "notes": []}
+    if res.get("could_not_solve"):
+        out["notes"] += [f"{x['net']}: {x['why'][:160]}" for x in res["could_not_solve"]]
+    g = None
+    for r in rows:
+        worst = r.get("worst") or {}
+        pct = float(worst.get("drop_pct") or 0)
+        rail = {"net": r.get("net"), "drop_pct": round(pct, 2), "ok": pct <= max_drop_pct}
+        if worst:
+            rail["worst"] = worst.get("pad")
+        if rail["ok"]:
+            out["rails"].append(rail)
+            continue
+        net = self._net(str(r.get("net")))
+        g = g or self.geometry()
+        box = g.get("outline")
+        segs = []
+        for it in self._call("get_items", net=net, kinds=["segment"]).get("items", []):
+            sx = it.get("sexpr", "")
+            a = re.search(r"\\(start ([\\d.\\-]+) ([\\d.\\-]+)\\)\\s*\\(end ([\\d.\\-]+) ([\\d.\\-]+)\\)", sx)
+            wm = re.search(r"\\(width ([\\d.]+)\\)", sx); lm = re.search(r'\\(layer "([^"]+)"\\)', sx)
+            if a and wm and lm:
+                segs.append((it["id"], tuple(map(float, a.groups())), float(wm.group(1)), lm.group(1), sx))
+        if box and len(box) == 4:
+            x0, y0, x1, y1 = box
+            def near_edge(c):
+                return all(min(abs(px - x0), abs(px - x1)) <= edge_mm for px in (c[0], c[2])) or all(min(abs(py - y0), abs(py - y1)) <= edge_mm for py in (c[1], c[3]))
+            along = sum(math.hypot(c[2] - c[0], c[3] - c[1]) for _, c, _, _, _ in segs if near_edge(c))
+            if along > 5:
+                rail["edge_mm"] = round(along, 1)
+        if heal:
+            widened = 0
+            for sid, c, w, layer, sx in sorted(segs, key=lambda t: t[2]):
+                for nw in widths:
+                    if nw <= w + 1e-6:
+                        break
+                    try:
+                        ok = bool(self.fits(net, track=[(c[0], c[1]), (c[2], c[3])], layer=layer, width=nw).get("fits"))
+                    except HarnessError:
+                        ok = False
+                    if ok:
+                        self._edit({"op": "remove", "id": sid})
+                        self.add_item(re.sub(r'\\s*\\(uuid "[^"]*"\\)', "", re.sub(r"\\(width [\\d.]+\\)", f"(width {nw:g})", sx, count=1)))
+                        self.flush()
+                        widened += 1
+                        break
+            if widened:
+                rail["widened"] = widened
+                with contextlib.suppress(HarnessError):
+                    self.fill()
+                with contextlib.suppress(HarnessError):
+                    again = self._call("simulate_power", net=r.get("net"), plot=False)
+                    rail["after_pct"] = round(float((again.get("worst") or {}).get("drop_pct") or 0), 2)
+                    rail["ok"] = rail["after_pct"] <= max_drop_pct
+        if not rail["ok"]:
+            out["ok"] = False
+            why = []
+            if rail.get("edge_mm"):
+                why.append(f"{rail['edge_mm']} mm of its track runs along the board edge")
+            why.append("feed it from a plane or a pour under its loads (board.zone with a box, or an inner-layer plane), with a via array at the source")
+            rail["fix"] = "; ".join(why)
+        out["rails"].append(rail)
+    bad = [x for x in out["rails"] if not x["ok"]]
+    self.project.note("board: DC drop " + (", ".join(f"{x['net']} {x.get('after_pct', x['drop_pct'])} %" for x in bad) + f" over {max_drop_pct:g} %" if bad
+                                           else f"of {len(out['rails'])} rails within {max_drop_pct:g} %"))
+    return out
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
@@ -7529,6 +7655,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.ddr_timing = _ddr_timing
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
+    Board.power_check = _power_check
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
     Board.review = _board_review
@@ -8134,8 +8261,13 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
-            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=True, em: bool = True, repair: bool | float = True, swap_gpio: bool = True) -> dict:
+            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=True, em: bool = True, repair: bool | float = True, swap_gpio: bool = True,
+            dc_drop: float | bool = 3.0) -> dict:
     """Lay the whole board out in one call and say how it came out.
+
+    dc_drop=3.0 (the default): once routed, every supply rail's DC drop is solved (board.power_check); narrow feed
+    tracks are widened where the rules allow, and a rail still over that many percent is refused ("power.drop", with
+    what feeds it badly: a track round the board edge, a shredded plane).  False skips it.
 
     em=True (the default): once the board is routed and poured, a board with an antenna or an RF feed is sent to
     openEMS (board.em(wait=0)); the answer carries "em": {"job"}, and board.em(job=...) reads the verdict when the
@@ -8633,6 +8765,11 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             gone = gated("unused escapes", lambda: _drop_unused_escapes(self))
             if gone:
                 out["routed"]["unused_escapes_removed"] = gone
+    power = None
+    if route and dc_drop:      # every rail's DC drop: a rail fed round the board edge or through a shredded plane is caught here
+        power = step("dc drop", lambda: self.power_check(max_drop_pct=3.0 if dc_drop is True else float(dc_drop)))
+        if power and power.get("rails"):
+            out["dc_drop"] = {x["net"]: x.get("after_pct", x["drop_pct"]) for x in power["rails"]}
     info = self.info()
     out["size_mm"], out["layers"], out["vias"] = info.get("size_mm"), len(info.get("copper_layers") or []), info.get("vias")
     chk = step("drc", lambda: self.check(limit=4))
@@ -8692,6 +8829,9 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             if f.startswith("error ") and not f.startswith("error drc"):
                 rule, _, text = f[6:].partition(": ")
                 refuse(rule, text)
+        for x in (power or {}).get("rails") or []:
+            if not x["ok"]:
+                refuse("power.drop", f"{x['net']} drops {x.get('after_pct', x['drop_pct'])} % at {x.get('worst') or 'its worst load'} (limit {3.0 if dc_drop is True else float(dc_drop):g} %): {x.get('fix', '')}")
     elif "skipped" in out and out["skipped"].get("place"):
         refuse("placement", out["skipped"]["place"])
     if place and not reroute and fit is not False:      # a board laid out with big empty areas is not finished
@@ -11664,7 +11804,9 @@ def _held_supply(srt: list, i: int) -> bool:
 
 def _drop_unused_escapes(self) -> int:
     """Take up each via the rules check finds connected on one layer only (an escape no route went on from), with the
-    stub that leads to it, back to the pad or the next junction.  Returns how many items came up."""
+    stub that leads to it, back to the pad or the next junction.  Where the via sat on the corner of a route that went
+    on along the same layer, that corner is laid again without the hairpin (board._smooth_corner, checked with
+    board.fits).  Returns how many items came up or were relaid.""" 
     gone = 0
     for v in self._call("run_checks").get("violations", []):
         if v.get("code") != "via_dangling" or v.get("x") is None:
@@ -11680,6 +11822,13 @@ def _drop_unused_escapes(self) -> int:
         for _ in range(3):      # the stub back from the via, while nothing else of the net meets it there
             near = [it for it in self.whats_at(end, radius=0.03) if it["kind"] in ("segment", "arc") and it.get("net") == net
                     and any(e and math.hypot(e[0] - end[0], e[1] - end[1]) < 0.01 for e in (it.get("start"), it.get("end")))]
+            if len(near) == 2:
+                # the via sat on the corner of a route that went on along the same layer: without it the escape stub
+                # and the route make a hairpin (track_right_angle), so the corner is laid again as fix_corners lays it
+                self.flush()
+                if self._smooth_corner(end, net, sharper_than=91):
+                    gone += 1
+                break
             if len(near) != 1:
                 break
             seg = near[0]
@@ -11877,6 +12026,7 @@ def install(Board) -> None:
     Board.score_layout = staticmethod(_layout_score)
     Board.brief = _brief
     Board.fanout = _fanout
+    Board.drop_unused_escapes = _drop_unused_escapes
     Board.escape_chips = _escape_chips
     Board.channels = _channels
     Board.escape = _escape
@@ -12612,7 +12762,7 @@ def install(Board) -> None:
     Board._serving = _serving
     Board._radio = _radio
     Board.settle = _settle
-`;var v=`"""Packing a board tight: how full it is, pulling the outline in round the parts, closing the gaps between clusters,
+`;var k=`"""Packing a board tight: how full it is, pulling the outline in round the parts, closing the gaps between clusters,
 and the decoupling capacitors of a ball grid on the back, under its balls.
 
 The owner's boards (measured from their own designs, /mnt/project-files/layout-style/notaroomba-board-habits.md):
@@ -13195,7 +13345,7 @@ def install(Board) -> None:
     Board.shrink = _shrink
     Board.pack = _pack
     Board.under_caps = _under_caps
-`;var k=`"""A connector's twin pins.
+`;var v=`"""A connector's twin pins.
 
 A USB-C receptacle carries each data line on two pads, interleaved in one row (D- D+ D- D+), so the plug works both
 ways up.  Left to the router, the second twin of a line is reached by whatever way is still free, which is a loop round
@@ -14962,7 +15112,7 @@ def library(symbols: list) -> str:
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
 `;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),j=new Int32Array(new SharedArrayBuffer(4)),i="";function S(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
 `);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=Y.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",v],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh

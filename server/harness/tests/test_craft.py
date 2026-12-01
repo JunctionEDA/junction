@@ -342,6 +342,35 @@ class FanOut(Boards):
         self.assertEqual(b.info().get("vias") or 0, 0)
         self.assertEqual([it for it in b._all_items(["segment"])], [])
 
+    def test_an_escape_via_on_a_route_corner_leaves_no_hairpin(self):
+        # the dog-bone runs from R1's pad to a via, and the route went on from that via on the same layer, back at
+        # 45 degrees: with the via gone, the two pieces make a hairpin, which is laid again as one run
+        b = self.open(edge(BOX), part("R1", (10, 15), [("1", 0, 0, 0.6, 0.6, "S")]), part("R2", (30, 15), [("1", 0, 0, 0.6, 0.6, "S")]),
+                      track("S", [(10, 15), (11, 14)], width=0.2), via("S", (11, 14)), track("S", [(11, 14), (12, 15), (30, 15)], width=0.2))
+        craft._drop_unused_escapes(b)
+        self.assertEqual(b.info().get("vias") or 0, 0)
+        self.assertEqual(b.unrouted(), {})
+        rows = [v["code"] for v in b._call("run_checks").get("violations", [])]
+        self.assertNotIn("track_right_angle", rows)
+        self.assertNotIn("track_dangling", rows)
+
+    def test_fix_corners_leaves_a_corner_at_a_via_and_refuses_a_path_it_cannot_check(self):
+        # a square corner on a via is the via's: taking it out would cut the net off the via
+        b = self.open(edge(BOX), part("R1", (10, 15), [("1", 0, 0, 0.6, 0.6, "S")]), part("R2", (20, 5), [("1", 0, 0, 0.6, 0.6, "S")]),
+                      track("S", [(10, 15), (20, 15)], width=0.2), via("S", (20, 15)), track("S", [(20, 15), (20, 5)], width=0.2))
+        self.assertFalse(b._smooth_corner((20, 15), "S"))
+        # without board.fits (a host that does not answer it) nothing is laid unchecked
+        b = self.open(edge(BOX), part("R1", (10, 15), [("1", 0, 0, 0.6, 0.6, "S")]), part("R2", (20, 5), [("1", 0, 0, 0.6, 0.6, "S")]),
+                      track("S", [(10, 15), (20, 15), (20, 5)], width=0.2))
+        real = b.fits
+        b.fits = lambda *a, **k: (_ for _ in ()).throw(kh.HarnessError("Unknown harness call fits."))
+        try:
+            self.assertFalse(b._smooth_corner((20, 15), "S"))
+        finally:
+            b.fits = real
+        self.assertTrue(b._smooth_corner((20, 15), "S"))
+        self.assertEqual(b.unrouted(), {})
+
 
 class WrittenPaths(Boards):
     """board.cross(): connections laid along the AI's written paths (strict: inside the corridor or not at all), the

@@ -449,7 +449,7 @@ const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]
  * The edits that run one of KiCad's own tools on the engine (PNS_HEADLESS_SESSION, pcbnew/router):
  *   route_selected {refs?: [...], ids?: [...]}            Route > Autoroute Selected: every unrouted end of the parts /
  *                                                          tracks, Attempt Finish on each; what it cannot finish is listed
- *   tune {at: [x, y], to: [x, y], mode?, target?, min?, max?, spacing?, amplitude?, corner?: round|chamfer, single_sided?}
+ *   tune {at: [x, y], to: [x, y], mode?, target?, tolerance?, min?, max?, spacing?, amplitude?, corner?: round|chamfer, single_sided?}
  *                                                          the length tuner: a pattern on the track at `at`, stretched to `to`;
  *                                                          a stretch that is tuned already has its old pattern replaced
  *                                                          (replace: false refuses instead, as the desktop's tool does)
@@ -480,7 +480,10 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     const t = tgt(e.target), lo = tgt(e.min), hi = tgt(e.max);
     if (t !== null || lo !== null || hi !== null) {
       const opt = t !== null ? t : Math.round(((lo || 0) + (hi || lo || 0)) / 2);
-      const range = { min: lo !== null ? lo : opt, opt, max: hi !== null ? hi : opt };
+      // a bare target gets KiCad's own window round it (MEANDER_SETTINGS::DEFAULT_LENGTH_TOLERANCE, 0.1 mm), or
+      // `tolerance` mm: with min = max = target a pattern a few nm off read "too short" / "too long" although it was tuned
+      const tol = typeof e.tolerance === "number" && e.tolerance >= 0 ? nm(e.tolerance) : nm(0.1);
+      const range = { min: lo !== null ? lo : opt - tol, opt, max: hi !== null ? hi : opt + tol };
       if (mode === "skew") meander.targetSkew = range; else meander.targetLength = range;
       meander.overrideCustomRules = true;
     }
@@ -882,7 +885,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const failed = (res.failed || []).map((f: any) => ({ net: f.net, from: f.a.map(r4), to: f.b.map(r4) }));
           if (view) { details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : undefined } }); lines.push({ kind: "add", text: "Looked at the routing round " + (view.ref || "the box") + " (nothing laid)", ids: [] }); break; }
           if (!res.total) throw new ToolError(`nothing to route: every connection ${nets ? "of " + nets.join(", ") : "on the board"} is already made`);
-          if (!res.items.length) throw new ToolError(`the autorouter could not make any of the ${res.total} missing connection${res.total === 1 ? "" : "s"} within the design rules: ${JSON.stringify(failed.slice(0, 12))}`);
+          if (!res.items.length) {
+            // a differential pair that could not be laid says why (the reason is otherwise lost with the refused edit)
+            const pairWhy = (res.pairs || []).filter((x: any) => !x.coupled && x.reason).map((x: any) => `${x.p}/${x.n}: ${x.reason}`);
+            throw new ToolError(`the autorouter could not make any of the ${res.total} missing connection${res.total === 1 ? "" : "s"} within the design rules: ${JSON.stringify(failed.slice(0, 12))}${pairWhy.length ? `; pairs not laid: ${pairWhy.slice(0, 6).join("; ")}` : ""}`);
+          }
           const ids: string[] = [];
           const have = segKeys(doc);      // a track the router lays over copper already there (a re-route of a half-routed net) is not laid twice
           for (const it of res.items) { const key = segKey(it.node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, it.node); if (!c.netName && it.netName) c.netName = it.netName; changes.push(c); ids.push(c.id); }   // not P.addedChange: that one inserts into the live board

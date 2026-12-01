@@ -12,6 +12,7 @@ The methods are attached to Schematic, Board and Project when the package is imp
 from __future__ import annotations
 
 import datetime as _dt
+import time as _time
 import math
 import re
 import uuid as _uuid
@@ -923,7 +924,8 @@ def _fence(self, path, spacing: float = 1.0, net: str = "GND", offset: float = 0
     return out
 
 
-def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None) -> dict:
+def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None,
+                 time_s: float | None = 240) -> dict:
     """Give the ground pads that reach the plane only through the pour on their own layer (review rule
     ground.pour_only) a via beside them, joined by one short straight track; pads that share an unbroken piece of
     pour share the via (one within 4 mm in the same piece is enough), so the board gets the vias it needs, not one a pad.  A pad on a pour hangs on that piece
@@ -932,6 +934,9 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     do not run), at 0.8 to 2.1 mm; any the rules check finds at fault is taken out again and the next spot tried.
     route() calls it before laying signal tracks for the pads of small parts (max_pads=4), so the signals route round
     those vias instead of filling the room; finish() calls it again after routing for every pad.
+    Each spot is checked with board.fits() (via and track) before it is laid, so a round's rules check rarely takes one
+    out again.  time_s bounds the whole call (default 240 s, None for no limit): no new round starts after it, and the
+    pads not reached are under "left" with "timed_out": True.
     Returns {"vias": n, "pads": [...], "left": [...]}."""
     name = self._net(net)
     done: list = []
@@ -940,7 +945,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     steps0 = [(dx, dy) for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
     dists = (0.8, 1.05, 1.35, 1.7, 2.1)
     order: dict = {}         # pad -> its directions, outward first
+    t0 = _time.monotonic()
+    timed_out = False
+
+    def fits_here(at, pad, layer) -> bool:
+        # the via and its track against the copper already there; a host without the check falls back to the round's DRC
+        try:
+            if not self.fits(name, via=at, size=size, drill=drill).get("fits"):
+                return False
+            return bool(self.fits(name, track=[(pad["x"], pad["y"]), at], layer=layer, width=width).get("fits"))
+        except HarnessError:
+            return True
+
     for _ in range(rounds):
+        if time_s is not None and _time.monotonic() - t0 > time_s:
+            timed_out = True
+            break
         try:
             self.fill()
         except HarnessError:
@@ -966,21 +986,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
                 order[spec] = sorted(steps0, key=lambda d: -((d[0] * ox + d[1] * oy) / math.hypot(*d)))
             steps = order[spec]
             k = state.get(spec, 0)
+            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
+            lay = "B.Cu" if side == "back" else "F.Cu"
             while k < len(steps) * len(dists):
                 dx, dy = steps[k % len(steps)]
                 dist = dists[k // len(steps)]
                 n = math.hypot(dx, dy)
                 at = (_r(q["x"] + dx / n * dist), _r(q["y"] + dy / n * dist))
                 k += 1
-                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2):
+                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2) and fits_here(at, q, lay):
                     break
             else:
                 state[spec] = k
                 continue
             state[spec] = k
-            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
             self.via(name, at, size=size, drill=drill)
-            self.track(name, [(q["x"], q["y"]), at], layer="B.Cu" if side == "back" else "F.Cu", width=width)
+            self.track(name, [(q["x"], q["y"]), at], layer=lay, width=width)
             res = self.flush() or {}
             tried[spec] = (at, (q["x"], q["y"]), list(res.get("added") or []))
         if not tried:
@@ -998,7 +1019,10 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
         self.flush()
         done += [s for s in tried if s not in bad]
     out = {"vias": len(done), "pads": done, "left": [p for p in left if p not in done]}
-    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else ""))
+    if timed_out:
+        out["timed_out"] = True
+    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else "")
+                      + (f" (stopped after {time_s:g} s)" if timed_out else ""))
     return out
 
 

@@ -1134,13 +1134,29 @@ export class Router {
   private layPair(pr: Pair): string {
     const why = this.layPairOnce(pr); if (!why || this.opts.pairEscape === false || /too close together/.test(why)) return why;
     const G = this.G, { cp, cn } = pr; const w = Math.min(cp.cls.width, cn.cls.width), clr = Math.max(cp.cls.clr, cn.cls.clr); const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const ends = [cp.a, cp.b, cn.a, cn.b]; const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && ends.every((a) => a.layers.includes(l))); if (!layers.length) return why;
     const key = `pair/${w}/${gap}/${clr}` + (cp.cls.open === false ? "/q" : ""); const wide = G.classes.get(key); if (!wide) return why;
+    // Each end may leave from its pad or from the net's own copper beside it: a ball inside a BGA has only the top
+    // layer, which the neighbours' dog-bones fill, while its fan-out via (same island, a ball pitch away) reaches the
+    // inner layers where there is room (the Artix-7 board's strobe pairs).  Per layer, each end takes its pad when the
+    // pad is on that layer, else the nearest via of its island that is.
+    const near = (net: NetInfo, a: Anchor): Anchor[] => [a, ...(net.anchors || []).filter((x) => x !== a && x.grp !== undefined && x.grp === a.grp && x.layers.length > a.layers.length
+      && Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) <= 3).sort((x, y) => Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) - Math.hypot(y.p[0] - a.p[0], y.p[1] - a.p[1]))];
+    const nA = pr.swap ? "b" : "a", nB = pr.swap ? "a" : "b";
+    const ends: [Conn, "a" | "b", Anchor[]][] = [[cp, "a", near(pr.p, cp.a)], [cp, "b", near(pr.p, cp.b)], [cn, nA, near(pr.n, cn[nA])], [cn, nB, near(pr.n, cn[nB])]];
+    const keep = ends.map(([c, e]) => c[e]);
+    const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && ends.every(([, , alt]) => alt.some((x) => x.layers.includes(l))));
+    if (!layers.length) return why;
+    // the pads' own layers first (no via in the way), then the layers only the vias reach
+    layers.sort((x, y) => Number(!ends.every(([, , alt]) => alt[0].layers.includes(x))) - Number(!ends.every(([, , alt]) => alt[0].layers.includes(y))));
     for (const l of layers) {
-      this.lift(pr.n, 1, wide); this.lift(pr.p, 1, wide); let a: EscEnd | null = null, b: EscEnd | null = null;
-      try { a = this.escapeEnd(pr, "a", l, wide, w, d, clr); if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr); } finally { this.lift(pr.p, -1, wide); this.lift(pr.n, -1, wide); }
-      if (!a || !b) continue;
-      pr.esc = { l, a, b }; const w2 = this.layPairOnce(pr); if (!w2) return ""; pr.esc = undefined; pr.laid = undefined;
+      ends.forEach(([c, e, alt]) => { c[e] = alt.find((x) => x.layers.includes(l)) as Anchor; });
+      try {
+        this.lift(pr.n, 1, wide); this.lift(pr.p, 1, wide); let a: EscEnd | null = null, b: EscEnd | null = null;
+        try { a = this.escapeEnd(pr, "a", l, wide, w, d, clr); if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr); } finally { this.lift(pr.p, -1, wide); this.lift(pr.n, -1, wide); }
+        if ((this.opts as any).debugPairs) console.log("escape", G.layers[l], !!a, !!b, ends.map(([c, e]) => JSON.stringify(c[e].p)).join(" "));
+        if (!a || !b) continue;
+        pr.esc = { l, a, b }; const w2 = this.layPairOnce(pr); if (!w2) return ""; pr.esc = undefined; pr.laid = undefined;
+      } finally { ends.forEach(([c, e], i) => { c[e] = keep[i]; }); }
     }
     return why;
   }

@@ -27,5 +27,7 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 - **DC drop:** set the load currents on a rail and its source. Junction solves the voltage across every pour and track and shows the drop as a colour map, with the worst voltage at each load and where the current density is too high.
 - **AC:** the impedance of the power distribution network over frequency, from your decoupling capacitors, planes and vias, against a target impedance.
 
+- **Every rail after routing:** when the AI lays out and routes a board, it solves the DC drop of every supply rail before calling the board done. A rail over 3 % gets its thin feed tracks widened where the rules allow; a rail still over the limit is reported with what feeds it badly (a track that runs round the board edge, a plane cut up by signal tracks) and the fix, a plane or pour under its loads. From Python: `board.power_check()`.
+
 > [!tip]
 > The DC drop and the [thermal map](/docs/analysis/thermal-map) are solved together: hot copper has more resistance.

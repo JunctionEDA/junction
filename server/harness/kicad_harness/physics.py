@@ -655,6 +655,91 @@ def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambien
     return res
 
 
+def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
+    """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
+    `max_drop_pct` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
+    rules allow: `widths` mm, each checked with board.fits before it is laid again), and its tracks that run along the
+    board edge (within `edge_mm`, the long way round a board, the FPGA board's +1V0 fed by a track round the whole edge).
+    heal=True widens what fits and solves again.  design() runs it after routing and refuses a board whose rail is
+    still over the limit (accept=["power.drop"] waives it).
+    Returns {"ok", "rails": [{"net", "drop_pct", "ok", "worst", "widened", "edge_mm", "after_pct"}], "notes"}."""
+    try:
+        self.fill()
+    except HarnessError:
+        pass
+    try:
+        res = self._call("simulate_power", plot=False)
+    except HarnessError as e:
+        return {"ok": True, "rails": [], "notes": [f"no DC drop solve: {str(e).splitlines()[0][:200]}"]}
+    rows = res.get("nets") or ([res] if res.get("net") else [])
+    out: dict = {"ok": True, "rails": [], "notes": []}
+    if res.get("could_not_solve"):
+        out["notes"] += [f"{x['net']}: {x['why'][:160]}" for x in res["could_not_solve"]]
+    g = None
+    for r in rows:
+        worst = r.get("worst") or {}
+        pct = float(worst.get("drop_pct") or 0)
+        rail = {"net": r.get("net"), "drop_pct": round(pct, 2), "ok": pct <= max_drop_pct}
+        if worst:
+            rail["worst"] = worst.get("pad")
+        if rail["ok"]:
+            out["rails"].append(rail)
+            continue
+        net = self._net(str(r.get("net")))
+        g = g or self.geometry()
+        box = g.get("outline")
+        segs = []
+        for it in self._call("get_items", net=net, kinds=["segment"]).get("items", []):
+            sx = it.get("sexpr", "")
+            a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
+            wm = re.search(r"\(width ([\d.]+)\)", sx); lm = re.search(r'\(layer "([^"]+)"\)', sx)
+            if a and wm and lm:
+                segs.append((it["id"], tuple(map(float, a.groups())), float(wm.group(1)), lm.group(1), sx))
+        if box and len(box) == 4:
+            x0, y0, x1, y1 = box
+            def near_edge(c):
+                return all(min(abs(px - x0), abs(px - x1)) <= edge_mm for px in (c[0], c[2])) or all(min(abs(py - y0), abs(py - y1)) <= edge_mm for py in (c[1], c[3]))
+            along = sum(math.hypot(c[2] - c[0], c[3] - c[1]) for _, c, _, _, _ in segs if near_edge(c))
+            if along > 5:
+                rail["edge_mm"] = round(along, 1)
+        if heal:
+            widened = 0
+            for sid, c, w, layer, sx in sorted(segs, key=lambda t: t[2]):
+                for nw in widths:
+                    if nw <= w + 1e-6:
+                        break
+                    try:
+                        ok = bool(self.fits(net, track=[(c[0], c[1]), (c[2], c[3])], layer=layer, width=nw).get("fits"))
+                    except HarnessError:
+                        ok = False
+                    if ok:
+                        self._edit({"op": "remove", "id": sid})
+                        self.add_item(re.sub(r'\s*\(uuid "[^"]*"\)', "", re.sub(r"\(width [\d.]+\)", f"(width {nw:g})", sx, count=1)))
+                        self.flush()
+                        widened += 1
+                        break
+            if widened:
+                rail["widened"] = widened
+                with contextlib.suppress(HarnessError):
+                    self.fill()
+                with contextlib.suppress(HarnessError):
+                    again = self._call("simulate_power", net=r.get("net"), plot=False)
+                    rail["after_pct"] = round(float((again.get("worst") or {}).get("drop_pct") or 0), 2)
+                    rail["ok"] = rail["after_pct"] <= max_drop_pct
+        if not rail["ok"]:
+            out["ok"] = False
+            why = []
+            if rail.get("edge_mm"):
+                why.append(f"{rail['edge_mm']} mm of its track runs along the board edge")
+            why.append("feed it from a plane or a pour under its loads (board.zone with a box, or an inner-layer plane), with a via array at the source")
+            rail["fix"] = "; ".join(why)
+        out["rails"].append(rail)
+    bad = [x for x in out["rails"] if not x["ok"]]
+    self.project.note("board: DC drop " + (", ".join(f"{x['net']} {x.get('after_pct', x['drop_pct'])} %" for x in bad) + f" over {max_drop_pct:g} %" if bad
+                                           else f"of {len(out['rails'])} rails within {max_drop_pct:g} %"))
+    return out
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.em = _em
     Board.si_check = _si_check
@@ -663,6 +748,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.ddr_timing = _ddr_timing
     Board.backdrill = _backdrill
     Board.ir_drop = _ir_drop
+    Board.power_check = _power_check
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
     Board.review = _board_review

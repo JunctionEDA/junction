@@ -48,6 +48,29 @@ class PowerIntegrity(Boards):
         self.assertIn("loads", rv)
 
 
+    def test_power_check_widens_a_thin_feed_and_names_a_feed_round_the_edge(self):
+        # 25 mm of 0.15 mm track: 2.5 % at 1 A; widened where the rules allow, the drop falls under the limit
+        board = self.open(edge((100, 100, 140, 120)),
+                          part("U1", (110, 110), [("1", 0, 0, 0.3, 0.3, "+3V3", "VOUT"), ("2", 0, 2, 0.3, 0.3, "GND", "GND")], value="AP2112K-3.3"),
+                          part("U2", (135, 110), [("1", 0, 0, 0.3, 0.3, "+3V3", "VDD"), ("2", 0, 2, 0.3, 0.3, "GND", "GND")], value="MCU"),
+                          track("+3V3", [(110, 110), (135, 110)], width=0.15))
+        rv = board.power_check(max_drop_pct=1.0)
+        rail = rv["rails"][0]
+        self.assertGreater(rail["drop_pct"], 1.0)
+        self.assertGreaterEqual(rail["widened"], 1)
+        self.assertLess(rail["after_pct"], 1.0)
+        self.assertTrue(rv["ok"])
+        # the same rail fed the long way, along the board edge, and not healed: refused with the edge run named
+        board = self.open(edge((100, 100, 140, 120)),
+                          part("U1", (110, 110), [("1", 0, 0, 0.3, 0.3, "+3V3", "VOUT"), ("2", 0, 2, 0.3, 0.3, "GND", "GND")], value="AP2112K-3.3"),
+                          part("U2", (135, 110), [("1", 0, 0, 0.3, 0.3, "+3V3", "VDD"), ("2", 0, 2, 0.3, 0.3, "GND", "GND")], value="MCU"),
+                          track("+3V3", [(110, 110), (110, 100.6), (135, 100.6), (135, 110)], width=0.15))
+        rv = board.power_check(max_drop_pct=1.0, heal=False)
+        self.assertFalse(rv["ok"])
+        self.assertGreater(rv["rails"][0]["edge_mm"], 20)
+        self.assertIn("board edge", rv["rails"][0]["fix"])
+
+
 class Thermal(Boards):
     def test_a_regulator_and_its_rail_heat_the_board(self):
         board = PowerIntegrity.regulator_board(self, width=0.2)

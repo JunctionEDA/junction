@@ -3,6 +3,9 @@
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [
+      { "title": "Every power rail is checked after routing", "summary": "When the AI lays out a board it now solves the DC voltage drop of every supply rail before calling it done. Thin feed tracks are widened where the rules allow, and a rail still over 3 % is reported with what feeds it badly, such as a track round the board edge.", "doc": "analysis/signal-power-integrity" },
+      { "title": "Differential pairs out of a full BGA", "summary": "A pair whose balls sit deep inside a fanned-out BGA now leaves from its own fan-out vias on an inner layer, where the top layer between the balls is taken.", "doc": "design/autorouter" },
+      { "title": "Length tuner hits its target", "summary": "A target length is met within KiCad's 0.1 mm window, so a tuned track no longer reads too short or too long by a few nanometres.", "doc": "design/autorouter" },
       { "title": "Crash reports, and errors that no longer close the editor", "summary": "An error inside the desktop editor is now recorded and the editor keeps running so you can save, instead of quitting. Crashes and errors save a short report (the error, the last actions, the version; never your designs) that is sent to junctioneda.com on the next start so it can be fixed. Turn sending off in Preferences > Packages and Updates.", "doc": "reference/crash-reports" },
       { "title": "BGA fanout plans the layers", "summary": "Fanout BGA says which layer each ring of balls leaves on, skips layers blocked by planes or parts under the package, and moves a via to another corner when the usual one is taken.", "doc": "design/bga-fanout" },
       { "title": "Routes join their own net", "summary": "The autorouter cuts a new track back to where it first meets copper its net already has, so it no longer runs on beside that copper or back across it to reach the pad.", "doc": "design/autorouter" },

@@ -29,7 +29,7 @@ What it does beyond plain routing:
 - **Fewer vias:** vias cost more than track, and a last pass re-lays routes without vias where it can.
 - **Supplies wider:** power nets get wider tracks where the clearances allow.
 - **Differential pairs** (found by name, `USB_D+`/`USB_D-`, `_P`/`_N`) are routed as coupled pairs.
-- **Pairs out of a BGA:** between two balls there is room for one track, not two. Each line of the pair leaves its ball as a single track, the two meet at the nearest open place and run coupled from there. The single part is kept short (10 mm at most at each end) and the report gives its length.
+- **Pairs out of a BGA:** between two balls there is room for one track, not two. Each line of the pair leaves its ball as a single track, the two meet at the nearest open place and run coupled from there. The single part is kept short (10 mm at most at each end) and the report gives its length. On a full grid, where every ball's dog-bone takes the top layer between the balls, the pair leaves from its own fan-out vias on an inner layer instead.
 - **Impedance:** the width and gap come from your board's real stackup: 90 Ω for USB, 100 Ω for HDMI, Ethernet and LVDS, 50 Ω for RF.
 - **Length matching** of buses and pairs, with meanders. A meander is never laid over another track of its own net, and a net that already has one is not given a second on the same stretch.
 - **Keeps signal kinds apart:** analog and RF tracks are kept further from switching and fast digital ones.

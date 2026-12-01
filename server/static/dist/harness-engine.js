@@ -223095,7 +223095,8 @@ async function planKicadEngine(doc2, e) {
     const t = tgt(e.target), lo = tgt(e.min), hi = tgt(e.max);
     if (t !== null || lo !== null || hi !== null) {
       const opt = t !== null ? t : Math.round(((lo || 0) + (hi || lo || 0)) / 2);
-      const range = { min: lo !== null ? lo : opt, opt, max: hi !== null ? hi : opt };
+      const tol = typeof e.tolerance === "number" && e.tolerance >= 0 ? nm4(e.tolerance) : nm4(0.1);
+      const range = { min: lo !== null ? lo : opt - tol, opt, max: hi !== null ? hi : opt + tol };
       if (mode === "skew") meander.targetSkew = range;
       else meander.targetLength = range;
       meander.overrideCustomRules = true;
@@ -223785,7 +223786,10 @@ function build3(input) {
             break;
           }
           if (!res.total) throw new ToolError(`nothing to route: every connection ${nets2 ? "of " + nets2.join(", ") : "on the board"} is already made`);
-          if (!res.items.length) throw new ToolError(`the autorouter could not make any of the ${res.total} missing connection${res.total === 1 ? "" : "s"} within the design rules: ${JSON.stringify(failed2.slice(0, 12))}`);
+          if (!res.items.length) {
+            const pairWhy = (res.pairs || []).filter((x) => !x.coupled && x.reason).map((x) => `${x.p}/${x.n}: ${x.reason}`);
+            throw new ToolError(`the autorouter could not make any of the ${res.total} missing connection${res.total === 1 ? "" : "s"} within the design rules: ${JSON.stringify(failed2.slice(0, 12))}${pairWhy.length ? `; pairs not laid: ${pairWhy.slice(0, 6).join("; ")}` : ""}`);
+          }
           const ids = [];
           const have = segKeys(doc2);
           for (const it of res.items) {
@@ -254559,29 +254563,43 @@ var Router = class _Router {
     const G5 = this.G, { cp: cp2, cn } = pr;
     const w = Math.min(cp2.cls.width, cn.cls.width), clr = Math.max(cp2.cls.clr, cn.cls.clr);
     const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const ends = [cp2.a, cp2.b, cn.a, cn.b];
-    const layers = G5.layers.map((_, l) => l).filter((l) => G5.routable[l] && ends.every((a) => a.layers.includes(l)));
-    if (!layers.length) return why2;
     const key4 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
     const wide = G5.classes.get(key4);
     if (!wide) return why2;
+    const near2 = (net, a) => [a, ...(net.anchors || []).filter((x) => x !== a && x.grp !== void 0 && x.grp === a.grp && x.layers.length > a.layers.length && Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) <= 3).sort((x, y) => Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) - Math.hypot(y.p[0] - a.p[0], y.p[1] - a.p[1]))];
+    const nA = pr.swap ? "b" : "a", nB = pr.swap ? "a" : "b";
+    const ends = [[cp2, "a", near2(pr.p, cp2.a)], [cp2, "b", near2(pr.p, cp2.b)], [cn, nA, near2(pr.n, cn[nA])], [cn, nB, near2(pr.n, cn[nB])]];
+    const keep = ends.map(([c, e]) => c[e]);
+    const layers = G5.layers.map((_, l) => l).filter((l) => G5.routable[l] && ends.every(([, , alt]) => alt.some((x) => x.layers.includes(l))));
+    if (!layers.length) return why2;
+    layers.sort((x, y) => Number(!ends.every(([, , alt]) => alt[0].layers.includes(x))) - Number(!ends.every(([, , alt]) => alt[0].layers.includes(y))));
     for (const l of layers) {
-      this.lift(pr.n, 1, wide);
-      this.lift(pr.p, 1, wide);
-      let a = null, b = null;
+      ends.forEach(([c, e, alt]) => {
+        c[e] = alt.find((x) => x.layers.includes(l));
+      });
       try {
-        a = this.escapeEnd(pr, "a", l, wide, w, d, clr);
-        if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr);
+        this.lift(pr.n, 1, wide);
+        this.lift(pr.p, 1, wide);
+        let a = null, b = null;
+        try {
+          a = this.escapeEnd(pr, "a", l, wide, w, d, clr);
+          if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr);
+        } finally {
+          this.lift(pr.p, -1, wide);
+          this.lift(pr.n, -1, wide);
+        }
+        if (this.opts.debugPairs) console.log("escape", G5.layers[l], !!a, !!b, ends.map(([c, e]) => JSON.stringify(c[e].p)).join(" "));
+        if (!a || !b) continue;
+        pr.esc = { l, a, b };
+        const w2 = this.layPairOnce(pr);
+        if (!w2) return "";
+        pr.esc = void 0;
+        pr.laid = void 0;
       } finally {
-        this.lift(pr.p, -1, wide);
-        this.lift(pr.n, -1, wide);
+        ends.forEach(([c, e], i) => {
+          c[e] = keep[i];
+        });
       }
-      if (!a || !b) continue;
-      pr.esc = { l, a, b };
-      const w2 = this.layPairOnce(pr);
-      if (!w2) return "";
-      pr.esc = void 0;
-      pr.laid = void 0;
     }
     return why2;
   }

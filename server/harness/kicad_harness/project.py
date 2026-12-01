@@ -3101,15 +3101,16 @@ class Board(_Doc):
 
     def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
              spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None,
-             replace: bool = True) -> dict:
+             replace: bool = True, tolerance: float | None = None) -> dict:
         """KiCad's length tuner: a tuning pattern on the track at `at` (x, y), along it to `to`, its meanders fitted to the
-        target length in mm (target, or the window min..max; for mode "skew" the skew).  mode: "single", "diff_pair" or
+        target length in mm (target, or the window min..max; for mode "skew" the skew).  A bare target is met within
+        `tolerance` mm (default 0.1, KiCad's own).  mode: "single", "diff_pair" or
         "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}.
         A stretch that already carries a tuning pattern is tuned afresh: the old pattern is taken out and the new one laid
         on the track it stood on ("replaced": True in the result), so a net never carries two patterns on one stretch.
         replace=False refuses instead, as KiCad's own tool does."""
         e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
-        for k, v in (("target", target), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
+        for k, v in (("target", target), ("tolerance", tolerance), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
             if v is not None:
                 e[k] = v
         if not replace:
@@ -3477,60 +3478,76 @@ class Board(_Doc):
         for v in rows:
             if v.get("code") != "track_right_angle":
                 continue
-            x, y = float(v["x"]), float(v["y"])
             m = re.search(r"net '((?:[^'\\]|\\.)*)'", v.get("message", ""))
-            got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": m.group(1)} if m else {}))
-            segs = []
-            for it in got.get("items", []):
-                s = it.get("sexpr", "")
-                a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", s)
-                if not a:
-                    continue
-                x0, y0, x1, y1 = map(float, a.groups())
-                if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
-                    self._edit({"op": "remove", "id": it["id"]})
-                    continue
-                if math.hypot(x0 - x, y0 - y) < 0.002:
-                    far = (x1, y1)
-                elif math.hypot(x1 - x, y1 - y) < 0.002:
-                    far = (x0, y0)
-                else:
-                    continue
-                nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', s)      # a name, or a net number in older files
-                segs.append((it["id"], far, float(re.search(r"\(width ([\d.]+)\)", s).group(1)), re.search(r'\(layer "([^"]+)"\)', s).group(1),
-                             (m.group(1) if m else None) or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\s*\(uuid "[^"]*"\)', "", s)))
-            if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
-                continue
-            (i1, f1, w1, layer, net, sx1), (i2, f2, w2, _, _, sx2) = segs
-            u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
-            back = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1) > 0.985   # the track doubles back on itself
-            self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
-            # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
-            cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
-            if back:
-                pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
-            elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
-                dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
-                knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
-                pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
-            else:
-                pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
-            if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
-                # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
-                # segments go back as they were and the corner is left for a person
-                self.flush()
-                ok = True
-                with contextlib.suppress(Exception):
-                    ok = bool(self.fits(net, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", True))
-                if not ok:
-                    self.add_item(sx1); self.add_item(sx2); self.flush()
-                    continue
-                self._edit({"op": "add_track", "net": net, "layer": layer, "points": pts, "width": min(w1, w2)})
-            done += 1
+            if self._smooth_corner((float(v["x"]), float(v["y"])), m.group(1) if m else None):
+                done += 1
         if done:
             self.flush()
             self.project.note(f"board: cut {done} square track corners into 45-degree bends")
         return done
+
+    def _smooth_corner(self, at, net: str | None = None, sharper_than: float | None = None) -> bool:
+        """The corner where exactly two tracks of one net meet on one layer at `at`, laid again as fix_corners lays it:
+        a track that doubles back loses its dead tip, an acute zigzag becomes one run with a 45-degree knee, a square
+        corner is chamfered.  The new path must pass board.fits(); when it does not, or the check cannot run, the two
+        tracks stay as they were.  sharper_than (degrees): leave a corner whose inside angle is that or wider alone
+        (the hairpins left where an unused fan-out via came up).  True when something changed."""
+        x, y = float(at[0]), float(at[1])
+        got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": net} if net else {}))
+        segs = []
+        for it in got.get("items", []):
+            s = it.get("sexpr", "")
+            a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", s)
+            if not a:
+                continue
+            x0, y0, x1, y1 = map(float, a.groups())
+            if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
+                self._edit({"op": "remove", "id": it["id"]})
+                continue
+            if math.hypot(x0 - x, y0 - y) < 0.002:
+                far = (x1, y1)
+            elif math.hypot(x1 - x, y1 - y) < 0.002:
+                far = (x0, y0)
+            else:
+                continue
+            nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', s)      # a name, or a net number in older files
+            segs.append((it["id"], far, float(re.search(r"\(width ([\d.]+)\)", s).group(1)), re.search(r'\(layer "([^"]+)"\)', s).group(1),
+                         net or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\s*\(uuid "[^"]*"\)', "", s)))
+        if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
+            return False
+        # a via or a pad at the corner holds it: the tracks meet there on purpose
+        if any(it["kind"] in ("via", "pad") and it.get("gap_mm", 1) <= 0.01 for it in self.whats_at((x, y), radius=0.01)):
+            return False
+        (i1, f1, w1, layer, net_, sx1), (i2, f2, w2, _, _, sx2) = segs
+        u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
+        cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
+        if sharper_than is not None and cosa < math.cos(math.radians(sharper_than)):
+            return False
+        back = cosa > 0.985      # the track doubles back on itself
+        # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
+        if back:
+            pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
+        elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
+            dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
+            knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
+            pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
+        else:
+            pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
+        pts = [q for i, q in enumerate(pts) if i == 0 or math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 1e-4]
+        self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
+        if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
+            # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
+            # segments go back as they were and the corner is left for a person
+            self.flush()
+            # a check that cannot be run counts as a refusal: laying the path unchecked shorted BGA balls (FPGA board)
+            ok = False
+            with contextlib.suppress(Exception):
+                ok = bool(self.fits(net_, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", False))
+            if not ok:
+                self.add_item(sx1); self.add_item(sx2); self.flush()
+                return False
+            self._edit({"op": "add_track", "net": net_, "layer": layer, "points": pts, "width": min(w1, w2)})
+        return True
 
     def zones(self) -> list:
         """The copper pours, planes and keep-out areas already on the board, one dict each: {"net", "layers", "name", "id" (board.remove(id) takes it off),

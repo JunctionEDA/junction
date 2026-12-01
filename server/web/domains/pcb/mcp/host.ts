@@ -783,6 +783,8 @@ const HARNESS_CALLS: Record<string, string> = {
   get_library_part: "get_library_part", read_datasheet: "read_datasheet", highlight: "highlight", trace_net: "trace_net", simulate_em: "simulate_em",
   check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", kicad_export: "kicad_export", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
   releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries", pin_planning: "pin_planning",
+  // board.fits(): fix_corners and the hand-via helpers lean on it; without it here they took every path as free (shorts at BGA balls)
+  fits: "fits",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -882,6 +884,8 @@ async function runPython(req: Request): Promise<Reply> {
     if (tool === "publish") return { drawn: dry ? 0 : await publish() };
     if (tool === "snapshot") return withDocument(req, "board", (sess, doc) => { const items: Record<string, string> = {}; for (const it of doc.items.values() as Iterable<any>) items[it.id] = W.KiCadCanvas.serialize(it.node); return { document: sess.entry.path, items }; });
 
+    if (tool === "folded_view") return withDocument(req, "board", (sess, doc) => Object.assign({ document: sess.entry.path }, design.foldedPicture(doc, args)));
+    if (tool === "render") return withDocument(req, args.document, (sess, doc) => ({ document: sess.entry.path, svg: renderPicture(doc, { ...(args.box ? { bbox: args.box, frame: false } : {}), ...(args.zones === false ? { zones: false } : {}), ...(Array.isArray(args.hide) ? { hidden: new Set(args.hide) } : {}), ...(args.copper_only ? { copperOnly: true, padNumbers: false } : {}) }) }));
     if (tool === "timing") return withDocument(req, "board", async (_sess, doc, ed) => ({ nets: W.PcbTools.timingVision.netTimings(doc, W.PcbTools.designSettings(ed.proSettings || null), ed.druText || null).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) }));
     const name = HARNESS_CALLS[tool]; if (!name) throw new ToolError(`Unknown harness call ${tool}.`);
     sub.tool = name; const r = await TOOLS[name](sub);

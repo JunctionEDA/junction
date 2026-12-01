@@ -709,6 +709,31 @@ test("a differential pair leaves a ball grid as two single tracks and runs coupl
   const short = R.route(K, P, make(), set, { timeMs: 60000, maxUncoupled: 1 }); assert.equal(short.pairs.find((p) => p.p === "DDR_CK_P").coupled, false);
 });
 
+// On a full grid every ball has a dog-bone, so the top layer between the balls is taken: a pair whose balls sit deep
+// inside (the Artix-7 board's strobe pair, P and N diagonal neighbours) leaves from its own fan-out vias on an inner
+// layer.  Each end takes its pad when the pad is on the layer, else the nearest via of its own island.
+test("a differential pair deep in a fully fanned-out BGA leaves from its fan-out vias on an inner layer", () => {
+  const head = `(kicad_pcb (version 20260728) (generator "pcbnew") (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 80 30) (end 150 80) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "edge"))`;
+  const set = P.designSettings({ board: { design_settings: { rules: { min_clearance: 0.1, min_track_width: 0.1, min_via_diameter: 0.4, min_through_hole_diameter: 0.2, min_copper_edge_clearance: 0.3 } } },
+    net_settings: { classes: [{ name: "Default", clearance: 0.1, track_width: 0.15, via_diameter: 0.5, via_drill: 0.2, diff_pair_gap: 0.25, diff_pair_width: 0.15 }, { name: "DDR3", clearance: 0.1, track_width: 0.15, via_diameter: 0.4, via_drill: 0.2, diff_pair_gap: 0.15, diff_pair_width: 0.15 }], netclass_patterns: [{ netclass: "DDR3", pattern: "DDR_*" }] } });
+  const rows = "ABCDEFGHJKLMNPRT";
+  const grid = (ref, cx, cy, cols, pitch, netOf, skip = () => false) => { const pads = [];
+    for (let r = 0; r < 16; r++) for (let c = 0; c < cols; c++) { if (skip(c)) continue; const name = rows[r] + (c + 1), net = netOf(name, r, c);
+      pads.push(`(pad "${name}" smd circle (at ${(c - (cols - 1) / 2) * pitch} ${(r - 7.5) * pitch}) (size 0.4 0.4) (layers "F.Cu" "F.Mask")${net ? ` (net "${net}")` : ""} (uuid "${ref}-${name}"))`); }
+    return `(footprint "T:${ref}" (layer "F.Cu") (uuid "fp-${ref}") (at ${cx} ${cy}) (property "Reference" "${ref}" (at 0 -10) (layer "F.SilkS") (uuid "r-${ref}"))\n${pads.join("\n")})`; };
+  const fpga = { E5: "DDR_DQS0_P", F4: "DDR_DQS0_N" }, mem = { F3: "DDR_DQS0_P", G3: "DDR_DQS0_N" };
+  const doc = K.parseDoc(head + "\n" + grid("U1", 125, 55, 16, 1.0, (name, r, c) => fpga[name] || ((r + c) % 5 === 0 ? "GND" : `S${name}`)) + "\n"
+    + grid("U2", 100, 55, 9, 0.8, (name, r, c) => mem[name] || ((r + c) % 4 === 0 ? "GND" : `M${name}`), (c) => c >= 3 && c <= 5) + "\n)", "kicad_pcb");
+  for (const ref of ["U1", "U2"]) { const f = [...doc.items.values()].find((i) => i.kind === "footprint" && i.ref === ref); for (const c of P.bgaFanout.bgaFanout(doc, f, set, { skipRings: 0 }).changes) K.applyChange(doc, c, 1e6); }
+  const res = R.route(K, P, doc, set, { timeMs: 60000, nets: ["DDR_DQS0_P", "DDR_DQS0_N"] });
+  assert.equal(res.routed, res.total);
+  const pr = res.pairs.find((p) => p.p === "DDR_DQS0_P"); assert.ok(pr.coupled, pr.reason); assert.notEqual(pr.layer, "F.Cu", "the top layer between the balls is full");
+  assert.ok(Math.abs(pr.skew) < 0.05);
+  apply(doc, res); assert.deepEqual(errors(doc, set).filter((m) => m.code !== "unconnected_items").map((m) => m.code + " " + m.text), []);
+});
+
 // The search runs from one pad to the other and takes the way with the fewest corners, so it could reach its pad by
 // running along a track the pad already has (copper laid twice) or back across it (a track crossing its own net,
 // Ledify /CHIP_EN at U1).  A route ends where it first meets the tree of the pad it goes to, and starts where it
