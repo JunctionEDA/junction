@@ -10,6 +10,15 @@ Comes after the desktop loads the same KiCad engine as the browser. 2.2.3 and
 2.3.0 were built but never published; their changes are part of this release.
 
 ### Desktop
+- Engine fixes reach the desktop without a reinstall. At start-up the desktop
+  asks junctioneda.com for a newer build of KiCad's engine (the same build the
+  web editor runs); when there is one, it is downloaded, its signature and
+  files are checked, it is tried on a test board, and from then on the design
+  rules check and Fill All Zones run on it in `junction-engine-host`, a
+  sandboxed WebAssembly runner (wasmtime) that sees no disk and no network.
+  If a newer engine fails it is set aside and the built-in engine takes over
+  at once. Preferences > Packages and Updates shows the engine in use and can
+  turn this off; Help > About names it too.
 - KiCad's C++ is now one shared engine for the desktop and the browser. The
   web editor's DRC, zone fill, push and shove router, exporters, importers,
   netlisting and Update PCB from Schematic run the desktop's own code as

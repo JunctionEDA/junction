@@ -21,7 +21,7 @@ interface EngineModule {
 declare const JunctionEngine: (o: Record<string, unknown>) => Promise<EngineModule>;
 
 /** The interface version this worker speaks (ENGINE_ABI in engine_main.cpp). */
-const ABI = 4;
+const ABI = 5;
 const BOARD = "/work/board.kicad_pcb";
 let M: EngineModule | null = null;
 let booting: Promise<EngineModule> | null = null;

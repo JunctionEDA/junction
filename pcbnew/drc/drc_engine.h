@@ -21,6 +21,7 @@
 
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <vector>
 #include <unordered_map>
@@ -281,6 +282,37 @@ public:
 
     bool RulesValid() { return m_rulesValid; }
 
+    /// A rule's place in the compiled rule list, or -1.  The same rules and project compile to the same list, so a
+    /// rule a newer engine names by its place is found again here (names repeat).
+    int RuleIndex( const DRC_RULE* aRule ) const
+    {
+        for( size_t ii = 0; ii < m_rules.size(); ++ii )
+        {
+            if( m_rules[ii].get() == aRule )
+                return (int) ii;
+        }
+
+        return -1;
+    }
+
+    /// The rule at @a aIndex when it is named @a aName, else the first rule named @a aName, else null.
+    DRC_RULE* RuleAt( int aIndex, const wxString& aName ) const
+    {
+        if( aIndex >= 0 && aIndex < (int) m_rules.size() && m_rules[aIndex]->m_Name == aName )
+            return m_rules[aIndex].get();
+
+        for( const std::shared_ptr<DRC_RULE>& rule : m_rules )
+        {
+            if( rule->m_Name == aName )
+                return rule.get();
+        }
+
+        return nullptr;
+    }
+
+    /// Runs only the test providers named here (all when empty): the desktop runs the others on a newer engine.
+    void SetProviderFilter( const std::set<wxString>& aNames ) { m_providerFilter = aNames; }
+
     void ReportViolation( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
                           int aMarkerLayer, const std::function<void( PCB_MARKER* )>& aPathGenerator = {} );
 
@@ -374,6 +406,7 @@ protected:
     NETLIST*                   m_schematicNetlist;
 
     std::vector<std::shared_ptr<DRC_RULE>>  m_rules;
+    std::set<wxString>                      m_providerFilter;
     bool                                    m_rulesValid;
     std::vector<DRC_TEST_PROVIDER*>         m_testProviders;
 

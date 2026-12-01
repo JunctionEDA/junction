@@ -9,6 +9,9 @@ mkdir -p $DST
 for f in junction-engine.wasm junction-engine.js; do brotli -q 11 -f -o $DST/$f.br $OUT/$f; done
 SHA=$(cat $OUT/junction-engine.wasm $OUT/junction-engine.js | sha256sum | cut -d' ' -f1)
 ABI=$(grep -o 'ENGINE_ABI = [0-9]*' $HERE/../../pcbnew/wasm_engine/engine_main.cpp | grep -o '[0-9]*$')
+# when the engines were built: orders engine bundles (a desktop only switches to a fetched bundle built later than
+# its own engine, see common/engine_host)
+BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EMV=$(emcc --version 2>/dev/null | head -1 | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)
 cat > $DST/build-meta.json <<META
 {
@@ -16,6 +19,7 @@ cat > $DST/build-meta.json <<META
   "abi": ${ABI:-1},
   "emscripten": "${EMV}",
   "threads": false,
+  "built": "${BUILT}",
   "wasmBytes": $(stat -c %s $OUT/junction-engine.wasm),
   "sha256": "${SHA}"
 }

@@ -367,6 +367,7 @@ set( KICOMMON_SRCS
     collab/collab_rest.cpp
     collab/collab_session.cpp
     collab/collab_ws_client.cpp
+    engine_host/engine_host.cpp
     oauth/oauth_loopback_server.cpp
     oauth/oauth_pkce.cpp
     oauth/oauth_session.cpp
@@ -1505,3 +1506,15 @@ make_lexer_export(
 # to build it, first enable #define STAND_ALONE at top of dsnlexer.cpp
 add_executable( dsntest EXCLUDE_FROM_ALL dsnlexer.cpp )
 target_link_libraries( dsntest common ${wxWidgets_LIBRARIES} rt )
+
+# When the engines in server/vendor/junction-engine were built: a fetched engine bundle replaces this desktop's own
+# engine only when it was built later (common/engine_host).
+file( READ ${PROJECT_SOURCE_DIR}/server/vendor/junction-engine/build-meta.json _JX_ENGINE_META )
+string( JSON JUNCTION_ENGINE_BUILT ERROR_VARIABLE _JX_ENGINE_META_ERR GET "${_JX_ENGINE_META}" built )
+if( _JX_ENGINE_META_ERR )
+    set( JUNCTION_ENGINE_BUILT "" )
+endif()
+set_property( SOURCE engine_host/engine_host.cpp APPEND PROPERTY
+              COMPILE_DEFINITIONS "JUNCTION_ENGINE_BUILT=\"${JUNCTION_ENGINE_BUILT}\"" )
+set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+              ${PROJECT_SOURCE_DIR}/server/vendor/junction-engine/build-meta.json )

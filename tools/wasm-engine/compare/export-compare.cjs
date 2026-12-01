@@ -8,6 +8,10 @@
 // on the native twin, each writing into its own folder under <work-folder>, and the files are compared byte for
 // byte after the lines that carry the time of the run are blanked.  Exit 1 on a difference.
 //
+// JX_SIDES=a,b picks the two builds compared, from native (the twin), wasm (the module in Node) and host (the module in
+// the desktop's engine host, tools/engine-host: JX_HOST=<junction-engine-host> JX_HOST_BUNDLE=<bundle folder>);
+// the default is native,wasm.
+//
 // The jobs are the ones the editor, the MCP tool kicad_export and the Python harness run (pcbnew/wasm_engine/
 // engine_jobs.cpp, eeschema/wasm_engine/sch_engine_main.cpp).
 "use strict";
@@ -16,6 +20,7 @@ const [, , designArg, binArg, workArg, onlyArg] = process.argv;
 if (!designArg || !binArg || !workArg) { console.error("usage: export-compare.cjs <design-folder> <native-bin-folder> <work-folder> [jobs]"); process.exit(2); }
 const design = path.resolve(designArg), bin = path.resolve(binArg), work = path.resolve(workArg);
 const only = onlyArg ? new Set(onlyArg.split(",")) : null;
+const SIDES = (process.env.JX_SIDES || "native,wasm").split(",");
 const DIR = process.env.JX_ENGINE_DIR || path.join(__dirname, "..", "..", "..", "server", "static", "dist", "pyodide");
 
 // ---------------------------------------------------------------- the jobs
@@ -107,6 +112,26 @@ function native(exe, cwd, requests) {
   return requests.map((_, i) => { try { return JSON.parse(lines[i]); } catch (e) { return { ok: false, error: "no answer" + (r.stderr ? ": " + r.stderr.slice(-400) : "") }; } });
 }
 
+/** The desktop's engine host: the same requests, the design copied into the module's memory, the results copied out. */
+function hosted(kind, requests, outDirs) {
+  const exe = process.env.JX_HOST, bundle = process.env.JX_HOST_BUNDLE;
+  if (!exe || !bundle) throw new Error("JX_HOST and JX_HOST_BUNDLE name the engine host and its bundle");
+  const lines = [];
+  for (let i = 0; i < requests.length; i++) {
+    lines.push({ fn: "fs_rm", path: "/work" }, { fn: "fs_rm", path: "/out" }, { fn: "fs_import", path: "/work", from: src() }, { fn: "fs_mkdir", path: "/out" });
+    lines.push({ fn: "job", request: requests[i] });
+    lines.push({ fn: "fs_export", path: "/out", to: outDirs[i] });
+  }
+  const args = ["run", "--bundle", bundle, "--engine", kind === "board" ? "board" : "schematic", "--allow-read", src(), "--allow-write", path.join(work, "host")];
+  if (process.env.JX_HOST_BUNDLED !== "0") args.push("--bundled");
+  if (process.env.JX_HOST_CACHE) args.push("--cache", process.env.JX_HOST_CACHE);
+  const r = cp.spawnSync(exe, args, { input: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.error) throw r.error;
+  const out = r.stdout.split("\n").filter((l) => l.startsWith("{") || /^-?\d+$/.test(l));
+  return requests.map((_, i) => { try { return JSON.parse(out[i * 6 + 4]); } catch (e) { return { ok: false, error: "no answer" + (r.stderr ? ": " + r.stderr.slice(-400) : "") }; } });
+}
+const src = () => path.join(work, "src");
+
 async function wasmModule(js, factoryDir) {
   const make = require(path.join(factoryDir, js));
   const M = await make({ print: () => {}, printErr: (s) => { if (process.env.JX_VERBOSE) console.error("[engine]", s); } });
@@ -152,29 +177,38 @@ function wipe(M, dir) {
   for (const side of sides) {
     const jobs = side.jobs.filter(([n]) => !only || only.has(n));
     if (!jobs.length) continue;
-    // native
-    const nreq = jobs.map(([n, job, settings, output]) => { const out = path.join(work, "native", n); fs.mkdirSync(out, { recursive: true }); return { job, settings, input: path.join(src, side.input), output: output ? path.join(out, output) : out + "/", list: out }; });
-    const nans = native(side.exe, src, nreq);
-    // wasm
-    const M = await wasmModule(side.js, DIR);
-    const wans = [];
-    for (const [n, job, settings, output] of jobs) {
-      wipe(M, "/work"); putTree(M, "/work"); wipe(M, "/out"); M.FS.mkdirTree("/out");
-      let a;
-      try { a = JSON.parse(M.ccall("jx_job", "string", ["string"], [JSON.stringify({ job, settings, input: "/work/" + side.input, output: output ? "/out/" + output : "/out/", list: "/out" })])); }
-      catch (e) { a = { ok: false, error: String(e && e.message || e) }; }
-      takeTree(M, "/out", path.join(work, "wasm", n)); wans.push(a);
-    }
+    const run = async (which) => {
+      if (which === "native") {
+        const nreq = jobs.map(([n, job, settings, output]) => { const out = path.join(work, "native", n); fs.mkdirSync(out, { recursive: true }); return { job, settings, input: path.join(src, side.input), output: output ? path.join(out, output) : out + "/", list: out }; });
+        return native(side.exe, src, nreq);
+      }
+      const req = ([n, job, settings, output]) => ({ job, settings, input: "/work/" + side.input, output: output ? "/out/" + output : "/out/", list: "/out" });
+      if (which === "host") {
+        const dirs = jobs.map(([n]) => { const d = path.join(work, "host", n); fs.mkdirSync(d, { recursive: true }); return d; });
+        return hosted(side.kind, jobs.map(req), dirs);
+      }
+      const M = await wasmModule(side.js, DIR);
+      const wans = [];
+      for (const j of jobs) {
+        wipe(M, "/work"); putTree(M, "/work"); wipe(M, "/out"); M.FS.mkdirTree("/out");
+        let a;
+        try { a = JSON.parse(M.ccall("jx_job", "string", ["string"], [JSON.stringify(req(j))])); }
+        catch (e) { a = { ok: false, error: String(e && e.message || e) }; }
+        takeTree(M, "/out", path.join(work, "wasm", j[0])); wans.push(a);
+      }
+      return wans;
+    };
+    const nans = await run(SIDES[0]), wans = await run(SIDES[1]);
     jobs.forEach(([n], i) => {
-      const nd = path.join(work, "native", n), wd = path.join(work, "wasm", n);
+      const nd = path.join(work, SIDES[0], n), wd = path.join(work, SIDES[1], n);
       const nf = listFiles(nd), wf = listFiles(wd);
       const a = nans[i] || {}, b = wans[i] || {};
-      if (!a.ok && !b.ok && !nf.length && !wf.length) { failed++; report.push(`BOTH-FAIL ${side.kind} ${n}: native ${a.error || "code " + a.code}; wasm ${b.error || "code " + b.code}`); return; }
+      if (!a.ok && !b.ok && !nf.length && !wf.length) { failed++; report.push(`BOTH-FAIL ${side.kind} ${n}: ${SIDES[0]} ${a.error || "code " + a.code}; ${SIDES[1]} ${b.error || "code " + b.code}`); return; }
       const bad = [];
-      if (!!a.ok !== !!b.ok || a.code !== b.code) bad.push(`exit native ${a.code} ${a.error || ""} / wasm ${b.code} ${b.error || ""}`);
+      if (!!a.ok !== !!b.ok || a.code !== b.code) bad.push(`exit ${SIDES[0]} ${a.code} ${a.error || ""} / ${SIDES[1]} ${b.code} ${b.error || ""}`);
       for (const f of new Set([...nf, ...wf])) {
-        if (!nf.includes(f)) { bad.push(`${f}: only wasm`); continue; }
-        if (!wf.includes(f)) { bad.push(`${f}: only native`); continue; }
+        if (!nf.includes(f)) { bad.push(`${f}: only ${SIDES[1]}`); continue; }
+        if (!wf.includes(f)) { bad.push(`${f}: only ${SIDES[0]}`); continue; }
         const x = normal(f, fs.readFileSync(path.join(nd, f)), [nd, src, "/out", "/work"]), y = normal(f, fs.readFileSync(path.join(wd, f)), [nd, src, "/out", "/work"]);
         if (!x.equals(y)) bad.push(`${f}: differs (${x.length} / ${y.length} bytes)`);
       }

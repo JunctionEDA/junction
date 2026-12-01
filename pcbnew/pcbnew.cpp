@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <engine_host/engine_host.h>
 #include <pgm_base.h>
 #include <eda_pattern_match.h>
 #include <background_jobs_monitor.h>
@@ -863,6 +864,10 @@ bool IFACE::OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway )
     // This is process-level-initialization, not project-level-initialization of the DSO.
     // Do nothing in here pertinent to a project!
     InitSettings( new PCBNEW_SETTINGS );
+
+    // pcbnew on its own (the project manager does this otherwise): a newer engine bundle, see common/engine_host
+    if( ( aCtlBits & KFCTL_STANDALONE ) && !( aCtlBits & KFCTL_CLI ) )
+        ENGINE_UPDATER::CheckInBackground();
 
     SETTINGS_MANAGER& mgr = aProgram->GetSettingsManager();
 

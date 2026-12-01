@@ -2287,7 +2287,9 @@ void PCB_IO_KICAD_SEXPR::formatLayers( LSET aLayerMask, bool aEnumerateLayers, b
         }
         else if( ( aLayerMask & cu_board_mask ) == fr_bk )
         {
-            if( aIsZone )
+            // KiCad writes a pad on the outer copper only as "*.Cu", which reads back as every copper layer.  A
+            // board handed to another engine (pcbnew/engine) must read back exactly as it is in memory.
+            if( aIsZone || ( m_props && m_props->contains( "exact_layers" ) ) )
                 output += ' ' + m_out->Quotew( "F&B.Cu" );
             else
                 output += ' ' + m_out->Quotew( "*.Cu" );

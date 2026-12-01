@@ -22,3 +22,43 @@ if (existsSync(join(src, "junction-sch-engine.wasm.br"))) {
   copyFileSync(join(src, "sch-build-meta.json"), join(out, "junction-sch-engine.json"));
   console.log("build-engine:", readFileSync(join(src, "sch-build-meta.json"), "utf8").trim());
 }
+
+// ---------------------------------------------------------------- the desktop's engine bundle
+// The desktop runs the same two modules in its engine host (tools/engine-host, wasmtime).  wasmtime takes C++
+// exceptions in the current encoding of the wasm exception-handling proposal (exnref) and not the older one the
+// browser build still uses, so the host's copy goes through binaryen's translate-to-exnref pass, which rewrites
+// only the try/catch instructions.  The .js files go along for their EM_ASM table.  manifest.json names every file
+// by its SHA-256; the server signs it when it starts (src/engine_bundle.rs, ENGINE_SIGNING_KEY).
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { gzipSync, constants as zc } from "node:zlib";
+{
+  const pyo = out, dout = join(root, "static", "dist", "engine-desktop");
+  const opt = join(root, "node_modules", ".bin", process.platform === "win32" ? "wasm-opt.cmd" : "wasm-opt");
+  if (!existsSync(join(pyo, "junction-sch-engine.wasm"))) { console.log("build-engine: no schematic engine, so no desktop bundle"); process.exit(0); }
+  if (!existsSync(opt)) { console.log("build-engine: binaryen is not installed (npm ci), so no desktop bundle"); process.exit(0); }
+  mkdirSync(dout, { recursive: true });
+  const FEATURES = ["--enable-exception-handling", "--enable-reference-types", "--enable-bulk-memory", "--enable-bulk-memory-opt", "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext", "--enable-mutable-globals", "--enable-multivalue", "--enable-threads", "--enable-simd", "--enable-call-indirect-overlong"];
+  const files = {};
+  for (const stem of ["junction-engine", "junction-sch-engine"]) {
+    const r = spawnSync(opt, [...FEATURES, "--translate-to-exnref", join(pyo, stem + ".wasm"), "-o", join(dout, stem + ".wasm")], { stdio: "inherit" });
+    if (r.status !== 0) { console.error("build-engine: wasm-opt failed on " + stem); process.exit(1); }
+    copyFileSync(join(pyo, stem + ".js"), join(dout, stem + ".js"));
+  }
+  for (const f of ["junction-engine.js", "junction-engine.wasm", "junction-sch-engine.js", "junction-sch-engine.wasm"]) {
+    const b = readFileSync(join(dout, f));
+    files[f] = { sha256: createHash("sha256").update(b).digest("hex"), size: b.length };
+    // served gzip-compressed to a desktop that asks for it (every curl can unpack gzip)
+    writeFileSync(join(dout, f + ".gz"), gzipSync(b, { level: zc.Z_BEST_COMPRESSION }));
+  }
+  const meta = JSON.parse(readFileSync(join(src, "build-meta.json"), "utf8")), sch = JSON.parse(readFileSync(join(src, "sch-build-meta.json"), "utf8"));
+  // the version names the engines' interfaces and the bytes of both modules
+  const id = createHash("sha256").update(files["junction-engine.wasm"].sha256 + files["junction-sch-engine.wasm"].sha256).digest("hex").slice(0, 12);
+  const manifest = { format: 1, version: `${meta.abi}.${sch.abi}-${id}`, abi: meta.abi, sch_abi: sch.abi, kicad: meta.kicad || "10.99.0",
+    built: meta.built || "", files };
+  writeFileSync(join(dout, "manifest.json"), JSON.stringify(manifest, null, 2));
+  // the same name for the engines the server itself runs (engine/node.ts answers it as the engine build)
+  writeFileSync(join(pyo, "engine-build.json"), JSON.stringify({ version: manifest.version, built: manifest.built }));
+  console.log("build-engine: desktop bundle", manifest.version);
+}

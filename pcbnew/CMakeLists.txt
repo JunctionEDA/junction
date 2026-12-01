@@ -516,6 +516,8 @@ set( PCBNEW_CLASS_SRCS
     collab/pcb_collab_sync.cpp
     collab/pcb_collab_tool.cpp
 
+    engine/pcb_engine.cpp
+
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
     tools/block_drag_dependents.cpp

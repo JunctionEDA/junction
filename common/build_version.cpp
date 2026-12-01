@@ -19,6 +19,9 @@
  */
 
 // Date for KiCad build version
+#ifndef __WXWASM__
+#include <engine_host/engine_host.h>
+#endif
 #include <wx/wx.h>
 #include <config.h>
 #include <boost/version.hpp>
@@ -176,7 +179,11 @@ wxString GetVersionInfoData( const wxString& aTitle, bool aHtml, bool aBrief )
     aMsg << eol << eol;
 
 
-    aMsg << "Version: " << version << eol << eol;
+    aMsg << "Version: " << version << eol;
+#ifndef __WXWASM__
+    aMsg << "Engine: " << ENGINE_BUNDLES::Describe() << eol;
+#endif
+    aMsg << eol;
     aMsg << "Libraries:" << eol;
 
     aMsg << indent4 << wxGetLibraryVersionInfo().GetVersionString() << " ";

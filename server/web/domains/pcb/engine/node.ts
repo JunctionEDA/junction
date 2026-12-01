@@ -13,9 +13,9 @@ export interface NodeEngineInput {
   fonts?: [string, ArrayBuffer | Uint8Array][];
   refill?: boolean; allTrackErrors?: boolean;
 }
-export interface NodeEngineResult { report: any; version: { abi: number; kicad: string }; loadMs: number; fillMs: number; drcMs: number }
+export interface NodeEngineResult { report: any; version: { abi: number; kicad: string; build?: string }; loadMs: number; fillMs: number; drcMs: number }
 
-const ABI = 4, SCH_ABI = 1, IDLE_MS = 120000;
+const ABI = 5, SCH_ABI = 1, IDLE_MS = 120000;
 let held: Promise<any> | null = null, timer: any = 0;
 
 function engineDir(): string | null {
@@ -38,6 +38,8 @@ function open(): Promise<any> {
       if (!M.ccall("jx_init", "number", ["number"], [1])) throw new Error("the engine did not start");
       const v = JSON.parse(M.ccall("jx_version", "string", [], []));
       if (v.abi !== ABI) throw new Error(`engine interface ${v.abi}, expected ${ABI}`);
+      // the build name desktops see for the same engines (scripts/build-engine.mjs, the desktop bundle's version)
+      try { const b = JSON.parse(require("node:fs").readFileSync(path.join(dir, "engine-build.json"), "utf8")); if (b && typeof b.version === "string") v.build = b.version; } catch { /* a build without the desktop bundle */ }
       M.jxVersion = v; M.jxFonts = new Set<string>();
       return M;
     })();
@@ -70,7 +72,7 @@ export async function nodeEngineDrc(input: NodeEngineInput): Promise<NodeEngineR
 }
 
 /** What a routing call hands back: each command's answer, every change the router committed, and the ratsnest left. */
-export interface NodeEngineRouteResult { answers: any[]; changes: any[]; ratsnest: { names: Record<string, string>; edges: number[]; unconnected: number }; version: { abi: number; kicad: string } }
+export interface NodeEngineRouteResult { answers: any[]; changes: any[]; ratsnest: { names: Record<string, string>; edges: number[]; unconnected: number }; version: { abi: number; kicad: string; build?: string } }
 /**
  * KiCad's interactive router on a board given as text: the commands of pcbnew/router/pns_headless_session.cpp in
  * order ({ op: "path", points: [[x, y, layer?] …] } routes through points; start / move / fix / via / layer / drag
@@ -98,7 +100,7 @@ export async function nodeEngineRatsnest(input: { pcb: string; pro: string | nul
 }
 
 /** What a job hands back: kicad-cli's exit code and messages, and the files the job wrote. */
-export interface NodeEngineJobResult { answer: JobAnswer; files: JobFile[]; version: { abi: number; kicad: string } }
+export interface NodeEngineJobResult { answer: JobAnswer; files: JobFile[]; version: { abi: number; kicad: string; build?: string } }
 function putFonts(M: any, fonts: [string, ArrayBuffer | Uint8Array][] | undefined): void {
   let fresh = false;
   for (const [name, bytes] of fonts || []) {
@@ -173,6 +175,7 @@ function schOpen(): Promise<any> {
       if (!M.ccall("jx_init", "number", ["number"], [1])) throw new Error("the schematic engine did not start");
       const v = JSON.parse(M.ccall("jx_version", "string", [], []));
       if (v.abi !== SCH_ABI) throw new Error(`schematic engine interface ${v.abi}, expected ${SCH_ABI}`);
+      try { const b = JSON.parse(require("node:fs").readFileSync(path.join(dir, "engine-build.json"), "utf8")); if (b && typeof b.version === "string") v.build = b.version; } catch { /* a build without the desktop bundle */ }
       M.jxVersion = v; M.jxFonts = new Set<string>();
       return M;
     })();

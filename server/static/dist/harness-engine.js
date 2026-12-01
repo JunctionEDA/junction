@@ -160662,7 +160662,8 @@ async function wasmDrc() {
   };
   for (const v of rep.violations || []) add4(v);
   for (const v of rep.unconnected_items || []) add4(v, "unconnected_items");
-  return { rows: rows3, engine: `KiCad engine (wasm) ${String(rep.kicad_version || "")}`.trim(), refilled };
+  const build4 = r.version && typeof r.version.build === "string" ? r.version.build : void 0;
+  return { rows: rows3, engine: `KiCad engine (wasm) ${String(rep.kicad_version || "")}`.trim(), build: build4, refilled };
 }
 async function kicadDrc(docId3) {
   let r;
@@ -160836,6 +160837,7 @@ async function runChecks(input) {
         document: path2,
         check: "DRC",
         engine: w.engine,
+        engine_build: w.build,
         errors: errors2,
         warnings: w.rows.length - errors2,
         by_kind: byKind2,
@@ -289551,7 +289553,7 @@ init_design();
 
 // web/domains/pcb/engine/node.ts
 init_jobfs();
-var ABI = 4;
+var ABI = 5;
 var SCH_ABI = 1;
 var IDLE_MS = 12e4;
 var held2 = null;
@@ -289582,6 +289584,11 @@ function open5() {
       if (!M.ccall("jx_init", "number", ["number"], [1])) throw new Error("the engine did not start");
       const v = JSON.parse(M.ccall("jx_version", "string", [], []));
       if (v.abi !== ABI) throw new Error(`engine interface ${v.abi}, expected ${ABI}`);
+      try {
+        const b = JSON.parse(require("node:fs").readFileSync(path2.join(dir, "engine-build.json"), "utf8"));
+        if (b && typeof b.version === "string") v.build = b.version;
+      } catch {
+      }
       M.jxVersion = v;
       M.jxFonts = /* @__PURE__ */ new Set();
       return M;
@@ -289722,6 +289729,11 @@ function schOpen() {
       if (!M.ccall("jx_init", "number", ["number"], [1])) throw new Error("the schematic engine did not start");
       const v = JSON.parse(M.ccall("jx_version", "string", [], []));
       if (v.abi !== SCH_ABI) throw new Error(`schematic engine interface ${v.abi}, expected ${SCH_ABI}`);
+      try {
+        const b = JSON.parse(require("node:fs").readFileSync(path2.join(dir, "engine-build.json"), "utf8"));
+        if (b && typeof b.version === "string") v.build = b.version;
+      } catch {
+      }
       M.jxVersion = v;
       M.jxFonts = /* @__PURE__ */ new Set();
       return M;
@@ -289815,7 +289827,7 @@ async function runKicadExport(format, a, src) {
   if (!r) throw new ToolError("KiCad's engine is not available here.");
   const messages = (r.answer.messages || []).filter((m) => m.severity === "error" || m.severity === "warning").map((m) => `${m.severity}: ${m.text}`).slice(0, 20);
   if (!r.answer.ok || !r.files.length) throw new ToolError(`KiCad could not write the ${spec.what.toLowerCase()}${r.answer.error ? `: ${r.answer.error}` : messages.length ? `: ${messages.join("; ")}` : ` (exit code ${r.answer.code})`}.`);
-  return { document: document2, stem: stem4, what: spec.what, kicad: r.version.kicad, files: r.files, messages };
+  return { document: document2, stem: stem4, what: spec.what, kicad: r.version.kicad, build: r.version.build, files: r.files, messages };
 }
 
 // web/domains/pcb/harness/workspace.ts

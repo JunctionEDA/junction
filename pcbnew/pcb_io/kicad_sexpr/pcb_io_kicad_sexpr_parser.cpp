@@ -104,6 +104,7 @@ using namespace PCB_KEYS_T;
 void PCB_IO_KICAD_SEXPR_PARSER::init()
 {
     m_showLegacySegmentZoneWarning = true;
+    m_readLayerTable = false;
     m_showLegacy5ZoneWarning = true;
     m_tooRecent = false;
     m_requiredVersion = 0;
@@ -1730,7 +1731,9 @@ BOARD* PCB_IO_KICAD_SEXPR_PARSER::parseBOARD_unchecked()
         }
     }
 
-    // Clear unused zone data
+    // Clear unused zone data.  A board fragment with no layer table (a collab or engine change) keeps its
+    // zones' layers: they are the sending board's, and the default two-layer table is not.
+    if( m_readLayerTable )
     {
         LSET layers = m_board->GetEnabledLayers();
 
@@ -2554,6 +2557,8 @@ void PCB_IO_KICAD_SEXPR_PARSER::createOldLayerMapping( std::unordered_map< std::
 
 void PCB_IO_KICAD_SEXPR_PARSER::parseLayers()
 {
+    m_readLayerTable = true;
+
     wxCHECK_RET( CurTok() == T_layers,
                  wxT( "Cannot parse " ) + GetTokenString( CurTok() ) + wxT( " as layers." ) );
 

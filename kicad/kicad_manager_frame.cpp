@@ -19,6 +19,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <engine_host/engine_host.h>
 #include "kicad_id.h"
 #include "pcm.h"
 #include "pgm_kicad.h"
@@ -2100,6 +2101,9 @@ void KICAD_MANAGER_FRAME::OnIdle( wxIdleEvent& aEvent )
         m_updateManager->CheckForUpdate( this );
     }
 #endif
+
+    // a newer engine bundle (checks, fills) when junctioneda.com has one; see common/engine_host
+    ENGINE_UPDATER::CheckInBackground();
 
     // This little diddy is needed to get the window put into the Mac dock icon's context menu.
     Raise();

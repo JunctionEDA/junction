@@ -31,3 +31,4 @@ wizard
 /constraint_edit_tool.cpp.o
 /multichannel_tool.cpp.o
 /pcb_selection_tool.cpp.o
+engine_host/engine_host.cpp.o

@@ -4,6 +4,7 @@ node_modules
 libs-cache
 render-cache
 static/dist/pyodide
+static/dist/engine-desktop
 # written by scripts/gen-cad-registry.mjs (npm run gen:cad) from the files in the domains' folders
 web/domains/mechanical/generated
 web/domains/assembly/generated

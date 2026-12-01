@@ -129,6 +129,38 @@ module's `import_project` job. Its schematic step belongs to the other module, s
 file and its sheets), puts its files back under /out and runs the import again with `sch_answers`
 (engine/jobfs.ts `importProjectSteps`).
 
+## The desktop runs the engines too (ENGINE_ABI 5)
+
+The desktop app runs these same two modules when junctioneda.com has a build newer than its own engine
+(`tools/engine-host`, `common/engine_host`, `pcbnew/engine/pcb_engine.cpp`). `server/scripts/build-engine.mjs`
+makes the desktop bundle (`static/dist/engine-desktop`) from the vendored modules; `package.sh` stamps
+`build-meta.json` with `built`, which orders bundles (a desktop switches only to a bundle built after its own engine).
+
+ABI 5 adds `jx_markers`: the last DRC's markers whole (place, layer, path, message, the rule they name and its place
+in the rule list), which the JSON report leaves out, so the desktop makes the same markers it would make itself.
+`jx_drc` units also take 3 (um) and 4 (cm).
+
+`junction_engine --check-host <board> [--repeat N]` (with `JX_ENGINE_BUNDLE=<bundle dir>` and
+`JX_ENGINE_HOST=<junction-engine-host>`) runs DRC and Fill All Zones through the desktop's bundle path and through
+this build, compares the markers and zones, and times both. Run it as a throwaway user in a scratch folder, never
+as root on the real disk.
+
+What the check found, so it is not lost again:
+- A board handed to the engine must be written as a save writes it (`KICAD_FORMAT::Prettify`): the reader
+  refuses very long lines, and a big board formatted on one line does not load.
+- KiCad's writer turns a pad on F.Cu and B.Cu only into `*.Cu`, which reads back on every copper layer (a real
+  change on a multilayer board, from KiCad itself). The hand-over passes the `exact_layers` property to keep
+  `F&B.Cu`; saves are unchanged.
+- The solder mask bridge test names a rule of its own that is not in the compiled list (`ruleIndex` -1); the desktop
+  makes a stand-in rule with its name, severity and source.
+- The engine host's stdin is a non-blocking pipe: a write of a big board takes part of it at a time.
+- Markers come in another order (the native build checks on several threads) and, where one pair of items collides
+  in several places, the places can pair up differently; zone fills can differ by single vertices at the nanometre
+  level (wasm's maths library against the native one). The browser has always had both.
+
+A cold container needs the header trees under `src/` (protobuf v21.12, freetype VER-2-13-2 from GitHub, harfbuzz
+8.3.0, zlib v1.3.1) and zlib in the emsdk sysroot; `build/native` may be a link to any configured native tree.
+
 ## Check
 
     compare/route-compare.cjs gen <board> <prefix>   routing and drag sessions on the wasm engine

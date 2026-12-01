@@ -5,6 +5,7 @@ mod datasheet;
 mod demo;
 mod docs_assets;
 mod downloads;
+mod engine_bundle;
 mod kicadlib;
 mod modelgen;
 mod models3d;
@@ -361,6 +362,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/download/{os}", get(downloads::download))
         .route("/download/mcad/{kind}", get(mcad_addins::download))
         .route("/api/desktop/latest", get(downloads::latest))
+        .route("/api/desktop/engine", get(engine_bundle::manifest))
+        .route("/api/desktop/engine/files/{name}", get(engine_bundle::file))
         .route("/favicon.svg", get(pages::favicon))
         .route("/brand/{v}/{name}", get(pages::brand_file))
         .route("/favicon.ico", get(pages::favicon_ico))

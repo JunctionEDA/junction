@@ -562,6 +562,7 @@ private:
     std::set<KIID>      m_linkedZones;       ///< Zones read with a link set or anchor
 
     bool                m_showLegacySegmentZoneWarning;
+    bool                m_readLayerTable;    ///< a (layers ...) table was read (a collab fragment has none)
     bool                m_showLegacy5ZoneWarning;
 
     PROGRESS_REPORTER*  m_progressReporter;  ///< optional; may be nullptr

@@ -366,7 +366,7 @@ export function boardDrc(doc: any, settings?: any): any[] {
 
 /** kicad-cli's own DRC of the board as the server has it (src/kicad_check.rs), in the rows runChecks answers with. */
 /** KiCad's DRC on the wasm engine, when the editor at hand has one (the MCP host's, or the page's when switched on). */
-async function wasmDrc(): Promise<{ rows: any[]; engine: string; refilled: boolean } | null> {
+async function wasmDrc(): Promise<{ rows: any[]; engine: string; build?: string; refilled: boolean } | null> {
   const ed = ED(); if (!ed) return null;
   let r: any = null, refilled = false;
   try {
@@ -378,7 +378,9 @@ async function wasmDrc(): Promise<{ rows: any[]; engine: string; refilled: boole
   const add = (v: any, code?: string) => { if (v.excluded) return; /* an exclusion the designer made is not a violation */ const it = (v.items || [])[0] || {}; const pos = v.pos || it.pos || {}; rows.push({ severity: v.severity || "error", code: code || v.type || "drc", message: v.description || "", x: r3(Number(pos.x) || 0), y: r3(Number(pos.y) || 0), refs: [] }); };
   for (const v of rep.violations || []) add(v);
   for (const v of rep.unconnected_items || []) add(v, "unconnected_items");
-  return { rows, engine: `KiCad engine (wasm) ${String(rep.kicad_version || "")}`.trim(), refilled };
+  // the engine build: the same build desktops fetch as their engine bundle (common/engine_host)
+  const build = r.version && typeof r.version.build === "string" ? r.version.build : undefined;
+  return { rows, engine: `KiCad engine (wasm) ${String(rep.kicad_version || "")}`.trim(), build, refilled };
 }
 
 async function kicadDrc(docId: string): Promise<{ rows: any[]; cli: string } | { error: string }> {
@@ -495,7 +497,7 @@ export async function runChecks(input: { doc?: string; engine?: string; dfa?: bo
     if (w) {
       const errors = w.rows.filter((m) => m.severity === "error").length; const byKind: Record<string, number> = {};
       for (const m of w.rows) byKind[m.code] = (byKind[m.code] || 0) + 1;
-      return { document: path, check: "DRC", engine: w.engine, errors, warnings: w.rows.length - errors, by_kind: byKind, violations: w.rows.slice(0, 200), truncated: w.rows.length > 200 ? `showing 200 of ${w.rows.length}` : undefined,
+      return { document: path, check: "DRC", engine: w.engine, engine_build: w.build, errors, warnings: w.rows.length - errors, by_kind: byKind, violations: w.rows.slice(0, 200), truncated: w.rows.length > 200 ? `showing 200 of ${w.rows.length}` : undefined,
         custom_rules: customRulesSummary(ED() && ED().druText),
         note: `KiCad's own DRC engine (the desktop's C++, compiled to WebAssembly) on the live board${w.refilled ? ", zones refilled for the check" : ""}, with the project's rules and its .kicad_dru: what Junction desktop reports. Schematic parity and Junction-only checks (match groups with chains, track_right_angle) are in the default engine's run.` };
     }

@@ -74,4 +74,6 @@ COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /srv-bin /usr/local/bin/kicad-collab-server
 # served as /static/pyodide/*; too large to compile into the binary (src/pcm.rs runtime_dir)
 COPY --from=web /web/static/dist/pyodide /usr/local/share/kicad-collab/pyodide
+# the desktop's engine bundle (src/engine_bundle.rs), written by scripts/build-engine.mjs
+COPY --from=web /web/static/dist/engine-desktop /usr/local/share/kicad-collab/engine-desktop
 CMD ["kicad-collab-server"]

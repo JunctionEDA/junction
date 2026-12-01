@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-01",
+    "date": "2026-12-01",
+    "items": [
+      { "title": "Engine updates reach the desktop without a reinstall", "summary": "Junction desktop now fetches newer builds of KiCad's engine from junctioneda.com at start-up and runs the design rules check and zone fills on them, the same build the web editor runs. Builds are signed, tried on a test board before use, run sandboxed, and set aside automatically if one fails, with the built-in engine taking over. Preferences > Packages and Updates shows the engine in use and can turn this off. The MCP's run_checks and kicad_export name the engine build that ran.", "doc": "analysis/desktop-engine-updates" }
+    ]
+  },
+  {
     "id": "2026-11-30",
     "date": "2026-11-30",
     "items": [

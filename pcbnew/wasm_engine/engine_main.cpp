@@ -64,6 +64,8 @@
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <pcb_marker.h>
+#include <pcb_shape.h>
+#include <drc/drc_rule.h>
 #include <autorouter/spread_footprints.h>
 #include <component_classes/component_class_manager.h>
 #include <netlist_reader/board_netlist_updater.h>
@@ -71,6 +73,10 @@
 #include <netlist_reader/pcb_netlist.h>
 #include <netlist_reader/pcb_netlist_utils.h>
 #include <map>
+#include <set>
+#include <algorithm>
+#include <chrono>
+#include <iostream>
 #include <build_version.h>
 #include <string_utils.h>
 #include <wildcards_and_files_ext.h>
@@ -118,7 +124,9 @@ std::unique_ptr<PNS_HEADLESS_SESSION> g_router;
 /// 2: jx_apply keeps connectivity in step (and refuses while a route is in progress),
 ///    jx_ratsnest, jx_route.
 /// 3: jx_job (exporters, importers, format conversion), jx_netlist (update from a netlist).
-const int   ENGINE_ABI = 4;
+/// 4: route ops (routeSelected, tune, regenerate), jx_teardrops, jx_drag_ratsnest.
+/// 5: jx_markers (the last DRC's markers whole, for the desktop to show as its own).
+const int   ENGINE_ABI = 5;
 
 std::string jsonEscape( const wxString& aText )
 {
@@ -690,7 +698,7 @@ EMSCRIPTEN_KEEPALIVE const char* jx_zone_changes()
 
 
 /// Run DRC the way kicad-cli's drc job does and write KiCad's JSON report to aOutPath.
-/// aUnits: 0 mm, 1 in, 2 mils (the report's units, as kicad-cli --units).
+/// aUnits: 0 mm, 1 in, 2 mils, 3 um, 4 cm (the report's and the markers' units, as kicad-cli --units).
 EMSCRIPTEN_KEEPALIVE const char* jx_drc( const char* aOutPath, int aAllTrackErrors, int aUnits )
 {
     g_result = "{}";
@@ -700,7 +708,11 @@ EMSCRIPTEN_KEEPALIVE const char* jx_drc( const char* aOutPath, int aAllTrackErro
 
     syncConnectivity();
 
-    EDA_UNITS units = aUnits == 1 ? EDA_UNITS::INCH : aUnits == 2 ? EDA_UNITS::MILS : EDA_UNITS::MM;
+    EDA_UNITS units = aUnits == 1   ? EDA_UNITS::INCH
+                      : aUnits == 2 ? EDA_UNITS::MILS
+                      : aUnits == 3 ? EDA_UNITS::UM
+                      : aUnits == 4 ? EDA_UNITS::CM
+                                    : EDA_UNITS::MM;
 
     BOARD*                 brd = g_board;
     BOARD_DESIGN_SETTINGS& bds = brd->GetDesignSettings();
@@ -781,6 +793,109 @@ EMSCRIPTEN_KEEPALIVE const char* jx_drc( const char* aOutPath, int aAllTrackErro
                    wrote ? "true" : "false", t1 - t0, markersProvider->GetCount( RPT_SEVERITY_ERROR ),
                    markersProvider->GetCount( RPT_SEVERITY_WARNING ), ratsnestProvider->GetCount() );
     g_result = buf;
+    return g_result.c_str();
+}
+
+
+} // extern "C"
+
+/// One marker as jx_markers lists it (null when it is not a DRC marker).
+static nlohmann::json markerJson( PCB_MARKER* marker, DRC_ENGINE* drcEngine )
+{
+    std::shared_ptr<DRC_ITEM> item = std::static_pointer_cast<DRC_ITEM>( marker->GetRCItem() );
+
+    if( !item )
+        return nullptr;
+
+    nlohmann::json m;
+    m["code"] = item->GetErrorCode();
+    m["key"] = std::string( item->GetSettingsKey().ToUTF8() );
+    m["msg"] = std::string( item->GetErrorMessage( false ).ToUTF8() );
+    m["items"] = nlohmann::json::array();
+
+    for( const KIID& id : item->GetIDs() )
+        m["items"].push_back( std::string( id.AsString().ToUTF8() ) );
+    m["x"] = marker->GetPos().x;
+    m["y"] = marker->GetPos().y;
+    m["layer"] = marker->GetMarkerType() == MARKER_BASE::MARKER_DRAWING_SHEET ? (int) LAYER_DRAWINGSHEET
+                                                                                : (int) marker->GetLayer();
+    m["type"] = (int) marker->GetMarkerType();
+    m["excluded"] = marker->IsExcluded();
+    m["comment"] = std::string( marker->GetComment().ToUTF8() );
+
+    if( DRC_RULE* rule = item->GetViolatingRule() )
+    {
+        m["rule"] = std::string( rule->m_Name.ToUTF8() );
+        m["ruleIndex"] = drcEngine ? drcEngine->RuleIndex( rule ) : -1;
+        m["ruleSeverity"] = (int) rule->m_Severity;
+        m["ruleSource"] = (int) rule->GetImplicitSource();
+    }
+
+    const std::vector<PCB_SHAPE>& path = marker->GetPath();
+
+    if( !path.empty() )
+    {
+        nlohmann::json shapes = nlohmann::json::array();
+
+        for( const PCB_SHAPE& sh : path )
+        {
+            nlohmann::json j = { { "shape", (int) sh.GetShape() },
+                                 { "x1", sh.GetStart().x }, { "y1", sh.GetStart().y },
+                                 { "x2", sh.GetEnd().x }, { "y2", sh.GetEnd().y },
+                                 { "w", sh.GetWidth() }, { "layer", (int) sh.GetLayer() } };
+
+            if( sh.GetShape() == SHAPE_T::ARC )
+            {
+                j["mx"] = sh.GetArcMid().x;
+                j["my"] = sh.GetArcMid().y;
+            }
+            else if( sh.GetShape() == SHAPE_T::CIRCLE )
+            {
+                j["mx"] = sh.GetCenter().x;
+                j["my"] = sh.GetCenter().y;
+            }
+
+            shapes.push_back( std::move( j ) );
+        }
+
+        m["path"] = { { "shapes", shapes },
+                      { "x1", marker->GetPathStart().x }, { "y1", marker->GetPathStart().y },
+                      { "x2", marker->GetPathEnd().x }, { "y2", marker->GetPathEnd().y } };
+    }
+
+    return m;
+}
+
+extern "C" {
+
+/**
+ * The markers the last jx_drc left on the board, whole: everything the desktop's DRC_TOOL needs to make the same
+ * markers on its own board (the JSON report drops the marker's place, layer and path, and the rule it names).
+ * [ { code, key, msg, items: [uuids], x, y (IU), layer, type, excluded, comment, rule, ruleIndex, ruleSeverity,
+ *     ruleSource,
+ *     path: { shapes: [ { shape, x1, y1, x2, y2, mx, my, w, layer } ], x1, y1, x2, y2 } } ]
+ * ruleIndex is the rule's place in the DRC engine's rule list (names repeat; the desktop compiles the same list), or
+ * -1 for a rule a test made for itself (the solder mask bridge test's).
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_markers()
+{
+    g_result = "[]";
+
+    if( !g_board )
+        return g_result.c_str();
+
+    DRC_ENGINE*    drcEngine = g_board->GetDesignSettings().m_DRCEngine.get();
+    nlohmann::json out = nlohmann::json::array();
+
+    for( PCB_MARKER* marker : g_board->Markers() )
+    {
+        nlohmann::json m = markerJson( marker, drcEngine );
+
+        if( !m.is_null() )
+            out.push_back( std::move( m ) );
+    }
+
+    g_result = out.dump();
     return g_result.c_str();
 }
 
@@ -1506,6 +1621,10 @@ EMSCRIPTEN_KEEPALIVE const char* jx_netlist( const char* aRequestJson )
 
 } // extern "C"
 
+#ifndef __EMSCRIPTEN__
+#include <engine/pcb_engine.h>
+#endif
+
 #ifdef __EMSCRIPTEN__
 int main()
 {
@@ -1525,10 +1644,320 @@ int main()
  *   { "fn": "job", "request": { "job": "gerbers", ... } }   jx_job's answer
  *   { "fn": "netlist", "request": { "netlist": "x.net", ... } }   jx_netlist's answer
  */
-int main()
+namespace
+{
+/// The zones of g_board as sorted file text without their uuids (teardrops get fresh ids on every rebuild).
+/// The filled area of g_board's zones per layer (mm²), and their outline vertices.
+std::map<int, double> fillAreas( long long* aVerts, std::map<std::string, double>* aByZone = nullptr )
+{
+    std::map<int, double> out;
+    *aVerts = 0;
+
+    for( ZONE* zone : g_board->Zones() )
+    {
+        for( PCB_LAYER_ID layer : zone->GetLayerSet() )
+        {
+            if( std::shared_ptr<SHAPE_POLY_SET> fill = zone->GetFilledPolysList( layer ) )
+            {
+                out[layer] += fill->Area() / 1e12;
+                *aVerts += fill->TotalVertices();
+
+                if( aByZone && !zone->IsTeardropArea() )
+                    ( *aByZone )[zone->m_Uuid.AsStdString() + "/" + std::to_string( layer )] += fill->Area() / 1e12;
+                else if( aByZone )
+                    ( *aByZone )["teardrops/" + std::to_string( layer )] += fill->Area() / 1e12;
+            }
+        }
+    }
+
+    return out;
+}
+
+
+std::vector<std::string> zoneTexts()
+{
+    std::vector<std::string> out;
+
+    for( ZONE* zone : g_board->Zones() )
+    {
+        std::string text = PCB_COLLAB::FormatItemSexpr( zone );
+        size_t      at;
+
+        while( ( at = text.find( "(uuid \"" ) ) != std::string::npos )
+            text.erase( at, text.find( ')', at ) - at + 1 );
+
+        out.push_back( std::move( text ) );
+    }
+
+    std::sort( out.begin(), out.end() );
+    return out;
+}
+
+
+double msSince( std::chrono::steady_clock::time_point aStart )
+{
+    return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - aStart ).count();
+}
+
+
+/**
+ * junction_engine --check-host <board> [--units N] [--repeat N]: the desktop's engine-bundle path
+ * (pcbnew/engine/pcb_engine.cpp) against this build, on one board.  DRC and Fill All Zones run here and on the
+ * bundle JX_ENGINE_BUNDLE names (through JX_ENGINE_HOST), and the markers and zones they leave on the board must be
+ * the same.  Prints one JSON line with the verdicts and the times.
+ */
+int checkHost( int argc, char** argv )
+{
+    std::string board = argv[2];
+    int         units = 0, repeat = 1;
+
+    for( int i = 3; i + 1 < argc; i += 2 )
+    {
+        if( std::string( argv[i] ) == "--units" )
+            units = std::atoi( argv[i + 1] );
+        else if( std::string( argv[i] ) == "--repeat" )
+            repeat = std::max( 1, std::atoi( argv[i + 1] ) );
+    }
+
+    if( !PCB_ENGINE::UseNewerEngine() )
+    {
+        std::cout << nlohmann::json( { { "error", "no engine bundle (JX_ENGINE_BUNDLE, JX_ENGINE_HOST)" } } ).dump()
+                  << std::endl;
+        return 2;
+    }
+
+    nlohmann::json out = { { "board", board }, { "engine", std::string( PCB_ENGINE::Describe().ToUTF8() ) } };
+    auto           load = [&]()
+    {
+        if( !jx_load( board.c_str() ) )
+            throw std::runtime_error( "could not load " + board );
+    };
+
+    // DRC: this build, then the bundle on the same board (the markers this build made are not in its file text)
+    std::vector<double> nativeDrc, hostDrc, nativeFill, hostFill;
+    nlohmann::json      nativeMarkers, hostMarkers;
+    std::multiset<std::string> firstNative;
+    bool                       nativeRepeatable = true;
+    std::string         drcPath = wxFileName::CreateTempFileName( wxS( "jxdrc" ) ).ToStdString();
+
+    for( int r = 0; r < repeat; ++r )
+    {
+        load();
+        auto t = std::chrono::steady_clock::now();
+        jx_drc( drcPath.c_str(), 0, units );
+        nativeDrc.push_back( msSince( t ) );
+        nativeMarkers = nlohmann::json::parse( jx_markers() );
+
+        // KiCad's own repeatability on this board: the same markers on every run of this build?
+        std::multiset<std::string> runSet;
+
+        for( const nlohmann::json& m : nativeMarkers )
+            runSet.insert( m.dump() );
+
+        if( r == 0 )
+            firstNative = runSet;
+        else if( runSet != firstNative )
+            nativeRepeatable = false;
+
+        DRC_ENGINE*              drcEngine = g_board->GetDesignSettings().m_DRCEngine.get();
+        std::vector<PCB_MARKER*> made;
+        wxString                 error;
+
+        t = std::chrono::steady_clock::now();
+        bool ok = PCB_ENGINE::RunDrc( g_board, drcEngine, units, false,
+                                      [&]( PCB_MARKER* aMarker )
+                                      {
+                                          made.push_back( aMarker );
+                                      },
+                                      nullptr, &error );
+        hostDrc.push_back( msSince( t ) );
+
+        if( !ok )
+        {
+            out["drc"] = { { "error", std::string( error.ToUTF8() ) } };
+            break;
+        }
+
+        hostMarkers = nlohmann::json::array();
+
+        // as the DRC dialog does around DRC_TOOL's commit: the markers join the board and its exclusions apply
+        for( PCB_MARKER* m : made )
+            g_board->Add( m, ADD_MODE::APPEND, true );
+
+        g_board->ResolveDRCExclusions( false );
+
+        for( PCB_MARKER* m : made )
+            hostMarkers.push_back( markerJson( m, drcEngine ) );
+    }
+
+    wxRemoveFile( drcPath );
+
+    if( !out.contains( "drc" ) )
+    {
+        // the order the engines report in is the providers' order on both; compare as lists
+        out["drc"] = { { "identical", nativeMarkers == hostMarkers },
+                       { "markers", nativeMarkers.size() },
+                       { "host_markers", hostMarkers.size() } };
+
+        // the same markers in another order (a provider's threads finish in any order)
+        std::multiset<std::string> a, b;
+
+        for( const nlohmann::json& m : nativeMarkers )
+            a.insert( m.dump() );
+
+        for( const nlohmann::json& m : hostMarkers )
+            b.insert( m.dump() );
+
+        out["drc"]["same_set"] = a == b;
+        out["drc"]["native_repeatable"] = repeat > 1 ? nlohmann::json( nativeRepeatable ) : nlohmann::json();
+        nlohmann::json onlyNative = nlohmann::json::array(), onlyHost = nlohmann::json::array();
+
+        for( const std::string& m : a )
+        {
+            if( !b.count( m ) && onlyNative.size() < 3 )
+                onlyNative.push_back( nlohmann::json::parse( m ) );
+        }
+
+        for( const std::string& m : b )
+        {
+            if( !a.count( m ) && onlyHost.size() < 3 )
+                onlyHost.push_back( nlohmann::json::parse( m ) );
+        }
+
+        out["drc"]["only_native"] = onlyNative;
+        out["drc"]["only_host"] = onlyHost;
+
+        if( nativeMarkers != hostMarkers )
+        {
+            for( size_t i = 0; i < std::max( nativeMarkers.size(), hostMarkers.size() ); ++i )
+            {
+                nlohmann::json a = i < nativeMarkers.size() ? nativeMarkers[i] : nlohmann::json();
+                nlohmann::json b = i < hostMarkers.size() ? hostMarkers[i] : nlohmann::json();
+
+                if( a != b )
+                {
+                    out["drc"]["first_difference"] = { { "index", i }, { "native", a }, { "host", b } };
+                    break;
+                }
+            }
+        }
+    }
+
+    // Fill All Zones (teardrops rebuilt first)
+    std::vector<std::string> nativeZones, hostZones;
+    std::map<int, double>    nativeAreas, hostAreas;
+    long long                nativeVerts = 0, hostVerts = 0;
+    std::map<std::string, double> nativeByZone, hostByZone;
+
+    for( int r = 0; r < repeat; ++r )
+    {
+        load();
+        auto t = std::chrono::steady_clock::now();
+        jx_fill( 1 );
+        nativeFill.push_back( msSince( t ) );
+        nativeZones = zoneTexts();
+        nativeAreas = fillAreas( &nativeVerts, &nativeByZone );
+
+        load();
+        BOARD_COMMIT commit( toolManager() );
+        wxString     error;
+
+        t = std::chrono::steady_clock::now();
+        bool ok = PCB_ENGINE::FillAllZones( g_board, commit, nullptr, nullptr, &error );
+
+        if( ok )
+            commit.Push( _( "Fill Zone(s)" ), ZONE_FILL_OP );
+        else
+            commit.Revert();
+
+        hostFill.push_back( msSince( t ) );
+
+        if( !ok )
+        {
+            out["fill"] = { { "error", std::string( error.ToUTF8() ) } };
+            break;
+        }
+
+        hostZones = zoneTexts();
+        hostAreas = fillAreas( &hostVerts, &hostByZone );
+    }
+
+    if( !out.contains( "fill" ) )
+    {
+        out["fill"] = { { "identical", nativeZones == hostZones },
+                        { "zones", nativeZones.size() },
+                        { "host_zones", hostZones.size() } };
+
+        double worst = 0.0;
+
+        for( const auto& [layer, area] : nativeAreas )
+            worst = std::max( worst, std::abs( area - hostAreas[layer] ) );
+
+        out["fill"]["max_layer_area_diff_mm2"] = worst;
+
+        nlohmann::json zonesOff = nlohmann::json::array();
+
+        for( const auto& [id, area] : nativeByZone )
+        {
+            double other = hostByZone.count( id ) ? hostByZone[id] : -1.0;
+
+            if( std::abs( area - other ) > 1e-3 && zonesOff.size() < 5 )
+                zonesOff.push_back( { { "zone", id }, { "native", area }, { "host", other } } );
+        }
+
+        out["fill"]["zones_off"] = zonesOff;
+        out["fill"]["vertices"] = nativeVerts;
+        out["fill"]["host_vertices"] = hostVerts;
+
+        for( size_t i = 0; i < std::min( nativeZones.size(), hostZones.size() ); ++i )
+        {
+            if( nativeZones[i] != hostZones[i] )
+            {
+                size_t at = 0;
+
+                while( at < nativeZones[i].size() && at < hostZones[i].size() && nativeZones[i][at] == hostZones[i][at] )
+                    ++at;
+
+                size_t from = at > 200 ? at - 200 : 0;
+                out["fill"]["first_difference"] = { { "zone", i },
+                                                    { "native", nativeZones[i].substr( from, 400 ) },
+                                                    { "host", hostZones[i].substr( from, 400 ) } };
+                break;
+            }
+        }
+    }
+
+    auto best = []( const std::vector<double>& v )
+    {
+        return v.empty() ? 0.0 : *std::min_element( v.begin(), v.end() );
+    };
+
+    out["ms"] = { { "drc_native", best( nativeDrc ) }, { "drc_host", best( hostDrc ) },
+                  { "fill_native", best( nativeFill ) }, { "fill_host", best( hostFill ) } };
+
+    std::cout << out.dump() << std::endl;
+    return 0;
+}
+} // namespace
+
+
+int main( int argc, char** argv )
 {
     if( !jx_init( 1 ) )
         return 1;
+
+    if( argc >= 3 && std::string( argv[1] ) == "--check-host" )
+    {
+        try
+        {
+            return checkHost( argc, argv );
+        }
+        catch( const std::exception& e )
+        {
+            std::cout << nlohmann::json( { { "error", e.what() } } ).dump() << std::endl;
+            return 1;
+        }
+    }
 
     std::string line;
 
@@ -1565,6 +1994,8 @@ int main()
                 out = jx_fill( cmd.value( "teardrops", 1 ) );
             else if( fn == "zone_changes" )
                 out = jx_zone_changes();
+            else if( fn == "markers" )
+                out = jx_markers();
             else if( fn == "drc" )
                 out = jx_drc( path.c_str(), cmd.value( "allTrackErrors", false ) ? 1 : 0, cmd.value( "units", 0 ) );
             else if( fn == "save" )

@@ -9,6 +9,7 @@ SRC=os.environ.get('JX_SRC',os.path.abspath(os.path.join(os.path.dirname(__file_
 # JX_THREADS=1 builds with pthreads (needs a cross-origin isolated page); the default has none and runs in any worker
 MT=os.environ.get('JX_THREADS')=='1'
 NAT=ROOT+'/build/native'
+NATR=os.path.realpath(NAT)   # build/native may be a link to the native tree
 OBJ=ROOT+('/build/wasm-mt/obj' if MT else '/build/wasm/obj')
 TARGETS={'core','kimath','sexpr','kicommon','common','pcbcommon','connectivity','pnsrouter',
  'pcbnew_kiface_objects','kiapi','clipper2','fmt','tinyspline_lib','delaunator',
@@ -46,12 +47,12 @@ for e in cc:
             v=a[i+1]; i+=2
             if x=='-isystem':
                 if v in SYSI: fl.append('-I'+ROOT+'/sysroot/include/'+SYSI[v])
-                elif v.startswith(SRC) or v.startswith(NAT): fl.append('-I'+v)
+                elif v.startswith(SRC) or v.startswith(NAT) or v.startswith(NATR): fl.append('-I'+v)
             else: fl+= [x,v]
             continue
         if x.startswith('-I'):
             v=x[2:]
-            if v.startswith(SRC) or v.startswith(NAT): fl.append(x)
+            if v.startswith(SRC) or v.startswith(NAT) or v.startswith(NATR): fl.append(x)
         elif x.startswith('-D'):
             if x[2:].split('=')[0] not in DROPD: fl.append(shlex.quote(x))
         elif x.startswith('-std='): fl.append(x)

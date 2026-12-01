@@ -30,6 +30,10 @@ public:
 
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
+
+private:
+    wxCheckBox*   m_cbNewerEngines;   ///< run checks and fills on a newer engine from junctioneda.com
+    wxStaticText* m_engineInUse;
 };
 
 #endif // PANEL_PACKAGES_AND_SETTINGS_H_

@@ -1452,7 +1452,7 @@ async function kicadExport(req: Request): Promise<Reply> {
   // a small text file is also given as text, so a netlist or a report can be read without the download
   let text: string | undefined;
   if (one && one.data.length <= 24000 && a.inline !== false) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(one.data); } catch { text = undefined; } }
-  return { result: { document: done.document, format, engine: "kicad", kicad_version: done.kicad, download: stored.download, file: stored.file, size_kb: Math.max(1, Math.round(data.length / 1024)),
+  return { result: { document: done.document, format, engine: "kicad", kicad_version: done.kicad, engine_build: done.build, download: stored.download, file: stored.file, size_kb: Math.max(1, Math.round(data.length / 1024)),
     contains: one ? undefined : done.files.map((f) => f.name), text, messages: done.messages.length ? done.messages : undefined,
     note: `${done.what}, written by KiCad's own exporter. Give the person the download link: it opens for members of the project signed in to the site.` } };
 }

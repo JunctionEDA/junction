@@ -39,7 +39,7 @@ export interface SchematicSource {
   /** library footprints by LIB_ID for the pin maps, as files "<nick>.pretty/<name>.kicad_mod" */
   footprints?(ids: string[]): Promise<Record<string, string>>;
 }
-export interface KicadExportDone { document: string; stem: string; what: string; kicad: string; files: JobFile[]; messages: string[] }
+export interface KicadExportDone { document: string; stem: string; what: string; kicad: string; build?: string; files: JobFile[]; messages: string[] }
 const base = (p: string): string => p.split("/").pop() || p;
 
 /**
@@ -75,5 +75,5 @@ export async function runKicadExport(format: string, a: Record<string, any>, src
   if (!r) throw new ToolError("KiCad's engine is not available here.");
   const messages = (r.answer.messages || []).filter((m) => m.severity === "error" || m.severity === "warning").map((m) => `${m.severity}: ${m.text}`).slice(0, 20);
   if (!r.answer.ok || !r.files.length) throw new ToolError(`KiCad could not write the ${spec.what.toLowerCase()}${r.answer.error ? `: ${r.answer.error}` : messages.length ? `: ${messages.join("; ")}` : ` (exit code ${r.answer.code})`}.`);
-  return { document, stem, what: spec.what, kicad: r.version.kicad, files: r.files, messages };
+  return { document, stem, what: spec.what, kicad: r.version.kicad, build: (r.version as { build?: string }).build, files: r.files, messages };
 }

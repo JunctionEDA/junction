@@ -44,6 +44,8 @@
 #include <core/profile.h>
 #include <pcb_generator.h>
 #include <tools/generator_tool.h>
+#include <engine/pcb_engine.h>
+#include <wx/log.h>
 
 ZONE_FILLER_TOOL::ZONE_FILLER_TOOL() :
     PCB_TOOL_BASE( ZONE_FILLER_TOOL_NAME ),
@@ -187,6 +189,49 @@ bool ZONE_FILLER_TOOL::FillAllZones( wxWindow* aCaller, PROGRESS_REPORTER* aRepo
     PCB_EDIT_FRAME*                       frame = nullptr;
     if( !aHeadless )
         frame = getEditFrame<PCB_EDIT_FRAME>();
+
+    // A newer engine than this desktop's own (a fetched engine bundle, see common/engine_host) fills the board when
+    // one is in use; if it cannot, the fill below runs as always.
+    if( PCB_ENGINE::UseNewerEngine() )
+    {
+        std::unique_ptr<WX_PROGRESS_REPORTER> engineReporter;
+        PROGRESS_REPORTER*                    rep = aReporter;
+
+        if( !rep && !aHeadless )
+        {
+            engineReporter = std::make_unique<WX_PROGRESS_REPORTER>( aCaller, _( "Fill All Zones" ), 2,
+                                                                     PR_CAN_ABORT );
+            rep = engineReporter.get();
+        }
+
+        BOARD_COMMIT engineCommit( this );
+        wxString     error;
+
+        if( PCB_ENGINE::FillAllZones( board(), engineCommit, aHeadless ? nullptr : view(), rep, &error ) )
+        {
+            std::vector<ZONE*> zones( board()->Zones().begin(), board()->Zones().end() );
+
+            board()->OnZonesFilled( zones );
+            std::vector<PCB_GENERATOR*> regenerated = RegenerateDirtyGenerators( engineCommit );
+
+            engineCommit.Push( _( "Fill Zone(s)" ), ZONE_FILL_OP );
+
+            if( !aHeadless )
+                frame->m_ZoneFillsDirty = false;
+
+            refillAroundGenerators( regenerated );
+            PostFillRefresh( aHeadless );
+            m_fillInProgress = false;
+
+            if( !aHeadless )
+                canvas()->Bind( wxEVT_IDLE, &ZONE_FILLER_TOOL::singleShotRefocus, this );
+
+            return true;
+        }
+
+        engineCommit.Revert();
+        wxLogTrace( wxT( "JUNCTION_ENGINE" ), wxT( "newer engine could not fill (%s); filling here" ), error );
+    }
 
     BOARD_COMMIT                          commit( this );
     std::unique_ptr<WX_PROGRESS_REPORTER> reporter;
