@@ -34,6 +34,16 @@
 #include <wx/datetime.h>
 #include <wx/translation.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
 #include <atomic>
 #include <fstream>
 #include <mutex>
@@ -48,6 +58,85 @@ static const wxChar* traceEngine = wxT( "JUNCTION_ENGINE" );
 #define ENGINE_QUERY_ENDPOINT "https://junctioneda.com/api/desktop/engine"
 
 static std::mutex s_stateMutex;
+
+
+/// Run a program and wait for it, its output (stdout and stderr) going to aLog.  Unlike wxExecute this is safe off
+/// the main thread (the engine check runs in the background; wxExecute there crashed on macOS).
+/// @return the exit code, or -1 when it could not be started.
+static long runAndWait( const std::vector<wxString>& aArgv, const wxString& aLog )
+{
+#ifdef _WIN32
+    wxString cmd;
+
+    for( const wxString& a : aArgv )
+        cmd << ( cmd.IsEmpty() ? wxS( "" ) : wxS( " " ) ) << wxS( "\"" ) << a << wxS( "\"" );
+
+    SECURITY_ATTRIBUTES sa = { sizeof( sa ), nullptr, TRUE };
+    HANDLE log = CreateFileW( aLog.wc_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr );
+
+    if( log == INVALID_HANDLE_VALUE )
+        return -1;
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof( si );
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle( STD_INPUT_HANDLE );
+    si.hStdOutput = log;
+    si.hStdError = log;
+
+    PROCESS_INFORMATION pi = {};
+    std::wstring        line = cmd.ToStdWstring();
+    BOOL ok = CreateProcessW( nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
+                              &pi );
+    CloseHandle( log );
+
+    if( !ok )
+        return -1;
+
+    WaitForSingleObject( pi.hProcess, INFINITE );
+    DWORD code = 1;
+    GetExitCodeProcess( pi.hProcess, &code );
+    CloseHandle( pi.hProcess );
+    CloseHandle( pi.hThread );
+    return (long) code;
+#else
+    std::vector<std::string> args;
+
+    for( const wxString& a : aArgv )
+        args.emplace_back( a.fn_str() );
+
+    std::vector<char*> argv;
+
+    for( std::string& a : args )
+        argv.push_back( a.data() );
+
+    argv.push_back( nullptr );
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init( &actions );
+    std::string logPath( aLog.fn_str() );
+    posix_spawn_file_actions_addopen( &actions, 1, logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644 );
+    posix_spawn_file_actions_adddup2( &actions, 1, 2 );
+
+    pid_t pid = 0;
+    int   err = posix_spawn( &pid, argv[0], &actions, nullptr, argv.data(), environ );
+    posix_spawn_file_actions_destroy( &actions );
+
+    if( err != 0 )
+        return -1;
+
+    int status = 0;
+
+    while( waitpid( pid, &status, 0 ) < 0 )
+    {
+        if( errno != EINTR )
+            return -1;
+    }
+
+    return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+#endif
+}
 
 
 // ------------------------------------------------------------------------------------------- ENGINE_BUNDLES
@@ -805,15 +894,27 @@ wxString ENGINE_UPDATER::CheckNow( PROGRESS_REPORTER* aReporter )
     wxFileName cache( ENGINE_BUNDLES::StateDir(), wxEmptyString );
     cache.AppendDir( wxS( "compiled" ) );
 
-    wxString cmd = wxString::Format( wxS( "\"%s\" selftest \"%s\" --abi %d --sch-abi %d --cache \"%s\"" ),
-                                     ENGINE_BUNDLES::HostExecutable(), staging.GetPath(),
-                                     ENGINE_BUNDLES::BOARD_ABI, ENGINE_BUNDLES::SCHEMATIC_ABI, cache.GetPath() );
-    wxArrayString out, errs;
-    long          rc = wxExecute( cmd, out, errs, wxEXEC_SYNC | wxEXEC_HIDE_CONSOLE | wxEXEC_NOEVENTS );
+    wxString selftestLog = wxFileName( ENGINE_BUNDLES::StateDir(), wxS( "selftest.log" ) ).GetFullPath();
+    long     rc = runAndWait( { ENGINE_BUNDLES::HostExecutable(), wxS( "selftest" ), staging.GetPath(), wxS( "--abi" ),
+                                wxString::Format( wxS( "%d" ), ENGINE_BUNDLES::BOARD_ABI ), wxS( "--sch-abi" ),
+                                wxString::Format( wxS( "%d" ), ENGINE_BUNDLES::SCHEMATIC_ABI ), wxS( "--cache" ),
+                                cache.GetPath() },
+                              selftestLog );
 
     if( rc != 0 )
     {
-        wxString why = out.IsEmpty() ? wxString( wxS( "self-test failed" ) ) : out.Last();
+        wxString why = wxS( "self-test failed" );
+        wxFFile  logFile( selftestLog, wxS( "rb" ) );
+        wxString text;
+
+        if( logFile.IsOpened() && logFile.ReadAll( &text ) )
+        {
+            text.Trim();
+
+            if( !text.IsEmpty() )
+                why = text.AfterLast( '\n' ).Trim();
+        }
+
         wxFileName::Rmdir( staging.GetPath(), wxPATH_RMDIR_RECURSIVE );
         ENGINE_BUNDLES::SetAside( version, why );
         return wxS( "engine " ) + version + wxS( " failed its self-test: " ) + why;
