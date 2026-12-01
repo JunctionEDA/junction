@@ -415,7 +415,9 @@ def _settle(self, skip=(), reach: float = 6.0) -> dict:
             taken["~~" + a["ref"]] = _band(S, b)
     small = [p for p in S.parts if len(p["pads"]) == 2 and p["ref"].lower() not in held and not S.antenna(p)]
     for p in sorted(small, key=lambda p: p["ref"], reverse=True):
-        b = taken[p["ref"]]; others = [t for r, t in taken.items() if r != p["ref"] and not (r.startswith("~~") and p["ref"] in radio)]
+        side = p.get("side", "front")      # a capacitor on the back under a chip stands on nothing
+        b = taken[p["ref"]]; others = [t for r, t in taken.items() if r != p["ref"] and not (r.startswith("~~") and p["ref"] in radio)
+                                       and (r.startswith("~") or S.by_ref.get(r, {}).get("side", "front") == side)]
         if _free(S, b, others):
             continue
         w, h = b[2] - b[0], b[3] - b[1]; cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2; best = None

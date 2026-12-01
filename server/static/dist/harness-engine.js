@@ -223407,17 +223407,31 @@ function build3(input) {
             byGroup.get(g2).push(pl.ref);
           }
           lines.push({ kind: "modify", text: `Place ${res.placements.length} footprint${res.placements.length === 1 ? "" : "s"} in ${byGroup.size} group${byGroup.size === 1 ? "" : "s"} inside (${res.outline.map(fmt8).join(", ")})`, ids: cs.map((c) => c.id) });
+          const sc = res.score;
+          const head3 = (l, n3) => l.length > n3 ? l.slice(0, n3) : l;
+          const score = {
+            ratsnest: sc.ratsnest,
+            overlaps: sc.overlaps,
+            courtyardClashes: sc.courtyardClashes,
+            outside: sc.outside,
+            area: sc.area,
+            fill: res.fill,
+            clashes: sc.clashes.length ? head3(sc.clashes, 8) : void 0,
+            outsideRefs: sc.outsideRefs.length ? head3(sc.outsideRefs, 12) : void 0
+          };
+          const small = res.placements.length <= 40;
           details.push({ auto_place: {
             candidates: ranking,
             outline: res.outline.map(r46),
             outline_from_board: res.outlineFromBoard,
-            score: res.score,
-            groups: res.groups,
+            score,
+            placed: res.placements.length,
+            groups: small ? res.groups : res.groups.map((g2) => ({ name: g2.name, anchor: g2.anchor, parts: g2.refs.length, box: g2.box })),
             unknown_refs: res.unknown,
             turned: res.turned,
             motion_sensors: res.motion_sensors,
-            placements: res.placements.map((pl) => ({ ref: pl.ref, x: r46(pl.x), y: r46(pl.y), rotation: pl.rot, side: pl.side })),
-            note: "overlaps, courtyardClashes and outside should be 0; ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor."
+            placements: small ? res.placements.map((pl) => ({ ref: pl.ref, x: r46(pl.x), y: r46(pl.y), rotation: pl.rot, side: pl.side })) : void 0,
+            note: "overlaps, courtyardClashes and outside should be 0 (clashes and outsideRefs list the first few); fill is the share of the board the courtyards cover (the owner's boards: 0.37 to 0.46; fit: true pulls the outline in); ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor."
           } });
           break;
         }
@@ -258347,13 +258361,13 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
       }
       return { name: b.name.startsWith("~") ? b.anchor.ref : b.name, anchor: b.anchor.ref, refs: b.parts.map((p) => p.ref), box: box3.map(r3) };
     });
-    let fill3 = 0;
+    let fill4 = 0;
     for (const p of finalBox.keys()) if (p.movable) {
       const q6 = finalBox.get(p);
-      fill3 += Math.max(0, Math.min(q6[2], O3[2]) - Math.max(q6[0], O3[0])) * Math.max(0, Math.min(q6[3], O3[3]) - Math.max(q6[1], O3[1]));
+      fill4 += Math.max(0, Math.min(q6[2], O3[2]) - Math.max(q6[0], O3[0])) * Math.max(0, Math.min(q6[3], O3[3]) - Math.max(q6[1], O3[1]));
     }
-    fill3 /= (O3[2] - O3[0]) * (O3[3] - O3[1]);
-    return { placements: placements3, score: score2, groups: groups2, squeezed, O: O3, fill: fill3 };
+    fill4 /= (O3[2] - O3[0]) * (O3[3] - O3[1]);
+    return { placements: placements3, score: score2, groups: groups2, squeezed, O: O3, fill: fill4 };
   };
   const stillRefs = new Set(still.map((p) => p.ref));
   const O0 = outline;
@@ -258376,6 +258390,7 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
         hi = mid2;
       } else lo = mid2;
     }
+    const pinned = specs.size > 0 && Array.from(specs.values()).some((sp) => typeof sp.fixed === "object" && !!sp.fixed);
     let O22 = best.O.slice();
     for (const side of [2, 3]) {
       let a = side === 2 ? O22[0] + 5 : O22[1] + 5, b = O22[side];
@@ -258391,6 +258406,20 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
         } else a = m;
       }
     }
+    if (pinned) for (const side of [0, 1]) {
+      let a = O22[side], b = O22[side + 2] - 5;
+      while (b - a > 1) {
+        const m = Math.round((a + b) / 2);
+        const t = O22.slice();
+        t[side] = m;
+        const r = arrange(t, 2);
+        if (good(r, true)) {
+          best = r;
+          a = m;
+          O22 = t;
+        } else b = m;
+      }
+    }
     res = arrange(O22);
     for (let i = 0; i < 6 && !good(res); i++) {
       O22 = [O22[0], O22[1], O22[2] + 1, O22[3] + 1];
@@ -258400,11 +258429,12 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
   }
   const { placements: placements2, score, groups } = res;
   const O2 = res.O;
+  const fill3 = r3(res.fill);
   const oriented = motion.length ? motion.map((ref) => {
     const pl = placements2.find((q6) => q6.ref === ref);
     return { ref, rot: pl ? pl.rot : null, axes: pl && norm2(pl.rot) % 90 === 0 ? "sensor X points " + ["right", "up", "left", "down"][norm2(pl.rot) / 90] + " and Y " + ["up", "left", "down", "right"][norm2(pl.rot) / 90] + " on the board seen from the top (pin 1 top left at 0\xB0, as in most datasheets' top view)" + (pl.side === "back" ? "; on the back, so X is mirrored and Z points down" : "") : "not square to the board" };
   }) : void 0;
-  return { placements: placements2, score, outline: O2.map(r3), outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : void 0, motion_sensors: oriented };
+  return { placements: placements2, score, fill: fill3, outline: O2.map(r3), outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : void 0, motion_sensors: oriented };
 }
 function mstTotal(pads) {
   const by = /* @__PURE__ */ new Map();
@@ -287639,12 +287669,44 @@ async function reviewBoard(doc2, path2) {
   }
   {
     if (isFinite(x0) && fps.length) {
+      const wired2 = fps.filter((f5) => f5.box && f5.pads.some((p) => p.net && !/^unconnected-/.test(p.net)));
       const board3 = (x1 - x0) * (y1 - y0);
-      let used = 0;
-      for (const f5 of fps) if (f5.box) used += (f5.box[2] - f5.box[0]) * (f5.box[3] - f5.box[1]);
-      const backToo = fps.some((f5) => f5.side === "back" && f5.pads.length >= 2);
-      const share = used / (board3 * (backToo ? 2 : 1));
-      if (share < 0.2 && board3 > 400) add4("size", "note", `Parts cover ${Math.round(share * 100)} % of the ${r26(x1 - x0)} x ${r26(y1 - y0)} mm board. Unless the size is fixed by a case or a connector pattern, it can be smaller.`);
+      const clip2 = (b) => Math.max(0, Math.min(b[2], x1) - Math.max(b[0], x0)) * Math.max(0, Math.min(b[3], y1) - Math.max(b[1], y0));
+      const share = wired2.reduce((a, f5) => a + clip2(f5.box), 0) / board3;
+      const items = [];
+      if (wired2.length >= 3 && share < 0.3) items.push(`courtyards cover ${Math.round(share * 100)} % of the ${r26(x1 - x0)} x ${r26(y1 - y0)} mm board (the owner's boards: 37 to 46 %)`);
+      if (wired2.length >= 3) {
+        const pb = [Math.min(...wired2.map((f5) => f5.box[0])), Math.min(...wired2.map((f5) => f5.box[1])), Math.max(...wired2.map((f5) => f5.box[2])), Math.max(...wired2.map((f5) => f5.box[3]))];
+        const held3 = (i) => wired2.some((f5) => i === 0 ? f5.box[0] <= x0 + 0.5 : i === 1 ? f5.box[1] <= y0 + 0.5 : i === 2 ? f5.box[2] >= x1 - 0.5 : f5.box[3] >= y1 - 0.5);
+        const slack = [pb[0] - x0, pb[1] - y0, x1 - pb[2], y1 - pb[3]];
+        const names2 = ["left", "top", "right", "bottom"];
+        const loose = slack.map((v, i) => v > 2 && !held3(i) ? `${names2[i]} ${r26(v)} mm` : "").filter(Boolean);
+        if (loose.length) items.push(`empty board between the parts and the edge: ${loose.join(", ")} (parts sit 0.6 to 2 mm from an edge)`);
+        const st = 0.5, nx = Math.floor((x1 - x0) / st), ny = Math.floor((y1 - y0) / st);
+        if (nx > 0 && ny > 0 && nx * ny <= 4e6) {
+          const full3 = new Uint8Array(nx * ny);
+          for (const f5 of wired2) {
+            const i0 = Math.max(0, Math.floor((f5.box[0] - x0) / st)), i1 = Math.min(nx, Math.ceil((f5.box[2] - x0) / st)), j0 = Math.max(0, Math.floor((f5.box[1] - y0) / st)), j1 = Math.min(ny, Math.ceil((f5.box[3] - y0) / st));
+            for (let j = j0; j < j1; j++) full3.fill(1, j * nx + i0, j * nx + i1);
+          }
+          let prev = new Int32Array(nx + 1), best = 0, bi = 0, bj = 0;
+          for (let j = 0; j < ny; j++) {
+            const cur2 = new Int32Array(nx + 1);
+            for (let i = 0; i < nx; i++) if (!full3[j * nx + i]) {
+              cur2[i + 1] = 1 + Math.min(prev[i + 1], cur2[i], prev[i]);
+              if (cur2[i + 1] > best) {
+                best = cur2[i + 1];
+                bi = i;
+                bj = j;
+              }
+            }
+            prev = cur2;
+          }
+          const sz = best * st;
+          if (sz > Math.max(8, 0.2 * Math.min(x1 - x0, y1 - y0))) items.push(`an empty ${r26(sz)} x ${r26(sz)} mm area centred at (${r26(x0 + (bi + 1) * st - sz / 2)}, ${r26(y0 + (bj + 1) * st - sz / 2)}) between the clusters`);
+        }
+      }
+      if (items.length) add4("size", "warning", "The board is not packed tight. Unless its size is set by a case or a connector pattern, close the gaps between the clusters and pull the outline in round the parts: board.pack() (before routing), or board.shrink() for the outline alone; board.density() gives the numbers.", items);
     }
     const hit5 = (a, b, g2) => a[0] < b[2] + g2 && a[2] > b[0] - g2 && a[1] < b[3] + g2 && a[3] > b[1] - g2;
     const tight = [];

@@ -38,6 +38,8 @@ from . import twins as _twins
 _twins.install(Board)
 from . import craft as _craft
 _craft.install(Board)
+from . import pack as _pack
+_pack.install(Board)
 
 __all__ = ["open", "connect", "current", "Project", "Schematic", "Board", "Drawing", "System", "Harness", "Pin", "HarnessError", "parts"]
 __version__ = "0.1.0"

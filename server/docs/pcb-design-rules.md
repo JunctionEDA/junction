@@ -505,7 +505,7 @@ overlapping pieces of one net (#85); silkscreen 0.3 mm or more from the board ed
 | Default via | 0.7 mm pad, 0.3 mm drill, an annular ring of 0.15 mm or more (#70, #40) | 0.5 mm pad, 0.2 mm drill: small like the owner's earlier 0.4 on 0.25, but with the 0.15 mm ring (changed 2026-11-15); the fabricator's larger minimum wins where it cannot drill 0.2 |
 | A ground via beside a pad | kept a little away from the pad so solder is not drawn off (#76, #57) | vias are tented and sit close; no via in a small part's pad (`dfm.via_in_pad`) |
 | Fan-out of a fine-pitch part | spread out, room between vias | tight and orderly, grouped (and `vias.slot` asks only for the plane sliver between them) |
-| Decoupling on the back under the chip | common | all parts on the top side unless two sides cannot be avoided |
+| Decoupling on the back under the chip | common | all parts on the top side unless two sides cannot be avoided, except a ball-grid chip: its small capacitors go on the back under its balls, on the supply and ground vias (owner, 2026-12-01; board.under_caps) |
 | Silkscreen text | 1 mm or more | 0.5 mm references allowed on dense boards |
 
 Board corners are always rounded, as Phil's Lab does (owner, 2026-11-15; before that only on product boards): `board.outline()` draws a 1 mm radius and `design()` rounds the outline after placement.

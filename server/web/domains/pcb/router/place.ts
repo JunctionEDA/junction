@@ -23,7 +23,7 @@ export interface PlaceSpec {
 export interface PlaceOptions { footprints?: PlaceSpec[]; outline?: Box; spacing?: number; grid?: number; fit?: boolean; maxFill?: number }
 export interface Placement { ref: string; id: string; x: number; y: number; rot: number; side: "front" | "back"; group: string }
 export interface PlaceScore { ratsnest: number; overlaps: number; courtyardClashes: number; outside: number; area: number; clashes: [string, string][]; outsideRefs: string[] }
-export interface PlaceResult { motion_sensors?: { ref: string; rot: number | null; axes: string }[]; placements: Placement[]; score: PlaceScore; outline: Box; outlineFromBoard: boolean; groups: { name: string; anchor: string; refs: string[]; box: Box }[]; unknown: string[]; turned?: string[] }
+export interface PlaceResult { fill?: number; motion_sensors?: { ref: string; rot: number | null; axes: string }[]; placements: Placement[]; score: PlaceScore; outline: Box; outlineFromBoard: boolean; groups: { name: string; anchor: string; refs: string[]; box: Box }[]; unknown: string[]; turned?: string[] }
 
 interface Pad { x: number; y: number; net: string; thru: boolean }
 interface Part {
@@ -403,16 +403,19 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
     const sized = (s: number): Box => { const w = Math.ceil(W0 * s), h = Math.ceil(H0 * s); return [O0[0], O0[1], O0[0] + w, O0[1] + h]; };
     let lo = 0.3, hi = 1; let best = res;
     for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; const r = arrange(sized(mid), 2); if (good(r, true)) { best = r; hi = mid; } else lo = mid; }
-    // then each side on its own, as far as it goes
+    // then each side on its own, as far as it goes: the right and bottom, and with parts pinned anywhere (a floor plan
+    // given as fixed=) the left and top too, so the board is still pulled in round them
+    const pinned = specs.size > 0 && Array.from(specs.values()).some((sp) => typeof sp.fixed === "object" && !!sp.fixed);
     let O2 = best.O.slice() as Box;
     for (const side of [2, 3]) { let a = side === 2 ? O2[0] + 5 : O2[1] + 5, b = O2[side]; while (b - a > 1) { const m = Math.round((a + b) / 2); const t = O2.slice() as Box; t[side] = m; const r = arrange(t, 2); if (good(r, true)) { best = r; b = m; O2 = t; } else a = m; } }
+    if (pinned) for (const side of [0, 1]) { let a = O2[side], b = O2[side + 2] - 5; while (b - a > 1) { const m = Math.round((a + b) / 2); const t = O2.slice() as Box; t[side] = m; const r = arrange(t, 2); if (good(r, true)) { best = r; a = m; O2 = t; } else b = m; } }
     // the size found on a coarse search grid, placed for real; when the fine grid does not make it, a millimetre more each way
     res = arrange(O2); for (let i = 0; i < 6 && !good(res); i++) { O2 = [O2[0], O2[1], O2[2] + 1, O2[3] + 1]; res = arrange(O2); }
     if (!good(res)) res = best;    // the coarse grid's placement is legal too: better a few tenths off the fine grid than the board size thrown away
   }
-  const { placements, score, groups } = res; const O = res.O;
+  const { placements, score, groups } = res; const O = res.O; const fill = r3(res.fill);
   const oriented = motion.length ? motion.map((ref) => { const pl = placements.find((q) => q.ref === ref); return { ref, rot: pl ? pl.rot : null, axes: pl && norm(pl.rot) % 90 === 0 ? ("sensor X points " + ["right", "up", "left", "down"][norm(pl.rot) / 90] + " and Y " + ["up", "left", "down", "right"][norm(pl.rot) / 90] + " on the board seen from the top (pin 1 top left at 0°, as in most datasheets' top view)" + (pl.side === "back" ? "; on the back, so X is mirrored and Z points down" : "")) : "not square to the board" }; }) : undefined;
-  return { placements, score, outline: O.map(r3) as Box, outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : undefined, motion_sensors: oriented };
+  return { placements, score, fill, outline: O.map(r3) as Box, outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : undefined, motion_sensors: oriented };
 }
 
 /** The total length of the per-net spanning trees over pad centres: what is left to route, as the crow flies. */

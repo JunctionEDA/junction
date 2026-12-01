@@ -508,9 +508,29 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
   // ---- size, assembly space, test points
   {
     if (isFinite(x0) && fps.length) {
-      const board = (x1 - x0) * (y1 - y0); let used = 0; for (const f of fps) if (f.box) used += (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]);
-      const backToo = fps.some((f) => f.side === "back" && f.pads.length >= 2); const share = used / (board * (backToo ? 2 : 1));
-      if (share < 0.2 && board > 400) add("size", "note", `Parts cover ${Math.round(share * 100)} % of the ${r2(x1 - x0)} x ${r2(y1 - y0)} mm board. Unless the size is fixed by a case or a connector pattern, it can be smaller.`);
+      // the owner's boards: courtyards (both sides added) over 37 to 46 % of the board, the outline 0.6 to 2 mm from the
+      // parts except where a connector stands on the edge, no empty hole between the clusters (pack.py measures the same)
+      const wired = fps.filter((f) => f.box && f.pads.some((p: any) => p.net && !/^unconnected-/.test(p.net)));
+      const board = (x1 - x0) * (y1 - y0); const clip = (b: number[]) => Math.max(0, Math.min(b[2], x1) - Math.max(b[0], x0)) * Math.max(0, Math.min(b[3], y1) - Math.max(b[1], y0));
+      const share = wired.reduce((a, f) => a + clip(f.box), 0) / board; const items: string[] = [];
+      if (wired.length >= 3 && share < 0.3) items.push(`courtyards cover ${Math.round(share * 100)} % of the ${r2(x1 - x0)} x ${r2(y1 - y0)} mm board (the owner's boards: 37 to 46 %)`);
+      if (wired.length >= 3) {
+        const pb = [Math.min(...wired.map((f) => f.box[0])), Math.min(...wired.map((f) => f.box[1])), Math.max(...wired.map((f) => f.box[2])), Math.max(...wired.map((f) => f.box[3]))];
+        const held = (i: number) => wired.some((f) => (i === 0 ? f.box[0] <= x0 + 0.5 : i === 1 ? f.box[1] <= y0 + 0.5 : i === 2 ? f.box[2] >= x1 - 0.5 : f.box[3] >= y1 - 0.5));
+        const slack = [pb[0] - x0, pb[1] - y0, x1 - pb[2], y1 - pb[3]]; const names = ["left", "top", "right", "bottom"];
+        const loose = slack.map((v, i) => (v > 2 && !held(i) ? `${names[i]} ${r2(v)} mm` : "")).filter(Boolean);
+        if (loose.length) items.push(`empty board between the parts and the edge: ${loose.join(", ")} (parts sit 0.6 to 2 mm from an edge)`);
+        // the largest empty square on a half-millimetre grid
+        const st = 0.5, nx = Math.floor((x1 - x0) / st), ny = Math.floor((y1 - y0) / st);
+        if (nx > 0 && ny > 0 && nx * ny <= 4e6) {
+          const full = new Uint8Array(nx * ny);
+          for (const f of wired) { const i0 = Math.max(0, Math.floor((f.box[0] - x0) / st)), i1 = Math.min(nx, Math.ceil((f.box[2] - x0) / st)), j0 = Math.max(0, Math.floor((f.box[1] - y0) / st)), j1 = Math.min(ny, Math.ceil((f.box[3] - y0) / st)); for (let j = j0; j < j1; j++) full.fill(1, j * nx + i0, j * nx + i1); }
+          let prev = new Int32Array(nx + 1), best = 0, bi = 0, bj = 0;
+          for (let j = 0; j < ny; j++) { const cur = new Int32Array(nx + 1); for (let i = 0; i < nx; i++) if (!full[j * nx + i]) { cur[i + 1] = 1 + Math.min(prev[i + 1], cur[i], prev[i]); if (cur[i + 1] > best) { best = cur[i + 1]; bi = i; bj = j; } } prev = cur; }
+          const sz = best * st; if (sz > Math.max(8, 0.2 * Math.min(x1 - x0, y1 - y0))) items.push(`an empty ${r2(sz)} x ${r2(sz)} mm area centred at (${r2(x0 + (bi + 1) * st - sz / 2)}, ${r2(y0 + (bj + 1) * st - sz / 2)}) between the clusters`);
+        }
+      }
+      if (items.length) add("size", "warning", "The board is not packed tight. Unless its size is set by a case or a connector pattern, close the gaps between the clusters and pull the outline in round the parts: board.pack() (before routing), or board.shrink() for the outline alone; board.density() gives the numbers.", items);
     }
     const hit = (a: number[], b: number[], g: number) => a[0] < b[2] + g && a[2] > b[0] - g && a[1] < b[3] + g && a[3] > b[1] - g;
     const tight: string[] = [];

@@ -774,9 +774,16 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           const byGroup = new Map<string, string[]>(); for (const pl of res.placements) { const g = pl.group || "ungrouped"; if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g)!.push(pl.ref); }
           lines.push({ kind: "modify", text: `Place ${res.placements.length} footprint${res.placements.length === 1 ? "" : "s"} in ${byGroup.size} group${byGroup.size === 1 ? "" : "s"} inside (${res.outline.map(fmt).join(", ")})`, ids: cs.map((c) => c.id) });
-          details.push({ auto_place: { candidates: ranking, outline: res.outline.map(r4), outline_from_board: res.outlineFromBoard, score: res.score, groups: res.groups, unknown_refs: res.unknown, turned: res.turned, motion_sensors: res.motion_sensors,
-            placements: res.placements.map((pl: any) => ({ ref: pl.ref, x: r4(pl.x), y: r4(pl.y), rotation: pl.rot, side: pl.side })),
-            note: "overlaps, courtyardClashes and outside should be 0; ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor." } });
+          // the answer stays small on a big board: counts and the first few names, the groups without their member
+          // lists, every placement only for a board of a few dozen parts (get_geometry has them all)
+          const sc = res.score; const head = <T,>(l: T[], n: number) => (l.length > n ? l.slice(0, n) : l);
+          const score = { ratsnest: sc.ratsnest, overlaps: sc.overlaps, courtyardClashes: sc.courtyardClashes, outside: sc.outside, area: sc.area, fill: res.fill,
+            clashes: sc.clashes.length ? head(sc.clashes, 8) : undefined, outsideRefs: sc.outsideRefs.length ? head(sc.outsideRefs, 12) : undefined };
+          const small = res.placements.length <= 40;
+          details.push({ auto_place: { candidates: ranking, outline: res.outline.map(r4), outline_from_board: res.outlineFromBoard, score, placed: res.placements.length,
+            groups: small ? res.groups : res.groups.map((g: any) => ({ name: g.name, anchor: g.anchor, parts: g.refs.length, box: g.box })), unknown_refs: res.unknown, turned: res.turned, motion_sensors: res.motion_sensors,
+            placements: small ? res.placements.map((pl: any) => ({ ref: pl.ref, x: r4(pl.x), y: r4(pl.y), rotation: pl.rot, side: pl.side })) : undefined,
+            note: "overlaps, courtyardClashes and outside should be 0 (clashes and outsideRefs list the first few); fill is the share of the board the courtyards cover (the owner's boards: 0.37 to 0.46; fit: true pulls the outline in); ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor." } });
           break;
         }
         case "update_from_schematic": {

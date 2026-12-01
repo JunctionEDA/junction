@@ -103,7 +103,9 @@ rails. Supply symbols point up, ground symbols down, labels are horizontal, and 
 a net leaves its block. A net wired inside its block has no label (KiCad names it after a pin); pass
 `labels=["NAME"]` to keep a name on the sheet.
 
-Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `place`, `move`, `rotate`,
+Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `density`, `pack`, `shrink` (how full the
+board is, the gaps between clusters closed and the outline pulled in after them, the outline alone; pack.py),
+`under_caps` (a ball-grid chip's small capacitors on the back, under its balls), `place`, `move`, `rotate`,
 `flip`, `group`, `layers`, `route`, `fill`, `fix_thermals`, `pad_connection`, `connect`, `track`, `via`,
 `swap_pins`, `optimize_swaps` (pins in a part's `Swap Groups` field and its same-sized gates trade nets so connections do not
 cross; the schematic follows), `flex_stackup`, `flex_region`, `bend`, `stiffener` (rigid-flex: a flex stackup, where it

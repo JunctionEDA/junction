@@ -4,6 +4,8 @@
     "date": "2026-12-01",
     "items": [
       { "title": "Stackups picked by option", "summary": "Board Setup's manufacturer stackups are chosen with one dropdown per option (layers, thickness, outer and inner copper, residual copper, material), as on the fab's order page, for every fab and board type. Each dropdown offers only combinations a published stackup has.", "doc": "fab/manufacturer-stackups" },
+      { "title": "AI layouts packed tight", "summary": "Boards laid out through the Python harness come out as small as hand-laid ones: board.pack() closes the gaps between clusters and pulls the outline in, board.density() measures the fill, the size review warns about a loose board, and design() refuses one under 25 % fill. A BGA's small capacitors go on the back under its balls.", "doc": "ai/tight-boards" },
+      { "title": "Multi-unit symbols drawn whole", "summary": "sch.build draws every unit of a multi-unit symbol, such as an FPGA's banks or an op amp's second amplifier and power unit, each as a section with its pins named.", "doc": "ai/python" },
       { "title": "No more \"No route is in progress\" on drags", "summary": "Dragging or clicking a track, such as a USB pair, no longer shows a \"No route is in progress.\" message when the mouse moves on right after the release.", "doc": "design/live-drc" },
       { "title": "Live DRC is off by default", "summary": "Live DRC no longer runs after every edit unless you turn it on with Inspect > Live DRC. If you turned it on before, it stays on.", "doc": "design/live-drc" },
       { "title": "Snap to the middle of two", "summary": "Smart guides centre a part between two vias, pads, pins or parts in a row, and measure the two halves.", "doc": "design/smart-guides" },

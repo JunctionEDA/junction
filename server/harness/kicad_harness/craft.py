@@ -134,8 +134,11 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     schematic either; only a board still on KiCad's stock 0.6/0.3 mm via gets the house 0.5/0.2 mm via, which the
     result's notes say).  It is how scripts/board-bench.py scores the router against a hand-routed board.
 
-    outline: (x0, y0, x1, y1), the largest the board may be (fit=True, the default when an outline is given, pulls it in
-    round the parts); leave it out to keep the outline the board has.  edges: {ref: "left"|"right"|"top"|"bottom"} for
+    outline: (x0, y0, x1, y1), the largest the board may be; leave it out to start from the outline the board has.
+    fit=True (the default) pulls the outline in round the parts and closes the gaps between the clusters (board.pack),
+    so the board comes out as tight as the owner's (37 to 46 % courtyard); fit=False keeps the outline exactly, for a
+    size set by a case.  The result's "density" says how tight it came out, and a board under 25 % is refused
+    (board.loose).  A ball-grid chip's small capacitors go on the back under its balls (board.under_caps).  edges: {ref: "left"|"right"|"top"|"bottom"} for
     the connectors; near, groups, fixed, rotations go to autoplace on top of what the plan works out; swap: {"U1":
     [nets]} lets those nets trade pins on that chip so they leave side by side (board.swap_pins); swap_groups=True (the
     default) also lets every part with a Swap Groups field or interchangeable gates trade them (board.optimize_swaps).  order, widths and
@@ -231,7 +234,7 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             return n
         step("take up", take_up)
         kw = {"groups": groups, "near": {**plan["place"].get("near", {}), **(near or {})}, "edges": {**plan["place"].get("edges", {}), **(edges or {})},
-              "fixed": fixed, "rotations": rotations, "fit": bool(outline) if fit is None else fit}
+              "fixed": fixed, "rotations": rotations, "fit": True if fit is None else fit}
         if outline:
             kw["outline"] = tuple(outline)
         placed = step("place", lambda: self.autoplace(**kw))
@@ -239,7 +242,12 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             raise HarnessError("design: placement failed, nothing was routed: " + out["skipped"]["place"])
         if placed:
             sc = placed.get("score") or {}
-            out["placed"] = {"parts": placed.get("placed"), "clashes": len(sc.get("clashes") or []), "outside": sc.get("outside", 0)}
+            out["placed"] = {"parts": placed.get("placed"), "clashes": sc.get("courtyardClashes", len(sc.get("clashes") or [])), "outside": sc.get("outside", 0)}
+            dn = placed.get("density") or {}
+            if dn:      # how tight it came out: the owner's boards are 37 to 46 % courtyard
+                out["density"] = {k: dn.get(k) for k in ("fill", "size_mm", "tight", "findings") if dn.get(k) not in (None, [])}
+            if placed.get("under"):
+                out["placed"]["under"] = placed["under"]
             if placed.get("motion_sensors"):      # IMUs square to the board, their axes said so the firmware can map them
                 out["placed"]["motion_sensors"] = placed["motion_sensors"]
             if isinstance(placed.get("bypass"), dict):
@@ -598,6 +606,15 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
                 refuse(rule, text)
     elif "skipped" in out and out["skipped"].get("place"):
         refuse("placement", out["skipped"]["place"])
+    if place and not reroute and fit is not False:      # a board laid out with big empty areas is not finished
+        try:
+            dn = self.density()
+            out["density"] = {k: dn.get(k) for k in ("fill", "size_mm", "tight", "findings") if dn.get(k) not in (None, [])}
+            if not dn.get("tight") and dn.get("fill", 1) < 0.25:
+                refuse("board.loose", f"the parts cover {round(dn['fill'] * 100)} % of the board (the owner's boards: 37 to 46 %): " + "; ".join(dn.get("findings") or [])
+                       + ". Pack it before routing (board.pack(), or a smaller outline), or accept=[\"board.loose\"] when a case sets the size.")
+        except HarnessError:
+            pass
     out["seconds"] = {"total": round(_time.time() - t_start, 1), **{k: v for k, v in sorted(secs.items(), key=lambda kv: -kv[1]) if v >= 1}}   # where the time went
     if refused:
         out["refused"] = refused
@@ -3848,7 +3865,8 @@ def _restore(self, snap: dict) -> int:
 
 def _layout_score(out: dict) -> float:
     """One number for a design() result, 100 at best: open connections cost most, then rules errors and review errors,
-    then review warnings, vias, track length and board area; a refused layout loses 20 more."""
+    then review warnings, vias, track length, board area and a board looser than the owner's (fill under 37 %); a
+    refused layout loses 20 more."""
     routed = out.get("routed") or {}
     left = routed.get("left") or {}
     open_n = sum(left.values()) if isinstance(left, dict) else int(left or 0)
@@ -3858,7 +3876,9 @@ def _layout_score(out: dict) -> float:
     length = routed.get("length_mm", 0) or 0
     size = out.get("size_mm") or [0, 0]
     area = float(size[0]) * float(size[1]) if isinstance(size, (list, tuple)) and len(size) == 2 else 0.0
-    sc = 100 - 6 * open_n - 2 * drc - 3 * (rv.get("errors", 0) or 0) - 0.5 * (rv.get("warnings", 0) or 0) - 0.02 * vias - 0.002 * length - 0.01 * area
+    fill = (out.get("density") or {}).get("fill")
+    loose = 40 * max(0.0, 0.37 - float(fill)) if isinstance(fill, (int, float)) else 0.0      # the owner's boards: 37 to 46 % courtyard
+    sc = 100 - 6 * open_n - 2 * drc - 3 * (rv.get("errors", 0) or 0) - 0.5 * (rv.get("warnings", 0) or 0) - 0.02 * vias - 0.002 * length - 0.01 * area - loose
     if out.get("refused"):
         sc -= 20
     return round(max(0.0, sc), 2)

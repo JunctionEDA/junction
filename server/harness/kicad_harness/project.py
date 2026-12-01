@@ -33,6 +33,7 @@ _SHAPE = {"output": "output", "power_out": "output", "input": "input", "power_in
           "open_collector": "bidirectional", "open_emitter": "bidirectional"}     # a global label's shape from the pin it stands on
 _GND_ROT = {"bottom": 0, "right": 90, "top": 180, "left": 270}
 _SUPPLY_ROT = {"top": 0, "left": 90, "bottom": 180, "right": 270}
+SCRATCH_X, SCRATCH_Y = 1524.0, 508.0      # where the sheet's blocks are drawn before they are packed onto the page (sheet.SCRATCH)
 _GROUND = re.compile(r"^(A|D|P)?(GND|VSS|VEE)|^GND|^-\d|^Earth", re.I)
 # names that read as a supply although KiCad's power library has no symbol for them; a measurement or control net named after one is not
 _SUPPLY = re.compile(r"^(\+.+|[AD]?V(DD|CC|BUS|BAT|BATT|SYS|IN|OUT|REF|IO|PP|AA|M|CORE|REG|USB|DC|MAIN|RTC|SPI)(_?[A-Z0-9+.]+)*)$")
@@ -1587,9 +1588,23 @@ class Schematic(_Doc):
         # ---- 1. every block off the page, drawn the way a datasheet draws its application circuit: wires inside the
         #         block, parts hanging on and in line with the wires of the IC pins, labels only where a net leaves it
         from .sheet import Blocks
-        intent = self._intent(parts, nets)
-        drawer = Blocks(self, parts, nets, groups, intent, _GROUND, arrange_pins=swap_pins)
-        drawer.force |= set(labels or [])
+        # a symbol of several units (an FPGA's banks, an op amp's second amplifier and power unit): unit 1 is drawn in
+        # its block like any chip, every further unit becomes a section of its own after the blocks are drawn, each pin
+        # on a short stub with its net's name or supply symbol; the nets they share with the blocks are named there
+        extra = self._extra_units(parts)
+        unit_pin = {(r, n) for r, us in extra.items() for _, ns in us for n in ns}
+        nets_b, forced = nets, set()
+        if unit_pin:
+            nets_b = {}
+            for n, pins in nets.items():
+                keep = [p for p in pins if tuple(str(p).split(".", 1)) not in unit_pin]
+                if len(keep) < len(pins):
+                    forced.add(n)
+                if keep:
+                    nets_b[n] = keep
+        intent = self._intent(parts, nets_b)
+        drawer = Blocks(self, parts, nets_b, groups, intent, _GROUND, arrange_pins=swap_pins)
+        drawer.force |= set(labels or []) | forced
         drawer.subs = split
         for subs in split.values():
             for name, mine in subs:
@@ -1599,6 +1614,32 @@ class Schematic(_Doc):
         for (ref, num), name in intent.items():      # a net wired inside its block has no label: remember it by one of its pins
             self.project.net_pins.setdefault(name, f"{ref}.{num}")
         bands, placed, problems = drawer.run()
+        if extra:
+            self.flush()
+            right = max([b[2] for _, b in bands] + [SCRATCH_X + 600])
+            name_of = {tuple(str(p).split(".", 1)): n for n, pins in nets.items() for p in pins}
+            k = 0
+            for ref, units in extra.items():
+                spec = parts[ref] if isinstance(parts[ref], dict) else {"lib": parts[ref]}
+                for u, nums in units:
+                    x, y = _snap(right + 300 + 400 * k), _snap(SCRATCH_Y); k += 1
+                    self.place(spec.get("lib"), at=(x, y), ref=ref, unit=u, value=spec.get("value"), footprint=spec.get("footprint"), fields=spec.get("fields"))
+                    self.flush()
+                    for num in nums:
+                        name = name_of.get((ref, num))
+                        if not name:
+                            continue
+                        try:
+                            if self._is_power(name):
+                                self.power(f"{ref}.{num}", name)
+                            else:
+                                self.label(f"{ref}.{num}", name)
+                        except HarnessError as e:
+                            problems.append(f"{ref}.{num}: {e}")
+                    self.flush()
+                    gname = next((g for g, rs in groups.items() if ref in rs), None)
+                    bands.append((f"{gname}: {ref} unit {chr(64 + u)}" if gname and named else f"{ref} unit {chr(64 + u)}", [x - 180, y - 250, x + 180, y + 250]))
+                    placed.append(f"{ref}{chr(64 + u)}")
         # ---- 2. no-connect flags
         for spec in no_connect or []:
             try:
@@ -1607,7 +1648,7 @@ class Schematic(_Doc):
                 problems.append(str(e))
         self.flush()
         self._repair(nets)
-        self._join_labels(nets, groups, set(labels or []))
+        self._join_labels(nets, groups, set(labels or []) | forced)
         for _n, x, y in self.crossings():      # a wire that crosses its own net is joined to it there, so the drawing says what the netlist says
             self.junction((x, y))
         self.flush()
@@ -1712,6 +1753,30 @@ class Schematic(_Doc):
             out["overlap_list"] = [f"{o['what']}: {o['a']} / {o['b']} at ({o['x']}, {o['y']})" for o in lay.get("overlaps", [])]
         self.project.note(f"{self.path}: built {len(placed)} parts and {len(nets)} nets in {out['sections']} sections on {paper[0]}"
                           + (f", {len(out['problems'])} problems" if out["problems"] else "") + (f", {out['overlaps']} overlaps" if out["overlaps"] else ""))
+        return out
+
+    def _extra_units(self, parts: dict) -> dict:
+        """{ref: [(unit, [pin numbers])]} for the parts whose symbol has more than one unit: every unit after the
+        first, with the pins that are its own (a pin the first unit also has is drawn there)."""
+        out: dict = {}
+        for ref, spec in parts.items():
+            lib = spec.get("lib") if isinstance(spec, dict) else spec
+            if lib is None or isinstance(lib, dict):
+                continue
+            try:
+                units = (self.lib(lib) or {}).get("units") or []
+            except HarnessError:
+                continue
+            if len(units) < 2:
+                continue
+            first = {q["number"] for q in units[0].get("pins") or []}
+            more = []
+            for u in units[1:]:
+                nums = [q["number"] for q in u.get("pins") or [] if q["number"] not in first and not q.get("hidden")]
+                if nums:
+                    more.append((int(u.get("unit") or len(more) + 2), nums))
+            if more:
+                out[ref] = more
         return out
 
     def _miswired(self, nets: dict) -> list:
@@ -2825,7 +2890,8 @@ class Board(_Doc):
 
     def autoplace(self, groups: dict | None = None, near: dict | None = None, edges: dict | None = None, fixed: dict | None = None,
                   outline=None, spacing: float | None = None, only: list | None = None, fit: bool = False, max_fill: float | None = None,
-                  rotations: dict | None = None, bypass: bool = True, seat: bool = True) -> dict:
+                  rotations: dict | None = None, bypass: bool = True, seat: bool = True, pack: bool | None = None, under: bool = True,
+                  verbose: bool = False) -> dict:
         """Place footprints with the placement engine: blocks packed around their anchors, blocks arranged inside the outline.
 
         groups: {block: [refs]} (first ref is the anchor) in addition to those declared with group(); near: {ref: ref}
@@ -2838,7 +2904,19 @@ class Board(_Doc):
         Every footprint is placed unless `only` names the ones to place.  Afterwards the bypass capacitors go to their
         supply pins (place_bypass) and every other small part goes in front of the pin it serves (seat): a pull-down
         at its connector pin with its ground end out, a crystal turned to its oscillator pins, a matching network in
-        line at the radio pin.  bypass=False / seat=False leave those out.
+        line at the radio pin.  bypass=False / seat=False leave those out.  A ball-grid chip's small capacitors go on the
+        back, under its balls (board.under_caps; under=False keeps them on top).
+
+        pack (default: on when fit is on and a floor plan is given as fixed=) then closes the gaps between clusters and
+        pulls the outline in after them (board.pack): the hand floor plan keeps its arrangement and comes out tight.
+        Without fixed= the engine's own fit already packs the blocks; pack=True squeezes further (2 mm between clusters,
+        at most 46 % fill), which on the RP2040 test board cost open connections, so check the routing after it.  Leave
+        fit and pack off only when the board's size is set from outside (a case, a connector pattern).
+
+        The result is short whatever the board's size: {"placed", "score" (counts, the first few clashes), "outline",
+        "density": board.density() of the result (fill, slack per side, largest empty square, findings), "bypass" and
+        "seated" (on a board of more than 40 parts only for those that found no place or stand in a pin's way)}; verbose=True
+        gives every part's entry on any board.
         """
         self.flush()      # moves queued before it go in first: the engine re-places those parts in a batch of its own
         specs: dict = {}
@@ -2877,7 +2955,7 @@ class Board(_Doc):
         self._edit(e)
         res = self.flush() or {}
         d = next((x["auto_place"] for x in res.get("details") or [] if "auto_place" in x), {})
-        out = {"placed": len(d.get("placements", [])), "score": d.get("score"), "outline": d.get("outline"), "unknown_refs": d.get("unknown_refs") or []}
+        out = {"placed": d.get("placed") or len(d.get("placements") or []), "score": d.get("score"), "outline": d.get("outline"), "unknown_refs": d.get("unknown_refs") or []}
         if d.get("turned"):      # square chips the engine stood at 45 degrees because their cluster came out smaller
             out["turned_45"] = d["turned"]
         if d.get("motion_sensors"):      # accelerometers, gyros, IMUs: square to the board, and which way their axes point
@@ -2901,11 +2979,40 @@ class Board(_Doc):
         if seat:      # then the crystal and every other part that serves a pin
             self._geom = None
             out["seated"].update(self.seat(skip=hold + caps + radio))
+        if under:      # a ball grid's small capacitors on the back, under its balls (the one exception to top side only)
+            self._geom = None
+            got = self.under_caps(apply=True) if any(True for _ in self._grid_chips()) else {}
+            if got:
+                out["under"] = {c: sum(1 for v in d.values() if "at" in v) for c, d in got.items()}
         if seat or bypass:
             moved = self.settle(skip=hold)
             if moved:
                 out["settled"] = moved
+        if (fit and bool(fixed)) if pack is None else pack:
+            self._geom = None
+            got = self.pack()
+            out["packed"] = {"clusters_moved": len(got.get("moved") or {}), "size_mm": got.get("size_mm")}
+            out["outline"] = (self.geometry() or {}).get("outline")
+        self._geom = None
+        out["density"] = self.density()
+        if not verbose and (out.get("placed") or 0) > 40:      # a big board: only what needs looking at: a part with no place, a capacitor standing in a pin's way
+            if isinstance(out.get("bypass"), dict):
+                out["bypass"] = {c: {r: v for r, v in caps.items() if v.get("left") or v.get("blocks")} for c, caps in out["bypass"].items()}
+                out["bypass"] = {c: v for c, v in out["bypass"].items() if v}
+                if not out["bypass"]:
+                    del out["bypass"]
+            if isinstance(out.get("seated"), dict):
+                out["seated"] = {r: v for r, v in out["seated"].items() if isinstance(v, dict) and v.get("left")}
+                if not out["seated"]:
+                    del out["seated"]
+            if isinstance(out.get("settled"), dict) and len(out["settled"]) > 12:
+                stuck = [r for r, v in out["settled"].items() if v is None]
+                out["settled"] = {"moved": len(out["settled"]) - len(stuck), "no_room": stuck[:12]}
         return out
+
+    def _grid_chips(self):
+        from .pack import _is_grid
+        return [p["ref"] for p in (self.geometry() or {}).get("parts") or [] if p["ref"][:1] in ("U", "I") and _is_grid(p)]
 
     # ---- copper
     def track(self, net: str, points, layer: str = "F.Cu", width: float | None = None) -> None:
