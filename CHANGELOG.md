@@ -4,7 +4,7 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
-## 2.4.0 (unreleased)
+## 2.4.0 (2026-12-01)
 
 Comes after the desktop loads the same KiCad engine as the browser. 2.2.3 and
 2.3.0 were built but never published; their changes are part of this release.
