@@ -15,6 +15,17 @@ on:
         description: "Workflow run id that holds the build's artifact (default: this run)"
         type: string
         default: ""
+  # by hand: test the build a per-platform workflow run made (its run id), e.g. from a branch
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "linux, windows or macos"
+        type: string
+        required: true
+      run:
+        description: "Workflow run id that holds the build's artifact"
+        type: string
+        required: true
 
 jobs:
   test-linux:
