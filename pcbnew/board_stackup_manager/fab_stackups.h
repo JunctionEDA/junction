@@ -51,6 +51,7 @@ struct BUILD
     double      nominal = 0, stack = 0, w50 = 0;
     int         copper = 2;          // KiCad copper layers of the stack
     bool        flexPart = false;    // a rigid-flex build with a flex part
+    std::string flexJson;            // that part as junction.rigid_flex.stackups[] keeps it (JSON)
     std::map<std::string, std::pair<std::string, double>> opts;   // option key -> [value, sort key]
     std::vector<ROW> rows;
 };
@@ -78,6 +79,7 @@ struct DATA
     std::vector<VENDOR>                              vendors;
     std::vector<BUILD>                               builds;
     std::map<std::string, std::string>               customColors;   // label -> #RRGGBBAA
+    std::string                                      rigidFlexDefaults; // junction.rigid_flex with no stackups (JSON)
 };
 
 /// The stackups, parsed once.
@@ -91,6 +93,12 @@ const BUILD* Resolve( const std::string& aVendor, const std::string& aType,
                       const std::map<std::string, std::string>& aPicks,
                       const std::map<std::string, std::string>& aPrefer,
                       std::vector<OPTION_DIM>& aDims, int* aCount = nullptr );
+
+/**
+ * The project file's rigid-flex settings (its junction.rigid_flex object, null when it has none) with the flex part
+ * of a rigid-flex build added, replacing a stackup of the same name: what Place > Rigid-Flex > Rigid-Flex Setup keeps.
+ */
+std::string WithFlexPart( const std::string& aRigidFlexJson, const BUILD& aBuild );
 
 /// The label a colour is offered under (a custom #RRGGBBAA colour's name, else the colour itself).
 std::string ColorLabel( const std::string& aColor );

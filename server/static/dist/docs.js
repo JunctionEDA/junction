@@ -2306,7 +2306,7 @@ The whole stack is replaced, not merged into the old one:
 
 A 1-layer flex keeps an empty **B.Cu** (KiCad needs two copper layers), with no coverlay under it, so the thickness is still right.
 
-The box works the same in the desktop app and in the browser. A rigid-flex stackup also adds its flex part (which copper layers run through the flex, their copper, the polyimide core and the coverlay) to **Place \u2192 Rigid-Flex \u2192 Rigid-Flex Setup** when you press OK in the browser editor (the desktop app applies the stack only). Draw the flex regions, bends and stiffeners with the other **Place \u2192 Rigid-Flex** tools.
+The box works the same in the desktop app and in the browser. A rigid-flex stackup also adds its flex part (which copper layers run through the flex, their copper, the polyimide core and the coverlay) to **Place \u2192 Rigid-Flex \u2192 Rigid-Flex Setup** when you press OK, in the desktop app as in the browser. Draw the flex regions, bends and stiffeners with the other **Place \u2192 Rigid-Flex** tools.
 
 ## Which fabs and stackups
 

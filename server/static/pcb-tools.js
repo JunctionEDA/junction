@@ -39335,7 +39335,10 @@ ${xref}
     embedUrls.set(key3, url);
     return url;
   }
-  var kicadModelUrl = (lib, name) => `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+  var kicadModelUrl = (lib, name) => {
+    const own = globalThis.KiCadLibModel?.(lib, name);
+    return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+  };
   function footprintModels(node, guess = true, boardFiles2 = null) {
     const out = [];
     let named = false;

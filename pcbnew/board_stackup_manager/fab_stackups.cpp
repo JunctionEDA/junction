@@ -58,6 +58,7 @@ static DATA parse()
         d.keys.emplace_back( k[0].get<std::string>(), k[1].get<std::string>() );
 
     d.always = strings( j, "always" );
+    d.rigidFlexDefaults = j["rigidFlexDefaults"].dump();
 
     for( const nlohmann::json& c : j["colors"] )
         d.customColors[c[0].get<std::string>()] = c[1].get<std::string>();
@@ -93,6 +94,9 @@ static DATA parse()
         build.w50 = num( b, "w50", 0 );
         build.copper = (int) num( b, "copper", 2 );
         build.flexPart = b.value( "flex", false );
+
+        if( b.contains( "flexJson" ) )
+            build.flexJson = b["flexJson"].dump();
 
         for( auto& [k, o] : b["opts"].items() )
             build.opts[k] = { o[0].get<std::string>(), o[1].get<double>() };
@@ -248,6 +252,35 @@ const BUILD* Resolve( const std::string& aVendor, const std::string& aType,
     }
 
     return pool.empty() ? nullptr : pool.front();
+}
+
+
+std::string WithFlexPart( const std::string& aRigidFlexJson, const BUILD& aBuild )
+{
+    nlohmann::json rf = nlohmann::json::parse( aRigidFlexJson, nullptr, false );
+
+    // rigidFlexSettings(): a missing or unreadable object is the defaults
+    if( !rf.is_object() )
+        rf = nlohmann::json::parse( Get().rigidFlexDefaults );
+
+    if( aBuild.flexJson.empty() )
+        return rf.dump();
+
+    nlohmann::json part = nlohmann::json::parse( aBuild.flexJson );
+    nlohmann::json stackups = nlohmann::json::array();
+
+    if( rf.contains( "stackups" ) && rf["stackups"].is_array() )
+    {
+        for( const nlohmann::json& t : rf["stackups"] )
+        {
+            if( !( t.is_object() && t.contains( "name" ) && t["name"] == part["name"] ) )
+                stackups.push_back( t );
+        }
+    }
+
+    stackups.push_back( part );
+    rf["stackups"] = stackups;
+    return rf.dump();
 }
 
 

@@ -15,6 +15,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', 'node_modules', '.cache', 'fab-stackups-gen.cjs');
 buildSync({ entryPoints: [path.join(here, '..', 'web/domains/pcb/editor/pcbdialogs/fab-stackups.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'warning' });
 const F = createRequire(import.meta.url)(out);
+// Place > Rigid-Flex's settings as the project file keeps them (junction.rigid_flex: rigidFlexJson in
+// pcb-tools/rigid-flex.ts, which cannot be bundled on its own); its defaults are read from RF_DEFAULTS there
+const rfSrc = fs.readFileSync(path.join(here, '..', 'web/domains/pcb/tools/pcb-tools/rigid-flex.ts'), 'utf8');
+const rfm = /RF_DEFAULTS = \(\): RigidFlexSettings => \(\{ stackups: \[\], transitionClearance: ([\d.]+), bendFactors: \{ single: ([\d.]+), double: ([\d.]+), multi: ([\d.]+), dynamic: ([\d.]+) \}, bendAngleTolerance: ([\d.]+) \}\)/.exec(rfSrc);
+if (!rfm) throw new Error('RF_DEFAULTS in pcb-tools/rigid-flex.ts changed shape: update gen-fab-stackups-cpp.mjs');
+const RF_DEFAULTS = { stackups: [], transition_clearance: +rfm[1], bend_factors: { single: +rfm[2], double: +rfm[3], multi: +rfm[4], dynamic: +rfm[5] }, bend_angle_tolerance: +rfm[6] };
+const flexJson = (t) => ({ name: t.name, layers: t.layers.slice(), copper_thickness: t.copper, core_thickness: t.core, core_material: t.coreMaterial, epsilon_r: t.epsilonR,
+  coverlay_top: t.coverlayTop, coverlay_bottom: t.coverlayBottom, coverlay_material: t.coverlayMaterial, dynamic: t.dynamic });
 
 const r4 = (v) => (v === undefined || v === null ? undefined : Math.round(v * 1e6) / 1e6);
 const row = (l) => ({ name: l.name, type: l.type, material: l.material, thickness: r4(l.thickness), er: r4(l.epsilonR), lt: r4(l.lossTangent), color: l.color,
@@ -27,6 +35,7 @@ const data = {
   vendors: F.VENDORS.map((v) => ({ name: v.name, mask: v.mask, silk: v.silk, coverlay: v.coverlay && v.coverlay.length ? v.coverlay : ['Yellow'],
     pages: v.pages, notes: Object.fromEntries(F.BOARD_TYPES.map(([k]) => [k, F.vendorNote(v.name, k)])) })),
   colors: Object.entries(F.CUSTOM_COLORS),
+  rigidFlexDefaults: RF_DEFAULTS,
   builds: F.FAB_STACKUPS.map((b) => {
     const rows = F.applyFabStackup(b, []);
     // which colour list each mask row takes when applied: the coverlay's, the mask's, or none (an empty 1-layer side)
@@ -34,7 +43,8 @@ const data = {
     const w = b.type === 'rigid' ? F.outer50Ohm(b) : null;
     return { id: b.id, vendor: b.vendor, type: b.type, nominal: b.nominal, copper: b.copper.length, stack: F.buildThickness(b),
       w50: w === null ? undefined : r4(w), derived: b.derived, source: b.source, checked: b.checked, flex: !!b.flex,
-      opts: F.buildOptions(b), maskKinds: kinds, rows: rows.map(row) };
+      opts: F.buildOptions(b),
+      flexJson: b.flex ? flexJson(F.flexPartOf(b)) : undefined, maskKinds: kinds, rows: rows.map(row) };
   }),
 };
 const json = JSON.stringify(data);

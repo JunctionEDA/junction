@@ -52,6 +52,10 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <lset.h>
+#include <project.h>
+#include <project/project_file.h>
+#include <settings/json_settings_internals.h>
+#include <json_common.h>
 
 
 // Some wx widget ID to know what widget has fired a event:
@@ -1442,6 +1446,22 @@ bool PANEL_SETUP_BOARD_STACKUP::TransferDataFromWindow()
         modified = true;
     }
 
+    // A rigid-flex manufacturer stackup hands its flex part to Place > Rigid-Flex > Rigid-Flex Setup: the project
+    // file's junction.rigid_flex, as the web editor writes it (saved with the board)
+    if( m_fabFlexPending )
+    {
+        PROJECT_FILE& pro = m_frame->Prj().GetProjectFile();
+        std::string   current = "null";
+
+        if( pro.Contains( "junction.rigid_flex" ) )
+            current = pro.Internals()->At( "junction.rigid_flex" ).dump();
+
+        ( *pro.Internals() )["junction.rigid_flex"] =
+                nlohmann::json::parse( FAB_STACKUPS::WithFlexPart( current, *m_fabFlexPending ) );
+        m_fabFlexPending = nullptr;
+        modified = true;
+    }
+
     if( modified )
     {
         // Backdrill stub length comes from layer distances, so a chart reporting stubs is
@@ -1876,6 +1896,34 @@ static KIGFX::COLOR4D fabColor( const std::string& aName )
 }
 
 
+/// A tooltip's text broken at spaces into lines of at most aWidth characters.
+static wxString wrapWords( const wxString& aText, size_t aWidth )
+{
+    wxString out, line;
+
+    for( const wxString& para : wxSplit( aText, '\n', '\0' ) )
+    {
+        line.clear();
+
+        for( const wxString& word : wxSplit( para, ' ', '\0' ) )
+        {
+            if( !line.IsEmpty() && line.length() + 1 + word.length() > aWidth )
+            {
+                out += line + wxT( "\n" );
+                line.clear();
+            }
+
+            line += ( line.IsEmpty() ? wxString() : wxString( wxT( " " ) ) ) + word;
+        }
+
+        out += line + wxT( "\n" );
+    }
+
+    out.Trim();
+    return out;
+}
+
+
 static wxBitmapComboBox* fabColorBox( wxWindow* aParent, const std::vector<std::string>& aColors, wxSize aSwatch,
                                       const wxString& aTip )
 {
@@ -1920,16 +1968,16 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
     m_fabBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Manufacturer stackups" ) );
     wxWindow* box = m_fabBox->GetStaticBox();
 
-    wxBoxSizer* top = new wxBoxSizer( wxHORIZONTAL );
-    top->Add( new wxStaticText( box, wxID_ANY, _( "Manufacturer:" ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+    // Compact, so the stack grid below keeps its room: one grid of label + dropdown pairs, three to a row, starting
+    // with the fab and the board type; a row of colours and Apply; one line of what the choice resolves to
+    m_fabVendorLabel = new wxStaticText( box, wxID_ANY, _( "Manufacturer:" ) );
     m_fabVendor = new wxChoice( box, wxID_ANY );
 
     for( const FAB_STACKUPS::VENDOR& v : d.vendors )
         m_fabVendor->Append( wxString::FromUTF8( v.name ) );
 
     m_fabVendor->SetSelection( 0 );
-    top->Add( m_fabVendor, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 15 );
-    top->Add( new wxStaticText( box, wxID_ANY, _( "Board type:" ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+    m_fabTypeLabel = new wxStaticText( box, wxID_ANY, _( "Board type:" ) );
     m_fabType = new wxChoice( box, wxID_ANY );
 
     for( const auto& [id, label] : d.types )
@@ -1958,24 +2006,22 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
             m_fabType->SetSelection( (int) ii );
     }
 
-    top->Add( m_fabType, 0, wxALIGN_CENTER_VERTICAL );
-    m_fabBox->Add( top, 0, wxALL, 5 );
-
-    // One row of label + dropdown pairs, two pairs to a row, rebuilt on every change
-    m_fabGrid = new wxFlexGridSizer( 0, 4, 5, 8 );
+    m_fabGrid = new wxFlexGridSizer( 0, 6, 4, 6 );
     m_fabGrid->SetFlexibleDirection( wxHORIZONTAL );
-    m_fabBox->Add( m_fabGrid, 0, wxLEFT | wxRIGHT | wxBOTTOM, 5 );
+    m_fabBox->Add( m_fabGrid, 0, wxALL, 4 );
 
+    // colours, Apply and the specs link on one row (m_fabActions is kept for the link)
     m_fabColors = new wxBoxSizer( wxHORIZONTAL );
-    m_fabBox->Add( m_fabColors, 0, wxLEFT | wxRIGHT | wxBOTTOM, 5 );
-    m_fabActions = new wxBoxSizer( wxHORIZONTAL );
-    m_fabBox->Add( m_fabActions, 0, wxLEFT | wxRIGHT | wxBOTTOM, 5 );
+    m_fabActions = m_fabColors;
+    m_fabBox->Add( m_fabColors, 0, wxLEFT | wxRIGHT | wxBOTTOM, 4 );
 
-    m_fabHint = new wxStaticText( box, wxID_ANY, wxEmptyString );
-    m_fabBox->Add( m_fabHint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5 );
-    m_fabNote = new wxStaticText( box, wxID_ANY, wxEmptyString );
-    m_fabNote->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
-    m_fabBox->Add( m_fabNote, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5 );
+    // one line: the stackup the options resolve to (or the fab's note when it publishes none); the whole text, with
+    // the fab's note, in its tooltip
+    m_fabHint = new wxStaticText( box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                  wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE );
+    m_fabHint->SetMinSize( wxSize( 100, -1 ) );
+    m_fabBox->Add( m_fabHint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    m_fabNote = nullptr;
 
     GetSizer()->Insert( 0, m_fabBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
 
@@ -2007,7 +2053,6 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
 
     m_fabGrid->Clear( false );
     m_fabColors->Clear( false );
-    m_fabActions->Clear( false );
 
     for( wxWindow* w : m_fabOptionWindows )
         w->Destroy();
@@ -2028,6 +2073,11 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
     m_fabBuild = build;
 
     auto keep = [&]( wxWindow* w ) { m_fabOptionWindows.push_back( w ); return w; };
+
+    m_fabGrid->Add( m_fabVendorLabel, 0, wxALIGN_CENTER_VERTICAL );
+    m_fabGrid->Add( m_fabVendor, 0, wxALIGN_CENTER_VERTICAL | wxEXPAND | wxRIGHT, 10 );
+    m_fabGrid->Add( m_fabTypeLabel, 0, wxALIGN_CENTER_VERTICAL );
+    m_fabGrid->Add( m_fabType, 0, wxALIGN_CENTER_VERTICAL | wxEXPAND | wxRIGHT, 10 );
 
     for( const FAB_STACKUPS::OPTION_DIM& dim : dims )
     {
@@ -2071,6 +2121,8 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
 
         m_fabGrid->Add( choice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
     }
+
+    wxString noteText;
 
     if( vendor )
     {
@@ -2120,7 +2172,7 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
         }
 
         auto note = vendor->notes.find( type );
-        m_fabNote->SetLabel( note != vendor->notes.end() ? wxString::FromUTF8( note->second ) : wxString() );
+        noteText = note != vendor->notes.end() ? wxString::FromUTF8( note->second ) : wxString();
     }
 
     wxString hint;
@@ -2143,27 +2195,22 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
             hint += _( "Derived: " ) + wxString::FromUTF8( build->derived ) + wxT( ". " );
 
         if( build->flexPart )
-            hint += _( "Set up its flex part with Place > Rigid-Flex in the web editor. " );
+            hint += _( "The flex part is added to Place > Rigid-Flex > Rigid-Flex Setup on OK. " );
 
         hint += wxString::Format( _( "Source read %s: %s" ), wxString::FromUTF8( build->checked ),
                                   wxString::FromUTF8( build->source ) );
     }
 
-    m_fabHint->SetLabel( hint );
+    // one line, the whole of it (and the fab's note) in the tooltip
+    wxString line = hint.IsEmpty() ? noteText : hint;
+    wxString tip = hint;
 
-    // wrap to the dialog, not to this panel: the panel grows with the stack grid, and a wrap at its width runs the
-    // text off the visible page
-    int       wrap = GetClientSize().x - 40;
-    wxWindow* top = wxGetTopLevelParent( this );
+    if( !noteText.IsEmpty() )
+        tip += ( tip.IsEmpty() ? wxString() : wxString( wxT( "\n\n" ) ) ) + noteText;
 
-    if( top && top != this )
-        wrap = std::min( wrap, top->GetClientSize().x - 320 );
-
-    wrap = std::max( 400, wrap );
-    m_fabHint->Wrap( wrap );
-    m_fabNote->Wrap( wrap );
-    m_fabNote->Show( !m_fabNote->GetLabel().IsEmpty() );
-    m_fabHint->Show( !hint.IsEmpty() );
+    m_fabHint->SetLabel( line );
+    m_fabHint->SetToolTip( wrapWords( tip, 90 ) );
+    m_fabHint->Show( !line.IsEmpty() );
 
     Layout();
 }
@@ -2288,6 +2335,7 @@ void PANEL_SETUP_BOARD_STACKUP::onFabApply( wxCommandEvent& aEvent )
 
     rebuildLayerStackPanel();
     computeBoardThickness();
+    m_fabFlexPending = build->flexPart ? build : nullptr;
 
     // keep the applied stackup's options shown
     for( const auto& [key, opt] : build->opts )

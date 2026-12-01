@@ -281,6 +281,8 @@ private:
     std::string fabType() const;
 
     wxStaticBoxSizer*  m_fabBox = nullptr;
+    wxStaticText*      m_fabVendorLabel = nullptr;
+    wxStaticText*      m_fabTypeLabel = nullptr;
     wxChoice*          m_fabVendor = nullptr;
     wxChoice*          m_fabType = nullptr;
     wxFlexGridSizer*   m_fabGrid = nullptr;
@@ -296,6 +298,8 @@ private:
     std::vector<wxWindow*>             m_fabOptionWindows;
     std::map<std::string, std::string> m_fabPicks;     // the order options chosen so far
     const FAB_STACKUPS::BUILD*         m_fabBuild = nullptr;
+    const FAB_STACKUPS::BUILD*         m_fabFlexPending = nullptr;  // rigid-flex build applied: its flex part is
+                                                                     //   written to the project file on OK
 
     BOARD_STACKUP       m_stackup;
     PANEL_SETUP_LAYERS* m_panelLayers;      // The associated PANEL_SETUP_LAYERS, to know enabled
