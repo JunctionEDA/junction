@@ -1,7 +1,7 @@
 // live-drc.ts — Inspect > Live DRC (ours; pcb-tools/live-drc.ts does the checking): after each of your own edits on
 // the board, the design rules are checked around what changed and the violations are marked at once, next to the
 // full DRC's markers.  A violation goes away when the edit that fixes it is made; Clear DRC Markers clears both.
-// On by default; kept per viewer.
+// Off by default (Inspect > Live DRC turns it on); kept per viewer.
 import { E } from "./state";
 import { isSch, requestRender } from "./view";
 import { toast } from "./util";
@@ -13,7 +13,7 @@ const PT = (): { liveDrc?: Api; designSettings?(src: unknown): unknown } | null 
 
 let pending = new Set<string>(), timer = 0, schTimer = 0, live: Marker[] = [], liveFor: unknown = null;
 
-export function liveDrcOn(): boolean { try { return localStorage.getItem(KEY) !== "0"; } catch { return true; } }
+export function liveDrcOn(): boolean { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } }
 export function toggleLiveDrc(): boolean {
   const on = !liveDrcOn(); try { localStorage.setItem(KEY, on ? "1" : "0"); } catch { /* private window */ }
   if (!on) { live = []; showMarkers(); }

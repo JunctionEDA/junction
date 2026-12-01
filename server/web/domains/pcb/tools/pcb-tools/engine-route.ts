@@ -289,6 +289,7 @@ export function engineRouteGuard(ctx: PcbCtx | null) {
 /** cancelOps: the tools put everything down at once (Escape, another tool, a document switch); the router ends too. */
 export function engineLetGo(ctx: PcbCtx | null) {
   if (!X.active && !X.starting) return;
+  if (S.drag && engineDrag(S.drag) && S.drag.ending) return;   // the drag's fix or cancel is on its way: the engine ends it itself
   X.active = false; X.amend = false; X.last = null; X.idlePreview = null;
   const c = ctx || X.ctx; if (c) void engineSend(c, { op: "cancel" });
 }
@@ -318,9 +319,13 @@ export function engineFinishDrag(ctx: PcbCtx, commit: unknown, force: boolean): 
   const D = S.drag; if (!D || !engineDrag(D)) return false;
   const go = commit && D.moved && !ctx.viewOnly;
   if (force) X.ctrl = true;
+  // the button is up: until the engine answers, the stand-in is not a drag by the mouse button any more (the editor
+  // would read the next pointer move as a lost release and cancel a drag that has already ended)
+  const bySelect = D.bySelect; D.bySelect = false; D.ending = true;
   void engineSend(ctx, { op: go ? "fix" : "cancel" }).then((a) => {
+    D.ending = false;
     // a refused fix leaves the dragger running on the desktop until the next click; a drag by the mouse button has none, so it is let go
-    if (a && a.state === "drag" && D.bySelect) void engineSend(ctx, { op: "cancel" });
+    if (a && a.state === "drag" && bySelect) void engineSend(ctx, { op: "cancel" });
     if (D.appSel && ctx.setSelection && ctx.selection) ctx.setSelection(Array.from(ctx.selection));
   });
   return !!go;

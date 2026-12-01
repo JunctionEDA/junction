@@ -2592,7 +2592,14 @@ nlohmann::json PNS_HEADLESS_SESSION::Run( const nlohmann::json& aCmd )
     }
 
     if( !m_router->RoutingInProgress() )
+    {
+        // ROUTER_TOOL drops a cancel, a stray motion or an undo with nothing going (the host may send one after the
+        // route or drag has already ended): it is no error and the desktop shows nothing
+        if( op == "cancel" || op == "move" || op == "undo" || op == "refresh" )
+            return status();
+
         return status( false, wxS( "No route is in progress." ) );
+    }
 
     if( m_dragging )
     {

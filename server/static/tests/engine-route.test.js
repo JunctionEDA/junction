@@ -160,6 +160,22 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     inStep();
   });
 
+  await test("a pointer move right after the release does not cancel the ended drag (no \"No route is in progress\")", async () => {
+    const it = doc.items.get("00000000-0000-4000-a000-00000000005c");
+    for (const moves of [[], [[30, 23]]]) {   // a click on the track, then a drag of it
+      assert.equal(P.beginInlineDrag(ctx, [it], [30, 20], false, "select"), true);
+      await settled();
+      for (const m of moves) { P.dragMove(ctx, m); await settled(); }
+      P.finishDrag(ctx, true, false);
+      // the editor (gestures.ts buttonLost) cancels a drag by the button that is still going with no button down
+      assert.ok(!(P.state.drag && P.state.drag.bySelect), "the ending drag is no drag by the button any more");
+      pcb.cancel(); await settled();
+      assert.equal(P.state.drag, null);
+    }
+    assert.deepEqual(log.toasts, [], "no message");
+    assert.equal(log.commits.length, 1, "the drag was committed");
+  });
+
   await test("the ratsnest names the items at each end of an edge", async () => {
     const r = eng.ratsnest();
     assert.equal(r.ends.length, (r.edges.length / 6) * 2, "two ends per edge");

@@ -103691,6 +103691,7 @@ Press <esc> to cancel all; double-click to finish`;
   }
   function engineLetGo(ctx) {
     if (!X2.active && !X2.starting) return;
+    if (S.drag && engineDrag(S.drag) && S.drag.ending) return;
     X2.active = false;
     X2.amend = false;
     X2.last = null;
@@ -103730,8 +103731,12 @@ Press <esc> to cancel all; double-click to finish`;
     if (!D || !engineDrag(D)) return false;
     const go = commit && D.moved && !ctx.viewOnly;
     if (force) X2.ctrl = true;
+    const bySelect = D.bySelect;
+    D.bySelect = false;
+    D.ending = true;
     void engineSend(ctx, { op: go ? "fix" : "cancel" }).then((a) => {
-      if (a && a.state === "drag" && D.bySelect) void engineSend(ctx, { op: "cancel" });
+      D.ending = false;
+      if (a && a.state === "drag" && bySelect) void engineSend(ctx, { op: "cancel" });
       if (D.appSel && ctx.setSelection && ctx.selection) ctx.setSelection(Array.from(ctx.selection));
     });
     return !!go;

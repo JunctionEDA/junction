@@ -4,7 +4,7 @@ summary: Design rules are checked around each edit as you make it, and violation
 section: design
 order: 16
 new: true
-where: Inspect > Live DRC (board editor, on by default)
+where: Inspect > Live DRC (board editor, off by default)
 keywords: [live drc, online drc, continuous drc, design rule check, clearance, violations, markers]
 ---
 
@@ -15,7 +15,7 @@ With Live DRC on, every edit you make on the board is checked against the design
 - Only the area around the change is checked: the items you moved or drew, everything near them, the board outline and the zones there. That keeps it fast on a large board.
 - A marker goes away when the edit that fixes it is made. **Inspect > Clear DRC Markers** clears the live markers too.
 - Checks that need the whole board are left to the full DRC: unconnected items, dangling tracks and vias, the outline's closure, net lengths and skew, and schematic parity.
-- Choose **Inspect > Live DRC** to turn it off or on. The setting is kept for you in this browser.
+- Live DRC is off until you turn it on. Choose **Inspect > Live DRC** to turn it on or off. The setting is kept for you in this browser.
 
 > [!tip]
 > Run **Inspect > Design Rules Checker** before you send the board out. Live DRC catches mistakes while you work; the full DRC is the final check.
