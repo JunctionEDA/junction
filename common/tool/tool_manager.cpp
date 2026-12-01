@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <crash_log.h>
 #include <core/kicad_algo.h>
 #include <scoped_set_reset.h>
 #include <optional>
@@ -338,6 +339,9 @@ bool TOOL_MANAGER::doRunAction( const TOOL_ACTION& aAction, bool aNow, const ki:
 {
     if( m_shuttingDown )
         return true;
+
+    // the last actions go in a crash report (common/crash_log.cpp)
+    CRASH_LOG::Breadcrumb( wxS( "action" ), aAction.GetName() );
 
     bool       retVal = false;
     TOOL_EVENT event = aAction.MakeEvent();

@@ -24,6 +24,7 @@
  */
 
 
+#include <crash_log.h>
 #include <collab/collab_product.h>
 #include <wx/filename.h>
 #include <wx/log.h>
@@ -725,6 +726,7 @@ struct APP_KICAD : public wxApp
 
     void OnUnhandledException() override
     {
+        CRASH_LOG::RecordException( std::current_exception(), wxS( "unhandled" ) );
         Pgm().HandleException( std::current_exception(), true );
     }
 
@@ -772,6 +774,15 @@ struct APP_KICAD : public wxApp
         }
 
         return false;   // continue on. Return false to abort program
+    }
+#else
+    /**
+     * Release builds: an error that escapes an event handler is recorded as a crash report and the editor keeps
+     * running, so the person can save their work (common/crash_log.cpp).  wx's default would end the program.
+     */
+    bool OnExceptionInMainLoop() override
+    {
+        return CRASH_LOG::HandleMainLoopException();
     }
 #endif
 

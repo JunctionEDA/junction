@@ -25,6 +25,7 @@ mod fab_quote;
 mod fonts;
 mod git_remote;
 mod ideas;
+mod crash_reports;
 mod github;
 mod github_app;
 mod http;
@@ -498,6 +499,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(kicad_jobs::routes())
         .merge(em_sim::routes())
         .merge(proposals::routes())
+        .merge(crash_reports::routes())
         // GitHub repository sync (github.rs)
         .route("/auth/github/connect", get(auth::github_connect))
         .route("/auth/github/install", get(github_app::install))

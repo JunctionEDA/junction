@@ -3,6 +3,7 @@
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [
+      { "title": "Crash reports, and errors that no longer close the editor", "summary": "An error inside the desktop editor is now recorded and the editor keeps running so you can save, instead of quitting. Crashes and errors save a short report (the error, the last actions, the version; never your designs) that is sent to junctioneda.com on the next start so it can be fixed. Turn sending off in Preferences > Packages and Updates.", "doc": "reference/crash-reports" },
       { "title": "No more \"No route is in progress\" on drags", "summary": "Dragging or clicking a track, such as a USB pair, no longer shows a \"No route is in progress.\" message when the mouse moves on right after the release.", "doc": "design/live-drc" },
       { "title": "Live DRC is off by default", "summary": "Live DRC no longer runs after every edit unless you turn it on with Inspect > Live DRC. If you turned it on before, it stays on.", "doc": "design/live-drc" },
       { "title": "Snap to the middle of two", "summary": "Smart guides centre a part between two vias, pads, pins or parts in a row, and measure the two halves.", "doc": "design/smart-guides" },

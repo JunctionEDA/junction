@@ -1653,6 +1653,65 @@
     }
   },
   {
+    "name": "crash_reports",
+    "title": "Desktop crash reports",
+    "write": true,
+    "description": "Crash reports from the Junction desktop app, for this server's administrators (KC_ADMINS; others are refused). The app writes one when it crashes or an error escapes an event handler (it then keeps running) and sends it on its next start: the error (exception type and text, or the signal), the stack for a crash, the last actions run (tools, dialogs opened), the version, build and OS; never design content. Reports of one bug share a fingerprint. list gives the bugs, most recently reported first, with how often, which versions and systems, and where each stands (status open, fixed, ignored; filter with status, version, query); get reads one bug in full: its newest report's text and its other reports (bug), or one report (id); set_status marks a bug fixed (with fixed_in, the version the fix ships in: a report from that version or later opens it again), ignored or open again, with a note.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "set_status"
+          ],
+          "description": "list (default), get or set_status."
+        },
+        "bug": {
+          "type": "string",
+          "description": "get, set_status: the bug's fingerprint (list gives them)."
+        },
+        "id": {
+          "type": "integer",
+          "description": "get: one report by its id."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "open",
+            "fixed",
+            "ignored"
+          ],
+          "description": "list: only bugs that stand there (default all); set_status: where it stands now."
+        },
+        "version": {
+          "type": "string",
+          "description": "list: only reports from this desktop version (for example 2.4.0)."
+        },
+        "query": {
+          "type": "string",
+          "description": "list: words to look for in the messages and reports."
+        },
+        "fixed_in": {
+          "type": "string",
+          "description": "set_status fixed: the version the fix ships in."
+        },
+        "note": {
+          "type": "string",
+          "description": "set_status: a note on the bug (what fixed it, the commit)."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "list: how many bugs (default 30)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pin_planning",
     "title": "Pin planning (pinout tables)",
     "write": true,

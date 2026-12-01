@@ -91,6 +91,15 @@
   .note { color: var(--ink-3); font-size: var(--fs-sm); margin: var(--s-2) 0 0; }
   .state { padding: var(--s-6) 0; text-align: center; color: var(--ink-2); }
   @media (max-width: 600px) { main { padding: var(--s-3) 16px var(--s-6); } header .stamp { display: none; } }
+  .crashes { display: grid; gap: 10px; }
+  .crash { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 2px; }
+  .crash:first-child { border-top: 0; padding-top: 0; }
+  .crash-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .crash-head b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .crash-head .sp { flex: 1; }
+  .crash-head .n { font: var(--fs-sm) var(--mono); color: var(--ink-2); }
+  .crash-head select { font: inherit; font-size: var(--fs-sm); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-2); padding: 1px 4px; }
+  .crash-text { margin: 6px 0 0; max-height: 360px; overflow: auto; font: var(--fs-xs)/1.45 var(--mono); background: var(--bench); border: 1px solid var(--line); border-radius: var(--r-2); padding: 8px; white-space: pre-wrap; word-break: break-word; }
 </style>
 </head>
 <body>

@@ -18,6 +18,7 @@
  */
 
 #include <app_monitor.h>
+#include <crash_log.h>
 #include <pgm_base.h>
 #include <magic_enum.hpp>
 #include <kiplatform/policy.h>
@@ -339,6 +340,9 @@ bool operator<( const ASSERT_CACHE_KEY& aKey1, const ASSERT_CACHE_KEY& aKey2 )
 
 void AddBreadcrumb( BREADCRUMB_TYPE aType, const wxString& aMsg, const wxString& aCategory, BREADCRUMB_LEVEL aLevel )
 {
+    // Junction's own crash reports keep the last actions too (common/crash_log.cpp)
+    CRASH_LOG::Breadcrumb( aCategory, aMsg );
+
 #ifdef KICAD_USE_SENTRY
     if( !SENTRY::Instance()->IsOptedIn() )
     {
@@ -363,17 +367,13 @@ void AddBreadcrumb( BREADCRUMB_TYPE aType, const wxString& aMsg, const wxString&
 
 void AddNavigationBreadcrumb( const wxString& aMsg, const wxString& aCategory )
 {
-#ifdef KICAD_USE_SENTRY
     AddBreadcrumb( BREADCRUMB_TYPE::NAVIGATION, aMsg, aCategory, BREADCRUMB_LEVEL::INFO );
-#endif
 }
 
 
 void AddTransactionBreadcrumb( const wxString& aMsg, const wxString& aCategory )
 {
-#ifdef KICAD_USE_SENTRY
     AddBreadcrumb( BREADCRUMB_TYPE::TRANSACTION, aMsg, aCategory, BREADCRUMB_LEVEL::INFO );
-#endif
 }
 
 #ifdef KICAD_USE_SENTRY

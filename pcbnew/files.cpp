@@ -97,6 +97,7 @@
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 #include <wx/dir.h>
+#include <wx/utils.h>
 
 #include "widgets/filedlg_hook_save_project.h"
 
@@ -1008,6 +1009,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
     // A standalone editor has no project manager to attach the git session for it.
     RefreshGitCommitPane();
+
+    // The launch tests' smoke test (pcbnew/smoke_test.cpp)
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+        CallAfter( [this]() { RunSmokeTest(); } );
 
     return true;
 }

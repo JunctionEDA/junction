@@ -63,6 +63,7 @@
 #include <notifications_manager.h>
 #include <paths.h>
 #include <pgm_base.h>
+#include <crash_log.h>
 #include <design_block_library_adapter.h>
 #include <policy_keys.h>
 #include <scoped_set_reset.h>
@@ -417,6 +418,15 @@ bool PGM_BASE::InitPgm( bool aHeadless, bool aIsUnitTest )
     // (settings, app ids, lock files) keeps the name it always had.
     if( pgm_name == wxT( "junction" ) )
         pgm_name = wxT( "kicad" );
+
+    // Crash reports (common/crash_log.cpp); unit tests keep their own handlers.
+    if( !aIsUnitTest )
+    {
+        CRASH_LOG::Install( pgm_name );
+
+        if( !aHeadless )
+            CRASH_LOG::SendPendingInBackground();
+    }
 
     APP_MONITOR::SENTRY::Instance()->AddTag( "kicad.app", pgm_name );
 

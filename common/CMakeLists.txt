@@ -314,6 +314,7 @@ set( KICOMMON_SRCS
     advanced_config.cpp
     app_monitor.cpp
     asset_archive.cpp
+    crash_log.cpp
     array_axis.cpp
     array_options.cpp
     background_jobs_monitor.cpp

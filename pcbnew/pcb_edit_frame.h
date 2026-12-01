@@ -356,6 +356,12 @@ public:
 
     void ShowBoardSetupDialog( const wxString& aInitialPage = wxEmptyString, wxWindow* aParent = nullptr );
 
+    /// The open Board Setup dialog, or nullptr.
+    DIALOG_BOARD_SETUP* GetBoardSetupDialog() const { return m_boardSetupDlg; }
+
+    /// The launch tests' smoke test (JX_SMOKE_TEST, pcbnew/smoke_test.cpp).
+    void RunSmokeTest();
+
     void PrepareLayerIndicator( bool aForceRebuild = false );
 
     void ToggleLayersManager();

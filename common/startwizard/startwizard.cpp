@@ -36,6 +36,7 @@
 #include <startwizard/startwizard_provider_settings.h>
 #include <ui_events.h>
 #include <wx/hyperlink.h>
+#include <wx/utils.h>
 
 
 class STARTWIZARD_PAGE : public wxWizardPageSimple
@@ -182,6 +183,15 @@ void STARTWIZARD::CheckAndRun( wxWindow* aParent )
 
     if( !wizardRequired )
         return;
+
+    // The unattended smoke test (launch tests, pcbnew/smoke_test.cpp) takes the defaults, as Cancel would.
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+    {
+        for( std::unique_ptr<STARTWIZARD_PROVIDER>& provider : m_providers )
+            provider->ApplyDefaults();
+
+        return;
+    }
 
     Pgm().HideSplash();
 
