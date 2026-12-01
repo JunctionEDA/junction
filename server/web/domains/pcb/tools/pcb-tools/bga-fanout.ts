@@ -7,14 +7,21 @@
 // (kind "bga") and the harness's board.fanout(ref, kind="bga") use the same plan.
 import type { BoardDoc, DesignSettings, PcbChange } from "./types";
 import { padsOf } from "./route-geom";
+import { rotator } from "./util";
 import { upsertChange } from "./changes";
 import { segmentNode, viaNode } from "./nodes";
 import { netclassOf } from "./drc";
 import { K } from "./state";
 
 export interface BgaGrid { pitchX: number; pitchY: number; cols: number; rows: number; balls: number }
-export interface BgaOptions { skipRings?: number; viaInPad?: boolean; viaSize?: number; viaDrill?: number; width?: number; nets?: string[] | null; supplies?: RegExp }
-export interface BgaPlan { ref: string; grid: BgaGrid | null; changes: PcbChange[]; vias: number; inPad: number; balls: { pad: string; net: string; ring: number; via: [number, number] | null; why?: string }[]; skipped: Record<string, string>; note?: string }
+export interface BgaOptions { skipRings?: number | "auto"; viaInPad?: boolean; viaSize?: number; viaDrill?: number; width?: number; nets?: string[] | null; supplies?: RegExp }
+export interface BgaPlan { ref: string; grid: BgaGrid | null; changes: PcbChange[]; vias: number; inPad: number; balls: { pad: string; net: string; ring: number; via: [number, number] | null; why?: string }[]; skipped: Record<string, string>; note?: string;
+  /** Which layer each ring of signal balls leaves on: the outer rings on the surface, the rest through their vias on the signal layers that are free under the package. */
+  rings: { ring: number; layer: string | null; how: "surface" | "via"; balls: number; nets: string[] }[];
+  /** The copper layers under the package, and why one cannot carry escapes. */
+  layers: { layer: string; rings: number; usable: boolean; why?: string }[];
+  /** Balls whose via went to another corner than the usual one, because that one was taken. */
+  moved: number }
 
 const SUPPLY = /^\/?(?:[ADP]?GND\w*|VSS\w*|VDD\w*|VCC\w*|VCORE\w*|VIO\w*|\+\d[\w.]*|\d+V\d*\w*|V\d+V\d*)$/i;
 /** A new item as an ADDED change, without putting it in the board (the plan is a preview until committed). */
@@ -43,17 +50,42 @@ export function bgaGrid(fp: Pick<KItem, "node">): BgaGrid | null {
 /** The dogbone fanout of one grid-array footprint, as changes to commit (nothing is changed here). */
 export function bgaFanout(doc: BoardDoc, fp: KItem, s: DesignSettings, o: BgaOptions = {}): BgaPlan {
   const ref = (fp as { ref?: string }).ref || "?"; const grid = bgaGrid(fp);
-  const plan: BgaPlan = { ref, grid, changes: [], vias: 0, inPad: 0, balls: [], skipped: {} };
+  const plan: BgaPlan = { ref, grid, changes: [], vias: 0, inPad: 0, balls: [], skipped: {}, rings: [], layers: [], moved: 0 };
   if (!grid) { plan.note = `${ref} is not a grid array (its pads do not stand on a ball grid)`; return plan; }
   const [fx, fy, frot] = K.atOf(fp.node); const back = rot(-(frot || 0)), fwd = rot(frot || 0);
   const pads = padsOf(fp).filter((p) => p.type === "smd" && p.number);
   const loc = pads.map((p) => back(p.x - fx, p.y - fy));
   const minX = Math.min(...loc.map((q) => q[0])), minY = Math.min(...loc.map((q) => q[1]));
-  const skipRings = Math.max(0, Math.floor(o.skipRings ?? 1)); const nets = o.nets ? new Set(o.nets) : null; const supply = o.supplies || SUPPLY;
+  // how many rings can leave on the surface: the outer one, and one more for every track that fits between two balls
+  const d0 = { via_diameter: s.viaDiameter, via_drill: s.viaDrill, track_width: s.trackWidth, clearance: s.clearance };
+  const first = pads.map((p) => (p.net && p.net.name ? netclassOf(s, String(p.net.name)) : null)).find((c) => c) || d0;
+  const tw = o.width || first.track_width || s.trackWidth, tc = first.clearance ?? s.clearance, tv = o.viaSize || first.via_diameter || s.viaDiameter;
+  const pitch = Math.min(grid.pitchX, grid.pitchY), ballD = Math.max(...pads.map((p) => Math.max(p.w, p.h)));
+  const between = (wide: number) => Math.max(0, Math.floor((pitch - wide - tc) / (tw + tc) + 1e-6));
+  const surface = 1 + between(ballD), perLayer = 1 + between(tv);
+  const skipRings = o.skipRings === "auto" ? surface : Math.max(0, Math.floor(o.skipRings ?? 1)); const nets = o.nets ? new Set(o.nets) : null; const supply = o.supplies || SUPPLY;
   // vias and copper already there (a ball fanned before keeps its via)
   const viasAt: { x: number; y: number; r: number; net: string }[] = [];
   for (const it of doc.items.values()) if (it.kind === "via") { const a = K.atOf(it.node), sz = K.kid(it.node, "size"), n = K.kid(it.node, "net"); viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: n ? K.str(n[n.length - 1]) : "" }); }
   const before = viasAt.length;
+  // other copper a new via or dogbone must keep clear of: tracks on any layer (the via goes through them all) and the pads of other parts (bypass capacitors under the package)
+  const tracks: { a: [number, number]; b: [number, number]; r: number; layer: string; net: string }[] = [];
+  for (const it of doc.items.values()) if (it.kind === "segment") { const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer"), n = K.kid(it.node, "net"); if (!a || !b) continue;
+    tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: n ? K.str(n[n.length - 1]) : "" }); }
+  const reach = Math.hypot(grid.cols * grid.pitchX, grid.rows * grid.pitchY) / 2 + 2;
+  const others: { p: ReturnType<typeof padsOf>[number]; net: string }[] = [];
+  for (const it of doc.items.values()) if (it.kind === "footprint" && it.id !== fp.id) { const at = K.atOf(it.node); if (Math.hypot(at[0] - fx, at[1] - fy) > reach + 10) continue;
+    for (const q of padsOf(it)) if (Math.hypot(q.x - fx, q.y - fy) <= reach) others.push({ p: q, net: q.net ? String(q.net.name || "") : "" }); }
+  const segDist = (x: number, y: number, a: [number, number], b: [number, number]) => { const vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy; const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2)) : 0; return Math.hypot(x - a[0] - vx * t, y - a[1] - vy * t); };
+  const padDist = (q: ReturnType<typeof padsOf>[number], x: number, y: number) => { const [lx, ly] = rotator(-q.rot)(x - q.x, y - q.y); return Math.hypot(Math.max(0, Math.abs(lx) - q.w / 2), Math.max(0, Math.abs(ly) - q.h / 2)); };
+  /** What stands in the way of a via of radius r for `net` at (x, y), with the dogbone to it from (px, py) on `layer`; "" when it is free. */
+  const blocked = (x: number, y: number, r: number, clr: number, net: string, px: number, py: number, w: number, layer: string): string => {
+    const v = viasAt.find((q) => q.net !== net && Math.hypot(q.x - x, q.y - y) < q.r + r + clr); if (v) return `another net's via (${v.net || "no net"}) is in the way`;
+    const t = tracks.find((q) => q.net !== net && (segDist(x, y, q.a, q.b) < q.r + r + clr || (q.layer === layer && [0.25, 0.5, 0.75].some((f) => segDist(px + (x - px) * f, py + (y - py) * f, q.a, q.b) < q.r + w / 2 + clr)))); if (t) return `a track of ${t.net || "no net"} on ${t.layer} is in the way`;
+    const q = others.find((q) => q.net !== net && padDist(q.p, x, y) < r + clr); if (q) return `a pad of ${q.net || "no net"} under the package is in the way`;
+    return "";
+  };
+  const later: (() => void)[] = [];
   pads.forEach((p, i) => {
     const nmap = (doc as BoardDoc & { nets?: Map<number, string> | null }).nets || null;
     const net = p.net ? String(p.net.name || (p.net.code > 0 && nmap ? nmap.get(p.net.code) || "" : "")) : "";
@@ -74,18 +106,55 @@ export function bgaFanout(doc: BoardDoc, fp: KItem, s: DesignSettings, o: BgaOpt
     const fits = gap + 1e-6 >= clr;
     const layer = p.layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
     if (fits) {
-      const [ox, oy] = fwd((dx * grid.pitchX) / 2, (dy * grid.pitchY) / 2); const vx = p.x + ox, vy = p.y + oy;
-      const clash = viasAt.find((v) => v.net !== net && Math.hypot(v.x - vx, v.y - vy) < v.r + vs / 2 + clr);
-      if (clash) { plan.skipped[key] = `another net's via (${clash.net || "no net"}) is in the way`; return; }
-      plan.changes.push(fresh(segmentNode(doc, [p.x, p.y], [vx, vy], w, layer, p.net), p.net));
-      plan.changes.push(fresh(viaNode(doc, vx, vy, vs, vd, p.net), p.net));
-      viasAt.push({ x: vx, y: vy, r: vs / 2, net }); plan.vias++; plan.balls.push({ pad: key, net, ring, via: [+vx.toFixed(4), +vy.toFixed(4)] });
+      // the usual corner first; a ball whose corner is taken waits until every other ball has its own, then takes
+      // another corner that is still free (sideways before inwards), so no ball is left without a way down
+      const place = (sx: number, sy: number, moved: boolean): string => {
+        const [ox, oy] = fwd((sx * grid.pitchX) / 2, (sy * grid.pitchY) / 2); const vx = p.x + ox, vy = p.y + oy;
+        const mine = viasAt.find((v) => v.net === net && Math.hypot(v.x - vx, v.y - vy) < vs / 2);   // the net's own via is already there: only the dogbone to it
+        const why = mine ? "" : blocked(vx, vy, vs / 2, clr, net, p.x, p.y, w, layer); if (why) return why;
+        const tx = mine ? mine.x : vx, ty = mine ? mine.y : vy;
+        plan.changes.push(fresh(segmentNode(doc, [p.x, p.y], [tx, ty], w, layer, p.net), p.net));
+        if (!mine) { plan.changes.push(fresh(viaNode(doc, vx, vy, vs, vd, p.net), p.net)); viasAt.push({ x: vx, y: vy, r: vs / 2, net }); plan.vias++; }
+        tracks.push({ a: [p.x, p.y], b: [tx, ty], r: w / 2, layer, net });
+        if (moved) plan.moved++;
+        plan.balls.push({ pad: key, net, ring, via: [+tx.toFixed(4), +ty.toFixed(4)], ...(moved ? { why: "its usual corner was taken" } : mine ? { why: "joins its net's via" } : {}) });
+        return "";
+      };
+      const why0 = place(dx, dy, false);
+      if (why0) later.push(() => { for (const [sx, sy] of [[dx, -dy], [-dx, dy], [-dx, -dy]] as [number, number][]) if (!place(sx, sy, true)) return; plan.skipped[key] = why0 + ", and no other corner of the ball is free"; });
     } else if (o.viaInPad) {
       if (vs > Math.min(p.w, p.h) + 1e-6) { plan.skipped[key] = `a ${vs} mm via is larger than the ${Math.min(p.w, p.h)} mm ball pad`; return; }
       plan.changes.push(fresh(viaNode(doc, p.x, p.y, vs, vd, p.net), p.net));
       viasAt.push({ x: p.x, y: p.y, r: vs / 2, net }); plan.vias++; plan.inPad++; plan.balls.push({ pad: key, net, ring, via: [+p.x.toFixed(4), +p.y.toFixed(4)], why: "via in pad" });
     } else plan.skipped[key] = `no room between the balls: ${(gap).toFixed(3)} mm to the next ball for ${clr} mm clearance at ${grid.pitchX} mm pitch (allow via in pad, or a smaller via)`;
   });
+  for (const f of later) f();
+  // which layer each ring leaves on
+  const copper: string[] = (doc as BoardDoc & { copper?: string[] }).copper?.length ? (doc as BoardDoc & { copper: string[] }).copper : ["F.Cu", "B.Cu"];
+  const padLayer = pads[0]!.layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu"; const far = padLayer === copper[0] ? copper[copper.length - 1]! : copper[0]!;
+  const bx0 = Math.min(...pads.map((p) => p.x)), bx1 = Math.max(...pads.map((p) => p.x)), by0 = Math.min(...pads.map((p) => p.y)), by1 = Math.max(...pads.map((p) => p.y));
+  const planeOn = new Map<string, string>();
+  for (const it of doc.items.values()) if (it.kind === "zone") { const n = K.kid(it.node, "net_name") || K.kid(it.node, "net"); const zn = n ? K.str(n[n.length - 1]) : ""; if (!zn || !supply.test(zn)) continue;
+    const poly = K.kid(it.node, "polygon"), pts = poly && K.kid(poly, "pts"); if (!pts) continue; const xy = K.kids(pts, "xy").map((q: SNode) => [K.num(q[1]), K.num(q[2])]); if (xy.length < 3) continue;
+    const zx0 = Math.min(...xy.map((q: number[]) => q[0]!)), zx1 = Math.max(...xy.map((q: number[]) => q[0]!)), zy0 = Math.min(...xy.map((q: number[]) => q[1]!)), zy1 = Math.max(...xy.map((q: number[]) => q[1]!));
+    if (zx0 > bx0 || zx1 < bx1 || zy0 > by0 || zy1 < by1) continue;
+    const ls = K.kid(it.node, "layers") || K.kid(it.node, "layer"); for (const l of ls ? ls.slice(1).map(K.str) : []) if (!planeOn.has(l)) planeOn.set(l, zn); }
+  const under = others.filter((q) => q.p.layers.includes(far) && q.p.x >= bx0 && q.p.x <= bx1 && q.p.y >= by0 && q.p.y <= by1).length;
+  for (const l of copper) {
+    if (l === padLayer) { plan.layers.push({ layer: l, rings: skipRings, usable: skipRings > 0, why: skipRings > 0 ? undefined : "every ball is fanned to a via" }); continue; }
+    const inner = l !== copper[0] && l !== copper[copper.length - 1];
+    const why = inner && planeOn.has(l) ? `a ${planeOn.get(l)} plane` : l === far && under >= 4 ? `${under} pads of other parts under the package (bypass capacitors) fill the channels` : "";
+    plan.layers.push({ layer: l, rings: why ? 0 : perLayer, usable: !why, ...(why ? { why } : {}) });
+  }
+  const byRing = new Map<number, { balls: number; nets: Set<string> }>();
+  for (const b of plan.balls) { if (supply.test(b.net)) continue; const e = byRing.get(b.ring) || { balls: 0, nets: new Set<string>() }; e.balls++; e.nets.add(b.net); byRing.set(b.ring, e); }
+  const free = plan.layers.filter((l) => l.usable && l.layer !== padLayer).map((l) => ({ layer: l.layer, left: l.rings })); let short = 0;
+  for (const ring of [...byRing.keys()].sort((a, b) => a - b)) {
+    const e = byRing.get(ring)!; let layer: string | null = null, how: "surface" | "via" = "via";
+    if (ring < skipRings) { layer = padLayer; how = "surface"; } else { const f = free.find((x) => x.left > 0); if (f) { layer = f.layer; f.left--; } else short++; }
+    plan.rings.push({ ring: ring + 1, layer, how, balls: e.balls, nets: [...e.nets] });
+  }
+  if (short) plan.note = `${short} inner ring${short === 1 ? " has" : "s have"} no layer to leave on: at ${pitch} mm pitch a signal layer takes ${perLayer} ring${perLayer === 1 ? "" : "s"} (${perLayer - 1} track${perLayer === 2 ? "" : "s"} between two vias), so ${Math.ceil(short / perLayer)} more signal layer${Math.ceil(short / perLayer) === 1 ? " is" : "s are"} needed (or a smaller via, a thinner track, or parts moved off the layers that are blocked)`;
   if (!plan.vias && !plan.note) plan.note = Object.keys(plan.skipped).length ? "nothing to fan out: see skipped" : "nothing to fan out";
   return plan;
 }

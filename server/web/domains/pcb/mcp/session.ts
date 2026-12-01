@@ -194,29 +194,73 @@ export class DocSession {
       else if (it) inverse.push({ id: c.id, kind: c.kind === "REMOVED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: k.serializeItem(doc, it) });
     }
     const steps = live && changes.length > 1 ? Math.min(changes.length, pace ? pace.steps : LIVE_STEPS) : 1;
-    if (steps === 1) {
-      this.apply(changes);
-      await this.send(changes);
-      this.show(changes.map((c) => c.id));
-      if (live) await pause(LIVE_PAUSE_MS);
-    } else {
-      const per = Math.ceil(changes.length / steps); const wait = Math.max(25, Math.min(LIVE_PAUSE_MS, Math.round((pace ? pace.totalMs : LIVE_TOTAL_MS) / steps)));
-      for (let i = 0; i < changes.length; i += per) {
-        const part = changes.slice(i, i + per);
-        try { this.apply(part); await this.send(part); }
-        catch (e) {
-          // what was already drawn is taken back, so a refused change leaves nothing behind
-          const done = new Set(changes.slice(0, i).map((c) => c.id)); const back = inverse.filter((c) => done.has(c.id)).reverse();
-          if (back.length) { try { await this.current(); this.apply(back); await this.send(back); } catch (e2) { console.warn("mcp host: partial change not taken back", e2); } }
-          throw e;
+    this.sending++;
+    try {
+      if (steps === 1) {
+        this.apply(changes);
+        await this.send(changes);
+        this.show(changes.map((c) => c.id));
+        if (live) await pause(LIVE_PAUSE_MS);
+      } else {
+        const per = Math.ceil(changes.length / steps); const wait = Math.max(25, Math.min(LIVE_PAUSE_MS, Math.round((pace ? pace.totalMs : LIVE_TOTAL_MS) / steps)));
+        for (let i = 0; i < changes.length; i += per) {
+          const part = changes.slice(i, i + per);
+          this.apply(part); await this.send(part);
+          this.show(part.map((c) => c.id));
+          await pause(wait);
         }
-        this.show(part.map((c) => c.id));
-        await pause(wait);
       }
-    }
+    } catch (e) {
+      // A change is whole or it is not there.  Whatever of it reached the server (the steps already drawn, and a step
+      // whose confirmation never came) is taken back against the server's own copy, and the error says what is left.
+      const r = await this.takeBack(inverse);
+      const said = (e instanceof Error ? e.message : String(e)).replace(/ Read the document again[^.]*\./, "").replace(/ Nothing was changed\./, "");
+      const state = r.left > 0 ? `${r.left} item${r.left === 1 ? "" : "s"} of this change could not be taken back and ${r.left === 1 ? "is" : "are"} still in the document; read it before going on.`
+        : r.left < 0 ? "The server could not be reached again, so part of this change may still be in the document; read it before going on."
+        : r.undone ? "What had been drawn of this change was taken back: the document is as it was." : "Nothing was changed.";
+      throw Object.assign(new ToolError(`${said} ${state}`), { left: r.left });
+    } finally { this.sending--; }
     const after: Record<string, string | null> = {};
     for (const c of changes) { const it = doc.items.get(c.id); after[c.id] = it ? k.serialize(it.node) : null; }
     return { inverse: inverse.reverse(), after };
+  }
+
+  /** A commit is on its way to the server: the session must not be let go under it. */
+  get busy(): boolean { return this.sending > 0 || this.acks.size > 0; }
+  private sending = 0;
+
+  /** The server's own copy, read anew (a local copy that took a change the server never confirmed is not to be trusted). */
+  private async fresh(): Promise<any> {
+    if (this.ws && this.ws.readyState === 1 && this.joined) this.resync();
+    return this.current();
+  }
+
+  /**
+   * After a commit failed part way: what of it is in the server's copy is taken out again.  `inverse` is the commit's
+   * undo, in the order the changes were made.  Returns how many items it sent back (`undone`) and how many are still
+   * not as they were (`left`; -1 when the server could not be read).
+   */
+  private async takeBack(inverse: any[]): Promise<{ undone: number; left: number }> {
+    const k = K();
+    const need = (doc: any): any[] => {
+      const out: any[] = [];
+      for (const inv of inverse.slice().reverse()) {
+        if (inv.docProps || inv.typeName === "BOARD_SETUP") continue;
+        const it = doc.items.get(inv.id);
+        if (inv.kind === "REMOVED") { if (it) out.push(inv); }
+        else if (!it) out.push(Object.assign({}, inv, { kind: "ADDED" }));
+        else if (inv.kind === "MODIFIED" && k.serializeItem(doc, it) !== inv.sexpr) out.push(inv);
+      }
+      return out;
+    };
+    let undone = 0;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const back = need(await this.fresh()); if (!back.length) return { undone, left: 0 };
+        this.apply(back); await this.send(back); undone += back.length;
+      } catch (e) { console.warn("mcp host: partial change not taken back yet", e instanceof Error ? e.message : e); await pause(400 * (attempt + 1)); }
+    }
+    try { return { undone, left: need(await this.fresh()).length }; } catch { return { undone, left: -1 }; }
   }
 
   // ---------------------------------------------------------------- planning a drawing before anyone sees it

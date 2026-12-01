@@ -23452,6 +23452,7 @@ var init_drc_items = __esm({
       ["Electrical", "", ""],
       ["Items shorting two nets", "shorting_items", "error"],
       ["Tracks crossing", "tracks_crossing", "error"],
+      ["Track crosses another track of its own net", "track_self_crossing", "warning"],
       ["Clearance violation", "clearance", "error"],
       ["Creepage violation", "creepage", "error"],
       ["Via is not connected or connected on only one layer", "via_dangling", "warning"],
@@ -88757,6 +88758,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         ["Electrical", "", ""],
         ["Items shorting two nets", "shorting_items", "error"],
         ["Tracks crossing", "tracks_crossing", "error"],
+        ["Track crosses another track of its own net", "track_self_crossing", "warning"],
         ["Clearance violation", "clearance", "error"],
         ["Creepage violation", "creepage", "error"],
         ["Via is not connected or connected on only one layer", "via_dangling", "warning"],
@@ -95434,6 +95436,49 @@ Press <esc> to cancel all; double-click to finish`;
         };
         return shapeGap(shapeOn2(a), shapeOn2(b)) > 0 ? nearestPoints(shapeOn2(a), shapeOn2(b)) : [pos2, pos2];
       }
+      function selfCrossingMarkers(conds2) {
+        const out2 = [];
+        const by = /* @__PURE__ */ new Map();
+        for (const c of conds2) {
+          if (c.kind !== "segment" || !c.net) continue;
+          const sh = c.shape;
+          if (!sh.a || !sh.b) continue;
+          const k = c.net + "\0" + [...c.layers][0];
+          const l = by.get(k);
+          if (l) l.push(c);
+          else by.set(k, [c]);
+        }
+        const inside5 = (p, sh) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) > sh.r + 1e-6 && Math.hypot(p[0] - sh.b[0], p[1] - sh.b[1]) > sh.r + 1e-6;
+        for (const list of by.values()) {
+          if (list.length < 2) continue;
+          const B3 = 2;
+          const grid2 = /* @__PURE__ */ new Map();
+          list.forEach((c, i) => {
+            const b = c.bbox;
+            for (let y = Math.floor(b[1] / B3); y <= Math.floor(b[3] / B3); y++) for (let x = Math.floor(b[0] / B3); x <= Math.floor(b[2] / B3); x++) {
+              const k = x + "," + y;
+              const l = grid2.get(k);
+              if (l) l.push(i);
+              else grid2.set(k, [i]);
+            }
+          });
+          const seen = /* @__PURE__ */ new Set();
+          for (const cell of grid2.values()) for (let u = 0; u < cell.length; u++) for (let v = u + 1; v < cell.length; v++) {
+            const i = cell[u], j = cell[v];
+            const key32 = i * list.length + j;
+            if (seen.has(key32)) continue;
+            seen.add(key32);
+            const a = list[i], b = list[j];
+            const sa = a.shape, sb = b.shape;
+            const X3 = segCross(sa.a, sa.b, sb.a, sb.b);
+            if (!X3 || !inside5(X3, sa) || !inside5(X3, sb)) continue;
+            const m = marker("track_self_crossing", "warning", X3[0], X3[1], "Track crosses another track of its own net", [a.id, b.id]);
+            m.layer = [...a.layers][0];
+            out2.push(m);
+          }
+        }
+        return out2.sort((p, q42) => p.x - q42.x || p.y - q42.y);
+      }
       function drc(doc2, settings3, opts2) {
         const was = setDrcUnits(opts2 && opts2.units);
         try {
@@ -96089,6 +96134,7 @@ Press <esc> to cancel all; double-click to finish`;
         out2.push(...rigidFlexMarkers(doc2, s2));
         if (s2.hdi) out2.push(...hdiMarkers(doc2, s2));
         out2.push(...embeddedMarkers(doc2, s2));
+        out2.push(...selfCrossingMarkers(conds2));
         const inOne = (m) => m.ids.length > 0 && m.ids.every((id) => id === m.ids[0]) && doc2.items.get(m.ids[0])?.kind === "footprint";
         const kept = opts2.footprintOwn ? out2 : out2.filter((m) => !(FOOTPRINT_OWN.has(m.code) && inOne(m) && !m.netTie));
         const shown2 = kept.filter((m) => s2.severities[m.code] !== "ignore").map((m) => {
@@ -139947,7 +139993,7 @@ ${setEnd3(b.name)}`);
       function bgaFanout(doc2, fp, s2, o = {}) {
         const ref = fp.ref || "?";
         const grid2 = bgaGrid(fp);
-        const plan2 = { ref, grid: grid2, changes: [], vias: 0, inPad: 0, balls: [], skipped: {} };
+        const plan2 = { ref, grid: grid2, changes: [], vias: 0, inPad: 0, balls: [], skipped: {}, rings: [], layers: [], moved: 0 };
         if (!grid2) {
           plan2.note = `${ref} is not a grid array (its pads do not stand on a ball grid)`;
           return plan2;
@@ -139957,7 +140003,13 @@ ${setEnd3(b.name)}`);
         const pads = padsOf(fp).filter((p) => p.type === "smd" && p.number);
         const loc = pads.map((p) => back(p.x - fx, p.y - fy));
         const minX = Math.min(...loc.map((q42) => q42[0])), minY = Math.min(...loc.map((q42) => q42[1]));
-        const skipRings = Math.max(0, Math.floor(o.skipRings ?? 1));
+        const d0 = { via_diameter: s2.viaDiameter, via_drill: s2.viaDrill, track_width: s2.trackWidth, clearance: s2.clearance };
+        const first2 = pads.map((p) => p.net && p.net.name ? netclassOf(s2, String(p.net.name)) : null).find((c) => c) || d0;
+        const tw = o.width || first2.track_width || s2.trackWidth, tc = first2.clearance ?? s2.clearance, tv = o.viaSize || first2.via_diameter || s2.viaDiameter;
+        const pitch = Math.min(grid2.pitchX, grid2.pitchY), ballD = Math.max(...pads.map((p) => Math.max(p.w, p.h)));
+        const between22 = (wide) => Math.max(0, Math.floor((pitch - wide - tc) / (tw + tc) + 1e-6));
+        const surface2 = 1 + between22(ballD), perLayer = 1 + between22(tv);
+        const skipRings = o.skipRings === "auto" ? surface2 : Math.max(0, Math.floor(o.skipRings ?? 1));
         const nets2 = o.nets ? new Set(o.nets) : null;
         const supply = o.supplies || SUPPLY3;
         const viasAt = [];
@@ -139966,6 +140018,38 @@ ${setEnd3(b.name)}`);
           viasAt.push({ x: a[0], y: a[1], r: sz ? K23.num(sz[1]) / 2 : 0.3, net: n22 ? K23.str(n22[n22.length - 1]) : "" });
         }
         const before = viasAt.length;
+        const tracks = [];
+        for (const it of doc2.items.values()) if (it.kind === "segment") {
+          const a = K23.kid(it.node, "start"), b = K23.kid(it.node, "end"), wd = K23.kid(it.node, "width"), l = K23.kid(it.node, "layer"), n22 = K23.kid(it.node, "net");
+          if (!a || !b) continue;
+          tracks.push({ a: [K23.num(a[1]), K23.num(a[2])], b: [K23.num(b[1]), K23.num(b[2])], r: wd ? K23.num(wd[1]) / 2 : 0.1, layer: l ? K23.str(l[1]) : "", net: n22 ? K23.str(n22[n22.length - 1]) : "" });
+        }
+        const reach = Math.hypot(grid2.cols * grid2.pitchX, grid2.rows * grid2.pitchY) / 2 + 2;
+        const others = [];
+        for (const it of doc2.items.values()) if (it.kind === "footprint" && it.id !== fp.id) {
+          const at32 = K23.atOf(it.node);
+          if (Math.hypot(at32[0] - fx, at32[1] - fy) > reach + 10) continue;
+          for (const q42 of padsOf(it)) if (Math.hypot(q42.x - fx, q42.y - fy) <= reach) others.push({ p: q42, net: q42.net ? String(q42.net.name || "") : "" });
+        }
+        const segDist9 = (x, y, a, b) => {
+          const vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
+          const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2)) : 0;
+          return Math.hypot(x - a[0] - vx * t, y - a[1] - vy * t);
+        };
+        const padDist2 = (q42, x, y) => {
+          const [lx, ly] = rotator2(-q42.rot)(x - q42.x, y - q42.y);
+          return Math.hypot(Math.max(0, Math.abs(lx) - q42.w / 2), Math.max(0, Math.abs(ly) - q42.h / 2));
+        };
+        const blocked = (x, y, r, clr, net, px, py, w, layer4) => {
+          const v = viasAt.find((q52) => q52.net !== net && Math.hypot(q52.x - x, q52.y - y) < q52.r + r + clr);
+          if (v) return `another net's via (${v.net || "no net"}) is in the way`;
+          const t = tracks.find((q52) => q52.net !== net && (segDist9(x, y, q52.a, q52.b) < q52.r + r + clr || q52.layer === layer4 && [0.25, 0.5, 0.75].some((f52) => segDist9(px + (x - px) * f52, py + (y - py) * f52, q52.a, q52.b) < q52.r + w / 2 + clr)));
+          if (t) return `a track of ${t.net || "no net"} on ${t.layer} is in the way`;
+          const q42 = others.find((q52) => q52.net !== net && padDist2(q52.p, x, y) < r + clr);
+          if (q42) return `a pad of ${q42.net || "no net"} under the package is in the way`;
+          return "";
+        };
+        const later = [];
         pads.forEach((p, i) => {
           const nmap = doc2.nets || null;
           const net = p.net ? String(p.net.name || (p.net.code > 0 && nmap ? nmap.get(p.net.code) || "" : "")) : "";
@@ -140000,18 +140084,29 @@ ${setEnd3(b.name)}`);
           const fits = gap + 1e-6 >= clr;
           const layer4 = p.layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
           if (fits) {
-            const [ox, oy] = fwd(dx * grid2.pitchX / 2, dy * grid2.pitchY / 2);
-            const vx = p.x + ox, vy = p.y + oy;
-            const clash = viasAt.find((v) => v.net !== net && Math.hypot(v.x - vx, v.y - vy) < v.r + vs / 2 + clr);
-            if (clash) {
-              plan2.skipped[key32] = `another net's via (${clash.net || "no net"}) is in the way`;
-              return;
-            }
-            plan2.changes.push(fresh2(segmentNode(doc2, [p.x, p.y], [vx, vy], w, layer4, p.net), p.net));
-            plan2.changes.push(fresh2(viaNode(doc2, vx, vy, vs, vd, p.net), p.net));
-            viasAt.push({ x: vx, y: vy, r: vs / 2, net });
-            plan2.vias++;
-            plan2.balls.push({ pad: key32, net, ring: ring2, via: [+vx.toFixed(4), +vy.toFixed(4)] });
+            const place3 = (sx, sy, moved) => {
+              const [ox, oy] = fwd(sx * grid2.pitchX / 2, sy * grid2.pitchY / 2);
+              const vx = p.x + ox, vy = p.y + oy;
+              const mine = viasAt.find((v) => v.net === net && Math.hypot(v.x - vx, v.y - vy) < vs / 2);
+              const why2 = mine ? "" : blocked(vx, vy, vs / 2, clr, net, p.x, p.y, w, layer4);
+              if (why2) return why2;
+              const tx2 = mine ? mine.x : vx, ty = mine ? mine.y : vy;
+              plan2.changes.push(fresh2(segmentNode(doc2, [p.x, p.y], [tx2, ty], w, layer4, p.net), p.net));
+              if (!mine) {
+                plan2.changes.push(fresh2(viaNode(doc2, vx, vy, vs, vd, p.net), p.net));
+                viasAt.push({ x: vx, y: vy, r: vs / 2, net });
+                plan2.vias++;
+              }
+              tracks.push({ a: [p.x, p.y], b: [tx2, ty], r: w / 2, layer: layer4, net });
+              if (moved) plan2.moved++;
+              plan2.balls.push({ pad: key32, net, ring: ring2, via: [+tx2.toFixed(4), +ty.toFixed(4)], ...moved ? { why: "its usual corner was taken" } : mine ? { why: "joins its net's via" } : {} });
+              return "";
+            };
+            const why0 = place3(dx, dy, false);
+            if (why0) later.push(() => {
+              for (const [sx, sy] of [[dx, -dy], [-dx, dy], [-dx, -dy]]) if (!place3(sx, sy, true)) return;
+              plan2.skipped[key32] = why0 + ", and no other corner of the ball is free";
+            });
           } else if (o.viaInPad) {
             if (vs > Math.min(p.w, p.h) + 1e-6) {
               plan2.skipped[key32] = `a ${vs} mm via is larger than the ${Math.min(p.w, p.h)} mm ball pad`;
@@ -140024,6 +140119,61 @@ ${setEnd3(b.name)}`);
             plan2.balls.push({ pad: key32, net, ring: ring2, via: [+p.x.toFixed(4), +p.y.toFixed(4)], why: "via in pad" });
           } else plan2.skipped[key32] = `no room between the balls: ${gap.toFixed(3)} mm to the next ball for ${clr} mm clearance at ${grid2.pitchX} mm pitch (allow via in pad, or a smaller via)`;
         });
+        for (const f52 of later) f52();
+        const copper = doc2.copper?.length ? doc2.copper : ["F.Cu", "B.Cu"];
+        const padLayer22 = pads[0].layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
+        const far = padLayer22 === copper[0] ? copper[copper.length - 1] : copper[0];
+        const bx0 = Math.min(...pads.map((p) => p.x)), bx1 = Math.max(...pads.map((p) => p.x)), by0 = Math.min(...pads.map((p) => p.y)), by1 = Math.max(...pads.map((p) => p.y));
+        const planeOn = /* @__PURE__ */ new Map();
+        for (const it of doc2.items.values()) if (it.kind === "zone") {
+          const n22 = K23.kid(it.node, "net_name") || K23.kid(it.node, "net");
+          const zn = n22 ? K23.str(n22[n22.length - 1]) : "";
+          if (!zn || !supply.test(zn)) continue;
+          const poly = K23.kid(it.node, "polygon"), pts2 = poly && K23.kid(poly, "pts");
+          if (!pts2) continue;
+          const xy3 = K23.kids(pts2, "xy").map((q42) => [K23.num(q42[1]), K23.num(q42[2])]);
+          if (xy3.length < 3) continue;
+          const zx0 = Math.min(...xy3.map((q42) => q42[0])), zx1 = Math.max(...xy3.map((q42) => q42[0])), zy0 = Math.min(...xy3.map((q42) => q42[1])), zy1 = Math.max(...xy3.map((q42) => q42[1]));
+          if (zx0 > bx0 || zx1 < bx1 || zy0 > by0 || zy1 < by1) continue;
+          const ls = K23.kid(it.node, "layers") || K23.kid(it.node, "layer");
+          for (const l of ls ? ls.slice(1).map(K23.str) : []) if (!planeOn.has(l)) planeOn.set(l, zn);
+        }
+        const under = others.filter((q42) => q42.p.layers.includes(far) && q42.p.x >= bx0 && q42.p.x <= bx1 && q42.p.y >= by0 && q42.p.y <= by1).length;
+        for (const l of copper) {
+          if (l === padLayer22) {
+            plan2.layers.push({ layer: l, rings: skipRings, usable: skipRings > 0, why: skipRings > 0 ? void 0 : "every ball is fanned to a via" });
+            continue;
+          }
+          const inner = l !== copper[0] && l !== copper[copper.length - 1];
+          const why2 = inner && planeOn.has(l) ? `a ${planeOn.get(l)} plane` : l === far && under >= 4 ? `${under} pads of other parts under the package (bypass capacitors) fill the channels` : "";
+          plan2.layers.push({ layer: l, rings: why2 ? 0 : perLayer, usable: !why2, ...why2 ? { why: why2 } : {} });
+        }
+        const byRing = /* @__PURE__ */ new Map();
+        for (const b of plan2.balls) {
+          if (supply.test(b.net)) continue;
+          const e = byRing.get(b.ring) || { balls: 0, nets: /* @__PURE__ */ new Set() };
+          e.balls++;
+          e.nets.add(b.net);
+          byRing.set(b.ring, e);
+        }
+        const free = plan2.layers.filter((l) => l.usable && l.layer !== padLayer22).map((l) => ({ layer: l.layer, left: l.rings }));
+        let short3 = 0;
+        for (const ring2 of [...byRing.keys()].sort((a, b) => a - b)) {
+          const e = byRing.get(ring2);
+          let layer4 = null, how = "via";
+          if (ring2 < skipRings) {
+            layer4 = padLayer22;
+            how = "surface";
+          } else {
+            const f52 = free.find((x) => x.left > 0);
+            if (f52) {
+              layer4 = f52.layer;
+              f52.left--;
+            } else short3++;
+          }
+          plan2.rings.push({ ring: ring2 + 1, layer: layer4, how, balls: e.balls, nets: [...e.nets] });
+        }
+        if (short3) plan2.note = `${short3} inner ring${short3 === 1 ? " has" : "s have"} no layer to leave on: at ${pitch} mm pitch a signal layer takes ${perLayer} ring${perLayer === 1 ? "" : "s"} (${perLayer - 1} track${perLayer === 2 ? "" : "s"} between two vias), so ${Math.ceil(short3 / perLayer)} more signal layer${Math.ceil(short3 / perLayer) === 1 ? " is" : "s are"} needed (or a smaller via, a thinner track, or parts moved off the layers that are blocked)`;
         if (!plan2.vias && !plan2.note) plan2.note = Object.keys(plan2.skipped).length ? "nothing to fan out: see skipped" : "nothing to fan out";
         return plan2;
       }
@@ -221808,7 +221958,7 @@ function boardOp(e, env) {
       for (const ref of refs) {
         const fp = fpByRef(doc2, ref);
         const plan2 = B.bgaFanout(doc2, fp, s2, {
-          skipRings: typeof e.skip_rings === "number" ? e.skip_rings : 1,
+          skipRings: e.skip_rings === "auto" ? "auto" : typeof e.skip_rings === "number" ? e.skip_rings : 1,
           viaInPad: e.via_in_pad === true,
           viaSize: typeof e.via_size === "number" ? e.via_size : void 0,
           viaDrill: typeof e.via_drill === "number" ? e.via_drill : void 0,
@@ -221823,14 +221973,28 @@ function boardOp(e, env) {
         const skipped = Object.entries(plan2.skipped);
         const why2 = {};
         for (const [, w] of skipped) why2[w.replace(/^ring \d+: /, "outer ring: ")] = (why2[w.replace(/^ring \d+: /, "outer ring: ")] || 0) + 1;
-        out2.push({ ref, pitch_mm: plan2.grid.pitchX, grid: `${plan2.grid.cols} x ${plan2.grid.rows}`, balls: plan2.grid.balls, vias: plan2.vias, via_in_pad: plan2.inPad || void 0, skipped: skipped.length, skipped_why: why2, first_skipped: skipped.filter(([, w]) => !/ring|no net/.test(w)).slice(0, 12).map(([pad2, w]) => `${ref}.${pad2}: ${w}`) });
+        out2.push({
+          ref,
+          pitch_mm: plan2.grid.pitchX,
+          grid: `${plan2.grid.cols} x ${plan2.grid.rows}`,
+          balls: plan2.grid.balls,
+          vias: plan2.vias,
+          via_in_pad: plan2.inPad || void 0,
+          skipped: skipped.length,
+          skipped_why: why2,
+          first_skipped: skipped.filter(([, w]) => !/ring|no net/.test(w)).slice(0, 12).map(([pad2, w]) => `${ref}.${pad2}: ${w}`),
+          moved: plan2.moved || void 0,
+          rings: plan2.rings,
+          layers: plan2.layers,
+          note: plan2.note
+        });
       }
       if (!all2.length) {
         if (e.if_needed === true) break;
         throw new ToolError(`nothing to fan out: ${out2.map((o) => `${o.ref} ${Object.entries(o.skipped_why).map(([w, n3]) => `${n3} ${w}`).join(", ")}`).join("; ") || "no grid array"}`);
       }
       env.lines.push({ kind: "add", text: `Fanout BGA ${out2.map((o) => `${o.ref} (${o.vias} vias)`).join(", ")}`, ids: all2 });
-      env.details.push({ fanout: out2, note: "Route the escapes next (autoroute with the BGA's nets), then run_checks." });
+      env.details.push({ fanout: out2, note: "Route the escapes next, ring by ring: for each entry of rings, autoroute its nets with layers set to its layer (the outer rings first), then run_checks. A ring with layer null has no free signal layer under the package: see the part's note." });
       break;
     }
     case "set_where": {
@@ -222944,7 +223108,7 @@ async function planKicadEngine(doc2, e) {
     const cmds = [
       { op: "tune", step: "cancel", mode },
       { op: "tune", step: "hover", mode, threshold: nm4(0.5), ...at7 },
-      { op: "tune", step: "start", mode, meander, ...at7 },
+      { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 },
       { op: "tune", step: "move", mode, ...to },
       { op: "tune", step: "fix", mode, ...to }
     ];
@@ -222954,9 +223118,10 @@ async function planKicadEngine(doc2, e) {
     if (!r5.answers[1] || !r5.answers[1].picked) return fail("tune: no track at that point (within 0.5 mm)");
     if (!r5.changes.length) return fail(a.error || r5.answers[2] && r5.answers[2].error || "tune: KiCad's tuner added nothing");
     const len = typeof moved.length === "number" ? moved.length / 1e6 : null;
+    const replaced = !!(r5.answers[2] && r5.answers[2].replaced);
     return {
       changes: r5.changes,
-      detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? void 0 : +len.toFixed(4) },
+      detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? void 0 : +len.toFixed(4), replaced: replaced || void 0 },
       line: `Tune a track with KiCad's length tuner (${mode === "diffpair" ? "differential pair" : mode})${moved.statusText ? `: ${moved.statusText}` : ""}`
     };
   }
@@ -223612,7 +223777,7 @@ function build3(input) {
           const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num23(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0, returnVias: e.fence.return_vias === false ? false : void 0 } : void 0;
           const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [boardNet2(doc2, n3).name, v.filter(Array.isArray)])) : void 0;
           const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num23(e.view.margin) } : void 0;
-          const res = R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), { separate, fence, nets: nets2, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0 });
+          const res = R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0 });
           const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r46), to: f5.b.map(r46) }));
           if (view) {
             details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : void 0 } });
@@ -254201,7 +254366,7 @@ var Router = class _Router {
   }
   pairTracks(pr, c, l, w, d, clr, sgn, lead) {
     const P5 = this.P, { cp: cp2, cn } = pr;
-    const Pa = cp2.a, Pb = cp2.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const dir = (i) => {
       const x = c[i + 1][0] - c[i][0], y = c[i + 1][1] - c[i][1], h3 = Math.hypot(x, y);
       return [x / h3, y / h3];
@@ -254229,7 +254394,26 @@ var Router = class _Router {
     const op = off(sgn), on2 = off(-sgn);
     if (!op || !on2) return "a turn is too tight for the pair";
     const out2 = (a, ld) => [r63(a.p[0] + ld.e[0] * ld.s), r63(a.p[1] + ld.e[1] * ld.s)];
-    const tp = [Pa.p, out2(Pa, lead[0]), ...op, out2(Pb, lead[1]), Pb.p], tn = [Na.p, out2(Na, lead[0]), ...on2, out2(Nb, lead[1]), Nb.p];
+    let tp = [Pa.p, out2(Pa, lead[0]), ...op, out2(Pb, lead[1]), Pb.p], tn = [Na.p, out2(Na, lead[0]), ...on2, out2(Nb, lead[1]), Nb.p];
+    if (pr.esc) {
+      const E3 = pr.esc;
+      const rev = (t) => t.slice().reverse();
+      const core2 = [tp, tn];
+      tp = E3.a.legP.slice(0, -1).concat(tp, rev(E3.b.legP).slice(1));
+      tn = E3.a.legN.slice(0, -1).concat(tn, rev(E3.b.legN).slice(1));
+      const sg = (t) => {
+        const o = [];
+        for (let i = 0; i + 1 < t.length; i++) o.push({ t: "seg", a: t[i], b: t[i + 1], r: w / 2 });
+        return o;
+      };
+      for (const [k, legs] of [[0, [E3.a.legP, E3.b.legP]], [1, [E3.a.legN, E3.b.legN]]]) {
+        const run2 = sg(core2[k]).slice(2, -2);
+        for (const leg of legs) for (const a of sg(leg).slice(0, -2)) if (run2.some((b) => P5.shapeGap(a, b) < clr - 1e-4)) {
+          if (this.opts.debugPairs) console.log("   back over", k, JSON.stringify(leg), JSON.stringify(core2[k]));
+          return "the pair would run back over the tracks it leaves its pads on";
+        }
+      }
+    }
     const sp = segs(tp), sn = segs(tn);
     if (sp.some((a) => sn.some((b) => P5.shapeGap(a, b) < clr - 1e-4))) {
       if (this.opts.debugPairs) {
@@ -254247,11 +254431,165 @@ var Router = class _Router {
     if (!sp.every((sh) => this.clearOf(sh, l, pr.p.key, cp2.cls.clr)) || !sn.every((sh) => this.clearOf(sh, l, pr.n.key, cn.cls.clr))) return "a piece of the pair would not keep its clearance";
     return { tp, tn };
   }
+  /** The four ends of a pair: its pads, or where it gathers after leaving them uncoupled (pr.esc). */
+  pairEnds(pr) {
+    const { cp: cp2, cn } = pr;
+    if (pr.esc) return { Pa: pr.esc.a.P, Pb: pr.esc.b.P, Na: pr.esc.a.N, Nb: pr.esc.b.N };
+    return { Pa: cp2.a, Pb: cp2.b, Na: pr.swap ? cn.b : cn.a, Nb: pr.swap ? cn.a : cn.b };
+  }
+  /**
+   * A pair that cannot run coupled right from its pads: the balls of a grid array or the vias of its fan-out stand
+   * a whole pitch apart with other balls between and round them, and two tracks and their gap do not pass between
+   * two balls.  As a person (and KiCad's pair router) does it, each line then leaves its pad as a single track,
+   * through its own channel, to the nearest place where the two can stand side by side; from there on they are one
+   * coupled run.  This finds that place for one end, on layer l, and the two single tracks to it; null when none is
+   * within reach.
+   */
+  escapeEnd(pr, end, l, wide, w, d, clr) {
+    const G5 = this.G, P5 = this.P, { cp: cp2, cn } = pr;
+    const nEnd = pr.swap ? end === "a" ? "b" : "a" : end;
+    const A = cp2[end], B = cn[nEnd];
+    const oa = cp2[end === "a" ? "b" : "a"], ob = cn[nEnd === "a" ? "b" : "a"];
+    const mid2 = [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2], T = [(oa.p[0] + ob.p[0]) / 2, (oa.p[1] + ob.p[1]) / 2];
+    let ux = T[0] - mid2[0], uy = T[1] - mid2[1];
+    const hu = Math.hypot(ux, uy);
+    if (hu < 1e-6) return null;
+    ux /= hu;
+    uy /= hu;
+    const maxLen = this.opts.maxUncoupled || 10;
+    const rt = G5.routable.map((_, i) => i === l);
+    const cellOf = (q6) => ({ ix: Math.round((q6[0] - G5.ox) / G5.g), iy: Math.round((q6[1] - G5.oy) / G5.g) });
+    const inside4 = (k) => k.ix >= 0 && k.iy >= 0 && k.ix < G5.W && k.iy < G5.H;
+    const freeWide = (q6) => {
+      const k = cellOf(q6);
+      return inside4(k) && !wide.full[l][k.iy * G5.W + k.ix];
+    };
+    const point = (q6) => ({ p: q6, layers: [l], shape: { t: "circle", x: q6[0], y: q6[1], r: w / 2 }, cluster: 0 });
+    const lenOf = (t) => {
+      let s2 = 0;
+      for (let i = 0; i + 1 < t.length; i++) s2 += Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]);
+      return s2;
+    };
+    const leg = (conn, net, from, to) => {
+      this.lift(net, 1, conn.cls);
+      this.cur = conn;
+      this.curSoft = false;
+      try {
+        const src = this.access(from, conn.cls.full, rt), tgt = this.access({ p: to, layers: [l], shape: { t: "circle", x: to[0], y: to[1], r: G5.g * 1.5 }, cluster: 0 }, conn.cls.full, rt);
+        if (!src || !tgt) return null;
+        const pad2 = Math.ceil(3 / G5.g);
+        const win = { x0: Math.max(0, Math.min(src.ix, tgt.ix) - pad2), y0: Math.max(0, Math.min(src.iy, tgt.iy) - pad2), x1: Math.min(G5.W - 1, Math.max(src.ix, tgt.ix) + pad2), y1: Math.min(G5.H - 1, Math.max(src.iy, tgt.iy) + pad2) };
+        const res = probe({ G: G5, maps: conn.cls.full, vmaps: conn.cls.vfull, src, tgt, term: [], win, pref: this.pref, W: this.W, allowVias: false, maxSteps: 4e5, routable: rt });
+        if (!res) return null;
+        let pts2 = this.mitre(simplify(res.nodes), conn.cls.full).map((n3) => this.mm(n3));
+        if (!pts2.length) return null;
+        if (Math.hypot(pts2[0][0] - from.p[0], pts2[0][1] - from.p[1]) > Math.hypot(pts2[pts2.length - 1][0] - from.p[0], pts2[pts2.length - 1][1] - from.p[1])) pts2 = pts2.reverse();
+        const all2 = [from.p, ...src.esc ? [src.esc] : [], ...pts2, to], out2 = [];
+        for (const q6 of all2) if (!out2.length || Math.hypot(q6[0] - out2[out2.length - 1][0], q6[1] - out2[out2.length - 1][1]) > 1e-4) out2.push(q6);
+        if (out2.length > 2 && Math.hypot(out2[out2.length - 2][0] - to[0], out2[out2.length - 2][1] - to[1]) < G5.g * 2.2) out2.splice(out2.length - 2, 1);
+        if (out2.length < 2 || lenOf(out2) > maxLen) return null;
+        for (let i = 0; i + 1 < out2.length; i++) if (!this.clearOf({ t: "seg", a: out2[i], b: out2[i + 1], r: w / 2 }, l, net.key, conn.cls.clr)) return null;
+        return out2;
+      } finally {
+        this.lift(net, -1, conn.cls);
+      }
+    };
+    const rot3 = (a) => {
+      const c = Math.cos(a), sn = Math.sin(a);
+      return [ux * c - uy * sn, ux * sn + uy * c];
+    };
+    let tries = 0, found = 0, best = null;
+    for (const fan of [[0, 22.5, -22.5, 45, -45], [67.5, -67.5, 90, -90]]) for (const dist of [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8]) for (const ang of fan) {
+      if (dist > maxLen) break;
+      const r = rot3(ang * Math.PI / 180);
+      const M = this.mm(cellOf([mid2[0] + r[0] * dist, mid2[1] + r[1] * dist]));
+      const o = Math.round(Math.atan2(T[1] - M[1], T[0] - M[0]) / (Math.PI / 4)) * (Math.PI / 4);
+      const e = [Math.cos(o), Math.sin(o)], n3 = [-e[1], e[0]];
+      if (!freeWide(M) || !freeWide([M[0] + e[0] * 0.8, M[1] + e[1] * 0.8]) || !freeWide([M[0] + e[0] * 1.6, M[1] + e[1] * 1.6])) continue;
+      const side = (A.p[0] - B.p[0]) * n3[0] + (A.p[1] - B.p[1]) * n3[1];
+      for (const sg of Math.abs(side) < 1e-6 ? [1, -1] : [Math.sign(side)]) {
+        const Lp = [r63(M[0] + n3[0] * d * sg), r63(M[1] + n3[1] * d * sg)], Ln = [r63(M[0] - n3[0] * d * sg), r63(M[1] - n3[1] * d * sg)];
+        if (++tries > 60) return best;
+        const axis = Math.abs(e[0]) < 1e-6 || Math.abs(e[1]) < 1e-6;
+        const sp = axis ? Math.ceil((d + 2 * G5.g) / G5.g - 1e-6) * G5.g - d : 3 * G5.g;
+        const back = axis ? Math.ceil((2 * (w + clr) + sp) / G5.g - 1e-6) * G5.g - sp : 2 * (w + clr);
+        const Bp = [r63(Lp[0] - e[0] * back), r63(Lp[1] - e[1] * back)], Bn = [r63(Ln[0] - e[0] * back), r63(Ln[1] - e[1] * back)];
+        const Op = [r63(Bp[0] + (n3[0] * sg - e[0]) * sp), r63(Bp[1] + (n3[1] * sg - e[1]) * sp)], On = [r63(Bn[0] - (n3[0] * sg + e[0]) * sp), r63(Bn[1] - (n3[1] * sg + e[1]) * sp)];
+        const tail = (conn, net, t, via, to) => {
+          if (!t) return null;
+          const from = t[t.length - 1];
+          this.lift(net, 1, conn.cls);
+          this.cur = conn;
+          this.curSoft = false;
+          try {
+            for (const [a, b] of [[from, via], [via, to]]) if (!this.clearOf({ t: "seg", a, b, r: w / 2 }, l, net.key, conn.cls.clr)) return null;
+            return t.concat([via, to]);
+          } finally {
+            this.lift(net, -1, conn.cls);
+          }
+        };
+        const lp0 = leg(cp2, pr.p, A, Op);
+        const legP = tail(cp2, pr.p, lp0, Bp, Lp);
+        if (!legP) continue;
+        const stamps = [];
+        for (let i = 0; i + 1 < legP.length; i++) stamps.push({ net: pr.p.key, layers: [l], shape: { t: "seg", a: legP[i], b: legP[i + 1], r: w / 2 }, clr });
+        const grid2 = stamps.slice(0, -2);
+        for (const ob2 of grid2) stampClass(G5, cn.cls, ob2, 1, false);
+        let ln0 = null, legN = null;
+        try {
+          ln0 = leg(cn, pr.n, B, On);
+          legN = tail(cn, pr.n, ln0, Bn, Ln);
+        } finally {
+          for (const ob2 of grid2) stampClass(G5, cn.cls, ob2, -1, false);
+        }
+        if (!legN) continue;
+        const sn2 = [];
+        for (let i = 0; i + 1 < legN.length; i++) sn2.push({ t: "seg", a: legN[i], b: legN[i + 1], r: w / 2 });
+        if (stamps.some((x) => sn2.some((y) => P5.shapeGap(x.shape, y) < clr - 1e-4))) continue;
+        const got = { P: point(Lp), N: point(Ln), legP, legN, len: Math.max(lenOf(legP), lenOf(legN)) };
+        if (!best || got.len < best.len) best = got;
+        if (got.len <= dist * 1.5 + 1 || ++found >= 6) return best;
+      }
+    }
+    return best;
+  }
   layPair(pr) {
+    const why2 = this.layPairOnce(pr);
+    if (!why2 || this.opts.pairEscape === false || /too close together/.test(why2)) return why2;
+    const G5 = this.G, { cp: cp2, cn } = pr;
+    const w = Math.min(cp2.cls.width, cn.cls.width), clr = Math.max(cp2.cls.clr, cn.cls.clr);
+    const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
+    const ends = [cp2.a, cp2.b, cn.a, cn.b];
+    const layers = G5.layers.map((_, l) => l).filter((l) => G5.routable[l] && ends.every((a) => a.layers.includes(l)));
+    if (!layers.length) return why2;
+    const key4 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
+    const wide = G5.classes.get(key4);
+    if (!wide) return why2;
+    for (const l of layers) {
+      this.lift(pr.n, 1, wide);
+      this.lift(pr.p, 1, wide);
+      let a = null, b = null;
+      try {
+        a = this.escapeEnd(pr, "a", l, wide, w, d, clr);
+        if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr);
+      } finally {
+        this.lift(pr.p, -1, wide);
+        this.lift(pr.n, -1, wide);
+      }
+      if (!a || !b) continue;
+      pr.esc = { l, a, b };
+      const w2 = this.layPairOnce(pr);
+      if (!w2) return "";
+      pr.esc = void 0;
+      pr.laid = void 0;
+    }
+    return why2;
+  }
+  layPairOnce(pr) {
     const G5 = this.G, P5 = this.P, { cp: cp2, cn } = pr;
     const w = Math.min(cp2.cls.width, cn.cls.width), clr = Math.max(cp2.cls.clr, cn.cls.clr);
     const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const Pa = cp2.a, Pb = cp2.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const layers = G5.layers.map((_, l) => l).filter((l) => G5.routable[l] && [Pa, Pb, Na, Nb].every((a) => a.layers.includes(l)));
     if (!layers.length) return this.layPairVias(pr);
     const key4 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
@@ -254394,7 +254732,7 @@ var Router = class _Router {
       return len;
     };
     const lp = put4(cp2, laid.tp), ln = put4(cn, laid.tn);
-    this.pairReports.set(cp2.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G5.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3) });
+    this.pairReports.set(cp2.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G5.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3), uncoupled: pr.esc ? +Math.max(pr.esc.a.len, pr.esc.b.len).toFixed(3) : void 0 });
     return "";
   }
   /** A run of n serpentine humps on the piece a→b, swinging A to one side: square humps S wide and S apart with
@@ -254457,26 +254795,98 @@ var Router = class _Router {
     }
     return len;
   }
+  /** A serpentine keeps its distance from its own net as it does from any other: the humps `add` that replace piece
+   *  `i` of the track `keep` must stay `clr` clear of the rest of that track, of the net's other routes and of the
+   *  net's copper already on the board (an earlier serpentine among it).  Copper of the same net is not a clearance
+   *  error, so nothing else would stop a pattern being laid over another one, or over its own track.  The two lead
+   *  pieces lie on the old track and are not looked at; neither is the copper the piece itself ended on. */
+  clearOfOwn(c, keep, i, add4, layer4, clr) {
+    const P5 = this.P, old = keep[i].shape, need = clr - 5e-5;
+    if (add4.length < 3) return true;
+    const inner = add4.slice(1, -1).map((x) => x.shape);
+    const bb = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const s2 of inner) {
+      bb[0] = Math.min(bb[0], s2.a[0], s2.b[0]) - 0;
+      bb[1] = Math.min(bb[1], s2.a[1], s2.b[1]);
+      bb[2] = Math.max(bb[2], s2.a[0], s2.b[0]);
+      bb[3] = Math.max(bb[3], s2.a[1], s2.b[1]);
+    }
+    const r = old.r || 0, m = need + r + 0.3;
+    bb[0] -= m;
+    bb[1] -= m;
+    bb[2] += m;
+    bb[3] += m;
+    const boxOf6 = (s2) => s2.t === "circle" ? [s2.x - s2.r, s2.y - s2.r, s2.x + s2.r, s2.y + s2.r] : s2.t === "seg" ? [Math.min(s2.a[0], s2.b[0]) - s2.r, Math.min(s2.a[1], s2.b[1]) - s2.r, Math.max(s2.a[0], s2.b[0]) + s2.r, Math.max(s2.a[1], s2.b[1]) + s2.r] : null;
+    const far = (s2) => {
+      const b = boxOf6(s2);
+      return !!b && (b[0] > bb[2] || b[2] < bb[0] || b[1] > bb[3] || b[3] < bb[1]);
+    };
+    const hits3 = (s2) => {
+      if (far(s2)) return false;
+      for (const h3 of inner) if (P5.shapeGap(s2, h3) < need) return true;
+      return false;
+    };
+    const onOld = (s2) => P5.shapeGap(s2, old) < 1e-6;
+    for (const cc2 of this.conns) {
+      if (cc2.net !== c.net || cc2 !== c && !cc2.nodes) continue;
+      const list = cc2 === c ? keep : cc2.shapes;
+      for (let k = 0; k < list.length; k++) {
+        if (cc2 === c && k === i) continue;
+        const o = list[k];
+        if (!o.layers.includes(layer4)) continue;
+        if (hits3(o.shape)) return false;
+      }
+    }
+    this.index();
+    const B = 2, seen = /* @__PURE__ */ new Set();
+    for (let y = Math.floor(bb[1] / B); y <= Math.floor(bb[3] / B); y++) for (let x = Math.floor(bb[0] / B); x <= Math.floor(bb[2] / B); x++) for (const e of this.oidx.get(x + "," + y) || []) {
+      if (seen.has(e)) continue;
+      seen.add(e);
+      if (e.o.net !== c.net || e.o.edge || !e.o.layers.includes(layer4)) continue;
+      const s2 = e.o.shape;
+      if (s2.t !== "seg" && s2.t !== "circle") {
+        if (e.bb[0] > bb[2] || e.bb[2] < bb[0] || e.bb[1] > bb[3] || e.bb[3] < bb[1]) continue;
+        for (const h3 of inner) if (P5.shapeGap(s2, h3) < need) return false;
+        continue;
+      }
+      if (hits3(s2) && !(e.o.pad && onOld(s2))) return false;
+    }
+    return true;
+  }
+  /** Is this piece of a pair's track part of the serpentine the pair was lengthened with? */
+  inPairPattern(c, o) {
+    const pr = (this.pairList || []).find((p) => p.cp === c || p.cn === c);
+    const Ld = pr && pr.laid;
+    if (!Ld || !Ld.tuned || !Ld.tuned.length) return false;
+    const s2 = o.shape, mx = (s2.a[0] + s2.b[0]) / 2, my = (s2.a[1] + s2.b[1]) / 2;
+    for (const [a, b] of Ld.tuned) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+      const t = L2 > 0 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / L2)) : 0;
+      if (Math.hypot(mx - a[0] - t * dx, my - a[1] - t * dy) <= Ld.d + 0.02) return true;
+    }
+    return false;
+  }
   /** Lengthen one track by `extra` with serpentines on its longest straight pieces; returns what is still missing. */
   extend(c, extra, tol) {
     const w = c.cls.width, clr = c.cls.clr, Amax = this.opts.maxAmplitude || 3;
     const ch = Math.max(0.1, w / 2), S7 = Math.max(w + 2 * clr, 3 * w, 2 * ch + 0.1), Amin = 2 * ch + 0.05, m = ch + 0.1;
     let left = extra;
     for (let round = 0; round < 6 && left > tol; round++) {
-      const cand = c.shapes.map((o, i) => ({ o, i, L: o.shape.t === "seg" ? Math.hypot(o.shape.a[0] - o.shape.b[0], o.shape.a[1] - o.shape.b[1]) : 0 })).filter((x) => x.L >= S7 + 2 * m).sort((x, y) => y.L - x.L);
+      const cand = c.shapes.map((o, i) => ({ o, i, L: o.shape.t === "seg" && !o.tuned && !this.inPairPattern(c, o) ? Math.hypot(o.shape.a[0] - o.shape.b[0], o.shape.a[1] - o.shape.b[1]) : 0 })).filter((x) => x.L >= S7 + 2 * m).sort((x, y) => y.L - x.L);
       let done2 = false;
       for (const { o, i, L } of cand) {
         const sh = o.shape;
-        for (const cand2 of this.meanders(sh.a, sh.b, L, left, tol, { S: S7, ch, Amin, Amax, m, hmin: Math.max(0.1, w / 2) })) {
+        const tries = [m, m + 0.4, m + 0.8, m + 1.5].filter((mm6) => L >= S7 + 2 * mm6).flatMap((mm6) => this.meanders(sh.a, sh.b, L, left, tol, { S: S7, ch, Amin, Amax, m: mm6, hmin: Math.max(0.1, w / 2) }));
+        for (const cand2 of tries) {
           const pts2 = cand2.pts;
           const add4 = [];
-          for (let k = 0; k + 1 < pts2.length; k++) add4.push({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts2[k], b: pts2[k + 1], r: sh.r }, clr: o.clr });
+          for (let k = 0; k + 1 < pts2.length; k++) add4.push(Object.assign({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts2[k], b: pts2[k + 1], r: sh.r }, clr: o.clr }, { tuned: true }));
           this.place(c, -1);
           const keep = c.shapes;
           c.shapes = [];
           this.cur = c;
           this.curSoft = false;
-          const ok2 = add4.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr));
+          const ok2 = add4.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr)) && this.clearOfOwn(c, keep, i, add4, o.layers[0], clr);
           c.shapes = ok2 ? keep.slice(0, i).concat(add4, keep.slice(i + 1)) : keep;
           this.place(c, 1);
           if (ok2) {
@@ -254492,6 +254902,17 @@ var Router = class _Router {
     }
     return left;
   }
+  /** Would the pieces n0 … n0+n−2 of a pair's centre line (a serpentine just put in) come within `need` of the rest
+   *  of that centre line?  The pieces next to it are joined on and are not looked at. */
+  centreCrosses(c, n0, n3, need) {
+    const P5 = this.P;
+    const seg2 = (k) => ({ t: "seg", a: c[k], b: c[k + 1], r: 0 });
+    for (let k = n0 + 1; k < n0 + n3 - 2; k++) for (let j = 0; j + 1 < c.length; j++) {
+      if (j >= n0 - 1 && j <= n0 + n3 - 1) continue;
+      if (P5.shapeGap(seg2(k), seg2(j)) < need) return true;
+    }
+    return false;
+  }
   /** Lengthen a coupled pair: the serpentine is put on its centre line, so the two tracks swing together. */
   extendPair(pr, extra, tol) {
     const Ld = pr.laid;
@@ -254503,9 +254924,11 @@ var Router = class _Router {
     for (let round = 0; round < 6 && left > tol; round++) {
       const c = Ld.c;
       const cand = [];
+      const done0 = Ld.tuned || (Ld.tuned = []);
+      const tunedPiece = (a, b) => done0.some(([p, q6]) => Math.hypot(p[0] - a[0], p[1] - a[1]) < 1e-6 && Math.hypot(q6[0] - b[0], q6[1] - b[1]) < 1e-6);
       for (let i = 1; i + 2 < c.length; i++) {
         const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]);
-        if (L >= S7 + 2 * m) cand.push({ i, L });
+        if (L >= S7 + 2 * m && !tunedPiece(c[i], c[i + 1])) cand.push({ i, L });
       }
       cand.sort((x, y) => y.L - x.L);
       let done2 = false;
@@ -254518,7 +254941,7 @@ var Router = class _Router {
           const kp = cp2.shapes, kn = cn.shapes;
           cp2.shapes = [];
           cn.shapes = [];
-          const r = this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
+          const r = this.centreCrosses(c2, i, cand2.pts.length, Wt + Ld.clr) ? "the serpentine would run over the pair's own track" : this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
           if (typeof r === "string") {
             cp2.shapes = kp;
             cn.shapes = kn;
@@ -254526,6 +254949,7 @@ var Router = class _Router {
             this.place(cn, 1);
             continue;
           }
+          for (let k = 0; k + 1 < cand2.pts.length; k++) done0.push([cand2.pts[k], cand2.pts[k + 1]]);
           const set2 = (cc2, t) => {
             for (let k = 0; k + 1 < t.length; k++) if (Math.hypot(t[k + 1][0] - t[k][0], t[k + 1][1] - t[k][1]) > 1e-4) cc2.shapes.push({ net: cc2.net, layers: [Ld.l], shape: { t: "seg", a: t[k], b: t[k + 1], r: this.pairWidth(pr, t, k, w, Ld.clr) / 2 }, clr: cc2.cls.clr });
             this.place(cc2, 1);

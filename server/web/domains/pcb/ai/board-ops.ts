@@ -334,16 +334,17 @@ export function boardOp(e: any, env: BoardOpEnv): void {
       const s = P.designSettings(ED().proSettings || null); const out: any[] = []; const all: string[] = [];
       for (const ref of refs) {
         const fp = fpByRef(doc, ref);
-        const plan = B.bgaFanout(doc, fp, s, { skipRings: typeof e.skip_rings === "number" ? e.skip_rings : 1, viaInPad: e.via_in_pad === true, viaSize: typeof e.via_size === "number" ? e.via_size : undefined, viaDrill: typeof e.via_drill === "number" ? e.via_drill : undefined,
+        const plan = B.bgaFanout(doc, fp, s, { skipRings: e.skip_rings === "auto" ? "auto" : typeof e.skip_rings === "number" ? e.skip_rings : 1, viaInPad: e.via_in_pad === true, viaSize: typeof e.via_size === "number" ? e.via_size : undefined, viaDrill: typeof e.via_drill === "number" ? e.via_drill : undefined,
           width: typeof e.width === "number" ? e.width : undefined, nets: Array.isArray(e.nets) ? e.nets.map(String) : null });
         if (!plan.grid) { if (refs.length === 1) throw new ToolError(plan.note || `${ref} is not a grid array`); continue; }
         all.push(...take(env, plan.changes, e.op));
         const skipped = Object.entries(plan.skipped as Record<string, string>); const why: Record<string, number> = {}; for (const [, w] of skipped) why[w.replace(/^ring \d+: /, "outer ring: ")] = (why[w.replace(/^ring \d+: /, "outer ring: ")] || 0) + 1;
-        out.push({ ref, pitch_mm: plan.grid.pitchX, grid: `${plan.grid.cols} x ${plan.grid.rows}`, balls: plan.grid.balls, vias: plan.vias, via_in_pad: plan.inPad || undefined, skipped: skipped.length, skipped_why: why, first_skipped: skipped.filter(([, w]) => !/ring|no net/.test(w)).slice(0, 12).map(([pad, w]) => `${ref}.${pad}: ${w}`) });
+        out.push({ ref, pitch_mm: plan.grid.pitchX, grid: `${plan.grid.cols} x ${plan.grid.rows}`, balls: plan.grid.balls, vias: plan.vias, via_in_pad: plan.inPad || undefined, skipped: skipped.length, skipped_why: why, first_skipped: skipped.filter(([, w]) => !/ring|no net/.test(w)).slice(0, 12).map(([pad, w]) => `${ref}.${pad}: ${w}`),
+          moved: plan.moved || undefined, rings: plan.rings, layers: plan.layers, note: plan.note });
       }
       if (!all.length) { if (e.if_needed === true) break; throw new ToolError(`nothing to fan out: ${out.map((o) => `${o.ref} ${Object.entries(o.skipped_why).map(([w, n]) => `${n} ${w}`).join(", ")}`).join("; ") || "no grid array"}`); }
       env.lines.push({ kind: "add", text: `Fanout BGA ${out.map((o) => `${o.ref} (${o.vias} vias)`).join(", ")}`, ids: all });
-      env.details.push({ fanout: out, note: "Route the escapes next (autoroute with the BGA's nets), then run_checks." });
+      env.details.push({ fanout: out, note: "Route the escapes next, ring by ring: for each entry of rings, autoroute its nets with layers set to its layer (the outer rings first), then run_checks. A ring with layer null has no free signal layer under the package: see the part's note." });
       break;
     }
     case "set_where": {

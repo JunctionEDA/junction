@@ -14,6 +14,7 @@ const HINTS: Record<string, string> = {
   courtyards_overlap: "Move one of the two parts apart (move), then route again where needed.",
   shorting_items: "Two nets touch: find which track is wrong with trace_net and remove or reroute it. cleanup with shorts: true removes shorting tracks, but check which net is the right one first.",
   tracks_crossing: "Reroute one of the two tracks on another layer or around the other.",
+  track_self_crossing: "The net runs over itself (usually a length-tuning pattern laid on top of its own track or of another pattern). Delete the pattern and tune that stretch once.",
   starved_thermal: "pad_connection with connect: solid on the pad named in the message.",
   track_width: "The track is thinner than the board's minimum: reroute the net at the class width, or relax the minimum with set_rules if the fabricator allows it.",
   via_diameter: "Replace the via with one of the class size, or relax the minimum with set_rules.",

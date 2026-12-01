@@ -240,6 +240,29 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     assert.ok(hits.some((v) => (v.items || []).some((i) => i.uuid === "00000000-0000-4000-a000-00000000005c")), "it names the track that crosses the shape");
   });
 
+  await test("tuning a track that already has a pattern replaces the pattern; the engine's DRC reports a track crossing its own net", async () => {
+    const head = BOARD.slice(0, BOARD.indexOf("(segment")).replace(/\(footprint[\s\S]*$/, "");
+    const mk = (...items) => head.replace(/\s*$/, "") + "\n" + items.join("\n") + "\n)\n";
+    const seg = (id, x0, y0, x1, y1, layer = "F.Cu") => `  (segment (start ${x0} ${y0}) (end ${x1} ${y1}) (width 0.2) (layer "${layer}") (net 3) (uuid "00000000-0000-4000-a000-0000000000${id}"))`;
+    eng.load({ "board.kicad_pcb": mk(seg("a1", 10, 30, 60, 30)), "board.kicad_pro": null, "board.kicad_dru": null });
+    const tune = (at, to, target, replace) => { const mode = "single", meander = { targetLength: { min: (target - 1) * IU, opt: target * IU, max: (target + 1) * IU }, overrideCustomRules: true };
+      return [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: 0.5 * IU, x: at[0] * IU, y: at[1] * IU }, { op: "tune", step: "start", mode, meander, replace, x: at[0] * IU, y: at[1] * IU },
+        { op: "tune", step: "move", mode, x: to[0] * IU, y: to[1] * IU }, { op: "tune", step: "fix", mode, x: to[0] * IU, y: to[1] * IU }].map((c) => eng.route(c)); };
+    const crossings = () => (eng.drc().report.violations || []).filter((v) => v.type === "track_self_crossing").length;
+    const a = tune([20, 30], [45, 30], 70, true); assert.equal(a[3].statusText, "tuned"); assert.ok(a[4].changes.length > 10); assert.equal(a[2].replaced, undefined);
+    const n1 = eng.counts().tracks; assert.equal(crossings(), 0);
+    // on the pattern again without replace: KiCad's own refusal, and nothing changes
+    const b = tune([30, 30], [50, 30], 80, false); assert.equal(b[2].ok, false); assert.match(b[2].error, /inside other tuning patterns/); assert.equal(eng.counts().tracks, n1);
+    // with replace the old pattern goes first and the new one is tuned from the plain track: one pattern, the new length, nothing crossing
+    const c = tune([30, 30], [50, 30], 80, true); assert.equal(c[2].replaced, true); assert.ok(c[2].changes.length > 10, "the removal comes back as changes");
+    assert.equal(c[3].statusText, "tuned"); assert.ok(Math.abs(c[3].length - 80 * IU) < 1 * IU); assert.equal(crossings(), 0);
+    // the check itself: a crossing in the middle is one warning; a tee, a corner and another layer are not
+    eng.load({ "board.kicad_pcb": mk(seg("b1", 10, 30, 20, 30), seg("b2", 15, 25, 15, 35), seg("b3", 20, 30, 20, 36), seg("b4", 14, 36, 20, 36), seg("b5", 17, 36, 17, 39), seg("b6", 10, 32, 20, 32, "B.Cu")), "board.kicad_pro": null, "board.kicad_dru": null });
+    const v = (eng.drc().report.violations || []).filter((x) => x.type === "track_self_crossing");
+    assert.equal(v.length, 1); assert.equal(v[0].severity, "warning"); assert.equal(v[0].description, "Track crosses another track of its own net");
+    assert.deepEqual(v[0].items.map((i) => i.uuid).sort(), ["00000000-0000-4000-a000-0000000000b1", "00000000-0000-4000-a000-0000000000b2"]);
+  });
+
   pcb.setEngineRouterApi(null);
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -35,7 +35,7 @@ const run = (name, cmd, args, cwd) => {
 };
 
 for (const t of files) run(t, process.execPath, [`tests/${t}.test.js`], path.join(server, "static"));
-for (const s of ["test:review", "test:compact", "test:drcrules"]) run(s, "npm", ["run", "--silent", s], server);
+for (const s of ["test:review", "test:compact", "test:session", "test:drcrules"]) run(s, "npm", ["run", "--silent", s], server);
 
 const regressions = results.filter((r) => !r.ok && !known.has(r.name));
 const stillKnown = results.filter((r) => !r.ok && known.has(r.name));

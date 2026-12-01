@@ -20,6 +20,14 @@ Route > Fanout BGA... fans out a grid-array footprint: each ball gets a short tr
 
 The tracks and vias go in as one step, so [[Ctrl+Z]] takes them all back.
 
+## Taken corners
+
+A ball's via normally goes to the corner that points away from the package centre. If a via or track of another net, or a pad of a part under the package, is already there, the ball takes another free corner instead. A ball next to a via of its own net joins that via and gets no second one. Only a ball with no free corner at all is skipped, with the reason.
+
+## Which layer each ring leaves on
+
+The fanout also plans the escape. The outer rings leave on the surface. Each further signal layer takes one ring, plus one more for every track that fits between two vias. Layers that hold a supply plane are left out, and so is the far side when bypass capacitors sit under the package. If the rings do not all fit, the result says how many more signal layers are needed.
+
 ## From the AI and Python
 
-The `fanout` edit of `apply_changes` does the same, and so does `board.fanout("U5", kind="bga")` in [Python](/docs/ai/python) (`via_in_pad=True` where nothing else fits).
+The `fanout` edit of `apply_changes` does the same, and so does `board.fanout("U5", kind="bga")` in [Python](/docs/ai/python) (`via_in_pad=True` where nothing else fits, `skip_rings="auto"` to leave as many rings on the surface as tracks fit between the balls). The result lists `rings`, each with its layer and nets, so the escape can be routed ring by ring: `board.route(nets=ring["nets"], layers=[ring["layer"]])`.

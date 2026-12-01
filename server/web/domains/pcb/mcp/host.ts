@@ -855,6 +855,8 @@ async function runPython(req: Request): Promise<Reply> {
   const would: { document: string; items: number }[] = [];
   const drop = () => { for (const st of staged.values()) { const n = st.sess.dropStage(); if (n) would.push({ document: st.sess.entry.path, items: n }); } staged.clear(); };
 
+  /** Items of a failed commit that could not be taken back (session.ts commit); the answer must say so. */
+  let left = 0;
   const answer = async (tool: string, args: any): Promise<unknown> => {
     calls++; args = args || {};
     if (tool === "documents") return { project: p.name, documents: p.docs.filter(drawable).map((d) => ({ path: d.path, type: d.docType === "kicad_pcb" ? "board" : "schematic" })) };
@@ -865,6 +867,7 @@ async function runPython(req: Request): Promise<Reply> {
       design.planned.doc = (id: string) => { const st = staged.get(id); return st ? st.sess.kdoc : null; };
       let r: any;
       try { r = await applyChanges(Object.assign(sub, { tool: "apply_changes", args: Object.assign({}, args, { title: args.title || title, dry_run: false }) }), live, plan ? stage : undefined); }
+      catch (e) { const l = Number((e as any)?.left) || 0; if (l) left = l; throw e; }
       finally { design.planned.doc = null; }
       if (r.record) records.push(r.record as ChangeRecord);
       const res: any = r.result; const c = res && res.connectivity;
@@ -893,8 +896,9 @@ async function runPython(req: Request): Promise<Reply> {
   let errText = "";
   child.stderr.on("data", (d: any) => { if (errText.length < 4000) errText += String(d); });
   const started = Date.now();
+  let chain: Promise<void> = Promise.resolve();
   const done: any = await new Promise((resolve) => {
-    let settled = false; let chain: Promise<void> = Promise.resolve();
+    let settled = false;
     const finish = (v: any) => { if (settled) return; settled = true; clearTimeout(timer); try { child.kill("SIGKILL"); } catch { /* gone */ } resolve(v); };
     const timer = setTimeout(() => finish({ ok: false, error: `The script ran past its time limit of ${Math.round(limit / 1000)} s and was stopped.`, output: "" }), limit);
     const rl2 = require("node:readline").createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -915,6 +919,9 @@ async function runPython(req: Request): Promise<Reply> {
     child.stdin.write(JSON.stringify({ code: a.code, dry }) + "\n");
   });
 
+  // A script stopped at its time limit can have one call still at work (a route being drawn).  What that call does
+  // is part of the script: it is waited for, so that it is taken back with the rest and not left behind unreported.
+  try { await chain; } catch { /* each call answers its own error */ }
   if (done.ok && dry) {
     drop();
     // what could not be staged (the board's layer set-up, its rules in the project file) was applied: take it back
@@ -933,7 +940,7 @@ async function runPython(req: Request): Promise<Reply> {
   }
   if (done.ok) {
     try { await publish(); }
-    catch (e) { drop(); Object.assign(done, { ok: false, error: `The finished drawing could not be sent: ${e instanceof Error ? plain(e.message) : String(e)}` }); }
+    catch (e) { drop(); left = Number((e as any)?.left) || 0; Object.assign(done, { ok: false, error: `The finished drawing could not be sent: ${e instanceof Error ? plain(e.message) : String(e)}` }); }
   } else drop();
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const output = clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined;
@@ -952,7 +959,10 @@ async function runPython(req: Request): Promise<Reply> {
       } catch (e) { console.error("mcp host: script edits not taken back", e); rolled = "The edits the script had made before it failed could not all be taken back; read the design before going on."; }
     }
     const where = typeof done.line === "number" ? ` (line ${done.line} of the script)` : "";
-    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: rolled || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), seconds };
+    // never "Nothing was changed" over a drawing that could not all be taken back
+    const stuck = left > 0 ? `${left} item${left === 1 ? "" : "s"} the script had drawn could not be taken back and ${left === 1 ? "is" : "are"} still in the document; read the design before going on.`
+      : left < 0 ? "Part of what the script drew may still be in the document (the server could not be read again); read the design before going on." : "";
+    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: [rolled, stuck].filter(Boolean).join(" ") || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), seconds };
     return kept ? { result: res, records: mergeRecords(title, records) } : { result: res };
   }
   const merged = mergeRecords(title, records);
@@ -2608,7 +2618,8 @@ rl.on("close", () => process.exit(0));
 // Documents nobody asked about for a while are let go (the peer leaves the document), and so is the process.
 const sweep = setInterval(() => {
   const now = Date.now();
-  for (const [id, s] of sessions) if (now - s.lastUsed > SESSION_IDLE_MS) { s.close(); sessions.delete(id); }
+  // never under a call that is still running (a long route holds its document without touching it), nor under a commit on its way
+  if (!busy) for (const [id, s] of sessions) if (now - s.lastUsed > SESSION_IDLE_MS && !s.busy) { s.close(); sessions.delete(id); }
   for (const d of DOMAIN_TOOLS) if (d.sweep) d.sweep(SESSION_IDLE_MS);
   sweepDrawings(SESSION_IDLE_MS);
   sweepSystems(SESSION_IDLE_MS);

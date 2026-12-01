@@ -185,6 +185,8 @@ export interface RouteOptions {
   maxAmplitude?: number;         // how far a serpentine may swing off its track, mm; default 3
   pairs?: boolean;               // route differential pairs (D+/D-, _P/_N, DP/DM …) side by side at a constant gap; default true
   pairGap?: number;              // the gap between a pair's tracks in mm; default the nets' clearance
+  pairEscape?: boolean;          // a pair that cannot run coupled right from its pads (balls of a grid array, vias of a fan-out) leaves them as two short single tracks that meet outside and go on coupled; default true
+  maxUncoupled?: number;         // the longest such single piece at one end, mm; default 10
   fewerVias?: boolean;
   /** the most vias any one connection (pad to pad) may use; a connection that cannot be made within it is left open and reported */
   maxViasPerConnection?: number;
@@ -254,8 +256,11 @@ export interface Progress { done: number; total: number; routed: number; pass: n
 
 export interface ImpedanceReport { nets: string[]; target: number; differential: boolean; layer: string; model: string; width: number | null; gap?: number; achieved?: number; applied: boolean; note?: string }
 export interface MatchReport { group: string; target: number; tolerance: number; members: { nets: string[]; before: number; length: number; matched: boolean; note?: string }[] }
-export interface PairReport { p: string; n: string; coupled: boolean; layer?: string; width?: number; gap?: number; lengthP?: number; lengthN?: number; skew?: number; reason?: string }
-interface Pair { p: NetInfo; n: NetInfo; cp: Conn; cn: Conn; swap: boolean; laid?: { c: Pt[]; l: number; w: number; d: number; clr: number; sgn: number; lead: Lead[] } }
+export interface PairReport { p: string; n: string; coupled: boolean; layer?: string; width?: number; gap?: number; lengthP?: number; lengthN?: number; skew?: number; reason?: string; uncoupled?: number }   // uncoupled: the longest single piece (mm) by which the pair leaves pads it cannot leave coupled
+interface Pair { p: NetInfo; n: NetInfo; cp: Conn; cn: Conn; swap: boolean; laid?: { c: Pt[]; l: number; w: number; d: number; clr: number; sgn: number; lead: Lead[] }; esc?: { l: number; a: EscEnd; b: EscEnd } }
+/** One end of a pair that leaves its pads uncoupled: the two points where the lines come side by side (they stand
+ *  in for the pads from there on), and each line's own track from its pad to its point. */
+interface EscEnd { P: Anchor; N: Anchor; legP: Pt[]; legN: Pt[]; len: number }
 interface Lead { e: Pt; s: number }   // each track first leaves its pad straight, this far, before it turns in to its partner
 interface Guide { allowed: boolean[] | null; allowVias: boolean; maxVias: number; avoid: [number, number, number, number][]; viaAvoid: [number, number, number, number][]; rank: number; priority: number }
 interface Found { res: ProbeResult; owner: Map<number, number>; flip: boolean; esc?: (Pt | undefined)[] }
@@ -1016,7 +1021,7 @@ export class Router {
     return Math.max(floor, Math.min(w, Math.floor((pitch - clr) * 1000 - 1e-6) / 1000));
   }
   private pairTracks(pr: Pair, c: Pt[], l: number, w: number, d: number, clr: number, sgn: number, lead: Lead[]): { tp: Pt[]; tn: Pt[] } | string {
-    const P = this.P, { cp, cn } = pr; const Pa = cp.a, Pb = cp.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const P = this.P, { cp, cn } = pr; const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const dir = (i: number): Pt => { const x = c[i + 1][0] - c[i][0], y = c[i + 1][1] - c[i][1], h = Math.hypot(x, y); return [x / h, y / h]; };
     const off = (sg: number): Pt[] | null => {
       const out: Pt[] = [];
@@ -1030,15 +1035,117 @@ export class Router {
     const segs = (t: Pt[]) => { const o: Shape[] = []; for (let i = 0; i + 1 < t.length; i++) if (Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]) > 1e-4) o.push({ t: "seg", a: t[i], b: t[i + 1], r: this.pairWidth(pr, t, i, w, clr) / 2 } as Shape); return o; };
     const op = off(sgn), on = off(-sgn); if (!op || !on) return "a turn is too tight for the pair";
     const out = (a: Anchor, ld: Lead): Pt => [r6(a.p[0] + ld.e[0] * ld.s), r6(a.p[1] + ld.e[1] * ld.s)];
-    const tp = [Pa.p, out(Pa, lead[0]), ...op, out(Pb, lead[1]), Pb.p], tn = [Na.p, out(Na, lead[0]), ...on, out(Nb, lead[1]), Nb.p]; const sp = segs(tp), sn = segs(tn);
+    let tp = [Pa.p, out(Pa, lead[0]), ...op, out(Pb, lead[1]), Pb.p], tn = [Na.p, out(Na, lead[0]), ...on, out(Nb, lead[1]), Nb.p];
+    if (pr.esc) {   // each line's own piece from its pad to where the pair gathers, at both ends
+      const E = pr.esc; const rev = (t: Pt[]) => t.slice().reverse(); const core = [tp, tn];
+      tp = E.a.legP.slice(0, -1).concat(tp, rev(E.b.legP).slice(1)); tn = E.a.legN.slice(0, -1).concat(tn, rev(E.b.legN).slice(1));
+      // the coupled run never comes back over the pieces it started from
+      const sg = (t: Pt[]) => { const o: Shape[] = []; for (let i = 0; i + 1 < t.length; i++) o.push({ t: "seg", a: t[i], b: t[i + 1], r: w / 2 } as Shape); return o; };
+      for (const [k, legs] of [[0, [E.a.legP, E.b.legP]], [1, [E.a.legN, E.b.legN]]] as [number, Pt[][]][]) { const run = sg(core[k]).slice(2, -2); for (const leg of legs) for (const a of sg(leg).slice(0, -2)) if (run.some((b) => P.shapeGap(a, b) < clr - 1e-4)) { if ((this.opts as any).debugPairs) console.log("   back over", k, JSON.stringify(leg), JSON.stringify(core[k])); return "the pair would run back over the tracks it leaves its pads on"; } }
+    }
+    const sp = segs(tp), sn = segs(tn);
     if (sp.some((a) => sn.some((b) => P.shapeGap(a, b) < clr - 1e-4))) { if ((this.opts as any).debugPairs) { const bad: string[] = []; sp.forEach((a, i) => sn.forEach((b, j) => { const g = P.shapeGap(a, b); if (g < clr - 1e-4) bad.push(`${i}/${sp.length}-${j}/${sn.length}:${g.toFixed(3)}`); })); console.log("   clash", bad.join(" "), JSON.stringify(tp.slice(-4)), JSON.stringify(tn.slice(-4))); } return "the fan-out to the pads brings the two tracks too close"; }
     this.cur = Object.assign({}, cp); this.curSoft = false;
     if (!sp.every((sh) => this.clearOf(sh, l, pr.p.key, cp.cls.clr)) || !sn.every((sh) => this.clearOf(sh, l, pr.n.key, cn.cls.clr))) return "a piece of the pair would not keep its clearance";
     return { tp, tn };
   }
+  /** The four ends of a pair: its pads, or where it gathers after leaving them uncoupled (pr.esc). */
+  private pairEnds(pr: Pair): { Pa: Anchor; Pb: Anchor; Na: Anchor; Nb: Anchor } {
+    const { cp, cn } = pr; if (pr.esc) return { Pa: pr.esc.a.P, Pb: pr.esc.b.P, Na: pr.esc.a.N, Nb: pr.esc.b.N };
+    return { Pa: cp.a, Pb: cp.b, Na: pr.swap ? cn.b : cn.a, Nb: pr.swap ? cn.a : cn.b };
+  }
+  /**
+   * A pair that cannot run coupled right from its pads: the balls of a grid array or the vias of its fan-out stand
+   * a whole pitch apart with other balls between and round them, and two tracks and their gap do not pass between
+   * two balls.  As a person (and KiCad's pair router) does it, each line then leaves its pad as a single track,
+   * through its own channel, to the nearest place where the two can stand side by side; from there on they are one
+   * coupled run.  This finds that place for one end, on layer l, and the two single tracks to it; null when none is
+   * within reach.
+   */
+  private escapeEnd(pr: Pair, end: "a" | "b", l: number, wide: RuleClass, w: number, d: number, clr: number): EscEnd | null {
+    const G = this.G, P = this.P, { cp, cn } = pr; const nEnd = pr.swap ? (end === "a" ? "b" : "a") : end; const A = cp[end], B = cn[nEnd as "a" | "b"];
+    const oa = cp[end === "a" ? "b" : "a"], ob = cn[nEnd === "a" ? "b" : "a"];
+    const mid: Pt = [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2], T: Pt = [(oa.p[0] + ob.p[0]) / 2, (oa.p[1] + ob.p[1]) / 2];
+    let ux = T[0] - mid[0], uy = T[1] - mid[1]; const hu = Math.hypot(ux, uy); if (hu < 1e-6) return null; ux /= hu; uy /= hu;
+    const maxLen = this.opts.maxUncoupled || 10; const rt = G.routable.map((_, i) => i === l);
+    const cellOf = (q: Pt) => ({ ix: Math.round((q[0] - G.ox) / G.g), iy: Math.round((q[1] - G.oy) / G.g) });
+    const inside = (k: { ix: number; iy: number }) => k.ix >= 0 && k.iy >= 0 && k.ix < G.W && k.iy < G.H;
+    const freeWide = (q: Pt) => { const k = cellOf(q); return inside(k) && !wide.full[l][k.iy * G.W + k.ix]; };
+    const point = (q: Pt): Anchor => ({ p: q, layers: [l], shape: { t: "circle", x: q[0], y: q[1], r: w / 2 } as Shape, cluster: 0 });
+    const lenOf = (t: Pt[]) => { let s = 0; for (let i = 0; i + 1 < t.length; i++) s += Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]); return s; };
+    // one line from its pad to its point: a search of its own on this layer, every piece then checked exactly
+    const leg = (conn: Conn, net: NetInfo, from: Anchor, to: Pt): Pt[] | null => {
+      this.lift(net, 1, conn.cls); this.cur = conn; this.curSoft = false;
+      try {
+        const src = this.access(from, conn.cls.full, rt), tgt = this.access({ p: to, layers: [l], shape: { t: "circle", x: to[0], y: to[1], r: G.g * 1.5 } as Shape, cluster: 0 }, conn.cls.full, rt); if (!src || !tgt) return null;
+        const pad = Math.ceil(3 / G.g); const win = { x0: Math.max(0, Math.min(src.ix, tgt.ix) - pad), y0: Math.max(0, Math.min(src.iy, tgt.iy) - pad), x1: Math.min(G.W - 1, Math.max(src.ix, tgt.ix) + pad), y1: Math.min(G.H - 1, Math.max(src.iy, tgt.iy) + pad) };
+        const res = probe({ G, maps: conn.cls.full, vmaps: conn.cls.vfull, src, tgt, term: [], win, pref: this.pref, W: this.W, allowVias: false, maxSteps: 4e5, routable: rt }); if (!res) return null;
+        let pts: Pt[] = this.mitre(simplify(res.nodes), conn.cls.full).map((n) => this.mm(n)); if (!pts.length) return null;
+        if (Math.hypot(pts[0][0] - from.p[0], pts[0][1] - from.p[1]) > Math.hypot(pts[pts.length - 1][0] - from.p[0], pts[pts.length - 1][1] - from.p[1])) pts = pts.reverse();
+        const all: Pt[] = [from.p, ...(src.esc ? [src.esc as Pt] : []), ...pts, to], out: Pt[] = [];
+        for (const q of all) if (!out.length || Math.hypot(q[0] - out[out.length - 1][0], q[1] - out[out.length - 1][1]) > 1e-4) out.push(q);
+        // the search ends on the grid point nearest the place asked for: no jog back from it
+        if (out.length > 2 && Math.hypot(out[out.length - 2][0] - to[0], out[out.length - 2][1] - to[1]) < G.g * 2.2) out.splice(out.length - 2, 1);
+        if (out.length < 2 || lenOf(out) > maxLen) return null;
+        for (let i = 0; i + 1 < out.length; i++) if (!this.clearOf({ t: "seg", a: out[i], b: out[i + 1], r: w / 2 } as Shape, l, net.key, conn.cls.clr)) return null;
+        return out;
+      } finally { this.lift(net, -1, conn.cls); }
+    };
+    const rot = (a: number): Pt => { const c = Math.cos(a), sn = Math.sin(a); return [ux * c - uy * sn, ux * sn + uy * c]; };
+    let tries = 0, found = 0, best: EscEnd | null = null;
+    // towards the other end first, however far the first free place is; then to the sides; never behind the pads
+    // (the pair would have to come back over its own escape)
+    for (const fan of [[0, 22.5, -22.5, 45, -45], [67.5, -67.5, 90, -90]]) for (const dist of [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8]) for (const ang of fan) {
+      if (dist > maxLen) break; const r = rot(ang * Math.PI / 180); const M: Pt = this.mm(cellOf([mid[0] + r[0] * dist, mid[1] + r[1] * dist]));
+      // the pair goes on from M towards the other end, along the nearest of the eight directions
+      const o = Math.round(Math.atan2(T[1] - M[1], T[0] - M[0]) / (Math.PI / 4)) * (Math.PI / 4); const e: Pt = [Math.cos(o), Math.sin(o)], n: Pt = [-e[1], e[0]];
+      if (!freeWide(M) || !freeWide([M[0] + e[0] * 0.8, M[1] + e[1] * 0.8]) || !freeWide([M[0] + e[0] * 1.6, M[1] + e[1] * 1.6])) continue;
+      const side = (A.p[0] - B.p[0]) * n[0] + (A.p[1] - B.p[1]) * n[1];
+      for (const sg of Math.abs(side) < 1e-6 ? [1, -1] : [Math.sign(side)]) {
+        const Lp: Pt = [r6(M[0] + n[0] * d * sg), r6(M[1] + n[1] * d * sg)], Ln: Pt = [r6(M[0] - n[0] * d * sg), r6(M[1] - n[1] * d * sg)];
+        if (++tries > 60) return best;
+        // each line comes up to its point from behind, along the way the pair goes on: a straight piece `back` long
+        // (on an upright or level run both lengths are chosen so that the 45 degree piece starts on the search grid)
+        const axis = Math.abs(e[0]) < 1e-6 || Math.abs(e[1]) < 1e-6; const sp = axis ? Math.ceil((d + 2 * G.g) / G.g - 1e-6) * G.g - d : 3 * G.g;
+        const back = axis ? Math.ceil((2 * (w + clr) + sp) / G.g - 1e-6) * G.g - sp : 2 * (w + clr); const Bp: Pt = [r6(Lp[0] - e[0] * back), r6(Lp[1] - e[1] * back)], Bn: Pt = [r6(Ln[0] - e[0] * back), r6(Ln[1] - e[1] * back)];
+        // ... and reaches that piece on a 45 degree piece from the outside, so the two lines close in like a funnel
+        const Op: Pt = [r6(Bp[0] + (n[0] * sg - e[0]) * sp), r6(Bp[1] + (n[1] * sg - e[1]) * sp)], On: Pt = [r6(Bn[0] - (n[0] * sg + e[0]) * sp), r6(Bn[1] - (n[1] * sg + e[1]) * sp)];
+        const tail = (conn: Conn, net: NetInfo, t: Pt[] | null, via: Pt, to: Pt): Pt[] | null => {
+          if (!t) return null; const from = t[t.length - 1]; this.lift(net, 1, conn.cls); this.cur = conn; this.curSoft = false;
+          try { for (const [a, b] of [[from, via], [via, to]] as [Pt, Pt][]) if (!this.clearOf({ t: "seg", a, b, r: w / 2 } as Shape, l, net.key, conn.cls.clr)) return null; return t.concat([via, to]); } finally { this.lift(net, -1, conn.cls); }
+        };
+        const lp0 = leg(cp, pr.p, A, Op); const legP = tail(cp, pr.p, lp0, Bp, Lp); if (!legP) continue;
+        // the second line keeps clear of the first
+        const stamps: Obstacle[] = []; for (let i = 0; i + 1 < legP.length; i++) stamps.push({ net: pr.p.key, layers: [l], shape: { t: "seg", a: legP[i], b: legP[i + 1], r: w / 2 } as Shape, clr });
+        // (on the grid only up to its last straight piece: the other line ends right beside that one)
+        const grid = stamps.slice(0, -2); for (const ob2 of grid) stampClass(G, cn.cls, ob2, 1, false);
+        let ln0: Pt[] | null = null, legN: Pt[] | null = null; try { ln0 = leg(cn, pr.n, B, On); legN = tail(cn, pr.n, ln0, Bn, Ln); } finally { for (const ob2 of grid) stampClass(G, cn.cls, ob2, -1, false); }
+        if (!legN) continue;
+        const sn2: Shape[] = []; for (let i = 0; i + 1 < legN.length; i++) sn2.push({ t: "seg", a: legN[i], b: legN[i + 1], r: w / 2 } as Shape);
+        if (stamps.some((x) => sn2.some((y) => P.shapeGap(x.shape, y) < clr - 1e-4))) continue;
+        // the first one that is about as short as it can be; else the shortest of the first few
+        const got: EscEnd = { P: point(Lp), N: point(Ln), legP, legN, len: Math.max(lenOf(legP), lenOf(legN)) };
+        if (!best || got.len < best.len) best = got; if (got.len <= dist * 1.5 + 1 || ++found >= 6) return best;
+      }
+    }
+    return best;
+  }
   private layPair(pr: Pair): string {
+    const why = this.layPairOnce(pr); if (!why || this.opts.pairEscape === false || /too close together/.test(why)) return why;
+    const G = this.G, { cp, cn } = pr; const w = Math.min(cp.cls.width, cn.cls.width), clr = Math.max(cp.cls.clr, cn.cls.clr); const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
+    const ends = [cp.a, cp.b, cn.a, cn.b]; const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && ends.every((a) => a.layers.includes(l))); if (!layers.length) return why;
+    const key = `pair/${w}/${gap}/${clr}` + (cp.cls.open === false ? "/q" : ""); const wide = G.classes.get(key); if (!wide) return why;
+    for (const l of layers) {
+      this.lift(pr.n, 1, wide); this.lift(pr.p, 1, wide); let a: EscEnd | null = null, b: EscEnd | null = null;
+      try { a = this.escapeEnd(pr, "a", l, wide, w, d, clr); if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr); } finally { this.lift(pr.p, -1, wide); this.lift(pr.n, -1, wide); }
+      if (!a || !b) continue;
+      pr.esc = { l, a, b }; const w2 = this.layPairOnce(pr); if (!w2) return ""; pr.esc = undefined; pr.laid = undefined;
+    }
+    return why;
+  }
+  private layPairOnce(pr: Pair): string {
     const G = this.G, P = this.P, { cp, cn } = pr; const w = Math.min(cp.cls.width, cn.cls.width), clr = Math.max(cp.cls.clr, cn.cls.clr); const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const Pa = cp.a, Pb = cp.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && [Pa, Pb, Na, Nb].every((a) => a.layers.includes(l)));
     if (!layers.length) return this.layPairVias(pr);
     const key = `pair/${w}/${gap}/${clr}` + (cp.cls.open === false ? "/q" : ""); let wide = G.classes.get(key);
@@ -1108,7 +1215,7 @@ export class Router {
       let len = 0; for (let i = 0; i + 1 < t.length; i++) len += Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]); return len;
     };
     const lp = put(cp, laid.tp), ln = put(cn, laid.tn);
-    this.pairReports.set(cp.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3) });
+    this.pairReports.set(cp.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3), uncoupled: pr.esc ? +Math.max(pr.esc.a.len, pr.esc.b.len).toFixed(3) : undefined });
     return "";
   }
   // ------------------------------------------------------------------ length matching
@@ -1146,19 +1253,54 @@ export class Router {
     return out;
   }
   private static lenOf(c: Conn): number { let len = 0; for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") len += Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]); } return len; }
+  /** A serpentine keeps its distance from its own net as it does from any other: the humps `add` that replace piece
+   *  `i` of the track `keep` must stay `clr` clear of the rest of that track, of the net's other routes and of the
+   *  net's copper already on the board (an earlier serpentine among it).  Copper of the same net is not a clearance
+   *  error, so nothing else would stop a pattern being laid over another one, or over its own track.  The two lead
+   *  pieces lie on the old track and are not looked at; neither is the copper the piece itself ended on. */
+  private clearOfOwn(c: Conn, keep: Obstacle[], i: number, add: Obstacle[], layer: number, clr: number): boolean {
+    const P = this.P, old = keep[i].shape as any, need = clr - 5e-5; if (add.length < 3) return true;
+    const inner = add.slice(1, -1).map((x) => x.shape as any);
+    const bb = [Infinity, Infinity, -Infinity, -Infinity]; for (const s of inner) { bb[0] = Math.min(bb[0], s.a[0], s.b[0]) - 0; bb[1] = Math.min(bb[1], s.a[1], s.b[1]); bb[2] = Math.max(bb[2], s.a[0], s.b[0]); bb[3] = Math.max(bb[3], s.a[1], s.b[1]); }
+    const r = old.r || 0, m = need + r + 0.3; bb[0] -= m; bb[1] -= m; bb[2] += m; bb[3] += m;
+    const boxOf = (s: any): number[] | null => s.t === "circle" ? [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r] : s.t === "seg" ? [Math.min(s.a[0], s.b[0]) - s.r, Math.min(s.a[1], s.b[1]) - s.r, Math.max(s.a[0], s.b[0]) + s.r, Math.max(s.a[1], s.b[1]) + s.r] : null;
+    const far = (s: any): boolean => { const b = boxOf(s); return !!b && (b[0] > bb[2] || b[2] < bb[0] || b[1] > bb[3] || b[3] < bb[1]); };
+    const hits = (s: any): boolean => { if (far(s)) return false; for (const h of inner) if (P.shapeGap(s, h) < need) return true; return false; };
+    // the copper the old piece stood on at its ends (its pads, the via it came up through) is touched by the leads only
+    const onOld = (s: any): boolean => P.shapeGap(s, old) < 1e-6;
+    for (const cc of this.conns) { if (cc.net !== c.net || (cc !== c && !cc.nodes)) continue; const list = cc === c ? keep : cc.shapes;
+      for (let k = 0; k < list.length; k++) { if (cc === c && k === i) continue; const o = list[k]; if (!o.layers.includes(layer)) continue; if (hits(o.shape)) return false; } }
+    this.index(); const B = 2, seen = new Set<any>();
+    for (let y = Math.floor(bb[1] / B); y <= Math.floor(bb[3] / B); y++) for (let x = Math.floor(bb[0] / B); x <= Math.floor(bb[2] / B); x++) for (const e of this.oidx!.get(x + "," + y) || []) {
+      if (seen.has(e)) continue; seen.add(e); if (e.o.net !== c.net || e.o.edge || !e.o.layers.includes(layer)) continue;
+      const s = e.o.shape as any; if (s.t !== "seg" && s.t !== "circle") { if (e.bb[0] > bb[2] || e.bb[2] < bb[0] || e.bb[1] > bb[3] || e.bb[3] < bb[1]) continue; for (const h of inner) if (P.shapeGap(s, h) < need) return false; continue; }
+      if (hits(s) && !(e.o.pad && onOld(s))) return false;
+    }
+    return true;
+  }
+  /** Is this piece of a pair's track part of the serpentine the pair was lengthened with? */
+  private inPairPattern(c: Conn, o: Obstacle): boolean {
+    const pr = (this.pairList || []).find((p) => p.cp === c || p.cn === c); const Ld: any = pr && pr.laid; if (!Ld || !Ld.tuned || !Ld.tuned.length) return false;
+    const s = o.shape as any, mx = (s.a[0] + s.b[0]) / 2, my = (s.a[1] + s.b[1]) / 2;
+    for (const [a, b] of Ld.tuned as [Pt, Pt][]) { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; const t = L2 > 0 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / L2)) : 0; if (Math.hypot(mx - a[0] - t * dx, my - a[1] - t * dy) <= Ld.d + 0.02) return true; }
+    return false;
+  }
   /** Lengthen one track by `extra` with serpentines on its longest straight pieces; returns what is still missing. */
   private extend(c: Conn, extra: number, tol: number): number {
     const w = c.cls.width, clr = c.cls.clr, Amax = this.opts.maxAmplitude || 3; const ch = Math.max(0.1, w / 2), S = Math.max(w + 2 * clr, 3 * w, 2 * ch + 0.1), Amin = 2 * ch + 0.05, m = ch + 0.1;
     let left = extra;
     for (let round = 0; round < 6 && left > tol; round++) {
-      const cand = c.shapes.map((o, i) => ({ o, i, L: (o.shape as any).t === "seg" ? Math.hypot((o.shape as any).a[0] - (o.shape as any).b[0], (o.shape as any).a[1] - (o.shape as any).b[1]) : 0 })).filter((x) => x.L >= S + 2 * m).sort((x, y) => y.L - x.L);
+      // a piece that is already part of a serpentine (this run's, or a pair's) is never tuned again: one pattern per stretch
+      const cand = c.shapes.map((o, i) => ({ o, i, L: (o.shape as any).t === "seg" && !(o as any).tuned && !this.inPairPattern(c, o) ? Math.hypot((o.shape as any).a[0] - (o.shape as any).b[0], (o.shape as any).a[1] - (o.shape as any).b[1]) : 0 })).filter((x) => x.L >= S + 2 * m).sort((x, y) => y.L - x.L);
       let done = false;
       for (const { o, i, L } of cand) {
         const sh = o.shape as any;
-        for (const cand2 of this.meanders(sh.a, sh.b, L, left, tol, { S, ch, Amin, Amax, m, hmin: Math.max(0.1, w / 2) })) {
-          const pts = cand2.pts; const add: Obstacle[] = []; for (let k = 0; k + 1 < pts.length; k++) add.push({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts[k], b: pts[k + 1], r: sh.r } as Shape, clr: o.clr });
+        // the whole piece first; where a hump at its end would stand on the pad or the bend the piece ends at, fewer humps further in
+        const tries = [m, m + 0.4, m + 0.8, m + 1.5].filter((mm) => L >= S + 2 * mm).flatMap((mm) => this.meanders(sh.a, sh.b, L, left, tol, { S, ch, Amin, Amax, m: mm, hmin: Math.max(0.1, w / 2) }));
+        for (const cand2 of tries) {
+          const pts = cand2.pts; const add: Obstacle[] = []; for (let k = 0; k + 1 < pts.length; k++) add.push(Object.assign({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts[k], b: pts[k + 1], r: sh.r } as Shape, clr: o.clr }, { tuned: true }));
           this.place(c, -1); const keep = c.shapes; c.shapes = []; this.cur = c; this.curSoft = false;
-          const ok = add.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr));
+          const ok = add.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr)) && this.clearOfOwn(c, keep, i, add, o.layers[0], clr);
           c.shapes = ok ? keep.slice(0, i).concat(add, keep.slice(i + 1)) : keep; this.place(c, 1);
           if (ok) { left -= cand2.gain; c.pair = true; done = true; break; }
         }
@@ -1168,20 +1310,30 @@ export class Router {
     }
     return left;
   }
+  /** Would the pieces n0 … n0+n−2 of a pair's centre line (a serpentine just put in) come within `need` of the rest
+   *  of that centre line?  The pieces next to it are joined on and are not looked at. */
+  private centreCrosses(c: Pt[], n0: number, n: number, need: number): boolean {
+    const P = this.P; const seg = (k: number) => ({ t: "seg", a: c[k], b: c[k + 1], r: 0 });
+    for (let k = n0 + 1; k < n0 + n - 2; k++) for (let j = 0; j + 1 < c.length; j++) { if (j >= n0 - 1 && j <= n0 + n - 1) continue; if (P.shapeGap(seg(k), seg(j)) < need) return true; }
+    return false;
+  }
   /** Lengthen a coupled pair: the serpentine is put on its centre line, so the two tracks swing together. */
   private extendPair(pr: Pair, extra: number, tol: number): number {
     const Ld = pr.laid!; const { cp, cn } = pr; const w = Ld.w, d = Ld.d, Wt = 2 * d + w, Amax = this.opts.maxAmplitude || 3;
     const ch = Math.max(0.15, 0.6 * d + 0.06), S = Math.max(Wt + 2 * Ld.clr, 2 * ch + d + 0.1), Amin = 2 * ch + d + 0.05, m = ch + d + 0.1; let left = extra;
     const total = () => (Router.lenOf(cp) + Router.lenOf(cn)) / 2;
     for (let round = 0; round < 6 && left > tol; round++) {
-      const c = Ld.c; const cand: { i: number; L: number }[] = []; for (let i = 1; i + 2 < c.length; i++) { const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]); if (L >= S + 2 * m) cand.push({ i, L }); }
+      const c = Ld.c; const cand: { i: number; L: number }[] = []; const done0: [Pt, Pt][] = (Ld as any).tuned || ((Ld as any).tuned = []);
+      const tunedPiece = (a: Pt, b: Pt) => done0.some(([p, q]) => Math.hypot(p[0] - a[0], p[1] - a[1]) < 1e-6 && Math.hypot(q[0] - b[0], q[1] - b[1]) < 1e-6);   // one pattern per stretch: never a serpentine on a serpentine
+      for (let i = 1; i + 2 < c.length; i++) { const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]); if (L >= S + 2 * m && !tunedPiece(c[i], c[i + 1])) cand.push({ i, L }); }
       cand.sort((x, y) => y.L - x.L); let done = false;
       for (const { i, L } of cand) {
         for (const cand2 of this.meanders(c[i], c[i + 1], L, left, tol, { S, ch, Amin, Amax, m, hmin: 0.6 * d + 0.06 })) {
           const c2 = c.slice(0, i).concat(cand2.pts, c.slice(i + 2)); const before = total();
           this.place(cp, -1); this.place(cn, -1); const kp = cp.shapes, kn = cn.shapes; cp.shapes = []; cn.shapes = [];
-          const r = this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
+          const r = this.centreCrosses(c2, i, cand2.pts.length, Wt + Ld.clr) ? "the serpentine would run over the pair's own track" : this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
           if (typeof r === "string") { cp.shapes = kp; cn.shapes = kn; this.place(cp, 1); this.place(cn, 1); continue; }
+          for (let k = 0; k + 1 < cand2.pts.length; k++) done0.push([cand2.pts[k], cand2.pts[k + 1]]);
           const set = (cc: Conn, t: Pt[]) => { for (let k = 0; k + 1 < t.length; k++) if (Math.hypot(t[k + 1][0] - t[k][0], t[k + 1][1] - t[k][1]) > 1e-4) cc.shapes.push({ net: cc.net, layers: [Ld.l], shape: { t: "seg", a: t[k], b: t[k + 1], r: this.pairWidth(pr, t, k, w, Ld.clr) / 2 } as Shape, clr: cc.cls.clr }); this.place(cc, 1); };
           set(cp, r.tp); set(cn, r.tn); Ld.c = c2; left -= total() - before; done = true; break;
         }

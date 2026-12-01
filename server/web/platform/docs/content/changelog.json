@@ -3,6 +3,11 @@
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [
+      { "title": "BGA fanout plans the layers", "summary": "Fanout BGA says which layer each ring of balls leaves on, skips layers blocked by planes or parts under the package, and moves a via to another corner when the usual one is taken.", "doc": "design/bga-fanout" },
+      { "title": "Length tuning never tangles", "summary": "The autorouter no longer lays a meander over another track of its own net or on top of an older meander, and tuning a track that already has a pattern replaces it.", "doc": "design/autorouter" },
+      { "title": "New check: track crossing its own net", "summary": "The design rules checker reports tracks of one net that cross each other away from their ends, which no clearance rule can see.", "doc": "design/autorouter" },
+      { "title": "Differential pairs route out of BGAs", "summary": "A pair between inner balls leaves each ball as a single track and runs coupled from the nearest open place, with the single part kept short and reported.", "doc": "design/autorouter" },
+      { "title": "A failed route leaves nothing behind", "summary": "A route that fails or times out takes back everything it added and says so, and long routes no longer lose their connection after five minutes.", "doc": "design/autorouter" },
       { "title": "Stackups picked by option", "summary": "Board Setup's manufacturer stackups are chosen with one dropdown per option (layers, thickness, outer and inner copper, residual copper, material), as on the fab's order page, for every fab and board type. Each dropdown offers only combinations a published stackup has.", "doc": "fab/manufacturer-stackups" },
       { "title": "AI layouts packed tight", "summary": "Boards laid out through the Python harness come out as small as hand-laid ones: board.pack() closes the gaps between clusters and pulls the outline in, board.density() measures the fill, the size review warns about a loose board, and design() refuses one under 25 % fill. A BGA's small capacitors go on the back under its balls.", "doc": "ai/tight-boards" },
       { "title": "Multi-unit symbols drawn whole", "summary": "sch.build draws every unit of a multi-unit symbol, such as an FPGA's banks or an op amp's second amplifier and power unit, each as a section with its pins named.", "doc": "ai/python" },

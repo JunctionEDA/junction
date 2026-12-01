@@ -315,6 +315,24 @@ export function markerPath(doc: BoardDoc, m: { code: string; x: number; y: numbe
   return shapeGap(shapeOn(a), shapeOn(b)) > 0 ? nearestPoints(shapeOn(a), shapeOn(b)) : [pos, pos];
 }
 
+/** Tracks of one net crossing on a layer, neither within half its width of an end at the crossing (track_self_crossing). */
+export function selfCrossingMarkers(conds: Conductor[]): DrcMarker[] {
+  const out: DrcMarker[] = []; const by = new Map<string, Conductor[]>();
+  for (const c of conds) { if (c.kind !== "segment" || !c.net) continue; const sh = c.shape as { a?: Pt; b?: Pt }; if (!sh.a || !sh.b) continue; const k = c.net + "\u0000" + [...c.layers][0]; const l = by.get(k); if (l) l.push(c); else by.set(k, [c]); }
+  const inside = (p: Pt, sh: { a: Pt; b: Pt; r: number }) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) > sh.r + 1e-6 && Math.hypot(p[0] - sh.b[0], p[1] - sh.b[1]) > sh.r + 1e-6;
+  for (const list of by.values()) {
+    if (list.length < 2) continue; const B = 2; const grid = new Map<string, number[]>();
+    list.forEach((c, i) => { const b = c.bbox; for (let y = Math.floor(b[1] / B); y <= Math.floor(b[3] / B); y++) for (let x = Math.floor(b[0] / B); x <= Math.floor(b[2] / B); x++) { const k = x + "," + y; const l = grid.get(k); if (l) l.push(i); else grid.set(k, [i]); } });
+    const seen = new Set<number>();
+    for (const cell of grid.values()) for (let u = 0; u < cell.length; u++) for (let v = u + 1; v < cell.length; v++) {
+      const i = cell[u], j = cell[v]; const key = i * list.length + j; if (seen.has(key)) continue; seen.add(key);
+      const a = list[i], b = list[j]; const sa = a.shape as { a: Pt; b: Pt; r: number }, sb = b.shape as { a: Pt; b: Pt; r: number };
+      const X = segCross(sa.a, sa.b, sb.a, sb.b); if (!X || !inside(X, sa) || !inside(X, sb)) continue;
+      const m = marker("track_self_crossing", "warning", X[0], X[1], "Track crosses another track of its own net", [a.id, b.id]); (m as DrcMarker & { layer?: string }).layer = [...a.layers][0]; out.push(m);
+    }
+  }
+  return out.sort((p, q) => p.x - q.x || p.y - q.y);
+}
 export function drc(doc: BoardDoc, settings: DesignSettings | DesignSource | string | null | undefined, opts?: DrcOpts) {
   const was = setDrcUnits(opts && opts.units);
   try { return drcRun(doc, settings, opts); } finally { setDrcUnits(was); }
@@ -824,6 +842,10 @@ function drcRun(doc: BoardDoc, settings: DesignSettings | DesignSource | string 
   if ((s as DesignSettings & { hdi?: unknown }).hdi) out.push(...hdiMarkers(doc, s));
   // embedded components and cavities (embedded.ts): parts on inner layers, cavity depths and walls
   out.push(...embeddedMarkers(doc, s));
+  // DRC_TEST_PROVIDER_TRACK_SELF_CROSSING (pcbnew/drc/drc_test_provider_track_self_crossing.cpp): two tracks of one net
+  // that cross away from their ends.  A joint or a tee has an end at the meeting point; a crossing has none, and is
+  // what a length-tuning pattern laid over its own track (or over another pattern) looks like.
+  out.push(...selfCrossingMarkers(conds));
   // Junction's rule: a footprint is drawn the way its maker wants it, so what lies wholly inside one footprint (its own pads,
   // holes, mask and silk, its courtyard) is not reported.  Anything the layout causes (another item, the edge, a keep-out) still is.
   const inOne = (m: DrcMarker) => m.ids.length > 0 && m.ids.every((id) => id === m.ids[0]) && (doc.items.get(m.ids[0]) as KItem | undefined)?.kind === "footprint";

@@ -3100,17 +3100,26 @@ class Board(_Doc):
         return out
 
     def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
-             spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None) -> dict:
+             spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None,
+             replace: bool = True) -> dict:
         """KiCad's length tuner: a tuning pattern on the track at `at` (x, y), along it to `to`, its meanders fitted to the
         target length in mm (target, or the window min..max; for mode "skew" the skew).  mode: "single", "diff_pair" or
-        "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}."""
+        "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}.
+        A stretch that already carries a tuning pattern is tuned afresh: the old pattern is taken out and the new one laid
+        on the track it stood on ("replaced": True in the result), so a net never carries two patterns on one stretch.
+        replace=False refuses instead, as KiCad's own tool does."""
         e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
         for k, v in (("target", target), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
             if v is not None:
                 e[k] = v
+        if not replace:
+            e["replace"] = False
         d = self._engine_edit(e)
-        self.project.note(f"board: KiCad tuner {d.get('status_text') or d.get('status') or 'done'}")
-        return {"status": d.get("status"), "status_text": d.get("status_text"), "length_mm": d.get("length_mm")}
+        self.project.note(f"board: KiCad tuner {d.get('status_text') or d.get('status') or 'done'}" + (" (replaced the old pattern)" if d.get("replaced") else ""))
+        out = {"status": d.get("status"), "status_text": d.get("status_text"), "length_mm": d.get("length_mm")}
+        if d.get("replaced"):
+            out["replaced"] = True
+        return out
 
     def teardrops(self, how: str = "rebuild") -> dict:
         """Edit > Teardrops on the whole board with KiCad's teardrop manager: "rebuild" makes them all again from the pads'
@@ -3618,8 +3627,13 @@ class Board(_Doc):
               net_options: dict | None = None, keepouts: list | None = None, allow_vias: bool = True, time_s: float | None = None,
               fill: bool = True, max_vias: int | None = 2, kinds: dict | None = None, separate=None, fence=None,
               ground_vias: bool = True, fanout_lanes=None, via_cost: float | None = None, groups=None, explain: bool = False,
-              keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None) -> dict:
+              keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None, pair_escape: bool = True,
+              max_uncoupled: float | None = None) -> dict:
         """Autoroute the missing connections (every unrouted net by default) and report what was done.
+
+        pair_escape: a differential pair whose pads have no room for two tracks side by side (balls inside a BGA) leaves
+        each pad as a single track and runs coupled from the nearest open place; max_uncoupled is the longest single
+        part allowed at one end in mm (default 10).  out["pairs"][i]["uncoupled"] says how long it came out.
 
         order: the few nets to lay first (USB pair, crystal); widths: {net: mm} for supply nets; net_options and
         keepouts are passed to the engine as they are.  Route a whole board in one call.
@@ -3771,6 +3785,10 @@ class Board(_Doc):
             e["groups"] = {str(n): list(refs) for n, refs in groups.items()}
         if max_vias is not None:
             e["max_vias"] = max_vias
+        if not pair_escape:
+            e["pair_escape"] = False
+        if max_uncoupled:
+            e["max_uncoupled"] = float(max_uncoupled)
         if separate is not None:
             e["separate"] = separate
         if fanout_lanes is not None:

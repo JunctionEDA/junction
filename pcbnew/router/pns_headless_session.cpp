@@ -2337,8 +2337,56 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
             return tuneStatus( false, wxS( "Nothing to tune here." ) );
         }
 
-        if( dynamic_cast<PCB_TUNING_PATTERN*>( m_tunePicker->GetParentGroup() ) )
-            return tuneStatus( false, _( "Unable to tune segments inside other tuning patterns." ) );
+        nlohmann::json replaced = nlohmann::json::array();
+
+        if( PCB_TUNING_PATTERN* old = dynamic_cast<PCB_TUNING_PATTERN*>( m_tunePicker->GetParentGroup() ) )
+        {
+            // The desktop refuses: a pattern is never laid on a pattern.  With "replace" the
+            // stretch is tuned afresh instead: the old pattern is taken out (its track goes back
+            // to the base line it was laid on) and the new one starts on that track, so a net
+            // that is tuned again never carries two patterns on one stretch.
+            if( !aCmd.value( "replace", false ) )
+                return tuneStatus( false, _( "Unable to tune segments inside other tuning patterns." ) );
+
+            int          net = m_tunePicker->GetNetCode();
+            PCB_LAYER_ID layer = m_tunePicker->GetLayer();
+            BOARD_COMMIT commit( m_toolMgr, true, false );
+
+            m_tunePicker = nullptr;
+            old->Remove( genTool, m_board, &commit );
+            PushHeadlessCommit( m_board, commit, _( "Remove Tuning Pattern" ), SKIP_UNDO, replaced );
+            m_worldDirty = true;
+            router->SyncWorld();
+
+            // the track of that net now nearest the point (the base line, or what is left of it)
+            int best = std::numeric_limits<int>::max();
+
+            for( PCB_TRACK* track : m_board->Tracks() )
+            {
+                if( ( track->Type() != PCB_TRACE_T && track->Type() != PCB_ARC_T ) || track->GetNetCode() != net
+                    || track->GetLayer() != layer || track->GetParentGroup() )
+                {
+                    continue;
+                }
+
+                int      dist = 0;
+                VECTOR2I nearest;
+
+                if( track->GetEffectiveShape()->Collide( evt.pos, std::numeric_limits<int>::max() / 2, &dist, &nearest )
+                    && dist < best )
+                {
+                    best = dist;
+                    m_tunePicker = track;
+                }
+            }
+
+            if( !m_tunePicker )
+            {
+                nlohmann::json out = tuneStatus( false, wxS( "The old tuning pattern was removed, but no track is left here to tune." ) );
+                out["changes"] = std::move( replaced );
+                return out;
+            }
+        }
 
         m_activeLayer = m_tunePicker->GetLayer();
         m_tunePattern = PCB_TUNING_PATTERN::CreateNew( genTool, nullptr, m_tunePicker, (LENGTH_TUNING_MODE) m_tuneMode );
@@ -2357,7 +2405,16 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
         }
 
         m_tunePreview = nlohmann::json();
-        return tuneStatus();
+
+        nlohmann::json out = tuneStatus();
+
+        if( !replaced.empty() )
+        {
+            out["replaced"] = true;
+            out["changes"] = std::move( replaced );
+        }
+
+        return out;
     }
 
     if( ( step == "move" || step == "hover" ) && m_tunePattern )

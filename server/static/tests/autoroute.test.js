@@ -320,6 +320,47 @@ test("nets that are to match are brought to one length with serpentines, within 
   apply(tight, r2); assert.deepEqual(errors(tight, null), [], "whatever was added keeps the rules"); assert.equal(typeof m2.matched, "boolean");
 });
 
+// every pair of a net's new tracks that cross away from their ends (a track running over itself), and every pair that
+// is not joined end to end yet comes closer than the clearance (a serpentine shorted by its neighbour)
+const selfTangles = (res, net, clr = 0.2) => {
+  const L = res.items.filter((i) => i.kind === "segment" && i.netName === net).map((i) => { const s = K.kid(i.node, "start"), e = K.kid(i.node, "end"); return { a: [K.num(s[1]), K.num(s[2])], b: [K.num(e[1]), K.num(e[2])], r: K.num(K.kid(i.node, "width")[1]) / 2, t: "seg" }; });
+  const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6; let crossings = 0, shorts = 0;
+  const o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const x = L[i], y = L[j]; const touch = (u, v) => same(u.a, v.a) || same(u.a, v.b) || same(u.b, v.a) || same(u.b, v.b);
+    const joined = touch(x, y) || L.some((z) => z !== x && z !== y && touch(z, x) && touch(z, y));   // end to end, or either side of one corner piece
+    if (o(x.a, x.b, y.a) * o(x.a, x.b, y.b) < -1e-9 && o(y.a, y.b, x.a) * o(y.a, y.b, x.b) < -1e-9) crossings++;
+    else if (!joined && P.shapeGap(x, y) < clr - 1e-4) shorts++;
+  }
+  return { crossings, shorts, segments: L.length };
+};
+test("a serpentine never runs over its own net: one pattern per stretch, clear of the track it lengthens, of the net's other copper and of an older serpentine", () => {
+  // a short net that must gain four times its length in little room: the tuner used to put serpentines on the legs of
+  // the serpentine it had just laid, each across the last (same net, so no clearance rule stopped it)
+  const make = (...more) => board(smd(92, 42, "A0"), smd(128, 68, "A0"), smd(100, 55, "A1"), smd(108, 59, "A1"), ...more);
+  const doc = make(); const res = R.route(K, P, doc, null, { match: [{ nets: ["A0", "A1"], tolerance: 0.2 }] });
+  const t = selfTangles(res, "A1"); assert.ok(t.segments > 10, "the short net did get a serpentine"); assert.deepEqual([t.crossings, t.shorts], [0, 0], JSON.stringify(t));
+  const m = res.matched[0].members.find((x) => x.nets[0] === "A1"); assert.ok(m.length > m.before + 20, "it is lengthened as far as the room allows");
+  if (!m.matched) assert.match(m.note, /no room for/, "and what could not be fitted is said, not forced in");
+  assert.ok(Math.abs(netLen(res, "A1") - m.length) < 0.01, "the length reported is the length laid");
+  apply(doc, res); assert.deepEqual(errors(doc, null), []); assert.equal(P.ratsnest(doc).length, 0);
+  // the same on a memory bus with no match group given: the address lines are matched to the clock by name alone
+  const ddr = board(smd(92, 44, "DDR_CK_P"), smd(128, 44, "DDR_CK_P"), smd(92, 45.5, "DDR_CK_N"), smd(128, 45.5, "DDR_CK_N"), smd(92, 52, "DDR_DQS0_P"), smd(96, 52, "DDR_DQS0_P"), smd(92, 53.5, "DDR_DQS0_N"), smd(96, 53.5, "DDR_DQS0_N"),
+    smd(100, 58, "DDR_A4"), smd(106, 62, "DDR_A4"), smd(112, 58, "DDR_BA1"), smd(117, 61, "DDR_BA1"));
+  const r2 = R.route(K, P, ddr, null); assert.ok(r2.matched.some((g) => /address and command/.test(g.group)), JSON.stringify(r2.matched.map((g) => g.group)));
+  for (const net of ["DDR_A4", "DDR_BA1", "DDR_CK_P", "DDR_CK_N"]) { const tt = selfTangles(r2, net); assert.deepEqual([tt.crossings, tt.shorts], [0, 0], net + " " + JSON.stringify(tt)); }
+  apply(ddr, r2); assert.deepEqual(errors(ddr, null), []);
+  // copper of the same net that is already on the board (an older serpentine, a stub): the new humps keep clear of it too
+  const stub = [[100, 55, 100, 53.6], [100, 53.6, 110, 53.6]].map(([x1, y1, x2, y2], i) => `(segment (start ${x1} ${y1}) (end ${x2} ${y2}) (width 0.2) (layer "F.Cu") (net "A1") (uuid "stub${i}"))`);
+  const r3 = R.route(K, P, make(...stub), null, { match: [{ nets: ["A0", "A1"], tolerance: 0.2 }] }); const t3 = selfTangles(r3, "A1"); assert.deepEqual([t3.crossings, t3.shorts], [0, 0], JSON.stringify(t3));
+  const old = [{ t: "seg", a: [100, 55], b: [100, 53.6], r: 0.1 }, { t: "seg", a: [100, 53.6], b: [110, 53.6], r: 0.1 }]; let near = 0;
+  for (const i of r3.items.filter((x) => x.kind === "segment" && x.netName === "A1")) { const st = K.kid(i.node, "start"), e = K.kid(i.node, "end"); const sg = { t: "seg", a: [K.num(st[1]), K.num(st[2])], b: [K.num(e[1]), K.num(e[2])], r: 0.1 };
+    if ([[100, 55], [110, 53.6]].some((q) => Math.min(Math.hypot(sg.a[0] - q[0], sg.a[1] - q[1]), Math.hypot(sg.b[0] - q[0], sg.b[1] - q[1])) < 0.8)) continue;   // where the new track joins the old one
+    if (old.some((o) => P.shapeGap(o, sg) < 0.2 - 1e-4)) near++; }
+  assert.equal(near, 0, "no hump over the net's older track");
+});
+
+
 test("DDR: a byte lane's data lines are matched to its strobe pair, and the address lines to the clock", () => {
   const rot = (s) => s.replace(/\(size 0.3 0.8\)/g, "(size 0.8 0.3)");
   const doc = board(
@@ -635,4 +676,35 @@ test("fan-out: a pin whose net must change layer, where the class's via fits now
   const jobs2 = new Map(pads.slice(1, 4).map((q) => [q.name, job(q, 0.45, 0.2)]));
   const got = R.fanout(rows, jobs2, ctx, 0, 0);
   assert.equal(got.escapes.filter((e) => e.via).length, 3); for (const j of jobs2.values()) assert.equal(j.viaD, 0.45);
+});
+
+// A pair between inner balls of two ball grids: the room between two balls takes one track, not two side by side, so
+// the coupled run cannot start at the pads.  Each line leaves its ball alone, the two meet in the open and run
+// coupled from there (as KiCad's pair router and a person do it); the report says how long the single part is.
+test("a differential pair leaves a ball grid as two single tracks and runs coupled from where there is room", () => {
+  const head = `(kicad_pcb (version 20260728) (generator "pcbnew") (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 80 30) (end 150 80) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "edge"))`;
+  const set = P.designSettings({ board: { design_settings: { rules: { min_clearance: 0.1, min_track_width: 0.1, min_via_diameter: 0.4, min_through_hole_diameter: 0.2, min_copper_edge_clearance: 0.3 } } },
+    net_settings: { classes: [{ name: "Default", clearance: 0.1, track_width: 0.15, via_diameter: 0.5, via_drill: 0.2, diff_pair_gap: 0.25, diff_pair_width: 0.15 }, { name: "DDR3", clearance: 0.1, track_width: 0.15, via_diameter: 0.4, via_drill: 0.2, diff_pair_gap: 0.15, diff_pair_width: 0.15 }], netclass_patterns: [{ netclass: "DDR3", pattern: "DDR_*" }] } });
+  const rows = "ABCDEFGHJKLMNPRT";
+  // a grid of balls; skip(c) leaves columns out, netOf names a ball's net
+  const grid = (ref, cx, cy, cols, pitch, netOf, skip = () => false) => { const pads = [];
+    for (let r = 0; r < 16; r++) for (let c = 0; c < cols; c++) { if (skip(c)) continue; const name = rows[r] + (c + 1), net = netOf(name, r, c);
+      pads.push(`(pad "${name}" smd circle (at ${(c - (cols - 1) / 2) * pitch} ${(r - 7.5) * pitch}) (size 0.4 0.4) (layers "F.Cu" "F.Mask")${net ? ` (net "${net}")` : ""} (uuid "${ref}-${name}"))`); }
+    return `(footprint "T:${ref}" (layer "F.Cu") (uuid "fp-${ref}") (at ${cx} ${cy}) (property "Reference" "${ref}" (at 0 -10) (layer "F.SilkS") (uuid "r-${ref}"))\n${pads.join("\n")})`; };
+  const fpga = { C3: "DDR_DQS0_P", C4: "DDR_DQS0_N", H3: "DDR_CK_P", H4: "DDR_CK_N" }, mem = { F3: "DDR_DQS0_P", G3: "DDR_DQS0_N", J7: "DDR_CK_P", K7: "DDR_CK_N" };
+  const make = () => { const doc = K.parseDoc(head + "\n" + grid("U1", 125, 55, 16, 1.0, (name, r, c) => fpga[name] || ((r + c) % 5 === 0 ? "GND" : "")) + "\n"
+      + grid("U2", 100, 55, 9, 0.8, (name, r, c) => mem[name] || ((r + c) % 4 === 0 ? "GND" : ""), (c) => c >= 3 && c <= 5) + "\n)", "kicad_pcb");
+    for (const ref of ["U1", "U2"]) { const f = [...doc.items.values()].find((i) => i.kind === "footprint" && i.ref === ref); for (const c of P.bgaFanout.bgaFanout(doc, f, set, { skipRings: 1 }).changes) K.applyChange(doc, c, 1e6); }
+    return doc; };
+  const doc = make(); const res = R.route(K, P, doc, set, { timeMs: 60000 }); assert.equal(res.routed, res.total, JSON.stringify((res.connections || []).filter((c) => !c.routed)));
+  for (const p of res.pairs) assert.ok(p.coupled, p.p + ": " + p.reason);
+  const ck = res.pairs.find((p) => p.p === "DDR_CK_P"); assert.ok(ck.uncoupled > 0 && ck.uncoupled <= 10, "the single part is short and reported: " + ck.uncoupled);
+  assert.ok(Math.abs(ck.skew) < 0.05, "the two lines stay the same length: " + ck.skew);
+  for (const net of ["DDR_CK_P", "DDR_CK_N"]) { const t = selfTangles(res, net, 0.1); assert.equal(t.crossings, 0, net + " " + JSON.stringify(t)); }
+  apply(doc, res); assert.deepEqual(errors(doc, set).filter((m) => m.code !== "unconnected_items").map((m) => m.code + " " + m.text), []);
+  // the single part has a limit, and can be turned off: the pair is then reported as before, never laid loose
+  const off = R.route(K, P, make(), set, { timeMs: 60000, pairEscape: false }); const ck0 = off.pairs.find((p) => p.p === "DDR_CK_P"); assert.equal(ck0.coupled, false);
+  const short = R.route(K, P, make(), set, { timeMs: 60000, maxUncoupled: 1 }); assert.equal(short.pairs.find((p) => p.p === "DDR_CK_P").coupled, false);
 });

@@ -157,6 +157,42 @@ test("bga fanout: the grid, a dogbone per inner ball, outer signal balls left, s
   assert.equal(doc.items.size, 1, "a plan adds nothing to the board");
 });
 
+test("bga fanout: a taken corner moves the via, a net's own via is not doubled, and each ring gets its layer", () => {
+  const s = P.designSettings(JSON.stringify({ net_settings: { classes: [{ name: "Default", clearance: 0.1, track_width: 0.15, via_diameter: 0.4, via_drill: 0.2 }], netclass_patterns: [] } }));
+  const six = (extra = "") => { const d = bgaBoard(9, 1.0, 0.4, extra); d.copper = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]; return d; };
+  const fpOf = (d) => [...d.items.values()].find((it) => it.kind === "footprint" && it.ref === "U1");
+  // B2 (at 47, 47) would put its via at (46.5, 46.5): another net's via stands there
+  const doc = six(`(via (at 46.5 46.5) (size 0.4) (drill 0.2) (layers "F.Cu" "B.Cu") (net "OTHER") (uuid "${U()}"))`);
+  const plan = P.bgaFanout.bgaFanout(six(), fpOf(six()), s, {}); const net = plan.balls.find((b) => b.pad === "B2").net;
+  // (on a full grid every corner belongs to a ball, so the others must be free: here only B2's net is fanned)
+  const one = P.bgaFanout.bgaFanout(doc, fpOf(doc), s, { nets: [net] });
+  const b2 = one.balls.find((b) => b.pad === "B2"); assert.ok(b2 && b2.via, "B2 still gets a via: " + JSON.stringify(one.skipped.B2));
+  assert.notDeepEqual(b2.via, [46.5, 46.5]); assert.match(b2.why, /usual corner was taken/); assert.equal(one.moved, 1);
+  // with every ball fanned no corner is left over: the ball is skipped and the reason says both things
+  assert.match(P.bgaFanout.bgaFanout(doc, fpOf(doc), s, {}).skipped.B2, /OTHER.*no other corner of the ball is free/);
+  const sites = plan.balls.filter((b) => b.via).map((b) => b.via.join(",")); assert.equal(new Set(sites).size, sites.length, "no two balls share a via");
+  // a track of another net on an inner layer through the corner blocks it as well (the via goes through every layer)
+  const doc2 = six(SEG("OTHER", 46, 46.5, 47, 46.5, 0.15, "In2.Cu")); const p2 = P.bgaFanout.bgaFanout(doc2, fpOf(doc2), s, { nets: [net] });
+  assert.match(p2.balls.find((b) => b.pad === "B2").why, /usual corner was taken/);
+  // the net's own via at the corner is kept, not doubled
+  const doc3 = six(`(via (at 46.5 46.5) (size 0.4) (drill 0.2) (layers "F.Cu" "B.Cu") (net "${net}") (uuid "${U()}"))`); const p3 = P.bgaFanout.bgaFanout(doc3, fpOf(doc3), s, {});
+  assert.equal(p3.skipped.B2, "already has a via"); assert.equal(p3.vias, plan.vias - 1);
+  // the layer plan: at 1 mm pitch with 0.4 mm balls and vias, 0.15 mm tracks and 0.1 mm clearance two tracks pass
+  // between two balls or two vias, so a layer takes three rings; the surface takes as many as were left without vias
+  assert.deepEqual(plan.rings.map((r) => [r.ring, r.layer, r.how]), [[1, "F.Cu", "surface"], [2, "In1.Cu", "via"], [3, "In1.Cu", "via"], [4, "In1.Cu", "via"]]);
+  assert.ok(plan.rings.every((r) => r.nets.length && r.balls >= r.nets.length)); assert.equal(plan.note, undefined);
+  const auto = P.bgaFanout.bgaFanout(six(), fpOf(six()), s, { skipRings: "auto" }); assert.deepEqual(auto.rings.slice(0, 4).map((r) => r.how), ["surface", "surface", "surface", "via"]);
+  // a ground plane on In1 and bypass capacitors under the package on the back leave In2..In4
+  const capsUnder = [0, 1, 2, 3].map((i) => `(footprint "C:0402" (layer "B.Cu") (uuid "${U()}") (at ${48 + i} 50) (property "Reference" "C${i}" (at 0 0) (layer "B.SilkS") (uuid "${U()}")) (pad "1" smd rect (at 0 -0.5) (size 0.5 0.5) (layers "B.Cu") (net "VDD") (uuid "${U()}")) (pad "2" smd rect (at 0 0.5) (size 0.5 0.5) (layers "B.Cu") (net "GND") (uuid "${U()}")))`).join("\n");
+  const doc4 = six(capsUnder + `\n(zone (net_name "GND") (layer "In1.Cu") (uuid "${U()}") (polygon (pts (xy 30 30) (xy 70 30) (xy 70 70) (xy 30 70))))`); const p4 = P.bgaFanout.bgaFanout(doc4, fpOf(doc4), s, {});
+  assert.deepEqual(p4.layers.filter((l) => !l.usable).map((l) => l.layer), ["In1.Cu", "B.Cu"]); assert.match(p4.layers.find((l) => l.layer === "In1.Cu").why, /GND plane/); assert.match(p4.layers.find((l) => l.layer === "B.Cu").why, /under the package/);
+  assert.equal(p4.rings.find((r) => r.ring === 2).layer, "In2.Cu");
+  // too few layers: said, with how many are missing
+  const two = bgaBoard(9, 1.0, 0.4); two.copper = ["F.Cu", "B.Cu"]; const twoCaps = bgaBoard(9, 1.0, 0.4, capsUnder); twoCaps.copper = ["F.Cu", "B.Cu"];
+  const p5 = P.bgaFanout.bgaFanout(twoCaps, fpOf(twoCaps), s, {}); assert.match(p5.note, /3 inner rings have no layer to leave on.*1 more signal layer is needed/); assert.ok(p5.rings.some((r) => r.layer === null));
+  const p6 = P.bgaFanout.bgaFanout(two, fpOf(two), s, {}); assert.equal(p6.note, undefined, "the back takes the three inner rings"); assert.ok(p6.rings.slice(1).every((r) => r.layer === "B.Cu"));
+});
+
 // ---------------------------------------------------------------- Simulation optimizer
 const tests3 = [];
 const atest = (name, fn) => tests3.push([name, fn]);

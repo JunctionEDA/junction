@@ -60714,6 +60714,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     ["Electrical", "", ""],
     ["Items shorting two nets", "shorting_items", "error"],
     ["Tracks crossing", "tracks_crossing", "error"],
+    ["Track crosses another track of its own net", "track_self_crossing", "warning"],
     ["Clearance violation", "clearance", "error"],
     ["Creepage violation", "creepage", "error"],
     ["Via is not connected or connected on only one layer", "via_dangling", "warning"],
@@ -67413,6 +67414,49 @@ Press <esc> to cancel all; double-click to finish`;
     };
     return shapeGap(shapeOn2(a), shapeOn2(b)) > 0 ? nearestPoints(shapeOn2(a), shapeOn2(b)) : [pos, pos];
   }
+  function selfCrossingMarkers(conds2) {
+    const out = [];
+    const by = /* @__PURE__ */ new Map();
+    for (const c of conds2) {
+      if (c.kind !== "segment" || !c.net) continue;
+      const sh = c.shape;
+      if (!sh.a || !sh.b) continue;
+      const k = c.net + "\0" + [...c.layers][0];
+      const l = by.get(k);
+      if (l) l.push(c);
+      else by.set(k, [c]);
+    }
+    const inside5 = (p, sh) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) > sh.r + 1e-6 && Math.hypot(p[0] - sh.b[0], p[1] - sh.b[1]) > sh.r + 1e-6;
+    for (const list of by.values()) {
+      if (list.length < 2) continue;
+      const B3 = 2;
+      const grid = /* @__PURE__ */ new Map();
+      list.forEach((c, i) => {
+        const b = c.bbox;
+        for (let y = Math.floor(b[1] / B3); y <= Math.floor(b[3] / B3); y++) for (let x = Math.floor(b[0] / B3); x <= Math.floor(b[2] / B3); x++) {
+          const k = x + "," + y;
+          const l = grid.get(k);
+          if (l) l.push(i);
+          else grid.set(k, [i]);
+        }
+      });
+      const seen = /* @__PURE__ */ new Set();
+      for (const cell of grid.values()) for (let u = 0; u < cell.length; u++) for (let v = u + 1; v < cell.length; v++) {
+        const i = cell[u], j = cell[v];
+        const key3 = i * list.length + j;
+        if (seen.has(key3)) continue;
+        seen.add(key3);
+        const a = list[i], b = list[j];
+        const sa = a.shape, sb = b.shape;
+        const X3 = segCross(sa.a, sa.b, sb.a, sb.b);
+        if (!X3 || !inside5(X3, sa) || !inside5(X3, sb)) continue;
+        const m = marker("track_self_crossing", "warning", X3[0], X3[1], "Track crosses another track of its own net", [a.id, b.id]);
+        m.layer = [...a.layers][0];
+        out.push(m);
+      }
+    }
+    return out.sort((p, q4) => p.x - q4.x || p.y - q4.y);
+  }
   function drc(doc, settings, opts) {
     const was = setDrcUnits(opts && opts.units);
     try {
@@ -68068,6 +68112,7 @@ Press <esc> to cancel all; double-click to finish`;
     out.push(...rigidFlexMarkers(doc, s));
     if (s.hdi) out.push(...hdiMarkers(doc, s));
     out.push(...embeddedMarkers(doc, s));
+    out.push(...selfCrossingMarkers(conds2));
     const inOne = (m) => m.ids.length > 0 && m.ids.every((id) => id === m.ids[0]) && doc.items.get(m.ids[0])?.kind === "footprint";
     const kept = opts.footprintOwn ? out : out.filter((m) => !(FOOTPRINT_OWN.has(m.code) && inOne(m) && !m.netTie));
     const shown = kept.filter((m) => s.severities[m.code] !== "ignore").map((m) => {
@@ -112168,7 +112213,7 @@ ${setEnd3(b.name)}`);
   function bgaFanout(doc, fp, s, o = {}) {
     const ref = fp.ref || "?";
     const grid = bgaGrid(fp);
-    const plan = { ref, grid, changes: [], vias: 0, inPad: 0, balls: [], skipped: {} };
+    const plan = { ref, grid, changes: [], vias: 0, inPad: 0, balls: [], skipped: {}, rings: [], layers: [], moved: 0 };
     if (!grid) {
       plan.note = `${ref} is not a grid array (its pads do not stand on a ball grid)`;
       return plan;
@@ -112178,7 +112223,13 @@ ${setEnd3(b.name)}`);
     const pads = padsOf(fp).filter((p) => p.type === "smd" && p.number);
     const loc = pads.map((p) => back(p.x - fx, p.y - fy));
     const minX = Math.min(...loc.map((q4) => q4[0])), minY = Math.min(...loc.map((q4) => q4[1]));
-    const skipRings = Math.max(0, Math.floor(o.skipRings ?? 1));
+    const d0 = { via_diameter: s.viaDiameter, via_drill: s.viaDrill, track_width: s.trackWidth, clearance: s.clearance };
+    const first = pads.map((p) => p.net && p.net.name ? netclassOf(s, String(p.net.name)) : null).find((c) => c) || d0;
+    const tw = o.width || first.track_width || s.trackWidth, tc = first.clearance ?? s.clearance, tv = o.viaSize || first.via_diameter || s.viaDiameter;
+    const pitch = Math.min(grid.pitchX, grid.pitchY), ballD = Math.max(...pads.map((p) => Math.max(p.w, p.h)));
+    const between2 = (wide) => Math.max(0, Math.floor((pitch - wide - tc) / (tw + tc) + 1e-6));
+    const surface2 = 1 + between2(ballD), perLayer = 1 + between2(tv);
+    const skipRings = o.skipRings === "auto" ? surface2 : Math.max(0, Math.floor(o.skipRings ?? 1));
     const nets = o.nets ? new Set(o.nets) : null;
     const supply = o.supplies || SUPPLY;
     const viasAt = [];
@@ -112187,6 +112238,38 @@ ${setEnd3(b.name)}`);
       viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: n2 ? K.str(n2[n2.length - 1]) : "" });
     }
     const before = viasAt.length;
+    const tracks = [];
+    for (const it of doc.items.values()) if (it.kind === "segment") {
+      const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer"), n2 = K.kid(it.node, "net");
+      if (!a || !b) continue;
+      tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: n2 ? K.str(n2[n2.length - 1]) : "" });
+    }
+    const reach = Math.hypot(grid.cols * grid.pitchX, grid.rows * grid.pitchY) / 2 + 2;
+    const others = [];
+    for (const it of doc.items.values()) if (it.kind === "footprint" && it.id !== fp.id) {
+      const at3 = K.atOf(it.node);
+      if (Math.hypot(at3[0] - fx, at3[1] - fy) > reach + 10) continue;
+      for (const q4 of padsOf(it)) if (Math.hypot(q4.x - fx, q4.y - fy) <= reach) others.push({ p: q4, net: q4.net ? String(q4.net.name || "") : "" });
+    }
+    const segDist9 = (x, y, a, b) => {
+      const vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
+      const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2)) : 0;
+      return Math.hypot(x - a[0] - vx * t, y - a[1] - vy * t);
+    };
+    const padDist2 = (q4, x, y) => {
+      const [lx, ly] = rotator(-q4.rot)(x - q4.x, y - q4.y);
+      return Math.hypot(Math.max(0, Math.abs(lx) - q4.w / 2), Math.max(0, Math.abs(ly) - q4.h / 2));
+    };
+    const blocked = (x, y, r, clr, net, px, py, w, layer) => {
+      const v = viasAt.find((q5) => q5.net !== net && Math.hypot(q5.x - x, q5.y - y) < q5.r + r + clr);
+      if (v) return `another net's via (${v.net || "no net"}) is in the way`;
+      const t = tracks.find((q5) => q5.net !== net && (segDist9(x, y, q5.a, q5.b) < q5.r + r + clr || q5.layer === layer && [0.25, 0.5, 0.75].some((f5) => segDist9(px + (x - px) * f5, py + (y - py) * f5, q5.a, q5.b) < q5.r + w / 2 + clr)));
+      if (t) return `a track of ${t.net || "no net"} on ${t.layer} is in the way`;
+      const q4 = others.find((q5) => q5.net !== net && padDist2(q5.p, x, y) < r + clr);
+      if (q4) return `a pad of ${q4.net || "no net"} under the package is in the way`;
+      return "";
+    };
+    const later = [];
     pads.forEach((p, i) => {
       const nmap = doc.nets || null;
       const net = p.net ? String(p.net.name || (p.net.code > 0 && nmap ? nmap.get(p.net.code) || "" : "")) : "";
@@ -112221,18 +112304,29 @@ ${setEnd3(b.name)}`);
       const fits = gap + 1e-6 >= clr;
       const layer = p.layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
       if (fits) {
-        const [ox, oy] = fwd(dx * grid.pitchX / 2, dy * grid.pitchY / 2);
-        const vx = p.x + ox, vy = p.y + oy;
-        const clash = viasAt.find((v) => v.net !== net && Math.hypot(v.x - vx, v.y - vy) < v.r + vs / 2 + clr);
-        if (clash) {
-          plan.skipped[key3] = `another net's via (${clash.net || "no net"}) is in the way`;
-          return;
-        }
-        plan.changes.push(fresh(segmentNode(doc, [p.x, p.y], [vx, vy], w, layer, p.net), p.net));
-        plan.changes.push(fresh(viaNode(doc, vx, vy, vs, vd, p.net), p.net));
-        viasAt.push({ x: vx, y: vy, r: vs / 2, net });
-        plan.vias++;
-        plan.balls.push({ pad: key3, net, ring: ring2, via: [+vx.toFixed(4), +vy.toFixed(4)] });
+        const place = (sx, sy, moved) => {
+          const [ox, oy] = fwd(sx * grid.pitchX / 2, sy * grid.pitchY / 2);
+          const vx = p.x + ox, vy = p.y + oy;
+          const mine = viasAt.find((v) => v.net === net && Math.hypot(v.x - vx, v.y - vy) < vs / 2);
+          const why = mine ? "" : blocked(vx, vy, vs / 2, clr, net, p.x, p.y, w, layer);
+          if (why) return why;
+          const tx = mine ? mine.x : vx, ty = mine ? mine.y : vy;
+          plan.changes.push(fresh(segmentNode(doc, [p.x, p.y], [tx, ty], w, layer, p.net), p.net));
+          if (!mine) {
+            plan.changes.push(fresh(viaNode(doc, vx, vy, vs, vd, p.net), p.net));
+            viasAt.push({ x: vx, y: vy, r: vs / 2, net });
+            plan.vias++;
+          }
+          tracks.push({ a: [p.x, p.y], b: [tx, ty], r: w / 2, layer, net });
+          if (moved) plan.moved++;
+          plan.balls.push({ pad: key3, net, ring: ring2, via: [+tx.toFixed(4), +ty.toFixed(4)], ...moved ? { why: "its usual corner was taken" } : mine ? { why: "joins its net's via" } : {} });
+          return "";
+        };
+        const why0 = place(dx, dy, false);
+        if (why0) later.push(() => {
+          for (const [sx, sy] of [[dx, -dy], [-dx, dy], [-dx, -dy]]) if (!place(sx, sy, true)) return;
+          plan.skipped[key3] = why0 + ", and no other corner of the ball is free";
+        });
       } else if (o.viaInPad) {
         if (vs > Math.min(p.w, p.h) + 1e-6) {
           plan.skipped[key3] = `a ${vs} mm via is larger than the ${Math.min(p.w, p.h)} mm ball pad`;
@@ -112245,6 +112339,61 @@ ${setEnd3(b.name)}`);
         plan.balls.push({ pad: key3, net, ring: ring2, via: [+p.x.toFixed(4), +p.y.toFixed(4)], why: "via in pad" });
       } else plan.skipped[key3] = `no room between the balls: ${gap.toFixed(3)} mm to the next ball for ${clr} mm clearance at ${grid.pitchX} mm pitch (allow via in pad, or a smaller via)`;
     });
+    for (const f5 of later) f5();
+    const copper = doc.copper?.length ? doc.copper : ["F.Cu", "B.Cu"];
+    const padLayer2 = pads[0].layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
+    const far = padLayer2 === copper[0] ? copper[copper.length - 1] : copper[0];
+    const bx0 = Math.min(...pads.map((p) => p.x)), bx1 = Math.max(...pads.map((p) => p.x)), by0 = Math.min(...pads.map((p) => p.y)), by1 = Math.max(...pads.map((p) => p.y));
+    const planeOn = /* @__PURE__ */ new Map();
+    for (const it of doc.items.values()) if (it.kind === "zone") {
+      const n2 = K.kid(it.node, "net_name") || K.kid(it.node, "net");
+      const zn = n2 ? K.str(n2[n2.length - 1]) : "";
+      if (!zn || !supply.test(zn)) continue;
+      const poly = K.kid(it.node, "polygon"), pts = poly && K.kid(poly, "pts");
+      if (!pts) continue;
+      const xy3 = K.kids(pts, "xy").map((q4) => [K.num(q4[1]), K.num(q4[2])]);
+      if (xy3.length < 3) continue;
+      const zx0 = Math.min(...xy3.map((q4) => q4[0])), zx1 = Math.max(...xy3.map((q4) => q4[0])), zy0 = Math.min(...xy3.map((q4) => q4[1])), zy1 = Math.max(...xy3.map((q4) => q4[1]));
+      if (zx0 > bx0 || zx1 < bx1 || zy0 > by0 || zy1 < by1) continue;
+      const ls = K.kid(it.node, "layers") || K.kid(it.node, "layer");
+      for (const l of ls ? ls.slice(1).map(K.str) : []) if (!planeOn.has(l)) planeOn.set(l, zn);
+    }
+    const under = others.filter((q4) => q4.p.layers.includes(far) && q4.p.x >= bx0 && q4.p.x <= bx1 && q4.p.y >= by0 && q4.p.y <= by1).length;
+    for (const l of copper) {
+      if (l === padLayer2) {
+        plan.layers.push({ layer: l, rings: skipRings, usable: skipRings > 0, why: skipRings > 0 ? void 0 : "every ball is fanned to a via" });
+        continue;
+      }
+      const inner = l !== copper[0] && l !== copper[copper.length - 1];
+      const why = inner && planeOn.has(l) ? `a ${planeOn.get(l)} plane` : l === far && under >= 4 ? `${under} pads of other parts under the package (bypass capacitors) fill the channels` : "";
+      plan.layers.push({ layer: l, rings: why ? 0 : perLayer, usable: !why, ...why ? { why } : {} });
+    }
+    const byRing = /* @__PURE__ */ new Map();
+    for (const b of plan.balls) {
+      if (supply.test(b.net)) continue;
+      const e = byRing.get(b.ring) || { balls: 0, nets: /* @__PURE__ */ new Set() };
+      e.balls++;
+      e.nets.add(b.net);
+      byRing.set(b.ring, e);
+    }
+    const free = plan.layers.filter((l) => l.usable && l.layer !== padLayer2).map((l) => ({ layer: l.layer, left: l.rings }));
+    let short = 0;
+    for (const ring2 of [...byRing.keys()].sort((a, b) => a - b)) {
+      const e = byRing.get(ring2);
+      let layer = null, how = "via";
+      if (ring2 < skipRings) {
+        layer = padLayer2;
+        how = "surface";
+      } else {
+        const f5 = free.find((x) => x.left > 0);
+        if (f5) {
+          layer = f5.layer;
+          f5.left--;
+        } else short++;
+      }
+      plan.rings.push({ ring: ring2 + 1, layer, how, balls: e.balls, nets: [...e.nets] });
+    }
+    if (short) plan.note = `${short} inner ring${short === 1 ? " has" : "s have"} no layer to leave on: at ${pitch} mm pitch a signal layer takes ${perLayer} ring${perLayer === 1 ? "" : "s"} (${perLayer - 1} track${perLayer === 2 ? "" : "s"} between two vias), so ${Math.ceil(short / perLayer)} more signal layer${Math.ceil(short / perLayer) === 1 ? " is" : "s are"} needed (or a smaller via, a thinner track, or parts moved off the layers that are blocked)`;
     if (!plan.vias && !plan.note) plan.note = Object.keys(plan.skipped).length ? "nothing to fan out: see skipped" : "nothing to fan out";
     return plan;
   }

@@ -5,6 +5,7 @@ export const DRC_ITEMS: [string, string, string][] = [
   ["Electrical", "", ""],
   ["Items shorting two nets", "shorting_items", "error"],
   ["Tracks crossing", "tracks_crossing", "error"],
+  ["Track crosses another track of its own net", "track_self_crossing", "warning"],
   ["Clearance violation", "clearance", "error"],
   ["Creepage violation", "creepage", "error"],
   ["Via is not connected or connected on only one layer", "via_dangling", "warning"],
