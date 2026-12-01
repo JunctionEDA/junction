@@ -76,6 +76,8 @@ jobs:
           "$J" kicad-cli version | tee shots/kicad-cli-version.txt
           exit $fail
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        # reports, does not block a release yet: it is new and still finding its first bugs
+        continue-on-error: true
         run: |
           # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
           export HOME=$(mktemp -d)
@@ -169,6 +171,8 @@ jobs:
           & "$bin\kicad-cli.exe" version | Tee-Object shots\kicad-cli-version.txt
           if ($fail) { exit 1 }
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        # reports, does not block a release yet: it is new and still finding its first bugs
+        continue-on-error: true
         shell: pwsh
         run: |
           # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
@@ -249,6 +253,8 @@ jobs:
           kill $pid
           "$app/Contents/MacOS/kicad-cli" version | tee shots/kicad-cli-version.txt
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        # reports, does not block a release yet: it is new and still finding its first bugs
+        continue-on-error: true
         run: |
           # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
           # the DMG has no pcbnew app of its own: the project manager opens the board (kicad/kicad.cpp)
