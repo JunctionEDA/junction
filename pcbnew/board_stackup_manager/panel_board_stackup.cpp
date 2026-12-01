@@ -1456,8 +1456,8 @@ bool PANEL_SETUP_BOARD_STACKUP::TransferDataFromWindow()
         if( pro.Contains( "junction.rigid_flex" ) )
             current = pro.Internals()->At( "junction.rigid_flex" ).dump();
 
-        ( *pro.Internals() )["junction.rigid_flex"] =
-                nlohmann::json::parse( FAB_STACKUPS::WithFlexPart( current, *m_fabFlexPending ) );
+        pro.Internals()->SetFromString( "junction.rigid_flex",
+                nlohmann::json::parse( FAB_STACKUPS::WithFlexPart( current, *m_fabFlexPending ) ) );
         m_fabFlexPending = nullptr;
         modified = true;
     }
