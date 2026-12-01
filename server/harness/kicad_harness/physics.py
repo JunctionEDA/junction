@@ -678,19 +678,25 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
 # ---------------------------------------------------------------- RF feeds built to their impedance
 
 def _chain(segs):
-    """Order a net's track pieces into runs from end to end: [[(x, y), ...], ...]."""
+    """Order a net's track pieces into runs from end to end: [[(x, y), ...], ...].  A run ends where three or more
+    pieces meet (a tee, a short leg into a pad at a bend): rounding that bend would leave the third piece hanging."""
     key = lambda p: (round(p[0], 3), round(p[1], 3))   # noqa: E731
     left = [list(s) for s in segs]; runs = []
+    meet: dict = {}
+    for s in left:
+        for p in s:
+            meet[key(p)] = meet.get(key(p), 0) + 1
+    through = lambda p: meet.get(key(p), 0) == 2       # noqa: E731
     while left:
         a, b = left.pop(0); run = [a, b]
         grew = True
         while grew:
             grew = False
             for i, (c, d) in enumerate(left):
-                if key(c) == key(run[-1]): run.append(d)
-                elif key(d) == key(run[-1]): run.append(c)
-                elif key(d) == key(run[0]): run.insert(0, c)
-                elif key(c) == key(run[0]): run.insert(0, d)
+                if key(c) == key(run[-1]) and through(c): run.append(d)
+                elif key(d) == key(run[-1]) and through(d): run.append(c)
+                elif key(d) == key(run[0]) and through(d): run.insert(0, c)
+                elif key(c) == key(run[0]) and through(c): run.insert(0, d)
                 else: continue
                 left.pop(i); grew = True; break
         out = [run[0]]

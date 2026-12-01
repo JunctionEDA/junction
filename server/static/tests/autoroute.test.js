@@ -708,3 +708,20 @@ test("a differential pair leaves a ball grid as two single tracks and runs coupl
   const off = R.route(K, P, make(), set, { timeMs: 60000, pairEscape: false }); const ck0 = off.pairs.find((p) => p.p === "DDR_CK_P"); assert.equal(ck0.coupled, false);
   const short = R.route(K, P, make(), set, { timeMs: 60000, maxUncoupled: 1 }); assert.equal(short.pairs.find((p) => p.p === "DDR_CK_P").coupled, false);
 });
+
+// The search runs from one pad to the other and takes the way with the fewest corners, so it could reach its pad by
+// running along a track the pad already has (copper laid twice) or back across it (a track crossing its own net,
+// Ledify /CHIP_EN at U1).  A route ends where it first meets the tree of the pad it goes to, and starts where it
+// last leaves the tree of the pad it comes from.
+test("a route joins its net's own track where it first meets it, instead of running on over it to the pad", () => {
+  const wallSeg = (x0, y0, x1, y1, id) => `(segment (start ${x0} ${y0}) (end ${x1} ${y1}) (width 0.2) (layer "F.Cu") (net "W") (uuid "tw${id}"))`;
+  // P1 sits at the closed end of a corridor with P2 three mm along it; the third pad's way in is past P2
+  const doc = board(smd(100, 50, "N"), smd(103, 50, "N"), smd(100, 56, "N"), smd(100, 64, "N"), wallSeg(98.8, 49, 105, 49, 1), wallSeg(98.8, 51, 105, 51, 2), wallSeg(98.8, 49, 98.8, 51, 3));
+  const res = R.route(K, P, doc, null, { allowVias: false }); assert.equal(res.routed, res.total);
+  // in the corridor between the two pads there is one track, not two
+  const inside = segs(res, "N").filter((i) => { const a = K.kid(i.node, "start"), b = K.kid(i.node, "end"); return Math.min(a[1], b[1]) < 102.5 && Math.max(a[1], b[1]) > 100.5 && Math.max(a[2], b[2]) < 51; });
+  assert.equal(inside.length, 1, "one track between P1 and P2: " + inside.map((i) => JSON.stringify([K.kid(i.node, "start").slice(1), K.kid(i.node, "end").slice(1)])).join(" "));
+  const t = selfTangles(res, "N", 0.05); assert.equal(t.crossings, 0);
+  apply(doc, res); assert.deepEqual(errors(doc).map((m) => m.code), []);
+  assert.deepEqual(P.drc(doc, null).filter((m) => m.code === "track_self_crossing" || m.code === "unconnected_items").map((m) => m.code), []);
+});

@@ -199,6 +199,7 @@ export interface RouteOptions {
   planarFirst?: boolean;         // lay each signal without a via first, pushing others aside; only what cannot be made on one layer changes layer; default true
   timeMs?: number;               // stop starting new connections after this long
   zones?: boolean;               // let a route end in the net's own copper zone; default true
+  joinOwn?: boolean;             // cut a route back to where it first meets its own net's track; default true
   // ---- a plan from outside (the assistant's model, or a person): the engine still does the geometry and the rules
   groups?: Record<string, string[]>;   // clusters by name: the parts of each (a chip and what serves it); connections inside one cluster are laid before any between clusters.  Parts not named are grouped from the board
   groupsFirst?: boolean;         // false turns the cluster-first order off
@@ -1984,6 +1985,7 @@ export class Router {
     if (this.opts.zones !== false && !this.stopped && this.opts.matchLengths !== false) this.stitch(timeUp);
     this.unsquare();
     this.validate();
+    if (this.opts.joinOwn !== false) this.joinOwn();
     if (this.opts.fence !== false && !this.stopped) this.fence();
     if (this.opts.explain !== false) this.explain();
     this.ms = Date.now() - t0; this.passes = pass;
@@ -2528,6 +2530,67 @@ export class Router {
   }
 
   fenceVias: { p: Pt; net: string; cls: RuleClass; obj: any }[] = []; fenceReports: FenceReport[] = [];
+  /**
+   * The search runs from one pad to the other and takes the way with the fewest corners, not the first place it meets
+   * its own net.  So a route can reach its pad by running along a track that pad already has (copper laid twice), or
+   * back across it (a track crossing its own net).  Once everything is laid and checked, each route is cut back to
+   * where it first meets the tree of the pad it goes to, and to where it last leaves the tree of the pad it comes
+   * from: the rest of it joins nothing that is not joined already.  Only copper is taken away, so no rule can break.
+   */
+  joinOwn(): void {
+    const byNet = new Map<string, Conn[]>(); for (const c of this.conns) if (c.nodes) { let l = byNet.get(c.net); if (!l) byNet.set(c.net, l = []); l.push(c); }
+    const key = (p: Pt) => p[0].toFixed(4) + "," + p[1].toFixed(4); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3;
+    const orient = (a: Pt, b: Pt, c: Pt) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for (const [netKey, list] of byNet) {
+      const net = this.netOf(netKey); if (list.length < 2 || net.zoneCells || this.kindOf(netKey) === "rf") continue;
+      for (const c of list) {
+        if (c.pair || c.zoneEnd || c.stitch || c.planeOnly !== undefined || c.ends || !c.nodes) continue;
+        // the net without this route falls into two sides
+        const parent = new Map<number, number>(); const find = (i: number): number => { let r = i; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!; return r; };
+        for (const d of net.conns) if (d.nodes && d !== c) { const x = find(d.a.cluster), y = find(d.b.cluster); if (x !== y) parent.set(x, y); }
+        const sideA = find(c.a.cluster), sideB = find(c.b.cluster); if (sideA === sideB) continue;
+        // its tracks in order, from one end to the other
+        type Seg = { a: Pt; b: Pt; r: number }; const segs = c.shapes.filter((o) => o.shape.t === "seg"); if (!segs.length) continue;
+        const inc = new Map<string, number[]>(); segs.forEach((o, i) => { for (const q of [(o.shape as Seg).a, (o.shape as Seg).b]) { const k = key(q); const l = inc.get(k); if (l) l.push(i); else inc.set(k, [i]); } });
+        const tips = [...inc.entries()].filter(([, l]) => l.length === 1); if (tips.length !== 2 || [...inc.values()].some((l) => l.length > 2)) continue;
+        const chain: { o: Obstacle; from: Pt; to: Pt; l: number; t0: number; len: number }[] = []; const used = new Set<number>(); let at = tips[0][0], t = 0;
+        for (;;) { const i = (inc.get(at) || []).find((x) => !used.has(x)); if (i === undefined) break; used.add(i); const sh = segs[i].shape as Seg; const fwd = key(sh.a) === at; const from = fwd ? sh.a : sh.b, to = fwd ? sh.b : sh.a; const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
+          chain.push({ o: segs[i], from, to, l: segs[i].layers[0], t0: t, len }); t += len; at = key(to); }
+        if (used.size !== segs.length) continue; const total = t; const E0 = chain[0].from, E1 = chain[chain.length - 1].to;
+        const side0 = same(E0, c.a.p) ? sideA : same(E0, c.b.p) ? sideB : same(E1, c.a.p) ? sideB : same(E1, c.b.p) ? sideA : -1; if (side0 < 0) continue; const side1 = side0 === sideA ? sideB : sideA;
+        // where it touches the other routes of its net, and where another route ends on it (that one hangs on it)
+        let head = 0, tail = total, headAt: Pt | null = null, tailAt: Pt | null = null; const holds: number[] = []; let unknown = false;
+        for (const d of list) {
+          if (d === c || !d.nodes) continue; const sd = find(d.a.cluster); const hangs = d.landed === c.id; let seen = false;
+          if (d.pair) { if (hangs) unknown = true; continue; }
+          for (const q0 of d.shapes) { if (q0.shape.t !== "seg") continue; const q = q0.shape as Seg; const line = { ...q, t: "seg", r: 0 } as unknown as Shape;
+            for (let i = 0; i < chain.length; i++) { const pc = chain[i]; if (pc.l !== q0.layers[0] || pc.len < 1e-6) continue; const hits: { t: number; p: Pt }[] = [];
+              if (orient(pc.from, pc.to, q.a) * orient(pc.from, pc.to, q.b) < -1e-12 && orient(q.a, q.b, pc.from) * orient(q.a, q.b, pc.to) < -1e-12) {   // they cross
+                const d1 = orient(q.a, q.b, pc.from), d2 = orient(q.a, q.b, pc.to), f = d1 / (d1 - d2); hits.push({ t: pc.t0 + f * pc.len, p: [r6(pc.from[0] + (pc.to[0] - pc.from[0]) * f), r6(pc.from[1] + (pc.to[1] - pc.from[1]) * f)] }); }
+              if (i + 1 < chain.length && pointGap(line, pc.to[0], pc.to[1]) <= 1e-4) hits.push({ t: pc.t0 + pc.len, p: pc.to });   // a bend of it lies on the other track
+              const mine = { t: "seg", a: pc.from, b: pc.to, r: 0 } as unknown as Shape;
+              for (const e of [q.a, q.b]) if (pointGap(mine, e[0], e[1]) <= 1e-4 && !same(e, pc.from) && !same(e, pc.to)) hits.push({ t: pc.t0 + Math.hypot(e[0] - pc.from[0], e[1] - pc.from[1]), p: e });   // the other track ends on it
+              for (const h of hits) { if (h.t < 1e-3 || h.t > total - 1e-3) continue; if (hangs) { holds.push(h.t); seen = true; continue; }
+                if (sd === side1 && h.t < tail) { tail = h.t; tailAt = h.p; } if (sd === side0 && h.t > head) { head = h.t; headAt = h.p; } } } }
+          if (hangs && !seen) unknown = true;
+        }
+        if (unknown || (!headAt && !tailAt)) continue;
+        if (headAt && holds.some((h) => h < head + 1e-4)) { head = 0; headAt = null; } if (tailAt && holds.some((h) => h > tail - 1e-4)) { tail = total; tailAt = null; }
+        if ((!headAt && !tailAt) || head >= tail - 1e-3) continue;
+        // keep what lies between the two places
+        const kept: Obstacle[] = [];
+        for (const pc of chain) { const a = Math.max(head, pc.t0), b = Math.min(tail, pc.t0 + pc.len); if (b - a < 1e-4) continue;
+          const at2 = (tt: number): Pt => tt <= pc.t0 + 1e-9 ? pc.from : tt >= pc.t0 + pc.len - 1e-9 ? pc.to : tt === head && headAt ? headAt : tt === tail && tailAt ? tailAt : [r6(pc.from[0] + (pc.to[0] - pc.from[0]) * (tt - pc.t0) / pc.len), r6(pc.from[1] + (pc.to[1] - pc.from[1]) * (tt - pc.t0) / pc.len)];
+          kept.push({ ...pc.o, shape: { ...(pc.o.shape as Seg), t: "seg", a: at2(a), b: at2(b) } as unknown as Shape }); }
+        const viaAt = new Map<string, number>(); for (let i = 0; i + 1 < chain.length; i++) if (chain[i].l !== chain[i + 1].l) viaAt.set(key(chain[i].to), chain[i].t0 + chain[i].len);
+        const stays = (x: number, y: number) => { const tv = viaAt.get(key([x, y])); return tv === undefined || (tv > head + 1e-4 && tv < tail - 1e-4); };
+        this.place(c, -1);
+        c.shapes = [...kept, ...c.shapes.filter((o) => o.shape.t !== "seg" && (o.shape.t !== "circle" || stays((o.shape as { x: number }).x, (o.shape as unknown as { y: number }).y)))];
+        c.viaCells = c.viaCells.filter((gi) => { const p = this.mm({ ix: gi % this.G.W, iy: (gi / this.G.W) | 0 }); return stays(p[0], p[1]); });
+        this.place(c, 1); this.stat.joinedOwn = (this.stat.joinedOwn || 0) + 1;
+      }
+    }
+  }
   /** Ground vias beside high-frequency tracks and their layer changes.  Each one sits in the ground pour on at least
    *  two layers (else it would join nothing), keeps every clearance in the exact check, and stays a hole's width from
    *  the other ground vias. */

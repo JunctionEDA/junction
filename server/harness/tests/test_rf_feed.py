@@ -11,6 +11,14 @@ class RfFeedGeometry(unittest.TestCase):
         self.assertEqual(runs[0][0] in [(0, 0), (14, 4)], True)
         self.assertEqual(len(runs[0]), 3)          # the straight joint at (5, 0) is dropped
 
+    def test_a_run_ends_where_a_third_piece_joins(self):
+        # a short leg into a pad at the bend: whichever order the pieces come in, the bend is a tee and is not rounded
+        a, b, stub = ((77.8893, 44.7893), (79.5, 46.4)), ((79.5, 47.28), (79.5, 46.4)), ((79.48, 46.4), (79.5, 46.4))
+        for order in ([a, b, stub], [a, stub, b], [stub, b, a], [b, a, stub]):
+            runs = _chain(order)
+            self.assertEqual(len(runs), 3)
+            self.assertTrue(all(len(r) == 2 for r in runs))
+
     def test_bend_becomes_an_arc_tangent_to_both_legs(self):
         parts = _rounded([(0, 0), (10, 0), (14, 4)], 0.4)
         kinds = [p[0] for p in parts]

@@ -61,3 +61,5 @@ A route that fails or runs out of time changes nothing: every track it had alrea
 **Inspect → Design Rules Checker** reports **Track crosses another track of its own net** (`track_self_crossing`) where two tracks of one net cross away from their ends on one layer, for example a tuning pattern laid over itself or a route laid twice. No clearance rule sees this, because the copper is one net. Tracks that join end to end or at a tee are not reported. It is a warning by default, because the copper is still one net. Set its severity in **Board Setup → Design Rules → Violation Severity**.
 
 Tuning a track that already has a tuning pattern replaces the old pattern, so patterns never stack.
+
+The autorouter also tidies its own work. When a new track meets copper its net already has, it joins there: the part that would run on beside that copper, or back across it, to reach the pad is taken off once everything is routed. Differential pairs, antenna feeds and nets with a pour are left as laid.

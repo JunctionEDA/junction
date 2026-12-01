@@ -256174,6 +256174,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     if (this.opts.zones !== false && !this.stopped && this.opts.matchLengths !== false) this.stitch(timeUp);
     this.unsquare();
     this.validate();
+    if (this.opts.joinOwn !== false) this.joinOwn();
     if (this.opts.fence !== false && !this.stopped) this.fence();
     if (this.opts.explain !== false) this.explain();
     this.ms = Date.now() - t0;
@@ -257258,6 +257259,155 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       for (const d of this.conns) if (d.nodes && d.landed === id) kill(d.id);
     };
     for (const id of bad) kill(id);
+  }
+  /**
+   * The search runs from one pad to the other and takes the way with the fewest corners, not the first place it meets
+   * its own net.  So a route can reach its pad by running along a track that pad already has (copper laid twice), or
+   * back across it (a track crossing its own net).  Once everything is laid and checked, each route is cut back to
+   * where it first meets the tree of the pad it goes to, and to where it last leaves the tree of the pad it comes
+   * from: the rest of it joins nothing that is not joined already.  Only copper is taken away, so no rule can break.
+   */
+  joinOwn() {
+    const byNet = /* @__PURE__ */ new Map();
+    for (const c of this.conns) if (c.nodes) {
+      let l = byNet.get(c.net);
+      if (!l) byNet.set(c.net, l = []);
+      l.push(c);
+    }
+    const key4 = (p) => p[0].toFixed(4) + "," + p[1].toFixed(4);
+    const same = (p, q6) => Math.hypot(p[0] - q6[0], p[1] - q6[1]) < 1e-3;
+    const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for (const [netKey, list] of byNet) {
+      const net = this.netOf(netKey);
+      if (list.length < 2 || net.zoneCells || this.kindOf(netKey) === "rf") continue;
+      for (const c of list) {
+        if (c.pair || c.zoneEnd || c.stitch || c.planeOnly !== void 0 || c.ends || !c.nodes) continue;
+        const parent = /* @__PURE__ */ new Map();
+        const find = (i) => {
+          let r = i;
+          while (parent.has(r) && parent.get(r) !== r) r = parent.get(r);
+          return r;
+        };
+        for (const d of net.conns) if (d.nodes && d !== c) {
+          const x = find(d.a.cluster), y = find(d.b.cluster);
+          if (x !== y) parent.set(x, y);
+        }
+        const sideA = find(c.a.cluster), sideB = find(c.b.cluster);
+        if (sideA === sideB) continue;
+        const segs = c.shapes.filter((o) => o.shape.t === "seg");
+        if (!segs.length) continue;
+        const inc = /* @__PURE__ */ new Map();
+        segs.forEach((o, i) => {
+          for (const q6 of [o.shape.a, o.shape.b]) {
+            const k = key4(q6);
+            const l = inc.get(k);
+            if (l) l.push(i);
+            else inc.set(k, [i]);
+          }
+        });
+        const tips = [...inc.entries()].filter(([, l]) => l.length === 1);
+        if (tips.length !== 2 || [...inc.values()].some((l) => l.length > 2)) continue;
+        const chain2 = [];
+        const used = /* @__PURE__ */ new Set();
+        let at7 = tips[0][0], t = 0;
+        for (; ; ) {
+          const i = (inc.get(at7) || []).find((x) => !used.has(x));
+          if (i === void 0) break;
+          used.add(i);
+          const sh = segs[i].shape;
+          const fwd = key4(sh.a) === at7;
+          const from = fwd ? sh.a : sh.b, to = fwd ? sh.b : sh.a;
+          const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
+          chain2.push({ o: segs[i], from, to, l: segs[i].layers[0], t0: t, len });
+          t += len;
+          at7 = key4(to);
+        }
+        if (used.size !== segs.length) continue;
+        const total2 = t;
+        const E03 = chain2[0].from, E1 = chain2[chain2.length - 1].to;
+        const side0 = same(E03, c.a.p) ? sideA : same(E03, c.b.p) ? sideB : same(E1, c.a.p) ? sideB : same(E1, c.b.p) ? sideA : -1;
+        if (side0 < 0) continue;
+        const side1 = side0 === sideA ? sideB : sideA;
+        let head3 = 0, tail = total2, headAt = null, tailAt = null;
+        const holds = [];
+        let unknown = false;
+        for (const d of list) {
+          if (d === c || !d.nodes) continue;
+          const sd = find(d.a.cluster);
+          const hangs = d.landed === c.id;
+          let seen = false;
+          if (d.pair) {
+            if (hangs) unknown = true;
+            continue;
+          }
+          for (const q0 of d.shapes) {
+            if (q0.shape.t !== "seg") continue;
+            const q6 = q0.shape;
+            const line3 = { ...q6, t: "seg", r: 0 };
+            for (let i = 0; i < chain2.length; i++) {
+              const pc = chain2[i];
+              if (pc.l !== q0.layers[0] || pc.len < 1e-6) continue;
+              const hits3 = [];
+              if (orient(pc.from, pc.to, q6.a) * orient(pc.from, pc.to, q6.b) < -1e-12 && orient(q6.a, q6.b, pc.from) * orient(q6.a, q6.b, pc.to) < -1e-12) {
+                const d1 = orient(q6.a, q6.b, pc.from), d2 = orient(q6.a, q6.b, pc.to), f5 = d1 / (d1 - d2);
+                hits3.push({ t: pc.t0 + f5 * pc.len, p: [r63(pc.from[0] + (pc.to[0] - pc.from[0]) * f5), r63(pc.from[1] + (pc.to[1] - pc.from[1]) * f5)] });
+              }
+              if (i + 1 < chain2.length && pointGap(line3, pc.to[0], pc.to[1]) <= 1e-4) hits3.push({ t: pc.t0 + pc.len, p: pc.to });
+              const mine = { t: "seg", a: pc.from, b: pc.to, r: 0 };
+              for (const e of [q6.a, q6.b]) if (pointGap(mine, e[0], e[1]) <= 1e-4 && !same(e, pc.from) && !same(e, pc.to)) hits3.push({ t: pc.t0 + Math.hypot(e[0] - pc.from[0], e[1] - pc.from[1]), p: e });
+              for (const h3 of hits3) {
+                if (h3.t < 1e-3 || h3.t > total2 - 1e-3) continue;
+                if (hangs) {
+                  holds.push(h3.t);
+                  seen = true;
+                  continue;
+                }
+                if (sd === side1 && h3.t < tail) {
+                  tail = h3.t;
+                  tailAt = h3.p;
+                }
+                if (sd === side0 && h3.t > head3) {
+                  head3 = h3.t;
+                  headAt = h3.p;
+                }
+              }
+            }
+          }
+          if (hangs && !seen) unknown = true;
+        }
+        if (unknown || !headAt && !tailAt) continue;
+        if (headAt && holds.some((h3) => h3 < head3 + 1e-4)) {
+          head3 = 0;
+          headAt = null;
+        }
+        if (tailAt && holds.some((h3) => h3 > tail - 1e-4)) {
+          tail = total2;
+          tailAt = null;
+        }
+        if (!headAt && !tailAt || head3 >= tail - 1e-3) continue;
+        const kept = [];
+        for (const pc of chain2) {
+          const a = Math.max(head3, pc.t0), b = Math.min(tail, pc.t0 + pc.len);
+          if (b - a < 1e-4) continue;
+          const at24 = (tt) => tt <= pc.t0 + 1e-9 ? pc.from : tt >= pc.t0 + pc.len - 1e-9 ? pc.to : tt === head3 && headAt ? headAt : tt === tail && tailAt ? tailAt : [r63(pc.from[0] + (pc.to[0] - pc.from[0]) * (tt - pc.t0) / pc.len), r63(pc.from[1] + (pc.to[1] - pc.from[1]) * (tt - pc.t0) / pc.len)];
+          kept.push({ ...pc.o, shape: { ...pc.o.shape, t: "seg", a: at24(a), b: at24(b) } });
+        }
+        const viaAt = /* @__PURE__ */ new Map();
+        for (let i = 0; i + 1 < chain2.length; i++) if (chain2[i].l !== chain2[i + 1].l) viaAt.set(key4(chain2[i].to), chain2[i].t0 + chain2[i].len);
+        const stays = (x, y) => {
+          const tv = viaAt.get(key4([x, y]));
+          return tv === void 0 || tv > head3 + 1e-4 && tv < tail - 1e-4;
+        };
+        this.place(c, -1);
+        c.shapes = [...kept, ...c.shapes.filter((o) => o.shape.t !== "seg" && (o.shape.t !== "circle" || stays(o.shape.x, o.shape.y)))];
+        c.viaCells = c.viaCells.filter((gi) => {
+          const p = this.mm({ ix: gi % this.G.W, iy: gi / this.G.W | 0 });
+          return stays(p[0], p[1]);
+        });
+        this.place(c, 1);
+        this.stat.joinedOwn = (this.stat.joinedOwn || 0) + 1;
+      }
+    }
   }
   /** Ground vias beside high-frequency tracks and their layer changes.  Each one sits in the ground pour on at least
    *  two layers (else it would join nothing), keeps every clearance in the exact check, and stays a hole's width from
