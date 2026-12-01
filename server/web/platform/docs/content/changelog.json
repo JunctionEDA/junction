@@ -3,6 +3,7 @@
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [
+      { "title": "Crash reports, and errors that no longer close the editor", "summary": "An error inside the desktop editor is now recorded and the editor keeps running so you can save, instead of quitting. Crashes and errors save a short report (the error, the last actions, the version; never your designs) that is sent to junctioneda.com on the next start so it can be fixed. Turn sending off in Preferences > Packages and Updates.", "doc": "reference/crash-reports" },
       { "title": "BGA fanout plans the layers", "summary": "Fanout BGA says which layer each ring of balls leaves on, skips layers blocked by planes or parts under the package, and moves a via to another corner when the usual one is taken.", "doc": "design/bga-fanout" },
       { "title": "Length tuning never tangles", "summary": "The autorouter no longer lays a meander over another track of its own net or on top of an older meander, and tuning a track that already has a pattern replaces it.", "doc": "design/autorouter" },
       { "title": "New check: track crossing its own net", "summary": "The design rules checker reports tracks of one net that cross each other away from their ends, which no clearance rule can see.", "doc": "design/autorouter" },

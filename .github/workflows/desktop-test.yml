@@ -1,0 +1,48 @@
+name: desktop-test
+
+# Build the desktop app for Linux, Windows and macOS from any branch and run the
+# launch tests on each (launch-tests.yml: start the project manager and both
+# editors, then the board editor's smoke test on the demo boards, which fails on
+# any crash report).  The same checks a release runs, without making one.  Run it
+# from the Actions tab before a desktop change reaches a release.
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Which platforms (any of linux windows macos)"
+        default: "linux windows macos"
+
+jobs:
+  linux:
+    if: ${{ contains(inputs.platforms, 'linux') }}
+    uses: ./.github/workflows/linux-build.yml
+  windows:
+    if: ${{ contains(inputs.platforms, 'windows') }}
+    uses: ./.github/workflows/windows-installer.yml
+  macos:
+    if: ${{ contains(inputs.platforms, 'macos') }}
+    uses: ./.github/workflows/macos-build.yml
+
+  test-linux:
+    needs: linux
+    permissions:
+      actions: read
+    uses: ./.github/workflows/launch-tests.yml
+    with:
+      platform: linux
+
+  test-windows:
+    needs: windows
+    permissions:
+      actions: read
+    uses: ./.github/workflows/launch-tests.yml
+    with:
+      platform: windows
+
+  test-macos:
+    needs: macos
+    permissions:
+      actions: read
+    uses: ./.github/workflows/launch-tests.yml
+    with:
+      platform: macos

@@ -16,7 +16,13 @@ interface Stats {
   ai: { requests30d: number; inputTokens30d: number; outputTokens30d: number; users30d: number; ownKeys: number; mcpUsers: number; mcpGrantsUsed30d: number; mcpChanges30d: number; mcpUndone30d: number; requests: Day[]; mcpClients: Pair[] };
   integrations: { githubProjects: number; githubUsers: number; githubAppUsers: number; registryPlugins: number; openPluginReports: number; wakatimeUsers: number };
   storage: { files: Files; databaseBytes: number; tables: { name: string; bytes: number; rows: number }[]; snapshots: number; snapshotDocs: number };
+  crashes?: Crashes;
 }
+
+// Desktop crash reports (server/src/crash_reports.rs, common/crash_log.cpp): one row per bug.
+interface CrashBug { bug: string; kind: string; fatal: boolean; message: string; program: string; reports: number; lastWeek: number; firstSeen: string; lastSeen: string;
+  latest: number; versions: string[]; systems: string[]; status: string; note: string; fixedIn: string }
+interface Crashes { bugs: CrashBug[]; reports: number; reportsLastWeek: number; distinctBugs: number }
 
 const app = document.getElementById("app") as HTMLElement;
 const tip = document.getElementById("tip") as HTMLElement;
@@ -273,12 +279,51 @@ function render(): void {
       box("Newest people", "",
         people(d.users.recent, [["Joined", (p) => (p.at ? ago(p.at) : "")]], "Nobody has signed up yet."))),
 
+    crashBox(d.crashes),
+
     box("Storage", `${bytes(d.storage.databaseBytes)} in the database`,
       ranked(d.storage.tables.map((t) => [`${t.name} · ${compact(t.rows)} rows`, t.bytes] as Pair), bytes, "No tables."),
       h("p", { class: "note" }, `${num(d.storage.snapshots)} snapshots across ${num(d.storage.snapshotDocs)} documents. Row counts are Postgres statistics and can lag.`),
       filesRow(d.storage.files)),
   );
   stamp.textContent = `Updated ${new Date(d.generatedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+// ---- desktop crash reports ----
+function crashBox(c: Crashes | undefined): HTMLElement {
+  if (!c) return box("Desktop crashes", "", h("p", { class: "empty" }, "Crash reports are not available on this server."));
+  const open = c.bugs.filter((b) => b.status === "open").length;
+  const rows = c.bugs.map((b) => crashRow(b));
+  return box("Desktop crashes", `${num(c.reportsLastWeek)} report${c.reportsLastWeek === 1 ? "" : "s"} this week · ${num(c.distinctBugs)} bug${c.distinctBugs === 1 ? "" : "s"} · ${num(open)} open`,
+    rows.length ? h("div", { class: "crashes" }, ...rows) : h("p", { class: "empty" }, "No crash reports yet."),
+    h("p", { class: "note" }, "Sent by the desktop app on its next start (Preferences > Packages and Updates can turn it off). The MCP crash_reports tool reads them too."));
+}
+function crashRow(b: CrashBug): HTMLElement {
+  const detail = h("pre", { class: "crash-text", hidden: "" });
+  const status = h("select", { "aria-label": "Status" }) as HTMLSelectElement;
+  for (const st of ["open", "fixed", "ignored"]) { const o = h("option", { value: st }, st) as HTMLOptionElement; o.selected = b.status === st; status.append(o); }
+  status.addEventListener("change", async () => {
+    const fixedIn = status.value === "fixed" ? (b.versions.slice().sort().pop() || "") : undefined;
+    await fetch(`/api/admin/crash-reports/bugs/${b.bug}`, { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: status.value, fixed_in: fixedIn }) });
+  });
+  const show = h("button", { class: "btn", type: "button" }, "Report") as HTMLButtonElement;
+  show.addEventListener("click", async () => {
+    if (!detail.hidden) { detail.hidden = true; return; }
+    if (!detail.textContent) {
+      const r = await fetch(`/api/admin/crash-reports/${b.latest}`, { credentials: "same-origin" });
+      detail.textContent = r.ok ? String(((await r.json()) as { report: string }).report) : `Could not load the report (${r.status}).`;
+    }
+    detail.hidden = false;
+  });
+  return h("div", { class: "crash" },
+    h("div", { class: "crash-head" },
+      h("span", { class: "label" }, `${b.fatal ? "crash" : "error"} · ${b.program || "?"}`),
+      h("b", { title: b.message }, b.message || b.kind),
+      h("span", { class: "sp" }),
+      h("span", { class: "n" }, `${num(b.reports)}×`), status, show),
+    h("div", { class: "note" }, `${b.versions.join(", ")} · ${b.systems.join(", ")} · last ${ago(b.lastSeen)}${b.note ? ` · ${b.note}` : ""}`),
+    detail);
 }
 
 // Stored files: identical files are kept once, compressed, and later snapshots as differences.  Files

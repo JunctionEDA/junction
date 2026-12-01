@@ -34,6 +34,7 @@ public:
 private:
     wxCheckBox*   m_cbNewerEngines;   ///< run checks and fills on a newer engine from junctioneda.com
     wxStaticText* m_engineInUse;
+    wxCheckBox*   m_cbSendCrashReports;   ///< send crash reports to junctioneda.com (common/crash_log.cpp)
 };
 
 #endif // PANEL_PACKAGES_AND_SETTINGS_H_

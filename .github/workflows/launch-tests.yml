@@ -22,13 +22,18 @@ jobs:
     permissions:
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: junction-linux
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: demos
+          fetch-depth: 1
       - name: Install only the packages the tarball lists
         run: |
           mkdir -p "$HOME/Apps"
@@ -59,6 +64,28 @@ jobs:
           done
           "$J" kicad-cli version | tee shots/kicad-cli-version.txt
           exit $fail
+      - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        run: |
+          # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
+          export HOME=$(mktemp -d)
+          export DISPLAY=:99
+          pgrep Xvfb >/dev/null || { Xvfb :99 -screen 0 1600x1000x24 & sleep 3; }
+          J=/home/runner/Apps/usr/bin/junction
+          mkdir -p shots/smoke work cache
+          export KICAD_CACHE_HOME=$PWD/cache   # where the crash reports land
+          fail=0
+          for b in ecc83/ecc83-pp.kicad_pcb video/video.kicad_pcb vme-wren/vme-wren.kicad_pcb royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb; do
+            d=$(dirname $b); n=$(basename $b .kicad_pcb)
+            rm -rf work/$d; cp -r src/demos/$d work/$d
+            log=$PWD/shots/smoke/$n.log; : > $log
+            JX_SMOKE_TEST=$log timeout 900 "$J" pcbnew "$PWD/work/$b" > shots/smoke/$n.out 2>&1 || echo "exit $? (124 = timed out)" >> $log
+            import -window root shots/smoke/$n.png || true
+            cat $log
+            if ! grep -q '^done' $log || grep -q '^FAIL' $log; then echo "::error::smoke test failed on $n"; fail=1; fi
+          done
+          find "$KICAD_CACHE_HOME" -path '*crash-reports*' -name '*.txt' -exec cp {} shots/smoke/ \; -exec echo "::error::crash report {}" \; -exec cat {} \; | tee shots/smoke/reports.txt
+          [ -s shots/smoke/reports.txt ] && fail=1
+          exit $fail
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -70,7 +97,7 @@ jobs:
     permissions:
       actions: read
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -78,6 +105,11 @@ jobs:
           path: dl
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: demos
+          fetch-depth: 1
       - name: Install silently and launch the project manager and both editors
         shell: pwsh
         run: |
@@ -108,6 +140,41 @@ jobs:
           }
           & "$bin\kicad-cli.exe" version | Tee-Object shots\kicad-cli-version.txt
           if ($fail) { exit 1 }
+      - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        shell: pwsh
+        run: |
+          # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
+          $bin = "C:\Program Files\Junction\bin"
+          New-Item -ItemType Directory -Force shots\smoke, work, cache | Out-Null
+          $env:KICAD_CACHE_HOME = "$PWD\cache"   # where the crash reports land
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($path) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+          }
+          $fail = $false
+          foreach ($b in @("ecc83/ecc83-pp.kicad_pcb", "video/video.kicad_pcb", "vme-wren/vme-wren.kicad_pcb", "royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb")) {
+            $d = Split-Path $b -Parent; $n = [System.IO.Path]::GetFileNameWithoutExtension($b)
+            if (Test-Path "work\$d") { Remove-Item -Recurse -Force "work\$d" }
+            Copy-Item -Recurse "src\demos\$d" "work\$d"
+            $log = "$PWD\shots\smoke\$n.log"; Set-Content $log ""
+            $env:JX_SMOKE_TEST = $log
+            $p = Start-Process "$bin\pcbnew.exe" -ArgumentList "`"$PWD\work\$b`"" -PassThru
+            if (-not $p.WaitForExit(900000)) { Add-Content $log "timed out"; Shot "shots\smoke\$n.png"; Stop-Process -Id $p.Id -Force }
+            else { Add-Content $log "exit $($p.ExitCode)" }
+            Remove-Item Env:JX_SMOKE_TEST
+            Get-Content $log
+            $text = Get-Content $log -Raw
+            if (($text -notmatch "(?m)^done") -or ($text -match "(?m)^FAIL")) { Write-Host "::error::smoke test failed on $n"; $fail = $true }
+          }
+          $reports = Get-ChildItem -Recurse -ErrorAction SilentlyContinue cache -Include crash-*.txt, error-*.txt
+          foreach ($r in $reports) { Write-Host "::error::crash report $($r.FullName)"; Get-Content $r.FullName; Copy-Item $r.FullName shots\smoke\ }
+          if ($reports) { $fail = $true }
+          if ($fail) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -119,13 +186,18 @@ jobs:
     permissions:
       actions: read
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: junction-macos
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: demos
+          fetch-depth: 1
       - name: Hide Homebrew, which the app must not need
         run: |
           # The DMG has to run on a Mac without Homebrew: move the prefix away.
@@ -144,6 +216,29 @@ jobs:
           if kill -0 $pid 2>/dev/null; then echo "Junction is running"; else echo "Junction EXITED"; cat shots/kicad.log; exit 1; fi
           kill $pid
           "$app/Contents/MacOS/kicad-cli" version | tee shots/kicad-cli-version.txt
+      - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        run: |
+          # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
+          app="$HOME/Applications/Junction.app"
+          pcbnew="$app/Contents/Applications/pcbnew.app/Contents/MacOS/pcbnew"
+          [ -x "$pcbnew" ] || pcbnew=$(find "$app" -type f -path '*MacOS/pcbnew' | head -1)
+          mkdir -p shots/smoke work cache
+          export KICAD_CACHE_HOME=$PWD/cache   # where the crash reports land
+          fail=0
+          for b in ecc83/ecc83-pp.kicad_pcb video/video.kicad_pcb vme-wren/vme-wren.kicad_pcb royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb; do
+            d=$(dirname $b); n=$(basename $b .kicad_pcb)
+            rm -rf work/$d; cp -r src/demos/$d work/$d
+            log=$PWD/shots/smoke/$n.log; : > $log
+            JX_SMOKE_TEST=$log "$pcbnew" "$PWD/work/$b" > shots/smoke/$n.out 2>&1 &
+            pid=$!
+            for i in $(seq 1 900); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then echo "timed out" >> $log; screencapture -x shots/smoke/$n.png || true; kill -9 $pid; fi
+            cat $log
+            if ! grep -q '^done' $log || grep -q '^FAIL' $log; then echo "::error::smoke test failed on $n"; fail=1; fi
+          done
+          find "$KICAD_CACHE_HOME" -path '*crash-reports*' -name '*.txt' -exec cp {} shots/smoke/ \; -exec echo "::error::crash report {}" \; -exec cat {} \; | tee shots/smoke/reports.txt
+          [ -s shots/smoke/reports.txt ] && fail=1
+          exit $fail
       - name: Put Homebrew back
         if: always()
         run: sudo mv /opt/homebrew-hidden /opt/homebrew || true

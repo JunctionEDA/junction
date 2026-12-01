@@ -1945,6 +1945,39 @@ async function ideasTool(req: Request): Promise<Reply> {
   throw new ToolError("action is list, get, submit, vote, comment or set_status.");
 }
 
+/** crash_reports: the desktop app's crash reports, for administrators (src/crash_reports.rs, common/crash_log.cpp). */
+async function crashReportsTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list");
+  const needBug = (): string => { const b = String(a.bug || ""); if (!/^[0-9a-f]{16}$/.test(b)) throw new ToolError("bug is the bug's fingerprint (list gives them)."); return b; };
+  if (action === "list") {
+    const q = new URLSearchParams({ limit: String(Math.min(500, Math.max(1, Number(a.limit) || 30))) });
+    if (a.status && a.status !== "all") q.set("status", String(a.status));
+    if (typeof a.version === "string" && a.version.trim()) q.set("version", a.version.trim());
+    if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
+    const j = await api(`/api/admin/crash-reports?${q}`);
+    return { result: { reports: j.reports, reports_last_week: j.reportsLastWeek, bugs: (j.bugs || []).map((b: any) => ({ bug: b.bug, status: b.status, fatal: b.fatal, kind: b.kind, message: b.message,
+      program: b.program || undefined, reports: b.reports, last_week: b.lastWeek, first_seen: b.firstSeen, last_seen: b.lastSeen, versions: b.versions, systems: b.systems,
+      fixed_in: b.fixedIn || undefined, note: b.note || undefined })), note: (j.bugs || []).length ? undefined : "No crash reports match." } };
+  }
+  if (action === "get") {
+    if (a.id !== undefined && a.id !== null && a.id !== "") {
+      const j = await api(`/api/admin/crash-reports/${Number(a.id)}`);
+      return { result: j };
+    }
+    const j = await api(`/api/admin/crash-reports/bugs/${needBug()}`);
+    return { result: { bug: j.bug, status: j.status, note: j.note || undefined, fixed_in: j.fixedIn || undefined, latest: j.latest,
+      reports: j.reports.map((r: any) => ({ id: r.id, version: r.version, os: r.os, program: r.program, received: r.received })) } };
+  }
+  if (action === "set_status") {
+    const bug = needBug();
+    if (!["open", "fixed", "ignored"].includes(String(a.status))) throw new ToolError("status is open, fixed or ignored.");
+    const j = await post(`/api/admin/crash-reports/bugs/${bug}`, { status: a.status, note: typeof a.note === "string" ? a.note : undefined,
+      fixed_in: typeof a.fixed_in === "string" ? a.fixed_in : undefined }, "PATCH");
+    return { result: { bug, status: j.status, fixed_in: j.fixedIn || undefined, note: j.note || undefined } };
+  }
+  throw new ToolError("action is list, get or set_status.");
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2531,6 +2564,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   import_gerbers: importGerbersTool,
   git_sync: gitSyncTool,
   ideas: ideasTool,
+  crash_reports: crashReportsTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),
