@@ -26,7 +26,7 @@ export type SchThemeId = string;
 /** KIGFX::GRID_SNAPPING (grid.snap) and SNAP_INFERENCE_SETTINGS objectGeometry / constructionExtensions (both on by default). */
 export interface SnapPrefs { grid: "always" | "withGrid" | "never"; objectGeometry: boolean; constructionExtensions: boolean; /** editing.snap_tangent_normal */ tangentNormal: boolean; /** editing.snap_alignment_distribution */ alignmentDistribution: boolean;
   /** Junction's Figma-style smart guides while moving (tools/smart-guides.ts) */ smartGuides?: SmartGuidePrefs }
-export interface SmartGuidePrefs { enabled: boolean; points: boolean; edges: boolean; centers: boolean; courtyard: boolean; spacing: boolean; distances: boolean; geometry?: boolean; showCandidates?: boolean; thresholdPx: number }
+export interface SmartGuidePrefs { enabled: boolean; points: boolean; edges: boolean; centers: boolean; courtyard: boolean; spacing: boolean; distances: boolean; geometry?: boolean; midpoints?: boolean; showCandidates?: boolean; thresholdPx: number }
 export interface GridPrefs { sizes: number[]; /** GRID::y of each grid (mm), beside sizes (GRID::x) */ ys: number[]; names?: string[]; last?: number; fast1: number; fast2: number; overrides: GridOverrides; axes?: boolean }
 import { clampGal, galDefaults, type GalPrefs } from "./gal-options";
 import { isDarkBackground, storableBoardColors, type UserSchTheme } from "./color-themes";
@@ -131,7 +131,7 @@ export interface Prefs {
   gal: Record<EditorId, GalPrefs>;
 }
 const MIL = 0.0254;
-function snapDefaults(): SnapPrefs { return { grid: "always", objectGeometry: true, constructionExtensions: true, tangentNormal: false, alignmentDistribution: false, smartGuides: { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 } }; }
+function snapDefaults(): SnapPrefs { return { grid: "always", objectGeometry: true, constructionExtensions: true, tangentNormal: false, alignmentDistribution: false, smartGuides: { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 } }; }
 const IS_WIN = typeof navigator !== "undefined" && /Win/.test(navigator.platform || navigator.userAgent || "");
 function schGrids(): GridPrefs { return { sizes: [100 * MIL, 50 * MIL, 25 * MIL, 10 * MIL], ys: [100 * MIL, 50 * MIL, 25 * MIL, 10 * MIL], names: ["", "", "", ""], last: 1, fast1: 1, fast2: 2, overrides: { ...SCH_GRID_OVERRIDES }, axes: false }; }
 function pcbGrids(): GridPrefs { return { sizes: PCB_GRID_SIZES.slice(), ys: PCB_GRID_SIZES.slice(), names: Array(PCB_GRID_SIZES.length).fill(""), last: PCB_DEFAULT_GRID_IDX, fast1: PCB_DEFAULT_GRID_IDX, fast2: PCB_DEFAULT_GRID_IDX + 1, overrides: { ...PCB_GRID_OVERRIDES }, axes: false }; }

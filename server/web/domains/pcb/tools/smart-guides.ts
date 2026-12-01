@@ -30,12 +30,14 @@ export interface SmartGuideSettings {
   distances: boolean;
   /** geometry: the corners and ends of lines, rectangles, polygons and arcs line up with each other */
   geometry: boolean;
+  /** midpoints: centre the selection between two pins, pads, vias or parts in a row (Figma's centred-between) */
+  midpoints: boolean;
   /** debug: mark every snap candidate in view while moving */
   showCandidates: boolean;
   /** snap distance in screen pixels (Figma: 8 at any zoom) */
   thresholdPx: number;
 }
-export const SMART_GUIDE_DEFAULTS: SmartGuideSettings = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
+export const SMART_GUIDE_DEFAULTS: SmartGuideSettings = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 };
 export function smartGuideSettings(v?: Partial<SmartGuideSettings> | null): SmartGuideSettings {
   const s = Object.assign({}, SMART_GUIDE_DEFAULTS, v || {});
   s.thresholdPx = Math.max(1, Math.min(30, +s.thresholdPx || SMART_GUIDE_DEFAULTS.thresholdPx));
@@ -58,7 +60,7 @@ export interface SmartGuideResult {
   /** which axes a guide holds (the rest took the fallback) */
   snapped: [boolean, boolean];
   /** what held each snapped axis */
-  how: [GuideKind | "spacing" | null, GuideKind | "spacing" | null];
+  how: [GuideKind | "spacing" | "midpoint" | null, GuideKind | "spacing" | "midpoint" | null];
   lines: GuideLine[];
   gaps: GuideGap[];
   /** debug (showCandidates): every snap candidate in view */
@@ -112,10 +114,16 @@ export class SmartGuides {
   readonly targets: GuideTarget[];
   private s: SmartGuideSettings;
   private idx: [Feature[], Feature[]];
+  /** the points a selection can be centred between: pins / pads / vias and the centres of the parts */
+  private anchors: Pt[];
+  /** the pair each axis was centred between in the last solve */
+  private mids: [[Pt, Pt] | null, [Pt, Pt] | null] = [null, null];
   constructor(targets: GuideTarget[], settings?: Partial<SmartGuideSettings> | null) {
     this.targets = targets; this.s = smartGuideSettings(settings);
     const ax = (axis: 0 | 1) => { const f: Feature[] = []; targets.forEach((t, i) => f.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices))); return f.sort((a, b) => a.v - b.v); };
     this.idx = [ax(0), ax(1)];
+    this.anchors = [];
+    for (const t of targets) { if (t.outline) continue; if (this.s.points) this.anchors.push(...(t.points || [])); if (this.s.centers || !(t.points && t.points.length)) this.anchors.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]); }
   }
 
   /** The nearest feature match on one axis (a pin / pad match counts half its distance): the offset to add to `base`, best rank on a tie. */
@@ -168,6 +176,25 @@ export class SmartGuides {
     return best === null ? null : { off: best };
   }
 
+  /**
+   * Centred between two: the moving centre (or handle) half way between two anchors that stand in a row across the
+   * axis (the same coordinate on the other axis, as two vias side by side), on either side of it.  Only anchors within
+   * 60 snap distances (about 480 px on screen) take part, the nearest 40.
+   */
+  private bestMidpoint(axis: 0 | 1, c: Pt, base: number, threshold: number, accept?: SolveOptions["accept"]): { off: number; pair: [Pt, Pt] } | null {
+    if (!this.anchors.length || threshold <= 0) return null;
+    const o = axis === 0 ? 1 : 0, R = 60 * threshold, near = this.anchors.map((p) => ({ p, d: Math.hypot(p[0] - c[0], p[1] - c[1]) })).filter((x) => x.d <= R).sort((a, b) => a.d - b.d).slice(0, 40).map((x) => x.p);
+    const rowTol = Math.max(threshold * 0.5, 1e-3);
+    let best: { off: number; pair: [Pt, Pt] } | null = null;
+    for (let i = 0; i < near.length; i++) for (let j = 0; j < near.length; j++) {
+      const p = near[i], q = near[j]; if (p[axis] >= q[axis] - 2 * threshold || Math.abs(p[o] - q[o]) > rowTol) continue;
+      const mid = (p[axis] + q[axis]) / 2, off = mid - c[axis];
+      if (Math.abs(off) > threshold || (best && Math.abs(off) >= Math.abs(best.off) - EPS)) continue;
+      if (accept && !accept(axis, base + off)) continue;
+      best = { off, pair: [p, q] };
+    }
+    return best;
+  }
   solve(m: GuideMoving, o: SolveOptions): SmartGuideResult {
     const s = this.s, raw: [number, number] = [+o.raw[0], +o.raw[1]];
     const res: SmartGuideResult = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
@@ -179,9 +206,13 @@ export class SmartGuides {
       const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw);
       const al = this.bestAlign(axis, mov, raw[axis], th, o.accept);
       const sp = s.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw[axis], th, o.accept) : null;
-      // alignment wins a tie, spacing only when it is strictly nearer
-      if (al && (!sp || Math.abs(al.off) * weight(al.kind) <= Math.abs(sp.off) + EPS)) { res.delta[axis] = raw[axis] + al.off; res.snapped[axis] = true; res.how[axis] = al.kind; }
-      else if (sp) { res.delta[axis] = raw[axis] + sp.off; res.snapped[axis] = true; res.how[axis] = "spacing"; }
+      const cen: Pt = m.handle ? [m.handle[0] + raw[0], m.handle[1] + raw[1]] : [(mbRaw[0] + mbRaw[2]) / 2, (mbRaw[1] + mbRaw[3]) / 2];
+      const md = s.midpoints ? this.bestMidpoint(axis, cen, raw[axis], th, o.accept) : null; this.mids[axis] = null;
+      // alignment wins a tie, then equal spacing (between neighbours in the part's own row), then the midpoint of two
+      const dA = al ? Math.abs(al.off) * weight(al.kind) : Infinity, dM = md ? Math.abs(md.off) : Infinity, dS = sp ? Math.abs(sp.off) : Infinity;
+      if (al && dA <= dM + EPS && dA <= dS + EPS) { res.delta[axis] = raw[axis] + al.off; res.snapped[axis] = true; res.how[axis] = al.kind; }
+      else if (sp && dS <= dM + EPS) { res.delta[axis] = raw[axis] + sp.off; res.snapped[axis] = true; res.how[axis] = "spacing"; }
+      else if (md) { res.delta[axis] = raw[axis] + md.off; res.snapped[axis] = true; res.how[axis] = "midpoint"; this.mids[axis] = md.pair; }
     }
     this.describe(m, res);
     if (s.showCandidates) res.candidates = this.candidates();
@@ -208,6 +239,13 @@ export class SmartGuides {
     for (const axis of [0, 1] as const) {
       if (!res.snapped[axis]) continue;
       if (res.how[axis] === "spacing") { this.spacingGaps(axis, mb, res.gaps); continue; }
+      if (res.how[axis] === "midpoint") {   // a guide from the pair's middle to the selection, the two equal halves measured along the pair
+        const pr = this.mids[axis]; if (!pr) continue; const [p, q] = pr, o = axis === 0 ? 1 : 0, mid = (p[axis] + q[axis]) / 2, row = (p[o] + q[o]) / 2;
+        const cy = m.handle ? m.handle[o] + d[o] : (mb[o] + mb[o + 2]) / 2, pt = (along: number, across: number): Pt => (axis === 0 ? [along, across] : [across, along]);
+        res.lines.push({ axis: axis === 0 ? "x" : "y", at: mid, from: Math.min(row, cy), to: Math.max(row, cy), kind: "center", marks: [pt(mid, row), p, q] });
+        if (s.distances) res.gaps.push({ a: pt(p[axis], row), b: pt(mid, row), value: mid - p[axis], kind: "spacing" }, { a: pt(mid, row), b: pt(q[axis], row), value: q[axis] - mid, kind: "spacing" });
+        continue;
+      }
       const mov = this.movingFeatures(axis, m, mb, cy, pts, vx, d), idx = this.idx[axis], byAt = new Map<string, GuideLine>(), aligned = new Set<number>();
       for (const f of mov) {
         for (let i = lowerBound(idx, f.v - 1e-4); i < idx.length && idx[i].v <= f.v + 1e-4; i++) {

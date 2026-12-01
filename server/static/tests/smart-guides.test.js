@@ -220,5 +220,17 @@ test("board: an edit-point drag lines up with the box edges around it", () => {
   const p = P.smartMove.smartPointFrame(ctx, "none", [12.2, 30], [12, 30], {});
   close(p[0], 12.155, "the handle onto A's right edge (courtyard and its line)"); P.state.smartPoint = null;
 });
+test("midpoints: a part centres between two vias in a row, and the halves are measured", () => {
+  const g = new G.SmartGuides([{ id: "v1", box: [9.7, 19.7, 10.3, 20.3], points: [[10, 20]] }, { id: "v2", box: [15.7, 19.7, 16.3, 20.3], points: [[16, 20]] }], { edges: false, spacing: false });
+  const r = g.solve({ box: [0, 0, 2, 1] }, { raw: [11.8, 14], fallback: [11.8, 14], threshold: 0.4 });   // centre 12.8 -> 13
+  assert.equal(r.how[0], "midpoint"); close(r.delta[0], 12);
+  assert.equal(r.gaps.length, 2); close(r.gaps[0].value, 3); close(r.gaps[1].value, 3);
+  const off = new G.SmartGuides([{ id: "v1", box: [9.7, 19.7, 10.3, 20.3], points: [[10, 20]] }, { id: "v2", box: [15.7, 19.7, 16.3, 20.3], points: [[16, 20]] }], { edges: false, spacing: false, midpoints: false });
+  assert.notEqual(off.solve({ box: [0, 0, 2, 1] }, { raw: [11.8, 14], fallback: [11.8, 14], threshold: 0.4 }).how[0], "midpoint");
+});
+test("midpoints: two points that are not in a row give no midpoint", () => {
+  const g = new G.SmartGuides([{ id: "v1", box: [9.7, 19.7, 10.3, 20.3], points: [[10, 20]] }, { id: "v2", box: [15.7, 24.7, 16.3, 25.3], points: [[16, 25]] }], { edges: false, spacing: false, centers: false });
+  assert.ok(!g.solve({ box: [0, 0, 2, 1] }, { raw: [11.8, 14], fallback: [11.8, 14], threshold: 0.4 }).snapped[0]);
+});
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

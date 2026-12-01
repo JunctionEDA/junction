@@ -50016,7 +50016,7 @@ var require_pcb_tools = __commonJS({
         mergeBox: () => mergeBox3,
         smartGuideSettings: () => smartGuideSettings2
       });
-      var SMART_GUIDE_DEFAULTS2 = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
+      var SMART_GUIDE_DEFAULTS2 = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 };
       function smartGuideSettings2(v) {
         const s2 = Object.assign({}, SMART_GUIDE_DEFAULTS2, v || {});
         s2.thresholdPx = Math.max(1, Math.min(30, +s2.thresholdPx || SMART_GUIDE_DEFAULTS2.thresholdPx));
@@ -50055,6 +50055,7 @@ var require_pcb_tools = __commonJS({
       var overlap2 = (a0, a1, b0, b1) => a0 < b1 - EPS3 && b0 < a1 - EPS3;
       var SmartGuides2 = class {
         constructor(targets, settings3) {
+          this.mids = [null, null];
           this.targets = targets;
           this.s = smartGuideSettings2(settings3);
           const ax = (axis) => {
@@ -50063,6 +50064,12 @@ var require_pcb_tools = __commonJS({
             return f52.sort((a, b) => a.v - b.v);
           };
           this.idx = [ax(0), ax(1)];
+          this.anchors = [];
+          for (const t of targets) {
+            if (t.outline) continue;
+            if (this.s.points) this.anchors.push(...t.points || []);
+            if (this.s.centers || !(t.points && t.points.length)) this.anchors.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
+          }
         }
         /** The nearest feature match on one axis (a pin / pad match counts half its distance): the offset to add to `base`, best rank on a tie. */
         bestAlign(axis, mov, base22, threshold, accept2) {
@@ -50117,6 +50124,26 @@ var require_pcb_tools = __commonJS({
           }
           return best === null ? null : { off: best };
         }
+        /**
+         * Centred between two: the moving centre (or handle) half way between two anchors that stand in a row across the
+         * axis (the same coordinate on the other axis, as two vias side by side), on either side of it.  Only anchors within
+         * 60 snap distances (about 480 px on screen) take part, the nearest 40.
+         */
+        bestMidpoint(axis, c, base22, threshold, accept2) {
+          if (!this.anchors.length || threshold <= 0) return null;
+          const o = axis === 0 ? 1 : 0, R32 = 60 * threshold, near6 = this.anchors.map((p) => ({ p, d: Math.hypot(p[0] - c[0], p[1] - c[1]) })).filter((x) => x.d <= R32).sort((a, b) => a.d - b.d).slice(0, 40).map((x) => x.p);
+          const rowTol = Math.max(threshold * 0.5, 1e-3);
+          let best = null;
+          for (let i = 0; i < near6.length; i++) for (let j = 0; j < near6.length; j++) {
+            const p = near6[i], q42 = near6[j];
+            if (p[axis] >= q42[axis] - 2 * threshold || Math.abs(p[o] - q42[o]) > rowTol) continue;
+            const mid2 = (p[axis] + q42[axis]) / 2, off2 = mid2 - c[axis];
+            if (Math.abs(off2) > threshold || best && Math.abs(off2) >= Math.abs(best.off) - EPS3) continue;
+            if (accept2 && !accept2(axis, base22 + off2)) continue;
+            best = { off: off2, pair: [p, q42] };
+          }
+          return best;
+        }
         solve(m, o) {
           const s2 = this.s, raw2 = [+o.raw[0], +o.raw[1]];
           const res = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
@@ -50128,14 +50155,23 @@ var require_pcb_tools = __commonJS({
             const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw2);
             const al = this.bestAlign(axis, mov, raw2[axis], th, o.accept);
             const sp = s2.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw2[axis], th, o.accept) : null;
-            if (al && (!sp || Math.abs(al.off) * weight3(al.kind) <= Math.abs(sp.off) + EPS3)) {
+            const cen = m.handle ? [m.handle[0] + raw2[0], m.handle[1] + raw2[1]] : [(mbRaw[0] + mbRaw[2]) / 2, (mbRaw[1] + mbRaw[3]) / 2];
+            const md = s2.midpoints ? this.bestMidpoint(axis, cen, raw2[axis], th, o.accept) : null;
+            this.mids[axis] = null;
+            const dA = al ? Math.abs(al.off) * weight3(al.kind) : Infinity, dM = md ? Math.abs(md.off) : Infinity, dS = sp ? Math.abs(sp.off) : Infinity;
+            if (al && dA <= dM + EPS3 && dA <= dS + EPS3) {
               res.delta[axis] = raw2[axis] + al.off;
               res.snapped[axis] = true;
               res.how[axis] = al.kind;
-            } else if (sp) {
+            } else if (sp && dS <= dM + EPS3) {
               res.delta[axis] = raw2[axis] + sp.off;
               res.snapped[axis] = true;
               res.how[axis] = "spacing";
+            } else if (md) {
+              res.delta[axis] = raw2[axis] + md.off;
+              res.snapped[axis] = true;
+              res.how[axis] = "midpoint";
+              this.mids[axis] = md.pair;
             }
           }
           this.describe(m, res);
@@ -50168,6 +50204,15 @@ var require_pcb_tools = __commonJS({
             if (!res.snapped[axis]) continue;
             if (res.how[axis] === "spacing") {
               this.spacingGaps(axis, mb, res.gaps);
+              continue;
+            }
+            if (res.how[axis] === "midpoint") {
+              const pr = this.mids[axis];
+              if (!pr) continue;
+              const [p, q42] = pr, o = axis === 0 ? 1 : 0, mid2 = (p[axis] + q42[axis]) / 2, row3 = (p[o] + q42[o]) / 2;
+              const cy2 = m.handle ? m.handle[o] + d[o] : (mb[o] + mb[o + 2]) / 2, pt52 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
+              res.lines.push({ axis: axis === 0 ? "x" : "y", at: mid2, from: Math.min(row3, cy2), to: Math.max(row3, cy2), kind: "center", marks: [pt52(mid2, row3), p, q42] });
+              if (s2.distances) res.gaps.push({ a: pt52(p[axis], row3), b: pt52(mid2, row3), value: mid2 - p[axis], kind: "spacing" }, { a: pt52(mid2, row3), b: pt52(q42[axis], row3), value: q42[axis] - mid2, kind: "spacing" });
               continue;
             }
             const mov = this.movingFeatures(axis, m, mb, cy, pts2, vx, d), idx = this.idx[axis], byAt = /* @__PURE__ */ new Map(), aligned = /* @__PURE__ */ new Set();
@@ -162250,7 +162295,7 @@ var SMART_GUIDE_DEFAULTS, EPS2, rank, cls, matches2, weight2, shift2, overlap, S
 var init_smart_guides = __esm({
   "web/domains/pcb/tools/smart-guides.ts"() {
     "use strict";
-    SMART_GUIDE_DEFAULTS = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
+    SMART_GUIDE_DEFAULTS = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 };
     EPS2 = 1e-6;
     rank = { point: 0, vertex: 0, handle: 1, edge: 1, courtyard: 1, center: 2 };
     cls = (k) => k === "point" ? "p" : k === "vertex" ? "v" : "b";
@@ -162260,6 +162305,8 @@ var init_smart_guides = __esm({
     overlap = (a0, a1, b0, b1) => a0 < b1 - EPS2 && b0 < a1 - EPS2;
     SmartGuides = class {
       constructor(targets, settings3) {
+        /** the pair each axis was centred between in the last solve */
+        this.mids = [null, null];
         this.targets = targets;
         this.s = smartGuideSettings(settings3);
         const ax = (axis) => {
@@ -162268,6 +162315,12 @@ var init_smart_guides = __esm({
           return f5.sort((a, b) => a.v - b.v);
         };
         this.idx = [ax(0), ax(1)];
+        this.anchors = [];
+        for (const t of targets) {
+          if (t.outline) continue;
+          if (this.s.points) this.anchors.push(...t.points || []);
+          if (this.s.centers || !(t.points && t.points.length)) this.anchors.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
+        }
       }
       /** The nearest feature match on one axis (a pin / pad match counts half its distance): the offset to add to `base`, best rank on a tie. */
       bestAlign(axis, mov, base4, threshold, accept2) {
@@ -162322,6 +162375,26 @@ var init_smart_guides = __esm({
         }
         return best === null ? null : { off: best };
       }
+      /**
+       * Centred between two: the moving centre (or handle) half way between two anchors that stand in a row across the
+       * axis (the same coordinate on the other axis, as two vias side by side), on either side of it.  Only anchors within
+       * 60 snap distances (about 480 px on screen) take part, the nearest 40.
+       */
+      bestMidpoint(axis, c, base4, threshold, accept2) {
+        if (!this.anchors.length || threshold <= 0) return null;
+        const o = axis === 0 ? 1 : 0, R3 = 60 * threshold, near2 = this.anchors.map((p) => ({ p, d: Math.hypot(p[0] - c[0], p[1] - c[1]) })).filter((x) => x.d <= R3).sort((a, b) => a.d - b.d).slice(0, 40).map((x) => x.p);
+        const rowTol = Math.max(threshold * 0.5, 1e-3);
+        let best = null;
+        for (let i = 0; i < near2.length; i++) for (let j = 0; j < near2.length; j++) {
+          const p = near2[i], q6 = near2[j];
+          if (p[axis] >= q6[axis] - 2 * threshold || Math.abs(p[o] - q6[o]) > rowTol) continue;
+          const mid2 = (p[axis] + q6[axis]) / 2, off = mid2 - c[axis];
+          if (Math.abs(off) > threshold || best && Math.abs(off) >= Math.abs(best.off) - EPS2) continue;
+          if (accept2 && !accept2(axis, base4 + off)) continue;
+          best = { off, pair: [p, q6] };
+        }
+        return best;
+      }
       solve(m, o) {
         const s2 = this.s, raw2 = [+o.raw[0], +o.raw[1]];
         const res = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
@@ -162333,14 +162406,23 @@ var init_smart_guides = __esm({
           const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw2);
           const al = this.bestAlign(axis, mov, raw2[axis], th, o.accept);
           const sp = s2.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw2[axis], th, o.accept) : null;
-          if (al && (!sp || Math.abs(al.off) * weight2(al.kind) <= Math.abs(sp.off) + EPS2)) {
+          const cen = m.handle ? [m.handle[0] + raw2[0], m.handle[1] + raw2[1]] : [(mbRaw[0] + mbRaw[2]) / 2, (mbRaw[1] + mbRaw[3]) / 2];
+          const md = s2.midpoints ? this.bestMidpoint(axis, cen, raw2[axis], th, o.accept) : null;
+          this.mids[axis] = null;
+          const dA = al ? Math.abs(al.off) * weight2(al.kind) : Infinity, dM = md ? Math.abs(md.off) : Infinity, dS = sp ? Math.abs(sp.off) : Infinity;
+          if (al && dA <= dM + EPS2 && dA <= dS + EPS2) {
             res.delta[axis] = raw2[axis] + al.off;
             res.snapped[axis] = true;
             res.how[axis] = al.kind;
-          } else if (sp) {
+          } else if (sp && dS <= dM + EPS2) {
             res.delta[axis] = raw2[axis] + sp.off;
             res.snapped[axis] = true;
             res.how[axis] = "spacing";
+          } else if (md) {
+            res.delta[axis] = raw2[axis] + md.off;
+            res.snapped[axis] = true;
+            res.how[axis] = "midpoint";
+            this.mids[axis] = md.pair;
           }
         }
         this.describe(m, res);
@@ -162373,6 +162455,15 @@ var init_smart_guides = __esm({
           if (!res.snapped[axis]) continue;
           if (res.how[axis] === "spacing") {
             this.spacingGaps(axis, mb, res.gaps);
+            continue;
+          }
+          if (res.how[axis] === "midpoint") {
+            const pr = this.mids[axis];
+            if (!pr) continue;
+            const [p, q6] = pr, o = axis === 0 ? 1 : 0, mid2 = (p[axis] + q6[axis]) / 2, row3 = (p[o] + q6[o]) / 2;
+            const cy2 = m.handle ? m.handle[o] + d[o] : (mb[o] + mb[o + 2]) / 2, pt5 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
+            res.lines.push({ axis: axis === 0 ? "x" : "y", at: mid2, from: Math.min(row3, cy2), to: Math.max(row3, cy2), kind: "center", marks: [pt5(mid2, row3), p, q6] });
+            if (s2.distances) res.gaps.push({ a: pt5(p[axis], row3), b: pt5(mid2, row3), value: mid2 - p[axis], kind: "spacing" }, { a: pt5(mid2, row3), b: pt5(q6[axis], row3), value: q6[axis] - mid2, kind: "spacing" });
             continue;
           }
           const mov = this.movingFeatures(axis, m, mb, cy, pts2, vx, d), idx = this.idx[axis], byAt = /* @__PURE__ */ new Map(), aligned = /* @__PURE__ */ new Set();
@@ -166546,7 +166637,7 @@ textarea.pd-text { width: 100%; min-height: 260px; font-family: var(--mono); fon
 
 // web/domains/pcb/dialogs/prefs.ts
 function snapDefaults() {
-  return { grid: "always", objectGeometry: true, constructionExtensions: true, tangentNormal: false, alignmentDistribution: false, smartGuides: { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 } };
+  return { grid: "always", objectGeometry: true, constructionExtensions: true, tangentNormal: false, alignmentDistribution: false, smartGuides: { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 } };
 }
 function schGrids() {
   return { sizes: [100 * MIL4, 50 * MIL4, 25 * MIL4, 10 * MIL4], ys: [100 * MIL4, 50 * MIL4, 25 * MIL4, 10 * MIL4], names: ["", "", "", ""], last: 1, fast1: 1, fast2: 2, overrides: { ...SCH_GRID_OVERRIDES }, axes: false };
@@ -190083,7 +190174,7 @@ function buildSnappingPage(pg, ed, p) {
       sn.alignmentDistribution = on2;
     }, { id: `${pre}-alignment`, title: "Snap to alignment with, and equal spacing between, nearby objects" }))
   );
-  const sg = sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 }, sn.smartGuides || {});
+  const sg = sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 }, sn.smartGuides || {});
   const sgs = snapSection(pg, "Smart Guides"), board3 = ed === "pcb" || ed === "fp";
   const opt = (label, key4, title) => h("div", { style: "margin:0 0 6px 20px" }, checkbox(label, sg[key4] !== false, (on2) => {
     sg[key4] = on2;
@@ -190103,6 +190194,7 @@ function buildSnappingPage(pg, ed, p) {
     opt("Centres", "centers", "Line up the centres of items"),
     ...board3 ? [opt("Courtyards", "courtyard", "Line up courtyard edges")] : [],
     opt("Geometry", "geometry", "Line up the corners and ends of lines, rectangles, polygons and arcs"),
+    opt("Midpoints", "midpoints", board3 ? "Centre a part between two vias, pads or parts in a row" : "Centre a part between two pins or parts in a row"),
     opt("Equal spacing", "spacing", "Snap to the gap already used between neighbours"),
     opt("Distances", "distances", "Show the distance to aligned neighbours"),
     opt("Show all snap candidates (debug)", "showCandidates", "While moving, mark every edge, centre, pin and corner the guides can snap to"),
@@ -224131,7 +224223,7 @@ function build3(input) {
           const [ox, oy] = k.atOf(it.node);
           const x = e.x === void 0 ? ox : num22(e.x, "x"), y = e.y === void 0 ? oy : num22(e.y, "y");
           const tol = e.tolerance === void 0 ? 0.5 : num22(e.tolerance, "tolerance");
-          const settings3 = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, distances: true });
+          const settings3 = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, midpoints: e.midpoints !== false, distances: true });
           const others = doc2.type === "sch" ? SCH8()._.smartDrag.schGuideTargets(doc2, /* @__PURE__ */ new Set([it.id]), null) : PCB6().smartMove.boardGuideTargets(doc2, /* @__PURE__ */ new Set([it.id]), null);
           const conn = doc2.type === "sch" ? (mine.points || [])[0] : null;
           const accept2 = conn ? (axis, off) => SCH8()._.smartDrag.onConnectionGrid(conn[axis], off, 1.27) : void 0;
@@ -228486,7 +228578,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     mergeBox: () => mergeBox3,
     smartGuideSettings: () => smartGuideSettings2
   });
-  var SMART_GUIDE_DEFAULTS2 = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, showCandidates: false, thresholdPx: 8 };
+  var SMART_GUIDE_DEFAULTS2 = { enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 };
   function smartGuideSettings2(v) {
     const s2 = Object.assign({}, SMART_GUIDE_DEFAULTS2, v || {});
     s2.thresholdPx = Math.max(1, Math.min(30, +s2.thresholdPx || SMART_GUIDE_DEFAULTS2.thresholdPx));
@@ -228525,6 +228617,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var overlap2 = (a0, a1, b0, b1) => a0 < b1 - EPS3 && b0 < a1 - EPS3;
   var SmartGuides2 = class {
     constructor(targets, settings3) {
+      this.mids = [null, null];
       this.targets = targets;
       this.s = smartGuideSettings2(settings3);
       const ax = (axis) => {
@@ -228533,6 +228626,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
         return f5.sort((a, b) => a.v - b.v);
       };
       this.idx = [ax(0), ax(1)];
+      this.anchors = [];
+      for (const t of targets) {
+        if (t.outline) continue;
+        if (this.s.points) this.anchors.push(...t.points || []);
+        if (this.s.centers || !(t.points && t.points.length)) this.anchors.push([(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
+      }
     }
     /** The nearest feature match on one axis (a pin / pad match counts half its distance): the offset to add to `base`, best rank on a tie. */
     bestAlign(axis, mov, base4, threshold, accept2) {
@@ -228587,6 +228686,26 @@ installStrokeFontExt(NEWSTROKE_EXT);
       }
       return best === null ? null : { off: best };
     }
+    /**
+     * Centred between two: the moving centre (or handle) half way between two anchors that stand in a row across the
+     * axis (the same coordinate on the other axis, as two vias side by side), on either side of it.  Only anchors within
+     * 60 snap distances (about 480 px on screen) take part, the nearest 40.
+     */
+    bestMidpoint(axis, c, base4, threshold, accept2) {
+      if (!this.anchors.length || threshold <= 0) return null;
+      const o = axis === 0 ? 1 : 0, R22 = 60 * threshold, near2 = this.anchors.map((p) => ({ p, d: Math.hypot(p[0] - c[0], p[1] - c[1]) })).filter((x) => x.d <= R22).sort((a, b) => a.d - b.d).slice(0, 40).map((x) => x.p);
+      const rowTol = Math.max(threshold * 0.5, 1e-3);
+      let best = null;
+      for (let i = 0; i < near2.length; i++) for (let j = 0; j < near2.length; j++) {
+        const p = near2[i], q6 = near2[j];
+        if (p[axis] >= q6[axis] - 2 * threshold || Math.abs(p[o] - q6[o]) > rowTol) continue;
+        const mid2 = (p[axis] + q6[axis]) / 2, off = mid2 - c[axis];
+        if (Math.abs(off) > threshold || best && Math.abs(off) >= Math.abs(best.off) - EPS3) continue;
+        if (accept2 && !accept2(axis, base4 + off)) continue;
+        best = { off, pair: [p, q6] };
+      }
+      return best;
+    }
     solve(m, o) {
       const s2 = this.s, raw2 = [+o.raw[0], +o.raw[1]];
       const res = { delta: [+o.fallback[0], +o.fallback[1]], snapped: [false, false], how: [null, null], lines: [], gaps: [] };
@@ -228598,14 +228717,23 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const mov = this.movingFeatures(axis, m, mbRaw, cyRaw, ptsRaw, vxRaw, raw2);
         const al = this.bestAlign(axis, mov, raw2[axis], th, o.accept);
         const sp = s2.spacing && !m.handle ? this.bestSpacing(axis, mbRaw, raw2[axis], th, o.accept) : null;
-        if (al && (!sp || Math.abs(al.off) * weight3(al.kind) <= Math.abs(sp.off) + EPS3)) {
+        const cen = m.handle ? [m.handle[0] + raw2[0], m.handle[1] + raw2[1]] : [(mbRaw[0] + mbRaw[2]) / 2, (mbRaw[1] + mbRaw[3]) / 2];
+        const md = s2.midpoints ? this.bestMidpoint(axis, cen, raw2[axis], th, o.accept) : null;
+        this.mids[axis] = null;
+        const dA = al ? Math.abs(al.off) * weight3(al.kind) : Infinity, dM = md ? Math.abs(md.off) : Infinity, dS = sp ? Math.abs(sp.off) : Infinity;
+        if (al && dA <= dM + EPS3 && dA <= dS + EPS3) {
           res.delta[axis] = raw2[axis] + al.off;
           res.snapped[axis] = true;
           res.how[axis] = al.kind;
-        } else if (sp) {
+        } else if (sp && dS <= dM + EPS3) {
           res.delta[axis] = raw2[axis] + sp.off;
           res.snapped[axis] = true;
           res.how[axis] = "spacing";
+        } else if (md) {
+          res.delta[axis] = raw2[axis] + md.off;
+          res.snapped[axis] = true;
+          res.how[axis] = "midpoint";
+          this.mids[axis] = md.pair;
         }
       }
       this.describe(m, res);
@@ -228638,6 +228766,15 @@ installStrokeFontExt(NEWSTROKE_EXT);
         if (!res.snapped[axis]) continue;
         if (res.how[axis] === "spacing") {
           this.spacingGaps(axis, mb, res.gaps);
+          continue;
+        }
+        if (res.how[axis] === "midpoint") {
+          const pr = this.mids[axis];
+          if (!pr) continue;
+          const [p, q6] = pr, o = axis === 0 ? 1 : 0, mid2 = (p[axis] + q6[axis]) / 2, row3 = (p[o] + q6[o]) / 2;
+          const cy2 = m.handle ? m.handle[o] + d[o] : (mb[o] + mb[o + 2]) / 2, pt5 = (along2, across) => axis === 0 ? [along2, across] : [across, along2];
+          res.lines.push({ axis: axis === 0 ? "x" : "y", at: mid2, from: Math.min(row3, cy2), to: Math.max(row3, cy2), kind: "center", marks: [pt5(mid2, row3), p, q6] });
+          if (s2.distances) res.gaps.push({ a: pt5(p[axis], row3), b: pt5(mid2, row3), value: mid2 - p[axis], kind: "spacing" }, { a: pt5(mid2, row3), b: pt5(q6[axis], row3), value: q6[axis] - mid2, kind: "spacing" });
           continue;
         }
         const mov = this.movingFeatures(axis, m, mb, cy, pts2, vx, d), idx = this.idx[axis], byAt = /* @__PURE__ */ new Map(), aligned = /* @__PURE__ */ new Set();

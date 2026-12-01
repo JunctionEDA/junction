@@ -1402,7 +1402,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!mine) throw new ToolError(`${nameOf(it)} has no outline to snap`);
           const [ox, oy] = k.atOf(it.node); const x = e.x === undefined ? ox : num(e.x, "x"), y = e.y === undefined ? oy : num(e.y, "y");
           const tol = e.tolerance === undefined ? 0.5 : num(e.tolerance, "tolerance");
-          const settings = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, distances: true });
+          const settings = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, midpoints: e.midpoints !== false, distances: true });
           const others = doc.type === "sch" ? SCH()._.smartDrag.schGuideTargets(doc, new Set([it.id]), null) : PCB().smartMove.boardGuideTargets(doc, new Set([it.id]), null);
           const conn = doc.type === "sch" ? (mine.points || [])[0] : null;
           const accept = conn ? (axis: 0 | 1, off: number) => SCH()._.smartDrag.onConnectionGrid(conn[axis], off, 1.27) : undefined;

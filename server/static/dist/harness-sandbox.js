@@ -742,11 +742,11 @@ class _Doc:
     def snap(self, ref: str, to=None, tolerance: float = 0.5, **guides) -> None:
         """Move a part (to a point, or where it is) with the smart guides: it is pulled onto the nearest pin / pad,
         edge, centre, courtyard or equal-spacing alignment within \`tolerance\` mm.  guides: pins, edges, centers,
-        courtyard, equal_spacing, geometry (each True by default)."""
+        courtyard, equal_spacing, geometry, midpoints (each True by default)."""
         e = {"op": "snap", "ref": ref, "tolerance": tolerance}
         if to is not None:
             e["x"], e["y"] = _r(to[0]), _r(to[1])
-        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing", "geometry"):
+        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing", "geometry", "midpoints"):
             if k in guides:
                 e[k] = bool(guides[k])
         self._edit(e, "item:" + ref)
