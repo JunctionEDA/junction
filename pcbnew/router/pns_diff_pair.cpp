@@ -1239,8 +1239,17 @@ void DIFF_PAIR::CoupledSegmentPairs( COUPLED_SEGMENTS_VEC& aPairs,
  
     if ( aOverrideGapConstraint )
         gapConstraint = aOverrideGapConstraint.value();
-    else if( aUseGapConstraint )
+    else if( aUseGapConstraint && !m_dims.GapConstraint().IsNull() )
         gapConstraint = m_dims.GapConstraint();
+    else if( aUseGapConstraint && m_dims.Gap() >= 0 )
+    {
+        // A pair assembled from the board (TOPOLOGY::AssembleDiffPair, as the length tuner does)
+        // carries the gap it was measured at but no gap rule: the null rule read as "gap 0 ± 10 µm"
+        // and no segment of a real pair was coupled, so a pair never got a meander.  Its own gap
+        // is the one to recognise.
+        gapConstraint = DP_GAP_CONSTRAINT();
+        gapConstraint.SetOpt( m_dims.Gap() );
+    }
     
     double opt = gapConstraint.Opt();
 

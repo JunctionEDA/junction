@@ -3101,16 +3101,17 @@ class Board(_Doc):
 
     def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
              spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None,
-             replace: bool = True, tolerance: float | None = None) -> dict:
+             replace: bool = True, tolerance: float | None = None, side: str | None = None) -> dict:
         """KiCad's length tuner: a tuning pattern on the track at `at` (x, y), along it to `to`, its meanders fitted to the
         target length in mm (target, or the window min..max; for mode "skew" the skew).  A bare target is met within
         `tolerance` mm (default 0.1, KiCad's own).  mode: "single", "diff_pair" or
         "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}.
         A stretch that already carries a tuning pattern is tuned afresh: the old pattern is taken out and the new one laid
         on the track it stood on ("replaced": True in the result), so a net never carries two patterns on one stretch.
-        replace=False refuses instead, as KiCad's own tool does."""
+        replace=False refuses instead, as KiCad's own tool does.  side: "left" or "right" of the track (walking from `at`
+        to `to`) for the meanders; by default both sides are tried and the one that meets the target is laid."""
         e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
-        for k, v in (("target", target), ("tolerance", tolerance), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided)):
+        for k, v in (("target", target), ("tolerance", tolerance), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided), ("side", side)):
             if v is not None:
                 e[k] = v
         if not replace:

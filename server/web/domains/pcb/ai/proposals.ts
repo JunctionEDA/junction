@@ -449,7 +449,7 @@ const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]
  * The edits that run one of KiCad's own tools on the engine (PNS_HEADLESS_SESSION, pcbnew/router):
  *   route_selected {refs?: [...], ids?: [...]}            Route > Autoroute Selected: every unrouted end of the parts /
  *                                                          tracks, Attempt Finish on each; what it cannot finish is listed
- *   tune {at: [x, y], to: [x, y], mode?, target?, tolerance?, min?, max?, spacing?, amplitude?, corner?: round|chamfer, single_sided?}
+ *   tune {at: [x, y], to: [x, y], mode?, target?, tolerance?, side?: auto|left|right|as_given, min?, max?, spacing? amplitude?, corner?: round|chamfer, single_sided?}
  *                                                          the length tuner: a pattern on the track at `at`, stretched to `to`;
  *                                                          a stretch that is tuned already has its old pattern replaced
  *                                                          (replace: false refuses instead, as the desktop's tool does)
@@ -491,9 +491,28 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     if (typeof e.amplitude === "number") meander.maxAmplitude = nm(e.amplitude);
     if (e.corner === "round" || e.corner === "chamfer") meander.cornerStyle = e.corner;
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
-    const at = { x: nm(e.at[0]), y: nm(e.at[1]) }, to = { x: nm(e.to[0]), y: nm(e.to[1]) };
-    const cmds = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at },
-      { op: "tune", step: "move", mode, ...to }, { op: "tune", step: "fix", mode, ...to }];
+    const at = { x: nm(e.at[0]), y: nm(e.at[1]) }; let to = { x: nm(e.to[0]), y: nm(e.to[1]) };
+    const head = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at }];
+    // KiCad lays the meanders on the side of the track the pointer is on; an end given on the track itself leaves the
+    // side to chance, and on the side of a neighbour (a pair's other line) nothing fits.  Unless side is given, the
+    // tuner is previewed with the end a millimetre to each side and the better side is laid: tuned first, then the
+    // length nearest the target.
+    const ux = to.x - at.x, uy = to.y - at.y, ul = Math.hypot(ux, uy);
+    if (ul > 0 && e.side !== "as_given") {
+      const off = (sg: number) => ({ x: Math.round(to.x - (uy / ul) * nm(1) * sg), y: Math.round(to.y + (ux / ul) * nm(1) * sg) });
+      const sides = e.side === "left" ? [off(-1)] : e.side === "right" ? [off(1)] : [to, off(1), off(-1)];
+      if (sides.length > 1) {
+        const goal = t !== null ? t : lo !== null && hi !== null ? (lo + hi) / 2 : null; let best: { p: typeof to; score: number } | null = null;
+        for (const p of sides) {
+          const pr = await run([...head, { op: "tune", step: "move", mode, ...p }, { op: "tune", step: "cancel", mode }]); if (!pr) return undefined;
+          const mv = pr.answers[3] || {}; if (!pr.answers[1] || !pr.answers[1].picked) break;
+          const score = (mv.status === "tuned" ? 0 : 1e15) + (goal !== null && typeof mv.length === "number" ? Math.abs(mv.length - goal) : 0);
+          if (!best || score < best.score) best = { p, score };
+        }
+        if (best) to = best.p;
+      } else to = sides[0];
+    }
+    const cmds = [...head, { op: "tune", step: "move", mode, ...to }, { op: "tune", step: "fix", mode, ...to }];
     const r = await run(cmds); if (!r) return undefined;
     const moved = r.answers[3] || {}, a = r.answers[r.answers.length - 1] || {};
     if (!r.answers[1] || !r.answers[1].picked) return fail("tune: no track at that point (within 0.5 mm)");

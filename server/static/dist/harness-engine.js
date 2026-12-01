@@ -223105,14 +223105,28 @@ async function planKicadEngine(doc2, e) {
     if (typeof e.amplitude === "number") meander.maxAmplitude = nm4(e.amplitude);
     if (e.corner === "round" || e.corner === "chamfer") meander.cornerStyle = e.corner;
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
-    const at7 = { x: nm4(e.at[0]), y: nm4(e.at[1]) }, to = { x: nm4(e.to[0]), y: nm4(e.to[1]) };
-    const cmds = [
-      { op: "tune", step: "cancel", mode },
-      { op: "tune", step: "hover", mode, threshold: nm4(0.5), ...at7 },
-      { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 },
-      { op: "tune", step: "move", mode, ...to },
-      { op: "tune", step: "fix", mode, ...to }
-    ];
+    const at7 = { x: nm4(e.at[0]), y: nm4(e.at[1]) };
+    let to = { x: nm4(e.to[0]), y: nm4(e.to[1]) };
+    const head3 = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm4(0.5), ...at7 }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 }];
+    const ux = to.x - at7.x, uy = to.y - at7.y, ul = Math.hypot(ux, uy);
+    if (ul > 0 && e.side !== "as_given") {
+      const off = (sg) => ({ x: Math.round(to.x - uy / ul * nm4(1) * sg), y: Math.round(to.y + ux / ul * nm4(1) * sg) });
+      const sides = e.side === "left" ? [off(-1)] : e.side === "right" ? [off(1)] : [to, off(1), off(-1)];
+      if (sides.length > 1) {
+        const goal = t !== null ? t : lo !== null && hi !== null ? (lo + hi) / 2 : null;
+        let best = null;
+        for (const p of sides) {
+          const pr = await run2([...head3, { op: "tune", step: "move", mode, ...p }, { op: "tune", step: "cancel", mode }]);
+          if (!pr) return void 0;
+          const mv2 = pr.answers[3] || {};
+          if (!pr.answers[1] || !pr.answers[1].picked) break;
+          const score = (mv2.status === "tuned" ? 0 : 1e15) + (goal !== null && typeof mv2.length === "number" ? Math.abs(mv2.length - goal) : 0);
+          if (!best || score < best.score) best = { p, score };
+        }
+        if (best) to = best.p;
+      } else to = sides[0];
+    }
+    const cmds = [...head3, { op: "tune", step: "move", mode, ...to }, { op: "tune", step: "fix", mode, ...to }];
     const r5 = await run2(cmds);
     if (!r5) return void 0;
     const moved = r5.answers[3] || {}, a = r5.answers[r5.answers.length - 1] || {};

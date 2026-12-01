@@ -2453,6 +2453,10 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
         {
             // A pattern without meanders would be an invisible group around a plain track
             PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
+            // EditStart added a new pattern to the commit, and reverting the commit deletes what
+            // it added: deleting the pattern again here freed it twice (a diff pair tuned to a
+            // length it already had trapped the engine, and every later command with it)
+            bool ownedByCommit = m_tunePattern->IsNew();
 
             m_tunePattern->EditCancel( genTool, m_board, &commit );
             commit.Revert();
@@ -2468,7 +2472,8 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
             for( BOARD_ITEM* item : routerItems )
                 delete item;
 
-            delete m_tunePattern;
+            if( !ownedByCommit )
+                delete m_tunePattern;
             error = wxString::Format( _( "No tuning pattern added: no meanders were needed or would fit (%s)." ),
                                       PCB_TUNING_PATTERN::StatusMessage( status ) );
         }

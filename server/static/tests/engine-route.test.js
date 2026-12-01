@@ -263,6 +263,31 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     assert.deepEqual(v[0].items.map((i) => i.uuid).sort(), ["00000000-0000-4000-a000-0000000000b1", "00000000-0000-4000-a000-0000000000b2"]);
   });
 
+  await test("a differential pair is tuned with meanders on both lines; a pattern with nothing to add is refused and the session keeps working", async () => {
+    let k = 0; const U = () => "00000000-0000-4000-b000-" + String(++k).padStart(12, "0");
+    const pad = (x, y, net) => `(footprint "T:P" (layer "F.Cu") (uuid "${U()}") (at ${x} ${y}) (pad "1" smd rect (at 0 0) (size 0.3 0.3) (layers "F.Cu") (net ${net} "${["", "DQS_P", "DQS_N", "A0"][net]}") (uuid "${U()}")))`;
+    const seg = (x0, y0, x1, y1, net) => `(segment (start ${x0} ${y0}) (end ${x1} ${y1}) (width 0.2) (layer "F.Cu") (net ${net}) (uuid "${U()}"))`;
+    const board = `(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) (setup (pad_to_mask_clearance 0))
+  (net 0 "") (net 1 "DQS_P") (net 2 "DQS_N") (net 3 "A0")
+  ${pad(10, 40, 1)} ${pad(60, 40, 1)} ${seg(10, 40, 60, 40, 1)} ${pad(10, 40.45, 2)} ${pad(60, 40.45, 2)} ${seg(10, 40.45, 60, 40.45, 2)}
+  ${pad(10, 10, 3)} ${pad(60, 10, 3)} ${seg(10, 10, 60, 10, 3)}
+  (gr_rect (start 0 0) (end 80 80) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts") (uuid "${U()}")))`;
+    const tune = (at, to, target, mode) => { const meander = { targetLength: { min: (target - 0.1) * IU, opt: target * IU, max: (target + 0.1) * IU }, overrideCustomRules: true };
+      return [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: 0.5 * IU, x: at[0] * IU, y: at[1] * IU }, { op: "tune", step: "start", mode, meander, replace: true, x: at[0] * IU, y: at[1] * IU },
+        { op: "tune", step: "move", mode, x: to[0] * IU, y: to[1] * IU }, { op: "tune", step: "fix", mode, x: to[0] * IU, y: to[1] * IU }].map((c) => eng.route(c)); };
+    // a pair the tuner assembles from the board carries no gap rule: its own gap is what couples it (it read as 0 and nothing was laid)
+    eng.load({ "board.kicad_pcb": board, "board.kicad_pro": null, "board.kicad_dru": null });
+    const copperIssues = () => (eng.drc().report.violations || []).filter((v) => v.type === "clearance" || v.type === "shorting_items").length;
+    const before = copperIssues();   // the test pads themselves sit closer than the clearance; the meanders add nothing to that
+    const a = tune([20, 40], [40, 40], 55, "diffpair"); assert.equal(a[3].statusText, "tuned"); assert.ok(a[4].changes.length > 10, "meanders on both lines");
+    assert.equal(copperIssues(), before);
+    // already at its length: refused with the reason, and the pattern is freed once (twice trapped the engine and every later command)
+    eng.load({ "board.kicad_pcb": board, "board.kicad_pro": null, "board.kicad_dru": null });
+    const b = tune([20, 40], [40, 40], 50, "diffpair"); assert.equal(b[4].ok, false); assert.match(b[4].error, /no meanders were needed/);
+    const c = tune([20, 10], [40, 10], 60, "single"); assert.equal(c[3].statusText, "tuned"); assert.ok(c[4].changes.length > 10);
+  });
+
   pcb.setEngineRouterApi(null);
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
