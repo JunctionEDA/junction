@@ -286,6 +286,11 @@ const ev = (extra) => Object.assign({ button: 0, shiftKey: false, ctrlKey: false
     eng.load({ "board.kicad_pcb": board, "board.kicad_pro": null, "board.kicad_dru": null });
     const b = tune([20, 40], [40, 40], 50, "diffpair"); assert.equal(b[4].ok, false); assert.match(b[4].error, /no meanders were needed/);
     const c = tune([20, 10], [40, 10], 60, "single"); assert.equal(c[3].statusText, "tuned"); assert.ok(c[4].changes.length > 10);
+    // net and layer keep the pick to the track meant (in a bus stacked over layers the nearest middle can be another net's)
+    assert.ok(!eng.route({ op: "tune", step: "hover", mode: "single", net: "DQS_N", threshold: 0.5 * IU, x: 20 * IU, y: 10 * IU }).picked);
+    assert.ok(eng.route({ op: "tune", step: "hover", mode: "single", net: "DQS_N", layer: "F.Cu", threshold: 0.5 * IU, x: 20 * IU, y: 40.45 * IU }).picked);
+    assert.ok(!eng.route({ op: "tune", step: "hover", mode: "single", net: "DQS_N", layer: "B.Cu", threshold: 0.5 * IU, x: 20 * IU, y: 40.45 * IU }).picked);
+    eng.route({ op: "tune", step: "cancel", mode: "single" });
   });
 
   pcb.setEngineRouterApi(null);

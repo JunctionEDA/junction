@@ -449,7 +449,7 @@ const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]
  * The edits that run one of KiCad's own tools on the engine (PNS_HEADLESS_SESSION, pcbnew/router):
  *   route_selected {refs?: [...], ids?: [...]}            Route > Autoroute Selected: every unrouted end of the parts /
  *                                                          tracks, Attempt Finish on each; what it cannot finish is listed
- *   tune {at: [x, y], to: [x, y], mode?, target?, tolerance?, side?: auto|left|right|as_given, min?, max?, spacing? amplitude?, corner?: round|chamfer, single_sided?}
+ *   tune {at: [x, y], to: [x, y], net?, layer? (the track to pick: in a bus stacked over layers the nearest one may be another net's), mode?, target? tolerance?, side?: auto|left|right|as_given, min?, max?, spacing? amplitude?, corner?: round|chamfer, single_sided?}
  *                                                          the length tuner: a pattern on the track at `at`, stretched to `to`;
  *                                                          a stretch that is tuned already has its old pattern replaced
  *                                                          (replace: false refuses instead, as the desktop's tool does)
@@ -492,7 +492,7 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     if (e.corner === "round" || e.corner === "chamfer") meander.cornerStyle = e.corner;
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
     const at = { x: nm(e.at[0]), y: nm(e.at[1]) }; let to = { x: nm(e.to[0]), y: nm(e.to[1]) };
-    const head = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at }];
+    const head = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at, ...(typeof e.net === "string" && e.net ? { net: e.net } : {}), ...(typeof e.layer === "string" && e.layer ? { layer: e.layer } : {}) }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at }];
     // KiCad lays the meanders on the side of the track the pointer is on; an end given on the track itself leaves the
     // side to chance, and on the side of a neighbour (a pair's other line) nothing fits.  Unless side is given, the
     // tuner is previewed with the end a millimetre to each side and the better side is laid: tuned first, then the
@@ -516,6 +516,9 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     const r = await run(cmds); if (!r) return undefined;
     const moved = r.answers[3] || {}, a = r.answers[r.answers.length - 1] || {};
     if (!r.answers[1] || !r.answers[1].picked) return fail("tune: no track at that point (within 0.5 mm)");
+    // a refused start (a pattern already there and replace: false, nothing to tune) is the reason; the fix after it only
+    // says it had no pattern
+    if (r.answers[2] && r.answers[2].ok === false && !r.changes.length) return fail(r.answers[2].error || "tune: KiCad's tuner did not start");
     if (!r.changes.length) return fail(a.error || (r.answers[2] && r.answers[2].error) || "tune: KiCad's tuner added nothing");
     const len = typeof moved.length === "number" ? moved.length / 1e6 : null;
     const replaced = !!(r.answers[2] && r.answers[2].replaced);   // the stretch carried a pattern already: it was taken out first

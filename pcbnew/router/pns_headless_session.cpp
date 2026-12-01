@@ -2287,6 +2287,16 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
         int    threshold = aCmd.value( "threshold", 0 );
         double best = std::numeric_limits<double>::max();
 
+        // Headless callers name what they mean: "net" (a net name) and "layer" (a board layer
+        // name) keep the pick to that net's track on that layer.  In a bus stacked over several
+        // layers the nearest middle is often another net's track, and the pattern was then laid
+        // on (and its length read from) the wrong net.
+        std::string  onlyNet = aCmd.value( "net", std::string() );
+        PCB_LAYER_ID onlyLayer = UNDEFINED_LAYER;
+
+        if( aCmd.contains( "layer" ) && aCmd["layer"].is_string() )
+            onlyLayer = m_board->GetLayerID( wxString::FromUTF8( aCmd["layer"].get<std::string>() ) );
+
         m_tunePicker = nullptr;
 
         for( PCB_TRACK* track : m_board->Tracks() )
@@ -2295,6 +2305,12 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
                 continue;
 
             if( m_highContrast && !track->IsOnLayer( m_activeLayer ) )
+                continue;
+
+            if( !onlyNet.empty() && std::string( track->GetNetname().ToUTF8() ) != onlyNet )
+                continue;
+
+            if( onlyLayer != UNDEFINED_LAYER && track->GetLayer() != onlyLayer )
                 continue;
 
             if( !track->HitTest( evt.pos, threshold ) )

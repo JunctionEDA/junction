@@ -223107,7 +223107,7 @@ async function planKicadEngine(doc2, e) {
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
     const at7 = { x: nm4(e.at[0]), y: nm4(e.at[1]) };
     let to = { x: nm4(e.to[0]), y: nm4(e.to[1]) };
-    const head3 = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm4(0.5), ...at7 }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 }];
+    const head3 = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm4(0.5), ...at7, ...typeof e.net === "string" && e.net ? { net: e.net } : {}, ...typeof e.layer === "string" && e.layer ? { layer: e.layer } : {} }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 }];
     const ux = to.x - at7.x, uy = to.y - at7.y, ul = Math.hypot(ux, uy);
     if (ul > 0 && e.side !== "as_given") {
       const off = (sg) => ({ x: Math.round(to.x - uy / ul * nm4(1) * sg), y: Math.round(to.y + ux / ul * nm4(1) * sg) });
@@ -223131,6 +223131,7 @@ async function planKicadEngine(doc2, e) {
     if (!r5) return void 0;
     const moved = r5.answers[3] || {}, a = r5.answers[r5.answers.length - 1] || {};
     if (!r5.answers[1] || !r5.answers[1].picked) return fail("tune: no track at that point (within 0.5 mm)");
+    if (r5.answers[2] && r5.answers[2].ok === false && !r5.changes.length) return fail(r5.answers[2].error || "tune: KiCad's tuner did not start");
     if (!r5.changes.length) return fail(a.error || r5.answers[2] && r5.answers[2].error || "tune: KiCad's tuner added nothing");
     const len = typeof moved.length === "number" ? moved.length / 1e6 : null;
     const replaced = !!(r5.answers[2] && r5.answers[2].replaced);
