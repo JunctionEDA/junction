@@ -15,7 +15,7 @@ import { MONO, SANS, Stage, makeStage, reducedMotion } from "./stage";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** What the page uses of the editor's 3D viewer (server/web/domains/pcb/viewer3d/viewer.ts). */
-interface V3D { canvas: HTMLCanvasElement; setDoc(doc: KDoc, fit: boolean): unknown; pose(x: number, y: number, z: number, zoom?: number): void }
+interface V3D { canvas: HTMLCanvasElement; setDoc(doc: KDoc, fit: boolean): unknown; useModels(on: boolean): void; pose(x: number, y: number, z: number, zoom?: number): void }
 const DUR = [15, 9, 12, 4.2];                       // seconds each chapter takes to play
 const HURRY = 7;                                    // how much faster a step plays once scrolled past it
 const BLEND = 700;                                  // ms the sheet takes to give way to the board
@@ -118,6 +118,10 @@ export function startStory(root: HTMLElement): void {
         const api = (window as unknown as { KiCadViewer3D?: { embed(host: HTMLElement, opts: { wheel: boolean }): V3D } }).KiCadViewer3D;
         if (!api) return;
         const v = api.embed(host3d, { wheel: false });
+        // the parts' real KiCad 3D models, served for the home page's boards without a sign-in (kicadlib.rs landing_model)
+        (globalThis as { KiCadLibModel?: (lib: string, name: string) => string }).KiCadLibModel =
+          (lib, name) => `/static/landing/model/${encodeURIComponent(lib)}/${encodeURIComponent(name)}`;
+        v.useModels(true);
         v.canvas.style.touchAction = "pan-y";
         v.setDoc(loadPcb(), true);
         viewer = v; pose3d = ""; stage.invalidate();

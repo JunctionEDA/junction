@@ -110,8 +110,12 @@ function embeddedModel(node: SNode, path: string, boardFiles: SNode | null): str
   embedUrls.set(key, url); return url;
 }
 
-/** Where KiCad's library model `lib`/`name` is read from; the server answers a missing one with its closest replacement. */
-export const kicadModelUrl = (lib: string, name: string): string => `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+/** Where KiCad's library model `lib`/`name` is read from; the server answers a missing one with its closest replacement.
+ *  A page with no signed-in person (the home page) says where instead, through globalThis.KiCadLibModel(lib, name). */
+export const kicadModelUrl = (lib: string, name: string): string => {
+  const own = (globalThis as { KiCadLibModel?: (lib: string, name: string) => string | null }).KiCadLibModel?.(lib, name);
+  return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+};
 
 /**
  * The models a footprint names, in file order; hidden ones and paths that name no library file are left out.

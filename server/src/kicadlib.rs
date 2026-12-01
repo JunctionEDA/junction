@@ -395,6 +395,24 @@ async fn replacement(lib: &str, name: &str) -> AppResult<Option<(String, String,
     Ok(hit)
 }
 
+/// The boards the signed-out home page shows in 3D; only their models are served without a sign-in.
+const LANDING_BOARDS: [&str; 2] = [
+    include_str!("../web/platform/landing/demo/blinker.kicad_pcb"),
+    include_str!("../web/platform/landing/ai/esp32.kicad_pcb"),
+];
+
+/// `GET /static/landing/model/{lib}/{name}` — the STEP model of KiCad's 3D library for a part on one of the
+/// home page's boards (`LANDING_BOARDS`), with no sign-in, so the page's 3D viewer shows the real parts.
+pub async fn landing_model(State(state): State<AppState>, axum::extract::Path((lib, name)): axum::extract::Path<(String, String)>) -> AppResult<Response> {
+    let (lib, name) = (safe(lib.trim())?, safe(name.trim())?);
+    let path = format!("{lib}.3dshapes/{name}.");
+    if !LANDING_BOARDS.iter().any(|b| b.contains(&path)) { return Err(AppError::NotFound); }
+    match model_bytes(&state, lib, name).await? {
+        Some(bytes) => Ok(([(header::CONTENT_TYPE, "model/step"), (header::CACHE_CONTROL, "public, max-age=604800")], bytes).into_response()),
+        None => Err(AppError::NotFound),
+    }
+}
+
 /// `GET /api/kicad-lib/model?lib=NAME&name=ITEM[&fallback=1]` — the STEP model of KiCad's 3D library
 /// (`NAME.3dshapes/ITEM.step`), for the 3D viewer.  Fetched once and kept beside the vendor
 /// models, since a model never changes under its name and a board asks for the same few

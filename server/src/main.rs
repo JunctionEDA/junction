@@ -376,6 +376,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/landing.js", get(pages::landing_js))
         .route("/static/dist/landing.js.map", get(pages::landing_js_map))
         .route("/static/landing/{name}", get(pages::landing_image))
+        .route("/static/landing/model/{lib}/{name}", get(kicadlib::landing_model))
         .route("/api/projects/{id}/info", get(http::project_info))
         .route("/api/projects/{id}/first-doc", get(http::first_doc_content))
         .route("/api/projects/{id}/peers", get(project_peers::project_peers))
