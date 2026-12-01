@@ -3,7 +3,7 @@
 // one undo step per click, until Escape.  Also "Assign Net to Selection" through the same change (the MCP op set_net).
 import type { BoardDoc, NetRef, PcbChange, PcbCtx, Pt } from "./types";
 import { replacedChange } from "./changes";
-import { netNode, netOf } from "./nets";
+import { netNode, netOf, netStyle } from "./nets";
 import { netUnder } from "./route-geom";
 import { pickInteractively } from "./dom";
 import { K, S } from "./state";
@@ -36,6 +36,32 @@ export function withNet(doc: BoardDoc, it: KItem, net: NetRef): SNode {
   else { const li = node.findIndex((c) => Array.isArray(c) && (c[0] === "layer" || c[0] === "layers")); node.splice(li >= 0 ? li + 1 : node.length, 0, nn); }
   if (it.kind === "zone") { const j = node.findIndex((c) => Array.isArray(c) && c[0] === "net_name"); if (j >= 0) node[j] = ["net_name", net.name]; }
   return node;
+}
+/**
+ * A new item's (net …) as the board writes it: an item written by hand (the MCP op add_item, the harness's zone) may
+ * name its net, (net "GND"), on a board that numbers them, or carry a code with a zone's (net_name …); without this the
+ * board reads it as no net (a zone then fills as an unconnected pour and the rules check treats it as netless).
+ * Returns the node in the board's form, or an error naming a net the board does not have.
+ */
+export function normalizeNet(doc: BoardDoc, node: SNode): { node: SNode } | { error: string } {
+  const kind = String(node[0]); const n = K.kid(node, "net"); if (!n || !takesNet({ kind, node } as KItem)) return { node };
+  const nameNode = K.kid(node, "net_name");
+  const nets = (doc as BoardDoc & { nets?: Map<number, string> | null }).nets;
+  let want: NetRef | null;
+  if (typeof n[1] === "number") {
+    const named = nameNode ? K.str(nameNode[1]) : n.length > 2 ? K.str(n[2]) : null;
+    if (named !== null && named !== "") want = boardNetByName(doc, named);
+    else if (n[1] === 0) want = { code: 0, name: "" };
+    else want = nets && nets.has(n[1]) ? { code: n[1], name: String(nets.get(n[1])) } : null;
+    if (!want) return { error: `the board has no net ${named || n[1]} (list_nets lists them)` };
+  } else {
+    const name = K.str(n[1]); want = boardNetByName(doc, name);
+    if (!want) { if (netStyle(doc) === "name") return { node }; return { error: `the board has no net named ${name} (list_nets lists them)` }; }   // a by-name board takes a new net as written
+  }
+  const out = withNet(doc, { kind, node } as KItem, want);
+  // a numbered board's zone carries its net's name beside the code (KiCad 9's (net_name …))
+  if (kind === "zone" && netStyle(doc) === "code" && !K.kid(out, "net_name")) { const i = out.findIndex((c) => Array.isArray(c) && c[0] === "net"); out.splice(i + 1, 0, ["net_name", want.name]); }
+  return { node: out };
 }
 /** The changes putting the items on the net (those already on it, or that cannot take a net, are skipped). */
 export function assignNetChanges(doc: BoardDoc, ids: Iterable<string>, net: NetRef): PcbChange[] {
@@ -85,4 +111,4 @@ export function assignNetTool(ctx: PcbCtx, net?: NetRef | null): boolean {
   return true;
 }
 
-export const assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet };
+export const assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet, normalizeNet };

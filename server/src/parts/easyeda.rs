@@ -899,6 +899,19 @@ fn pad_number(raw: &str) -> String {
     raw.to_string()
 }
 
+/// Even-odd point in polygon.
+fn point_in_poly(poly: &[[f64; 2]], x: f64, y: f64) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + n - 1) % n]);
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 fn norm_angle(a: f64) -> f64 {
     let mut a = a % 360.0;
     if a > 180.0 {
@@ -918,6 +931,11 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
     let mut n_pads = 0usize;
     let mut through_hole = false;
     let mut model: Option<Model3d> = None;
+    // numbered copper pads (their outline, absolute) and the unnumbered plated holes (EasyEDA's VIA, a thermal via in an
+    // exposed pad): such a hole takes the number of the pad it sits in, as KiCad's own footprints number them, so it
+    // lands on the pad's net instead of being left netless copper
+    let mut numbered: Vec<(String, Vec<[f64; 2]>)> = Vec::new();
+    let mut holes: Vec<(f64, f64)> = Vec::new();
 
     for sh in shapes {
         let Some(line) = sh.as_str() else { continue };
@@ -979,6 +997,9 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                         })
                         .collect();
                     let a = w.min(h).clamp(0.05, 0.2);
+                    if !number.is_empty() && plated {
+                        numbered.push((number.clone(), pts.iter().map(|p| { let (px, py) = cx.pt(p[0], p[1]); [px, py] }).collect()));
+                    }
                     pads.push_str(&format!(
                         "\t(pad {} {kind} custom (at {} {}) (size {} {}){drill} (layers {layers}) (options (clearance outline) (anchor circle)) (primitives (gr_poly (pts {}) (width 0) (fill yes))))\n",
                         q(&number),
@@ -1017,6 +1038,10 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                     let (ew, eh) = if quarter { (h, w) } else { (w, h) };
                     cx.grow(x - ew / 2.0, y - eh / 2.0);
                     cx.grow(x + ew / 2.0, y + eh / 2.0);
+                    if !number.is_empty() && plated {
+                        let (hw, hh) = (ew / 2.0, eh / 2.0);
+                        numbered.push((number.clone(), vec![[x - hw, y - hh], [x + hw, y - hh], [x + hw, y + hh], [x - hw, y + hh]]));
+                    }
                 }
                 n_pads += 1;
             }
@@ -1165,13 +1190,15 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                 }
                 through_hole = true;
                 pads.push_str(&format!(
-                    "\t(pad \"\" thru_hole circle (at {} {}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))\n",
+                    "\t(pad \"\u{1}{}\u{1}\" thru_hole circle (at {} {}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))\n",
+                    holes.len(),
                     fnum(x),
                     fnum(y),
                     fnum(d),
                     fnum(d),
                     fnum(drill)
                 ));
+                holes.push((x, y));
             }
             "SOLIDREGION" => {
                 // SOLIDREGION~layer~net~path~type~id — drawings only; copper pours inside a package are left out
@@ -1253,6 +1280,10 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
     }
     if n_pads == 0 && gfx.is_empty() {
         return None;
+    }
+    for (i, &(x, y)) in holes.iter().enumerate() {
+        let num = numbered.iter().find(|(_, poly)| point_in_poly(poly, x, y)).map(|(n, _)| n.as_str()).unwrap_or("");
+        pads = pads.replace(&format!("\u{1}{i}\u{1}"), &q(num)[1..q(num).len() - 1]);
     }
     Some(FootprintOut { name: name.to_string(), body: format!("{gfx}{pads}"), pads: n_pads, through_hole, bbox: cx.bbox.arr(), model })
 }
@@ -1643,6 +1674,15 @@ mod fixture_tests {
         // the body is 9 mm lead to lead: the footprint is roughly centred on its origin
         let b = f.bbox;
         assert!((b[0] + b[2]).abs() < 0.3 && (b[1] + b[3]).abs() < 0.3, "{b:?}");
+    }
+
+    #[test]
+    fn tps51200_thermal_vias_take_the_exposed_pads_number() {
+        let (_, _, fp) = full("C34771");
+        let vias: Vec<&str> = fp.lines().filter(|l| l.contains("thru_hole circle")).collect();
+        assert_eq!(vias.len(), 4, "{fp}");
+        assert!(vias.iter().all(|l| l.contains("(pad \"11\" thru_hole")), "{fp}");
+        assert!(!fp.contains('\u{1}'));
     }
 
     #[test]

@@ -936,6 +936,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
+        "summary": { "type": "boolean", "description": "A short answer (a few hundred words): the verdict, the worst figures and the first findings, with counts of what was left out; no per-track, per-via or solver detail and no map unless plot is true." },
+        "limit": { "type": "integer", "description": "Cap every list in the answer (loads, findings, nets, parts …) at this many rows; more_<list> says how many were left out." },
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "The board (default: the project's board)." },
         "mode": { "type": "string", "enum": ["check", "waveform", "channel", "ddr"], "description": "check (default): return path and via stubs. waveform: reflections and crosstalk on net. channel: the eye. ddr: memory timing." },
@@ -999,6 +1001,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
+        "summary": { "type": "boolean", "description": "A short answer (a few hundred words): the verdict, the worst figures and the first findings, with counts of what was left out; no per-track, per-via or solver detail and no map unless plot is true." },
+        "limit": { "type": "integer", "description": "Cap every list in the answer (loads, findings, nets, parts …) at this many rows; more_<list> says how many were left out." },
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "The board (default: the project's board)." },
         "net": { "type": "string", "description": "The supply net, e.g. 3V3 (default: every supply net)." },

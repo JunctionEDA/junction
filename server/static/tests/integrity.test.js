@@ -95,6 +95,30 @@ test("IR drop: a load with no copper path to the source is reported, not solved 
   assert(!r.ok);
 });
 
+test("IR drop: a T whose branch lands off the centre line, with two branches leaving the one point, is joined (0.2 mm cells)", () => {
+  const nets = ["3V3"];
+  const text = board(LAYERS2, "", nets, edge(50, 30) + part("U2", "AP2112K-3.3", [5, 10], smd(nets, "5", [0, 0], [1, 1], "3V3", "VOUT")) +
+    part("U1", "MCU", [25, 25], smd(nets, "1", [0, 0], [1, 1], "3V3", "VDD")) + part("U3", "SENSOR", [40, 20], smd(nets, "1", [0, 0], [1, 1], "3V3", "VDD")) +
+    track(nets, "3V3", "F.Cu", [5, 10], [45, 10], 0.3) + track(nets, "3V3", "F.Cu", [25, 10.1], [25, 25], 0.3) + track(nets, "3V3", "F.Cu", [25, 10.1], [40, 20], 0.3));
+  const r = F.irDrop(ctxOf(text), { net: "3V3", loads: { U1: 0.5 }, cell: 0.2 });
+  assert(!r.findings.some((f) => f.rule === "ir.island"), JSON.stringify(r.findings));
+  const hand = RHO25 * (0.0195 + 0.0149) / (0.3e-3 * 35e-6) * 0.5;   // source pad edge to the T, the T to U1's pad edge
+  near(r.worst.drop_mv / 1000, hand, 0.04, "drop through the T");
+});
+
+test("IR drop: a thin track running on through a small pad of the net feeds it at 0.2 mm cells", () => {
+  const nets = ["3V3"];
+  const small = (ref, x) => part(ref, "MCU", [x, 10.03], smd(nets, "1", [0, 0], [0.25, 0.25], "3V3", "VDD"));
+  const text = board(LAYERS2, "", nets, edge(50, 20) + part("U2", "AP2112K-3.3", [5, 10], smd(nets, "5", [0, 0], [1, 1], "3V3", "VOUT")) +
+    small("U1", 20.1) + small("U3", 30.1) + part("U4", "MCU", [40, 10], smd(nets, "1", [0, 0], [1, 1], "3V3", "VDD")) + track(nets, "3V3", "F.Cu", [5, 10], [40, 10], 0.15));
+  for (const cell of [0.2, 0.25]) {
+    const r = F.irDrop(ctxOf(text), { net: "3V3", current: 0.3, cell });
+    assert(!r.findings.some((f) => f.rule === "ir.island"), `cell ${cell}: ${JSON.stringify(r.findings)}`);
+    const u1 = r.loads.find((l) => l.ref === "U1"), u4 = r.loads.find((l) => l.ref === "U4");
+    assert(u1.drop_mv > 0 && u1.drop_mv < u4.drop_mv, `cell ${cell}: U1 ${u1.drop_mv} mV, U4 ${u4.drop_mv} mV`);
+  }
+});
+
 // ---------------------------------------------------------------- reference planes
 const NETS = ["GND", "3V3", "USB_D+", "PCIE_TX_P"];
 const base = (inner, extra) => board(LAYERS4, STACK4, NETS, edge(30, 20) + inner + (extra || ""));

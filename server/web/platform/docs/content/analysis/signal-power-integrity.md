@@ -29,5 +29,9 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 
 - **Every rail after routing:** when the AI lays out and routes a board, it solves the DC drop of every supply rail before calling the board done. A rail over 3 % gets its thin feed tracks widened where the rules allow; a rail still over the limit is reported with what feeds it badly (a track that runs round the board edge, a plane cut up by signal tracks) and the fix, a plane or pour under its loads. From Python: `board.power_check()`.
 
+- **Junctions and thin tracks:** both solvers follow a track that ends in the middle of another one (a T), even when it lands a little off the other track's centre line or when two tracks leave the same point. A via sitting on a track, or a pad a track runs straight through, joins it there. On a coarse grid (0.2 mm cells) a thin track that feeds a small pad is no longer called an island.
+
+- **Short answers for the AI:** on a big board the full answer lists every load, track and via. The AI can ask for `summary` (the verdict, the worst load, the first findings and counts of the rest) or a `limit` on every list. From Python: `board.ir_drop(net, summary=True)`.
+
 > [!tip]
 > The DC drop and the [thermal map](/docs/analysis/thermal-map) are solved together: hot copper has more resistance.

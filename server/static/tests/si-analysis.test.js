@@ -56,6 +56,18 @@ test("topology: one 50 mm track is one line at the microstrip's impedance and de
   near(r.receivers[0].route_ns, 0.3, 0.12, "route delay");
 });
 
+test("topology: a branch landing off the centre of a track, with two branches from that point, a via and a pad on a track's middle are joined", () => {
+  const nets = ["SIG"];
+  const parts = [part("U1", "MCU", [10, 10], pad(nets, "1", [0, 0], "SIG", "output")), part("U2", "BUF", [35, 30], pad(nets, "1", [0, 0], "SIG", "input")),
+    part("U3", "BUF", [45, 25], pad(nets, "1", [0, 0], "SIG", "input")), part("U4", "BUF", [60, 10], pad(nets, "1", [0, 0], "SIG", "input")),
+    part("U5", "BUF", [50, 10], pad(nets, "1", [0, 0], "SIG", "input"))];
+  const tr = track(nets, "SIG", [10, 10], [60, 10], 0.36) + track(nets, "SIG", [35, 10.1], [35, 30], 0.36) + track(nets, "SIG", [35, 10.1], [45, 25], 0.36) +
+    via(nets, "SIG", [20, 10]) + track(nets, "SIG", [20, 10], [20, 20], 0.36, "B.Cu") + part("U6", "BUF", [20, 20], pad(nets, "1", [0, 0], "SIG", "input").replace('(layers "F.Cu")', '(layers "B.Cu")'));
+  const r = F.siWaveform(ctxOf(board(nets, parts.join("\n") + tr)), { net: "SIG", crosstalk: false, models: { "*": { ron: 30, rise_ns: 0.5 } } });
+  assert(!r.findings.some((f) => f.rule === "route.open"), JSON.stringify(r.findings.filter((f) => f.rule === "route.open")));
+  assert.equal(r.receivers.length, 5);
+});
+
 test("a source-matched driver into an open line: the far end steps straight to the rail, no overshoot", () => {
   const r = F.siWaveform(line(50), { net: "SIG", crosstalk: false, models: { "U1": { ron: 49, rise_ns: 0.3 }, "U2": { c_pf: 0.2 } } });
   const x = r.receivers[0];

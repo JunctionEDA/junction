@@ -152,6 +152,22 @@ export function distToTrack(t: Track, x: number, y: number): number {
   if (t.arc) { let best = Infinity, p = trackAt(t, 0); for (let i = 1; i <= 48; i++) { const q = trackAt(t, i / 48); best = Math.min(best, segDist(p.x, p.y, q.x, q.y, x, y)); p = q; } return best; }
   return segDist(t.x1, t.y1, t.x2, t.y2, x, y);
 }
+/** The point of a track (or track arc) nearest to (x, y): its fraction u along the track, the point and the distance
+ *  from the centre line. */
+export function nearestOnTrack(t: Track, x: number, y: number): { u: number; x: number; y: number; d: number } {
+  if (!t.arc) {
+    const vx = t.x2 - t.x1, vy = t.y2 - t.y1, L2 = vx * vx + vy * vy;
+    const u = L2 > 0 ? Math.max(0, Math.min(1, ((x - t.x1) * vx + (y - t.y1) * vy) / L2)) : 0;
+    const px = t.x1 + vx * u, py = t.y1 + vy * u; return { u, x: px, y: py, d: Math.hypot(px - x, py - y) };
+  }
+  // an arc: the nearest of 96 samples, then a golden-section search between its neighbours
+  let bu = 0, bd = Infinity;
+  for (let i = 0; i <= 96; i++) { const p = trackAt(t, i / 96); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; bu = i / 96; } }
+  let lo = Math.max(0, bu - 1 / 96), hi = Math.min(1, bu + 1 / 96); const gr = (Math.sqrt(5) - 1) / 2;
+  const dAt = (u: number) => { const p = trackAt(t, u); return Math.hypot(p.x - x, p.y - y); };
+  for (let k = 0; k < 40; k++) { const a = hi - gr * (hi - lo), b = lo + gr * (hi - lo); if (dAt(a) < dAt(b)) hi = b; else lo = a; }
+  const u = (lo + hi) / 2, p = trackAt(t, u); return { u, x: p.x, y: p.y, d: Math.hypot(p.x - x, p.y - y) };
+}
 function segDist(x1: number, y1: number, x2: number, y2: number, x: number, y: number): number {
   const vx = x2 - x1, vy = y2 - y1; const L2 = vx * vx + vy * vy;
   const u = L2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * vx + (y - y1) * vy) / L2)) : 0;

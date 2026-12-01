@@ -2067,6 +2067,36 @@ class Board(_Doc):
                 return q
         raise HarnessError(f"{ref} has no pad {num}.")
 
+    def swap_footprint(self, ref: str, footprint: str) -> dict:
+        """Change a part's footprint ("Package_SON:Texas_DRC0010J_ThermalVias", or an id the project's own parts give) and
+        put the new one where the old one was: the schematic symbol's Footprint field is set, then KiCad's Update PCB from
+        Schematic replaces the footprint (Change Footprint: same place, turn and side, pads keep their nets by number,
+        tracks stay).  Returns {"ref", "footprint", "was", "netless_pads": pads of the new footprint on no net (a thermal
+        via numbered apart from its exposed pad, a mounting pad), "sync": the update's answer}."""
+        self.flush()
+        was = next((p for p in self.geometry()["parts"] if p["ref"].lower() == ref.lower()), None)
+        if was is None:
+            raise HarnessError(f"There is no footprint {ref} on the board.")
+        sheet = None
+        for d in self.project._docs:
+            if d["type"] != "schematic":
+                continue
+            rows = self.project.transport.call("list_components", {"document": d["path"]}).get("components", [])
+            if any(str(c.get("ref") or c.get("reference") or "").lower() == ref.lower() for c in rows):
+                sheet = self.project.schematic(d["path"])
+                break
+        if sheet is None:
+            raise HarnessError(f"No schematic sheet holds {ref}: its footprint comes from the symbol's Footprint field.")
+        sheet.set(was["ref"], footprint=footprint)
+        try:
+            res = self.sync(engine="kicad", replace_footprints=True)
+        except HarnessError as err:
+            if "engine is not available" not in str(err):
+                raise
+            res = self.sync(replace_footprints=True)      # the editor's own port of BOARD::ExchangeFootprint
+        pads = self.pads(was["ref"])
+        return {"ref": was["ref"], "footprint": footprint, "was": was.get("footprint"), "netless_pads": [q["number"] for q in pads if not q.get("net")], "sync": res}
+
     def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None, bypass: bool = True) -> dict:
         """Choose the pin each net uses on a chip whose pins are interchangeable, from where the parts sit: every net in
         `nets` lands on the pin that faces the part it goes to, so the connections leave the chip side by side instead of
@@ -2543,6 +2573,8 @@ class Board(_Doc):
         if engine:
             e["engine"] = engine
             e.update({k: v for k, v in options.items() if v is not None})
+        elif options.get("replace_footprints"):
+            e["replace_footprints"] = True     # Change Footprint for parts whose Footprint field differs from the board's
         if placements:
             e["placements"] = {r: ({"x": v[0], "y": v[1], **({"rotation": v[2]} if len(v) > 2 else {})} if not isinstance(v, dict) else v) for r, v in placements.items()}
         if self.project.footprints:
@@ -2627,30 +2659,45 @@ class Board(_Doc):
         self._edit(dict({"op": "set_rules"}, **rules))
         self.flush()
 
-    def zone(self, net: str, layer: str = "B.Cu", box=None, clearance: float = 0.3, connect: str = "thermal") -> None:
-        """A copper pour on a net over a rectangle (the board outline by default).
+    def zone(self, net: str, layer: str = "B.Cu", box=None, clearance: float = 0.3, connect: str = "thermal", priority: int | None = None,
+             name: str = "") -> dict:
+        """A copper pour on a net over a rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] (the board outline by default).
 
-        connect: how pads of the net join it: "thermal" (reliefs, KiCad's default) or "solid"."""
+        connect: how pads of the net join it: "thermal" (reliefs, KiCad's default) or "solid".
+        priority: KiCad's zone priority; where two pours of different nets overlap on a layer the higher one fills
+        first and the lower flows round it.  Left out it is 0, unless the new pour sits inside another net's pour on
+        that layer (an island of +1V0 in a GND plane): then it is one above the pours it sits in, so it is cut out of
+        them.  A second net over most of a same-priority pour that is not smaller than it is refused: give priority.
+        Returns {"priority": the priority used, "net": the net}."""
         b = box or self.geometry().get("outline")
         if not b:
             raise HarnessError("The board has no outline yet; draw one or give the zone a box.")
-        pts = " ".join(f"(xy {_r(x)} {_r(y)})" for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])))
+        corners = _poly(b)
+        bb = [min(p[0] for p in corners), min(p[1] for p in corners), max(p[0] for p in corners), max(p[1] for p in corners)]
+        pts = " ".join(f"(xy {_r(x)} {_r(y)})" for x, y in corners)
         net = self._net(net)
         self.flush()
-        for z in self.zones():      # a plane of another net already over this area of the layer: a second pour at its priority would fight it
-            if z.get("keepout") or z["net"] in ("", net) or layer not in z["layers"] or z["priority"] != 0 or not z.get("box"):
-                continue
-            if _overlap_frac(z["box"], [min(b[0], b[2]), min(b[1], b[3]), max(b[0], b[2]), max(b[1], b[3])]) > 0.5:
-                raise HarnessError(f'zone: {layer} already carries a {z["net"]} pour over most of this area; a {net} pour at the same priority would fight it for the copper. Give one a priority or pick another layer.')
+        area = lambda q: max(0.0, (q[2] - q[0]) * (q[3] - q[1]))     # noqa: E731
+        others = [z for z in self.zones() if not z.get("keepout") and z["net"] not in ("", net) and layer in z["layers"] and z.get("box")
+                  and _overlap_frac(z["box"], bb) > 0.5]
+        if priority is None:
+            inside = [z for z in others if area(bb) < area(z["box"])]
+            priority = max((z["priority"] for z in inside), default=-1) + 1 if inside else 0
+        for z in others:      # a plane of another net over this area of the layer at the same priority: the two would fight for the copper
+            if z["priority"] == priority:
+                raise HarnessError(f'zone: {layer} already carries a {z["net"]} pour at priority {priority} over most of this area; a {net} pour at the same priority would fight it for the copper. '
+                                   f'Pass priority= (higher fills first and the lower pour flows round it) or pick another layer.')
         for z in self._call("get_items", kinds=["zone"]).get("items", []):      # one pour of a net on a layer over a box: asking again adds nothing
             sx = z.get("sexpr", "")
             if "keepout" in sx or f'"{layer}"' not in sx or not re.search(r'\(net(_name)? "?' + re.escape(net) + r'"?\)', sx):
                 continue
             have = [(float(a), float(c)) for a, c in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", sx.split("(filled_polygon")[0])]     # not `pts`: that is the new zone's outline
-            if have and abs(min(p[0] for p in have) - min(b[0], b[2])) < 0.01 and abs(max(p[0] for p in have) - max(b[0], b[2])) < 0.01 and abs(min(p[1] for p in have) - min(b[1], b[3])) < 0.01 and abs(max(p[1] for p in have) - max(b[1], b[3])) < 0.01:
-                return
-        self.add_item(f'(zone (net "{net}") (layer "{layer}") (uuid "{_uuid.uuid4()}") (hatch edge 0.5) (connect_pads{' yes' if connect == 'solid' else ''} (clearance {clearance})) (min_thickness 0.25) '
+            if have and abs(min(p[0] for p in have) - bb[0]) < 0.01 and abs(max(p[0] for p in have) - bb[2]) < 0.01 and abs(min(p[1] for p in have) - bb[1]) < 0.01 and abs(max(p[1] for p in have) - bb[3]) < 0.01:
+                return {"priority": int((re.search(r"\(priority (\d+)\)", sx) or [None, 0])[1]), "net": net, "existing": True}
+        self.add_item(f'(zone (net "{net}") (layer "{layer}") (uuid "{_uuid.uuid4()}")' + (f' (name "{name}")' if name else "") + ' (hatch edge 0.5)' + (f" (priority {int(priority)})" if priority else "") +
+                      f' (connect_pads{' yes' if connect == 'solid' else ''} (clearance {clearance})) (min_thickness 0.25) '
                       f'(fill (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts {pts})))')
+        return {"priority": int(priority), "net": net}
 
     def keepout(self, box, layers=None, tracks: bool = True, vias: bool = True, copper: bool = True, footprints: bool = False, name: str = "") -> None:
         """A rule area (KiCad keepout) over a rectangle [x0, y0, x1, y1] (or a polygon [(x, y), ...]): nothing of the kinds named may enter it.

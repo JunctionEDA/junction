@@ -577,19 +577,21 @@ def _backdrill(self, nets: list | None = None, rate_gbps: float | None = None, m
 
 def _ir_drop(self, net: str | None = None, source=None, loads: dict | None = None, current: float | None = None, volts: float | None = None,
              max_drop_pct: float | None = None, rise_c: float | None = None, cell: float | None = None, map: str = "drop", layer: str | None = None,
-             svg: str | None = None, fill: bool = True) -> dict:
+             svg: str | None = None, fill: bool = True, summary: bool = False, limit: int | None = None) -> dict:
     """DC power integrity of a supply net (sim/ir-drop.ts): the copper of every layer (pours, tracks, pads, via
     barrels) solved as a resistor network from its source (a regulator's output pin, else the connector; or source=
     "U2.5" / "U2") to its loads (loads={"U1": 0.25, "U3.7": 0.05} in A, else `current` shared by the load pins).
     Returns {"ok", "summary", "worst": {pad, volts, drop_mv, drop_pct}, "loads", "peak_density": {a_mm2, a_per_mm, at,
     layer}, "tracks" and "vias" (current against IPC-2221), "findings", "power_mw"}.  With no net every supply net
-    is solved and summarised.  svg="path.svg" writes the heat map of the drop (map="density": current density)."""
+    is solved and summarised.  svg="path.svg" writes the heat map of the drop (map="density": current density).
+    summary=True answers the verdict, the worst load and the findings only (a few hundred words); limit caps every list."""
     if fill:
         try:
             self.fill()
         except HarnessError:
             pass
-    args = dict(net=net, source=source, loads=loads, current=current, volts=volts, max_drop_pct=max_drop_pct, rise_c=rise_c, cell=cell, map=map, layer=layer)
+    args = dict(net=net, source=source, loads=loads, current=current, volts=volts, max_drop_pct=max_drop_pct, rise_c=rise_c, cell=cell, map=map, layer=layer,
+                summary=summary or None, limit=limit, plot=True if svg else None)
     res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
     pic = res.pop("svg", None) if isinstance(res, dict) else None
     if svg and pic:

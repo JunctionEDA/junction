@@ -429,6 +429,36 @@ class Blinker(unittest.TestCase):
         with self.assertRaises(Exception):
             board.route(kinds={"TEMP_OUT": "loud"})
 
+    def test_zone_priority_and_a_second_net_on_a_poured_layer(self):
+        self._sheet()
+        board = self.project.board()
+        board.sync()
+        board.outline(100, 100, 130, 125)
+        self.assertEqual(board.zone("GND", layer="F.Cu")["priority"], 0)
+        island = board.zone("+5V", layer="F.Cu", box=[105, 105, 115, 115])     # inside the GND plane: one above it, cut out of it
+        self.assertEqual(island["priority"], 1)
+        with self.assertRaises(kh.HarnessError):
+            board.zone("+5V", layer="F.Cu", box=[100, 100, 130, 125])         # the whole layer again at GND's priority: refused
+        self.assertEqual(board.zone("+5V", layer="F.Cu", box=[(100, 100), (130, 100), (130, 125)], priority=2)["priority"], 2)   # a polygon, priority given
+        zs = sorted((z["net"], z["priority"]) for z in board.zones())
+        self.assertEqual(zs, [("+5V", 1), ("+5V", 2), ("GND", 0)])
+        board.add_item('(zone (net "GND") (layer "B.Cu") (priority 3) (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.25) '
+                       '(fill (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts (xy 100 100) (xy 130 100) (xy 130 125) (xy 100 125))))')
+        self.assertIn(("GND", 3), [(z["net"], z["priority"]) for z in board.zones()])     # a zone written by hand is on its net, not netless
+
+    def test_swap_footprint_keeps_place_and_nets(self):
+        self._sheet()
+        board = self.project.board()
+        board.sync()
+        board.outline(100, 100, 130, 125)
+        board.move("R1", (110, 110))
+        r = board.swap_footprint("R1", "Resistor_SMD:R_0603_1608Metric")
+        self.assertEqual(r["netless_pads"], [], r)
+        part = next(p for p in board.parts() if p["ref"] == "R1")
+        self.assertIn("R_0603", part["footprint"])
+        self.assertAlmostEqual(part["x"], 110, places=2); self.assertAlmostEqual(part["y"], 110, places=2)
+        self.assertEqual(board.pad("R1.1")["net"].lstrip("/"), "+5V")
+
     def test_four_layers_plain_net_names_and_a_blocked_net_is_a_result(self):
         sch, built = self._sheet()
         board = self.project.board()

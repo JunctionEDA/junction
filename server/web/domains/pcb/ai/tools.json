@@ -102,6 +102,14 @@
           "type": "boolean",
           "description": "Library Drift Report (Inspect menu): also compare every symbol of the schematic (all sheets: graphics, pins and flags, and per part its Description, Datasheet and other library fields) or every footprint of the board with its library, and list the items that differ, are no longer in their library or whose library is missing, with the parts that use each and what differs."
         },
+        "summary": {
+          "type": "boolean",
+          "description": "A short answer: the counts (errors, warnings, by_kind over every violation) and the first 5 violations, errors first. Use it on a big board before asking for more."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "List at most this many violations (errors first); more_violations says how many were left out. The counts still cover every one."
+        },
         "show_excluded": {
           "type": "boolean",
           "description": "Board only: list the violations the project excludes (they are left out of the counts otherwise)."
@@ -516,7 +524,7 @@
               },
               "replace_footprints": {
                 "type": "boolean",
-                "description": "update_from_schematic with engine kicad: replace footprints with those the symbols name."
+                "description": "update_from_schematic: Change Footprint for every part whose symbol names another footprint than the board holds (same place, turn and side; pads keep the schematic's nets by number). To swap one part's footprint: set_field Footprint on its symbol, then update_from_schematic with replace_footprints."
               },
               "delete_unused": {
                 "type": "boolean",

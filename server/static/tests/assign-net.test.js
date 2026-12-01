@@ -32,6 +32,20 @@ test("a code-style board gets (net <code>); a by-name board gets (net \"name\")"
   apply(d2, A.assignNetChanges(d2, ["b"], A.boardNetByName(d2, "GND"))); assert.deepEqual(netAtom(d2, "b"), ["GND"]);
   assert.equal(A.boardNetByName(d2, "NOPE"), null);
 });
+test("an item written by hand gets its net in the board's form: (net \"GND\") on a numbered board, a zone's net_name", () => {
+  const doc = codeBoard("");
+  const z = A.normalizeNet(doc, K.parse(`(zone (net "VCC") (layer "F.Cu") (uuid "z") (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`));
+  assert.deepEqual(K.kid(z.node, "net").slice(1), [2]); assert.equal(K.str(K.kid(z.node, "net_name")[1]), "VCC");
+  const z2 = A.normalizeNet(doc, K.parse(`(zone (net 0) (net_name "GND") (layer "F.Cu") (uuid "z2") (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`));
+  assert.deepEqual(K.kid(z2.node, "net").slice(1), [1]);
+  const t = A.normalizeNet(doc, K.parse(`(segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net "GND") (uuid "t"))`));
+  assert.deepEqual(K.kid(t.node, "net").slice(1), [1]);
+  assert.ok(A.normalizeNet(doc, K.parse(`(segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net "NOPE") (uuid "t"))`)).error);
+  const nb = nameBoard(`(segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu") (net "GND") (uuid "a"))`);
+  const z3 = A.normalizeNet(nb, K.parse(`(zone (net 0) (net_name "GND") (layer "F.Cu") (uuid "z3") (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`));
+  assert.deepEqual(K.kid(z3.node, "net").slice(1), ["GND"]);
+  const silk = K.parse(`(gr_line (start 0 0) (end 1 0) (layer "F.SilkS") (uuid "s"))`); assert.equal(A.normalizeNet(nb, silk).node, silk);
+});
 test("a zone keeps its net_name in step; an item already on the net is skipped", () => {
   const doc = codeBoard(`(zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "z") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`);
   apply(doc, A.assignNetChanges(doc, ["z"], A.boardNetByName(doc, "VCC")));

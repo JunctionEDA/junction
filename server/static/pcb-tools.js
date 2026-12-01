@@ -28255,6 +28255,36 @@ ${key3}`);
     }
     return segDist3(t.x1, t.y1, t.x2, t.y2, x, y);
   }
+  function nearestOnTrack(t, x, y) {
+    if (!t.arc) {
+      const vx = t.x2 - t.x1, vy = t.y2 - t.y1, L2 = vx * vx + vy * vy;
+      const u2 = L2 > 0 ? Math.max(0, Math.min(1, ((x - t.x1) * vx + (y - t.y1) * vy) / L2)) : 0;
+      const px = t.x1 + vx * u2, py = t.y1 + vy * u2;
+      return { u: u2, x: px, y: py, d: Math.hypot(px - x, py - y) };
+    }
+    let bu = 0, bd = Infinity;
+    for (let i = 0; i <= 96; i++) {
+      const p2 = trackAt(t, i / 96);
+      const d = Math.hypot(p2.x - x, p2.y - y);
+      if (d < bd) {
+        bd = d;
+        bu = i / 96;
+      }
+    }
+    let lo = Math.max(0, bu - 1 / 96), hi = Math.min(1, bu + 1 / 96);
+    const gr = (Math.sqrt(5) - 1) / 2;
+    const dAt = (u2) => {
+      const p2 = trackAt(t, u2);
+      return Math.hypot(p2.x - x, p2.y - y);
+    };
+    for (let k = 0; k < 40; k++) {
+      const a = hi - gr * (hi - lo), b = lo + gr * (hi - lo);
+      if (dAt(a) < dAt(b)) hi = b;
+      else lo = a;
+    }
+    const u = (lo + hi) / 2, p = trackAt(t, u);
+    return { u, x: p.x, y: p.y, d: Math.hypot(p.x - x, p.y - y) };
+  }
   function segDist3(x1, y1, x2, y2, x, y) {
     const vx = x2 - x1, vy = y2 - y1;
     const L2 = vx * vx + vy * vy;
@@ -29216,29 +29246,31 @@ ${key3}`);
       }
     }
     const ends = /* @__PURE__ */ new Map();
-    for (const { t, li } of thin) {
-      const l = ends.get(li) || [];
-      l.push([t.x1, t.y1], [t.x2, t.y2]);
-      ends.set(li, l);
-    }
+    const endsOn = (li) => {
+      let l = ends.get(li);
+      if (!l) {
+        l = [];
+        ends.set(li, l);
+      }
+      return l;
+    };
+    for (const { t, li } of thin) endsOn(li).push([t.x1, t.y1, 0], [t.x2, t.y2, 0]);
     for (const v of vias) for (const l of v.layers) {
       const li = layers.indexOf(l);
-      if (li < 0) continue;
-      const e = ends.get(li) || [];
-      e.push([v.x, v.y]);
-      ends.set(li, e);
+      if (li >= 0) endsOn(li).push([v.x, v.y, v.size / 2]);
     }
+    for (const p of pads) for (let li = 0; li < L; li++) if (p.layers.has(layers[li])) endsOn(li).push([p.x, p.y, Math.min(p.base.w, p.base.h) / 2]);
+    const ties = [];
     const trackRows = [];
     for (const { t, li } of thin) {
       const len4 = trackLength(t);
       if (len4 < 1e-6) continue;
       const cuts = /* @__PURE__ */ new Set([0, 1]);
-      if (!t.arc) for (const p of ends.get(li) || []) {
-        const vx = t.x2 - t.x1, vy = t.y2 - t.y1;
-        const u = ((p[0] - t.x1) * vx + (p[1] - t.y1) * vy) / (vx * vx + vy * vy);
-        if (u <= 1e-4 || u >= 1 - 1e-4) continue;
-        const d = Math.hypot(t.x1 + vx * u - p[0], t.y1 + vy * u - p[1]);
-        if (d <= t.w / 2) cuts.add(u);
+      for (const p of ends.get(li) || []) {
+        const n2 = nearestOnTrack(t, p[0], p[1]);
+        if (n2.u * len4 <= 1e-3 || (1 - n2.u) * len4 <= 1e-3 || n2.d > t.w / 2 + p[2] + 1e-3) continue;
+        cuts.add(n2.u);
+        if (n2.d > 1e-3) ties.push({ li, a: [n2.x, n2.y], b: [p[0], p[1]] });
       }
       const us = Array.from(cuts).sort((a, b2) => a - b2);
       for (let k = 0; k + 1 < us.length; k++) {
@@ -29317,6 +29349,7 @@ ${key3}`);
         prevLi = li;
       }
     }
+    for (const tie of ties) edge(jointAt2(tie.li, tie.a[0], tie.a[1]), jointAt2(tie.li, tie.b[0], tie.b[1]), sigma * thick[tie.li] * 20);
     const padNodes = (p) => {
       const out = /* @__PURE__ */ new Map();
       for (let li = 0; li < L; li++) {
@@ -29352,6 +29385,21 @@ ${key3}`);
       const tot = Array.from(out.values()).reduce((a, b2) => a + b2, 0);
       return Array.from(out.entries()).map(([n2, w]) => ({ n: n2, w: w / tot }));
     };
+    for (const p of pads) {
+      const r = Math.max(p.base.w, p.base.h);
+      for (let li = 0; li < L; li++) {
+        if (!p.layers.has(layers[li])) continue;
+        let polys = null;
+        let mine = null;
+        for (const [id, x2, y] of jointXY) {
+          if (nodeLayer[id] !== li || Math.abs(x2 - p.x) > r || Math.abs(y - p.y) > r) continue;
+          polys = polys || padPolys2(p, layers[li], m);
+          if (Math.hypot(x2 - p.x, y - p.y) > 0.01 && !inPolys(polys, x2, y)) continue;
+          mine = mine || padNodes(p).filter(({ n: n2 }) => n2 !== id && nodeLayer[n2] === li);
+          for (const { n: n2, w } of mine) edge(id, n2, sigma * thick[li] * 20 * Math.max(w, 0.05));
+        }
+      }
+    }
     const fixed = new Uint8Array(nn);
     for (const p of src.pads) for (const { n: n2 } of padNodes(p)) {
       fixed[n2] = 1;
@@ -31128,25 +31176,54 @@ ${key3}`);
       }
     });
     const cuts = /* @__PURE__ */ new Map();
+    const cutAt = (j, u, join) => {
+      const o2 = tracks[j];
+      const q4 = nearPt(o2, u);
+      const pt5 = point(q4.x, q4.y, o2.layer);
+      uf.join(pt5, join);
+      const l = cuts.get(j);
+      if (l) l.push({ u, pt: pt5 });
+      else cuts.set(j, [{ u, pt: pt5 }]);
+    };
+    const nearPt = (t, u) => trackAt(t, u);
+    const inside5 = (t, u) => {
+      const L = trackLength(t);
+      return u * L > 1e-3 && (1 - u) * L > 1e-3;
+    };
     tracks.forEach((t, i) => {
       for (const k of [0, 1]) {
         const id = ends[i][k];
-        if (attached.has(id)) continue;
         const [x, y] = endXY(t, k);
         tracks.forEach((o2, j) => {
-          if (j === i || o2.layer !== t.layer || o2.net !== t.net || o2.arc) return;
-          if (distToTrack(o2, x, y) > o2.w / 2 + 1e-3) return;
-          const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1;
-          const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
-          if (u <= 1e-3 || u >= 0.999) return;
-          const pt5 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
-          uf.join(pt5, id);
-          const l = cuts.get(j);
-          if (l) l.push({ u, pt: pt5 });
-          else cuts.set(j, [{ u, pt: pt5 }]);
+          if (j === i || o2.layer !== t.layer || o2.net !== t.net) return;
+          const n2 = nearestOnTrack(o2, x, y);
+          if (n2.d > o2.w / 2 + 1e-3 || !inside5(o2, n2.u)) return;
+          cutAt(j, n2.u, id);
         });
       }
     });
+    tracks.forEach((t, j) => {
+      for (const v of viasOn) {
+        if (v.net !== t.net) continue;
+        const li = v.layers.indexOf(t.layer);
+        if (li < 0) continue;
+        const n2 = nearestOnTrack(t, v.x, v.y);
+        if (n2.d > v.size / 2 + 1e-3 || !inside5(t, n2.u)) continue;
+        cutAt(j, n2.u, viaPts.get(v)[li]);
+      }
+      for (const p of padsOn) {
+        if (p.net !== t.net || !p.layers.has(t.layer)) continue;
+        const n2 = nearestOnTrack(t, p.x, p.y);
+        if (!inside5(t, n2.u)) continue;
+        if (n2.d > 0.01 && !inPolys(polysOf(p, t.layer), n2.x, n2.y)) continue;
+        cutAt(j, n2.u, padPt.get(p));
+      }
+    });
+    for (const [j, l] of cuts) {
+      const L = trackLength(tracks[j]);
+      l.sort((p, q4) => p.u - q4.u);
+      for (let a = 1; a < l.length; a++) if ((l[a].u - l[a - 1].u) * L < 1e-3) uf.join(l[a].pt, l[a - 1].pt);
+    }
     const nodeOf = /* @__PURE__ */ new Map();
     const nodes = [];
     const nodeAt = (pt5) => {
@@ -99100,6 +99177,34 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return node;
   }
+  function normalizeNet(doc, node) {
+    const kind = String(node[0]);
+    const n2 = K.kid(node, "net");
+    if (!n2 || !takesNet({ kind, node })) return { node };
+    const nameNode = K.kid(node, "net_name");
+    const nets = doc.nets;
+    let want;
+    if (typeof n2[1] === "number") {
+      const named = nameNode ? K.str(nameNode[1]) : n2.length > 2 ? K.str(n2[2]) : null;
+      if (named !== null && named !== "") want = boardNetByName(doc, named);
+      else if (n2[1] === 0) want = { code: 0, name: "" };
+      else want = nets && nets.has(n2[1]) ? { code: n2[1], name: String(nets.get(n2[1])) } : null;
+      if (!want) return { error: `the board has no net ${named || n2[1]} (list_nets lists them)` };
+    } else {
+      const name = K.str(n2[1]);
+      want = boardNetByName(doc, name);
+      if (!want) {
+        if (netStyle(doc) === "name") return { node };
+        return { error: `the board has no net named ${name} (list_nets lists them)` };
+      }
+    }
+    const out = withNet(doc, { kind, node }, want);
+    if (kind === "zone" && netStyle(doc) === "code" && !K.kid(out, "net_name")) {
+      const i = out.findIndex((c) => Array.isArray(c) && c[0] === "net");
+      out.splice(i + 1, 0, ["net_name", want.name]);
+    }
+    return { node: out };
+  }
   function assignNetChanges(doc, ids, net) {
     const out = [];
     for (const id of ids) {
@@ -99162,7 +99267,7 @@ Press <esc> to cancel all; double-click to finish`;
     });
     return true;
   }
-  var assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet };
+  var assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet, normalizeNet };
 
   // web/domains/pcb/tools/pcb-tools/array.ts
   var AIU = 1e6;

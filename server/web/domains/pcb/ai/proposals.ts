@@ -296,6 +296,25 @@ async function planSync(board: any, e: Edit): Promise<SyncPlan> {
   const refs = Array.from(parts.keys()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   for (const ref of refs) {
     const part = parts.get(ref)!; const have = onBoard.get(ref);
+    const haveId = have ? String(have.node[1] || "") : "";
+    if (have && e.replace_footprints === true && part.fpid && haveId !== part.fpid) {
+      // Change Footprint (replace_footprints): BOARD::ExchangeFootprint puts the library's footprint where this one is
+      // (place, turn, side, lock, uuid, fields), then the pads take the schematic's nets by number
+      try {
+        const given = e.footprints && typeof e.footprints === "object" ? e.footprints[part.fpid] : undefined;
+        const sexpr = typeof given === "string" && given ? given : await kicadFootprint(part.fpid);
+        const padNets: Record<string, string> = {};
+        const fresh = footprintNode(part.fpid, sexpr, ref, part.value, {}, (pad) => { const n = part.pins.get(pad); if (!n) return null; padNets[pad] = n; return netOf(n); });
+        const ex = P.exchange.exchangeFootprint(have.node, fresh);
+        const node = ex.node;
+        for (const pad of k.kids(node, "pad")) {
+          const i = pad.findIndex((q: any) => Array.isArray(q) && q[0] === "net"); if (i >= 0) pad.splice(i, 1);
+          const want = part.pins.get(k.str(pad[1])); if (want) pad.push(netOf(want));
+        }
+        updates.push({ item: have, node, what: `footprint ${haveId} → ${part.fpid}`, padNets });
+      } catch (err) { problems.push(`${ref}: ${err instanceof Error ? err.message : String(err)}`); }
+      continue;
+    }
     if (have) {
       const node = k.cloneNode(have.node); const what: string[] = []; const padNets: Record<string, string> = {};
       for (const pad of k.kids(node, "pad")) {
@@ -1078,7 +1097,8 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         case "add_item": {
           const trees = k.parseAll(text(e.sexpr, "sexpr"));
           if (trees.length !== 1 || !Array.isArray(trees[0])) throw new ToolError("sexpr must be exactly one item");
-          const node = trees[0]; const kind = String(node[0]);
+          let node = trees[0]; const kind = String(node[0]);
+          if (!isSch && PCB() && PCB().assignNet) { const nn = PCB().assignNet.normalizeNet(doc, node); if (nn.error) throw new ToolError(nn.error); node = nn.node; }   // (net "GND") on a numbered board, a zone's net_name: in the board's own form
           const scratch = Object.assign({}, doc, { items: new Map() });
           if (!k.uuidOf(node)) node.push(["uuid", k.newUuid()]);
           if (doc.items.has(k.uuidOf(node))) throw new ToolError("that uuid is already in the document; leave the uuid out and one is assigned");

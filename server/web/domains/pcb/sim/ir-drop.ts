@@ -22,7 +22,7 @@ import { boardModel, type BoardModel, type Footprint, type Node, type Pad, type 
 import { stadium } from "../fab/poly";
 import { circlePoints, type Pt } from "../fab/prims";
 import { isSupply } from "../router/netkind";
-import { bare, boardStack, cuOf, isGround, padPolys, r2, r3, trackAt, trackLength } from "./integrity-base";
+import { bare, boardStack, cuOf, inPolys, isGround, nearestOnTrack, padPolys, r2, r3, trackAt, trackLength } from "./integrity-base";
 
 export interface IrOptions {
   /** the supply net (3V3, +5V, VBUS …) */
@@ -231,7 +231,7 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
   const rel = (li: number, x: number, y: number): number => { if (!tAt) return 1; const t = tAt(layers[li], x, y); if (!isFinite(t)) return 1; if (t > cuMax) cuMax = t; return rho / rhoCu(t); };
   const relCell: Float32Array[] = cover.map((cov, li) => { const a = new Float32Array(ncell).fill(1); if (tAt) for (let c = 0; c < ncell; c++) if (cov[c] > 1e-6) a[c] = rel(li, g.x0 + ((c % g.nx) + 0.5) * h, g.y0 + (Math.floor(c / g.nx) + 0.5) * h); return a; });
   const cellAt = (x: number, y: number): number => { const i = Math.floor((x - g.x0) / h), j = Math.floor((y - g.y0) / h); return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? -1 : j * g.nx + i; };
-  const covered = (li: number, x: number, y: number): number => { const c = cellAt(x, y); return c >= 0 && cover[li][c] >= 0.5 ? nodeOf[li][c] : -1; };
+  const covered = (li: number, x: number, y: number): number => { const c = cellAt(x, y); return c >= 0 && cover[li][c] >= 0.5 ? nodeOf[li][c] : -1; };   // (a run over less is still drawn as a resistor; anyNode joins its ends)
   const anyNode = (li: number, x: number, y: number): number => {
     const c = cellAt(x, y); if (c < 0) return -1; if (nodeOf[li][c] >= 0 && cover[li][c] >= 0.25) return nodeOf[li][c];
     // the best covered cell next to it
@@ -259,17 +259,24 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
     }
   }
   // narrow tracks: the pieces that are not over the net's copper on their layer, split where another track's end lands on them
-  const ends = new Map<number, Pt[]>();
-  for (const { t, li } of thin) { const l = ends.get(li) || []; l.push([t.x1, t.y1], [t.x2, t.y2]); ends.set(li, l); }
-  for (const v of vias) for (const l of v.layers) { const li = layers.indexOf(l); if (li < 0) continue; const e = ends.get(li) || []; e.push([v.x, v.y]); ends.set(li, e); }
+  // (what lands on a track: other narrow tracks' ends, vias and the net's pads it runs through; each with the distance
+  // from the centre line it may be off and still touch)
+  const ends = new Map<number, [number, number, number][]>();
+  const endsOn = (li: number) => { let l = ends.get(li); if (!l) { l = []; ends.set(li, l); } return l; };
+  for (const { t, li } of thin) endsOn(li).push([t.x1, t.y1, 0], [t.x2, t.y2, 0]);
+  for (const v of vias) for (const l of v.layers) { const li = layers.indexOf(l); if (li >= 0) endsOn(li).push([v.x, v.y, v.size / 2]); }
+  for (const p of pads) for (let li = 0; li < L; li++) if (p.layers.has(layers[li])) endsOn(li).push([p.x, p.y, Math.min(p.base.w, p.base.h) / 2]);
+  // a T: the cut on the track and the end that lands on it are tied together (the end need not lie on the centre line)
+  const ties: { li: number; a: [number, number]; b: [number, number] }[] = [];
   const trackRows: { t: Track; li: number; a: number; b: number; gg: number; len: number; p1: Pt; p2: Pt }[] = [];
   for (const { t, li } of thin) {
     const len = trackLength(t); if (len < 1e-6) continue;
     // the fractions where something joins it in the middle
     const cuts = new Set<number>([0, 1]);
-    if (!t.arc) for (const p of ends.get(li) || []) {
-      const vx = t.x2 - t.x1, vy = t.y2 - t.y1; const u = ((p[0] - t.x1) * vx + (p[1] - t.y1) * vy) / (vx * vx + vy * vy);
-      if (u <= 1e-4 || u >= 1 - 1e-4) continue; const d = Math.hypot(t.x1 + vx * u - p[0], t.y1 + vy * u - p[1]); if (d <= t.w / 2) cuts.add(u);
+    for (const p of ends.get(li) || []) {
+      const n = nearestOnTrack(t, p[0], p[1]);
+      if (n.u * len <= 1e-3 || (1 - n.u) * len <= 1e-3 || n.d > t.w / 2 + p[2] + 1e-3) continue;
+      cuts.add(n.u); if (n.d > 1e-3) ties.push({ li, a: [n.x, n.y], b: [p[0], p[1]] });
     }
     const us = Array.from(cuts).sort((a, b) => a - b);
     for (let k = 0; k + 1 < us.length; k++) {
@@ -319,6 +326,7 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
       prev = n; prevLi = li;
     }
   }
+  for (const tie of ties) edge(jointAt(tie.li, tie.a[0], tie.a[1]), jointAt(tie.li, tie.b[0], tie.b[1]), sigma * thick[tie.li] * 20);
   // ---- sources and loads on their nodes
   const padNodes = (p: Pad): { n: number; w: number }[] => {
     const out = new Map<number, number>();
@@ -341,6 +349,19 @@ export function irDropModel(m: BoardModel, o: IrOptions): IrResult {
     const tot = Array.from(out.values()).reduce((a, b) => a + b, 0);
     return Array.from(out.entries()).map(([n, w]) => ({ n, w: w / tot }));
   };
+  // a narrow track's joint inside a pad of the net is on the pad, however few cells the pad covers at this cell size
+  for (const p of pads) {
+    const r = Math.max(p.base.w, p.base.h);
+    for (let li = 0; li < L; li++) {
+      if (!p.layers.has(layers[li])) continue; let polys: Pt[][] | null = null; let mine: { n: number; w: number }[] | null = null;
+      for (const [id, x, y] of jointXY) {
+        if (nodeLayer[id] !== li || Math.abs(x - p.x) > r || Math.abs(y - p.y) > r) continue;
+        polys = polys || padPolys(p, layers[li], m); if (Math.hypot(x - p.x, y - p.y) > 0.01 && !inPolys(polys, x, y)) continue;
+        mine = mine || padNodes(p).filter(({ n }) => n !== id && nodeLayer[n] === li);
+        for (const { n, w } of mine) edge(id, n, sigma * thick[li] * 20 * Math.max(w, 0.05));
+      }
+    }
+  }
   const fixed = new Uint8Array(nn);
   for (const p of src.pads) for (const { n } of padNodes(p)) { fixed[n] = 1; crowd.add(n); }
   const inject = new Float64Array(nn);

@@ -11,7 +11,7 @@ import { isSupply, pairName } from "../router/netkind";
 import { stackupOf, traceOn, z0 as zTrace, type Stackup, type Trace } from "../router/impedance";
 import { parseValue } from "./em-model";
 import { voltsOf } from "./ir-drop";
-import { bare, between, boardStack, distToTrack, inPolys, isGround, padPolys, r2, r3, trackLength, type Stack } from "./integrity-base";
+import { bare, between, boardStack, distToTrack, inPolys, isGround, nearestOnTrack, padPolys, r2, r3, trackAt as trackAtPt, trackLength, type Stack } from "./integrity-base";
 
 const C_MM_S = 299792458e3;
 const RHO_CU = 1.7241e-8;
@@ -162,21 +162,41 @@ export function netTopology(m: BoardModel, net: string, o: { follow?: boolean } 
       }
     }
   });
-  // a track end landing on the middle of another track (a T): that track is cut there
+  // a track end landing on the middle of another track (a T), a via sitting on a track's middle, or a track running on
+  // through a pad of its net: that track is cut there and joined to it.  A track end is cut into the track it lands on
+  // even when it also meets other tracks there (two tracks leaving one point of a third), and arcs are cut too.
   const cuts = new Map<number, { u: number; pt: number }[]>();
+  const cutAt = (j: number, u: number, join: number) => {
+    const o2 = tracks[j]; const q = nearPt(o2, u); const pt = point(q.x, q.y, o2.layer); uf.join(pt, join);
+    const l = cuts.get(j); if (l) l.push({ u, pt }); else cuts.set(j, [{ u, pt }]);
+  };
+  const nearPt = (t: Track, u: number) => trackAtPt(t, u);
+  const inside = (t: Track, u: number) => { const L = trackLength(t); return u * L > 1e-3 && (1 - u) * L > 1e-3; };
   tracks.forEach((t, i) => {
     for (const k of [0, 1] as const) {
-      const id = ends[i][k]; if (attached.has(id)) continue; const [x, y] = endXY(t, k);
+      const id = ends[i][k]; const [x, y] = endXY(t, k);
       tracks.forEach((o2, j) => {
-        if (j === i || o2.layer !== t.layer || o2.net !== t.net || o2.arc) return;
-        if (distToTrack(o2, x, y) > o2.w / 2 + 1e-3) return;
-        const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1; const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
-        if (u <= 0.001 || u >= 0.999) return;
-        const pt = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer); uf.join(pt, id);
-        const l = cuts.get(j); if (l) l.push({ u, pt }); else cuts.set(j, [{ u, pt }]);
+        if (j === i || o2.layer !== t.layer || o2.net !== t.net) return;
+        const n = nearestOnTrack(o2, x, y); if (n.d > o2.w / 2 + 1e-3 || !inside(o2, n.u)) return;
+        cutAt(j, n.u, id);
       });
     }
   });
+  tracks.forEach((t, j) => {
+    for (const v of viasOn) {
+      if (v.net !== t.net) continue; const li = v.layers.indexOf(t.layer); if (li < 0) continue;
+      const n = nearestOnTrack(t, v.x, v.y); if (n.d > v.size / 2 + 1e-3 || !inside(t, n.u)) continue;
+      cutAt(j, n.u, viaPts.get(v)![li]);
+    }
+    for (const p of padsOn) {
+      if (p.net !== t.net || !p.layers.has(t.layer)) continue;
+      const n = nearestOnTrack(t, p.x, p.y); if (!inside(t, n.u)) continue;
+      if (n.d > 0.01 && !inPolys(polysOf(p, t.layer), n.x, n.y)) continue;
+      cutAt(j, n.u, padPt.get(p)!);
+    }
+  });
+  // cuts at one place along a track are one point
+  for (const [j, l] of cuts) { const L = trackLength(tracks[j]); l.sort((p, q) => p.u - q.u); for (let a = 1; a < l.length; a++) if ((l[a].u - l[a - 1].u) * L < 1e-3) uf.join(l[a].pt, l[a - 1].pt); }
   // the nodes: one per joined set of points
   const nodeOf = new Map<number, number>(); const nodes: TNode[] = [];
   const nodeAt = (pt: number): number => {

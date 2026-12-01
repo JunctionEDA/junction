@@ -56485,6 +56485,36 @@ ${key32}`);
         }
         return segDist32(t.x1, t.y1, t.x2, t.y2, x, y);
       }
+      function nearestOnTrack2(t, x, y) {
+        if (!t.arc) {
+          const vx = t.x2 - t.x1, vy = t.y2 - t.y1, L2 = vx * vx + vy * vy;
+          const u2 = L2 > 0 ? Math.max(0, Math.min(1, ((x - t.x1) * vx + (y - t.y1) * vy) / L2)) : 0;
+          const px = t.x1 + vx * u2, py = t.y1 + vy * u2;
+          return { u: u2, x: px, y: py, d: Math.hypot(px - x, py - y) };
+        }
+        let bu = 0, bd = Infinity;
+        for (let i = 0; i <= 96; i++) {
+          const p2 = trackAt2(t, i / 96);
+          const d = Math.hypot(p2.x - x, p2.y - y);
+          if (d < bd) {
+            bd = d;
+            bu = i / 96;
+          }
+        }
+        let lo = Math.max(0, bu - 1 / 96), hi = Math.min(1, bu + 1 / 96);
+        const gr = (Math.sqrt(5) - 1) / 2;
+        const dAt = (u2) => {
+          const p2 = trackAt2(t, u2);
+          return Math.hypot(p2.x - x, p2.y - y);
+        };
+        for (let k = 0; k < 40; k++) {
+          const a = hi - gr * (hi - lo), b = lo + gr * (hi - lo);
+          if (dAt(a) < dAt(b)) hi = b;
+          else lo = a;
+        }
+        const u = (lo + hi) / 2, p = trackAt2(t, u);
+        return { u, x: p.x, y: p.y, d: Math.hypot(p.x - x, p.y - y) };
+      }
       function segDist32(x1, y1, x2, y2, x, y) {
         const vx = x2 - x1, vy = y2 - y1;
         const L2 = vx * vx + vy * vy;
@@ -57442,29 +57472,31 @@ ${key32}`);
           }
         }
         const ends = /* @__PURE__ */ new Map();
-        for (const { t, li } of thin) {
-          const l = ends.get(li) || [];
-          l.push([t.x1, t.y1], [t.x2, t.y2]);
-          ends.set(li, l);
-        }
+        const endsOn = (li) => {
+          let l = ends.get(li);
+          if (!l) {
+            l = [];
+            ends.set(li, l);
+          }
+          return l;
+        };
+        for (const { t, li } of thin) endsOn(li).push([t.x1, t.y1, 0], [t.x2, t.y2, 0]);
         for (const v of vias2) for (const l of v.layers) {
           const li = layers.indexOf(l);
-          if (li < 0) continue;
-          const e = ends.get(li) || [];
-          e.push([v.x, v.y]);
-          ends.set(li, e);
+          if (li >= 0) endsOn(li).push([v.x, v.y, v.size / 2]);
         }
+        for (const p of pads) for (let li = 0; li < L; li++) if (p.layers.has(layers[li])) endsOn(li).push([p.x, p.y, Math.min(p.base.w, p.base.h) / 2]);
+        const ties = [];
         const trackRows = [];
         for (const { t, li } of thin) {
           const len4 = trackLength2(t);
           if (len4 < 1e-6) continue;
           const cuts = /* @__PURE__ */ new Set([0, 1]);
-          if (!t.arc) for (const p of ends.get(li) || []) {
-            const vx = t.x2 - t.x1, vy = t.y2 - t.y1;
-            const u = ((p[0] - t.x1) * vx + (p[1] - t.y1) * vy) / (vx * vx + vy * vy);
-            if (u <= 1e-4 || u >= 1 - 1e-4) continue;
-            const d = Math.hypot(t.x1 + vx * u - p[0], t.y1 + vy * u - p[1]);
-            if (d <= t.w / 2) cuts.add(u);
+          for (const p of ends.get(li) || []) {
+            const n22 = nearestOnTrack2(t, p[0], p[1]);
+            if (n22.u * len4 <= 1e-3 || (1 - n22.u) * len4 <= 1e-3 || n22.d > t.w / 2 + p[2] + 1e-3) continue;
+            cuts.add(n22.u);
+            if (n22.d > 1e-3) ties.push({ li, a: [n22.x, n22.y], b: [p[0], p[1]] });
           }
           const us = Array.from(cuts).sort((a, b2) => a - b2);
           for (let k = 0; k + 1 < us.length; k++) {
@@ -57543,6 +57575,7 @@ ${key32}`);
             prevLi = li;
           }
         }
+        for (const tie of ties) edge(jointAt2(tie.li, tie.a[0], tie.a[1]), jointAt2(tie.li, tie.b[0], tie.b[1]), sigma * thick[tie.li] * 20);
         const padNodes = (p) => {
           const out2 = /* @__PURE__ */ new Map();
           for (let li = 0; li < L; li++) {
@@ -57578,6 +57611,21 @@ ${key32}`);
           const tot = Array.from(out2.values()).reduce((a, b2) => a + b2, 0);
           return Array.from(out2.entries()).map(([n22, w]) => ({ n: n22, w: w / tot }));
         };
+        for (const p of pads) {
+          const r = Math.max(p.base.w, p.base.h);
+          for (let li = 0; li < L; li++) {
+            if (!p.layers.has(layers[li])) continue;
+            let polys = null;
+            let mine = null;
+            for (const [id, x2, y] of jointXY) {
+              if (nodeLayer[id] !== li || Math.abs(x2 - p.x) > r || Math.abs(y - p.y) > r) continue;
+              polys = polys || padPolys22(p, layers[li], m);
+              if (Math.hypot(x2 - p.x, y - p.y) > 0.01 && !inPolys2(polys, x2, y)) continue;
+              mine = mine || padNodes(p).filter(({ n: n22 }) => n22 !== id && nodeLayer[n22] === li);
+              for (const { n: n22, w } of mine) edge(id, n22, sigma * thick[li] * 20 * Math.max(w, 0.05));
+            }
+          }
+        }
         const fixed2 = new Uint8Array(nn);
         for (const p of src.pads) for (const { n: n22 } of padNodes(p)) {
           fixed2[n22] = 1;
@@ -59344,25 +59392,54 @@ ${key32}`);
           }
         });
         const cuts = /* @__PURE__ */ new Map();
+        const cutAt = (j, u, join) => {
+          const o2 = tracks[j];
+          const q42 = nearPt(o2, u);
+          const pt52 = point(q42.x, q42.y, o2.layer);
+          uf.join(pt52, join);
+          const l = cuts.get(j);
+          if (l) l.push({ u, pt: pt52 });
+          else cuts.set(j, [{ u, pt: pt52 }]);
+        };
+        const nearPt = (t, u) => trackAt2(t, u);
+        const inside5 = (t, u) => {
+          const L = trackLength2(t);
+          return u * L > 1e-3 && (1 - u) * L > 1e-3;
+        };
         tracks.forEach((t, i) => {
           for (const k of [0, 1]) {
             const id = ends[i][k];
-            if (attached.has(id)) continue;
             const [x, y] = endXY(t, k);
             tracks.forEach((o2, j) => {
-              if (j === i || o2.layer !== t.layer || o2.net !== t.net || o2.arc) return;
-              if (distToTrack2(o2, x, y) > o2.w / 2 + 1e-3) return;
-              const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1;
-              const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
-              if (u <= 1e-3 || u >= 0.999) return;
-              const pt52 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
-              uf.join(pt52, id);
-              const l = cuts.get(j);
-              if (l) l.push({ u, pt: pt52 });
-              else cuts.set(j, [{ u, pt: pt52 }]);
+              if (j === i || o2.layer !== t.layer || o2.net !== t.net) return;
+              const n22 = nearestOnTrack2(o2, x, y);
+              if (n22.d > o2.w / 2 + 1e-3 || !inside5(o2, n22.u)) return;
+              cutAt(j, n22.u, id);
             });
           }
         });
+        tracks.forEach((t, j) => {
+          for (const v of viasOn) {
+            if (v.net !== t.net) continue;
+            const li = v.layers.indexOf(t.layer);
+            if (li < 0) continue;
+            const n22 = nearestOnTrack2(t, v.x, v.y);
+            if (n22.d > v.size / 2 + 1e-3 || !inside5(t, n22.u)) continue;
+            cutAt(j, n22.u, viaPts.get(v)[li]);
+          }
+          for (const p of padsOn) {
+            if (p.net !== t.net || !p.layers.has(t.layer)) continue;
+            const n22 = nearestOnTrack2(t, p.x, p.y);
+            if (!inside5(t, n22.u)) continue;
+            if (n22.d > 0.01 && !inPolys2(polysOf(p, t.layer), n22.x, n22.y)) continue;
+            cutAt(j, n22.u, padPt.get(p));
+          }
+        });
+        for (const [j, l] of cuts) {
+          const L = trackLength2(tracks[j]);
+          l.sort((p, q42) => p.u - q42.u);
+          for (let a = 1; a < l.length; a++) if ((l[a].u - l[a - 1].u) * L < 1e-3) uf.join(l[a].pt, l[a - 1].pt);
+        }
         const nodeOf = /* @__PURE__ */ new Map();
         const nodes = [];
         const nodeAt = (pt52) => {
@@ -126975,6 +127052,34 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return node2;
       }
+      function normalizeNet(doc2, node2) {
+        const kind = String(node2[0]);
+        const n22 = K23.kid(node2, "net");
+        if (!n22 || !takesNet({ kind, node: node2 })) return { node: node2 };
+        const nameNode = K23.kid(node2, "net_name");
+        const nets2 = doc2.nets;
+        let want2;
+        if (typeof n22[1] === "number") {
+          const named = nameNode ? K23.str(nameNode[1]) : n22.length > 2 ? K23.str(n22[2]) : null;
+          if (named !== null && named !== "") want2 = boardNetByName(doc2, named);
+          else if (n22[1] === 0) want2 = { code: 0, name: "" };
+          else want2 = nets2 && nets2.has(n22[1]) ? { code: n22[1], name: String(nets2.get(n22[1])) } : null;
+          if (!want2) return { error: `the board has no net ${named || n22[1]} (list_nets lists them)` };
+        } else {
+          const name = K23.str(n22[1]);
+          want2 = boardNetByName(doc2, name);
+          if (!want2) {
+            if (netStyle(doc2) === "name") return { node: node2 };
+            return { error: `the board has no net named ${name} (list_nets lists them)` };
+          }
+        }
+        const out2 = withNet(doc2, { kind, node: node2 }, want2);
+        if (kind === "zone" && netStyle(doc2) === "code" && !K23.kid(out2, "net_name")) {
+          const i = out2.findIndex((c) => Array.isArray(c) && c[0] === "net");
+          out2.splice(i + 1, 0, ["net_name", want2.name]);
+        }
+        return { node: out2 };
+      }
       function assignNetChanges(doc2, ids, net) {
         const out2 = [];
         for (const id of ids) {
@@ -127037,7 +127142,7 @@ Press <esc> to cancel all; double-click to finish`;
         });
         return true;
       }
-      var assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet };
+      var assignNetApi = { takesNet, assignNetChanges, boardNetByName, withNet, normalizeNet };
       var AIU = 1e6;
       var arraySize = (o) => o.type === "circular" ? Math.max(0, Math.trunc(o.count)) : Math.max(0, Math.trunc(o.nx)) * Math.max(0, Math.trunc(o.ny));
       function arrayGridCoords(o, n22) {
@@ -222850,6 +222955,32 @@ async function planSync(board3, e) {
   for (const ref of refs) {
     const part = parts.get(ref);
     const have = onBoard2.get(ref);
+    const haveId = have ? String(have.node[1] || "") : "";
+    if (have && e.replace_footprints === true && part.fpid && haveId !== part.fpid) {
+      try {
+        const given = e.footprints && typeof e.footprints === "object" ? e.footprints[part.fpid] : void 0;
+        const sexpr = typeof given === "string" && given ? given : await kicadFootprint(part.fpid);
+        const padNets = {};
+        const fresh2 = footprintNode2(part.fpid, sexpr, ref, part.value, {}, (pad2) => {
+          const n3 = part.pins.get(pad2);
+          if (!n3) return null;
+          padNets[pad2] = n3;
+          return netOf3(n3);
+        });
+        const ex = P5.exchange.exchangeFootprint(have.node, fresh2);
+        const node2 = ex.node;
+        for (const pad2 of k.kids(node2, "pad")) {
+          const i = pad2.findIndex((q6) => Array.isArray(q6) && q6[0] === "net");
+          if (i >= 0) pad2.splice(i, 1);
+          const want2 = part.pins.get(k.str(pad2[1]));
+          if (want2) pad2.push(netOf3(want2));
+        }
+        updates.push({ item: have, node: node2, what: `footprint ${haveId} \u2192 ${part.fpid}`, padNets });
+      } catch (err) {
+        problems.push(`${ref}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      continue;
+    }
     if (have) {
       const node2 = k.cloneNode(have.node);
       const what = [];
@@ -224064,8 +224195,13 @@ function build3(input) {
         case "add_item": {
           const trees2 = k.parseAll(text6(e.sexpr, "sexpr"));
           if (trees2.length !== 1 || !Array.isArray(trees2[0])) throw new ToolError("sexpr must be exactly one item");
-          const node2 = trees2[0];
+          let node2 = trees2[0];
           const kind = String(node2[0]);
+          if (!isSch4 && PCB6() && PCB6().assignNet) {
+            const nn = PCB6().assignNet.normalizeNet(doc2, node2);
+            if (nn.error) throw new ToolError(nn.error);
+            node2 = nn.node;
+          }
           const scratch = Object.assign({}, doc2, { items: /* @__PURE__ */ new Map() });
           if (!k.uuidOf(node2)) node2.push(["uuid", k.newUuid()]);
           if (doc2.items.has(k.uuidOf(node2))) throw new ToolError("that uuid is already in the document; leave the uuid out and one is assigned");
@@ -262406,6 +262542,36 @@ function distToTrack(t, x, y) {
   }
   return segDist3(t.x1, t.y1, t.x2, t.y2, x, y);
 }
+function nearestOnTrack(t, x, y) {
+  if (!t.arc) {
+    const vx = t.x2 - t.x1, vy = t.y2 - t.y1, L2 = vx * vx + vy * vy;
+    const u2 = L2 > 0 ? Math.max(0, Math.min(1, ((x - t.x1) * vx + (y - t.y1) * vy) / L2)) : 0;
+    const px = t.x1 + vx * u2, py = t.y1 + vy * u2;
+    return { u: u2, x: px, y: py, d: Math.hypot(px - x, py - y) };
+  }
+  let bu = 0, bd = Infinity;
+  for (let i = 0; i <= 96; i++) {
+    const p2 = trackAt(t, i / 96);
+    const d = Math.hypot(p2.x - x, p2.y - y);
+    if (d < bd) {
+      bd = d;
+      bu = i / 96;
+    }
+  }
+  let lo = Math.max(0, bu - 1 / 96), hi = Math.min(1, bu + 1 / 96);
+  const gr = (Math.sqrt(5) - 1) / 2;
+  const dAt = (u2) => {
+    const p2 = trackAt(t, u2);
+    return Math.hypot(p2.x - x, p2.y - y);
+  };
+  for (let k = 0; k < 40; k++) {
+    const a = hi - gr * (hi - lo), b = lo + gr * (hi - lo);
+    if (dAt(a) < dAt(b)) hi = b;
+    else lo = a;
+  }
+  const u = (lo + hi) / 2, p = trackAt(t, u);
+  return { u, x: p.x, y: p.y, d: Math.hypot(p.x - x, p.y - y) };
+}
 function segDist3(x1, y1, x2, y2, x, y) {
   const vx = x2 - x1, vy = y2 - y1;
   const L2 = vx * vx + vy * vy;
@@ -263371,29 +263537,31 @@ function irDropModel(m, o) {
     }
   }
   const ends = /* @__PURE__ */ new Map();
-  for (const { t, li } of thin) {
-    const l = ends.get(li) || [];
-    l.push([t.x1, t.y1], [t.x2, t.y2]);
-    ends.set(li, l);
-  }
+  const endsOn = (li) => {
+    let l = ends.get(li);
+    if (!l) {
+      l = [];
+      ends.set(li, l);
+    }
+    return l;
+  };
+  for (const { t, li } of thin) endsOn(li).push([t.x1, t.y1, 0], [t.x2, t.y2, 0]);
   for (const v of vias2) for (const l of v.layers) {
     const li = layers.indexOf(l);
-    if (li < 0) continue;
-    const e = ends.get(li) || [];
-    e.push([v.x, v.y]);
-    ends.set(li, e);
+    if (li >= 0) endsOn(li).push([v.x, v.y, v.size / 2]);
   }
+  for (const p of pads) for (let li = 0; li < L; li++) if (p.layers.has(layers[li])) endsOn(li).push([p.x, p.y, Math.min(p.base.w, p.base.h) / 2]);
+  const ties = [];
   const trackRows = [];
   for (const { t, li } of thin) {
     const len = trackLength(t);
     if (len < 1e-6) continue;
     const cuts = /* @__PURE__ */ new Set([0, 1]);
-    if (!t.arc) for (const p of ends.get(li) || []) {
-      const vx = t.x2 - t.x1, vy = t.y2 - t.y1;
-      const u = ((p[0] - t.x1) * vx + (p[1] - t.y1) * vy) / (vx * vx + vy * vy);
-      if (u <= 1e-4 || u >= 1 - 1e-4) continue;
-      const d = Math.hypot(t.x1 + vx * u - p[0], t.y1 + vy * u - p[1]);
-      if (d <= t.w / 2) cuts.add(u);
+    for (const p of ends.get(li) || []) {
+      const n3 = nearestOnTrack(t, p[0], p[1]);
+      if (n3.u * len <= 1e-3 || (1 - n3.u) * len <= 1e-3 || n3.d > t.w / 2 + p[2] + 1e-3) continue;
+      cuts.add(n3.u);
+      if (n3.d > 1e-3) ties.push({ li, a: [n3.x, n3.y], b: [p[0], p[1]] });
     }
     const us = Array.from(cuts).sort((a, b2) => a - b2);
     for (let k = 0; k + 1 < us.length; k++) {
@@ -263472,6 +263640,7 @@ function irDropModel(m, o) {
       prevLi = li;
     }
   }
+  for (const tie of ties) edge(jointAt(tie.li, tie.a[0], tie.a[1]), jointAt(tie.li, tie.b[0], tie.b[1]), sigma * thick[tie.li] * 20);
   const padNodes = (p) => {
     const out2 = /* @__PURE__ */ new Map();
     for (let li = 0; li < L; li++) {
@@ -263507,6 +263676,21 @@ function irDropModel(m, o) {
     const tot = Array.from(out2.values()).reduce((a, b2) => a + b2, 0);
     return Array.from(out2.entries()).map(([n3, w]) => ({ n: n3, w: w / tot }));
   };
+  for (const p of pads) {
+    const r = Math.max(p.base.w, p.base.h);
+    for (let li = 0; li < L; li++) {
+      if (!p.layers.has(layers[li])) continue;
+      let polys = null;
+      let mine = null;
+      for (const [id, x2, y] of jointXY) {
+        if (nodeLayer[id] !== li || Math.abs(x2 - p.x) > r || Math.abs(y - p.y) > r) continue;
+        polys = polys || padPolys2(p, layers[li], m);
+        if (Math.hypot(x2 - p.x, y - p.y) > 0.01 && !inPolys(polys, x2, y)) continue;
+        mine = mine || padNodes(p).filter(({ n: n3 }) => n3 !== id && nodeLayer[n3] === li);
+        for (const { n: n3, w } of mine) edge(id, n3, sigma * thick[li] * 20 * Math.max(w, 0.05));
+      }
+    }
+  }
   const fixed2 = new Uint8Array(nn);
   for (const p of src.pads) for (const { n: n3 } of padNodes(p)) {
     fixed2[n3] = 1;
@@ -265179,25 +265363,54 @@ function netTopology(m, net, o = {}) {
     }
   });
   const cuts = /* @__PURE__ */ new Map();
+  const cutAt = (j, u, join) => {
+    const o2 = tracks[j];
+    const q6 = nearPt(o2, u);
+    const pt5 = point(q6.x, q6.y, o2.layer);
+    uf.join(pt5, join);
+    const l = cuts.get(j);
+    if (l) l.push({ u, pt: pt5 });
+    else cuts.set(j, [{ u, pt: pt5 }]);
+  };
+  const nearPt = (t, u) => trackAt(t, u);
+  const inside4 = (t, u) => {
+    const L = trackLength(t);
+    return u * L > 1e-3 && (1 - u) * L > 1e-3;
+  };
   tracks.forEach((t, i) => {
     for (const k of [0, 1]) {
       const id = ends[i][k];
-      if (attached.has(id)) continue;
       const [x, y] = endXY(t, k);
       tracks.forEach((o2, j) => {
-        if (j === i || o2.layer !== t.layer || o2.net !== t.net || o2.arc) return;
-        if (distToTrack(o2, x, y) > o2.w / 2 + 1e-3) return;
-        const dx = o2.x2 - o2.x1, dy = o2.y2 - o2.y1, L2 = dx * dx + dy * dy || 1;
-        const u = ((x - o2.x1) * dx + (y - o2.y1) * dy) / L2;
-        if (u <= 1e-3 || u >= 0.999) return;
-        const pt5 = point(o2.x1 + u * dx, o2.y1 + u * dy, o2.layer);
-        uf.join(pt5, id);
-        const l = cuts.get(j);
-        if (l) l.push({ u, pt: pt5 });
-        else cuts.set(j, [{ u, pt: pt5 }]);
+        if (j === i || o2.layer !== t.layer || o2.net !== t.net) return;
+        const n3 = nearestOnTrack(o2, x, y);
+        if (n3.d > o2.w / 2 + 1e-3 || !inside4(o2, n3.u)) return;
+        cutAt(j, n3.u, id);
       });
     }
   });
+  tracks.forEach((t, j) => {
+    for (const v of viasOn) {
+      if (v.net !== t.net) continue;
+      const li = v.layers.indexOf(t.layer);
+      if (li < 0) continue;
+      const n3 = nearestOnTrack(t, v.x, v.y);
+      if (n3.d > v.size / 2 + 1e-3 || !inside4(t, n3.u)) continue;
+      cutAt(j, n3.u, viaPts.get(v)[li]);
+    }
+    for (const p of padsOn) {
+      if (p.net !== t.net || !p.layers.has(t.layer)) continue;
+      const n3 = nearestOnTrack(t, p.x, p.y);
+      if (!inside4(t, n3.u)) continue;
+      if (n3.d > 0.01 && !inPolys(polysOf(p, t.layer), n3.x, n3.y)) continue;
+      cutAt(j, n3.u, padPt.get(p));
+    }
+  });
+  for (const [j, l] of cuts) {
+    const L = trackLength(tracks[j]);
+    l.sort((p, q6) => p.u - q6.u);
+    for (let a = 1; a < l.length; a++) if ((l[a].u - l[a - 1].u) * L < 1e-3) uf.join(l[a].pt, l[a - 1].pt);
+  }
   const nodeOf = /* @__PURE__ */ new Map();
   const nodes = [];
   const nodeAt = (pt5) => {

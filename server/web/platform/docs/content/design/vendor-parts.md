@@ -22,6 +22,14 @@ Junction can put real, buyable parts straight into your design.
 
 Vendor parts also show up while you search in KiCad's own **Place Symbols** chooser, in the browser and the desktop app.
 
+## Thermal vias in an exposed pad
+
+LCSC footprints often draw the thermal vias of an exposed pad as plain vias with no pad number. Junction now gives each one the number of the exposed pad it sits in, the way KiCad's own footprints do, so the vias join the pad's net (usually ground) instead of being left as copper on no net. This applies to parts imported from now on: a part imported earlier keeps its old footprint until you place it again or change its footprint.
+
+## Change a part's footprint
+
+Set the symbol's **Footprint** field, then run **Tools → Update PCB from Schematic** with **Replace footprints with those specified in the schematic** ticked. The new footprint goes where the old one was, keeps its rotation and side, and its pads take the schematic's nets by pin number, so the tracks stay connected. From Python: `board.swap_footprint("U7", "Package_SON:Texas_DRC0010J_ThermalVias")` does both steps and lists any pad of the new footprint left on no net.
+
 ## Saved libraries
 
 Keep the parts you use in **saved libraries** (the Libraries tab): share them with your team, use them across projects, or export them as a KiCad library `.zip`.

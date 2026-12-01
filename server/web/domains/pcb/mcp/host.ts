@@ -14,6 +14,7 @@
 // Calls are run one at a time: the modules keep the open editor in a global.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { shortChecks, shortSim } from "./short";
 import { foldOps } from "./compact";
 import { repairDemoGround } from "./repair-demo-ground";
 import { fullPath, pcbOfDoc, pcbsOf, relativePath, scopedDocs, type Pcb } from "../../../platform/doctabs/pcbs";
@@ -723,7 +724,8 @@ function integrityTool(which: "si" | "pi") {
           a.__files = files;
         }
         const out: { result: any; svg?: string; svgs?: string[] } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
-        const result = Object.assign({ document: sess.entry.path }, out.result);
+        const result = shortSim(Object.assign({ document: sess.entry.path }, out.result), a);
+        if (a.summary === true && a.plot !== true) { delete out.svg; delete out.svgs; if (result.map) delete result.map; }   // a summary is words; plot: true still draws the map
         return out.svgs && out.svgs.length ? { result, svgs: out.svgs } : out.svg ? { result, svg: out.svg } : { result };
       } catch (e) { if (e instanceof SiError || e instanceof IrError || e instanceof ThermalError || e instanceof TopologyError) throw new ToolError(e.message); throw e; }
     });
@@ -2508,7 +2510,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
     const res: any = await design.runChecks({ engine: a.engine, dfa: a.dfa === true, footprints: a.footprints === true || Array.isArray(a.footprints) ? a.footprints : undefined, show_excluded: a.show_excluded === true, rule_set: typeof a.rule_set === "string" || Array.isArray(a.rule_set) ? a.rule_set : undefined, off_grid: a.off_grid, body_clearance: a.body_clearance });
     if (changed) res.exclusions_changed = changed;
     if (a.library_drift === true) res.library_drift = await libraryDriftReport(needProject(req), sess, doc);
-    return { result: res, record };
+    return { result: shortChecks(res, a), record };
   })),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
