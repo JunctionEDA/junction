@@ -67468,7 +67468,10 @@ ${xref}
         embedUrls2.set(key32, url);
         return url;
       }
-      var kicadModelUrl2 = (lib, name) => `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+      var kicadModelUrl2 = (lib, name) => {
+        const own = globalThis.KiCadLibModel?.(lib, name);
+        return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+      };
       function footprintModels2(node2, guess = true, boardFiles22 = null) {
         const out2 = [];
         let named = false;
@@ -158109,7 +158112,10 @@ var init_models = __esm({
       return null;
     };
     embedUrls = /* @__PURE__ */ new Map();
-    kicadModelUrl = (lib, name) => `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+    kicadModelUrl = (lib, name) => {
+      const own = globalThis.KiCadLibModel?.(lib, name);
+      return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+    };
     LCSC_FIELDS2 = ["LCSC", "LCSC Part", "LCSC Part #", "LCSC PN", "LCSC P/N", "LCSC Part No.", "LCSC Part Number", "LCSC#", "JLCPCB Part #", "JLCPCB Part", "JLCPCB PN", "JLCPCB P/N", "JLC", "JLCPCB"];
   }
 });
@@ -176362,11 +176368,85 @@ function outer50Ohm(build4) {
   const trace = traceOn({ layers, assumed: false }, "F.Cu");
   return trace ? widthFor(trace, 50) : null;
 }
-function buildLabel(b) {
-  const n3 = layerCount(b);
-  return `${n3} layer${n3 === 1 ? "" : "s"} \xB7 ${b.id} \xB7 ${b.nominal} mm nominal${b.derived ? " \xB7 derived" : ""}`;
+function ozLabel(mm6) {
+  const r = mm6 / 0.035;
+  let best = OZ_STEPS[0];
+  for (const s2 of OZ_STEPS) if (Math.abs(s2[0] - r) < Math.abs(best[0] - r)) best = s2;
+  return `${best[1]} oz`;
 }
-var CHECKED, BOARD_TYPES, JLC_RIGID, jlc, JLC_FLEX, pcbway, PCBWAY_CAP, PCBWAY_FLEX, OSH, AISLER, EC, SEEED, SEEED_FLEX, NEXT, ALLPCB_RF, CUSTOM_COLORS, cc, VENDORS, vendorOf, core, pp, six, done, JLC_ER, JLC_BUILDS, PCBWAY_BUILDS, PI_LT, pi, adh, pet, cover, flex, JLC_COV_THIN, JLC_COV_THICK, JLC_COV_PET, JLC_FLEX_BUILDS, PW_COV, PW_COV_HEAVY, PCBWAY_FLEX_BUILDS, OSH_MASK, OSH_BUILDS, AISLER_T, a1080, a2116, acore, AISLER_BUILDS, OZ, TWO_LAYER, RIGID_FLEX, FAB_STACKUPS, layerCount, NAMED, colorLabel;
+function materialOf(b) {
+  const sheets2 = b.gaps.flatMap((g2) => Array.isArray(g2[0]) ? g2 : [g2]);
+  if (sheets2.some(([, m]) => /\bPET\b/.test(m))) return "Transparent PET";
+  if (b.type === "flex") return "Polyimide";
+  if (b.type === "rigid-flex") return "FR-4 + polyimide";
+  if (b.dielectricColor === cc("Black FR4")) return "Black FR-4";
+  if (sheets2.some(([, m]) => /FR408/i.test(m))) return "FR408-HR";
+  if (sheets2.some(([, m]) => /rogers|ptfe/i.test(m))) return "PTFE / Rogers";
+  return "FR-4";
+}
+function buildOptions(b) {
+  const n3 = layerCount(b), res = /(\d+)% residual copper/.exec(b.id);
+  return {
+    layers: [`${n3} layer${n3 === 1 ? "" : "s"}`, n3],
+    thickness: [`${b.nominal} mm`, b.nominal],
+    outer: [ozLabel(b.copper[0]), b.copper[0]],
+    inner: n3 > 2 ? [ozLabel(b.copper[1]), b.copper[1]] : ["", 0],
+    residual: res ? [`${res[1]}%`, Number(res[1])] : ["", 0],
+    material: [materialOf(b), 0],
+    build: [b.id, 0]
+  };
+}
+function resolveFabOptions(vendor, kind, picks, prefer) {
+  const all2 = FAB_STACKUPS.filter((b) => b.vendor === vendor && b.type === kind);
+  const opts2 = new Map(all2.map((b) => [b, buildOptions(b)]));
+  const varies = (key4) => new Set(all2.map((b) => opts2.get(b)[key4][0])).size > 1;
+  let pool = all2;
+  const dims = [];
+  for (const [key4, label] of OPTION_KEYS) {
+    if (!pool.length) break;
+    const seen = /* @__PURE__ */ new Map();
+    for (const b of pool) {
+      const [v, s2] = opts2.get(b)[key4];
+      if (!seen.has(v)) seen.set(v, s2);
+    }
+    const values = [...seen.keys()].sort((a, c) => seen.get(a) - seen.get(c) || (a < c ? -1 : a > c ? 1 : 0));
+    const want2 = picks[key4] !== void 0 && seen.has(picks[key4]) ? picks[key4] : prefer && prefer[key4] !== void 0 && seen.has(prefer[key4]) ? prefer[key4] : values[0];
+    pool = pool.filter((b) => opts2.get(b)[key4][0] === want2);
+    if (values.length === 1 && values[0] === "") continue;
+    if (key4 === "build" ? values.length > 1 : ALWAYS.includes(key4) || varies(key4)) dims.push({ key: key4, label, values, value: want2 });
+  }
+  return { dims, build: pool[0] || null, builds: all2 };
+}
+function matchFabOptions(vendor, kind, given) {
+  const v = VENDORS.find((x) => x.name.toLowerCase() === vendor.toLowerCase());
+  if (!v) return { error: `vendor is one of ${VENDORS.map((x) => x.name).join(", ")}` };
+  const norm6 = (s2) => s2.toLowerCase().replace(/\s+/g, "").replace(/layers?$|mm$|oz$|%$|µm$|um$/, "");
+  const picks = {};
+  for (const [key4, label] of OPTION_KEYS) {
+    const want2 = given[key4];
+    if (want2 === void 0 || want2 === null || want2 === "") continue;
+    const { dims } = resolveFabOptions(v.name, kind, picks);
+    const dim = dims.find((d) => d.key === key4);
+    const values = dim ? dim.values : [];
+    const hit5 = values.find((x) => x.toLowerCase() === String(want2).toLowerCase()) || values.find((x) => norm6(x) === norm6(String(want2))) || (typeof want2 === "number" || /^[\d.]+$/.test(String(want2).trim()) ? values.find((x) => !x.includes("/") && parseFloat(x) === Number(want2)) : void 0);
+    if (!hit5) return { error: `${label.toLowerCase()} ${want2} is not offered by ${v.name} (${kind})${values.length ? ` with the options before it; choose ${values.join(", ")}` : ""}` };
+    picks[key4] = hit5;
+  }
+  const r = resolveFabOptions(v.name, kind, picks);
+  if (!r.builds.length) return { error: `${v.name} publishes no ${kind} stackup` };
+  const open6 = r.dims.filter((d) => d.values.length > 1 && picks[d.key] === void 0);
+  if (open6.length) return { error: `choose ${open6.map((d) => `${d.key} (${d.values.join(", ")})`).join("; ")}` };
+  return { build: r.build };
+}
+function vendorNote(name, kind) {
+  const v = vendorOf(name), source = v.pages[kind] || "", flexy = kind === "flex" || kind === "rigid-flex";
+  const any = FAB_STACKUPS.some((b) => b.vendor === v.name && b.type === kind);
+  const notes = (v.notes || {})[kind] || "";
+  const stiff = flexy && v.stiffeners && v.stiffeners.length ? `Stiffeners: ${v.stiffeners.map(([m, ts]) => ts.length ? `${m} ${ts.join(", ")} mm` : m).join("; ")} (draw them with Place > Rigid-Flex > Stiffener).` : "";
+  const base4 = any ? "" : source ? `${v.name} publishes no layer-by-layer stackup for this board type.` : `${v.name} does not list this board type.`;
+  return [base4, notes, stiff].filter(Boolean).join(" ");
+}
+var CHECKED, BOARD_TYPES, JLC_RIGID, jlc, JLC_FLEX, pcbway, PCBWAY_CAP, PCBWAY_FLEX, OSH, AISLER, EC, SEEED, SEEED_FLEX, NEXT, ALLPCB_RF, CUSTOM_COLORS, cc, VENDORS, vendorOf, core, pp, six, done, JLC_ER, JLC_BUILDS, PCBWAY_BUILDS, PI_LT, pi, adh, pet, cover, flex, JLC_COV_THIN, JLC_COV_THICK, JLC_COV_PET, JLC_FLEX_BUILDS, PW_COV, PW_COV_HEAVY, PCBWAY_FLEX_BUILDS, OSH_MASK, OSH_BUILDS, AISLER_T, a1080, a2116, acore, AISLER_BUILDS, OZ, TWO_LAYER, RIGID_FLEX, FAB_STACKUPS, layerCount, NAMED, colorLabel, OPTION_KEYS, ALWAYS, OZ_STEPS;
 var init_fab_stackups = __esm({
   "web/domains/pcb/editor/pcbdialogs/fab-stackups.ts"() {
     "use strict";
@@ -176826,6 +176906,17 @@ var init_fab_stackups = __esm({
       "Not specified": "rgb(80,80,80)"
     };
     colorLabel = (c) => (Object.entries(CUSTOM_COLORS).find(([, v]) => v === c) || [c])[0];
+    OPTION_KEYS = [
+      ["layers", "Layers"],
+      ["thickness", "Board thickness"],
+      ["outer", "Outer copper"],
+      ["inner", "Inner copper"],
+      ["residual", "Residual copper"],
+      ["material", "Material"],
+      ["build", "Stackup"]
+    ];
+    ALWAYS = ["layers", "thickness", "outer"];
+    OZ_STEPS = [[0.25, "1/4"], [1 / 3, "1/3"], [0.5, "0.5"], [1, "1"], [1.5, "1.5"], [2, "2"], [2.5, "2.5"], [3, "3"], [3.5, "3.5"], [4, "4"], [4.5, "4.5"], [5, "5"]];
   }
 });
 
@@ -179097,6 +179188,7 @@ async function openBoardSetup(ctx, startPage) {
     const initialType = stack2?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? stack2.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex" : stack2?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
     const type = selectField(initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
     const builds = h2("div");
+    const picks = {};
     const colorField = (key4, list, tip) => {
       const f5 = selectField(list[0], list.map((c) => [c, colorLabel(c)]), { key: key4, swatches: Object.fromEntries(list.map((c) => [c, colorCss2(c)])) });
       f5.input.title = tip;
@@ -179105,18 +179197,30 @@ async function openBoardSetup(ctx, startPage) {
     function showBuilds() {
       const name = vendor.get(), v = vendorOf(name);
       const kind = (BOARD_TYPES.find(([id]) => id === type.get()) || BOARD_TYPES[0])[0];
-      const cu = cuNow();
-      const choices = FAB_STACKUPS.filter((b) => b.vendor === name && b.type === kind).sort((a, b) => Number(a.copper.length !== cu) - Number(b.copper.length !== cu) || layerCount(a) - layerCount(b) || a.nominal - b.nominal || a.id.localeCompare(b.id));
-      const source = v.pages[kind] || "";
-      const list = selectField("", [["", "Choose a stackup"], ...choices.map((b) => [b.id, buildLabel(b)])], { key: "stackup-build", ro: !choices.length });
+      const cu = cuNow(), source = v.pages[kind] || "";
+      const prefer = { layers: `${cu} layers`, thickness: "1.6 mm", outer: "1 oz", inner: "0.5 oz" };
+      const r = resolveFabOptions(name, kind, picks, prefer);
+      const choices = r.builds;
+      const grid2 = h2("div", { class: "pd-form", style: "grid-template-columns: max-content minmax(120px, 210px) max-content minmax(120px, 210px)" });
+      for (const d of r.dims) {
+        const f5 = selectField(d.value, d.values.map((x) => [x, x]), {
+          key: `stackup-opt-${d.key}`,
+          ro: d.values.length < 2,
+          onChange: (x) => {
+            picks[d.key] = x;
+            for (const [k2] of OPTION_KEYS.slice(OPTION_KEYS.findIndex(([k]) => k === d.key) + 1)) if (k2 === "build") delete picks[k2];
+            showBuilds();
+          }
+        });
+        f5.input.title = d.values.length < 2 ? `${name} offers only ${d.value} here` : `${d.label}: what ${name} offers with the options before it`;
+        grid2.append(h2("label", null, d.label), d.key === "build" ? h2("div", { style: "grid-column: span 3; display: grid" }, f5.el) : f5.el);
+      }
+      const list = { get: () => r.build ? r.build.id : "" };
       const flexy = kind === "flex" || kind === "rigid-flex";
       const mask = colorField("stackup-mask-color", v.mask, "Solder mask colour the stackup is applied with");
       const silk = colorField("stackup-silk-color", v.silk, "Silkscreen colour the stackup is applied with");
       const cov = colorField("stackup-coverlay-color", v.coverlay && v.coverlay.length ? v.coverlay : ["Yellow"], "Coverlay colour of the flex");
-      const notes = (v.notes || {})[kind] || "";
-      const stiff = flexy && v.stiffeners && v.stiffeners.length ? `Stiffeners: ${v.stiffeners.map(([m, ts]) => ts.length ? `${m} ${ts.join(", ")} mm` : m).join("; ")} (draw them with Place > Rigid-Flex > Stiffener).` : "";
-      const base4 = choices.length ? "" : source ? `${name} publishes no layer-by-layer stackup for this board type.` : `${name} does not list this board type.`;
-      const info = note2([base4, notes, stiff].filter(Boolean).join(" "));
+      const info = note2(vendorNote(name, kind));
       const hint = note2(choices.length && !choices.some((b) => b.copper.length === cu) ? `No ${name} stackup for ${cu} copper layers. Picking one of these changes the copper layer count.` : "");
       const apply4 = h2("button", { type: "button", class: "btn", disabled: true, "data-k": "stackup-apply" }, "Apply stackup");
       const selected = () => choices.find((b) => b.id === list.get());
@@ -179130,6 +179234,8 @@ async function openBoardSetup(ctx, startPage) {
         const width = build4.type === "rigid" ? outer50Ohm(build4) : null;
         const other = build4.copper.length !== cuNow() ? `Applying it changes the board to ${build4.copper.length} copper layers. ` : "";
         hint.replaceChildren(
+          h2("b", null, build4.id),
+          ". ",
           `${other}Stack ${buildThickness(build4)} mm (${build4.nominal} mm ordered). `,
           width === null ? "" : `Estimated 50 \u03A9 outer trace: ${width.toFixed(3)} mm over the adjacent plane, without mask. `,
           build4.derived ? `Derived: ${build4.derived}. ` : "",
@@ -179138,7 +179244,7 @@ async function openBoardSetup(ctx, startPage) {
           ` read ${build4.checked}.`
         );
       };
-      list.input.addEventListener("change", describe5);
+      describe5();
       apply4.onclick = () => {
         const build4 = selected();
         if (!build4 || roBoard) return;
@@ -179148,14 +179254,12 @@ async function openBoardSetup(ctx, startPage) {
         selRow = -1;
         touched = true;
         draw4();
-        const l2 = builds.querySelector("[data-k=stackup-build]");
-        if (l2) {
-          l2.value = build4.id;
-          l2.dispatchEvent(new Event("change"));
-        }
+        Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build4)[k][0]])));
+        showBuilds();
       };
       builds.replaceChildren(
-        h2("div", { class: "pd-row" }, list.el, apply4, source ? h2("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
+        choices.length ? grid2 : "",
+        h2("div", { class: "pd-row" }, apply4, source ? h2("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
         h2("div", { class: "pd-row" }, h2("label", null, flexy ? "Coverlay" : "Solder mask"), flexy ? cov.el : mask.el, ...kind === "rigid-flex" ? [h2("label", null, "Solder mask"), mask.el] : [], h2("label", null, "Silkscreen"), silk.el),
         hint,
         info
@@ -224563,6 +224667,13 @@ function build3(input) {
           pcbOnly(e.op);
           const BS2 = k.boardSetup;
           if (!BS2 || !BS2.boardSetupChange) throw new ToolError("the board setup tools are not loaded in this editor");
+          if (e.fab_options !== void 0 && e.fab_stackup === void 0) {
+            const o = e.fab_options || {};
+            if (!o.vendor) throw new ToolError("fab_options needs vendor (and type, default rigid)");
+            const m = matchFabOptions(String(o.vendor), o.type || "rigid", { layers: o.layers, thickness: o.thickness, outer: o.outer_copper ?? o.outer, inner: o.inner_copper ?? o.inner, residual: o.residual_copper ?? o.residual, material: o.material, build: o.stackup ?? o.build });
+            if ("error" in m) throw new ToolError(`fab_options: ${m.error}`);
+            e.fab_stackup = m.build.id;
+          }
           if (e.fab_stackup !== void 0) {
             const want2 = String(e.fab_stackup).trim().toLowerCase(), build4 = FAB_STACKUPS.find((b) => b.id.toLowerCase() === want2);
             if (!build4) {

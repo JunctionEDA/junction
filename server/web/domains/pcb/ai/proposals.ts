@@ -21,7 +21,7 @@ import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
 import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
-import { CUSTOM_COLORS, FAB_STACKUPS, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
+import { CUSTOM_COLORS, FAB_STACKUPS, matchFabOptions, type BoardKind, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
 import { COPPER_FINISHES, boardFinish, setupWithStackup, stackupLayers, stackupText } from "../canvas/board-setup";
 import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
 
@@ -1524,6 +1524,13 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           // Board Setup, Physical Stackup: the copper and dielectric layers top to bottom with their thickness and material, the
           // solder mask (a flex board's coverlay), the copper finish, and the board thickness that follows from them
           pcbOnly(e.op); const BS = k.boardSetup; if (!BS || !BS.boardSetupChange) throw new ToolError("the board setup tools are not loaded in this editor");
+          if (e.fab_options !== undefined && e.fab_stackup === undefined) {
+            // the Board Setup order dropdowns: {vendor, type, layers, thickness, outer, inner, residual, material, build}
+            const o = e.fab_options || {}; if (!o.vendor) throw new ToolError("fab_options needs vendor (and type, default rigid)");
+            const m = matchFabOptions(String(o.vendor), (o.type || "rigid") as BoardKind, { layers: o.layers, thickness: o.thickness, outer: o.outer_copper ?? o.outer, inner: o.inner_copper ?? o.inner, residual: o.residual_copper ?? o.residual, material: o.material, build: o.stackup ?? o.build });
+            if ("error" in m) throw new ToolError(`fab_options: ${m.error}`);
+            e.fab_stackup = m.build.id;
+          }
           if (e.fab_stackup !== undefined) {
             // a manufacturer's published stackup (Board Setup > Physical Stackup > Manufacturer stackups), every row filled
             // in with the fab's colours; a rigid-flex one also sets its flex stackup as set_rigid_flex would

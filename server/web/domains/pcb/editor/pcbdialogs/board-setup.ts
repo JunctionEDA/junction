@@ -35,7 +35,7 @@ import { embeddedFileNode, fetchFontFiles, removeEmbeddedFile } from "../../libr
 import { ruleAtLine, ruleErrors, ruleReport, rulesEditor, type RuleMessage } from "./rules-editor";
 import { rulesHelpHtml } from "../syntax-help";
 import type { DielectricModel, DrillProfile, StackupLayer, StackupSub } from "../../canvas/board-setup";
-import { applyFabStackup, BOARD_TYPES, FAB_STACKUPS, VENDORS, buildLabel, buildThickness, colorCss, colorLabel, flexPartOf, layerCount, outer50Ohm, vendorOf, type BoardKind } from "./fab-stackups";
+import { applyFabStackup, BOARD_TYPES, OPTION_KEYS, VENDORS, buildOptions, resolveFabOptions, vendorNote, type OptionPicks, buildThickness, colorCss, colorLabel, flexPartOf, layerCount, outer50Ohm, vendorOf, type BoardKind } from "./fab-stackups";
 import { FAMILIES, RuleDocument, constraintText, editedDefaults, entryCondition, entryLayer, homePanel, importGroup, netclassValuesFor, pageEditingDefault, pageTitleFor, rulesCanOverride, ruleScopeText, sectionsFor, allSections, type NetclassLike, type Section } from "./constraint-rules";
 import { constraintRulesPage, linkToPage, overrideIcon, type PopupRow, type RulePage, type StagedSettings } from "./constraint-rules-page";
 import { typeById as dreType } from "./drc-rule-model";
@@ -268,6 +268,8 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       : stack?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
     const type = selectField<string>(initialType, BOARD_TYPES.map(([id, label]): [string, string] => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
     const builds = h("div");
+    // the order options chosen so far; kept when the fab or board type changes, as far as the new one offers them
+    const picks: OptionPicks = {};
     const colorField = (key: string, list: string[], tip: string): Field<string> => {
       const f = selectField<string>(list[0], list.map((c): [string, string] => [c, colorLabel(c)]), { key, swatches: Object.fromEntries(list.map((c) => [c, colorCss(c)])) });
       f.input.title = tip; return f;
@@ -275,20 +277,25 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     function showBuilds(): void {
       const name = vendor.get(), v = vendorOf(name);
       const kind = (BOARD_TYPES.find(([id]) => id === type.get()) || BOARD_TYPES[0])[0];
-      // the board's own copper count first, then the others (applying one of those sets the copper layer count too)
-      const cu = cuNow();
-      const choices = FAB_STACKUPS.filter((b) => b.vendor === name && b.type === kind)
-        .sort((a, b) => (Number(a.copper.length !== cu) - Number(b.copper.length !== cu)) || (layerCount(a) - layerCount(b)) || (a.nominal - b.nominal) || a.id.localeCompare(b.id));
-      const source = v.pages[kind] || "";
-      const list = selectField("", [["", "Choose a stackup"], ...choices.map((b): [string, string] => [b.id, buildLabel(b)])], { key: "stackup-build", ro: !choices.length });
+      // JLCPCB-style order options, one dropdown each (layers, thickness, copper weights, residual copper, material, and
+      // the stackup when the fab publishes several for the same options); each offers only what a published build has
+      const cu = cuNow(), source = v.pages[kind] || "";
+      const prefer: OptionPicks = { layers: `${cu} layers`, thickness: "1.6 mm", outer: "1 oz", inner: "0.5 oz" };
+      const r = resolveFabOptions(name, kind, picks, prefer);
+      const choices = r.builds;
+      const grid = h("div", { class: "pd-form", style: "grid-template-columns: max-content minmax(120px, 210px) max-content minmax(120px, 210px)" });
+      for (const d of r.dims) {
+        const f = selectField<string>(d.value, d.values.map((x): [string, string] => [x, x]), { key: `stackup-opt-${d.key}`, ro: d.values.length < 2,
+          onChange: (x) => { picks[d.key] = x; for (const [k2] of OPTION_KEYS.slice(OPTION_KEYS.findIndex(([k]) => k === d.key) + 1)) if (k2 === "build") delete picks[k2]; showBuilds(); } });
+        f.input.title = d.values.length < 2 ? `${name} offers only ${d.value} here` : `${d.label}: what ${name} offers with the options before it`;
+        grid.append(h("label", null, d.label), d.key === "build" ? h("div", { style: "grid-column: span 3; display: grid" }, f.el) : f.el);
+      }
+      const list = { get: (): string => (r.build ? r.build.id : "") };
       const flexy = kind === "flex" || kind === "rigid-flex";
       const mask = colorField("stackup-mask-color", v.mask, "Solder mask colour the stackup is applied with");
       const silk = colorField("stackup-silk-color", v.silk, "Silkscreen colour the stackup is applied with");
       const cov = colorField("stackup-coverlay-color", v.coverlay && v.coverlay.length ? v.coverlay : ["Yellow"], "Coverlay colour of the flex");
-      const notes = (v.notes || {})[kind] || "";
-      const stiff = flexy && v.stiffeners && v.stiffeners.length ? `Stiffeners: ${v.stiffeners.map(([m, ts]) => (ts.length ? `${m} ${ts.join(", ")} mm` : m)).join("; ")} (draw them with Place > Rigid-Flex > Stiffener).` : "";
-      const base = choices.length ? "" : source ? `${name} publishes no layer-by-layer stackup for this board type.` : `${name} does not list this board type.`;
-      const info = note([base, notes, stiff].filter(Boolean).join(" "));
+      const info = note(vendorNote(name, kind));
       const hint = note(choices.length && !choices.some((b) => b.copper.length === cu) ? `No ${name} stackup for ${cu} copper layers. Picking one of these changes the copper layer count.` : "");
       const apply = h("button", { type: "button", class: "btn", disabled: true, "data-k": "stackup-apply" }, "Apply stackup") as HTMLButtonElement;
       const selected = () => choices.find((b) => b.id === list.get());
@@ -298,13 +305,13 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         if (!build) { hint.textContent = ""; return; }
         const width = build.type === "rigid" ? outer50Ohm(build) : null;
         const other = build.copper.length !== cuNow() ? `Applying it changes the board to ${build.copper.length} copper layers. ` : "";
-        hint.replaceChildren(`${other}Stack ${buildThickness(build)} mm (${build.nominal} mm ordered). `,
+        hint.replaceChildren(h("b", null, build.id), ". ", `${other}Stack ${buildThickness(build)} mm (${build.nominal} mm ordered). `,
           width === null ? "" : `Estimated 50 Ω outer trace: ${width.toFixed(3)} mm over the adjacent plane, without mask. `,
           build.derived ? `Derived: ${build.derived}. ` : "",
           build.flex ? "The flex part is added to Place > Rigid-Flex > Rigid-Flex Setup on OK. " : "",
           h("a", { href: build.source, target: "_blank", rel: "noopener" }, "Source"), ` read ${build.checked}.`);
       };
-      list.input.addEventListener("change", describe);
+      describe();
       apply.onclick = () => {
         const build = selected(); if (!build || roBoard) return;
         if (build.copper.length !== cuNow() && !setCount(build.copper.length)) return;
@@ -312,11 +319,10 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         stack = applyFabStackup(build, stack || [], { mask: mask.get(), silk: silk.get(), coverlay: cov.get() });
         pendingFlex = flexPartOf(build);
         selRow = -1; touched = true; draw();
-        // setCount rebuilt this list: show the applied stackup as chosen again
-        const l2 = builds.querySelector<HTMLElement & { value: string }>("[data-k=stackup-build]");
-        if (l2) { l2.value = build.id; l2.dispatchEvent(new Event("change")); }
+        // setCount rebuilt the options: show the applied stackup's again
+        Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build)[k][0]]))); showBuilds();
       };
-      builds.replaceChildren(h("div", { class: "pd-row" }, list.el, apply, source ? h("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
+      builds.replaceChildren(choices.length ? grid : "", h("div", { class: "pd-row" }, apply, source ? h("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
         h("div", { class: "pd-row" }, h("label", null, flexy ? "Coverlay" : "Solder mask"), flexy ? cov.el : mask.el, ...(kind === "rigid-flex" ? [h("label", null, "Solder mask"), mask.el] : []), h("label", null, "Silkscreen"), silk.el),
         hint, info);
     }

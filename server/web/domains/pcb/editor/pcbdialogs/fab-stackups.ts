@@ -474,3 +474,106 @@ export function buildLabel(b: Build): string {
   const n = layerCount(b);
   return `${n} layer${n === 1 ? "" : "s"} · ${b.id} · ${b.nominal} mm nominal${b.derived ? " · derived" : ""}`;
 }
+
+// ---------------------------------------------------------------- order options
+// The stackups of one fab and board type picked the way the fab's order page asks for them (JLCPCB's "Layers",
+// "PCB Thickness", "Outer Copper Weight", "Inner Copper Weight", PCBWay's residual copper, the material), one
+// dropdown each, ending in the stackup itself when more than one build is left.  Each dropdown offers only the values
+// some build still has after the choices above it, so every combination resolves to a published stackup.
+export type OptionKey = "layers" | "thickness" | "outer" | "inner" | "residual" | "material" | "build";
+export const OPTION_KEYS: [key: OptionKey, label: string][] = [
+  ["layers", "Layers"], ["thickness", "Board thickness"], ["outer", "Outer copper"], ["inner", "Inner copper"],
+  ["residual", "Residual copper"], ["material", "Material"], ["build", "Stackup"]];
+/** Shown whenever the fab has a value for them, even a single one (the order page always has them). */
+const ALWAYS: OptionKey[] = ["layers", "thickness", "outer"];
+
+const OZ_STEPS: [number, string][] = [[0.25, "1/4"], [1 / 3, "1/3"], [0.5, "0.5"], [1, "1"], [1.5, "1.5"], [2, "2"], [2.5, "2.5"], [3, "3"], [3.5, "3.5"], [4, "4"], [4.5, "4.5"], [5, "5"]];
+/** A finished copper thickness as the weight fabs sell it under (1 oz = 35 µm; plated outer layers round down). */
+export function ozLabel(mm: number): string {
+  const r = mm / 0.035; let best = OZ_STEPS[0];
+  for (const s of OZ_STEPS) if (Math.abs(s[0] - r) < Math.abs(best[0] - r)) best = s;
+  return `${best[1]} oz`;
+}
+/** The dielectric a build is sold as. */
+function materialOf(b: Build): string {
+  const sheets = b.gaps.flatMap((g) => (Array.isArray(g[0]) ? (g as Gap[]) : [g as Gap]));
+  if (sheets.some(([, m]) => /\bPET\b/.test(m))) return "Transparent PET";
+  if (b.type === "flex") return "Polyimide";
+  if (b.type === "rigid-flex") return "FR-4 + polyimide";
+  if (b.dielectricColor === cc("Black FR4")) return "Black FR-4";
+  if (sheets.some(([, m]) => /FR408/i.test(m))) return "FR408-HR";
+  if (sheets.some(([, m]) => /rogers|ptfe/i.test(m))) return "PTFE / Rogers";
+  return "FR-4";
+}
+/** Every order option of a build: [value as shown, sort key]; "" when the option does not apply (inner copper of a
+ *  2-layer board, residual copper the fab does not give). */
+export function buildOptions(b: Build): Record<OptionKey, [string, number]> {
+  const n = layerCount(b), res = /(\d+)% residual copper/.exec(b.id);
+  return {
+    layers: [`${n} layer${n === 1 ? "" : "s"}`, n],
+    thickness: [`${b.nominal} mm`, b.nominal],
+    outer: [ozLabel(b.copper[0]), b.copper[0]],
+    inner: n > 2 ? [ozLabel(b.copper[1]), b.copper[1]] : ["", 0],
+    residual: res ? [`${res[1]}%`, Number(res[1])] : ["", 0],
+    material: [materialOf(b), 0],
+    build: [b.id, 0],
+  };
+}
+
+export interface OptionDim { key: OptionKey; label: string; values: string[]; value: string }
+export type OptionPicks = Partial<Record<OptionKey, string>>;
+/** The dropdowns for one fab and board type given the choices so far: each one's valid values and its value (the
+ *  pick when it is still valid, else the first, or `prefer`'s), and the stackup they resolve to. */
+export function resolveFabOptions(vendor: string, kind: BoardKind, picks: OptionPicks, prefer?: OptionPicks): { dims: OptionDim[]; build: Build | null; builds: Build[] } {
+  const all = FAB_STACKUPS.filter((b) => b.vendor === vendor && b.type === kind);
+  const opts = new Map(all.map((b) => [b, buildOptions(b)]));
+  const varies = (key: OptionKey): boolean => new Set(all.map((b) => opts.get(b)![key][0])).size > 1;
+  let pool = all; const dims: OptionDim[] = [];
+  for (const [key, label] of OPTION_KEYS) {
+    if (!pool.length) break;
+    const seen = new Map<string, number>();
+    for (const b of pool) { const [v, s] = opts.get(b)![key]; if (!seen.has(v)) seen.set(v, s); }
+    // by the option's size, the stackups (JLC06161H-1080, -1080A, ...) by name; same order as the desktop
+    const values = [...seen.keys()].sort((a, c) => (seen.get(a)! - seen.get(c)!) || (a < c ? -1 : a > c ? 1 : 0));
+    const want = picks[key] !== undefined && seen.has(picks[key]!) ? picks[key]! : prefer && prefer[key] !== undefined && seen.has(prefer[key]!) ? prefer[key]! : values[0];
+    pool = pool.filter((b) => opts.get(b)![key][0] === want);
+    if (values.length === 1 && values[0] === "") continue;
+    if (key === "build" ? values.length > 1 : ALWAYS.includes(key) || varies(key)) dims.push({ key, label, values, value: want });
+  }
+  return { dims, build: pool[0] || null, builds: all };
+}
+
+/** MCP / AI: the stackup that order options name.  Values match the dropdown text ("1.6 mm", "1 oz", "70%",
+ *  "4 layers") or its number; an option that still has more than one value and was not given is an error naming them. */
+export function matchFabOptions(vendor: string, kind: BoardKind, given: Partial<Record<OptionKey, string | number>>): { build: Build } | { error: string } {
+  const v = VENDORS.find((x) => x.name.toLowerCase() === vendor.toLowerCase());
+  if (!v) return { error: `vendor is one of ${VENDORS.map((x) => x.name).join(", ")}` };
+  const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, "").replace(/layers?$|mm$|oz$|%$|µm$|um$/, "");
+  const picks: OptionPicks = {};
+  for (const [key, label] of OPTION_KEYS) {
+    const want = given[key]; if (want === undefined || want === null || want === "") continue;
+    const { dims } = resolveFabOptions(v.name, kind, picks);
+    const dim = dims.find((d) => d.key === key);
+    const values = dim ? dim.values : [];
+    const hit = values.find((x) => x.toLowerCase() === String(want).toLowerCase()) || values.find((x) => norm(x) === norm(String(want)))
+      || (typeof want === "number" || /^[\d.]+$/.test(String(want).trim()) ? values.find((x) => !x.includes("/") && parseFloat(x) === Number(want)) : undefined);
+    if (!hit) return { error: `${label.toLowerCase()} ${want} is not offered by ${v.name} (${kind})${values.length ? ` with the options before it; choose ${values.join(", ")}` : ""}` };
+    picks[key] = hit;
+  }
+  const r = resolveFabOptions(v.name, kind, picks);
+  if (!r.builds.length) return { error: `${v.name} publishes no ${kind} stackup` };
+  const open = r.dims.filter((d) => d.values.length > 1 && picks[d.key] === undefined);
+  if (open.length) return { error: `choose ${open.map((d) => `${d.key} (${d.values.join(", ")})`).join("; ")}` };
+  return { build: r.build! };
+}
+
+/** What the box says under the dropdowns: what else the fab sells for the board type, its stiffeners, or that it
+ *  publishes no layer-by-layer stackup for it. */
+export function vendorNote(name: string, kind: BoardKind): string {
+  const v = vendorOf(name), source = v.pages[kind] || "", flexy = kind === "flex" || kind === "rigid-flex";
+  const any = FAB_STACKUPS.some((b) => b.vendor === v.name && b.type === kind);
+  const notes = (v.notes || {})[kind] || "";
+  const stiff = flexy && v.stiffeners && v.stiffeners.length ? `Stiffeners: ${v.stiffeners.map(([m, ts]) => (ts.length ? `${m} ${ts.join(", ")} mm` : m)).join("; ")} (draw them with Place > Rigid-Flex > Stiffener).` : "";
+  const base = any ? "" : source ? `${v.name} publishes no layer-by-layer stackup for this board type.` : `${v.name} does not list this board type.`;
+  return [base, notes, stiff].filter(Boolean).join(" ");
+}

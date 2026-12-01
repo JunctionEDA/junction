@@ -47,7 +47,7 @@ import { NGSPICE } from "../dialogs/sim-model-ngspice";
 import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
-import { BOARD_TYPES, CHECKED, FAB_STACKUPS, VENDORS, buildThickness, layerCount } from "../editor/pcbdialogs/fab-stackups";
+import { BOARD_TYPES, CHECKED, FAB_STACKUPS, OPTION_KEYS, VENDORS, buildOptions, buildThickness, layerCount, resolveFabOptions, type BoardKind } from "../editor/pcbdialogs/fab-stackups";
 import { collect as bomCollect } from "../parts/bom";
 import { BUILTIN_TEMPLATES, cleanTemplate, plmLines, renderTemplate, templateJson, templatesOf } from "../parts/bom-templates";
 import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
@@ -2261,19 +2261,32 @@ async function getConstraints(req: Request): Promise<Reply> {
 function fabStackups(filter: any): any {
   const types = BOARD_TYPES.map(([id]) => id);
   if (!filter || typeof filter !== "object") {
-    return { checked: CHECKED, how: "Pass fab_stackups: {vendor?, type?, layers?, search?} to list the stackups; apply one with apply_changes set_stackup fab_stackup.",
+    return { checked: CHECKED, how: "Pass fab_stackups: {vendor?, type?, layers?, search?} to list the stackups, or {vendor, type} for the fab's order options (the Board Setup dropdowns: layers, thickness, outer/inner copper, residual copper, material, stackup) and the values each offers; apply one with apply_changes set_stackup fab_stackup (an id) or fab_options.",
       vendors: VENDORS.map((v) => ({ vendor: v.name, stackups: Object.fromEntries(types.map((t) => [t, FAB_STACKUPS.filter((b) => b.vendor === v.name && b.type === t).length]).filter(([, n]) => n)),
         pages: Object.fromEntries(Object.entries(v.pages).filter(([, u]) => u)), notes: v.notes, mask_colors: v.mask, silk_colors: v.silk, coverlay_colors: v.coverlay, stiffeners: v.stiffeners })) };
   }
   if (filter.type !== undefined && !types.includes(filter.type)) throw new ToolError(`fab_stackups type is one of ${types.join(", ")}`);
   const vendor = filter.vendor === undefined ? null : String(filter.vendor).toLowerCase(), words = String(filter.search || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (vendor && !VENDORS.some((v) => v.name.toLowerCase() === vendor)) throw new ToolError(`fab_stackups vendor is one of ${VENDORS.map((v) => v.name).join(", ")}`);
+  const optionTree = filter.vendor !== undefined && filter.type !== undefined && filter.layers === undefined && !filter.search ? orderOptions(VENDORS.find((v) => v.name.toLowerCase() === vendor)!.name, filter.type) : undefined;
   const hits = FAB_STACKUPS.filter((b) => (!vendor || b.vendor.toLowerCase() === vendor) && (filter.type === undefined || b.type === filter.type)
     && (filter.layers === undefined || layerCount(b) === Number(filter.layers)) && words.every((w) => b.id.toLowerCase().includes(w)));
   const r = (v: number) => Math.round(v * 10000) / 10000;
   return { count: hits.length, stackups: hits.slice(0, 150).map((b) => ({ id: b.id, vendor: b.vendor, type: b.type, layers: layerCount(b), kicad_copper_layers: b.copper.length, nominal_mm: b.nominal, stack_mm: buildThickness(b),
     copper_mm: b.copper.map(r), coverlay_mm: b.coverlay ? b.coverlay.thickness : undefined, flex: b.flex ? { layers: b.flex.layers, core_mm: b.flex.core, coverlay_mm: b.flex.coverlay } : undefined,
-    source: b.source, checked: b.checked, derived: b.derived })), truncated: hits.length > 150 || undefined };
+    options: Object.fromEntries(OPTION_KEYS.filter(([k]) => k !== "build").map(([k]) => [k, buildOptions(b)[k][0]]).filter(([, x]) => x)),
+    source: b.source, checked: b.checked, derived: b.derived })), truncated: hits.length > 150 || undefined, order_options: optionTree };
+}
+/** The order options of one fab and board type: every value each dropdown has across its stackups. */
+function orderOptions(vendor: string, kind: BoardKind): any {
+  const r = resolveFabOptions(vendor, kind, {});
+  const out: Record<string, string[]> = {};
+  for (const [k] of OPTION_KEYS) {
+    if (k === "build") continue;
+    const vals = [...new Set(r.builds.map((b) => buildOptions(b)[k]).sort((a, c) => a[1] - c[1]).map(([x]) => x))].filter(Boolean);
+    if (vals.length) out[k] = vals;
+  }
+  return { options: out, how: "Each value is offered only with some values of the options before it (layers, thickness, outer, inner, residual, material); set_stackup fab_options resolves them to one stackup or says which are left to choose." };
 }
 
 /** A pair named as the Constraint Manager stores it (base|P|N), from its base name, either net, or the stored name. */

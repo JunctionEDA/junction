@@ -1,7 +1,7 @@
 // fab-stackups.test.ts — the manufacturer stackups (fab-stackups.ts): `npm run test:fabstackups`.
 // Every stackup must make a whole KiCad stack (one dielectric per copper gap, rows with material, Er and loss), its
 // published total must match the layers (within the fab's own rounding), and applying one must replace the stack.
-import { FAB_STACKUPS, VENDORS, applyFabStackup, buildThickness, colorCss, flexPartOf, layerCount, CHECKED } from "./fab-stackups";
+import { BOARD_TYPES, OPTION_KEYS, buildOptions, matchFabOptions, resolveFabOptions, FAB_STACKUPS, VENDORS, applyFabStackup, buildThickness, colorCss, flexPartOf, layerCount, CHECKED } from "./fab-stackups";
 
 declare const process: { exit(code: number): void };
 let passed = 0, failed = 0;
@@ -67,6 +67,41 @@ test("rigid-flex hands its flex part to Rigid-Flex Setup", () => {
 
 test("every colour a fab offers draws a swatch", () => {
   for (const v of VENDORS) for (const c of [...v.mask, ...v.silk, ...(v.coverlay || [])]) ok(colorCss(c), `${v.name}: ${c}`);
+});
+
+test("order options: every stackup of every fab is reachable from the dropdowns, and every combination resolves", () => {
+  for (const b of FAB_STACKUPS) {
+    const o = buildOptions(b), picks = Object.fromEntries(OPTION_KEYS.map(([k]) => [k, o[k][0]]));
+    ok(resolveFabOptions(b.vendor, b.type, picks).build === b, `${b.id} is not reachable`);
+  }
+  // walk every value of every dropdown in order: each choice still resolves to a build that has it
+  for (const v of VENDORS) for (const [t] of BOARD_TYPES) {
+    const walk = (picks: Record<string, string>, depth: number): void => {
+      const r = resolveFabOptions(v.name, t, picks); if (!r.builds.length) return;
+      ok(r.build, `${v.name} ${t} ${JSON.stringify(picks)} resolves to nothing`);
+      const d = r.dims[depth]; if (!d) return;
+      for (const x of d.values) {
+        const next = { ...picks, [d.key]: x }, r2 = resolveFabOptions(v.name, t, next);
+        ok(r2.build && buildOptions(r2.build)[d.key][0] === x, `${v.name} ${t} ${d.key}=${x}`);
+        walk(next, depth + 1);
+      }
+    };
+    walk({}, 0);
+  }
+});
+
+test("order options: PCBWay 4-layer offers residual copper, JLCPCB 4-layer the impedance stackups", () => {
+  const p = resolveFabOptions("PCBWay", "rigid", { layers: "4 layers", thickness: "1.6 mm", outer: "1 oz" });
+  ok(p.dims.map((d) => d.key).join(",") === "layers,thickness,outer,inner,residual", p.dims.map((d) => d.key).join(","));
+  ok(p.dims.find((d) => d.key === "residual")!.values.join(",") === "30%,50%,70%", "residual values");
+  ok(p.dims.find((d) => d.key === "thickness")!.values.join(",") === "0.4 mm,0.6 mm,0.8 mm,1 mm,1.2 mm,1.6 mm,2 mm,2.4 mm", "4L thicknesses");
+  const j = resolveFabOptions("JLCPCB", "rigid", { layers: "4 layers" });
+  ok(j.dims.find((d) => d.key === "build")!.values.length === 18, "JLC 4L impedance stackups");
+  const m = matchFabOptions("pcbway", "rigid", { layers: 4, thickness: 1.0, outer: "2 oz", residual: "50" });
+  ok("build" in m && m.build.id === "PCBWay 4L #27 · 50% residual copper", JSON.stringify(m));
+  const e = matchFabOptions("PCBWay", "rigid", { layers: 4, thickness: 1.6 });
+  ok("error" in e && /outer/.test(e.error), JSON.stringify(e));
+  ok("error" in matchFabOptions("PCBWay", "rigid", { layers: 4, thickness: 0.3 }), "0.3 mm is not offered");
 });
 
 console.log(`\nfab-stackups: ${passed} passed, ${failed} failed`);

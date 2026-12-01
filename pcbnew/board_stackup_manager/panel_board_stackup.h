@@ -30,8 +30,12 @@
 #include "board_stackup.h"
 #include "stackup_predefined_prms.h"
 #include "dielectric_material.h"
+#include "fab_stackups.h"
+#include <map>
 
 class wxBitmapComboBox;
+class wxHyperlinkCtrl;
+class wxStaticBoxSizer;
 class PANEL_SETUP_LAYERS;
 class PANEL_SETUP_BOARD_FINISH;
 
@@ -264,6 +268,35 @@ private:
     static std::pair<double, FREQ_UNITS> normaliseFrequency( double aFreq );
 
 private:
+    /**
+     * Manufacturer stackups (Junction): the box above the stackup grid with the fab, the board type and one dropdown
+     * per order option (layers, thickness, copper weights, residual copper, material, stackup), like the fab's order
+     * page.  Each dropdown offers only the values a published stackup has, and Apply replaces the whole stack with
+     * the stackup they resolve to.  Same data as the web editor (fab_stackups_data.h is generated from it).
+     */
+    void buildFabStackupsBox();
+    void showFabOptions();
+    void onFabApply( wxCommandEvent& aEvent );
+    std::string fabVendor() const;
+    std::string fabType() const;
+
+    wxStaticBoxSizer*  m_fabBox = nullptr;
+    wxChoice*          m_fabVendor = nullptr;
+    wxChoice*          m_fabType = nullptr;
+    wxFlexGridSizer*   m_fabGrid = nullptr;
+    wxBoxSizer*        m_fabColors = nullptr;
+    wxBoxSizer*        m_fabActions = nullptr;
+    wxBitmapComboBox*  m_fabMaskColor = nullptr;
+    wxBitmapComboBox*  m_fabSilkColor = nullptr;
+    wxBitmapComboBox*  m_fabCoverlayColor = nullptr;
+    wxButton*          m_fabApply = nullptr;
+    wxHyperlinkCtrl*   m_fabSpecs = nullptr;
+    wxStaticText*      m_fabHint = nullptr;
+    wxStaticText*      m_fabNote = nullptr;
+    std::vector<wxWindow*>             m_fabOptionWindows;
+    std::map<std::string, std::string> m_fabPicks;     // the order options chosen so far
+    const FAB_STACKUPS::BUILD*         m_fabBuild = nullptr;
+
     BOARD_STACKUP       m_stackup;
     PANEL_SETUP_LAYERS* m_panelLayers;      // The associated PANEL_SETUP_LAYERS, to know enabled
                                             //   layers and copper layer names

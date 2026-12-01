@@ -3,6 +3,7 @@
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [
+      { "title": "Stackups picked by option", "summary": "Board Setup's manufacturer stackups are chosen with one dropdown per option (layers, thickness, outer and inner copper, residual copper, material), as on the fab's order page, for every fab and board type. Each dropdown offers only combinations a published stackup has.", "doc": "fab/manufacturer-stackups" },
       { "title": "No more \"No route is in progress\" on drags", "summary": "Dragging or clicking a track, such as a USB pair, no longer shows a \"No route is in progress.\" message when the mouse moves on right after the release.", "doc": "design/live-drc" },
       { "title": "Live DRC is off by default", "summary": "Live DRC no longer runs after every edit unless you turn it on with Inspect > Live DRC. If you turned it on before, it stays on.", "doc": "design/live-drc" },
       { "title": "Snap to the middle of two", "summary": "Smart guides centre a part between two vias, pads, pins or parts in a row, and measure the two halves.", "doc": "design/smart-guides" },
