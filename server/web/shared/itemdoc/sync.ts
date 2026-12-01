@@ -18,7 +18,10 @@ import { applyChanges, invertChange, parseItemDoc, stableJson, type ItemChange, 
 
 export type SessionState = "connecting" | "live" | "offline" | "error";
 export interface SessionStatus { state: SessionState; text: string; role: string | null; canEdit: boolean }
-export interface SessionPeer { clientId: string; userId: number; login: string; name?: string | null; color: string; state?: Json }
+export interface SessionPeer { clientId: string; userId: number; login: string; name?: string | null; color: string; state?: Json; /** "web", "mcp" (an assistant), else a desktop editor */ client?: string }
+
+/** The account a session's own client id belongs to: the server namespaces every signed-in client id "<userId>:…". */
+export const ownerOfClientId = (clientId: string | null | undefined): number | null => { const m = /^(\d+):/.exec(clientId || ""); return m ? Number(m[1]) : null; };
 export type ChangeOrigin = "load" | "local" | "remote" | "undo";
 
 /**

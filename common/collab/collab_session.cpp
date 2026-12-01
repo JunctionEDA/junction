@@ -26,7 +26,9 @@
 #include <wx/log.h>
 #include <wx/utils.h>
 
+#include <algorithm>
 #include <chrono>
+#include <set>
 
 
 /// Milliseconds on a steady clock: what a ping carries and its pong brings back.
@@ -389,6 +391,9 @@ static COLLAB_PEER peerFromJson( const nlohmann::json& aPeer )
     peer.name = wxString::FromUTF8( aPeer.value( "name", "" ) );
     peer.color = wxString::FromUTF8( aPeer.value( "color", "#4477ee" ) );
 
+    if( aPeer.contains( "client" ) && aPeer[ "client" ].is_string() )
+        peer.kind = wxString::FromUTF8( aPeer[ "client" ].get<std::string>() );
+
     if( peer.name.IsEmpty() )
         peer.name = peer.login;
 
@@ -587,7 +592,7 @@ void COLLAB_SESSION::routeMessage( const nlohmann::json& aMsg )
             {
                 COLLAB_PEER peer = peerFromJson( p );
 
-                if( peer.clientId != m_clientId )
+                if( peer.clientId != m_clientId && !IsOwnSession( peer ) )
                     doc.peers.emplace( peer.clientId, peer );
             }
         }
@@ -620,12 +625,31 @@ void COLLAB_SESSION::routeMessage( const nlohmann::json& aMsg )
                     peer.clientId = clientId;
                     peer.state = entry.value( "state", nlohmann::json() );
 
+                    // Our own other tabs and apps are nobody to us: no pointer, no selection.
+                    if( IsOwnSession( peer ) )
+                        continue;
+
                     auto [it, inserted] = doc.peers.emplace( clientId, peer );
+                    const nlohmann::json was = inserted ? nlohmann::json() : it->second.state;
 
                     if( !inserted )
                         it->second.state = peer.state;
 
+                    // The pointer moved (or first appeared): see DrawsPeer.
+                    auto cursorOf = []( const nlohmann::json& aState ) -> nlohmann::json
+                    {
+                        return aState.is_object() && aState.contains( "cursor" ) ? aState[ "cursor" ]
+                                                                                 : nlohmann::json();
+                    };
+
+                    if( cursorOf( peer.state ).is_array()
+                        && ( it->second.movedAtMs <= 0.0 || cursorOf( was ) != cursorOf( peer.state ) ) )
+                    {
+                        it->second.movedAtMs = collabNowMs();
+                    }
+
                     it->second.stateSeq++;
+                    notePeerAway( it->second );
                 }
             }
         }
@@ -637,7 +661,7 @@ void COLLAB_SESSION::routeMessage( const nlohmann::json& aMsg )
     {
         COLLAB_PEER peer = peerFromJson( aMsg.value( "peer", nlohmann::json::object() ) );
 
-        if( peer.clientId != m_clientId )
+        if( peer.clientId != m_clientId && !IsOwnSession( peer ) )
         {
             doc.peers.emplace( peer.clientId, peer );
 
@@ -913,4 +937,129 @@ const std::map<wxString, COLLAB_PEER>& COLLAB_SESSION::Peers( const wxString& aD
 
     auto it = m_docs.find( aDocId );
     return it == m_docs.end() ? empty : it->second.peers;
+}
+
+
+bool COLLAB_SESSION::IsOwnSession( const COLLAB_PEER& aPeer ) const
+{
+    return m_selfUserId > 0 && aPeer.userId == m_selfUserId && aPeer.kind != wxS( "mcp" );
+}
+
+
+wxString COLLAB_SESSION::PersonKey( const COLLAB_PEER& aPeer )
+{
+    if( aPeer.userId <= 0 )
+        return wxS( "c:" ) + aPeer.clientId;
+
+    if( aPeer.kind == wxS( "mcp" ) )
+        return wxString::Format( wxS( "a:%lld:" ), aPeer.userId ) + aPeer.name;
+
+    return wxString::Format( wxS( "u:%lld" ), aPeer.userId );
+}
+
+
+/// Whether a peer's presence says its tab is in the background.
+static bool peerAway( const COLLAB_PEER& aPeer )
+{
+    return aPeer.state.is_object() && aPeer.state.contains( "away" )
+           && aPeer.state[ "away" ].is_boolean() && aPeer.state[ "away" ].get<bool>();
+}
+
+
+void COLLAB_SESSION::notePeerAway( COLLAB_PEER& aPeer )
+{
+    if( !peerAway( aPeer ) )
+    {
+        aPeer.awaySinceMs = 0.0;
+        return;
+    }
+
+    const double now = collabNowMs();
+    double       since = aPeer.awaySinceMs > 0.0 ? aPeer.awaySinceMs : now;
+
+    // How long the sender has been away is a duration, so no two clocks need agree: somebody
+    // who joins later still sees a tab left in the background hours ago as long gone.
+    if( aPeer.state.contains( "awayMs" ) && aPeer.state[ "awayMs" ].is_number() )
+    {
+        const double said = aPeer.state[ "awayMs" ].get<double>();
+
+        if( said > 0.0 )
+            since = std::min( since, now - said );
+    }
+
+    aPeer.awaySinceMs = since;
+}
+
+
+static double awayFor( const COLLAB_PEER& aPeer, double aNow )
+{
+    return peerAway( aPeer ) && aPeer.awaySinceMs > 0.0 ? aNow - aPeer.awaySinceMs : 0.0;
+}
+
+
+size_t COLLAB_SESSION::PeopleCount( const wxString& aDocId ) const
+{
+    const double  now = collabNowMs();
+    std::set<wxString> people;
+
+    for( const auto& [clientId, peer] : Peers( aDocId ) )
+    {
+        if( awayFor( peer, now ) >= AWAY_GONE_MS )
+            continue;
+
+        people.insert( PersonKey( peer ) );
+    }
+
+    return people.size();
+}
+
+
+bool COLLAB_SESSION::DrawsPeer( const wxString& aDocId, const wxString& aClientId ) const
+{
+    const auto& peers = Peers( aDocId );
+    auto        it = peers.find( aClientId );
+
+    if( it == peers.end() )
+        return false;
+
+    const COLLAB_PEER& peer = it->second;
+
+    if( !peerAway( peer ) )
+    {
+        // Two of somebody's sessions in front (two windows, or the browser and the desktop app):
+        // one pointer, the one they moved last.
+        const wxString key = PersonKey( peer );
+
+        for( const auto& [otherId, other] : peers )
+        {
+            if( otherId == aClientId || peerAway( other ) || PersonKey( other ) != key )
+                continue;
+
+            if( other.movedAtMs > peer.movedAtMs
+                || ( other.movedAtMs == peer.movedAtMs && otherId < aClientId ) )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    if( awayFor( peer, collabNowMs() ) >= AWAY_CURSOR_MS )
+        return false;
+
+    // A background tab of somebody who is looking from another of their sessions says
+    // nothing about where they are; with all of theirs in the background, one is drawn (faded).
+    const wxString key = PersonKey( peer );
+
+    for( const auto& [otherId, other] : peers )
+    {
+        if( otherId == aClientId || PersonKey( other ) != key )
+            continue;
+
+        if( !peerAway( other ) || otherId < aClientId )
+            return false;
+    }
+
+    return true;
 }

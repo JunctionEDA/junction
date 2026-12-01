@@ -6,10 +6,11 @@ import { E } from "./state";
 import { toast } from "./util";
 import type { PeerEntry, PresenceState } from "./types";
 import { myRtt } from "./peercursors";
-import { amAway, myActivity, peerActivityText, type EditingField } from "./presence-activity";
+import { groupPeers, personColor, personKey } from "./peer-groups";
+import { amAway, awayMs, myActivity, peerActivityText, type EditingField } from "./presence-activity";
 import { applyView, canvasSelection, docToView, viewRotation, mmH, mmW, mmX0, mmY0, stage, visibleRectDocNm, world } from "./view";
 export function cycleFollow() {
-  const ids = Object.keys(E.peerState);
+  const ids = groupPeers(E.peerState).map((g) => g.cid);
   if (!ids.length) { toast("No one else is here to follow"); return; }
   const i = ids.indexOf(E.followPeer);
   const cid = ids[(i + 1) % ids.length];
@@ -58,8 +59,28 @@ export function renderPeers() {
   // "Go to" on somebody on another sheet: once they are here, follow them
   const want = E.pendingFollow;
   if (want) { const key = Object.keys(E.peerState).find((k) => k === want || k.endsWith(":" + want)); if (key) { E.pendingFollow = null; followAction(key); return; } }
-  store.set({ peers: { elsewhere: store.get().peers.elsewhere, list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true, activity: peerActivityText(p.state), editing: p.state?.editing ? `${p.state.editing.id}|${p.state.editing.field}` : undefined }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
+  // one row per person (peer-groups.ts): the session in front speaks for them, "away" only when every one is
+  const list = groupPeers(E.peerState).map((g) => {
+    const p = E.peerState[g.cid];
+    const presenting = g.cids.some((c) => E.peerState[c]?.state?.presenting === true);
+    const editing = g.cids.map((c) => E.peerState[c]?.state?.editing).find((e) => !!e);
+    return { cid: g.cid, name: peerName(p), color: personColor(g.cid, E.peerState), presenting, activity: peerActivityText(p.state), editing: editing ? `${editing.id}|${editing.field}` : undefined };
+  });
+  // the panel follows whichever of a person's sessions is in front
+  if (E.followPeer && !list.some((r) => r.cid === E.followPeer)) {
+    const p = E.peerState[E.followPeer], key = p ? personKey(E.followPeer, p) : null;
+    const now = key ? list.find((r) => personKey(r.cid, E.peerState[r.cid]) === key) : undefined;
+    if (now) E.followPeer = now.cid;
+  }
+  const peers = { elsewhere: store.get().peers.elsewhere, list, follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting };
+  const sig = JSON.stringify(peers);
+  if (sig === lastPeersSig) return;
+  lastPeersSig = sig;
+  store.set({ peers });
 }
+let lastPeersSig = "";
+/** Who is shown changes with time too (a background tab drops out after a while): look again now and then. */
+if (typeof window !== "undefined") setInterval(() => { if (E.ws) renderPeers(); }, 30_000);
 
 export function followAction(cid: string | null, cursor = false, presentation = false) {
   E.followPeer = cid && E.peerState[cid] ? cid : null;
@@ -118,7 +139,7 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   if (E.chatSay) st.say = E.chatSay as string;   // cursor chat (chat.ts)
   // what this person is doing, whether they are looking, and the field they are typing in (presence-activity.ts)
   const activity = myActivity(); if (activity) st.activity = activity;
-  if (amAway()) st.away = true;
+  if (amAway()) { st.away = true; const ms = awayMs(); if (ms > 0) st.awayMs = ms; }
   const editing = E.editingField as EditingField | null; if (editing) st.editing = editing;
   // Keep sub-items separate from the UUIDs that desktop clients pair with boxes and anchors.
   const picked = E.kdoc ? canvasSelection() : null;

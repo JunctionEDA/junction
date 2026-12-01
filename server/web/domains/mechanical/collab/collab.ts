@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import type { DocumentHostContext } from "../../../platform/documents/host";
 import { projectRoom, type RoomMember } from "../../../platform/doctabs/roomapi";
-import type { ItemDocSession } from "../../../shared/itemdoc/sync";
+import { ownerOfClientId, type ItemDocSession } from "../../../shared/itemdoc/sync";
 import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import { PeerOverlay, type OverlaySources } from "./overlay";
 import { collaboratorsOf, fitPresence, followZoom, packCam, packPoint, sameCam, type CadPresence, type CamState, type Collaborator, type EditState, type SelRef, type V3 } from "./presence";
@@ -145,10 +145,18 @@ export class Collab {
   // ---------------------------------------------------------------- the others
   private readPeers(): void {
     if (this.disposed) return;
-    const people = collaboratorsOf(this.host.session.peerList());
+    const self = ownerOfClientId(this.host.session.clientId);
+    const people = collaboratorsOf(this.host.session.peerList(), self);
     const room = projectRoom()?.getState();
-    const here = new Set(people.map((p) => p.key));
-    const elsewhere = room ? room.members.filter((m) => !here.has(m.key) && m.tab !== this.host.ctx.doc.docId) : [];
+    const here = new Set(people.map((p) => p.key)), herePeople = new Set(people.map((p) => p.userId).filter((u) => u > 0));
+    // the room's members are windows: one's own other windows are nobody, somebody already here is not listed again,
+    // and somebody's several windows elsewhere are one row
+    const seen = new Set<number>();
+    const elsewhere = room ? room.members.filter((m) => {
+      if (here.has(m.key) || m.tab === this.host.ctx.doc.docId) return false;
+      if (m.userId > 0) { if (m.userId === self || herePeople.has(m.userId) || seen.has(m.userId)) return false; seen.add(m.userId); }
+      return true;
+    }) : [];
     const mine = this.myKey();
     const followers = people.filter((p) => p.state.fol === mine);
     const myColor = room?.me?.color || "";

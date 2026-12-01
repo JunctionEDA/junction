@@ -188,10 +188,32 @@ function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
   return out;
 }
 
+/** In the background this long, a tab was simply left open (the editors' peer-groups.ts drop it the same way). */
+const AWAY_GONE_MS = 30 * 60_000;
+/** One person, as the editors show them: the sessions they are using (a tab in front, or the browser and the desktop
+ *  both in front), else the one tab left in the background, with how many more of theirs sit in the background;
+ *  tabs long in the background left out.  An assistant is its own person. */
+function frontSessions(all: { user: any; state: any }[]): { p: { user: any; state: any }; background: number }[] {
+  const groups = new Map<string, { user: any; state: any }[]>();
+  all.forEach((p, i) => {
+    const u = p.user || {}, st = p.state || {};
+    if (st.away === true && typeof st.awayMs === "number" && st.awayMs >= AWAY_GONE_MS) return;
+    const key = typeof u.userId === "number" && u.userId > 0 ? (u.client === "mcp" ? `a:${u.userId}:${u.name || ""}` : `u:${u.userId}`) : `s:${i}`;
+    const g = groups.get(key); if (g) g.push(p); else groups.set(key, [p]);
+  });
+  const out: { p: { user: any; state: any }; background: number }[] = [];
+  for (const g of groups.values()) {
+    const front = g.filter((p) => !(p.state && p.state.away === true));
+    if (front.length) for (const p of front) out.push({ p, background: g.length - front.length });
+    else out.push({ p: g[0], background: g.length - 1 });
+  }
+  return out;
+}
+
 /** get_selection: who is in the document, what each has selected and where each is looking. */
 export async function people(sess: DocSession, doc: any): Promise<any> {
   await settle(sess);
-  const rows = Array.from(sess.peers.values()).map((p) => person(doc, sess, p));
+  const rows = frontSessions(Array.from(sess.peers.values())).map(({ p, background }) => { const r = person(doc, sess, p); if (background) r.also_open_in_background = background; return r; });
   return { document: sess.entry.path, people: rows,
     note: rows.length ? "Coordinates are millimetres. render_view with view_of shows what a person is looking at; refs and ids here are what the other tools take." : "Nobody else has this document open right now." };
 }
@@ -201,7 +223,8 @@ export function findPerson(sess: DocSession, name: string): { user: any; state: 
   const q = name.trim().toLowerCase(); const here = Array.from(sess.peers.values()).filter((p) => p.user && p.user.client !== "mcp" && p.state && (!p.state.sheetFile || p.state.sheetFile === sess.entry.path));
   if (!here.length) return null;
   // one person can be here twice (browser and desktop): the client where they have something selected is the one they mean
-  const rank = (p: { state: any }) => (Array.isArray(p.state.selection) && p.state.selection.length ? 2 : 0) + (Array.isArray(p.state.viewport) ? 1 : 0);
+  // (and a tab in front over one left in the background)
+  const rank = (p: { state: any }) => (p.state.away === true ? 0 : 4) + (Array.isArray(p.state.selection) && p.state.selection.length ? 2 : 0) + (Array.isArray(p.state.viewport) ? 1 : 0);
   const by = (f: (u: any) => boolean) => here.filter((p) => f(p.user)).sort((p, q) => rank(q) - rank(p))[0];
   return by((u) => String(u.login || "").toLowerCase() === q) || by((u) => String(u.name || "").toLowerCase() === q) || by((u) => String(u.name || "").toLowerCase().includes(q) || String(u.login || "").toLowerCase().includes(q))
     || (/^(anyone|them|person|user|me|owner|human)$/.test(q) ? by(() => true) : null) || null;

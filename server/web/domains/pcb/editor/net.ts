@@ -7,6 +7,7 @@ import { applyChanges, applyRemoteChanges, refreshDocs, renderObjects, setDocFro
 import { loadSheets as loadNetSheets } from "./schnets";
 import { loadSheets as loadHierarchySheets } from "./panels/hierarchy";
 import { applyFollowWeb, followAction, peerName, renderPeers, startPresenceKeepalive } from "./peers";
+import { forgetSession, isOwnSession, noteAway, noteMoved, resetAway } from "./peer-groups";
 import { clearPeerCursors, noteRtt, onlyPointerMoved } from "./peercursors";
 import type { PeerEntry } from "./types";
 import { drawSelection, renderProps } from "./selection";
@@ -130,7 +131,7 @@ export async function connect() {
       setConn("err", "sign-in expired — reload to reconnect");
     }
     if (msg.type === "doc_info") {
-      E.peerState = {}; E.joinedDocId = msg.docId || state.docId;
+      E.peerState = {}; resetAway(); E.joinedDocId = msg.docId || state.docId;
       // doc_info's role is the server's answer, and it is re-sent on every rejoin — so a
       // demotion mid-session takes effect, and a session that was flipped read-only by a
       // refused op recovers on the next join instead of staying read-only for good.
@@ -146,7 +147,10 @@ export async function connect() {
       let full = false, roster = false;
       for (const [cid, e] of Object.entries(msg.peers || {}) as [string, PeerEntry | null][]) {
         if (cid === E.myClientId || cid.endsWith(":" + E.myClientId)) continue;
+        // our own other tabs and apps are nobody to us (peer-groups.ts): no pointer, no selection, no row
+        if (e && isOwnSession(e.user)) continue;
         const old = E.peerState[cid];
+        noteAway(cid, e); if (noteMoved(cid, old, e, E.peerState)) full = roster = true;
         if (e === null) { if (old) { delete E.peerState[cid]; full = roster = true; } continue; }
         if (!old || peerName(old) !== peerName(e) || (old.user && old.user.color) !== (e.user && e.user.color)) roster = full = true;
         else if (!onlyPointerMoved(old.state as Record<string, unknown> | null, e.state as Record<string, unknown> | null)) full = true;
@@ -167,9 +171,9 @@ export async function connect() {
       if (E.followPeer) applyFollowWeb(E.peerState);
       if (roster) renderPeers();
     }
-    if (msg.type === "peer_left" && msg.clientId) { delete E.peerState[msg.clientId]; drawPeers(E.peerState); applyFollowWeb(E.peerState); renderPeers(); }
+    if (msg.type === "peer_left" && msg.clientId) { forgetSession(msg.clientId); delete E.peerState[msg.clientId]; drawPeers(E.peerState); applyFollowWeb(E.peerState); renderPeers(); }
     // somebody opened this document: they are in the list at once, before their first move brings a cursor
-    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !E.peerState[msg.peer.clientId]) {
+    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !isOwnSession(msg.peer) && !E.peerState[msg.peer.clientId]) {
       E.peerState[msg.peer.clientId] = { user: msg.peer, state: {} } as PeerEntry; renderPeers();
     }
     // somebody opened or left a document of the project (or this one): the Collaborators list is the project's

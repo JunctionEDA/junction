@@ -11,6 +11,7 @@ import { $, NS } from "./dom";
 import { drawHover } from "./gestures";
 import { pcbTools } from "./panels/core";
 import { anchorMm, breakFollow, followAction, peerName, sendPresence } from "./peers";
+import { drawsSession, personColor } from "./peer-groups";
 import { drawSelection, selectedFields, selectedSet } from "./selection";
 import { boardChainPaint, schNetChainPaint } from "./netchains";
 import { schNetStyles } from "./schnets";
@@ -431,9 +432,9 @@ function peerPaintIds(doc: KDoc) {
       if (!omit?.has(owner) && doc.items.has(owner)) into.add(key);
     }
   };
-  for (const peer of Object.values(E.peerState) as PeerEntry[]) {
+  for (const [cid, peer] of Object.entries(E.peerState) as [string, PeerEntry][]) {
     const st = peer.state;
-    if (!st) continue;
+    if (!st || !drawsSession(cid, E.peerState)) continue;   // a stale background tab of somebody looking from another (peer-groups.ts)
     const dragAdded = new Set(Array.isArray(st.dragAdded) ? st.dragAdded : []);
     add(st.selection, st.ai ? highlight : selected, dragAdded);
     add(st.selectionParts, selected, dragAdded);
@@ -460,11 +461,11 @@ function peerPaintIds(doc: KDoc) {
 /** A peer's pointer as the pointer layer draws it, or null when the peer has not said where it is. */
 function peerCursorSpec(cid: string, p: PeerEntry): PeerCursorSpec | null {
   const st = p.state || {};
-  if (!Array.isArray(st.cursor)) return null;
+  if (!Array.isArray(st.cursor) || !drawsSession(cid, E.peerState)) return null;
   const ai = st.ai && typeof st.ai === "object" ? st.ai : null;
   const note = ai && typeof ai.note === "string" ? ai.note.trim().slice(0, 140) : "";
   const say = typeof st.say === "string" ? st.say.trim().slice(0, 200) : "";
-  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
+  return { cid, name: peerName(p), color: personColor(cid, E.peerState), note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
 }
 
 /** Only pointers moved: move them, and leave the rest of the peer overlay (and the canvas) alone. */
@@ -480,7 +481,8 @@ export function drawPeers(peers: Record<string, PeerEntry>) {
   const ghosts: PeerGhost[] = [], cursorSpecs: PeerCursorSpec[] = [];
   initPeerCursors(peersG, pxPerMm, (cid) => { followAction(E.followPeer === cid && E.followCursor ? null : cid, true); drawPeers(E.peerState); });
   for (const [cid, p] of Object.entries(peers)) {
-    const st = p.state || {}, color = (p.user && p.user.color) || "#4477ee";
+    if (!drawsSession(cid, peers)) continue;
+    const st = p.state || {}, color = personColor(cid, peers);
     // Items the peer is dragging: `at[i]` is where they hold selection[i]; a displacement from our copy's own
     // anchor is a live drag, drawn by drawCanvas as a ghost (one render per distinct offset).
     if (E.kdoc && Array.isArray(st.at) && Array.isArray(st.selection)) {

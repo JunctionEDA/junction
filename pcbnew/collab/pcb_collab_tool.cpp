@@ -1771,6 +1771,9 @@ wxString PCB_COLLAB_TOOL::peerCursorAt( const VECTOR2I& aPos ) const
 
     for( const auto& [clientId, peer] : COLLAB_SESSION::Get().Peers( m_docId ) )
     {
+        if( !COLLAB_SESSION::Get().DrawsPeer( m_docId, clientId ) )
+            continue;
+
         if( !peer.state.is_object() || !peer.state.contains( "cursor" )
             || !peer.state[ "cursor" ].is_array() || peer.state[ "cursor" ].size() < 2 )
         {
@@ -2174,7 +2177,7 @@ void PCB_COLLAB_TOOL::OnPresenceChanged()
     // Keep the status-bar collaborator count fresh (only when it changes).
     {
         static thread_local size_t lastCount = SIZE_MAX;
-        size_t count = COLLAB_SESSION::Get().Peers( m_docId ).size();
+        size_t count = COLLAB_SESSION::Get().PeopleCount( m_docId );
 
         if( count != lastCount )
         {
@@ -2374,7 +2377,7 @@ void PCB_COLLAB_TOOL::OnSessionStateChanged()
             refreshProjectFromServer();
         }
 
-        size_t peers = COLLAB_SESSION::Get().Peers( m_docId ).size();
+        size_t peers = COLLAB_SESSION::Get().PeopleCount( m_docId );
 
         msg = peers > 0 ? wxString::Format( _( "Collaboration: live \u00b7 %zu collaborator(s)" ),
                                             peers )
@@ -2452,6 +2455,11 @@ void PCB_COLLAB_TOOL::rebuildOverlay()
         for( const auto& [clientId, peer] : COLLAB_SESSION::Get().Peers( m_docId ) )
         {
             if( !peer.state.is_object() )
+                continue;
+
+            // One person, one pointer: a stale background tab of somebody looking from
+            // another session is not drawn (COLLAB_SESSION::DrawsPeer).
+            if( !COLLAB_SESSION::Get().DrawsPeer( m_docId, clientId ) )
                 continue;
 
             // A peer only renders when they are looking at this board file.

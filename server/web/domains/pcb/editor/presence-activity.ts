@@ -4,6 +4,7 @@
 //              on their pointer and in Collaborators.  An assistant working through the MCP sends the same field
 //              ("Running checks", "Editing"), so its work is as visible as a person's.
 //   away       their tab is in the background: their pointer is drawn faded and Collaborators says "away".
+//   awayMs     for how long, so a tab left in the background a long while drops out (peer-groups.ts).
 //   editing    the property field they are typing in ({ id, field }): the Properties panel of anyone with the same
 //              item selected marks that field "<name> is editing", so two people do not type over each other.
 //
@@ -33,6 +34,14 @@ export function myActivity(): string {
 
 /** Whether this tab is in the background. */
 export function amAway(): boolean { try { return typeof document !== "undefined" && document.visibilityState === "hidden"; } catch (e) { return false; } }
+
+/** When this tab went to the background (performance.now), for awayMs. */
+let hiddenAt: number | null = null;
+try { if (amAway()) hiddenAt = performance.now(); } catch (e) { /* no document */ }
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { hiddenAt = amAway() ? (hiddenAt ?? performance.now()) : null; });
+/** How long this tab has been in the background, ms (0 in front).  A duration, so no two clocks need agree: whoever
+ *  joins later still sees a tab left in the background hours ago as long gone (peer-groups.ts). */
+export function awayMs(): number { return amAway() && hiddenAt !== null ? Math.max(0, Math.round(performance.now() - hiddenAt)) : 0; }
 
 export interface EditingField { id: string; field: string }
 

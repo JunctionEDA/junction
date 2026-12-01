@@ -131551,6 +131551,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       function engineLetGo(ctx) {
         if (!X22.active && !X22.starting) return;
+        if (S7.drag && engineDrag(S7.drag) && S7.drag.ending) return;
         X22.active = false;
         X22.amend = false;
         X22.last = null;
@@ -131590,8 +131591,12 @@ Press <esc> to cancel all; double-click to finish`;
         if (!D2 || !engineDrag(D2)) return false;
         const go2 = commit && D2.moved && !ctx.viewOnly;
         if (force) X22.ctrl = true;
+        const bySelect = D2.bySelect;
+        D2.bySelect = false;
+        D2.ending = true;
         void engineSend(ctx, { op: go2 ? "fix" : "cancel" }).then((a) => {
-          if (a && a.state === "drag" && D2.bySelect) void engineSend(ctx, { op: "cancel" });
+          D2.ending = false;
+          if (a && a.state === "drag" && bySelect) void engineSend(ctx, { op: "cancel" });
           if (D2.appSel && ctx.setSelection && ctx.selection) ctx.setSelection(Array.from(ctx.selection));
         });
         return !!go2;
@@ -162896,12 +162901,15 @@ function amAway() {
     return false;
   }
 }
+function awayMs() {
+  return amAway() && hiddenAt !== null ? Math.max(0, Math.round(performance.now() - hiddenAt)) : 0;
+}
 function peerActivityText(st) {
   if (!st) return "";
   if (st.away === true) return "away";
   return typeof st.activity === "string" ? st.activity.trim().slice(0, 40) : "";
 }
-var ACTIVITY;
+var ACTIVITY, hiddenAt;
 var init_presence_activity = __esm({
   "web/domains/pcb/editor/presence-activity.ts"() {
     "use strict";
@@ -162968,6 +162976,14 @@ var init_presence_activity = __esm({
       lines: "Drawing",
       comment: "Commenting"
     };
+    hiddenAt = null;
+    try {
+      if (amAway()) hiddenAt = performance.now();
+    } catch (e) {
+    }
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => {
+      hiddenAt = amAway() ? hiddenAt ?? performance.now() : null;
+    });
   }
 });
 
@@ -163631,6 +163647,107 @@ var init_home = __esm({
   }
 });
 
+// web/domains/pcb/editor/peer-groups.ts
+function meId() {
+  const me3 = state.me;
+  return me3 && typeof me3.id === "number" && me3.id > 0 ? me3.id : null;
+}
+function isOwnSession(user2) {
+  const mine = meId();
+  return mine !== null && !!user2 && user2.userId === mine && user2.client !== "mcp";
+}
+function personKey(cid, p) {
+  const u = p && p.user;
+  if (!u || typeof u.userId !== "number" || u.userId === GUEST) return "c:" + cid;
+  if (u.client === "mcp") return `a:${u.userId}:${u.name || ""}`;
+  return "u:" + u.userId;
+}
+function noteAway(cid, p, now = Date.now()) {
+  if (p && p.state && p.state.away === true) {
+    const said = typeof p.state.awayMs === "number" && Number.isFinite(p.state.awayMs) && p.state.awayMs > 0 ? now - p.state.awayMs : null;
+    const was = awaySince.get(cid);
+    if (said !== null) awaySince.set(cid, was === void 0 ? said : Math.min(was, said));
+    else if (was === void 0) awaySince.set(cid, now);
+  } else awaySince.delete(cid);
+}
+function noteMoved(cid, was, now, peers, t = Date.now()) {
+  const a = was && was.state && was.state.cursor, b = now && now.state && now.state.cursor;
+  if (!Array.isArray(b) || Array.isArray(a) && a[0] === b[0] && a[1] === b[1] && movedAt.has(cid)) return false;
+  const mine = movedAt.get(cid) ?? 0, key4 = personKey(cid, now);
+  let switched = false;
+  for (const [other, q6] of Object.entries(peers)) if (other !== cid && q6 && personKey(other, q6) === key4 && (movedAt.get(other) ?? 0) >= mine) switched = true;
+  movedAt.set(cid, t);
+  return switched;
+}
+function forgetSession(cid) {
+  awaySince.delete(cid);
+  movedAt.delete(cid);
+}
+function resetAway() {
+  awaySince.clear();
+  movedAt.clear();
+}
+function awayFor(cid, p, now) {
+  if (!(p.state && p.state.away === true)) return 0;
+  const t = awaySince.get(cid);
+  return t === void 0 ? 0 : now - t;
+}
+function groupPeers(peers, now = Date.now()) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const cid of Object.keys(peers).sort()) {
+    const p = peers[cid];
+    if (!p || isOwnSession(p.user)) continue;
+    const away = p.state?.away === true;
+    if (away && awayFor(cid, p, now) >= AWAY_GONE_MS2) continue;
+    const key4 = personKey(cid, p);
+    let g2 = byKey.get(key4);
+    if (!g2) byKey.set(key4, g2 = { cids: [], front: null });
+    g2.cids.push(cid);
+    if (!away && g2.front === null) g2.front = cid;
+  }
+  const out2 = [];
+  for (const [key4, g2] of byKey) out2.push({ key: key4, cid: g2.front ?? g2.cids[0], cids: g2.cids, away: g2.front === null });
+  return out2;
+}
+function drawsSession(cid, peers, now = Date.now()) {
+  const p = peers[cid];
+  if (!p || isOwnSession(p.user)) return false;
+  if (p.state?.away !== true) {
+    const key5 = personKey(cid, p), mine = movedAt.get(cid) ?? 0;
+    for (const [other, q6] of Object.entries(peers)) {
+      if (other === cid || !q6 || q6.state?.away === true || personKey(other, q6) !== key5) continue;
+      const theirs = movedAt.get(other) ?? 0;
+      if (theirs > mine || theirs === mine && other < cid) return false;
+    }
+    return true;
+  }
+  if (awayFor(cid, p, now) >= AWAY_CURSOR_MS) return false;
+  const key4 = personKey(cid, p);
+  for (const [other, q6] of Object.entries(peers)) {
+    if (other === cid || !q6 || personKey(other, q6) !== key4) continue;
+    if (q6.state?.away !== true || other < cid) return false;
+  }
+  return true;
+}
+function personColor(cid, peers) {
+  const p = peers[cid], key4 = personKey(cid, p);
+  const first2 = Object.keys(peers).sort().find((k) => personKey(k, peers[k]) === key4 && !isOwnSession(peers[k]?.user));
+  const src = first2 && peers[first2] || p;
+  return src && src.user && src.user.color || "#4477ee";
+}
+var AWAY_CURSOR_MS, AWAY_GONE_MS2, GUEST, awaySince, movedAt;
+var init_peer_groups = __esm({
+  "web/domains/pcb/editor/peer-groups.ts"() {
+    "use strict";
+    init_appstore();
+    AWAY_CURSOR_MS = 2 * 6e4;
+    AWAY_GONE_MS2 = 30 * 6e4;
+    GUEST = 0;
+    awaySince = /* @__PURE__ */ new Map();
+    movedAt = /* @__PURE__ */ new Map();
+  }
+});
+
 // web/domains/pcb/editor/project-peers.ts
 function refreshProjectPeers(delay = 120) {
   if (timer) clearTimeout(timer);
@@ -163654,15 +163771,18 @@ async function load() {
       const side = BACKGROUND.has(d.docType);
       for (const p of d.peers || []) {
         if (!p || p.clientId === E.myClientId || /(^|:)room-[a-z0-9]+$/.test(p.clientId)) continue;
+        if (isOwnSession(p)) continue;
+        const entry2 = { user: p }, key4 = personKey(p.clientId, entry2);
         if (d.docId === state.docId) {
-          here.add(p.clientId);
+          here.add(key4);
           continue;
         }
-        if (side) continue;
-        where2.set(p.clientId, { cid: p.clientId, name: p.name || p.login || "peer", color: p.color || "#4477ee", docId: d.docId, path: d.path });
+        if (side || where2.has(key4)) continue;
+        where2.set(key4, { cid: p.clientId, name: p.name || p.login || "peer", color: p.color || "#4477ee", docId: d.docId, path: d.path });
       }
     }
-    const out2 = Array.from(where2.values()).filter((p) => !here.has(p.cid));
+    const inDoc = new Set(Object.entries(E.peerState).map(([cid, e]) => personKey(cid, e)));
+    const out2 = Array.from(where2.entries()).filter(([key4]) => !here.has(key4) && !inDoc.has(key4)).map(([, p]) => p);
     out2.sort((a, b) => a.path.localeCompare(b.path) || a.name.localeCompare(b.name));
     publish(out2);
   } catch (e) {
@@ -163679,6 +163799,7 @@ var init_project_peers = __esm({
     init_appstore();
     init_state();
     init_util();
+    init_peer_groups();
     BACKGROUND = /* @__PURE__ */ new Set(["kicad_pro", "lib_table", "project_shell", "kicad_prl", "kicad_dru"]);
     timer = null;
     gen = 0;
@@ -169456,7 +169577,7 @@ var init_peercursors = __esm({
 
 // web/domains/pcb/editor/peers.ts
 function cycleFollow() {
-  const ids = Object.keys(E.peerState);
+  const ids = groupPeers(E.peerState).map((g2) => g2.cid);
   if (!ids.length) {
     toast("No one else is here to follow");
     return;
@@ -169518,10 +169639,22 @@ function renderPeers() {
       return;
     }
   }
-  store.set({ peers: { elsewhere: store.get().peers.elsewhere, list: Object.keys(E.peerState).map((cid) => {
-    const p = E.peerState[cid];
-    return { cid, name: peerName(p), color: p.user && p.user.color || "#4477ee", presenting: p.state?.presenting === true, activity: peerActivityText(p.state), editing: p.state?.editing ? `${p.state.editing.id}|${p.state.editing.field}` : void 0 };
-  }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
+  const list = groupPeers(E.peerState).map((g2) => {
+    const p = E.peerState[g2.cid];
+    const presenting = g2.cids.some((c) => E.peerState[c]?.state?.presenting === true);
+    const editing = g2.cids.map((c) => E.peerState[c]?.state?.editing).find((e) => !!e);
+    return { cid: g2.cid, name: peerName(p), color: personColor(g2.cid, E.peerState), presenting, activity: peerActivityText(p.state), editing: editing ? `${editing.id}|${editing.field}` : void 0 };
+  });
+  if (E.followPeer && !list.some((r) => r.cid === E.followPeer)) {
+    const p = E.peerState[E.followPeer], key4 = p ? personKey(E.followPeer, p) : null;
+    const now = key4 ? list.find((r) => personKey(r.cid, E.peerState[r.cid]) === key4) : void 0;
+    if (now) E.followPeer = now.cid;
+  }
+  const peers = { elsewhere: store.get().peers.elsewhere, list, follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting };
+  const sig = JSON.stringify(peers);
+  if (sig === lastPeersSig) return;
+  lastPeersSig = sig;
+  store.set({ peers });
 }
 function followAction(cid, cursor = false, presentation = false) {
   E.followPeer = cid && E.peerState[cid] ? cid : null;
@@ -169589,7 +169722,11 @@ function sendPresence(mmPos, ghostSegs) {
   if (E.chatSay) st.say = E.chatSay;
   const activity = myActivity();
   if (activity) st.activity = activity;
-  if (amAway()) st.away = true;
+  if (amAway()) {
+    st.away = true;
+    const ms = awayMs();
+    if (ms > 0) st.awayMs = ms;
+  }
   const editing = E.editingField;
   if (editing) st.editing = editing;
   const picked = E.kdoc ? canvasSelection() : null;
@@ -169721,7 +169858,7 @@ function stopPresenceKeepalive() {
     E.presenceTimer = 0;
   }
 }
-var PRESENCE_GAP_MS, trailing, STOP_AFTER_MS, stopTimer, stopping, trailingGhost, selCache, PRESENCE_LIMIT, presenceSelection2, MAX_PRESENCE_ITEMS;
+var lastPeersSig, PRESENCE_GAP_MS, trailing, STOP_AFTER_MS, stopTimer, stopping, trailingGhost, selCache, PRESENCE_LIMIT, presenceSelection2, MAX_PRESENCE_ITEMS;
 var init_peers = __esm({
   "web/domains/pcb/editor/peers.ts"() {
     "use strict";
@@ -169731,8 +169868,13 @@ var init_peers = __esm({
     init_state();
     init_util();
     init_peercursors();
+    init_peer_groups();
     init_presence_activity();
     init_view();
+    lastPeersSig = "";
+    if (typeof window !== "undefined") setInterval(() => {
+      if (E.ws) renderPeers();
+    }, 3e4);
     PRESENCE_GAP_MS = 14;
     trailing = 0;
     STOP_AFTER_MS = 40;
@@ -214828,6 +214970,7 @@ async function connect() {
     }
     if (msg.type === "doc_info") {
       E.peerState = {};
+      resetAway();
       E.joinedDocId = msg.docId || state.docId;
       if (typeof msg.role === "string") setRole(msg.role);
       setConn("live", liveLabel());
@@ -214843,7 +214986,10 @@ async function connect() {
       let full3 = false, roster = false;
       for (const [cid, e] of Object.entries(msg.peers || {})) {
         if (cid === E.myClientId || cid.endsWith(":" + E.myClientId)) continue;
+        if (e && isOwnSession(e.user)) continue;
         const old = E.peerState[cid];
+        noteAway(cid, e);
+        if (noteMoved(cid, old, e, E.peerState)) full3 = roster = true;
         if (e === null) {
           if (old) {
             delete E.peerState[cid];
@@ -214872,12 +215018,13 @@ async function connect() {
       if (roster) renderPeers();
     }
     if (msg.type === "peer_left" && msg.clientId) {
+      forgetSession(msg.clientId);
       delete E.peerState[msg.clientId];
       drawPeers(E.peerState);
       applyFollowWeb(E.peerState);
       renderPeers();
     }
-    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !E.peerState[msg.peer.clientId]) {
+    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !isOwnSession(msg.peer) && !E.peerState[msg.peer.clientId]) {
       E.peerState[msg.peer.clientId] = { user: msg.peer, state: {} };
       renderPeers();
     }
@@ -215139,6 +215286,7 @@ var init_net = __esm({
     init_schnets();
     init_hierarchy();
     init_peers();
+    init_peer_groups();
     init_peercursors();
     init_selection();
     init_state();
@@ -219810,9 +219958,9 @@ function peerPaintIds(doc2) {
       if (!omit?.has(owner) && doc2.items.has(owner)) into.add(key4);
     }
   };
-  for (const peer of Object.values(E.peerState)) {
+  for (const [cid, peer] of Object.entries(E.peerState)) {
     const st = peer.state;
-    if (!st) continue;
+    if (!st || !drawsSession(cid, E.peerState)) continue;
     const dragAdded = new Set(Array.isArray(st.dragAdded) ? st.dragAdded : []);
     add4(st.selection, st.ai ? highlight : selected, dragAdded);
     add4(st.selectionParts, selected, dragAdded);
@@ -219837,11 +219985,11 @@ function peerPaintIds(doc2) {
 }
 function peerCursorSpec(cid, p) {
   const st = p.state || {};
-  if (!Array.isArray(st.cursor)) return null;
+  if (!Array.isArray(st.cursor) || !drawsSession(cid, E.peerState)) return null;
   const ai = st.ai && typeof st.ai === "object" ? st.ai : null;
   const note3 = ai && typeof ai.note === "string" ? ai.note.trim().slice(0, 140) : "";
   const say = typeof st.say === "string" ? st.say.trim().slice(0, 200) : "";
-  return { cid, name: peerName(p), color: p.user && p.user.color || "#4477ee", note: note3, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
+  return { cid, name: peerName(p), color: personColor(cid, E.peerState), note: note3, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
 }
 function movePeerCursors(peers) {
   const specs = [];
@@ -219860,7 +220008,8 @@ function drawPeers(peers) {
     drawPeers(E.peerState);
   });
   for (const [cid, p] of Object.entries(peers)) {
-    const st = p.state || {}, color2 = p.user && p.user.color || "#4477ee";
+    if (!drawsSession(cid, peers)) continue;
+    const st = p.state || {}, color2 = personColor(cid, peers);
     if (E.kdoc && Array.isArray(st.at) && Array.isArray(st.selection)) {
       const byOff = /* @__PURE__ */ new Map();
       for (let i = 0; i < st.selection.length && i < st.at.length; i++) {
@@ -219941,6 +220090,7 @@ var init_view = __esm({
     init_gestures();
     init_core();
     init_peers();
+    init_peer_groups();
     init_selection();
     init_netchains();
     init_schnets();
@@ -219981,9 +220131,9 @@ var init_view = __esm({
 // web/domains/pcb/editor/live-drc.ts
 function liveDrcOn() {
   try {
-    return localStorage.getItem(KEY13) !== "0";
+    return localStorage.getItem(KEY13) === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 function toggleLiveDrc() {
@@ -283848,6 +283998,7 @@ function resolveTargets(doc2, a) {
   }
   return t;
 }
+var AWAY_GONE_MS = 30 * 6e4;
 function traceNet(doc2, path2, name) {
   if (typeof name !== "string" || !name.trim()) throw new ToolError("Say which net: its name as list_nets gives it.");
   if (doc2.type === "sch") {

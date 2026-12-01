@@ -117,14 +117,22 @@ export function fitPresence(st: CadPresence): CadPresence {
  * The people in the document, from the session's peers.  A peer that has said nothing yet, a project room's
  * watcher and anything that is not a 3D editor are left out.  One person with two windows is two entries.
  */
-export function collaboratorsOf(peers: readonly SessionPeer[]): Collaborator[] {
-  const out: Collaborator[] = [];
+export function collaboratorsOf(peers: readonly SessionPeer[], selfUserId: number | null = null): Collaborator[] {
+  // One person, one collaborator (as in the electronics editor, pcb/editor/peer-groups.ts): the viewer's own other
+  // tabs are nobody, and somebody's several tabs are one entry, the one whose pointer is on the canvas (else the
+  // latest to say anything).  An assistant working for a person is its own collaborator, as is every guest.
+  const byPerson = new Map<string, Collaborator>();
   for (const p of peers) {
+    if (selfUserId !== null && selfUserId > 0 && p.userId === selfUserId && p.client !== "mcp") continue;
     const state = parsePresence(p.state);
     if (!state) continue;
-    out.push({ cid: p.clientId, key: state.key || p.clientId, userId: p.userId, login: p.login, name: p.name || p.login || "Someone", color: state.col || p.color || "", state });
+    const c: Collaborator = { cid: p.clientId, key: state.key || p.clientId, userId: p.userId, login: p.login, name: p.name || p.login || "Someone", color: state.col || p.color || "", state };
+    const person = p.userId > 0 ? (p.client === "mcp" ? `a:${p.userId}:${c.name}` : `u:${p.userId}`) : "c:" + p.clientId;
+    const was = byPerson.get(person);
+    const rank = (x: Collaborator) => (x.state.cur ? 2 : 0) + (typeof x.state.ts === "number" ? 1 / (1 + Math.max(0, Date.now() - x.state.ts)) : 0);
+    if (!was || rank(c) > rank(was) || (rank(c) === rank(was) && c.cid < was.cid)) byPerson.set(person, c);
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name) || a.cid.localeCompare(b.cid));
+  return Array.from(byPerson.values()).sort((a, b) => a.name.localeCompare(b.name) || a.cid.localeCompare(b.cid));
 }
 
 /** Up to two letters for an avatar: "Ada Lovelace" → "AL", "bob" → "B". */

@@ -19,7 +19,9 @@ Open a project that someone else has open and you are editing together. There is
 - **Edits** land for everyone as they are made: a wire, a moved footprint, a track, a zone fill.
 - **Who is here**, as avatars in the top bar and in the **Collaborators** pane, with the document each person is on.
 - **What each person is doing**, beside their name on their pointer and in the Collaborators pane: *Routing*, *Drawing wires*, *Moving*, and so on. Someone whose tab is in the background shows as *away*, with a faded pointer. An assistant connected through MCP shows what it is doing the same way (*Running checks*, *Editing*), so you can see when it is working on your design.
-  The list shows people's editors only. The background connections a page makes to read another sheet, the project file or a library (when you run DRC or open a schematic, for example) never appear in it. You show up there yourself only from another tab or device.
+  The list shows people, not windows. Someone with the same project open in several tabs, or in the browser and the desktop app at once, is one entry, active while any of their tabs is in front, and only the pointer of the tab they are using is drawn. A tab left in the background stops drawing a pointer after two minutes and drops out of the list after half an hour.
+  You never see yourself: your own other tabs and apps draw no pointer or selection and are not listed. An assistant working for you through MCP is the exception, since it is not your own hand; it shows under your name with the assistant's beside it.
+  The background connections a page makes to read another sheet, the project file or a library (when you run DRC or open a schematic, for example) never appear either.
 
 ![The Collaborators pane](collab-peers.webp)
 

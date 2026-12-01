@@ -39,11 +39,14 @@ export interface PresenceState {
   activity?: string;
   /** their tab is in the background */
   away?: boolean;
+  /** how long the tab has been in the background, ms (peer-groups.ts drops long-gone tabs) */
+  awayMs?: number;
   /** the property field they are typing in */
   editing?: { id: string; field: string };
 }
 
-export interface PeerUser { name?: string; login?: string; color?: string }
+export interface PeerUser { name?: string; login?: string; color?: string;
+  /** the account (0 for a guest) and the kind of client ("web", "mcp" for an assistant, else a desktop editor): one person's tabs and apps group by it (peer-groups.ts) */ userId?: number; client?: string }
 
 /** An entry of the presence map (E.peerState), keyed by client id. */
 export interface PeerEntry { user?: PeerUser | null; state?: PresenceState | null }
