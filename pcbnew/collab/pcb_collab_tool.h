@@ -253,6 +253,11 @@ private:
     ///< The board's file name, relative to the project (forward slashes).
     wxString boardFile() const;
 
+    /// False while a board is being swapped in: the frame already holds the new board but the tool manager still
+    /// points at the old, deleted one until the view is rebuilt, and the load's progress dialog lets our timers run
+    /// in between.  Nothing may touch board() then.
+    bool boardIsCurrent() const;
+
     ///< Rebuild the remote-cursor overlay from the current peers and repaint.
     void rebuildOverlay();
 

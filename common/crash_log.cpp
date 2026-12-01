@@ -515,7 +515,27 @@ public:
 
         if( f.IsOpened() )
             f.Write( line + wxS( "\n" ) );
+
+        // No new action for two minutes: the main thread is stuck in a nested event loop (this timer runs inside it),
+        // so the stack here shows who entered that loop.  Written once, as a report the launch tests symbolise.
+        m_still = ( next == m_lastNext ) ? m_still + 1 : 0;
+        m_lastNext = next;
+
+        if( m_still >= 6 && !m_dumped )
+        {
+            m_dumped = true;
+            writeReport( wxS( "hang" ), wxS( "smoke test: no progress for two minutes" ), false, wxS( "smoke watch" ),
+                         stackText( 0 ),
+                         wxFileName( ReportDir(), wxString::Format( wxS( "hang-%s-%lu.txt" ),
+                                                                    wxDateTime::Now().Format( wxS( "%Y%m%d-%H%M%S" ) ),
+                                                                    wxGetProcessId() ) ).GetFullPath() );
+        }
     }
+
+private:
+    int  m_lastNext = -1;
+    int  m_still = 0;
+    bool m_dumped = false;
 };
 
 

@@ -525,7 +525,7 @@ void PCB_COLLAB_TOOL::tryAutoJoin()
 {
     PCB_EDIT_FRAME* editFrame = frame<PCB_EDIT_FRAME>();
 
-    if( !editFrame || boardFile().IsEmpty() )
+    if( !editFrame || !boardIsCurrent() || boardFile().IsEmpty() )
         return;
 
     wxString projectPath = editFrame->Prj().GetProjectPath();
@@ -1684,8 +1684,21 @@ void PCB_COLLAB_TOOL::leaveDoc()
 }
 
 
+bool PCB_COLLAB_TOOL::boardIsCurrent() const
+{
+    PCB_EDIT_FRAME* editFrame = m_toolMgr ? frame<PCB_EDIT_FRAME>() : nullptr;
+
+    // compare the pointers only: the model may already be freed
+    return editFrame && editFrame->GetBoard()
+           && static_cast<const void*>( m_toolMgr->GetModel() ) == static_cast<const void*>( editFrame->GetBoard() );
+}
+
+
 wxString PCB_COLLAB_TOOL::boardFile() const
 {
+    if( !boardIsCurrent() )
+        return wxEmptyString;
+
     if( !board() || board()->GetFileName().IsEmpty() )
         return wxEmptyString;
 
@@ -1875,6 +1888,10 @@ void PCB_COLLAB_TOOL::restoreStatusText()
 
 void PCB_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
 {
+    // a board is loading (its progress dialog yields to us): come back on a later tick
+    if( !boardIsCurrent() )
+        return;
+
     // The cursor goes out on every display frame (the 16 ms tick); everything else here
     // keeps the old 100 ms pace.
     const wxLongLong now = wxGetLocalTimeMillis();
