@@ -2002,7 +2002,7 @@ class Board(_Doc):
                 return q
         raise HarnessError(f"{ref} has no pad {num}.")
 
-    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None) -> dict:
+    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None, bypass: bool = True) -> dict:
         """Choose the pin each net uses on a chip whose pins are interchangeable, from where the parts sit: every net in
         `nets` lands on the pin that faces the part it goes to, so the connections leave the chip side by side instead of
         crossing each other, which is what forces vias.  Call it after placement and before routing, with only the nets
@@ -2032,9 +2032,14 @@ class Board(_Doc):
                     targets.setdefault(n, []).append((q[1], q[2]))
         names = [n for n in mine if n in targets]; pins = [mine[n] for n in names]
 
-        def way_out(q):      # a pin leaves its chip straight out from the side it is on
+        rot = math.radians(float(me.get("rotation") or 0))
+
+        def way_out(q):      # a pin leaves its chip straight out from the side it is on (in the chip's own frame, so a chip turned 45 degrees too)
             dx, dy = q[1] - cx, q[2] - cy
-            return (q[1] + math.copysign(2, dx), q[2]) if abs(dx) >= abs(dy) else (q[1], q[2] + math.copysign(2, dy))
+            lx, ly = dx * math.cos(rot) - dy * math.sin(rot), dx * math.sin(rot) + dy * math.cos(rot)
+            ux, uy = (math.copysign(1, lx), 0.0) if abs(lx) >= abs(ly) else (0.0, math.copysign(1, ly))
+            wx, wy = ux * math.cos(rot) + uy * math.sin(rot), -ux * math.sin(rot) + uy * math.cos(rot)
+            return (q[1] + 2 * wx, q[2] + 2 * wy)
 
         outs = [way_out(q) for q in pins]
         cost = [[min(math.hypot(o[0] - t[0], o[1] - t[1]) for t in targets[n]) for n in names] for o in outs]
@@ -2054,7 +2059,9 @@ class Board(_Doc):
                 pass
             self.project.schematic(sheet).assign_pins(me["ref"], change) if sheet else self.project.schematic().assign_pins(me["ref"], change)
             self.sync()
-            self._geom = None; out["bypass"] = self.place_bypass(me["ref"])
+            self._geom = None
+            if bypass:      # off when the placement is to stay as it is (design(reroute=True))
+                out["bypass"] = self.place_bypass(me["ref"])
             self.project.note(f"board: {me['ref']}: {len(change)} pins reassigned so their nets leave towards their parts ({out['before_mm']} to {out['after_mm']} mm)")
         return out
 

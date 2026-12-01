@@ -2114,7 +2114,7 @@ class Board(_Doc):
                 return q
         raise HarnessError(f"{ref} has no pad {num}.")
 
-    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None) -> dict:
+    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None, bypass: bool = True) -> dict:
         """Choose the pin each net uses on a chip whose pins are interchangeable, from where the parts sit: every net in
         \`nets\` lands on the pin that faces the part it goes to, so the connections leave the chip side by side instead of
         crossing each other, which is what forces vias.  Call it after placement and before routing, with only the nets
@@ -2144,9 +2144,14 @@ class Board(_Doc):
                     targets.setdefault(n, []).append((q[1], q[2]))
         names = [n for n in mine if n in targets]; pins = [mine[n] for n in names]
 
-        def way_out(q):      # a pin leaves its chip straight out from the side it is on
+        rot = math.radians(float(me.get("rotation") or 0))
+
+        def way_out(q):      # a pin leaves its chip straight out from the side it is on (in the chip's own frame, so a chip turned 45 degrees too)
             dx, dy = q[1] - cx, q[2] - cy
-            return (q[1] + math.copysign(2, dx), q[2]) if abs(dx) >= abs(dy) else (q[1], q[2] + math.copysign(2, dy))
+            lx, ly = dx * math.cos(rot) - dy * math.sin(rot), dx * math.sin(rot) + dy * math.cos(rot)
+            ux, uy = (math.copysign(1, lx), 0.0) if abs(lx) >= abs(ly) else (0.0, math.copysign(1, ly))
+            wx, wy = ux * math.cos(rot) + uy * math.sin(rot), -ux * math.sin(rot) + uy * math.cos(rot)
+            return (q[1] + 2 * wx, q[2] + 2 * wy)
 
         outs = [way_out(q) for q in pins]
         cost = [[min(math.hypot(o[0] - t[0], o[1] - t[1]) for t in targets[n]) for n in names] for o in outs]
@@ -2166,7 +2171,9 @@ class Board(_Doc):
                 pass
             self.project.schematic(sheet).assign_pins(me["ref"], change) if sheet else self.project.schematic().assign_pins(me["ref"], change)
             self.sync()
-            self._geom = None; out["bypass"] = self.place_bypass(me["ref"])
+            self._geom = None
+            if bypass:      # off when the placement is to stay as it is (design(reroute=True))
+                out["bypass"] = self.place_bypass(me["ref"])
             self.project.note(f"board: {me['ref']}: {len(change)} pins reassigned so their nets leave towards their parts ({out['before_mm']} to {out['after_mm']} mm)")
         return out
 
@@ -7994,7 +8001,7 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             order: list | None = None, widths: dict | None = None, kinds: dict | None = None, time_s: float | None = None, max_vias: int = 2,
             stitch: float | None = 2.0, name: str | bool | None = None, rev: str | None = None, silk: bool = True, place: bool = True, route: bool = True,
             accept: list | None = None, reroute: bool = False, explain: bool = False, fanout: bool = False,
-            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=None, em: bool = True, repair: bool | float = True) -> dict:
+            free_pins: bool = True, chip_escapes: bool = False, unbox: bool = False, untangle: bool | float = False, keep_rules: bool = False, gate: bool = True, keepouts: list | None = None, escapes=None, plan=None, ripup: str | None = None, fan=None, refan=True, em: bool = True, repair: bool | float = True, swap_gpio: bool = True) -> dict:
     """Lay the whole board out in one call and say how it came out.
 
     em=True (the default): once the board is routed and poured, a board with an antenna or an RF feed is sent to
@@ -8043,10 +8050,10 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
     (board.fan_plan: a via per pin in two staggered rows, a corridor from each via straight for the net's nearest pad,
     under the chip for a pad behind it): the first routing pass lays the escapes and holds the corridors, the later
     passes keep the corridors.  With the gate the board is also routed without it and the better run stays.
-    refan=["U9"] (or True: every fine-pitch chip still holding an open pin) lays such a chip's fan-out again at the
+    refan=True (default; or ["U9"]: those chips only; False: never), every fine-pitch chip still holding an open pin, lays such a chip's fan-out again at the
     end, after untangle and unbox (board.refan, keep-best).
-    repair=True (default; or a budget in seconds, default max(2400, 6 * time_s)): what is still open after all that
-    gets board.repair(), which needs no board to copy from: untangle, unbox, then a corridor per open two-pad net
+    repair=True (default; or a budget in seconds, default max(3600, 8 * time_s)): what is still open after all that
+    gets board.repair(), which needs no board to copy from: untangle, unbox, then a corridor per open two-pad net, then a planned re-fan of a crowded chip, then the corridors again with up to four vias (an open pin is worse than vias)
     (straight, else out from the chip pin to a via and across on another layer), then a straighter pull of nets with
     more than two vias.  Benchmark from the router's own output: Cyberboard 6 -> 1 open (as by hand), Ember 11 -> 6.
     After any of these repairs the escape vias no route went
@@ -8231,6 +8238,18 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
             pp = step("power pours", self.power_pours)
             if pp:
                 out["power_pours"] = pp
+    # a microcontroller's plain GPIO (LEDs, chip selects, enables, alerts, buttons) trade pins so each leaves on the
+    # side facing its part: a crossing under the chip is what boxes pins in and costs vias.  Peripheral pins (SPI, I2C,
+    # UART, USB, SWD, flash, clocks, timers) stay where they are; the schematic labels follow (board.swap_pins).
+    if swap_gpio:
+        for ref, nets in step("gpio nets", lambda: _gpio_nets(self)) or {}:
+            # only a clear gain (5 mm and 3 % shorter in all): a near tie only churns the schematic
+            pre = step(f"swap gpio {ref} plan", lambda ref=ref, nets=nets: self.swap_pins(ref, nets, apply=False))
+            if not pre or not pre.get("pins") or pre["before_mm"] - pre["after_mm"] < max(5.0, 0.03 * pre["before_mm"]):
+                continue
+            got = step(f"swap gpio {ref}", lambda ref=ref, nets=nets: self.swap_pins(ref, nets, bypass=not reroute))
+            if got and got.get("pins"):
+                out.setdefault("swapped", {})[ref] = len(got["pins"])
     step("prepare", self.prepare)
     if route:
         step("twins", self.bridge_twins)      # a USB-C connector's D+ and D- twins, joined at the pads before anything is routed
@@ -8449,7 +8468,7 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
         if (out.get("routed") or {}).get("left") and repair:
             def _rep():
                 try:
-                    return self.repair(budget_s=float(repair) if not isinstance(repair, bool) else max(2400, 6 * (time_s or 60)),
+                    return self.repair(budget_s=float(repair) if not isinstance(repair, bool) else max(3600, 8 * (time_s or 60)),
                                        layers=None if auto_layers else route_layers)
                 except HarnessError:
                     raise
@@ -8462,6 +8481,11 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
                 step("thermals again", self.fix_thermals)
                 gated("corners again", self.fix_corners)
                 out["routed"]["left"] = step("unrouted", self.unrouted) or {}
+        # ground tracks a copper error sits on come up (the pour joins those pads), kept when nothing opens
+        if out.get("routed"):
+            bad = gated("bad ground tracks", lambda: _drop_bad_ground_tracks(self))
+            if bad:
+                out["routed"]["bad_ground_tracks"] = bad
         # the repairs leave escape vias no route went on from (a try's escape kept with a route that left elsewhere):
         # each comes up with its stub, kept when nothing opens and no error is added (a dangling via is one)
         if out.get("routed") and (untangle or unbox or refan or chip_escapes or repair):
@@ -8629,6 +8653,33 @@ def _drop_bad_stitches(self) -> int:
             break
     if gone:
         self.flush()
+    return gone
+
+
+def _drop_bad_ground_tracks(self) -> int:
+    """Ground tracks a copper error sits on (a pad tie run past a mounting hole, a stub against another net's pad):
+    each taken up on its own and kept out only when nothing opens and the errors go down (the ground pour joins
+    those pads anyway)."""
+    cands, seen = [], set()
+    for v in self._fresh_checks().get("violations", []):
+        if v.get("severity") != "error" or v.get("code") not in ("clearance", "hole_clearance", "copper_edge_clearance", "hole_to_hole"):
+            continue
+        for it in self.whats_at((v["x"], v["y"]), radius=0.6):
+            if it.get("kind") in ("segment", "arc") and _GROUNDISH.match(it.get("net") or "") and it.get("id") and it["id"] not in seen:
+                seen.add(it["id"]); cands.append(it["id"])
+    if not cands:
+        return 0
+    gone, start = 0, _standing(self)
+    for iid in cands:
+        with self.trial() as t:
+            try:
+                self.remove(iid); self.flush()
+            except HarnessError:
+                continue
+            now = _standing(self)
+            t.keep = now[0] <= start[0] and now[1] < start[1]
+        if t.keep:
+            gone += 1; start = now
     return gone
 
 
@@ -11005,9 +11056,17 @@ def _dogleg_paths(self, net: str, stub: float = 0.9, layer: str = "B.Cu", parts:
     \`layer\`).  The escape corridor a boxed-in pin wants when no board to copy from is at hand; board.repair() tries it
     on B.Cu and the inner layers with stubs of 0.9 and 1.4 mm."""
     pads = self.trace(net).get("pads") or []
+    parts = parts if parts is not None else {q["ref"]: q for q in self.geometry()["parts"]}
+    if len(pads) > 2:      # a net of several pads: the chip's pin and the pad nearest it (the run that is usually the open one)
+        chip = [q for q in pads if len((parts.get(q["pad"].split(".")[0]) or {}).get("pads") or []) >= 16]
+        if not chip:
+            return {}
+        rest = [q for q in pads if q is not chip[0] and q["pad"].split(".")[0] != chip[0]["pad"].split(".")[0]]
+        if not rest:
+            return {}
+        pads = [chip[0], min(rest, key=lambda q: math.dist((q["x"], q["y"]), (chip[0]["x"], chip[0]["y"])))]
     if len(pads) != 2:
         return {}
-    parts = parts if parts is not None else {q["ref"]: q for q in self.geometry()["parts"]}
     ends = []
     for q in pads:
         pt = parts.get(q["pad"].split(".")[0])
@@ -11058,32 +11117,52 @@ def _repair(self, budget_s: float = 2400, layers: list | None = None, vias_over:
     parts = {q["ref"]: q for q in self.geometry()["parts"]}
     # the corridors keep a share of the budget even when untangle and unbox ran over theirs
     t0 = min(t0, _time.time() - budget_s + max(budget_s * 0.35, 900)) if left() < max(budget_s * 0.35, 900) else t0
-    # a kept try may trade its pin for a neighbour's (as many open, fewer errors): the neighbour is tried next, each
-    # net at most once per set of open nets so the trades cannot cycle
-    seen: set = set()
-    while left() >= 60:
-        state = frozenset(self.unrouted() or {})
-        todo = [n for n in sorted(state) if not _kept_net(n) and (n, state) not in seen]
-        if not todo:
-            break
-        n = todo[0]
-        seen.add((n, state))
-        tries = [_straight_paths(self, [n])] + [_dogleg_paths(self, n, st, ly, parts) for ly in lays for st in (0.9, 1.4)]
-        for sp in tries:
-            if left() < 60:
+    def corridors(vias):
+        # a kept try may trade its pin for a neighbour's (as many open, fewer errors): the neighbour is tried next, each
+        # net at most once per set of open nets so the trades cannot cycle
+        seen: set = set()
+        while left() >= 60:
+            state = frozenset(self.unrouted() or {})
+            todo = [n for n in sorted(state) if not _kept_net(n) and (n, state) not in seen]
+            if not todo:
                 break
-            if not sp:
-                continue
-            r = {}
-            with contextlib.suppress(HarnessError):
-                r = _cross_grow(self, sp, own or None, grow=3, as_paths=True, strict=False, log=say, layers=layers)
-            if r.get("kept"):
-                kept.append(n)
-                with contextlib.suppress(HarnessError):      # the copper just laid is what the next try's neighbours return to
-                    own.update(_paths_of(self, [x for x in r.get("unit") or [n] if x not in (self.unrouted() or {})]))
-                break
+            n = todo[0]
+            seen.add((n, state))
+            tries = [_straight_paths(self, [n])] + [_dogleg_paths(self, n, st, ly, parts) for ly in lays for st in (0.9, 1.4)]
+            for sp in tries:
+                if left() < 60:
+                    break
+                if not sp:
+                    continue
+                r = {}
+                with contextlib.suppress(HarnessError):
+                    r = _cross_grow(self, sp, own or None, grow=3, as_paths=True, strict=False, log=say, layers=layers, max_vias=vias)
+                if r.get("kept"):
+                    kept.append(n)
+                    with contextlib.suppress(HarnessError):      # the copper just laid is what the next try's neighbours return to
+                        own.update(_paths_of(self, [x for x in r.get("unit") or [n] if x not in (self.unrouted() or {})]))
+                    break
+
+    corridors(2)
     if kept:
         steps["pulled"] = kept
+    # a fine-pitch chip still holding an open pin: its fan-out laid again as one planned bus (board.refan), keep-best
+    if self.unrouted() and left() > 300:
+        open_nets = set(self.unrouted() or {})
+        for part in self.geometry()["parts"]:
+            if left() < 300 or not self.unrouted():
+                break
+            if _chip_frame(part) and any(q[3] in open_nets for q in part.get("pads") or []):
+                with contextlib.suppress(HarnessError):
+                    r = self.refan(part["ref"], layers=layers, budget_s=min(left() - 120, max(600, budget_s * 0.3)))
+                    steps.setdefault("refan", {})[part["ref"]] = f"{r['before']} -> {r['after']}"
+    # an open pin is worse than any number of vias: what is still open gets the corridors again with up to four vias
+    # a connection (the person's two-via rule gives way to a finished board)
+    if self.unrouted() and left() > 120:
+        n0 = len(kept)
+        corridors(4)
+        if len(kept) > n0:
+            steps["pulled_extra_vias"] = kept[n0:]
     trimmed = []
     if not self.unrouted() and left() > 120:
         heavy = sorted((-int(v.get("vias") or 0), n) for n, v in self.nets().items()
@@ -11657,6 +11736,31 @@ def install(Board) -> None:
     Board.dogleg_paths = _dogleg_paths
     Board.shorten = _shorten
     Board.straight_paths = _straight_paths
+
+
+_MCU = re.compile(r"^(STM32|RP2040|RP235|ESP32|ATMEGA|ATTINY|ATSAM|ATXMEGA|AVR\\d|NRF5|CH5\\d|CH32|GD32|PIC\\d|DSPIC|MSP430|EFM32|EFR32|LPC\\d|MIMXRT|SAM[DE]\\d|R7FA|CC13|CC26|CY8C|PY32|APM32|AT32|HC32|MSPM0)", re.I)
+_GPIO_NET = re.compile(r"(^|_)(LED|CS|NCS|EN|ENABLE|ALERT|DRDY|RDY|READY|INT\\d*|IRQ|DETECT|DET|FAULT|BUTTON|BTN|KEY|STATUS|BUSY|WAKE|SEL|PG|PGOOD|GOOD|SHDN|STBY|MODE)(_|$|\\d)|^(GPIO|IO|P[A-K])\\d+$", re.I)
+_PERIPH_NET = re.compile(r"SPI|I2C|IIC|UART|USART|USB|SWD|SWC|SWO|JTAG|TCK|TMS|TDI|TDO|FLASH|QSPI|SD_|SDIO|SCL|SDA|SCK|SCLK|MISO|MOSI|CIPO|COPI|TX|RX|CLK|XTAL|OSC|RESET|NRST|BOOT|PWM|ENC|ADC|DAC|CAN|I2S|DP$|DN$|D\\+|D-", re.I)
+
+
+def _gpio_nets(self) -> list:
+    """[(ref, [nets])]: for each microcontroller, the nets on its plain GPIO that may trade pins (LEDs, chip selects,
+    enables, alerts, buttons), at least two; never a peripheral's signal (SPI, I2C, UART, USB, SWD, flash, clocks,
+    timers, ADC) nor a supply."""
+    out = []
+    for p in self.geometry()["parts"]:
+        if not _MCU.match(str(p.get("value") or "")):
+            continue
+        seen: dict = {}
+        for q in p.get("pads") or []:
+            n = (q[3] or "")
+            if n:
+                seen[n] = seen.get(n, 0) + 1
+        nets = sorted(n for n, c in seen.items() if c == 1 and not _kept_net(n) and not n.lower().startswith(("unconnected", "net-("))
+                      and _GPIO_NET.search(n.lstrip("/")) and not _PERIPH_NET.search(n.lstrip("/")))
+        if len(nets) >= 2:
+            out.append((p["ref"], nets))
+    return out
 
 
 def _swappable(board) -> list:
@@ -14109,9 +14213,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),K=globalThis,W=p.constants;process.binding=e=>{if(e==="constants")return{fs:W};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete K[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),E=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
-`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(E,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(E,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
+`;var p=require("node:fs"),K=globalThis,W=p.constants;process.binding=e=>{if(e==="constants")return{fs:W};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete K[e]}catch{}var X=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
+`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=X.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var Q=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",v],["kicad_harness/parts/datasheet.py",x],["kicad_harness/parts/footprint.py",N],["kicad_harness/parts/search.py",q],["kicad_harness/parts/symbol.py",T]],Y=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh
@@ -14147,6 +14251,6 @@ def __kc_run(code, dry=False):
     if project is not None and project.log:
         out["notes"] = project.log[-60:]
     return json.dumps(out)
-`;async function J(){let e=JSON.parse(j()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:S}=require(s+"pyodide.js"),a=await S({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),j())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of Q)a.FS.writeFile("/kh/"+r,l);a.runPython(Y);let A=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(A(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
+`;async function J(){let e=JSON.parse(E()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:j}=require(s+"pyodide.js"),a=await j({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),E())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of Q)a.FS.writeFile("/kh/"+r,l);a.runPython(Y);let A=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(A(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
 `).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=n.join(`
 `),d(o),process.exit(0)}J().catch(e=>{try{d({done:!0,ok:!1,error:"The Python runtime could not be started: "+String(e&&e.message||e),output:""})}finally{process.exit(1)}});
