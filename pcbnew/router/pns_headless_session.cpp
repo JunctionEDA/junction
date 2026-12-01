@@ -2459,6 +2459,7 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
         BOARD_COMMIT   commit( m_toolMgr, true, false );
         nlohmann::json changes = nlohmann::json::array();
         wxString       error;
+        bool           ungrouped = false;
 
         m_tunePattern->EditStart( genTool, m_board, &commit );
 
@@ -2495,7 +2496,21 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
         }
         else
         {
+            bool isNew = m_tunePattern->IsNew();
+
             m_tunePattern->EditFinish( genTool, m_board, &commit );
+
+            // EditFinish groups the router's new tracks that lie inside the pattern's outline; on
+            // some pairs (ends offset between the two lines) the outline misses them all and the
+            // pattern is left empty.  The file format drops an empty pattern (a "ghost"), so the
+            // change came out as an empty fragment the document could not apply.  The meanders
+            // are kept as plain tracks and the empty pattern is not committed.
+            if( m_tunePattern->GetItems().empty() && isNew )
+            {
+                commit.Unstage( m_tunePattern, nullptr );
+                ungrouped = true;
+            }
+
             PushHeadlessCommit( m_board, commit, _( "Tune" ), SKIP_UNDO, changes );
         }
 
@@ -2508,6 +2523,9 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
 
         if( !changes.empty() )
             out["changes"] = std::move( changes );
+
+        if( ungrouped )
+            out["ungrouped"] = true;
 
         return out;
     }

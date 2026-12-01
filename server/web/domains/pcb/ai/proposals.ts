@@ -522,7 +522,7 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     if (!r.changes.length) return fail(a.error || (r.answers[2] && r.answers[2].error) || "tune: KiCad's tuner added nothing");
     const len = typeof moved.length === "number" ? moved.length / 1e6 : null;
     const replaced = !!(r.answers[2] && r.answers[2].replaced);   // the stretch carried a pattern already: it was taken out first
-    return { changes: r.changes, detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? undefined : +len.toFixed(4), replaced: replaced || undefined },
+    return { changes: r.changes, detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? undefined : +len.toFixed(4), replaced: replaced || undefined, ungrouped: a.ungrouped ? true : undefined },
       line: `Tune a track with KiCad's length tuner (${mode === "diffpair" ? "differential pair" : mode})${moved.statusText ? `: ${moved.statusText}` : ""}` };
   }
   if (e.op === "teardrops") {

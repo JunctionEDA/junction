@@ -223137,7 +223137,7 @@ async function planKicadEngine(doc2, e) {
     const replaced = !!(r5.answers[2] && r5.answers[2].replaced);
     return {
       changes: r5.changes,
-      detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? void 0 : +len.toFixed(4), replaced: replaced || void 0 },
+      detail: { status: moved.status, status_text: moved.statusText, length_mm: len === null ? void 0 : +len.toFixed(4), replaced: replaced || void 0, ungrouped: a.ungrouped ? true : void 0 },
       line: `Tune a track with KiCad's length tuner (${mode === "diffpair" ? "differential pair" : mode})${moved.statusText ? `: ${moved.statusText}` : ""}`
     };
   }
