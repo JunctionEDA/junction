@@ -478,7 +478,7 @@ static LONG WINAPI onUnhandledSeh( EXCEPTION_POINTERS* aInfo )
 }
 
 
-bool CRASH_LOG::Unattended()
+bool Unattended()
 {
     static const bool unattended = wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr );
     return unattended;
