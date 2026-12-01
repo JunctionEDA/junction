@@ -97,6 +97,7 @@
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 #include <wx/dir.h>
+#include <wx/timer.h>
 #include <wx/utils.h>
 
 #include "widgets/filedlg_hook_save_project.h"
@@ -1011,8 +1012,14 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     // The launch tests' smoke test (pcbnew/smoke_test.cpp)
+    // Started from a timer, not CallAfter: CallAfter runs inside GTK's idle handler, and Board Setup's quasi-modal
+    // loop nested in there never returned after OK on Linux.  (The timer is the test's own; it is never freed.)
     if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
-        CallAfter( [this]() { RunSmokeTest(); } );
+    {
+        wxTimer* start = new wxTimer();
+        start->Bind( wxEVT_TIMER, [this]( wxTimerEvent& ) { RunSmokeTest(); } );
+        start->StartOnce( 500 );
+    }
 
     return true;
 }
