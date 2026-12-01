@@ -137,14 +137,21 @@ export class DocSession {
   }
 
   /** Apply changes to the in-memory document.  False when one could not be taken (the copies have diverged). */
+  /** The first change the last apply() could not make, for the error a caller shows. */
+  lastDropped: string | null = null;
+
   apply(changes: any[]): boolean {
-    const k = K(), doc = this.kdoc; let any = false, dropped = false;
+    const k = K(), doc = this.kdoc; let any = false, dropped = false; this.lastDropped = null;
     for (const c of changes) {
       if (c && c.docProps) { if (k.applyDocProps(doc, c.docProps)) any = true; continue; }
       if (c && c.typeName === "BOARD_SETUP") { if (k.boardSetup && k.boardSetup.applyBoardSetup(doc, c)) any = true; continue; }
       let ok = false;
       try { ok = k.applyChange(doc, c, this.IU); } catch (e) { console.warn("mcp host: change not applied", e); }
-      if (ok) any = true; else if (c && (c.sexpr || c.itemSexpr || String(c.kind).toUpperCase() === "ADDED")) dropped = true;
+      if (ok) any = true;
+      else if (c && (c.sexpr || c.itemSexpr || String(c.kind).toUpperCase() === "ADDED")) {
+        dropped = true;
+        if (!this.lastDropped) this.lastDropped = `${String(c.kind).toLowerCase()} ${c.typeName || "item"} ${c.id}${String(c.kind).toUpperCase() === "REMOVED" ? " (not in the document)" : ""}: ${String(c.sexpr || c.itemSexpr || "").replace(/\s+/g, " ").slice(0, 160)}`;
+      }
     }
     if (any) { if (doc.type !== "sch") k.computeBBox(doc); this.version++; }
     return !dropped;
@@ -288,7 +295,7 @@ export class DocSession {
       if (c.kind === "ADDED") added.push(c.id);
     }
     st.batches.push(changes);
-    if (!this.apply(changes)) throw new ToolError("The change could not be applied to the document.");
+    if (!this.apply(changes)) throw new ToolError(`The change could not be applied to the document${this.lastDropped ? ` (${this.lastDropped})` : ""}.`);
     return added;
   }
 
