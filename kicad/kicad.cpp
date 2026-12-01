@@ -72,6 +72,8 @@
 
 // a dummy to quiet linking with EDA_BASE_FRAME::config();
 #include <kiface_base.h>
+#include <tools/kicad_manager_actions.h>
+#include <tool/tool_manager.h>
 
 #include <libraries/library_manager.h>
 
@@ -475,6 +477,17 @@ bool PGM_KICAD::OnPgmInit()
     {
         frame->Show( true );
         frame->Raise();
+
+        // The launch tests' smoke test (pcbnew/smoke_test.cpp) where pcbnew has no app of its own (macOS):
+        // open the project's board, which runs the test.
+        if( managerFrame && loaded && wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+        {
+            managerFrame->CallAfter(
+                    [managerFrame]()
+                    {
+                        managerFrame->GetToolManager()->RunAction( KICAD_MANAGER_ACTIONS::editPCB );
+                    } );
+        }
 
 #if defined( KICAD_NATIVE_MODEL_PREVIEW ) && defined( __WINDOWS__ )
         frame->CallAfter( [frame] { MaybeShowModelPreviewSetupPrompt( frame ); } );

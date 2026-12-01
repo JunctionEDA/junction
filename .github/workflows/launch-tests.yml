@@ -251,9 +251,8 @@ jobs:
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
         run: |
           # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
+          # the DMG has no pcbnew app of its own: the project manager opens the board (kicad/kicad.cpp)
           app="$HOME/Applications/Junction.app"
-          pcbnew="$app/Contents/Applications/pcbnew.app/Contents/MacOS/pcbnew"
-          [ -x "$pcbnew" ] || pcbnew=$(find "$app" -type f -path '*MacOS/pcbnew' | head -1)
           mkdir -p shots/smoke work cache
           export KICAD_CACHE_HOME=$PWD/cache   # where the crash reports land
           fail=0
@@ -261,11 +260,10 @@ jobs:
             d=$(dirname $b); n=$(basename $b .kicad_pcb)
             rm -rf work/$d; cp -r src/demos/$d work/$d
             log=$PWD/shots/smoke/$n.log; : > $log
-            JX_SMOKE_TEST=$log "$pcbnew" "$PWD/work/$b" > shots/smoke/$n.out 2>&1 &
+            JX_SMOKE_TEST=$log "$app/Contents/MacOS/Junction" "$PWD/work/${b%.kicad_pcb}.kicad_pro" > shots/smoke/$n.out 2>&1 &
             pid=$!
             for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             if kill -0 $pid 2>/dev/null; then echo "timed out" >> $log; screencapture -x shots/smoke/$n.png || true; kill -9 $pid; fi
-            echo "pcbnew: $pcbnew"
             cat $log; echo "--- output"; tail -40 shots/smoke/$n.out
             if ! grep -q '^done' $log || grep -q '^FAIL' $log; then echo "::error::smoke test failed on $n"; fail=1; fi
           done

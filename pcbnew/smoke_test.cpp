@@ -24,7 +24,9 @@
 #include <tools/pcb_actions.h>
 #include <widgets/wx_treebook.h>
 
+#include <wx/app.h>
 #include <wx/ffile.h>
+#include <wx/toplevel.h>
 #include <wx/timer.h>
 #include <wx/utils.h>
 
@@ -156,5 +158,16 @@ void PCB_EDIT_FRAME::RunSmokeTest()
                 smokeLog( wxS( "done" ) );
                 GetScreen()->SetContentModified( false );
                 Close( true );
+
+                // under the project manager (macOS), the whole app goes
+                wxTheApp->CallAfter(
+                        []()
+                        {
+                            for( wxWindow* w : wxTopLevelWindows )
+                            {
+                                if( w && !w->IsBeingDeleted() )
+                                    w->Close( true );
+                            }
+                        } );
             } );
 }
