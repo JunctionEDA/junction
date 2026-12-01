@@ -52,6 +52,10 @@ KICOMMON_API bool HandleMainLoopException();
 /// Note an action (tool run, dialog opened, ...) for the "recent actions" of a later report.  Cheap; thread-safe.
 KICOMMON_API void Breadcrumb( const wxString& aCategory, const wxString& aMessage );
 
+/// True while the unattended smoke test runs (JX_SMOKE_TEST): message boxes are logged instead of shown, so
+/// nothing waits for a click.
+KICOMMON_API bool Unattended();
+
 /// Where the reports are kept.
 KICOMMON_API wxString ReportDir();
 

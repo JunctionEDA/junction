@@ -194,6 +194,9 @@ void DisplayError( wxWindow* aParent, const wxString& aText )
 {
     CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
 
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s", aText );
@@ -220,6 +223,9 @@ void DisplayError( wxWindow* aParent, const wxString& aText )
 void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxString& aExtraInfo )
 {
     CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
 
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
@@ -251,6 +257,9 @@ void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxSt
 {
     CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
 
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
+
     if( !wxTheApp || !wxTheApp->GetTopWindow() )
     {
         wxLogTrace( traceConfirm, wxS( "%s %s" ), aMessage, aExtraInfo );
@@ -281,6 +290,9 @@ void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxSt
 bool IsOK( wxWindow* aParent, const wxString& aMessage )
 {
     CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return false;
 
     // wxMessageDialog no longer responds correctly to the <ESC> key (on at least OSX and MSW)
     // so we're now using wxRichMessageDialog.

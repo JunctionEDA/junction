@@ -98,6 +98,9 @@ int KIDIALOG::ShowModal()
     // the question goes in a crash report's recent actions (common/crash_log.cpp)
     CRASH_LOG::Breadcrumb( wxS( "question" ), GetTitle() + wxS( ": " ) + GetMessage() );
 
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to answer, take the safe answer
+        return wxID_CANCEL;
+
     int ret = KIDIALOG_BASE::ShowModal();
 
     // Has the user asked not to show the dialog again?

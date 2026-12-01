@@ -478,6 +478,13 @@ static LONG WINAPI onUnhandledSeh( EXCEPTION_POINTERS* aInfo )
 }
 
 
+bool CRASH_LOG::Unattended()
+{
+    static const bool unattended = wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr );
+    return unattended;
+}
+
+
 /// The unattended smoke test (JX_SMOKE_TEST, pcbnew/smoke_test.cpp): every 20 s, the last actions and the open
 /// windows go in its log, so a run that hangs on a question shows which.
 class SMOKE_WATCH : public wxTimer
