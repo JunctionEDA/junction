@@ -216836,10 +216836,6 @@ function namesOf(files) {
   if (n3.length <= 2) return n3.join(" and ");
   return `${n3[0]}, ${n3[1]} and ${n3.length - 2} more`;
 }
-function unresolvedMessage(files) {
-  const one2 = files.length === 1;
-  return `${namesOf(files)} ${one2 ? "has" : "have"} no STEP model of the same name${one2 ? "" : "s"}: Replace finds the ${one2 ? "model and converts it" : "models and converts them"} to STEP.`;
-}
 function foundMessage(found, replaced) {
   const parts = [];
   for (const f5 of found) {
@@ -216858,44 +216854,46 @@ async function offerWrlMigration(h3) {
     const e = h3.env(), missing = collectMissingWrlModels(h3.items(), e);
     return { missing, ...autoMigrationPlan([...missing.keys()], buildCatalog({ projectFiles: e.projectFiles, kicadModels: models, extraDirs: [] })) };
   };
-  const leftover = (p) => [...p.missing.keys()].filter((f5) => !p.replacements.has(f5));
-  const first2 = plan2(), firstLeft = leftover(first2);
-  if (!first2.replacements.size && !firstLeft.length) return;
-  const replace = async () => {
-    if (!h3.current()) return;
-    const now = plan2();
-    if (now.replacements.size) {
-      const { modified: modified2 } = applyReplacements(h3.items(), now.replacements, h3.copy);
-      if (modified2.size) h3.commit(modified2, "Auto-migrate 3D Model References");
-    }
-    const left = leftover(now);
-    if (!left.length) return;
-    h3.notice(`Looking for a STEP model for ${namesOf(left)}\u2026`, 6e4);
-    let found;
+  const now = plan2();
+  const left = [...now.missing.keys()].filter((f5) => !now.replacements.has(f5));
+  if (!now.replacements.size && !left.length) return;
+  let swapped = 0;
+  if (now.replacements.size) {
+    const { modified: modified2 } = applyReplacements(h3.items(), now.replacements, h3.copy);
+    if (modified2.size) h3.commit(modified2, "Auto-migrate 3D Model References");
+    swapped = now.replacements.size;
+  }
+  const head3 = swapped ? replacedMessage(swapped) : "";
+  const say = (msg, ms, options) => h3.notice([head3, msg].filter(Boolean).join(" "), ms, options ? { text: "Show options", run: () => h3.showOptions() } : void 0);
+  if (!left.length) {
+    say("", 8e3, false);
+    return;
+  }
+  const known = left.filter((f5) => notFound.has(f5)), ask2 = left.filter((f5) => !notFound.has(f5));
+  let found = known.map((f5) => notFound.get(f5));
+  if (ask2.length) {
+    say(`Looking for a STEP model for ${namesOf(ask2)}\u2026`, 6e4, false);
     try {
-      found = await h3.findModels(left.map((f5) => ({ file: f5, lcsc: lcscOf2(now.missing.get(f5).fp) })));
+      found = found.concat(await h3.findModels(ask2.map((f5) => ({ file: f5, lcsc: lcscOf2(now.missing.get(f5).fp) }))));
     } catch (e) {
-      h3.notice(`No STEP model could be looked up for ${namesOf(left)}: ${e instanceof Error ? e.message : String(e)}`, 1e4, { text: "Show options", run: () => h3.showOptions() });
+      say(`No STEP model could be looked up for ${namesOf(ask2)}: ${e instanceof Error ? e.message : String(e)}`, 15e3, true);
       return;
     }
+    for (const f5 of found) if (f5.status === "not_found") notFound.set(f5.file, f5);
     if (found.some((f5) => f5.status !== "not_found")) await h3.refreshFiles();
     if (!h3.current()) return;
-    const after2 = plan2(), replaced = /* @__PURE__ */ new Set();
-    const wanted2 = new Map([...after2.replacements].filter(([f5]) => left.includes(f5)));
-    if (wanted2.size) {
-      const { modified: modified2 } = applyReplacements(h3.items(), wanted2, h3.copy);
-      if (modified2.size) h3.commit(modified2, "Convert WRL 3D Models to STEP");
-      for (const f5 of wanted2.keys()) replaced.add(f5);
-    }
-    const missed = found.some((f5) => f5.status === "not_found" || !replaced.has(f5.file));
-    h3.notice(foundMessage(found, replaced), missed ? 15e3 : 8e3, missed ? { text: "Show options", run: () => h3.showOptions() } : void 0);
-  };
-  const msg = [first2.replacements.size ? matchedMessage(first2.replacements.size) : "", firstLeft.length ? unresolvedMessage(firstLeft) : ""].filter(Boolean).join(" ");
-  h3.notice(msg, 15e3, { text: "Replace", run: () => {
-    void replace();
-  } });
+  }
+  const after2 = plan2(), replaced = /* @__PURE__ */ new Set();
+  const wanted2 = new Map([...after2.replacements].filter(([f5]) => left.includes(f5)));
+  if (wanted2.size) {
+    const { modified: modified2 } = applyReplacements(h3.items(), wanted2, h3.copy);
+    if (modified2.size) h3.commit(modified2, "Convert WRL 3D Models to STEP");
+    for (const f5 of wanted2.keys()) replaced.add(f5);
+  }
+  const missed = found.some((f5) => f5.status === "not_found" || !replaced.has(f5.file));
+  say(foundMessage(found, replaced), missed ? 15e3 : 8e3, missed);
 }
-var PROJECT_DIR, MODEL_DIR, UNSPECIFIED, KEEP_EXISTING, STEP_EXTENSIONS, STRIP, fullName, isWrlExtension, hasStepExtension, isFileModel, kid12, fpEmbedded, xyz, scanDirs, KEEP_LABEL, cmpNoCase3, autoSelect, wrlOfferApplies, matchedMessage;
+var PROJECT_DIR, MODEL_DIR, UNSPECIFIED, KEEP_EXISTING, STEP_EXTENSIONS, STRIP, fullName, isWrlExtension, hasStepExtension, isFileModel, kid12, fpEmbedded, xyz, scanDirs, KEEP_LABEL, cmpNoCase3, autoSelect, wrlOfferApplies, replacedMessage, notFound;
 var init_migrate_3d_models_logic = __esm({
   "web/domains/pcb/editor/pcbdialogs/migrate-3d-models-logic.ts"() {
     "use strict";
@@ -216936,7 +216934,8 @@ var init_migrate_3d_models_logic = __esm({
     };
     autoSelect = (cands) => cands.length && cands[0].absPath ? 0 : UNSPECIFIED;
     wrlOfferApplies = (docType, history3, viewOnly) => docType === "kicad_pcb" && !history3 && !viewOnly;
-    matchedMessage = (n3) => n3 > 1 ? `${n3} WRL 3D models have a STEP model of the same name.` : "A WRL 3D model has a STEP model of the same name.";
+    replacedMessage = (n3) => n3 > 1 ? `Replaced ${n3} WRL 3D models with the STEP models of the same names.` : "Replaced a WRL 3D model with the STEP model of the same name.";
+    notFound = /* @__PURE__ */ new Map();
   }
 });
 

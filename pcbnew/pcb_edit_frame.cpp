@@ -2331,9 +2331,21 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         // STEP sibling.  Leaves ambiguous cases for the infobar below.
         DIALOG_MIGRATE_3D_MODELS::AutoMigrateByFilename( this );
 
+        // The references left over: a same-named .wrl in the project folder is converted to STEP at once
+        // (3dshapes/<name>.step, one "Convert WRL 3D Models to STEP" commit; only model paths change).
+        wxString convertReport;
+        int      converted = 0;
+
+        if( !DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( this ).empty() )
+            converted = DIALOG_MIGRATE_3D_MODELS::ConvertUnresolvedWrlModels( this, convertReport );
+
         std::vector<wxString> unresolved = DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( this );
 
-        if( !unresolved.empty() )
+        if( unresolved.empty() && converted > 0 )
+        {
+            ShowInfoBarMsg( convertReport );
+        }
+        else if( !unresolved.empty() )
         {
             // name the models: a count alone leaves the person guessing which part has no STEP model
             auto nameOf = []( const wxString& aRef ) { return wxFileName( aRef ).GetFullName(); };
@@ -2346,29 +2358,17 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
                                           (int) unresolved.size() - 2 );
 
             wxString msg = unresolved.size() == 1
-                    ? wxString::Format( _( "%s has no STEP model of the same name." ), names )
-                    : wxString::Format( _( "%s have no STEP models of the same names." ), names );
+                    ? wxString::Format( _( "%s has no STEP model of the same name, and no .wrl file of that "
+                                           "name was found in the project folder to convert." ), names )
+                    : wxString::Format( _( "%s have no STEP models of the same names, and no .wrl files of "
+                                           "those names were found in the project folder to convert." ), names );
+
+            if( converted > 0 )
+                msg = ( converted == 1 ? _( "A WRL 3D model was converted to STEP." )
+                                       : wxString::Format( _( "%d WRL 3D models were converted to STEP." ), converted ) )
+                      + wxS( " " ) + msg;
 
             m_loadNoticeInfoBar->RemoveAllButtons();
-            m_loadNoticeInfoBar->AddLink( _( "Convert to STEP" ),
-                    [this]( wxHyperlinkEvent& )
-                    {
-                        wxString report;
-                        DIALOG_MIGRATE_3D_MODELS::ConvertUnresolvedWrlModels( this, report );
-
-                        if( DIALOG_MIGRATE_3D_MODELS::CountUnresolvedWrlReferences( this ) == 0 )
-                        {
-                            m_loadNoticeInfoBar->Dismiss();
-
-                            if( !report.IsEmpty() )
-                                ShowInfoBarMsg( report );
-                        }
-                        else if( !report.IsEmpty() )
-                        {
-                            ShowInfoBarWarning( report + wxS( " " )
-                                                + _( "Tools > Migrate 3D Models... picks another model." ) );
-                        }
-                    } );
             m_loadNoticeInfoBar->AddLink( _( "Show options" ),
                     [this]( wxHyperlinkEvent& )
                     {

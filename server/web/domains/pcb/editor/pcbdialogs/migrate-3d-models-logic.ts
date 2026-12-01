@@ -276,14 +276,7 @@ export function namesOf(files: string[]): string {
   if (n.length <= 2) return n.join(" and ");
   return `${n[0]}, ${n[1]} and ${n.length - 2} more`;
 }
-/** The matched references' half of the notice. */
-export const matchedMessage = (n: number): string => (n > 1 ? `${n} WRL 3D models have a STEP model of the same name.` : "A WRL 3D model has a STEP model of the same name.");
-/** The unmatched references, named: with no STEP model of that name, they are looked up and converted on Replace. */
-export function unresolvedMessage(files: string[]): string {
-  const one = files.length === 1;
-  return `${namesOf(files)} ${one ? "has" : "have"} no STEP model of the same name${one ? "" : "s"}: Replace finds the ${one ? "model and converts it" : "models and converts them"} to STEP.`;
-}
-/** What Replace did for the unmatched references, one sentence each. */
+/** What was done for the unmatched references, one sentence each. */
 export function foundMessage(found: FoundModel[], replaced: Set<string>): string {
   const parts: string[] = [];
   for (const f of found) {
@@ -294,12 +287,18 @@ export function foundMessage(found: FoundModel[], replaced: Set<string>): string
   }
   return parts.join(" ");
 }
+/** The matched references, after they were rewritten. */
+export const replacedMessage = (n: number): string => (n > 1 ? `Replaced ${n} WRL 3D models with the STEP models of the same names.` : "Replaced a WRL 3D model with the STEP model of the same name.");
+/** Model files no STEP model was found for while this page is open: not looked up again on every open. */
+const notFound = new Map<string, FoundModel>();
+/** Forget the references nothing was found for (tests; a new lookup on the next open). */
+export function resetWrlLookups(): void { notFound.clear(); }
 /**
- * PCB_EDIT_FRAME::OpenProjectFiles after a board is read: AutoMigrateByFilename, then the load notice.  KiCad rewrites
- * the uniquely matched references silently and only reports the others; here the info bar offers the rewrite
- * ("Replace", one "Auto-migrate 3D Model References" commit, the board untouched until it is taken), and Replace also
- * gets a STEP model for each reference nothing matched (findModels) and points those references at it.  Only the
- * footprints' (model "...") file names change.
+ * PCB_EDIT_FRAME::OpenProjectFiles after a board is read: AutoMigrateByFilename, done on open as KiCad does it.  The
+ * references with a STEP model of the same name are rewritten at once (one "Auto-migrate 3D Model References" commit),
+ * then a STEP model is found for each reference nothing matched (findModels: the VRML file converted, KiCad's library,
+ * or the part's LCSC model) and those references are pointed at it ("Convert WRL 3D Models to STEP").  The info bar
+ * says what changed; both commits undo like any edit.  Only the footprints' (model "...") file names change.
  */
 export async function offerWrlMigration(h: WrlOfferHost): Promise<void> {
   if (!collectMissingWrlModels(h.items(), h.env()).size) return;
@@ -309,38 +308,40 @@ export async function offerWrlMigration(h: WrlOfferHost): Promise<void> {
     const e = h.env(), missing = collectMissingWrlModels(h.items(), e);
     return { missing, ...autoMigrationPlan([...missing.keys()], buildCatalog({ projectFiles: e.projectFiles, kicadModels: models, extraDirs: [] })) };
   };
-  const leftover = (p: ReturnType<typeof plan>): string[] => [...p.missing.keys()].filter((f) => !p.replacements.has(f));
-  const first = plan(), firstLeft = leftover(first);
-  if (!first.replacements.size && !firstLeft.length) return;
-  const replace = async (): Promise<void> => {
-    if (!h.current()) return;
-    const now = plan();   // the board as it is when the link is taken
-    if (now.replacements.size) {
-      const { modified } = applyReplacements(h.items(), now.replacements, h.copy);
-      if (modified.size) h.commit(modified, "Auto-migrate 3D Model References");
-    }
-    const left = leftover(now);
-    if (!left.length) return;
-    h.notice(`Looking for a STEP model for ${namesOf(left)}…`, 60000);
-    let found: FoundModel[];
+  const now = plan();
+  const left = [...now.missing.keys()].filter((f) => !now.replacements.has(f));
+  if (!now.replacements.size && !left.length) return;
+  let swapped = 0;
+  if (now.replacements.size) {
+    const { modified } = applyReplacements(h.items(), now.replacements, h.copy);
+    if (modified.size) h.commit(modified, "Auto-migrate 3D Model References");
+    swapped = now.replacements.size;
+  }
+  const head = swapped ? replacedMessage(swapped) : "";
+  const say = (msg: string, ms: number, options: boolean): void =>
+    h.notice([head, msg].filter(Boolean).join(" "), ms, options ? { text: "Show options", run: () => h.showOptions() } : undefined);
+  if (!left.length) { say("", 8000, false); return; }
+  const known = left.filter((f) => notFound.has(f)), ask = left.filter((f) => !notFound.has(f));
+  let found: FoundModel[] = known.map((f) => notFound.get(f)!);
+  if (ask.length) {
+    say(`Looking for a STEP model for ${namesOf(ask)}…`, 60000, false);
     try {
-      found = await h.findModels(left.map((f) => ({ file: f, lcsc: lcscOf(now.missing.get(f)!.fp) })));
+      found = found.concat(await h.findModels(ask.map((f) => ({ file: f, lcsc: lcscOf(now.missing.get(f)!.fp) }))));
     } catch (e) {
-      h.notice(`No STEP model could be looked up for ${namesOf(left)}: ${e instanceof Error ? e.message : String(e)}`, 10000, { text: "Show options", run: () => h.showOptions() });
+      say(`No STEP model could be looked up for ${namesOf(ask)}: ${e instanceof Error ? e.message : String(e)}`, 15000, true);
       return;
     }
+    for (const f of found) if (f.status === "not_found") notFound.set(f.file, f);
     if (found.some((f) => f.status !== "not_found")) await h.refreshFiles();
     if (!h.current()) return;
-    const after = plan(), replaced = new Set<string>();
-    const wanted = new Map([...after.replacements].filter(([f]) => left.includes(f)));
-    if (wanted.size) {
-      const { modified } = applyReplacements(h.items(), wanted, h.copy);
-      if (modified.size) h.commit(modified, "Convert WRL 3D Models to STEP");
-      for (const f of wanted.keys()) replaced.add(f);
-    }
-    const missed = found.some((f) => f.status === "not_found" || !replaced.has(f.file));
-    h.notice(foundMessage(found, replaced), missed ? 15000 : 8000, missed ? { text: "Show options", run: () => h.showOptions() } : undefined);
-  };
-  const msg = [first.replacements.size ? matchedMessage(first.replacements.size) : "", firstLeft.length ? unresolvedMessage(firstLeft) : ""].filter(Boolean).join(" ");
-  h.notice(msg, 15000, { text: "Replace", run: () => { void replace(); } });
+  }
+  const after = plan(), replaced = new Set<string>();
+  const wanted = new Map([...after.replacements].filter(([f]) => left.includes(f)));
+  if (wanted.size) {
+    const { modified } = applyReplacements(h.items(), wanted, h.copy);
+    if (modified.size) h.commit(modified, "Convert WRL 3D Models to STEP");
+    for (const f of wanted.keys()) replaced.add(f);
+  }
+  const missed = found.some((f) => f.status === "not_found" || !replaced.has(f.file));
+  say(foundMessage(found, replaced), missed ? 15000 : 8000, missed);
 }
