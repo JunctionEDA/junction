@@ -344,6 +344,8 @@ bool PGM_KICAD::OnPgmInit()
 
     HideSplash();
 
+    bool loaded = false;   // a project was opened (the smoke test below needs one)
+
     if( playerFrame && parser.GetParamCount() )
     {
         // Now after the frame processing, the rest of the positional args are files
@@ -422,7 +424,7 @@ bool PGM_KICAD::OnPgmInit()
             }
         }
 
-        bool loaded = false;
+        loaded = false;
 
         // Do not attempt to load a non-existent project file.
         if( !projToLoad.empty() )
