@@ -104,8 +104,17 @@ public:
             // as OK does: the pages write their settings back (EndQuasiModal validates first), then it ends
             m_pressedOk = true;
             smokeLog( wxS( "board setup OK" ) );
+
+            // a click on OK, queued as the button would queue it, so the dialog ends from its own loop
+            if( wxWindow* ok = dlg->FindWindow( wxID_OK ) )
+            {
+                wxCommandEvent click( wxEVT_BUTTON, wxID_OK );
+                click.SetEventObject( ok );
+                ok->GetEventHandler()->AddPendingEvent( click );
+                return;   // the next tick sees it closed, or still open
+            }
+
             dlg->EndQuasiModal( wxID_OK );
-            smokeLog( wxString::Format( wxS( "board setup OK handled, shown %d" ), (int) dlg->IsShown() ) );
 
             if( !dlg->IsShown() )
             {
