@@ -309,6 +309,7 @@ private:
     bool                               m_fabCustom = true;
     bool                               m_fabOpen = true;
     bool                               m_fabSourceTouched = false;
+    int                                m_fabLastWidth = -1;
     const FAB_STACKUPS::BUILD*         m_fabApplied = nullptr;
     const FAB_STACKUPS::BUILD*         m_fabFlexPending = nullptr;  // rigid-flex build applied: its flex part is
                                                                      //   written to the project file on OK

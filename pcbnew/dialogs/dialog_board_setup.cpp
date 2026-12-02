@@ -69,7 +69,7 @@
 
 DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParentWindow ) :
         PAGED_DIALOG( aParentWindow ? aParentWindow : aFrame, _( "Board Setup" ), false, false,
-                      _( "Import Settings from Another Board..." ), wxSize( 980, 600 ) ),
+                      _( "Import Settings from Another Board..." ), wxSize( 980, 640 ) ),
         m_frame( aFrame ),
         m_layers( nullptr ),
         m_boardFinish( nullptr ),

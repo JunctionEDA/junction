@@ -1478,11 +1478,9 @@ bool PANEL_SETUP_BOARD_STACKUP::TransferDataFromWindow()
         }
 
         // replaced whole, so Custom leaves no fab's keys behind
-        PROJECT_FILE&            proFile = m_frame->Prj().GetProjectFile();
-        JSON_SETTINGS_INTERNALS* internals = proFile.Internals();
+        JSON_SETTINGS_INTERNALS* internals = m_frame->Prj().GetProjectFile().Internals();
 
-        if( proFile.Contains( "junction.fab_stackup" ) )
-            internals->At( std::string( "junction" ) ).erase( "fab_stackup" );
+        internals->EraseKey( "junction", "fab_stackup" );
 
         internals->SetFromString( "junction.fab_stackup", src );
         m_fabSourceTouched = false;
@@ -2123,7 +2121,7 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
     m_fabBox->Add( m_fabHint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
     m_fabNote = nullptr;
 
-    GetSizer()->Insert( 0, source, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
+    GetSizer()->Insert( 0, source, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 2 );
     GetSizer()->Insert( 1, m_fabBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
 
     m_fabVendor->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { m_fabBuild = nullptr; showFabOptions(); } );
@@ -2143,6 +2141,19 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
                               m_fabSourceTouched = true;
                               showFabOptions();
                           } );
+
+    // the wrap sizers need laying out again when the dialog's width changes
+    Bind( wxEVT_SIZE,
+          [this]( wxSizeEvent& aEvent )
+          {
+              aEvent.Skip();
+
+              if( aEvent.GetSize().x != m_fabLastWidth )
+              {
+                  m_fabLastWidth = aEvent.GetSize().x;
+                  CallAfter( [this]() { Layout(); Layout(); Refresh(); } );
+              }
+          } );
 
     showFabOptions();
 }

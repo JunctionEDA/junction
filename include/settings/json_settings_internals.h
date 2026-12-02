@@ -74,6 +74,21 @@ public:
         this->nlohmann::json::operator[]( root ) = aOther.nlohmann::json::operator[]( root );
     }
 
+    /**
+     * Remove a key of the object at aParentPath (a dotted path) from the settings and from the copy read from disk,
+     * so the next save leaves it out (saving merges the settings over that copy).
+     */
+    void EraseKey( const std::string& aParentPath, const std::string& aKey )
+    {
+        nlohmann::json::json_pointer ptr = PointerFromString( aParentPath );
+
+        for( nlohmann::json* obj : { static_cast<nlohmann::json*>( this ), &m_original } )
+        {
+            if( obj->contains( ptr ) && obj->at( ptr ).is_object() )
+                obj->at( ptr ).erase( aKey );
+        }
+    }
+
 private:
 
     nlohmann::json m_original;
