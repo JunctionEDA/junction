@@ -91,6 +91,12 @@ public:
                             std::shared_ptr<FOOTPRINT> aFootprintB );
 
     /**
+     * Display a footprint given as its s-expression (a vendor part's footprint that is in no
+     * library yet).  Shows aErrorText as the status when it cannot be read.
+     */
+    void DisplayFootprintText( const wxString& aSexpr, const wxString& aErrorText );
+
+    /**
      * Force the redrawing of all contents.
      */
     void RefreshAll();
@@ -137,6 +143,13 @@ public:
      */
     virtual void DisplayFootprints( std::shared_ptr<FOOTPRINT> aFootprintA,
                                     std::shared_ptr<FOOTPRINT> aFootprintB ) = 0;
+
+    /**
+     * Display a footprint given as its s-expression.
+     *
+     * @return false when it could not be read.
+     */
+    virtual bool DisplayFootprintText( const wxString& aSexpr ) { return false; }
 
     /**
      * Force the redrawing of all contents.
