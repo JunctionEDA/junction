@@ -176701,7 +176701,13 @@ function vendorNote(name, kind) {
   const base4 = any ? "" : source ? `${v.name} publishes no layer-by-layer stackup for this board type.` : `${v.name} does not list this board type.`;
   return [base4, notes, stiff].filter(Boolean).join(" ");
 }
-var CHECKED, BOARD_TYPES, JLC_RIGID, jlc, JLC_FLEX, pcbway, PCBWAY_CAP, PCBWAY_FLEX, OSH, AISLER, EC, SEEED, SEEED_FLEX, NEXT, ALLPCB_RF, CUSTOM_COLORS, cc, VENDORS, vendorOf, core, pp, six, done, JLC_ER, JLC_BUILDS, PCBWAY_BUILDS, PI_LT, pi, adh, pet, cover, flex, JLC_COV_THIN, JLC_COV_THICK, JLC_COV_PET, JLC_FLEX_BUILDS, PW_COV, PW_COV_HEAVY, PCBWAY_FLEX_BUILDS, OSH_MASK, OSH_BUILDS, AISLER_T, a1080, a2116, acore, AISLER_BUILDS, OZ, TWO_LAYER, RIGID_FLEX, FAB_STACKUPS, layerCount, NAMED, colorLabel, OPTION_KEYS, ALWAYS, OZ_STEPS;
+function fabSourceOf(v) {
+  const o = v && typeof v === "object" ? v : null;
+  if (!o || o.source !== "manufacturer") return { mode: "custom", build: null };
+  const build4 = FAB_STACKUPS.find((b) => b.id === o.stackup) || null;
+  return { mode: "manufacturer", build: build4 };
+}
+var CHECKED, BOARD_TYPES, JLC_RIGID, jlc, JLC_FLEX, pcbway, PCBWAY_CAP, PCBWAY_FLEX, OSH, AISLER, EC, SEEED, SEEED_FLEX, NEXT, ALLPCB_RF, CUSTOM_COLORS, cc, VENDORS, vendorOf, core, pp, six, done, JLC_ER, JLC_BUILDS, PCBWAY_BUILDS, PI_LT, pi, adh, pet, cover, flex, JLC_COV_THIN, JLC_COV_THICK, JLC_COV_PET, JLC_FLEX_BUILDS, PW_COV, PW_COV_HEAVY, PCBWAY_FLEX_BUILDS, OSH_MASK, OSH_BUILDS, AISLER_T, a1080, a2116, acore, AISLER_BUILDS, OZ, TWO_LAYER, RIGID_FLEX, FAB_STACKUPS, layerCount, NAMED, colorLabel, OPTION_KEYS, ALWAYS, OZ_STEPS, fabSourceJson;
 var init_fab_stackups = __esm({
   "web/domains/pcb/editor/pcbdialogs/fab-stackups.ts"() {
     "use strict";
@@ -177172,6 +177178,7 @@ var init_fab_stackups = __esm({
     ];
     ALWAYS = ["layers", "thickness", "outer"];
     OZ_STEPS = [[0.25, "1/4"], [1 / 3, "1/3"], [0.5, "0.5"], [1, "1"], [1.5, "1.5"], [2, "2"], [2.5, "2.5"], [3, "3"], [3.5, "3.5"], [4, "4"], [4.5, "4.5"], [5, "5"]];
+    fabSourceJson = (mode, build4) => mode === "manufacturer" && build4 ? { source: "manufacturer", vendor: build4.vendor, type: build4.type, stackup: build4.id } : { source: "custom" };
   }
 });
 
@@ -179405,6 +179412,9 @@ async function openBoardSetup(ctx, startPage) {
     st.stackups = [...st.stackups.filter((x) => x.name !== t.name), t];
     return [{ path: ["junction", "rigid_flex"], value: rf.rigidFlexJson(st) }];
   } });
+  const savedSource = fabSourceOf(obj3(pro.junction).fab_stackup);
+  let fabMode = savedSource.mode, fabApplied = savedSource.build, fabSourceTouched = false;
+  register2("Stackup source", { edits: () => fabSourceTouched ? [{ path: ["junction", "fab_stackup"], value: fabSourceJson(fabMode, fabApplied) }] : [] });
   const stackupPage = (el5) => {
     const counts = [];
     for (let n3 = 2; n3 <= 32; n3 += 2) counts.push([n3, String(n3)]);
@@ -179439,11 +179449,46 @@ async function openBoardSetup(ctx, startPage) {
     } });
     let touched = false, selRow = -1;
     const host5 = h2("div"), total2 = h2("span", { class: "pd-value", "data-k": "stackupThickness" });
-    const vendor = selectField(VENDORS[0].name, VENDORS.map((v) => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
+    const vendor = selectField(fabApplied ? fabApplied.vendor : VENDORS[0].name, VENDORS.map((v) => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
     const initialType = stack2?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? stack2.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex" : stack2?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
-    const type = selectField(initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
+    const type = selectField(fabApplied ? fabApplied.type : initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
     const builds = h2("div");
-    const picks = {};
+    const picks = fabApplied ? Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(fabApplied)[k][0]])) : {};
+    let fabOpen = !fabApplied;
+    const modeRadio = (mode, label, tip) => {
+      const input = h2("input", { type: "radio", name: "stackup-source", checked: fabMode === mode, disabled: roBoard, "data-k": `stackup-source-${mode}` });
+      input.addEventListener("change", () => {
+        if (!input.checked) return;
+        fabMode = mode;
+        fabSourceTouched = true;
+        showSource();
+      });
+      return h2("label", { class: "pd-check", title: tip }, input, label);
+    };
+    const sourceRow = h2(
+      "div",
+      { class: "pd-row" },
+      h2("label", null, "Stackup:"),
+      modeRadio("manufacturer", "Manufacturer stackup", "Pick a stackup a fab publishes, by its order options"),
+      modeRadio("custom", "Custom stackup", "Set the layers, materials and thicknesses yourself in the table below")
+    );
+    const mfg = h2("div");
+    function showSource() {
+      if (fabMode === "custom") {
+        mfg.replaceChildren();
+        return;
+      }
+      if (fabApplied && !fabOpen) {
+        const change = h2("button", { type: "button", class: "btn", "data-k": "stackup-change", disabled: roBoard, onclick: () => {
+          fabOpen = true;
+          showSource();
+        } }, "Change...");
+        mfg.replaceChildren(h2("div", { class: "pd-row", "data-k": "stackup-applied" }, h2("span", null, h2("b", null, fabApplied.id), ` \xB7 ${fabApplied.vendor} \xB7 ${fabApplied.nominal} mm`), change));
+        return;
+      }
+      mfg.replaceChildren(h2("div", { class: "pd-row" }, h2("label", null, "Manufacturer"), vendor.el, h2("label", null, "Board type"), type.el), builds);
+      showBuilds();
+    }
     const colorField = (key4, list, tip) => {
       const f5 = selectField(list[0], list.map((c) => [c, colorLabel(c)]), { key: key4, swatches: Object.fromEntries(list.map((c) => [c, colorCss2(c)])) });
       f5.input.title = tip;
@@ -179506,11 +179551,14 @@ async function openBoardSetup(ctx, startPage) {
         if (build4.copper.length !== cuNow() && !setCount(build4.copper.length)) return;
         stack2 = applyFabStackup(build4, stack2 || [], { mask: mask.get(), silk: silk.get(), coverlay: cov.get() });
         pendingFlex = flexPartOf(build4);
+        fabApplied = build4;
+        fabOpen = false;
+        fabSourceTouched = true;
         selRow = -1;
         touched = true;
         draw4();
         Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build4)[k][0]])));
-        showBuilds();
+        showSource();
       };
       builds.replaceChildren(
         choices.length ? grid2 : "",
@@ -179742,17 +179790,10 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
 `);
     };
     const addBtn = h2("button", { type: "button", class: "btn", disabled: roBoard, onclick: addDiel }, "Add Dielectric Layer..."), removeBtn = h2("button", { type: "button", class: "btn", disabled: roBoard || !removable(), onclick: removeDiel }, "Remove Dielectric Layer...");
-    showBuilds();
+    showSource();
     put(
       el5,
-      box2("Manufacturer stackups", h2(
-        "div",
-        { class: "pd-row" },
-        h2("label", null, "Manufacturer"),
-        vendor.el,
-        h2("label", null, "Board type"),
-        type.el
-      ), builds),
+      box2("Stackup source", sourceRow, mfg),
       h2("div", { class: "pd-row" }, h2("label", null, "Copper layers:"), count3.el, impedance.el, h2("span", { style: "flex:1" }), addBtn, removeBtn),
       host5,
       h2("div", { class: "pd-row" }, h2("label", null, "Board thickness from stackup:"), total2, h2("span", { style: "flex:1" }), h2("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h2("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
@@ -187717,6 +187758,10 @@ var init_chooser = __esm({
 .klib-row.derived .klib-item { font-style: italic; }
 .klib-row.note .klib-item { color: var(--ink-2); font-style: italic; font-weight: 400; }
 .klib-row.sel.note .klib-item { color: var(--on-accent); }
+.klib-origin { display: inline-block; box-sizing: border-box; width: 52px; overflow: hidden; text-overflow: clip; height: 15px; line-height: 13px; margin: 0 6px 0 0; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; font-weight: 600; font-style: normal; text-align: center; vertical-align: 1px; color: var(--ink-2); }
+.klib-origin.vendor { background: var(--klib-origin); border-color: var(--klib-origin); color: #fff; }
+.klib-row.sel .klib-origin { border-color: color-mix(in srgb, var(--on-accent) 60%, transparent); color: var(--on-accent); }
+.klib-row.sel .klib-origin.vendor { color: #fff; box-shadow: 0 0 0 1px var(--on-accent); }
 .klib-spin { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 2px; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: klib-spin .7s linear infinite; vertical-align: -1px; }
 .klib-row.sel .klib-spin { border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); border-top-color: var(--on-accent); }
 @keyframes klib-spin { to { transform: rotate(360deg); } }
@@ -210970,6 +211015,17 @@ var init_contextmenu = __esm({
   }
 });
 
+// web/domains/pcb/editor/touch.ts
+var init_touch = __esm({
+  "web/domains/pcb/editor/touch.ts"() {
+    "use strict";
+    init_state();
+    init_peers();
+    init_view();
+    init_drag_threshold();
+  }
+});
+
 // web/domains/pcb/editor/gestures.ts
 function selectionIds() {
   const d = doc();
@@ -211449,6 +211505,7 @@ var init_gestures = __esm({
     init_wheel_model();
     init_keys();
     init_drag_threshold();
+    init_touch();
     toolCtx3 = toolCtx;
     stage2 = stage;
     moveOp2 = moveOp;
@@ -225046,6 +225103,12 @@ function build3(input) {
               rfPro = { junction: { rigid_flex: RF.rigidFlexJson(was) } };
               rules = Object.assign(rules || {}, { rigid_flex: JSON.stringify(rfPro.junction.rigid_flex) });
             }
+            {
+              const r = rules = rules || {};
+              const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+              list.push({ path: ["junction", "fab_stackup"], value: fabSourceJson("manufacturer", build4) });
+              r.pro_edits = JSON.stringify(list);
+            }
             lines.push({ kind: "modify", text: `Physical stackup: ${build4.id} (${build4.vendor}, ${fmt8(thick2)} mm${build4.derived ? ", derived from the fab's totals" : ""})${part ? `; flex stackup "${part.name}" on ${part.layers.join(", ")}` : ""}`, ids: [] });
             break;
           }
@@ -225112,6 +225175,12 @@ function build3(input) {
           const c = BS2.boardSetupChange({ setup: BS2.sectionText(setup), general: BS2.sectionText(general) });
           c.was = { setup: oldSetup ? BS2.sectionText(oldSetup) : "", general: oldGen ? BS2.sectionText(oldGen) : "" };
           changes.push(c);
+          {
+            const r = rules = rules || {};
+            const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+            list.push({ path: ["junction", "fab_stackup"], value: fabSourceJson("custom", null) });
+            r.pro_edits = JSON.stringify(list);
+          }
           lines.push({ kind: "modify", text: `Physical stackup: ${cu.length} copper layers, ${nd} dielectric${nd === 1 ? "" : "s"}, ${fmt8(thick)} mm thick${finish !== "None" ? ", " + finish : ""}${e.title ? ` (${String(e.title).slice(0, 80)})` : ""}`, ids: [] });
           if (Array.isArray(e.cavities) && e.cavities.length) {
             const EM2 = PCB6().embedded;

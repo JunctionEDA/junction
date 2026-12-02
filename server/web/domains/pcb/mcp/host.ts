@@ -48,7 +48,7 @@ import { NGSPICE } from "../dialogs/sim-model-ngspice";
 import { builtinLibrary } from "../sim/builtin-libs";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
-import { BOARD_TYPES, CHECKED, FAB_STACKUPS, OPTION_KEYS, VENDORS, buildOptions, buildThickness, layerCount, resolveFabOptions, type BoardKind } from "../editor/pcbdialogs/fab-stackups";
+import { BOARD_TYPES, CHECKED, FAB_STACKUPS, OPTION_KEYS, VENDORS, buildOptions, buildThickness, fabSourceOf, layerCount, resolveFabOptions, type BoardKind } from "../editor/pcbdialogs/fab-stackups";
 import { collect as bomCollect } from "../parts/bom";
 import { BUILTIN_TEMPLATES, cleanTemplate, plmLines, renderTemplate, templateJson, templatesOf } from "../parts/bom-templates";
 import { drawingPdfs, drawingsTool, sweepDrawings, type DrawingDeps } from "./drawings";
@@ -2300,8 +2300,9 @@ async function getConstraints(req: Request): Promise<Reply> {
       custom_rules: design.customRulesSummary(dru),
       timing: P.timingVision ? P.timingVision.netTimings(doc, s, dru).map((t: any) => ({ net: t.net, state: t.state, value: t.value, unit: t.unit, min: t.min, max: t.max, margin: t.margin, rule: t.rule })) : undefined,
       rule_sets: P.ruleSets ? P.ruleSets.ruleSets(dru).filter((x: any) => x.kind !== "custom" || x.rules.length).map((x: any) => ({ name: x.name, kind: x.kind, enabled: x.enabled, rules: x.rules })) : undefined,
+      stackup_source: (() => { const src = fabSourceOf((pro.junction || {}).fab_stackup); return src.mode === "manufacturer" && src.build ? { source: "manufacturer", vendor: src.build.vendor, type: src.build.type, stackup: src.build.id } : { source: "custom" }; })(),
       fab_stackups: fabStackups(req.args && req.args.fab_stackups),
-      note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it. A manufacturer stackup is applied with apply_changes {op: set_stackup, fab_stackup: <id>}." } };
+      note: "Lengths mm, delays ps. set_constraints changes any of this; run_checks reports what breaks it. A manufacturer stackup is applied with apply_changes {op: set_stackup, fab_stackup: <id>}; stackup_source says whether the board uses one (Board Setup's Manufacturer / Custom choice)." } };
   });
 }
 

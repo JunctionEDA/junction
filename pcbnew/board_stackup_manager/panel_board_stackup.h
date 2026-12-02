@@ -36,6 +36,8 @@
 class wxBitmapComboBox;
 class wxHyperlinkCtrl;
 class wxStaticBoxSizer;
+class wxWrapSizer;
+class wxRadioButton;
 class PANEL_SETUP_LAYERS;
 class PANEL_SETUP_BOARD_FINISH;
 
@@ -285,7 +287,9 @@ private:
     wxStaticText*      m_fabTypeLabel = nullptr;
     wxChoice*          m_fabVendor = nullptr;
     wxChoice*          m_fabType = nullptr;
-    wxFlexGridSizer*   m_fabGrid = nullptr;
+    wxRadioButton*     m_fabSrcManufacturer = nullptr;
+    wxRadioButton*     m_fabSrcCustom = nullptr;
+    wxWrapSizer*       m_fabGrid = nullptr;            // label + dropdown pairs, wrapping in a narrow dialog
     wxBoxSizer*        m_fabColors = nullptr;
     wxBoxSizer*        m_fabActions = nullptr;
     wxBitmapComboBox*  m_fabMaskColor = nullptr;
@@ -298,6 +302,12 @@ private:
     std::vector<wxWindow*>             m_fabOptionWindows;
     std::map<std::string, std::string> m_fabPicks;     // the order options chosen so far
     const FAB_STACKUPS::BUILD*         m_fabBuild = nullptr;
+    // Stackup source, kept in the project file as junction.fab_stackup (the web editor's key): a manufacturer's
+    // stackup (m_fabApplied, folded to one line with Change... until reopened) or a custom one (picker hidden)
+    bool                               m_fabCustom = true;
+    bool                               m_fabOpen = true;
+    bool                               m_fabSourceTouched = false;
+    const FAB_STACKUPS::BUILD*         m_fabApplied = nullptr;
     const FAB_STACKUPS::BUILD*         m_fabFlexPending = nullptr;  // rigid-flex build applied: its flex part is
                                                                      //   written to the project file on OK
 

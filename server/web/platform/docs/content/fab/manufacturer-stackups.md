@@ -7,7 +7,16 @@ new: true
 where: File → Board Setup → Board Stackup → Physical Stackup
 keywords: [stackup, manufacturer, jlcpcb, pcbway, osh park, aisler, eurocircuits, seeed, nextpcb, allpcb, flex, rigid-flex, polyimide, coverlay, stiffener, impedance, dielectric, solder mask colour]
 ---
-**File → Board Setup → Physical Stackup** has a **Manufacturer stackups** box above the stackup table. Pick the fab and the board type, choose the options the way you would on the fab's order page, choose the colours, and press **Apply stackup**.
+**File → Board Setup → Physical Stackup** has a **Stackup source** box above the stackup table. Choose **Manufacturer stackup**, pick the fab and the board type, choose the options the way you would on the fab's order page, choose the colours, and press **Apply stackup**.
+
+## Manufacturer or custom
+
+The **Stackup** choice at the top of the box says where the board's stackup comes from:
+
+- **Manufacturer stackup** shows the fab, board type and option dropdowns. Once a stackup is applied the box folds to one line naming it, its fab and its thickness, so the stackup table stays in view; **Change...** opens the dropdowns again.
+- **Custom** hides the dropdowns. Edit the layers in the table yourself, as in KiCad.
+
+New boards start on **Custom**. The choice and the applied stackup are saved in the project when you press OK (the `junction.fab_stackup` entry of the `.kicad_pro` file), so the next time Board Setup opens it shows the same stackup folded to one line. The browser and the desktop app read and write the same entry. Choosing **Custom** keeps the layers you applied; it only stops naming them as a manufacturer's stackup.
 
 ## Choosing the options
 

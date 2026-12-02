@@ -21,7 +21,7 @@ import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
 import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
-import { CUSTOM_COLORS, FAB_STACKUPS, matchFabOptions, type BoardKind, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
+import { CUSTOM_COLORS, FAB_STACKUPS, fabSourceJson, matchFabOptions, type BoardKind, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
 import { COPPER_FINISHES, boardFinish, setupWithStackup, stackupLayers, stackupText } from "../canvas/board-setup";
 import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
 
@@ -1624,6 +1624,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
               rfPro = { junction: { rigid_flex: RF.rigidFlexJson(was) } };
               rules = Object.assign(rules || {}, { rigid_flex: JSON.stringify(rfPro.junction.rigid_flex) });
             }
+            // the Physical Stackup page shows it as the manufacturer stackup it is (junction.fab_stackup)
+            { const r = rules = rules || {}; const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+              list.push({ path: ["junction", "fab_stackup"], value: fabSourceJson("manufacturer", build) }); r.pro_edits = JSON.stringify(list); }
             lines.push({ kind: "modify", text: `Physical stackup: ${build.id} (${build.vendor}, ${fmt(thick)} mm${build.derived ? ", derived from the fab's totals" : ""})${part ? `; flex stackup "${part.name}" on ${part.layers.join(", ")}` : ""}`, ids: [] });
             break;
           }
@@ -1664,6 +1667,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const c = BS.boardSetupChange({ setup: BS.sectionText(setup), general: BS.sectionText(general) });
           c.was = { setup: oldSetup ? BS.sectionText(oldSetup) : "", general: oldGen ? BS.sectionText(oldGen) : "" };
           changes.push(c);
+          // a stackup given layer by layer is a custom one (junction.fab_stackup)
+          { const r = rules = rules || {}; const list = typeof r.pro_edits === "string" ? JSON.parse(r.pro_edits) : [];
+            list.push({ path: ["junction", "fab_stackup"], value: fabSourceJson("custom", null) }); r.pro_edits = JSON.stringify(list); }
           lines.push({ kind: "modify", text: `Physical stackup: ${cu.length} copper layers, ${nd} dielectric${nd === 1 ? "" : "s"}, ${fmt(thick)} mm thick${finish !== "None" ? ", " + finish : ""}${e.title ? ` (${String(e.title).slice(0, 80)})` : ""}`, ids: [] });
           if (Array.isArray(e.cavities) && e.cavities.length) {
             // cavities cut into this stackup, in the same change (their depths follow from the layers above)

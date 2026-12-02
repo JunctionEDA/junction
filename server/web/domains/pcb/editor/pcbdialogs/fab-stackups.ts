@@ -577,3 +577,15 @@ export function vendorNote(name: string, kind: BoardKind): string {
   const base = any ? "" : source ? `${v.name} publishes no layer-by-layer stackup for this board type.` : `${v.name} does not list this board type.`;
   return [base, notes, stiff].filter(Boolean).join(" ");
 }
+
+/** Where a board's stackup came from, as the project file keeps it (junction.fab_stackup): a manufacturer's stackup
+ *  (by fab, board type and id) or a custom one.  A project without it is custom. */
+export interface FabSource { source: "manufacturer" | "custom"; vendor?: string; type?: BoardKind; stackup?: string }
+export function fabSourceOf(v: unknown): { mode: "manufacturer" | "custom"; build: Build | null } {
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  if (!o || o.source !== "manufacturer") return { mode: "custom", build: null };
+  const build = FAB_STACKUPS.find((b) => b.id === o.stackup) || null;
+  return { mode: "manufacturer", build };
+}
+export const fabSourceJson = (mode: "manufacturer" | "custom", build: Build | null): FabSource =>
+  mode === "manufacturer" && build ? { source: "manufacturer", vendor: build.vendor, type: build.type, stackup: build.id } : { source: "custom" };

@@ -35,7 +35,7 @@ import { embeddedFileNode, fetchFontFiles, removeEmbeddedFile } from "../../libr
 import { ruleAtLine, ruleErrors, ruleReport, rulesEditor, type RuleMessage } from "./rules-editor";
 import { rulesHelpHtml } from "../syntax-help";
 import type { DielectricModel, DrillProfile, StackupLayer, StackupSub } from "../../canvas/board-setup";
-import { applyFabStackup, BOARD_TYPES, OPTION_KEYS, VENDORS, buildOptions, resolveFabOptions, vendorNote, type OptionPicks, buildThickness, colorCss, colorLabel, flexPartOf, layerCount, outer50Ohm, vendorOf, type BoardKind } from "./fab-stackups";
+import { applyFabStackup, BOARD_TYPES, OPTION_KEYS, VENDORS, buildOptions, resolveFabOptions, vendorNote, fabSourceOf, fabSourceJson, type OptionPicks, buildThickness, colorCss, colorLabel, flexPartOf, layerCount, outer50Ohm, vendorOf, type BoardKind } from "./fab-stackups";
 import { FAMILIES, RuleDocument, constraintText, editedDefaults, entryCondition, entryLayer, homePanel, importGroup, netclassValuesFor, pageEditingDefault, pageTitleFor, rulesCanOverride, ruleScopeText, sectionsFor, allSections, type NetclassLike, type Section } from "./constraint-rules";
 import { constraintRulesPage, linkToPage, overrideIcon, type PopupRow, type RulePage, type StagedSettings } from "./constraint-rules-page";
 import { typeById as dreType } from "./drc-rule-model";
@@ -233,6 +233,11 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     st.stackups = [...st.stackups.filter((x) => x.name !== t.name), t];
     return [{ path: ["junction", "rigid_flex"], value: rf.rigidFlexJson(st) as Plain }];
   } });
+  // Manufacturer or custom stackup (junction.fab_stackup in the project file): which one the Physical Stackup page
+  // shows, and the manufacturer stackup applied; written on OK when the choice changed
+  const savedSource = fabSourceOf(obj(pro.junction).fab_stackup);
+  let fabMode = savedSource.mode, fabApplied = savedSource.build, fabSourceTouched = false;
+  register("Stackup source", { edits: () => (fabSourceTouched ? [{ path: ["junction", "fab_stackup"], value: fabSourceJson(fabMode, fabApplied) as unknown as Plain }] : []) });
   const stackupPage = (el: HTMLElement): void => {
     const counts: [number, string][] = []; for (let n = 2; n <= 32; n += 2) counts.push([n, String(n)]);
     const cuNow = (): number => layerRows.filter((r) => r.copper).length;
@@ -263,13 +268,35 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     const host = h("div"), total = h("span", { class: "pd-value", "data-k": "stackupThickness" });
     // Manufacturer stackups: every stackup the chosen fab publishes for the board type (fab-stackups.ts), applied with
     // the fab's mask, silkscreen and coverlay colours; a rigid-flex one also hands its flex part to Place > Rigid-Flex
-    const vendor = selectField(VENDORS[0].name, VENDORS.map((v): [string, string] => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
+    const vendor = selectField(fabApplied ? fabApplied.vendor : VENDORS[0].name, VENDORS.map((v): [string, string] => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
     const initialType: BoardKind = stack?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? (stack.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex")
       : stack?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
-    const type = selectField<string>(initialType, BOARD_TYPES.map(([id, label]): [string, string] => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
+    const type = selectField<string>(fabApplied ? fabApplied.type : initialType, BOARD_TYPES.map(([id, label]): [string, string] => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
     const builds = h("div");
     // the order options chosen so far; kept when the fab or board type changes, as far as the new one offers them
-    const picks: OptionPicks = {};
+    const picks: OptionPicks = fabApplied ? Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(fabApplied!)[k][0]])) : {};
+    // Manufacturer: the picker, folded to one line once a stackup is applied (Change... opens it again); Custom: the
+    // picker is hidden and the table below is edited by hand, as in KiCad
+    let fabOpen = !fabApplied;
+    const modeRadio = (mode: "manufacturer" | "custom", label: string, tip: string): HTMLElement => {
+      const input = h("input", { type: "radio", name: "stackup-source", checked: fabMode === mode, disabled: roBoard, "data-k": `stackup-source-${mode}` }) as HTMLInputElement;
+      input.addEventListener("change", () => { if (!input.checked) return; fabMode = mode; fabSourceTouched = true; showSource(); });
+      return h("label", { class: "pd-check", title: tip }, input, label);
+    };
+    const sourceRow = h("div", { class: "pd-row" }, h("label", null, "Stackup:"),
+      modeRadio("manufacturer", "Manufacturer stackup", "Pick a stackup a fab publishes, by its order options"),
+      modeRadio("custom", "Custom stackup", "Set the layers, materials and thicknesses yourself in the table below"));
+    const mfg = h("div");
+    function showSource(): void {
+      if (fabMode === "custom") { mfg.replaceChildren(); return; }
+      if (fabApplied && !fabOpen) {
+        const change = h("button", { type: "button", class: "btn", "data-k": "stackup-change", disabled: roBoard, onclick: () => { fabOpen = true; showSource(); } }, "Change...");
+        mfg.replaceChildren(h("div", { class: "pd-row", "data-k": "stackup-applied" }, h("span", null, h("b", null, fabApplied.id), ` · ${fabApplied.vendor} · ${fabApplied.nominal} mm`), change));
+        return;
+      }
+      mfg.replaceChildren(h("div", { class: "pd-row" }, h("label", null, "Manufacturer"), vendor.el, h("label", null, "Board type"), type.el), builds);
+      showBuilds();
+    }
     const colorField = (key: string, list: string[], tip: string): Field<string> => {
       const f = selectField<string>(list[0], list.map((c): [string, string] => [c, colorLabel(c)]), { key, swatches: Object.fromEntries(list.map((c) => [c, colorCss(c)])) });
       f.input.title = tip; return f;
@@ -318,9 +345,10 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         // the whole stack is replaced: every row of the old one goes, the build's rows (with the fab's colours) come in
         stack = applyFabStackup(build, stack || [], { mask: mask.get(), silk: silk.get(), coverlay: cov.get() });
         pendingFlex = flexPartOf(build);
+        fabApplied = build; fabOpen = false; fabSourceTouched = true;
         selRow = -1; touched = true; draw();
         // setCount rebuilt the options: show the applied stackup's again
-        Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build)[k][0]]))); showBuilds();
+        Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build)[k][0]]))); showSource();
       };
       builds.replaceChildren(choices.length ? grid : "", h("div", { class: "pd-row" }, apply, source ? h("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
         h("div", { class: "pd-row" }, h("label", null, flexy ? "Coverlay" : "Solder mask"), flexy ? cov.el : mask.el, ...(kind === "rigid-flex" ? [h("label", null, "Solder mask"), mask.el] : []), h("label", null, "Silkscreen"), silk.el),
@@ -450,9 +478,8 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       void navigator.clipboard?.writeText(lines.join("\n") + `\nBoard thickness: ${fmtLenU(BS().stackupLayersThickness(stack || []))}\n`);
     };
     const addBtn = h("button", { type: "button", class: "btn", disabled: roBoard, onclick: addDiel }, "Add Dielectric Layer..."), removeBtn = h("button", { type: "button", class: "btn", disabled: roBoard || !removable(), onclick: removeDiel }, "Remove Dielectric Layer...");
-    showBuilds();
-    put(el, box("Manufacturer stackups", h("div", { class: "pd-row" },
-        h("label", null, "Manufacturer"), vendor.el, h("label", null, "Board type"), type.el), builds),
+    showSource();
+    put(el, box("Stackup source", sourceRow, mfg),
       h("div", { class: "pd-row" }, h("label", null, "Copper layers:"), count.el, impedance.el, h("span", { style: "flex:1" }), addBtn, removeBtn), host,
       h("div", { class: "pd-row" }, h("label", null, "Board thickness from stackup:"), total, h("span", { style: "flex:1" }), h("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
       stackupCavitiesBox(), roBoard ? null : note(BOARD_NOTE));
