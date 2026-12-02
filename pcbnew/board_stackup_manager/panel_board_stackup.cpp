@@ -1127,8 +1127,8 @@ void PANEL_SETUP_BOARD_STACKUP::rebuildLayerStackPanel( bool aRelinkItems )
     // Re-add "old" title items:
     const int sizer_flags = wxALIGN_CENTER_VERTICAL | wxALL | wxALIGN_CENTER_HORIZONTAL;
 	m_fgGridSizer->Add( m_staticTextLayer, 0, sizer_flags, 2 );
-	m_fgGridSizer->Add( m_staticTextType, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextLayerId, 0, sizer_flags, 5 );
+	m_fgGridSizer->Add( m_staticTextType, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextMaterial, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextThickness, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_bitmapLockThickness, 0, sizer_flags, 1 );
@@ -1477,7 +1477,14 @@ bool PANEL_SETUP_BOARD_STACKUP::TransferDataFromWindow()
                     { "stackup", m_fabApplied->id } };
         }
 
-        m_frame->Prj().GetProjectFile().Internals()->SetFromString( "junction.fab_stackup", src );
+        // replaced whole, so Custom leaves no fab's keys behind
+        PROJECT_FILE&            proFile = m_frame->Prj().GetProjectFile();
+        JSON_SETTINGS_INTERNALS* internals = proFile.Internals();
+
+        if( proFile.Contains( "junction.fab_stackup" ) )
+            internals->At( std::string( "junction" ) ).erase( "fab_stackup" );
+
+        internals->SetFromString( "junction.fab_stackup", src );
         m_fabSourceTouched = false;
         modified = true;
     }
@@ -1993,21 +2000,23 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
 {
     const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
 
-    m_fabBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Stackup source" ) );
+    m_fabBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Manufacturer stackup" ) );
     wxWindow* box = m_fabBox->GetStaticBox();
 
     // A manufacturer's published stackup, or a custom one edited in the grid below (then the picker is hidden).
     // The choice is kept in the project file (junction.fab_stackup, as the web editor keeps it).
+    // One line above the table: the choice, and once a stackup is applied its name and Change...; the picker box
+    // below it shows only while a manufacturer stackup is being chosen
     wxBoxSizer* source = new wxBoxSizer( wxHORIZONTAL );
-    source->Add( new wxStaticText( box, wxID_ANY, _( "Stackup:" ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8 );
-    m_fabSrcManufacturer = new wxRadioButton( box, wxID_ANY, _( "Manufacturer stackup" ), wxDefaultPosition,
+    m_fabSource = source;
+    source->Add( new wxStaticText( this, wxID_ANY, _( "Stackup:" ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8 );
+    m_fabSrcManufacturer = new wxRadioButton( this, wxID_ANY, _( "Manufacturer stackup" ), wxDefaultPosition,
                                               wxDefaultSize, wxRB_GROUP );
     m_fabSrcManufacturer->SetToolTip( _( "Pick a stackup a manufacturer publishes by its order options" ) );
-    m_fabSrcCustom = new wxRadioButton( box, wxID_ANY, _( "Custom" ) );
+    m_fabSrcCustom = new wxRadioButton( this, wxID_ANY, _( "Custom" ) );
     m_fabSrcCustom->SetToolTip( _( "Edit the layers below yourself" ) );
     source->Add( m_fabSrcManufacturer, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12 );
-    source->Add( m_fabSrcCustom, 0, wxALIGN_CENTER_VERTICAL );
-    m_fabBox->Add( source, 0, wxALL, 4 );
+    source->Add( m_fabSrcCustom, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20 );
 
     // Compact, so the stack grid below keeps its room: one grid of label + dropdown pairs, three to a row, starting
     // with the fab and the board type; a row of colours and Apply; one line of what the choice resolves to
@@ -2102,9 +2111,9 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
     m_fabBox->Add( m_fabGrid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4 );
 
     // colours, Apply and the specs link on one row (m_fabActions is kept for the link)
-    m_fabColors = new wxBoxSizer( wxHORIZONTAL );
+    m_fabColors = new wxWrapSizer( wxHORIZONTAL );
     m_fabActions = m_fabColors;
-    m_fabBox->Add( m_fabColors, 0, wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    m_fabBox->Add( m_fabColors, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
 
     // one line: the stackup the options resolve to (or the fab's note when it publishes none); the whole text, with
     // the fab's note, in its tooltip
@@ -2114,7 +2123,8 @@ void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
     m_fabBox->Add( m_fabHint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
     m_fabNote = nullptr;
 
-    GetSizer()->Insert( 0, m_fabBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
+    GetSizer()->Insert( 0, source, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
+    GetSizer()->Insert( 1, m_fabBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
 
     m_fabVendor->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { m_fabBuild = nullptr; showFabOptions(); } );
     m_fabType->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { m_fabBuild = nullptr; showFabOptions(); } );
@@ -2179,10 +2189,11 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
         w->Show( picker );
     }
 
+    GetSizer()->Show( m_fabBox, picker, true );
+
     if( !picker )
     {
         m_fabBuild = nullptr;
-        m_fabHint->Hide();
 
         if( !m_fabCustom && m_fabApplied )
         {
@@ -2190,15 +2201,13 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
             wxString label = wxString::Format( wxT( "%s  \u00B7  %s  \u00B7  %s mm" ), wxString::FromUTF8( b.id ),
                                                wxString::FromUTF8( b.vendor ),
                                                wxString::FromUTF8( UIDouble2Str( b.nominal ) ) );
-            wxStaticText* text = new wxStaticText( box, wxID_ANY, label, wxDefaultPosition, wxDefaultSize,
-                                                   wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE );
-            text->SetMinSize( wxSize( 100, -1 ) );
+            wxStaticText* text = new wxStaticText( this, wxID_ANY, label );
             text->SetToolTip( wrapWords( wxString::Format( _( "%s, applied from %s (source read %s: %s)" ),
                                                            wxString::FromUTF8( b.id ), wxString::FromUTF8( b.vendor ),
                                                            wxString::FromUTF8( b.checked ),
                                                            wxString::FromUTF8( b.source ) ), 90 ) );
             keep( text );
-            wxButton* change = new wxButton( box, wxID_ANY, _( "Change..." ) );
+            wxButton* change = new wxButton( this, wxID_ANY, _( "Change..." ) );
             change->SetToolTip( _( "Pick another manufacturer stackup" ) );
             keep( change );
             change->Bind( wxEVT_BUTTON,
@@ -2208,11 +2217,11 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
                               // not now: this handler belongs to the button showFabOptions() destroys
                               CallAfter( [this]() { showFabOptions(); } );
                           } );
-            m_fabColors->Add( text, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
-            m_fabColors->Add( change, 0, wxALIGN_CENTER_VERTICAL );
+            m_fabSource->Add( text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
+            m_fabSource->Add( change, 0, wxALIGN_CENTER_VERTICAL );
         }
 
-        Layout();
+        relayoutFab();
         return;
     }
 
@@ -2293,15 +2302,17 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
                 [&]( const wxString& aLabel, const std::vector<std::string>& aColors, const wxString& aTip,
                      const wxString& aOld ) -> wxBitmapComboBox*
                 {
-                    m_fabColors->Add( keep( new wxStaticText( box, wxID_ANY, aLabel ) ), 0,
-                                      wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+                    // label and colour stay together when the row wraps
+                    wxBoxSizer* pair = new wxBoxSizer( wxHORIZONTAL );
+                    pair->Add( keep( new wxStaticText( box, wxID_ANY, aLabel ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
                     wxBitmapComboBox* combo = fabColorBox( box, aColors, swatch, aTip );
                     keep( combo );
 
                     if( !aOld.IsEmpty() && combo->FindString( aOld ) != wxNOT_FOUND )
                         combo->SetStringSelection( aOld );
 
-                    m_fabColors->Add( combo, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 15 );
+                    pair->Add( combo, 0, wxALIGN_CENTER_VERTICAL );
+                    m_fabColors->Add( pair, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, 12 );
                     return combo;
                 };
 
@@ -2319,7 +2330,9 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
         keep( m_fabApply );
         m_fabApply->Enable( build != nullptr );
         m_fabApply->Bind( wxEVT_BUTTON, &PANEL_SETUP_BOARD_STACKUP::onFabApply, this );
-        m_fabActions->Add( m_fabApply, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
+        wxBoxSizer* actions = new wxBoxSizer( wxHORIZONTAL );
+        actions->Add( m_fabApply, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
+        m_fabActions->Add( actions, 0, wxALIGN_CENTER_VERTICAL | wxBOTTOM, 4 );
 
         auto page = vendor->pages.find( type );
 
@@ -2328,7 +2341,7 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
             m_fabSpecs = new wxHyperlinkCtrl( box, wxID_ANY, _( "Manufacturer specs" ),
                                               wxString::FromUTF8( page->second ) );
             keep( m_fabSpecs );
-            m_fabActions->Add( m_fabSpecs, 0, wxALIGN_CENTER_VERTICAL );
+            actions->Add( m_fabSpecs, 0, wxALIGN_CENTER_VERTICAL );
         }
 
         auto note = vendor->notes.find( type );
@@ -2372,7 +2385,17 @@ void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
     m_fabHint->SetToolTip( wrapWords( tip, 90 ) );
     m_fabHint->Show( !line.IsEmpty() );
 
+    relayoutFab();
+}
+
+
+void PANEL_SETUP_BOARD_STACKUP::relayoutFab()
+{
+    // A wrap sizer learns its width only while being laid out, so the first pass gives its later rows no height:
+    // lay out again with the width known, and once more after the dialog has settled
     Layout();
+    Layout();
+    CallAfter( [this]() { Layout(); Refresh(); } );
 }
 
 

@@ -279,6 +279,7 @@ private:
     void buildFabStackupsBox();
     void showFabOptions();
     void onFabApply( wxCommandEvent& aEvent );
+    void relayoutFab();
     std::string fabVendor() const;
     std::string fabType() const;
 
@@ -287,6 +288,7 @@ private:
     wxStaticText*      m_fabTypeLabel = nullptr;
     wxChoice*          m_fabVendor = nullptr;
     wxChoice*          m_fabType = nullptr;
+    wxBoxSizer*        m_fabSource = nullptr;              // the Stackup: choice, and the applied stackup's line
     wxRadioButton*     m_fabSrcManufacturer = nullptr;
     wxRadioButton*     m_fabSrcCustom = nullptr;
     wxWrapSizer*       m_fabGrid = nullptr;            // label + dropdown pairs, wrapping in a narrow dialog
