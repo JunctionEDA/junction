@@ -487,6 +487,30 @@ bool Unattended()
 }
 
 
+/// In the smoke test, wxLogError and friends write to the test's log instead of opening a message box nobody will
+/// close (on GTK that box's own loop swallowed Board Setup's exit and the test hung).
+class SMOKE_LOG_TARGET : public wxLog
+{
+protected:
+    void DoLogTextAtLevel( wxLogLevel aLevel, const wxString& aMsg ) override
+    {
+        if( aLevel > wxLOG_Info )
+            return;
+
+        wxString path;
+
+        if( !wxGetEnv( wxS( "JX_SMOKE_TEST" ), &path ) || path.IsEmpty() )
+            return;
+
+        wxFFile f( path, wxS( "a" ) );
+
+        if( f.IsOpened() )
+            f.Write( wxString::Format( wxS( "log %s: %s\n" ), aLevel <= wxLOG_Error ? wxS( "error" ) : wxS( "note" ),
+                                       aMsg ) );
+    }
+};
+
+
 /// Counts the events the app handles, by event class and target class: after a hang the smoke watch turns it on for
 /// one tick, and the busiest entries show what keeps the event loop from returning (a CallAfter's class names the
 /// lambda that queued it).
@@ -615,6 +639,7 @@ void Install( const wxString& aProgram )
     {
         static SMOKE_WATCH watch;
         watch.Start( 20000 );
+        delete wxLog::SetActiveTarget( new SMOKE_LOG_TARGET() );
     }
 
 #ifdef _WIN32
