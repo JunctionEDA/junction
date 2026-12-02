@@ -176,6 +176,17 @@ function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
     }
     out.selected = rows; out.selected_count = ids.length - gone; if (box) out.selection_box = box.map(r3);
   }
+  // ours: symbol pins they selected on their own (a click on a pin selects just the pin, as in KiCad)
+  if (Array.isArray(st.pins) && st.pins.length) {
+    const pins: any[] = [];
+    for (const q of st.pins) {
+      if (!Array.isArray(q) || q.length < 2) continue; const it = doc.items.get(String(q[0])); if (!it) continue;
+      const row: any = { ref: it.ref || "?", pin: String(q[1]) };
+      try { const S = W.CollabTools && W.CollabTools.sch; const sp = doc.type === "sch" && S && S._ && S._.symbolPins ? S._.symbolPins(doc, it).find((x: any) => x.number === row.pin) : null; if (sp && sp.name && sp.name !== "~") row.name = sp.name; } catch { /* the name is optional */ }
+      pins.push(row); if (pins.length >= 30) break;
+    }
+    if (pins.length) out.selected_pins = pins;
+  }
   if (st.ai && st.ai.what) out.pointing_at = st.ai.what;
   // what they are doing and whether they are looking (presence-activity.ts): an assistant should not edit the very
   // property somebody is typing in, nor talk to somebody whose tab is in the background as if they were watching

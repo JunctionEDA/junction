@@ -173,6 +173,7 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   // (the path in the whole project: the editor's own list has it relative to the PCB's folder, pcbscope.ts)
   const doc = ((state.project && state.project.allDocs) || state.docs || []).find((d) => d.docId === state.docId);
   if (doc && doc.path) st.sheetFile = doc.path;
+  const sp = (E.selPins || []) as { id: string; number: string }[]; if (sp.length) st.pins = sp.slice(0, 64).map((q) => [q.id, q.number]);   // ours: pins selected on their own, for get_selection
   const pr = presenceRulers(); if (pr) st.rulers = pr;   // ours: the pinned rulers (nm), for get_selection
   const ot = openTabs(); if (ot.length > 1) st.tabs = ot.map((t) => (t.kind === "pcb" ? "board:" : "sheet:") + t.title);   // ours: their open sheet and board tabs (open-tabs.ts)
   E.ws.send(JSON.stringify({ type: "presence", docId: state.docId, state: fitPresence(st) }));

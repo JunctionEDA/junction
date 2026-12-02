@@ -4,7 +4,7 @@ summary: Place symbols, wire them, add power and labels, and keep the drawing re
 section: basics
 order: 2
 track: basics
-keywords: [schematic, place symbol, wire, label, power, ground, junction, no connect, hierarchical sheet, eeschema]
+keywords: [schematic, select pin, pin properties, place symbol, wire, label, power, ground, junction, no connect, hierarchical sheet, eeschema]
 ---
 Open the schematic from the project's PCB tab. The sheet with its title block is your page.
 
@@ -52,6 +52,14 @@ Put a **No Connect** flag ([[Q]]) on a pin you leave unconnected on purpose; the
 - [[E]] edits the item under the cursor: a symbol's reference, value, footprint and other fields.
 - [[M]] moves, [[G]] drags with wires attached, [[Del]] deletes, [[Ctrl+D]] duplicates.
 - [[Ctrl+Z]] undoes, [[Ctrl+Shift+Z]] redoes.
+
+## Selecting a single pin
+
+As in KiCad, a click on a symbol's pin (its line, number or name) selects just that pin, not the whole symbol. The Properties panel then shows the pin, and [[Shift]]-click adds more pins. A click on the very end of an unconnected pin starts a wire instead.
+
+- A double-click on a pin, or [[E]] with one pin selected, opens the symbol's properties, where the pin table is.
+- Dragging a selected pin moves its symbol.
+- To make a pin click select the whole symbol, turn on **Preferences > Schematic Editor > Editing Options > Clicking on a pin selects the symbol**, or untick **Pins** in the Selection Filter.
 
 ## Bigger designs: sheets
 

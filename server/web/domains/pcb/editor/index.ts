@@ -206,6 +206,12 @@ stage.addEventListener("dblclick", (ev) => {
   // SCH_SELECTION_TOOL picks the SCH_SHEET_PIN_T under the cursor ahead of its sheet: its properties dialog (sch_edit_tool.cpp:3246)
   const spin = (KDialogs as unknown as { schSheetPinAt?: (c: ToolCtx, p: [number, number]) => boolean }).schSheetPinAt;
   if (isSch() && spin && spin(ctx, [x, y])) return;
+  // SCH_EDIT_TOOL::Properties: the click picked a symbol's pin (SCH_PIN_T ahead of its symbol); a lone selected pin is
+  // promoted to its parent symbol, so the double-click opens Symbol Properties and leaves the pin selected
+  if (isSch()) {
+    const pin = pinForClick([x, y]); const ps = pin && E.kdoc.items.get(pin.id);
+    if (ps && ps.kind === "symbol") { KDialogs!.openItem(ctx, ps); return; }
+  }
   const f = KiCadCanvas.fieldAt(E.kdoc, x, y, E.hiddenLayers);
   if (f) { KDialogs!.openField(ctx, f.item, f.name); return; }
   const best = nearestFootprint(x, y, 5 / Math.max(1, E.zoom * 0.6));

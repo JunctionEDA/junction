@@ -49,8 +49,27 @@ const sym = (ref, uuid, x, y) => `(symbol (lib_id "Device:R") (at ${x} ${y} 0) (
     (pin "1" (uuid "${uuid}-p1")) (pin "2" (uuid "${uuid}-p2"))
     (instances (project "gest" (path "/${ROOT_UUID}" (reference "${ref}") (unit 1)))))`;
 const R1 = '0c0ffee0-0000-4000-8000-0000000000b1', R2 = '0c0ffee0-0000-4000-8000-0000000000b2';
+// an FPGA-like part: a box with long pins whose names sit inside and numbers above the line (pins B1, B2, C3 on the left;
+// U1 at (170.18, 80.01): pin B1 runs from its dangling end (160.02, 77.47) to the body at (162.56, 77.47))
+const libU = `(symbol "Test:FPGA" (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)
+      (property "Reference" "U" (at 0 7.62 0) ${FX})
+      (property "Value" "FPGA" (at 0 -10.16 0) ${FX})
+      (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+      (symbol "FPGA_0_1" (rectangle (start -7.62 5.08) (end 7.62 -7.62) (stroke (width 0.254) (type default)) (fill (type background))))
+      (symbol "FPGA_1_1" (pin bidirectional line (at -10.16 2.54 0) (length 2.54) (name "PL2A" ${FX}) (number "B1" ${FX}))
+        (pin bidirectional line (at -10.16 0 0) (length 2.54) (name "PL2B" ${FX}) (number "B2" ${FX}))
+        (pin bidirectional line (at -10.16 -2.54 0) (length 2.54) (name "PL2C" ${FX}) (number "C3" ${FX})))
+      (symbol "FPGA_2_1" (rectangle (start -7.62 5.08) (end 7.62 -7.62) (stroke (width 0.254) (type default)) (fill (type background)))
+        (pin bidirectional line (at -10.16 2.54 0) (length 2.54) (name "PR2A" ${FX}) (number "A1" ${FX}))))`;
+const U1S = '0c0ffee0-0000-4000-8000-0000000000b3';
 const SCH_TEXT = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "${ROOT_UUID}") (paper "A4")
-  (lib_symbols ${libR})
+  (lib_symbols ${libR} ${libU})
+  (symbol (lib_id "Test:FPGA") (at 170.18 80.01 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "${U1S}")
+    (property "Reference" "U1" (at 170.18 72.39 0) ${FX})
+    (property "Value" "FPGA" (at 170.18 90.17 0) ${FX})
+    (property "Footprint" "" (at 170.18 80.01 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (pin "B1" (uuid "${U1S}-p1")) (pin "B2" (uuid "${U1S}-p2")) (pin "C3" (uuid "${U1S}-p3"))
+    (instances (project "gest" (path "/${ROOT_UUID}" (reference "U1") (unit 1)))))
   ${sym('R1', R1, 100.33, 80.01)}
   ${sym('R2', R2, 130.81, 80.01)}
   (sheet_instances (path "/" (page "1")))
@@ -171,6 +190,7 @@ const unanswered = new Set();
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 function makeServer() {
+  const presence = [];   // the last presence states the page sent
   const ops = [];   // every edit a page sent ({ docId, changes }), in order
   const saves = [];   // every whole-file upload a page made ({ docId, seq, saved, text }): a library Save
   const texts = new Map(DOCS.map((d) => [d.docId, d.text]));   // each document's newest snapshot
@@ -220,11 +240,12 @@ function makeServer() {
         const d = DOCS.find((x) => x.docId === msg.docId);
         sock.send(JSON.stringify({ type: 'doc_info', docId: msg.docId, path: d ? d.path : '', docType: d ? d.docType : '', role: 'editor', headSeq: seq, peers: [] }));
         if (d) sock.send(JSON.stringify({ type: 'snapshot', docId: msg.docId, seq: 0, file: texts.get(d.docId), thenOps: [] }));
+      } else if (msg.type === 'presence') { presence.push(msg.state || {}); if (presence.length > 50) presence.shift();
       } else if (msg.type === 'op') { ops.push({ docId: msg.docId, changes: msg.changes || [] }); sock.send(JSON.stringify({ type: 'ack', docId: msg.docId, clientOpId: msg.clientOpId, seq: ++seq })); }
       else if (msg.type === 'ping') sock.send(JSON.stringify({ type: 'pong', t: msg.t }));
     });
   };
-  return { http, ws, ops, saves };
+  return { http, ws, ops, saves, presence };
 }
 
 // ------------------------------------------------------------------------------------------------ the browser
@@ -315,6 +336,50 @@ test('schematic: click on a dangling pin end starts a wire, the symbol is not se
     check('…with a wire under way from the pin end, quitting on draw', !!wire && wire.kind === 'wire' && Math.abs(wire.start[0] - 100.33) < 1e-6 && Math.abs(wire.start[1] - 76.2) < 1e-6 && wire.quit === true, JSON.stringify(wire));
     check('…and R1 is not selected', !sel.includes(R1), JSON.stringify(sel));
     await page.keyboard.press('Escape'); await page.waitForTimeout(100); await page.keyboard.press('Escape');
+  } finally { await context.close(); }
+});
+
+test('schematic: a click on a pin selects that pin alone (SCH_SELECTION_TOOL, pins in the Selection Filter)', async () => {
+  const { page, context, srv } = await openEditor(`?doc=${SCH}`);
+  try {
+    // CollectHits gathers SCH_PIN_T hits (SCH_PIN::HitTest: the pin's box with its number and name); with
+    // selection.select_pin_selects_symbol off (KiCad's default) the pin stays and GuessSelectionCandidates lets an exact
+    // pin win outright, so the click selects the pin and not U1.
+    const pinsOf = () => page.evaluate(() => (window.CollabEditor.selPins || []).map((p) => p.id + '#' + p.number));
+    const spots = [['the middle of pin B1\'s line', [161.29, 77.47]], ['pin B2\'s number', [161.29, 79.4]], ['pin C3\'s line near the body', [162.3, 82.55]]];
+    const want = { 0: 'B1', 1: 'B2', 2: 'C3' };
+    for (let i = 0; i < spots.length; i++) {
+      await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+      await click(page, await clientOf(page, spots[i][1]));
+      const pins = await pinsOf(), sel = await selection(page), t = await tool(page);
+      await shot(page, `sch-pin-select-${want[i]}`);
+      check(`a click on ${spots[i][0]} selects pin ${want[i]} alone`, pins.length === 1 && pins[0] === `${U1S}#${want[i]}` && !sel.includes(U1S) && t === 'select', JSON.stringify({ pins, sel, t }));
+    }
+    // a click on a pin of the selected symbol: the click (no drag) leaves that pin alone selected
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+    await click(page, await clientOf(page, [170.18, 80.01]));
+    check('…a click on U1\'s body selects U1', (await selection(page)).includes(U1S));
+    await click(page, await clientOf(page, [161.29, 77.47]));
+    const p2 = await pinsOf(), s2 = await selection(page);
+    check('a click on pin B1 of the selected U1 selects the pin alone', p2.length === 1 && p2[0] === `${U1S}#B1` && !s2.includes(U1S), JSON.stringify({ p2, s2 }));
+    // the Properties pane shows the pin (its number in the Pin Number row)
+    const pnum = await page.evaluate(() => /Pin Number/.test(document.body.innerText) && [...document.querySelectorAll('input')].some((i) => i.value === 'B1') ? 'B1' : document.body.innerText.slice(0, 200));
+    check('…and the Properties pane shows pin B1', /B1/.test(pnum), pnum.slice(0, 200));
+    // the presence the page sends names the pin (the AI's get_selection reports it as selected_pins)
+    await page.mouse.move(400, 400); await page.waitForTimeout(400);
+    const last = srv.presence[srv.presence.length - 1] || {};
+    check('…and the presence it sends names the selected pin', JSON.stringify(last.pins) === JSON.stringify([[U1S, 'B1']]), JSON.stringify(last.pins));
+    // SCH_EDIT_TOOL::Properties: a double-click on a pin selects it and opens its symbol's properties (a lone pin is
+    // promoted to its parent symbol)
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+    const at = await clientOf(page, [161.29, 79.4]);
+    await page.mouse.dblclick(at[0], at[1]); await page.waitForTimeout(800);
+    const p3 = await pinsOf();
+    await shot(page, 'sch-pin-dblclick');
+    check('a double-click on pin B2 opens Symbol Properties', await page.locator('.kd-dialog:visible', { hasText: 'Symbol Properties' }).count() === 1);
+    check('…with pin B2 left selected', p3.length === 1 && p3[0] === `${U1S}#B2`, JSON.stringify(p3));
+    await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+    await page.keyboard.press('Escape');
   } finally { await context.close(); }
 });
 

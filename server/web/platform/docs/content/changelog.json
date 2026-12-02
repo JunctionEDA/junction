@@ -3,6 +3,7 @@
     "id": "2026-12-02",
     "date": "2026-12-02",
     "items": [
+      { "title": "Double-click a pin to open its symbol", "summary": "In the schematic, a double-click on a symbol's pin now opens Symbol Properties, as KiCad does, and leaves the pin selected. A single click still selects just the pin. The AI's view of your selection now names the pins you selected.", "doc": "basics/schematic" },
       { "title": "Choose Symbol shows where each part comes from", "summary": "Every row in the symbol and footprint choosers now has a small colored tag: LCSC, Mouser, DigiKey or Farnell for vendor parts, and KiCad, Project or Database for library parts. The desktop app's vendor list shows the vendor's color as a dot.", "doc": "design/vendor-parts" },
       { "title": "Pan and pinch-zoom on a phone", "summary": "In a mobile browser, dragging one finger now pans the canvas and pinching zooms it, instead of drawing a selection box. A tap selects, two taps open properties and a held finger opens the context menu. Dragging no longer selects page text.", "doc": "getting-started/editor-window" }
     ]

@@ -170020,6 +170020,8 @@ function sendPresence(mmPos, ghostSegs) {
   }
   const doc2 = (state.project && state.project.allDocs || state.docs || []).find((d) => d.docId === state.docId);
   if (doc2 && doc2.path) st.sheetFile = doc2.path;
+  const sp = E.selPins || [];
+  if (sp.length) st.pins = sp.slice(0, 64).map((q6) => [q6.id, q6.number]);
   const pr = presenceRulers();
   if (pr) st.rulers = pr;
   const ot = openTabs();

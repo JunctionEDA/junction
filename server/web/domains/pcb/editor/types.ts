@@ -7,6 +7,8 @@ export interface PresenceState {
   rulers?: number[][];
   /** ours: the open sheet and board tabs (open-tabs.ts), "sheet:<name>" / "board:<name>" */
   tabs?: string[];
+  /** ours: the symbol pins selected on their own (SCH_PIN_T), [symbol id, pin number], for get_selection */
+  pins?: string[][];
   cursor?: number[];
   /** ours: the viewer's board view turn (View > Rotate View), degrees counter-clockwise; absent when not turned */
   turn?: number;
