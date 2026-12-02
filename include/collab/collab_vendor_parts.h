@@ -1,0 +1,114 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include <map>
+#include <memory>
+#include <vector>
+
+#include <kicommon.h>
+#include <lib_id.h>
+#include <lib_tree_item.h>
+#include <libraries/library_table.h>
+#include <nlohmann/json.hpp>
+#include <wx/filename.h>
+#include <wx/string.h>
+
+class PROJECT;
+
+
+/**
+ * Vendor parts (LCSC, Mouser, DigiKey, Farnell) kept in a project, shared by the desktop Choose
+ * Symbol and Choose Footprint dialogs: the collaboration server searches the vendors and
+ * converts a part's drawings to KiCad (GET /api/parts/search, /api/parts/part).  A part someone
+ * picks is kept in the project's vendor library ("LCSC", in the collaboration library folder
+ * beside the project), so the schematic and the board find it like any other part.
+ */
+namespace COLLAB_VENDOR_PARTS
+{
+
+/// A string member of a JSON object, or empty.
+KICOMMON_API wxString Text( const nlohmann::json& aObject, const char* aKey );
+
+/// The nickname of the project's vendor part library: the server's "LCSC", or "Junction_LCSC"
+/// when the project already uses "LCSC" for a library of its own.
+KICOMMON_API wxString LibraryNickname( PROJECT& aProject );
+
+/// How the project's tables name the vendor library: relative to the project, so it moves.
+KICOMMON_API wxString TableUri( const wxString& aNickname, const wxString& aExtension );
+
+/// Where the vendor library aNickname + aExtension is on disk.
+KICOMMON_API wxFileName LibraryPath( PROJECT& aProject, const wxString& aNickname, const wxString& aExtension );
+
+/// Make sure the project table has our row for aNickname; true when it does (or now does).
+KICOMMON_API bool EnsureProjectRow( LIBRARY_TABLE_TYPE aType, const wxString& aNickname, const wxString& aUri,
+                                    wxString& aError );
+
+/**
+ * Keep the part's footprint in the project, in <nick>.pretty, when the vendor drew one.  A KiCad
+ * standard footprint (passives) is in KiCad's libraries already and is only named.
+ *
+ * @param aPart a GET /api/parts/part answer asked for with lib=aNickname.
+ * @param aFootprint receives the footprint's LIB_ID, invalid when the part has none.
+ * @return false, with aError saying why, when the footprint could not be kept.
+ */
+KICOMMON_API bool InstallFootprint( PROJECT& aProject, const nlohmann::json& aPart, const wxString& aNickname,
+                                    LIB_ID& aFootprint, wxString& aError );
+
+/// The vendor's display name: "LCSC", "Mouser", "DigiKey", "Farnell" (or the result's own).
+KICOMMON_API wxString VendorName( const nlohmann::json& aResult );
+
+/// One line for a search result: "LCSC C8734".
+KICOMMON_API wxString ResultTitle( const nlohmann::json& aResult );
+
+/**
+ * Search results as rows of a chooser's "Vendors" group (LIB_TREE_MODEL_ADAPTER::AddSourceGroup):
+ * named for the part number, described "Manufacturer - description", tagged with the vendor.
+ * A row's LIB_ID nickname is the source prefix plus vendor and vendor id; RowOf maps it back
+ * to the result.
+ */
+struct KICOMMON_API TREE_ROWS
+{
+    std::vector<std::unique_ptr<LIB_TREE_ITEM>> items;
+    std::vector<LIB_TREE_ITEM*>                 rows;
+    std::vector<wxString>                       origins;
+    std::map<wxString, int>                     rowOf;     ///< row nickname -> index in the results
+
+    int RowOf( const LIB_ID& aLibId ) const;
+};
+
+/**
+ * @param aResults the search answer's "results".
+ * @param aQuery the search text: the vendors matched every result to it, so it stays a search
+ *               term of each row (the row may not show the field that matched).
+ */
+KICOMMON_API void BuildTreeRows( const nlohmann::json& aResults, const wxString& aQuery, TREE_ROWS& aOut );
+
+/// The description of the Vendors group for a search answer: how many parts, or nothing found,
+/// followed by the vendors that failed.
+KICOMMON_API wxString ResultsSummary( const nlohmann::json& aAnswer, const wxString& aQuery );
+
+/// The search answer's "results" (an empty array when it has none).
+KICOMMON_API nlohmann::json Results( const nlohmann::json& aAnswer );
+
+/// "vendor:vendor_id" of a result, or empty.
+KICOMMON_API std::string Key( const nlohmann::json& aResult );
+
+} // namespace COLLAB_VENDOR_PARTS

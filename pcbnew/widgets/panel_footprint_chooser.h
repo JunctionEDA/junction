@@ -24,6 +24,13 @@
 #include <widgets/lib_tree.h>
 #include <fp_tree_model_adapter.h>
 #include <widgets/footprint_preview_widget.h>
+#include <collab/collab_vendor_parts.h>
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <set>
+#include <nlohmann/json.hpp>
 
 class wxTimer;
 class wxSplitterWindow;
@@ -78,6 +85,15 @@ public:
 
     void Regenerate() { m_tree->Regenerate( true ); }
 
+    /**
+     * Before the chooser closes with OK: when a vendor part (LCSC, Mouser, DigiKey, Farnell) is
+     * the selection, keep its footprint in the project's vendor library so GetSelectedLibId()
+     * names it.
+     *
+     * @return false, having said why, when it could not be kept (the chooser stays open).
+     */
+    bool AcceptVendorPart();
+
     FOOTPRINT_PREVIEW_WIDGET* GetViewerPanel() const { return m_preview_ctrl; }
 
     wxSplitterWindow* GetVerticalSpliter() const { return m_vsplitter; }
@@ -107,6 +123,18 @@ protected:
      */
     void onFootprintChosen( wxCommandEvent& aEvent );
 
+    // Vendor parts: the collaboration server's search of LCSC, Mouser, DigiKey and Farnell,
+    // listed as the "Vendors" group of the tree while a search is typed (the web chooser's
+    // vendor source)
+    void onSearchText( wxCommandEvent& aEvent );
+    void onVendorTimer( wxTimerEvent& aEvent );
+    void setVendorGroup( const wxString& aDesc );
+    void showVendorResults( const nlohmann::json& aAnswer );
+    void selectVendorRow( int aRow );
+    void showVendorPart( const nlohmann::json& aPart );
+    void clearVendorSelection();
+    std::string vendorKey( int aRow ) const;
+
 public:
     wxPanel*                  m_RightPanel;
     wxBoxSizer*               m_RightPanelSizer;
@@ -134,6 +162,21 @@ protected:
     LIB_ID m_preselect;
 
     std::vector<std::unique_ptr<FOOTPRINT>> m_historyFootprints;
+
+    LIB_TREE_NODE_LIBRARY*                  m_vendorGroup = nullptr;
+    COLLAB_VENDOR_PARTS::TREE_ROWS          m_vendorRows;
+    wxTimer*                                m_vendorTimer = nullptr;
+    std::shared_ptr<std::atomic<bool>>      m_vendorAlive;
+    unsigned                                m_vendorGeneration = 0;
+    wxString                                m_vendorQuery;      ///< what the group shows results for
+    wxString                                m_vendorNickname;   ///< the project's vendor library
+    nlohmann::json                          m_vendorResults;    ///< the search answer's "results"
+    std::map<std::string, nlohmann::json>   m_vendorParts;      ///< fetched parts, by vendor:id
+    std::set<std::string>                   m_vendorFetching;   ///< parts on their way
+    int                                     m_vendorRow = -1;   ///< the selected result, or -1
+    bool                                    m_vendorAcceptWhenFetched = false;
+    LIB_ID                                  m_vendorLibId;      ///< the kept footprint
+    std::shared_ptr<FOOTPRINT>              m_vendorFootprint;  ///< the selected part's footprint
 };
 
 #endif /* PANEL_FOOTPRINT_CHOOSER_H */

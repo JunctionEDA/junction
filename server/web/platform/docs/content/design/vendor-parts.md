@@ -20,9 +20,9 @@ Junction can put real, buyable parts straight into your design.
 - a 3D model when the vendor has one;
 - fields for the manufacturer, MPN and distributor part numbers.
 
-Vendor parts also show up while you search in KiCad's own **Place Symbols** chooser, in the browser and the desktop app.
+Vendor parts also show up while you search in KiCad's own **Place Symbols** and **Place Footprints** choosers, in the browser and the desktop app. They are listed in a **Vendors (LCSC, Mouser, DigiKey, Farnell)** group above your libraries, which says "Searching…" while the vendors answer and how many parts they found. Pick a vendor part like any other row: its symbol and footprint are shown, and the part is kept in the project's vendor library when you place it.
 
-Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app's vendor list shows the same colors as a dot in front of each part.
+Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app shows the same tags.
 
 ## Thermal vias in an exposed pad
 

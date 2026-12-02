@@ -92,6 +92,15 @@ bool LIB_TREE_NODE::Compare( LIB_TREE_NODE const& aNode1, LIB_TREE_NODE const& a
     if( aNode1.m_Type != aNode2.m_Type )
         return aNode1.m_Type < aNode2.m_Type;
 
+    // A source group (vendor parts) goes below the "-- " groups and above every library
+    if( aNode1.m_IsSourceGroup != aNode2.m_IsSourceGroup )
+    {
+        if( aNode1.m_IsSourceGroup )
+            return !aNode2.m_Name.StartsWith( wxT( "-- " ) );
+
+        return aNode1.m_Name.StartsWith( wxT( "-- " ) );
+    }
+
     // Recently used sorts at top
     if( aNode1.m_IsRecentlyUsedGroup )
     {
@@ -152,7 +161,8 @@ LIB_TREE_NODE::LIB_TREE_NODE() :
         m_IsRoot( false ),
         m_IsPower( false ),
         m_IsRecentlyUsedGroup( false ),
-        m_IsAlreadyPlacedGroup( false )
+        m_IsAlreadyPlacedGroup( false ),
+        m_IsSourceGroup( false )
 {}
 
 
@@ -298,6 +308,14 @@ LIB_TREE_NODE_ITEM& LIB_TREE_NODE_LIBRARY::AddItem( LIB_TREE_ITEM* aItem )
 void LIB_TREE_NODE_LIBRARY::UpdateScore( const std::vector<std::unique_ptr<EDA_COMBINED_MATCHER>>& aMatchers,
                                          std::function<bool( LIB_TREE_NODE& aNode )>* aFilter )
 {
+    if( m_IsSourceGroup && m_Children.empty() )
+    {
+        // Shown only to say what it is doing ("Searching...", "Nothing found", "Sign in")
+        m_Score = m_Desc.IsEmpty() ? 0 : 1;
+        m_ExactMatch = false;
+        return;
+    }
+
     if( m_Children.empty() )
     {
         m_Score = 1;
@@ -330,6 +348,10 @@ void LIB_TREE_NODE_LIBRARY::UpdateScore( const std::vector<std::unique_ptr<EDA_C
             m_Score = std::max( m_Score, child->m_Score );
             m_ExactMatch |= child->m_ExactMatch;
         }
+
+        // A source group with nothing left to show still says what it is doing
+        if( m_IsSourceGroup && m_Score == 0 && !m_Desc.IsEmpty() )
+            m_Score = 1;
     }
 }
 

@@ -117,6 +117,19 @@ public:
 
         aRect.Deflate( 1 );
 
+        wxString text = m_text;
+
+        // A tag in front of the name says where the part comes from (see GetValue)
+        if( text.StartsWith( wxS( "\x1F" ) ) )
+        {
+            wxString origin = text.Mid( 1 ).BeforeFirst( '\x1F' );
+            text = text.Mid( 1 ).AfterFirst( '\x1F' );
+
+            int used = drawOriginTag( dc, aRect, origin, ( aState & wxDATAVIEW_CELL_SELECTED ) != 0 );
+            aRect.x += used;
+            aRect.width -= used;
+        }
+
 #ifdef __WXOSX__
         // We should be able to pass wxDATAVIEW_CELL_SELECTED into RenderText() and have it do
         // the right thing -- but it picks wxSYS_COLOUR_HIGHLIGHTTEXT on MacOS (instead
@@ -124,14 +137,103 @@ public:
         if( aState & wxDATAVIEW_CELL_SELECTED )
             dc->SetTextForeground( wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT ) );
 
-        RenderText( m_text, 0, aRect, dc, 0 );
+        RenderText( text, 0, aRect, dc, 0 );
 #else
-        RenderText( m_text, 0, aRect, dc, aState );
+        RenderText( text, 0, aRect, dc, aState );
 #endif
         return true;
     }
 
 private:
+    /**
+     * Draw the origin tag of the web chooser (chooser.ts ORIGINS): a vendor's colored tag with
+     * white text, or an outlined grey one for KiCad's, the project's and database libraries.
+     * All tags are as wide as the widest label so the names line up.
+     *
+     * @return the width it takes, gap included.
+     */
+    int drawOriginTag( wxDC* aDC, const wxRect& aRect, const wxString& aOrigin, bool aSelected )
+    {
+        struct TAG
+        {
+            const wxChar* key;
+            const wxChar* label;
+            wxColour      colour;
+        };
+
+        static const TAG tags[] = {
+            { wxS( "lcsc" ),     wxS( "LCSC" ),     wxColour( 0x0b, 0x72, 0xc9 ) },
+            { wxS( "mouser" ),   wxS( "Mouser" ),   wxColour( 0x1d, 0x3f, 0x8f ) },
+            { wxS( "digikey" ),  wxS( "DigiKey" ),  wxColour( 0xc8, 0x10, 0x2e ) },
+            { wxS( "farnell" ),  wxS( "Farnell" ),  wxColour( 0xe0, 0x65, 0x0f ) },
+            { wxS( "official" ), wxS( "KiCad" ),    wxNullColour },
+            { wxS( "project" ),  wxS( "Project" ),  wxNullColour },
+            { wxS( "dblib" ),    wxS( "Database" ), wxNullColour },
+        };
+
+        wxString label = aOrigin;
+        wxColour fill;
+
+        for( const TAG& tag : tags )
+        {
+            if( aOrigin == tag.key )
+            {
+                label = tag.label;
+                fill = tag.colour;
+                break;
+            }
+        }
+
+        if( label == aOrigin && !label.IsEmpty() )
+            label = label.Left( 1 ).Upper() + label.Mid( 1 );
+
+        wxFont font = GetOwner() && GetOwner()->GetOwner() ? GetOwner()->GetOwner()->GetFont()
+                                                           : aDC->GetFont();
+        font.SetFractionalPointSize( font.GetFractionalPointSize() * 0.78 );
+        font.MakeBold();
+
+        wxFont oldFont = aDC->GetFont();
+        aDC->SetFont( font );
+
+        int    width = 0;
+        wxSize extent;
+
+        for( const TAG& tag : tags )
+            width = std::max( width, aDC->GetTextExtent( tag.label ).x );
+
+        extent = aDC->GetTextExtent( label );
+        width = std::max( width, extent.x ) + aDC->GetTextExtent( wxS( "MM" ) ).x / 2;
+
+        int    height = std::min( aRect.height, extent.y + 2 );
+        wxRect box( aRect.x, aRect.y + ( aRect.height - height ) / 2, width, height );
+
+        wxColour text;
+
+        if( fill.IsOk() )
+        {
+            aDC->SetBrush( wxBrush( fill ) );
+            aDC->SetPen( aSelected ? wxPen( *wxWHITE ) : wxPen( fill ) );
+            text = *wxWHITE;
+        }
+        else
+        {
+            text = aSelected ? wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT )
+                             : wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+            aDC->SetBrush( *wxTRANSPARENT_BRUSH );
+            aDC->SetPen( wxPen( text ) );
+        }
+
+        aDC->DrawRoundedRectangle( box, std::max( 2, height / 5 ) );
+
+        wxColour oldText = aDC->GetTextForeground();
+        aDC->SetTextForeground( text );
+        aDC->DrawText( label, box.x + ( box.width - extent.x ) / 2, box.y + ( box.height - extent.y ) / 2 );
+        aDC->SetTextForeground( oldText );
+        aDC->SetFont( oldFont );
+
+        return width + aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+    }
+
     bool     m_canvasItem;
     wxString m_text;
 };
@@ -319,6 +421,59 @@ LIB_TREE_NODE_LIBRARY& LIB_TREE_MODEL_ADAPTER::DoAddLibrary( const wxString& aNo
 void LIB_TREE_MODEL_ADAPTER::RemoveGroup( bool aRecentGroup, bool aPlacedGroup )
 {
     m_tree.RemoveGroup( aRecentGroup, aPlacedGroup );
+}
+
+
+LIB_TREE_NODE_LIBRARY& LIB_TREE_MODEL_ADAPTER::AddSourceGroup( const wxString& aName, const wxString& aDesc )
+{
+    LIB_TREE_NODE_LIBRARY& group = m_tree.AddLib( aName, aDesc );
+    group.m_IsSourceGroup = true;
+    return group;
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup, const wxString& aDesc,
+                                                  const std::vector<LIB_TREE_ITEM*>& aItems,
+                                                  const std::vector<wxString>& aOrigins )
+{
+    // The rows of the old items are freed: nothing may stay selected on them
+    if( m_widget )
+        m_widget->UnselectAll();
+
+    ResetTreeView reset( *this );
+
+    aGroup.m_Desc = aDesc;
+    aGroup.m_Children.clear();
+
+    for( size_t i = 0; i < aItems.size(); ++i )
+    {
+        if( !aItems[i] )
+            continue;
+
+        LIB_TREE_NODE_ITEM& node = aGroup.AddItem( aItems[i] );
+
+        if( i < aOrigins.size() )
+            node.m_Origin = aOrigins[i];
+    }
+
+    // The order the source gave (best match first)
+    aGroup.AssignIntrinsicRanks( m_shownColumns, true );
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::OriginOf( const LIB_TREE_NODE* aNode ) const
+{
+    if( !aNode || aNode->m_Type != LIB_TREE_NODE::TYPE::ITEM )
+        return wxEmptyString;
+
+    if( !aNode->m_Origin.IsEmpty() )
+        return aNode->m_Origin;
+
+    if( m_libOrigins.empty() )
+        return wxEmptyString;
+
+    auto it = m_libOrigins.find( wxString( aNode->m_LibId.GetLibNickname().wx_str() ) );
+    return it != m_libOrigins.end() ? it->second : wxString();
 }
 
 
@@ -613,6 +768,24 @@ int LIB_TREE_MODEL_ADAPTER::GetItemCount() const
 
 wxDataViewItem LIB_TREE_MODEL_ADAPTER::FindItem( const LIB_ID& aLibId )
 {
+    // Source group items (vendor parts) sit in a group named for the source, not their nickname
+    if( IsSourceLibId( aLibId ) )
+    {
+        for( std::unique_ptr<LIB_TREE_NODE>& lib: m_tree.m_Children )
+        {
+            if( !lib->m_IsSourceGroup )
+                continue;
+
+            for( std::unique_ptr<LIB_TREE_NODE>& item: lib->m_Children )
+            {
+                if( item->m_LibId == aLibId )
+                    return ToItem( item.get() );
+            }
+        }
+
+        return wxDataViewItem();
+    }
+
     for( std::unique_ptr<LIB_TREE_NODE>& lib: m_tree.m_Children )
     {
         if( lib->m_Name != aLibId.GetLibNickname().wx_str() )
@@ -803,6 +976,10 @@ void LIB_TREE_MODEL_ADAPTER::GetValue( wxVariant& aVariant, const wxDataViewItem
             valueStr = GetPinningSymbol() + UnescapeString( node->m_Name );
         else
             valueStr = UnescapeString( node->m_Name );
+
+        // LIB_TREE_RENDERER draws the origin tag in front of the name
+        if( wxString origin = OriginOf( node ); !origin.IsEmpty() )
+            valueStr = wxS( "\x1F" ) + origin + wxS( "\x1F" ) + valueStr;
 
         break;
 

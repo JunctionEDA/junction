@@ -28,6 +28,8 @@
 #include <footprint_library_adapter.h>
 #include <footprint.h>
 #include <generate_footprint_info.h>
+#include <libraries/library_manager.h>
+#include <libraries/library_table.h>
 
 #include "fp_tree_model_adapter.h"
 
@@ -68,6 +70,15 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
             treeItems.push_back( fp );
 
         DoAddLibrary( libName, *m_libs->GetLibraryDescription( libName ), treeItems, pinned, true );
+
+        // The tag each row of the chooser shows in front of its name (the web chooser's badge)
+        std::optional<const LIBRARY_TABLE_ROW*> row =
+                Pgm().GetLibraryManager().GetRow( LIBRARY_TABLE_TYPE::FOOTPRINT, libName );
+
+        if( row && *row && ( *row )->Scope() == LIBRARY_TABLE_SCOPE::PROJECT )
+            SetLibraryOrigin( libName, wxS( "project" ) );
+        else
+            SetLibraryOrigin( libName, wxS( "official" ) );
     }
 
     m_tree.AssignIntrinsicRanks( m_shownColumns );
@@ -76,5 +87,9 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
 
 wxString FP_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUnit )
 {
+    // A vendor part's details come from the chooser once its listing is known
+    if( IsSourceLibId( aLibId ) )
+        return wxEmptyString;
+
     return GenerateFootprintInfo( m_libs, aLibId );
 }

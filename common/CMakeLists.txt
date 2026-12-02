@@ -366,6 +366,7 @@ set( KICOMMON_SRCS
     collab/collab_stdlibs.cpp
     collab/collab_fonts.cpp
     collab/collab_rest.cpp
+    collab/collab_vendor_parts.cpp
     collab/collab_session.cpp
     collab/collab_ws_client.cpp
     engine_host/engine_host.cpp

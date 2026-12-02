@@ -43,6 +43,14 @@
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <widgets/kistatusbar.h>
+#include <collab/collab_auth.h>
+#include <collab/collab_rest.h>
+#include <collab/collab_session.h>
+#include <confirm.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+#include <string_utils.h>
+#include <wx/app.h>
+#include <thread>
 
 // When a new footprint is selected, a custom event is sent, for instance to update
 // 3D viewer. So define a FP_SELECTION_EVENT event
@@ -100,6 +108,10 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
 
     adapter->SetFilter( &m_filter );
     adapter->AddLibraries( m_frame );
+
+    // The web chooser's vendor source: one group of the tree, above the libraries
+    m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
+    m_vendorGroup = &adapter->AddSourceGroup( _( "Vendors (LCSC, Mouser, DigiKey, Farnell)" ), wxEmptyString );
 
     // -------------------------------------------------------------------------------------
     // Construct the actual panel
@@ -171,6 +183,13 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
                         wxKeyEventHandler( PANEL_FOOTPRINT_CHOOSER::OnDetailsCharHook ),
                         nullptr, this );
 
+    m_vendorTimer = new wxTimer( this );
+    Bind( wxEVT_TIMER, &PANEL_FOOTPRINT_CHOOSER::onVendorTimer, this, m_vendorTimer->GetId() );
+    Bind( wxEVT_TEXT, &PANEL_FOOTPRINT_CHOOSER::onSearchText, this );
+
+    // The search box may already hold the last search
+    m_vendorTimer->StartOnce( 400 );
+
     Layout();
 
     // Open the user's previously opened libraries on timer expiration.
@@ -190,6 +209,17 @@ PANEL_FOOTPRINT_CHOOSER::~PANEL_FOOTPRINT_CHOOSER()
 
     m_details->Disconnect( wxEVT_CHAR_HOOK, wxKeyEventHandler( PANEL_FOOTPRINT_CHOOSER::OnDetailsCharHook ),
                            nullptr, this );
+
+    // Vendor searches still on their way must not reach this panel
+    if( m_vendorAlive )
+        m_vendorAlive->store( false );
+
+    if( m_vendorTimer )
+    {
+        m_vendorTimer->Stop();
+        delete m_vendorTimer;
+        m_vendorTimer = nullptr;
+    }
 
     // I am not sure the following two lines are necessary, but they will not hurt anyone
     m_dbl_click_timer->Stop();
@@ -310,6 +340,10 @@ void PANEL_FOOTPRINT_CHOOSER::SetPreselect( const LIB_ID& aPreselect )
 
 LIB_ID PANEL_FOOTPRINT_CHOOSER::GetSelectedLibId() const
 {
+    // A vendor part's footprint, kept in the project by AcceptVendorPart()
+    if( m_vendorRow >= 0 )
+        return m_vendorLibId;
+
     return m_tree->GetSelectedLibId();
 }
 
@@ -329,6 +363,10 @@ void PANEL_FOOTPRINT_CHOOSER::onCloseTimer( wxTimerEvent& aEvent )
     }
     else
     {
+        // A vendor part is kept in the project first; when it cannot be, the chooser stays open
+        if( m_vendorRow >= 0 && !AcceptVendorPart() )
+            return;
+
         m_acceptHandler();
     }
 }
@@ -355,10 +393,24 @@ void PANEL_FOOTPRINT_CHOOSER::onOpenLibsTimer( wxTimerEvent& aEvent )
 
 void PANEL_FOOTPRINT_CHOOSER::onFootprintSelected( wxCommandEvent& aEvent )
 {
-    if( !m_preview_ctrl || !m_preview_ctrl->IsInitialized() )
+    LIB_ID lib_id = m_tree->GetSelectedLibId();
+
+    // A vendor part (a row of the Vendors group): its listing and drawings come from Junction
+    if( LIB_TREE_MODEL_ADAPTER::IsSourceLibId( lib_id ) )
+    {
+        selectVendorRow( m_vendorRows.RowOf( lib_id ) );
+        return;
+    }
+
+    // A library row picked after a vendor part takes over; the tree losing its selection while
+    // the vendor group is rebuilt leaves the vendor part's preview alone
+    if( m_tree->GetCurrentTreeNode() )
+        clearVendorSelection();
+    else if( m_vendorRow >= 0 )
         return;
 
-    LIB_ID lib_id = m_tree->GetSelectedLibId();
+    if( !m_preview_ctrl || !m_preview_ctrl->IsInitialized() )
+        return;
 
     if( !lib_id.IsValid() )
     {
@@ -382,6 +434,19 @@ void PANEL_FOOTPRINT_CHOOSER::onFootprintSelected( wxCommandEvent& aEvent )
 
 void PANEL_FOOTPRINT_CHOOSER::onFootprintChosen( wxCommandEvent& aEvent )
 {
+    if( m_vendorRow >= 0 && LIB_TREE_MODEL_ADAPTER::IsSourceLibId( m_tree->GetSelectedLibId() ) )
+    {
+        // Still on its way: chosen when it lands
+        if( !m_vendorParts.count( vendorKey( m_vendorRow ) ) )
+        {
+            m_vendorAcceptWhenFetched = true;
+            return;
+        }
+
+        m_dbl_click_timer->StartOnce( PANEL_FOOTPRINT_CHOOSER::DblClickDelay );
+        return;
+    }
+
     if( m_tree->GetSelectedLibId().IsValid() )
     {
         // Got a selection. We can't just end the modal dialog here, because wx leaks some
@@ -417,4 +482,413 @@ void PANEL_FOOTPRINT_CHOOSER::OnDetailsCharHook( wxKeyEvent& e )
     {
         e.Skip();
     }
+}
+
+
+// ---------------------------------------------------------------------------------- vendor parts
+
+
+void PANEL_FOOTPRINT_CHOOSER::onSearchText( wxCommandEvent& aEvent )
+{
+    aEvent.Skip();
+
+    // The timer only searches again when the search text changed
+    if( m_vendorTimer )
+        m_vendorTimer->StartOnce( 500 );
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::setVendorGroup( const wxString& aDesc )
+{
+    if( !m_vendorGroup )
+        return;
+
+    // Rebuilding the group frees its rows: keep the selection by its LIB_ID
+    LIB_ID selected = m_tree->GetSelectedLibId();
+
+    COLLAB_VENDOR_PARTS::BuildTreeRows( m_vendorResults, m_vendorQuery, m_vendorRows );
+    m_adapter->SetSourceGroupItems( *m_vendorGroup, aDesc, m_vendorRows.rows, m_vendorRows.origins );
+
+    // Score, sort and show the group as the search text has it; the selection stays
+    m_tree->Regenerate( true );
+
+    if( selected.IsValid() )
+        m_tree->SelectLibId( selected );
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::onVendorTimer( wxTimerEvent& aEvent )
+{
+    wxString query = m_tree->GetSearchString();
+    query.Trim().Trim( false );
+
+    if( query == m_vendorQuery )
+        return;
+
+    m_vendorQuery = query;
+    ++m_vendorGeneration;
+
+    if( query.length() < 2 )
+    {
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( wxEmptyString );
+        return;
+    }
+
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() )
+    {
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( _( "Sign in to Junction to search LCSC, Mouser, DigiKey and Farnell" ) );
+        return;
+    }
+
+    // The previous results stay, filtered by the new text, until the new ones arrive
+    setVendorGroup( wxString::Format( _( "Searching for \"%s\"..." ), query ) );
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+    unsigned                           generation = m_vendorGeneration;
+
+    std::thread(
+            [this, alive, generation, server, token, query]()
+            {
+                COLLAB_REST::ERROR_INFO       error;
+                std::optional<nlohmann::json> answer = COLLAB_REST::SearchParts( server, token, query, 25, &error );
+
+                wxTheApp->CallAfter(
+                        [this, alive, generation, answer, error]()
+                        {
+                            if( !alive->load() || generation != m_vendorGeneration )
+                                return;
+
+                            if( !answer )
+                                setVendorGroup( COLLAB_REST::DescribeError( error ) );
+                            else
+                                showVendorResults( *answer );
+                        } );
+            } )
+            .detach();
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::showVendorResults( const nlohmann::json& aAnswer )
+{
+    // A part still selected is looked up again in the new results by its key
+    std::string selectedKey = vendorKey( m_vendorRow );
+
+    m_vendorResults = COLLAB_VENDOR_PARTS::Results( aAnswer );
+    m_vendorRow = -1;
+
+    for( int row = 0; row < (int) m_vendorResults.size() && !selectedKey.empty(); ++row )
+    {
+        if( vendorKey( row ) == selectedKey )
+            m_vendorRow = row;
+    }
+
+    if( m_vendorRow < 0 && !selectedKey.empty() )
+    {
+        m_vendorRow = 0;            // so the selection is cleared
+        clearVendorSelection();
+    }
+
+    setVendorGroup( COLLAB_VENDOR_PARTS::ResultsSummary( aAnswer, m_vendorQuery ) );
+}
+
+
+std::string PANEL_FOOTPRINT_CHOOSER::vendorKey( int aRow ) const
+{
+    if( aRow < 0 || !m_vendorResults.is_array() || aRow >= (int) m_vendorResults.size() )
+        return std::string();
+
+    return COLLAB_VENDOR_PARTS::Key( m_vendorResults[aRow] );
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::clearVendorSelection()
+{
+    if( m_vendorRow < 0 )
+        return;
+
+    m_vendorRow = -1;
+    m_vendorLibId = LIB_ID();
+    m_vendorAcceptWhenFetched = false;
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::selectVendorRow( int aRow )
+{
+    std::string key = vendorKey( aRow );
+
+    if( key.empty() )
+        return;
+
+    if( aRow != m_vendorRow || key != vendorKey( m_vendorRow ) )
+    {
+        m_vendorLibId = LIB_ID();
+        m_vendorAcceptWhenFetched = false;
+    }
+
+    m_vendorRow = aRow;
+
+    if( m_vendorNickname.IsEmpty() )
+        m_vendorNickname = COLLAB_VENDOR_PARTS::LibraryNickname( m_frame->Prj() );
+
+    if( auto it = m_vendorParts.find( key ); it != m_vendorParts.end() )
+    {
+        showVendorPart( it->second );
+        return;
+    }
+
+    const nlohmann::json& hit = m_vendorResults[aRow];
+
+    // What the search already knows, until the drawings arrive
+    if( m_details )
+    {
+        wxString html;
+        html << wxS( "<b>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "mpn" ) ) << wxS( " &nbsp; " )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "manufacturer" ) ) << wxS( "<br>" )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br><br><i>" )
+             << _( "Fetching the part's footprint..." ) << wxS( "</i>" );
+        m_details->SetPage( html );
+    }
+
+    if( m_preview_ctrl && m_preview_ctrl->IsInitialized() )
+        m_preview_ctrl->SetStatusText( _( "Fetching the part's footprint..." ) );
+
+    // Asked for already
+    if( !m_vendorFetching.insert( key ).second )
+        return;
+
+    wxString vendor = COLLAB_VENDOR_PARTS::Text( hit, "vendor" );
+    wxString id = COLLAB_VENDOR_PARTS::Text( hit, "vendor_id" );
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+    wxString nickname = m_vendorNickname;
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+    std::thread(
+            [this, alive, key, vendor, id, server, token, nickname]()
+            {
+                COLLAB_REST::ERROR_INFO       error;
+                std::optional<nlohmann::json> part = COLLAB_REST::GetPart( server, token, vendor, id, nickname, &error );
+
+                wxTheApp->CallAfter(
+                        [this, alive, key, part, error]()
+                        {
+                            if( !alive->load() )
+                                return;
+
+                            m_vendorFetching.erase( key );
+
+                            if( part )
+                                m_vendorParts[key] = *part;
+
+                            // Only the row still selected is shown
+                            if( vendorKey( m_vendorRow ) != key )
+                                return;
+
+                            if( !part )
+                            {
+                                if( m_preview_ctrl && m_preview_ctrl->IsInitialized() )
+                                    m_preview_ctrl->SetStatusText( COLLAB_REST::DescribeError( error ) );
+
+                                m_vendorAcceptWhenFetched = false;
+                                return;
+                            }
+
+                            showVendorPart( *part );
+
+                            if( m_vendorAcceptWhenFetched )
+                            {
+                                m_vendorAcceptWhenFetched = false;
+
+                                if( AcceptVendorPart() )
+                                    m_acceptHandler();
+                            }
+                        } );
+            } )
+            .detach();
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::showVendorPart( const nlohmann::json& aPart )
+{
+    const nlohmann::json cad = aPart.is_object() ? aPart.value( "cad", nlohmann::json() ) : nlohmann::json();
+    const nlohmann::json fp = cad.is_object() ? cad.value( "footprint", nlohmann::json() ) : nlohmann::json();
+    wxString             fpid = COLLAB_VENDOR_PARTS::Text( fp, "fpid" );
+    std::string          text = fp.is_object() ? fp.value( "sexpr", std::string() ) : std::string();
+
+    m_vendorFootprint.reset();
+    wxString status;
+
+    if( fpid.IsEmpty() )
+    {
+        status = _( "No vendor publishes a footprint for this part." );
+    }
+    else if( text.empty() || !fpid.StartsWith( m_vendorNickname + wxS( ":" ) ) )
+    {
+        // A KiCad standard footprint (passives): in KiCad's libraries already
+    }
+    else
+    {
+        try
+        {
+            PCB_IO_KICAD_SEXPR io;
+            BOARD_ITEM*        parsed = io.Parse( wxString::FromUTF8( text ) );
+
+            if( FOOTPRINT* footprint = dynamic_cast<FOOTPRINT*>( parsed ) )
+            {
+                LIB_ID id;
+                id.Parse( fpid );
+                footprint->SetFPID( id );
+                m_vendorFootprint.reset( footprint );
+            }
+            else
+            {
+                delete parsed;
+            }
+        }
+        catch( const IO_ERROR& ioe )
+        {
+            status = wxString::Format( _( "The part's footprint could not be read: %s" ), ioe.What() );
+        }
+
+        if( !m_vendorFootprint && status.IsEmpty() )
+            status = _( "The part's footprint could not be read." );
+    }
+
+    if( m_preview_ctrl && m_preview_ctrl->IsInitialized() )
+    {
+        if( !status.IsEmpty() )
+        {
+            m_preview_ctrl->SetStatusText( status );
+        }
+        else if( m_vendorFootprint )
+        {
+            m_preview_ctrl->DisplayFootprints( m_vendorFootprint, nullptr );
+        }
+        else
+        {
+            LIB_ID id;
+            id.Parse( fpid );
+            m_preview_ctrl->ClearStatus();
+            m_preview_ctrl->DisplayFootprint( id );
+        }
+
+        m_CurrFootprint = static_cast<FOOTPRINT_PREVIEW_PANEL*>( m_preview_ctrl->GetPreviewPanel() )->GetCurrentFootprint();
+    }
+
+    if( m_details && m_vendorRow >= 0 )
+    {
+        const nlohmann::json& hit = m_vendorResults[m_vendorRow];
+        wxString              html;
+
+        html << wxS( "<b>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( aPart, "mpn" ) ) << wxS( " &nbsp; " )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( aPart, "manufacturer" ) ) << wxS( "<br>" )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( aPart, "description" ) ) << wxS( "<br>" );
+
+        if( !COLLAB_VENDOR_PARTS::Text( aPart, "package" ).IsEmpty() )
+        {
+            html << _( "Package:" ) << wxS( " " ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( aPart, "package" ) )
+                 << wxS( "<br>" );
+        }
+
+        if( hit.contains( "stock" ) && hit["stock"].is_number_integer() )
+            html << wxString::Format( _( "In stock: %lld" ), hit["stock"].get<long long>() ) << wxS( "<br>" );
+
+        if( !COLLAB_VENDOR_PARTS::Text( aPart, "url" ).IsEmpty() )
+        {
+            html << wxS( "<a href=\"" ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( aPart, "url" ) ) << wxS( "\">" )
+                 << _( "Vendor page" ) << wxS( "</a><br>" );
+        }
+
+        if( !fpid.IsEmpty() )
+        {
+            html << wxS( "<br>" );
+
+            if( m_vendorFootprint )
+                html << wxString::Format( _( "Kept in the project as %s when you place it." ), EscapeHTML( fpid ) );
+            else
+                html << wxString::Format( _( "Footprint: %s" ), EscapeHTML( fpid ) );
+        }
+
+        m_details->SetPage( html );
+    }
+
+    // Send a FP_SELECTION_EVENT event after a footprint change (the 3D view follows)
+    wxCommandEvent event( FP_SELECTION_EVENT, GetId() );
+    event.SetEventObject( this );
+    ProcessWindowEvent( event );
+}
+
+
+bool PANEL_FOOTPRINT_CHOOSER::AcceptVendorPart()
+{
+    if( m_vendorRow < 0 || m_vendorLibId.IsValid() )
+        return true;
+
+    std::string key = vendorKey( m_vendorRow );
+
+    if( key.empty() )
+        return true;
+
+    auto it = m_vendorParts.find( key );
+
+    if( it == m_vendorParts.end() )
+    {
+        // OK before the drawings arrived: fetch them now
+        wxBusyCursor            busy;
+        const nlohmann::json&   hit = m_vendorResults[m_vendorRow];
+        wxString                server = COLLAB_SESSION::ServerUrl();
+        COLLAB_REST::ERROR_INFO error;
+
+        std::optional<nlohmann::json> part =
+                COLLAB_REST::GetPart( server, COLLAB_AUTH::StoredToken( server ), COLLAB_VENDOR_PARTS::Text( hit, "vendor" ),
+                                      COLLAB_VENDOR_PARTS::Text( hit, "vendor_id" ), m_vendorNickname, &error );
+
+        if( !part )
+        {
+            DisplayErrorMessage( this, _( "The vendor part could not be fetched." ),
+                                 COLLAB_REST::DescribeError( error ) );
+            return false;
+        }
+
+        it = m_vendorParts.emplace( key, *part ).first;
+    }
+
+    wxString error;
+    LIB_ID   id;
+    bool     ok;
+
+    {
+        wxBusyCursor busy;
+        ok = COLLAB_VENDOR_PARTS::InstallFootprint( m_frame->Prj(), it->second, m_vendorNickname, id, error );
+    }
+
+    if( ok && !id.IsValid() )
+        error = _( "No vendor publishes a footprint for this part." );
+
+    if( !ok || !id.IsValid() )
+    {
+        DisplayErrorMessage( this, _( "The vendor part's footprint could not be added to the project." ), error );
+        return false;
+    }
+
+    // The library now holds it: the board loads it like any other footprint
+    if( FOOTPRINT_LIBRARY_ADAPTER* footprints = PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() ) )
+    {
+        footprints->AsyncLoad();
+        footprints->BlockUntilLoaded();
+        footprints->RefreshChangedLibraries();
+    }
+
+    m_vendorLibId = id;
+    return true;
 }

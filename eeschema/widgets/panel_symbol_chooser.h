@@ -29,12 +29,12 @@
 
 #include <atomic>
 #include <map>
+#include <set>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <collab/collab_vendor_parts.h>
 
 class wxPanel;
-class wxListView;
-class wxListEvent;
 class wxTimer;
 class wxChoice;
 class wxSplitterWindow;
@@ -130,15 +130,16 @@ public:
     bool AcceptVendorPart();
 
 protected:
-    // Vendor parts: the collaboration server's search of LCSC, Mouser and DigiKey, listed under
-    // the libraries while a search is typed (as the web editor's Choose Symbol has them)
-    void buildVendorSection( wxWindow* aParent, wxSizer* aSizer );
+    // Vendor parts: the collaboration server's search of LCSC, Mouser, DigiKey and Farnell,
+    // listed as the "Vendors" group of the tree while a search is typed, each row tagged with
+    // its vendor (as the web editor's Choose Symbol has them)
+    void buildVendorSection();
     void onSearchText( wxCommandEvent& aEvent );
     void onVendorTimer( wxTimerEvent& aEvent );
-    void showVendorStatus( const wxString& aText );
+    void setVendorGroup( const wxString& aDesc );
     void showVendorResults( const nlohmann::json& aAnswer );
-    void onVendorSelected( wxListEvent& aEvent );
-    void onVendorActivated( wxListEvent& aEvent );
+    void selectVendorRow( int aRow );
+    void vendorChosen();
     void showVendorPart( const nlohmann::json& aPart );
     void clearVendorSelection();
     std::string vendorKey( int aRow ) const;
@@ -226,8 +227,10 @@ protected:
 
     SYMBOL_COMPAT_FUNC        m_compatCallback;
 
-    wxStaticText*             m_vendorHeader = nullptr;
-    wxListView*               m_vendorList = nullptr;
+    LIB_TREE_NODE_LIBRARY*    m_vendorGroup = nullptr;  ///< the "Vendors" group of the tree
+    COLLAB_VENDOR_PARTS::TREE_ROWS m_vendorRows;      ///< the group's rows
+    std::string               m_vendorShownKey;       ///< the part the previews show
+    std::set<std::string>     m_vendorFetching;       ///< parts whose drawings are on their way
     wxTimer*                  m_vendorTimer = nullptr;
     std::shared_ptr<std::atomic<bool>> m_vendorAlive;
     unsigned                  m_vendorGeneration = 0;

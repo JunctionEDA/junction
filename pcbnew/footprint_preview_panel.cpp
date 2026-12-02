@@ -235,10 +235,13 @@ void FOOTPRINT_PREVIEW_PANEL::DisplayFootprints( std::shared_ptr<FOOTPRINT> aFoo
 
     if( m_currentFootprint )
     {
-        wxCHECK( m_otherFootprint, /* void */ );
-
+        // Without a second footprint, the first alone (a vendor part's footprint that is in
+        // no library yet)
         renderFootprint( m_currentFootprint );
-        renderFootprint( m_otherFootprint );
+
+        if( m_otherFootprint )
+            renderFootprint( m_otherFootprint );
+
         m_pendingFit = true;
         fitToCurrentFootprint();
     }
