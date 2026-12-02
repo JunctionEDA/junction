@@ -55,6 +55,10 @@ jobs:
           # Test harness only: a virtual display, a software GL/Vulkan driver
           # (a desktop already has one) and screenshot tools.
           sudo apt-get install -y --no-install-recommends xvfb x11-utils imagemagick libgl1-mesa-dri mesa-vulkan-drivers xdotool
+          # a debugger for a hung smoke test, with wxWidgets' symbols when Ubuntu's debug archive has them
+          sudo apt-get install -y --no-install-recommends gdb
+          { echo "deb http://ddebs.ubuntu.com noble main universe"; echo "deb http://ddebs.ubuntu.com noble-updates main universe"; } | sudo tee /etc/apt/sources.list.d/ddebs.list
+          sudo apt-get install -y ubuntu-dbgsym-keyring && sudo apt-get update && sudo apt-get install -y libwxgtk3.2-1t64-dbgsym libwxbase3.2-1t64-dbgsym libgtk-3-0t64-dbgsym libglib2.0-0t64-dbgsym || echo "no debug symbols"
       - name: Launch the project manager and both editors
         run: |
           set -x
@@ -96,6 +100,8 @@ jobs:
             for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             if kill -0 $pid 2>/dev/null; then
               echo "timed out" >> $log
+              sudo gdb -p $pid -batch -ex "set pagination off" -ex "thread apply all bt 50" -ex "thread 1" -ex "bt full 30" > shots/smoke/$n-gdb.txt 2>&1 || true
+              echo "--- gdb $n"; grep -vE '^\[New LWP|^warning:' shots/smoke/$n-gdb.txt | head -400
               import -window root shots/smoke/$n.png || true
               xwininfo -root -tree | grep -E '"[^"]+"' | grep -v 'has no name' | head -30 >> $log || true
               kill -9 $pid
