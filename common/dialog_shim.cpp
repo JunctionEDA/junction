@@ -22,6 +22,7 @@
 #include "dialog_shim.h"
 
 #include <app_monitor.h>
+#include <crash_log.h>
 #include <settings/common_settings.h>
 #include <settings/common_settings_internals.h>
 #include <core/ignore.h>
@@ -1858,6 +1859,7 @@ int DIALOG_SHIM::ShowQuasiModal()
 
     event_loop.Run();
 
+    CRASH_LOG::Breadcrumb( wxS( "dialog" ), GetTitle() + wxS( ": quasi-modal loop returned" ) );
     m_qmodal_showing = false;
     focusParentCanvas( true );
 
@@ -1884,7 +1886,16 @@ void DIALOG_SHIM::EndQuasiModal( int retCode )
     // Hook up validator and transfer data from controls handling so quasi-modal dialogs
     // handle validation in the same way as other dialogs.
     if( ( retCode == wxID_OK ) && ( !Validate() || !TransferDataFromWindow() ) )
+    {
+        CRASH_LOG::Breadcrumb( wxS( "dialog" ), GetTitle() + wxS( ": OK refused by a page" ) );
         return;
+    }
+
+    CRASH_LOG::Breadcrumb( wxS( "dialog" ),
+                           wxString::Format( wxS( "%s: end quasi-modal (%d), loop %s" ), GetTitle(), retCode,
+                                             !m_qmodal_loop                 ? wxS( "none" )
+                                             : m_qmodal_loop->IsRunning()   ? wxS( "running" )
+                                                                            : wxS( "not active" ) ) );
 
     SetReturnCode( retCode );
 

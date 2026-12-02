@@ -104,6 +104,7 @@ public:
             m_pressedOk = true;
             smokeLog( wxS( "board setup OK" ) );
             dlg->EndQuasiModal( wxID_OK );
+            smokeLog( wxString::Format( wxS( "board setup OK handled, shown %d" ), (int) dlg->IsShown() ) );
 
             if( !dlg->IsShown() )
             {
@@ -168,6 +169,11 @@ void PCB_EDIT_FRAME::RunSmokeTest()
                                 if( w && !w->IsBeingDeleted() )
                                     w->Close( true );
                             }
+
+                            // something hidden can keep the app alive on Linux and Windows: end it outright
+                            wxTimer* quit = new wxTimer();
+                            quit->Bind( wxEVT_TIMER, []( wxTimerEvent& ) { wxTheApp->ExitMainLoop(); } );
+                            quit->StartOnce( 3000 );
                         } );
             } );
 }
