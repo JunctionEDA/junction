@@ -4,33 +4,6 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
-## 2.4.1 (2026-12-02)
-
-A fix-up for 2.4.0, found by the new start-up tests that open demo boards on
-every platform.
-
-### Desktop
-- No more "can't open file ... settings.json" error box at start-up: the
-  crash-report setting was read before it had ever been saved.
-
-Also in 2.4.0 but missing from its notes:
-- Crash reports: when Junction crashes or an error escapes an action, a short
-  report (the error, the recent actions, version and system; never your
-  designs) is kept and sent to junctioneda.com on the next start. Turn it off
-  in Preferences > Packages and Updates. An error inside an action no longer
-  ends the program; the editor tells you and keeps running so you can save.
-- Fixed a crash while a board opens on Linux (a background tick of the live
-  collaboration tool read the board being replaced) and a crash at start-up
-  on macOS when junctioneda.com offers a newer engine.
-
-### Downloads
-
-| Platform | File | Notes |
-|---|---|---|
-| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.1-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
-| Windows x64 | `Junction-2.4.1-windows-x64.exe` | Installer; upgrades earlier versions in place. |
-| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.1-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
-
 ## 2.4.0 (2026-12-01)
 
 Comes after the desktop loads the same KiCad engine as the browser. 2.2.3 and
