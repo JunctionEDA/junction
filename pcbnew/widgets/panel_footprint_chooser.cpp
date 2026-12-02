@@ -28,6 +28,7 @@
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
+#include <wx/srchctrl.h>
 #include <wx/timer.h>
 #include <wx/wxhtml.h>
 #include <pcb_base_frame.h>
@@ -187,6 +188,9 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
     Bind( wxEVT_TIMER, &PANEL_FOOTPRINT_CHOOSER::onVendorTimer, this, m_vendorTimer->GetId() );
     Bind( wxEVT_TEXT, &PANEL_FOOTPRINT_CHOOSER::onSearchText, this );
 
+    // The search box's clear button (macOS sends no text event for it)
+    Bind( wxEVT_SEARCH_CANCEL, &PANEL_FOOTPRINT_CHOOSER::onSearchText, this );
+
     // The search box may already hold the last search
     m_vendorTimer->StartOnce( 400 );
 
@@ -254,6 +258,11 @@ void PANEL_FOOTPRINT_CHOOSER::OnChar( wxKeyEvent& aEvent )
             m_tree->SetSearchString( wxEmptyString );
             Regenerate();
             GetFocusTarget()->SetFocus();
+
+            // The vendor results go with the search text
+            if( m_vendorTimer )
+                m_vendorTimer->StartOnce( 1 );
+
             return;
         }
 
@@ -405,9 +414,15 @@ void PANEL_FOOTPRINT_CHOOSER::onFootprintSelected( wxCommandEvent& aEvent )
     // A library row picked after a vendor part takes over; the tree losing its selection while
     // the vendor group is rebuilt leaves the vendor part's preview alone
     if( m_tree->GetCurrentTreeNode() )
+    {
         clearVendorSelection();
+    }
     else if( m_vendorRow >= 0 )
+    {
+        // The tree cleared the details for its empty selection: the vendor part keeps them
+        selectVendorRow( m_vendorRow );
         return;
+    }
 
     if( !m_preview_ctrl || !m_preview_ctrl->IsInitialized() )
         return;
