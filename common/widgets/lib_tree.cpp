@@ -1068,7 +1068,8 @@ void LIB_TREE::onItemContextMenu( wxDataViewEvent& aEvent )
     {
         LIB_TREE_NODE* current = GetCurrentTreeNode();
 
-        if( current && current->m_Type == LIB_TREE_NODE::TYPE::LIBRARY && m_adapter->CanPinLibraries() )
+        if( current && current->m_Type == LIB_TREE_NODE::TYPE::LIBRARY && !current->m_IsSourceGroup
+            && m_adapter->CanPinLibraries() )
         {
             ACTION_MENU menu( true, nullptr );
 

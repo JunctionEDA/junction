@@ -148,6 +148,16 @@ public:
     bool                         m_IsRecentlyUsedGroup;
     bool                         m_IsAlreadyPlacedGroup;
 
+    /// A group filled from outside the library tables (vendor parts searched online).  It sorts
+    /// below the "-- " groups and above every library, and shows while empty only when it has
+    /// a description to give (searching, nothing found, sign in).
+    bool                         m_IsSourceGroup;
+
+    /// Where the item comes from, drawn as a tag in front of its name in the chooser: a vendor
+    /// ("lcsc", "mouser", "digikey", "farnell") or a library kind ("official", "project",
+    /// "dblib").  Empty uses the adapter's tag for the item's library, if any.
+    wxString                     m_Origin;
+
 protected:
     std::vector<SEARCH_TERM> m_sourceSearchTerms;
 };

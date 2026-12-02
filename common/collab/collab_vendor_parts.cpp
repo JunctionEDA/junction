@@ -1,0 +1,383 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include <collab/collab_vendor_parts.h>
+
+#include <eda_pattern_match.h>
+#include <lib_tree_model_adapter.h>
+#include <libraries/library_manager.h>
+#include <libraries/library_table.h>
+#include <pgm_base.h>
+#include <project.h>
+#include <settings/common_settings.h>
+
+#include <wx/ffile.h>
+#include <wx/intl.h>
+
+
+namespace
+{
+
+/// A vendor search result as a chooser row (see BuildTreeRows)
+class VENDOR_TREE_ITEM : public LIB_TREE_ITEM
+{
+public:
+    VENDOR_TREE_ITEM( const wxString& aNickname, const wxString& aName, const wxString& aDesc,
+                      std::vector<SEARCH_TERM> aTerms ) :
+            m_nickname( aNickname ),
+            m_name( aName ),
+            m_desc( aDesc ),
+            m_terms( std::move( aTerms ) )
+    {}
+
+    LIB_ID GetLIB_ID() const override
+    {
+        LIB_ID id;
+        id.SetLibNickname( m_nickname );
+        id.SetLibItemName( m_name );
+        return id;
+    }
+
+    wxString                  GetName() const override { return m_name; }
+    wxString                  GetLibNickname() const override { return m_nickname; }
+    wxString                  GetDesc() override { return m_desc; }
+    std::vector<SEARCH_TERM>& GetSearchTerms() override { return m_terms; }
+
+private:
+    wxString                 m_nickname;
+    wxString                 m_name;
+    wxString                 m_desc;
+    std::vector<SEARCH_TERM> m_terms;
+};
+
+
+/// The folder beside the project that keeps libraries the collaboration features write.
+wxString libraryDir()
+{
+    COMMON_SETTINGS* settings = Pgm().GetCommonSettings();
+    wxString         dir = settings ? settings->m_Collab.local_library_dir : wxString();
+
+    return dir.IsEmpty() ? wxString( wxS( "collab-libs" ) ) : dir;
+}
+
+
+/// Some other library already answers to aNickname in this project (any scope).
+bool nicknameTakenElsewhere( LIBRARY_TABLE_TYPE aType, const wxString& aNickname, const wxString& aOurUri )
+{
+    std::optional<LIBRARY_MANAGER_ADAPTER*> adapter = Pgm().GetLibraryManager().Adapter( aType );
+
+    if( !adapter )
+        return false;
+
+    std::optional<LIBRARY_TABLE_ROW*> row = ( *adapter )->GetRow( aNickname );
+
+    return row && *row && ( *row )->URI() != aOurUri;
+}
+
+} // namespace
+
+
+wxString COLLAB_VENDOR_PARTS::Text( const nlohmann::json& aObject, const char* aKey )
+{
+    if( !aObject.is_object() )
+        return wxEmptyString;
+
+    auto it = aObject.find( aKey );
+
+    if( it == aObject.end() || !it->is_string() )
+        return wxEmptyString;
+
+    return wxString::FromUTF8( it->get<std::string>() );
+}
+
+
+wxString COLLAB_VENDOR_PARTS::TableUri( const wxString& aNickname, const wxString& aExtension )
+{
+    return wxS( "${KIPRJMOD}/" ) + libraryDir() + wxS( "/" ) + aNickname + aExtension;
+}
+
+
+wxFileName COLLAB_VENDOR_PARTS::LibraryPath( PROJECT& aProject, const wxString& aNickname,
+                                             const wxString& aExtension )
+{
+    wxFileName fn( aProject.GetProjectPath(), aNickname + aExtension );
+    fn.AppendDir( libraryDir() );
+    return fn;
+}
+
+
+wxString COLLAB_VENDOR_PARTS::LibraryNickname( PROJECT& aProject )
+{
+    const wxString preferred = wxS( "LCSC" );
+
+    if( !nicknameTakenElsewhere( LIBRARY_TABLE_TYPE::SYMBOL, preferred, TableUri( preferred, wxS( ".kicad_sym" ) ) )
+        && !nicknameTakenElsewhere( LIBRARY_TABLE_TYPE::FOOTPRINT, preferred, TableUri( preferred, wxS( ".pretty" ) ) ) )
+    {
+        return preferred;
+    }
+
+    return wxS( "Junction_LCSC" );
+}
+
+
+bool COLLAB_VENDOR_PARTS::EnsureProjectRow( LIBRARY_TABLE_TYPE aType, const wxString& aNickname,
+                                            const wxString& aUri, wxString& aError )
+{
+    LIBRARY_MANAGER&              manager = Pgm().GetLibraryManager();
+    std::optional<LIBRARY_TABLE*> table = manager.Table( aType, LIBRARY_TABLE_SCOPE::PROJECT );
+
+    if( !table || !*table )
+    {
+        aError = _( "The project's library table could not be opened." );
+        return false;
+    }
+
+    if( ( *table )->HasRow( aNickname ) )
+        return true;
+
+    LIBRARY_TABLE_ROW& row = ( *table )->InsertRow();
+    row.SetNickname( aNickname );
+    row.SetURI( aUri );
+    row.SetType( wxS( "KiCad" ) );
+    row.SetOptions( wxString() );
+    row.SetDescription( _( "Vendor parts (LCSC, Mouser, DigiKey, Farnell) placed from Junction" ) );
+    row.SetOk( true );
+
+    if( !( *table )->Save() )
+    {
+        aError = _( "The project's library table could not be saved." );
+        return false;
+    }
+
+    return true;
+}
+
+
+bool COLLAB_VENDOR_PARTS::InstallFootprint( PROJECT& aProject, const nlohmann::json& aPart,
+                                            const wxString& aNickname, LIB_ID& aFootprint, wxString& aError )
+{
+    aFootprint = LIB_ID();
+
+    const nlohmann::json cad = aPart.is_object() ? aPart.value( "cad", nlohmann::json() ) : nlohmann::json();
+    const nlohmann::json fp = cad.is_object() ? cad.value( "footprint", nlohmann::json() ) : nlohmann::json();
+    wxString             fpid = Text( fp, "fpid" );
+    std::string          fpText = fp.is_object() ? fp.value( "sexpr", std::string() ) : std::string();
+
+    if( fpid.IsEmpty() )
+        return true;
+
+    if( aFootprint.Parse( fpid ) >= 0 )
+    {
+        aError = wxString::Format( _( "The part's footprint name '%s' is not valid." ), fpid );
+        return false;
+    }
+
+    // A KiCad standard footprint, or nothing to write
+    if( fpText.empty() || !fpid.StartsWith( aNickname + wxS( ":" ) ) )
+        return true;
+
+    if( aProject.GetProjectPath().IsEmpty() )
+    {
+        aError = _( "Save the design as a project first: vendor parts are kept with the project." );
+        return false;
+    }
+
+    wxFileName dir = LibraryPath( aProject, aNickname, wxS( ".pretty" ) );
+    wxFileName file( dir.GetFullPath(), fpid.AfterFirst( ':' ), wxS( "kicad_mod" ) );
+
+    if( !wxFileName::DirExists( dir.GetFullPath() )
+        && !wxFileName::Mkdir( dir.GetFullPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
+    {
+        aError = wxString::Format( _( "Could not create '%s'." ), dir.GetFullPath() );
+        return false;
+    }
+
+    wxFFile out( file.GetFullPath(), wxS( "wb" ) );
+
+    if( !out.IsOpened() || !out.Write( fpText.data(), fpText.size() ) )
+    {
+        aError = wxString::Format( _( "Could not write '%s'." ), file.GetFullPath() );
+        return false;
+    }
+
+    out.Close();
+
+    if( !EnsureProjectRow( LIBRARY_TABLE_TYPE::FOOTPRINT, aNickname, TableUri( aNickname, wxS( ".pretty" ) ),
+                           aError ) )
+    {
+        return false;
+    }
+
+    Pgm().GetLibraryManager().ReloadLibraryEntry( LIBRARY_TABLE_TYPE::FOOTPRINT, aNickname,
+                                                  LIBRARY_TABLE_SCOPE::PROJECT );
+    return true;
+}
+
+
+wxString COLLAB_VENDOR_PARTS::VendorName( const nlohmann::json& aResult )
+{
+    wxString name = Text( aResult, "vendor_name" );
+
+    if( !name.IsEmpty() )
+        return name;
+
+    wxString vendor = Text( aResult, "vendor" );
+
+    if( vendor == wxS( "lcsc" ) )
+        return wxS( "LCSC" );
+    else if( vendor == wxS( "mouser" ) )
+        return wxS( "Mouser" );
+    else if( vendor == wxS( "digikey" ) )
+        return wxS( "DigiKey" );
+    else if( vendor == wxS( "farnell" ) )
+        return wxS( "Farnell" );
+
+    return vendor;
+}
+
+
+wxString COLLAB_VENDOR_PARTS::ResultTitle( const nlohmann::json& aResult )
+{
+    return VendorName( aResult ) + wxS( " " ) + Text( aResult, "vendor_id" );
+}
+
+
+nlohmann::json COLLAB_VENDOR_PARTS::Results( const nlohmann::json& aAnswer )
+{
+    nlohmann::json results = aAnswer.is_object() ? aAnswer.value( "results", nlohmann::json::array() )
+                                                 : nlohmann::json::array();
+
+    return results.is_array() ? results : nlohmann::json::array();
+}
+
+
+std::string COLLAB_VENDOR_PARTS::Key( const nlohmann::json& aResult )
+{
+    if( !aResult.is_object() )
+        return std::string();
+
+    std::string vendor = aResult.value( "vendor", std::string() );
+    std::string id = aResult.value( "vendor_id", std::string() );
+
+    return vendor.empty() || id.empty() ? std::string() : vendor + ":" + id;
+}
+
+
+int COLLAB_VENDOR_PARTS::TREE_ROWS::RowOf( const LIB_ID& aLibId ) const
+{
+    if( !LIB_TREE_MODEL_ADAPTER::IsSourceLibId( aLibId ) )
+        return -1;
+
+    auto it = rowOf.find( wxString( aLibId.GetLibNickname().wx_str() ) );
+    return it != rowOf.end() ? it->second : -1;
+}
+
+
+void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const wxString& aQuery,
+                                         TREE_ROWS& aOut )
+{
+    aOut.items.clear();
+    aOut.rows.clear();
+    aOut.origins.clear();
+    aOut.rowOf.clear();
+
+    if( !aResults.is_array() )
+        return;
+
+    for( int row = 0; row < (int) aResults.size(); ++row )
+    {
+        const nlohmann::json& hit = aResults[row];
+        wxString              vendor = Text( hit, "vendor" );
+        wxString              vendorId = Text( hit, "vendor_id" );
+
+        if( vendor.IsEmpty() || vendorId.IsEmpty() )
+            continue;
+
+        wxString nickname = LIB_TREE_MODEL_ADAPTER::SourceLibPrefix()
+                            + wxString( LIB_ID::FixIllegalChars( vendor + wxS( "/" ) + vendorId, true ).wx_str() );
+
+        // Listed twice by the server
+        if( aOut.rowOf.count( nickname ) )
+            continue;
+
+        aOut.rowOf[nickname] = row;
+
+        wxString mpn = Text( hit, "mpn" );
+        wxString maker = Text( hit, "manufacturer" );
+        wxString description = Text( hit, "description" );
+        wxString package = Text( hit, "package" );
+        wxString name = wxString( LIB_ID::FixIllegalChars( mpn.IsEmpty() ? vendorId : mpn, false ).wx_str() );
+
+        // "Manufacturer - description", as the web chooser describes a vendor row
+        wxString desc = maker;
+
+        if( !description.IsEmpty() )
+            desc << ( desc.IsEmpty() ? wxString() : wxString( wxS( " \u2014 " ) ) ) << description;
+
+        std::vector<SEARCH_TERM> terms;
+        terms.emplace_back( name, 8, true );
+        terms.emplace_back( vendorId, 8 );
+        terms.emplace_back( VendorName( hit ), 4 );
+
+        if( !maker.IsEmpty() )
+            terms.emplace_back( maker, 4 );
+
+        if( !package.IsEmpty() )
+            terms.emplace_back( package, 4 );
+
+        if( !description.IsEmpty() )
+            terms.emplace_back( description, 1 );
+
+        if( !aQuery.IsEmpty() )
+            terms.emplace_back( aQuery, 1 );
+
+        aOut.items.push_back( std::make_unique<VENDOR_TREE_ITEM>( nickname, name, desc, std::move( terms ) ) );
+        aOut.rows.push_back( aOut.items.back().get() );
+        aOut.origins.push_back( vendor.Lower() );
+    }
+}
+
+
+wxString COLLAB_VENDOR_PARTS::ResultsSummary( const nlohmann::json& aAnswer, const wxString& aQuery )
+{
+    wxString errors;
+
+    if( aAnswer.is_object() )
+    {
+        if( nlohmann::json errs = aAnswer.value( "errors", nlohmann::json::array() ); errs.is_array() )
+        {
+            for( const nlohmann::json& e : errs )
+            {
+                if( !Text( e, "message" ).IsEmpty() )
+                    errors << wxS( "  " ) << Text( e, "message" );
+            }
+        }
+    }
+
+    size_t count = 0;
+
+    for( const nlohmann::json& hit : Results( aAnswer ) )
+        count += Key( hit ).empty() ? 0 : 1;
+
+    if( count == 0 )
+        return wxString::Format( _( "Nothing found for \"%s\"." ), aQuery ) + errors;
+
+    return wxString::Format( _( "%zu parts for \"%s\"; one you place is kept in the project" ), count, aQuery )
+           + errors;
+}

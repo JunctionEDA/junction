@@ -193,6 +193,43 @@ public:
      */
     void RemoveGroup( bool aRecentlyUsedGroup, bool aAlreadyPlacedGroup );
 
+    /**
+     * Add a source group: parts found outside the library tables (vendor parts searched online),
+     * listed as a library of their own below the "-- " groups.  Its items carry LIB_IDs whose
+     * nickname starts with SourceLibPrefix(), so a chooser can tell them from library symbols.
+     */
+    LIB_TREE_NODE_LIBRARY& AddSourceGroup( const wxString& aName, const wxString& aDesc );
+
+    /**
+     * Replace a source group's items and description.  The view is reset; the caller then
+     * regenerates the tree (LIB_TREE::Regenerate) to score, sort and show the new items.
+     *
+     * @param aOrigins the tag of each item (see LIB_TREE_NODE::m_Origin), parallel to aItems.
+     */
+    void SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup, const wxString& aDesc,
+                              const std::vector<LIB_TREE_ITEM*>& aItems,
+                              const std::vector<wxString>& aOrigins );
+
+    /// The nickname prefix of a source group item's LIB_ID
+    static wxString SourceLibPrefix() { return wxS( "~source/" ); }
+
+    static bool IsSourceLibId( const LIB_ID& aLibId )
+    {
+        return wxString( aLibId.GetLibNickname().wx_str() ).StartsWith( SourceLibPrefix() );
+    }
+
+    /**
+     * Tag every item of a library with where it comes from (see LIB_TREE_NODE::m_Origin):
+     * "official" (KiCad's libraries), "project" or "dblib".
+     */
+    void SetLibraryOrigin( const wxString& aLibNickname, const wxString& aOrigin )
+    {
+        m_libOrigins[aLibNickname] = aOrigin;
+    }
+
+    /// The tag drawn in front of a node's name, or empty
+    wxString OriginOf( const LIB_TREE_NODE* aNode ) const;
+
     std::vector<wxString> GetAvailableColumns() const { return m_availableColumns; }
 
     std::vector<wxString> GetShownColumns() const { return m_shownColumns; }
@@ -468,6 +505,7 @@ private:
     int                          m_freeze;
 
     std::function<bool( LIB_TREE_NODE& aNode )>* m_filter;
+    std::map<wxString, wxString>                  m_libOrigins;   ///< library nickname -> origin tag
 
     std::vector<wxDataViewColumn*>               m_columns;
     std::map<wxString, wxDataViewColumn*>        m_colNameMap;

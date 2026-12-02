@@ -3,6 +3,7 @@
     "id": "2026-12-02",
     "date": "2026-12-02",
     "items": [
+      { "title": "Vendor parts in the desktop choosers", "summary": "In the desktop app, Place Symbols and Place Footprints now list LCSC, Mouser, DigiKey and Farnell parts as a Vendors group of the chooser itself, as the browser does, instead of a separate table. Every row carries the same colored source tag as in the browser.", "doc": "design/vendor-parts" },
       { "title": "Choose Symbol shows where each part comes from", "summary": "Every row in the symbol and footprint choosers now has a small colored tag: LCSC, Mouser, DigiKey or Farnell for vendor parts, and KiCad, Project or Database for library parts. The desktop app's vendor list shows the vendor's color as a dot.", "doc": "design/vendor-parts" },
       { "title": "Pan and pinch-zoom on a phone", "summary": "In a mobile browser, dragging one finger now pans the canvas and pinching zooms it, instead of drawing a selection box. A tap selects, two taps open properties and a held finger opens the context menu. Dragging no longer selects page text.", "doc": "getting-started/editor-window" }
     ]

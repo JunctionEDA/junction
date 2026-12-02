@@ -745,6 +745,11 @@ void FOOTPRINT_CHOOSER_FRAME::OnOK( wxCommandEvent& aEvent )
     if( IsDismissed() )
         return;
 
+    // A vendor part's footprint is kept in the project first; when it cannot be, the chooser
+    // stays open
+    if( !m_chooserPanel->AcceptVendorPart() )
+        return;
+
     LIB_ID fpID = m_chooserPanel->GetSelectedLibId();
 
     // Tear down the preview canvases before DismissModal() so nothing can paint
