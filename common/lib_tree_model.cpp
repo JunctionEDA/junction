@@ -308,6 +308,22 @@ LIB_TREE_NODE_ITEM& LIB_TREE_NODE_LIBRARY::AddItem( LIB_TREE_ITEM* aItem )
 void LIB_TREE_NODE_LIBRARY::UpdateScore( const std::vector<std::unique_ptr<EDA_COMBINED_MATCHER>>& aMatchers,
                                          std::function<bool( LIB_TREE_NODE& aNode )>* aFilter )
 {
+    // A source group answers a search: without one (the search box cleared) it is out of view,
+    // whatever results it still holds
+    if( m_IsSourceGroup && aMatchers.empty() )
+    {
+        m_Score = 0;
+        m_ExactMatch = false;
+
+        for( std::unique_ptr<LIB_TREE_NODE>& child : m_Children )
+        {
+            child->m_Score = 0;
+            child->m_ExactMatch = false;
+        }
+
+        return;
+    }
+
     if( m_IsSourceGroup && m_Children.empty() )
     {
         // Shown only to say what it is doing ("Searching...", "Nothing found", "Sign in")

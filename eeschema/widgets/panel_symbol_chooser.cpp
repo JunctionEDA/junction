@@ -45,6 +45,7 @@
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
+#include <wx/srchctrl.h>
 #include <wx/timer.h>
 #include <wx/wxhtml.h>
 #include <wx/log.h>
@@ -388,6 +389,11 @@ void PANEL_SYMBOL_CHOOSER::OnChar( wxKeyEvent& aEvent )
                 m_tree->SetSearchString( wxEmptyString );
                 Regenerate();
                 GetFocusTarget()->SetFocus();
+
+                // The vendor results go with the search text
+                if( m_vendorTimer )
+                    m_vendorTimer->StartOnce( 1 );
+
                 return;
             }
         }
@@ -803,9 +809,15 @@ void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
     // A library row picked after a vendor part takes over; the tree losing its selection
     // while the vendor group is rebuilt leaves the vendor part's preview alone.
     if( node )
+    {
         clearVendorSelection();
+    }
     else if( m_vendorRow >= 0 )
+    {
+        // The tree cleared the details for its empty selection: the vendor part keeps them
+        selectVendorRow( m_vendorRow );
         return;
+    }
 
     if( node && node->m_LibId.IsValid() )
     {
@@ -917,6 +929,9 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection()
     m_vendorTimer = new wxTimer( this );
     Bind( wxEVT_TIMER, &PANEL_SYMBOL_CHOOSER::onVendorTimer, this, m_vendorTimer->GetId() );
     Bind( wxEVT_TEXT, &PANEL_SYMBOL_CHOOSER::onSearchText, this );
+
+    // The search box's clear button (macOS sends no text event for it)
+    Bind( wxEVT_SEARCH_CANCEL, &PANEL_SYMBOL_CHOOSER::onSearchText, this );
 
     // The search box may already hold the last search
     m_vendorTimer->StartOnce( 400 );
