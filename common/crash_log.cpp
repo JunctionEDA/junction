@@ -111,7 +111,12 @@ static wxString settingsFile()
 
 bool SendReports()
 {
-    wxFFile f( settingsFile(), wxS( "rb" ) );
+    // no settings yet is the usual case: wxFFile would log "can't open file", which shows as an error box
+    if( !wxFileName::FileExists( settingsFile() ) )
+        return true;
+
+    wxLogNull quiet;
+    wxFFile   f( settingsFile(), wxS( "rb" ) );
     wxString text;
 
     if( !f.IsOpened() || !f.ReadAll( &text ) )
