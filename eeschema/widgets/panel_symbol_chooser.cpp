@@ -57,6 +57,8 @@
 #include <collab/sch_vendor_parts.h>
 #include <confirm.h>
 #include <wx/app.h>
+#include <wx/dcmemory.h>
+#include <wx/imaglist.h>
 #include <wx/listctrl.h>
 #include <wx/utils.h>
 #include <thread>
@@ -908,6 +910,38 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection( wxWindow* aParent, wxSizer* aSize
     m_vendorList->AppendColumn( _( "Description" ), wxLIST_FORMAT_LEFT, aParent->FromDIP( 260 ) );
     m_vendorList->AppendColumn( _( "Stock" ), wxLIST_FORMAT_RIGHT, aParent->FromDIP( 70 ) );
 
+    // A colored dot in front of each part says which vendor it comes from (the web chooser's
+    // badge colors): LCSC, Mouser, DigiKey, Farnell, then any other vendor.
+    {
+        const int   size = aParent->FromDIP( 10 );
+        wxImageList* dots = new wxImageList( size, size, true );
+
+        for( const wxColour& c : { wxColour( 0x0b, 0x72, 0xc9 ), wxColour( 0x1d, 0x3f, 0x8f ), wxColour( 0xc8, 0x10, 0x2e ),
+                                   wxColour( 0xe0, 0x65, 0x0f ), wxColour( 0x80, 0x80, 0x80 ) } )
+        {
+            wxBitmap   bmp( size, size );
+            wxMemoryDC dc( bmp );
+            dc.SetBackground( *wxWHITE_BRUSH );
+            dc.Clear();
+            dc.SetBrush( wxBrush( c ) );
+            dc.SetPen( wxPen( c ) );
+            dc.DrawRoundedRectangle( 0, 0, size, size, size / 4.0 );
+            dc.SelectObject( wxNullBitmap );
+            wxBitmap mask( size, size, 1 );
+            wxMemoryDC mdc( mask );
+            mdc.SetBackground( *wxBLACK_BRUSH );
+            mdc.Clear();
+            mdc.SetBrush( *wxWHITE_BRUSH );
+            mdc.SetPen( *wxWHITE_PEN );
+            mdc.DrawRoundedRectangle( 0, 0, size, size, size / 4.0 );
+            mdc.SelectObject( wxNullBitmap );
+            bmp.SetMask( new wxMask( mask ) );
+            dots->Add( bmp );
+        }
+
+        m_vendorList->AssignImageList( dots, wxIMAGE_LIST_SMALL );
+    }
+
     aSizer->Add( m_vendorHeader, 0, wxLEFT | wxRIGHT | wxTOP, 5 );
     aSizer->Add( m_vendorList, 0, wxALL | wxEXPAND, 5 );
 
@@ -1040,7 +1074,10 @@ void PANEL_SYMBOL_CHOOSER::showVendorResults( const nlohmann::json& aAnswer )
         if( hit.contains( "stock" ) && hit["stock"].is_number_integer() )
             stock = wxString::Format( wxS( "%lld" ), hit["stock"].get<long long>() );
 
-        long item = m_vendorList->InsertItem( row, SCH_VENDOR_PARTS::ResultTitle( hit ) );
+        wxString vendor = text( hit, "vendor" );
+        int      dot = vendor == wxS( "lcsc" ) ? 0 : vendor == wxS( "mouser" ) ? 1 : vendor == wxS( "digikey" ) ? 2
+                       : vendor == wxS( "farnell" ) ? 3 : 4;
+        long item = m_vendorList->InsertItem( row, SCH_VENDOR_PARTS::ResultTitle( hit ), dot );
         m_vendorList->SetItem( item, 1, mpn );
         m_vendorList->SetItem( item, 2, text( hit, "description" ) );
         m_vendorList->SetItem( item, 3, stock );

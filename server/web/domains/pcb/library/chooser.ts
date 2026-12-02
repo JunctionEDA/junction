@@ -126,6 +126,10 @@ const CSS = `
 .klib-row.derived .klib-item { font-style: italic; }
 .klib-row.note .klib-item { color: var(--ink-2); font-style: italic; font-weight: 400; }
 .klib-row.sel.note .klib-item { color: var(--on-accent); }
+.klib-origin { display: inline-block; box-sizing: border-box; width: 52px; overflow: hidden; text-overflow: clip; height: 15px; line-height: 13px; margin: 0 6px 0 0; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; font-weight: 600; font-style: normal; text-align: center; vertical-align: 1px; color: var(--ink-2); }
+.klib-origin.vendor { background: var(--klib-origin); border-color: var(--klib-origin); color: #fff; }
+.klib-row.sel .klib-origin { border-color: color-mix(in srgb, var(--on-accent) 60%, transparent); color: var(--on-accent); }
+.klib-row.sel .klib-origin.vendor { color: #fff; box-shadow: 0 0 0 1px var(--on-accent); }
 .klib-spin { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 2px; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: klib-spin .7s linear infinite; vertical-align: -1px; }
 .klib-row.sel .klib-spin { border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); border-top-color: var(--on-accent); }
 @keyframes klib-spin { to { transform: rotate(360deg); } }
@@ -199,6 +203,27 @@ export function shownColumns(kind: LibKind, saved?: unknown): string[] {
   const list = Array.isArray(saved) ? saved.filter((c): c is string => typeof c === "string" && avail.includes(c)) : def;
   const out = ["Item", ...list.filter((c, i) => c !== "Item" && list.indexOf(c) === i)];
   return out.length > 1 || Array.isArray(saved) ? out : def;
+}
+/** Where a row's part comes from: the vendor a source reports, else the built-in source (KiCad's libraries, the project's). */
+const ORIGINS: Record<string, { label: string; title: string; color?: string }> = {
+  lcsc: { label: "LCSC", title: "LCSC / JLCPCB part", color: "#0b72c9" },
+  mouser: { label: "Mouser", title: "Mouser part", color: "#1d3f8f" },
+  digikey: { label: "DigiKey", title: "DigiKey part", color: "#c8102e" },
+  farnell: { label: "Farnell", title: "Farnell part", color: "#e0650f" },
+  official: { label: "KiCad", title: "KiCad library" },
+  project: { label: "Project", title: "Project library" },
+  dblib: { label: "Database", title: "Database library" },
+};
+export function originOf(it: LibItem | undefined): { key: string; label: string; title: string; color?: string } | null {
+  if (!it) return null;
+  const key = (it.origin || (it.source === "official" || it.source === "project" ? it.source : it.source.startsWith("dblib") ? "dblib" : "")).toLowerCase();
+  if (!key) return null;
+  const o = ORIGINS[key];
+  return o ? { key, ...o } : { key, label: key.charAt(0).toUpperCase() + key.slice(1), title: key };
+}
+function originBadge(it: LibItem | undefined): string {
+  const o = originOf(it); if (!o) return "";
+  return `<span class="klib-origin${o.color ? " vendor" : ""}" data-origin="${esc(o.key)}"${o.color ? ` style="--klib-origin:${o.color}"` : ""}>${esc(o.label)}</span>`;
 }
 /** A row's text in a column (LIB_TREE_NODE m_Fields; a library symbol's Value is its name). */
 export function columnText(it: LibItem | undefined, col: string, description: string): string {
@@ -467,7 +492,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         const tw = r.expandable ? `<span class="ktw${r.expanded ? "" : " shut"}" data-twist="" aria-hidden="true"></span>` : "";
         const derived = !!(r.item && r.depth === 1 && r.item.extends);
         html += `<div class="klib-row${r.depth === 0 ? " lib" : ""}${note ? " note" : ""}${derived ? " derived" : ""}${r.key === selKey ? " sel" : ""}" style="top:${i * ROW_H}px" data-i="${i}" title="${esc(r.item ? (r.item.library ? r.item.library + ":" : "") + r.item.name : r.label)}">`
-          + `<span class="klib-item" style="padding-left:${4 + r.depth * 16}px${r.item && r.depth === 1 && incompatible((r.item.library ? r.item.library + ":" : "") + r.item.name) ? ";color:rgb(200,120,0)" : ""}"><span class="klib-tw">${tw}</span>${(r.depth === 0 || r.key.endsWith("/@loading")) && r.group.loading ? '<span class="klib-spin"></span>' : ""}${esc(r.label)}</span>`
+          + `<span class="klib-item" style="padding-left:${4 + r.depth * 16}px${r.item && r.depth === 1 && incompatible((r.item.library ? r.item.library + ":" : "") + r.item.name) ? ";color:rgb(200,120,0)" : ""}"><span class="klib-tw">${tw}</span>${(r.depth === 0 || r.key.endsWith("/@loading")) && r.group.loading ? '<span class="klib-spin"></span>' : ""}${r.depth === 1 && r.item ? originBadge(r.item) : ""}${esc(r.label)}</span>`
           + columns.slice(1).map((c) => `<span class="klib-desc">${esc(columnText(r.depth === 2 ? undefined : r.item, c, r.description))}</span>`).join("") + `</div>`;
       }
       rowsEl.innerHTML = html;
@@ -860,7 +885,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         const src = g.src; g.loading = true; g.error = "";
         Promise.resolve().then(() => src.search(query, kind)).then((list) => {
           if (closed || token !== sourceToken) return;
-          g.items = (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id }));
+          g.items = (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined }));
           g.loading = false; queueRefresh();
         }, (e: Error) => { if (closed || token !== sourceToken) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
       }

@@ -32,6 +32,9 @@ export interface LibItem {
   pads?: number;
   /** Which source resolves the item: "official", "project", "placed" or a registered source id. */
   source: string;
+  /** Where the part itself comes from, shown as a badge on its chooser row: "lcsc", "mouser", "digikey", "farnell"
+   *  or any other key a source reports.  Without it the row's source decides ("official" is KiCad). */
+  origin?: string;
 }
 
 /** What a source hands back for a chosen item: the s-expression plus field values to apply. */
@@ -52,7 +55,7 @@ export interface LibrarySource {
   id: string;
   label: string;
   kinds: LibKind[];
-  search(query: string, kind: LibKind): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string }>>;
+  search(query: string, kind: LibKind): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>>;
   fetch(item: { id: string; name: string; description?: string; keywords?: string; library?: string }, kind: LibKind): Promise<FetchedItem>;
 }
 

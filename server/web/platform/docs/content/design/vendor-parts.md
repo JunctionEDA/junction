@@ -22,6 +22,8 @@ Junction can put real, buyable parts straight into your design.
 
 Vendor parts also show up while you search in KiCad's own **Place Symbols** chooser, in the browser and the desktop app.
 
+Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app's vendor list shows the same colors as a dot in front of each part.
+
 ## Thermal vias in an exposed pad
 
 LCSC footprints often draw the thermal vias of an exposed pad as plain vias with no pad number. Junction now gives each one the number of the exposed pad it sits in, the way KiCad's own footprints do, so the vias join the pad's net (usually ground) instead of being left as copper on no net. This applies to parts imported from now on: a part imported earlier keeps its old footprint until you place it again or change its footprint.

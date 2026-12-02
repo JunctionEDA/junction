@@ -382,6 +382,8 @@ wxString SCH_VENDOR_PARTS::ResultTitle( const nlohmann::json& aResult )
             title = wxS( "Mouser" );
         else if( vendor == wxS( "digikey" ) )
             title = wxS( "DigiKey" );
+        else if( vendor == wxS( "farnell" ) )
+            title = wxS( "Farnell" );
         else
             title = vendor;
     }
