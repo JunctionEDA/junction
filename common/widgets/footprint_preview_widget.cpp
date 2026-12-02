@@ -126,6 +126,21 @@ void FOOTPRINT_PREVIEW_WIDGET::DisplayFootprint( const LIB_ID& aFPID )
 }
 
 
+void FOOTPRINT_PREVIEW_WIDGET::DisplayFootprintText( const wxString& aSexpr, const wxString& aErrorText )
+{
+    if( !m_prev_panel )
+        return;
+
+    // Not a library footprint: the next DisplayFootprint() of any LIB_ID draws again
+    m_libid.clear();
+
+    if( m_prev_panel->DisplayFootprintText( aSexpr ) )
+        ClearStatus();
+    else
+        SetStatusText( aErrorText );
+}
+
+
 void FOOTPRINT_PREVIEW_WIDGET::DisplayFootprints( std::shared_ptr<FOOTPRINT> aFootprintA,
                                                   std::shared_ptr<FOOTPRINT> aFootprintB )
 {

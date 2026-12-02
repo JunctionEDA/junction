@@ -45,6 +45,8 @@
 #include <wx/stattext.h>
 #include <dialog_shim.h>
 #include <project_pcb.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+#include <ki_exception.h>
 
 
 FOOTPRINT_PREVIEW_PANEL::FOOTPRINT_PREVIEW_PANEL( KIWAY* aKiway, wxWindow* aParent,
@@ -214,6 +216,33 @@ bool FOOTPRINT_PREVIEW_PANEL::DisplayFootprint( const LIB_ID& aFPID )
     ForceRefresh();
 
     return m_currentFootprint != nullptr;
+}
+
+
+bool FOOTPRINT_PREVIEW_PANEL::DisplayFootprintText( const wxString& aSexpr )
+{
+    std::shared_ptr<FOOTPRINT> footprint;
+
+    try
+    {
+        PCB_IO_KICAD_SEXPR io;
+        BOARD_ITEM*        parsed = io.Parse( aSexpr );
+
+        if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( parsed ) )
+            footprint.reset( fp );
+        else
+            delete parsed;
+    }
+    catch( const IO_ERROR& )
+    {
+    }
+
+    if( !footprint )
+        return false;
+
+    DisplayFootprints( footprint, nullptr );
+    ForceRefresh();
+    return true;
 }
 
 

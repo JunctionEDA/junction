@@ -1182,7 +1182,25 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
         if( fpid.IsEmpty() )
             m_fp_preview->SetStatusText( _( "No footprint specified" ) );
         else if( fpid.StartsWith( m_vendorNickname + wxS( ":" ) ) )
-            m_fp_preview->SetStatusText( wxString::Format( _( "Footprint %s comes with the part" ), fpid ) );
+        {
+            // The vendor's footprint is in no library until the part is kept: draw it from
+            // the part's own drawing
+            const nlohmann::json cad = aPart.value( "cad", nlohmann::json() );
+            const nlohmann::json fp = cad.is_object() ? cad.value( "footprint", nlohmann::json() )
+                                                      : nlohmann::json();
+            std::string          text = fp.is_object() ? fp.value( "sexpr", std::string() ) : std::string();
+
+            if( text.empty() )
+            {
+                m_fp_preview->SetStatusText( wxString::Format( _( "Footprint %s comes with the part" ), fpid ) );
+            }
+            else
+            {
+                m_fp_preview->DisplayFootprintText( wxString::FromUTF8( text ),
+                                                    wxString::Format( _( "Footprint %s comes with the part" ),
+                                                                      fpid ) );
+            }
+        }
         else
             showFootprint( fpid );
     }

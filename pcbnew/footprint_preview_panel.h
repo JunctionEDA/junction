@@ -61,6 +61,8 @@ public:
     }
 
     bool DisplayFootprint( const LIB_ID& aFPID ) override;
+    bool DisplayFootprintText( const wxString& aSexpr ) override;
+
     void DisplayFootprints( std::shared_ptr<FOOTPRINT> aFootprintA,
                             std::shared_ptr<FOOTPRINT> aFootprintB ) override;
 
