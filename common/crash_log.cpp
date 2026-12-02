@@ -28,6 +28,7 @@
 #include <wx/utils.h>
 #include <wx/timer.h>
 #include <wx/toplevel.h>
+#include <wx/eventfilter.h>
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <ctime>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <typeinfo>
@@ -485,6 +487,45 @@ bool Unattended()
 }
 
 
+/// Counts the events the app handles, by event class and target class: after a hang the smoke watch turns it on for
+/// one tick, and the busiest entries show what keeps the event loop from returning (a CallAfter's class names the
+/// lambda that queued it).
+class EVENT_TALLY : public wxEventFilter
+{
+public:
+    int FilterEvent( wxEvent& aEvent ) override
+    {
+        wxString key = demangle( typeid( aEvent ).name() );
+        key << wxString::Format( wxS( " type %d" ), (int) aEvent.GetEventType() );
+
+        if( wxObject* obj = aEvent.GetEventObject() )
+            key << wxS( " on " ) << demangle( typeid( *obj ).name() );
+
+        m_counts[key]++;
+        return Event_Skip;
+    }
+
+    wxString Top( int aMax ) const
+    {
+        std::vector<std::pair<int, wxString>> v;
+
+        for( const auto& [key, n] : m_counts )
+            v.emplace_back( n, key );
+
+        std::sort( v.rbegin(), v.rend() );
+        wxString out;
+
+        for( int i = 0; i < (int) v.size() && i < aMax; i++ )
+            out << wxString::Format( wxS( "events: %d x %s\n" ), v[i].first, v[i].second.Left( 300 ) );
+
+        return out;
+    }
+
+private:
+    std::map<wxString, int> m_counts;
+};
+
+
 /// The unattended smoke test (JX_SMOKE_TEST, pcbnew/smoke_test.cpp): every 20 s, the last actions and the open
 /// windows go in its log, so a run that hangs on a question shows which.
 class SMOKE_WATCH : public wxTimer
@@ -521,9 +562,22 @@ public:
         m_still = ( next == m_lastNext ) ? m_still + 1 : 0;
         m_lastNext = next;
 
+        if( m_tally )
+        {
+            wxEvtHandler::RemoveFilter( m_tally.get() );
+            line = m_tally->Top( 15 ) + wxString::Format( wxS( "pending events: %d\n" ),
+                                                         (int) ( wxTheApp && wxTheApp->HasPendingEvents() ) );
+            m_tally.reset();
+
+            if( f.IsOpened() )
+                f.Write( line );
+        }
+
         if( m_still >= 6 && !m_dumped )
         {
             m_dumped = true;
+            m_tally = std::make_unique<EVENT_TALLY>();
+            wxEvtHandler::AddFilter( m_tally.get() );
             writeReport( wxS( "hang" ), wxS( "smoke test: no progress for two minutes" ), false, wxS( "smoke watch" ),
                          stackText( 0 ),
                          wxFileName( ReportDir(), wxString::Format( wxS( "hang-%s-%lu.txt" ),
@@ -533,6 +587,7 @@ public:
     }
 
 private:
+    std::unique_ptr<EVENT_TALLY> m_tally;
     int  m_lastNext = -1;
     int  m_still = 0;
     bool m_dumped = false;

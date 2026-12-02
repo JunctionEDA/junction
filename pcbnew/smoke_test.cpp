@@ -30,6 +30,7 @@
 #include <wx/timer.h>
 #include <wx/utils.h>
 
+#include <cstdlib>
 #include <memory>
 
 
@@ -172,7 +173,7 @@ void PCB_EDIT_FRAME::RunSmokeTest()
 
                             // something hidden can keep the app alive on Linux and Windows: end it outright
                             wxTimer* quit = new wxTimer();
-                            quit->Bind( wxEVT_TIMER, []( wxTimerEvent& ) { wxTheApp->ExitMainLoop(); } );
+                            quit->Bind( wxEVT_TIMER, []( wxTimerEvent& ) { smokeLog( wxS( "exit forced" ) ); std::_Exit( 0 ); } );
                             quit->StartOnce( 3000 );
                         } );
             } );
