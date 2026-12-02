@@ -48,7 +48,9 @@
   @media (max-width: 900px) {
     #dockPlugins { position: absolute; top: 0; bottom: 0; right: 0; z-index: 30; max-width: calc(100% - 40px); box-shadow: var(--shadow); }
   }
-  #stage { position: relative; background: var(--canvas); overflow: hidden; touch-action: none; cursor: default; min-width: 0; }
+  #stage { position: relative; background: var(--canvas); overflow: hidden; touch-action: none; cursor: default; min-width: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* phones and tablets: a held or dragged finger never selects the page text (touch.ts owns the canvas gestures) */
+  @media (pointer: coarse) { #editor { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } #editor input, #editor textarea, #editor [contenteditable] { -webkit-user-select: text; user-select: text; } }
   #stage:focus { outline: none; }
   #stage.pan { cursor: grab; } #stage.comment { cursor: cell; } #stage.zoomtool { cursor: zoom-in; } #stage.measure { cursor: crosshair; }
   #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }

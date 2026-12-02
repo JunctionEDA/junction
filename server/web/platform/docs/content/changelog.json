@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-02",
+    "date": "2026-12-02",
+    "items": [
+      { "title": "Pan and pinch-zoom on a phone", "summary": "In a mobile browser, dragging one finger now pans the canvas and pinching zooms it, instead of drawing a selection box. A tap selects, two taps open properties and a held finger opens the context menu. Dragging no longer selects page text.", "doc": "getting-started/editor-window" }
+    ]
+  },
+  {
     "id": "2026-12-01",
     "date": "2026-12-01",
     "items": [

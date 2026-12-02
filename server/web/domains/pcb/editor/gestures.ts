@@ -30,6 +30,7 @@ import { markerWinsAt } from "./contextmenu";
 import { DEFAULT_WHEEL, makeZoomController, wheelAction, type WheelSettings } from "./wheel-model";
 import { IS_MAC } from "../../../shared/keys";
 import { isPastDragThreshold } from "../tools/drag-threshold";
+import { installTouch } from "./touch";
 
 // typed faces of the untyped editor modules this file leans on
 type Mm = [number, number];
@@ -845,6 +846,7 @@ function onUpCapture(ev: PointerEvent): void {
 /** Wire the stage.  Capture phase and registered first, so these see every event before the tool modules do. */
 export function installGestures(open: OpenMenu): void {
   openMenu = open;
+  installTouch();   // fingers first: a drag pans, a pinch zooms, a tap is a click (touch.ts)
   stage.addEventListener("wheel", onWheel, { passive: false });
   // A press on the canvas takes the keyboard back from whatever chrome control had it — a toolbar selector or
   // checkbox, or a panel's text box such as the search panel Ctrl+G focuses — as clicking pcbnew's canvas does

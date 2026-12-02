@@ -3,7 +3,7 @@ title: The editor window
 summary: A tour of the editor: menus, toolbars, panes, tabs, the status bar and the collaboration controls.
 section: start
 order: 4
-keywords: [interface, ui, toolbar, panes, dock, layout, tabs, status bar, menu, presence, avatars]
+keywords: [interface, ui, toolbar, panes, dock, layout, tabs, status bar, menu, presence, avatars, touch, phone, tablet, mobile, pan, pinch]
 ---
 ![The board editor in the browser](editor-pcb.webp)
 
@@ -39,6 +39,17 @@ Drag a pane's tab to move it; the layout is remembered per browser.
 Coordinates, grid, zoom, the current layer, and messages. When a schematic has changes the board has not picked up yet, **Tools → Update PCB from Schematic** gets a pulsing red dot.
 
 ![The status bar](ew-status-bar.webp)
+
+## On a phone or tablet
+
+The canvas follows the usual touch gestures in a mobile browser:
+
+- **Drag one finger** to pan. It never draws a selection box or moves a part, even when the drag starts on one.
+- **Pinch two fingers** to zoom about the point between them.
+- **Tap** to click: select an item, place a point with a drawing tool, or drop an item that is moving. Two quick taps are a double click, which opens properties or enters a sheet.
+- **Hold a finger** still to open the context menu.
+
+A mouse, trackpad or pen keeps the desktop behaviour.
 
 ## Command search
 
