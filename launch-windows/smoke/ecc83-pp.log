@@ -1,0 +1,70 @@
+
+opened D:/a/junction/junction/work/ecc83/ecc83-pp.kicad_pcb
+page 0 Board Stackup
+page 1 Board Editor Layers
+page 2 Physical Stackup
+page 3 Board Finish
+page 4 Drill Chart
+page 5 Text & Graphics
+page 6 Defaults
+page 7 Formatting
+page 8 Text Variables
+page 9 Design Rules
+page 10 Constraints
+page 11 Clearance
+page 12 Minimum clearance
+page 13 Copper to hole clearance
+page 14 Copper to edge clearance
+page 15 Physical clearance
+page 16 Creepage distance
+page 17 Minimum thermal relief spoke count
+page 18 Tracks and Vias
+page 19 Minimum track width
+page 20 Minimum connection width
+page 21 Minimum annular width
+page 22 Minimum via diameter
+page 23 Via style
+page 24 Maximum via count
+page 25 Holes
+page 26 Minimum drill size
+page 27 Hole size
+page 28 Hole to hole clearance
+page 29 Microvia stack depth
+page 30 Hole aspect ratio
+page 31 Silkscreen
+page 32 Silk to silk clearance
+page 33 Minimum text height and thickness
+page 34 Silk to solder mask clearance
+page 35 Mask and Paste
+page 36 Solder Mask/Paste
+page 37 Solder mask expansion
+page 38 Minimum solder mask sliver
+page 39 Solder paste expansion
+page 40 High Speed
+page 41 Matched length for differential pairs
+page 42 Absolute length
+page 43 Differential pair routing
+page 44 Footprints
+page 45 Permitted layers
+page 46 Allowed orientation
+page 47 Vias under SMD pads
+page 48 Courtyard clearance
+page 49 Pre-defined Sizes
+page 50 Microvia Stacks
+page 51 Zones
+page 52 Teardrops
+page 53 Length-tuning Patterns
+page 54 Tuning Profiles
+page 55 Net Classes
+page 56 Differential Pairs
+page 57 Component Classes
+watch: [03:33:19 action: pcbnew.Control.layerChanged] [03:33:19 action: common.Control.updateUnits] [03:33:19 action: common.Control.zoomFitScreen] [03:33:19 dialog.open: Opening dialog Board Setup] windows: "ecc83-pp — PCB Editor" "Board Setup"
+page 58 Custom Rules
+page 59 Violation Severity
+page 60 Board Data
+page 61 Embedded Files
+board setup OK
+board setup closed
+zones filled
+done
+exit 0
