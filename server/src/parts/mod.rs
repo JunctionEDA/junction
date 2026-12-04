@@ -58,6 +58,8 @@ const INFO_TTL_HOURS: i64 = 24;
 const CAD_RECHECK_DAYS: i64 = 7;
 /// The library nickname drawings carry when they are not placed from a saved library.
 const DEFAULT_LIB: &str = "LCSC";
+/// An LCSC part EasyEDA had no drawings for is asked about again after this long.
+const UNDRAWN_RECHECK_HOURS: i64 = 24;
 
 fn api_err(status: StatusCode, code: &'static str, msg: impl Into<String>) -> AppError {
     AppError::Api(status, code, msg.into())
@@ -332,7 +334,19 @@ fn fresh(at: Option<DateTime<Utc>>, hours: i64) -> bool {
 /// Ask the vendor about one part and cache the answer.
 async fn fetch_part(state: &AppState, keys: &Keys, vendor: &str, id: &str) -> Result<(), VendorErr> {
     let stored = if vendor == "lcsc" {
-        let raw = vendors::easyeda_component(id).await?;
+        let raw = match vendors::easyeda_component(id).await {
+            Ok(raw) => raw,
+            // LCSC sells parts EasyEDA has no drawings for: keep what the search knows about it, and
+            // that it has none, so neither the search nor the chooser asks EasyEDA again for a while
+            Err(e) if e.kind == ErrKind::NotFound => {
+                let hit = vendors::search("lcsc", keys, id, 5).await.ok().and_then(|h| h.into_iter().find(|h| h.vendor_id == id));
+                let Some(info) = hit else { return Err(e) };
+                store_part(state, &info, None).await.map_err(|_| VendorErr { kind: ErrKind::Other, message: "The part could not be saved.".into() })?;
+                mark_undrawn(state, "lcsc", id).await;
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         let conv = easyeda::convert(&raw).ok();
         let mut info = vendors::lcsc_info_from_easyeda(id, &raw, conv.as_ref());
         // EasyEDA knows the part and its drawings; JLCPCB's search knows the datasheet, the
@@ -376,13 +390,85 @@ async fn fetch_part(state: &AppState, keys: &Keys, vendor: &str, id: &str) -> Re
     stored.map_err(|_| VendorErr { kind: ErrKind::Other, message: "The part could not be saved.".into() })
 }
 
+/// Remember that EasyEDA has no drawings for an LCSC part (its `cad_checked_at`, unused otherwise for LCSC rows).
+async fn mark_undrawn(state: &AppState, vendor: &str, id: &str) {
+    let _ = sqlx::query("UPDATE parts SET cad_checked_at = now() WHERE vendor = $1 AND vendor_id = $2 AND cad_raw IS NULL")
+        .bind(vendor)
+        .bind(id)
+        .execute(&state.pool)
+        .await;
+}
+
+/// Whether a search hit comes with a symbol and a footprint, as the chooser would show them:
+/// `Some(false)` only when that is known, `None` when it could not be found out just now.
+async fn has_drawings(state: &AppState, keys: &Keys, hit: &PartInfo) -> Option<bool> {
+    let mut have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
+    if hit.vendor == "lcsc" && !have.as_ref().is_some_and(|r| r.cad_raw.is_some() || fresh(r.cad_checked_at, UNDRAWN_RECHECK_HOURS)) {
+        if !easyeda_probe_allowed() {
+            return None;
+        }
+        match vendors::easyeda_component(&hit.vendor_id).await {
+            Ok(raw) => store_part(state, hit, Some(&raw)).await.ok()?,
+            Err(e) if e.kind == ErrKind::NotFound => {
+                store_part(state, hit, None).await.ok()?;
+                mark_undrawn(state, "lcsc", &hit.vendor_id).await;
+            }
+            Err(_) => return None,
+        }
+        have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
+    }
+    // A Mouser/DigiKey/Farnell hit not seen before is kept on what the search says about it, as
+    // never fetched (so opening it asks the vendor), so its LCSC twin is looked up only once.
+    if have.is_none() {
+        sqlx::query("INSERT INTO parts (vendor, vendor_id, mpn, manufacturer, info, info_fetched_at) VALUES ($1, $2, $3, $4, $5, NULL) ON CONFLICT (vendor, vendor_id) DO NOTHING")
+            .bind(&hit.vendor)
+            .bind(&hit.vendor_id)
+            .bind(&hit.mpn)
+            .bind(&hit.manufacturer)
+            .bind(serde_json::to_value(hit).unwrap_or(Value::Null))
+            .execute(&state.pool)
+            .await
+            .ok()?;
+        have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
+    }
+    let row = have?;
+    let info = info_of(&row);
+    let src = cad_source(state, keys, &row, &info).await.ok()?;
+    let view = part_view(state, keys, &row, src.as_ref(), DEFAULT_LIB, None).await;
+    let cad = &view["cad"];
+    Some(!cad["symbol"].is_null() && !cad["footprint"].is_null())
+}
+
+/// EasyEDA turns a caller away for a while after a burst of requests, so the searches' checks
+/// share a budget; a part not checked for want of it is listed, and checked by a later search.
+fn easyeda_probe_allowed() -> bool {
+    const PER_MINUTE: u32 = 40;
+    static BUDGET: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
+    let mut g = BUDGET.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let (start, used) = g.get_or_insert((now, 0));
+    if now.duration_since(*start) >= std::time::Duration::from_secs(60) {
+        *start = now;
+        *used = 0;
+    }
+    if *used >= PER_MINUTE {
+        return false;
+    }
+    *used += 1;
+    true
+}
+
+async fn drawn_within(state: &AppState, keys: &Keys, hit: PartInfo) -> Option<bool> {
+    tokio::time::timeout(std::time::Duration::from_secs(15), has_drawings(state, keys, &hit)).await.ok().flatten()
+}
+
 /// The cached part, fetched or refreshed as needed.  The bool says the copy is
 /// stale: older than it should be because the vendor could not be asked.
 async fn ensure_part(state: &AppState, keys: &Keys, vendor: &str, id: &str, refresh: bool) -> AppResult<(PartRow, Option<String>)> {
     let have = load_part(state, vendor, id).await?;
     let wants_fetch = match &have {
         None => true,
-        Some(row) => refresh || !fresh(row.info_fetched_at, INFO_TTL_HOURS) || (vendor == "lcsc" && row.cad_raw.is_none()),
+        Some(row) => refresh || !fresh(row.info_fetched_at, INFO_TTL_HOURS) || (vendor == "lcsc" && row.cad_raw.is_none() && !fresh(row.cad_checked_at, UNDRAWN_RECHECK_HOURS)),
     };
     if !wants_fetch {
         return Ok((have.unwrap(), None));
@@ -593,10 +679,13 @@ pub struct SearchQuery {
     vendor: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
+    /// 1: only parts that come with a symbol and a footprint (what the part choosers show)
+    #[serde(default)]
+    drawn: Option<String>,
 }
 
 /// GET /api/parts/search?q=&vendor=lcsc|mouser|digikey|all
-pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, Query(q): Query<SearchQuery>) -> AppResult<Json<Value>> {
+pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, headers: axum::http::HeaderMap, Query(q): Query<SearchQuery>) -> AppResult<Json<Value>> {
     let text = q.q.trim().to_string();
     if text.len() < 2 {
         return Err(AppError::BadRequest("Type at least two characters to search.".into()));
@@ -612,7 +701,9 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, Que
     let mut results: Vec<PartInfo> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
-    // A bare LCSC number names one part: answer with exactly that part.
+    // A bare LCSC number names one part: answer with exactly that part, and nothing else, whether
+    // or not it is found (other vendors' keyword search on "C1551932" finds only noise).
+    let mut one_part = false;
     if vendors::is_lcsc_id(&text) && wanted.contains(&"lcsc") {
         let id = text.to_ascii_uppercase();
         match ensure_part(&state, &keys, "lcsc", &id, false).await {
@@ -621,26 +712,45 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, Que
             Err(AppError::Api(..)) => {}
             Err(e) => return Err(e),
         }
-        if which != "all" || !results.is_empty() {
-            return Ok(Json(json!({ "query": text, "results": results, "errors": errors })));
-        }
+        one_part = true;
     }
 
-    let calls = wanted.iter().map(|v| {
-        let keys = &keys;
-        let text = &text;
-        async move { (*v, vendors::search(v, keys, text, limit).await) }
-    });
-    for (vendor, res) in futures_util::future::join_all(calls).await {
-        match res {
-            Ok(hits) => results.extend(hits),
-            Err(e) => {
-                let app: AppError = e.into();
-                if let AppError::Api(_, code, msg) = app {
-                    errors.push(json!({ "vendor": vendor, "code": code, "message": msg }));
+    if !one_part {
+        let calls = wanted.iter().map(|v| {
+            let keys = &keys;
+            let text = &text;
+            async move { (*v, vendors::search(v, keys, text, limit).await) }
+        });
+        for (vendor, res) in futures_util::future::join_all(calls).await {
+            match res {
+                Ok(hits) => results.extend(hits),
+                Err(e) => {
+                    let app: AppError = e.into();
+                    if let AppError::Api(_, code, msg) = app {
+                        errors.push(json!({ "vendor": vendor, "code": code, "message": msg }));
+                    }
                 }
             }
         }
+    }
+
+    // The choosers list only parts that can be placed with a symbol and a footprint.  A part that
+    // could not be checked just now (a vendor's bad moment) stays: opening it says why.
+    let mut hidden = 0usize;
+    // Desktop apps from before `drawn` (2.4.1) search only from their choosers: they get the same list.
+    let from_desktop = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(|ua| ua.starts_with("KiCad/"));
+    let drawn = truthy(&q.drawn) || (q.drawn.is_none() && from_desktop);
+    if drawn && !results.is_empty() {
+        use futures_util::StreamExt;
+        let (state_ref, keys_ref) = (&state, &keys);
+        let verdicts: Vec<Option<bool>> = futures_util::stream::iter(results.clone().into_iter().map(|r| drawn_within(state_ref, keys_ref, r)))
+        .buffered(6)
+        .collect()
+        .await;
+        let before = results.len();
+        let mut keep = verdicts.into_iter();
+        results.retain(|_| keep.next().flatten() != Some(false));
+        hidden = before - results.len();
     }
     // Which hits are already cached with drawings (so the list can say so without a fetch).
     let ids: Vec<String> = results.iter().filter(|r| r.vendor == "lcsc").map(|r| r.vendor_id.clone()).collect();
@@ -661,7 +771,7 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, Que
             v
         })
         .collect();
-    Ok(Json(json!({ "query": text, "results": out, "errors": errors })))
+    Ok(Json(json!({ "query": text, "results": out, "errors": errors, "hidden": hidden })))
 }
 
 #[derive(Deserialize)]

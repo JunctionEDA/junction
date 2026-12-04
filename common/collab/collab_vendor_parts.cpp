@@ -375,6 +375,16 @@ wxString COLLAB_VENDOR_PARTS::ResultsSummary( const nlohmann::json& aAnswer, con
     for( const nlohmann::json& hit : Results( aAnswer ) )
         count += Key( hit ).empty() ? 0 : 1;
 
+    int hidden = aAnswer.is_object() && aAnswer.contains( "hidden" ) && aAnswer["hidden"].is_number_integer()
+                         ? aAnswer["hidden"].get<int>()
+                         : 0;
+
+    if( count == 0 && hidden > 0 )
+    {
+        return wxString::Format( _( "Nothing for \"%s\" comes with a symbol and footprint." ), aQuery )
+               + errors;
+    }
+
     if( count == 0 )
         return wxString::Format( _( "Nothing found for \"%s\"." ), aQuery ) + errors;
 

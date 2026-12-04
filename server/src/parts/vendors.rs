@@ -423,12 +423,36 @@ pub async fn easyeda_component(lcsc_id: &str) -> VResult<Value> {
         return Err(VendorErr::new(ErrKind::NotFound, "An LCSC part number looks like C8734."));
     }
     let url = format!("{}/api/products/{id}/components", cfg().easyeda_url);
-    let (status, v) = read_json("EasyEDA (LCSC's drawing library)", http().get(&url).query(&[("version", "6.4.19.5")]).send().await).await?;
-    let result = v.get("result").cloned().unwrap_or(Value::Null);
-    if status == 404 || !result.is_object() || result.get("dataStr").is_none() {
-        return Err(VendorErr::new(ErrKind::NotFound, format!("LCSC has no part {id}, or no drawings for it.")));
+    let what = "EasyEDA (LCSC's drawing library)";
+    let resp = http().get(&url).query(&[("version", "6.4.19.5")]).send().await.map_err(|e| VendorErr::net(what, e))?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.map_err(|e| VendorErr::net(what, e))?;
+    let v = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let out = easyeda_result(&id, status, &v);
+    if let Err(e) = &out {
+        // what EasyEDA really said, so a refusal is never mistaken for "no drawings" again
+        let head: String = text.chars().take(200).collect();
+        tracing::warn!(part = %id, status, kind = ?e.kind, body = %head, "easyeda component lookup failed");
     }
-    Ok(result)
+    out
+}
+
+/// What EasyEDA's answer means.  Only its own "not found" says the part has no drawings: a refusal
+/// (403/429 when it has had too many requests) or an answer without drawings is the service's bad
+/// moment, and must not be remembered or shown as "this part has none".
+fn easyeda_result(id: &str, status: u16, v: &Value) -> VResult<Value> {
+    let result = v.get("result").cloned().unwrap_or(Value::Null);
+    let code = int(v.get("code"));
+    if result.is_object() && result.get("dataStr").is_some_and(|d| !d.is_null()) {
+        return Ok(result);
+    }
+    if status == 404 || code == Some(404) || (status < 400 && v.get("success").and_then(Value::as_bool) == Some(false) && code.is_none()) {
+        return Err(VendorErr::new(ErrKind::NotFound, format!("LCSC has no drawings for {id}.")));
+    }
+    if status == 403 || status == 429 || code == Some(403) || code == Some(429) {
+        return Err(VendorErr::new(ErrKind::Unreachable, "EasyEDA (LCSC's drawing library) is refusing requests for a moment. Try again in a few minutes.".to_string()));
+    }
+    Err(VendorErr::new(ErrKind::Unreachable, format!("EasyEDA (LCSC's drawing library) gave no drawings for {id} (it answered {status}). Try again in a few minutes.")))
 }
 
 /// Part data out of EasyEDA's answer (it names the part, its maker, package, stock and price).
@@ -1113,5 +1137,24 @@ mod tests {
         assert_eq!(part.datasheet, "https://www.st.com/ds.pdf");
         assert_eq!(part.package, "48-LQFP");
         assert_eq!(part.lifecycle, "Active");
+    }
+}
+
+#[cfg(test)]
+mod easyeda_answer_tests {
+    use super::*;
+
+    #[test]
+    fn only_easyeda_s_own_not_found_means_no_drawings() {
+        let found = json!({ "success": true, "result": { "dataStr": { "head": {} } } });
+        assert!(easyeda_result("C1", 200, &found).is_ok());
+        let missing = json!({ "success": false, "code": 404, "message": "Component not found" });
+        assert_eq!(easyeda_result("C1", 200, &missing).unwrap_err().kind, ErrKind::NotFound);
+        assert_eq!(easyeda_result("C1", 404, &Value::Null).unwrap_err().kind, ErrKind::NotFound);
+        // a refusal, a challenge page or an empty answer is EasyEDA's bad moment, not "no drawings"
+        assert_eq!(easyeda_result("C1", 403, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 429, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 200, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 503, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
     }
 }

@@ -48,7 +48,8 @@ function registerSource(): boolean {
     id: "vendors", label: "Vendors (LCSC, Mouser, DigiKey, Farnell)", kinds: ["symbol", "footprint"],
     async search(query) {
       if (query.trim().length < 2) return [];
-      const r = await api.search(query.trim(), "all");
+      // parts without a symbol and footprint cannot be placed from here, so they are not listed
+      const r = await api.search(query.trim(), "all", { drawn: true });
       return r.results.map((p) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor }));
     },
     async fetch(item, kind) {

@@ -144,7 +144,12 @@ wxString COLLAB_REST::DescribeError( const ERROR_INFO& aError )
     {
     case 401: return _( "Your sign-in is no longer valid.  Sign out and sign in again." );
     case 403: return _( "You do not have permission to do this." );
-    case 404: return _( "It no longer exists, or you no longer have access to it." );
+    case 404:
+        // The server's own words when it has some ("LCSC has no drawings for C1551932.")
+        if( !aError.message.IsEmpty() )
+            break;
+
+        return _( "It no longer exists, or you no longer have access to it." );
     default:  break;
     }
 
@@ -335,7 +340,7 @@ std::optional<nlohmann::json> COLLAB_REST::SearchParts( const wxString& aServerU
 {
     KICAD_CURL_EASY curl;
     setupRequest( curl,
-                  wxString::Format( wxS( "%s/api/parts/search?vendor=all&limit=%d&q=%s" ), aServerUrl, aLimit,
+                  wxString::Format( wxS( "%s/api/parts/search?vendor=all&drawn=1&limit=%d&q=%s" ), aServerUrl, aLimit,
                                     wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
                   aToken );
     curl.SetTimeout( 30 );

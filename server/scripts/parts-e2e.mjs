@@ -145,6 +145,31 @@ let stm;
 
   const direct = await call(alice, 'GET', '/api/parts/search?q=C25804');
   eq('searching an LCSC number returns exactly that part', [direct.j.results.length, direct.j.results[0]?.vendor_id, direct.j.results[0]?.mpn], [1, 'C25804', '0603WAF1002T5E']);
+
+  // C2913192 (ESP32-S3, QFN-56) is sold by LCSC, but EasyEDA has no drawings for it and no KiCad footprint
+  // matches the package for certain
+  const undrawn = await part(alice, 'lcsc', 'C2913192');
+  eq('an LCSC part without drawings still opens, with no drawings', [undrawn.status, undrawn.j.vendor_id, undrawn.j.mpn, undrawn.j.cad], [200, 'C2913192', 'ESP32-S3', null]);
+  const byNumber = await call(alice, 'GET', '/api/parts/search?q=C2913192');
+  eq('searching its number gives that part and nothing from a keyword search', byNumber.j.results.map((r) => r.vendor_id), ['C2913192']);
+  const drawnOnly = await call(alice, 'GET', '/api/parts/search?q=C2913192&drawn=1');
+  eq('… and the choosers list nothing, saying one was left out', [drawnOnly.j.results.length, drawnOnly.j.hidden], [0, 1]);
+  const all = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3');
+  const listed = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3&drawn=1');
+  check('a keyword search lists it', all.j.results.some((r) => r.vendor_id === 'C2913192'));
+  check('… the choosers\' search does not, and keeps the parts with drawings', !listed.j.results.some((r) => r.vendor_id === 'C2913192') && listed.j.results.length > 0 && listed.j.hidden >= 1, JSON.stringify(listed.j.results.map((r) => r.vendor_id)));
+  const opened = await Promise.all(listed.j.results.map((r) => part(alice, r.vendor, r.vendor_id)));
+  const bad = opened.filter((p) => !(p.status === 200 && p.j.cad && p.j.cad.symbol && p.j.cad.footprint));
+  check('… and every part it lists opens with a symbol and footprint', bad.length === 0, JSON.stringify(bad.map((p) => [p.status, p.j && (p.j.vendor_id || p.j.message), p.j && p.j.cad && [!!p.j.cad.symbol, !!p.j.cad.footprint]])));
+  const desktop = await fetch(`${BASE}/api/parts/search?q=ESP32-S3`, { headers: { Authorization: `Bearer ${alice}`, 'User-Agent': 'KiCad/10.99.0 macOS eeschema/2026-12-03' } }).then((r) => r.json());
+  check('a desktop app from before the drawn flag gets the choosers\' list', !desktop.results.some((r) => r.vendor_id === 'C2913192') && desktop.hidden >= 1);
+
+  // EasyEDA turning the server away is not "this part has no drawings"
+  await ctl('down', { easyeda403: true });
+  const refused = await part(alice, 'lcsc', 'C393540');
+  eq('a refusal from EasyEDA is an outage, not a missing part', [refused.status, refused.j.error], [502, 'vendor_unreachable']);
+  check('… and says so', /refusing/i.test(refused.j.message || ''), refused.j.message);
+  await ctl('reset');
 }
 
 // ---------------------------------------------------------------- vendor outage: the cache keeps the part

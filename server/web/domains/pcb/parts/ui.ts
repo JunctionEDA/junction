@@ -378,7 +378,7 @@ class PartsDialog {
     if (q.length < 2) { this.searchErrors = [{ vendor: "", message: "Type at least two characters to search." }]; this.results = null; this.render(); return; }
     const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.render();
     try {
-      const r = await api.search(q, this.vendor); if (seq !== this.searchSeq) return;
+      const r = await api.search(q, this.vendor, { drawn: true }); if (seq !== this.searchSeq) return;
       this.results = r.results; this.searchErrors = r.errors.filter((e) => e.code !== "vendor_not_configured" || this.vendor !== "all");
       this.searching = false; this.render();
       if (r.results.length === 1) void this.select(r.results[0].vendor, r.results[0].vendor_id);

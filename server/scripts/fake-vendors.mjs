@@ -104,6 +104,8 @@ const server = http.createServer(async (req, res) => {
   if (m) {
     hit('easyeda');
     if (down.easyeda) return send(res, 503, 'upstream down', 'text/plain');
+    // how a CDN turns away a caller that asked too often: a 403 page, not JSON
+    if (down.easyeda403) return send(res, 403, '<html><body>Request blocked.</body></html>', 'text/html');
     const f = `easyeda_${m[1]}.json`;
     return files.includes(f) ? send(res, 200, read(f)) : send(res, 200, { success: false, code: 404, result: [] });
   }
