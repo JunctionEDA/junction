@@ -7202,7 +7202,7 @@ function rebuildGenerated(doc2, node2, refresh, laidOutTotals) {
     const positional = h3.rowKeys.size === 0;
     const byKey = /* @__PURE__ */ new Map();
     let oldFirst = oldRows, oldLast = -1;
-    let go2 = true;
+    let go = true;
     if (positional) {
       oldFirst = 1;
       oldLast = 0;
@@ -7214,9 +7214,9 @@ function rebuildGenerated(doc2, node2, refresh, laidOutTotals) {
         oldFirst = Math.min(oldFirst, r);
         oldLast = Math.max(oldLast, r);
       }
-      if (!byKey.size) go2 = false;
+      if (!byKey.size) go = false;
     }
-    if (go2) {
+    if (go) {
       const newData = newKeys.filter((k) => k).length;
       const src = Array(rows3).fill(-1);
       if (oldFirst - 1 >= 0) src[0] = oldFirst - 1;
@@ -7936,7 +7936,7 @@ function footprintResolve(doc2, fp, token2, depth2, variant) {
     return token2 === "FOOTPRINT_LIBRARY" ? i >= 0 ? id.slice(0, i) : "" : i >= 0 ? id.slice(i + 1) : id;
   }
   if (/^(SHORT_NET_NAME|NET_NAME|NET_CLASS|PIN_NAME)\(/.test(token2)) {
-    const arg = token2.slice(token2.indexOf("(") + 1), close2 = arg.lastIndexOf(")"), padNumber3 = close2 >= 0 ? arg.slice(0, close2) : arg;
+    const arg = token2.slice(token2.indexOf("(") + 1), close = arg.lastIndexOf(")"), padNumber3 = close >= 0 ? arg.slice(0, close) : arg;
     for (const pad2 of kids(fp, "pad")) {
       if (str(pad2[1]) !== padNumber3) continue;
       const netN = kid(pad2, "net"), net = netN ? str(netN[netN.length - 1]) : "";
@@ -19706,7 +19706,7 @@ function render(doc2, ctx, view, opts2) {
     const minSpacing = (opts2.gridMinSpacing > 0 ? opts2.gridMinSpacing : GRID_MIN_SPACING) * (style === "crosses" ? 2 : 1) / sCss;
     const tick = gridTick(opts2), gpx = opts2.grid, gpy = opts2.gridY > 0 ? opts2.gridY : gpx, minPitch = Math.min(gpx, gpy);
     const sparse = autoSparsePitch(minPitch, tick, minSpacing) / minPitch, pitch = gpx * sparse, pitchY = gpy * sparse;
-    const go2 = opts2.gridOrigin || [0, 0], gx = go2[0], gy = go2[1];
+    const go = opts2.gridOrigin || [0, 0], gx = go[0], gy = go[1];
     const i0 = Math.floor((vx0 - gx) / pitch), i1 = Math.ceil((vx1 - gx) / pitch), j0 = Math.floor((vy0 - gy) / pitchY), j1 = Math.ceil((vy1 - gy) / pitchY);
     const px1 = gridMinorPx(opts2, dpr) / s2;
     const isMajor = (n3) => tick > 0 && n3 % tick === 0;
@@ -38276,7 +38276,7 @@ var require_pcb_tools = __commonJS({
         ctx.lineTo(x2, y2);
         ctx.stroke();
       }
-      var draw4 = { line: line3 };
+      var draw3 = { line: line3 };
       function getPathDefinition(glyph, path2) {
         var _path = path2 || new Path();
         return {
@@ -38487,20 +38487,20 @@ var require_pcb_tools = __commonJS({
         scale = 1 / this.path.unitsPerEm * fontSize;
         ctx.lineWidth = 1;
         ctx.strokeStyle = "black";
-        draw4.line(ctx, x, -1e4, x, 1e4);
-        draw4.line(ctx, -1e4, y, 1e4, y);
+        draw3.line(ctx, x, -1e4, x, 1e4);
+        draw3.line(ctx, -1e4, y, 1e4, y);
         var xMin = this.xMin || 0;
         var yMin = this.yMin || 0;
         var xMax = this.xMax || 0;
         var yMax = this.yMax || 0;
         var advanceWidth = this.advanceWidth || 0;
         ctx.strokeStyle = "blue";
-        draw4.line(ctx, x + xMin * scale, -1e4, x + xMin * scale, 1e4);
-        draw4.line(ctx, x + xMax * scale, -1e4, x + xMax * scale, 1e4);
-        draw4.line(ctx, -1e4, y + -yMin * scale, 1e4, y + -yMin * scale);
-        draw4.line(ctx, -1e4, y + -yMax * scale, 1e4, y + -yMax * scale);
+        draw3.line(ctx, x + xMin * scale, -1e4, x + xMin * scale, 1e4);
+        draw3.line(ctx, x + xMax * scale, -1e4, x + xMax * scale, 1e4);
+        draw3.line(ctx, -1e4, y + -yMin * scale, 1e4, y + -yMin * scale);
+        draw3.line(ctx, -1e4, y + -yMax * scale, 1e4, y + -yMax * scale);
         ctx.strokeStyle = "green";
-        draw4.line(ctx, x + advanceWidth * scale, -1e4, x + advanceWidth * scale, 1e4);
+        draw3.line(ctx, x + advanceWidth * scale, -1e4, x + advanceWidth * scale, 1e4);
       };
       function defineDependentProperty(glyph, externalName, internalName) {
         Object.defineProperty(glyph, externalName, {
@@ -47196,7 +47196,7 @@ var require_pcb_tools = __commonJS({
         }
         return font3;
       }
-      function load7(url, callback, opt) {
+      function load6(url, callback, opt) {
         opt = opt === void 0 || opt === null ? {} : opt;
         var isNode = typeof window === "undefined";
         var loadFn = isNode && !opt.isUrl ? loadFromFile : loadFromUrl;
@@ -47240,7 +47240,7 @@ var require_pcb_tools = __commonJS({
         BoundingBox,
         _parse: parse22,
         parse: parseBuffer,
-        load: load7,
+        load: load6,
         loadSync
       });
       var opentype_module_default = opentype2;
@@ -47926,7 +47926,7 @@ var require_pcb_tools = __commonJS({
           return o;
         }
         let first2 = -1;
-        const close2 = () => {
+        const close = () => {
           if (first2 < 0) return;
           const n22 = o.x.length;
           if (first2 === n22) {
@@ -47947,7 +47947,7 @@ var require_pcb_tools = __commonJS({
         };
         for (const c of commands) {
           if (c.type === "M") {
-            close2();
+            close();
             first2 = o.x.length;
             put22(c.x, -c.y, TAG_ON2);
           } else if (c.type === "L") put22(c.x, -c.y, TAG_ON2);
@@ -47958,9 +47958,9 @@ var require_pcb_tools = __commonJS({
           } else if (c.type === "Q") {
             put22(c.x1, -c.y1, TAG_CONIC2);
             put22(c.x, -c.y, TAG_ON2);
-          } else if (c.type === "Z") close2();
+          } else if (c.type === "Z") close();
         }
-        close2();
+        close();
         return o;
       }
       function decompose2(o) {
@@ -48175,9 +48175,9 @@ var require_pcb_tools = __commonJS({
           }
         }
       }
-      function polyline2(pts2, close2, w, g2, out2) {
+      function polyline2(pts2, close, w, g2, out2) {
         if (!(w > 0) || pts2.length < 2) return;
-        const path2 = close2 ? pts2.concat([pts2[0]]) : pts2;
+        const path2 = close ? pts2.concat([pts2[0]]) : pts2;
         if (g2.dash) {
           dashed2(path2, canvas3().dashPattern(S22(g2.dashType), w), w, out2);
           return;
@@ -48453,9 +48453,9 @@ var require_pcb_tools = __commonJS({
           const v = t ? str18(t[1]) : str18(f52[1]);
           return v === "yes" || v === "solid";
         };
-        const stroke = (pts2, w, close2) => {
+        const stroke = (pts2, w, close) => {
           if (!(w > 0)) return;
-          const path2 = close2 ? pts2.concat([pts2[0]]) : pts2;
+          const path2 = close ? pts2.concat([pts2[0]]) : pts2;
           for (let i = 0; i + 1 < path2.length; i++) polys.push(stadium5(path2[i][0], path2[i][1], path2[i + 1][0], path2[i + 1][1], w));
         };
         for (const p of shape22.primitives.slice(1)) {
@@ -52668,14 +52668,14 @@ var require_pcb_tools = __commonJS({
         }
         for (const b of bends) {
           if (b.poly.length < 3) continue;
-          const host5 = flex2.find((f52) => f52.poly.length >= 3 && b.poly.every((p) => covers2(f52.poly, p)));
-          if (!host5) {
+          const host4 = flex2.find((f52) => f52.poly.length >= 3 && b.poly.every((p) => covers2(f52.poly, p)));
+          if (!host4) {
             push("bend_outside_flex", mid2(b.poly), `${b.name} is not inside one flex region: only flex can bend`, [b.id]);
           } else {
-            const st2 = stackOf22(host5);
+            const st2 = stackOf22(host4);
             if (st2 && b.bend) {
               const need = minBendRadius(st2, s2);
-              if (b.bend.radius + 1e-9 < need) push("bend_radius_too_small", mid2(b.poly), `${b.name}: radius ${fmtMm(b.bend.radius)} mm is under the ${fmtMm(need)} mm "${st2.name}" can take (${fmtMm(flexThickness(st2))} mm thick \xD7 ${st2.dynamic ? s2.bendFactors.dynamic : st2.layers.length <= 1 ? s2.bendFactors.single : st2.layers.length === 2 ? s2.bendFactors.double : s2.bendFactors.multi}${st2.dynamic ? ", dynamic" : ""})`, [b.id, host5.id]);
+              if (b.bend.radius + 1e-9 < need) push("bend_radius_too_small", mid2(b.poly), `${b.name}: radius ${fmtMm(b.bend.radius)} mm is under the ${fmtMm(need)} mm "${st2.name}" can take (${fmtMm(flexThickness(st2))} mm thick \xD7 ${st2.dynamic ? s2.bendFactors.dynamic : st2.layers.length <= 1 ? s2.bendFactors.single : st2.layers.length === 2 ? s2.bendFactors.double : s2.bendFactors.multi}${st2.dynamic ? ", dynamic" : ""})`, [b.id, host4.id]);
             }
           }
           const line5 = bendLine(b.poly);
@@ -56801,7 +56801,7 @@ ${key32}`);
             let run22 = null;
             let lastRef = null;
             let gapSince = null;
-            const close2 = () => {
+            const close = () => {
               if (!run22) return;
               if (run22.state === "gap") {
                 if (run22.len <= perf) perforations++;
@@ -56906,12 +56906,12 @@ ${key32}`);
               else if (state2 === "far") far += len4;
               const refKey2 = ref ? `${ref.layer} ${bare5(ref.net)}` : "";
               if (!run22 || run22.state !== state2 || state2 === "far" && run22.ref !== refKey2) {
-                close2();
+                close();
                 run22 = { state: state2, ref: refKey2, len: 0, at: at24(p.x, p.y) };
               }
               run22.len += len4;
             }
-            close2();
+            close();
           }
           const lvl = (len4, hard) => len4 >= hard ? "error" : "warning";
           const once2 = (list) => {
@@ -58153,8 +58153,8 @@ ${key32}`);
             return a && b ? Math.abs(b.z - a.z) : s2.total || 1.6;
           })();
           if (!near6.length) return { run: plane ? 3 : 0, viaNh: viaNh2(depth2, 0.3), n: 1, r: 0.15 };
-          const close2 = near6.filter((q42) => q42.d <= near6[0].d + 0.6).slice(0, 4);
-          return { run: Math.max(0, near6[0].d - Math.min(p.base.w, p.base.h) / 2), viaNh: viaNh2(depth2, close2[0].v.drill || 0.3) / close2.length, n: close2.length, r: (close2[0].v.drill || 0.3) / 2 };
+          const close = near6.filter((q42) => q42.d <= near6[0].d + 0.6).slice(0, 4);
+          return { run: Math.max(0, near6[0].d - Math.min(p.base.w, p.base.h) / 2), viaNh: viaNh2(depth2, close[0].v.drill || 0.3) / close.length, n: close.length, r: (close[0].v.drill || 0.3) / 2 };
         };
         const mounted = (pwr, gnd, x, y) => {
           const a = viaFor(pwr), b = viaFor(gnd);
@@ -63384,8 +63384,8 @@ ${key32}`);
         const g2 = stackGeometry2(doc2), copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
         const parts = fps.map((it) => {
           const layer4 = embeddedLayerOf2(it.node), at32 = kid13(it.node, "at"), x = at32 ? num24(at32[1]) : 0, y = at32 ? num24(at32[2]) : 0, side = kid13(it.node, "layer");
-          const host5 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly52([x, y], c.poly));
-          return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str18(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, x, y };
+          const host4 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly52([x, y], c.poly));
+          return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str18(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host4 ? host4.id : null, x, y };
         });
         return { cavities: cavs.map((c) => ({ id: c.id, name: c.name, poly: c.poly, spec: c.spec, side: cavitySide2(copper, c.spec), depth: cavityDepth2(g2, c.spec), area: Math.round(polyArea32(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref) })), parts, settings: { depthTolerance: 0.05 } };
       }
@@ -64030,7 +64030,7 @@ ${key32}`);
       }
       var dxfTextAsLines2 = (s2) => /[^\x00-\xff]/.test(s2) || s2.includes("\n") || s2.includes("^{") || s2.includes("_{");
       function dxfTextString2(s2) {
-        let out2 = "", brace = 0, bar2 = -1;
+        let out2 = "", brace = 0, bar = -1;
         for (let i = 0; i < s2.length; i++) {
           const ch = s2[i];
           if (ch.charCodeAt(0) > 255) {
@@ -64039,16 +64039,16 @@ ${key32}`);
           }
           if (ch === "~" && s2[i + 1] === "{") {
             out2 += "%%o";
-            bar2 = brace;
+            bar = brace;
             i++;
             continue;
           }
           if (ch === "{") brace++;
           else if (ch === "}") {
             if (brace > 0) brace--;
-            if (brace === bar2) {
+            if (brace === bar) {
               out2 += "%%O";
-              bar2 = -1;
+              bar = -1;
               continue;
             }
           }
@@ -73936,12 +73936,12 @@ ECHAR
           };
           for (const z22 of rf.zones) rfZones.push({ name: gen2(`ZONE_${z22.name}`, "ZONE"), stackup: stackupFor(z22.stackup, null), poly: z22.poly, layers: m.copper.filter((l) => z22.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
           for (const t of rf.stiffeners) {
-            const host5 = rf.zones.find((z22) => t.poly.every((p) => inPoly4(p, z22.poly)));
-            if (!host5) {
+            const host4 = rf.zones.find((z22) => t.poly.every((p) => inPoly4(p, z22.poly)));
+            if (!host4) {
               warnings.push(`${t.name} is not inside a flex region: it is left out of the stackup zones.`);
               continue;
             }
-            rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host5.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host5.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
+            rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host4.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host4.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
           }
         }
         const step = cad.add("Step").a("name", stepName);
@@ -79405,16 +79405,16 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             c[0] -= Math.floor(c[0]);
             c[1] -= Math.floor(c[1]);
             const [cx, cy] = cellOf(c);
-            let close2 = false;
-            for (let dy = -2; dy <= 2 && !close2; dy++) {
+            let close = false;
+            for (let dy = -2; dy <= 2 && !close; dy++) {
               const ny = ((cy + dy) % gridN + gridN) % gridN;
-              for (let dx = -2; dx <= 2 && !close2; dx++) {
+              for (let dx = -2; dx <= 2 && !close; dx++) {
                 const nx = ((cx + dx) % gridN + gridN) % gridN;
                 const n22 = grid2[ny * gridN + nx];
-                if (n22 >= 0 && tor(samples[n22][0] - c[0], samples[n22][1] - c[1]) < minDist * minDist) close2 = true;
+                if (n22 >= 0 && tor(samples[n22][0] - c[0], samples[n22][1] - c[1]) < minDist * minDist) close = true;
               }
             }
-            if (close2) continue;
+            if (close) continue;
             samples.push(c);
             grid2[cy * gridN + cx] = samples.length - 1;
             active.push(samples.length - 1);
@@ -88677,8 +88677,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!cavs.length && !fps.length) return null;
         const copper = boardCopper(doc2), stack2 = stackGeometry2(doc2), settings3 = embeddedSettings(pro ?? null);
         const parts = fps.map((it) => {
-          const layer4 = embeddedLayerOf2(it.node), host5 = hostOf(cavs, layer4, padCorners(it)), h3 = partHeight(it);
-          return { id: it.id, ref: it.ref || "", layer: layer4, facing: sideOf2(it) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, height: h3.height, heightSource: h3.source, x: r642(K23.atOf(it.node)[0]), y: r642(K23.atOf(it.node)[1]) };
+          const layer4 = embeddedLayerOf2(it.node), host4 = hostOf(cavs, layer4, padCorners(it)), h3 = partHeight(it);
+          return { id: it.id, ref: it.ref || "", layer: layer4, facing: sideOf2(it) === "B.Cu" ? "bottom" : "top", cavity: host4 ? host4.id : null, height: h3.height, heightSource: h3.source, x: r642(K23.atOf(it.node)[0]), y: r642(K23.atOf(it.node)[1]) };
         });
         const cavities = cavs.map((c) => ({ ...c, side: cavitySide2(copper, c.spec), depth: cavityDepth2(stack2, c.spec), area: Math.round(polyArea32(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref), removed: removedLayers(copper, c.spec) }));
         return { cavities, parts, settings: settings3, stack: stack2 };
@@ -88800,30 +88800,30 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const off2 = pads.filter((p) => p.layers.some((l) => /\.Cu$/.test(l) && l !== layer4));
           if (off2.length) push("embedded_pad_layers", [off2[0].x, off2[0].y], `${ref} is embedded on ${layer4} but pad ${off2[0].number} has copper on ${off2[0].layers.filter((l) => /\.Cu$/.test(l) && l !== layer4).join(", ")} (Place > Embedded Components > Place on Inner Layer puts it right)`, [it.id]);
           const corners22 = padCorners(it), facing22 = sideOf2(it) === "B.Cu" ? "bottom" : "top";
-          const host5 = hostOf(good.map((g2) => g2.c), layer4, corners22);
-          if (!host5) {
+          const host4 = hostOf(good.map((g2) => g2.c), layer4, corners22);
+          if (!host4) {
             const any = good.find((g2) => g2.c.spec.floor === layer4 && corners22.some((P7) => P7.some((q42) => pointInPoly52(q42, g2.c.poly))));
             push("embedded_no_cavity", at32, any ? `${ref} reaches out of ${any.c.name}: all its pads must be inside it` : `${ref} is embedded on ${layer4} but no cavity with its floor on ${layer4} is around it (Place > Embedded Components > Draw Cavity)`, any ? [it.id, any.c.id] : [it.id]);
             continue;
           }
-          used.add(host5.id);
-          const d = good.find((g2) => g2.c.id === host5.id).d;
+          used.add(host4.id);
+          const d = good.find((g2) => g2.c.id === host4.id).d;
           if (d.side !== facing22) {
-            push("embedded_facing", at32, `${ref} faces ${facing22 === "top" ? "up" : "down"} but ${host5.name} opens ${d.side === "top" ? "up" : "down"}: flip the part to the ${d.side === "top" ? "front" : "back"}`, [it.id, host5.id]);
+            push("embedded_facing", at32, `${ref} faces ${facing22 === "top" ? "up" : "down"} but ${host4.name} opens ${d.side === "top" ? "up" : "down"}: flip the part to the ${d.side === "top" ? "front" : "back"}`, [it.id, host4.id]);
             continue;
           }
           let worst = Infinity, wp = at32;
           for (const P7 of corners22) for (const q42 of P7) {
-            const g2 = edgeDist(q42, host5.poly);
+            const g2 = edgeDist(q42, host4.poly);
             if (g2 < worst) {
               worst = g2;
               wp = q42;
             }
           }
-          if (worst < s2.wallClearance - 1e-9) push("embedded_wall_clearance", wp, `${ref}'s pads come ${fmt42(worst)} mm from the wall of ${host5.name} (keep ${fmt42(s2.wallClearance)} mm: the routed wall is not exact)`, [it.id, host5.id]);
+          if (worst < s2.wallClearance - 1e-9) push("embedded_wall_clearance", wp, `${ref}'s pads come ${fmt42(worst)} mm from the wall of ${host4.name} (keep ${fmt42(s2.wallClearance)} mm: the routed wall is not exact)`, [it.id, host4.id]);
           const h3 = partHeight(it), est = h3.source === "estimate" ? " (estimated from its size: give it a Height field)" : "";
-          if (!host5.spec.open && h3.height + s2.heightMargin > d.height + 1e-9) push("embedded_height", at32, `${ref} is ${fmt42(h3.height)} mm tall${est}; ${host5.name} has ${fmt42(d.height)} mm of room (with ${fmt42(s2.heightMargin)} mm to spare it needs ${fmt42(h3.height + s2.heightMargin)} mm)`, [it.id, host5.id]);
-          else if (host5.spec.open && h3.height > d.height + 1e-9) push("embedded_protrudes", at32, `${ref} is ${fmt42(h3.height)} mm tall${est} and stands ${fmt42(h3.height - d.height)} mm out of ${host5.name} (${fmt42(d.height)} mm deep)`, [it.id, host5.id]);
+          if (!host4.spec.open && h3.height + s2.heightMargin > d.height + 1e-9) push("embedded_height", at32, `${ref} is ${fmt42(h3.height)} mm tall${est}; ${host4.name} has ${fmt42(d.height)} mm of room (with ${fmt42(s2.heightMargin)} mm to spare it needs ${fmt42(h3.height + s2.heightMargin)} mm)`, [it.id, host4.id]);
+          else if (host4.spec.open && h3.height > d.height + 1e-9) push("embedded_protrudes", at32, `${ref} is ${fmt42(h3.height)} mm tall${est} and stands ${fmt42(h3.height - d.height)} mm out of ${host4.name} (${fmt42(d.height)} mm deep)`, [it.id, host4.id]);
         }
         for (const { c } of good) if (!used.has(c.id) && !embedded.some((it) => hostOf([c], embeddedLayerOf2(it.node) || "", padCorners(it)))) push("cavity_empty", centre(c.poly), `${c.name} holds no embedded part (Place > Embedded Components > Place on Inner Layer puts one in)`, [c.id]);
         return out2;
@@ -111737,7 +111737,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return best;
       }
-      function askDragLocked(ctx, go2) {
+      function askDragLocked(ctx, go) {
         const kd = KD2();
         if (!kd || typeof document === "undefined") {
           ctx.toast("The selected item is locked.");
@@ -111754,7 +111754,7 @@ Press <esc> to cancel all; double-click to finish`;
             body.appendChild(p);
           },
           ok() {
-            go2();
+            go();
           }
         });
         return true;
@@ -115849,12 +115849,12 @@ Press <esc> to cancel all; double-click to finish`;
         if (snap2.kind === "anchor") return snap2.type || "none";
         return snap2.kind === "pad" || snap2.kind === "via" ? "center" : snap2.kind === "track" ? "end" : snap2.kind === "trackMid" ? "onElement" : "none";
       }
-      function polyline22(c, pts2, close2) {
+      function polyline22(c, pts2, close) {
         if (pts2.length < 2) return;
         c.beginPath();
         c.moveTo(pts2[0][0], pts2[0][1]);
         for (let i = 1; i < pts2.length; i++) c.lineTo(pts2[i][0], pts2[i][1]);
-        if (close2) c.closePath();
+        if (close) c.closePath();
         c.stroke();
       }
       function drawDimPreview(c, d, px) {
@@ -117698,8 +117698,8 @@ Press <esc> to cancel all; double-click to finish`;
         const lx = new DsnLexer(text52 || "");
         const at32 = (t, off2 = 0) => ({ line: t.line, col: t.col + off2 });
         const report22 = (msg, off2 = 0) => {
-          const bar2 = msg.indexOf("|");
-          messages.push({ severity: "error", text: bar2 >= 0 ? msg.slice(0, bar2) : msg, ...bar2 >= 0 ? { rest: msg.slice(bar2 + 1) } : {}, ...at32(lx.cur, off2) });
+          const bar = msg.indexOf("|");
+          messages.push({ severity: "error", text: bar >= 0 ? msg.slice(0, bar) : msg, ...bar >= 0 ? { rest: msg.slice(bar + 1) } : {}, ...at32(lx.cur, off2) });
         };
         const next = () => lx.next();
         const unresolved = () => {
@@ -120310,8 +120310,8 @@ Press <esc> to cancel all; double-click to finish`;
                 if (chosen === i) {
                   highlightConstraintMembers(ctx, rows3[i].id);
                   const dlg2 = row3.closest(".kd-dialog, dialog, [role=dialog]");
-                  const close2 = dlg2 && dlg2.querySelector("[data-act=cancel], .kd-close, button.cancel");
-                  if (close2) close2.click();
+                  const close = dlg2 && dlg2.querySelector("[data-act=cancel], .kd-close, button.cancel");
+                  if (close) close.click();
                   return;
                 }
                 chosen = i;
@@ -120629,12 +120629,12 @@ Press <esc> to cancel all; double-click to finish`;
           constrained: selectionIsConstrained(ctx)
         };
       }
-      var SHOW_KEY2 = "pcbnew.display.show_constraints";
+      var SHOW_KEY = "pcbnew.display.show_constraints";
       var showAlways = null;
-      var constraintsAlwaysShown = () => showAlways !== null ? showAlways : lsGet(SHOW_KEY2) === "1";
+      var constraintsAlwaysShown = () => showAlways !== null ? showAlways : lsGet(SHOW_KEY) === "1";
       function showConstraints(ctx, always2) {
         showAlways = always2;
-        lsSet(SHOW_KEY2, always2 ? "1" : "0");
+        lsSet(SHOW_KEY, always2 ? "1" : "0");
         ctx.requestRender();
         return true;
       }
@@ -121009,8 +121009,8 @@ Press <esc> to cancel all; double-click to finish`;
         return r ? K23.num(r[1], 0) : 0;
       };
       function pePtsNode(node2) {
-        const host5 = node2[0] === "zone" ? K23.kid(node2, "polygon") : node2;
-        return host5 ? K23.kid(host5, "pts") : null;
+        const host4 = node2[0] === "zone" ? K23.kid(node2, "polygon") : node2;
+        return host4 ? K23.kid(host4, "pts") : null;
       }
       function pePolyPts(node2) {
         const p = pePtsNode(node2);
@@ -128658,15 +128658,15 @@ Press <esc> to cancel all; double-click to finish`;
         }
       }
       function pasteTextItem(ctx, text52) {
-        const go2 = () => {
+        const go = () => {
           const at32 = cursorPoint2(ctx);
           const c = addedChange2(ctx.doc, textNode(text52, at32[0], at32[1], ctx.activeLayer || S7.layer));
           placePasted(ctx, [c], [c.id], [c.id], "Paste Text", at32);
         };
         if (text52.length > MAX_PASTED_TEXT_LENGTH) openForm({ title: "Confirmation", width: 420, fields: [{ type: "note", value: "Pasting a long text text string may be very slow.  Do you want to continue?" }], apply: () => {
-          go2();
+          go();
         } });
-        else go2();
+        else go();
       }
       function pasteImageItem(ctx) {
         const place3 = (bytes) => {
@@ -131743,17 +131743,17 @@ Press <esc> to cancel all; double-click to finish`;
       function engineFinishDrag(ctx, commit, force) {
         const D2 = S7.drag;
         if (!D2 || !engineDrag(D2)) return false;
-        const go2 = commit && D2.moved && !ctx.viewOnly;
+        const go = commit && D2.moved && !ctx.viewOnly;
         if (force) X22.ctrl = true;
         const bySelect = D2.bySelect;
         D2.bySelect = false;
         D2.ending = true;
-        void engineSend(ctx, { op: go2 ? "fix" : "cancel" }).then((a) => {
+        void engineSend(ctx, { op: go ? "fix" : "cancel" }).then((a) => {
           D2.ending = false;
           if (a && a.state === "drag" && bySelect) void engineSend(ctx, { op: "cancel" });
           if (D2.appSel && ctx.setSelection && ctx.selection) ctx.setSelection(Array.from(ctx.selection));
         });
-        return !!go2;
+        return !!go;
       }
       var clearanceMode = () => typeof S7.trackClearance === "number" ? S7.trackClearance : CLEARANCE_MODE.ROUTING_VIA;
       function strokePts(c, pts2) {
@@ -135184,8 +135184,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         else sa.forEach((s2, i) => {
           if (s2.k !== sb[i].k) out2.push(`${shapeDesc2(s2.n)} differs.`);
         });
-        const bar2 = (n22) => n22.filter((c) => isList17(c) && c[0] === "barcode");
-        const ba = bar2(a).map(shapeKey).sort(), bb = bar2(b).map(shapeKey).sort();
+        const bar = (n22) => n22.filter((c) => isList17(c) && c[0] === "barcode");
+        const ba = bar(a).map(shapeKey).sort(), bb = bar(b).map(shapeKey).sort();
         if (ba.length !== bb.length) out2.push("Barcode count differs.");
         else ba.forEach((k, i) => {
           if (k !== bb[i]) out2.push("Barcode differs.");
@@ -140845,7 +140845,7 @@ ${setEnd3(b.name)}`);
           for (let q42 = first2; q42 < out2.length; q42++) remember(out2[q42], map);
           outlines2.push(lines);
         }
-        let tabs2 = 0, holes = 0, vscores = 0;
+        let tabs = 0, holes = 0, vscores = 0;
         const frame22 = [];
         const copyBox = (i, j) => ({ x0: bx0 + i * (W32 + g2), y0: by0 + j * (H3 + g2), x1: bx0 + i * (W32 + g2) + W32, y1: by0 + j * (H3 + g2) + H3 });
         if (sep === "vscore") {
@@ -140905,7 +140905,7 @@ ${setEnd3(b.name)}`);
               return;
             }
             frame22.push(vertical ? lineNode2(c0, t0, c1, t0) : lineNode2(t0, c0, t0, c1), vertical ? lineNode2(c0, t1, c1, t1) : lineNode2(t1, c0, t1, c1));
-            tabs2++;
+            tabs++;
             if (sep === "mousebites") {
               const count3 = Math.max(2, Math.floor((tabW - drill3) / pitch) + 1);
               const span = (count3 - 1) * pitch;
@@ -140938,7 +140938,7 @@ ${setEnd3(b.name)}`);
             if (j === 0 && R32.t) for (const t of tabStarts(b.x0, b.x1, nh, tabW)) tab(false, b.y0, wy0, t, lines, window2.t, 1, 0);
           }
           if (skipped) warnings.push(`${skipped} tab${skipped === 1 ? "" : "s"} left out: the outline is not straight there (a tab needs a straight edge ${tabW} mm long on both sides of the channel).`);
-          if (!tabs2) warnings.push("No tab holds the copies: give rails, or an outline with straight edges.");
+          if (!tabs) warnings.push("No tab holds the copies: give rails, or an outline with straight edges.");
           frame22.push(...window2.t, ...window2.b, ...window2.l, ...window2.r);
         }
         for (const l of outlines2) frame22.push(...l);
@@ -140977,7 +140977,7 @@ ${setEnd3(b.name)}`);
           }
         } else if (fidMode !== "none") warnings.push("No rails: no fiducials or tooling holes were added (the copies' own fiducials remain).");
         const tree = ["kicad_pcb", ...header4, ...netTable2, ...out2, ...frame22];
-        return { text: K23.serialize(tree) + "\n", width: r66(px1 - px0), height: r66(py1 - py0), boards: nx * ny, tabs: tabs2, holes, vscores, board_size: [r66(W32), r66(H3)], warnings };
+        return { text: K23.serialize(tree) + "\n", width: r66(px1 - px0), height: r66(py1 - py0), boards: nx * ny, tabs, holes, vscores, board_size: [r66(W32), r66(H3)], warnings };
       }
       function panelPreview(text52) {
         const root32 = K23.parse(text52);
@@ -142482,8 +142482,8 @@ ${setEnd3(b.name)}`);
           if (!rule22) return null;
           const ids = /* @__PURE__ */ new Set();
           for (const it of ruleItems(doc2)) {
-            const host5 = it.item || it.parent;
-            if (host5 && !ids.has(host5.id) && ruleMatches(rule22, doc2, s2, it, null)) ids.add(host5.id);
+            const host4 = it.item || it.parent;
+            if (host4 && !ids.has(host4.id) && ruleMatches(rule22, doc2, s2, it, null)) ids.add(host4.id);
           }
           return [...ids];
         },
@@ -147700,7 +147700,7 @@ var require_opentype = __commonJS({
         ctx.lineTo(x2, y2);
         ctx.stroke();
       }
-      var draw4 = { line: line3 };
+      var draw3 = { line: line3 };
       function getPathDefinition(glyph, path2) {
         var _path = path2 || new Path();
         return {
@@ -147911,20 +147911,20 @@ var require_opentype = __commonJS({
         scale = 1 / this.path.unitsPerEm * fontSize;
         ctx.lineWidth = 1;
         ctx.strokeStyle = "black";
-        draw4.line(ctx, x, -1e4, x, 1e4);
-        draw4.line(ctx, -1e4, y, 1e4, y);
+        draw3.line(ctx, x, -1e4, x, 1e4);
+        draw3.line(ctx, -1e4, y, 1e4, y);
         var xMin = this.xMin || 0;
         var yMin = this.yMin || 0;
         var xMax = this.xMax || 0;
         var yMax = this.yMax || 0;
         var advanceWidth = this.advanceWidth || 0;
         ctx.strokeStyle = "blue";
-        draw4.line(ctx, x + xMin * scale, -1e4, x + xMin * scale, 1e4);
-        draw4.line(ctx, x + xMax * scale, -1e4, x + xMax * scale, 1e4);
-        draw4.line(ctx, -1e4, y + -yMin * scale, 1e4, y + -yMin * scale);
-        draw4.line(ctx, -1e4, y + -yMax * scale, 1e4, y + -yMax * scale);
+        draw3.line(ctx, x + xMin * scale, -1e4, x + xMin * scale, 1e4);
+        draw3.line(ctx, x + xMax * scale, -1e4, x + xMax * scale, 1e4);
+        draw3.line(ctx, -1e4, y + -yMin * scale, 1e4, y + -yMin * scale);
+        draw3.line(ctx, -1e4, y + -yMax * scale, 1e4, y + -yMax * scale);
         ctx.strokeStyle = "green";
-        draw4.line(ctx, x + advanceWidth * scale, -1e4, x + advanceWidth * scale, 1e4);
+        draw3.line(ctx, x + advanceWidth * scale, -1e4, x + advanceWidth * scale, 1e4);
       };
       function defineDependentProperty(glyph, externalName, internalName) {
         Object.defineProperty(glyph, externalName, {
@@ -156620,7 +156620,7 @@ var require_opentype = __commonJS({
         }
         return font;
       }
-      function load7(url, callback, opt) {
+      function load6(url, callback, opt) {
         opt = opt === void 0 || opt === null ? {} : opt;
         var isNode = typeof window === "undefined";
         var loadFn = isNode && !opt.isUrl ? loadFromFile : loadFromUrl;
@@ -156664,7 +156664,7 @@ var require_opentype = __commonJS({
         BoundingBox,
         _parse: parse2,
         parse: parseBuffer,
-        load: load7,
+        load: load6,
         loadSync
       });
       exports3.BoundingBox = BoundingBox;
@@ -156673,7 +156673,7 @@ var require_opentype = __commonJS({
       exports3.Path = Path;
       exports3._parse = parse2;
       exports3.default = opentype2;
-      exports3.load = load7;
+      exports3.load = load6;
       exports3.loadSync = loadSync;
       exports3.parse = parseBuffer;
       Object.defineProperty(exports3, "__esModule", { value: true });
@@ -156903,8 +156903,8 @@ function embeddedOut(doc2) {
   const g2 = stackGeometry(doc2), copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
   const parts = fps.map((it) => {
     const layer4 = embeddedLayerOf(it.node), at7 = kid(it.node, "at"), x = at7 ? num(at7[1]) : 0, y = at7 ? num(at7[2]) : 0, side = kid(it.node, "layer");
-    const host5 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly4([x, y], c.poly));
-    return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, x, y };
+    const host4 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly4([x, y], c.poly));
+    return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host4 ? host4.id : null, x, y };
   });
   return { cavities: cavs.map((c) => ({ id: c.id, name: c.name, poly: c.poly, spec: c.spec, side: cavitySide(copper, c.spec), depth: cavityDepth(g2, c.spec), area: Math.round(polyArea3(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref) })), parts, settings: { depthTolerance: 0.05 } };
 }
@@ -164566,7 +164566,7 @@ function onBarDown(ev, horiz) {
   ev.stopPropagation();
   const vp = viewport();
   if (!vp) return;
-  const bar2 = horiz ? bars2.h : bars2.v, thumb = horiz ? bars2.ht : bars2.vt, tr = thumb.getBoundingClientRect(), br = bar2.getBoundingClientRect();
+  const bar = horiz ? bars2.h : bars2.v, thumb = horiz ? bars2.ht : bars2.vt, tr = thumb.getBoundingClientRect(), br = bar.getBoundingClientRect();
   const b = boundary(), mir = horiz && !turned() && viewFlipped();
   const cx = centreX(vp), cy = vp.y + vp.h / 2;
   if (ev.target !== thumb) {
@@ -164604,15 +164604,15 @@ function initScrollbars(show6) {
   latched = show6;
   if (!show6) return;
   const mk = (horiz) => {
-    const bar2 = document.createElement("div"), thumb = document.createElement("div");
-    bar2.className = "kc-scrollbar";
-    bar2.setAttribute("aria-hidden", "true");
-    Object.assign(bar2.style, { position: "fixed", zIndex: "5", display: "none", background: "var(--bg-2, rgba(128,128,128,.12))", borderTop: horiz ? "1px solid var(--line, rgba(128,128,128,.3))" : "", borderLeft: horiz ? "" : "1px solid var(--line, rgba(128,128,128,.3))", boxSizing: "border-box" });
+    const bar = document.createElement("div"), thumb = document.createElement("div");
+    bar.className = "kc-scrollbar";
+    bar.setAttribute("aria-hidden", "true");
+    Object.assign(bar.style, { position: "fixed", zIndex: "5", display: "none", background: "var(--bg-2, rgba(128,128,128,.12))", borderTop: horiz ? "1px solid var(--line, rgba(128,128,128,.3))" : "", borderLeft: horiz ? "" : "1px solid var(--line, rgba(128,128,128,.3))", boxSizing: "border-box" });
     Object.assign(thumb.style, { position: "absolute", borderRadius: "4px", background: "var(--ink-3, rgba(128,128,128,.6))" });
-    bar2.append(thumb);
-    document.body.append(bar2);
-    bar2.addEventListener("pointerdown", (ev) => onBarDown(ev, horiz));
-    bar2.addEventListener("wheel", (ev) => {
+    bar.append(thumb);
+    document.body.append(bar);
+    bar.addEventListener("pointerdown", (ev) => onBarDown(ev, horiz));
+    bar.addEventListener("wheel", (ev) => {
       ev.preventDefault();
       const vp = viewport();
       const dl = horiz ? ev.deltaX || ev.deltaY : ev.deltaY;
@@ -164621,7 +164621,7 @@ function initScrollbars(show6) {
       if (horiz) setCentre(cx + d, cy);
       else setCentre(cx, cy + d);
     }, { passive: false });
-    return [bar2, thumb];
+    return [bar, thumb];
   };
   const [h3, ht] = mk(true), [v, vt] = mk(false);
   bars2 = { h: h3, v, ht, vt };
@@ -164673,7 +164673,7 @@ function hotkeyCyclePopup(title, items, selection) {
     list.appendChild(row3);
   });
   box.replaceChildren(head3, list);
-  const host5 = document.getElementById("stage") || document.getElementById("canvas"), r = host5 ? host5.getBoundingClientRect() : null;
+  const host4 = document.getElementById("stage") || document.getElementById("canvas"), r = host4 ? host4.getBoundingClientRect() : null;
   box.style.visibility = "hidden";
   box.style.display = "block";
   const w = box.offsetWidth, h3 = box.offsetHeight;
@@ -164715,7 +164715,7 @@ function chainPopup(prefix, rows3) {
   foot.style.cssText = "margin-top:4px;color:var(--ink-3);font-size:var(--fs-2xs)";
   foot.textContent = "Esc cancels";
   chainBox.replaceChildren(head3, list, foot);
-  const host5 = document.getElementById("stage") || document.getElementById("canvas"), r = host5 ? host5.getBoundingClientRect() : null;
+  const host4 = document.getElementById("stage") || document.getElementById("canvas"), r = host4 ? host4.getBoundingClientRect() : null;
   chainBox.style.display = "block";
   chainBox.style.left = Math.round((r ? r.left : 0) + 12) + "px";
   chainBox.style.top = Math.round((r ? r.bottom : window.innerHeight) - chainBox.offsetHeight - 12) + "px";
@@ -165361,13 +165361,13 @@ function unsavedChangesBox(message) {
       ov.remove();
       resolve2(v);
     };
-    const save4 = h("button", { class: "btn primary", id: "kd-unsaved-save", onclick: () => done2("save") }, "Save"), discard = h("button", { class: "btn", id: "kd-unsaved-discard", onclick: () => done2("discard") }, "Discard Changes"), cancel = h("button", { class: "btn", onclick: () => done2("cancel") }, "Cancel");
+    const save3 = h("button", { class: "btn primary", id: "kd-unsaved-save", onclick: () => done2("save") }, "Save"), discard = h("button", { class: "btn", id: "kd-unsaved-discard", onclick: () => done2("discard") }, "Discard Changes"), cancel = h("button", { class: "btn", onclick: () => done2("cancel") }, "Cancel");
     const dlg2 = h(
       "div",
       { class: "kd-dialog", style: "width:440px;min-width:0" },
       h("div", { class: "kd-title" }, h("span", null, "Save Changes?")),
       h("div", { class: "kd-body" }, h("p", { style: "margin:4px 0;font-weight:600" }, message), h("p", { style: "margin:4px 0" }, "If you don't save, all your changes will be permanently lost.")),
-      h("div", { class: "kd-foot" }, discard, h("span", { class: "spacer" }), cancel, save4)
+      h("div", { class: "kd-foot" }, discard, h("span", { class: "spacer" }), cancel, save3)
     );
     const ov = h("div", { class: "kd-overlay kd-prompt", style: "z-index:70" }, dlg2);
     ov.addEventListener("keydown", (ev) => {
@@ -165379,7 +165379,7 @@ function unsavedChangesBox(message) {
       }
     });
     document.body.append(ov);
-    save4.focus();
+    save3.focus();
   });
 }
 function confirmBox(title, message, okLabel = "OK") {
@@ -165668,7 +165668,7 @@ function evalExpr(text7, defUnit, vars = /* @__PURE__ */ new Map()) {
     ws();
     const id = UNIT_RE.test(src.slice(i)) ? null : ident2();
     if (id) {
-      const save4 = i;
+      const save3 = i;
       i += id.length;
       ws();
       if (src[i] === "=") {
@@ -165678,7 +165678,7 @@ function evalExpr(text7, defUnit, vars = /* @__PURE__ */ new Map()) {
         valid = false;
         return v;
       }
-      i = save4;
+      i = save3;
     }
     return sum();
   }
@@ -166136,32 +166136,32 @@ function form2(rows3, wide) {
   return f5;
 }
 function notebook(pages, opts2) {
-  const bar2 = h2("div", { class: "pd-tabs" }), host5 = h2("div", opts2 && opts2.fill ? { style: "flex:1 1 auto;min-height:0;display:flex;flex-direction:column" } : null);
-  const el5 = h2("div", opts2 && opts2.fill ? { style: "display:flex;flex-direction:column;flex:1 1 auto;min-height:0" } : null, bar2, host5);
-  const built = pages.map(() => null), tabs2 = [];
+  const bar = h2("div", { class: "pd-tabs" }), host4 = h2("div", opts2 && opts2.fill ? { style: "flex:1 1 auto;min-height:0;display:flex;flex-direction:column" } : null);
+  const el5 = h2("div", opts2 && opts2.fill ? { style: "display:flex;flex-direction:column;flex:1 1 auto;min-height:0" } : null, bar, host4);
+  const built = pages.map(() => null), tabs = [];
   let cur2 = -1;
   const show6 = (i) => {
     if (i === cur2 || !pages[i]) return;
     cur2 = i;
-    tabs2.forEach((t, k) => t.classList.toggle("on", k === i));
+    tabs.forEach((t, k) => t.classList.toggle("on", k === i));
     let p = built[i];
     if (!p) {
       p = h2("div", opts2 && opts2.fill ? { style: "flex:1 1 auto;min-height:0;display:flex;flex-direction:column" } : null);
       built[i] = p;
       pages[i].build(p);
     }
-    host5.replaceChildren(p);
+    host4.replaceChildren(p);
     if (opts2 && opts2.onShow) opts2.onShow(i);
   };
   pages.forEach((pg, i) => {
     const t = h2("button", { class: "pd-tab", type: "button" }, pg.label);
     t.addEventListener("click", () => show6(i));
-    tabs2.push(t);
-    bar2.append(t);
+    tabs.push(t);
+    bar.append(t);
   });
   show6(opts2 && opts2.start ? opts2.start : 0);
   return { el: el5, show: show6, setLabel(i, label) {
-    if (tabs2[i]) tabs2[i].textContent = label;
+    if (tabs[i]) tabs[i].textContent = label;
   }, current: () => cur2 };
 }
 function treeBook(groups, start, opts2) {
@@ -166176,7 +166176,7 @@ function treeBook(groups, start, opts2) {
       return {};
     }
   })();
-  const save4 = () => {
+  const save3 = () => {
     try {
       localStorage.setItem(store4, JSON.stringify(saved));
     } catch {
@@ -166192,7 +166192,7 @@ function treeBook(groups, start, opts2) {
     f5.kids.hidden = !open6;
     if (remember) {
       saved[key4] = open6;
-      save4();
+      save3();
     }
   };
   const folder = (key4, row3, kids9, openByDefault, onName) => {
@@ -166705,8 +166705,8 @@ function deleteRowsPlan(selected, cursor, count3) {
 }
 function gridButtons(g2, make, opts2) {
   const ro = !!(opts2 && opts2.ro);
-  const bar2 = h2("div", { class: "pd-gridbar" });
-  bar2.append(iconButton("plus", opts2 && opts2.addTip || "Add row", () => {
+  const bar = h2("div", { class: "pd-gridbar" });
+  bar.append(iconButton("plus", opts2 && opts2.addTip || "Add row", () => {
     commitPendingEdit(g2);
     const rows3 = g2.rows();
     rows3.push(make());
@@ -166729,9 +166729,9 @@ function gridButtons(g2, make, opts2) {
       g2.select(j);
       if (opts2.onChange) opts2.onChange();
     };
-    bar2.append(iconButton("up", "Move up", () => swap(-1), ro), iconButton("down", "Move down", () => swap(1), ro));
+    bar.append(iconButton("up", "Move up", () => swap(-1), ro), iconButton("down", "Move down", () => swap(1), ro));
   }
-  bar2.append(iconButton("trash", opts2 && opts2.delTip || "Delete row", () => {
+  bar.append(iconButton("trash", opts2 && opts2.delTip || "Delete row", () => {
     const rows3 = g2.rows();
     const plan2 = deleteRowsPlan(g2.selectedRows(), g2.selected(), rows3.length);
     if (!plan2.rows.length) return;
@@ -166742,14 +166742,14 @@ function gridButtons(g2, make, opts2) {
     g2.select(plan2.next);
     if (opts2 && opts2.onChange) opts2.onChange();
   }, ro));
-  return bar2;
+  return bar;
 }
 function reportPanel(height, opts2) {
   ensureCss2();
   const list = h2("div", { class: "pd-report", style: `height:${height || "260px"}` });
   let lines = [];
   const filters3 = {};
-  const draw4 = () => {
+  const draw3 = () => {
     list.replaceChildren();
     for (const l of lines) {
       const key4 = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos";
@@ -166762,25 +166762,25 @@ function reportPanel(height, opts2) {
     filters3.Warnings.el.lastChild.textContent = `Warnings (${count3("warning")})`;
     list.scrollTop = list.scrollHeight;
   };
-  const bar2 = h2("div", { class: "pd-row", style: "margin-top:6px" }, h2("span", { class: "pd-lbl" }, "Show:"));
+  const bar = h2("div", { class: "pd-row", style: "margin-top:6px" }, h2("span", { class: "pd-lbl" }, "Show:"));
   for (const [name, on2] of [["All", true], ["Errors", true], ["Warnings", true], ["Actions", true], ["Infos", true]]) {
     const f5 = checkField(on2, name, { onChange: (v) => {
       if (name === "All") for (const k of Object.keys(filters3)) filters3[k].set(v);
       else filters3.All.set(["Errors", "Warnings", "Actions", "Infos"].every((k) => filters3[k].get()));
-      draw4();
+      draw3();
     } });
     filters3[name] = f5;
-    bar2.append(f5.el);
+    bar.append(f5.el);
   }
   if (opts2 && opts2.fileName) {
     const plain = (l) => (l.severity === "error" ? "Error: " : l.severity === "warning" ? "Warning: " : l.severity === "info" ? "Info: " : "") + l.text + "\n";
     const name = opts2.fileName;
-    bar2.append(h2("span", { style: "flex:1" }), h2("button", { class: "btn sm", "data-k": "saveReport", onclick: () => download2(name, lines.map(plain).join(""), "text/plain;charset=utf-8") }, "Save..."));
+    bar.append(h2("span", { style: "flex:1" }), h2("button", { class: "btn sm", "data-k": "saveReport", onclick: () => download2(name, lines.map(plain).join(""), "text/plain;charset=utf-8") }, "Save..."));
   }
-  const el5 = h2("div", null, list, bar2);
+  const el5 = h2("div", null, list, bar);
   return { el: el5, set(l) {
     lines = l;
-    draw4();
+    draw3();
   } };
 }
 function download2(name, text7, type = "text/plain") {
@@ -167861,8 +167861,7 @@ var init_tables = __esm({
           "togglePinAltIcons",
           "togglePartMarks|Show Part Lifecycle Warnings",
           "-",
-          "toggleMinimap",
-          "toggleOpenTabs"
+          "toggleMinimap"
         ]],
         ["&Place", [
           "placeSymbol",
@@ -168065,7 +168064,6 @@ var init_tables = __esm({
           "flipBoard",
           ["Rotate View", ["rotateViewCCW", "rotateViewCW", "-", "rotateViewAngle", "resetViewRotation"]],
           "toggleMinimap",
-          "toggleOpenTabs",
           "pinRuler",
           "clearPinnedRulers",
           "module:boardInsightHud",
@@ -168363,7 +168361,6 @@ var init_tables = __esm({
       "rotateViewCW",
       "rotateViewAngle",
       "resetViewRotation",
-      "toggleOpenTabs",
       "toggleLiveDrc",
       "measureTool",
       "inspectClearance",
@@ -169200,318 +169197,6 @@ var init_pinned_rulers = __esm({
   }
 });
 
-// web/domains/pcb/editor/open-tabs-model.ts
-function addTab(list, tab, activeId) {
-  const i = list.findIndex((t) => t.docId === tab.docId);
-  if (i >= 0) {
-    if (list[i].title === tab.title && list[i].kind === tab.kind) return list.slice();
-    const out3 = list.slice();
-    out3[i] = { ...list[i], title: tab.title, kind: tab.kind };
-    return out3;
-  }
-  const a = activeId ? list.findIndex((t) => t.docId === activeId) : -1;
-  const out2 = list.slice();
-  out2.splice(a >= 0 ? a + 1 : out2.length, 0, tab);
-  while (out2.length > MAX_TABS) {
-    const j = out2.findIndex((t) => !t.pinned && t.docId !== tab.docId && t.docId !== activeId);
-    if (j < 0) break;
-    out2.splice(j, 1);
-  }
-  return out2;
-}
-function closeTab(list, docId3, activeId) {
-  const i = list.findIndex((t) => t.docId === docId3);
-  if (i < 0) return { list: list.slice(), next: null };
-  const out2 = list.slice();
-  out2.splice(i, 1);
-  if (docId3 !== activeId) return { list: out2, next: null };
-  const n3 = out2[i] || out2[i - 1] || null;
-  return { list: out2, next: n3 ? n3.docId : null };
-}
-function closeOthers(list, keep) {
-  return list.filter((t) => t.docId === keep || t.pinned);
-}
-function closeRight(list, docId3) {
-  const i = list.findIndex((t) => t.docId === docId3);
-  return i < 0 ? list.slice() : list.filter((t, j) => j <= i || t.pinned);
-}
-function moveTab(list, docId3, to) {
-  const i = list.findIndex((t2) => t2.docId === docId3);
-  if (i < 0) return list.slice();
-  const out2 = list.slice();
-  const [t] = out2.splice(i, 1);
-  out2.splice(Math.max(0, Math.min(out2.length, to)), 0, t);
-  return out2;
-}
-function togglePin(list, docId3) {
-  const out2 = list.map((t) => t.docId === docId3 ? { ...t, pinned: !t.pinned } : t);
-  return [...out2.filter((t) => t.pinned), ...out2.filter((t) => !t.pinned)];
-}
-function stepTab(list, activeId, dir) {
-  if (!list.length) return null;
-  const i = activeId ? list.findIndex((t) => t.docId === activeId) : -1;
-  return list[((i < 0 ? 0 : i + dir) % list.length + list.length) % list.length].docId;
-}
-function pruneTabs(list, exists) {
-  return list.filter((t) => exists(t.docId));
-}
-function parseTabs(text7) {
-  try {
-    const v = JSON.parse(text7 || "[]");
-    return Array.isArray(v) ? v.filter((t) => t && typeof t.docId === "string" && typeof t.title === "string" && (t.kind === "sch" || t.kind === "pcb")).slice(0, MAX_TABS).map((t) => ({ docId: t.docId, title: t.title, kind: t.kind, ...t.pinned ? { pinned: true } : {} })) : [];
-  } catch {
-    return [];
-  }
-}
-var MAX_TABS;
-var init_open_tabs_model = __esm({
-  "web/domains/pcb/editor/open-tabs-model.ts"() {
-    "use strict";
-    MAX_TABS = 24;
-  }
-});
-
-// web/domains/pcb/editor/open-tabs.ts
-function setOpenTabsHost(h3) {
-  host = h3;
-}
-function openTabsShown() {
-  try {
-    return localStorage.getItem(SHOW_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-function toggleOpenTabs() {
-  const on2 = !openTabsShown();
-  try {
-    localStorage.setItem(SHOW_KEY, on2 ? "1" : "0");
-  } catch {
-  }
-  draw();
-  return on2;
-}
-function load2() {
-  const p = host && host.projectId();
-  if (p === forProject) return;
-  forProject = p;
-  let raw2 = null;
-  try {
-    raw2 = p ? localStorage.getItem(storeKey(p)) : null;
-  } catch {
-    raw2 = null;
-  }
-  tabs = parseTabs(raw2);
-}
-function save2() {
-  if (!forProject) return;
-  try {
-    localStorage.setItem(storeKey(forProject), JSON.stringify(tabs));
-  } catch {
-  }
-}
-function openTabs() {
-  return tabs;
-}
-function noteOpenedDoc(doc2, title) {
-  if (doc2.docType !== "kicad_sch" && doc2.docType !== "kicad_pcb") {
-    draw();
-    return;
-  }
-  load2();
-  tabs = addTab(tabs, { docId: doc2.docId, title, kind: doc2.docType === "kicad_pcb" ? "pcb" : "sch" }, prevActive);
-  prevActive = doc2.docId;
-  if (host) {
-    const ids = new Set(host.docs().map((d) => d.docId));
-    tabs = pruneTabs(tabs, (id) => ids.has(id));
-  }
-  save2();
-  draw();
-}
-function go(docId3) {
-  if (!docId3 || !host || docId3 === host.current()) return;
-  const d = host.docs().find((x) => x.docId === docId3);
-  if (d) host.open(d);
-}
-function close(docId3) {
-  const r = closeTab(tabs, docId3, host ? host.current() : null);
-  tabs = r.list;
-  save2();
-  draw();
-  go(r.next);
-}
-function draw() {
-  if (typeof document === "undefined") return;
-  const stage3 = document.getElementById("stage");
-  if (!stage3) return;
-  const cur2 = host ? host.current() : null;
-  const show6 = openTabsShown() && tabs.length > 1 && !!cur2 && tabs.some((t) => t.docId === cur2);
-  if (!show6) {
-    if (bar) bar.style.display = "none";
-    return;
-  }
-  if (!bar) {
-    bar = document.createElement("div");
-    bar.className = "kc-open-tabs";
-    bar.dataset.k = "open-tabs";
-    bar.setAttribute("role", "tablist");
-    bar.setAttribute("aria-label", "Open sheets and boards");
-    Object.assign(bar.style, {
-      position: "absolute",
-      left: "0",
-      right: "0",
-      top: "0",
-      height: "26px",
-      display: "flex",
-      alignItems: "stretch",
-      gap: "1px",
-      zIndex: "7",
-      overflowX: "auto",
-      overflowY: "hidden",
-      background: "color-mix(in srgb, var(--panel) 92%, transparent)",
-      borderBottom: "1px solid var(--line)",
-      font: "var(--fs-xs, 12px)/1 var(--font)",
-      scrollbarWidth: "none"
-    });
-    stage3.appendChild(bar);
-  }
-  bar.style.display = "flex";
-  const els = tabs.map((t, i) => {
-    const on2 = t.docId === cur2;
-    const el5 = document.createElement("div");
-    el5.setAttribute("role", "tab");
-    el5.setAttribute("aria-selected", on2 ? "true" : "false");
-    el5.dataset.tab = t.docId;
-    el5.draggable = true;
-    el5.title = t.title + (t.kind === "pcb" ? " (board)" : " (schematic sheet)");
-    Object.assign(el5.style, {
-      display: "flex",
-      alignItems: "center",
-      gap: "6px",
-      padding: "0 6px 0 10px",
-      cursor: "default",
-      whiteSpace: "nowrap",
-      userSelect: "none",
-      color: on2 ? "var(--ink)" : "var(--ink-2)",
-      background: on2 ? "var(--bg, var(--panel-2))" : "transparent",
-      borderRight: "1px solid var(--line)",
-      boxShadow: on2 ? "inset 0 -2px 0 var(--accent, var(--ink))" : "none"
-    });
-    const icon2 = document.createElement("span");
-    icon2.textContent = t.kind === "pcb" ? "\u25A6" : "\u224B";
-    icon2.setAttribute("aria-hidden", "true");
-    icon2.style.color = "var(--ink-3)";
-    const label = document.createElement("span");
-    label.textContent = (t.pinned ? "\u{1F4CC} " : "") + t.title;
-    const x = document.createElement("button");
-    x.type = "button";
-    x.textContent = "\xD7";
-    x.title = "Close tab";
-    x.dataset.k = "open-tab-close";
-    x.setAttribute("aria-label", "Close " + t.title);
-    Object.assign(x.style, { border: "none", background: "transparent", color: "var(--ink-3)", cursor: "pointer", padding: "0 2px", font: "inherit", visibility: t.pinned ? "hidden" : "visible" });
-    x.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      close(t.docId);
-    });
-    el5.append(icon2, label, x);
-    el5.addEventListener("click", () => go(t.docId));
-    el5.addEventListener("auxclick", (ev) => {
-      if (ev.button === 1 && !t.pinned) {
-        ev.preventDefault();
-        close(t.docId);
-      }
-    });
-    el5.addEventListener("mousedown", (ev) => {
-      ev.stopPropagation();
-      if (ev.button === 1) ev.preventDefault();
-    });
-    el5.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      popupMenu(ev.clientX, ev.clientY, [
-        { label: t.pinned ? "Unpin Tab" : "Pin Tab", run: () => {
-          tabs = togglePin(tabs, t.docId);
-          save2();
-          draw();
-        } },
-        { label: "Close", run: () => close(t.docId) },
-        { label: "Close Others", run: () => {
-          tabs = closeOthers(tabs, t.docId);
-          save2();
-          draw();
-          go(t.docId);
-        } },
-        { label: "Close Tabs to the Right", run: () => {
-          tabs = closeRight(tabs, t.docId);
-          save2();
-          draw();
-          if (cur2 && !tabs.some((x2) => x2.docId === cur2)) go(t.docId);
-        } }
-      ]);
-    });
-    el5.addEventListener("dragstart", (ev) => {
-      dragId = t.docId;
-      if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", t.title);
-      }
-    });
-    el5.addEventListener("dragover", (ev) => {
-      if (dragId) {
-        ev.preventDefault();
-      }
-    });
-    el5.addEventListener("drop", (ev) => {
-      if (!dragId) return;
-      ev.preventDefault();
-      tabs = moveTab(tabs, dragId, i);
-      dragId = null;
-      save2();
-      draw();
-    });
-    el5.addEventListener("dragend", () => {
-      dragId = null;
-    });
-    return el5;
-  });
-  bar.replaceChildren(...els);
-  const active = bar.querySelector('[aria-selected="true"]');
-  if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
-function stepOpenTab(dir) {
-  if (tabs.length < 2 || !host) return false;
-  go(stepTab(tabs, host.current(), dir));
-  return true;
-}
-var host, tabs, forProject, bar, SHOW_KEY, storeKey, prevActive, dragId;
-var init_open_tabs = __esm({
-  "web/domains/pcb/editor/open-tabs.ts"() {
-    "use strict";
-    init_dom2();
-    init_open_tabs_model();
-    host = null;
-    tabs = [];
-    forProject = null;
-    bar = null;
-    SHOW_KEY = "kc.openTabs.show";
-    storeKey = (p) => "kc.openTabs." + p;
-    prevActive = null;
-    dragId = null;
-    if (typeof window !== "undefined") window.addEventListener("pointerdown", (ev) => {
-      const t = ev.target;
-      if (t && t.closest && t.closest(".kc-open-tabs")) ev.stopPropagation();
-    }, true);
-    if (typeof window !== "undefined") window.addEventListener("keydown", (ev) => {
-      if (!ev.altKey || !ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.key !== "PageDown" && ev.key !== "PageUp") return;
-      if (stepOpenTab(ev.key === "PageDown" ? 1 : -1)) {
-        ev.preventDefault();
-        ev.stopPropagation();
-      }
-    }, true);
-  }
-});
-
 // web/domains/pcb/editor/peercursors.ts
 function noteRtt(ms) {
   if (!(ms > 0 && ms < 2e3)) return;
@@ -170024,8 +169709,6 @@ function sendPresence(mmPos, ghostSegs) {
   if (sp.length) st.pins = sp.slice(0, 64).map((q6) => [q6.id, q6.number]);
   const pr = presenceRulers();
   if (pr) st.rulers = pr;
-  const ot = openTabs();
-  if (ot.length > 1) st.tabs = ot.map((t) => (t.kind === "pcb" ? "board:" : "sheet:") + t.title);
   E.ws.send(JSON.stringify({ type: "presence", docId: state.docId, state: fitPresence(st) }));
 }
 function cachedSelection(picked) {
@@ -170126,7 +169809,6 @@ var init_peers = __esm({
   "web/domains/pcb/editor/peers.ts"() {
     "use strict";
     init_pinned_rulers();
-    init_open_tabs();
     init_appstore();
     init_state();
     init_util();
@@ -170220,8 +169902,8 @@ var init_jobfs = __esm({
 function engineEnabled() {
   return ASKED !== "ts";
 }
-function installEngine(host5) {
-  S3.host = host5;
+function installEngine(host4) {
+  S3.host = host4;
 }
 function send(msg, transfer) {
   const w = S3.worker;
@@ -170318,12 +170000,12 @@ function engineNote(changes) {
 }
 function whenIdle() {
   if (S3.idle || typeof window === "undefined") return;
-  const go2 = () => {
+  const go = () => {
     S3.idle = 0;
     void engineSync();
   };
   const ric = window.requestIdleCallback;
-  S3.idle = ric ? ric(go2, { timeout: 1500 }) : window.setTimeout(go2, 300);
+  S3.idle = ric ? ric(go, { timeout: 1500 }) : window.setTimeout(go, 300);
 }
 function engineSync() {
   if (S3.going) return S3.going.then(() => engineSync0());
@@ -170344,8 +170026,8 @@ function engineSync0() {
   return p;
 }
 async function sync() {
-  const host5 = S3.host;
-  if (!host5 || S3.phase === "off" || S3.phase === "failed") return false;
+  const host4 = S3.host;
+  if (!host4 || S3.phase === "off" || S3.phase === "failed") return false;
   if (S3.phase === "base") {
     const text7 = S3.baseText;
     if (text7 === null) return false;
@@ -170353,13 +170035,13 @@ async function sync() {
     startWorker();
     let v = "";
     try {
-      const meta2 = await (await fetch(host5.base + "junction-engine.json", { cache: "no-cache" })).json();
+      const meta2 = await (await fetch(host4.base + "junction-engine.json", { cache: "no-cache" })).json();
       v = String(meta2.sha256 || "").slice(0, 16);
     } catch (e) {
       throw new Error("this server has no engine");
     }
-    await send({ t: "boot", base: host5.base, v });
-    const files = await host5.projectFiles();
+    await send({ t: "boot", base: host4.base, v });
+    const files = await host4.projectFiles();
     if (S3.phase !== "loading") return false;
     const fonts = await newFonts();
     if (S3.phase !== "loading") return false;
@@ -170410,12 +170092,12 @@ function noteEcho(changes) {
   }
 }
 async function heal(ids) {
-  const host5 = S3.host, doc2 = host5.doc();
+  const host4 = S3.host, doc2 = host4.doc();
   if (!doc2) return false;
   const changes = [];
   for (const id of new Set(ids)) {
     if (!id) return false;
-    const sexpr = doc2.items.has(id) ? host5.serializeItem(id) : null;
+    const sexpr = doc2.items.has(id) ? host4.serializeItem(id) : null;
     changes.push(sexpr ? { id, kind: "ADDED", sexpr } : { id, kind: "REMOVED" });
   }
   const r = await send({ t: "apply", changes });
@@ -170521,10 +170203,10 @@ function schStop(e) {
   SCH7.fpTried.clear();
 }
 function schBoot() {
-  const host5 = S3.host;
-  if (!host5 || !host5.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
+  const host4 = S3.host;
+  if (!host4 || !host4.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
   if (!SCH7.booted) {
-    const w = new Worker(host5.schWorkerUrl, { name: "junction-sch-engine" });
+    const w = new Worker(host4.schWorkerUrl, { name: "junction-sch-engine" });
     w.onmessage = (ev) => {
       const r = ev.data, p = SCH7.waiting.get(r.id);
       if (p) {
@@ -170540,12 +170222,12 @@ function schBoot() {
     SCH7.booted = (async () => {
       let v = "";
       try {
-        const meta2 = await (await fetch(host5.base + "junction-sch-engine.json", { cache: "no-cache" })).json();
+        const meta2 = await (await fetch(host4.base + "junction-sch-engine.json", { cache: "no-cache" })).json();
         v = String(meta2.sha256 || "").slice(0, 16);
       } catch (e) {
         throw new Error("this server has no schematic engine");
       }
-      await schSend({ t: "boot", base: host5.base, v });
+      await schSend({ t: "boot", base: host4.base, v });
     })();
     SCH7.booted.catch((e) => {
       schStop(e instanceof Error ? e : new Error(String(e)));
@@ -172333,8 +172015,8 @@ function show(fab, ctx, focus) {
       orderStatus.replaceChildren("Files sent to PCBWay. ", uploadLink);
     } catch (error) {
       tab?.close();
-      const save4 = h2("button", { type: "button", class: "btn sm", onclick: () => download3(blobOf(gerbers.data, "application/zip"), file) }, "Download Gerbers");
-      orderStatus.replaceChildren(`${error instanceof Error ? error.message : "PCBWay upload failed."} `, save4, " ", uploadLink);
+      const save3 = h2("button", { type: "button", class: "btn sm", onclick: () => download3(blobOf(gerbers.data, "application/zip"), file) }, "Download Gerbers");
+      orderStatus.replaceChildren(`${error instanceof Error ? error.message : "PCBWay upload failed."} `, save3, " ", uploadLink);
     } finally {
       uploading = false;
       presetField.input.removeAttribute("disabled");
@@ -172387,12 +172069,12 @@ function show(fab, ctx, focus) {
         h2("span", { class: "meta" }, f5.note ? f5.note + ", " + size(f5.data) : size(f5.data))
       );
       it.dataset.file = f5.name;
-      const save4 = h2("button", { type: "button", class: "btn sm", title: "Download this file" }, "Save");
-      save4.addEventListener("click", (ev) => {
+      const save3 = h2("button", { type: "button", class: "btn sm", title: "Download this file" }, "Save");
+      save3.addEventListener("click", (ev) => {
         ev.stopPropagation();
         download3(blobOf(f5.data, "text/plain"), f5.name);
       });
-      it.append(save4);
+      it.append(save3);
       it.addEventListener("click", () => {
         selected = f5.name;
         drawFiles();
@@ -172574,8 +172256,8 @@ function progressDialog(title, phases) {
   let phase = 1, frac = 0;
   let api6 = null;
   const msg = h2("div", { class: "zf-msg", style: "min-height:1.4em;margin:2px 0 8px" }, "");
-  const bar2 = h2("div", { class: "zf-bar", style: "height:100%;width:0%;background:var(--accent);transition:width .1s" });
-  const gauge = h2("div", { class: "zf-gauge", role: "progressbar", style: "height:14px;border:1px solid var(--line);border-radius:var(--r-1);background:var(--paper);overflow:hidden" }, bar2);
+  const bar = h2("div", { class: "zf-bar", style: "height:100%;width:0%;background:var(--accent);transition:width .1s" });
+  const gauge = h2("div", { class: "zf-gauge", role: "progressbar", style: "height:14px;border:1px solid var(--line);border-radius:var(--r-1);background:var(--paper);overflow:hidden" }, bar);
   const elapsed = h2("div", { class: "zf-time", style: "margin-top:8px;color:var(--ink-2);font-variant-numeric:tabular-nums" }, "Elapsed time: 0:00:00");
   const t0 = Date.now();
   const tick = setInterval(() => {
@@ -172587,11 +172269,11 @@ function progressDialog(title, phases) {
       phase = n3;
       frac = 0;
       if (text7) msg.textContent = text7;
-      draw4();
+      draw3();
     },
     advance(done2, total2) {
       frac = total2 ? done2 / total2 : 0;
-      draw4();
+      draw3();
     },
     cancelled: () => cancelled,
     close() {
@@ -172603,8 +172285,8 @@ function progressDialog(title, phases) {
       }
     }
   };
-  const draw4 = () => {
-    bar2.style.width = `${Math.min(100, (phase - 1 + frac) / phases * 100).toFixed(1)}%`;
+  const draw3 = () => {
+    bar.style.width = `${Math.min(100, (phase - 1 + frac) / phases * 100).toFixed(1)}%`;
   };
   api6 = openDialog2({
     title,
@@ -175696,7 +175378,7 @@ function zoneSettingsPanel(v, ro) {
   for (const f5 of [smooth, islands, conn]) f5.input.addEventListener("change", sync2);
   hatched.input.addEventListener("change", sync2);
   level.input.addEventListener("change", sync2);
-  const tabs2 = h2("div");
+  const tabs = h2("div");
   const pages = [
     ["Clearances & Pad Connections", form2([
       ["Clearance:", clearance.el, unitLabel(), "Copper clearance for this zone (set to 0 to use the netclass clearance)"],
@@ -175708,20 +175390,20 @@ function zoneSettingsPanel(v, ro) {
     ["Display Overrides", form2([["Outline display:", outline.el], ["Outline hatch pitch:", pitch.el, unitLabel()]])],
     ["Hatched Fill", h2("div", null, hatched.el, form2([["Orientation:", orient.el, unitLabel("deg")], ["Hatch width:", hw.el, unitLabel()], ["Hatch gap:", hg.el, unitLabel()], ["Smoothing effort:", level.el, null, "Value of smoothing effort\n0 = no smoothing\n1 = chamfer\n2 = round corners\n3 = round corners (finer shape)"], ["Smoothing amount:", amount.el, null, "Ratio between smoothed corners size and the gap between lines\n0 = no smoothing\n1.0 = max radius/chamfer size (half gap value)"]]))]
   ];
-  const bar2 = h2("div", { class: "pd-tabs" }), host5 = h2("div", { style: "padding:4px 2px 8px" });
+  const bar = h2("div", { class: "pd-tabs" }), host4 = h2("div", { style: "padding:4px 2px 8px" });
   const show6 = (i) => {
-    Array.from(bar2.children).forEach((b, k) => b.classList.toggle("on", k === i));
-    host5.replaceChildren(pages[i][1]);
+    Array.from(bar.children).forEach((b, k) => b.classList.toggle("on", k === i));
+    host4.replaceChildren(pages[i][1]);
   };
   pages.forEach(([label], i) => {
     const b = h2("button", { type: "button", class: "pd-tab", "data-k": "tab-" + i }, label);
     b.addEventListener("click", () => show6(i));
-    bar2.append(b);
+    bar.append(b);
   });
   show6(0);
-  tabs2.append(bar2, host5);
+  tabs.append(bar, host4);
   const lower2 = h2("div", { class: "pd-form" }, h2("label", null, "Corner smoothing:"), smooth.el, h2("span"), ...radiusRow, h2("label", null, "Remove islands:"), islands.el, h2("span"), ...areaRow);
-  const el5 = h2("div", { class: "pd-zonepanel" }, tabs2, lower2);
+  const el5 = h2("div", { class: "pd-zonepanel" }, tabs, lower2);
   sync2();
   return {
     el: el5,
@@ -175806,18 +175488,18 @@ function tuningProfilesPage(ctx) {
     const ro = ctx.roPro;
     const calcs = /* @__PURE__ */ new WeakMap();
     const profiles = arr2(obj2(ctx.pro.tuning_profiles).tuning_profiles_impedance_geometric).map((p) => JSON.parse(JSON.stringify(obj2(p))));
-    const bar2 = h2("div", { class: "pd-tabs" }), host5 = h2("div");
+    const bar = h2("div", { class: "pd-tabs" }), host4 = h2("div");
     let cur2 = -1;
     const commits = [];
     const cu = () => copperNames2(ctx).map((c) => c[0]);
     const showProfile = (i) => {
       for (const c of commits.splice(0)) c();
       cur2 = i;
-      Array.from(bar2.children).forEach((b, k) => b.classList.toggle("on", k === i));
-      host5.replaceChildren();
+      Array.from(bar.children).forEach((b, k) => b.classList.toggle("on", k === i));
+      host4.replaceChildren();
       const p = profiles[i];
       if (!p) {
-        host5.append(note2("No tuning profiles. Use the + button to add one."));
+        host4.append(note2("No tuning profiles. Use the + button to add one."));
         return;
       }
       const name = textField(strOr(p.profile_name, ""), { ro, key: "profileName" });
@@ -175872,7 +175554,7 @@ function tuningProfilesPage(ctx) {
       const vopts = [["", ""], ...lopts.slice(1)];
       const gv = grid([{ label: "Signal Layer From", key: "sf", type: "select", options: vopts }, { label: "Signal Layer To", key: "st", type: "select", options: vopts }, { label: "Via Layer From", key: "vf", type: "select", options: vopts }, { label: "Via Layer To", key: "vt", type: "select", options: vopts }, { label: "Delay", key: "delay", type: "num" }], vias2, { ro, height: "110px" });
       const unitTxt = unitLabel("ps/cm");
-      host5.append(
+      host4.append(
         form2([["Name:", name.el], ["Type:", type.el], ["Target impedance:", imp.el, unitLabel("ohms")], ["Frequency:", h2("span", { class: "pd-inline" }, freq.el, freqU.el)]]),
         td.el,
         mask.el,
@@ -175884,7 +175566,7 @@ function tuningProfilesPage(ctx) {
         box2("Via Propagation", form2([["Global unit delay:", via.el, unitTxt]]), h2("div", { class: "pd-lbl" }, "Via delay overrides:"), gv.el, gridButtons(gv, () => ({ sf: "", st: "", vf: "", vt: "", delay: NaN }), { ro }))
       );
       name.input.addEventListener("change", () => {
-        bar2.children[i].textContent = name.get() || "(unnamed)";
+        bar.children[i].textContent = name.get() || "(unnamed)";
       });
       commits.push(() => {
         p.profile_name = name.get();
@@ -175899,12 +175581,12 @@ function tuningProfilesPage(ctx) {
         p.via_overrides = gv.rows().map((r) => ({ delay: Math.round((Number(r.delay) || 0) * 1e6), signal_layer_from: String(r.sf), signal_layer_to: String(r.st), via_layer_from: String(r.vf), via_layer_to: String(r.vt) }));
       });
     };
-    const tabs2 = () => {
-      bar2.replaceChildren();
+    const tabs = () => {
+      bar.replaceChildren();
       profiles.forEach((p, i) => {
         const b = h2("button", { type: "button", class: "pd-tab" }, strOr(p.profile_name, "") || "(unnamed)");
         b.addEventListener("click", () => showProfile(i));
-        bar2.append(b);
+        bar.append(b);
       });
     };
     const addP = () => {
@@ -175912,19 +175594,19 @@ function tuningProfilesPage(ctx) {
       let n3 = 1;
       while (profiles.some((p) => p.profile_name === `Profile ${n3}`)) n3++;
       profiles.push({ profile_name: `Profile ${n3}`, type: 0, target_impedance: 0, frequency: 1e9, model_solder_mask: false, enable_time_domain_tuning: false, via_prop_delay: 0, net_chain_bridge_prop_delay: 0, layer_entries: [], via_overrides: [] });
-      tabs2();
+      tabs();
       showProfile(profiles.length - 1);
     };
     const delP = () => {
       if (cur2 < 0) return;
       commits.splice(0);
       profiles.splice(cur2, 1);
-      tabs2();
+      tabs();
       showProfile(Math.min(cur2, profiles.length - 1));
     };
-    tabs2();
+    tabs();
     showProfile(profiles.length ? 0 : -1);
-    put(el5, bar2, host5, h2("div", { class: "pd-gridbar" }, iconButton("plus", "Add tuning profile", addP, ro), h2("span", { style: "flex:1" }), iconButton("trash", "Remove tuning profile", delP, ro)));
+    put(el5, bar, host4, h2("div", { class: "pd-gridbar" }, iconButton("plus", "Add tuning profile", addP, ro), h2("span", { style: "flex:1" }), iconButton("trash", "Remove tuning profile", delP, ro)));
     ctx.register("Tuning Profiles", () => {
       for (const c of commits) c();
       return [{ path: ["tuning_profiles", "tuning_profiles_impedance_geometric"], value: profiles }];
@@ -175935,7 +175617,7 @@ function tuningProfilesPage(ctx) {
       const i = names2.findIndex((n3, k) => !n3 || names2.indexOf(n3) !== k);
       if (i >= 0) {
         showProfile(i);
-        return { msg: names2[i] ? `Tuning profile name '${names2[i]}' already in use.` : "Tuning profile must have a name.", ctrl: host5.querySelector("[data-k=profileName]") };
+        return { msg: names2[i] ? `Tuning profile name '${names2[i]}' already in use.` : "Tuning profile must have a name.", ctrl: host4.querySelector("[data-k=profileName]") };
       }
       for (let k = 0; k < profiles.length; k++) {
         const seen = /* @__PURE__ */ new Set(), rows3 = arr2(profiles[k].layer_entries).map(obj2);
@@ -175947,7 +175629,7 @@ function tuningProfilesPage(ctx) {
         });
         if (dup2 >= 0) {
           showProfile(k);
-          return { msg: "Duplicated signal layer configuration in tuning profile", ctrl: host5.querySelector(".pd-grid"), row: dup2, col: 0 };
+          return { msg: "Duplicated signal layer configuration in tuning profile", ctrl: host4.querySelector(".pd-grid"), row: dup2, col: 0 };
         }
       }
       return null;
@@ -175987,7 +175669,7 @@ function componentClassesPage(ctx) {
     const assigns = arr2(cc2.assignments).map(obj2).map((a) => ({ cls: strOr(a.component_class, ""), op: strOr(a.conditions_operator, "ALL"), conds: Object.entries(obj2(a.conditions)).map(([k, v]) => ({ type: k.replace(/-\d+$/, ""), primary: strOr(obj2(v).primary, ""), secondary: strOr(obj2(v).secondary, "") })) }));
     const list = h2("div", { style: "display:flex;flex-direction:column;gap:8px" });
     let radioSeq2 = 0;
-    const draw4 = () => {
+    const draw3 = () => {
       list.replaceChildren();
       assigns.forEach((a, ai) => {
         const cls2 = textField(a.cls, { ro, key: `cc-${ai}-class` });
@@ -176008,7 +175690,7 @@ function componentClassesPage(ctx) {
           const r = ev.currentTarget.getBoundingClientRect();
           popupMenu(r.left, r.bottom, ADD_CONDITION_MENU.map(([t, label]) => ({ label, run: () => {
             a.conds.push({ type: t, primary: t === "SIDE" ? "Any" : "", secondary: "" });
-            draw4();
+            draw3();
           } })));
         }, { disabled: ro, cls: "pd-iconbtn" });
         addCond.dataset.k = `cc-${ai}-add`;
@@ -176053,7 +175735,7 @@ function componentClassesPage(ctx) {
             h2("span", { style: "flex:1" }),
             iconButton("trash", "Delete row", () => {
               a.conds.splice(ci, 1);
-              draw4();
+              draw3();
             }, ro)
           );
         });
@@ -176062,7 +175744,7 @@ function componentClassesPage(ctx) {
           { class: "pd-box", "data-k": `cc-${ai}`, style: "border:1px solid var(--line);border-radius:var(--r-2);padding:8px" },
           h2("div", { class: "pd-row" }, h2("label", null, "Component class:"), cls2.el, h2("span", { style: "width:20px" }), iconButton("trash", "Delete row", () => {
             assigns.splice(ai, 1);
-            draw4();
+            draw3();
           }, ro)),
           h2(
             "div",
@@ -176078,10 +175760,10 @@ function componentClassesPage(ctx) {
         ));
       });
     };
-    draw4();
+    draw3();
     put(el5, sheet.el, h2("div", { class: "pd-row", style: "margin-top:8px" }, h2("label", null, "Custom Assignments:"), h2("span", { style: "flex:1" }), h2("button", { type: "button", class: "btn", disabled: ro, onclick: () => {
       assigns.push({ cls: "", op: "ALL", conds: [] });
-      draw4();
+      draw3();
     } }, "Add Custom Assignment")), list);
     ctx.register("Component Classes", () => [
       { path: ["component_class_settings", "sheet_component_classes", "enabled"], value: sheet.get() },
@@ -178331,8 +178013,8 @@ function constraintRulesPage(ctx, section) {
     }
   };
   const conditionsPanel = () => {
-    const two = typeById(draft2.type).two, host5 = h2("div", { "data-k": "conditions" });
-    const draw4 = () => {
+    const two = typeById(draft2.type).two, host4 = h2("div", { "data-k": "conditions" });
+    const draw3 = () => {
       if (!draft2.conds.length) draft2.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
       const rows3 = draft2.conds.map((c, i) => {
         const parts = [];
@@ -178347,7 +178029,7 @@ function constraintRulesPage(ctx, section) {
         parts.push(selectField(c.kind, [["any", "Any"], ["net", "Net"], ["netclass", "Netclass"], ["area", "Within Area"], ["custom", "Custom Query"]], { ro: ctx.ro, key: "cond" + i, onChange: (v) => {
           c.kind = v;
           c.value = "";
-          draw4();
+          draw3();
           touched();
         } }).el);
         let val = null;
@@ -178368,23 +178050,23 @@ function constraintRulesPage(ctx, section) {
         } else parts.push(h2("div", { class: "grow" }));
         parts.push(bitmapButton("small_trash", "Remove this condition", () => {
           draft2.conds.splice(i, 1);
-          draw4();
+          draw3();
           touched();
         }, { key: "removeCond" + i, disabled: ctx.ro || draft2.conds.length < 2 }));
         return h2("div", { class: "crp-cond" }, ...parts);
       });
-      host5.replaceChildren(
+      host4.replaceChildren(
         h2("div", { class: "pd-lbl" }, two ? "Where conditions match:" : "Where object matches:"),
         ...rows3,
         bitmapButton("small_plus", "Add another condition", () => {
           draft2.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
-          draw4();
+          draw3();
           touched();
         }, { key: "addCond", disabled: ctx.ro })
       );
     };
-    draw4();
-    return host5;
+    draw3();
+    return host4;
   };
   const buildForm = () => {
     if (!formHost) return;
@@ -178449,7 +178131,7 @@ function constraintRulesPage(ctx, section) {
         ev.preventDefault();
         ev.stopPropagation();
         ev.target.dispatchEvent(new Event("change"));
-        save4();
+        save3();
       }
     });
     formHost.replaceChildren(out2);
@@ -178479,7 +178161,7 @@ function constraintRulesPage(ctx, section) {
     buildForm();
     updateButtons();
   };
-  const save4 = () => {
+  const save3 = () => {
     if (ctx.ro) return false;
     const msg = validateRule(draft2, doc2.isRuleNameUnique(draft2.name, draft2.type, editingIndex()));
     if (msg) {
@@ -178516,7 +178198,7 @@ function constraintRulesPage(ctx, section) {
       [{ label: "Cancel", fn: () => done2(false) }, { label: "Discard", fn: () => {
         discardPendingRule();
         done2(true);
-      } }, { label: existing ? "Apply" : "Add Rule", fn: () => done2(save4()) }],
+      } }, { label: existing ? "Apply" : "Add Rule", fn: () => done2(save3()) }],
       0
     );
   };
@@ -178645,7 +178327,7 @@ function constraintRulesPage(ctx, section) {
     formHost = h2("div", { class: "crp-form" });
     primary = h2("button", { type: "button", class: "btn primary", "data-k": "primary" }, "Add Rule");
     primary.addEventListener("click", () => {
-      save4();
+      save3();
     });
     newB = h2("button", { type: "button", class: "btn", "data-k": "newRule", title: "Empty the form so another rule can be written. Anything typed and not added is discarded." }, "New Rule");
     newB.addEventListener("click", () => confirmPendingRule((ok2) => {
@@ -178680,7 +178362,7 @@ function overridingRulesPopup(anchor2, rows3, fromHover) {
   if (openPopup) openPopup.close();
   if (!rows3.length) return;
   const el5 = h2("div", { class: "crp-pop", "data-k": "overridePopup" });
-  const close2 = () => {
+  const close = () => {
     el5.remove();
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", esc10, true);
@@ -178688,19 +178370,19 @@ function overridingRulesPopup(anchor2, rows3, fromHover) {
     if (openPopup && openPopup.el === el5) openPopup = null;
   };
   const outside = (ev) => {
-    if (!el5.contains(ev.target) && ev.target !== anchor2 && !anchor2.contains(ev.target)) close2();
+    if (!el5.contains(ev.target) && ev.target !== anchor2 && !anchor2.contains(ev.target)) close();
   };
   const esc10 = (ev) => {
     if (ev.key === "Escape") {
       ev.stopPropagation();
-      close2();
+      close();
     }
   };
   const link = (text7, open6, tip) => {
     const a = h2("a", { href: "#", title: tip || null }, text7.length > 60 ? text7.slice(0, 60) + "..." : text7);
     a.addEventListener("click", (ev) => {
       ev.preventDefault();
-      close2();
+      close();
       if (open6) open6();
     });
     return a;
@@ -178731,11 +178413,11 @@ function overridingRulesPopup(anchor2, rows3, fromHover) {
       const under = document.elementFromPoint(lastX, lastY);
       if (!under || !el5.contains(under) && under !== anchor2 && !anchor2.contains(under)) {
         document.removeEventListener("pointermove", track, true);
-        close2();
+        close();
       }
     }, 250);
   }
-  openPopup = { el: el5, anchor: anchor2, close: close2 };
+  openPopup = { el: el5, anchor: anchor2, close };
 }
 function overrideIcon(rows3, tip) {
   ensureCrpCss();
@@ -179295,11 +178977,11 @@ async function openBoardSetup(ctx, startPage) {
   };
   const ruleDoc = new RuleDocument(druParses);
   ruleDoc.load(druText);
-  const bar2 = infoBar();
+  const bar = infoBar();
   let book = null;
   const setError = (page, e) => {
     if (book) book.show(page, true);
-    bar2.show(e.msg, 1e4, "warning");
+    bar.show(e.msg, 1e4, "warning");
     focusError(e.ctrl, e.row, e.col);
   };
   const MASK_KEYS = ["solder_mask_expansion", "solder_mask_min_width", "solder_paste_margin"];
@@ -179337,10 +179019,10 @@ async function openBoardSetup(ctx, startPage) {
     "Dwgs.User": "If you want a layer for documentation drawings"
   };
   const layersPage = (el5) => {
-    const host5 = h2("div", { class: "pd-layers" });
+    const host4 = h2("div", { class: "pd-layers" });
     const boxes = /* @__PURE__ */ new Map();
-    const draw4 = () => {
-      host5.replaceChildren();
+    const draw3 = () => {
+      host4.replaceChildren();
       boxes.clear();
       const table4 = h2("table", { class: "pd-layertable" });
       for (const r of layerRows4) {
@@ -179379,10 +179061,10 @@ async function openBoardSetup(ctx, startPage) {
         } else type = h2("span", { class: "desc" }, r.description);
         table4.append(h2("tr", { class: r.copper ? "cu" : "" }, h2("td", { class: "chk" }, cb), h2("td", null, name), h2("td", null, type)));
       }
-      put(host5, table4);
+      put(host4, table4);
     };
-    refreshLayers = draw4;
-    draw4();
+    refreshLayers = draw3;
+    draw3();
     const add4 = h2("button", { type: "button", disabled: roBoard }, "Add User Defined Layer...");
     add4.addEventListener("click", () => {
       const used = new Set(layerRows4.filter((r) => r.userDefined).map((r) => r.name));
@@ -179399,10 +179081,10 @@ async function openBoardSetup(ctx, startPage) {
         layerRows4.push({ name, id: 39 + 2 * (n3 - 1), type: "user", userName: "", enabled: true, copper: false, mandatory: false, description: "", userDefined: true });
         layerRows4.sort((a, b) => a.userDefined && b.userDefined ? a.id - b.id : 0);
         layersTouched = true;
-        draw4();
+        draw3();
       }, { listLabel: "Select layer to add:", child: true });
     });
-    put(el5, h2("div", { class: "pd-row" }, add4), host5, roBoard ? null : note2(BOARD_NOTE));
+    put(el5, h2("div", { class: "pd-row" }, add4), host4, roBoard ? null : note2(BOARD_NOTE));
   };
   let stack2 = null, impedance = null;
   let pendingFlex = null;
@@ -179437,7 +179119,7 @@ async function openBoardSetup(ctx, startPage) {
       touched = false;
       count3.set(n3);
       if (refreshLayers) refreshLayers();
-      draw4();
+      draw3();
       showBuilds();
       return true;
     };
@@ -179450,7 +179132,7 @@ async function openBoardSetup(ctx, startPage) {
       touched = true;
     } });
     let touched = false, selRow = -1;
-    const host5 = h2("div"), total2 = h2("span", { class: "pd-value", "data-k": "stackupThickness" });
+    const host4 = h2("div"), total2 = h2("span", { class: "pd-value", "data-k": "stackupThickness" });
     const vendor = selectField(fabApplied ? fabApplied.vendor : VENDORS[0].name, VENDORS.map((v) => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
     const initialType = stack2?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? stack2.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex" : stack2?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
     const type = selectField(fabApplied ? fabApplied.type : initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
@@ -179558,7 +179240,7 @@ async function openBoardSetup(ctx, startPage) {
         fabSourceTouched = true;
         selRow = -1;
         touched = true;
-        draw4();
+        draw3();
         Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build4)[k][0]])));
         showSource();
       };
@@ -179593,10 +179275,10 @@ async function openBoardSetup(ctx, startPage) {
     };
     const ICON = { copper: "rgb(220,180,30)", dielectric: "rgb(75,120,75)", paste: "rgb(200,200,200)" };
     const kindOf2 = (l) => l.type === "core" || l.type === "prepreg" ? "dielectric" : /Solder Mask/.test(l.type) ? "mask" : /Silk/.test(l.type) ? "silk" : /Paste/.test(l.type) ? "paste" : "copper";
-    const draw4 = () => {
-      host5.replaceChildren();
+    const draw3 = () => {
+      host4.replaceChildren();
       if (!stack2 || !stack2.length) {
-        host5.append(note2("This board has no physical stackup."));
+        host4.append(note2("This board has no physical stackup."));
         total2.textContent = "";
         return;
       }
@@ -179637,7 +179319,7 @@ async function openBoardSetup(ctx, startPage) {
             if (m && k !== "silk") {
               o.epsilonR = m[1];
               o.lossTangent = m[2];
-              draw4();
+              draw3();
             }
             touched = true;
           });
@@ -179651,7 +179333,7 @@ async function openBoardSetup(ctx, startPage) {
                 o.lossTangent = lt;
               }
               touched = true;
-              draw4();
+              draw3();
             } }))));
           });
           tr.append(h2("td", null, h2("span", { style: "display:flex" }, mat, pick2)));
@@ -179682,13 +179364,13 @@ async function openBoardSetup(ctx, startPage) {
                   o.color = hx;
                   touched = true;
                 }
-                draw4();
+                draw3();
               });
               return;
             }
             o.color = v === "Not specified" ? void 0 : v;
             touched = true;
-            draw4();
+            draw3();
           } });
           c.el.style.minWidth = "130px";
           tr.append(h2("td", null, c.el));
@@ -179730,11 +179412,11 @@ async function openBoardSetup(ctx, startPage) {
         (l.subs || []).forEach((s2, i) => mk(l, s2, i + 1));
       }
       table4.append(body);
-      host5.append(h2("div", { class: "pd-grid pd-stackup", style: "max-height:330px", "data-k": "stackupGrid" }, table4));
+      host4.append(h2("div", { class: "pd-grid pd-stackup", style: "max-height:330px", "data-k": "stackupGrid" }, table4));
       total2.textContent = fmtLenU(BS().stackupLayersThickness(stack2));
     };
-    refreshStackup = draw4;
-    draw4();
+    refreshStackup = draw3;
+    draw3();
     const dielRows = () => (stack2 || []).filter((l) => /^dielectric \d+$/.test(l.name)).flatMap((l) => {
       const n3 = (l.subs || []).length + 1;
       return Array.from({ length: n3 }, (_, i) => ({ l, sub: i, count: n3 }));
@@ -179750,7 +179432,7 @@ async function openBoardSetup(ctx, startPage) {
         const subs3 = r.l.subs = r.l.subs || [];
         subs3.splice(r.sub, 0, { thickness: 0, material: "", epsilonR: 1, lossTangent: 0, specFreq: 0, dielectricModel: "constant" });
         touched = true;
-        draw4();
+        draw3();
         removeBtn.disabled = roBoard || !removable();
       }, { listLabel: "Select layer to add:", child: true });
     };
@@ -179764,7 +179446,7 @@ async function openBoardSetup(ctx, startPage) {
         if (!r) return;
         removeDielectricPrms(r.l, r.sub);
         touched = true;
-        draw4();
+        draw3();
         removeBtn.disabled = roBoard || !removable();
       }, { listLabel: "Select layer to remove:", child: true });
     };
@@ -179782,7 +179464,7 @@ async function openBoardSetup(ctx, startPage) {
         const err = BS().adjustDielectrics(stack2, v);
         if (err) messageBox("Message", err);
         touched = true;
-        draw4();
+        draw3();
       });
     };
     const exportClip = () => {
@@ -179797,7 +179479,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       el5,
       box2("Stackup source", sourceRow, mfg),
       h2("div", { class: "pd-row" }, h2("label", null, "Copper layers:"), count3.el, impedance.el, h2("span", { style: "flex:1" }), addBtn, removeBtn),
-      host5,
+      host4,
       h2("div", { class: "pd-row" }, h2("label", null, "Board thickness from stackup:"), total2, h2("span", { style: "flex:1" }), h2("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h2("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
       stackupCavitiesBox(),
       roBoard ? null : note2(BOARD_NOTE)
@@ -179808,7 +179490,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
         const msgs = [];
         if (all2.some((o) => o.epsilonR !== void 0 && !(o.epsilonR >= 0))) msgs.push("Incorrect value for Epsilon R (Epsilon R must be positive or null if not used)");
         if (all2.some((o) => o.lossTangent !== void 0 && !(o.lossTangent >= 0))) msgs.push("Incorrect value for Loss tg (Loss tg must be positive or null if not used)");
-        const freqs = Array.from(host5.querySelectorAll("input[data-k=specFreq]"));
+        const freqs = Array.from(host4.querySelectorAll("input[data-k=specFreq]"));
         if (freqs.some((i) => i.stackupFreq && i.stackupFreq() == null)) msgs.push("Incorrect value for specified frequency (must be positive or null if not used)");
         if (all2.some((o) => o.thickness !== void 0 && o.thickness < 0)) msgs.push("A layer thickness is < 0. Fix it");
         if (msgs.length) return { msg: msgs.join("\n") };
@@ -180209,7 +179891,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       });
       g2.setRows(rows3);
     };
-    const bar3 = (g2, make, keys) => {
+    const bar2 = (g2, make, keys) => {
       const b = gridButtons(g2, make, { ro: roPro });
       b.insertBefore(iconButton("sort", "Sort by increasing value", sorter(g2, keys), roPro), b.lastChild);
       return b;
@@ -180217,9 +179899,9 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     put(el5, h2(
       "div",
       { class: "pd-cols3" },
-      h2("div", { "data-list": "tracks" }, h2("div", { class: "pd-colhead" }, "Tracks"), gt.el, bar3(gt, () => ({ width: NaN }), ["width"])),
-      h2("div", { "data-list": "vias" }, h2("div", { class: "pd-colhead" }, "Vias"), gv.el, bar3(gv, () => ({ diameter: NaN, drill: NaN }), ["diameter", "drill"])),
-      h2("div", { "data-list": "diffpairs" }, h2("div", { class: "pd-colhead" }, "Differential Pairs"), gd.el, bar3(gd, () => ({ width: NaN, gap: NaN, via_gap: NaN }), ["width", "gap"]))
+      h2("div", { "data-list": "tracks" }, h2("div", { class: "pd-colhead" }, "Tracks"), gt.el, bar2(gt, () => ({ width: NaN }), ["width"])),
+      h2("div", { "data-list": "vias" }, h2("div", { class: "pd-colhead" }, "Vias"), gv.el, bar2(gv, () => ({ diameter: NaN, drill: NaN }), ["diameter", "drill"])),
+      h2("div", { "data-list": "diffpairs" }, h2("div", { class: "pd-colhead" }, "Differential Pairs"), gd.el, bar2(gd, () => ({ width: NaN, gap: NaN, via_gap: NaN }), ["width", "gap"]))
     ));
     register2("Pre-defined Sizes", { edits: () => {
       const widths = gt.rows().filter((r) => fin(r.width) && Number(r.width) > 0).map((r) => Number(r.width)).sort((a, b) => a - b);
@@ -180667,7 +180349,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       showPage: showSetupPage,
       changed: rulesChanged,
       setError: (msg, ctrl) => {
-        bar2.show(msg, 1e4, "warning");
+        bar.show(msg, 1e4, "warning");
         if (ctrl) focusError(ctrl);
       },
       showMatches: (text7, name) => {
@@ -180848,11 +180530,11 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
           if (label === "Custom Rules" && rulesEd && rulesEd.get() !== ruleDoc.getText()) rulesEd.set(ruleDoc.getText());
         }
       });
-      body.append(bar2.el, book.el);
+      body.append(bar.el, book.el);
       body.addEventListener("click", () => {
         if (book) lastPage = book.current();
       });
-      if (!proText || !canWriteProject()) bar2.show("Project is missing or read-only. Some settings will not be editable.", 0, "warning");
+      if (!proText || !canWriteProject()) bar.show("Project is missing or read-only. Some settings will not be editable.", 0, "warning");
     },
     cancel() {
       if (!rulesModified()) return true;
@@ -180992,7 +180674,7 @@ Do you wish to continue?`,
     if (ee) applyEmbeddedFiles(ctx, ee);
     syncCustomRules();
     const rulesText2 = canWriteProject() && ruleDoc.modified ? ruleDoc.getText() : null;
-    void save3(ctx, proText, edits, sections, dru ? dru.docId : null, rulesText2);
+    void save2(ctx, proText, edits, sections, dru ? dru.docId : null, rulesText2);
     if (rulesText2 !== null) ruleDoc.modified = false;
     return true;
   }
@@ -181067,7 +180749,7 @@ function importSettingsDialog(onImport) {
   });
   void api0;
 }
-function save3(ctx, proText, edits, sections, druDocId, rulesText2) {
+function save2(ctx, proText, edits, sections, druDocId, rulesText2) {
   const board3 = state.project ? state.project.docs.find((d) => d.docId === state.docId) : null;
   return saveBoardSetup({
     saveProjectFile,
@@ -181562,7 +181244,7 @@ function comboBox(input, options, cfg2 = {}) {
   };
   const take2 = (i) => {
     const v = list[i];
-    close2();
+    close();
     input.focus();
     if (v === void 0 || filtered && !v) return;
     if (filtered && v === input.value) return;
@@ -181570,7 +181252,7 @@ function comboBox(input, options, cfg2 = {}) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  function close2() {
+  function close() {
     if (!pop) return;
     pop.remove();
     pop = null;
@@ -181661,7 +181343,7 @@ function comboBox(input, options, cfg2 = {}) {
       f5.addEventListener("keydown", popKey);
       f5.addEventListener("blur", () => {
         setTimeout(() => {
-          if (pop && !el5.contains(document.activeElement) && !p.contains(document.activeElement)) close2();
+          if (pop && !el5.contains(document.activeElement) && !p.contains(document.activeElement)) close();
         }, 0);
       });
     } else {
@@ -181688,16 +181370,16 @@ function comboBox(input, options, cfg2 = {}) {
     if (filt) filt.focus();
     const away = (ev) => {
       const t = ev.target;
-      if (!el5.contains(t) && !p.contains(t)) close2();
+      if (!el5.contains(t) && !p.contains(t)) close();
     };
     const scroll = (ev) => {
-      if (!p.contains(ev.target)) close2();
+      if (!p.contains(ev.target)) close();
     };
     document.addEventListener("pointerdown", away, true);
     window.addEventListener("scroll", scroll, true);
-    window.addEventListener("resize", close2);
-    window.addEventListener("blur", close2);
-    undo = [() => document.removeEventListener("pointerdown", away, true), () => window.removeEventListener("scroll", scroll, true), () => window.removeEventListener("resize", close2), () => window.removeEventListener("blur", close2)];
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
+    undo = [() => document.removeEventListener("pointerdown", away, true), () => window.removeEventListener("scroll", scroll, true), () => window.removeEventListener("resize", close), () => window.removeEventListener("blur", close)];
     el5.setAttribute("data-popup-open", "");
     input.setAttribute("aria-expanded", "true");
     input.setAttribute("aria-controls", filtered ? p.id + "-list" : p.id);
@@ -181732,20 +181414,20 @@ function comboBox(input, options, cfg2 = {}) {
     } else if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
-      close2();
+      close();
       input.focus();
     } else if (ev.key === "Tab") {
       if (filtered) {
         ev.preventDefault();
-        close2();
+        close();
         tabOn(ev.shiftKey);
-      } else close2();
+      } else close();
     }
   }
   btn.addEventListener("pointerdown", (ev) => ev.preventDefault());
   btn.addEventListener("click", () => {
     if (pop) {
-      close2();
+      close();
       input.focus();
     } else {
       input.focus();
@@ -181776,7 +181458,7 @@ function comboBox(input, options, cfg2 = {}) {
   });
   input.addEventListener("blur", () => {
     setTimeout(() => {
-      if (document.activeElement !== input && !(pop && pop.contains(document.activeElement))) close2();
+      if (document.activeElement !== input && !(pop && pop.contains(document.activeElement))) close();
     }, 0);
   });
   return { el: el5, input, setOptions(next) {
@@ -181786,10 +181468,10 @@ function comboBox(input, options, cfg2 = {}) {
     list = all2.slice();
     sync2();
     if (pop) {
-      close2();
+      close();
       open6();
     }
-  }, open: open6, close: close2, isOpen: () => !!pop };
+  }, open: open6, close, isOpen: () => !!pop };
 }
 var CARET2, seq, sorted;
 var init_kcombo = __esm({
@@ -182768,7 +182450,7 @@ var init_drawingsheet_model = __esm({
 });
 
 // web/domains/pcb/editor/drawingsheet.ts
-function load3(docId3) {
+function load2(docId3) {
   if (loading4.has(docId3)) return;
   loading4.add(docId3);
   fetch(`/api/docs/${docId3}/content?v=${Date.now()}`, { credentials: "same-origin", cache: "no-store" }).then((r) => r.ok ? r.text() : "").then((t) => {
@@ -182795,11 +182477,11 @@ function load3(docId3) {
 function sheetOf3(docId3) {
   const c = cache6.get(docId3);
   if (c) return c.sheet;
-  load3(docId3);
+  load2(docId3);
   return null;
 }
 function forgetWorksheet(docId3) {
-  for (const id of docId3 ? [docId3] : [...cache6.keys()]) load3(id);
+  for (const id of docId3 ? [docId3] : [...cache6.keys()]) load2(id);
 }
 function applyDrawingSheet(d) {
   const sch = d.type === "sch";
@@ -184551,7 +184233,7 @@ function messageBox4(message, title = "Error") {
 }
 function textVarAutocomplete(input, getTokens) {
   let pop = null, list = [], cur2 = 0, from = 0;
-  const close2 = () => {
+  const close = () => {
     if (pop) {
       pop.remove();
       pop = null;
@@ -184567,21 +184249,21 @@ function textVarAutocomplete(input, getTokens) {
   const take2 = (i) => {
     const t = list[i];
     if (t === void 0) {
-      close2();
+      close();
       return;
     }
     const pos2 = input.selectionStart ?? input.value.length;
     input.value = input.value.slice(0, from) + t + input.value.slice(pos2);
     const at7 = from + t.length;
     input.setSelectionRange(at7, at7);
-    close2();
+    close();
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const show6 = () => {
     const pos2 = input.selectionStart ?? input.value.length, cx = textVarContext(input.value, pos2);
     const found = cx ? autocompleteMatches(cx.partial, getTokens(cx.xref)) : [];
     if (!cx || !found.length) {
-      close2();
+      close();
       return;
     }
     list = found;
@@ -184608,7 +184290,7 @@ function textVarAutocomplete(input, getTokens) {
     if (taking) return;
     const it = ev.inputType;
     if (it && !it.startsWith("insert")) {
-      close2();
+      close();
       return;
     }
     if (!ev.inputType) return;
@@ -184634,10 +184316,10 @@ function textVarAutocomplete(input, getTokens) {
     } else if (k === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
-      close2();
+      close();
     }
   });
-  input.addEventListener("blur", () => setTimeout(close2, 0));
+  input.addEventListener("blur", () => setTimeout(close, 0));
 }
 var init_sch_items = __esm({
   "web/domains/pcb/dialogs/sch-items.ts"() {
@@ -185701,8 +185383,8 @@ function stripModels(fpText) {
 function previewBoardText(fpText, models, thickness = 1.6, outline, extra = "") {
   const bare5 = '(footprint "preview" (layer "F.Cu") (attr smd) (fp_rect (start -0.5 -0.5) (end 0.5 0.5) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) (pad "1" smd rect (at 0 0) (size 0.01 0.01) (layers)) (pad "2" smd rect (at 0 0) (size 0.01 0.01) (layers)))';
   const body = fpText ? stripModels(fpText).trim() : bare5;
-  const close2 = body.lastIndexOf(")");
-  const fp = body.slice(0, close2) + (extra ? " " + extra : "") + (models.length ? " " + models.map(modelSexpr).join(" ") : "") + ")";
+  const close = body.lastIndexOf(")");
+  const fp = body.slice(0, close) + (extra ? " " + extra : "") + (models.length ? " " + models.map(modelSexpr).join(" ") : "") + ")";
   const head3 = fp.slice(0, Math.max(0, fp.search(/\((?:property|pad|fp_|attr|descr|tags|zone|group|model|embedded)\b/)) || fp.length);
   const placed = /\(at\s/.test(head3) ? fp : fp.replace(/^\(footprint\s+("(?:[^"\\]|\\.)*"|\S+)/, (m) => m + " (at 0 0)");
   return `(kicad_pcb (version 20250114) (generator "pcbnew") (generator_version "10.0") (general (thickness ${n6(thickness)}) (legacy_teardrops no)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (9 "F.Adhes" user "F.Adhesive") (11 "B.Adhes" user "B.Adhesive") (13 "F.Paste" user) (15 "B.Paste" user) (5 "F.SilkS" user "F.Silkscreen") (7 "B.SilkS" user "B.Silkscreen") (1 "F.Mask" user) (3 "B.Mask" user) (17 "Dwgs.User" user "User.Drawings") (19 "Cmts.User" user "User.Comments") (25 "Edge.Cuts" user) (27 "Margin" user) (31 "F.CrtYd" user "F.Courtyard") (29 "B.CrtYd" user "B.Courtyard") (35 "F.Fab" user) (33 "B.Fab" user)) (net 0 "") ${placed}${outline ? ` (gr_rect (start ${n6(outline[0])} ${n6(outline[1])}) (end ${n6(outline[2])} ${n6(outline[3])}) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts"))` : ""})`;
@@ -186187,8 +185869,8 @@ async function openLibTables(opts2) {
   let cur2 = 0;
   ensureCss5();
   const nb = h("div", { class: "kd-nb", "data-k": "libtable-notebook" });
-  const bar2 = h("div", { class: "kd-nb-tabs" });
-  nb.append(bar2);
+  const bar = h("div", { class: "kd-nb-tabs" });
+  nb.append(bar);
   const pageOf = () => pages[cur2];
   const subsRows = [];
   let subsGrid = null;
@@ -186310,7 +185992,7 @@ async function openLibTables(opts2) {
       tab.append(x);
     }
     tab.addEventListener("click", () => select2(pages.indexOf(p)));
-    bar2.append(tab);
+    bar.append(tab);
     nb.append(el5);
     pages.push(p);
     buildGrid(p);
@@ -186362,9 +186044,9 @@ async function openLibTables(opts2) {
       }
     });
     p.grid = g2;
-    const bar22 = g2.bar || readOnlyBar();
-    if (!g2.bar) p.el.append(bar22);
-    appendTrailingButtons(bar22, pages.indexOf(p) === 0);
+    const bar2 = g2.bar || readOnlyBar();
+    if (!g2.bar) p.el.append(bar2);
+    appendTrailingButtons(bar2, pages.indexOf(p) === 0);
     if (p.rows.length) g2.select(0);
     g2.el.addEventListener("paste", (ev) => {
       const text7 = ev.clipboardData ? ev.clipboardData.getData("text/plain") : "";
@@ -186878,7 +186560,7 @@ function configurePaths(onOk) {
       inp.setSelectionRange(Math.max(0, at7 - cut2), Math.max(0, at7 - cut2));
     }
   });
-  const bar2 = gridButtons(g2, () => ({ name: "", path: "", external: false }), {
+  const bar = gridButtons(g2, () => ({ name: "", path: "", external: false }), {
     addTip: "Add Environment Variable",
     delTip: "Remove Environment Variable",
     canDelete: (r) => !r.external && !PREDEFINED_ENV_VARS.includes(String(r.name)),
@@ -186899,7 +186581,7 @@ function configurePaths(onOk) {
       help.style.display = help.style.display === "none" ? "" : "none";
     } }],
     build(body) {
-      body.append(box2("Environment Variables", g2.el, bar2), help);
+      body.append(box2("Environment Variables", g2.el, bar), help);
     },
     ok() {
       const a = document.activeElement;
@@ -186963,11 +186645,11 @@ function modelLibItems(lib, done2) {
   return void 0;
 }
 function modelPreview(opts2 = {}) {
-  const host5 = h2("div", { class: "pd-3dprev", "data-k": opts2.key || "preview3d", style: `height:${opts2.height || "100%"}` });
+  const host4 = h2("div", { class: "pd-3dprev", "data-k": opts2.key || "preview3d", style: `height:${opts2.height || "100%"}` });
   const status = h2("div", { class: "pd-3dprev-msg" }, "Loading 3D viewer...");
-  host5.append(status);
+  host4.append(status);
   let viewer = null, pending4 = null, gone = false, fit4 = true, thickness = opts2.thickness && opts2.thickness > 0 ? opts2.thickness : 1.6, bodyShown = opts2.board !== false;
-  const draw4 = (text7) => {
+  const draw3 = (text7) => {
     if (!viewer) {
       pending4 = text7;
       return;
@@ -186984,17 +186666,17 @@ function modelPreview(opts2 = {}) {
   Promise.resolve().then(() => (init_viewer3d_loader(), viewer3d_loader_exports)).then((m) => m.loadViewer()).then((g2) => {
     if (gone || !g2.embed) return;
     status.remove();
-    viewer = g2.embed(host5, { wheel: true });
+    viewer = g2.embed(host4, { wheel: true });
     viewer.useModels(true);
     if (pending4 !== null) {
       const t = pending4;
       pending4 = null;
-      draw4(t);
+      draw3(t);
     }
   }).catch(() => {
     status.textContent = "The 3D viewer could not be loaded.";
   });
-  let el5 = host5;
+  let el5 = host4;
   if (opts2.buttons) {
     const btn = (icon2, tip, fn, k) => bitmapButton(icon2, tip, fn, { key: k, cls: "pd-iconbtn" });
     const ortho = btn("ortho", "Enable/disable orthographic projection", () => {
@@ -187051,9 +186733,9 @@ function modelPreview(opts2 = {}) {
       reload,
       settings3
     );
-    el5 = h2("div", { class: "pd-3dwrap" }, host5, col);
+    el5 = h2("div", { class: "pd-3dwrap" }, host4, col);
   }
-  return { el: el5, update: draw4, thickness: () => thickness, dispose() {
+  return { el: el5, update: draw3, thickness: () => thickness, dispose() {
     gone = true;
     if (viewer) {
       viewer.dispose();
@@ -187325,7 +187007,7 @@ Check the file name and try again.` : "Select a file.", [{ label: "OK" }]);
 }
 function models3dPanel(o) {
   const ro = o.ro;
-  const host5 = { projectModels: o.projectModels, footprintText: o.footprintText };
+  const host4 = { projectModels: o.projectModels, footprintText: o.footprintText };
   const models = o.models.map((x) => ({ ...x, offset: x.offset.slice(), scale: x.scale.slice(), rotate: x.rotate.slice() }));
   const modelRows = models.map((x, i) => ({ i, file: x.file, show: x.show }));
   let modelSel = -1;
@@ -187335,7 +187017,7 @@ function models3dPanel(o) {
   for (const k of ["ox", "oy", "oz"]) mf[k] = lenField(0, { ro, key: "model-" + k });
   const opacity = h2("input", { type: "range", min: "0", max: "100", value: "50", disabled: ro, "data-k": "model-opacity", style: "width:100%" });
   const fpEmbedded2 = o.embedded;
-  const modelEnv = () => ({ projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2(), libItems: (lib) => modelLibItems(lib, () => modelGrid.refresh()) });
+  const modelEnv = () => ({ projectFiles: host4.projectModels ? host4.projectModels() : [], embedded: fpEmbedded2(), libItems: (lib) => modelLibItems(lib, () => modelGrid.refresh()) });
   const saveModel = () => {
     const x = models[modelSel];
     if (!x) return;
@@ -187354,9 +187036,9 @@ function models3dPanel(o) {
   const extruded = () => exEnable.get() ? { show: exShow.get(), height: exHeight.get(), standoff: isFinite(exStandoff.get()) ? exStandoff.get() : 0, layer: exLayer.get(), material: exMaterial.get(), color: exColor } : null;
   let preview3 = null;
   const updatePreview = () => {
-    if (!preview3 || !host5.footprintText) return;
+    if (!preview3 || !host4.footprintText) return;
     saveModel();
-    preview3.update(previewBoardText(host5.footprintText(), models.filter((x) => x.file).map((x) => ({ file: x.file, show: x.show, opacity: x.opacity, offset: x.offset, scale: x.scale, rotate: x.rotate })), preview3.thickness(), void 0, extrudedSexpr(extruded())));
+    preview3.update(previewBoardText(host4.footprintText(), models.filter((x) => x.file).map((x) => ({ file: x.file, show: x.show, opacity: x.opacity, offset: x.offset, scale: x.scale, rotate: x.rotate })), preview3.thickness(), void 0, extrudedSexpr(extruded())));
   };
   const showModel = (i) => {
     saveModel();
@@ -187371,7 +187053,7 @@ function models3dPanel(o) {
     return p && p.icon ? { icon: p.icon === "warning" ? "ercwarn" : "ercerr", title: p.text } : null;
   };
   const repick = (r, _i, set2) => {
-    void pick3DModel({ current: String(r.file || ""), start: pathChoice.get(), projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
+    void pick3DModel({ current: String(r.file || ""), start: pathChoice.get(), projectFiles: host4.projectModels ? host4.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
       if (p) {
         set2(p);
         syncModels();
@@ -187408,7 +187090,7 @@ function models3dPanel(o) {
     const spin = (k) => stepper(mf[k], k[0] === "s" ? stepScale : k[0] === "r" ? stepRotation : (v, sg, fine) => stepOffset(v, sg, fine, units2()), updatePreview);
     const xyz2 = (label, a, b, c, unit2) => box2(label, form2([["X:", spin(a), unitSpan(unit2)], ["Y:", spin(b), unitSpan(unit2)], ["Z:", spin(c), unitSpan(unit2)]]));
     const browse = () => {
-      void pick3DModel({ start: pathChoice.get(), projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
+      void pick3DModel({ start: pathChoice.get(), projectFiles: host4.projectModels ? host4.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
         if (!p) return;
         modelGrid.rows().push({ i: -1, file: p, show: true });
         modelGrid.refresh();
@@ -187417,15 +187099,15 @@ function models3dPanel(o) {
         updatePreview();
       });
     };
-    const bar2 = gridButtons(modelGrid, () => ({ i: -1, file: "", show: true }), { ro, addTip: "Add 3D model", delTip: "Remove 3D model", onChange: () => {
+    const bar = gridButtons(modelGrid, () => ({ i: -1, file: "", show: true }), { ro, addTip: "Add 3D model", delTip: "Remove 3D model", onChange: () => {
       syncModels();
       modelGrid.refresh();
       updatePreview();
     } });
-    const [addB, delB] = [bar2.firstElementChild, bar2.lastElementChild];
+    const [addB, delB] = [bar.firstElementChild, bar.lastElementChild];
     const browseB = iconButton("folder", "Select 3D Model", browse, ro);
     browseB.setAttribute("data-k", "browse3d");
-    bar2.replaceChildren(addB, browseB, h2("span", { style: "width:20px" }), delB);
+    bar.replaceChildren(addB, browseB, h2("span", { style: "width:20px" }), delB);
     let closest = null;
     if (o.footprintId) {
       const fpId = o.footprintId;
@@ -187506,7 +187188,7 @@ function models3dPanel(o) {
     opacity.addEventListener("input", updatePreview);
     el5.append(
       modelGrid.el,
-      h2("div", { class: "pd-row", style: "margin:2px 0 6px" }, bar2, ...closest ? [closest] : [], h2("span", { style: "flex:1" }), pathChoice.el, cfg2),
+      h2("div", { class: "pd-row", style: "margin:2px 0 6px" }, bar, ...closest ? [closest] : [], h2("span", { style: "flex:1" }), pathChoice.el, cfg2),
       extrusionBox,
       h2(
         "div",
@@ -187632,7 +187314,7 @@ function boundsOf(doc2) {
   }
   return b;
 }
-function draw2(canvas3, doc2, opts2, maxPpm, zoom = 1) {
+function draw(canvas3, doc2, opts2, maxPpm, zoom = 1) {
   const g2 = canvas3.getContext("2d");
   if (!g2) return;
   const { w, h: h3, dpr } = sizeToBox(canvas3);
@@ -187644,12 +187326,12 @@ function draw2(canvas3, doc2, opts2, maxPpm, zoom = 1) {
 }
 function clearPreview(canvas3, kind) {
   const doc2 = K11().parseDoc(kind === "symbol" ? '(kicad_sch (version 20260101) (generator "eeschema") (paper "A4"))' : `(kicad_pcb (version 20260206) (generator "pcbnew") ${PREVIEW_LAYERS})`);
-  draw2(canvas3, doc2, { hidden: /* @__PURE__ */ new Set() }, 20);
+  draw(canvas3, doc2, { hidden: /* @__PURE__ */ new Set() }, 20);
 }
 function renderFootprintPreview(canvas3, fpid, footprint, zoom = 1) {
   const node2 = footprintInstance({ fpid, footprint, at: [0, 0], uuid: "00000000-0000-4000-8000-000000000002" });
   const doc2 = K11().parseDoc(`(kicad_pcb (version 20260206) (generator "pcbnew") ${PREVIEW_LAYERS} ${K11().serialize(node2)})`);
-  draw2(canvas3, doc2, { hidden: /* @__PURE__ */ new Set() }, 60, zoom);
+  draw(canvas3, doc2, { hidden: /* @__PURE__ */ new Set() }, 60, zoom);
 }
 var K11, PREVIEW_LAYERS;
 var init_preview = __esm({
@@ -188047,7 +187729,7 @@ function promptForChain(command) {
       ov.remove();
       resolve2(v);
     };
-    const draw4 = () => {
+    const draw3 = () => {
       shown2.textContent = keys.join(", ");
     };
     clear.addEventListener("click", () => done2(""));
@@ -188066,7 +187748,7 @@ function promptForChain(command) {
       }
       if (ev.key === "Backspace") {
         keys.pop();
-        draw4();
+        draw3();
         return;
       }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -188074,7 +187756,7 @@ function promptForChain(command) {
       if (!k || k.includes("+") && k.length > 1) return;
       if (keys.length < 4) {
         keys.push(k);
-        draw4();
+        draw3();
       }
     });
     document.body.append(ov);
@@ -188107,7 +187789,7 @@ function hotkeysPanel(pg, staged) {
         sortCol = i;
         sortAsc = true;
       }
-      draw4();
+      draw3();
     });
     grip.addEventListener("mousedown", (ev) => {
       ev.preventDefault();
@@ -188128,7 +187810,7 @@ function hotkeysPanel(pg, staged) {
     return cell;
   };
   const table4 = h("table", { class: "kd-grid kd-hotkeys", style: "width:100%" }, h("thead", null, h("tr", null, th(COLS[0], 0), th(COLS[1], 1, 120), th(COLS[2], 2, 120), th(COLS[3], 3, 90), th(COLS[4], 4))), tb);
-  const draw4 = () => {
+  const draw3 = () => {
     const rows3 = [];
     for (const c of ths) {
       const i = Number(c.dataset.col), mark = c.querySelector(".hk-sort");
@@ -188142,7 +187824,7 @@ function hotkeysPanel(pg, staged) {
       head3.addEventListener("click", () => {
         if (open6) collapsed.add(s2.name);
         else collapsed.delete(s2.name);
-        draw4();
+        draw3();
       });
       rows3.push(head3);
       if (!open6) continue;
@@ -188173,7 +187855,7 @@ function hotkeysPanel(pg, staged) {
             { label: "Edit Alternate...", run: () => void edit(e, true) },
             ...e.name ? [{ label: "Add Chained Hotkey...", run: () => void editChain(e) }, { label: "Clear Chained Hotkeys", run: () => {
               e.chain = "";
-              draw4();
+              draw3();
             } }] : [],
             { label: "Undo Changes", run: () => {
               e.chain = e.origChain;
@@ -188181,11 +187863,11 @@ function hotkeysPanel(pg, staged) {
             } },
             { label: "Clear Assigned Hotkey", run: () => {
               e.key = "";
-              draw4();
+              draw3();
             } },
             { label: "Clear Assigned Alternate", run: () => {
               e.alt = "";
-              draw4();
+              draw3();
             } },
             { label: "Restore Defaults", run: () => {
               e.chain = "";
@@ -188203,7 +187885,7 @@ function hotkeysPanel(pg, staged) {
     const set2 = () => {
       if (alternate) e.alt = key4;
       else e.key = key4;
-      draw4();
+      draw3();
       resolve2();
     };
     if (cur2 === key4) {
@@ -188227,7 +187909,7 @@ function hotkeysPanel(pg, staged) {
       "Hotkey conflict",
       `'${hotkeyText(key4)}' is already assigned to '${other.label}' in section '${other.section}'.  Both bindings will be kept, but only one will run per key press.  Continue?`,
       [{ label: "Yes", fn: set2 }, { label: "No", fn: () => {
-        draw4();
+        draw3();
         resolve2();
       } }],
       1
@@ -188236,7 +187918,7 @@ function hotkeysPanel(pg, staged) {
   const resetItem = async (e, key4, alt) => {
     await changeHotkey(e, key4, false);
     await changeHotkey(e, alt, true);
-    draw4();
+    draw3();
   };
   const edit = async (e, alternate) => {
     const key4 = await promptForKey(commandText(e), alternate ? e.alt : e.key);
@@ -188252,7 +187934,7 @@ function hotkeysPanel(pg, staged) {
     if (got === null) return;
     if (got === "") {
       e.chain = "";
-      draw4();
+      draw3();
       return;
     }
     const c = normChain(got);
@@ -188260,7 +187942,7 @@ function hotkeysPanel(pg, staged) {
     if (splitChains(e.chain).includes(c)) return;
     const add4 = () => {
       e.chain = joinChains([...splitChains(e.chain), c]);
-      draw4();
+      draw3();
     };
     const other = chainConflict(sections, e, c);
     if (!other) {
@@ -188273,7 +187955,7 @@ function hotkeysPanel(pg, staged) {
       [{ label: "Yes", fn: () => {
         other.chain = joinChains(splitChains(other.chain).filter((x) => !(x === c || x.startsWith(c + ",") || c.startsWith(x + ","))));
         add4();
-      } }, { label: "No", fn: () => draw4() }],
+      } }, { label: "No", fn: () => draw3() }],
       1
     );
   };
@@ -188299,12 +187981,12 @@ function hotkeysPanel(pg, staged) {
         if (a !== null) e.alt = a;
       }
       if (ignored.size) messageBox("Error", `The imported file assigned reserved hotkeys (${Array.from(new Set(Array.from(ignored).map(hotkeyText))).sort().join(", ")}). These assignments were ignored.`);
-      draw4();
+      draw3();
     });
   });
   filter.addEventListener("input", () => {
     collapsed.clear();
-    draw4();
+    draw3();
   });
   const undoAll = h("button", { class: "btn", type: "button", id: "kd-pref-hk-undo", title: "Undo all changes made so far in this dialog" }, "Undo All Changes");
   const imp = h("button", { class: "btn", type: "button", id: "kd-pref-hk-import", title: "Import hotkey definitions from an external file, replacing the current values" }, "Import Hotkeys...");
@@ -188314,7 +187996,7 @@ function hotkeysPanel(pg, staged) {
       e.alt = e.origAlt;
       e.chain = e.origChain;
     }
-    draw4();
+    draw3();
   });
   let keymap = currentKeymap();
   const presetSel = h("k-select", { id: "kd-pref-keymap", "data-k": "hk-keymap", style: "margin-left:6px" }, ...PRESETS2.map((p) => h("option", { value: p.id, title: p.summary }, p.label)));
@@ -188323,7 +188005,7 @@ function hotkeysPanel(pg, staged) {
     keymap = presetSel.value;
     applyPreset(sections, keymap);
     collapsed.clear();
-    draw4();
+    draw3();
   });
   imp.addEventListener("click", () => fileInput.click());
   pg.style.display = "flex";
@@ -188335,7 +188017,7 @@ function hotkeysPanel(pg, staged) {
     h("div", { style: "display:flex;gap:6px;margin-top:8px" }, undoAll, imp),
     fileInput
   );
-  draw4();
+  draw3();
   return {
     apply() {
       saveUserHotkeys(userHotkeysOf(sections));
@@ -188349,7 +188031,7 @@ function hotkeysPanel(pg, staged) {
       }
       keymap = "kicad";
       presetSel.value = "kicad";
-      draw4();
+      draw3();
     },
     staged: () => userHotkeysOf(sections)
   };
@@ -189314,7 +188996,7 @@ function openPreferences(page, staged) {
   const snappingPage = (pg, ed) => {
     buildSnappingPage(pg, ed, p);
   };
-  const galPanel = (host5, ed) => {
+  const galPanel = (host4, ed) => {
     const g2 = p.gal[ed], pre = `kd-pref-${ed}-gal`;
     const radios = (name, rows3, value, set2) => h(
       "div",
@@ -189335,7 +189017,7 @@ function openPreferences(page, staged) {
       if (spacing.value.trim() !== "" && isFinite(v)) g2.minSpacing = Math.max(R3.min, Math.min(R3.max, v));
       spacing.value = String(g2.minSpacing);
     });
-    KD().staticBox(host5, "Grid Display").append(
+    KD().staticBox(host4, "Grid Display").append(
       h(
         "div",
         { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:6px 10px;align-items:center" },
@@ -189361,7 +189043,7 @@ function openPreferences(page, staged) {
         p.grids[ed].axes = on2;
       }, { id: `kd-pref-${ed}-gridaxes` }))
     );
-    KD().staticBox(host5, "Cursor").append(
+    KD().staticBox(host4, "Cursor").append(
       radios("cursor", [["small", "Small crosshairs"], ["full", "Full window crosshairs"], ["45", "45 degree crosshairs"]], g2.crosshair, (v) => {
         g2.crosshair = v;
       }),
@@ -189756,7 +189438,7 @@ function openPreferences(page, staged) {
           } },
           // not a KiCad panel: Junction's WakaTime heartbeats (the desktop app has the same page)
           { label: "WakaTime", build(pg) {
-            waka = wakatimePage(pg, (host5, title) => KD().staticBox(host5, title));
+            waka = wakatimePage(pg, (host4, title) => KD().staticBox(host4, title));
           } },
           // PANEL_MAINTENANCE: the settings KiCad keeps in its files are this browser's storage here
           { label: "Maintenance", build(pg) {
@@ -190421,10 +190103,10 @@ function schDisplayPage(L, R3, p, v) {
     });
     return i;
   };
-  const head3 = (host5, title) => {
+  const head3 = (host4, title) => {
     const box3 = h("div", { style: "margin-bottom:10px" });
     box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 6px" }));
-    host5.append(box3);
+    host4.append(box3);
     return box3;
   };
   const grid2 = (...rows3) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:4px 8px;align-items:center;margin:4px 0 4px 4px" }, ...rows3.flatMap(([l, c, u]) => [h("label", null, l), c, h("span", { class: "ro" }, u || "")]));
@@ -190490,14 +190172,14 @@ function schDisplayPage(L, R3, p, v) {
 }
 function simulatorPage(pg, p) {
   const box3 = KD().staticBox(pg, "Scroll Gestures");
-  const host5 = h("div");
-  const draw4 = () => {
-    host5.replaceChildren();
+  const host4 = h("div");
+  const draw3 = () => {
+    host4.replaceChildren();
     const s2 = p.sim;
     const row3 = (mod, key4, acts) => [h("label", null, mod), select(acts, s2[key4], (v) => {
       s2[key4] = v;
     }, { id: "kd-pref-sim-" + key4, style: "width:200px" })];
-    host5.append(
+    host4.append(
       h("div", { style: "font-weight:600;margin:2px 0 6px" }, "Vertical Touchpad or Scroll Wheel Movement"),
       h(
         "div",
@@ -190522,17 +190204,17 @@ function simulatorPage(pg, p) {
         { style: "display:flex;gap:8px;margin-top:12px" },
         h("button", { class: "btn", type: "button", id: "kd-pref-sim-mouse", onclick: () => {
           p.sim = Object.assign({}, SIM_MOUSE_DEFAULTS);
-          draw4();
+          draw3();
         } }, "Reset to Mouse Defaults"),
         h("button", { class: "btn", type: "button", id: "kd-pref-sim-trackpad", onclick: () => {
           p.sim = Object.assign({}, SIM_TRACKPAD_DEFAULTS);
-          draw4();
+          draw3();
         } }, "Reset to Trackpad Defaults")
       )
     );
   };
-  box3.append(host5);
-  draw4();
+  box3.append(host4);
+  draw3();
 }
 function schEditingPage(pg, p) {
   const se = p.schEditing, D2 = DEFAULT_PREFS.schEditing;
@@ -190648,18 +190330,18 @@ ${shiftK} and ${ctrlK}`;
     h("div", { style: "display:grid;grid-template-columns:max-content 1fr;gap:3px 16px;margin-left:8px" }, ...cmds.flatMap(([k, d]) => [h("span", null, k), h("span", null, d)]))
   ];
 }
-function snapSection(host5, title) {
+function snapSection(host4, title) {
   const box3 = h("div", { style: "margin-bottom:12px" });
   box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 8px" }));
-  host5.append(box3);
+  host4.append(box3);
   return box3;
 }
 function buildSnappingPage(pg, ed, p) {
   const sn = p.snapping[ed], pre = `kd-pref-${ed}-snap`;
   const row3 = (label, ctl) => [h("label", { style: "color:var(--ink-2);white-space:nowrap" }, label), ctl];
-  const gridBox = (host5) => {
+  const gridBox = (host4) => {
     const g2 = h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,260px);gap:6px 8px;align-items:center" });
-    host5.append(g2);
+    host4.append(g2);
     return g2;
   };
   const gs = select([["always", "Always"], ["withGrid", "When grid shown"], ["never", "Never"]], sn.grid, (v) => {
@@ -191344,11 +191026,11 @@ function setFlip(on2) {
   E.renderOpts.flip = !!on2;
   setToggles({ flipBoard: !!on2 });
 }
-function setInactive(mode, save4 = true) {
+function setInactive(mode, save3 = true) {
   E.renderOpts.highContrast = mode !== "normal";
   E.renderOpts.inactiveHide = mode === "hide";
   setToggles({ highContrastMode: mode !== "normal" });
-  if (save4 && (proj.contrastMode || "normal") !== mode) {
+  if (save3 && (proj.contrastMode || "normal") !== mode) {
     if (mode === "normal") delete proj.contrastMode;
     else proj.contrastMode = mode;
     saveProj();
@@ -192903,7 +192585,7 @@ async function baseFor(docId3, seq2) {
   bases.set(docId3, list);
   return b;
 }
-async function draw3(at7) {
+async function draw2(at7) {
   const b = await baseFor(at7.docId, at7.seq);
   if (!E.history || app2().docId !== at7.docId) return;
   if (shown && shown.docId === at7.docId && shown.snapSeq === b.snapSeq && shown.seq <= at7.seq) {
@@ -192922,7 +192604,7 @@ async function pump() {
       const at7 = want;
       want = null;
       try {
-        await draw3(at7);
+        await draw2(at7);
         const v = slice().view;
         if (v && v.docId === at7.docId && v.seq === at7.seq) put3({ view: { ...v, loading: false, error: null } });
       } catch (e) {
@@ -193236,11 +192918,11 @@ function el3(tag, cls2, text7) {
 function panel() {
   let p = document.getElementById("propPanel");
   if (!p) {
-    const host5 = document.getElementById("cmtPanel")?.parentElement;
-    if (!host5) return null;
+    const host4 = document.getElementById("cmtPanel")?.parentElement;
+    if (!host4) return null;
     p = el3("div");
     p.id = "propPanel";
-    host5.appendChild(p);
+    host4.appendChild(p);
     for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu", "keydown"]) p.addEventListener(type, (ev) => ev.stopPropagation());
   }
   return p;
@@ -193297,7 +192979,7 @@ async function showProposals() {
   open3 = true;
   render2();
 }
-async function load4(id) {
+async function load3(id) {
   const have = full.get(id);
   if (have) return have;
   try {
@@ -193311,7 +192993,7 @@ async function load4(id) {
   }
 }
 async function preview(id, quiet3 = false) {
-  const r = await load4(id);
+  const r = await load3(id);
   if (!r || !rows.some((x) => x.id === id) || r.docId !== docId()) return;
   showPreview(asProposal(r), quiet3);
   render2();
@@ -193331,7 +193013,7 @@ async function accept(id) {
     toast("You have view-only access to this project");
     return;
   }
-  const r = await load4(id);
+  const r = await load3(id);
   if (!r) return;
   const p = asProposal(r), stale2 = staleReason(p);
   if (stale2) {
@@ -193396,13 +193078,13 @@ function card(r) {
     send4.type = "button";
     back.type = "button";
     send4.dataset.act = "reject-send";
-    const go2 = () => {
+    const go = () => {
       void settle(r.id, "rejected", why2.value.trim());
     };
-    send4.addEventListener("click", go2);
+    send4.addEventListener("click", go);
     why2.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      if (ev.key === "Enter") go2();
+      if (ev.key === "Enter") go();
       if (ev.key === "Escape") {
         rejecting = null;
         render2();
@@ -193560,7 +193242,7 @@ async function sheetList() {
   if (!tops.length) return [];
   const multi = tops.length > 1;
   const cache9 = /* @__PURE__ */ new Map();
-  const load7 = async (d) => {
+  const load6 = async (d) => {
     if (d.docId === S7.docId && E2.kdoc) return E2.kdoc;
     let doc2 = cache9.get(d.docId);
     if (!doc2) {
@@ -193574,7 +193256,7 @@ async function sheetList() {
     if (depth2 > 32) return;
     let doc2;
     try {
-      doc2 = await load7(d);
+      doc2 = await load6(d);
     } catch (e) {
       return;
     }
@@ -193600,7 +193282,7 @@ async function sheetList() {
     let page = livePage || "";
     if (!page) {
       try {
-        page = String((await load7(d)).pageNumber || "");
+        page = String((await load6(d)).pageNumber || "");
       } catch (e) {
         page = "";
       }
@@ -193937,7 +193619,7 @@ async function compareVariants() {
       const opts2 = names2.map((n3) => [n3, n3]);
       const list = h2("div", { class: "pd-report", "data-k": "variantDiff", style: "height:320px;min-height:0;margin-top:8px" });
       const summary = h2("div", { "data-k": "variantDiffSummary", style: "margin-top:6px;color:var(--ink-2)" });
-      const draw4 = () => {
+      const draw3 = () => {
         rows3 = variantDiff(symbols, [], a, b, ver);
         const table4 = h2(
           "table",
@@ -193951,14 +193633,14 @@ async function compareVariants() {
       };
       const fa = selectField(a, opts2, { key: "variantA", onChange: (v) => {
         a = v;
-        draw4();
+        draw3();
       } });
       const fb = selectField(b, opts2, { key: "variantB", onChange: (v) => {
         b = v;
-        draw4();
+        draw3();
       } });
       body.append(h2("div", { style: "display:flex;gap:8px;align-items:center" }, h2("span", null, "Compare"), fa.el, h2("span", null, "with"), fb.el), list, summary);
-      draw4();
+      draw3();
     }
   });
 }
@@ -193994,7 +193676,7 @@ async function channelPopulation() {
     build(body) {
       const list = h2("div", { class: "pd-report", "data-k": "channelRows", style: "height:340px;min-height:0;margin-top:8px" });
       const summary = h2("div", { "data-k": "channelSummary", style: "margin-top:6px;color:var(--ink-2)" });
-      const draw4 = () => {
+      const draw3 = () => {
         const rows3 = channelRows(symbols, variant, ver);
         const q6 = filter.trim().toLowerCase();
         const shown2 = q6 ? rows3.filter((r) => r.value.toLowerCase().includes(q6) || r.libId.toLowerCase().includes(q6) || r.channels.some((c) => c.ref.toLowerCase().includes(q6))) : rows3;
@@ -194039,12 +193721,12 @@ async function channelPopulation() {
       const fv2 = selectField(variant, named.map((n3) => [n3, n3]), { key: "channelVariant", onChange: (v) => {
         variant = v;
         pending4.clear();
-        draw4();
+        draw3();
       } });
       const ff = textField("", { key: "channelFilter", placeholder: "Filter by reference or value" });
       ff.input.addEventListener("input", () => {
         filter = ff.get();
-        draw4();
+        draw3();
       });
       body.append(
         h2("div", { style: "display:flex;gap:8px;align-items:center" }, h2("span", null, "Variant"), fv2.el, h2("span", { style: "flex:1" }), ff.el),
@@ -194052,7 +193734,7 @@ async function channelPopulation() {
         summary,
         h2("div", { style: "margin-top:4px;color:var(--ink-3);font-size:12px" }, "The default variant's flags cover every channel; a design variant can fit or leave out a part in each channel.")
       );
-      draw4();
+      draw3();
     },
     ok() {
       if (!pending4.size) return;
@@ -194140,16 +193822,16 @@ function badgeText(kind, count3, ran, overflowed = false) {
 function overflowedTabs(markers, tabOf, limit, severityOf3, show6) {
   const per = /* @__PURE__ */ new Map();
   for (const m of markers) per.set(m.code, (per.get(m.code) || 0) + 1);
-  const tabs2 = [false, false, false];
+  const tabs = [false, false, false];
   let errors = false, warnings = false;
   for (const [code, n3] of per) {
     if (n3 < limit(code)) continue;
     const sev = severityOf3(code);
     if (sev === "error") errors = true;
     else if (sev === "warning") warnings = true;
-    if (show6.warnings && sev === "warning" || show6.errors && sev === "error") tabs2[tabOf(code)] = true;
+    if (show6.warnings && sev === "warning" || show6.errors && sev === "error") tabs[tabOf(code)] = true;
   }
-  return { tabs: tabs2, errors, warnings };
+  return { tabs, errors, warnings };
 }
 function elapsedTick(ms) {
   const t = Math.floor(ms / 1e3);
@@ -195492,8 +195174,8 @@ function openDrc(ctx) {
     clearSelection2();
     showRunning(true);
     messages.replaceChildren();
-    const close2 = dlg2 ? dlg2.cancelButton : null;
-    if (close2) close2.textContent = "Cancel";
+    const close = dlg2 ? dlg2.cancelButton : null;
+    if (close) close.textContent = "Cancel";
     for (const b of busyButtons()) if (b) b.disabled = true;
     status.textContent = elapsedTick(0);
     const tick = setInterval(() => {
@@ -195590,7 +195272,7 @@ function openDrc(ctx) {
     gauge.value = 100;
     running4 = false;
     abort = null;
-    if (close2) close2.textContent = "Close";
+    if (close) close.textContent = "Close";
     for (const b of busyButtons()) if (b) b.disabled = false;
     if (!cancelled) {
       await new Promise((r) => setTimeout(r, 500));
@@ -195599,7 +195281,7 @@ function openDrc(ctx) {
     ctx.setHighlight(null);
     refresh();
   };
-  const save4 = (json2) => {
+  const save3 = (json2) => {
     const u = currentUnits(), list = (tab) => listOrder(last.markers).map((i) => last.markers[i]).filter((m) => tabOf(m) === tab && shown2(m));
     const rule2 = (m) => {
       const r = XA().violatingRuleName(m);
@@ -195736,8 +195418,8 @@ function openDrc(ctx) {
         if (running4) return;
         const r = saveB.getBoundingClientRect();
         openPopupMenu(r.left, r.bottom, [
-          { label: "Report files (*.rpt)", run: () => save4(false) },
-          { label: "Json files (*.json)", run: () => save4(true) }
+          { label: "Report files (*.rpt)", run: () => save3(false) },
+          { label: "Json files (*.json)", run: () => save3(true) }
         ]);
       });
       const gear = bitmapButton("config", "Options", null, { key: "drc-options" });
@@ -198253,8 +197935,8 @@ async function openDrcRuleEditor(ctx) {
     }
   };
   const conditionsPanel = (r) => {
-    const t = typeById(r.type), host5 = h2("div", { "data-k": "conditions" });
-    const draw4 = () => {
+    const t = typeById(r.type), host4 = h2("div", { "data-k": "conditions" });
+    const draw3 = () => {
       if (!r.conds.length) r.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
       const rowsEl = r.conds.map((c, i) => {
         const parts = [];
@@ -198273,7 +197955,7 @@ async function openDrcRuleEditor(ctx) {
         const k = selectField(c.kind, [["any", "Any"], ["net", "Net"], ["netclass", "Netclass"], ["area", "Within Area"], ["custom", "Custom Query"]], { ro, key: "cond" + i, onChange: (v) => {
           c.kind = v;
           c.value = "";
-          draw4();
+          draw3();
           changed2(r);
         } });
         k.input.title = "How items are matched by this condition";
@@ -198309,7 +197991,7 @@ async function openDrcRuleEditor(ctx) {
         } else parts.push(h2("div", { class: "grow" }));
         const rm = bitmapButton("small_trash", "Remove this condition", () => {
           r.conds.splice(i, 1);
-          draw4();
+          draw3();
           changed2(r);
         }, { key: "removeCond" + i, disabled: ro || r.conds.length < 2 });
         parts.push(rm);
@@ -198317,13 +197999,13 @@ async function openDrcRuleEditor(ctx) {
       });
       const add4 = bitmapButton("small_plus", "Add another condition", () => {
         r.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
-        draw4();
+        draw3();
         changed2(r);
       }, { key: "addCond", disabled: ro });
-      host5.replaceChildren(h2("div", { class: "pd-lbl" }, t.two ? "Where conditions match:" : "Where object matches:"), ...rowsEl, add4);
+      host4.replaceChildren(h2("div", { class: "pd-lbl" }, t.two ? "Where conditions match:" : "Where object matches:"), ...rowsEl, add4);
     };
-    draw4();
-    return host5;
+    draw3();
+    return host4;
   };
   const syntaxHelp2 = () => {
     const html = rulesHelpHtml();
@@ -198424,7 +198106,7 @@ async function openDrcRuleEditor(ctx) {
     syncButtons();
     right.replaceChildren(sel.kind === "rule" && rules[sel.i] ? rulePanel(rules[sel.i]) : groupPanel());
   }
-  const save4 = async () => {
+  const save3 = async () => {
     if (ro) return false;
     for (const r of rules) {
       if (!ruleEdited(r)) continue;
@@ -198463,7 +198145,7 @@ ${e.join("\n")}`);
     title: "Design Rule Editor",
     width: 980,
     buttons: [{ label: "Close", id: "close", fn: () => tryClose() }, ...ro ? [] : [{ label: "Save", primary: true, id: "save", fn: () => {
-      void save4();
+      void save3();
     } }]],
     cancel: () => {
       if (anyDirty()) {
@@ -198502,7 +198184,7 @@ Do you want to save your changes?`, [
         if (KDialogs) KDialogs.close();
       } },
       { label: "Save", fn: () => {
-        void save4().then((ok2) => {
+        void save3().then((ok2) => {
           if (ok2 && KDialogs) {
             ctx.setHighlight(null);
             KDialogs.close();
@@ -199280,18 +198962,18 @@ function preview2(fab, pages) {
   ensureCss7();
   const ov = h2("div", { class: "kd-overlay", style: "z-index:10050", "data-k": "print-preview" });
   const frame2 = h2("iframe", { class: "pr-preview", title: "Print Preview" });
-  const close2 = h2("button", { class: "btn primary", type: "button", "data-k": "preview-close" }, "Close");
+  const close = h2("button", { class: "btn primary", type: "button", "data-k": "preview-close" }, "Close");
   const dlg2 = h2(
     "div",
     { class: "kd-dialog", style: "width:min(980px,96vw);height:min(760px,92vh);display:flex;flex-direction:column", tabIndex: -1 },
     h2("div", { class: "kd-title" }, h2("span", null, "Print Preview")),
     h2("div", { class: "kd-body", style: "flex:1 1 auto;min-height:0;display:flex" }, frame2),
-    h2("div", { class: "kd-foot" }, h2("span", { class: "spacer" }), close2)
+    h2("div", { class: "kd-foot" }, h2("span", { class: "spacer" }), close)
   );
   ov.append(dlg2);
   document.body.append(ov);
   const shut = () => ov.remove();
-  close2.addEventListener("click", shut);
+  close.addEventListener("click", shut);
   ov.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
     if (ev.key === "Tab") trapTab2(ev, ov);
@@ -199302,7 +198984,7 @@ function preview2(fab, pages) {
   });
   const cs = getComputedStyle(document.documentElement), tok = (n3, d) => (cs.getPropertyValue(n3) || "").trim() || d;
   frame2.srcdoc = printHtml(fab, pages, "Print Preview").replace("<style>", `<style>html,body{background:${tok("--panel-2", tok("--panel", "gray"))}!important}body{padding:12px}.pg{width:100%!important;height:auto!important;box-sizing:border-box;background:#fff;margin:0 auto 12px;border:1px solid ${tok("--line", "gray")}}`);
-  close2.focus();
+  close.focus();
 }
 function ensureCss7() {
   ensureCss2();
@@ -203361,8 +203043,8 @@ function trackWidthPage(pg) {
   const [cols, Lc, Rc] = cols2();
   pg.append(cols);
   KD().staticBox(Lc, "Parameters").append(rows2([curL, cur2, unitText2("A")], [lbl("Temperature rise (\u0394T):"), dTin, unitText2("\xB0C")], [lbl("Conductor length:"), lenF.input, lenF.unit], [lbl("Copper resistivity:"), rhoIn, unitText2("\u03A9\u22C5m")]));
-  const side = (host5, title, pre, w, th, wl) => {
-    const o = outs[pre], B = KD().staticBox(host5, title);
+  const side = (host4, title, pre, w, th, wl) => {
+    const o = outs[pre], B = KD().staticBox(host4, title);
     B.append(rows2(
       [wl, w.input, w.unit],
       [lbl("Track thickness (H):"), th.input, th.unit],
@@ -203541,7 +203223,7 @@ function fusingPage(pg) {
     unitText2("s"),
     rad2("time")
   );
-  const go2 = button("Calculate", () => {
+  const go = button("Calculate", () => {
     const d = (s2) => {
       const v = wxToDouble(s2);
       return v === null ? NaN : v;
@@ -203554,10 +203236,10 @@ function fusingPage(pg) {
     else time.value = ok2 ? fmtF(r.value) : "Error";
     note3.textContent = r.longTime ? "Current calculation is underestimated due to long fusing time." : "";
   }, { id: "calc-fuse-calc", primary: true });
-  go2.style.marginTop = "10px";
+  go.style.marginTop = "10px";
   const [cols, L, R3] = cols2();
   pg.append(cols);
-  L.append(grid2, go2, note3);
+  L.append(grid2, go, note3);
   KD().staticBox(R3, "Help").append(helpPane("fusing_current_help"));
 }
 function cableSizePage(pg) {
@@ -204075,17 +203757,17 @@ function eSeriesPage(pg) {
 function colorCodePage(pg) {
   let tol = cfgGet("color_code_tolerance", 0) ? 1 : 0;
   const grid2 = h("div", { id: "calc-colorcode", style: "display:grid;grid-auto-flow:column;grid-template-rows:auto auto;gap:4px 10px;justify-items:center;align-items:start" });
-  const draw4 = () => {
+  const draw3 = () => {
     grid2.replaceChildren(...colorCodeColumns(tol).flatMap((c) => [h("span", { style: "white-space:nowrap" }, c.label), bitmap(c.bitmap, 91)]));
   };
   const radios = h("div", { style: "display:flex;flex-direction:column;gap:4px" }, ...["10% / 5%", "<= 2%"].map((l, i) => radio("calc-cc-tol", `calc-cc-tol-${i ? "2" : "5"}`, l, tol === i, () => {
     tol = i;
-    draw4();
+    draw3();
   })));
   const left = h("div");
   KD().staticBox(left, "Tolerance").append(radios);
   pg.append(h("div", { style: "display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap" }, left, grid2));
-  draw4();
+  draw3();
   onSave(() => {
     cfg()["color_code_tolerance"] = tol;
   });
@@ -204320,7 +204002,7 @@ function openCalculator(page) {
   savers = [];
   const lastIdx = cfgGet("last_page", 1);
   const last3 = PAGE_ORDER[Math.max(0, Math.min(PAGE_ORDER.length - 1, lastIdx - 1))];
-  const close2 = () => {
+  const close = () => {
     for (const s2 of savers) {
       try {
         s2();
@@ -204340,7 +204022,7 @@ function openCalculator(page) {
     geomKey: "calculator",
     buttons: [{ label: "Close", close: true, primary: true, isDefault: true }],
     cancel() {
-      close2();
+      close();
     },
     build(body) {
       tb = KD().treebook(body, CALCULATOR_TREE.map((s2) => ({ label: s2.label, pages: s2.pages.map(([label, build4]) => ({ label, build: build4 })) })), { selected: page || last3 });
@@ -204866,7 +204548,7 @@ async function openLibraryDrift(run2) {
   let rows3 = [], all2 = false;
   const list = h2("div", { class: "pd-report", "data-k": "driftList", style: "height:340px;min-height:0;margin-top:6px" }, h2("div", { style: "padding:8px" }, "Reading the libraries..."));
   const summary = h2("div", { "data-k": "driftSummary", style: "color:var(--ink-2)" });
-  const draw4 = () => {
+  const draw3 = () => {
     const s2 = driftSummary(rows3), shown2 = rows3.filter((r) => all2 || r.status !== "same");
     summary.textContent = `${rows3.length} ${what}${rows3.length === 1 ? "" : "s"} checked: ${s2.differs} differ from their library, ${s2.not_in_library} not in their library, ${s2.library_missing} with a missing library, ${s2.same} match.`;
     if (!shown2.length) {
@@ -204893,14 +204575,14 @@ async function openLibraryDrift(run2) {
     build(body) {
       const toggle = h2("input", { type: "checkbox", "data-k": "driftShowAll", onchange: () => {
         all2 = toggle.checked;
-        draw4();
+        draw3();
       } });
       body.append(summary, list, h2("label", { style: "display:flex;gap:6px;align-items:center;margin-top:6px" }, toggle, `Also list ${what}s that match their library`));
     }
   });
   try {
     rows3 = await driftRows(sch);
-    draw4();
+    draw3();
   } catch (e) {
     list.replaceChildren(h2("div", { style: "padding:8px" }, `The libraries could not be read (${String(e.message || e).slice(0, 120)}).`));
   }
@@ -205135,7 +204817,6 @@ var init_actions = __esm({
     init_pinned_rulers();
     init_minimap();
     init_view_rotate();
-    init_open_tabs();
     init_draw_order2();
     init_live_drc();
     init_schnets();
@@ -205205,9 +204886,6 @@ var init_actions = __esm({
       },
       // ours (draw-order.ts): stacking within a layer
       ...drawOrderHandlers,
-      toggleOpenTabs: () => {
-        toast(toggleOpenTabs() ? "Open tabs on: each sheet and board you open gets a tab over the canvas" : "Open tabs off", 2e3);
-      },
       toggleMinimap: () => {
         toast(toggleMinimap() ? "Minimap on: click or drag in it to move the view" : "Minimap off", 2e3);
         requestRender();
@@ -205544,7 +205222,7 @@ var init_actions = __esm({
 });
 
 // web/domains/pcb/editor/pcbdialogs/fp-editor.ts
-function footprintPropertiesDialog(ctx, host5 = {}) {
+function footprintPropertiesDialog(ctx, host4 = {}) {
   const doc2 = ctx.doc;
   if (!doc2) return false;
   const ro = !!ctx.viewOnly;
@@ -205588,18 +205266,18 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
     ro,
     models: m.models,
     extruded: m.extruded ?? null,
-    projectModels: host5.projectModels,
+    projectModels: host4.projectModels,
     embedded: fpEmbedded2,
-    footprintText: host5.footprintText,
+    footprintText: host4.footprintText,
     previewKey: "fpPreview3d",
     footprintId: () => {
       const own = name.get().trim();
-      return own.includes(":") ? { lib: own.split(":")[0], name: own.slice(own.indexOf(":") + 1) } : { lib: String(host5.libName || ""), name: own };
+      return own.includes(":") ? { lib: own.split(":")[0], name: own.slice(own.indexOf(":") + 1) } : { lib: String(host4.libName || ""), name: own };
     }
   });
   let api6 = null;
   const embedFonts = checkField(m.embedFonts, "Embed fonts", { ro, key: "embedFonts", tip: "Store a copy of all fonts used" });
-  const tabs2 = notebook([
+  const tabs = notebook([
     { label: "General", build(el5) {
       const fg = fieldsGrid2 = grid([
         { label: "", key: "name", width: "120px", readOnly: (r) => FPP().isMandatoryName(String(r.name)) && !!r.id },
@@ -205615,9 +205293,9 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
         { label: "X Offset", key: "x", type: "len" },
         { label: "Y Offset", key: "y", type: "len" }
       ], fieldRows2, { ro, height: "180px" });
-      const bar2 = gridButtons(
+      const bar = gridButtons(
         fg,
-        () => toRow(FPP().newFieldRow({ fields: fg.rows() }, host5.activeLayer || "F.Fab", host5.textStyle || (() => ({ w: 1, h: 1, thick: 0.15, italic: false })))),
+        () => toRow(FPP().newFieldRow({ fields: fg.rows() }, host4.activeLayer || "F.Fab", host4.textStyle || (() => ({ w: 1, h: 1, thick: 0.15, italic: false })))),
         { ro, addTip: "Add field", delTip: "Delete field", canDelete: (r) => {
           if (FPP().isMandatoryName(String(r.name)) && r.id) {
             const n3 = fg.rows().filter((x) => FPP().isMandatoryName(String(x.name)) && x.id).length;
@@ -205628,7 +205306,7 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
         } }
       );
       el5.append(
-        box2("Fields", fg.el, bar2),
+        box2("Fields", fg.el, bar),
         h2(
           "div",
           { class: "pd-cols2" },
@@ -205724,38 +205402,38 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
     readOnly: ro,
     noEnter: true,
     build(body) {
-      body.append(tabs2.el);
+      body.append(tabs.el);
       whenGone(body, () => models3d.dispose());
     },
     ok() {
       if (ro) return true;
       const v = collect2();
-      const err = FPP().validateFpProps(doc2, v, { fmt: fmtLenU, libHas: host5.libHas });
+      const err = FPP().validateFpProps(doc2, v, { fmt: fmtLenU, libHas: host4.libHas });
       if (err && err.overwrite) {
-        const go2 = () => {
+        const go = () => {
           const e = models3d ? models3d.validate() : null;
           if (e) {
-            tabs2.show(4);
+            tabs.show(4);
             errorMessage(e);
             return;
           }
           commit(v);
         };
-        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${host5.libName || ""}'.`, [{ label: "Cancel", fn: go2 }, { label: "Overwrite", fn: () => {
-          void (host5.overwrite ? host5.overwrite(err.overwrite) : Promise.resolve(true)).then((ok2) => {
-            if (ok2) go2();
+        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${host4.libName || ""}'.`, [{ label: "Cancel", fn: go }, { label: "Overwrite", fn: () => {
+          void (host4.overwrite ? host4.overwrite(err.overwrite) : Promise.resolve(true)).then((ok2) => {
+            if (ok2) go();
           });
         } }], 0);
         return false;
       }
       const e3d = models3d ? models3d.validate() : null;
       if (!err && e3d) {
-        tabs2.show(4);
+        tabs.show(4);
         errorMessage(e3d);
         return false;
       }
       if (err) {
-        tabs2.show(err.page);
+        tabs.show(err.page);
         if (err.fix) {
           err.fix();
           if (fieldsGrid2) {
@@ -206005,7 +205683,7 @@ async function footprintWizardDialog() {
     const msgPanel = h2("div", { class: "fw-msgpanel", "data-k": "msgpanel" });
     const collapsed = /* @__PURE__ */ new Set();
     const title = () => `Footprint Wizard [${wizard ? wizard.name : "no wizard selected"}]`;
-    const draw4 = () => {
+    const draw3 = () => {
       if (!st || !st.footprint) {
         clearPreview(canvas3, "footprint");
         return;
@@ -206132,7 +205810,7 @@ The footprint could not be drawn: ${e.message || e}`;
       st = next;
       msgBox.value = buildMessage(st);
       showParams();
-      draw4();
+      draw3();
       showMsgPanel();
       setExport();
       if (dlg2) dlg2.setTitle(title());
@@ -206149,7 +205827,7 @@ The footprint could not be drawn: ${e.message || e}`;
         if (my !== seq2) return;
         msgBox.value = `${w.name}: ${e.message || e}`;
         st = st ? Object.assign({}, st, { footprint: null }) : null;
-        draw4();
+        draw3();
         showMsgPanel();
         setExport();
       }
@@ -206161,7 +205839,7 @@ The footprint could not be drawn: ${e.message || e}`;
       st = null;
       zoom = 1;
       showParams();
-      draw4();
+      draw3();
       showMsgPanel();
       msgBox.value = "";
       if (dlg2) dlg2.setTitle(title());
@@ -206187,18 +205865,18 @@ The footprint could not be drawn: ${e.message || e}`;
       sep(),
       tool2("reload", "Reset wizard parameters\nReset wizard parameters to default", () => void request4({ op: "reset" }), "tb-reset"),
       sep(),
-      tool2("refresh", "Refresh", () => draw4(), "tb-refresh"),
+      tool2("refresh", "Refresh", () => draw3(), "tb-refresh"),
       tool2("zoom_in", "Zoom In", () => {
         zoom = Math.min(zoom * 1.3, 200);
-        draw4();
+        draw3();
       }, "tb-zoomin"),
       tool2("zoom_out", "Zoom Out", () => {
         zoom = Math.max(zoom / 1.3, 0.01);
-        draw4();
+        draw3();
       }, "tb-zoomout"),
       tool2("zoom_fit_in_page", "Zoom to Fit\nZoom to worksheet area if exists or edited object", () => {
         zoom = 1;
-        draw4();
+        draw3();
       }, "tb-zoomfit"),
       sep(),
       exportBtn
@@ -206238,15 +205916,15 @@ The footprint could not be drawn: ${e.message || e}`;
     canvas3.addEventListener("wheel", (ev) => {
       ev.preventDefault();
       zoom = Math.min(200, Math.max(0.01, zoom * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
-      draw4();
+      draw3();
     }, { passive: false });
     setExport();
-    requestAnimationFrame(() => draw4());
+    requestAnimationFrame(() => draw3());
     if (wizard) void request4({ op: "describe" });
     else if (!list.length) messageBox("Footprint Wizard", "No footprint wizards are available. Footprint wizards come from plugins: install one from Manage Plugins.");
   });
 }
-var host2, footprintWizards, callWizard, FW_CSS;
+var host, footprintWizards, callWizard, FW_CSS;
 var init_fpwizard = __esm({
   "web/domains/pcb/editor/fpwizard.ts"() {
     "use strict";
@@ -206257,13 +205935,13 @@ var init_fpwizard = __esm({
     init_ui2();
     init_kselect();
     init_kicon_dom();
-    host2 = () => window.KiCadPluginWizards || null;
+    host = () => window.KiCadPluginWizards || null;
     footprintWizards = () => {
-      const h3 = host2();
+      const h3 = host();
       return h3 ? h3.list() : [];
     };
     callWizard = (plugin, id, req) => {
-      const h3 = host2();
+      const h3 = host();
       return h3 ? h3.call(plugin, id, req) : Promise.reject(new Error("plugins are not available here"));
     };
     FW_CSS = `
@@ -207157,7 +206835,7 @@ var init_lib_fields_model = __esm({
         return mod ? d : null;
       }
       /** ApplyData: each changed footprint is handed to `save` (SaveFootprintInLibrary); a refusal stops there. */
-      async applyData(save4) {
+      async applyData(save3) {
         let all2 = true;
         for (let i = 0; i < this.footprints.length; i++) {
           const f5 = this.footprints[i], d = this.changedCopy(f5);
@@ -207165,7 +206843,7 @@ var init_lib_fields_model = __esm({
             this.acceptItem(f5);
             continue;
           }
-          if (!await save4(d, f5)) {
+          if (!await save3(d, f5)) {
             all2 = false;
             break;
           }
@@ -207199,9 +206877,9 @@ function savePrefs3(key4, p) {
   } catch {
   }
 }
-function openLibFieldsTable(host5) {
-  const m = host5.model, ro = host5.readOnly, kind = host5.kind;
-  const prefs3 = loadPrefs2(host5.prefsKey);
+function openLibFieldsTable(host4) {
+  const m = host4.model, ro = host4.readOnly, kind = host4.kind;
+  const prefs3 = loadPrefs2(host4.prefsKey);
   const builtIn = libBuiltInPresets(kind);
   let userPresets = (prefs3.presets || []).filter((p) => p && p.name && Array.isArray(p.fields_ordered));
   let userFmts = (prefs3.fmts || []).filter((p) => p && p.name);
@@ -207215,7 +206893,7 @@ function openLibFieldsTable(host5) {
   let sidebar = prefs3.sidebar !== false;
   m.rebuildsEnabled = false;
   const mandatoryRows = [];
-  for (const f5 of host5.fieldNames()) {
+  for (const f5 of host4.fieldNames()) {
     m.addColumn(f5.name, f5.label, false);
     const c = m.getFieldNameCol(f5.name);
     m.cols[c].show = f5.show;
@@ -207259,7 +206937,7 @@ function openLibFieldsTable(host5) {
       else el5.value = String(v ?? "").replace(/\t/g, "\\t");
     }
   };
-  const remember = () => savePrefs3(host5.prefsKey, { current: Object.assign(m.bomSettings(), { presetName: presetName === UNSAVED ? "" : presetName }), presets: userPresets, fmt: Object.assign(clone6(fmt9), { fmtName: fmtName === UNSAVED ? "" : fmtName }), fmts: userFmts, outFile, sidebar });
+  const remember = () => savePrefs3(host4.prefsKey, { current: Object.assign(m.bomSettings(), { presetName: presetName === UNSAVED ? "" : presetName }), presets: userPresets, fmt: Object.assign(clone6(fmt9), { fmtName: fmtName === UNSAVED ? "" : fmtName }), fmts: userFmts, outFile, sidebar });
   const refreshPreview2 = () => {
     if (previewEl) previewEl.value = m.exportText(fmt9);
   };
@@ -207301,7 +206979,7 @@ function openLibFieldsTable(host5) {
       keepWidth: true,
       sort: m.sortColumn === i ? m.sortAscending ? "asc" : "desc" : void 0,
       ro: (r) => ro || m.isCellReadOnly(r._r, i),
-      button: host5.cellButton ? (r) => host5.cellButton(r._r, i) : void 0
+      button: host4.cellButton ? (r) => host4.cellButton(r._r, i) : void 0
     }))];
     const data = m.rows.map((_row, r) => {
       const o = { _r: r };
@@ -207347,7 +207025,7 @@ function openLibFieldsTable(host5) {
             refreshGrid();
           } },
           { sep: true },
-          ...host5.cellMenu(row3, col, (rebuild2) => {
+          ...host4.cellMenu(row3, col, (rebuild2) => {
             refreshGrid(rebuild2);
             syncPresetSelection();
           })
@@ -207381,7 +207059,7 @@ function openLibFieldsTable(host5) {
   };
   const colWidth = (i) => {
     let w = textWidth4(m.cols[i].label) + 14;
-    const pad2 = 12 + (host5.cellButton && m.rows.length && host5.cellButton(0, i) ? 24 : 0);
+    const pad2 = 12 + (host4.cellButton && m.rows.length && host4.cellButton(0, i) ? 24 : 0);
     if (!m.colIsAttribute(i)) for (let r = 0; r < m.rows.length; r++) w = Math.max(w, textWidth4(m.getResolvedValue(r, i)) + pad2);
     return Math.max(100, Math.min(w + 15, Math.round(DIALOG_WIDTH / 3)));
   };
@@ -207431,7 +207109,7 @@ function openLibFieldsTable(host5) {
     if (busy2) return false;
     busy2 = true;
     try {
-      return await host5.transfer();
+      return await host4.transfer();
     } finally {
       busy2 = false;
       refreshGrid();
@@ -207454,13 +207132,13 @@ function openLibFieldsTable(host5) {
     void messageBox4(`Wrote BOM output to '${name}'`, "Information");
   };
   const api6 = KD().open({
-    title: host5.title,
+    title: host4.title,
     width: DIALOG_WIDTH,
     cls: "kd-wide",
     readOnly: ro,
     extra: [{ label: "Export", fn: () => {
       void doExport();
-    }, id: "kd-lft-export" }, ...ro ? [] : [{ label: host5.applyLabel, id: "kd-lft-apply", fn: () => {
+    }, id: "kd-lft-export" }, ...ro ? [] : [{ label: host4.applyLabel, id: "kd-lft-apply", fn: () => {
       void transfer().then((ok2) => {
         if (ok2) remember();
       });
@@ -207514,11 +207192,11 @@ function openLibFieldsTable(host5) {
       );
       const ft = fieldGrid.el.querySelector("table");
       if (ft) ft.style.tableLayout = "fixed";
-      const bar2 = h("div", { class: "kd-grid-btns" });
-      left.append(bar2);
+      const bar = h("div", { class: "kd-grid-btns" });
+      left.append(bar);
       const fbtn = (icon2, title, id, fn) => {
         const b = bitmapButton(icon2, title, fn, { id, disabled: ro });
-        bar2.append(b);
+        bar.append(b);
         return b;
       };
       const selField = () => {
@@ -207578,7 +207256,7 @@ function openLibFieldsTable(host5) {
           refreshPreview2();
         });
       });
-      bar2.append(h("span", { style: "flex:1" }));
+      bar.append(h("span", { style: "flex:1" }));
       fbtn("small_trash", "Remove selected field", "kd-lft-removefield", () => {
         const f5 = selField();
         if (!f5) return;
@@ -207654,7 +207332,7 @@ function openLibFieldsTable(host5) {
         syncPresetSelection();
         refreshGrid();
       }, { id: "kd-lft-filter", placeholder: "Filter", style: "flex:1;min-width:120px;width:auto" });
-      filterScopeSel = select([["reference", host5.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => {
+      filterScopeSel = select([["reference", host4.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => {
         m.filterScope = v;
         m.rebuildRows();
         syncPresetSelection();
@@ -207670,14 +207348,14 @@ function openLibFieldsTable(host5) {
       const menuBtn = bitmapButton("config", "", () => {
         const r = menuBtn.getBoundingClientRect();
         popupMenu(r.left, r.bottom, [
-          { label: host5.menu.dnp, title: host5.menu.dnpTip, check: true, checked: !m.excludeDNP, run: () => {
+          { label: host4.menu.dnp, title: host4.menu.dnpTip, check: true, checked: !m.excludeDNP, run: () => {
             m.excludeDNP = !m.excludeDNP;
             m.rebuildRows();
             syncPresetSelection();
             refreshGrid();
             refreshPreview2();
           } },
-          { label: host5.menu.bom, title: host5.menu.bomTip, check: true, checked: m.includeExcluded, run: () => {
+          { label: host4.menu.bom, title: host4.menu.bomTip, check: true, checked: m.includeExcluded, run: () => {
             m.includeExcluded = !m.includeExcluded;
             m.rebuildRows();
             syncPresetSelection();
@@ -207689,10 +207367,10 @@ function openLibFieldsTable(host5) {
       menuBtn.removeAttribute("title");
       KD().notebook(right, [
         { label: "Edit", build(page) {
-          const scopeSel = select(host5.scopes.map((s2, i) => [String(i), s2]), String(host5.scope), (v) => {
-            if (host5.onScope) host5.onScope(Number(v));
+          const scopeSel = select(host4.scopes.map((s2, i) => [String(i), s2]), String(host4.scope), (v) => {
+            if (host4.onScope) host4.onScope(Number(v));
             refreshGrid(true);
-          }, { id: "kd-lft-scope", style: "width:180px", disabled: host5.scopes.length < 2 });
+          }, { id: "kd-lft-scope", style: "width:180px", disabled: host4.scopes.length < 2 });
           const vsep = () => h("span", { class: "kbmp-sep", style: "height:22px" });
           page.append(h("div", { class: "kd-row", style: "margin-bottom:6px;flex-wrap:nowrap;align-items:center" }, filterIn, filterScopeSel, vsep(), scopeSel, vsep(), groupCb, vsep(), bitmapButton("small_refresh", "Refresh Grouping", () => refreshGrid(true), { id: "kd-lft-refresh" }), menuBtn));
           gridHost = h("div", { id: "kd-lft-grid", tabindex: -1, style: "outline:none" });
@@ -208369,10 +208047,10 @@ function refreshTitle() {
 function fpPadProperties(ctx, pad2) {
   const mod = CollabTools.pcb;
   if (!mod || !mod.padProperties) return false;
-  const host5 = { id: "__fpedit_host", kind: "footprint", node: ["footprint", "", ["layer", "F.Cu"], ["at", 0, 0], KiCadCanvas.cloneNode(pad2.node)] };
+  const host4 = { id: "__fpedit_host", kind: "footprint", node: ["footprint", "", ["layer", "F.Cu"], ["at", 0, 0], KiCadCanvas.cloneNode(pad2.node)] };
   const proxy = Object.assign({}, ctx, {
     commit(changes, label) {
-      const c = changes.find((x) => x.id === host5.id);
+      const c = changes.find((x) => x.id === host4.id);
       if (!c || !c.sexpr) return;
       const t = KiCadCanvas.parse(c.sexpr);
       const fp = t && (t[0] === "footprint" ? t : KiCadCanvas.kid(t, "footprint"));
@@ -208381,7 +208059,7 @@ function fpPadProperties(ctx, pad2) {
       ctx.commit([PT10().replacedChange(pad2, np)], label);
     }
   });
-  return mod.padProperties(proxy, host5, 0) !== false;
+  return mod.padProperties(proxy, host4, 0) !== false;
 }
 function hookPadDialog() {
   const KD2 = W11.KDialogs;
@@ -210215,9 +209893,9 @@ function menuCtx() {
     const mk = (E.markers || []).find((m) => m && m.selected);
     if (mk) kinds.push(mk.severity === "exclusion" ? "marker_excluded" : "marker");
   }
-  const draw4 = sch ? s2 && s2.draw : p && p.draw;
-  const n3 = draw4 && Array.isArray(draw4.pts) ? draw4.pts.length : 0;
-  const outline = !!draw4 && (sch ? draw4.shape === "polygon" || draw4.shape === "rulearea" : ["gpoly", "zone", "thievingzone", "viastitch", "rulearea"].includes(draw4.shape));
+  const draw3 = sch ? s2 && s2.draw : p && p.draw;
+  const n3 = draw3 && Array.isArray(draw3.pts) ? draw3.pts.length : 0;
+  const outline = !!draw3 && (sch ? draw3.shape === "polygon" || draw3.shape === "rulearea" : ["gpoly", "zone", "thievingzone", "viastitch", "rulearea"].includes(draw3.shape));
   const drawingLine2 = sch && !!s2 && (!!s2.wire || !!s2.draw && s2.draw.shape === "lines");
   const routing = !sch && !!p && !!p.route;
   const root5 = sch ? rootSchematic() : null;
@@ -210260,12 +209938,12 @@ function menuCtx() {
     inRouteSelected: !sch && !!p && !!p.routeQueue,
     fpEditor: !sch && !!(E.kdoc && E.kdoc.fpEditor),
     padEdit: !sch && !!FP.padEdit,
-    busy: interactionBusy() || drawingLine2 || routing || !!draw4 || sch && !!s2 && !!s2.carry,
+    busy: interactionBusy() || drawingLine2 || routing || !!draw3 || sch && !!s2 && !!s2.carry,
     canAddCorner,
     canRemoveCorner,
     editableCorners: !sch && editableCornersSelected(),
     canClose: outline && n3 >= 3,
-    canUndoPoint: (outline || !!draw4 && (draw4.shape === "lines" || draw4.shape === "gcurve")) && n3 >= 1,
+    canUndoPoint: (outline || !!draw3 && (draw3.shape === "lines" || draw3.shape === "gcurve")) && n3 >= 1,
     ...symbolMenuState(sch),
     pinAlts: !!(E.selPins.length === 1 && E.kdoc && schPins() && schPins().pinAlternates(E.kdoc, E.selPins[0])),
     // ALT_PIN_FUNCTION_MENU: one pin only
@@ -211808,11 +211486,11 @@ function head2(a, found, stateText, onChip) {
   h3.appendChild(x);
   return h3;
 }
-function submitOnCtrlEnter(ta, go2) {
+function submitOnCtrlEnter(ta, go) {
   ta.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
-      go2();
+      go();
     }
     ev.stopPropagation();
   });
@@ -211903,23 +211581,23 @@ function showThread(rootId, keepPlace = false) {
           ta.value = c.body;
           ta.rows = 3;
           ta.dataset.editText = "";
-          const row3 = el4("div", "row"), save4 = el4("button", "btn sm primary", "Save"), cancel = el4("button", "btn sm", "Cancel");
-          save4.type = "button";
+          const row3 = el4("div", "row"), save3 = el4("button", "btn sm primary", "Save"), cancel = el4("button", "btn sm", "Cancel");
+          save3.type = "button";
           cancel.type = "button";
-          save4.dataset.editSave = "";
+          save3.dataset.editSave = "";
           const done2 = async () => {
             const text7 = ta.value.trim();
             if (!text7) return;
             if (text7 === c.body || await call4(`/api/comments/${c.id}`, "PATCH", { body: text7 })) showThread(rootId, true);
           };
-          save4.addEventListener("click", () => {
+          save3.addEventListener("click", () => {
             void done2();
           });
           cancel.addEventListener("click", () => showThread(rootId, true));
           submitOnCtrlEnter(ta, () => {
             void done2();
           });
-          row3.append(save4, cancel);
+          row3.append(save3, cancel);
           body.replaceWith(ta, row3);
           acts.remove();
           ta.focus();
@@ -215097,7 +214775,7 @@ var init_rescue_symbols_logic = __esm({
 
 // web/domains/pcb/editor/open-cleanup-core.ts
 function setOpenCleanupHost(h3) {
-  host3 = h3;
+  host2 = h3;
 }
 function reset() {
   const p = H2().projectKey();
@@ -215149,16 +214827,16 @@ function takeOpenCleanup(docId3) {
   }
   return { mine, others };
 }
-var host3, H2, recs, session2, swept, K19;
+var host2, H2, recs, session2, swept, K19;
 var init_open_cleanup_core = __esm({
   "web/domains/pcb/editor/open-cleanup-core.ts"() {
     "use strict";
     init_rescue_symbols_logic();
     init_sch_open_cleanup();
-    host3 = null;
+    host2 = null;
     H2 = () => {
-      if (!host3) throw new Error("no open cleanup host");
-      return host3;
+      if (!host2) throw new Error("no open cleanup host");
+      return host2;
     };
     recs = /* @__PURE__ */ new Map();
     session2 = "";
@@ -217902,13 +217580,13 @@ var init_migrate_3d_models = __esm({
 });
 
 // web/domains/pcb/editor/pcbtools-loader.ts
-function load5() {
+function load4() {
   const boot = window.__kcBoot;
   return boot && boot.pcbTools ? boot.pcbTools() : Promise.reject(new Error("the page has no loader for the board tools"));
 }
 function ensurePcbTools() {
   if (!wired) {
-    wired = load5().then(() => {
+    wired = load4().then(() => {
       const pcb = CollabTools.pcb;
       if (E.proSettings && pcb && pcb.setDesignSettings) {
         try {
@@ -217926,13 +217604,13 @@ function ensurePcbTools() {
 }
 function preloadPcbToolsWhenIdle() {
   if (wired) return;
-  const go2 = () => {
+  const go = () => {
     ensurePcbTools().catch(() => {
     });
   };
   const ric = window.requestIdleCallback;
-  if (ric) ric(go2, { timeout: 3e3 });
-  else setTimeout(go2, 800);
+  if (ric) ric(go, { timeout: 3e3 });
+  else setTimeout(go, 800);
 }
 function noteBoardOpened(docId3, projectId5) {
   try {
@@ -217977,7 +217655,7 @@ function useProject(id) {
   setFontProject(id);
   if (typeof document !== "undefined" && document.fonts) forget2();
 }
-async function load6(face, bold, italic, attempt) {
+async function load5(face, bold, italic, attempt) {
   const pid = state.project ? state.project.projectId : null;
   useProject(pid);
   if (!pid || typeof FontFace === "undefined") {
@@ -217988,7 +217666,7 @@ async function load6(face, bold, italic, attempt) {
     if (attempt >= RETRY_MS.length) return;
     const t = window.setTimeout(() => {
       timers.delete(t);
-      if (project3 === pid) void load6(face, bold, italic, attempt + 1);
+      if (project3 === pid) void load5(face, bold, italic, attempt + 1);
     }, RETRY_MS[attempt]);
     timers.add(t);
   };
@@ -218016,7 +217694,7 @@ async function load6(face, bold, italic, attempt) {
   if (project3 !== pid) return;
   KiCadCanvas.setFontData(face, bold, italic, { data: bytes, bold: b, italic: i });
   {
-    const d = host4 ? host4.doc() : null;
+    const d = host3 ? host3.doc() : null;
     if (d && d.type === "pcb") loadWriters().catch(() => void 0);
   }
   if (!registered3.has(key4)) {
@@ -218053,15 +217731,15 @@ function loadWriters() {
   return writers;
 }
 async function storeOutlines() {
-  if (!host4) return;
-  const doc2 = host4.doc();
+  if (!host3) return;
+  const doc2 = host3.doc();
   if (!doc2 || doc2.type !== "pcb" || !doc2.items) return;
   try {
     await loadWriters();
   } catch (e) {
     return;
   }
-  if (!owed.size || host4.doc() !== doc2) return;
+  if (!owed.size || host3.doc() !== doc2) return;
   const out2 = [];
   for (const [id, typeName] of [...owed]) {
     const it = doc2.items.get(id);
@@ -218074,16 +217752,16 @@ async function storeOutlines() {
     owed.delete(id);
     out2.push({ id, kind: "MODIFIED", typeName, sexpr });
   }
-  if (out2.length) host4.send(out2);
+  if (out2.length) host3.send(out2);
 }
 async function fontsForPlot(doc2) {
   const want2 = textFaces(doc2).filter(([face, bold, italic]) => !KiCadCanvas.fontData(face, bold, italic));
-  await Promise.all(want2.map(([face, bold, italic]) => load6(face, bold, italic, RETRY_MS.length).catch(() => void 0)));
+  await Promise.all(want2.map(([face, bold, italic]) => load5(face, bold, italic, RETRY_MS.length).catch(() => void 0)));
 }
 function fontsForProject(id) {
   useProject(id);
 }
-var RETRY_MS, project3, registered3, timers, host4, owed, count2, short2, writers;
+var RETRY_MS, project3, registered3, timers, host3, owed, count2, short2, writers;
 var init_fonts = __esm({
   "web/domains/pcb/editor/fonts.ts"() {
     "use strict";
@@ -218095,7 +217773,7 @@ var init_fonts = __esm({
     project3 = null;
     registered3 = /* @__PURE__ */ new Map();
     timers = /* @__PURE__ */ new Set();
-    host4 = null;
+    host3 = null;
     owed = /* @__PURE__ */ new Map();
     count2 = (s2, what) => s2.split(what).length - 1;
     short2 = (sexpr) => count2(sexpr, '(face "') > count2(sexpr, "(render_cache ");
@@ -219083,6 +218761,17 @@ function publishDocs() {
 function setDocNotice(text7) {
   store.slice("document", { notice: text7 || null, layers: [], copperLayers: [], hasDoc: false });
 }
+function placeView(docId3) {
+  const seen = viewMemo.get(docId3);
+  if (seen) {
+    E.zoom = seen.zoom;
+    E.panX = seen.panX + (stage.clientWidth - seen.w) / 2;
+    E.panY = seen.panY + (stage.clientHeight - seen.h) / 2;
+    E.viewTouched = true;
+    applyView();
+    requestRender();
+  } else fitView();
+}
 function leaveDoc() {
   if (state.docId && E.kdoc && E.viewTouched) viewMemo.set(state.docId, { zoom: E.zoom, panX: E.panX, panY: E.panY, w: stage.clientWidth, h: stage.clientHeight });
   else if (state.docId && E.kdoc) viewMemo.delete(state.docId);
@@ -219149,12 +218838,28 @@ function leaveDoc() {
   store.set({ comments: [], otherComments: [], openThread: null, peers: { list: [], follow: null } });
   renderProps();
 }
-function openTabTitle(doc2) {
-  const stem4 = doc2.path.split("/").pop().replace(/\.[^.]+$/, "");
-  return doc2.docType === "kicad_sch" ? sheetNames.get(doc2.path) || stem4 : stem4;
+async function prefetchDoc(doc2) {
+  if (privateText(doc2) !== null) return null;
+  const tools = doc2.docType === "kicad_sch" ? null : ensurePcbTools().catch((e) => {
+    console.warn(e);
+  });
+  try {
+    const r = await fetch(`/api/docs/${doc2.docId}/content?v=${Date.now()}`);
+    if (!r.ok) return null;
+    const got = { text: await r.text(), seq: Number(r.headers.get("x-snapshot-seq")) || 0, head: Number(r.headers.get("x-head-seq")) || 0 };
+    const late = got.head > got.seq ? await editsSince(doc2.docId, got.seq) : null;
+    if (tools) await tools;
+    return { docId: doc2.docId, ...got, late };
+  } catch (e) {
+    console.warn(e);
+    return null;
+  }
 }
 async function openDoc(doc2) {
   const probe2 = probeForSwitch(doc2.docType);
+  const gen2 = ++openGen;
+  const pre = state.docId && E.kdoc && !isHostedDoc(doc2) && doc2.docId !== state.docId ? await prefetchDoc(doc2) : null;
+  if (gen2 !== openGen) return;
   leaveDoc();
   if (isHostedDoc(doc2)) {
     state.doc = doc2;
@@ -219189,7 +218894,6 @@ async function openDoc(doc2) {
   }
   setupEditorChrome();
   publishDocs();
-  noteOpenedDoc(doc2, openTabTitle(doc2));
   const several = state.docs.length > 1 || !!(boundPcb() && boundPcb().dir) || shellOn() && allDocs().some((d) => isHostedDoc(d));
   const url = `/p/${state.project.projectId}/edit` + (doc2.docType === "footprint" ? `?fp=${encodeURIComponent(doc2.docId)}` : several ? `?doc=${doc2.docId}` : "");
   if (location.pathname + location.search !== url) history.replaceState(null, "", url);
@@ -219205,6 +218909,8 @@ async function openDoc(doc2) {
   void loadChat();
   void loadProposals();
   let ok2 = false;
+  await Promise.resolve();
+  if (state.docId !== docId3) return;
   const tools = isSch() ? null : ensurePcbTools().catch((e) => {
     console.warn(e);
   });
@@ -219214,8 +218920,8 @@ async function openDoc(doc2) {
     if (own !== null && tools) await tools;
     if (own !== null) ok2 = setDocFromText(own);
     else {
-      const early = takeBoot("content", state.project.projectId);
-      const had = early ? await early : null;
+      const early = pre ? null : takeBoot("content", state.project.projectId);
+      const had = pre || (early ? await early : null);
       if (tools) await tools;
       if (state.docId !== docId3) return;
       let got = had && had.docId === docId3 ? had : null;
@@ -219224,11 +218930,12 @@ async function openDoc(doc2) {
         if (r.ok) got = { text: await r.text(), seq: Number(r.headers.get("x-snapshot-seq")) || 0, head: Number(r.headers.get("x-head-seq")) || 0 };
       }
       if (got) {
-        const late = got.head > got.seq ? await editsSince(docId3, got.seq) : null;
+        const late = pre && got === pre ? pre.late : got.head > got.seq ? await editsSince(docId3, got.seq) : null;
         if (tools) await tools;
         if (state.docId !== docId3) return;
         performance.mark("kc:doc-text");
         ok2 = setDocFromText(got.text, late ? late.changes : null);
+        if (ok2) placeView(docId3);
         if (ok2) {
           E.loadedText = got.text;
           E.loadedOpN = E.opN;
@@ -219281,20 +218988,12 @@ async function openDoc(doc2) {
       setDocNotice(`Nothing to show yet for this ${isSch() ? "sheet" : "board"} \u2014 it appears once a desktop editor has the project open in a live session.`);
     }
   }
-  const seen = ok2 && shellOn() ? viewMemo.get(docId3) : void 0;
+  const placedAt = ok2 ? stageSize() : "";
   setTimeout(() => {
     if (state.docId !== docId3) return;
-    if (seen) {
-      E.zoom = seen.zoom;
-      E.panX = seen.panX + (stage.clientWidth - seen.w) / 2;
-      E.panY = seen.panY + (stage.clientHeight - seen.h) / 2;
-      E.viewTouched = true;
-      applyView();
-      requestRender();
-    } else fitView();
+    if (!ok2 || stageSize() !== placedAt) placeView(docId3);
     if (ok2 && probe2) receiveProbe(probe2);
   }, 0);
-  if (state.docId === docId3) noteOpenedDoc(doc2, openTabTitle(doc2));
   if (isFpPrivate()) setConn("", "private copy of a board footprint");
   else if (isFpReadOnlyLib()) setConn("", "read-only library footprint");
   else if (E.canJoin) connect().catch(() => setConn("err", "connection failed"));
@@ -219442,7 +219141,7 @@ function switchEditor() {
   if (target2) openDoc(target2);
   else toast(isSch() ? "This project has no board yet" : "This project has no schematic yet");
 }
-var docNav, stopGithubWatch, GRID_CHOICES, sheetNames, sheetPages, ROOT_SHEET_NAME, hierarchyLearned, sheetHumanPaths, layerRow, remote, shellOn, homeDoc, bomDoc, topsMemo, docsFetch, viewMemo;
+var docNav, stopGithubWatch, GRID_CHOICES, sheetNames, sheetPages, ROOT_SHEET_NAME, hierarchyLearned, sheetHumanPaths, layerRow, remote, shellOn, homeDoc, bomDoc, topsMemo, docsFetch, stageSize, viewMemo, openGen;
 var init_doc = __esm({
   "web/domains/pcb/editor/doc.ts"() {
     "use strict";
@@ -219480,7 +219179,6 @@ var init_doc = __esm({
     init_migrate_3d_models();
     init_migrate_3d_models_logic();
     init_pcbtools_loader();
-    init_open_tabs();
     init_view();
     init_fonts();
     init_bridge();
@@ -219505,10 +219203,9 @@ var init_doc = __esm({
     bomDoc = (key4) => ({ docId: "bom:" + key4, path: "", docType: "@bom" });
     topsMemo = null;
     docsFetch = null;
+    stageSize = () => stage.clientWidth + "x" + stage.clientHeight;
     viewMemo = /* @__PURE__ */ new Map();
-    setOpenTabsHost({ docs: () => state.docs || [], current: () => state.docId || null, open: (d) => {
-      void openDoc(d);
-    }, projectId: () => state.project ? state.project.projectId : null });
+    openGen = 0;
   }
 });
 
@@ -228338,7 +228035,7 @@ function blackAndWhite(c, fill3) {
 }
 function plotItems(doc2, o = {}, renderFn) {
   const R3 = renderFn || render;
-  const go2 = (d) => {
+  const go = (d) => {
     const width = o.width || d.page[0], height = o.height || d.page[1];
     const { rec, view } = plotRecorder({ x0: o.x0 || 0, y0: o.y0 || 0, scale: o.scale || 1, mirror: o.mirror, width, height, pageWidth: width * (o.scale || 1), colorMap: o.mono ? blackAndWhite : void 0 });
     const K23 = root.KiCadCanvas;
@@ -228363,7 +228060,7 @@ function plotItems(doc2, o = {}, renderFn) {
     }
     return rec.items;
   };
-  return d0IsSch(doc2) && o.theme ? inSchTheme(doc2, o.theme, go2) : go2(doc2);
+  return d0IsSch(doc2) && o.theme ? inSchTheme(doc2, o.theme, go) : go(doc2);
 }
 var d0IsSch = (d) => d.type === "sch";
 
@@ -239292,7 +238989,7 @@ Link '${target2}' to this file?`)) return null;
   }
   function beginPinPlace(ctx, sheet, mm6) {
     const got = sheetDocOf(ctx, sheet);
-    const go2 = (sub5) => {
+    const go = (sub5) => {
       if (S7.tool !== "sheetpin" || S7.pinPlace) return;
       const cur2 = ctx.doc.items.get(sheet.id);
       if (!cur2) return;
@@ -239311,8 +239008,8 @@ Link '${target2}' to this file?`)) return null;
       S7.pinPlace = { sheetId: cur2.id, name: label.name, shape: label.shape, node: cur2.node, item: null, p: [0, 0], side: "left" };
       movePinPlace(ctx, S7.cursor || mm6);
     };
-    if (got && typeof got.then === "function") got.then(go2, () => go2(null));
-    else go2(got);
+    if (got && typeof got.then === "function") got.then(go, () => go(null));
+    else go(got);
   }
   function movePinPlace(ctx, mm6) {
     const pp2 = S7.pinPlace;
@@ -240450,18 +240147,18 @@ ${body}
     if (parsed3) return pasteParsed(ctx, parsed3, opts2);
     const content = str18(text7);
     if (!content) return false;
-    const go2 = () => pasteParsed(ctx, { nodes: [["text", content, ["exclude_from_sim", "no"], ["at", 0, 0, 0], ["effects", ["font", ["size", 1.27, 1.27]]]]], libs: [] }, opts2);
+    const go = () => pasteParsed(ctx, { nodes: [["text", content, ["exclude_from_sim", "no"], ["at", 0, 0, 0], ["effects", ["font", ["size", 1.27, 1.27]]]]], libs: [] }, opts2);
     if (content.length > MAX_PASTED_TEXT) {
       const kd = kdlg();
       if (kd && kd.confirm) {
         kd.confirm("Confirmation", LONG_PASTE_MSG, "Yes").then((ok2) => {
-          if (ok2) go2();
+          if (ok2) go();
         }, () => {
         });
         return true;
       }
     }
-    return go2();
+    return go();
   }
   function pasteParsed(ctx, parsed3, opts2) {
     const label = opts2 && opts2.label || "Paste", live4 = canFollow(ctx);
@@ -244334,8 +244031,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     return u.includes("GND") || u === "EARTH" || u.startsWith("EARTH_") || u === "VSS" || u === "VSSA";
   }
   function stackedPinNotationValid(n3) {
-    const open6 = n3.includes("["), close2 = n3.includes("]");
-    if (!open6 && !close2) return true;
+    const open6 = n3.includes("["), close = n3.includes("]");
+    if (!open6 && !close) return true;
     if (!n3.startsWith("[") || !n3.endsWith("]")) return false;
     const inner = n3.slice(1, -1), parts = inner.split(/(?<!\\),/).map((s2) => s2.trim()).filter((s2) => s2);
     if (!parts.length) return false;
@@ -254859,7 +254556,7 @@ var Router = class _Router {
       }
       return out2;
     };
-    let why2 = "there is no room for the two tracks side by side", close2 = "";
+    let why2 = "there is no room for the two tracks side by side", close = "";
     this.lift(pr.p, 1, wide);
     this.lift(pr.n, 1, wide);
     let laid = null;
@@ -254887,7 +254584,7 @@ var Router = class _Router {
           const a1 = [r63(ga.q[0] + ga.e[0] * L1), r63(ga.q[1] + ga.e[1] * L1)], b1 = [r63(gb.q[0] + gb.e[0] * L1), r63(gb.q[1] + gb.e[1] * L1)];
           const along2 = (b1[0] - a1[0]) * ga.e[0] + (b1[1] - a1[1]) * ga.e[1], across = Math.abs((b1[0] - a1[0]) * ga.e[1] - (b1[1] - a1[1]) * ga.e[0]);
           if (along2 < 0.02 || (a1[0] - b1[0]) * gb.e[0] + (a1[1] - b1[1]) * gb.e[1] < 0.02 || across > along2 * 1.2 + 0.02) {
-            close2 = "the two ends are too close together for a coupled run";
+            close = "the two ends are too close together for a coupled run";
             continue;
           }
           const c = [ga.q, a1, b1, gb.q];
@@ -254953,7 +254650,7 @@ var Router = class _Router {
       this.lift(pr.n, -1, wide);
       this.lift(pr.p, -1, wide);
     }
-    if (!laid) return close2 || why2;
+    if (!laid) return close || why2;
     const put4 = (c, t) => {
       c.shapes = [];
       for (let i = 0; i + 1 < t.length; i++) if (Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]) > 1e-4) c.shapes.push({ net: c.net, layers: [laid.l], shape: { t: "seg", a: t[i], b: t[i + 1], r: this.pairWidth(pr, t, i, w, clr) / 2 }, clr: c.cls.clr });
@@ -256625,7 +256322,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     const conns = this.conns;
     const alone = (c) => !!c.pair || !!c.pairOnly && this.opts.splitPairs !== true;
     const open6 = () => conns.filter((c) => !c.nodes && !c.moot).sort((a, b) => a.len - b.len || a.id - b.id).map((c) => c.id);
-    const host5 = {
+    const host4 = {
       open: open6,
       routed: (id) => !!conns[id].nodes,
       timeUp,
@@ -256652,8 +256349,8 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       replan: this.gplan ? (ids) => this.replan(ids.map((id) => conns[id]).filter((c) => !alone(c) && c.why !== "budget")) : void 0,
       replanned: (keep) => this.replanned(keep)
     };
-    if (!this.ladderRun) this.ladderRun = new Ladder(host5);
-    else this.ladderRun.h = host5;
+    if (!this.ladderRun) this.ladderRun = new Ladder(host4);
+    else this.ladderRun.h = host4;
     const n3 = this.ladderRun.run();
     this.ladderRep = this.ladderRun.rep;
     return n3 > 0;
@@ -257107,7 +256804,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       const g2 = globalThis;
       if (g2.KC_PS_DEBUG || g2.process?.env?.KC_PS_DEBUG) console.error("ps", ...m);
     };
-    const save4 = (c) => ({ nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b, why: c.why });
+    const save3 = (c) => ({ nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b, why: c.why });
     const lenOf = (c) => c.feat ? c.feat.length : c.len;
     for (const net of this.nets) {
       if (!net.drop || timeUp()) continue;
@@ -257132,7 +256829,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
         };
         walk2(c);
         if (tree.some((x) => x.pair || x.partner)) continue;
-        const olds = tree.map(save4);
+        const olds = tree.map(save3);
         const before = tree.reduce((t, x) => t + lenOf(x), 0);
         this.rip(c);
         const made = [];
@@ -258273,7 +257970,7 @@ function openDialog(ctx) {
 }
 function runWithProgress(ctx, opts2) {
   const KD2 = root2.KDialogs;
-  let bar2, text7, finished = false;
+  let bar, text7, finished = false;
   KD2.open({
     title: "Autorouting\u2026",
     width: 420,
@@ -258282,9 +257979,9 @@ function runWithProgress(ctx, opts2) {
       text7 = note(body, "Reading the board\u2026");
       const track = document.createElement("div");
       track.style.cssText = "height:8px;border:1px solid var(--line);border-radius:var(--r-3);background:var(--panel);overflow:hidden;margin:8px 0";
-      bar2 = document.createElement("div");
-      bar2.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s";
-      track.appendChild(bar2);
+      bar = document.createElement("div");
+      bar.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s";
+      track.appendChild(bar);
       body.appendChild(track);
       note(body, "Stop and keep lays down what is routed so far. Cancel changes nothing.");
     },
@@ -258301,7 +257998,7 @@ function runWithProgress(ctx, opts2) {
   });
   setTimeout(() => {
     autoroute(ctx, opts2, { progress(p) {
-      bar2.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%";
+      bar.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%";
       text7.textContent = `Pass ${p.pass + 1}: ${p.routed} of ${plural(p.total, "connection")} routed \u2014 ${p.net}`;
     } }).then((s2) => {
       finished = true;
@@ -258387,10 +258084,10 @@ function install() {
   const pcb = root2.CollabTools && root2.CollabTools.pcb;
   if (!pcb || pcb.autorouteInstalled) return;
   try {
-    const draw4 = pcb.drawOverlay;
+    const draw3 = pcb.drawOverlay;
     pcb.autorouteInstalled = true;
     pcb.drawOverlay = function(c, view, ctx) {
-      if (draw4) draw4.call(pcb, c, view, ctx);
+      if (draw3) draw3.call(pcb, c, view, ctx);
       try {
         drawPreview(c, ctx && ctx.K || root2.KiCadCanvas);
       } catch (e) {
@@ -260674,7 +260371,7 @@ function glyphOutline(glyph, font, s26, slant) {
     return o;
   }
   let first2 = -1;
-  const close2 = () => {
+  const close = () => {
     if (first2 < 0) return;
     const n3 = o.x.length;
     if (first2 === n3) {
@@ -260695,7 +260392,7 @@ function glyphOutline(glyph, font, s26, slant) {
   };
   for (const c of commands) {
     if (c.type === "M") {
-      close2();
+      close();
       first2 = o.x.length;
       put4(c.x, -c.y, TAG_ON);
     } else if (c.type === "L") put4(c.x, -c.y, TAG_ON);
@@ -260706,9 +260403,9 @@ function glyphOutline(glyph, font, s26, slant) {
     } else if (c.type === "Q") {
       put4(c.x1, -c.y1, TAG_CONIC);
       put4(c.x, -c.y, TAG_ON);
-    } else if (c.type === "Z") close2();
+    } else if (c.type === "Z") close();
   }
-  close2();
+  close();
   return o;
 }
 function decompose(o) {
@@ -260926,9 +260623,9 @@ function dashed(pts2, pattern, w, out2) {
     }
   }
 }
-function polyline(pts2, close2, w, g2, out2) {
+function polyline(pts2, close, w, g2, out2) {
   if (!(w > 0) || pts2.length < 2) return;
-  const path2 = close2 ? pts2.concat([pts2[0]]) : pts2;
+  const path2 = close ? pts2.concat([pts2[0]]) : pts2;
   if (g2.dash) {
     dashed(path2, canvas().dashPattern(S(g2.dashType), w), w, out2);
     return;
@@ -261204,9 +260901,9 @@ function customPolys(shape2) {
     const v = t ? str(t[1]) : str(f5[1]);
     return v === "yes" || v === "solid";
   };
-  const stroke = (pts2, w, close2) => {
+  const stroke = (pts2, w, close) => {
     if (!(w > 0)) return;
-    const path2 = close2 ? pts2.concat([pts2[0]]) : pts2;
+    const path2 = close ? pts2.concat([pts2[0]]) : pts2;
     for (let i = 0; i + 1 < path2.length; i++) polys.push(stadium(path2[i][0], path2[i][1], path2[i + 1][0], path2[i + 1][1], w));
   };
   for (const p of shape2.primitives.slice(1)) {
@@ -261855,10 +261552,10 @@ function emModel(ctx, o = {}) {
     const cands = Array.from(chain2).flatMap((n3) => padsOn.get(n3) || []).filter((p) => p.fp !== antenna && !seenParts.has(p.fp) && !isCoax(p.fp));
     source = cands.find((p) => isChip(p.fp)) || cands.find((p) => !isConnector(p.fp)) || cands[0] || null;
   }
-  let load7 = o.load ? padByName(o.load) : null;
-  if (!load7 && !antenna) {
+  let load6 = o.load ? padByName(o.load) : null;
+  if (!load6 && !antenna) {
     const coax = Array.from(chain2).flatMap((n3) => padsOn.get(n3) || []).find((p) => isCoax(p.fp) && p !== source);
-    if (coax) load7 = coax;
+    if (coax) load6 = coax;
   }
   if (!source) throw new EmError(`No chip pin drives ${Array.from(chain2).map(bare5).join(", ")}. Pass source (REF.PAD) for the pad the signal comes from.`);
   const chainParts = parts.concat(antenna ? [antenna] : []).concat([source.fp]);
@@ -261889,13 +261586,13 @@ function emModel(ctx, o = {}) {
   }
   let mode = o.mode === "line" || o.mode !== "antenna" && (!antenna || kind === "chip" || !!o.load) ? "line" : "antenna";
   if (o.mode === "antenna" && !antenna) throw new EmError("There is no antenna on the board to simulate in antenna mode.");
-  if (mode === "line" && !load7) {
-    if (antenna) load7 = antenna.pads.find((p) => live4(p.net)) || null;
-    if (!load7) {
+  if (mode === "line" && !load6) {
+    if (antenna) load6 = antenna.pads.find((p) => live4(p.net)) || null;
+    if (!load6) {
       const far = Array.from(chain2).flatMap((n3) => padsOn.get(n3) || []).filter((p) => p !== source && !seenParts.has(p.fp));
-      load7 = far[far.length - 1] || null;
+      load6 = far[far.length - 1] || null;
     }
-    if (!load7) throw new EmError(`The feed ${bare5(startNets[0])} has no far end to put the second port on. Pass load (REF.PAD).`);
+    if (!load6) throw new EmError(`The feed ${bare5(startNets[0])} has no far end to put the second port on. Pass load (REF.PAD).`);
   }
   const shape2 = boardShape(doc2);
   const outlinePolys = union2(shape2.outlines.map((ol) => ol.contour));
@@ -261904,7 +261601,7 @@ function emModel(ctx, o = {}) {
   let focus = antennaBox;
   const chainTracks = m.tracks.filter((t) => t.net && chain2.has(t.net));
   for (const t of chainTracks) focus = joinBox(focus, [Math.min(t.x1, t.x2), Math.min(t.y1, t.y2), Math.max(t.x1, t.x2), Math.max(t.y1, t.y2)]);
-  for (const p of [source, load7].filter(Boolean)) focus = joinBox(focus, [p.x - 1, p.y - 1, p.x + 1, p.y + 1]);
+  for (const p of [source, load6].filter(Boolean)) focus = joinBox(focus, [p.x - 1, p.y - 1, p.x + 1, p.y + 1]);
   for (const f5 of parts) for (const p of f5.pads) focus = joinBox(focus, [p.x - 0.5, p.y - 0.5, p.x + 0.5, p.y + 0.5]);
   const diag = Math.hypot(boardBox2[2] - boardBox2[0], boardBox2[3] - boardBox2[1]);
   const whole2 = o.whole_board === true || o.whole_board !== false && o.margin == null && mode === "antenna" && diag <= Math.max(120, lam * 0.9);
@@ -262075,9 +261772,9 @@ function emModel(ctx, o = {}) {
     throw new EmError(`There is no ground under or beside ${padName(pad2)} (on any layer below it, or within 3 mm on ${layer4}) to return the port's current. Pour ground there first (board.finish() does).`);
   };
   const ports = [portAt(source, 1, true)];
-  if (mode === "line" && load7) ports.push(portAt(load7, 2, false));
+  if (mode === "line" && load6) ports.push(portAt(load6, 2, false));
   const loadOnPad = ports.length > 1 && !ports[1].label.startsWith("the feed");
-  for (const pad2 of [source, loadOnPad ? load7 : null, ...parts.flatMap((f5) => f5.pads)].filter(Boolean)) {
+  for (const pad2 of [source, loadOnPad ? load6 : null, ...parts.flatMap((f5) => f5.pads)].filter(Boolean)) {
     const layer4 = padLayer(pad2, m);
     const pp2 = padPolys(pad2, layer4, m).flat();
     if (!pp2.length) continue;
@@ -262296,7 +261993,7 @@ function emModel(ctx, o = {}) {
           continue;
         }
       }
-      if (load7 && load7.net === net && near2(load7.x, load7.y, x, y, padTol(load7))) return done2();
+      if (load6 && load6.net === net && near2(load6.x, load6.y, x, y, padTol(load6))) return done2();
       const sp = parts.find((f5) => !usedParts.has(f5) && f5.pads.some((q6) => q6.net === net && near2(q6.x, q6.y, x, y, padTol(q6) + 0.05)) && f5.pads.filter((q6) => q6.number !== "").length === 2 && f5.pads.every((q6) => q6.number === "" || live4(q6.net)));
       if (sp) {
         usedParts.add(sp);
@@ -262314,8 +262011,8 @@ function emModel(ctx, o = {}) {
     }
     return null;
     function done2() {
-      const past = stopAt && load7 ? Math.hypot(stopAt[0] - load7.x, stopAt[1] - load7.y) + 0.3 : -1;
-      const left = chainTracks.filter((q6) => !used.has(q6) && cn.includes(q6.net || "") && !(load7 && Math.min(Math.hypot(q6.x1 - load7.x, q6.y1 - load7.y), Math.hypot(q6.x2 - load7.x, q6.y2 - load7.y)) < past));
+      const past = stopAt && load6 ? Math.hypot(stopAt[0] - load6.x, stopAt[1] - load6.y) + 0.3 : -1;
+      const left = chainTracks.filter((q6) => !used.has(q6) && cn.includes(q6.net || "") && !(load6 && Math.min(Math.hypot(q6.x1 - load6.x, q6.y1 - load6.y), Math.hypot(q6.x2 - load6.x, q6.y2 - load6.y)) < past));
       const cnotes = [];
       if (left.some((q6) => !stopAt || Math.min(Math.hypot(q6.x1 - stopAt[0], q6.y1 - stopAt[1]), Math.hypot(q6.x2 - stopAt[0], q6.y2 - stopAt[1])) > 0.1)) cnotes.push("Copper on the feed's nets off the path from port to port (a branch or a stub) is not in the line model; the 3D solve includes it.");
       return { elements: els, z0: z02, ends: [ports[0].label, ports[1] ? ports[1].label : "the load"], notes: cnotes };
@@ -262325,7 +262022,7 @@ function emModel(ctx, o = {}) {
   const outline = fracture(clip2).map((r) => simplify2(r, 0.01).map((q6) => [r32(q6[0]), r32(q6[1])]));
   const model2 = {
     version: 1,
-    title: antenna ? `${antenna.ref} fed from ${padName(source)}` : `${bare5(startNets[0])} from ${padName(source)}${load7 ? ` to ${padName(load7)}` : ""}`,
+    title: antenna ? `${antenna.ref} fed from ${padName(source)}` : `${bare5(startNets[0])} from ${padName(source)}${load6 ? ` to ${padName(load6)}` : ""}`,
     mode,
     quality: o.quality || "normal",
     fmin,
@@ -262353,7 +262050,7 @@ function emModel(ctx, o = {}) {
     antenna: antenna?.ref,
     antenna_kind: kind,
     source: padName(source),
-    load: load7 ? padName(load7) : void 0,
+    load: load6 ? padName(load6) : void 0,
     chain_nets: Array.from(chain2).map(bare5),
     parts: partNames,
     band_ghz: [band2[0] / 1e9, band2[1] / 1e9],
@@ -262931,7 +262628,7 @@ function siCheckModel(m, o = {}) {
       let run2 = null;
       let lastRef = null;
       let gapSince = null;
-      const close2 = () => {
+      const close = () => {
         if (!run2) return;
         if (run2.state === "gap") {
           if (run2.len <= perf) perforations++;
@@ -263036,12 +262733,12 @@ function siCheckModel(m, o = {}) {
         else if (state2 === "far") far += len;
         const refKey2 = ref ? `${ref.layer} ${bare(ref.net)}` : "";
         if (!run2 || run2.state !== state2 || state2 === "far" && run2.ref !== refKey2) {
-          close2();
+          close();
           run2 = { state: state2, ref: refKey2, len: 0, at: at2(p.x, p.y) };
         }
         run2.len += len;
       }
-      close2();
+      close();
     }
     const lvl = (len, hard) => len >= hard ? "error" : "warning";
     const once2 = (list) => {
@@ -264294,8 +263991,8 @@ function pdnAc(m, o) {
       return a && b ? Math.abs(b.z - a.z) : s2.total || 1.6;
     })();
     if (!near2.length) return { run: plane ? 3 : 0, viaNh: viaNh(depth2, 0.3), n: 1, r: 0.15 };
-    const close2 = near2.filter((q6) => q6.d <= near2[0].d + 0.6).slice(0, 4);
-    return { run: Math.max(0, near2[0].d - Math.min(p.base.w, p.base.h) / 2), viaNh: viaNh(depth2, close2[0].v.drill || 0.3) / close2.length, n: close2.length, r: (close2[0].v.drill || 0.3) / 2 };
+    const close = near2.filter((q6) => q6.d <= near2[0].d + 0.6).slice(0, 4);
+    return { run: Math.max(0, near2[0].d - Math.min(p.base.w, p.base.h) / 2), viaNh: viaNh(depth2, close[0].v.drill || 0.3) / close.length, n: close.length, r: (close[0].v.drill || 0.3) / 2 };
   };
   const mounted = (pwr, gnd, x, y) => {
     const a = viaFor(pwr), b = viaFor(gnd);
@@ -269321,7 +269018,7 @@ function aciOf(c) {
 }
 var dxfTextAsLines = (s2) => /[^\x00-\xff]/.test(s2) || s2.includes("\n") || s2.includes("^{") || s2.includes("_{");
 function dxfTextString(s2) {
-  let out2 = "", brace = 0, bar2 = -1;
+  let out2 = "", brace = 0, bar = -1;
   for (let i = 0; i < s2.length; i++) {
     const ch = s2[i];
     if (ch.charCodeAt(0) > 255) {
@@ -269330,16 +269027,16 @@ function dxfTextString(s2) {
     }
     if (ch === "~" && s2[i + 1] === "{") {
       out2 += "%%o";
-      bar2 = brace;
+      bar = brace;
       i++;
       continue;
     }
     if (ch === "{") brace++;
     else if (ch === "}") {
       if (brace > 0) brace--;
-      if (brace === bar2) {
+      if (brace === bar) {
         out2 += "%%O";
-        bar2 = -1;
+        bar = -1;
         continue;
       }
     }
@@ -273335,7 +273032,7 @@ function drawLayout(d, out2, size2) {
   const longest = Math.max(1, ...lay.branches.map((b) => b.length));
   const span = size2[0] - 140;
   const k = Math.min(1, span / longest);
-  const draw4 = (id, at7, a0, a1, depth2) => {
+  const draw3 = (id, at7, a0, a1, depth2) => {
     const kids9 = children.get(id) || [];
     kids9.forEach((ch, i) => {
       const a = kids9.length === 1 ? (a0 + a1) / 2 : a0 + (a1 - a0) * (i + 0.5) / kids9.length;
@@ -273346,7 +273043,7 @@ function drawLayout(d, out2, size2) {
       text2(out2, `${ch.len ? Math.round(ch.len) + " mm" : "length?"}`, mid2[0], mid2[1] - 1.6, 2.2, "center", "bottom", INK2, true);
       text2(out2, `${ch.wires} wire${ch.wires === 1 ? "" : "s"}${ch.cables.length ? " \xB7 " + ch.cables.join(", ") : ""}`, mid2[0], mid2[1] + 1.6, 1.6, "center", "top", FAINT2);
       node2(ch.to, end);
-      draw4(ch.to, end, a - 0.5, a + 0.5, depth2 + 1);
+      draw3(ch.to, end, a - 0.5, a + 0.5, depth2 + 1);
     });
   };
   const node2 = (id, p) => {
@@ -273364,7 +273061,7 @@ function drawLayout(d, out2, size2) {
     text2(out2, fit2(str4(c.mpn) || `${c.pins} pins`, 16, 1.4), p[0], p[1] + 0.8, 1.4, "center", "top", FAINT2);
   };
   const rootAt = [40, (top2 + bottomY) / 2];
-  draw4(lay.root, rootAt, -0.9, 0.9, 0);
+  draw3(lay.root, rootAt, -0.9, 0.9, 0);
   node2(lay.root, rootAt);
   text2(out2, "Lengths are from connector to connector along the bundle (the longest wire of the branch). Not to scale.", 24, bottomY + 2, 1.6, "left", "top", FAINT2);
   return bottomY + 8;
@@ -281519,12 +281216,12 @@ function writeIpc2581(m, setup, o) {
     };
     for (const z2 of rf.zones) rfZones.push({ name: gen2(`ZONE_${z2.name}`, "ZONE"), stackup: stackupFor(z2.stackup, null), poly: z2.poly, layers: m.copper.filter((l) => z2.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
     for (const t of rf.stiffeners) {
-      const host5 = rf.zones.find((z2) => t.poly.every((p) => inPoly(p, z2.poly)));
-      if (!host5) {
+      const host4 = rf.zones.find((z2) => t.poly.every((p) => inPoly(p, z2.poly)));
+      if (!host4) {
         warnings.push(`${t.name} is not inside a flex region: it is left out of the stackup zones.`);
         continue;
       }
-      rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host5.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host5.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
+      rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host4.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host4.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
     }
   }
   const step = cad.add("Step").a("name", stepName);
@@ -286015,12 +285712,12 @@ function reviewPhysics(doc2, P5, k, settings3, add4) {
       const swCopper = S7.conds.filter((c) => c.net === sw && c.kind !== "zone");
       for (const fbp of reg.pads.filter((p) => /^(V?FB|VSENSE|VOS|ADJ)\d*$/i.test(p.fn) || /(^|[_\-.])V?FB\d*$/i.test(bare2(p.net)))) {
         const segs = tracksOf.get(fbp.net) || [];
-        let close2 = false, over = false;
+        let close = false, over = false;
         for (const t of segs) {
-          if (swCopper.some((c) => [...c.layers].some((l) => t.layers.has(l)) && c.kind !== "pad" && P5.shapeGap(t.shape, c.shape) < LIMITS.quiet)) close2 = true;
+          if (swCopper.some((c) => [...c.layers].some((l) => t.layers.has(l)) && c.kind !== "pad" && P5.shapeGap(t.shape, c.shape) < LIMITS.quiet)) close = true;
           if (hit4(t.bbox, ind.box) && P5.shapeGap(t.shape, rectShape(ind.box)) <= 0) over = true;
         }
-        if (close2) node2.push(`${bare2(fbp.net)}: the feedback track runs within ${LIMITS.quiet} mm of ${bare2(sw)}`);
+        if (close) node2.push(`${bare2(fbp.net)}: the feedback track runs within ${LIMITS.quiet} mm of ${bare2(sw)}`);
         if (over) node2.push(`${bare2(fbp.net)}: the feedback track passes under ${ind.ref}`);
       }
     }
@@ -286113,8 +285810,8 @@ function reviewPhysics(doc2, P5, k, settings3, add4) {
           const touched = (padsOf.get(p.net) || []).filter((q6) => mine.some((t) => P5.shapeGap({ t: "circle", x: q6.x, y: q6.y, r: 0.05 }, t.shape) <= 0.3));
           if (touched.length && touched.every((q6) => /^R\d/i.test(q6.fp.ref))) signalOnly.add(id);
         }
-        const load7 = ts.filter((t) => !(group.has(t) && signalOnly.has(group.get(t))));
-        const w = load7.length ? Math.min(...load7.map(wOf)) : Infinity;
+        const load6 = ts.filter((t) => !(group.has(t) && signalOnly.has(group.get(t))));
+        const w = load6.length ? Math.min(...load6.map(wOf)) : Infinity;
         if (w < LIMITS.powerPath - 1e-6) thin.push(`${bare2(p.net)} at ${f5.ref} ${f5.value}: ${r23(w)} mm`.replace(/\s+:/, ":"));
       }
     }
@@ -291634,7 +291331,7 @@ var Workspace = class {
   }
   /** openEMS through the backend: the command-line engine runs it on this computer (cli.ts). */
   emIO() {
-    const go2 = async (url, method, body) => {
+    const go = async (url, method, body) => {
       const r = await this.backend(url, { method, body: body === void 0 ? void 0 : JSON.stringify(body) });
       let j = null;
       try {
@@ -291645,7 +291342,7 @@ var Workspace = class {
       if (!r.ok) throw new ToolError(j && j.message || `The simulation could not be ${method === "POST" ? "started" : "read"} (${r.status}).`);
       return j;
     };
-    return { post: (u, b) => go2(u, "POST", b), get: (u) => go2(u, "GET"), del: (u) => go2(u, "DELETE"), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+    return { post: (u, b) => go(u, "POST", b), get: (u) => go(u, "GET"), del: (u) => go(u, "DELETE"), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
   }
   /** What the run changed, per document, as change records (squashed: one per item). */
   result() {

@@ -5,8 +5,6 @@
 export interface PresenceState {
   /** ours: the viewer's pinned rulers, [ax, ay, bx, by] in nm (pinned-rulers.ts) */
   rulers?: number[][];
-  /** ours: the open sheet and board tabs (open-tabs.ts), "sheet:<name>" / "board:<name>" */
-  tabs?: string[];
   /** ours: the symbol pins selected on their own (SCH_PIN_T), [symbol id, pin number], for get_selection */
   pins?: string[][];
   cursor?: number[];

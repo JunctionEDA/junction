@@ -21,7 +21,7 @@ const stage = stageRaw as HTMLElement;
 const zoomBy = zoomByRaw as unknown as (factor: number, cx?: number, cy?: number) => void;
 
 /** Stage children that keep their own touch handling (panels, chips, tool strips drawn over the canvas). */
-const OWN_TOUCH = "#cmtPanel, #signinOverlay, #pcbChip, [data-schtools], .kc-open-tabs, input, textarea, select, button, [contenteditable]";
+const OWN_TOUCH = "#cmtPanel, #signinOverlay, #pcbChip, [data-schtools], input, textarea, select, button, [contenteditable]";
 const LONG_PRESS_MS = 500;
 const DBL_TAP_MS = 400, DBL_TAP_PX = 24;
 /** The pointer id the replayed clicks carry (Chrome's mouse pointer id). */

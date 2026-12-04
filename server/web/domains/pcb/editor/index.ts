@@ -226,7 +226,7 @@ stage.addEventListener("dblclick", (ev) => {
 });
 
 // a press held still over overlapping items opens Clarify Selection (m_disambiguateTimer)
-window.addEventListener("pointerdown", (ev) => { if (ev.target instanceof Element && stage.contains(ev.target) && !ev.target.closest("#cmtPanel, .kc-open-tabs")) startLongPress(ev); else cancelLongPress(); }, true);
+window.addEventListener("pointerdown", (ev) => { if (ev.target instanceof Element && stage.contains(ev.target) && !ev.target.closest("#cmtPanel")) startLongPress(ev); else cancelLongPress(); }, true);
 window.addEventListener("pointermove", (ev) => moveLongPress(ev), true);
 window.addEventListener("pointerup", () => cancelLongPress(), true);
 window.addEventListener("pointercancel", () => cancelLongPress(), true);

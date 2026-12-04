@@ -33,7 +33,6 @@ import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/
 import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
 import { wrlOfferApplies } from "./pcbdialogs/migrate-3d-models-logic";
 import { ensurePcbTools, noteBoardOpened, preloadPcbToolsWhenIdle } from "./pcbtools-loader";
-import { noteOpenedDoc, setOpenTabsHost } from "./open-tabs";
 import type { Boot } from "./boot";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
 import type { GridDef } from "../../../shared/units";
@@ -787,6 +786,13 @@ export function setDocNotice(text: string | null) { store.slice("document", { no
  * Where each sheet and board was being looked at when it was left, so that coming back to it (the views of a
  * PCB's tab, a sheet of the hierarchy) shows the same place.  For this page's life; a reload fits the document.
  */
+const stageSize = (): string => stage.clientWidth + "x" + stage.clientHeight;
+/** Back where this document was left (the same thing in the middle of the stage, at the same zoom), or shown whole. */
+function placeView(docId: string): void {
+  const seen = viewMemo.get(docId);
+  if (seen) { E.zoom = seen.zoom; E.panX = seen.panX + (stage.clientWidth - seen.w) / 2; E.panY = seen.panY + (stage.clientHeight - seen.h) / 2; E.viewTouched = true; applyView(); requestRender(); }
+  else fitView();
+}
 const viewMemo = new Map<string, { zoom: number; panX: number; panY: number; w: number; h: number }>();
 
 export function leaveDoc() {
@@ -815,15 +821,30 @@ export function leaveDoc() {
 }
 
 
-/** An open tab's name: a sheet by its Sheetname (the root sheet and a sheet not yet placed by its file), a board by its file. */
-function openTabTitle(doc: DocEntry): string {
-  const stem = doc.path.split("/").pop()!.replace(/\.[^.]+$/, "");
-  return doc.docType === "kicad_sch" ? sheetNames.get(doc.path) || stem : stem;
+/** The text of a sheet or board fetched while the one on screen stays up (openDoc): the switch then happens in one frame. */
+interface Prefetched { docId: string; text: string; seq: number; head: number; late: { changes: WireChange[]; head: number } | null }
+let openGen = 0;
+async function prefetchDoc(doc: DocEntry): Promise<Prefetched | null> {
+  if (privateText(doc) !== null) return null;
+  const tools = doc.docType === "kicad_sch" ? null : ensurePcbTools().catch((e) => { console.warn(e); });
+  try {
+    const r = await fetch(`/api/docs/${doc.docId}/content?v=${Date.now()}`);
+    if (!r.ok) return null;
+    const got = { text: await r.text(), seq: Number(r.headers.get("x-snapshot-seq")) || 0, head: Number(r.headers.get("x-head-seq")) || 0 };
+    const late = got.head > got.seq ? await editsSince(doc.docId, got.seq) : null;
+    if (tools) await tools;
+    return { docId: doc.docId, ...got, late };
+  } catch (e) { console.warn(e); return null; }
 }
-setOpenTabsHost({ docs: () => (state.docs || []) as DocEntry[], current: () => state.docId || null, open: (d) => { void openDoc(d as DocEntry); }, projectId: () => (state.project ? state.project.projectId : null) });
 
 export async function openDoc(doc: DocEntry) {
   const probe = probeForSwitch(doc.docType);
+  const gen = ++openGen;
+  // Switching between the schematic and the board: the page on screen stays until the next one is fetched (and
+  // the board tools loaded), then the chrome, the panes and the new picture change together, already at the view
+  // it was left at (or fitted), instead of an empty canvas, a half-built toolbar and a picture that jumps.
+  const pre = state.docId && E.kdoc && !isHostedDoc(doc) && doc.docId !== state.docId ? await prefetchDoc(doc) : null;
+  if (gen !== openGen) return;   // another document was asked for meanwhile
   leaveDoc();
   // A part studio, an assembly: the domain's own editor draws it in the "cad" view (dochost.ts).  The tabs, the
   // menu bar and the status bar stay; nothing of the schematic or board editor runs meanwhile.
@@ -850,7 +871,6 @@ export async function openDoc(doc: DocEntry) {
   // SCH_NAVIGATE_TOOL::pushToHistory: the forward entries go, a sheet already on top is not pushed again; only sheets are history
   if (!docNav.lock && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
   setupEditorChrome(); publishDocs();
-  noteOpenedDoc(doc, openTabTitle(doc));   // ours: the open sheet and board tabs over the canvas (open-tabs.ts)
   // the address names the document whenever the project has more than one thing to open
   const several = state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir) || (shellOn() && allDocs().some((d) => isHostedDoc(d)));
   const url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
@@ -867,6 +887,10 @@ export async function openDoc(doc: DocEntry) {
   // The document itself, drawn here and kept current by the op stream; the
   // desktop-pushed render is only a fallback when the file can't be read.
   let ok = false;
+  // the chrome (React, in the ui bundle) commits this editor's panes and toolbars in a microtask: let it, so the
+  // view placed below fits the stage those leave and the first frame is already the final one
+  await Promise.resolve();
+  if (state.docId !== docId) return;
   // a board or a footprint is drawn and edited by the board tools, which the page no longer runs up front
   const tools = isSch() ? null : ensurePcbTools().catch((e) => { console.warn(e); });
   if (tools && doc.docType === "kicad_pcb") noteBoardOpened(doc.docId, firstDoc(state.docs!, state.project!.docs, null) === doc ? state.project!.projectId : null);
@@ -876,8 +900,8 @@ export async function openDoc(doc: DocEntry) {
     if (own !== null) ok = setDocFromText(own);
     else {
       // the document the page asked for as it arrived (boot.ts), when it is this one; otherwise ask now
-      const early = takeBoot("content", state.project!.projectId);
-      const had = early ? await early : null;
+      const early = pre ? null : takeBoot("content", state.project!.projectId);
+      const had = pre || (early ? await early : null);
       if (tools) await tools;
       if (state.docId !== docId) return;
       let got: { text: string; seq: number; head: number } | null = had && had.docId === docId ? had : null;
@@ -889,11 +913,12 @@ export async function openDoc(doc: DocEntry) {
         // The text is the last stored snapshot, and only a desktop editor stores one: a project edited in the
         // browser or by a script has all of that as edits on top.  They are fetched with the text and applied
         // before the first picture, or the sheet would open as it once was (blank, for a project built here).
-        const late = got.head > got.seq ? await editsSince(docId, got.seq) : null;
+        const late = pre && got === pre ? pre.late : got.head > got.seq ? await editsSince(docId, got.seq) : null;
         if (tools) await tools;
         if (state.docId !== docId) return;
         performance.mark("kc:doc-text");
         ok = setDocFromText(got.text, late ? late.changes : null);
+        if (ok) placeView(docId);   // before the first frame of the new document is painted
         if (ok) { E.loadedText = got.text; E.loadedOpN = E.opN; E.loadedSeq = late ? late.head : got.seq; }
         if (ok && doc.docType === "footprint") onFootprintOpened(got.seq);
         // OpenProjectFiles' 3D model migration notice: offered on the info bar, nothing rewritten unasked
@@ -927,14 +952,13 @@ export async function openDoc(doc: DocEntry) {
   // back where this document was left (the same thing in the middle of the stage, at the same zoom, whatever
   // the panes around it have done to its size since); a document not seen before is shown whole
   // (with the project shell, which comes with Mechanical CAD; without it every document opens fitted, as it always did)
-  const seen = ok && shellOn() ? viewMemo.get(docId) : undefined;
+  // (each document keeps its own view, as KiCad's schematic and board windows each keep theirs)
+  const placedAt = ok ? stageSize() : "";
   setTimeout(() => {   // not rAF: a background tab would defer it indefinitely
     if (state.docId !== docId) return;
-    if (seen) { E.zoom = seen.zoom; E.panX = seen.panX + (stage.clientWidth - seen.w) / 2; E.panY = seen.panY + (stage.clientHeight - seen.h) / 2; E.viewTouched = true; applyView(); requestRender(); }
-    else fitView();
+    if (!ok || stageSize() !== placedAt) placeView(docId);   // the panes settled to another size after the first frame
     if (ok && probe) receiveProbe(probe);
   }, 0);
-  if (state.docId === docId) noteOpenedDoc(doc, openTabTitle(doc));   // the sheet's name, learned from its parent by now
   if (isFpPrivate()) setConn("", "private copy of a board footprint");   // nothing goes over the socket until Save
   else if (isFpReadOnlyLib()) setConn("", "read-only library footprint");   // a global library's footprint: Save As makes a project copy
   else if (E.canJoin) connect().catch(() => setConn("err", "connection failed"));
