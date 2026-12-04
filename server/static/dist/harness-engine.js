@@ -187442,7 +187442,7 @@ var init_chooser = __esm({
 .klib-row.derived .klib-item { font-style: italic; }
 .klib-row.note .klib-item { color: var(--ink-2); font-style: italic; font-weight: 400; }
 .klib-row.sel.note .klib-item { color: var(--on-accent); }
-.klib-origin { display: inline-block; box-sizing: border-box; width: 52px; overflow: hidden; text-overflow: clip; height: 15px; line-height: 13px; margin: 0 6px 0 0; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; font-weight: 600; font-style: normal; text-align: center; vertical-align: 1px; color: var(--ink-2); }
+.klib-origin { display: inline-block; box-sizing: border-box; width: 52px; overflow: hidden; text-overflow: clip; height: 15px; line-height: 13px; margin: ${(ROW_H2 - 15) / 2}px 6px 0 0; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; font-weight: 600; font-style: normal; text-align: center; vertical-align: top; color: var(--ink-2); }
 .klib-origin.vendor { background: var(--klib-origin); border-color: var(--klib-origin); color: #fff; }
 .klib-row.sel .klib-origin { border-color: color-mix(in srgb, var(--on-accent) 60%, transparent); color: var(--on-accent); }
 .klib-row.sel .klib-origin.vendor { color: #fff; box-shadow: 0 0 0 1px var(--on-accent); }

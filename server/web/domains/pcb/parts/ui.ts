@@ -56,7 +56,7 @@ const CSS = `
 .kp-list{flex:1;min-height:0;overflow:auto}
 .kp-table{width:100%;border-collapse:collapse;font-size:12px}
 .kp-table th{position:sticky;top:0;background:var(--bench);text-align:left;font-weight:500;color:var(--ink-2);padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
-.kp-table td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.kp-table td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 .kp-table tr.kp-row{cursor:pointer}
 .kp-table tr.kp-row:hover td{background:var(--sel-soft)}
 .kp-table tr.kp-row.on td{background:var(--sel)}
@@ -65,7 +65,7 @@ const CSS = `
 .kp-mono{font-family:var(--mono,ui-monospace,monospace)}
 .kp-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kp-desc{color:var(--ink-2);max-width:340px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.kp-badge{display:inline-block;border-radius:var(--r-1);padding:0 5px;font-size:11px;line-height:17px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.kp-badge{display:inline-block;vertical-align:middle;border-radius:var(--r-1);padding:0 5px;font-size:11px;line-height:15px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
 .kp-badge.lcsc,.kp-badge.mouser,.kp-badge.farnell{border-color:var(--blue);color:var(--blue)}.kp-badge.digikey{border-color:var(--copper);color:var(--copper)}
 .kp-badge.basic{border-color:var(--wire);color:var(--wire)}.kp-badge.preferred{border-color:var(--teal);color:var(--teal)}
 .kp-badge.warn{border-color:var(--warn);color:var(--warn)}
