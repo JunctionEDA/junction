@@ -138,6 +138,9 @@ protected:
     void onVendorTimer( wxTimerEvent& aEvent );
     void setVendorGroup( const wxString& aDesc );
     void showVendorResults( const nlohmann::json& aAnswer );
+    /// The pane under the tree that describes the selected item, whichever window owns it.
+    HTML_WINDOW* detailsCtrl() const;
+
     void selectVendorRow( int aRow );
     void vendorChosen();
     void showVendorPart( const nlohmann::json& aPart );

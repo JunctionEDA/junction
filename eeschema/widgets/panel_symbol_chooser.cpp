@@ -1075,6 +1075,16 @@ void PANEL_SYMBOL_CHOOSER::clearVendorSelection()
 }
 
 
+HTML_WINDOW* PANEL_SYMBOL_CHOOSER::detailsCtrl() const
+{
+    // With the footprint preview shown the tree keeps the details pane itself (m_details is null)
+    if( m_details )
+        return m_details;
+
+    return m_tree ? m_tree->GetDetailsCtrl() : nullptr;
+}
+
+
 void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
 {
     std::string key = vendorKey( aRow );
@@ -1105,14 +1115,14 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
     const nlohmann::json& hit = m_vendorResults[aRow];
 
     // What the search already knows, until the drawings arrive
-    if( m_details )
+    if( HTML_WINDOW* details = detailsCtrl() )
     {
         wxString html;
         html << wxS( "<b>" ) << EscapeHTML( SCH_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" );
         html << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "mpn" ) ) << wxS( " &nbsp; " ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "manufacturer" ) )
              << wxS( "<br>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br><br><i>" )
              << _( "Fetching the part's drawings..." ) << wxS( "</i>" );
-        m_details->SetPage( html );
+        details->SetPage( html );
     }
 
     updateBodyStyleChoice( nullptr );
@@ -1230,7 +1240,9 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
         m_fp_sel_ctrl->Disable();
     }
 
-    if( m_details && m_vendorRow >= 0 )
+    HTML_WINDOW* details = detailsCtrl();
+
+    if( details && m_vendorRow >= 0 )
     {
         const nlohmann::json& hit = m_vendorResults[m_vendorRow];
 
@@ -1265,7 +1277,7 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
                                       EscapeHTML( m_vendorPreview->GetLibId().Format().wx_str() ) );
         }
 
-        m_details->SetPage( html );
+        details->SetPage( html );
     }
 }
 

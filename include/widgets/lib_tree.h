@@ -162,6 +162,12 @@ public:
 
     wxWindow* GetFocusTarget();
 
+    /**
+     * The pane that describes the selected item: the one the caller handed in, or the tree's own
+     * (nullptr without the DETAILS flag).
+     */
+    HTML_WINDOW* GetDetailsCtrl() const { return m_details_ctrl; }
+
     wxSizer* GetFiltersSizer() { return m_filtersSizer; }
 
     /**
