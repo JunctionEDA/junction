@@ -254,6 +254,7 @@ static wxString stackText( int aSkip )
 #ifdef _WIN32
     void*  frames[64];
     USHORT n = RtlCaptureStackBackTrace( aSkip, 64, frames, nullptr );
+    std::vector<HMODULE> modules;
 
     for( USHORT i = 0; i < n; i++ )
     {
@@ -268,6 +269,25 @@ static wxString stackText( int aSkip )
 
         out << wxString::Format( wxS( "%2d %s +0x%llx\n" ), (int) i, wxFileName( name ).GetFullName(),
                                  (unsigned long long) ( (char*) frames[i] - (char*) mod ) );
+
+        if( mod && std::find( modules.begin(), modules.end(), mod ) == modules.end() )
+            modules.push_back( mod );
+    }
+
+    // The link stamp and size of each module tell which build the offsets belong to: a
+    // report's version alone does not (test builds, self-built copies share it).
+    out << wxS( "--- modules\n" );
+
+    for( HMODULE mod : modules )
+    {
+        wchar_t name[MAX_PATH] = L"?";
+        GetModuleFileNameW( mod, name, MAX_PATH );
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>( mod );
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>( reinterpret_cast<const char*>( mod )
+                                                                    + dos->e_lfanew );
+        out << wxString::Format( wxS( "%s stamp 0x%08lx size 0x%lx\n" ), wxFileName( name ).GetFullName(),
+                                 (unsigned long) nt->FileHeader.TimeDateStamp,
+                                 (unsigned long) nt->OptionalHeader.SizeOfImage );
     }
 #else
     void* frames[64];

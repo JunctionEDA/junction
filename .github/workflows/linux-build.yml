@@ -84,7 +84,28 @@ jobs:
           # libraries and data are found beside this script, not under /usr.
           here=$(dirname "$(readlink -f "$0")")
           root=$(dirname "$here")
-          export LD_LIBRARY_PATH="$root/lib/kicad-collab:$root/lib/x86_64-linux-gnu:$root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          libpath="$root/lib/kicad-collab:$root/lib/x86_64-linux-gnu:$root/lib"
+          # Libraries this system lacks (newer distributions ship other versions) come
+          # from the bundled fallback copies.  Only missing sonames are linked in, so
+          # the system's own copies still win: mixing two versions of one library
+          # (OpenCASCADE 7.6 and 7.9) aborts while loading.
+          fallback="$root/lib/junction-fallback"
+          if [ -d "$fallback" ]; then
+            ldcache=$( (ldconfig -p || /sbin/ldconfig -p || /usr/sbin/ldconfig -p) 2>/dev/null || true)
+            key=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
+            links="${XDG_CACHE_HOME:-$HOME/.cache}/junction/fallback-libs/$key"
+            if [ -n "$ldcache" ] && rm -rf "$links" 2>/dev/null && mkdir -p "$links" 2>/dev/null; then
+              tab=$(printf '\t')
+              for lib in "$fallback"/*; do
+                name=${lib##*/}
+                case "$ldcache" in *"$tab$name "*) ;; *) ln -s "$lib" "$links/$name" ;; esac
+              done
+              libpath="$libpath:$links"
+            else
+              libpath="$libpath:$fallback"
+            fi
+          fi
+          export LD_LIBRARY_PATH="$libpath${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export KICAD_STOCK_DATA_HOME="${KICAD_STOCK_DATA_HOME:-$root/share/kicad}"
           tool=Junction
           case "$1" in
@@ -119,6 +140,7 @@ jobs:
           done < libs.txt | cut -d: -f1 | sort -u > pkgroot/usr/share/junction/ubuntu-packages.txt
           echo "Runtime packages:"; cat pkgroot/usr/share/junction/ubuntu-packages.txt
           if xargs -a elfs.txt ldd 2>/dev/null | grep "not found"; then echo "unresolved libraries"; exit 1; fi
+          sh packaging/linux/bundle-fallback-libs.sh pkgroot libs.txt
           tar -C pkgroot -czf Junction-$VERSION-linux-x64.tar.gz usr
           ls -la Junction-$VERSION-linux-x64.tar.gz
 

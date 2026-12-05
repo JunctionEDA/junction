@@ -2620,6 +2620,20 @@ int SCH_EDITOR_CONTROL::Paste( const TOOL_EVENT& aEvent )
                 }
             }
 
+            // A symbol still in the schematic (copied, not cut) keeps its KIID otherwise when its
+            // references are unannotated or come from another project: two items with one
+            // identity break connectivity, so always renew the KIIDs that are already in use.
+            if( !needsNewKiid && itemMap.contains( item->m_Uuid ) )
+                needsNewKiid = true;
+
+            for( const std::unique_ptr<SCH_PIN>& pin : symbol->GetRawPins() )
+            {
+                if( needsNewKiid )
+                    break;
+
+                needsNewKiid = itemMap.contains( pin->m_Uuid );
+            }
+
             if( needsNewKiid )
             {
                 // Assign a new KIID
