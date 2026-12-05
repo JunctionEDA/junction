@@ -376,7 +376,8 @@ class PartsDialog {
   private async search() {
     const q = this.q.trim();
     if (q.length < 2) { this.searchErrors = [{ vendor: "", message: "Type at least two characters to search." }]; this.results = null; this.render(); return; }
-    const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.render();
+    // the results of the old text go at once: they no longer match what was asked
+    const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.results = []; this.render();
     try {
       const r = await api.search(q, this.vendor, { drawn: true }); if (seq !== this.searchSeq) return;
       this.results = r.results; this.searchErrors = r.errors.filter((e) => e.code !== "vendor_not_configured" || this.vendor !== "all");

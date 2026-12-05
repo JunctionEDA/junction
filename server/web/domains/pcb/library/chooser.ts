@@ -452,7 +452,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         // showResults: the best item (score above 1; exact over score, the first of equals in display order)
         for (const x of items) if (x.score > 1 && (!best || (x.exact && !best.exact) || (x.exact === best.exact && x.score > best.score))) best = { key: itemKey(g, x.it), score: x.score, exact: x.exact };
         if (!open) continue;
-        // a vendor search keeps its "Searching…" row above the previous results until the new ones arrive
+        // a vendor search keeps its "Searching…" row above the results that have come in so far
         if (g.loading && (!items.length || g.type === "source")) out.push({ key: g.key + "/@loading", depth: 1, group: g, label: g.type === "source" ? `Searching ${g.label.replace(/\s*\(.*$/, "")}…` : "Loading…", description: g.type === "source" && query ? `for "${query}"` : "", expandable: false, expanded: false });
         if (g.error) out.push({ key: g.key + "/@error", depth: 1, group: g, label: g.error, description: "", expandable: false, expanded: false });
         for (const { it } of items) {
@@ -883,9 +883,12 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       for (const g of sourceGroups.values()) {
         if (!g.src || !groups.includes(g)) continue;
         const src = g.src; g.loading = true; g.error = "";
-        Promise.resolve().then(() => src.search(query, kind)).then((list) => {
+        const toItems = (list: unknown): LibItem[] => (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined }));
+        // a source may hand over its results as they come in (each vendor as it answers)
+        const partial = (list: unknown) => { if (closed || token !== sourceToken) return; g.items = toItems(list); queueRefresh(); };
+        Promise.resolve().then(() => src.search(query, kind, partial)).then((list) => {
           if (closed || token !== sourceToken) return;
-          g.items = (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined }));
+          g.items = toItems(list);
           g.loading = false; queueRefresh();
         }, (e: Error) => { if (closed || token !== sourceToken) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
       }
@@ -988,8 +991,9 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         else if (query) { const open = rows.filter((r) => r.depth === 0 && r.expanded).map((r) => r.key); for (const k of Array.from(expanded)) if (k.startsWith("-")) expanded.delete(k); for (const k of open) expanded.add(k); }
         query = next;
         tree.scrollTop = 0; refresh(true);
-        // show the vendor search as busy from the first keystroke, not only once the debounce fires
-        if (query) for (const g of sourceGroups.values()) if (g.src && groups.includes(g)) { g.loading = true; g.error = ""; }
+        // show the vendor search as busy from the first keystroke, not only once the debounce fires; the
+        // results of the old text go at once (they no longer match what was typed)
+        for (const g of sourceGroups.values()) if (g.src && groups.includes(g)) { g.items = []; g.error = ""; if (query) g.loading = true; }
         window.clearTimeout(sourceTimer); sourceTimer = window.setTimeout(searchSources, 250);
         if (query) queueRefresh();
       };

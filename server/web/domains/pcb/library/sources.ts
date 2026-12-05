@@ -55,7 +55,8 @@ export interface LibrarySource {
   id: string;
   label: string;
   kinds: LibKind[];
-  search(query: string, kind: LibKind): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>>;
+  /** `partial`, when given, may be called with the results so far while the search goes on. */
+  search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>) => void): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>>;
   fetch(item: { id: string; name: string; description?: string; keywords?: string; library?: string }, kind: LibKind): Promise<FetchedItem>;
 }
 

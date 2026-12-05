@@ -109,6 +109,21 @@ const server = http.createServer(async (req, res) => {
     const f = `easyeda_${m[1]}.json`;
     return files.includes(f) ? send(res, 200, read(f)) : send(res, 200, { success: false, code: 404, result: [] });
   }
+  // ---- EasyEDA: its library search (the LCSC parts it has drawings for, without the drawings)
+  if (p === '/api/components/search') {
+    hit('easyeda_search');
+    if (down.easyeda) return send(res, 503, 'upstream down', 'text/plain');
+    if (down.easyeda403) return send(res, 403, '<html><body>Request blocked.</body></html>', 'text/html');
+    const wd = String(new URLSearchParams(text).get('wd') || '').toLowerCase();
+    const words = wd.split(/\s+/).filter(Boolean);
+    const lcsc = [];
+    for (const f of files.filter((f) => f.startsWith('easyeda_C'))) {
+      const id = f.slice(8, -5); const r = json(f).result || {}; const c = (r.dataStr && r.dataStr.head && r.dataStr.head.c_para) || {}; const j = jlc.get(id) || {};
+      const hay = `${id} ${r.title || ''} ${c.name || ''} ${c['Manufacturer Part'] || ''} ${j.componentModelEn || ''} ${j.describe || ''}`.toLowerCase();
+      if (words.length && words.every((w) => hay.includes(w))) lcsc.push({ uuid: r.uuid, title: r.title, lcsc: { number: id }, dataStr: { head: { c_para: c } } });
+    }
+    return send(res, 200, { success: true, code: 0, result: { lists: { lcsc, easyeda: [], user: [], mine: [] } } });
+  }
   // ---- EasyEDA: a STEP model
   m = /^\/qAxj6KHrDKw4blvCG8QJPs7Y\/([0-9a-f]+)$/.exec(p);
   if (m) {

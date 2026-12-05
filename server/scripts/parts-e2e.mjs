@@ -6,7 +6,7 @@
 //   V=http://127.0.0.1:8097
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55432/collabtest JWT_SECRET=testsecret \
 //   PUBLIC_URL=http://127.0.0.1:8099 PORT=8099 KC_DEV_LOGIN=1 \
-//   EASYEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V \
+//   EASYEDA_BUDGET=100000 EASYEDA_PAUSE_SECS=1 EASYEDA_API_URL=$V LCEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V \
 //     cargo run --manifest-path server/Cargo.toml
 //
 //   cd server/scripts && npm install && \
@@ -155,7 +155,10 @@ let stm;
   const drawnOnly = await call(alice, 'GET', '/api/parts/search?q=C2913192&drawn=1');
   eq('… and the choosers list nothing, saying one was left out', [drawnOnly.j.results.length, drawnOnly.j.hidden], [0, 1]);
   const all = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3');
+  const hitsBefore = await ctl('hits');
   const listed = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3&drawn=1');
+  const hitsAfter = await ctl('hits');
+  eq('one EasyEDA library search answers for every LCSC hit, with no request per part', [(hitsAfter.easyeda_search || 0) - (hitsBefore.easyeda_search || 0), (hitsAfter.easyeda || 0) - (hitsBefore.easyeda || 0)], [1, 0]);
   check('a keyword search lists it', all.j.results.some((r) => r.vendor_id === 'C2913192'));
   check('… the choosers\' search does not, and keeps the parts with drawings', !listed.j.results.some((r) => r.vendor_id === 'C2913192') && listed.j.results.length > 0 && listed.j.hidden >= 1, JSON.stringify(listed.j.results.map((r) => r.vendor_id)));
   const opened = await Promise.all(listed.j.results.map((r) => part(alice, r.vendor, r.vendor_id)));
@@ -168,8 +171,9 @@ let stm;
   await ctl('down', { easyeda403: true });
   const refused = await part(alice, 'lcsc', 'C393540');
   eq('a refusal from EasyEDA is an outage, not a missing part', [refused.status, refused.j.error], [502, 'vendor_unreachable']);
-  check('… and says so', /refusing/i.test(refused.j.message || ''), refused.j.message);
+  check('… and says so', /limiting|refusing/i.test(refused.j.message || ''), refused.j.message);
   await ctl('reset');
+  await new Promise((r) => setTimeout(r, 2500)); // the hosts' pause (EASYEDA_PAUSE_SECS=1, doubled) runs out
 }
 
 // ---------------------------------------------------------------- vendor outage: the cache keeps the part

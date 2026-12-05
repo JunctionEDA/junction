@@ -401,24 +401,38 @@ async fn mark_undrawn(state: &AppState, vendor: &str, id: &str) {
 
 /// Whether a search hit comes with a symbol and a footprint, as the chooser would show them:
 /// `Some(false)` only when that is known, `None` when it could not be found out just now.
-async fn has_drawings(state: &AppState, keys: &Keys, hit: &PartInfo) -> Option<bool> {
+/// `listed`: the LCSC parts EasyEDA's library search lists for the same text (None when it
+/// could not be asked), which answers for most LCSC hits without a request of their own.
+async fn has_drawings(state: &AppState, keys: &Keys, hit: &PartInfo, listed: Option<&std::collections::HashSet<String>>) -> Option<bool> {
     let mut have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
-    if hit.vendor == "lcsc" && !have.as_ref().is_some_and(|r| r.cad_raw.is_some() || fresh(r.cad_checked_at, UNDRAWN_RECHECK_HOURS)) {
-        if !easyeda_probe_allowed() {
+    if hit.vendor == "lcsc" {
+        if have.as_ref().is_some_and(|r| r.cad_raw.is_some()) || listed.is_some_and(|l| l.contains(&hit.vendor_id)) {
+            return Some(true);
+        }
+        // EasyEDA's list stops after a few dozen parts: past that, ask about this one (within
+        // the background budget; when EasyEDA cannot be asked now, nothing is known)
+        if listed.is_some_and(|l| l.len() >= vendors::EASYEDA_LIST_CAP) && !have.as_ref().is_some_and(|r| fresh(r.cad_checked_at, UNDRAWN_RECHECK_HOURS)) {
+            match vendors::BACKGROUND_CHECK.scope(true, vendors::easyeda_component(&hit.vendor_id)).await {
+                Ok(raw) => {
+                    store_part(state, hit, Some(&raw)).await.ok()?;
+                    return Some(true);
+                }
+                Err(e) if e.kind == ErrKind::NotFound => {
+                    store_part(state, hit, None).await.ok()?;
+                    mark_undrawn(state, "lcsc", &hit.vendor_id).await;
+                    have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
+                }
+                Err(_) => return None,
+            }
+        }
+        // Not in EasyEDA's library: KiCad's own footprint by package may still do (below).
+        // Without EasyEDA's list nothing is known yet.
+        if listed.is_none() && !have.as_ref().is_some_and(|r| fresh(r.cad_checked_at, UNDRAWN_RECHECK_HOURS)) {
             return None;
         }
-        match vendors::easyeda_component(&hit.vendor_id).await {
-            Ok(raw) => store_part(state, hit, Some(&raw)).await.ok()?,
-            Err(e) if e.kind == ErrKind::NotFound => {
-                store_part(state, hit, None).await.ok()?;
-                mark_undrawn(state, "lcsc", &hit.vendor_id).await;
-            }
-            Err(_) => return None,
-        }
-        have = load_part(state, &hit.vendor, &hit.vendor_id).await.ok()?;
     }
-    // A Mouser/DigiKey/Farnell hit not seen before is kept on what the search says about it, as
-    // never fetched (so opening it asks the vendor), so its LCSC twin is looked up only once.
+    // A hit not seen before is kept on what the search says about it, as never fetched (so
+    // opening it asks the vendor), so an LCSC twin is looked up only once.
     if have.is_none() {
         sqlx::query("INSERT INTO parts (vendor, vendor_id, mpn, manufacturer, info, info_fetched_at) VALUES ($1, $2, $3, $4, $5, NULL) ON CONFLICT (vendor, vendor_id) DO NOTHING")
             .bind(&hit.vendor)
@@ -433,33 +447,20 @@ async fn has_drawings(state: &AppState, keys: &Keys, hit: &PartInfo) -> Option<b
     }
     let row = have?;
     let info = info_of(&row);
-    let src = cad_source(state, keys, &row, &info).await.ok()?;
+    // An LCSC hit EasyEDA does not list has no drawings of its own: no request for them
+    let src = if row.vendor == "lcsc" {
+        None
+    } else {
+        // A Mouser/DigiKey/Farnell part's LCSC twin, asked of EasyEDA within the background budget
+        vendors::BACKGROUND_CHECK.scope(true, cad_source(state, keys, &row, &info)).await.ok()?
+    };
     let view = part_view(state, keys, &row, src.as_ref(), DEFAULT_LIB, None).await;
     let cad = &view["cad"];
     Some(!cad["symbol"].is_null() && !cad["footprint"].is_null())
 }
 
-/// EasyEDA turns a caller away for a while after a burst of requests, so the searches' checks
-/// share a budget; a part not checked for want of it is listed, and checked by a later search.
-fn easyeda_probe_allowed() -> bool {
-    const PER_MINUTE: u32 = 40;
-    static BUDGET: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
-    let mut g = BUDGET.lock().unwrap_or_else(|e| e.into_inner());
-    let now = std::time::Instant::now();
-    let (start, used) = g.get_or_insert((now, 0));
-    if now.duration_since(*start) >= std::time::Duration::from_secs(60) {
-        *start = now;
-        *used = 0;
-    }
-    if *used >= PER_MINUTE {
-        return false;
-    }
-    *used += 1;
-    true
-}
-
-async fn drawn_within(state: &AppState, keys: &Keys, hit: PartInfo) -> Option<bool> {
-    tokio::time::timeout(std::time::Duration::from_secs(15), has_drawings(state, keys, &hit)).await.ok().flatten()
+async fn drawn_within(state: &AppState, keys: &Keys, hit: PartInfo, listed: Option<std::collections::HashSet<String>>) -> Option<bool> {
+    tokio::time::timeout(std::time::Duration::from_secs(15), has_drawings(state, keys, &hit, listed.as_ref())).await.ok().flatten()
 }
 
 /// The cached part, fetched or refreshed as needed.  The bool says the copy is
@@ -743,7 +744,9 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
     if drawn && !results.is_empty() {
         use futures_util::StreamExt;
         let (state_ref, keys_ref) = (&state, &keys);
-        let verdicts: Vec<Option<bool>> = futures_util::stream::iter(results.clone().into_iter().map(|r| drawn_within(state_ref, keys_ref, r)))
+        // One request to EasyEDA's library search answers for the LCSC hits
+        let listed = if results.iter().any(|r| r.vendor == "lcsc") { vendors::easyeda_drawn(&text).await.ok() } else { None };
+        let verdicts: Vec<Option<bool>> = futures_util::stream::iter(results.clone().into_iter().map(|r| drawn_within(state_ref, keys_ref, r, listed.clone())))
         .buffered(6)
         .collect()
         .await;
