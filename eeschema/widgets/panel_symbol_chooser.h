@@ -136,8 +136,8 @@ protected:
     void buildVendorSection();
     void onSearchText( wxCommandEvent& aEvent );
     void onVendorTimer( wxTimerEvent& aEvent );
-    void setVendorGroup( const wxString& aDesc );
-    void showVendorResults( const nlohmann::json& aAnswer );
+    void setVendorGroup( const wxString& aDesc, bool aSearching = false );
+    void showVendorResults( const nlohmann::json& aAnswer, bool aDone = true );
     /// The pane under the tree that describes the selected item, whichever window owns it.
     HTML_WINDOW* detailsCtrl() const;
 
@@ -238,6 +238,8 @@ protected:
     std::shared_ptr<std::atomic<bool>> m_vendorAlive;
     unsigned                  m_vendorGeneration = 0;
     wxString                  m_vendorQuery;          ///< what the list shows results for
+    wxString                  m_vendorTypedQuery;     ///< the search text last seen by onSearchText
+    wxString                  m_vendorSearchingFor;   ///< the text being searched for, while busy
     wxString                  m_vendorNickname;       ///< the project's vendor library
     nlohmann::json            m_vendorResults;        ///< the search answer's "results"
     std::map<std::string, nlohmann::json> m_vendorParts; ///< fetched parts, by vendor:id

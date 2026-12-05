@@ -116,7 +116,8 @@ KICOMMON_API std::optional<std::string> DownloadPartModel( const wxString& aServ
 /// (LCSC, Mouser, DigiKey) matching the words or part number.  Short timeout: someone is typing.
 KICOMMON_API std::optional<nlohmann::json> SearchParts( const wxString& aServerUrl, const wxString& aToken,
                                                         const wxString& aQuery, int aLimit = 25,
-                                                        ERROR_INFO* aError = nullptr );
+                                                        ERROR_INFO* aError = nullptr,
+                                                        const wxString& aVendor = wxS( "all" ) );
 
 /// GET /api/parts/part?vendor=&id=&lib= -> one vendor part with its KiCad drawings: { ..., value, fields,
 /// cad: { lib, reference, symbol: { name, lib_id, sexpr }, footprint: { name, fpid, sexpr } } }, the symbol

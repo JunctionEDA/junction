@@ -205,10 +205,18 @@ public:
      * regenerates the tree (LIB_TREE::Regenerate) to score, sort and show the new items.
      *
      * @param aOrigins the tag of each item (see LIB_TREE_NODE::m_Origin), parallel to aItems.
+     * @param aBusy the source is still searching: the group shows a turning spinner (an item
+     *              tagged BusyRowOrigin() shows one too, in its tag's place).
      */
     void SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup, const wxString& aDesc,
                               const std::vector<LIB_TREE_ITEM*>& aItems,
-                              const std::vector<wxString>& aOrigins );
+                              const std::vector<wxString>& aOrigins, bool aBusy = false );
+
+    /// The m_Origin of a source group that is still searching
+    static wxString BusyGroupOrigin() { return wxS( "~busy" ); }
+
+    /// The m_Origin of a source group's "Searching..." row
+    static wxString BusyRowOrigin() { return wxS( "~busy-row" ); }
 
     /// The nickname prefix of a source group item's LIB_ID
     static wxString SourceLibPrefix() { return wxS( "~source/" ); }
@@ -494,6 +502,9 @@ protected:
     std::map<wxString, int>      m_colWidths;
     std::vector<wxString>        m_shownColumns;   // Stored in display order
     wxDataViewCtrl*              m_widget;
+
+    class BUSY_TIMER;
+    std::unique_ptr<BUSY_TIMER>  m_busyTimer;
     std::function<void()>        m_lazyLoadHandler;
     std::map<wxString, int>      m_redrawNudge;
 

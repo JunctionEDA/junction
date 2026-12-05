@@ -18,6 +18,7 @@
  */
 
 #include <collab/collab_vendor_parts.h>
+#include <collab/collab_rest.h>
 
 #include <eda_pattern_match.h>
 #include <lib_tree_model_adapter.h>
@@ -28,7 +29,9 @@
 #include <settings/common_settings.h>
 
 #include <wx/ffile.h>
+#include <wx/app.h>
 #include <wx/intl.h>
+#include <thread>
 
 
 namespace
@@ -290,12 +293,27 @@ int COLLAB_VENDOR_PARTS::TREE_ROWS::RowOf( const LIB_ID& aLibId ) const
 
 
 void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const wxString& aQuery,
-                                         TREE_ROWS& aOut )
+                                         TREE_ROWS& aOut, bool aSearching )
 {
     aOut.items.clear();
     aOut.rows.clear();
     aOut.origins.clear();
     aOut.rowOf.clear();
+
+    // The web chooser's "Searching Vendors..." row, above the parts that have come in so far.
+    // Its search term is the search text itself, so the tree's filter keeps it; it names no part
+    // (RowOf gives -1).
+    if( aSearching && !aQuery.IsEmpty() )
+    {
+        std::vector<SEARCH_TERM> terms;
+        terms.emplace_back( aQuery, 8 );
+
+        aOut.items.push_back( std::make_unique<VENDOR_TREE_ITEM>(
+                LIB_TREE_MODEL_ADAPTER::SourceLibPrefix() + wxS( "~searching" ), _( "Searching Vendors..." ),
+                wxString::Format( _( "for \"%s\"" ), aQuery ), std::move( terms ) ) );
+        aOut.rows.push_back( aOut.items.back().get() );
+        aOut.origins.push_back( LIB_TREE_MODEL_ADAPTER::BusyRowOrigin() );
+    }
 
     if( !aResults.is_array() )
         return;
@@ -350,6 +368,91 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
         aOut.items.push_back( std::make_unique<VENDOR_TREE_ITEM>( nickname, name, desc, std::move( terms ) ) );
         aOut.rows.push_back( aOut.items.back().get() );
         aOut.origins.push_back( vendor.Lower() );
+    }
+}
+
+
+void COLLAB_VENDOR_PARTS::SearchAllVendors( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
+                                            std::function<void( const nlohmann::json&, bool )> aUpdate )
+{
+    wxString trimmed = aQuery;
+    trimmed.Trim().Trim( false );
+
+    // An LCSC number names one LCSC part: the others' keyword search would only find noise
+    bool lcscNumber = trimmed.length() >= 2 && ( trimmed[0] == 'C' || trimmed[0] == 'c' )
+                      && trimmed.Mid( 1 ).IsNumber();
+
+    std::vector<wxString> vendors = lcscNumber ? std::vector<wxString>{ wxS( "lcsc" ) }
+                                               : std::vector<wxString>{ wxS( "lcsc" ), wxS( "mouser" ),
+                                                                        wxS( "digikey" ), wxS( "farnell" ) };
+
+    struct STATE
+    {
+        std::vector<nlohmann::json> answers;
+        size_t                      left = 0;
+    };
+
+    // Only touched on the main thread (CallAfter)
+    auto state = std::make_shared<STATE>();
+    state->answers.resize( vendors.size(), nlohmann::json::object() );
+    state->left = vendors.size();
+
+    for( size_t i = 0; i < vendors.size(); ++i )
+    {
+        wxString vendor = vendors[i];
+
+        std::thread(
+                [=]()
+                {
+                    COLLAB_REST::ERROR_INFO       error;
+                    std::optional<nlohmann::json> answer =
+                            COLLAB_REST::SearchParts( aServerUrl, aToken, trimmed, 25, &error, vendor );
+
+                    nlohmann::json got = answer ? *answer : nlohmann::json::object();
+
+                    if( !answer )
+                    {
+                        got["results"] = nlohmann::json::array();
+                        got["errors"] = nlohmann::json::array(
+                                { { { "vendor", vendor.ToStdString( wxConvUTF8 ) },
+                                    { "message", COLLAB_REST::DescribeError( error ).ToStdString( wxConvUTF8 ) } } } );
+                    }
+
+                    wxTheApp->CallAfter(
+                            [=]()
+                            {
+                                state->answers[i] = got;
+                                state->left--;
+
+                                nlohmann::json merged = { { "results", nlohmann::json::array() },
+                                                          { "errors", nlohmann::json::array() },
+                                                          { "hidden", 0 } };
+                                int hidden = 0;
+
+                                for( const nlohmann::json& a : state->answers )
+                                {
+                                    for( const nlohmann::json& hit : Results( a ) )
+                                        merged["results"].push_back( hit );
+
+                                    if( a.contains( "errors" ) && a["errors"].is_array() )
+                                    {
+                                        // A vendor this server has no key for is simply not asked
+                                        for( const nlohmann::json& e : a["errors"] )
+                                        {
+                                            if( Text( e, "code" ) != wxS( "vendor_not_configured" ) )
+                                                merged["errors"].push_back( e );
+                                        }
+                                    }
+
+                                    if( a.contains( "hidden" ) && a["hidden"].is_number_integer() )
+                                        hidden += a["hidden"].get<int>();
+                                }
+
+                                merged["hidden"] = hidden;
+                                aUpdate( merged, state->left == 0 );
+                            } );
+                } )
+                .detach();
     }
 }
 

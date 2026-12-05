@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -99,7 +100,19 @@ struct KICOMMON_API TREE_ROWS
  * @param aQuery the search text: the vendors matched every result to it, so it stays a search
  *               term of each row (the row may not show the field that matched).
  */
-KICOMMON_API void BuildTreeRows( const nlohmann::json& aResults, const wxString& aQuery, TREE_ROWS& aOut );
+KICOMMON_API void BuildTreeRows( const nlohmann::json& aResults, const wxString& aQuery, TREE_ROWS& aOut,
+                                 bool aSearching = false );
+
+/**
+ * Search every vendor for aQuery, each on its own, as the web chooser does, so a vendor's parts
+ * show as soon as it answers.  An LCSC number is looked up at LCSC only.
+ *
+ * @param aUpdate called on the main thread after each vendor answers, with the answers so far
+ *                merged into one ({ results, errors, hidden }, results in vendor order) and
+ *                whether every vendor has answered.  The caller checks the answer still matters.
+ */
+KICOMMON_API void SearchAllVendors( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
+                                    std::function<void( const nlohmann::json& aSoFar, bool aDone )> aUpdate );
 
 /// The description of the Vendors group for a search answer: how many parts, or nothing found,
 /// followed by the vendors that failed.

@@ -336,11 +336,13 @@ std::optional<std::string> COLLAB_REST::DownloadPartModel( const wxString& aServ
 
 
 std::optional<nlohmann::json> COLLAB_REST::SearchParts( const wxString& aServerUrl, const wxString& aToken,
-                                                        const wxString& aQuery, int aLimit, ERROR_INFO* aError )
+                                                        const wxString& aQuery, int aLimit, ERROR_INFO* aError,
+                                                        const wxString& aVendor )
 {
     KICAD_CURL_EASY curl;
     setupRequest( curl,
-                  wxString::Format( wxS( "%s/api/parts/search?vendor=all&drawn=1&limit=%d&q=%s" ), aServerUrl, aLimit,
+                  wxString::Format( wxS( "%s/api/parts/search?vendor=%s&drawn=1&limit=%d&q=%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aVendor.ToStdString( wxConvUTF8 ) ) ), aLimit,
                                     wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
                   aToken );
     curl.SetTimeout( 30 );

@@ -34,6 +34,10 @@
 #include <wx/settings.h>
 #include <wx/dc.h>
 #include <wx/log.h>
+#include <wx/time.h>
+#include <wx/timer.h>
+#include <math/util.h>
+#include <cmath>
 #include <string_utils.h>
 
 
@@ -119,15 +123,46 @@ public:
 
         wxString text = m_text;
 
+        bool   busyRow = false;
+        wxFont oldFont = dc->GetFont();
+        wxColour oldText = dc->GetTextForeground();
+
         // A tag in front of the name says where the part comes from (see GetValue)
         if( text.StartsWith( wxS( "\x1F" ) ) )
         {
             wxString origin = text.Mid( 1 ).BeforeFirst( '\x1F' );
+            bool     selected = ( aState & wxDATAVIEW_CELL_SELECTED ) != 0;
+            int      used = 0;
+
             text = text.Mid( 1 ).AfterFirst( '\x1F' );
 
-            int used = drawOriginTag( dc, aRect, origin, ( aState & wxDATAVIEW_CELL_SELECTED ) != 0 );
+            // A source group still searching, and its "Searching..." row (web chooser's spinner)
+            if( origin == LIB_TREE_MODEL_ADAPTER::BusyGroupOrigin() )
+            {
+                used = drawSpinner( dc, aRect, 0, selected );
+            }
+            else if( origin == LIB_TREE_MODEL_ADAPTER::BusyRowOrigin() )
+            {
+                used = drawSpinner( dc, aRect, drawOriginTag( dc, aRect, wxEmptyString, selected, false ), selected );
+                busyRow = true;
+            }
+            else
+            {
+                used = drawOriginTag( dc, aRect, origin, selected );
+            }
+
             aRect.x += used;
             aRect.width -= used;
+        }
+
+        if( busyRow )
+        {
+            wxFont italic = oldFont;
+            italic.MakeItalic();
+            dc->SetFont( italic );
+
+            if( !( aState & wxDATAVIEW_CELL_SELECTED ) )
+                dc->SetTextForeground( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
         }
 
 #ifdef __WXOSX__
@@ -141,10 +176,49 @@ public:
 #else
         RenderText( text, 0, aRect, dc, aState );
 #endif
+        dc->SetFont( oldFont );
+        dc->SetTextForeground( oldText );
         return true;
     }
 
 private:
+    /**
+     * A spinning arc, as the web chooser shows while a source is searching.  The tree redraws
+     * itself while a source group is busy (LIB_TREE_MODEL_ADAPTER's busy timer) to turn it.
+     *
+     * @param aSlot the width to centre it in (an origin tag's, gap included), or 0 for its own.
+     * @return the width it takes, gap included.
+     */
+    int drawSpinner( wxDC* aDC, const wxRect& aRect, int aSlot, bool aSelected )
+    {
+        int gap = aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+        int d = std::max( 8, std::min( aRect.height - 2, aDC->GetTextExtent( wxS( "M" ) ).y * 3 / 4 ) );
+        int slot = aSlot > 0 ? aSlot : d + gap;
+        int cx = aRect.x + ( slot - gap ) / 2;
+        int cy = aRect.y + aRect.height / 2;
+        double r = d / 2.0;
+
+        wxColour colour = aSelected ? wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT )
+                                    : wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+
+        // A full turn every 0.9 s, three quarters of the ring drawn
+        double start = 2.0 * M_PI * double( wxGetLocalTimeMillis().GetValue() % 900 ) / 900.0;
+        const int steps = 24;
+        wxPoint   pts[steps + 1];
+
+        for( int i = 0; i <= steps; ++i )
+        {
+            double a = start + 1.5 * M_PI * i / steps;
+            pts[i] = wxPoint( cx + KiROUND( r * std::cos( a ) ), cy + KiROUND( r * std::sin( a ) ) );
+        }
+
+        aDC->SetBrush( *wxTRANSPARENT_BRUSH );
+        aDC->SetPen( wxPen( colour, std::max( 1, d / 6 ) ) );
+        aDC->DrawLines( steps + 1, pts );
+
+        return slot;
+    }
+
     /**
      * Draw the origin tag of the web chooser (chooser.ts ORIGINS): a vendor's colored tag with
      * white text, or an outlined grey one for KiCad's, the project's and database libraries.
@@ -152,7 +226,8 @@ private:
      *
      * @return the width it takes, gap included.
      */
-    int drawOriginTag( wxDC* aDC, const wxRect& aRect, const wxString& aOrigin, bool aSelected )
+    int drawOriginTag( wxDC* aDC, const wxRect& aRect, const wxString& aOrigin, bool aSelected,
+                       bool aDraw = true )
     {
         struct TAG
         {
@@ -206,6 +281,13 @@ private:
 
         int    height = std::min( aRect.height, extent.y + 2 );
         wxRect box( aRect.x, aRect.y + ( aRect.height - height ) / 2, width, height );
+
+        // Only the room a tag takes (a busy row's spinner sits in the same slot)
+        if( !aDraw )
+        {
+            aDC->SetFont( oldFont );
+            return width + aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+        }
 
         wxColour text;
 
@@ -273,8 +355,28 @@ LIB_TREE_MODEL_ADAPTER::LIB_TREE_MODEL_ADAPTER( EDA_BASE_FRAME* aParent, const w
 }
 
 
+/// Redraws the tree while a source group searches, so its spinners turn
+class LIB_TREE_MODEL_ADAPTER::BUSY_TIMER : public wxTimer
+{
+public:
+    explicit BUSY_TIMER( LIB_TREE_MODEL_ADAPTER& aAdapter ) : m_adapter( aAdapter ) {}
+
+    void Notify() override
+    {
+        if( m_adapter.m_widget )
+            m_adapter.m_widget->Refresh( false );
+    }
+
+private:
+    LIB_TREE_MODEL_ADAPTER& m_adapter;
+};
+
+
 LIB_TREE_MODEL_ADAPTER::~LIB_TREE_MODEL_ADAPTER()
-{}
+{
+    if( m_busyTimer )
+        m_busyTimer->Stop();
+}
 
 
 LIB_TREE_MODEL_ADAPTER::ResetTreeView::ResetTreeView( LIB_TREE_MODEL_ADAPTER& aAdapter ) :
@@ -434,7 +536,7 @@ LIB_TREE_NODE_LIBRARY& LIB_TREE_MODEL_ADAPTER::AddSourceGroup( const wxString& a
 
 void LIB_TREE_MODEL_ADAPTER::SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup, const wxString& aDesc,
                                                   const std::vector<LIB_TREE_ITEM*>& aItems,
-                                                  const std::vector<wxString>& aOrigins )
+                                                  const std::vector<wxString>& aOrigins, bool aBusy )
 {
     // The rows of the old items are freed: nothing may stay selected on them
     if( m_widget )
@@ -443,7 +545,21 @@ void LIB_TREE_MODEL_ADAPTER::SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup,
     ResetTreeView reset( *this );
 
     aGroup.m_Desc = aDesc;
+    aGroup.m_Origin = aBusy ? BusyGroupOrigin() : wxString();
     aGroup.m_Children.clear();
+
+    if( aBusy )
+    {
+        if( !m_busyTimer )
+            m_busyTimer = std::make_unique<BUSY_TIMER>( *this );
+
+        if( !m_busyTimer->IsRunning() )
+            m_busyTimer->Start( 75 );
+    }
+    else if( m_busyTimer )
+    {
+        m_busyTimer->Stop();
+    }
 
     for( size_t i = 0; i < aItems.size(); ++i )
     {
