@@ -27,6 +27,10 @@
 #include <board.h>
 #include <board_commit.h>
 #include <pcb_track.h>
+#include <netinfo.h>
+#include <project.h>
+#include "analysis_json.h"
+#include "si_common.h"
 #include <pcb_edit_frame.h>
 #include <pcb_draw_panel_gal.h>
 #include <view/view.h>
@@ -34,8 +38,15 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+#include <wx/combobox.h>
 #include <wx/dcbuffer.h>
+#include <wx/dir.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
 #include <wx/listctrl.h>
+#include <wx/notebook.h>
+#include <wx/dcgraph.h>
+#include <wx/graphics.h>
 #include <wx/panel.h>
 #include <wx/settings.h>
 #include <wx/sizer.h>
@@ -57,6 +68,13 @@ struct PI_SAVED
     int      what = 0;
     bool     show = true;
 } s_pi;
+
+struct AC_SAVED
+{
+    wxString net, load;
+    double   target = 0, ripple = 5, step = 1, fmax = 100, vrmR = 5, vrmL = 30;
+    bool     suggest = true;
+} s_ac;
 
 struct TH_SAVED
 {
@@ -285,30 +303,489 @@ private:
 };
 
 
+/// A waveform (volts against ns, every series, the thresholds) or an eye (the density with the mask): the web
+/// editor's wavePlotSvg / xtalkPlotSvg / eyePlotSvg, drawn natively.
+class SI_PLOT_PANEL : public wxPanel
+{
+public:
+    struct SERIES
+    {
+        std::string         name;
+        std::vector<double> v;
+        bool                dashed = false;
+    };
+
+    SI_PLOT_PANEL( wxWindow* aParent, int aHeight ) :
+            wxPanel( aParent, wxID_ANY, wxDefaultPosition, wxSize( -1, aHeight ) )
+    {
+        SetBackgroundStyle( wxBG_STYLE_PAINT );
+        Bind( wxEVT_PAINT, &SI_PLOT_PANEL::onPaint, this );
+        Bind( wxEVT_SIZE, [this]( wxSizeEvent& e ) { Refresh(); e.Skip(); } );
+    }
+
+    void Clear( const wxString& aMessage )
+    {
+        m_kind = NONE;
+        m_message = aMessage;
+        Refresh();
+    }
+
+    void SetWave( std::vector<double> aT, std::vector<SERIES> aSeries, double aVih, double aVil, double aVdd,
+                  const std::string& aTitle, const std::string& aYUnit, const std::string& aVihName = "VIH",
+                  const std::string& aVilName = "VIL" )
+    {
+        m_kind = WAVE;
+        m_t = std::move( aT );
+        m_series = std::move( aSeries );
+        m_vih = aVih;
+        m_vil = aVil;
+        m_vdd = aVdd;
+        m_title = aTitle;
+        m_yUnit = aYUnit;
+        m_vihName = aVihName;
+        m_vilName = aVilName;
+        Refresh();
+    }
+
+    /// |Z| against frequency, log-log, with the target up to aFmax and the curve after the suggested capacitors.
+    void SetImpedance( std::vector<double> aF, std::vector<double> aZ, std::vector<double> aZAfter, double aTarget,
+                       double aFmax, const std::string& aTitle )
+    {
+        m_kind = LOGZ;
+        m_t = std::move( aF );
+        m_series = { { "z", std::move( aZ ), false } };
+
+        if( !aZAfter.empty() )
+            m_series.push_back( { "after", std::move( aZAfter ), true } );
+
+        m_vih = aTarget;
+        m_vdd = aFmax;
+        m_title = aTitle;
+        Refresh();
+    }
+
+    void SetEye( int aNx, int aNy, double aV0, double aV1, std::vector<double> aCounts, double aCentreUi, double aMid,
+                 double aHalfW, double aHalfH, bool aPass, const std::string& aTitle )
+    {
+        m_kind = EYE;
+        m_nx = aNx;
+        m_ny = aNy;
+        m_v0 = aV0;
+        m_v1 = aV1;
+        m_counts = std::move( aCounts );
+        m_centre = aCentreUi;
+        m_mid = aMid;
+        m_hw = aHalfW;
+        m_hh = aHalfH;
+        m_pass = aPass;
+        m_title = aTitle;
+        Refresh();
+    }
+
+private:
+    enum KIND { NONE, WAVE, EYE, LOGZ };
+
+    static double tick( double span )
+    {
+        double raw = span / 8;
+
+        if( !( raw > 0 ) )
+            return 1;
+
+        double p = std::pow( 10.0, std::floor( std::log10( raw ) ) );
+
+        for( double k : { 1.0, 2.0, 5.0, 10.0 } )
+        {
+            if( k * p >= raw )
+                return k * p;
+        }
+
+        return raw;
+    }
+
+    static wxString label( double v, int aDecimals )
+    {
+        return wxString::FromUTF8( Js( JsRound( v * std::pow( 10.0, aDecimals ) ) / std::pow( 10.0, aDecimals ) ) );
+    }
+
+    void onPaint( wxPaintEvent& )
+    {
+        wxAutoBufferedPaintDC dc( this );
+        wxSize                sz = GetClientSize();
+        bool                  dark = wxSystemSettings::GetAppearance().IsDark();
+        wxColour              bg = m_kind == EYE ? wxColour( 11, 15, 20 ) : wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOW );
+        wxColour              text = m_kind == EYE ? wxColour( 203, 213, 224 ) : wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOWTEXT );
+        wxColour              grid = m_kind == EYE ? wxColour( 45, 55, 72 ) : ( dark ? wxColour( 70, 70, 70 ) : wxColour( 208, 208, 208 ) );
+
+        dc.SetBackground( wxBrush( bg ) );
+        dc.Clear();
+
+        std::unique_ptr<wxGraphicsContext> gc( wxGraphicsContext::Create( dc ) );
+
+        if( !gc )
+            return;
+
+        wxFont font = GetFont();
+        font.SetPointSize( std::max( 7, font.GetPointSize() - 1 ) );
+        gc->SetFont( font, text );
+
+        if( m_kind == NONE )
+        {
+            double w, h;
+            gc->GetTextExtent( m_message, &w, &h );
+            gc->DrawText( m_message, ( sz.x - w ) / 2, ( sz.y - h ) / 2 );
+            return;
+        }
+
+        double W = sz.x, H = sz.y, ml = FromDIP( m_kind == LOGZ ? 66 : 50 ), mr = FromDIP( 14 ), mt = FromDIP( 22 ), mb = FromDIP( 30 );
+
+        if( W - ml - mr < 20 || H - mt - mb < 20 )
+            return;
+
+        auto textAt = [&]( const wxString& s, double x, double y, int anchor, const wxColour& c )
+        {
+            double w, h;
+            gc->SetFont( font, c );
+            gc->GetTextExtent( s, &w, &h );
+            gc->DrawText( s, anchor == 0 ? x : anchor == 1 ? x - w / 2 : x - w, y - h * 0.8 );
+        };
+
+        auto line = [&]( double x1, double y1, double x2, double y2 )
+        {
+            wxGraphicsPath p = gc->CreatePath();
+            p.MoveToPoint( x1, y1 );
+            p.AddLineToPoint( x2, y2 );
+            gc->StrokePath( p );
+        };
+
+        if( m_kind == LOGZ )
+        {
+            // pdn-ac.ts pdnPlotSvg
+            double zmin = m_vih, zmax = m_vih;
+
+            for( const SERIES& sr : m_series )
+            {
+                for( double v : sr.v )
+                {
+                    zmin = std::min( zmin, v );
+                    zmax = std::max( zmax, v );
+                }
+            }
+
+            double lo = std::floor( std::log10( std::max( 1e-5, zmin ) ) ), hi = std::ceil( std::log10( zmax ) );
+            double f0 = std::log10( m_t.empty() ? 1e4 : m_t.front() ), f1 = std::log10( m_t.empty() ? 1e9 : m_t.back() );
+            auto   X = [&]( double f ) { return ml + ( std::log10( f ) - f0 ) / ( f1 - f0 ? f1 - f0 : 1 ) * ( W - ml - mr ); };
+            auto   Y = [&]( double z )
+            { return mt + ( hi - std::log10( std::max( z, 1e-9 ) ) ) / ( hi - lo ? hi - lo : 1 ) * ( H - mt - mb ); };
+            auto unit = []( double f ) -> std::string
+            {
+                return f >= 1e9 ? Js( f / 1e9 ) + "G" : f >= 1e6 ? Js( f / 1e6 ) + "M" : f >= 1e3 ? Js( f / 1e3 ) + "k" : Js( f );
+            };
+
+            gc->SetPen( wxPen( grid, 1 ) );
+
+            for( double e = std::ceil( f0 ); e <= f1; e++ )
+            {
+                double x = X( std::pow( 10, e ) );
+                line( x, mt, x, H - mb );
+                textAt( wxString::FromUTF8( unit( std::pow( 10, e ) ) + "Hz" ), x, H - mb + FromDIP( 15 ), 1, text );
+            }
+
+            for( double e = lo; e <= hi; e++ )
+            {
+                double y = Y( std::pow( 10, e ) ), v = std::pow( 10, e );
+                char   buf[32];
+                std::snprintf( buf, sizeof buf, "%.1g", v );
+                line( ml, y, W - mr, y );
+                textAt( wxString::FromUTF8( ( v >= 1 ? Js( v ) : std::string( buf ) ) + " Ω" ), ml - 6, y + 4, 2, text );
+            }
+
+            wxColour red( 197, 48, 48 ), blue( 0x2b, 0x6c, 0xb0 ), green( 0x2f, 0x85, 0x5a );
+            gc->SetPen( wxPen( red, 1.5, wxPENSTYLE_LONG_DASH ) );
+            line( ml, Y( m_vih ), X( m_vdd ), Y( m_vih ) );
+            textAt( wxString::FromUTF8( "target " + Js( m_vih ) + " Ω" ), X( m_vdd ) - 4, Y( m_vih ) - 6, 2, red );
+            gc->Clip( ml, mt - 2, W - ml - mr, H - mt - mb + 4 );
+
+            for( size_t i = 0; i < m_series.size(); i++ )
+            {
+                wxGraphicsPath p = gc->CreatePath();
+
+                for( size_t k = 0; k < m_series[i].v.size() && k < m_t.size(); k++ )
+                {
+                    if( k == 0 )
+                        p.MoveToPoint( X( m_t[k] ), Y( m_series[i].v[k] ) );
+                    else
+                        p.AddLineToPoint( X( m_t[k] ), Y( m_series[i].v[k] ) );
+                }
+
+                gc->SetPen( wxPen( i ? green : blue, 2, i ? wxPENSTYLE_SHORT_DASH : wxPENSTYLE_SOLID ) );
+                gc->StrokePath( p );
+            }
+
+            gc->ResetClip();
+            textAt( wxString::FromUTF8( m_title ), ml + 8, mt + 14, 0, blue );
+
+            if( m_series.size() > 1 )
+                textAt( _( "with the suggested capacitors" ), ml + 8, mt + 30, 0, green );
+
+            return;
+        }
+
+        if( m_kind == WAVE )
+        {
+            // the web editor's palette
+            static const unsigned RGB[] = { 0x2b6cb0, 0xc05621, 0x2f855a, 0x6b46c1, 0xb83280, 0x2c7a7b, 0x975a16 };
+            auto pal = []( size_t i )
+            {
+                unsigned c = RGB[i % 7];
+                return wxColour( ( c >> 16 ) & 255, ( c >> 8 ) & 255, c & 255 );
+            };
+
+            double lo = -0.1 * m_vdd, hi = 1.1 * m_vdd;
+
+            for( const SERIES& s : m_series )
+            {
+                for( double v : s.v )
+                {
+                    if( std::isfinite( v ) )
+                    {
+                        lo = std::min( lo, v );
+                        hi = std::max( hi, v );
+                    }
+                }
+            }
+
+            double t0 = m_t.empty() ? 0 : m_t.front(), t1 = m_t.empty() ? 1 : m_t.back();
+            auto   X = [&]( double t ) { return ml + ( t - t0 ) / ( t1 - t0 ? t1 - t0 : 1 ) * ( W - ml - mr ); };
+            auto   Y = [&]( double v ) { return mt + ( hi - v ) / ( hi - lo ? hi - lo : 1 ) * ( H - mt - mb ); };
+
+            gc->SetPen( wxPen( grid, 1 ) );
+            double dx = tick( t1 - t0 );
+
+            for( double x = std::ceil( t0 / dx ) * dx; x <= t1 + 1e-9; x += dx )
+            {
+                line( X( x ), mt, X( x ), H - mb );
+                textAt( label( x, 3 ), X( x ), H - mb + FromDIP( 14 ), 1, text );
+            }
+
+            double dy = tick( hi - lo );
+
+            for( double y = std::ceil( lo / dy ) * dy; y <= hi + 1e-9; y += dy )
+            {
+                gc->SetPen( wxPen( grid, 1 ) );
+                line( ml, Y( y ), W - mr, Y( y ) );
+                textAt( label( y, 2 ), ml - 6, Y( y ) + 4, 2, text );
+            }
+
+            textAt( wxS( "ns" ), ( W + ml ) / 2, H - 4, 1, text );
+            textAt( wxString::FromUTF8( m_yUnit ), 8, mt - 6, 0, text );
+
+            wxColour red( 197, 48, 48 );
+            wxPen    dash( red, 1, wxPENSTYLE_SHORT_DASH );
+
+            for( auto [v, name] : { std::make_pair( m_vih, m_vihName ), std::make_pair( m_vil, m_vilName ) } )
+            {
+                gc->SetPen( dash );
+                line( ml, Y( v ), W - mr, Y( v ) );
+                textAt( wxString::FromUTF8( name + " " + Js( JsRound( v * 1000 ) / 1000 ) ), W - mr - 4, Y( v ) - 4, 2, red );
+            }
+
+            gc->Clip( ml, mt - 2, W - ml - mr, H - mt - mb + 4 );
+
+            for( size_t i = 0; i < m_series.size(); i++ )
+            {
+                const SERIES&  s = m_series[i];
+                wxGraphicsPath p = gc->CreatePath();
+                bool           first = true;
+
+                for( size_t k = 0; k < s.v.size() && k < m_t.size(); k++ )
+                {
+                    if( !std::isfinite( s.v[k] ) )
+                        continue;
+
+                    if( first )
+                        p.MoveToPoint( X( m_t[k] ), Y( s.v[k] ) );
+                    else
+                        p.AddLineToPoint( X( m_t[k] ), Y( s.v[k] ) );
+
+                    first = false;
+                }
+
+                gc->SetPen( wxPen( pal( i ), s.dashed ? 1.3 : 1.8, s.dashed ? wxPENSTYLE_SHORT_DASH : wxPENSTYLE_SOLID ) );
+                gc->StrokePath( p );
+            }
+
+            gc->ResetClip();
+
+            double x = ml + 8;
+
+            for( size_t i = 0; i < m_series.size(); i++ )
+            {
+                wxString n = wxString::FromUTF8( m_series[i].name );
+                double   w, h;
+                gc->GetTextExtent( n, &w, &h );
+                textAt( n, x, mt - 6, 0, pal( i ) );
+                x += w + 16;
+            }
+
+            if( !m_title.empty() )
+                textAt( wxString::FromUTF8( m_title ), W - mr, mt - 6, 2, text );
+
+            return;
+        }
+
+        // the eye: a persistence picture, rare paths dim blue, the common ones through green and yellow to red
+        static const unsigned RAMP[] = { 0, 0x1e3a5f, 0x22508a, 0x2b6cb0, 0x3182ce, 0x319795, 0x38a169,
+                                         0x68a33a, 0xb7a32a, 0xd69e2e, 0xdd6b20, 0xe2531f, 0xe53e3e };
+        const int levels = 12;
+        double    max = 1;
+
+        for( double c : m_counts )
+            max = std::max( max, c );
+
+        double cw = ( W - ml - mr ) / std::max( 1, m_nx ), ch = ( H - mt - mb ) / std::max( 1, m_ny );
+        auto   shade = [&]( double c ) -> int
+        {
+            return c ? std::min( levels, 1 + (int) std::floor( std::log( 1 + c ) / std::log( 1 + max ) * levels ) ) : 0;
+        };
+
+        gc->SetPen( *wxTRANSPARENT_PEN );
+
+        for( int iy = 0; iy < m_ny; iy++ )
+        {
+            int j = 0;
+
+            while( j < m_nx )
+            {
+                size_t at = (size_t) iy * m_nx + j;
+                int    s = at < m_counts.size() ? shade( m_counts[at] ) : 0;
+                int    k = j + 1;
+
+                while( k < m_nx && (size_t) iy * m_nx + k < m_counts.size() && shade( m_counts[(size_t) iy * m_nx + k] ) == s )
+                    k++;
+
+                if( s )
+                {
+                    unsigned c = RAMP[s];
+                    gc->SetBrush( wxBrush( wxColour( ( c >> 16 ) & 255, ( c >> 8 ) & 255, c & 255 ) ) );
+                    gc->DrawRectangle( ml + j * cw, H - mb - ( iy + 1 ) * ch, ( k - j ) * cw + 0.3, ch + 0.3 );
+                }
+
+                j = k;
+            }
+        }
+
+        auto X = [&]( double ui ) { return ml + ui / 2 * ( W - ml - mr ); };
+        auto Y = [&]( double v ) { return H - mb - ( v - m_v0 ) / ( m_v1 - m_v0 ? m_v1 - m_v0 : 1 ) * ( H - mt - mb ); };
+
+        gc->SetPen( wxPen( grid, 1 ) );
+
+        for( double ui : { 0.0, 0.5, 1.0, 1.5, 2.0 } )
+        {
+            line( X( ui ), mt, X( ui ), H - mb );
+            textAt( wxString::FromUTF8( Js( ui ) + " UI" ), X( ui ), H - mb + FromDIP( 14 ), 1, text );
+        }
+
+        double span = m_v1 - m_v0, st = 1;
+
+        for( double s : { 0.05, 0.1, 0.2, 0.25, 0.5, 1.0 } )
+        {
+            if( span / s <= 8 )
+            {
+                st = s;
+                break;
+            }
+        }
+
+        wxColour faint( grid.Red(), grid.Green(), grid.Blue(), 128 );
+
+        for( double v = std::ceil( m_v0 / st ) * st; v <= m_v1; v += st )
+        {
+            gc->SetPen( wxPen( faint, 1 ) );
+            line( ml, Y( v ), W - mr, Y( v ) );
+            textAt( label( v, 2 ), ml - 6, Y( v ) + 4, 2, text );
+        }
+
+        wxColour       verdict = m_pass ? wxColour( 0x68, 0xd3, 0x91 ) : wxColour( 0xfc, 0x81, 0x81 );
+        wxGraphicsPath d = gc->CreatePath();
+        d.MoveToPoint( X( m_centre - m_hw ), Y( m_mid ) );
+        d.AddLineToPoint( X( m_centre ), Y( m_mid + m_hh ) );
+        d.AddLineToPoint( X( m_centre + m_hw ), Y( m_mid ) );
+        d.AddLineToPoint( X( m_centre ), Y( m_mid - m_hh ) );
+        d.CloseSubpath();
+        gc->SetPen( wxPen( verdict, 2 ) );
+        gc->SetBrush( *wxTRANSPARENT_BRUSH );
+        gc->StrokePath( d );
+
+        textAt( wxString::FromUTF8( m_title ), ml + 6, mt - 6, 0, *wxWHITE );
+        textAt( m_pass ? _( "passes the mask" ) : _( "fails the mask" ), W - mr, mt - 6, 2, verdict );
+    }
+
+    KIND                m_kind = NONE;
+    wxString            m_message;
+    std::vector<double> m_t;
+    std::vector<SERIES> m_series;
+    double              m_vih = 0, m_vil = 0, m_vdd = 1;
+    std::string         m_title, m_yUnit, m_vihName, m_vilName;
+    int                 m_nx = 0, m_ny = 0;
+    double              m_v0 = 0, m_v1 = 1, m_centre = 1, m_mid = 0, m_hw = 0, m_hh = 0;
+    bool                m_pass = false;
+    std::vector<double> m_counts;
+};
+
+
+
 // ---------------------------------------------------------------- the shared frame of both dialogs
 
-DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap ) :
+DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap,
+                                              const wxString& aFirstPage ) :
         DIALOG_SHIM( aFrame, wxID_ANY, aTitle, wxDefaultPosition, wxSize( 1060, 780 ),
                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX ),
         m_frame( aFrame ),
         m_poll( this )
 {
     wxBoxSizer* outer = new wxBoxSizer( wxVERTICAL );
-    wxBoxSizer* columns = new wxBoxSizer( wxHORIZONTAL );
+    wxWindow*   host = this;
 
-    m_left = new wxPanel( this );
-    m_leftSizer = new wxBoxSizer( wxVERTICAL );
-    m_left->SetSizer( m_leftSizer );
-    m_left->SetMinSize( wxSize( FromDIP( 330 ), -1 ) );
+    if( !aFirstPage.IsEmpty() )
+    {
+        m_book = new wxNotebook( this, wxID_ANY );
+        outer->Add( m_book, 1, wxEXPAND | wxALL, 4 );
+    }
 
-    m_right = new wxPanel( this );
-    m_rightSizer = new wxBoxSizer( wxVERTICAL );
-    m_right->SetSizer( m_rightSizer );
+    PAGE first = m_book ? addPage( aFirstPage ) : PAGE();
 
-    wxStaticBoxSizer* result = box( m_right, m_rightSizer, _( "Result" ) );
-    m_summary = new HTML_WINDOW( result->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 150 ) ) );
-    result->Add( m_summary, 1, wxEXPAND | wxALL, 2 );
-    m_rightSizer->GetItem( result )->SetProportion( 2 );
+    if( m_book )
+    {
+        m_left = first.left;
+        m_right = first.right;
+        m_leftSizer = first.leftSizer;
+        m_rightSizer = first.rightSizer;
+        m_summary = first.summary;
+        (void) host;
+    }
+    else
+    {
+        wxBoxSizer* columns = new wxBoxSizer( wxHORIZONTAL );
+
+        m_left = new wxPanel( host );
+        m_leftSizer = new wxBoxSizer( wxVERTICAL );
+        m_left->SetSizer( m_leftSizer );
+        m_left->SetMinSize( wxSize( FromDIP( 330 ), -1 ) );
+
+        m_right = new wxPanel( host );
+        m_rightSizer = new wxBoxSizer( wxVERTICAL );
+        m_right->SetSizer( m_rightSizer );
+
+        wxStaticBoxSizer* result = box( m_right, m_rightSizer, _( "Result" ) );
+        m_summary = new HTML_WINDOW( result->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 150 ) ) );
+        result->Add( m_summary, 1, wxEXPAND | wxALL, 2 );
+        m_rightSizer->GetItem( result )->SetProportion( 2 );
+
+        columns->Add( m_left, 0, wxEXPAND | wxALL, 5 );
+        columns->Add( m_right, 1, wxEXPAND | wxALL, 5 );
+        outer->Add( columns, 1, wxEXPAND );
+    }
 
     m_picture = nullptr;
 
@@ -319,10 +796,6 @@ DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxSt
         map->Add( m_picture, 1, wxEXPAND | wxALL, 2 );
         m_rightSizer->GetItem( map )->SetProportion( 3 );
     }
-
-    columns->Add( m_left, 0, wxEXPAND | wxALL, 5 );
-    columns->Add( m_right, 1, wxEXPAND | wxALL, 5 );
-    outer->Add( columns, 1, wxEXPAND );
 
     wxBoxSizer* buttons = new wxBoxSizer( wxHORIZONTAL );
     buttons->AddStretchSpacer();
@@ -368,6 +841,64 @@ void DIALOG_BOARD_ANALYSIS::onClose( wxCloseEvent& aEvent )
     // a running solve finishes on its own thread; the destructor waits for it
     Hide();
     Destroy();
+}
+
+
+DIALOG_BOARD_ANALYSIS::PAGE DIALOG_BOARD_ANALYSIS::addPage( const wxString& aTitle )
+{
+    PAGE        p;
+    wxPanel*    holder = new wxPanel( m_book );
+    wxBoxSizer* columns = new wxBoxSizer( wxHORIZONTAL );
+
+    p.left = new wxPanel( holder );
+    p.leftSizer = new wxBoxSizer( wxVERTICAL );
+    p.left->SetSizer( p.leftSizer );
+    p.left->SetMinSize( wxSize( FromDIP( 330 ), -1 ) );
+
+    p.right = new wxPanel( holder );
+    p.rightSizer = new wxBoxSizer( wxVERTICAL );
+    p.right->SetSizer( p.rightSizer );
+
+    wxStaticBoxSizer* result = box( p.right, p.rightSizer, _( "Result" ) );
+    p.summary = new HTML_WINDOW( result->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 150 ) ) );
+    result->Add( p.summary, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( result )->SetProportion( 2 );
+
+    columns->Add( p.left, 0, wxEXPAND | wxALL, 5 );
+    columns->Add( p.right, 1, wxEXPAND | wxALL, 5 );
+    holder->SetSizer( columns );
+    m_book->AddPage( holder, aTitle );
+    m_pages.push_back( p );
+
+    if( m_pages.size() == 1 )
+    {
+        // no page changes while a run is out: its result belongs to the page it was started from
+        m_book->Bind( wxEVT_NOTEBOOK_PAGE_CHANGING,
+                      [this]( wxBookCtrlEvent& e )
+                      {
+                          if( m_running )
+                              e.Veto();
+                      } );
+        m_book->Bind( wxEVT_NOTEBOOK_PAGE_CHANGED,
+                      [this]( wxBookCtrlEvent& e )
+                      {
+                          int i = e.GetSelection();
+
+                          if( i >= 0 && i < (int) m_pages.size() )
+                              m_summary = m_pages[i].summary;
+
+                          pageChanged();
+                          restyle();
+                      } );
+    }
+
+    return p;
+}
+
+
+int DIALOG_BOARD_ANALYSIS::page() const
+{
+    return m_book ? std::max( 0, m_book->GetSelection() ) : 0;
 }
 
 
@@ -485,6 +1016,10 @@ wxString DIALOG_BOARD_ANALYSIS::findingsHtml( const std::vector<FINDING>& aFindi
 
 void DIALOG_BOARD_ANALYSIS::setSummary( const wxString& aHtml )
 {
+    // the page shown: the dialog may open on the page it was closed on, with no page-change event
+    if( m_book && page() < (int) m_pages.size() )
+        m_summary = m_pages[page()].summary;
+
     m_summary->SetPage( wxS( "<html><body>" ) + aHtml + wxS( "</body></html>" ) );
 }
 
@@ -645,7 +1180,7 @@ void DIALOG_BOARD_ANALYSIS::focusOn( double x, double y )
 // ---------------------------------------------------------------- Power Integrity
 
 DIALOG_POWER_INTEGRITY::DIALOG_POWER_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
-        DIALOG_BOARD_ANALYSIS( aFrame, _( "Power Integrity" ) )
+        DIALOG_BOARD_ANALYSIS( aFrame, _( "Power Integrity" ), true, _( "DC Drop" ) )
 {
     wxStaticBoxSizer* supply = box( m_left, m_leftSizer, _( "Supply" ) );
     m_net = choiceRow( m_left, supply, _( "Net:" ) );
@@ -710,15 +1245,218 @@ DIALOG_POWER_INTEGRITY::DIALOG_POWER_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
     int pick = s_pi.net.IsEmpty() ? wxNOT_FOUND : m_net->FindString( s_pi.net );
     m_net->SetSelection( pick != wxNOT_FOUND ? pick : ( m_net->GetCount() ? 0 : wxNOT_FOUND ) );
 
+    // the AC page: the same nets
+    buildAc( addPage( _( "AC Impedance" ) ) );
+    m_acNet->Set( m_net->GetStrings() );
+    pick = s_ac.net.IsEmpty() ? wxNOT_FOUND : m_acNet->FindString( s_ac.net );
+    m_acNet->SetSelection( pick != wxNOT_FOUND ? pick : ( m_acNet->GetCount() ? 0 : wxNOT_FOUND ) );
+    m_pages[1].summary->SetPage( wxS( "<html><body>" ) + _( "Choose the supply net and run." ) + wxS( "</body></html>" ) );
+
     setSummary( supplies.empty() ? _( "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net." )
                                  : _( "Choose the supply net and run." ) );
     finishDialogSettings();
-    SetSize( FromDIP( wxSize( 1060, 780 ) ) );
+    SetSize( FromDIP( wxSize( 1060, 820 ) ) );
+}
+
+
+void DIALOG_POWER_INTEGRITY::buildAc( const PAGE& p )
+{
+    wxStaticBoxSizer* supply = box( p.left, p.leftSizer, _( "Supply" ) );
+    m_acNet = choiceRow( p.left, supply, _( "Net:" ) );
+    m_acLoad = textRow( p.left, supply, _( "Load:" ), s_ac.load, _( "found: the chips on the net, e.g. U1" ) );
+
+    wxStaticBoxSizer* target = box( p.left, p.leftSizer, _( "Target" ) );
+    m_acTarget = textRow( p.left, target, _( "Target (Ω, 0 auto):" ), wxString::FromUTF8( Js( s_ac.target ) ) );
+    m_acRipple = textRow( p.left, target, _( "Ripple allowed (%):" ), wxString::FromUTF8( Js( s_ac.ripple ) ) );
+    m_acStep = textRow( p.left, target, _( "Current step (A):" ), wxString::FromUTF8( Js( s_ac.step ) ) );
+    m_acFmax = textRow( p.left, target, _( "Up to (MHz):" ), wxString::FromUTF8( Js( s_ac.fmax ) ) );
+
+    wxStaticBoxSizer* vrm = box( p.left, p.leftSizer, _( "Regulator" ) );
+    m_acVrmR = textRow( p.left, vrm, _( "Output R (mΩ):" ), wxString::FromUTF8( Js( s_ac.vrmR ) ) );
+    m_acVrmL = textRow( p.left, vrm, _( "Output L (nH):" ), wxString::FromUTF8( Js( s_ac.vrmL ) ) );
+
+    m_acSuggest = new wxCheckBox( p.left, wxID_ANY, _( "Suggest capacitors to meet the target" ) );
+    m_acSuggest->SetValue( s_ac.suggest );
+    p.leftSizer->Add( m_acSuggest, 0, wxALL, 6 );
+
+    note( p.left, p.leftSizer,
+          _( "The power delivery network as the load sees it, from 10 kHz to 1 GHz: the regulator, every capacitor from "
+             "the net to ground with its ESR and ESL (an ESR or ESL field wins over the package's usual value), its "
+             "mounting (the run to its via and the via down to the plane) and the plane's spreading inductance to the "
+             "load, and the capacitance of the plane pair. The target is the voltage times the ripple over the current "
+             "step. The suggestions add standard MLCCs, mounted as the board's own are, until the curve is under the "
+             "target." ) );
+
+    wxStaticBoxSizer* plot = box( p.right, p.rightSizer, _( "Impedance" ) );
+    m_acPlot = new SI_PLOT_PANEL( plot->GetStaticBox(), FromDIP( 240 ) );
+    m_acPlot->Clear( _( "Choose the supply net and run." ) );
+    plot->Add( m_acPlot, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( plot )->SetProportion( 4 );
+
+    m_capList = list( p.right, p.rightSizer, _( "Capacitors" ),
+                      { _( "Capacitor" ), _( "Value" ), _( "ESR" ), _( "ESL + mount + spread" ), _( "Resonance" ),
+                        _( "From load" ) },
+                      130 );
+    m_capList->SetColumnWidth( 1, FromDIP( 130 ) );
+    m_capList->SetColumnWidth( 3, FromDIP( 150 ) );
+    m_capList->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 100 ) ) );
+
+    wxStaticBoxSizer* sug = box( p.right, p.rightSizer, _( "Suggestions" ) );
+    m_acSuggestions = new HTML_WINDOW( sug->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 80 ) ) );
+    sug->Add( m_acSuggestions, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( sug )->SetProportion( 1 );
+    p.rightSizer->GetItem( (size_t) 2 )->SetProportion( 2 );
+    p.summary->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 90 ) ) );
+    p.rightSizer->GetItem( (size_t) 0 )->SetProportion( 0 );
+
+    m_capList->Bind( wxEVT_LIST_ITEM_SELECTED,
+                     [this]( wxListEvent& e )
+                     {
+                         if( e.GetIndex() >= 0 && e.GetIndex() < (long) m_capsShown.size() )
+                             focusOn( m_capsShown[e.GetIndex()].at.x, m_capsShown[e.GetIndex()].at.y );
+                     } );
+}
+
+
+void DIALOG_POWER_INTEGRITY::showAc()
+{
+    if( !m_acRes )
+        return;
+
+    const PDN_RESULT& r = *m_acRes;
+    auto              hz = []( double f ) { return wxString::FromUTF8( PdnHz( f ) ); };
+    wxString          html;
+
+    html << wxS( "<b><font color='" ) << ( r.ok ? wxS( "#2a8a3a" ) : wxS( "#cc3333" ) ) << wxS( "'>" )
+         << ( r.ok ? wxString::Format( _( "Under the target (%s Ω) up to %s" ), wxString::FromUTF8( Js( r.targetOhm ) ), hz( r.fMax ) )
+                   : wxString::Format( _( "Over the target (%s Ω)" ), wxString::FromUTF8( Js( r.targetOhm ) ) ) )
+         << wxS( "</font></b>" );
+
+    for( const PDN_OVER& o : r.over )
+        html << wxS( "<div>" ) << hz( o.fromHz ) << wxS( " to " ) << hz( o.toHz ) << wxS( ": peak " )
+             << wxString::FromUTF8( Js( o.peakOhm ) ) << wxS( " Ω at " ) << hz( o.atHz ) << wxS( "</div>" );
+
+    std::string loads;
+
+    for( size_t i = 0; i < r.load.size(); i++ )
+        loads += ( i ? ", " : "" ) + r.load[i];
+
+    std::string line = "Load " + loads + "; " + std::to_string( r.caps.size() ) + " capacitor" + ( r.caps.size() == 1 ? "" : "s" );
+
+    if( r.plane )
+        line += "; plane pair " + r.plane->layer + " / " + r.plane->ground + ", " + Js( r.plane->hMm ) + " mm apart, "
+                + Js( r.plane->cNf ) + " nF";
+    else
+        line += "; no plane pair";
+
+    html << wxS( "<div>" ) << esc( line ) << wxS( "</div>" );
+
+    for( const std::string& n : r.notes )
+        html << wxS( "<div><font color='#888888'>" ) << esc( n ) << wxS( "</font></div>" );
+
+    setSummary( html );
+
+    m_acPlot->SetImpedance( r.freqs, r.z, r.zAfter ? *r.zAfter : std::vector<double>(), r.targetOhm, r.fMax,
+                            "|Z| of " + r.net + " at " + loads );
+
+    // the capacitors, largest first
+    m_capsShown = r.caps;
+    std::stable_sort( m_capsShown.begin(), m_capsShown.end(),
+                      []( const PDN_CAP& a, const PDN_CAP& b ) { return b.valueF - a.valueF < 0; } );
+    m_capList->DeleteAllItems();
+
+    auto fmt = []( double v, int d = 3 ) { return Js( JsRound( v * std::pow( 10.0, d ) ) / std::pow( 10.0, d ) ); };
+    auto farad = [&]( double c )
+    {
+        return c >= 1e-6 ? fmt( c * 1e6, 3 ) + " µF" : c >= 1e-9 ? fmt( c * 1e9, 3 ) + " nF" : fmt( c * 1e12, 1 ) + " pF";
+    };
+
+    for( const PDN_CAP& c : m_capsShown )
+    {
+        long i = m_capList->InsertItem( m_capList->GetItemCount(), wxString::FromUTF8( c.ref ) );
+        m_capList->SetItem( i, 1, wxString::FromUTF8( farad( c.valueF ) + " " + c.package ) );
+        m_capList->SetItem( i, 2, wxString::FromUTF8( fmt( c.esr * 1000, 1 ) + " mΩ" ) );
+        m_capList->SetItem( i, 3, wxString::FromUTF8( fmt( c.eslNh + c.mountNh + c.spreadNh ) + " nH" ) );
+        m_capList->SetItem( i, 4, hz( c.srfHz ) );
+        m_capList->SetItem( i, 5, wxString::FromUTF8( fmt( c.distanceMm, 1 ) + " mm" ) );
+    }
+
+    wxString sg;
+
+    if( !r.suggestions.empty() )
+    {
+        sg << wxS( "<b>" ) << ( r.okAfter.value_or( false ) ? _( "Adding these meets the target:" ) : _( "Adding these is the closest it gets:" ) )
+           << wxS( "</b>" );
+
+        for( const PDN_SUGGESTION& x : r.suggestions )
+            sg << wxS( "<div>" ) << x.count << wxS( " x " ) << esc( x.value + " " + x.package + ": " + x.why ) << wxS( "</div>" );
+    }
+    else
+    {
+        sg << ( r.ok ? _( "Nothing to add." ) : _( "No standard capacitor helps further: look at the plane pair and the mounting." ) );
+    }
+
+    m_acSuggestions->SetPage( wxS( "<html><body>" ) + sg + wxS( "</body></html>" ) );
+    restyle();
 }
 
 
 std::function<void()> DIALOG_POWER_INTEGRITY::prepareRun( wxString& aError )
 {
+    m_runPage = page();
+
+    if( m_runPage == 1 )
+    {
+        if( m_acNet->GetSelection() == wxNOT_FOUND )
+        {
+            aError = _( "Choose the supply net." );
+            return {};
+        }
+
+        s_ac.net = m_acNet->GetStringSelection();
+        s_ac.load = m_acLoad->GetValue();
+        s_ac.target = numOf( m_acTarget, 0 );
+        s_ac.ripple = numOf( m_acRipple, 5 );
+        s_ac.step = numOf( m_acStep, 1 );
+        s_ac.fmax = numOf( m_acFmax, 100 );
+        s_ac.vrmR = numOf( m_acVrmR, 5 );
+        s_ac.vrmL = numOf( m_acVrmL, 30 );
+        s_ac.suggest = m_acSuggest->GetValue();
+
+        // as the web page passes them (pcbdialogs/integrity.ts runAc)
+        m_acOptions = PDN_OPTIONS();
+        m_acOptions.net = s_ac.net.ToStdString( wxConvUTF8 );
+
+        if( s_ac.target > 0 )
+            m_acOptions.targetOhm = s_ac.target;
+
+        if( s_ac.ripple > 0 )
+            m_acOptions.ripplePct = s_ac.ripple;
+
+        if( s_ac.step > 0 )
+            m_acOptions.transientA = s_ac.step;
+
+        m_acOptions.load = s_ac.load.Strip( wxString::both ).ToStdString( wxConvUTF8 );
+
+        if( s_ac.fmax > 0 )
+            m_acOptions.fMax = s_ac.fmax * 1e6;
+
+        if( s_ac.vrmR > 0 )
+            m_acOptions.vrmR = s_ac.vrmR / 1000;
+
+        if( s_ac.vrmL > 0 )
+            m_acOptions.vrmLnH = s_ac.vrmL;
+
+        m_acOptions.suggest = s_ac.suggest;
+        m_phys = ReadBoard( m_frame->GetBoard() );
+        m_acRes.reset();
+
+        return [this]()
+        {
+            m_acRes = std::make_unique<PDN_RESULT>( PdnAc( *m_phys, m_acOptions ) );
+        };
+    }
+
     if( m_net->GetSelection() == wxNOT_FOUND )
     {
         aError = _( "Choose the supply net." );
@@ -769,6 +1507,12 @@ std::function<void()> DIALOG_POWER_INTEGRITY::prepareRun( wxString& aError )
 
 void DIALOG_POWER_INTEGRITY::showResult()
 {
+    if( m_runPage == 1 )
+    {
+        showAc();
+        return;
+    }
+
     if( !m_res )
         return;
 
@@ -849,6 +1593,22 @@ void DIALOG_POWER_INTEGRITY::showResult()
 
 void DIALOG_POWER_INTEGRITY::restyle()
 {
+    if( page() == 1 )
+    {
+        // the capacitors on the board, the map off
+        setOverlay( nullptr, 0, 1, wxEmptyString, {}, {} );
+        std::vector<ANALYSIS_OVERLAY::PIN> pins;
+
+        if( m_acRes )
+        {
+            for( const PDN_CAP& c : m_acRes->caps )
+                pins.push_back( { c.at.x, c.at.y, 0.6, 0.08, KIGFX::COLOR4D( 90 / 255.0, 160 / 255.0, 240 / 255.0, 0.9 ), false } );
+        }
+
+        setPins( std::move( pins ) );
+        return;
+    }
+
     if( !m_res || m_layer->GetSelection() == wxNOT_FOUND )
     {
         setOverlay( nullptr, 0, 1, wxEmptyString, {}, {} );
@@ -1140,8 +1900,714 @@ wxString whereText( const PT& p )
 } // namespace
 
 
+// ---------------------------------------------------------------- Signal Integrity: Waveform, Eye / Channel, DDR Timing
+
+namespace
+{
+struct WAVE_SAVED
+{
+    std::string net;
+    wxString    driver, models;
+    double      freq = 0;
+    int         corner = 0;
+    bool        crosstalk = true;
+} s_wave;
+
+struct CHANNEL_SAVED
+{
+    std::string net, tx, rx, ts;
+    double      rate = 0, dfe = 0, rj = 0;
+    wxString    ffe, ctle = wxS( "auto" ), models;
+} s_channel;
+
+struct DDR_SAVED
+{
+    int      family = 0;
+    double   rate = 0;
+    wxString controller, memories, models;
+    bool     simulate = true;
+} s_ddr;
+
+const char* CORNERS[] = { "typ", "min", "max" };
+const char* FAMILIES[] = { "", "ddr2", "ddr3", "ddr4", "lpddr4" };
+
+
+/// "U1 = part.ibs [component] [model]; * = vdd 1.8 ron 30": the pin models typed into a page, as the web page reads
+/// them (pcbdialogs/si-analysis.ts parseModels).
+nlohmann::json parseModels( const wxString& aText )
+{
+    static const std::regex lineRe( R"(^\s*([^=\s]+)\s*=\s*(.+)$)" );
+    static const std::regex keyRe( R"(^(vdd|ron|rise|c|vih|vil|odt)$)", std::regex::icase );
+    static const std::regex ibsRe( R"(\.ibs$)", std::regex::icase );
+    nlohmann::json          out = nlohmann::json::object();
+    std::string             text = aText.ToStdString( wxConvUTF8 );
+    std::vector<std::string> lines;
+    std::string             cur;
+
+    for( char c : text )
+    {
+        if( c == ';' || c == '\n' )
+        {
+            lines.push_back( cur );
+            cur.clear();
+        }
+        else
+        {
+            cur += c;
+        }
+    }
+
+    lines.push_back( cur );
+
+    for( const std::string& line : lines )
+    {
+        std::smatch m;
+
+        if( !std::regex_match( line, m, lineRe ) )
+            continue;
+
+        std::vector<std::string> toks;
+        std::string              rest = m[2].str(), t;
+
+        for( char c : rest )
+        {
+            if( std::isspace( (unsigned char) c ) )
+            {
+                if( !t.empty() )
+                    toks.push_back( t );
+
+                t.clear();
+            }
+            else
+            {
+                t += c;
+            }
+        }
+
+        if( !t.empty() )
+            toks.push_back( t );
+
+        nlohmann::json spec = nlohmann::json::object();
+
+        for( size_t i = 0; i < toks.size(); i++ )
+        {
+            const std::string& k = toks[i];
+
+            if( std::regex_search( k, ibsRe ) )
+            {
+                spec["ibis"] = k;
+
+                if( i + 1 < toks.size() && !std::regex_match( toks[i + 1], keyRe ) )
+                    spec["component"] = toks[++i];
+
+                if( i + 1 < toks.size() && !std::regex_match( toks[i + 1], keyRe ) )
+                    spec["model"] = toks[++i];
+            }
+            else if( std::regex_match( k, keyRe ) && i + 1 < toks.size() )
+            {
+                std::string key = k;
+
+                for( char& c : key )
+                    c = (char) std::tolower( (unsigned char) c );
+
+                key = key == "rise" ? "rise_ns" : key == "c" ? "c_pf" : key;
+                spec[key] = std::atof( toks[++i].c_str() );
+            }
+        }
+
+        out[m[1].str()] = spec;
+    }
+
+    return out.empty() ? nlohmann::json() : out;
+}
+
+
+/// A number as the web page prints it: rounded to aDecimals, "-" when there is none.
+wxString fmtJ( const nlohmann::json& v, int aDecimals = 3 )
+{
+    if( !v.is_number() )
+        return wxS( "-" );
+
+    double p = std::pow( 10.0, aDecimals );
+    return wxString::FromUTF8( Js( JsRound( v.get<double>() * p ) / p ) );
+}
+
+
+wxString jsText( const nlohmann::json& v )
+{
+    if( v.is_string() )
+        return wxString::FromUTF8( v.get<std::string>() );
+
+    if( v.is_number() )
+        return wxString::FromUTF8( Js( v.get<double>() ) );
+
+    return wxEmptyString;
+}
+
+
+std::vector<double> numbers( const nlohmann::json& v )
+{
+    std::vector<double> out;
+
+    if( v.is_array() )
+    {
+        for( const nlohmann::json& x : v )
+            out.push_back( x.is_number() ? x.get<double>() : std::nan( "" ) );
+    }
+
+    return out;
+}
+} // namespace
+
+
+void DIALOG_SIGNAL_INTEGRITY::fillNets()
+{
+    BOARD*                board = m_frame->GetBoard();
+    std::set<int>         routed;
+    std::set<std::string> seen;
+
+    for( PCB_TRACK* t : board->Tracks() )
+    {
+        if( t->Type() != PCB_VIA_T )
+            routed.insert( t->GetNetCode() );
+    }
+
+    std::vector<std::pair<bool, std::string>> nets;
+    static const std::regex skip( R"(^/?(GND|VSS))", std::regex::icase );
+    static const std::regex unconnected( R"(^/?unconnected-)", std::regex::icase );
+
+    for( NETINFO_ITEM* n : board->GetNetInfo() )
+    {
+        std::string name = n->GetNetname().ToStdString( wxConvUTF8 );
+
+        if( name.empty() || std::regex_search( name, unconnected ) || std::regex_search( name, skip ) || !seen.insert( name ).second )
+            continue;
+
+        nets.push_back( { routed.count( n->GetNetCode() ) > 0, name } );
+    }
+
+    // routed nets first, then by name
+    std::stable_sort( nets.begin(), nets.end(),
+                      []( const auto& a, const auto& b )
+                      {
+                          if( a.first != b.first )
+                              return a.first;
+
+                          return wxString::FromUTF8( a.second ).CmpNoCase( wxString::FromUTF8( b.second ) ) < 0;
+                      } );
+
+    m_netNames.clear();
+    wxArrayString items;
+
+    for( const auto& [r, n] : nets )
+    {
+        m_netNames.push_back( n );
+        items.Add( wxString::FromUTF8( n ) );
+    }
+
+    for( auto [combo, saved] : { std::make_pair( m_wNet, &s_wave.net ), std::make_pair( m_cNet, &s_channel.net ) } )
+    {
+        combo->Set( items );
+        combo->AutoComplete( items );
+        auto it = std::find( m_netNames.begin(), m_netNames.end(), *saved );
+
+        if( it != m_netNames.end() )
+            combo->SetValue( wxString::FromUTF8( *saved ) );
+        else if( !items.empty() )
+            combo->SetSelection( 0 );
+    }
+}
+
+
+wxComboBox* DIALOG_SIGNAL_INTEGRITY::netRow( wxSizer* aBox )
+{
+    wxStaticBoxSizer* sb = static_cast<wxStaticBoxSizer*>( aBox );
+    wxWindow*         p = sb->GetStaticBox();
+    wxBoxSizer*       row = new wxBoxSizer( wxHORIZONTAL );
+    wxStaticText*     label = new wxStaticText( p, wxID_ANY, _( "Net:" ) );
+    label->SetMinSize( wxSize( FromDIP( 160 ), -1 ) );
+    wxComboBox* ctrl = new wxComboBox( p, wxID_ANY );
+    ctrl->SetHint( _( "type or pick a routed net" ) );
+    row->Add( label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4 );
+    row->Add( ctrl, 1, wxEXPAND );
+    sb->Add( row, 0, wxEXPAND | wxALL, 3 );
+    return ctrl;
+}
+
+
+std::string DIALOG_SIGNAL_INTEGRITY::netOf( wxComboBox* aBox ) const
+{
+    std::string typed = aBox->GetValue().Strip( wxString::both ).ToStdString( wxConvUTF8 );
+
+    if( typed.empty() )
+        return std::string();
+
+    // the board's spelling first, then the name without its sheet path
+    for( const std::string& n : m_netNames )
+    {
+        if( n == typed )
+            return n;
+    }
+
+    for( const std::string& n : m_netNames )
+    {
+        if( wxString::FromUTF8( n ).CmpNoCase( wxString::FromUTF8( typed ) ) == 0
+            || ( n.size() > typed.size() && n.compare( n.size() - typed.size() - 1, std::string::npos, "/" + typed ) == 0 ) )
+            return n;
+    }
+
+    return typed;
+}
+
+
+nlohmann::json DIALOG_SIGNAL_INTEGRITY::modelFiles() const
+{
+    nlohmann::json          out = nlohmann::json::object();
+    wxString                root = m_frame->Prj().GetProjectPath();
+    static const std::regex modelRe( R"(\.(ibs|ami|s\d+p)$)", std::regex::icase );
+    int                     visited = 0;
+
+    if( root.IsEmpty() || !wxDirExists( root ) )
+        return out;
+
+    // the project folder and two levels under it, as the web reads the project's files
+    std::function<void( const wxString&, const wxString&, int )> walk =
+            [&]( const wxString& aDir, const wxString& aRel, int aDepth )
+    {
+        wxDir    dir( aDir );
+        wxString name;
+
+        if( !dir.IsOpened() )
+            return;
+
+        for( bool more = dir.GetFirst( &name, wxEmptyString, wxDIR_FILES ); more && out.size() < 24 && visited < 4000;
+             more = dir.GetNext( &name ) )
+        {
+            visited++;
+            std::string n = name.ToStdString( wxConvUTF8 );
+
+            if( !std::regex_search( n, modelRe ) )
+                continue;
+
+            wxFileName fn( aDir, name );
+
+            if( fn.GetSize() > 32 * 1024 * 1024 )
+                continue;
+
+            wxFFile f( fn.GetFullPath(), wxS( "rb" ) );
+            wxString text;
+
+            if( f.IsOpened() && f.ReadAll( &text, wxConvUTF8 ) )
+                out[( aRel + name ).ToStdString( wxConvUTF8 )] = text.ToStdString( wxConvUTF8 );
+        }
+
+        if( aDepth >= 2 )
+            return;
+
+        for( bool more = dir.GetFirst( &name, wxEmptyString, wxDIR_DIRS ); more && visited < 4000; more = dir.GetNext( &name ) )
+        {
+            visited++;
+
+            if( name.StartsWith( wxS( "." ) ) || name.EndsWith( wxS( "-backups" ) ) || name == wxS( "node_modules" ) )
+                continue;
+
+            walk( aDir + wxFileName::GetPathSeparator() + name, aRel + name + wxS( "/" ), aDepth + 1 );
+        }
+    };
+
+    walk( root, wxEmptyString, 0 );
+    return out;
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::buildWaveform( const PAGE& p )
+{
+    wxStaticBoxSizer* net = box( p.left, p.leftSizer, _( "Net" ) );
+    m_wNet = netRow( net );
+    m_wDriver = textRow( p.left, net, _( "Driver pin:" ), s_wave.driver, _( "found: an output pin, e.g. U1.12" ) );
+
+    wxStaticBoxSizer* models = box( p.left, p.leftSizer, _( "Models" ) );
+    m_wModels = textRow( p.left, models, _( "Pin models:" ), s_wave.models, _( "U1 = part.ibs; * = vdd 1.8 ron 30 rise 0.8" ) );
+    m_wCorner = choiceRow( p.left, models, _( "Corner:" ) );
+    m_wCorner->Append( _( "Typical" ) );
+    m_wCorner->Append( _( "Slow (min)" ) );
+    m_wCorner->Append( _( "Fast (max)" ) );
+    m_wCorner->SetSelection( s_wave.corner );
+
+    wxStaticBoxSizer* stim = box( p.left, p.leftSizer, _( "Stimulus" ) );
+    m_wFreq = textRow( p.left, stim, _( "Clock (MHz, 0 pulse):" ), wxString::FromUTF8( Js( s_wave.freq ) ) );
+    m_wXtalk = new wxCheckBox( stim->GetStaticBox(), wxID_ANY, _( "Crosstalk from the tracks beside it" ) );
+    m_wXtalk->SetValue( s_wave.crosstalk );
+    stim->Add( m_wXtalk, 0, wxALL, 4 );
+
+    note( p.left, p.leftSizer,
+          _( "The routed net is read as transmission lines: each track at the impedance and delay its width gives on the "
+             "stackup, each via barrel a short line with its stub, the series parts and terminations as they are. The "
+             "driver and receivers come from their IBIS files (a pin model line such as U1 = mcu.ibs names the file, its "
+             "component and model; a footprint whose Sim.Library field names an .ibs file is read from it), else the "
+             "interface's usual CMOS pin. Crosstalk takes each track beside the net, simulates its own driver, and "
+             "couples its edge with the coefficients a 2D field solve of the pair's cross-section gives." ) );
+
+    wxStaticBoxSizer* plot = box( p.right, p.rightSizer, _( "Waveforms" ) );
+    m_wPlot = new SI_PLOT_PANEL( plot->GetStaticBox(), FromDIP( 220 ) );
+    m_wPlot->Clear( _( "Choose a routed net and run." ) );
+    plot->Add( m_wPlot, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( plot )->SetProportion( 4 );
+
+    m_wRx = list( p.right, p.rightSizer, _( "Receivers" ),
+                  { _( "Receiver" ), _( "Delay rise / fall (ns)" ), _( "Route" ), _( "Overshoot" ), _( "Undershoot" ),
+                    _( "Ringback margin" ), _( "Settles (ns)" ), _( "Crosstalk" ) },
+                  80 );
+    m_wRx->SetColumnWidth( 1, FromDIP( 140 ) );
+    m_wRx->SetColumnWidth( 2, FromDIP( 130 ) );
+    m_wRx->SetColumnWidth( 5, FromDIP( 115 ) );
+
+    wxStaticBoxSizer* xt = box( p.right, p.rightSizer, _( "Crosstalk" ) );
+    wxBoxSizer*       xrow = new wxBoxSizer( wxHORIZONTAL );
+    m_wXList = new wxListCtrl( xt->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 80 ) ),
+                               wxLC_REPORT | wxLC_SINGLE_SEL );
+    int col = 0;
+
+    for( const wxString& c : { _( "Aggressor" ), _( "Layer" ), _( "Coupled" ), _( "Gap" ), _( "Kb / Kf" ),
+                               _( "Near / far end" ), _( "At receiver" ) } )
+    {
+        m_wXList->InsertColumn( col, c, wxLIST_FORMAT_LEFT, FromDIP( col == 0 ? 130 : col == 5 ? 105 : 72 ) );
+        col++;
+    }
+
+    m_wXPlot = new SI_PLOT_PANEL( xt->GetStaticBox(), FromDIP( 80 ) );
+    m_wXPlot->Clear( wxEmptyString );
+    m_wXList->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 80 ) ) );
+    xrow->Add( m_wXList, 3, wxEXPAND | wxRIGHT, 4 );
+    xrow->Add( m_wXPlot, 2, wxEXPAND );
+    xt->Add( xrow, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( xt )->SetProportion( 2 );
+
+    m_wFind = list( p.right, p.rightSizer, _( "Findings" ), { wxString(), _( "Description" ) }, 70 );
+    m_wFind->SetColumnWidth( 0, FromDIP( 64 ) );
+    m_wFind->SetColumnWidth( 1, FromDIP( 900 ) );
+
+    for( wxListCtrl* l : { m_wRx, m_wFind } )
+        l->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 70 ) ) );
+
+    p.summary->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 90 ) ) );
+    p.rightSizer->GetItem( (size_t) 0 )->SetProportion( 0 );
+
+    m_wXList->Bind( wxEVT_LIST_ITEM_SELECTED,
+                    [this]( wxListEvent& e )
+                    {
+                        const nlohmann::json& xs = m_answer[WAVEFORM].value( "crosstalk", nlohmann::json::array() );
+
+                        if( e.GetIndex() >= 0 && e.GetIndex() < (long) xs.size() && xs[e.GetIndex()]["at"].is_array() )
+                            focusOn( xs[e.GetIndex()]["at"][0].get<double>(), xs[e.GetIndex()]["at"][1].get<double>() );
+                    } );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::buildChannel( const PAGE& p )
+{
+    wxStaticBoxSizer* ch = box( p.left, p.leftSizer, _( "Channel" ) );
+    m_cNet = netRow( ch );
+    m_cTouchstone = choiceRow( p.left, ch, _( "Or Touchstone:" ) );
+    m_cRate = textRow( p.left, ch, _( "Line rate (Gb/s, 0 auto):" ), wxString::FromUTF8( Js( s_channel.rate ) ) );
+
+    wxStaticBoxSizer* eq = box( p.left, p.leftSizer, _( "Equalisation" ) );
+    m_cFfe = textRow( p.left, eq, _( "Tx FFE taps:" ), s_channel.ffe, _( "-0.1, 0.8, -0.1 (or auto)" ) );
+    m_cCtle = textRow( p.left, eq, _( "Rx CTLE (dB):" ), s_channel.ctle, _( "dB, or auto" ) );
+    m_cDfe = textRow( p.left, eq, _( "Rx DFE taps:" ), wxString::FromUTF8( Js( s_channel.dfe ) ) );
+    m_cTxAmi = choiceRow( p.left, eq, _( "Tx .ami:" ) );
+    m_cRxAmi = choiceRow( p.left, eq, _( "Rx .ami:" ) );
+
+    wxStaticBoxSizer* pins = box( p.left, p.leftSizer, _( "Pins and jitter" ) );
+    m_cModels = textRow( p.left, pins, _( "Pin models:" ), s_channel.models, _( "U1 = phy.ibs" ) );
+    m_cRj = textRow( p.left, pins, _( "Random jitter (ps):" ), wxString::FromUTF8( Js( s_channel.rj ) ) );
+
+    note( p.left, p.leftSizer,
+          _( "The channel's transfer function from the driver to the receiver's die, with conductor and dielectric loss "
+             "on every line, the vias, stubs and other loads, or from a Touchstone file in the project (simulate_em "
+             "writes one). Its pulse response builds the eye of a pseudo-random pattern, after a transmitter FFE, a "
+             "receiver CTLE and a DFE: the statistical flow of IBIS-AMI. An .ami file's executable is not run: its "
+             "declared taps, CTLE peaking and DFE taps set the built-in equalisers. The eye is checked against the "
+             "interface's receiver mask at a 1e-12 bit error ratio." ) );
+
+    wxStaticBoxSizer* eye = box( p.right, p.rightSizer, _( "Eye" ) );
+    m_cEye = new SI_PLOT_PANEL( eye->GetStaticBox(), FromDIP( 300 ) );
+    m_cEye->Clear( _( "Choose the net (a pair's positive net) and run." ) );
+    eye->Add( m_cEye, 1, wxEXPAND | wxALL, 2 );
+    p.rightSizer->GetItem( eye )->SetProportion( 5 );
+
+    m_cFind = list( p.right, p.rightSizer, _( "Findings" ), { wxString(), _( "Description" ) }, 80 );
+    m_cFind->SetColumnWidth( 0, FromDIP( 64 ) );
+    m_cFind->SetColumnWidth( 1, FromDIP( 900 ) );
+    m_cFind->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 80 ) ) );
+    p.summary->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 100 ) ) );
+    p.rightSizer->GetItem( (size_t) 0 )->SetProportion( 0 );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::buildDdr( const PAGE& p )
+{
+    wxStaticBoxSizer* mem = box( p.left, p.leftSizer, _( "Memory" ) );
+    m_dFamily = choiceRow( p.left, mem, _( "Family:" ) );
+
+    for( const wxString& f : { _( "Found from the nets" ), wxString( wxS( "DDR2" ) ), wxString( wxS( "DDR3" ) ),
+                               wxString( wxS( "DDR4" ) ), wxString( wxS( "LPDDR4" ) ) } )
+        m_dFamily->Append( f );
+
+    m_dFamily->SetSelection( s_ddr.family );
+    m_dRate = textRow( p.left, mem, _( "Data rate (MT/s):" ), wxString::FromUTF8( Js( s_ddr.rate ) ) );
+    m_dController = textRow( p.left, mem, _( "Controller:" ), s_ddr.controller, _( "found: U1" ) );
+    m_dMemories = textRow( p.left, mem, _( "Memories:" ), s_ddr.memories, _( "found by part: U2, U3" ) );
+
+    wxStaticBoxSizer* pins = box( p.left, p.leftSizer, _( "Pins" ) );
+    m_dModels = textRow( p.left, pins, _( "Pin models:" ), s_ddr.models, _( "U2 = mt41k.ibs" ) );
+    m_dSimulate = new wxCheckBox( pins->GetStaticBox(), wxID_ANY, _( "Simulate each net (else electrical length)" ) );
+    m_dSimulate->SetValue( s_ddr.simulate );
+    pins->Add( m_dSimulate, 0, wxALL, 4 );
+
+    note( p.left, p.leftSizer,
+          _( "The bus is found by its net names (DQ, DQS, DM, address and command, CK). Each net is simulated from the "
+             "controller's pin into every memory pin's load; the DQ to DQS skew of every byte lane, the address and "
+             "command to clock skew at every memory and the skew inside each pair are checked, with the setup and hold "
+             "margins they leave against JEDEC's base tDS / tDH / tIS / tIH (DDR4: the DQ receiver mask). Type your "
+             "memory's own values into a script or the MCP tool to override them." ) );
+
+    m_dChecks = list( p.right, p.rightSizer, _( "Timing checks" ),
+                      { wxString(), _( "Check" ), _( "Group" ), _( "Memory" ), _( "Value" ), _( "Limit" ), _( "Margin" ),
+                        _( "Worst" ) },
+                      180 );
+    m_dChecks->SetColumnWidth( 0, FromDIP( 50 ) );
+    m_dChecks->SetColumnWidth( 1, FromDIP( 250 ) );
+    m_dChecks->SetColumnWidth( 7, FromDIP( 150 ) );
+    m_dNets = list( p.right, p.rightSizer, _( "Nets" ),
+                    { _( "Net" ), _( "Group" ), _( "Flight time (ns) per memory" ), _( "Routed (mm)" ) }, 140 );
+    m_dNets->SetColumnWidth( 0, FromDIP( 160 ) );
+    m_dNets->SetColumnWidth( 2, FromDIP( 300 ) );
+    m_dNets->SetColumnWidth( 3, FromDIP( 160 ) );
+    m_dFind = list( p.right, p.rightSizer, _( "Findings" ), { wxString(), _( "Description" ) }, 80 );
+    m_dFind->SetColumnWidth( 0, FromDIP( 64 ) );
+    m_dFind->SetColumnWidth( 1, FromDIP( 900 ) );
+
+    for( wxListCtrl* l : { m_dChecks, m_dNets, m_dFind } )
+        l->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 80 ) ) );
+
+    p.summary->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 100 ) ) );
+    p.rightSizer->GetItem( (size_t) 0 )->SetProportion( 0 );
+    p.rightSizer->GetItem( (size_t) 1 )->SetProportion( 3 );
+    p.rightSizer->GetItem( (size_t) 2 )->SetProportion( 2 );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showFindings( wxListCtrl* aList, const nlohmann::json& r )
+{
+    aList->DeleteAllItems();
+
+    for( const nlohmann::json& f : r.value( "findings", nlohmann::json::array() ) )
+    {
+        std::string level = f.value( "level", std::string( "note" ) );
+        wxString    lvl = level == "error" ? _( "Error" ) : level == "warning" ? _( "Warning" ) : _( "Note" );
+        long        i = aList->InsertItem( aList->GetItemCount(), lvl );
+        aList->SetItem( i, 1, wxString::FromUTF8( f.value( "text", std::string() ) ) );
+        aList->SetItemTextColour( i, levelColour( level, 1 ).Darkened( 0.15 ).ToColour() );
+    }
+
+    for( const nlohmann::json& n : r.value( "notes", nlohmann::json::array() ) )
+    {
+        long i = aList->InsertItem( aList->GetItemCount(), wxEmptyString );
+        aList->SetItem( i, 1, jsText( n ) );
+        aList->SetItemTextColour( i, wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+    }
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showWaveform( const nlohmann::json& r )
+{
+    wxString html;
+    bool     ok = r.value( "ok", false );
+    html << wxS( "<b><font color='" ) << ( ok ? wxS( "#2a8a3a" ) : wxS( "#cc3333" ) ) << wxS( "'>" )
+         << ( ok ? _( "Clean edges" ) : _( "Needs work" ) ) << wxS( "</font></b>" );
+
+    for( const nlohmann::json& t : r.value( "summary", nlohmann::json::array() ) )
+        html << wxS( "<div>" ) << esc( t.get<std::string>() ) << wxS( "</div>" );
+
+    setSummary( html );
+
+    if( r.contains( "waves" ) )
+    {
+        const nlohmann::json&               w = r["waves"];
+        std::vector<SI_PLOT_PANEL::SERIES> series;
+
+        for( const nlohmann::json& s : w["series"] )
+            series.push_back( { s.value( "name", std::string() ), numbers( s["v"] ), s.value( "dashed", false ) } );
+
+        m_wPlot->SetWave( numbers( w["t"] ), std::move( series ), w.value( "vih", 0.0 ), w.value( "vil", 0.0 ),
+                          w.value( "vdd", 1.0 ), r.value( "net", std::string() ) + ": reflections", "V" );
+    }
+
+    if( r.contains( "xtalk_wave" ) )
+    {
+        std::vector<double> mv = numbers( r["xtalk_wave"]["v"] );
+        double              pk = 1;
+
+        for( double& v : mv )
+        {
+            v *= 1000;
+            pk = std::max( pk, std::fabs( v ) );
+        }
+
+        m_wXPlot->SetWave( numbers( r["xtalk_wave"]["t"] ), { { "at the receiver (mV)", mv, false } }, pk, -pk, pk,
+                           "", "mV", "peak", "peak" );
+    }
+    else
+    {
+        m_wXPlot->Clear( r.contains( "crosstalk" ) ? wxString() : _( "No coupled tracks." ) );
+    }
+
+    m_wRx->DeleteAllItems();
+
+    for( const nlohmann::json& x : r.value( "receivers", nlohmann::json::array() ) )
+    {
+        long i = m_wRx->InsertItem( m_wRx->GetItemCount(), jsText( x["pin"] ) );
+        m_wRx->SetItem( i, 1, fmtJ( x["delay_rise_ns"] ) + wxS( " / " ) + fmtJ( x["delay_fall_ns"] ) );
+        m_wRx->SetItem( i, 2, fmtJ( x["route_mm"], 2 ) + wxS( " mm, " ) + jsText( x["vias"] ) + wxS( " vias" ) );
+        m_wRx->SetItem( i, 3, fmtJ( x["overshoot_v"] ) + wxS( " V" ) );
+        m_wRx->SetItem( i, 4, fmtJ( x["undershoot_v"] ) + wxS( " V" ) );
+        m_wRx->SetItem( i, 5, x["ringback_margin_v"].is_null() ? wxString( wxS( "-" ) ) : fmtJ( x["ringback_margin_v"] ) + wxS( " V" ) );
+        m_wRx->SetItem( i, 6, fmtJ( x["settle_ns"] ) );
+        m_wRx->SetItem( i, 7, x.contains( "crosstalk_mv" ) ? jsText( x["crosstalk_mv"] ) + wxS( " mV" ) : wxString() );
+
+        if( !x.value( "ok", true ) )
+            m_wRx->SetItemTextColour( i, levelColour( "error", 1 ).Darkened( 0.15 ).ToColour() );
+    }
+
+    m_wXList->DeleteAllItems();
+
+    for( const nlohmann::json& x : r.value( "crosstalk", nlohmann::json::array() ) )
+    {
+        long i = m_wXList->InsertItem( m_wXList->GetItemCount(), jsText( x["aggressor"] ) );
+        m_wXList->SetItem( i, 1, jsText( x["layer"] ) );
+        m_wXList->SetItem( i, 2, fmtJ( x["coupled_mm"], 2 ) + wxS( " mm" ) );
+        m_wXList->SetItem( i, 3, fmtJ( x["gap_mm"] ) + wxS( " mm" ) );
+        m_wXList->SetItem( i, 4, fmtJ( x["kb"] ) + wxS( " / " ) + fmtJ( x["kf"] ) );
+        m_wXList->SetItem( i, 5, jsText( x["next_mv"] ) + wxS( " / " ) + jsText( x["fext_mv"] ) + wxS( " mV" ) );
+        m_wXList->SetItem( i, 6, jsText( x["at_receiver_mv"] ) + wxS( " mV" ) );
+    }
+
+    showFindings( m_wFind, r );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showChannel( const nlohmann::json& r )
+{
+    wxString html;
+    bool     ok = r.value( "ok", false );
+    html << wxS( "<b><font color='" ) << ( ok ? wxS( "#2a8a3a" ) : wxS( "#cc3333" ) ) << wxS( "'>" )
+         << ( ok ? _( "Passes the mask" ) : _( "Fails the mask" ) ) << wxS( "</font></b>" );
+
+    for( const nlohmann::json& t : r.value( "summary", nlohmann::json::array() ) )
+        html << wxS( "<div>" ) << esc( t.get<std::string>() ) << wxS( "</div>" );
+
+    const nlohmann::json& eq = r["equalisation"];
+    wxString              ffe, dfe;
+
+    for( const nlohmann::json& x : eq.value( "ffe", nlohmann::json::array() ) )
+        ffe << ( ffe.IsEmpty() ? wxS( "" ) : wxS( " / " ) ) << jsText( x );
+
+    for( const nlohmann::json& x : eq.value( "dfe", nlohmann::json::array() ) )
+        dfe << ( dfe.IsEmpty() ? wxS( "" ) : wxS( " / " ) ) << fmtJ( x.get<double>() * 1000, 1 );
+
+    html << wxS( "<div>" )
+         << wxString::Format( _( "Equalisation: FFE %s, CTLE %s dB, DFE %s." ), ffe, jsText( eq["ctle_db"] ),
+                              dfe.IsEmpty() ? _( "off" ) : dfe + wxS( " mV" ) )
+         << wxS( "</div>" );
+    setSummary( html );
+
+    if( r.contains( "density" ) )
+    {
+        const nlohmann::json& d = r["density"];
+        const nlohmann::json& e = r["eye"];
+        double                ui = r.value( "ui_ps", 1.0 );
+        double                mid = ( e["level_mv"][0].get<double>() + e["level_mv"][1].get<double>() ) / 2000;
+        std::string           title = r.value( "receiver", std::string() ) + " at " + Js( r.value( "rate_gbps", 0.0 ) )
+                            + " Gb/s: " + Js( e.value( "height_mv", 0.0 ) ) + " mV x " + Js( e.value( "width_ui", 0.0 ) )
+                            + " UI (" + Js( e.value( "height_at_ber_mv", 0.0 ) ) + " mV x "
+                            + Js( e.value( "width_at_ber_ui", 0.0 ) ) + " UI at BER)";
+
+        m_cEye->SetEye( d.value( "nx", 0 ), d.value( "ny", 0 ), d.value( "v0", 0.0 ), d.value( "v1", 1.0 ),
+                        numbers( d["counts"] ), 1 + e.value( "centre_ps", 0.0 ) / ( ui ? ui : 1 ), mid,
+                        r["mask"].value( "width_ui", 0.0 ) / 2, r["mask"].value( "height_mv", 0.0 ) / 2000,
+                        r.value( "pass", false ), title );
+    }
+
+    showFindings( m_cFind, r );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showDdr( const nlohmann::json& r )
+{
+    wxString html;
+    bool     ok = r.value( "ok", false );
+    html << wxS( "<b><font color='" ) << ( ok ? wxS( "#2a8a3a" ) : wxS( "#cc3333" ) ) << wxS( "'>" )
+         << ( ok ? _( "Timing met" ) : _( "Timing fails" ) ) << wxS( "</font></b>" );
+
+    for( const nlohmann::json& t : r.value( "summary", nlohmann::json::array() ) )
+        html << wxS( "<div>" ) << esc( t.get<std::string>() ) << wxS( "</div>" );
+
+    const nlohmann::json& t = r["timing"];
+    html << wxS( "<div><font color='#888888'>" ) << wxS( "tDS " ) << jsText( t["t_ds_ps"] ) << wxS( " / tDH " )
+         << jsText( t["t_dh_ps"] ) << wxS( " / tIS " ) << jsText( t["t_is_ps"] ) << wxS( " / tIH " ) << jsText( t["t_ih_ps"] )
+         << wxS( " ps" );
+
+    if( t.contains( "dq_mask_ui" ) && t["dq_mask_ui"].is_number() && t["dq_mask_ui"].get<double>() != 0 )
+        html << wxS( ", DQ mask " ) << jsText( t["dq_mask_ui"] ) << wxS( " UI" );
+
+    html << wxS( ": " ) << esc( t.value( "source", std::string() ) ) << wxS( "</font></div>" );
+    setSummary( html );
+
+    m_dChecks->DeleteAllItems();
+
+    for( const nlohmann::json& c : r.value( "checks", nlohmann::json::array() ) )
+    {
+        bool cok = c.value( "ok", false );
+        long i = m_dChecks->InsertItem( m_dChecks->GetItemCount(), cok ? _( "OK" ) : _( "Fails" ) );
+        m_dChecks->SetItem( i, 1, jsText( c["check"] ) );
+        m_dChecks->SetItem( i, 2, jsText( c["group"] ) );
+        m_dChecks->SetItem( i, 3, c.contains( "memory" ) ? jsText( c["memory"] ) : wxString() );
+        m_dChecks->SetItem( i, 4, jsText( c["value_ps"] ) + wxS( " ps" ) );
+        m_dChecks->SetItem( i, 5, fmtJ( c["limit_ps"], 1 ) + wxS( " ps" ) );
+        m_dChecks->SetItem( i, 6, jsText( c["margin_ps"] ) + wxS( " ps" ) );
+        m_dChecks->SetItem( i, 7, c.contains( "worst" ) ? jsText( c["worst"] ) : wxString() );
+
+        if( !cok )
+            m_dChecks->SetItemTextColour( i, levelColour( "error", 1 ).Darkened( 0.15 ).ToColour() );
+    }
+
+    m_dNets->DeleteAllItems();
+
+    for( const nlohmann::json& n : r.value( "nets", nlohmann::json::array() ) )
+    {
+        long     i = m_dNets->InsertItem( m_dNets->GetItemCount(), jsText( n["net"] ) );
+        wxString group = jsText( n["group"] );
+
+        if( n.contains( "lane" ) )
+            group << wxS( " " ) << jsText( n["lane"] );
+
+        wxString mm;
+
+        for( const nlohmann::json& x : n.value( "route_mm", nlohmann::json::array() ) )
+            mm << ( mm.IsEmpty() ? wxS( "" ) : wxS( ", " ) ) << jsText( x );
+
+        m_dNets->SetItem( i, 1, group );
+        m_dNets->SetItem( i, 2, jsText( n["flight_ns"] ) );
+        m_dNets->SetItem( i, 3, mm );
+    }
+
+    showFindings( m_dFind, r );
+}
+
+
 DIALOG_SIGNAL_INTEGRITY::DIALOG_SIGNAL_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
-        DIALOG_BOARD_ANALYSIS( aFrame, _( "Signal Integrity" ), false )
+        DIALOG_BOARD_ANALYSIS( aFrame, _( "Signal Integrity" ), false, _( "Checks" ) )
 {
     wxStaticBoxSizer* nets = box( m_left, m_leftSizer, _( "Nets" ) );
     m_scope = new wxChoice( nets->GetStaticBox(), wxID_ANY );
@@ -1259,16 +2725,247 @@ DIALOG_SIGNAL_INTEGRITY::DIALOG_SIGNAL_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
     m_showOnBoard->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& ) { s_si.show = m_showOnBoard->GetValue(); restyle(); } );
 
     setSummary( _( "Run the check to see how the fast nets' return path and via stubs fare." ) );
+
+    // the simulation pages, as the web editor's dialog
+    buildWaveform( addPage( _( "Waveform" ) ) );
+    buildChannel( addPage( _( "Eye / Channel" ) ) );
+    buildDdr( addPage( _( "DDR Timing" ) ) );
+    fillNets();
+
+    {
+        nlohmann::json files = modelFiles();
+        m_amiFiles.clear();
+        m_tsFiles.clear();
+        static const std::regex amiRe( R"(\.ami$)", std::regex::icase );
+
+        for( auto it = files.begin(); it != files.end(); ++it )
+            ( std::regex_search( it.key(), amiRe ) ? m_amiFiles : m_tsFiles )
+                    .push_back( it.key() );
+
+        for( wxChoice* c : { m_cTxAmi, m_cRxAmi, m_cTouchstone } )
+            c->Append( _( "(none)" ) );
+
+        for( const std::string& f : m_amiFiles )
+        {
+            m_cTxAmi->Append( wxString::FromUTF8( f ) );
+            m_cRxAmi->Append( wxString::FromUTF8( f ) );
+        }
+
+        for( const std::string& f : m_tsFiles )
+        {
+            if( !std::regex_search( f, std::regex( R"(\.ibs$)", std::regex::icase ) ) )
+                m_cTouchstone->Append( wxString::FromUTF8( f ) );
+        }
+
+        for( auto [c, saved] : { std::make_pair( m_cTxAmi, s_channel.tx ), std::make_pair( m_cRxAmi, s_channel.rx ),
+                                 std::make_pair( m_cTouchstone, s_channel.ts ) } )
+        {
+            int i = saved.empty() ? wxNOT_FOUND : c->FindString( wxString::FromUTF8( saved ), true );
+            c->SetSelection( i == wxNOT_FOUND ? 0 : i );
+        }
+    }
+
+    for( const PAGE& pg : m_pages )
+        pg.left->SetMinSize( wxSize( FromDIP( 380 ), -1 ) );
+
+    for( size_t i = WAVEFORM; i < m_pages.size(); i++ )
+    {
+        m_pages[i].summary->SetPage( wxS( "<html><body>" )
+                                     + ( i == WAVEFORM ? _( "Choose a routed net and run." )
+                                         : i == CHANNEL ? _( "Choose the net (a pair's positive net) and run." )
+                                                        : _( "Run to find the memory bus and check its timing." ) )
+                                     + wxS( "</body></html>" ) );
+    }
+
     finishDialogSettings();
-    SetSize( FromDIP( wxSize( 1060, 800 ) ) );
+    SetSize( FromDIP( wxSize( 1120, 860 ) ) );
 
     // as the web editor's dialog, the check runs when it opens
-    CallAfter( [this]() { run(); } );
+    CallAfter( [this]()
+               {
+                   pageChanged();
+                   run();
+               } );
 }
 
 
 std::function<void()> DIALOG_SIGNAL_INTEGRITY::prepareRun( wxString& aError )
 {
+    m_runPage = page();
+
+    if( m_runPage != CHECKS )
+    {
+        nlohmann::json a;
+
+        if( m_runPage == WAVEFORM )
+        {
+            s_wave.net = netOf( m_wNet );
+
+            if( s_wave.net.empty() )
+            {
+                aError = _( "Choose the net." );
+                return {};
+            }
+
+            s_wave.driver = m_wDriver->GetValue();
+            s_wave.models = m_wModels->GetValue();
+            s_wave.freq = numOf( m_wFreq, 0 );
+            s_wave.crosstalk = m_wXtalk->GetValue();
+            s_wave.corner = std::max( 0, m_wCorner->GetSelection() );
+
+            a = { { "kind", "si_waveform" }, { "net", s_wave.net }, { "crosstalk", s_wave.crosstalk },
+                  { "corner", CORNERS[s_wave.corner] }, { "waves", true } };
+
+            wxString driver = s_wave.driver.Strip( wxString::both );
+
+            if( !driver.IsEmpty() )
+                a["driver"] = driver.ToStdString( wxConvUTF8 );
+
+            if( s_wave.freq > 0 )
+                a["freq_mhz"] = s_wave.freq;
+
+            nlohmann::json models = parseModels( s_wave.models );
+
+            if( !models.is_null() )
+                a["models"] = models;
+        }
+        else if( m_runPage == CHANNEL )
+        {
+            int ts = m_cTouchstone->GetSelection();
+            s_channel.ts = ts > 0 ? m_cTouchstone->GetString( ts ).ToStdString( wxConvUTF8 ) : std::string();
+            s_channel.net = netOf( m_cNet );
+
+            if( s_channel.net.empty() && s_channel.ts.empty() )
+            {
+                aError = _( "Choose the net or a Touchstone file." );
+                return {};
+            }
+
+            s_channel.rate = numOf( m_cRate, 0 );
+            s_channel.ffe = m_cFfe->GetValue();
+            s_channel.ctle = m_cCtle->GetValue();
+            s_channel.dfe = numOf( m_cDfe, 0 );
+            s_channel.tx = m_cTxAmi->GetSelection() > 0 ? m_cTxAmi->GetStringSelection().ToStdString( wxConvUTF8 ) : "";
+            s_channel.rx = m_cRxAmi->GetSelection() > 0 ? m_cRxAmi->GetStringSelection().ToStdString( wxConvUTF8 ) : "";
+            s_channel.models = m_cModels->GetValue();
+            s_channel.rj = numOf( m_cRj, 0 );
+
+            a = { { "kind", "si_channel" }, { "waves", true } };
+
+            if( !s_channel.ts.empty() )
+                a["touchstone"] = s_channel.ts;
+            else
+                a["net"] = s_channel.net;
+
+            if( s_channel.rate > 0 )
+                a["rate_gbps"] = s_channel.rate;
+
+            wxString f = s_channel.ffe.Strip( wxString::both );
+            wxString c = s_channel.ctle.Strip( wxString::both );
+
+            if( f == wxS( "auto" ) )
+            {
+                a["ffe"] = "auto";
+            }
+            else if( !f.IsEmpty() )
+            {
+                nlohmann::json taps = nlohmann::json::array();
+                f.Replace( wxS( "," ), wxS( " " ) );
+
+                for( const wxString& t : wxSplit( f, ' ' ) )
+                {
+                    double v;
+
+                    if( !t.IsEmpty() && t.ToCDouble( &v ) && std::isfinite( v ) )
+                        taps.push_back( v );
+                }
+
+                a["ffe"] = taps;
+            }
+
+            double ctle;
+
+            if( c == wxS( "auto" ) )
+                a["ctle_db"] = "auto";
+            else if( !c.IsEmpty() && c.ToCDouble( &ctle ) )
+                a["ctle_db"] = ctle;
+
+            if( s_channel.dfe > 0 )
+                a["dfe_taps"] = s_channel.dfe;
+
+            if( !s_channel.tx.empty() )
+                a["tx_ami"] = s_channel.tx;
+
+            if( !s_channel.rx.empty() )
+                a["rx_ami"] = s_channel.rx;
+
+            if( s_channel.rj > 0 )
+                a["rj_ps"] = s_channel.rj;
+
+            nlohmann::json models = parseModels( s_channel.models );
+
+            if( !models.is_null() )
+                a["models"] = models;
+        }
+        else
+        {
+            s_ddr.family = std::max( 0, m_dFamily->GetSelection() );
+            s_ddr.rate = numOf( m_dRate, 0 );
+            s_ddr.controller = m_dController->GetValue();
+            s_ddr.memories = m_dMemories->GetValue();
+            s_ddr.models = m_dModels->GetValue();
+            s_ddr.simulate = m_dSimulate->GetValue();
+
+            a = { { "kind", "ddr_timing" }, { "simulate", s_ddr.simulate } };
+
+            if( s_ddr.family > 0 )
+                a["family"] = FAMILIES[s_ddr.family];
+
+            if( s_ddr.rate > 0 )
+                a["rate_mts"] = s_ddr.rate;
+
+            wxString ctl = s_ddr.controller.Strip( wxString::both );
+
+            if( !ctl.IsEmpty() )
+                a["controller"] = ctl.ToStdString( wxConvUTF8 );
+
+            wxString mems = s_ddr.memories;
+            mems.Replace( wxS( "," ), wxS( " " ) );
+            nlohmann::json list = nlohmann::json::array();
+
+            for( const wxString& m : wxSplit( mems, ' ' ) )
+            {
+                if( !m.Strip( wxString::both ).IsEmpty() )
+                    list.push_back( m.Strip( wxString::both ).ToStdString( wxConvUTF8 ) );
+            }
+
+            if( !list.empty() )
+                a["memories"] = list;
+
+            nlohmann::json models = parseModels( s_ddr.models );
+
+            if( !models.is_null() )
+                a["models"] = models;
+        }
+
+        a["files"] = modelFiles();
+        m_request = a;
+        m_phys = ReadBoard( m_frame->GetBoard() );
+        m_answer[m_runPage] = nlohmann::json();
+        m_marks[m_runPage].clear();
+        int pg = m_runPage;
+
+        return [this, pg]()
+        {
+            nlohmann::json r = RunAnalysisJson( *m_phys, m_request );
+
+            if( r.contains( "error" ) )
+                throw std::runtime_error( r["error"].get<std::string>() );
+
+            m_answer[pg] = std::move( r );
+        };
+    }
+
     s_si.scope = std::max( 0, m_scope->GetSelection() );
     s_si.nets = m_nets->GetValue();
     s_si.rate = numOf( m_rate, 0 );
@@ -1312,6 +3009,34 @@ std::function<void()> DIALOG_SIGNAL_INTEGRITY::prepareRun( wxString& aError )
 
 void DIALOG_SIGNAL_INTEGRITY::showResult()
 {
+    if( m_runPage != CHECKS )
+    {
+        const nlohmann::json& r = m_answer[m_runPage];
+        auto&                 marks = m_marks[m_runPage];
+
+        for( const nlohmann::json& f : r.value( "findings", nlohmann::json::array() ) )
+        {
+            if( f.contains( "at" ) && f["at"].is_array() && f["at"].size() == 2 )
+                marks.push_back( { PT{ f["at"][0].get<double>(), f["at"][1].get<double>() }, f.value( "level", std::string( "note" ) ) } );
+        }
+
+        for( const nlohmann::json& x : r.value( "crosstalk", nlohmann::json::array() ) )
+        {
+            if( x.contains( "at" ) && x["at"].is_array() && x["at"].size() == 2 )
+                marks.push_back( { PT{ x["at"][0].get<double>(), x["at"][1].get<double>() }, "note" } );
+        }
+
+        if( m_runPage == WAVEFORM )
+            showWaveform( r );
+        else if( m_runPage == CHANNEL )
+            showChannel( r );
+        else
+            showDdr( r );
+
+        restyle();
+        return;
+    }
+
     if( !m_res )
         return;
 
@@ -1412,9 +3137,25 @@ void DIALOG_SIGNAL_INTEGRITY::showResult()
 }
 
 
+void DIALOG_SIGNAL_INTEGRITY::pageChanged()
+{
+    m_backdrillButton->Show( page() == CHECKS );
+    Layout();
+}
+
+
 void DIALOG_SIGNAL_INTEGRITY::restyle()
 {
     std::vector<ANALYSIS_OVERLAY::PIN> pins;
+
+    if( page() != CHECKS )
+    {
+        for( const auto& [at, level] : m_marks[page()] )
+            pins.push_back( { at.x, at.y, 0.5, 0.08, levelColour( level, 0.85 ), true } );
+
+        setPins( std::move( pins ) );
+        return;
+    }
 
     if( m_res )
     {

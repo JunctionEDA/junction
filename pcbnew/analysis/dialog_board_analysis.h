@@ -30,11 +30,14 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <vector>
 
 #include <dialog_shim.h>
+#include <nlohmann/json.hpp>
 #include <wx/timer.h>
 
 #include "analysis_overlay.h"
+#include "pdn_ac.h"
 #include "si_check.h"
 #include "thermal_map.h"
 
@@ -43,6 +46,7 @@ class HTML_WINDOW;
 class wxBoxSizer;
 class wxCheckBox;
 class wxChoice;
+class wxComboBox;
 class wxListCtrl;
 class wxListEvent;
 class wxPanel;
@@ -53,12 +57,16 @@ class wxNotebook;
 
 /// The map picture in a dialog: a layer's cells over the outline, with a colour scale.
 class ANALYSIS_MAP_PANEL;
+/// A waveform (volts against ns) or an eye (density with its mask), drawn for the Signal Integrity pages.
+class SI_PLOT_PANEL;
 
 
 class DIALOG_BOARD_ANALYSIS : public DIALOG_SHIM
 {
 public:
-    DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap = true );
+    /// With aFirstPage the columns sit on the first page of a notebook, and addPage() adds more pages laid out alike.
+    DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap = true,
+                           const wxString& aFirstPage = wxEmptyString );
     ~DIALOG_BOARD_ANALYSIS() override;
 
 protected:
@@ -68,6 +76,22 @@ protected:
     virtual void showResult() = 0;
     /// The layer, map and marks to draw (canvas and picture) for the current settings.
     virtual void restyle() = 0;
+
+    /// A notebook page with its own settings column, result column and verdict.
+    struct PAGE
+    {
+        wxPanel*     left = nullptr;
+        wxPanel*     right = nullptr;
+        wxBoxSizer*  leftSizer = nullptr;
+        wxBoxSizer*  rightSizer = nullptr;
+        HTML_WINDOW* summary = nullptr;
+    };
+
+    PAGE addPage( const wxString& aTitle );
+    /// The page shown (0 with no notebook).
+    int  page() const;
+    /// The page changed: the verdict box is the new page's; the markers follow in restyle().
+    virtual void pageChanged() {}
 
     void run();
     void setSummary( const wxString& aHtml );
@@ -93,6 +117,8 @@ protected:
     static double   numOf( wxTextCtrl* aCtrl, double aDefault );
 
     PCB_EDIT_FRAME*      m_frame;
+    wxNotebook*          m_book = nullptr;
+    std::vector<PAGE>    m_pages;
     wxPanel*             m_left;
     wxPanel*             m_right;
     wxBoxSizer*          m_leftSizer;
@@ -143,6 +169,27 @@ private:
     ANALYSIS::IR_OPTIONS                 m_options;
     std::unique_ptr<ANALYSIS::IR_RESULT> m_res;
     std::vector<ANALYSIS::PT>            m_loadAt, m_copperAt;
+
+    // AC Impedance (pdn_ac)
+    void buildAc( const PAGE& aPage );
+    void showAc();
+
+    wxChoice*      m_acNet;
+    wxTextCtrl*    m_acLoad;
+    wxTextCtrl*    m_acTarget;
+    wxTextCtrl*    m_acRipple;
+    wxTextCtrl*    m_acStep;
+    wxTextCtrl*    m_acFmax;
+    wxTextCtrl*    m_acVrmR;
+    wxTextCtrl*    m_acVrmL;
+    wxCheckBox*    m_acSuggest;
+    SI_PLOT_PANEL* m_acPlot;
+    wxListCtrl*    m_capList;
+    HTML_WINDOW*   m_acSuggestions;
+    int                                   m_runPage = 0;
+    ANALYSIS::PDN_OPTIONS                 m_acOptions;
+    std::unique_ptr<ANALYSIS::PDN_RESULT> m_acRes;
+    std::vector<ANALYSIS::PDN_CAP>        m_capsShown;
 };
 
 
@@ -187,8 +234,25 @@ protected:
     std::function<void()> prepareRun( wxString& aError ) override;
     void showResult() override;
     void restyle() override;
+    void pageChanged() override;
 
 private:
+    enum { CHECKS = 0, WAVEFORM, CHANNEL, DDR };
+
+    void buildWaveform( const PAGE& aPage );
+    void buildChannel( const PAGE& aPage );
+    void buildDdr( const PAGE& aPage );
+    void fillNets();
+    /// A net typed or picked in a page: the board's name for it, or empty.
+    std::string netOf( wxComboBox* aBox ) const;
+    wxComboBox* netRow( wxSizer* aBox );
+    /// The project's IBIS, AMI and Touchstone files, name to text, for the request's "files".
+    nlohmann::json modelFiles() const;
+    void showWaveform( const nlohmann::json& r );
+    void showChannel( const nlohmann::json& r );
+    void showDdr( const nlohmann::json& r );
+    void showFindings( wxListCtrl* aList, const nlohmann::json& r );
+
     /// Via Properties > Backdrill on every via of the plan, as one undoable commit.
     void applyBackdrills();
 
@@ -209,6 +273,51 @@ private:
     std::unique_ptr<ANALYSIS::SI_RESULT> m_res;
     std::vector<int>                     m_shown;      ///< findings in the list's order (errors first)
     int                                  m_selected = -1;
+
+    // Waveform
+    wxComboBox*    m_wNet;
+    wxTextCtrl*    m_wDriver;
+    wxTextCtrl*    m_wModels;
+    wxChoice*      m_wCorner;
+    wxTextCtrl*    m_wFreq;
+    wxCheckBox*    m_wXtalk;
+    SI_PLOT_PANEL* m_wPlot;
+    SI_PLOT_PANEL* m_wXPlot;
+    wxListCtrl*    m_wRx;
+    wxListCtrl*    m_wXList;
+    wxListCtrl*    m_wFind;
+
+    // Eye / Channel
+    wxComboBox*    m_cNet;
+    wxChoice*      m_cTouchstone;
+    wxTextCtrl*    m_cRate;
+    wxTextCtrl*    m_cFfe;
+    wxTextCtrl*    m_cCtle;
+    wxTextCtrl*    m_cDfe;
+    wxChoice*      m_cTxAmi;
+    wxChoice*      m_cRxAmi;
+    wxTextCtrl*    m_cModels;
+    wxTextCtrl*    m_cRj;
+    SI_PLOT_PANEL* m_cEye;
+    wxListCtrl*    m_cFind;
+
+    // DDR Timing
+    wxChoice*      m_dFamily;
+    wxTextCtrl*    m_dRate;
+    wxTextCtrl*    m_dController;
+    wxTextCtrl*    m_dMemories;
+    wxTextCtrl*    m_dModels;
+    wxCheckBox*    m_dSimulate;
+    wxListCtrl*    m_dChecks;
+    wxListCtrl*    m_dNets;
+    wxListCtrl*    m_dFind;
+
+    std::vector<std::string> m_netNames;     ///< the net choices' names, routed nets first
+    std::vector<std::string> m_amiFiles, m_tsFiles;
+    int                      m_runPage = 0;
+    nlohmann::json           m_request;
+    nlohmann::json           m_answer[4];    ///< each page's last answer
+    std::vector<std::pair<ANALYSIS::PT, std::string>> m_marks[4]; ///< each page's findings on the board
 };
 
 #endif

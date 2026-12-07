@@ -2,6 +2,9 @@
 // (pcbnew/analysis, run by the native engine twin junction_engine) against the web editor's TypeScript engines
 // (server/web/domains/pcb/sim/ir-drop.ts, thermal.ts through static/dist/fab.js) on the same boards.
 //
+// ONLY=si / wave / ac runs one part: the checks, the waveform / eye / DDR answers (integrity-run.ts checkSignalIntegrity),
+// or the PDN AC impedance (pdn-ac.ts).
+//
 // For each board: the signal integrity checks (sim/si-check.ts) three ways (the fast nets, every signal net, and
 // 10 Gb/s with a 0.3 mm stub limit so the backdrill planner runs), then the DC voltage drop of every supply net (the default source and loads, 1 A), and a thermal map with
 // those rails at 0.5 A each.  The worst load's drop, every load's drop, the copper loss and the peak density, and
@@ -91,12 +94,89 @@ function siCompare(board, ctx) {
   });
 }
 
-const ONLY = process.env.ONLY || "";   // "si": the signal integrity checks only
+// waveform, eye and DDR timing (sim/si-wave.ts, si-channel.ts, si-ddr.ts through integrity-run.ts checkSignalIntegrity):
+// every field of the answer, numbers within the tolerance, text with its numbers masked
+function deepSame(tag, ts, c, depth = 0) {
+  const absFor = (k) => (/_mv$|^mv$/.test(k) ? 3 : /_ps$/.test(k) ? 1.5 : /_ns$/.test(k) ? 0.002 : /_db$|^db$/.test(k) ? 0.05 : 0.012);
+  if (typeof ts === "number" || typeof c === "number") return same(tag, ts, c, TOL, absFor(tag.split(" ").pop()));
+  if (typeof ts === "string" && typeof c === "string") {
+    checks++; if (ts === c) return true;
+    const mask = (x) => x.replace(/-?\d+(\.\d+)?(e[-+]?\d+)?/g, "#");
+    if (mask(ts) === mask(c)) return true;
+    fails++; console.log(`    DIFF ${tag}\n      ts  ${ts}\n      c++ ${c}`); return false;
+  }
+  if (Array.isArray(ts) && Array.isArray(c)) {
+    checks++; if (ts.length !== c.length) { fails++; console.log(`    DIFF ${tag} length ts ${ts.length} c++ ${c.length}${ts.length < 8 ? `\n      ts  ${JSON.stringify(ts).slice(0, 400)}\n      c++ ${JSON.stringify(c).slice(0, 400)}` : ""}`); return false; }
+    let ok = true; ts.forEach((x, i) => { if (!deepSame(`${tag}[${i}]`, x, c[i], depth + 1)) ok = false; }); return ok;
+  }
+  if (ts && c && typeof ts === "object" && typeof c === "object") {
+    let ok = true;
+    for (const k of new Set(Object.keys(ts).concat(Object.keys(c)))) {
+      if (k === "plot") continue;
+      if (!(k in c) || !(k in ts)) { if (ts[k] == null && c[k] == null) continue; checks++; fails++; ok = false; console.log(`    DIFF ${tag}.${k} only in ${k in ts ? "ts" : "c++"}: ${JSON.stringify(ts[k] ?? c[k]).slice(0, 200)}`); continue; }
+      if (!deepSame(`${tag} ${k}`, ts[k], c[k], depth + 1)) ok = false;
+    }
+    return ok;
+  }
+  checks++; if ((ts ?? null) === (c ?? null)) return true;
+  fails++; console.log(`    DIFF ${tag}: ts ${JSON.stringify(ts)} c++ ${JSON.stringify(c)}`); return false;
+}
+
+function waveCompare(board, ctx) {
+  let si; try { si = F.siCheck(ctx, {}); } catch { si = { nets: [] }; }
+  const fast = si.nets.map((n) => n.net);
+  const reqs = [];
+  for (const net of fast.slice(0, 6)) reqs.push({ kind: "si_waveform", mode: "waveform", net });
+  for (const n of si.nets.filter((x) => x.interface).slice(0, 3)) reqs.push({ kind: "si_channel", mode: "channel", net: n.net });
+  if (reqs.length) reqs.push({ kind: "si_channel", mode: "channel", net: reqs[0].net, rate_gbps: 2, ffe: "auto", ctle_db: "auto", dfe_taps: 2 });
+  reqs.push({ kind: "ddr_timing", mode: "ddr" });
+  const cpp = native(board, reqs);
+  reqs.forEach((req, k) => {
+    const o = Object.assign({ plot: false }, req); delete o.kind;
+    let ts; try { ts = F.checkSignalIntegrity(ctx, o).result; } catch (e) { ts = { error: e.message }; }
+    const c = cpp[k]; const tag = `${req.mode} ${req.net || ""}${req.rate_gbps ? " eq" : ""}`;
+    if (ts.error || c.error) { checks++; if (ts.error !== c.error) { fails++; console.log(`    DIFF ${tag}: ts ${ts.error || "ok"} / c++ ${c.error || "ok"}`); } else console.log(`  ${tag}: both refuse (${ts.error.slice(0, 90)})`); return; }
+    const before = fails;
+    deepSame(tag, ts, c);
+    console.log(`  ${tag}: ${fails === before ? "same" : `${fails - before} differences`} (${(ts.summary || [])[0] || ""})`.slice(0, 220));
+  });
+}
+
+// AC impedance of the PDN (sim/pdn-ac.ts through integrity-run.ts simulatePower mode "ac"): the answer the MCP gives,
+// and the |Z| curve itself
+function pdnCompare(board, ctx) {
+  const nets = F.supplyNets(ctx).slice(0, 6);
+  const reqs = nets.map((net) => ({ kind: "pdn_ac", mode: "ac", net }));
+  if (nets.length) reqs.push({ kind: "pdn_ac", mode: "ac", net: nets[0], target_ohm: 0.01, f_max: 2e8, add: [{ value: "10u", package: "0603", count: 2 }], tag: "tight" });
+  if (nets.length) reqs.push({ kind: "pdn_ac", mode: "ac", net: nets[0], waves: true, tag: "curve" });
+  const cpp = native(board, reqs.map((r) => { const o = Object.assign({}, r); delete o.tag; delete o.mode; return o; }));
+  reqs.forEach((req, k) => {
+    const c = cpp[k]; const tag = `ac ${req.net}${req.tag ? " " + req.tag : ""}`;
+    let ts;
+    if (req.tag === "curve") { try { ts = F.pdnAc(ctx, { net: req.net }); } catch (e) { ts = { error: e.message }; } }
+    else {
+      // integrity-run.ts simulatePower mode "ac": pdnBrief of pdnAc with the tool's arguments
+      const o = { net: req.net, target_ohm: req.target_ohm, f_max: req.f_max, add: req.add, suggest: true };
+      try { ts = JSON.parse(JSON.stringify(F.pdnBrief(F.pdnAc(ctx, o)))); } catch (e) { ts = { error: e.message }; }
+    }
+    if (ts.error || c.error) { checks++; if (ts.error !== c.error) { fails++; console.log(`    DIFF ${tag}: ts ${ts.error || "ok"} / c++ ${c.error || "ok"}`); } else console.log(`  ${tag}: both refuse (${ts.error.slice(0, 90)})`); return; }
+    const before = fails;
+    if (req.tag === "curve") { deepSame(`${tag} z`, ts.z, c.z); deepSame(`${tag} z_after`, ts.z_after, c.z_after); }
+    else deepSame(tag, ts, c);
+    console.log(`  ${tag}: ${fails === before ? "same" : `${fails - before} differences`} (${ts.ok !== undefined ? (ts.ok ? "under" : "over") + " " + ts.target_ohm + " ohm" : ""}${ts.capacitors ? ", " + ts.capacitors.length + " caps" : ""})`);
+  });
+}
+
+const ONLY = process.env.ONLY || "";   // "si": the signal integrity checks only; "wave": waveform, eye and DDR only; "ac": AC impedance only
 for (const board of process.argv.slice(2)) {
   console.log(board);
   const text = fs.readFileSync(board, "utf8");
   const ctx = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, projectName: "t" };
-  try { siCompare(board, ctx); } catch (e) { if (!/could not load/.test(e.message)) throw e; console.log(`  skipped: ${e.message}`); continue; }
+  try {
+    if (ONLY === "ac") { pdnCompare(board, ctx); continue; }
+    if (ONLY !== "wave") siCompare(board, ctx); if (!ONLY || ONLY === "wave") waveCompare(board, ctx); if (!ONLY) pdnCompare(board, ctx);
+  } catch (e) { if (!/could not load/.test(e.message)) throw e; console.log(`  skipped: ${e.message}`); continue; }
+  if (ONLY === "wave") continue;
   if (ONLY === "si") continue;
   const model = F.boardModel ? null : null; void model;
   const tsNets = F.supplyNets(ctx);

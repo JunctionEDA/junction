@@ -24,6 +24,11 @@
  *   { "kind": "ir_drop", "net": "+3V3", "loads": { "U1": 0.3 }, ... }   -> { "ok": ..., "worst": ..., ... }
  *   { "kind": "thermal", "powers": { "U1": 0.8 }, "rails": { "+3V3": 0.5 }, ... }
  *   { "kind": "si_check", "nets": [...], "rate_gbps": 5, ... }        -> sim/si-check.ts SiResult, + "summary"
+ *   { "kind": "si_waveform", "net": "USB_DP", ... }   -> check_signal_integrity mode "waveform" (integrity-run.ts)
+ *   { "kind": "si_channel", "net": "PCIE_TX0_P", ... } -> mode "channel" (the eye)
+ *   { "kind": "ddr_timing", ... }                     -> mode "ddr"
+ *     "files": { "part.ibs": "<text>" } holds the project's IBIS / AMI / Touchstone files; "waves": true adds the plots' data
+ *   { "kind": "pdn_ac", "net": "+3V3", "target_ohm": 0.05, ... } -> simulate_power mode "ac" (pdn-ac.ts pdnBrief)
  *   { "kind": "supply_nets" }                                            -> { "nets": [ ... ] }
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
@@ -44,6 +49,10 @@ struct SI_RESULT;
 nlohmann::json SiJson( const SI_RESULT& aResult );
 
 nlohmann::json RunAnalysisJson( const BOARD* aBoard, const nlohmann::json& aRequest );
+
+struct PHYSICS;
+/// The same on a board already read (safe off the main thread: it touches no BOARD).
+nlohmann::json RunAnalysisJson( const PHYSICS& aPhys, const nlohmann::json& aRequest );
 
 } // namespace ANALYSIS
 

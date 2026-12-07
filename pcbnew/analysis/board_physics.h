@@ -110,6 +110,7 @@ struct PHYS_PAD
     const PAD*  pad = nullptr;
     int         fp = -1;          ///< index into PHYSICS::footprints
     std::string number, net, pinFunction;
+    std::string pinType;          ///< the schematic pin's electrical type ("output", "bidirectional", ...)
     double      x = 0, y = 0;
     double      w = 0, h = 0;     ///< the pad's own size (unrotated)
     bool        thruHole = false; ///< plated through hole
@@ -124,6 +125,7 @@ struct PHYS_FP
     std::string ref, value, lib;
     double      x = 0, y = 0;
     bool        back = false;
+    bool        dnp = false;
     std::vector<std::pair<std::string, std::string>> fields;
     std::vector<int> pads;
     /// its non-plated holes (x, y, w, h): no copper, but part of the part's pad field
@@ -193,6 +195,7 @@ struct PHYSICS
     std::vector<PHYS_KEEPOUT> keepouts;
     RINGS                   outline;          ///< Edge.Cuts as closed rings, empty when it has none
     int                     unfilledZones = 0;
+    double                  thickness = 1.6;   ///< the board's thickness (Board Setup), mm
 
     int  LayerIndex( const std::string& aName ) const;
     /// The pad's copper on a layer as rings (cached); empty when the pad is not on it.

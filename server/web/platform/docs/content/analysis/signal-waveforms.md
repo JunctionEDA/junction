@@ -5,7 +5,7 @@ section: analysis
 order: 3
 new: true
 where: Inspect → Signal Integrity... → Waveform, Eye / Channel, DDR Timing
-keywords: [signal integrity, waveform, reflection, ringing, overshoot, crosstalk, ibis, ami, eye diagram, channel, equalization, ffe, ctle, dfe, ddr, flight time, skew, setup, hold, touchstone, s-parameters, snp]
+keywords: [signal integrity, waveform, reflection, ringing, overshoot, crosstalk, ibis, ami, eye diagram, channel, equalization, ffe, ctle, dfe, ddr, flight time, skew, setup, hold, touchstone, s-parameters, snp, desktop]
 ---
 These pages sit next to the plane and via checks in **Inspect → Signal Integrity...**. They read the routed board and its physical stackup: no extra setup is needed for common interfaces.
 
@@ -38,6 +38,16 @@ Junction finds the DDR bus by its net names (DQ, DQS, DM, address, command, cloc
 ## Touchstone
 
 **simulate_em** (and the harness's `board.em(touchstone=...)`) can save the result as a Touchstone `.sNp` file in the project. The channel page reads `.sNp` files too.
+
+## In the desktop app
+
+**Inspect → Signal Integrity...** in the desktop board editor has the same pages: **Waveform**, **Eye / Channel** and **DDR Timing**, beside the return path and stub checks. They run the browser's simulators, ported to C++ and checked against them on real boards, so both give the same numbers.
+
+- **Waveform:** type or pick the net and press **Run**. The driver and every receiver are plotted against VIH and VIL, each receiver's delay, overshoot, ringback and settling time are listed, and the coupled tracks are listed with their crosstalk and its waveform at the receiver. Click a coupled run to go to it on the board.
+- **Eye / Channel:** pick the net, or a Touchstone file from the project. The eye is drawn as a density plot with the interface's mask.
+- **DDR Timing:** finds the bus, lists every timing check with its margin (failures first) and each net's flight time to every memory.
+
+The pages read the `.ibs`, `.ami` and `.sNp` files in the project folder and the two folders under it. Findings with a place are marked on the board while the page is shown. The dialog stays open while you edit, so you can change the routing and run again.
 
 ## From the AI assistant and scripts
 

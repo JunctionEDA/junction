@@ -16,6 +16,7 @@
  */
 
 #include "si_check.h"
+#include "si_common.h"
 
 #include <algorithm>
 #include <array>
@@ -32,30 +33,8 @@ namespace ANALYSIS
 // ---------------------------------------------------------------- nets by name (router/netkind.ts, impedance.ts,
 // ai/interfaces.ts)
 
-static bool rx( const std::string& s, const char* aRe, bool aIcase = true )
-{
-    // the patterns are few and fixed: compile each once
-    static std::map<std::pair<std::string, bool>, std::regex> cache;
-    static std::mutex                                       lock;
-    std::lock_guard<std::mutex>                             g( lock );
-    auto key = std::make_pair( std::string( aRe ), aIcase );
-    auto it = cache.find( key );
-
-    if( it == cache.end() )
-        it = cache.emplace( key, std::regex( aRe, aIcase ? std::regex::ECMAScript | std::regex::icase
-                                                         : std::regex::ECMAScript ) ).first;
-
-    return std::regex_search( s, it->second );
-}
 
 
-static std::string upper( std::string s )
-{
-    for( char& c : s )
-        c = (char) std::toupper( (unsigned char) c );
-
-    return s;
-}
 
 
 static const char* RF_CONTROL =
@@ -68,17 +47,17 @@ double UsualImpedance( const std::string& net, bool paired )
 {
     if( paired )
     {
-        if( rx( net, R"(USB|(^|[/_(])D[+\-PM]\)?$)" ) )
+        if( Rx( net, R"(USB|(^|[/_(])D[+\-PM]\)?$)" ) )
             return 90;
 
-        if( rx( net, R"(HDMI|TMDS|ETH|MDI|ENET|RGMII|LVDS|MIPI|DSI|CSI|SATA|TX|RX|TD|RD|CLK|CK)" ) )
+        if( Rx( net, R"(HDMI|TMDS|ETH|MDI|ENET|RGMII|LVDS|MIPI|DSI|CSI|SATA|TX|RX|TD|RD|CLK|CK)" ) )
             return 100;
 
         return 0;
     }
 
-    return rx( net, R"((^|[/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$))" ) && !rx( net, RF_CONTROL )
-                           && !rx( net, RF_SUPPLY )
+    return Rx( net, R"((^|[/_\-(])(ANT|ANTENNA|RF|RFIO|RF_?IN|RF_?OUT)([_\-\d)]|$))" ) && !Rx( net, RF_CONTROL )
+                           && !Rx( net, RF_SUPPLY )
                    ? 50
                    : 0;
 }
@@ -89,12 +68,12 @@ bool IsPairNet( const std::string& net )
     static const std::regex re( R"(^(.*?)(\+|-|_P|_N|DP|DM|P|N)(\)?)$)" );
     std::smatch             m;
 
-    if( !std::regex_match( net, m, re ) || !m[1].length() || IsSupply( net ) || rx( m[1].str(), R"((^|[/_(])V$)" ) )
+    if( !std::regex_match( net, m, re ) || !m[1].length() || IsSupply( net ) || Rx( m[1].str(), R"((^|[/_(])V$)" ) )
         return false;
 
     std::string t = m[2].str();
 
-    if( ( t == "P" || t == "N" ) && !rx( m[1].str(), "[A-Z0-9]$", false ) )
+    if( ( t == "P" || t == "N" ) && !Rx( m[1].str(), "[A-Z0-9]$", false ) )
         return false;
 
     return true;
@@ -103,7 +82,7 @@ bool IsPairNet( const std::string& net )
 
 std::string NetKind( const std::string& net )
 {
-    bool paired = rx( net, R"((\+|-|_P|_N)\)?$)", false );
+    bool paired = Rx( net, R"((\+|-|_P|_N)\)?$)", false );
 
     if( IsSupply( net ) )
         return "supply";
@@ -124,28 +103,28 @@ std::string NetKind( const std::string& net )
     if( autoNamed && IsSupply( n ) )
         return "supply";
 
-    if( autoNamed && rx( n, R"(^(Pad)?\d+$)" ) )
+    if( autoNamed && Rx( n, R"(^(Pad)?\d+$)" ) )
         return "digital";
 
-    if( rx( n, R"(^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$))" ) )
+    if( Rx( n, R"(^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$))" ) )
         return "digital";
 
-    if( UsualImpedance( net, false ) || ( rx( n, R"(^(ANT\d*|RF\w*|ANTENNA)$)" ) && !rx( n, RF_CONTROL ) )
-        || ( autoNamed && rx( m[1].str(), R"(^(AE|ANT)\d+$)" ) ) )
+    if( UsualImpedance( net, false ) || ( Rx( n, R"(^(ANT\d*|RF\w*|ANTENNA)$)" ) && !Rx( n, RF_CONTROL ) )
+        || ( autoNamed && Rx( m[1].str(), R"(^(AE|ANT)\d+$)" ) ) )
         return "rf";
 
-    if( rx( n, R"((^|[_\-.])(SW|LX|PHASE|PH|BST|SWN|GATE|HG|LG|HDRV|LDRV|UGATE|LGATE)\d*([_\-.]|$))" )
-        && !rx( n, R"(SW(D|O|CLK|DIO))" ) && ( autoNamed || !rx( n, R"(^SW\d+$)" ) ) )
+    if( Rx( n, R"((^|[_\-.])(SW|LX|PHASE|PH|BST|SWN|GATE|HG|LG|HDRV|LDRV|UGATE|LGATE)\d*([_\-.]|$))" )
+        && !Rx( n, R"(SW(D|O|CLK|DIO))" ) && ( autoNamed || !Rx( n, R"(^SW\d+$)" ) ) )
         return "switching";
 
-    if( autoNamed && rx( n, R"(^(BOOT|CB|BS)$)" ) )
+    if( autoNamed && Rx( n, R"(^(BOOT|CB|BS)$)" ) )
         return "switching";
 
-    if( rx( n, R"((^|[_\-.])(AIN|ADC|DAC|VREF|AREF|REF|MIC|AUDIO|AUD|LINE_?IN|LINE_?OUT|HP_?[LR]|SENSE|SNS|ISENSE|ISNS|VSENSE|THERM|NTC|XTAL|XIN|XOUT|XI|XO|XC|XL|OSC_?IN|OSC_?OUT|OSCI|OSCO|COMP|FB|VFB|ANALOG|ANA)[A-Z]?\d*([_\-.+]|$))" ) )
+    if( Rx( n, R"((^|[_\-.])(AIN|ADC|DAC|VREF|AREF|REF|MIC|AUDIO|AUD|LINE_?IN|LINE_?OUT|HP_?[LR]|SENSE|SNS|ISENSE|ISNS|VSENSE|THERM|NTC|XTAL|XIN|XOUT|XI|XO|XC|XL|OSC_?IN|OSC_?OUT|OSCI|OSCO|COMP|FB|VFB|ANALOG|ANA)[A-Z]?\d*([_\-.+]|$))" ) )
         return "analog";
 
-    if( ( paired && IsPairNet( net ) ) || rx( n, R"((CLK|SCK|LRCK|CLOCK)\d*(_\w+)?$)" )
-        || rx( n, R"((^|[_\-.])CK\d*$)" ) )
+    if( ( paired && IsPairNet( net ) ) || Rx( n, R"((CLK|SCK|LRCK|CLOCK)\d*(_\w+)?$)" )
+        || Rx( n, R"((^|[_\-.])CK\d*$)" ) )
         return "fast";
 
     return "digital";
@@ -154,27 +133,27 @@ std::string NetKind( const std::string& net )
 
 std::string PairInterface( const std::string& aName )
 {
-    std::string n = upper( aName );
+    std::string n = Upper( aName );
 
-    if( rx( n, R"(SS[TR]X|USB3|USB_?SS)", false ) )
+    if( Rx( n, R"(SS[TR]X|USB3|USB_?SS)", false ) )
         return "usb3";
-    if( rx( n, R"(HDMI|TMDS)", false ) )
+    if( Rx( n, R"(HDMI|TMDS)", false ) )
         return "hdmi";
-    if( rx( n, R"((^|_)E?DP\d?_?(ML|LANE|AUX|TX)|DISPLAYPORT)", false ) )
+    if( Rx( n, R"((^|_)E?DP\d?_?(ML|LANE|AUX|TX)|DISPLAYPORT)", false ) )
         return "displayport";
-    if( rx( n, R"(PCIE|PEX|(^|_)PE[TR]|SGMII)", false ) )
+    if( Rx( n, R"(PCIE|PEX|(^|_)PE[TR]|SGMII)", false ) )
         return "pcie";
-    if( rx( n, R"(SATA)", false ) )
+    if( Rx( n, R"(SATA)", false ) )
         return "sata";
-    if( rx( n, R"(CSI|DSI|MIPI)", false ) )
+    if( Rx( n, R"(CSI|DSI|MIPI)", false ) )
         return "mipi";
-    if( rx( n, R"(LVDS)", false ) )
+    if( Rx( n, R"(LVDS)", false ) )
         return "lvds";
-    if( rx( n, R"(MDI|ETH|ENET|(^|_)T[RD]D?\d?_?$|(^|_)RD\d?_?$|PHY_?[TR]X)", false ) )
+    if( Rx( n, R"(MDI|ETH|ENET|(^|_)T[RD]D?\d?_?$|(^|_)RD\d?_?$|PHY_?[TR]X)", false ) )
         return "ethernet";
-    if( rx( n, R"(DQS|(^|_)CK\d?_?$|DDR|MEM_?CLK)", false ) )
+    if( Rx( n, R"(DQS|(^|_)CK\d?_?$|DDR|MEM_?CLK)", false ) )
         return "ddr3";
-    if( rx( n, R"(USB|(^|_)U?D_?$|(^|_)D[PM]?_?$)", false ) )
+    if( Rx( n, R"(USB|(^|_)U?D_?$|(^|_)D[PM]?_?$)", false ) )
         return "usb2";
 
     return "";
@@ -199,50 +178,8 @@ double LineRateGbps( const std::string& aIface )
 namespace
 {
 
-struct STACK_ITEM
-{
-    bool        cu;
-    std::string name;
-    double      t, z, er;
-};
 
 
-std::vector<STACK_ITEM> itemsOf( const STACK& s )
-{
-    std::vector<STACK_ITEM> out;
-
-    for( const CU_LAYER& c : s.cu )
-        out.push_back( { true, c.name, c.t, c.z, 0 } );
-
-    for( const DIEL_LAYER& d : s.diel )
-        out.push_back( { false, d.name, d.t, d.z, d.er } );
-
-    std::stable_sort( out.begin(), out.end(),
-                      []( const STACK_ITEM& a, const STACK_ITEM& b )
-                      {
-                          return a.z < b.z || ( a.z == b.z && a.cu && !b.cu && a.t > 0 );
-                      } );
-
-    // a dielectric KiCad built of sublayers is one item of the stackup (BOARD_STACKUP::GetDrillDepth halves the
-    // whole of it): adjacent dielectrics are joined, their er weighted by thickness
-    std::vector<STACK_ITEM> joined;
-
-    for( const STACK_ITEM& it : out )
-    {
-        if( !it.cu && !joined.empty() && !joined.back().cu )
-        {
-            STACK_ITEM& d = joined.back();
-            double      t = d.t + it.t;
-            d.er = t > 0 ? ( d.er * d.t + it.er * it.t ) / t : d.er;
-            d.t = t;
-            continue;
-        }
-
-        joined.push_back( it );
-    }
-
-    return joined;
-}
 
 
 struct STACK_VIEW
@@ -250,7 +187,7 @@ struct STACK_VIEW
     const STACK&            s;
     std::vector<STACK_ITEM> items;
 
-    explicit STACK_VIEW( const STACK& aStack ) : s( aStack ), items( itemsOf( aStack ) ) {}
+    explicit STACK_VIEW( const STACK& aStack ) : s( aStack ), items( StackItems( aStack ) ) {}
 
     /// Dielectric between two copper layers: thickness and thickness-weighted er.
     void Between( const std::string& a, const std::string& b, double& h, double& er ) const
@@ -443,115 +380,31 @@ private:
 };
 
 
-bool insideRing( const RING& pts, double x, double y )
-{
-    bool c = false;
-
-    for( size_t i = 0, j = pts.size() - 1; i < pts.size(); j = i++ )
-    {
-        const PT& pi = pts[i];
-        const PT& pj = pts[j];
-
-        if( ( pi.y > y ) != ( pj.y > y ) && x < ( pj.x - pi.x ) * ( y - pi.y ) / ( pj.y - pi.y ) + pi.x )
-            c = !c;
-    }
-
-    return c;
-}
 
 
 bool inKeepout( const PHYS_KEEPOUT& k, double x, double y )
 {
-    return x >= k.x0 && x <= k.x1 && y >= k.y0 && y <= k.y1 && insideRing( k.pts, x, y );
+    return x >= k.x0 && x <= k.x1 && y >= k.y0 && y <= k.y1 && InsideRing( k.pts, x, y );
 }
 
 
 bool isAntenna( const PHYS_FP& f )
 {
     std::string s = f.lib + " " + f.value;
-    bool        coax = rx( s, R"(u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u)" );
-    return ( rx( f.ref, R"(^(AE|ANT)\d)" ) || rx( s, "antenna" ) ) && !coax
-           && !rx( s, R"(NFC|RFID|13\.56|QI\b|WPC|LOOP)" );
+    bool        coax = Rx( s, R"(u\.?fl|sma\b|sma[-_]|ipex|mmcx|mhf|coax|w\.?fl|hirose_u)" );
+    return ( Rx( f.ref, R"(^(AE|ANT)\d)" ) || Rx( s, "antenna" ) ) && !coax
+           && !Rx( s, R"(NFC|RFID|13\.56|QI\b|WPC|LOOP)" );
 }
 
 
-/// The point of a track at u and its direction there (integrity-base.ts trackAt).
-void trackAt( const PHYS_TRACK& t, double u, double& x, double& y, double& dx, double& dy )
-{
-    if( t.arc )
-    {
-        double ang = t.a0 + t.sweep * u;
-        double s = t.sweep >= 0 ? 1 : -1;
-        x = t.cx + t.r * std::cos( ang );
-        y = t.cy + t.r * std::sin( ang );
-        dx = -std::sin( ang ) * s;
-        dy = std::cos( ang ) * s;
-        return;
-    }
-
-    double L = std::hypot( t.x2 - t.x1, t.y2 - t.y1 );
-
-    if( !( L > 0 ) )
-        L = 1;
-
-    x = t.x1 + ( t.x2 - t.x1 ) * u;
-    y = t.y1 + ( t.y2 - t.y1 ) * u;
-    dx = ( t.x2 - t.x1 ) / L;
-    dy = ( t.y2 - t.y1 ) / L;
-}
 
 
-double trackLength( const PHYS_TRACK& t )
-{
-    if( !t.arc )
-        return std::hypot( t.x2 - t.x1, t.y2 - t.y1 );
-
-    double s = 0;
-    PT     p = t.At( 0 );
-
-    for( int i = 1; i <= 48; i++ )
-    {
-        PT q = t.At( i / 48.0 );
-        s += std::hypot( q.x - p.x, q.y - p.y );
-        p = q;
-    }
-
-    return s;
-}
 
 
-double segDist( double x1, double y1, double x2, double y2, double x, double y )
-{
-    double vx = x2 - x1, vy = y2 - y1, L2 = vx * vx + vy * vy;
-    double u = L2 > 0 ? std::clamp( ( ( x - x1 ) * vx + ( y - y1 ) * vy ) / L2, 0.0, 1.0 ) : 0;
-    return std::hypot( x1 + vx * u - x, y1 + vy * u - y );
-}
 
 
-double distToTrack( const PHYS_TRACK& t, double x, double y )
-{
-    if( !t.arc )
-        return segDist( t.x1, t.y1, t.x2, t.y2, x, y );
-
-    double best = INFINITY;
-    PT     p = t.At( 0 );
-
-    for( int i = 1; i <= 48; i++ )
-    {
-        PT q = t.At( i / 48.0 );
-        best = std::min( best, segDist( p.x, p.y, q.x, q.y, x, y ) );
-        p = q;
-    }
-
-    return best;
-}
 
 
-/// Math.round, which rounds halves up.
-double jsRound( double v )
-{
-    return std::floor( v + 0.5 );
-}
 
 
 std::string N( double v )
@@ -627,23 +480,23 @@ static void rateOf( const std::string& net, const SI_OPTIONS& o, std::string& if
     }
 
     iface = PairInterface( b );
-    std::string u = upper( b );
+    std::string u = Upper( b );
 
-    if( iface.empty() && rx( u, R"((^|[^A-Z])D[+-]$|\dD[+-]$|_D[PNM]$)", false ) )
+    if( iface.empty() && Rx( u, R"((^|[^A-Z])D[+-]$|\dD[+-]$|_D[PNM]$)", false ) )
         iface = "usb2";
 
-    if( iface == "usb2" && rx( u, USB_SLOW, false ) )
+    if( iface == "usb2" && Rx( u, USB_SLOW, false ) )
         iface = "";
 
     if( iface.empty() )
     {
-        if( rx( u, R"(^(E?MMC))", false ) )
+        if( Rx( u, R"(^(E?MMC))", false ) )
             iface = "emmc";
-        else if( rx( u, R"(^(U?SD(IO)?\d*|TF)[_.])", false ) )
+        else if( Rx( u, R"(^(U?SD(IO)?\d*|TF)[_.])", false ) )
             iface = "sd";
-        else if( rx( u, R"(QSPI|OSPI|QIO|FLASH_?(IO|D)\d)", false ) )
+        else if( Rx( u, R"(QSPI|OSPI|QIO|FLASH_?(IO|D)\d)", false ) )
             iface = "qspi";
-        else if( rx( u, R"(^(DDR\d?|DQ\d|DQS|DM\d|MA\d|BA\d|RAS|CAS|ODT|CKE))", false ) )
+        else if( Rx( u, R"(^(DDR\d?|DQ\d|DQS|DM\d|MA\d|BA\d|RAS|CAS|ODT|CKE))", false ) )
             iface = "ddr3";
     }
 
@@ -783,7 +636,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
     {
         for( const std::string& net : trackNets )
         {
-            if( rx( net, R"(^/?unconnected-)" ) || IsSupply( net ) || IsGround( net ) )
+            if( Rx( net, R"(^/?unconnected-)" ) || IsSupply( net ) || IsGround( net ) )
                 continue;
 
             if( o.all )
@@ -944,7 +797,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
 
         for( const PHYS_FP& f : m.footprints )
         {
-            if( !rx( f.ref, R"(^C\d)" ) )
+            if( !Rx( f.ref, R"(^C\d)" ) )
                 continue;
 
             bool ha = false, hb = false;
@@ -1128,7 +981,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
             if( t.li < 0 || t.li >= NL )
                 continue;
 
-            double L = trackLength( t );
+            double L = TrackLength( t );
 
             if( L < 1e-6 )
                 continue;
@@ -1180,7 +1033,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
             {
                 double u = ( k + 0.5 ) / n;
                 double px, py, pdx, pdy;
-                trackAt( t, u, px, py, pdx, pdy );
+                TrackAt( t, u, px, py, pdx, pdy );
                 double len = ds;
                 STATE  state;
                 REF    ref;
@@ -1408,8 +1261,8 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
 
             for( const RUN_PIECE& g : l )
             {
-                auto k = std::make_tuple( g.layer, jsRound( g.at.x * 10 ), jsRound( g.at.y * 10 ),
-                                          jsRound( g.len * 10 ) );
+                auto k = std::make_tuple( g.layer, JsRound( g.at.x * 10 ), JsRound( g.at.y * 10 ),
+                                          JsRound( g.len * 10 ) );
 
                 if( seen.insert( k ).second )
                     out.push_back( g );
@@ -1425,7 +1278,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
         {
             notes.push_back( Bare( net ) + ": " + std::to_string( shortGaps ) + " gap" + ( shortGaps > 1 ? "s" : "" )
                              + " under " + N( R2( warnMm ) ) + " mm left out (short against its "
-                             + N( jsRound( riseMm ) ) + " mm edge"
+                             + N( JsRound( riseMm ) ) + " mm edge"
                              + ( hasRate ? " at " + N( *rate ) + " Gb/s" : std::string() ) + ")." );
         }
 
@@ -1541,7 +1394,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
             SI_FINDING f = makeFinding( "rf.fence", "warning", net,
                                         Bare( net ) + " has no ground via within " + N( FENCE_REACH )
                                                 + " mm on both sides along "
-                                                + N( jsRound( 100.0 * unfenced / fenceN ) )
+                                                + N( JsRound( 100.0 * unfenced / fenceN ) )
                                                 + " % of its length, from "
                                                 + ( hasUnfencedAt ? where( unfencedAt ) : std::string() )
                                                 + ". An RF feed wants a via fence down both sides, tying the ground "
@@ -1603,7 +1456,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
                 const PHYS_TRACK& t = m.tracks[ti];
 
                 if( std::find( span.begin(), span.end(), t.li ) != span.end()
-                    && distToTrack( t, v.x, v.y ) <= r + t.w / 2 + 1e-4 )
+                    && DistToTrack( t, v.x, v.y ) <= r + t.w / 2 + 1e-4 )
                     joined.insert( t.li );
             }
 
@@ -1994,7 +1847,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
         for( const auto& [k, v] : refLen )
             row.reference.emplace_back( k, R2( v ) );
 
-        row.solidPct = total - antenna > 0 ? jsRound( 1000 * solid / ( total - antenna ) ) / 10 : 0;
+        row.solidPct = total - antenna > 0 ? JsRound( 1000 * solid / ( total - antenna ) ) / 10 : 0;
         row.gapMm = R2( gap );
         row.edgeMm = R2( edge );
         row.farMm = R2( far );
@@ -2061,7 +1914,7 @@ std::vector<std::string> SiSummary( const SI_RESULT& r )
     }
 
     out.push_back( std::to_string( n ) + " net" + ( n > 1 ? "s" : "" ) + ", " + Num( R2( total ) )
-                   + " mm of track: " + Num( total > 0 ? jsRound( 100 * solid / total ) : 0 )
+                   + " mm of track: " + Num( total > 0 ? JsRound( 100 * solid / total ) : 0 )
                    + " % over a solid reference plane on the next layer." );
 
     int sp = count( "plane.split", true ), gp = count( "plane.gap" );

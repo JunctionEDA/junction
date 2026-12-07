@@ -362,6 +362,7 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
         cuIds.push_back( l );
 
     phys->stack = readStack( aBoard, cuIds );
+    phys->thickness = mm( aBoard->GetDesignSettings().GetBoardThickness() );
 
     // the board's copper layers in its order; their thickness and height from the stackup
     std::map<PCB_LAYER_ID, int> idx;
@@ -394,6 +395,7 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
         f.x = mm( fp->GetPosition().x );
         f.y = mm( fp->GetPosition().y );
         f.back = fp->GetLayer() == B_Cu;
+        f.dnp = fp->IsDNP();
 
         for( PCB_FIELD* fld : fp->GetFields() )
         {
@@ -419,6 +421,7 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
             p.number = pad->GetNumber().ToStdString();
             p.net = pad->GetNetCode() > 0 ? pad->GetNetname().ToStdString() : std::string();
             p.pinFunction = pad->GetPinFunction().ToStdString();
+            p.pinType = pad->GetPinType().ToStdString();
             p.x = mm( pad->GetPosition().x );
             p.y = mm( pad->GetPosition().y );
             VECTOR2I sz = pad->GetSize( pad->GetPrincipalLayer() );

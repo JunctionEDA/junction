@@ -525,6 +525,14 @@ set( PCBNEW_CLASS_SRCS
     analysis/ir_drop.cpp
     analysis/thermal_map.cpp
     analysis/si_check.cpp
+    analysis/si_common.cpp
+    analysis/si_topology.cpp
+    analysis/si_coupling.cpp
+    analysis/kibis_lite.cpp
+    analysis/si_wave.cpp
+    analysis/si_channel.cpp
+    analysis/si_ddr.cpp
+    analysis/pdn_ac.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp

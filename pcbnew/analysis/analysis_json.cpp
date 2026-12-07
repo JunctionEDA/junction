@@ -17,9 +17,15 @@
 
 #include "analysis_json.h"
 
+#include <algorithm>
 #include <cmath>
 
+#include "si_channel.h"
 #include "si_check.h"
+#include "si_common.h"
+#include "si_ddr.h"
+#include "pdn_ac.h"
+#include "si_wave.h"
 #include "thermal_map.h"
 
 using nlohmann::json;
@@ -432,6 +438,761 @@ json SiJson( const SI_RESULT& r )
 }
 
 
+// ---------------------------------------------------------------- waveform, channel and DDR (sim/integrity-run.ts)
+
+static std::optional<double> optNum( const json& r, const char* k )
+{
+    auto it = r.find( k );
+
+    if( it != r.end() && it->is_number() && std::isfinite( it->get<double>() ) )
+        return it->get<double>();
+
+    return std::nullopt;
+}
+
+
+static json optJson( const std::optional<double>& v )
+{
+    return v ? json( *v ) : json( nullptr );
+}
+
+
+static std::string str( const json& r, const char* k )
+{
+    auto it = r.find( k );
+    return it != r.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+
+/// The project's model file a name points at (an IBIS .ibs, an .ami, a Touchstone .sNp), by any spelling of its path.
+static bool fileText( const json& files, const std::string& name, std::string& aName, std::string& aText )
+{
+    if( name.empty() || !files.is_object() )
+        return false;
+
+    auto norm = []( std::string x )
+    {
+        for( char& c : x )
+            if( c == '\\' )
+                c = '/';
+
+        if( x.rfind( "${KIPRJMOD}/", 0 ) == 0 )
+            x = x.substr( 12 );
+
+        if( x.rfind( "./", 0 ) == 0 )
+            x = x.substr( 2 );
+
+        for( char& c : x )
+            c = (char) std::tolower( (unsigned char) c );
+
+        return x;
+    };
+
+    auto base = []( const std::string& x )
+    {
+        size_t k = x.rfind( '/' );
+        return k == std::string::npos ? x : x.substr( k + 1 );
+    };
+
+    std::string want = norm( name );
+
+    for( auto it = files.begin(); it != files.end(); ++it )
+    {
+        std::string n = norm( it.key() );
+
+        if( n == want || ( n.size() > want.size() && n.compare( n.size() - want.size() - 1, std::string::npos, "/" + want ) == 0 )
+            || base( n ) == base( want ) )
+        {
+            aName = it.key();
+            aText = it->is_string() ? it->get<std::string>() : std::string();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+/// Pin models from the arguments ({"U1": {ibis: "part.ibs", component, model}, "*": {vdd: 1.8}}) and from the
+/// footprints' simulation fields (Sim.Library naming an .ibs file, Sim.Name its component, Sim.Ibis.Model).
+static PIN_MODELS pinModels( const PHYSICS& m, const json& a, std::vector<std::string>& notes )
+{
+    PIN_MODELS  out;
+    const json& files = a.contains( "files" ) ? a["files"] : json();
+
+    if( a.contains( "models" ) && a["models"].is_object() )
+    {
+        for( auto it = a["models"].begin(); it != a["models"].end(); ++it )
+        {
+            const json& v = *it;
+            PIN_SPEC    spec;
+
+            if( !v.is_object() )
+            {
+                out[it.key()] = spec;
+                continue;
+            }
+
+            spec.vdd = optNum( v, "vdd" );
+            spec.ron = optNum( v, "ron" );
+            spec.rise_ns = optNum( v, "rise_ns" );
+            spec.c_pf = optNum( v, "c_pf" );
+            spec.vih = optNum( v, "vih" );
+            spec.vil = optNum( v, "vil" );
+            spec.odt = optNum( v, "odt" );
+            spec.odt_to = optNum( v, "odt_to" );
+            spec.corner = str( v, "corner" );
+
+            if( v.contains( "ibis" ) && !v["ibis"].is_null() && v["ibis"] != false )
+            {
+                const json& ib = v["ibis"];
+                std::string file = ib.is_string() ? ib.get<std::string>() : str( ib, "file" );
+                std::string name, text;
+
+                if( !fileText( files, file, name, text ) )
+                    throw TOPOLOGY_ERROR( "The IBIS file " + file + " is not in the project: upload it first." );
+
+                PIN_SPEC::IBIS x;
+                x.text = text;
+                x.file = name;
+                x.component = !str( v, "component" ).empty() ? str( v, "component" ) : ib.is_object() ? str( ib, "component" ) : "";
+                x.model = !str( v, "model" ).empty() ? str( v, "model" ) : ib.is_object() ? str( ib, "model" ) : "";
+                x.pin = !str( v, "pin" ).empty() ? str( v, "pin" ) : ib.is_object() ? str( ib, "pin" ) : "";
+                spec.ibis = x;
+            }
+
+            out[it.key()] = spec;
+        }
+    }
+
+    for( const PHYS_FP& f : m.footprints )
+    {
+        if( out.count( f.ref ) )
+            continue;
+
+        auto field = [&]( const char* k )
+        {
+            for( const auto& [n, v] : f.fields )
+                if( n == k )
+                    return v;
+
+            return std::string();
+        };
+
+        std::string lib = field( "Sim.Library" );
+
+        if( !Rx( lib, R"(\.ibs$)" ) )
+            continue;
+
+        std::string name, text;
+
+        if( !fileText( files, lib, name, text ) )
+        {
+            notes.push_back( f.ref + "'s IBIS file " + lib + " is not in the project, so it is simulated without it." );
+            continue;
+        }
+
+        PIN_SPEC       spec;
+        PIN_SPEC::IBIS x;
+        x.text = text;
+        x.file = name;
+        x.component = field( "Sim.Name" );
+        x.model = field( "Sim.Ibis.Model" );
+        spec.ibis = x;
+        out[f.ref] = spec;
+    }
+
+    return out;
+}
+
+
+static json waveFindings( const std::vector<WAVE_FINDING>& fs )
+{
+    json out = json::array();
+
+    for( const WAVE_FINDING& f : fs )
+    {
+        json j = { { "level", f.level }, { "rule", f.rule }, { "text", f.text } };
+
+        if( f.at )
+            j["at"] = json::array( { f.at->x, f.at->y } );
+
+        if( !f.pin.empty() )
+            j["pin"] = f.pin;
+
+        out.push_back( j );
+    }
+
+    return out;
+}
+
+
+static json waveformJson( const PHYSICS& m, const json& a )
+{
+    std::vector<std::string> pmNotes;
+    WAVE_OPTIONS             o;
+    o.models = pinModels( m, a, pmNotes );
+    o.net = str( a, "net" );
+
+    if( o.net.empty() )
+        throw TOPOLOGY_ERROR( "Name the net to simulate (net: \"SPI_CLK\")." );
+
+    o.driver = str( a, "driver" );
+
+    if( a.contains( "receivers" ) && a["receivers"].is_array() )
+        for( const json& x : a["receivers"] )
+            o.receivers.push_back( x.is_string() ? x.get<std::string>() : x.dump() );
+
+    if( optNum( a, "freq_mhz" ) && *optNum( a, "freq_mhz" ) )
+        o.freq = *optNum( a, "freq_mhz" ) * 1e6;
+
+    if( optNum( a, "duration_ns" ) && *optNum( a, "duration_ns" ) )
+        o.duration = *optNum( a, "duration_ns" ) * 1e-9;
+
+    o.crosstalk = !( a.contains( "crosstalk" ) && a["crosstalk"] == false );
+
+    if( a.contains( "aggressors" ) && a["aggressors"].is_array() )
+    {
+        o.hasAggressors = true;
+
+        for( const json& x : a["aggressors"] )
+            o.aggressors.push_back( x.is_string() ? x.get<std::string>() : x.dump() );
+    }
+
+    if( optNum( a, "max_aggressors" ) )
+        o.maxAggressors = (int) *optNum( a, "max_aggressors" );
+
+    o.corner = str( a, "corner" );
+
+    WAVE_RESULT r = SiWaveform( m, o );
+    json        rx = json::array();
+
+    for( const RX_RESULT& x : r.receivers )
+    {
+        json j = { { "pin", x.pin },
+                   { "model", x.model },
+                   { "delay_rise_ns", optJson( x.delayRise ) },
+                   { "delay_fall_ns", optJson( x.delayFall ) },
+                   { "route_ns", x.routeNs },
+                   { "route_mm", x.routeMm },
+                   { "vias", x.vias },
+                   { "overshoot_v", x.overshoot },
+                   { "undershoot_v", x.undershoot },
+                   { "ringback_margin_v", optJson( x.ringback ) },
+                   { "ringback_margin_fall_v", optJson( x.ringbackFall ) },
+                   { "settle_ns", optJson( x.settle ) },
+                   { "monotonic", x.monotonic },
+                   { "vmax", nanToNull( x.vmax ) },
+                   { "vmin", nanToNull( x.vmin ) },
+                   { "ok", x.ok } };
+
+        if( x.crosstalkMv )
+            j["crosstalk_mv"] = *x.crosstalkMv;
+
+        rx.push_back( j );
+    }
+
+    json out = { { "ok", r.ok },
+                 { "summary", WaveSummary( r ) },
+                 { "net", r.net },
+                 { "driver",
+                   { { "pin", r.driver.pin },
+                     { "model", r.driver.model },
+                     { "vdd", r.driver.vdd },
+                     { "ron_ohm", optJson( r.driver.ron ) },
+                     { "rise_ns", r.driver.rise },
+                     { "fall_ns", r.driver.fall },
+                     { "source", r.driver.source } } },
+                 { "receivers", rx },
+                 { "findings", waveFindings( r.findings ) },
+                 { "line_sections", r.lines.size() },
+                 { "time_step_ps", r.dtPs } };
+
+    if( r.nets.size() > 1 )
+        out["nets"] = r.nets;
+
+    if( !r.crosstalk.empty() )
+    {
+        json xs = json::array();
+
+        for( const XTALK_RESULT& x : r.crosstalk )
+            xs.push_back( { { "aggressor", x.aggressor },
+                            { "layer", x.layer },
+                            { "coupled_mm", x.coupledMm },
+                            { "gap_mm", x.gapMm },
+                            { "kb", x.kb },
+                            { "kf", x.kf },
+                            { "next_mv", x.nextMv },
+                            { "fext_mv", x.fextMv },
+                            { "at_receiver_mv", x.atReceiverMv },
+                            { "at", json::array( { x.at.x, x.at.y } ) } } );
+
+        out["crosstalk"] = xs;
+    }
+
+    if( !r.stubs.empty() )
+    {
+        json ss = json::array();
+
+        for( const auto& s : r.stubs )
+            ss.push_back( { { "at", s.at }, { "len_mm", s.len }, { "td_ps", s.tdPs }, { "z0", s.z0 } } );
+
+        out["stubs"] = ss;
+    }
+
+    if( !r.lines.empty() )
+    {
+        double lo = INFINITY, hi = -INFINITY;
+
+        for( const auto& l : r.lines )
+        {
+            lo = std::min( lo, l.z0 );
+            hi = std::max( hi, l.z0 );
+        }
+
+        out["impedance_ohm"] = json::array( { lo, hi } );
+    }
+
+    std::vector<std::string> notes = pmNotes;
+    notes.insert( notes.end(), r.notes.begin(), r.notes.end() );
+    out["notes"] = notes;
+
+    if( a.value( "waves", false ) )
+    {
+        json series = json::array();
+
+        for( const WAVE_SERIES& s : r.waves.series )
+            series.push_back( { { "name", s.name }, { "v", s.v }, { "dashed", s.dashed } } );
+
+        out["waves"] = { { "t", r.waves.t },
+                         { "series", series },
+                         { "vih", r.waves.vih },
+                         { "vil", r.waves.vil },
+                         { "vdd", r.waves.vdd } };
+
+        if( r.xtalkWave )
+            out["xtalk_wave"] = { { "t", r.xtalkT }, { "v", r.xtalkV } };
+    }
+
+    return out;
+}
+
+
+static json amiJson( const AMI_PARAMS& p )
+{
+    json params = json::object();
+
+    for( const auto& [k, v] : p.params )
+        params[k] = std::holds_alternative<double>( v ) ? json( std::get<double>( v ) )
+                                                         : json( std::get<std::string>( v ) );
+
+    json j = { { "kind", p.kind }, { "params", params }, { "notes", p.notes } };
+
+    if( p.ffe )
+        j["ffe"] = *p.ffe;
+
+    if( p.ctleDb )
+        j["ctle_db"] = *p.ctleDb;
+
+    if( p.dfeTaps )
+        j["dfe_taps"] = *p.dfeTaps;
+
+    if( p.dfeLimit )
+        j["dfe_limit"] = *p.dfeLimit;
+
+    if( !p.executable.empty() )
+        j["executable"] = p.executable;
+
+    return j;
+}
+
+
+static json channelJson( const PHYSICS& m, const json& a )
+{
+    std::vector<std::string> pmNotes;
+    CHANNEL_OPTIONS          o;
+    const json&              files = a.contains( "files" ) ? a["files"] : json();
+    o.models = pinModels( m, a, pmNotes );
+    o.net = str( a, "net" );
+    o.driver = str( a, "driver" );
+    o.receiver = str( a, "receiver" );
+
+    if( o.receiver.empty() && a.contains( "receivers" ) && a["receivers"].is_array() && !a["receivers"].empty()
+        && a["receivers"][0].is_string() )
+        o.receiver = a["receivers"][0].get<std::string>();
+
+    o.corner = str( a, "corner" );
+    o.rateGbps = optNum( a, "rate_gbps" );
+
+    if( optNum( a, "dfe_taps" ) )
+        o.dfeTaps = (int) *optNum( a, "dfe_taps" );
+
+    o.dfeLimit = optNum( a, "dfe_limit" );
+
+    if( optNum( a, "prbs" ) )
+        o.prbs = (int) *optNum( a, "prbs" );
+
+    if( optNum( a, "bits" ) )
+        o.bits = (int) *optNum( a, "bits" );
+
+    o.rjPs = optNum( a, "rj_ps" );
+    o.djUi = optNum( a, "dj_ui" );
+    o.noiseMv = optNum( a, "noise_mv" );
+    o.ber = optNum( a, "ber" );
+
+    if( a.contains( "ffe" ) )
+    {
+        if( a["ffe"] == "auto" )
+            o.ffeAuto = true;
+        else if( a["ffe"].is_array() )
+        {
+            std::vector<double> c;
+
+            for( const json& x : a["ffe"] )
+                c.push_back( x.is_number() ? x.get<double>() : NAN );
+
+            o.ffe = c;
+        }
+    }
+
+    if( a.contains( "ctle_db" ) )
+    {
+        if( a["ctle_db"] == "auto" )
+            o.ctleAuto = true;
+        else if( a["ctle_db"].is_number() )
+            o.ctleDb = a["ctle_db"].get<double>();
+    }
+
+    if( a.contains( "mask" ) )
+    {
+        if( a["mask"].is_string() )
+            o.maskName = a["mask"].get<std::string>();
+        else if( a["mask"].is_object() )
+            o.mask = EYE_MASK{ num( a["mask"], "height_mv", 0 ), num( a["mask"], "width_ui", 0 ), str( a["mask"], "source" ) };
+    }
+
+    if( a.contains( "diff" ) && a["diff"].is_boolean() )
+        o.diff = a["diff"].get<bool>();
+
+    for( const char* k : { "tx_ami", "rx_ami" } )
+    {
+        std::string want = str( a, k );
+
+        if( want.empty() )
+            continue;
+
+        std::string name, text;
+
+        if( !fileText( files, want, name, text ) )
+            throw TOPOLOGY_ERROR( "The AMI file " + want + " is not in the project: upload it first." );
+
+        ( std::string( k ) == "tx_ami" ? o.txAmi : o.rxAmi ) = text;
+    }
+
+    if( !str( a, "touchstone" ).empty() )
+    {
+        std::string want = str( a, "touchstone" ), name, text;
+
+        if( !fileText( files, want, name, text ) )
+            throw TOPOLOGY_ERROR( "The Touchstone file " + want
+                                  + " is not in the project: upload it, or make one with simulate_em output "
+                                    "\"touchstone\"." );
+
+        o.touchstone = text;
+        o.touchstoneName = name;
+
+        if( a.contains( "ports" ) && a["ports"].is_array() )
+            for( const json& x : a["ports"] )
+                o.ports.push_back( x.is_number() ? x.get<int>() : 0 );
+    }
+
+    if( o.net.empty() && o.touchstone.empty() )
+        throw TOPOLOGY_ERROR( "Name the net (or the pair's positive net) to analyse, or pass a Touchstone file." );
+
+    if( o.net.empty() )
+        o.net = o.touchstoneName;
+
+    EYE_RESULT r = SiChannel( &m, o );
+    json       fs = json::array();
+
+    for( const auto& f : r.findings )
+        fs.push_back( { { "level", f.level }, { "text", f.text } } );
+
+    json ins = json::array();
+
+    for( size_t i = 0; i < r.insertion.fGhz.size(); i += 20 )
+        ins.push_back( { { "ghz", r.insertion.fGhz[i] },
+                         { "db", i < r.insertion.db.size() ? json( r.insertion.db[i] ) : json( nullptr ) } } );
+
+    std::vector<std::string> notes = pmNotes;
+    notes.insert( notes.end(), r.notes.begin(), r.notes.end() );
+
+    json out = { { "ok", r.pass },
+                 { "summary", ChannelSummary( r ) },
+                 { "net", r.net },
+                 { "driver", r.driver },
+                 { "receiver", r.receiver },
+                 { "rate_gbps", r.rateGbps },
+                 { "ui_ps", r.uiPs },
+                 { "differential", r.differential },
+                 { "source", r.source },
+                 { "loss_db_nyquist", r.lossDbNyquist },
+                 { "equalisation",
+                   { { "ffe", r.equalisation.ffe }, { "ctle_db", r.equalisation.ctleDb }, { "dfe", r.equalisation.dfe } } },
+                 { "eye",
+                   { { "height_mv", r.eye.heightMv },
+                     { "width_ui", r.eye.widthUi },
+                     { "width_ps", r.eye.widthPs },
+                     { "height_at_ber_mv", r.eye.heightAtBerMv },
+                     { "width_at_ber_ui", r.eye.widthAtBerUi },
+                     { "centre_ps", r.eye.centrePs },
+                     { "level_mv", json::array( { r.eye.level[0], r.eye.level[1] } ) } } },
+                 { "mask", { { "height_mv", r.mask.heightMv }, { "width_ui", r.mask.widthUi }, { "source", r.mask.source } } },
+                 { "pass", r.pass },
+                 { "margin", { { "height_mv", r.marginHeightMv }, { "width_ui", r.marginWidthUi } } },
+                 { "findings", fs },
+                 { "notes", notes },
+                 { "pulse", { { "cursor_ps", r.pulse.cursorPs }, { "main_mv", r.pulse.mainMv }, { "isi_mv", r.pulse.isiMv } } },
+                 { "insertion_db", ins } };
+
+    if( !r.partner.empty() )
+        out["partner"] = r.partner;
+
+    if( r.routeMm )
+        out["route_mm"] = *r.routeMm;
+
+    if( r.routeNs )
+        out["route_ns"] = *r.routeNs;
+
+    if( r.amiTx || r.amiRx )
+    {
+        json ami = json::object();
+
+        if( r.amiTx )
+            ami["tx"] = amiJson( *r.amiTx );
+
+        if( r.amiRx )
+            ami["rx"] = amiJson( *r.amiRx );
+
+        out["ami"] = ami;
+    }
+
+    if( a.value( "waves", false ) )
+    {
+        out["density"] = { { "nx", r.density.nx },
+                           { "ny", r.density.ny },
+                           { "v0", r.density.v0 },
+                           { "v1", r.density.v1 },
+                           { "counts", r.density.counts } };
+        out["pulse"]["t_ps"] = r.pulse.tPs;
+        out["pulse"]["v"] = r.pulse.v;
+        out["insertion"] = { { "f_ghz", r.insertion.fGhz }, { "db", r.insertion.db } };
+    }
+
+    return out;
+}
+
+
+static json ddrJson( const PHYSICS& m, const json& a )
+{
+    std::vector<std::string> pmNotes;
+    DDR_OPTIONS              o;
+    o.models = pinModels( m, a, pmNotes );
+    o.family = str( a, "family" );
+    o.rateMts = optNum( a, "rate_mts" );
+    o.controller = str( a, "controller" );
+
+    if( a.contains( "memories" ) && a["memories"].is_array() )
+        for( const json& x : a["memories"] )
+            o.memories.push_back( x.is_string() ? x.get<std::string>() : x.dump() );
+
+    o.dqDqsPs = optNum( a, "dq_dqs_ps" );
+    o.addrCkPs = optNum( a, "addr_ck_ps" );
+    o.pairPs = optNum( a, "pair_ps" );
+    o.tDsPs = optNum( a, "t_ds_ps" );
+    o.tDhPs = optNum( a, "t_dh_ps" );
+    o.tIsPs = optNum( a, "t_is_ps" );
+    o.tIhPs = optNum( a, "t_ih_ps" );
+    o.controllerSkewPs = optNum( a, "controller_skew_ps" );
+    o.simulate = !( a.contains( "simulate" ) && a["simulate"] == false );
+
+    DDR_RESULT               r = DdrTiming( m, o );
+    std::vector<std::string> summary = DdrSummary( r );
+    std::vector<DDR_CHECK>   checks = r.checks;
+    std::stable_sort( checks.begin(), checks.end(),
+                      []( const DDR_CHECK& p, const DDR_CHECK& q ) { return p.marginPs - q.marginPs < 0; } );
+
+    if( checks.size() > 60 )
+        checks.resize( 60 );
+
+    size_t max = (size_t) num( a, "max_findings", 40 );
+    json   cs = json::array(), fs = json::array(), ns = json::array();
+
+    for( const DDR_CHECK& c : checks )
+    {
+        json j = { { "check", c.check },   { "group", c.group },       { "value_ps", c.valuePs },
+                   { "limit_ps", c.limitPs }, { "margin_ps", c.marginPs }, { "ok", c.ok } };
+
+        if( !c.memory.empty() )
+            j["memory"] = c.memory;
+
+        if( !c.worst.empty() )
+            j["worst"] = c.worst;
+
+        cs.push_back( j );
+    }
+
+    for( size_t i = 0; i < r.findings.size() && i < max; i++ )
+        fs.push_back( { { "level", r.findings[i].level }, { "text", r.findings[i].text } } );
+
+    for( const DDR_NET& n : r.nets )
+    {
+        std::string flight;
+        json        route = json::array();
+
+        for( size_t i = 0; i < n.to.size(); i++ )
+        {
+            flight += ( i ? ", " : "" ) + n.to[i].memory + " " + Js( n.to[i].flightNs ? *n.to[i].flightNs : n.to[i].routeNs );
+            route.push_back( n.to[i].routeMm );
+        }
+
+        json j = { { "net", n.net }, { "group", n.group }, { "flight_ns", flight }, { "route_mm", route } };
+
+        if( n.lane )
+            j["lane"] = *n.lane;
+
+        if( n.quality )
+            j["quality_ok"] = n.quality->ok;
+
+        ns.push_back( j );
+    }
+
+    json timing = { { "t_ds_ps", r.timing.tDs },
+                    { "t_dh_ps", r.timing.tDh },
+                    { "t_is_ps", r.timing.tIs },
+                    { "t_ih_ps", r.timing.tIh },
+                    { "source", r.timing.source } };
+
+    if( r.timing.dqMaskUi )
+        timing["dq_mask_ui"] = *r.timing.dqMaskUi;
+
+    std::vector<std::string> notes = pmNotes;
+    notes.insert( notes.end(), r.notes.begin(), r.notes.end() );
+
+    return { { "ok", r.ok },           { "summary", summary },       { "family", r.family },
+             { "rate_mts", r.rateMts }, { "ui_ps", r.uiPs },          { "tck_ps", r.tckPs },
+             { "controller", r.controller }, { "memories", r.memories }, { "timing", timing },
+             { "checks", cs },         { "findings", fs },           { "nets", ns },
+             { "notes", notes } };
+}
+
+
+// ---------------------------------------------------------------- AC impedance (integrity-run.ts simulatePower mode "ac")
+
+static json pdnJson( const PHYSICS& m, const json& a )
+{
+    std::vector<std::string> nets;
+    std::string              named = str( a, "net" );
+
+    if( !named.empty() )
+        nets.push_back( named );
+    else
+        nets = SupplyNets( m );
+
+    if( nets.empty() )
+        throw ANALYSIS_ERROR( "The board has no supply net to analyse (3V3, +5V, VBUS …). Name the net." );
+
+    if( nets.size() > 1 && named.empty() )
+    {
+        std::string list;
+
+        for( size_t i = 0; i < nets.size() && i < 8; i++ )
+            list += ( i ? ", " : "" ) + Bare( nets[i] );
+
+        throw ANALYSIS_ERROR( "mode ac looks at one net: name it (" + list + ")." );
+    }
+
+    PDN_OPTIONS o;
+    o.net = nets[0];
+    o.targetOhm = optNum( a, "target_ohm" );
+    o.volts = optNum( a, "volts" );
+    o.ripplePct = optNum( a, "ripple_pct" );
+    o.transientA = a.contains( "transient_a" ) && !a["transient_a"].is_null() ? optNum( a, "transient_a" )
+                                                                               : optNum( a, "current" );
+    o.load = str( a, "load" );
+    o.vrmR = optNum( a, "vrm_r" );
+    o.vrmLnH = optNum( a, "vrm_l_nh" );
+    o.fMin = optNum( a, "f_min" );
+    o.fMax = optNum( a, "f_max" );
+    o.suggest = !( a.contains( "suggest" ) && a["suggest"] == false );
+
+    if( a.contains( "add" ) && a["add"].is_array() )
+    {
+        for( const json& x : a["add"] )
+        {
+            PDN_ADD ad;
+            ad.value = x.contains( "value" ) ? ( x["value"].is_string() ? x["value"].get<std::string>() : Js( x["value"].get<double>() ) ) : "";
+            ad.package = str( x, "package" );
+            ad.count = x.contains( "count" ) && x["count"].is_number() ? x["count"].get<int>() : 1;
+            o.add.push_back( ad );
+        }
+    }
+
+    PDN_RESULT r = PdnAc( m, o );
+    json       out = { { "net", r.net }, { "volts", nanToNull( r.volts ) }, { "target_ohm", r.targetOhm },
+                       { "load", r.load }, { "ok", r.ok } };
+
+    if( r.plane )
+        out["plane"] = { { "layer", r.plane->layer }, { "ground", r.plane->ground }, { "h_mm", r.plane->hMm },
+                         { "er", r.plane->er },       { "area_mm2", r.plane->areaMm2 }, { "c_nf", r.plane->cNf } };
+    else
+        out["plane"] = nullptr;
+
+    json over = json::array(), peaks = json::array(), caps = json::array();
+
+    for( const PDN_OVER& q : r.over )
+        over.push_back( PdnHz( q.fromHz ) + " to " + PdnHz( q.toHz ) + ", peak " + Js( q.peakOhm ) + " Ω at " + PdnHz( q.atHz ) );
+
+    for( const auto& [hz, ohm] : r.peaks )
+        peaks.push_back( Js( ohm ) + " Ω at " + PdnHz( hz ) );
+
+    for( const PDN_CAP& c : r.caps )
+        caps.push_back( { { "ref", c.ref },           { "value", c.valueF },        { "package", c.package },
+                          { "esr_ohm", c.esr },       { "esl_nh", c.eslNh },        { "mount_nh", c.mountNh },
+                          { "spread_nh", c.spreadNh }, { "resonance", PdnHz( c.srfHz ) },
+                          { "from_load_mm", c.distanceMm } } );
+
+    out["over_target"] = over;
+    out["anti_resonances"] = peaks;
+    out["capacitors"] = caps;
+
+    if( !r.suggestions.empty() )
+    {
+        json ss = json::array();
+
+        for( const PDN_SUGGESTION& g : r.suggestions )
+            ss.push_back( { { "value", g.value }, { "package", g.package }, { "count", g.count }, { "why", g.why } } );
+
+        out["suggestions"] = ss;
+    }
+
+    if( r.okAfter )
+        out["meets_target_with_suggestions"] = *r.okAfter;
+
+    if( !r.notes.empty() )
+        out["notes"] = r.notes;
+
+    if( a.value( "waves", false ) )
+    {
+        out["freqs"] = r.freqs;
+        out["z"] = r.z;
+        out["z_after"] = r.zAfter ? json( *r.zAfter ) : json( nullptr );
+    }
+
+    return out;
+}
+
+
 json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 {
     if( !aBoard )
@@ -443,6 +1204,20 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
     try
     {
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
+        return RunAnalysisJson( *phys, aRequest );
+    }
+    catch( const ANALYSIS_ERROR& e )
+    {
+        return { { "error", e.what() } };
+    }
+}
+
+
+json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
+{
+    try
+    {
+        const PHYSICS*           phys = &aPhys;
         std::string              kind = aRequest.value( "kind", std::string() );
         bool                     withMaps = aRequest.value( "maps", false );
 
@@ -458,7 +1233,21 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( kind == "si_check" )
             return SiJson( SiCheck( *phys, siOptions( aRequest ) ) );
 
-        return { { "error", "Unknown analysis \"" + kind + "\": ir_drop, thermal, si_check or supply_nets." } };
+        if( kind == "si_waveform" )
+            return waveformJson( *phys, aRequest );
+
+        if( kind == "si_channel" )
+            return channelJson( *phys, aRequest );
+
+        if( kind == "ddr_timing" )
+            return ddrJson( *phys, aRequest );
+
+        if( kind == "pdn_ac" )
+            return pdnJson( *phys, aRequest );
+
+        return { { "error", "Unknown analysis \"" + kind
+                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac or "
+                                      "supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
