@@ -306,6 +306,7 @@ public:
     static TOOL_ACTION fanoutBga;
     static TOOL_ACTION retraceSelected;
     static TOOL_ACTION assignNetTool;
+    static TOOL_ACTION tuneMatchGroup;
     static TOOL_ACTION routerDiffPairDialog;
 
     /// Actions to enable switching modes via hotkey assignments

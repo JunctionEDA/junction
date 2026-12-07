@@ -37,6 +37,7 @@ public:
     int FanoutBga( const TOOL_EVENT& aEvent );
     int RetraceSelected( const TOOL_EVENT& aEvent );
     int AssignNetTool( const TOOL_EVENT& aEvent );
+    int TuneMatchGroup( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

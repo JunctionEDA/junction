@@ -17,6 +17,7 @@ import { editProject, type ProjectEdit } from "../../canvas/project-file";
 import { ensureCss, fmtLen, h, openDialog, parseLen, subDialog, unitName, type DialogApi } from "./ui";
 import { openClearanceMatrix } from "./clearance-matrix";
 import { toolCtx } from "../tools";
+import { engineAnalysis, engineHasAnalysis } from "../../engine/bridge";
 
 type Unit = "mm" | "ps";
 interface MOM { min?: number | null; opt?: number | null; max?: number | null }
@@ -335,9 +336,20 @@ export async function openConstraintManager(ctx: ToolCtx, page?: "groups"): Prom
       const del = h("button", { class: "btn", type: "button", disabled: ro, "data-k": "group-delete" }, "Delete Group");
       del.addEventListener("click", () => { groups.splice(curGroup, 1); touch(); renderGroups(); });
       const tune = h("button", { class: "btn primary", type: "button", disabled: ro || !g.members.length, "data-k": "group-tune", title: "Add meanders to every member short of the target (pairs as pairs, then their phase); one undo step" }, "Tune Group");
-      tune.addEventListener("click", () => {
-        const c = toolCtx(); let rep: TuneReport;
-        try { rep = CMA.tuneGroup(c, g.name, CMA.pruneModel(S.model)); } catch (e) { ctx.toast(String((e as Error).message || e)); return; }
+      tune.addEventListener("click", async () => {
+        const c = toolCtx(); let rep: TuneReport | null = null;
+        // the shared C++ tuner (bus_tune.cpp, the desktop's) when the board engine has it: it plans on a copy of the
+        // board and answers with the patterns as changes, made here as one undo step
+        if (engineHasAnalysis("tune_group")) {
+          const a = await engineAnalysis({ kind: "tune_group", group: g.name, model: CMA.pruneModel(S.model) as unknown as Record<string, unknown> });
+          if (a && typeof a.error === "string") { ctx.toast(a.error); return; }
+          if (a && Array.isArray(a.changes)) {
+            const changes = a.changes as unknown[];
+            if (changes.length) (c as unknown as { commit(ch: unknown[], label: string): void }).commit(changes, "Tune Match Group");
+            rep = a as unknown as TuneReport;
+          }
+        }
+        if (!rep) try { rep = CMA.tuneGroup(c, g.name, CMA.pruneModel(S.model)); } catch (e) { ctx.toast(String((e as Error).message || e)); return; }
         refreshActuals();
         const bad = rep.lines.filter((l) => !l.ok);
         lastReport = `Tune Group: ${rep.patterns} tuning pattern${rep.patterns === 1 ? "" : "s"} added; target ${shown(rep.target, rep.unit)} (from ${rep.targetFrom}).` + (bad.length ? "\n" + bad.map((l) => `${l.net}: ${l.note}`).join("\n") : " Every member is within the tolerance.");

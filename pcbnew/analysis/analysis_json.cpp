@@ -18,6 +18,7 @@
 #include "analysis_json.h"
 #include "bga_fanout.h"
 #include "retrace.h"
+#include "bus_tune.h"
 #include "dfa.h"
 #include "fab_rules.h"
 #include "off_grid.h"
@@ -1583,6 +1584,10 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "retrace" )
             return RetraceJson( const_cast<BOARD*>( aBoard ), aRequest );
 
+        // Tune Match Group plans on a copy of the board and answers with the wire changes
+        if( aRequest.value( "kind", std::string() ) == "tune_group" )
+            return TuneGroupJson( aBoard, aRequest );
+
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
         return RunAnalysisJson( *phys, aRequest );
     }
@@ -1651,7 +1656,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace, tune_group or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1665,7 +1670,7 @@ json AnalysisKinds()
     // keep in step with RunAnalysisJson above: the web editor asks the engine only for the kinds listed here
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
-                          "constraint_manager", "body_clearance", "bga_fanout", "retrace" } );
+                          "constraint_manager", "body_clearance", "bga_fanout", "retrace", "tune_group" } );
 }
 
 } // namespace ANALYSIS

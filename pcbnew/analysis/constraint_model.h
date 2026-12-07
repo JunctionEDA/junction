@@ -41,6 +41,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -160,7 +161,8 @@ struct ACTUALS
 };
 
 /// The measured figures of the board's nets, pairs and chains (the Actual columns).
-ACTUALS BoardActuals( BOARD* aBoard );
+/// aOnly: measure only these nets and chains (and the nets of those chains); the rest are left out.
+ACTUALS BoardActuals( BOARD* aBoard, const std::set<std::string>* aOnly = nullptr );
 
 struct GROUP_ENTRY
 {

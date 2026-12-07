@@ -955,7 +955,7 @@ std::vector<BOARD_CONNECTED_ITEM*> boardConductors( BOARD* aBoard )
     return out;
 }
 
-std::map<std::string, MEASURE> measureNets( BOARD* aBoard )
+std::map<std::string, MEASURE> measureNets( BOARD* aBoard, const std::set<std::string>* aOnly = nullptr )
 {
     std::map<std::string, std::vector<BOARD_CONNECTED_ITEM*>> by;
 
@@ -963,7 +963,7 @@ std::map<std::string, MEASURE> measureNets( BOARD* aBoard )
     {
         std::string n = netName( c );
 
-        if( !n.empty() && c->GetNetCode() > 0 )
+        if( !n.empty() && c->GetNetCode() > 0 && ( !aOnly || aOnly->count( n ) ) )
             by[n].push_back( c );
     }
 
@@ -1142,10 +1142,24 @@ ACTUAL ACTUALS::Net( const std::string& aName ) const
 }
 
 
-ACTUALS BoardActuals( BOARD* aBoard )
+ACTUALS BoardActuals( BOARD* aBoard, const std::set<std::string>* aOnly )
 {
-    ACTUALS                        out;
-    std::map<std::string, MEASURE> m = measureNets( aBoard );
+    ACTUALS               out;
+    std::set<std::string> only;
+
+    if( aOnly )
+    {
+        // the named nets, and every net of a named chain
+        only = *aOnly;
+
+        for( NETINFO_ITEM* n : netsByCode( aBoard ) )
+        {
+            if( !n->GetNetChain().IsEmpty() && aOnly->count( u8( n->GetNetChain() ) ) )
+                only.insert( u8( n->GetNetname() ) );
+        }
+    }
+
+    std::map<std::string, MEASURE> m = measureNets( aBoard, aOnly ? &only : nullptr );
 
     for( auto& [net, ms] : m )
     {
@@ -1190,6 +1204,9 @@ ACTUALS BoardActuals( BOARD* aBoard )
 
     for( const std::string& c : chains )
     {
+        if( aOnly && !aOnly->count( c ) )
+            continue;
+
         ACTUAL a = measureChain( aBoard, c, m );
 
         for( const std::string& n : a.nets )

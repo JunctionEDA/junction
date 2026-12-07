@@ -3240,6 +3240,14 @@ TOOL_ACTION PCB_ACTIONS::assignNetTool( TOOL_ACTION_ARGS()
         .Tooltip( _( "Take a net from a pad, track, via or zone, then click copper to put it on that net" ) )
         .Flags( AF_ACTIVATE ) );
 
+TOOL_ACTION PCB_ACTIONS::tuneMatchGroup( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.tuneMatchGroup" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Tune Match Group..." ) )
+        .Tooltip( _( "Tune a whole match group of the Constraint Manager at once: meanders for every member short "
+                     "of the target, pairs as pairs, then their phase" ) )
+        .Icon( BITMAPS::ps_tune_length ) );
+
 TOOL_ACTION PCB_ACTIONS::routerDiffPairDialog( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.DiffPairDialog" )
         .Scope( AS_GLOBAL )

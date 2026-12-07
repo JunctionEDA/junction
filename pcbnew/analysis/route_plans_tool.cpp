@@ -20,6 +20,15 @@
 #include "route_plans_tool.h"
 #include "bga_fanout.h"
 #include "retrace.h"
+#include "bus_tune.h"
+#include "dialog_constraint_manager.h"
+#include "dialog_inspect_checks.h"
+#include <collab/pcb_collab_sync.h>
+#include <collab/pcb_collab_tool.h>
+#include <pcb_painter.h>
+#include <view/view.h>
+#include <wx/busyinfo.h>
+#include <wx/utils.h>
 
 #include <board.h>
 #include <board_commit.h>
@@ -706,8 +715,79 @@ int ROUTE_PLANS_TOOL::AssignNetTool( const TOOL_EVENT& aEvent )
 }
 
 
+std::string ANALYSIS::CM::g_tuneReport;
+
+
+int ROUTE_PLANS_TOOL::TuneMatchGroup( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
+    std::string     group;
+
+    std::swap( group, ANALYSIS::CM::g_tuneGroupRequest );
+    ANALYSIS::CM::g_tuneReport.clear();
+
+    // From the menu: the group is picked on the Constraint Manager's Match Groups page (Tune Group), as on the web
+    if( group.empty() )
+    {
+        DIALOG_CONSTRAINT_MANAGER::Open( frame, true );
+        return 0;
+    }
+
+    BOARD*         board = frame->GetBoard();
+    nlohmann::json request = { { "kind", "tune_group" }, { "group", group }, { "dru", ANALYSIS::ReadRulesFile( frame ) } };
+    nlohmann::json res;
+
+    {
+        wxBusyCursor busy;
+        res = ANALYSIS::TuneGroupJson( board, request );
+    }
+
+    if( res.contains( "error" ) )
+    {
+        ANALYSIS::CM::g_tuneReport = res["error"].get<std::string>();
+        DisplayErrorMessage( frame, wxString::FromUTF8( ANALYSIS::CM::g_tuneReport ) );
+        return 0;
+    }
+
+    const nlohmann::json& changes = res["changes"];
+
+    if( !changes.empty() )
+    {
+        // One undo step, sent to the others in a live session like any edit made by hand
+        PCB_COLLAB_TOOL* collab = m_toolMgr->GetTool<PCB_COLLAB_TOOL>();
+        PCB_COLLAB_SYNC* sync = collab ? collab->GetSync() : nullptr;
+
+        if( !sync || !sync->ApplyLocalChanges( changes, _( "Tune Match Group" ) ) )
+        {
+            KIGFX::PCB_VIEW* view = static_cast<KIGFX::PCB_VIEW*>( frame->GetCanvas()->GetView() );
+            PCB_COLLAB::ApplyRemoteOp( board, changes, {}, m_toolMgr, view, {}, _( "Tune Match Group" ) );
+            frame->GetCanvas()->Refresh();
+        }
+    }
+
+    // the report the Constraint Manager shows under Tune Group (the web's tune report)
+    std::string unit = res.value( "unit", std::string( "mm" ) );
+    int         n = res.value( "patterns", 0 );
+    std::string text = "Tune Group: " + std::to_string( n ) + " tuning pattern" + ( n == 1 ? "" : "s" )
+                       + " added; target " + ANALYSIS::CM::FormatValue( res.value( "target", 0.0 ), unit ) + " (from "
+                       + res.value( "targetFrom", std::string() ) + ").";
+    std::string bad;
+
+    for( const nlohmann::json& l : res["lines"] )
+    {
+        if( !l.value( "ok", true ) )
+            bad += "\n" + l.value( "net", std::string() ) + ": " + l.value( "note", std::string() );
+    }
+
+    ANALYSIS::CM::g_tuneReport = text + ( bad.empty() ? " Every member is within the tolerance." : bad );
+    frame->SetStatusText( wxString::FromUTF8( text ) );
+    return 0;
+}
+
+
 void ROUTE_PLANS_TOOL::setTransitions()
 {
+    Go( &ROUTE_PLANS_TOOL::TuneMatchGroup, PCB_ACTIONS::tuneMatchGroup.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::FanoutBga, PCB_ACTIONS::fanoutBga.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::RetraceSelected, PCB_ACTIONS::retraceSelected.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::AssignNetTool, PCB_ACTIONS::assignNetTool.MakeEvent() );

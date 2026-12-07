@@ -58,6 +58,8 @@ namespace CM
 {
 /// The group Route > Tune Match Group should tune next (set by the Constraint Manager's Tune Group button).
 extern std::string g_tuneGroupRequest;
+/// What the last Tune Match Group did (shown under Tune Group).
+extern std::string g_tuneReport;
 } // namespace CM
 } // namespace ANALYSIS
 
@@ -162,6 +164,7 @@ private:
     wxButton*       m_gDelete = nullptr;
     wxButton*       m_gTune = nullptr;
     wxStaticText*   m_gNote = nullptr;
+    wxStaticText*   m_gReport = nullptr;
     bool            m_drawing = false;
 
     static DIALOG_CONSTRAINT_MANAGER* s_open;

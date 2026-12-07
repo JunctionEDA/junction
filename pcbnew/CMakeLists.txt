@@ -548,6 +548,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/drc_test_provider_constraint_manager.cpp
     analysis/bga_fanout.cpp
     analysis/retrace.cpp
+    analysis/bus_tune.cpp
     analysis/route_plans_tool.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp

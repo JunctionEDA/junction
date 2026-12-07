@@ -2085,6 +2085,7 @@ void readMeanderSettings( const nlohmann::json& aJson, PNS::MEANDER_SETTINGS& aS
     readMinOptMax( aJson.value( "targetLengthDelay", nlohmann::json() ), aSettings.m_targetLengthDelay );
     readMinOptMax( aJson.value( "targetSkew", nlohmann::json() ), aSettings.m_targetSkew );
     readMinOptMax( aJson.value( "targetSkewDelay", nlohmann::json() ), aSettings.m_targetSkewDelay );
+    readMinOptMax( aJson.value( "targetSignalLength", nlohmann::json() ), aSettings.m_targetSignalLength );
 }
 
 
@@ -2347,6 +2348,13 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
 
     if( step == "start" && !m_tunePattern )
     {
+        // A headless caller that already knows the track (Tune Match Group) names it by "id"
+        if( aCmd.contains( "id" ) && aCmd["id"].is_string() )
+        {
+            m_tunePicker = dynamic_cast<PCB_TRACK*>(
+                    m_board->ResolveItem( KIID( aCmd["id"].get<std::string>() ), true ) );
+        }
+
         if( !m_tunePicker || !m_board->ResolveItem( m_tunePicker->m_Uuid, true ) )
         {
             m_tunePicker = nullptr;

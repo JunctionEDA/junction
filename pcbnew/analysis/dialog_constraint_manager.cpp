@@ -1223,6 +1223,8 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     btns->AddStretchSpacer();
     btns->Add( m_gTune, 0 );
     right->Add( btns, 0, wxEXPAND | wxBOTTOM, 6 );
+    m_gReport = new wxStaticText( page, wxID_ANY, wxEmptyString );
+    right->Add( m_gReport, 0, wxEXPAND | wxBOTTOM, 6 );
     m_gNote = new wxStaticText( page, wxID_ANY, wxEmptyString );
     m_gNote->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
     right->Add( m_gNote, 0, wxEXPAND );
@@ -1417,6 +1419,9 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
                        ANALYSIS::CM::g_tuneGroupRequest = g->name;
                        m_frame->GetToolManager()->RunAction( *tune );
                        Remeasure();
+                       m_gReport->SetLabel( wxString::FromUTF8( ANALYSIS::CM::g_tuneReport ) );
+                       m_gReport->Wrap( m_gReport->GetParent()->GetClientSize().x / 2 );
+                       Layout();
                    } );
 }
 

@@ -447,6 +447,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->Add( PCB_ACTIONS::tuneSingleTrack );
     routeMenu->Add( PCB_ACTIONS::tuneDiffPair );
     routeMenu->Add( PCB_ACTIONS::tuneSkew );
+    routeMenu->Add( PCB_ACTIONS::tuneMatchGroup );
 
     routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::retraceSelected );
