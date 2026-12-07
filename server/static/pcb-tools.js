@@ -1941,7 +1941,8 @@
     const layers = expandLayers(single ? [str(single[1])] : multi ? multi.slice(1).map(str) : ["F.Cu"], copper);
     const fills = kids(n2, "filled_polygon");
     if (!fills.length) {
-      if (layers.some(isCopper)) out.unfilledZones++;
+      const fl = K2(n2, "fill");
+      if (layers.some(isCopper) && !(fl && str(fl[1]) === "yes")) out.unfilledZones++;
       return;
     }
     for (const f5 of fills) {
@@ -27257,7 +27258,21 @@ ${key3}`);
       for (const l of K8.kids(st2, "layer")) {
         const name = K8.str(l[1]), type = K8.str((K8.kid(l, "type") || [0, ""])[1]);
         if (type === "copper") layers2.push({ name, copper: true, thickness: num6(K8, l, "thickness", 0.035), er: 1 });
-        else if (/core|prepreg|dielectric/i.test(type) || /^dielectric/i.test(name)) layers2.push({ name, copper: false, thickness: num6(K8, l, "thickness", 0.2), er: num6(K8, l, "epsilon_r", 4.5) });
+        else if (/core|prepreg|dielectric/i.test(type) || /^dielectric/i.test(name)) {
+          const ts = K8.kids(l, "thickness"), es = K8.kids(l, "epsilon_r");
+          if (ts.length > 1) {
+            let h = 0, e = 0;
+            ts.forEach((tn, i) => {
+              const t2 = Number(tn[1]);
+              const er = es[i] ? Number(es[i][1]) : 4.5;
+              if (t2 > 0) {
+                h += t2;
+                e += t2 * (er > 0 ? er : 4.5);
+              }
+            });
+            layers2.push({ name, copper: false, thickness: h > 0 ? h : 0.2, er: h > 0 ? e / h : 4.5 });
+          } else layers2.push({ name, copper: false, thickness: num6(K8, l, "thickness", 0.2), er: num6(K8, l, "epsilon_r", 4.5) });
+        }
       }
       if (layers2.filter((l) => l.copper).length >= 2) return { layers: layers2, assumed: false };
     }

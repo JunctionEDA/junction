@@ -30,6 +30,7 @@ public:
 
     void Reset( RESET_REASON aReason ) override {}
 
+    int SignalIntegrity( const TOOL_EVENT& aEvent );
     int PowerIntegrity( const TOOL_EVENT& aEvent );
     int ThermalMap( const TOOL_EVENT& aEvent );
 

@@ -31,6 +31,7 @@
 #define BOARD_PHYSICS_H
 
 #include <cmath>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -125,6 +126,8 @@ struct PHYS_FP
     bool        back = false;
     std::vector<std::pair<std::string, std::string>> fields;
     std::vector<int> pads;
+    /// its non-plated holes (x, y, w, h): no copper, but part of the part's pad field
+    std::vector<std::array<double, 4>> npth;
 
     /// The first non-empty field whose name matches the regex (case-insensitive), "" when none.
     std::string Field( const std::string& aRegex ) const;
@@ -145,11 +148,30 @@ struct PHYS_TRACK
     void   Nearest( double x, double y, double& u, PT& p, double& d ) const;
 };
 
+/// (backdrill (size s) (layers start end)) or (tertiary_drill ...) on a via: KiCad's secondary and tertiary drills.
+struct PHYS_BACKDRILL
+{
+    std::string key;            ///< "backdrill" or "tertiary_drill"
+    double      size = 0;
+    std::string start, end;     ///< copper layer names: the drilling side and the last layer it cuts
+};
+
 struct PHYS_VIA
 {
     std::string      net;
+    std::string      id;       ///< the via's KIID
     double           x = 0, y = 0, size = 0, drill = 0;
     std::vector<int> layers;   ///< copper layer indexes it passes, sorted
+    std::vector<PHYS_BACKDRILL> backdrills;
+};
+
+/// A rule area (keep-out) of the board or of a footprint: its outline, its copper layers and what it keeps out.
+struct PHYS_KEEPOUT
+{
+    RING              pts;
+    std::vector<bool> on;        ///< per copper layer index
+    bool              noPour = false, noTracks = false;
+    double            x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
 struct PHYS_FILL
@@ -168,6 +190,7 @@ struct PHYSICS
     std::vector<PHYS_TRACK> tracks;
     std::vector<PHYS_VIA>   vias;
     std::vector<PHYS_FILL>  fills;
+    std::vector<PHYS_KEEPOUT> keepouts;
     RINGS                   outline;          ///< Edge.Cuts as closed rings, empty when it has none
     int                     unfilledZones = 0;
 

@@ -618,6 +618,7 @@ public:
     static TOOL_ACTION drillSetOrigin;
     static TOOL_ACTION showEeschema;
     static TOOL_ACTION boardStatistics;
+    static TOOL_ACTION signalIntegrity;
     static TOOL_ACTION powerIntegrity;
     static TOOL_ACTION thermalMap;
     static TOOL_ACTION boardReannotate;

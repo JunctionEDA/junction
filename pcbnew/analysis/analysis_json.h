@@ -23,6 +23,7 @@
  *
  *   { "kind": "ir_drop", "net": "+3V3", "loads": { "U1": 0.3 }, ... }   -> { "ok": ..., "worst": ..., ... }
  *   { "kind": "thermal", "powers": { "U1": 0.8 }, "rails": { "+3V3": 0.5 }, ... }
+ *   { "kind": "si_check", "nets": [...], "rate_gbps": 5, ... }        -> sim/si-check.ts SiResult, + "summary"
  *   { "kind": "supply_nets" }                                            -> { "nets": [ ... ] }
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
@@ -37,6 +38,10 @@ class BOARD;
 
 namespace ANALYSIS
 {
+
+struct SI_RESULT;
+/// A signal integrity result with si-check.ts's field names.
+nlohmann::json SiJson( const SI_RESULT& aResult );
 
 nlohmann::json RunAnalysisJson( const BOARD* aBoard, const nlohmann::json& aRequest );
 

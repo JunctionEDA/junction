@@ -2,7 +2,8 @@
 // (pcbnew/analysis, run by the native engine twin junction_engine) against the web editor's TypeScript engines
 // (server/web/domains/pcb/sim/ir-drop.ts, thermal.ts through static/dist/fab.js) on the same boards.
 //
-// For each board: the DC voltage drop of every supply net (the default source and loads, 1 A), and a thermal map with
+// For each board: the signal integrity checks (sim/si-check.ts) three ways (the fast nets, every signal net, and
+// 10 Gb/s with a 0.3 mm stub limit so the backdrill planner runs), then the DC voltage drop of every supply net (the default source and loads, 1 A), and a thermal map with
 // those rails at 0.5 A each.  The worst load's drop, every load's drop, the copper loss and the peak density, and
 // the hottest point and every listed part's temperature, are compared; a difference over the tolerance fails.
 //
@@ -37,10 +38,66 @@ function same(what, ts, cpp, tol = TOL, abs = 0) {
   return ok;
 }
 
+// signal integrity (sim/si-check.ts): every net row, every finding, every via and every planned backdrill
+function siCompare(board, ctx) {
+  const reqs = [{ kind: "si_check" }, { kind: "si_check", scope: "all" }, { kind: "si_check", rate_gbps: 10, max_stub_mm: 0.3 }];
+  const cpp = native(board, reqs);
+  reqs.forEach((req, k) => {
+    const o = Object.assign({}, req); delete o.kind;
+    let ts; try { ts = F.siCheck(ctx, o); } catch (e) { ts = { error: e.message }; }
+    const c = cpp[k]; const tag = `si ${JSON.stringify(o)}`;
+    if (ts.error || c.error) { checks++; if (ts.error !== c.error) { fails++; console.log(`    DIFF ${tag}: ts ${ts.error || "ok"} / c++ ${c.error || "ok"}`); } else console.log(`  ${tag}: both refuse (${ts.error})`); return; }
+    console.log(`  ${tag}: ${ts.nets.length} / ${c.nets.length} nets, ${ts.findings.length} / ${c.findings.length} findings, ${ts.vias.length} / ${c.vias.length} vias, ${ts.backdrill.length} / ${c.backdrill.length} backdrills`);
+    checks++; if (ts.ok !== c.ok) { fails++; console.log(`    DIFF ${tag} verdict ts ${ts.ok} c++ ${c.ok}`); }
+    checks++; if (JSON.stringify(ts.nets.map((n) => n.net)) !== JSON.stringify(c.nets.map((n) => n.net))) { fails++; console.log(`    DIFF ${tag} nets\n      ts  ${ts.nets.map((n) => n.net).join(" ")}\n      c++ ${c.nets.map((n) => n.net).join(" ")}`); }
+    const cn = new Map(c.nets.map((n) => [n.net, n]));
+    for (const n of ts.nets) {
+      const o2 = cn.get(n.net); if (!o2) continue;
+      for (const f of ["length_mm", "solid_pct", "gap_mm", "edge_mm", "far_mm", "splits", "vias", "worst_stub_mm", "max_stub_mm", "antenna_mm", "rate_gbps"]) same(`${tag} ${n.net} ${f}`, n[f], o2[f], TOL, 0.15);
+      checks++; if ((n.interface || "") !== (o2.interface || "") || n.kind !== o2.kind) { fails++; console.log(`    DIFF ${tag} ${n.net} kind ${n.kind}/${n.interface} vs ${o2.kind}/${o2.interface}`); }
+      const keys = new Set(Object.keys(n.reference).concat(Object.keys(o2.reference)));
+      for (const r of keys) same(`${tag} ${n.net} over ${r}`, n.reference[r] || 0, o2.reference[r] || 0, TOL, 0.25);
+    }
+    // findings: the same rule, level, net and place (within a step), in any order
+    const key = (f) => `${f.rule}|${f.level}|${f.net}`;
+    const pool = c.findings.slice();
+    for (const f of ts.findings) {
+      checks++;
+      const i = pool.findIndex((g) => key(g) === key(f) && (!f.at || (g.at && Math.hypot(g.at[0] - f.at[0], g.at[1] - f.at[1]) <= 0.25)) && (f.length_mm == null || (g.length_mm != null && Math.abs(g.length_mm - f.length_mm) <= Math.max(0.25, f.length_mm * TOL))));
+      if (i < 0) { fails++; console.log(`    DIFF ${tag} finding only in ts: ${key(f)} ${JSON.stringify(f.at)} ${f.length_mm ?? ""} ${f.text.slice(0, 120)}`); continue; }
+      const g = pool.splice(i, 1)[0];
+      if (g.text !== f.text) { const a = f.text.replace(/\d+(\.\d+)?/g, "#"), b = g.text.replace(/\d+(\.\d+)?/g, "#"); if (a !== b) { checks++; fails++; console.log(`    DIFF ${tag} text\n      ts  ${f.text}\n      c++ ${g.text}`); } }
+    }
+    for (const g of pool) { checks++; fails++; console.log(`    DIFF ${tag} finding only in c++: ${key(g)} ${JSON.stringify(g.at)} ${g.length_mm ?? ""} ${g.text.slice(0, 120)}`); }
+    // vias and backdrills, matched by place
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.02;
+    for (const v of ts.vias) {
+      const o2 = c.vias.find((x) => x.net === v.net && near(x.at, v.at)); checks++;
+      if (!o2) { fails++; console.log(`    DIFF ${tag} via ${v.net} ${v.at} missing in c++`); continue; }
+      if (JSON.stringify(v.joined) !== JSON.stringify(o2.joined) || v.ok !== o2.ok) { fails++; console.log(`    DIFF ${tag} via ${v.net} ${v.at} joined ${v.joined} / ${o2.joined} ok ${v.ok} / ${o2.ok}`); }
+      same(`${tag} via ${v.at} top stub`, v.stub_top_mm, o2.stub_top_mm, TOL, 0.002); same(`${tag} via ${v.at} bottom stub`, v.stub_bottom_mm, o2.stub_bottom_mm, TOL, 0.002);
+    }
+    checks++; if (ts.vias.length !== c.vias.length) { fails++; console.log(`    DIFF ${tag} via count`); }
+    for (const b of ts.backdrill) {
+      const o2 = c.backdrill.find((x) => x.net === b.net && near(x.at, b.at) && x.start === b.start); checks++;
+      if (!o2) { fails++; console.log(`    DIFF ${tag} backdrill ${b.net} ${b.at} missing in c++`); continue; }
+      if (o2.end !== b.end || o2.key !== b.key || o2.must_not_cut !== b.must_not_cut || !!o2.warning !== !!b.warning) { fails++; console.log(`    DIFF ${tag} backdrill ${b.net} ${b.at}: ${JSON.stringify(b)} / ${JSON.stringify(o2)}`); }
+      same(`${tag} backdrill ${b.at} depth`, b.depth_mm, o2.depth_mm, TOL, 0.002); same(`${tag} backdrill ${b.at} size`, b.size, o2.size, 0, 0.0005);
+    }
+    checks++; if (ts.backdrill.length !== c.backdrill.length) { fails++; console.log(`    DIFF ${tag} backdrill count`); }
+    // notes past the stackup's own wording
+    const tn = ts.notes.filter((t) => !/^The board has no physical stackup/.test(t)), cn2 = c.notes.filter((t) => !/^The board has no physical stackup/.test(t));
+    checks++; if (JSON.stringify(tn.map((t) => t.replace(/\d+(\.\d+)?/g, "#"))) !== JSON.stringify(cn2.map((t) => t.replace(/\d+(\.\d+)?/g, "#")))) { fails++; console.log(`    DIFF ${tag} notes\n      ts  ${tn.join(" | ")}\n      c++ ${cn2.join(" | ")}`); }
+  });
+}
+
+const ONLY = process.env.ONLY || "";   // "si": the signal integrity checks only
 for (const board of process.argv.slice(2)) {
   console.log(board);
   const text = fs.readFileSync(board, "utf8");
   const ctx = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, projectName: "t" };
+  try { siCompare(board, ctx); } catch (e) { if (!/could not load/.test(e.message)) throw e; console.log(`  skipped: ${e.message}`); continue; }
+  if (ONLY === "si") continue;
   const model = F.boardModel ? null : null; void model;
   const tsNets = F.supplyNets(ctx);
   const [cppNets] = native(board, [{ kind: "supply_nets" }]);

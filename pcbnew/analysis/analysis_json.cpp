@@ -19,6 +19,7 @@
 
 #include <cmath>
 
+#include "si_check.h"
 #include "thermal_map.h"
 
 using nlohmann::json;
@@ -294,6 +295,143 @@ static json thermalJson( const THERMAL_RESULT& r, bool aMaps )
 }
 
 
+// ---------------------------------------------------------------- signal integrity (sim/si-check.ts SiOptions / SiResult)
+
+static SI_OPTIONS siOptions( const json& r )
+{
+    SI_OPTIONS o;
+    o.nets = strList( r, "nets" );
+    o.all = r.value( "scope", std::string() ) == "all";
+    o.margin = num( r, "margin", 0 );
+    o.step = num( r, "step", 0 );
+    o.returnViaMm = num( r, "return_via_mm", 0 );
+    o.rateGbps = num( r, "rate_gbps", 0 );
+    o.maxStubMm = num( r, "max_stub_mm", 0 );
+    o.perforationMm = num( r, "perforation_mm", 0 );
+
+    for( const auto& [k, v] : numMap( r, "rates" ) )
+        o.rates[k] = v;
+
+    if( r.contains( "backdrill_oversize" ) && r["backdrill_oversize"].is_number() )
+    {
+        o.hasBackdrillOversize = true;
+        o.backdrillOversize = r["backdrill_oversize"].get<double>();
+    }
+
+    if( r.contains( "backdrill_residual_mm" ) && r["backdrill_residual_mm"].is_number() )
+    {
+        o.hasBackdrillResidual = true;
+        o.backdrillResidualMm = r["backdrill_residual_mm"].get<double>();
+    }
+
+    return o;
+}
+
+
+json SiJson( const SI_RESULT& r )
+{
+    json nets = json::array(), findings = json::array(), vias = json::array(), drills = json::array();
+
+    for( const SI_NET& n : r.nets )
+    {
+        json ref = json::object();
+
+        for( const auto& [k, v] : n.reference )
+            ref[k] = v;
+
+        json j = { { "net", n.net },       { "kind", n.kind },      { "length_mm", n.lengthMm },
+                   { "layers", n.layers }, { "reference", ref },    { "solid_pct", n.solidPct },
+                   { "gap_mm", n.gapMm },  { "edge_mm", n.edgeMm }, { "far_mm", n.farMm },
+                   { "splits", n.splits }, { "vias", n.vias } };
+
+        if( !n.iface.empty() )
+            j["interface"] = n.iface;
+
+        if( n.rateGbps )
+            j["rate_gbps"] = *n.rateGbps;
+
+        if( n.antennaMm )
+            j["antenna_mm"] = *n.antennaMm;
+
+        if( n.worstStubMm )
+            j["worst_stub_mm"] = *n.worstStubMm;
+
+        if( n.maxStubMm )
+            j["max_stub_mm"] = *n.maxStubMm;
+
+        nets.push_back( j );
+    }
+
+    for( const SI_FINDING& f : r.findings )
+    {
+        json j = { { "rule", f.rule }, { "level", f.level }, { "net", f.net }, { "text", f.text } };
+
+        if( f.hasAt )
+            j["at"] = at( f.at );
+
+        if( !f.layer.empty() )
+            j["layer"] = f.layer;
+
+        if( f.lengthMm )
+            j["length_mm"] = *f.lengthMm;
+
+        if( !f.refs.empty() )
+            j["refs"] = f.refs;
+
+        findings.push_back( j );
+    }
+
+    for( const SI_VIA& v : r.vias )
+    {
+        vias.push_back( { { "net", v.net },
+                          { "at", at( v.at ) },
+                          { "id", v.id },
+                          { "joined", v.joined },
+                          { "span", json::array( { v.spanTop, v.spanBottom } ) },
+                          { "stub_top_mm", v.stubTopMm },
+                          { "stub_bottom_mm", v.stubBottomMm },
+                          { "resonance_ghz", v.resonanceGhz ? json( *v.resonanceGhz ) : json() },
+                          { "limit_mm", v.limitMm ? json( *v.limitMm ) : json() },
+                          { "backdrilled", v.backdrilled },
+                          { "ok", v.ok } } );
+    }
+
+    for( const SI_BACKDRILL_PLAN& b : r.backdrill )
+    {
+        json j = { { "net", b.net },
+                   { "at", at( b.at ) },
+                   { "id", b.id },
+                   { "key", b.key },
+                   { "start", b.start },
+                   { "end", b.end },
+                   { "must_not_cut", b.mustNotCut },
+                   { "size", b.size },
+                   { "stub_before_mm", b.stubBeforeMm },
+                   { "stub_after_mm", b.stubAfterMm },
+                   { "depth_mm", b.depthMm } };
+
+        if( !b.warning.empty() )
+            j["warning"] = b.warning;
+
+        drills.push_back( j );
+    }
+
+    return { { "ok", r.ok },
+             { "stackup", r.stackup },
+             { "nets", nets },
+             { "findings", findings },
+             { "vias", vias },
+             { "backdrill", drills },
+             { "rules",
+               { { "margin_h", r.marginH },
+                 { "return_via_mm", r.returnViaMm },
+                 { "step_mm", r.stepMm },
+                 { "stub_rule", r.stubRule } } },
+             { "notes", r.notes },
+             { "summary", SiSummary( r ) } };
+}
+
+
 json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 {
     if( !aBoard )
@@ -317,7 +455,10 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( kind == "supply_nets" )
             return { { "nets", SupplyNets( *phys ) } };
 
-        return { { "error", "Unknown analysis \"" + kind + "\": ir_drop, thermal or supply_nets." } };
+        if( kind == "si_check" )
+            return SiJson( SiCheck( *phys, siOptions( aRequest ) ) );
+
+        return { { "error", "Unknown analysis \"" + kind + "\": ir_drop, thermal, si_check or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {

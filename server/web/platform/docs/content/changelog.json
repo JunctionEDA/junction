@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-07",
+    "date": "2026-12-07",
+    "items": [
+      { "title": "Signal Integrity in the desktop app", "summary": "The desktop board editor now has Inspect > Signal Integrity...: the fast nets' reference planes (gaps, splits, edges, far planes), return vias at layer changes, via stubs against the line rate with a backdrill plan, and RF via fences. It runs the same checks as the browser, ported to C++, marks each finding on the board, and Backdrill Vias writes the plan into the vias in one undoable step.", "doc": "analysis/signal-power-integrity" }
+    ]
+  },
+  {
     "id": "2026-12-06",
     "date": "2026-12-06",
     "items": [

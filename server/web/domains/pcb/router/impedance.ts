@@ -20,7 +20,16 @@ export function stackupOf(K: any, doc: any): Stackup {
     for (const l of K.kids(st, "layer")) {
       const name = K.str(l[1]), type = K.str((K.kid(l, "type") || [0, ""])[1]);
       if (type === "copper") layers.push({ name, copper: true, thickness: num(K, l, "thickness", 0.035), er: 1 });
-      else if (/core|prepreg|dielectric/i.test(type) || /^dielectric/i.test(name)) layers.push({ name, copper: false, thickness: num(K, l, "thickness", 0.2), er: num(K, l, "epsilon_r", 4.5) });
+      else if (/core|prepreg|dielectric/i.test(type) || /^dielectric/i.test(name)) {
+        // a dielectric KiCad built of sublayers (addsublayer) lists a thickness and an epsilon_r for each: their sum,
+        // and the thickness-weighted er, as BOARD_STACKUP adds them up
+        const ts = K.kids(l, "thickness"), es = K.kids(l, "epsilon_r");
+        if (ts.length > 1) {
+          let h = 0, e = 0;
+          ts.forEach((tn: any, i: number) => { const t = Number(tn[1]); const er = es[i] ? Number(es[i][1]) : 4.5; if (t > 0) { h += t; e += t * (er > 0 ? er : 4.5); } });
+          layers.push({ name, copper: false, thickness: h > 0 ? h : 0.2, er: h > 0 ? e / h : 4.5 });
+        } else layers.push({ name, copper: false, thickness: num(K, l, "thickness", 0.2), er: num(K, l, "epsilon_r", 4.5) });
+      }
     }
     if (layers.filter((l) => l.copper).length >= 2) return { layers, assumed: false };
   }

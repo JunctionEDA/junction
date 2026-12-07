@@ -50,14 +50,25 @@ public:
         bool   alert = false;
     };
 
+    /// A marker of a check (signal integrity): a ring of radius r mm, crossed or not, in its own colour.
+    struct PIN
+    {
+        double         x, y, r, width;   ///< mm
+        KIGFX::COLOR4D colour;
+        bool           cross = false;
+    };
+
     ANALYSIS_OVERLAY();
+
+    /// Markers drawn over the board without a map (replaced by Set() and Clear()).
+    void SetPins( std::vector<PIN> aPins ) { m_pins = std::move( aPins ); }
 
     /// What to draw: aMap's cells (NaN where empty) coloured over lo..hi, the strokes and the marks.
     void Set( const ANALYSIS::LAYER_MAP& aMap, double aLo, double aHi, std::vector<STROKE> aStrokes,
               std::vector<MARK> aMarks );
     void Clear();
     void SetSelected( bool aHas, double x = 0, double y = 0 );
-    bool IsEmpty() const { return m_map.v.empty() && m_strokes.empty(); }
+    bool IsEmpty() const { return m_map.v.empty() && m_strokes.empty() && m_pins.empty(); }
 
     const BOX2I ViewBBox() const override;
     std::vector<int> ViewGetLayers() const override { return { LAYER_GP_OVERLAY }; }
@@ -77,6 +88,7 @@ private:
     double              m_lo = 0, m_hi = 1;
     std::vector<STROKE> m_strokes;
     std::vector<MARK>   m_marks;
+    std::vector<PIN>    m_pins;
     bool                m_hasSel = false;
     double              m_selX = 0, m_selY = 0;
 };

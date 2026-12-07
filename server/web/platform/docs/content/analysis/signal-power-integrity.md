@@ -17,6 +17,7 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 - **Return vias:** when a signal changes layers, is there a ground via close by for its return current?
 - **Via stubs:** the unused barrel of a through via on a fast signal, with its length and the frequency it starts to hurt. Mark a via for **backdrill** and the drill files include the backdrill job.
 - **RF feeds:** a ground via fence on both sides of the feed (within 2.5 mm), with the antenna's own pads and keep-outs left out of the check.
+- **In the desktop app:** **Inspect → Signal Integrity...** in the desktop board editor runs the same return path and stub checks as the browser, ported to C++ and checked against it on real boards, finding by finding. It runs as it opens: the verdict, every checked net with its solid, gap, edge and far lengths and its worst stub, the findings (errors first) and the backdrill plan are listed, and each finding is marked on the board. Click a finding or a planned backdrill to go to it. **Backdrill Vias** writes the plan into the vias' backdrill settings in one step you can undo, so the drill files carry it. The dialog stays open while you edit. Waveforms, eyes and DDR timing are in the browser only for now.
 
 ## Power integrity
 

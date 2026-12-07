@@ -38,6 +38,13 @@ static void showOne( PCB_EDIT_FRAME* aFrame, const wxString& aName )
 }
 
 
+int BOARD_ANALYSIS_TOOL::SignalIntegrity( const TOOL_EVENT& aEvent )
+{
+    showOne<DIALOG_SIGNAL_INTEGRITY>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionSignalIntegrity" ) );
+    return 0;
+}
+
+
 int BOARD_ANALYSIS_TOOL::PowerIntegrity( const TOOL_EVENT& aEvent )
 {
     showOne<DIALOG_POWER_INTEGRITY>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionPowerIntegrity" ) );
@@ -54,6 +61,7 @@ int BOARD_ANALYSIS_TOOL::ThermalMap( const TOOL_EVENT& aEvent )
 
 void BOARD_ANALYSIS_TOOL::setTransitions()
 {
+    Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::PowerIntegrity, PCB_ACTIONS::powerIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ThermalMap, PCB_ACTIONS::thermalMap.MakeEvent() );
 }

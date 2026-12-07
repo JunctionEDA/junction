@@ -28,6 +28,7 @@
 #include <board_stackup_manager/board_stackup.h>
 #include <footprint.h>
 #include <pad.h>
+#include <padstack.h>
 #include <pcb_field.h>
 #include <pcb_track.h>
 #include <trigo.h>
@@ -405,7 +406,12 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
         for( PAD* pad : fp->Pads() )
         {
             if( pad->GetAttribute() == PAD_ATTRIB::NPTH )
+            {
+                VECTOR2I nsz = pad->GetSize( pad->GetPrincipalLayer() );
+                f.npth.push_back( { mm( pad->GetPosition().x ), mm( pad->GetPosition().y ), mm( nsz.x ),
+                                    mm( nsz.y ) } );
                 continue;
+            }
 
             PHYS_PAD p;
             p.pad = pad;
@@ -452,6 +458,23 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
             pv.y = mm( v->GetPosition().y );
             pv.size = mm( v->GetWidth( top ) );
             pv.drill = mm( v->GetDrillValue() );
+            pv.id = v->m_Uuid.AsStdString();
+
+            auto drillOf = [&]( const PADSTACK::DRILL_PROPS& d, const char* aKey )
+            {
+                if( d.size.x <= 0 || d.start == UNDEFINED_LAYER )
+                    return;
+
+                PHYS_BACKDRILL b;
+                b.key = aKey;
+                b.size = mm( d.size.x );
+                b.start = BOARD::GetStandardLayerName( d.start ).ToStdString();
+                b.end = BOARD::GetStandardLayerName( d.end ).ToStdString();
+                pv.backdrills.push_back( b );
+            };
+
+            drillOf( v->Padstack().SecondaryDrill(), "backdrill" );
+            drillOf( v->Padstack().TertiaryDrill(), "tertiary_drill" );
 
             for( int li = std::min( idx[top], idx[bot] ); li <= std::max( idx[top], idx[bot] ); li++ )
                 pv.layers.push_back( li );
@@ -476,7 +499,10 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
         {
             PCB_ARC* a = static_cast<PCB_ARC*>( t );
             VECTOR2D s( pt.x1, pt.y1 ), e( pt.x2, pt.y2 ), m( mm( a->GetMid().x ), mm( a->GetMid().y ) );
-            VECTOR2D c = CalcArcCenter( s, m, e );
+            // the centre in internal units: CalcArcCenter on millimetre doubles loses the small arcs (a 0.8 mm
+            // radius came back as a half circle on its chord)
+            VECTOR2I ci = a->GetCenter();
+            VECTOR2D c( mm( ci.x ), mm( ci.y ) );
             pt.cx = c.x;
             pt.cy = c.y;
             pt.r = std::hypot( s.x - c.x, s.y - c.y );
@@ -508,7 +534,43 @@ std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
     auto addZone = [&]( const ZONE* z )
     {
         if( z->GetIsRuleArea() )
+        {
+            // a keep-out: its outlines on its copper layers (si_check: antennas, planes voided on purpose)
+            PHYS_KEEPOUT k;
+            k.on.assign( L, false );
+
+            for( PCB_LAYER_ID l : z->GetLayerSet().CuStack() )
+            {
+                if( idx.count( l ) )
+                    k.on[idx[l]] = true;
+            }
+
+            k.noPour = z->GetDoNotAllowZoneFills();
+            k.noTracks = z->GetDoNotAllowTracks();
+
+            for( int i = 0; z->Outline() && i < z->Outline()->OutlineCount(); i++ )
+            {
+                const SHAPE_LINE_CHAIN& c = z->Outline()->COutline( i );
+                PHYS_KEEPOUT            one = k;
+                one.x0 = one.y0 = INFINITY;
+                one.x1 = one.y1 = -INFINITY;
+
+                for( int q = 0; q < c.PointCount(); q++ )
+                {
+                    PT p{ mm( c.CPoint( q ).x ), mm( c.CPoint( q ).y ) };
+                    one.pts.push_back( p );
+                    one.x0 = std::min( one.x0, p.x );
+                    one.y0 = std::min( one.y0, p.y );
+                    one.x1 = std::max( one.x1, p.x );
+                    one.y1 = std::max( one.y1, p.y );
+                }
+
+                if( one.pts.size() >= 3 )
+                    phys->keepouts.push_back( std::move( one ) );
+            }
+
             return;
+        }
 
         bool onCopper = false;
 

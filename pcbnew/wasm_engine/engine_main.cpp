@@ -1387,7 +1387,7 @@ static nlohmann::json plotOpenBoard( const nlohmann::json& aRequest )
 
 
 /**
- * The board analyses (pcbnew/analysis: DC voltage drop, thermal map) on the open board, with the request and answer
+ * The board analyses (pcbnew/analysis: DC voltage drop, thermal map, signal integrity) on the open board, with the request and answer
  * the web editor's TypeScript engines use (analysis/analysis_json.h).
  */
 EMSCRIPTEN_KEEPALIVE const char* jx_analysis( const char* aRequestJson )

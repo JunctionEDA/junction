@@ -25,6 +25,8 @@
 
 #include <base_units.h>
 #include <board.h>
+#include <board_commit.h>
+#include <pcb_track.h>
 #include <pcb_edit_frame.h>
 #include <pcb_draw_panel_gal.h>
 #include <view/view.h>
@@ -285,7 +287,7 @@ private:
 
 // ---------------------------------------------------------------- the shared frame of both dialogs
 
-DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle ) :
+DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap ) :
         DIALOG_SHIM( aFrame, wxID_ANY, aTitle, wxDefaultPosition, wxSize( 1060, 780 ),
                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX ),
         m_frame( aFrame ),
@@ -308,10 +310,15 @@ DIALOG_BOARD_ANALYSIS::DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxSt
     result->Add( m_summary, 1, wxEXPAND | wxALL, 2 );
     m_rightSizer->GetItem( result )->SetProportion( 2 );
 
-    wxStaticBoxSizer* map = box( m_right, m_rightSizer, _( "Map" ) );
-    m_picture = new ANALYSIS_MAP_PANEL( map->GetStaticBox() );
-    map->Add( m_picture, 1, wxEXPAND | wxALL, 2 );
-    m_rightSizer->GetItem( map )->SetProportion( 3 );
+    m_picture = nullptr;
+
+    if( aWithMap )
+    {
+        wxStaticBoxSizer* map = box( m_right, m_rightSizer, _( "Map" ) );
+        m_picture = new ANALYSIS_MAP_PANEL( map->GetStaticBox() );
+        map->Add( m_picture, 1, wxEXPAND | wxALL, 2 );
+        m_rightSizer->GetItem( map )->SetProportion( 3 );
+    }
 
     columns->Add( m_left, 0, wxEXPAND | wxALL, 5 );
     columns->Add( m_right, 1, wxEXPAND | wxALL, 5 );
@@ -585,7 +592,37 @@ void DIALOG_BOARD_ANALYSIS::setOverlay( const LAYER_MAP* aMap, double aLo, doubl
     }
 
     wxString title = aMap ? wxString::FromUTF8( aMap->layer ) : wxString();
-    m_picture->Set( aMap, aLo, aHi, title, aUnit, m_outline, aStrokes, aMarks );
+
+    if( m_picture )
+        m_picture->Set( aMap, aLo, aHi, title, aUnit, m_outline, aStrokes, aMarks );
+
+    refreshCanvas();
+}
+
+
+void DIALOG_BOARD_ANALYSIS::setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins )
+{
+    KIGFX::VIEW* view = m_frame->GetCanvas()->GetView();
+
+    m_overlay.Clear();
+
+    if( m_showOnBoard->GetValue() && !aPins.empty() )
+    {
+        m_overlay.SetPins( std::move( aPins ) );
+
+        // re-added so the view indexes the new extent
+        if( m_overlayInView )
+            view->Remove( &m_overlay );
+
+        view->Add( &m_overlay );
+        m_overlayInView = true;
+    }
+    else if( m_overlayInView )
+    {
+        view->Remove( &m_overlay );
+        m_overlayInView = false;
+    }
+
     refreshCanvas();
 }
 
@@ -1061,4 +1098,421 @@ void DIALOG_THERMAL_MAP::restyle()
     }
 
     setOverlay( mp, r.ambientC, std::max( r.maxC, r.ambientC + 0.1 ), wxS( "°C" ), {}, marks );
+}
+
+
+// ---------------------------------------------------------------- Signal Integrity
+
+namespace
+{
+struct SI_SAVED
+{
+    int      scope = 0;
+    wxString nets;
+    double   rate = 0, stub = 0, margin = 3, reach = 5.08;
+    bool     show = true;
+} s_si;
+
+
+KIGFX::COLOR4D levelColour( const std::string& aLevel, double aAlpha )
+{
+    // the web editor's LEVEL_RGB
+    if( aLevel == "error" )
+        return KIGFX::COLOR4D( 230 / 255.0, 60 / 255.0, 60 / 255.0, aAlpha );
+
+    if( aLevel == "warning" )
+        return KIGFX::COLOR4D( 245 / 255.0, 180 / 255.0, 40 / 255.0, aAlpha );
+
+    return KIGFX::COLOR4D( 90 / 255.0, 160 / 255.0, 240 / 255.0, aAlpha );
+}
+
+
+wxString mmText( double v, int aDecimals = 2 )
+{
+    return wxString::FromUTF8( Num( v, aDecimals ) + " mm" );
+}
+
+
+wxString whereText( const PT& p )
+{
+    return wxString::FromUTF8( "(" + Num( p.x, 2 ) + ", " + Num( p.y, 2 ) + ")" );
+}
+} // namespace
+
+
+DIALOG_SIGNAL_INTEGRITY::DIALOG_SIGNAL_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
+        DIALOG_BOARD_ANALYSIS( aFrame, _( "Signal Integrity" ), false )
+{
+    wxStaticBoxSizer* nets = box( m_left, m_leftSizer, _( "Nets" ) );
+    m_scope = new wxChoice( nets->GetStaticBox(), wxID_ANY );
+    m_scope->Append( _( "Fast nets (found by name and interface)" ) );
+    m_scope->Append( _( "Every signal net" ) );
+    m_scope->SetSelection( s_si.scope );
+    nets->Add( m_scope, 0, wxEXPAND | wxALL, 3 );
+    m_nets = new wxTextCtrl( nets->GetStaticBox(), wxID_ANY, s_si.nets );
+    m_nets->SetHint( _( "or only these, e.g. USB_DP, USB_DN" ) );
+    nets->Add( m_nets, 0, wxEXPAND | wxALL, 3 );
+
+    wxStaticBoxSizer* limits = box( m_left, m_leftSizer, _( "Limits" ) );
+    m_rate = textRow( m_left, limits, _( "Line rate (Gb/s):" ), wxString::FromUTF8( Num( s_si.rate ) ) );
+    m_stub = textRow( m_left, limits, _( "Longest stub (mm):" ), wxString::FromUTF8( Num( s_si.stub ) ) );
+    m_margin = textRow( m_left, limits, _( "Plane margin (h):" ), wxString::FromUTF8( Num( s_si.margin, 2 ) ) );
+    m_reach = textRow( m_left, limits, _( "Return via within (mm):" ), wxString::FromUTF8( Num( s_si.reach ) ) );
+
+    m_showOnBoard = new wxCheckBox( m_left, wxID_ANY, _( "Show markers on the board" ) );
+    m_showOnBoard->SetValue( s_si.show );
+    m_leftSizer->Add( m_showOnBoard, 0, wxALL, 6 );
+
+    note( m_left, m_leftSizer,
+          _( "Every track of the checked nets is walked over the copper of the layers above and below it, through the "
+             "board's stackup: the reference plane should be on the next layer, solid for three dielectric heights "
+             "either side, and not change net under the track. An antenna and its keep-out need no plane, so tracks "
+             "there are not checked; a plane cut away on purpose under an RF feed makes the next plane down its "
+             "reference. A line rate of 0 takes each net's rate from its interface (USB 2 0.48, USB 3 10, PCIe 16 "
+             "Gb/s ...); a stub is kept under 300 mil per Gb/s. Fill the zones first." ) );
+
+    m_netList = list( m_right, m_rightSizer, _( "Nets" ),
+                      { _( "Net" ), _( "Interface" ), _( "Length" ), _( "Solid %" ), _( "Gap" ), _( "Edge" ), _( "Far" ),
+                        _( "Antenna" ), _( "Splits" ), _( "Worst stub" ), _( "Stub limit" ) },
+                      110 );
+    m_findList = list( m_right, m_rightSizer, _( "Findings" ), { wxString(), _( "Check" ), _( "Net" ), _( "Description" ) },
+                       170 );
+    m_findList->SetColumnWidth( 0, FromDIP( 64 ) );
+    m_findList->SetColumnWidth( 1, FromDIP( 110 ) );
+    m_findList->SetColumnWidth( 2, FromDIP( 120 ) );
+    m_findList->SetColumnWidth( 3, FromDIP( 900 ) );
+
+    m_drillList = list( m_right, m_rightSizer, _( "Backdrill plan" ),
+                        { _( "Net" ), _( "Via" ), _( "From" ), _( "Through" ), _( "Must not cut" ), _( "Drill" ),
+                          _( "Depth" ), _( "Stub before / after" ) },
+                        80 );
+    m_drillNotes = new HTML_WINDOW( m_drillList->GetParent(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 44 ) ) );
+    m_drillList->GetContainingSizer()->Add( m_drillNotes, 0, wxEXPAND | wxALL, 2 );
+
+    // the tables get the room: the verdict is a few lines here, with no map under it
+    m_rightSizer->GetItem( (size_t) 0 )->SetProportion( 0 );
+    m_rightSizer->GetItem( (size_t) 1 )->SetProportion( 2 );
+    m_rightSizer->GetItem( (size_t) 2 )->SetProportion( 3 );
+    m_rightSizer->GetItem( (size_t) 3 )->SetProportion( 2 );
+    m_drillList->SetColumnWidth( 0, FromDIP( 190 ) );
+    m_drillList->SetColumnWidth( 7, FromDIP( 150 ) );
+    m_netList->SetColumnWidth( 0, FromDIP( 190 ) );
+    m_findList->SetColumnWidth( 2, FromDIP( 170 ) );
+
+    // a list's best size is the sum of its columns: keep the wide tables from pushing the dialog off the screen
+    m_netList->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 110 ) ) );
+    m_findList->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 170 ) ) );
+    m_drillList->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 80 ) ) );
+    m_summary->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 130 ) ) );
+
+    // Backdrill Vias beside Run
+    m_backdrillButton = new wxButton( this, wxID_ANY, _( "Backdrill Vias" ) );
+    m_backdrillButton->Disable();
+
+    if( wxSizer* buttons = m_runButton->GetContainingSizer() )
+        buttons->Insert( 1, m_backdrillButton, 0, wxALL, 5 );
+
+    m_backdrillButton->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& ) { applyBackdrills(); } );
+
+    m_findList->Bind( wxEVT_LIST_ITEM_SELECTED,
+                      [this]( wxListEvent& e )
+                      {
+                          if( !m_res || e.GetIndex() < 0 || e.GetIndex() >= (long) m_shown.size() )
+                              return;
+
+                          m_selected = m_shown[e.GetIndex()];
+                          const SI_FINDING& f = m_res->findings[m_selected];
+                          restyle();
+
+                          if( f.hasAt )
+                              m_frame->FocusOnLocation( VECTOR2I( pcbIUScale.mmToIU( f.at.x ), pcbIUScale.mmToIU( f.at.y ) ) );
+                      } );
+    m_drillList->Bind( wxEVT_LIST_ITEM_SELECTED,
+                       [this]( wxListEvent& e )
+                       {
+                           if( m_res && e.GetIndex() >= 0 && e.GetIndex() < (long) m_res->backdrill.size() )
+                           {
+                               const PT& p = m_res->backdrill[e.GetIndex()].at;
+                               m_frame->FocusOnLocation( VECTOR2I( pcbIUScale.mmToIU( p.x ), pcbIUScale.mmToIU( p.y ) ) );
+                           }
+                       } );
+    m_netList->Bind( wxEVT_LIST_ITEM_ACTIVATED,
+                     [this]( wxListEvent& e )
+                     {
+                         // the net's first finding, if it has one
+                         if( !m_res || e.GetIndex() < 0 || e.GetIndex() >= (long) m_res->nets.size() )
+                             return;
+
+                         const std::string& net = m_res->nets[e.GetIndex()].net;
+
+                         for( size_t i = 0; i < m_shown.size(); i++ )
+                         {
+                             if( Bare( m_res->findings[m_shown[i]].net ) == net )
+                             {
+                                 m_findList->SetItemState( (long) i, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                                           wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED );
+                                 m_findList->EnsureVisible( (long) i );
+                                 break;
+                             }
+                         }
+                     } );
+    m_showOnBoard->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& ) { s_si.show = m_showOnBoard->GetValue(); restyle(); } );
+
+    setSummary( _( "Run the check to see how the fast nets' return path and via stubs fare." ) );
+    finishDialogSettings();
+    SetSize( FromDIP( wxSize( 1060, 800 ) ) );
+
+    // as the web editor's dialog, the check runs when it opens
+    CallAfter( [this]() { run(); } );
+}
+
+
+std::function<void()> DIALOG_SIGNAL_INTEGRITY::prepareRun( wxString& aError )
+{
+    s_si.scope = std::max( 0, m_scope->GetSelection() );
+    s_si.nets = m_nets->GetValue();
+    s_si.rate = numOf( m_rate, 0 );
+    s_si.stub = numOf( m_stub, 0 );
+    s_si.margin = numOf( m_margin, 3 );
+    s_si.reach = numOf( m_reach, 5.08 );
+    s_si.show = m_showOnBoard->GetValue();
+
+    m_options = SI_OPTIONS();
+    m_options.all = s_si.scope == 1;
+
+    wxString list = s_si.nets;
+    list.Replace( wxS( "," ), wxS( " " ) );
+
+    for( const wxString& n : wxSplit( list, ' ' ) )
+    {
+        wxString t = n;
+        t.Trim( true ).Trim( false );
+
+        if( !t.IsEmpty() )
+            m_options.nets.push_back( t.ToStdString() );
+    }
+
+    m_options.rateGbps = s_si.rate > 0 ? s_si.rate : 0;
+    m_options.maxStubMm = s_si.stub > 0 ? s_si.stub : 0;
+    m_options.margin = s_si.margin > 0 ? s_si.margin : 0;
+    m_options.returnViaMm = s_si.reach > 0 ? s_si.reach : 0;
+
+    (void) aError;
+    m_phys = ReadBoard( m_frame->GetBoard() );
+    m_res.reset();
+    m_selected = -1;
+    m_backdrillButton->Disable();
+
+    return [this]()
+    {
+        m_res = std::make_unique<SI_RESULT>( SiCheck( *m_phys, m_options ) );
+    };
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showResult()
+{
+    if( !m_res )
+        return;
+
+    const SI_RESULT& r = *m_res;
+    wxString         html;
+    html << wxS( "<b><font color='" ) << ( r.ok ? wxS( "#2a8a3a" ) : wxS( "#cc3333" ) ) << wxS( "'>" )
+         << ( r.ok ? _( "No errors" ) : _( "Needs work" ) ) << wxS( "</font></b>" );
+
+    for( const std::string& t : SiSummary( r ) )
+        html << wxS( "<div>" ) << esc( t ) << wxS( "</div>" );
+
+    html << wxS( "<div><font color='#888888'>" ) << _( "Stackup:" ) << wxS( " " ) << esc( r.stackup )
+         << wxS( "</font></div>" );
+
+    for( const std::string& t : r.notes )
+        html << wxS( "<div><font color='#888888'>" ) << esc( t ) << wxS( "</font></div>" );
+
+    setSummary( html );
+
+    m_netList->DeleteAllItems();
+
+    for( const SI_NET& n : r.nets )
+    {
+        long i = m_netList->InsertItem( m_netList->GetItemCount(), wxString::FromUTF8( n.net ) );
+        m_netList->SetItem( i, 1, wxString::FromUTF8( n.iface.empty() ? n.kind : n.iface ) );
+        m_netList->SetItem( i, 2, mmText( n.lengthMm ) );
+        m_netList->SetItem( i, 3, wxString::FromUTF8( Num( n.solidPct, 1 ) ) );
+        m_netList->SetItem( i, 4, wxString::FromUTF8( Num( n.gapMm, 2 ) ) );
+        m_netList->SetItem( i, 5, wxString::FromUTF8( Num( n.edgeMm, 2 ) ) );
+        m_netList->SetItem( i, 6, wxString::FromUTF8( Num( n.farMm, 2 ) ) );
+        m_netList->SetItem( i, 7, n.antennaMm ? wxString::FromUTF8( Num( *n.antennaMm, 2 ) ) : wxString() );
+        m_netList->SetItem( i, 8, wxString::Format( wxS( "%d" ), n.splits ) );
+        m_netList->SetItem( i, 9, n.worstStubMm ? mmText( *n.worstStubMm, 3 ) : wxString() );
+        m_netList->SetItem( i, 10, n.maxStubMm ? mmText( *n.maxStubMm, 2 ) : wxString() );
+    }
+
+    // errors, then warnings, then notes, each in the order found
+    m_shown.clear();
+
+    for( const char* level : { "error", "warning", "note" } )
+    {
+        for( size_t i = 0; i < r.findings.size(); i++ )
+        {
+            if( r.findings[i].level == level )
+                m_shown.push_back( (int) i );
+        }
+    }
+
+    m_findList->DeleteAllItems();
+
+    for( int fi : m_shown )
+    {
+        const SI_FINDING& f = r.findings[fi];
+        wxString          lvl = f.level == "error" ? _( "Error" ) : f.level == "warning" ? _( "Warning" ) : _( "Note" );
+        long              i = m_findList->InsertItem( m_findList->GetItemCount(), lvl );
+        m_findList->SetItem( i, 1, wxString::FromUTF8( f.rule ) );
+        m_findList->SetItem( i, 2, wxString::FromUTF8( f.net ) );
+        m_findList->SetItem( i, 3, wxString::FromUTF8( f.text ) );
+        m_findList->SetItemTextColour( i, levelColour( f.level, 1 ).Darkened( 0.15 ).ToColour() );
+    }
+
+    m_drillList->DeleteAllItems();
+    bool any = false;
+
+    for( const SI_BACKDRILL_PLAN& b : r.backdrill )
+    {
+        long i = m_drillList->InsertItem( m_drillList->GetItemCount(), wxString::FromUTF8( b.net ) );
+        m_drillList->SetItem( i, 1, whereText( b.at ) );
+        m_drillList->SetItem( i, 2, wxString::FromUTF8( b.start ) );
+        m_drillList->SetItem( i, 3, wxString::FromUTF8( b.end ) );
+        m_drillList->SetItem( i, 4, wxString::FromUTF8( b.mustNotCut ) );
+        m_drillList->SetItem( i, 5, mmText( b.size, 3 ) );
+        m_drillList->SetItem( i, 6, mmText( b.depthMm, 3 ) );
+        m_drillList->SetItem( i, 7, wxString::FromUTF8( Num( b.stubBeforeMm, 3 ) + " / " + Num( b.stubAfterMm, 3 ) + " mm" ) );
+        any = any || !b.id.empty();
+    }
+
+    wxString notes;
+
+    if( r.backdrill.empty() )
+    {
+        notes = r.vias.empty() ? _( "No vias on these nets." )
+                               : wxString::Format( _( "%d vias checked; no stub is too long." ), (int) r.vias.size() );
+    }
+    else
+    {
+        for( const SI_BACKDRILL_PLAN& b : r.backdrill )
+        {
+            if( !b.warning.empty() )
+                notes << wxS( "<div>" ) << esc( b.net ) << wxS( " " ) << whereText( b.at ) << wxS( ": " ) << esc( b.warning )
+                      << wxS( "</div>" );
+        }
+    }
+
+    m_drillNotes->SetPage( wxS( "<html><body><font color='#888888'>" ) + notes + wxS( "</font></body></html>" ) );
+    m_backdrillButton->Enable( any );
+    restyle();
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::restyle()
+{
+    std::vector<ANALYSIS_OVERLAY::PIN> pins;
+
+    if( m_res )
+    {
+        for( size_t i = 0; i < m_res->findings.size(); i++ )
+        {
+            const SI_FINDING& f = m_res->findings[i];
+
+            if( !f.hasAt )
+                continue;
+
+            bool sel = (int) i == m_selected;
+            pins.push_back( { f.at.x, f.at.y, sel ? 0.9 : 0.5, sel ? 0.15 : 0.08,
+                              levelColour( f.level, sel ? 1 : 0.85 ), true } );
+        }
+
+        // planned backdrills: a ring the size of the drill
+        for( const SI_BACKDRILL_PLAN& b : m_res->backdrill )
+        {
+            pins.push_back( { b.at.x, b.at.y, b.size / 2 + 0.12, 0.06,
+                              KIGFX::COLOR4D( 200 / 255.0, 120 / 255.0, 1, 0.95 ), false } );
+        }
+    }
+
+    setPins( std::move( pins ) );
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::applyBackdrills()
+{
+    if( !m_res || m_res->backdrill.empty() )
+        return;
+
+    BOARD*       board = m_frame->GetBoard();
+    BOARD_COMMIT commit( m_frame );
+    std::set<PCB_VIA*> touched;
+
+    for( const SI_BACKDRILL_PLAN& b : m_res->backdrill )
+    {
+        if( b.id.empty() )
+            continue;
+
+        KIID      id( b.id );
+        PCB_VIA*  via = nullptr;
+
+        for( PCB_TRACK* t : board->Tracks() )
+        {
+            if( t->Type() == PCB_VIA_T && t->m_Uuid == id )
+            {
+                via = static_cast<PCB_VIA*>( t );
+                break;
+            }
+        }
+
+        PCB_LAYER_ID start = board->GetLayerID( wxString::FromUTF8( b.start ) );
+        PCB_LAYER_ID end = board->GetLayerID( wxString::FromUTF8( b.end ) );
+
+        if( !via || start == UNDEFINED_LAYER || end == UNDEFINED_LAYER )
+            continue;
+
+        int  size = pcbIUScale.mmToIU( b.size );
+        bool front = start == F_Cu;
+
+        // already drilled that way
+        if( front ? via->GetSecondaryDrillSize() == std::optional<int>( size ) && via->GetSecondaryDrillStartLayer() == start
+                            && via->GetSecondaryDrillEndLayer() == end
+                  : via->GetTertiaryDrillSize() == std::optional<int>( size ) && via->GetTertiaryDrillStartLayer() == start
+                            && via->GetTertiaryDrillEndLayer() == end )
+            continue;
+
+        if( !touched.count( via ) )
+        {
+            commit.Modify( via );
+            touched.insert( via );
+        }
+
+        if( front )
+        {
+            via->SetSecondaryDrillSize( std::optional<int>( size ) );
+            via->SetSecondaryDrillStartLayer( start );
+            via->SetSecondaryDrillEndLayer( end );
+        }
+        else
+        {
+            via->SetTertiaryDrillSize( std::optional<int>( size ) );
+            via->SetTertiaryDrillStartLayer( start );
+            via->SetTertiaryDrillEndLayer( end );
+        }
+    }
+
+    if( touched.empty() )
+    {
+        setSummary( _( "Those vias are already backdrilled that way." ) );
+        return;
+    }
+
+    commit.Push( _( "Backdrill Vias" ) );
+    m_frame->ShowInfoBarMsg( wxString::Format( _( "Backdrilled %d via(s); the drill files now carry them." ),
+                                                (int) touched.size() ),
+                             true );
+    run();
 }

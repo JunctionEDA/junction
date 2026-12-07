@@ -2664,6 +2664,12 @@ TOOL_ACTION PCB_ACTIONS::boardStatistics( TOOL_ACTION_ARGS()
         .Icon( BITMAPS::editor ) );
 
 // Junction: the board analyses (pcbnew/analysis)
+TOOL_ACTION PCB_ACTIONS::signalIntegrity( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.signalIntegrity" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Signal Integrity..." ) )
+        .Tooltip( _( "Check the fast nets' reference planes, return vias and via stubs, and plan backdrills" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::powerIntegrity( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.powerIntegrity" )
         .Scope( AS_GLOBAL )

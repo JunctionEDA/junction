@@ -35,6 +35,7 @@
 #include <wx/timer.h>
 
 #include "analysis_overlay.h"
+#include "si_check.h"
 #include "thermal_map.h"
 
 class PCB_EDIT_FRAME;
@@ -57,7 +58,7 @@ class ANALYSIS_MAP_PANEL;
 class DIALOG_BOARD_ANALYSIS : public DIALOG_SHIM
 {
 public:
-    DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle );
+    DIALOG_BOARD_ANALYSIS( PCB_EDIT_FRAME* aFrame, const wxString& aTitle, bool aWithMap = true );
     ~DIALOG_BOARD_ANALYSIS() override;
 
 protected:
@@ -72,6 +73,8 @@ protected:
     void setSummary( const wxString& aHtml );
     void setOverlay( const ANALYSIS::LAYER_MAP* aMap, double aLo, double aHi, const wxString& aUnit,
                      std::vector<ANALYSIS_OVERLAY::STROKE> aStrokes, std::vector<ANALYSIS_OVERLAY::MARK> aMarks );
+    /// Markers on the board without a map (signal integrity), shown while "show on board" is ticked.
+    void setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins );
     void focusOn( double x, double y );
     void refreshCanvas();
 
@@ -170,6 +173,42 @@ private:
     std::unique_ptr<ANALYSIS::PHYSICS>        m_phys;
     ANALYSIS::THERMAL_OPTIONS                 m_options;
     std::unique_ptr<ANALYSIS::THERMAL_RESULT> m_res;
+};
+
+
+
+/// Inspect > Signal Integrity...: the return path under the fast nets, return vias, via stubs and backdrills.
+class DIALOG_SIGNAL_INTEGRITY : public DIALOG_BOARD_ANALYSIS
+{
+public:
+    DIALOG_SIGNAL_INTEGRITY( PCB_EDIT_FRAME* aFrame );
+
+protected:
+    std::function<void()> prepareRun( wxString& aError ) override;
+    void showResult() override;
+    void restyle() override;
+
+private:
+    /// Via Properties > Backdrill on every via of the plan, as one undoable commit.
+    void applyBackdrills();
+
+    wxChoice*   m_scope;
+    wxTextCtrl* m_nets;
+    wxTextCtrl* m_rate;
+    wxTextCtrl* m_stub;
+    wxTextCtrl* m_margin;
+    wxTextCtrl* m_reach;
+    wxListCtrl* m_netList;
+    wxListCtrl* m_findList;
+    wxListCtrl* m_drillList;
+    HTML_WINDOW* m_drillNotes;
+    wxButton*   m_backdrillButton;
+
+    std::unique_ptr<ANALYSIS::PHYSICS>   m_phys;
+    ANALYSIS::SI_OPTIONS                 m_options;
+    std::unique_ptr<ANALYSIS::SI_RESULT> m_res;
+    std::vector<int>                     m_shown;      ///< findings in the list's order (errors first)
+    int                                  m_selected = -1;
 };
 
 #endif

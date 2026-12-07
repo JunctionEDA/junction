@@ -44,6 +44,7 @@ void ANALYSIS_OVERLAY::Set( const ANALYSIS::LAYER_MAP& aMap, double aLo, double 
     m_hi = aHi;
     m_strokes = std::move( aStrokes );
     m_marks = std::move( aMarks );
+    m_pins.clear();
 }
 
 
@@ -52,6 +53,7 @@ void ANALYSIS_OVERLAY::Clear()
     m_map = ANALYSIS::LAYER_MAP();
     m_strokes.clear();
     m_marks.clear();
+    m_pins.clear();
     m_hasSel = false;
 }
 
@@ -106,6 +108,12 @@ const BOX2I ANALYSIS_OVERLAY::ViewBBox() const
 
     for( const MARK& mk : m_marks )
         grow( mk.x, mk.y );
+
+    for( const PIN& pn : m_pins )
+    {
+        grow( pn.x - pn.r, pn.y - pn.r );
+        grow( pn.x + pn.r, pn.y + pn.r );
+    }
 
     if( m_hasSel )
         grow( m_selX, m_selY );
@@ -217,6 +225,23 @@ void ANALYSIS_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         gal->SetStrokeColor( mk.alert ? COLOR4D( 1, 0.25, 0.25, 1 ) : COLOR4D( 1, 1, 1, 0.95 ) );
         gal->DrawCircle( VECTOR2D( iu( mk.x ), iu( mk.y ) ), 6 * px );
     }
+
+    // check markers, sized in mm as the web editor draws them: a ring, crossed for a finding
+    for( const PIN& pn : m_pins )
+    {
+        gal->SetStrokeColor( pn.colour );
+        gal->SetLineWidth( std::max( (double) iu( pn.width ), 1.5 * px ) );
+        gal->DrawCircle( VECTOR2D( iu( pn.x ), iu( pn.y ) ), iu( pn.r ) );
+
+        if( pn.cross )
+        {
+            double c = pn.r * 0.6;
+            gal->DrawLine( VECTOR2D( iu( pn.x - c ), iu( pn.y - c ) ), VECTOR2D( iu( pn.x + c ), iu( pn.y + c ) ) );
+            gal->DrawLine( VECTOR2D( iu( pn.x + c ), iu( pn.y - c ) ), VECTOR2D( iu( pn.x - c ), iu( pn.y + c ) ) );
+        }
+    }
+
+    gal->SetLineWidth( 2 * px );
 
     if( m_hasSel )
     {

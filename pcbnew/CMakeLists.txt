@@ -524,6 +524,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/board_physics.cpp
     analysis/ir_drop.cpp
     analysis/thermal_map.cpp
+    analysis/si_check.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp

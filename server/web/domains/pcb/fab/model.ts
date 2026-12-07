@@ -327,7 +327,8 @@ function readZone(n: Node, copper: string[], tf: ((x: number, y: number) => Pt) 
   const single = K(n, "layer"), multi = K(n, "layers");
   const layers = expandLayers(single ? [str(single[1])] : multi ? multi.slice(1).map(str) : ["F.Cu"], copper);
   const fills = kids(n, "filled_polygon") as Node[];
-  if (!fills.length) { if (layers.some(isCopper)) out.unfilledZones++; return; }
+  // a zone KiCad filled to nothing (every island removed) is written "(fill yes ...)" with no filled_polygon: filled
+  if (!fills.length) { const fl = K(n, "fill"); if (layers.some(isCopper) && !(fl && str(fl[1]) === "yes")) out.unfilledZones++; return; }
   for (const f of fills) {
     const l = K(f, "layer"); const pts = (polyPtsOf(f) as Pt[]); if (pts.length < 3) continue;
     out.fills.push({ layer: l ? str(l[1]) : layers[0], pts: tf ? pts.map((p) => tf(p[0], p[1])) : pts, net: nets ? netName(n, nets) : undefined, zone: n });
