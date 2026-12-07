@@ -194,7 +194,10 @@ function emCompare(board, ctx) {
     const mt = ts.model, mc = c.model;
     for (const f of ["title", "mode", "quality", "fmin", "fmax", "band", "z0", "farfield", "points", "region", "air", "end_db", "layers", "dielectrics", "ports", "lumped", "vias"]) deepSame(`${tag} model.${f}`, mt[f], mc[f]);
     deepSame(`${tag} model.copper layers`, mt.copper.map((x) => x.layer), mc.copper.map((x) => x.layer));
+    // mesh hints: the web's arc polylines straddle the arc (up to 2.5 um out) where KiCad's sit inside it, so a gap
+    // probe in 0.01 mm steps can land one step apart: boxes agree within one step (cell = gap / 1.6)
     deepSame(`${tag} model.fine`, mt.fine.length, mc.fine.length);
+    if (mt.fine.length === mc.fine.length) mt.fine.forEach((b, i) => { checks++; const d = mc.fine[i]; const near = b.length === d.length && b.every((v, j) => Math.abs(v - d[j]) <= (j < 4 ? 0.0105 + 1e-9 : 0.0105 / 1.6 + 1e-9)); if (!near) { fails++; console.log(`    DIFF ${tag} model.fine[${i}]: ts ${b.map((v) => +v.toFixed(3))}  c++ ${d.map((v) => +v.toFixed(3))}`); } });
     deepSame(`${tag} circuit`, ts.circuit, c.circuit);
     if (ts.answer || c.answer) {
       const a = (x) => { if (!x) return x; const y = JSON.parse(JSON.stringify(x)); if (y.res) { delete y.res.info; delete y.res.sparams; } return y; };

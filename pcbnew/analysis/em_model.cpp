@@ -1398,9 +1398,10 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
 
         auto under = [&]( const std::vector<CU_SET>& planes )
         {
+            // a through-hole pad's own copper on the far layers is its barrel, not a return
             for( int i = from + 1; i < (int) order.size(); i++ )
             {
-                if( planes[order[i]].in( P.x, P.y ) )
+                if( !P.on[order[i]] && planes[order[i]].in( P.x, P.y ) )
                     return i;
             }
 

@@ -27455,7 +27455,7 @@ ${key3}`);
   function padPolys(pad2, layer, m) {
     const out = [];
     padPrims(pad2, layer, m, out);
-    return union2(out.flatMap(primPolys));
+    return union2(out.flatMap(primPolys).map(clockwise));
   }
   var padLayer = (pad2, m) => pad2.layers.has(pad2.fp.side) ? pad2.fp.side : m.copper.find((l) => pad2.layers.has(l)) || pad2.fp.side;
   function emModel(ctx, o = {}) {
@@ -27547,7 +27547,7 @@ ${key3}`);
         for (const p of antenna.pads) if (p.layers.has(l)) polys.push(...padPolys(p, l, m));
         const prims = [], knock = [];
         for (const g of footprintGeoms(antenna, l, opt2)) if (isCopper(g.layer || "") && (g.layer === l || !g.layer)) geomPrims(g, prims, knock, log3);
-        polys.push(...prims.flatMap(primPolys));
+        polys.push(...prims.flatMap(primPolys).map(clockwise));
         if (polys.length > before) antennaRings.push({ layer: l, rings: polys.slice(before) });
       }
       const pts = polys.flat();
@@ -27599,7 +27599,7 @@ ${key3}`);
         }
       };
       for (const p of plotLayer(m, layer, opt, log)) {
-        const polys = primPolys(p);
+        const polys = primPolys(p).map(clockwise);
         if (!polys.length) continue;
         if (p.clear) {
           flush();
@@ -27679,7 +27679,7 @@ ${key3}`);
       const across = Math.min(t ? t.w : Infinity, alongX ? pb[3] - pb[1] : pb[2] - pb[0]);
       const half2 = Math.max(0.05, across / 2);
       const under = (planes) => {
-        for (let i = from + 1; i < order.length; i++) if (insideSet(planes.get(order[i]) || [], pad2.x, pad2.y)) return i;
+        for (let i = from + 1; i < order.length; i++) if (!pad2.layers.has(order[i]) && insideSet(planes.get(order[i]) || [], pad2.x, pad2.y)) return i;
         return -1;
       };
       const ref = under(layerCopper);

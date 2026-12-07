@@ -12,7 +12,7 @@ import type { FabContext } from "../fab";
 import { boardHeader } from "../canvas/board-setup";
 import { boardModel, type BoardModel, type Footprint, type Node, type Pad, isCopper } from "../fab/model";
 import { PlotLog, footprintGeoms, geomPrims, padPrims, plotLayer, type PlotOptions } from "../fab/plot";
-import { fracture, intersect, primPolys, subtract, union } from "../fab/poly";
+import { clockwise, fracture, intersect, primPolys, subtract, union } from "../fab/poly";
 import { type Prim, type Pt } from "../fab/prims";
 import { stackupOf } from "../router/impedance";
 import type { FeedSection } from "../router/fieldsolve";
@@ -181,7 +181,7 @@ function insideSet(polys: Pt[][], x: number, y: number): boolean {
 }
 
 /** A pad's copper as polygons on its layer. */
-function padPolys(pad: Pad, layer: string, m: BoardModel): Pt[][] { const out: Prim[] = []; padPrims(pad, layer, m, out); return union(out.flatMap(primPolys)); }
+function padPolys(pad: Pad, layer: string, m: BoardModel): Pt[][] { const out: Prim[] = []; padPrims(pad, layer, m, out); return union(out.flatMap(primPolys).map(clockwise)); }
 const padLayer = (pad: Pad, m: BoardModel): string => (pad.layers.has(pad.fp.side) ? pad.fp.side : m.copper.find((l) => pad.layers.has(l)) || pad.fp.side);
 
 /** Find what to simulate and read it out as a model. */
@@ -245,7 +245,7 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     for (const l of m.copper) {
       const before = polys.length;
       for (const p of antenna.pads) if (p.layers.has(l)) polys.push(...padPolys(p, l, m));
-      const prims: Prim[] = [], knock: Prim[] = []; for (const g of footprintGeoms(antenna, l, opt)) if (isCopper(g.layer || "") && (g.layer === l || !g.layer)) geomPrims(g, prims, knock, log); polys.push(...prims.flatMap(primPolys));
+      const prims: Prim[] = [], knock: Prim[] = []; for (const g of footprintGeoms(antenna, l, opt)) if (isCopper(g.layer || "") && (g.layer === l || !g.layer)) geomPrims(g, prims, knock, log); polys.push(...prims.flatMap(primPolys).map(clockwise));
       if (polys.length > before) antennaRings.push({ layer: l, rings: polys.slice(before) });
     }
     const pts = polys.flat(); antennaBox = pts.length ? boxOf(pts) : antenna.item.bbox ? [...antenna.item.bbox] as [number, number, number, number] : [antenna.x - 2, antenna.y - 2, antenna.x + 2, antenna.y + 2];
@@ -292,7 +292,7 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
   for (const layer of m.copper) {
     let have: Pt[][] = [], add: Pt[][] = [];
     const flush = () => { if (add.length) { have = union(have.concat(add)); add = []; } };
-    for (const p of plotLayer(m, layer, opt, log)) { const polys = primPolys(p); if (!polys.length) continue; if (p.clear) { flush(); have = subtract(have, union(polys)); } else add.push(...polys); }
+    for (const p of plotLayer(m, layer, opt, log)) { const polys = primPolys(p).map(clockwise); if (!polys.length) continue; if (p.clear) { flush(); have = subtract(have, union(polys)); } else add.push(...polys); }
     flush();
     const cut = intersect(have, clip); layerCopper.set(layer, cut);
     const rings = fracture(cut).map((r) => simplify(r, 0.01)).filter((r) => r.length >= 3);
@@ -366,7 +366,8 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
     const pp = padPolys(pad, layer, m).flat(); const pb = pp.length ? boxOf(pp) : [pad.x - 0.2, pad.y - 0.2, pad.x + 0.2, pad.y + 0.2];
     const across = Math.min(t ? t.w : Infinity, alongX ? pb[3] - pb[1] : pb[2] - pb[0]);
     const half = Math.max(0.05, across / 2);
-    const under = (planes: Map<string, Pt[][]>) => { for (let i = from + 1; i < order.length; i++) if (insideSet(planes.get(order[i]) || [], pad.x, pad.y)) return i; return -1; };
+    // a through-hole pad's own copper on the far layers is its barrel, not a return: skip the layers the pad is on
+    const under = (planes: Map<string, Pt[][]>) => { for (let i = from + 1; i < order.length; i++) if (!pad.layers.has(order[i]) && insideSet(planes.get(order[i]) || [], pad.x, pad.y)) return i; return -1; };
     // the nearest copper under the pad is what the feed works against: a port reaching past it to a ground further
     // down would be shorted by it (a plane between is a conductor across the port)
     const ref = under(layerCopper);
