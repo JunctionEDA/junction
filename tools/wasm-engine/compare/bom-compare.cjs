@@ -120,7 +120,10 @@ for (const b of boards) {
   console.log(`  ${path.basename(b)}: ${lines.length} lines / c++ ${c.lines ? c.lines.length : c.error}`);
   // the fields object: the same names and values (the order of an object's keys is not a BOM matter)
   same(lines.map((l) => ({ ...l, fields: undefined })), (c.lines || []).map((l) => ({ ...l, fields: undefined })), `${path.basename(b)} lines`);
-  same(lines.map((l) => l.fields), (c.lines || []).map((l) => l.fields), `${path.basename(b)} fields`);
+  // KiCad does not keep ki_fp_filters or a footprint's "Footprint" property as fields, and it names the
+  // free texts of KiCad 5 boards FieldN; the web reads the raw property nodes. Neither feeds a BOM line.
+  const kept = (f) => Object.fromEntries(Object.entries(f || {}).filter(([k]) => !/^ki_|^Footprint$|^Field\d+$/.test(k)));
+  same(lines.map((l) => kept(l.fields)), (c.lines || []).map((l) => kept(l.fields)), `${path.basename(b)} fields`);
   const ts = tsAnswer({ boards: 3 }, lines);
   for (const k of Object.keys(ts)) if (k !== "lines") same(ts[k], c[k], `${path.basename(b)} ${k}`);
 }
