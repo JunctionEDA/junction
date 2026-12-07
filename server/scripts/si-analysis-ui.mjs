@@ -65,6 +65,7 @@ const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, 
 const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error' && !/favicon|fonts\.g|ERR_|40[0-9]|status of 4/.test(m.text())) errors.push(m.text()); });
+page.on('response', (r) => { if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`); });
 const openEditor = async ({ project, doc }) => {
   await page.goto(`${BASE}/auth/dev?jwt=${jwt}&next=${encodeURIComponent(`/p/${project.projectId}/edit?doc=${doc.docId}`)}`);
   await page.waitForFunction(() => window.CollabEditor && window.CollabEditor.kdoc && window.CollabEditor.kdoc.items.size > 10 && window.CollabEditor.ws && window.CollabEditor.ws.readyState === 1, null, { timeout: 90000 });
@@ -96,7 +97,10 @@ const wave = await textOf('[data-k="w-rx"] tbody tr');
 check('each receiver gets a delay, overshoot and ringback', /ns/.test(wave) || (await page.locator('[data-k="w-rx"] tbody tr').count()) > 0, wave.slice(0, 200));
 const plots = await page.evaluate(() => Array.from(document.querySelectorAll('.kd-body svg')).filter((s) => s.getBoundingClientRect().width > 200).length);
 check('the waveform is plotted', plots >= 1, `${plots} plots`);
+const wsec = await page.locator('[data-k="w-sections"] tbody tr').count();
+check('the net is listed section by section', wsec > 0 && /Ω/.test(await textOf('[data-k="w-sections"] tbody tr')), `${wsec} sections`);
 await shot('01-waveform');
+await page.locator('[data-k="w-sections"]').scrollIntoViewIfNeeded(); await shot('01b-waveform-sections');
 
 // ---------------------------------------------------------------- Eye / Channel
 await tab('Eye / Channel');
@@ -105,7 +109,12 @@ await run();
 await page.waitForFunction(() => /Passes the mask|Fails the mask/.test(document.body.textContent || ''), null, { timeout: 120000 });
 const eyeText = await page.evaluate(() => document.body.textContent.match(/(Passes|Fails) the mask[^]{0,300}/)?.[0] || '');
 check('the eye is measured against the interface mask', /mV/.test(eyeText) && /UI/.test(eyeText), eyeText.slice(0, 200));
-await shot('02-eye');
+const eyeSvg = await page.evaluate(() => Array.from(document.querySelectorAll('.kd-body svg')).map((x) => x.textContent || '').find((t) => /eye at/.test(t)) || '');
+check('the eye plot has its title, axes and mask legend', /eye at/.test(eyeSvg) && /Time from the bit centre/.test(eyeSvg) && /Mask \d/.test(eyeSvg), eyeSvg.slice(0, 160));
+const csec = await page.locator('[data-k="c-sections"] tbody tr').count();
+check('the channel is listed section by section', csec > 0, `${csec} sections`);
+await page.locator('.kd-body svg').filter({ hasText: 'eye at' }).first().scrollIntoViewIfNeeded(); await shot('02-eye');
+await page.locator('[data-k="c-sections"]').scrollIntoViewIfNeeded(); await shot('02b-eye-sections');
 
 // ---------------------------------------------------------------- DDR Timing
 if (DDR_BOARD) {
