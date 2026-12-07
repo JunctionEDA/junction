@@ -26,14 +26,15 @@
 #ifndef DIALOG_REQUIREMENTS_H
 #define DIALOG_REQUIREMENTS_H
 
+#include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include <dialog_shim.h>
 #include <nlohmann/json.hpp>
 
-class PCB_EDIT_FRAME;
 class wxButton;
 class wxListCtrl;
 class wxStaticText;
@@ -57,10 +58,20 @@ std::string RequirementsCsv( const nlohmann::json& aRows );
 } // namespace ANALYSIS
 
 
+/// What the editor that opens the dialog does for it: the references of the selected parts (Link Selection), and
+/// showing the parts a requirement is linked to (an empty set clears).
+struct REQUIREMENTS_HOST
+{
+    std::function<std::vector<wxString>()>              selectedRefs;
+    std::function<void( const std::set<wxString>& )>   showRefs;
+};
+
+
+/// Inspect > Requirements... of the board and the schematic editor.
 class DIALOG_REQUIREMENTS : public DIALOG_SHIM
 {
 public:
-    DIALOG_REQUIREMENTS( PCB_EDIT_FRAME* aFrame, const wxString& aProjectId );
+    DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aProjectId, REQUIREMENTS_HOST aHost );
 
 private:
     std::optional<nlohmann::json> call( const wxString& aMethod, const wxString& aPath,
@@ -73,7 +84,7 @@ private:
     void importCsv();
     void exportCsv();
 
-    PCB_EDIT_FRAME* m_frame;
+    REQUIREMENTS_HOST m_host;
     wxString        m_projectId;
     wxString        m_server, m_token;
     nlohmann::json  m_rows = nlohmann::json::array();

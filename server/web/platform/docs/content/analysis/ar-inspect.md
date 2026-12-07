@@ -4,7 +4,7 @@ summary: See the board drawing over the live camera, find a part or a net on the
 section: analysis
 order: 23
 new: true
-where: Inspect > AR Inspect (board editor)
+where: Inspect > AR Inspect (board editor, browser and desktop)
 keywords: [ar, augmented reality, inspect, camera, bring-up, rework, debug, inspectar, overlay]
 ---
 
@@ -26,3 +26,11 @@ Click **Exit**, or choose the command again, to stop the camera.
 
 > [!note]
 > Camera access needs a secure (https) page, which junctioneda.com is. A self-hosted server on plain http cannot open the camera.
+
+## In the desktop app
+
+The desktop board editor has **Inspect → AR Inspect** too, as a small window in the corner of the canvas. The picture under the board stays fixed on the screen while you pan and zoom the board onto it, as in the browser.
+
+- **Photo...** opens a photo of the board (taken from straight above works best). **Paste** uses a picture from the clipboard.
+- **Camera** shows the live camera. The desktop app reads the camera through [ffmpeg](https://ffmpeg.org), which must be installed (macOS: `brew install ffmpeg`); it uses the first camera, and macOS asks once whether Junction may use it. **Freeze** holds the current frame, **Live** goes back.
+- Search, **Opacity**, **Flip** (View → Flip Board View), **Clear** and **Exit** work as in the browser. The grid is hidden while AR Inspect is open.

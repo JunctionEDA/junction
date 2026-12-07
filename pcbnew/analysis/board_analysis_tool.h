@@ -50,6 +50,8 @@ public:
     int PrintedElectronics( const TOOL_EVENT& aEvent );
     int ConstraintManager( const TOOL_EVENT& aEvent );
     int Requirements( const TOOL_EVENT& aEvent );
+    int BodyClearance( const TOOL_EVENT& aEvent );
+    int ArInspect( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

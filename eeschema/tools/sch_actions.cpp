@@ -63,6 +63,12 @@ TOOL_ACTION SCH_ACTIONS::diffSymbol( TOOL_ACTION_ARGS()
         .Tooltip( _( "Show differences between schematic symbol and its library equivalent" ) )
         .Icon( BITMAPS::library ) );
 
+TOOL_ACTION SCH_ACTIONS::requirements( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.requirements" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Requirements..." ) )
+        .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
+
 TOOL_ACTION SCH_ACTIONS::compareSchematicWithFile( TOOL_ACTION_ARGS()
         .Name( "eeschema.InspectionTool.CompareSchematicWithFile" )
         .Scope( AS_GLOBAL )

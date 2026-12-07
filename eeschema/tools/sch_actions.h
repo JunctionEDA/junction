@@ -192,6 +192,7 @@ public:
     static TOOL_ACTION editPageNumber;
     static TOOL_ACTION checkSymbol;
     static TOOL_ACTION diffSymbol;
+    static TOOL_ACTION requirements;
     static TOOL_ACTION compareSchematicWithFile;
     static TOOL_ACTION compareSchematicWithHistory;
     static TOOL_ACTION showBusSyntaxHelp;

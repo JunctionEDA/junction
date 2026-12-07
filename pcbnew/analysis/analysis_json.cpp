@@ -21,6 +21,7 @@
 #include "off_grid.h"
 #include "printed.h"
 #include "rule_sets.h"
+#include "body_clearance.h"
 #include "constraint_model.h"
 #include "reliability.h"
 #include "em_line.h"
@@ -1569,6 +1570,10 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "constraint_manager" )
             return CM::ConstraintManagerJson( const_cast<BOARD*>( aBoard ), aRequest );
 
+        // the kinds that read footprint graphics (courtyards, fabrication outlines, fields) and rule areas
+        if( aRequest.value( "kind", std::string() ) == "body_clearance" )
+            return BodyClearanceJson( aBoard, aRequest );
+
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
         return RunAnalysisJson( *phys, aRequest );
     }
@@ -1637,7 +1642,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {

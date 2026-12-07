@@ -19,6 +19,9 @@
  */
 
 #include <tool/tool_manager.h>
+#include <collab/dialog_requirements.h>
+#include <collab/sch_collab_tool.h>
+#include <wx/msgdlg.h>
 #include "tools/sch_inspection_tool.h"
 #include "dialog_change_symbols.h"
 
@@ -317,6 +320,69 @@ int SCH_INSPECTION_TOOL::ShowBusSyntaxHelp( const TOOL_EVENT& aEvent )
     }
 
     m_busSyntaxHelp = SCH_TEXT::ShowSyntaxHelp( m_frame );
+    return 0;
+}
+
+
+int SCH_INSPECTION_TOOL::Requirements( const TOOL_EVENT& aEvent )
+{
+    SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame );
+
+    if( !frame )
+        return 0;
+
+    SCH_COLLAB_TOOL* collab = m_toolMgr->GetTool<SCH_COLLAB_TOOL>();
+    wxString         project = collab ? collab->ProjectId() : wxString();
+
+    if( project.IsEmpty() )
+    {
+        wxMessageBox( _( "Requirements are kept for an online project. Open the schematic from Online Projects (or "
+                         "share it) to keep its requirements." ),
+                      _( "Requirements" ), wxOK | wxICON_INFORMATION, frame );
+        return 0;
+    }
+
+    REQUIREMENTS_HOST host;
+    host.selectedRefs = [frame]()
+    {
+        std::vector<wxString> refs;
+
+        for( EDA_ITEM* it : frame->GetCurrentSelection() )
+        {
+            SCH_SYMBOL* sym = it->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( it )
+                                                        : dynamic_cast<SCH_SYMBOL*>( it->GetParent() );
+
+            if( sym )
+            {
+                wxString ref = sym->GetRef( &frame->GetCurrentSheet() );
+
+                if( !ref.IsEmpty() && std::find( refs.begin(), refs.end(), ref ) == refs.end() )
+                    refs.push_back( ref );
+            }
+        }
+
+        return refs;
+    };
+    host.showRefs = [frame]( const std::set<wxString>& aRefs )
+    {
+        EDA_ITEMS items;
+
+        for( SCH_ITEM* it : frame->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( it );
+
+            if( aRefs.count( sym->GetRef( &frame->GetCurrentSheet() ) ) )
+                items.push_back( sym );
+        }
+
+        frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+
+        if( !items.empty() )
+            frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+    };
+
+    DIALOG_REQUIREMENTS dlg( frame, project, host );
+    dlg.ShowModal();
     return 0;
 }
 
@@ -1428,6 +1494,7 @@ void SCH_INSPECTION_TOOL::setTransitions()
 
     Go( &SCH_INSPECTION_TOOL::CheckSymbol,                 SCH_ACTIONS::checkSymbol.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::DiffSymbol,                  SCH_ACTIONS::diffSymbol.MakeEvent() );
+    Go( &SCH_INSPECTION_TOOL::Requirements,                SCH_ACTIONS::requirements.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::CompareSchematicWithFile,    SCH_ACTIONS::compareSchematicWithFile.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::CompareSchematicWithHistory, SCH_ACTIONS::compareSchematicWithHistory.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::RunSimulation,               SCH_ACTIONS::showSimulator.MakeEvent() );

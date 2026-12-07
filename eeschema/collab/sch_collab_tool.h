@@ -46,6 +46,9 @@ class SCH_COLLAB_TOOL : public wxEvtHandler, public SCH_TOOL_BASE<SCH_EDIT_FRAME
                         public COLLAB_DOC_ADAPTER
 {
 public:
+    /// The online project this editor joined (empty when it is not in one).
+    const wxString& ProjectId() const { return m_projectId; }
+
     SCH_COLLAB_TOOL();
     ~SCH_COLLAB_TOOL() override;
 

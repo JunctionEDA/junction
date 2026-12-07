@@ -461,6 +461,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::signalIntegrity );
     inspectMenu->Add( PCB_ACTIONS::powerIntegrity );
     inspectMenu->Add( PCB_ACTIONS::thermalMap );
+    inspectMenu->Add( PCB_ACTIONS::arInspect, ACTION_MENU::CHECK );
     inspectMenu->Add( ACTIONS::measureTool );
 
     inspectMenu->AppendSeparator();
@@ -483,6 +484,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::manufacturingChecks );
     inspectMenu->Add( PCB_ACTIONS::clearanceMatrix );
     inspectMenu->Add( PCB_ACTIONS::constraintManager );
+    inspectMenu->Add( PCB_ACTIONS::bodyClearance );
     inspectMenu->Add( PCB_ACTIONS::designRuleSets );
     inspectMenu->Add( PCB_ACTIONS::reliabilityAnalysis );
     inspectMenu->Add( PCB_ACTIONS::requirements );

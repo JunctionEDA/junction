@@ -958,6 +958,7 @@ set( COMMON_SRCS
     clipboard.cpp
     collab/collab_cursor_item.cpp
     collab/collab_proposals.cpp
+    collab/dialog_requirements.cpp
     column_formatter.cpp
     commit.cpp
     draw_panel_gal.cpp

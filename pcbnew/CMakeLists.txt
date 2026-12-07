@@ -542,6 +542,9 @@ set( PCBNEW_CLASS_SRCS
     analysis/printed.cpp
     analysis/rule_sets.cpp
     analysis/constraint_model.cpp
+    analysis/body_clearance.cpp
+    analysis/dialog_body_clearance.cpp
+    analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
@@ -551,7 +554,6 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_inspect_checks.cpp
     analysis/dialog_inspect_more.cpp
     analysis/dialog_constraint_manager.cpp
-    analysis/dialog_requirements.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp

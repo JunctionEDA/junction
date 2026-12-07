@@ -21,7 +21,10 @@
 #include "dialog_inspect_checks.h"
 #include "dialog_inspect_more.h"
 #include "dialog_constraint_manager.h"
-#include "dialog_requirements.h"
+#include <collab/dialog_requirements.h>
+#include <footprint.h>
+#include "dialog_body_clearance.h"
+#include "dialog_ar_inspect.h"
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 
@@ -29,6 +32,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <pcb_draw_panel_gal.h>
 #include <tools/pcb_selection_tool.h>
+#include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <wx/msgdlg.h>
 
@@ -233,8 +237,54 @@ int BOARD_ANALYSIS_TOOL::Requirements( const TOOL_EVENT& aEvent )
         return 0;
     }
 
-    DIALOG_REQUIREMENTS dlg( frame, project );
+    REQUIREMENTS_HOST host;
+    host.selectedRefs = [frame]()
+    {
+        std::vector<wxString> refs;
+
+        for( EDA_ITEM* it : frame->GetCurrentSelection() )
+        {
+            FOOTPRINT* fp = it->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( it )
+                                                          : dynamic_cast<FOOTPRINT*>( it->GetParent() );
+
+            if( fp && !fp->GetReference().IsEmpty() )
+                refs.push_back( fp->GetReference() );
+        }
+
+        return refs;
+    };
+    host.showRefs = [frame]( const std::set<wxString>& aRefs )
+    {
+        EDA_ITEMS items;
+
+        for( FOOTPRINT* fp : frame->GetBoard()->Footprints() )
+        {
+            if( aRefs.count( fp->GetReference() ) )
+                items.push_back( fp );
+        }
+
+        frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+
+        if( !items.empty() )
+            frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+    };
+
+    DIALOG_REQUIREMENTS dlg( frame, project, host );
     dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::BodyClearance( const TOOL_EVENT& aEvent )
+{
+    DIALOG_BODY_CLEARANCE::Open( getEditFrame<PCB_EDIT_FRAME>() );
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::ArInspect( const TOOL_EVENT& aEvent )
+{
+    DIALOG_AR_INSPECT::Toggle( getEditFrame<PCB_EDIT_FRAME>() );
     return 0;
 }
 
@@ -256,4 +306,6 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::PrintedElectronics, PCB_ACTIONS::printedElectronics.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ConstraintManager, PCB_ACTIONS::constraintManager.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::Requirements, PCB_ACTIONS::requirements.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::BodyClearance, PCB_ACTIONS::bodyClearance.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
 }

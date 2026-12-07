@@ -346,6 +346,7 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
 
     inspectMenu->AppendSeparator();
     inspectMenu->Add( SCH_ACTIONS::showSimulator );
+    inspectMenu->Add( SCH_ACTIONS::requirements );
 
 
     //-- Tools menu -----------------------------------------------

@@ -633,6 +633,8 @@ public:
     static TOOL_ACTION printedElectronics;
     static TOOL_ACTION constraintManager;
     static TOOL_ACTION requirements;
+    static TOOL_ACTION bodyClearance;
+    static TOOL_ACTION arInspect;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;

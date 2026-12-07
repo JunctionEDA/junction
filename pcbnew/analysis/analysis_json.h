@@ -37,6 +37,8 @@
  *     { "sets", "set_text"?, "dru"? (after the edit), "edit_error"? }
  *   { "kind": "constraint_manager", "dru": "...", "model"?: {...} } -> pcb-tools/constraint-manager.ts:
  *     { "model", "rules", "dru", "nets", "pairs", "chains", "groups", "markers" } (needs the BOARD, not PHYSICS)
+ *   { "kind": "body_clearance", "clearance": 0.25, "fold": true } -> mech/body3d.ts (MCP run_checks body_clearance):
+ *     { "flat", "folded" (null on a rigid board), "warnings", "parts", "estimated", "bends", "bodies" } (BOARD)
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
  */

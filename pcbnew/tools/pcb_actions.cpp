@@ -2756,6 +2756,20 @@ TOOL_ACTION PCB_ACTIONS::requirements( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Requirements..." ) )
         .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::bodyClearance( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.bodyClearance" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "3D Body Clearance..." ) )
+        .Tooltip( _( "Check the parts' 3D bodies against each other, flat and with a rigid-flex board folded" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::arInspect( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.arInspect" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "AR Inspect" ) )
+        .Tooltip( _( "Draw the board over a photo or the live camera of the real board, to find parts and nets "
+                     "at the bench" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

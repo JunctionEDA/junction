@@ -15,20 +15,15 @@
  * with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "dialog_requirements.h"
+#include <collab/dialog_requirements.h>
 
 #include <algorithm>
 #include <map>
 #include <set>
 
-#include <board.h>
 #include <collab/collab_auth.h>
 #include <collab/collab_rest.h>
 #include <collab/collab_session.h>
-#include <footprint.h>
-#include <pcb_edit_frame.h>
-#include <tool/actions.h>
-#include <tool/tool_manager.h>
 #include <wx/busyinfo.h>
 #include <wx/button.h>
 #include <wx/choice.h>
@@ -280,10 +275,11 @@ std::string RequirementsCsv( const json& aRows )
 } // namespace ANALYSIS
 
 
-DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( PCB_EDIT_FRAME* aFrame, const wxString& aProjectId ) :
-        DIALOG_SHIM( aFrame, wxID_ANY, _( "Requirements" ), wxDefaultPosition, wxDefaultSize,
+DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aProjectId,
+                                          REQUIREMENTS_HOST aHost ) :
+        DIALOG_SHIM( aParent, wxID_ANY, _( "Requirements" ), wxDefaultPosition, wxDefaultSize,
                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER ),
-        m_frame( aFrame ),
+        m_host( std::move( aHost ) ),
         m_projectId( aProjectId )
 {
     m_server = COLLAB_SESSION::ServerUrl();
@@ -367,7 +363,9 @@ DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( PCB_EDIT_FRAME* aFrame, const wxString
     Bind( wxEVT_CLOSE_WINDOW,
           [this]( wxCloseEvent& aEvent )
           {
-              m_frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+              if( m_host.showRefs )
+                  m_host.showRefs( {} );
+
               aEvent.Skip();
           } );
 
@@ -448,7 +446,7 @@ void DIALOG_REQUIREMENTS::buttons()
 {
     bool picked = m_picked >= 0 && m_picked < (int) m_rows.size();
     m_edit->Enable( picked );
-    m_link->Enable( picked && !m_frame->GetCurrentSelection().Empty() );
+    m_link->Enable( picked && m_host.selectedRefs && !m_host.selectedRefs().empty() );
     m_delete->Enable( picked );
     m_export->Enable( !m_rows.empty() );
 }
@@ -465,16 +463,8 @@ void DIALOG_REQUIREMENTS::highlight( const json& aRow )
                 refs.insert( u8( str( l, "target" ) ) );
     }
 
-    EDA_ITEMS items;
-
-    for( FOOTPRINT* fp : m_frame->GetBoard()->Footprints() )
-        if( refs.count( fp->GetReference() ) )
-            items.push_back( fp );
-
-    m_frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
-
-    if( !items.empty() )
-        m_frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+    if( m_host.showRefs )
+        m_host.showRefs( refs );
 }
 
 
@@ -485,15 +475,12 @@ void DIALOG_REQUIREMENTS::linkSelection()
 
     json links = m_rows[m_picked].value( "links", json::array() );
 
-    for( EDA_ITEM* it : m_frame->GetCurrentSelection() )
+    for( const wxString& ref : m_host.selectedRefs ? m_host.selectedRefs() : std::vector<wxString>() )
     {
-        FOOTPRINT* fp = it->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( it )
-                                                      : dynamic_cast<FOOTPRINT*>( it->GetParent() );
-
-        if( !fp || fp->GetReference().IsEmpty() )
+        if( ref.IsEmpty() )
             continue;
 
-        json l = { { "kind", "ref" }, { "target", s8( fp->GetReference() ) } };
+        json l = { { "kind", "ref" }, { "target", s8( ref ) } };
         bool have = false;
 
         for( const json& x : links )

@@ -42,6 +42,7 @@
 #include <pgm_base.h>
 #include <pcb_edit_frame.h>
 #include "analysis/dialog_inspect_more.h"
+#include "analysis/dialog_ar_inspect.h"
 #include <analysis/board_analysis_tool.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <api/api_handler_common.h>
@@ -1260,6 +1261,8 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( ACTIONS::toggleGrid,          CHECK( cond.GridVisible() ) );
     mgr->SetConditions( PCB_ACTIONS::toggleLiveDrc,
                         CHECK( []( const SELECTION& ) { return ANALYSIS::LiveDrcOn(); } ) );
+    mgr->SetConditions( PCB_ACTIONS::arInspect,
+                        CHECK( []( const SELECTION& ) { return DIALOG_AR_INSPECT::IsOpen(); } ) );
     mgr->SetConditions( ACTIONS::toggleGridOverrides, CHECK( cond.GridOverrides() ) );
     mgr->SetConditions( ACTIONS::togglePolarCoords,   CHECK( cond.PolarCoordinates() ) );
 
