@@ -33,5 +33,7 @@ keywords: [signal integrity, si, power integrity, pi, ir drop, voltage drop, cur
 
 - **Short answers for the AI:** on a big board the full answer lists every load, track and via. The AI can ask for `summary` (the verdict, the worst load, the first findings and counts of the rest) or a `limit` on every list. From Python: `board.ir_drop(net, summary=True)`.
 
+- **In the desktop app:** **Inspect → Power Integrity...** in the desktop board editor runs the same DC drop solve as the browser, ported to C++ and checked against it board by board. Pick the net, set the current and run: the verdict, the loads and the tracks and vias over their IPC-2221 limit are listed, and the drop or the current density is drawn over the board on the layer you choose. Click a load or a track to go to it. The dialog stays open while you edit, so you can widen a track, refill the zones and run again. The AC impedance check is in the browser only for now.
+
 > [!tip]
 > The DC drop and the [thermal map](/docs/analysis/thermal-map) are solved together: hot copper has more resistance.

@@ -521,6 +521,14 @@ set( PCBNEW_CLASS_SRCS
 
     engine/pcb_engine.cpp
 
+    analysis/board_physics.cpp
+    analysis/ir_drop.cpp
+    analysis/thermal_map.cpp
+    analysis/analysis_json.cpp
+    analysis/analysis_overlay.cpp
+    analysis/board_analysis_tool.cpp
+    analysis/dialog_board_analysis.cpp
+
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
     tools/block_drag_dependents.cpp

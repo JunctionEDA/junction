@@ -24,3 +24,7 @@ The board is solved as copper and FR-4 layers joined by vias, losing heat from b
 ## Reading the result
 
 The map colours the board by temperature, and the table lists each part with its board temperature, its junction temperature (from its `Theta JB` field, if set) and its limit. Chips default to an 85 °C limit, passives to 125 °C; set a part's `Max Temp` field to change it. Parts over their limit are flagged.
+
+## In the desktop app
+
+**Inspect → Thermal Map...** in the desktop board editor solves the same model as the browser, ported to C++, with the same settings: the parts' power, the rails' current, the air and the limits. The map is drawn over the board on the layer you choose, and the parts, the hot spots and the rails are listed with their temperatures. Click a part or a hot spot to go to it. The dialog stays open while you edit; run it again after a change.

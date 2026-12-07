@@ -456,6 +456,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     ACTION_MENU* inspectMenu = new ACTION_MENU( false, selTool );
 
     inspectMenu->Add( PCB_ACTIONS::boardStatistics );
+    inspectMenu->Add( PCB_ACTIONS::powerIntegrity );
+    inspectMenu->Add( PCB_ACTIONS::thermalMap );
     inspectMenu->Add( ACTIONS::measureTool );
 
     inspectMenu->AppendSeparator();

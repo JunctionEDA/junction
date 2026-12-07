@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-06",
+    "date": "2026-12-06",
+    "items": [
+      { "title": "Power Integrity and Thermal Map in the desktop app", "summary": "The desktop board editor now has Inspect > Power Integrity... (the DC voltage drop and current density of a supply net) and Inspect > Thermal Map... (the board's temperature from the parts' power and the rails' copper loss). They run the same solve as the browser, ported to C++, and draw their map over the board. The dialogs stay open while you edit, and a click on a load, part or hot spot goes to it.", "doc": "analysis/signal-power-integrity" }
+    ]
+  },
+  {
     "id": "2026-12-04",
     "date": "2026-12-04",
     "items": [

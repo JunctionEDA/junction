@@ -2663,6 +2663,19 @@ TOOL_ACTION PCB_ACTIONS::boardStatistics( TOOL_ACTION_ARGS()
         .Tooltip( _( "Shows board statistics" ) )
         .Icon( BITMAPS::editor ) );
 
+// Junction: the board analyses (pcbnew/analysis)
+TOOL_ACTION PCB_ACTIONS::powerIntegrity( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.powerIntegrity" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Power Integrity..." ) )
+        .Tooltip( _( "Solve a supply net's DC voltage drop and current density over its copper" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::thermalMap( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.thermalMap" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Thermal Map..." ) )
+        .Tooltip( _( "Solve the board's steady temperature from the parts' power and the rails' copper loss" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

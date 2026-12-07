@@ -107,6 +107,7 @@
 #include <pcb_plot_params.h>
 #include <settings/color_settings.h>
 #include <lset.h>
+#include <analysis/analysis_json.h>
 
 using JX::kiRuntime;
 using JX::trace;
@@ -1385,6 +1386,18 @@ static nlohmann::json plotOpenBoard( const nlohmann::json& aRequest )
 }
 
 
+/**
+ * The board analyses (pcbnew/analysis: DC voltage drop, thermal map) on the open board, with the request and answer
+ * the web editor's TypeScript engines use (analysis/analysis_json.h).
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_analysis( const char* aRequestJson )
+{
+    nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+    g_result = ANALYSIS::RunAnalysisJson( g_board, request ).dump();
+    return g_result.c_str();
+}
+
+
 EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
 {
     nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
@@ -1643,6 +1656,7 @@ int main()
  *   { "fn": "item", "id": "<uuid>" }                 { "sexpr": "..." }
  *   { "fn": "job", "request": { "job": "gerbers", ... } }   jx_job's answer
  *   { "fn": "netlist", "request": { "netlist": "x.net", ... } }   jx_netlist's answer
+ *   { "fn": "analysis", "request": { "kind": "ir_drop", ... } }   jx_analysis's answer
  */
 namespace
 {
@@ -2002,6 +2016,8 @@ int main( int argc, char** argv )
                 out = std::to_string( jx_save( path.c_str() ) );
             else if( fn == "netlist" )
                 out = jx_netlist( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
+            else if( fn == "analysis" )
+                out = jx_analysis( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
             else if( fn == "job" )
                 out = jx_job( cmd.value( "request", nlohmann::json::object() ).dump().c_str() );
             else if( fn == "item" )
