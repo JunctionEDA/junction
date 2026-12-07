@@ -16,6 +16,7 @@ import { dPS, padCopperLayers } from "./distances";
 import { pointInPoly } from "./hit";
 import { netName } from "./dru-eval";
 import { padsOf } from "./route-geom";
+import { strNumCmp } from "./reannotate";
 import { replacedChange } from "./changes";
 import { K } from "./state";
 import { clone, pt } from "./util";
@@ -74,13 +75,13 @@ export function probePoints(doc: BoardDoc, rules: TestpointRules = {}, tent?: { 
     const want = R.side === "both" ? ["top", "bottom"] : [R.side];
     if (!p.sides.some((s) => want.includes(s))) p.problems.push(`not reachable from the ${R.side === "top" ? "top" : "bottom"}`);
     if (outline) {
-      let d = Infinity; for (let i = 0; i < outline.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], outline[i], outline[i + 1]));
+      let d = Infinity; for (let i = 0; i < outline.length; i++) d = Math.min(d, dPS([p.x, p.y], outline[i], outline[(i + 1) % outline.length]));   // the closing edge too
       if (d < R.edgeClearance) p.problems.push(`${r3(d)} mm from the board edge (${R.edgeClearance} mm)`);
     }
     if (p.kind !== "smd") for (const y of yards) {
       if (y.id === owner || !p.sides.includes(y.side)) continue;
       if (pointInPoly(y.poly, p.x, p.y)) { p.problems.push(`under ${refOf(doc.items.get(y.id))}`); break; }
-      let d = Infinity; for (let i = 0; i < y.poly.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], y.poly[i], y.poly[i + 1]));
+      let d = Infinity; for (let i = 0; i < y.poly.length; i++) d = Math.min(d, dPS([p.x, p.y], y.poly[i], y.poly[(i + 1) % y.poly.length]));
       if (d - p.size / 2 < R.partClearance) { p.problems.push(`${r3(Math.max(0, d - p.size / 2))} mm from ${refOf(doc.items.get(y.id))} (${R.partClearance} mm)`); break; }
     }
   };
@@ -127,7 +128,7 @@ export function testpointReport(doc: BoardDoc, rules: TestpointRules = {}, tent?
     const status = good ? "covered" : candidates.length ? "missing" : (points.length ? "missing" : "unreachable");
     nets.push({ net, pads: e.pads, status: points.length && !good && !candidates.length ? "unreachable" : status, points, candidates, problems: points.flatMap((p) => p.problems.map((t) => `${label(p)}: ${t}`)) });
   }
-  nets.sort((a, b) => (a.status === b.status ? 0 : a.status === "covered" ? 1 : b.status === "covered" ? -1 : a.status === "unreachable" ? -1 : 1) || a.net.localeCompare(b.net, undefined, { numeric: true }));
+  nets.sort((a, b) => (a.status === b.status ? 0 : a.status === "covered" ? 1 : b.status === "covered" ? -1 : a.status === "unreachable" ? -1 : 1) || strNumCmp(a.net, b.net));   // StrNumCmp, ignoring case, as the desktop sorts
   const n = (s: string) => nets.filter((x) => x.status === s).length;
   return { rules: R, nets, covered: n("covered"), missing: n("missing"), unreachable: n("unreachable"), total: nets.length };
 }
@@ -140,9 +141,11 @@ export function assignTestpoints(doc: BoardDoc, rules: TestpointRules = {}, o: {
   const todo = rep.nets.filter((nt) => nt.status !== "covered" && (!want || want.has(nt.net.replace(/^\//, "")))).sort((a, b) => a.candidates.length - b.candidates.length);
   const picked: { net: string; point: ProbePoint }[] = [], left: { net: string; reason: string }[] = [];
   const probeSide = (p: ProbePoint): "top" | "bottom" => R.side === "both" ? p.sides[0] : R.side;
+  // every point on the board, worked out once and only if a net is left without one (per net it took minutes on big boards)
+  let all: ReturnType<typeof probePoints> | null = null; const allPoints = () => all || (all = probePoints(doc, R, o.tent));
   for (const nt of todo) {
     const c = nt.candidates.find((p) => taken.every((q) => Math.hypot(p.x - q.x, p.y - q.y) >= R.minPitch - 1e-6 || !q.sides.includes(probeSide(p))));
-    if (!c) { left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R.minPitch} mm to another test point` : (nt.points.concat(probePoints(doc, R, o.tent).get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach") }); continue; }
+    if (!c) { left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R.minPitch} mm to another test point` : (nt.points.concat(allPoints().get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach") }); continue; }
     taken.push(c); picked.push({ net: nt.net, point: c });
   }
   // the edits: one node per item

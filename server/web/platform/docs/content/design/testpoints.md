@@ -16,3 +16,7 @@ keywords: [testpoint, test point, bed of nails, flying probe, ict, ipc-d-356, te
 3. **Export CSV** for your test house.
 
 A test point is a pad marked as "Test point pad" in its fabrication property, a pad of a TestPoint footprint, or an exposed via. They are written to IPC-D-356, IPC-2581 and ODB++ outputs.
+
+## In the desktop app
+
+The desktop board editor has the same **Tools → Testpoint Manager...**: the probe rules, every net with its test points or why it has none, **Assign Missing** as one undo step, **Clear All** and **Export Report...** to CSV. The rules are kept between sessions. The method is the browser's, ported to C++ and compared with it net by net on real boards, so both apps pick the same test points.

@@ -23,6 +23,9 @@
 #include "fab_rules.h"
 #include "off_grid.h"
 #include "printed.h"
+#include "testpoints.h"
+#include "pin_swap.h"
+#include "autoplace.h"
 #include "rule_sets.h"
 #include "body_clearance.h"
 #include "constraint_model.h"
@@ -1641,6 +1644,16 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "tune_group" )
             return TuneGroupJson( aBoard, aRequest );
 
+        // the Tools menu's plans (Testpoint Manager, Optimize Pin and Gate Swaps, Auto Place Footprints)
+        if( aRequest.value( "kind", std::string() ) == "testpoints" )
+            return TestpointsJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "pin_swap" )
+            return PinSwapJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "autoplace" )
+            return AutoplaceJson( aBoard, aRequest );
+
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
         return RunAnalysisJson( *phys, aRequest );
     }
@@ -1709,7 +1722,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace, tune_group or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1723,7 +1736,8 @@ json AnalysisKinds()
     // keep in step with RunAnalysisJson above: the web editor asks the engine only for the kinds listed here
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
-                          "constraint_manager", "body_clearance", "bga_fanout", "retrace", "tune_group" } );
+                          "constraint_manager", "body_clearance", "bga_fanout", "retrace", "tune_group", "testpoints",
+                          "pin_swap", "autoplace" } );
 }
 
 } // namespace ANALYSIS

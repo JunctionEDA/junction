@@ -25,6 +25,7 @@
 #include <footprint.h>
 #include "dialog_body_clearance.h"
 #include "dialog_ar_inspect.h"
+#include "dialog_tools_menu.h"
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 
@@ -216,6 +217,43 @@ int BOARD_ANALYSIS_TOOL::PrintedElectronics( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_ANALYSIS_TOOL::TestpointManager( const TOOL_EVENT& aEvent )
+{
+    DIALOG_TESTPOINT_MANAGER dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::OptimizeSwaps( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*  frame = getEditFrame<PCB_EDIT_FRAME>();
+    DIALOG_PIN_SWAPS dlg( frame );
+
+    if( dlg.ShowModal() != wxID_OK || !dlg.Applied() )
+        return 0;
+
+    // the schematic follows: Update Schematic from PCB shows every change first
+    wxString msg = wxString::Format( _( "%d pads changed net on the board. Update the schematic now so its pins carry "
+                                        "the same nets? Update Schematic from PCB shows every change first (keep "
+                                        "\"Net names\" and the pin and unit swap options ticked)." ),
+                                     dlg.Applied() );
+
+    if( wxMessageBox( msg, _( "Optimize Pin and Gate Swaps" ), wxYES_NO | wxICON_QUESTION, frame ) == wxYES )
+        m_toolMgr->RunAction( ACTIONS::updateSchematicFromPcb );
+
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::AutoplaceFootprints( const TOOL_EVENT& aEvent )
+{
+    DIALOG_AUTOPLACE dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
 int BOARD_ANALYSIS_TOOL::ConstraintManager( const TOOL_EVENT& aEvent )
 {
     DIALOG_CONSTRAINT_MANAGER::Open( getEditFrame<PCB_EDIT_FRAME>() );
@@ -308,4 +346,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::Requirements, PCB_ACTIONS::requirements.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::BodyClearance, PCB_ACTIONS::bodyClearance.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::AutoplaceFootprints, PCB_ACTIONS::autoplaceFootprints.MakeEvent() );
 }

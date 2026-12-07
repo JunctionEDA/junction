@@ -45,6 +45,8 @@ Every connection it cannot make is listed with the reason (no room, a rule that 
 
 When it finishes it tells you how many footprints moved and how much connection length is left to route.
 
+In the desktop app, **Tools → External Plugins → Auto Place Footprints...** is the same placer, ported to C++ and compared with the browser part by part: the same scope, spacing and ranked **Candidates**, and the moves are one undo step.
+
 ## Placing and routing with the AI
 
 The [AI assistant](/docs/ai/assistant) uses the same engine: it plans which connections to route first (USB, RF, crystal, power), lays out each chip's cluster and judges the result. You can ask it to "place and route this board" and watch.

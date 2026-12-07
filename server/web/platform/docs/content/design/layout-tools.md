@@ -18,6 +18,8 @@ Tell Junction which pins of a part are interchangeable in its **Swap Groups** fi
 
 ![Tools → Optimize Pin and Gate Swaps](design-pin-swap.webp)
 
+In the desktop app, **Tools → Optimize Pin and Gate Swaps...** works the same way (same method, ported to C++ and compared with the browser), offers **Update Schematic from PCB** when it is done, and **Swap Pad Nets** refuses a swap between pads that are not in one swap group.
+
 ## Query and Batch Edit
 
 **Edit → Query and Batch Edit...** finds items with an expression in KiCad's rule language, for example `A.Type == 'Via' && A.NetClass == 'Power'`, lists them, and sets one property on all of them at once (like Altium's Find Similar Objects).

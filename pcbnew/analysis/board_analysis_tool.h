@@ -52,6 +52,9 @@ public:
     int Requirements( const TOOL_EVENT& aEvent );
     int BodyClearance( const TOOL_EVENT& aEvent );
     int ArInspect( const TOOL_EVENT& aEvent );
+    int TestpointManager( const TOOL_EVENT& aEvent );
+    int OptimizeSwaps( const TOOL_EVENT& aEvent );
+    int AutoplaceFootprints( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

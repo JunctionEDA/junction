@@ -19,6 +19,9 @@
 // back to the schematic (as pin swaps or label renames, its own options).
 import type { BoardDoc, NetRef, PcbChange } from "./types";
 import { clusterRoots, conductors, netTable } from "./netlist";
+import { edgeShapes } from "./drc";
+import { shapeBBox, shapesTouch } from "./distances";
+import { EPS } from "./transforms";
 import { netOf } from "./nets";
 import { padsOf } from "./route-geom";
 import { K } from "./state";
@@ -151,17 +154,34 @@ function boardContext(doc: BoardDoc) {
   const keyOf = (c: (typeof conds)[number]): string => (c.kind === "pad" ? c.id + "#" + (c as { index: number }).index : c.id);
   const size = new Map<number, number>(), rootOf = new Map<string, number>();
   conds.forEach((c, i) => { rootOf.set(keyOf(c), roots[i]); size.set(roots[i], (size.get(roots[i]) || 0) + 1); });
+  // a copper drawing on the board that touches a pad is routed copper to KiCad's connectivity too (a pour drawn as a
+  // polygon round a connector's shield pins), so such a pad is not free either
+  const drawn = new Set<string>(), padConds = conds.filter((c) => c.kind === "pad");
+  for (const layer of doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]) {
+    const es = edgeShapes(doc, { layer });
+    es.shapes.forEach((sh, i) => {
+      const it = doc.items.get(es.ids[i]); if (!it || !it.kind.startsWith("gr_")) return; const bb = shapeBBox(sh);
+      for (const c of padConds) {
+        const pb = c.bbox; if (!c.layers.has(layer) || pb[0] > bb[2] + EPS || pb[2] < bb[0] - EPS || pb[1] > bb[3] + EPS || pb[3] < bb[1] - EPS) continue;
+        if (shapesTouch(c.shape, sh, EPS)) drawn.add(keyOf(c));
+      }
+    });
+  }
   // where each net can be reached: the pads of every footprint and every track or via end on it
   const reach = new Map<string, { fp: string; x: number; y: number }[]>();
-  const put = (net: string, fp: string, x: number, y: number): void => { if (!net) return; let l = reach.get(net); if (!l) reach.set(net, (l = [])); l.push({ fp, x, y }); };
+  // every point on whole nanometres, as the board holds it (a parsed "12.3456" and 12345600 / 1e6 can differ in the last
+  // bit, and equal-cost swaps must tie the same way as on the desktop)
+  const nm = (v: number): number => Math.round(v * 1e6) / 1e6;
+  const put = (net: string, fp: string, x: number, y: number): void => { if (!net) return; let l = reach.get(net); if (!l) reach.set(net, (l = [])); l.push({ fp, x: nm(x), y: nm(y) }); };
   const slots = new Map<string, PadSlot[]>();
   for (const it of doc.items.values()) {
     if (it.kind === "footprint") {
       const list: PadSlot[] = [];
       for (const p of padsOf(it)) {
         const key = it.id + "#" + p.index, netKey = k(p.net), r = rootOf.get(key);
-        list.push({ key, num: p.number, x: p.x, y: p.y, net: p.net, netKey, free: r === undefined || (size.get(r) || 0) <= 1 });
-        put(netKey, it.id, p.x, p.y);
+        const x = nm(p.x), y = nm(p.y);
+        list.push({ key, num: p.number, x, y, net: p.net, netKey, free: (r === undefined || (size.get(r) || 0) <= 1) && !drawn.has(key) });
+        put(netKey, it.id, x, y);
       }
       slots.set(it.id, list);
     } else if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") {
@@ -173,7 +193,7 @@ function boardContext(doc: BoardDoc) {
   /** the straight distance from a point to the nearest place its net reaches outside footprint `fp` (0 when nowhere) */
   const dist = (net: string, fp: string, x: number, y: number): number => {
     const l = reach.get(net); if (!l) return 0; let d = Infinity;
-    for (const q of l) if (q.fp !== fp) d = Math.min(d, Math.hypot(q.x - x, q.y - y));
+    for (const q of l) if (q.fp !== fp) { const dx = q.x - x, dy = q.y - y; d = Math.min(d, Math.sqrt(dx * dx + dy * dy)); }   // not Math.hypot: its last bit differs from C's, and equal-cost swaps must tie the same way as on the desktop
     return Number.isFinite(d) ? d : 0;
   };
   return { NT, k, slots, dist };

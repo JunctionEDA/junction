@@ -109462,12 +109462,27 @@ Please remove the objects that use these layers first.`, page: 1 };
       rootOf.set(keyOf2(c), roots[i]);
       size.set(roots[i], (size.get(roots[i]) || 0) + 1);
     });
+    const drawn2 = /* @__PURE__ */ new Set(), padConds = conds2.filter((c) => c.kind === "pad");
+    for (const layer of doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]) {
+      const es = edgeShapes(doc, { layer });
+      es.shapes.forEach((sh, i) => {
+        const it = doc.items.get(es.ids[i]);
+        if (!it || !it.kind.startsWith("gr_")) return;
+        const bb = shapeBBox(sh);
+        for (const c of padConds) {
+          const pb = c.bbox;
+          if (!c.layers.has(layer) || pb[0] > bb[2] + EPS2 || pb[2] < bb[0] - EPS2 || pb[1] > bb[3] + EPS2 || pb[3] < bb[1] - EPS2) continue;
+          if (shapesTouch(c.shape, sh, EPS2)) drawn2.add(keyOf2(c));
+        }
+      });
+    }
     const reach = /* @__PURE__ */ new Map();
+    const nm7 = (v) => Math.round(v * 1e6) / 1e6;
     const put2 = (net, fp, x, y) => {
       if (!net) return;
       let l = reach.get(net);
       if (!l) reach.set(net, l = []);
-      l.push({ fp, x, y });
+      l.push({ fp, x: nm7(x), y: nm7(y) });
     };
     const slots = /* @__PURE__ */ new Map();
     for (const it of doc.items.values()) {
@@ -109475,8 +109490,9 @@ Please remove the objects that use these layers first.`, page: 1 };
         const list = [];
         for (const p of padsOf(it)) {
           const key3 = it.id + "#" + p.index, netKey3 = k(p.net), r = rootOf.get(key3);
-          list.push({ key: key3, num: p.number, x: p.x, y: p.y, net: p.net, netKey: netKey3, free: r === void 0 || (size.get(r) || 0) <= 1 });
-          put2(netKey3, it.id, p.x, p.y);
+          const x = nm7(p.x), y = nm7(p.y);
+          list.push({ key: key3, num: p.number, x, y, net: p.net, netKey: netKey3, free: (r === void 0 || (size.get(r) || 0) <= 1) && !drawn2.has(key3) });
+          put2(netKey3, it.id, x, y);
         }
         slots.set(it.id, list);
       } else if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") {
@@ -109495,7 +109511,10 @@ Please remove the objects that use these layers first.`, page: 1 };
       const l = reach.get(net);
       if (!l) return 0;
       let d = Infinity;
-      for (const q4 of l) if (q4.fp !== fp) d = Math.min(d, Math.hypot(q4.x - x, q4.y - y));
+      for (const q4 of l) if (q4.fp !== fp) {
+        const dx = q4.x - x, dy = q4.y - y;
+        d = Math.min(d, Math.sqrt(dx * dx + dy * dy));
+      }
       return Number.isFinite(d) ? d : 0;
     };
     return { NT, k, slots, dist: dist6 };
@@ -112494,7 +112513,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       if (!p.sides.some((s) => want.includes(s))) p.problems.push(`not reachable from the ${R3.side === "top" ? "top" : "bottom"}`);
       if (outline) {
         let d = Infinity;
-        for (let i = 0; i < outline.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], outline[i], outline[i + 1]));
+        for (let i = 0; i < outline.length; i++) d = Math.min(d, dPS([p.x, p.y], outline[i], outline[(i + 1) % outline.length]));
         if (d < R3.edgeClearance) p.problems.push(`${r33(d)} mm from the board edge (${R3.edgeClearance} mm)`);
       }
       if (p.kind !== "smd") for (const y of yards) {
@@ -112504,7 +112523,7 @@ Please remove the objects that use these layers first.`, page: 1 };
           break;
         }
         let d = Infinity;
-        for (let i = 0; i < y.poly.length - 1; i++) d = Math.min(d, dPS([p.x, p.y], y.poly[i], y.poly[i + 1]));
+        for (let i = 0; i < y.poly.length; i++) d = Math.min(d, dPS([p.x, p.y], y.poly[i], y.poly[(i + 1) % y.poly.length]));
         if (d - p.size / 2 < R3.partClearance) {
           p.problems.push(`${r33(Math.max(0, d - p.size / 2))} mm from ${refOf5(doc.items.get(y.id))} (${R3.partClearance} mm)`);
           break;
@@ -112579,7 +112598,7 @@ Please remove the objects that use these layers first.`, page: 1 };
       const status = good ? "covered" : candidates.length ? "missing" : points.length ? "missing" : "unreachable";
       nets.push({ net, pads: e.pads, status: points.length && !good && !candidates.length ? "unreachable" : status, points, candidates, problems: points.flatMap((p) => p.problems.map((t) => `${label(p)}: ${t}`)) });
     }
-    nets.sort((a, b) => (a.status === b.status ? 0 : a.status === "covered" ? 1 : b.status === "covered" ? -1 : a.status === "unreachable" ? -1 : 1) || a.net.localeCompare(b.net, void 0, { numeric: true }));
+    nets.sort((a, b) => (a.status === b.status ? 0 : a.status === "covered" ? 1 : b.status === "covered" ? -1 : a.status === "unreachable" ? -1 : 1) || strNumCmp4(a.net, b.net));
     const n2 = (s) => nets.filter((x) => x.status === s).length;
     return { rules: R3, nets, covered: n2("covered"), missing: n2("missing"), unreachable: n2("unreachable"), total: nets.length };
   }
@@ -112593,10 +112612,12 @@ Please remove the objects that use these layers first.`, page: 1 };
     const todo = rep.nets.filter((nt) => nt.status !== "covered" && (!want || want.has(nt.net.replace(/^\//, "")))).sort((a, b) => a.candidates.length - b.candidates.length);
     const picked = [], left = [];
     const probeSide = (p) => R3.side === "both" ? p.sides[0] : R3.side;
+    let all = null;
+    const allPoints = () => all || (all = probePoints(doc, R3, o.tent));
     for (const nt of todo) {
       const c = nt.candidates.find((p) => taken.every((q4) => Math.hypot(p.x - q4.x, p.y - q4.y) >= R3.minPitch - 1e-6 || !q4.sides.includes(probeSide(p))));
       if (!c) {
-        left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R3.minPitch} mm to another test point` : nt.points.concat(probePoints(doc, R3, o.tent).get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach" });
+        left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R3.minPitch} mm to another test point` : nt.points.concat(allPoints().get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach" });
         continue;
       }
       taken.push(c);

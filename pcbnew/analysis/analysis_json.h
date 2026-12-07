@@ -39,6 +39,12 @@
  *     { "model", "rules", "dru", "nets", "pairs", "chains", "groups", "markers" } (needs the BOARD, not PHYSICS)
  *   { "kind": "body_clearance", "clearance": 0.25, "fold": true } -> mech/body3d.ts (MCP run_checks body_clearance):
  *     { "flat", "folded" (null on a rigid board), "warnings", "parts", "estimated", "bends", "bodies" } (BOARD)
+ *   { "kind": "testpoints", "rules": {...}, "assign"?: true, "nets"?: [...] } -> pcb-tools/testpoints.ts:
+ *     { "rules", "nets", "covered", "missing", "unreachable", "total", "csv", "assign"?: { "picked", "left", "label" } } (BOARD)
+ *   { "kind": "pin_swap", "ids"?: [...], "pins"?: true, "gates"?: true, "minGain"?: 0.05 } -> pcb-tools/pin-swap.ts
+ *     optimizeSwaps: { "moves", "summary", "before", "after", "problems" } (BOARD)
+ *   { "kind": "autoplace", "footprints"?: [...], "spacing"?: 0.5, ... } -> router/place.ts place():
+ *     { "placements", "score", "outline", "groups", "unknown", ... } (BOARD)
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
  */

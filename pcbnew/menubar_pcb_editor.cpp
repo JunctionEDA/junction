@@ -522,6 +522,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::zonesManager );
     toolsMenu->Add( PCB_ACTIONS::printedElectronics );
+    toolsMenu->Add( PCB_ACTIONS::testpointManager );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {
@@ -542,6 +543,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::boardReannotate );
+    toolsMenu->Add( PCB_ACTIONS::optimizeSwaps );
     toolsMenu->Add( ACTIONS::updateSchematicFromPcb )->Enable( !Kiface().IsSingle() );
 
     ACTION_MENU* multichannelSubmenu = new ACTION_MENU( false, selTool );
@@ -563,6 +565,9 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     if( Pgm().GetCommonSettings()->m_Api.enable_server && AddApiPluginMenuItems( submenuActionPlugins ) > 0 )
         submenuActionPlugins->AppendSeparator();
 
+    // Junction's own placer is an external tool, listed like the API plugins' actions above KiCad's two entries
+    submenuActionPlugins->Add( PCB_ACTIONS::autoplaceFootprints );
+    submenuActionPlugins->AppendSeparator();
     submenuActionPlugins->Add( ACTIONS::pluginsReload );
     submenuActionPlugins->Add( ACTIONS::pluginsShowFolder );
 

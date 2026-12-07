@@ -43,6 +43,41 @@ function crosses(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
 function segDist(px: number, py: number, a: Pt, b: Pt): number { const vx = b[0] - a[0], vy = b[1] - a[1]; const L = vx * vx + vy * vy; const t = L < 1e-12 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * vx + (py - a[1]) * vy) / L)); return Math.hypot(px - a[0] - t * vx, py - a[1] - t * vy); }
+/** The nearest of a net's placed pads in L1, as a plain scan finds it: past 64 points through a grid built once per
+ *  set of points (the placer asks for every pad of a block at every grid position, and a supply net can have
+ *  thousands of pads). The same number either way: the same sum for each point, and the smallest of them. */
+interface NearGrid { n: number; x0: number; y0: number; cell: number; nx: number; ny: number; start: Int32Array; order: Int32Array }
+const nearGrids = new WeakMap<Pt[], NearGrid>();
+export function nearestL1(l: Pt[], x: number, y: number, dx: number, dy: number): number {
+  let best = Infinity;
+  if (l.length < 64) { for (const q of l) { const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < best) best = v; } return best; }
+  let g = nearGrids.get(l);
+  if (!g || g.n !== l.length) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of l) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+    const cell = Math.max(0.5, Math.sqrt(Math.max(1, (x1 - x0) * (y1 - y0)) / l.length) * 2), nx = Math.floor((x1 - x0) / cell) + 1, ny = Math.floor((y1 - y0) / cell) + 1;
+    const start = new Int32Array(nx * ny + 1), cellOf = new Int32Array(l.length);
+    l.forEach((q, k) => { const i = Math.min(nx - 1, Math.floor((q[0] - x0) / cell)), j = Math.min(ny - 1, Math.floor((q[1] - y0) / cell)); cellOf[k] = i * ny + j; start[cellOf[k] + 1]++; });
+    for (let c = 1; c < start.length; c++) start[c] += start[c - 1];
+    const fill = start.slice(0, -1), order = new Int32Array(l.length); for (let k = 0; k < l.length; k++) order[fill[cellOf[k]]++] = k;
+    g = { n: l.length, x0, y0, cell, nx, ny, start, order }; nearGrids.set(l, g);
+  }
+  const px = x + dx, py = y + dy, ci = Math.floor((px - g.x0) / g.cell), cj = Math.floor((py - g.y0) / g.cell);
+  const far = Math.max(Math.abs(ci), Math.abs(ci - g.nx + 1), Math.abs(cj), Math.abs(cj - g.ny + 1));
+  for (let r = 0; r <= far; r++) {
+    if (r >= 1 && best < (r - 1) * g.cell - 1e-7) break;   // a point in ring r is more than r - 1 cells away along one axis
+    for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || i >= g.nx) continue; const edge = i === ci - r || i === ci + r;
+      for (let j = cj - r; j <= cj + r; j += edge ? 1 : 2 * r) {
+        if (j >= 0 && j < g.ny) for (let k = g.start[i * g.ny + j]; k < g.start[i * g.ny + j + 1]; k++) { const q = l[g.order[k]]; const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < best) best = v; }
+        if (r === 0) break;
+      }
+    }
+  }
+  return best;
+}
+// pad centres on whole nanometres, where the board keeps them (the desktop's autoplace reads them so; ties between
+// equally good turns then go the same way in both)
+const nm = (v: number): number => Math.round(v * 1e6) / 1e6;
 const rotv = (deg: number, x: number, y: number): Pt => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [x * c + y * s, -x * s + y * c]; };
 const norm = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 const r3 = (v: number) => { const x = +v.toFixed(3); return x === 0 ? 0 : x; };
@@ -74,11 +109,11 @@ function partOf(K: any, P: any, doc: any, it: any, spec: PlaceSpec | null): Part
   const take = (ax: number, ay: number, m: number) => { const [lx, ly] = rotv(-frot, ax - fx, ay - fy); x0 = Math.min(x0, lx - m); y0 = Math.min(y0, ly - m); x1 = Math.max(x1, lx + m); y1 = Math.max(y1, ly + m); return [lx, ly]; };
   for (const p of P.padsOf({ node })) {
     const t = p.type === "thru_hole" || p.type === "np_thru_hole"; if (t) thru = true;
-    const [lx, ly] = rotv(-frot, p.x - fx, p.y - fy); pads.push({ x: lx, y: ly, net: p.net && p.net.name ? p.net.name : "", thru: t }); { const m = Math.max(p.w, p.h) / 2; pb = [Math.min(pb[0], lx - m), Math.min(pb[1], ly - m), Math.max(pb[2], lx + m), Math.max(pb[3], ly + m)]; } if (t) { const m = Math.max(p.w, p.h) / 2; holes.push([lx - m, ly - m, lx + m, ly + m]); }
+    const [lx, ly] = rotv(-frot, nm(p.x) - fx, nm(p.y) - fy); pads.push({ x: lx, y: ly, net: p.net && p.net.name ? p.net.name : "", thru: t }); { const m = Math.max(p.w, p.h) / 2; pb = [Math.min(pb[0], lx - m), Math.min(pb[1], ly - m), Math.max(pb[2], lx + m), Math.max(pb[3], ly + m)]; } if (t) { const m = Math.max(p.w, p.h) / 2; holes.push([lx - m, ly - m, lx + m, ly + m]); }
   }
   let any = false; const cy = P.courtyards({ node });
   for (const k of Object.keys(cy)) for (const loop of cy[k]) for (const q of loop) { take(q[0], q[1], 0); any = true; }
-  if (!any) for (const p of P.padsOf({ node })) take(p.x, p.y, Math.max(p.w, p.h) / 2 + 0.25);
+  if (!any) for (const p of P.padsOf({ node })) take(nm(p.x), nm(p.y), Math.max(p.w, p.h) / 2 + 0.25);
   if (x0 > x1) { x0 = y0 = -0.5; x1 = y1 = 0.5; }
   // Where the edge of the board belongs on a connector that hangs over it.  The footprint says so itself when it draws
   // a "PCB Edge" line on a user layer; a USB, HDMI, card or jack receptacle that draws none hangs over by what its
@@ -278,8 +313,12 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
     for (const [base, m] of at) { const pts = Array.from(m.values()).map((l) => [l.reduce((s, q) => s + q[0], 0) / l.length, l.reduce((s, q) => s + q[1], 0) / l.length] as Pt); if (pts.length < 2) continue;
       const inT = pts.map((_, i) => i === 0); for (let n = 1; n < pts.length; n++) { let bi = -1, bj = -1, bd = Infinity; for (let i = 0; i < pts.length; i++) if (inT[i]) for (let j = 0; j < pts.length; j++) if (!inT[j]) { const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]); if (d < bd) { bd = d; bi = i; bj = j; } } if (bj < 0) break; inT[bj] = true; lanes.push({ base, a: pts[bi], b: pts[bj] }); } }
   };
-  const inLane = (b: Block, q: Box) => { if (!lanes.length) return false; const mine = pairsIn(b);
-    for (const ln of lanes) { if (mine.has(ln.base)) continue; const L = Math.hypot(ln.b[0] - ln.a[0], ln.b[1] - ln.a[1]), n = Math.max(1, Math.ceil(L / 0.25));
+  const pairsMemo = new Map<Block, Set<string>>();   // a block's pairs never change while it is arranged
+  const inLane = (b: Block, q: Box) => { if (!lanes.length) return false; let mine = pairsMemo.get(b); if (!mine) pairsMemo.set(b, mine = pairsIn(b));
+    for (const ln of lanes) { if (mine.has(ln.base)) continue;
+      // the samples lie on the lane: one that misses the box by more than rounding misses every sample
+      if (Math.max(ln.a[0], ln.b[0]) < q[0] - LANE - 1e-6 || Math.min(ln.a[0], ln.b[0]) > q[2] + LANE + 1e-6 || Math.max(ln.a[1], ln.b[1]) < q[1] - LANE - 1e-6 || Math.min(ln.a[1], ln.b[1]) > q[3] + LANE + 1e-6) continue;
+      const L = Math.hypot(ln.b[0] - ln.a[0], ln.b[1] - ln.a[1]), n = Math.max(1, Math.ceil(L / 0.25));
       for (let i = 0; i <= n; i++) { const x = ln.a[0] + (ln.b[0] - ln.a[0]) * i / n, y = ln.a[1] + (ln.b[1] - ln.a[1]) * i / n; if (x > q[0] - LANE && x < q[2] + LANE && y > q[1] - LANE && y < q[3] + LANE) return true; } }
     return false; };
   const free = (b: Block, rot: number, x: number, y: number, bb: Box) => {
@@ -297,7 +336,7 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
   const costAt = (pads: { x: number; y: number; net: string }[], rot: number, x: number, y: number) => {
     let c = 0, tied = 0;
     if (hug) { const bb = shift(turnBox(hug.padBox, rot), x, y); const wide = bb[2] - bb[0] >= bb[3] - bb[1]; c += 2 * (wide ? Math.min(bb[1] - O[1], O[3] - bb[3]) : Math.min(bb[0] - O[0], O[2] - bb[2])); }
-    for (const d of pads) { const l = placedPads.get(d.net); if (!l) continue; const [dx, dy] = rotv(rot, d.x, d.y); let dmin = Infinity; for (const q of l) { const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < dmin) dmin = v; } c += dmin * w(d.net); tied++; }
+    for (const d of pads) { const l = placedPads.get(d.net); if (!l) continue; const [dx, dy] = rotv(rot, d.x, d.y); c += nearestL1(l, x, y, dx, dy) * w(d.net); tied++; }
     return c + (Math.abs(x - cx) + Math.abs(y - cy)) * (tied ? 0.01 : 0.2);
   };
   const g = coarse * (opts.grid && opts.grid > 0 ? opts.grid : Math.max(0.5, Math.min(1.27, Math.round(Math.max(O[2] - O[0], O[3] - O[1]) / 80 * 4) / 4)));

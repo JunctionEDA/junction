@@ -2744,6 +2744,24 @@ TOOL_ACTION PCB_ACTIONS::printedElectronics( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Printed Electronics..." ) )
         .Tooltip( _( "Find crossings of inks on different layers and add the dielectric patches between them" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::testpointManager( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.testpointManager" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Testpoint Manager..." ) )
+        .Tooltip( _( "Which nets a test fixture or flying probe can reach, and one test point per net" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Optimize Pin and Gate Swaps..." ) )
+        .Tooltip( _( "Let swappable pins and gates take the nets that keep the connections shortest" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::autoplaceFootprints( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.autoplaceFootprints" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Auto Place Footprints..." ) )
+        .Tooltip( _( "Lay the footprints out in functional groups where their connections are shortest" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::constraintManager( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.constraintManager" )
         .Scope( AS_GLOBAL )
