@@ -57,7 +57,7 @@ test("2. refreshMouse: a wheel / key pan, a wheel zoom, an auto-pan tick and a p
   assert.ok(/new PointerEvent\("pointermove"/.test(rm) && /button: -1/.test(rm) && /buttons: lastButtons/.test(rm) && /heldModifiers\(\)/.test(rm), "a motion with the held state, no button change");
   assert.ok(/refreshMouse\(\)/.test(fnBody(GEST, "panBy")), "wheel pans");
   assert.ok(/refreshMouse\(\)/.test(fnBody(CROSS, "panStep")), "Shift+arrow pans");
-  assert.ok(/zoomBy\(factor, ev\.clientX - r\.left, ev\.clientY - r\.top\); requestZoomEnd\(\); refreshMouse\(\)/.test(fnBody(GEST, "zoomAtPointer")), "wheel zoom about the pointer");
+  assert.ok(/zoomBy\(factor, ev\.clientX - r\.left, ev\.clientY - r\.top\); (noteWheelZoom\([^;]*\); )?requestZoomEnd\(\); refreshMouse\(\)/.test(fnBody(GEST, "zoomAtPointer")), "wheel zoom about the pointer");
   assert.ok(/refreshMouse\(true\)/.test(fnBody(GEST, "autoPanTick")), "auto-pan ticks");
   assert.ok(/ev\.isTrusted\) \{ pointerOver = true; lastButtons = ev\.buttons; \}/.test(GEST), "the held buttons come from real pointer events only");
 });
@@ -145,7 +145,7 @@ test("9. Zoom In / Out at cursor anchors on the crosshair and centres with Cente
   assert.ok(/cursorPosition\(\)/.test(z) && /E\.wheel && E\.wheel\.centerOnZoom\) centerOnCursor\(at\)/.test(z));
   assert.ok(/store\.get\(\)\.viewport\.cursor/.test(fnBody(MENU, "cursorPosition")), "GetCursorPosition: the snapped / forced crosshair");
   const onWheel = fnBody(GEST, "onWheel");
-  assert.ok(/ev\.ctrlKey && !ctrlHeld\) \{ zoomBy\(Math\.pow\(1\.01, -dy\), ev\.clientX - r\.left, ev\.clientY - r\.top\)/.test(onWheel), "onMagnify: about the pointer");
+  assert.ok(/ev\.ctrlKey && !ctrlHeld\) \{ (const f = )?Math\.pow\(1\.01, -dy\);? ?zoomBy\(f, ev\.clientX - r\.left, ev\.clientY - r\.top\)|ev\.ctrlKey && !ctrlHeld\) \{ zoomBy\(Math\.pow\(1\.01, -dy\), ev\.clientX - r\.left, ev\.clientY - r\.top\)/.test(onWheel), "onMagnify: about the pointer");
 });
 
 // ---------------------------------------------------------------- 10. motion pan

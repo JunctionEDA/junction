@@ -44,8 +44,9 @@ let restTimer = 0;
 // answers at once); the level for the frames that follow is rendered on the next frame, so the picture never blurs.
 const SCALED_MIN_MS = 33;
 // A pass slower than this (render plus its raster, or the measured interval of consecutive full-pass frames) makes the
-// zoom frames come from zoom levels; a faster one is simply redone every frame.
-const SLOW_MS = 12;
+// zoom frames come from zoom levels; a faster one is simply redone every frame.  Half a frame of a 120 Hz display: a pass
+// that takes more leaves the frame no room for the overlays, the presence and the browser's own work, and the view lags.
+const SLOW_MS = 6;
 let wasScaling = false;
 // The full pass after a zoom drawn from levels waits this long after the zoom's last frame (itself 110 ms after the last
 // wheel notch, gestures.ts), so a notch that comes a little late in a burst goes on from the levels instead of waiting for
@@ -56,9 +57,10 @@ let restPending = false;
 export const stats: PaintStats = { full: 0, strips: 0, blits: 0, scaled: 0, lastFullMs: 0, down: 0, levels: 0, prefetch: 0, plates: 0, maxDownK: 0, last: "", view: null };
 /**
  * Paint tuning the perf probes flip: plate — zoom frames composited from a plate (false: copied into the target);
- * bitmap — complete levels kept as bitmap canvases (false: as the 2D canvases they were rendered in).
+ * bitmap — complete levels kept as bitmap canvases (false: as the 2D canvases they were rendered in); costFloor — the least
+ * a full pass is taken to cost, in ms (a slow machine's pass on a fast one).
  */
-export const paintConfig = { plate: true, bitmap: true };
+export const paintConfig = { plate: true, bitmap: true, costFloor: 0 };
 
 function ensureLayer(w: number, h: number): Layer | null {
   if (!layer) {
@@ -182,7 +184,21 @@ let flushCtx: CanvasRenderingContext2D | null = null;
 // runs elsewhere (a GPU) — the interval between consecutive zoom frames that were both full passes (frameMs, kept
 // until measured again).
 let jsMs = 0, frameMs = 0;
-const costOf = (): number => Math.max(jsMs, frameMs);
+// What a full pass really costs where the canvas rasters on a GPU: render's recording (jsMs) plus the raster it waits for,
+// measured at rest by reading back one pixel (rasterProbe).  A pass of 3 ms of script can take 15-20 ms on the GPU on a
+// 2× display with every layer showing; judged by its script alone, every pan and zoom frame redid it and the view lagged.
+let rasterMs = 0, rasterAt = 0;
+const costOf = (): number => Math.max(jsMs, frameMs, rasterMs, paintConfig.costFloor);
+let probeCtx: CanvasRenderingContext2D | null = null;
+/** Time the raster of the layer's last pass: one pixel of it read back waits for everything recorded before it. */
+function rasterProbe(l: Layer, recordMs: number): void {
+  if (!probeCtx) { const c = document.createElement("canvas"); c.width = 1; c.height = 1; probeCtx = c.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D | null; }
+  if (!probeCtx) return;
+  const t = performance.now();
+  try { probeCtx.drawImage(l.cv, 0, 0, 1, 1, 0, 0, 1, 1); probeCtx.getImageData(0, 0, 1, 1); } catch { return; }
+  const ms = recordMs + performance.now() - t;
+  rasterMs = rasterMs ? Math.max(ms, rasterMs * 0.5 + ms * 0.5) : ms; rasterAt = performance.now();
+}
 let lastPaint = 0, lastWasFull = false;
 
 function dropLevels(): void {
@@ -499,6 +515,7 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
       if (bg) { target.fillStyle = bg; target.fillRect(0, 0, W, H); } else target.clearRect(0, 0, W, H);
       target.imageSmoothingEnabled = true; target.drawImage(l.cv, ox, oy, W * k, H * k); target.restore();
       stats.scaled++; stats.last = "scaled"; wasScaling = true;
+      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, REST_DELAY_MS); }
       // the level for the frames that follow is made on the next frame; the full pass follows when the zoom ends
       return;
     }
@@ -508,8 +525,8 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
       blitLevel(target, L, view);
       if (zoom) prefetchAhead(L, view, zoom, W, H);
       wasScaling = true;   // a notch during the delay goes on from the levels, without a scaled frame
-      if (zoom) { if (restTimer) { clearTimeout(restTimer); restTimer = 0; } }
-      else if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, REST_DELAY_MS); }
+      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, REST_DELAY_MS); }
+      else if (zoom) { if (restTimer) { clearTimeout(restTimer); restTimer = 0; } }
       return;
     }
   }
@@ -519,9 +536,12 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
       // the first showing of a banded rest pass is that full pass's frame
       stats.blits++; stats.last = "blit";
     }
-    else if (l.ms > 6 && whole(dx) && whole(dy) && Math.abs(dx) < W * 0.75 && Math.abs(dy) < H * 0.75) {   // a cheap pass is simply redone
-      // shift what is already drawn and render only the strips that came into view
+    else if (costOf() > 6 && (Math.round(dx) !== 0 || Math.round(dy) !== 0) && Math.abs(dx) < W * 0.75 && Math.abs(dy) < H * 0.75) {   // a cheap pass is simply redone
+      // shift what is already drawn by whole device pixels and render only the strips that came into view; a fractional
+      // pan (a touchpad's) shifts by the nearest pixel, and the layer keeps the view it really shows (within half a device
+      // pixel of the frame's, so the error never adds up), until the full pass at rest
       const ix = Math.round(dx), iy = Math.round(dy), c = l.ctx;
+      if (!whole(dx) || !whole(dy)) view = Object.assign({}, view, { panX: lv.panX + ix / dpr, panY: lv.panY + iy / dpr });
       c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = "copy"; c.drawImage(l.cv, ix, iy); c.restore();
       const regions: number[][] = [];
       if (ix > 0) regions.push([0, 0, ix, H]); else if (ix < 0) regions.push([W + ix, 0, W, H]);
@@ -529,8 +549,8 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
       for (const region of regions) KiCadCanvas.render(doc, c, view, Object.assign({}, opts, { region }) as KRenderOpts);
       l.view = Object.assign({}, view);
       stats.strips++; stats.last = "strip"; stand = true;
-    } else { fullAndBlit(l, doc, view, opts, target, now); return finishFull(doc, view, opts, zoom, W, H); }
-  } else { fullAndBlit(l, doc, view, opts, target, now); return finishFull(doc, view, opts, zoom, W, H); }
+    } else { fullAndBlit(l, doc, view, opts, target, now, !!force); return finishFull(doc, view, opts, zoom, W, H); }
+  } else { fullAndBlit(l, doc, view, opts, target, now, !!force); return finishFull(doc, view, opts, zoom, W, H); }
   wasScaling = !!zoom;
   hidePlate(); target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "copy";
   target.drawImage(l.cv, 0, 0); target.restore();
@@ -540,13 +560,14 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
 function invalidateLayerOnly(): void { if (layer) layer.view = null; }
 
 /** A full pass into the layer and onto the target, timed with its raster (the blit reads the layer). */
-function fullAndBlit(l: Layer, doc: KDoc, view: KView, opts: Record<string, unknown>, target: CanvasRenderingContext2D, t0: number): void {
+function fullAndBlit(l: Layer, doc: KDoc, view: KView, opts: Record<string, unknown>, target: CanvasRenderingContext2D, t0: number, probe = false): void {
   full(l, doc, view, opts);
   hidePlate(); target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "copy";
   target.drawImage(l.cv, 0, 0); target.restore();
   l.ms = performance.now() - t0; stats.lastFullMs = l.ms; stats.last = "full";
   jsMs = Math.max(jsMs * 0.7, l.ms);
   lastWasFull = true;
+  if (probe && performance.now() - rasterAt > 1000) rasterProbe(l, l.ms);
 }
 function finishFull(doc: KDoc, view: KView, opts: Record<string, unknown>, zoom: ZoomHint | null, W: number, H: number): void {
   wasScaling = !!zoom;

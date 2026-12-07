@@ -24,7 +24,7 @@ import { breakFollow, sendPresence } from "./peers";
 import { HIT_PX, clearSelection, drawSelection, fieldDragMore, filterAllows, itemLocked, nearestFootprint, renderProps, schWinner, selFilter } from "./selection";
 import { E } from "./state";
 import { activeModule, moveOp as moveOpRaw, runModuleAction, setTool, toolCtx as toolCtxRaw, unlockedForEdit } from "./tools";
-import { applyView, canvas as canvasRaw, dragG as dragGRaw, isSch, pxPerMm, requestRender, requestRepaint, requestZoomEnd, stage as stageRaw, worldMm as worldMmRaw, zoomBy as zoomByRaw, zoomLimits } from "./view";
+import { applyView, canvas as canvasRaw, dragG as dragGRaw, isSch, noteWheelZoom, pxPerMm, requestRender, requestRepaint, requestZoomEnd, stage as stageRaw, worldMm as worldMmRaw, zoomBy as zoomByRaw, zoomLimits } from "./view";
 import { toast } from "./util";
 import { markerWinsAt } from "./contextmenu";
 import { DEFAULT_WHEEL, makeZoomController, wheelAction, type WheelSettings } from "./wheel-model";
@@ -668,7 +668,7 @@ function onWheel(ev: WheelEvent): void {
   const s: WheelSettings = Object.assign({}, DEFAULT_WHEEL, E.wheel || {});
   // a pinch arrives as ctrl+wheel with no Ctrl key held: a native zoom gesture (WX_VIEW_CONTROLS::onMagnify)
   // onMagnify zooms about the pointer and never centres, whatever "Center and warp cursor on zoom" says
-  if (ev.ctrlKey && !ctrlHeld) { zoomBy(Math.pow(1.01, -dy), ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
+  if (ev.ctrlKey && !ctrlHeld) { const f = Math.pow(1.01, -dy); zoomBy(f, ev.clientX - r.left, ev.clientY - r.top); noteWheelZoom(f, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
   // wx ControlDown() is Cmd on macOS (the physical Control key is RawControlDown, not a scroll modifier)
   const ctrl = IS_MAC ? ev.metaKey : ev.ctrlKey;
   // "Native gestures": two-finger movement on a touchpad pans (a pixel-precise delta on both axes, or a fraction)
@@ -707,11 +707,11 @@ function onWheel(ev: WheelEvent): void {
  * until the pointer moves.
  */
 function zoomAtPointer(factor: number, ev: { clientX: number; clientY: number }, r: DOMRect, s: WheelSettings): void {
-  if (!s.centerOnZoom) { zoomBy(factor, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
+  if (!s.centerOnZoom) { zoomBy(factor, ev.clientX - r.left, ev.clientY - r.top); noteWheelZoom(factor, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
   const cx = r.width / 2, cy = r.height / 2;
   const warped = E.wheelWarp && E.wheelWarp[0] === ev.clientX && E.wheelWarp[1] === ev.clientY;
   if (!warped) { E.viewTouched = true; E.panX += cx - (ev.clientX - r.left); E.panY += cy - (ev.clientY - r.top); breakFollow(); applyView(); }
-  zoomBy(factor, cx, cy); requestZoomEnd();
+  zoomBy(factor, cx, cy); noteWheelZoom(factor, cx, cy); requestZoomEnd();
   E.wheelWarp = [ev.clientX, ev.clientY];
   const at = worldMm({ clientX: r.left + cx, clientY: r.top + cy } as PointerEvent);
   E.lastCursorMm = at; const c = placeCrosshair(at); if (c) store.slice("viewport", { cursor: [c[0]!, c[1]!] });

@@ -64,6 +64,16 @@ export const canvas = $<HTMLCanvasElement>("#canvas"), cctx = canvas.getContext(
 export function requestRender() { E.renderFull = true; requestRepaint(); }
 /** The last frame of a wheel zoom: the view changed, nothing else did, so the zoom levels (paint.ts) are kept. */
 export function requestZoomEnd() { if (E.renderFull !== true && E.renderFull !== "rest") E.renderFull = "zoomEnd"; requestRepaint(); }
+/**
+ * A wheel or pinch zoom in progress, for the paint (paint.ts zoom levels): where the next notch is heading (one more
+ * notch the same way) and its anchor in stage px.  It lapses WHEEL_HINT_MS after the last notch.
+ */
+const WHEEL_HINT_MS = 200;
+export function noteWheelZoom(factor: number, cx: number, cy: number) { E.wheelZoomHint = { to: E.zoom * factor, cx, cy, t: performance.now() }; }
+function wheelZoomHint(): { to: number; cx: number; cy: number } | null {
+  const h = E.wheelZoomHint as { to: number; cx: number; cy: number; t: number } | null | undefined;
+  return h && performance.now() - h.t < WHEEL_HINT_MS ? { to: h.to, cx: h.cx, cy: h.cy } : null;
+}
 /** The full pass once the view rests after a zoom or pan stand-in (the zoom levels are kept). */
 function requestRestRender() { if (E.renderFull !== true) E.renderFull = "rest"; requestRepaint(); }
 E.paintStats = paintStats;   // frame counters (full passes, strip pans, blits, scaled zoom frames) for the perf tests
@@ -187,7 +197,7 @@ export function drawCanvas() {
   const highlight = E.highlightIds || (peers.highlight.size ? peers.highlight : null);
   const passOpts = Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: mv ? mv.rats.static : boardRatsnest(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts);
   const kd = variantView(E.kdoc) as KDoc;
-  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : wheelZoomHint(), requestRestRender);
   if (mv) {
     // the moving items (and the ratsnest lines that move with them) in their own colours and layers, over the pass
     try { KiCadCanvas.render(kd, cctx, view, Object.assign({}, passOpts, { ids: mv.ids, skip: undefined, grid: 0, gridY: 0, frame: false, background: false, overlay: true, markers: null, ratsnest: null, liveRatsnest: mv.rats.dynamic })); } catch (e) { console.warn(e); }
