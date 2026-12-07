@@ -87,7 +87,7 @@ import { clusterRoots, conductors, connectedCopperIds, trackNetChangePlan, local
 import { netChainOf, netNode, netOf, netStyle } from "./nets";
 import { TEXTBOX_MARGIN, arcNode, circleNode, curveNode, effectsNode, gfxWidth, imageNode, lineNode, polyFilledOn, polyNode, zoneDefaultSettings, rectNode, ruleAreaNode, segmentNode, tableGrid, tableNode, textBoxNode, textNode, viaNode, zoneNode, zonePriority, setZoneFillMode, setThieving, thievingOf, zoneFillMode, thievingZoneNode, thievingDefaults, thievingAllowed, THIEVING_FILE_VERSION, THIEVING_NEEDS_VERSION_MSG } from "./nodes";
 import { drawGroupFrames, enterGroup, enteredGroupIds, exitGroup, groupBox, selectedTopGroup, withinEnteredGroup } from "./group-edit";
-import { adjustColor, courtyardConflicts, clearanceOutlines, drawClearanceOutlines, drawOverlay, ratsnestPaint, drawSnapIndicator, dynamicRatsnest, gridOriginColor, snapTypeOf } from "./overlay";
+import { adjustColor, courtyardConflicts, clearanceOutlines, drawClearanceOutlines, drawOverlay, movingIds, ratsnestPaint, ratsnestPaintSplit, drawSnapIndicator, dynamicRatsnest, gridOriginColor, snapTypeOf } from "./overlay";
 import { genHiddenIds, selectedTuningPattern, editTuningPattern, tuningEditNode, tuningEditPoints, tuningOutline, genStartEdit, genUpdateEdit, genFinishEdit, genCancelEdit } from "./tuning-edit";
 import { addCornerChanges, arcEditGeometry, arcEditMode, canAddCorner, canRemoveCorner, chamferCornerChanges, editHandleAt, editPointNode, editPoints, findEditHandle, handleTol, movePointChanges, polyEdgeDrag, removeCornerChanges, segAngleDeg, setArcEditMode, snapCorner, stickyCornerSnap, groupEditNodes, groupShapeItems, groupShapesBox } from "./point-editor";
 import { cornerLeg, elemsPts, headElems, roundCorners } from "./posture";
@@ -608,6 +608,10 @@ export const pcb = {
   drawOverlay,
   /** RATSNEST_VIEW_ITEM: the live ratsnest the document pass draws in LAYER_RATSNEST's slot */
   ratsnestPaint(ctx: PcbCtx) { return ratsnestPaint(ctx); },
+  /** ratsnestPaint split into the lines that stay put and those of what is moving (a move drawn over the cached pass) */
+  ratsnestPaintSplit(ctx: PcbCtx) { return ratsnestPaintSplit(ctx); },
+  /** the items moving right now (a drag or a move: D, M, G), drawn over the cached document pass */
+  movingIds() { return movingIds(); },
   undoRedo(ctx: PcbCtx, which: string) { bind(ctx); return undoRedoInFlight(ctx, which); },
   // Called when a document loads and again after every applied change (our own commits included):
   // only a new document object resets the tool state; an update just prunes what vanished.

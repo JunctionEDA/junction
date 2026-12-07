@@ -332,7 +332,7 @@ export function drawDimPreview(c: CanvasRenderingContext2D, d: DrawState, px: nu
 }
 /** One colour's ratsnest lines, as the document pass strokes them (RenderOpts.liveRatsnest). */
 export interface RatsnestBatch { color: string; lines: { a: Pt; b: Pt }[] }
-export interface RatsnestPaint { batches: RatsnestBatch[]; curved: boolean; thickness: number }
+export interface RatsnestPaint { batches: RatsnestBatch[]; curved: boolean; thickness: number; /** ratsnestPaint(ctx, true): the batches before this index are the static lines */ staticCount?: number }
 let lastPaint: RatsnestPaint | null = null;
 const samePaint = (a: RatsnestPaint, b: RatsnestPaint): boolean => a.curved === b.curved && a.thickness === b.thickness && a.batches.length === b.batches.length
   && a.batches.every((x, i) => { const y = b.batches[i]; return x.color === y.color && x.lines.length === y.lines.length && x.lines.every((l, j) => l === y.lines[j]); });
@@ -341,7 +341,21 @@ const samePaint = (a: RatsnestPaint, b: RatsnestPaint): boolean => a.curved === 
  * the LAYER_RATSNEST slot (null when no edge shows).  The same object comes back while nothing changed, so the
  * painter's cached frame stays valid.
  */
-export function ratsnestPaint(ctx: PcbCtx): RatsnestPaint | null {
+let lastStatic: RatsnestPaint | null = null;
+/**
+ * ratsnestPaint split for a move drawn over the cached document pass: `static` the lines that stay put (the same object
+ * while they do), `dynamic` the lines of what is moving (new every frame), drawn with the moving items.
+ */
+export function ratsnestPaintSplit(ctx: PcbCtx): { static: RatsnestPaint | null; dynamic: RatsnestPaint | null } {
+  const all = ratsnestPaint(ctx, true);
+  if (!all) { lastStatic = null; return { static: null, dynamic: null }; }
+  const k = all.staticCount === undefined ? all.batches.length : all.staticCount;
+  const st: RatsnestPaint | null = k ? { batches: all.batches.slice(0, k), curved: all.curved, thickness: all.thickness } : null;
+  const dyn: RatsnestPaint | null = k < all.batches.length ? { batches: all.batches.slice(k), curved: all.curved, thickness: all.thickness } : null;
+  if (!st) lastStatic = null; else if (!lastStatic || !samePaint(lastStatic, st)) lastStatic = st;
+  return { static: st ? lastStatic : null, dynamic: dyn };
+}
+export function ratsnestPaint(ctx: PcbCtx, split = false): RatsnestPaint | null {
   bind(ctx); const doc = ctx.doc; if (!doc || !anyRatsnestShown()) { lastPaint = null; return null; }
   const lines = ratsnestLines(doc);
   // RATSNEST_VIEW_ITEM::ViewDraw: the line m_RatsnestThickness pixels wide (0.5 by default)
@@ -373,13 +387,14 @@ export function ratsnestPaint(ctx: PcbCtx): RatsnestPaint | null {
     if (hlNets.has(l.net)) col = adjustColor(col, 0.8, a + 0.4, lightBg);
     let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
   }
-  const batches: RatsnestBatch[] = [...byColor].map(([color, ls]) => ({ color, lines: ls }));
+  const batches: RatsnestBatch[] = [...byColor].map(([color, ls]) => ({ color, lines: ls })); const staticCount = batches.length;
   if (!moving.size) engineDragRatsnestEnd();
   if (moving.size) {
     const dyn = new Map<string, { a: Pt; b: Pt }[]>();
     for (const l of movingRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
     for (const [color, ls] of dyn) batches.push({ color, lines: ls });
   }
+  if (split) return batches.length ? { batches, curved, thickness, staticCount } : null;
   if (!batches.length) { lastPaint = null; return null; }
   const out: RatsnestPaint = { batches, curved, thickness };
   if (lastPaint && samePaint(lastPaint, out)) return lastPaint;

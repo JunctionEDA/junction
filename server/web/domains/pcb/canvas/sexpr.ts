@@ -60,6 +60,8 @@ let utf8: TextDecoder | null = null;
  * backslash).  The hex / octal escapes give bytes of the UTF-8 text, so a run of them is decoded as UTF-8.
  */
 export function readQuoted(text: string, start: number): { s: string; end: number } {
+  // fast path: no escape before the closing quote (nearly every string in a KiCad file) is one slice
+  for (let k = start, n = text.length; k < n; k++) { const c = text.charCodeAt(k); if (c === 34) return { s: text.slice(start, k), end: k + 1 }; if (c === 92) break; }
   let i = start, s = ""; const n = text.length; let bytes: number[] = [];
   const flush = (): void => {
     if (!bytes.length) return;
@@ -103,6 +105,8 @@ export function readQuoted(text: string, start: number): { s: string; end: numbe
   return { s, end: i };
 }
 
+/** /^[-+.\d]/ on a char code: the first character of a number-shaped token. */
+const numLead = (c: number): boolean => (c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46;
 export function parse(text: string): SNode | null {
   let i = 0; const n = text.length;
   const ws = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
@@ -121,7 +125,7 @@ export function parse(text: string): SNode | null {
       // where the format says token.  Record the quoted slots so serialize()
       // can reproduce them instead of guessing from the text.
       else if (c === '"') { const at = out.length; if (at < 30) q |= 1 << at; else (hi || (hi = new Set())).add(at); out.push(quoted()); }
-      else { const at = out.length; const a = atom(); if (typeof a === "string" && /^[-+.\d]/.test(a)) (bare || (bare = new Set())).add(at); out.push(a); }
+      else { const at = out.length; const a = atom(); if (typeof a === "string" && numLead(a.charCodeAt(0))) (bare || (bare = new Set())).add(at); out.push(a); }
     }
     if (q) QUOTED.set(out, q);
     if (hi) QUOTED_HI.set(out, hi);
@@ -135,8 +139,9 @@ export function parse(text: string): SNode | null {
     const a = text.slice(st, i);
     // A number only when the text is the number's own spelling: "0603", "1.0" or a tstamp "5E123456" stay text.
     // "-0" (older writers) is the number 0.
+    if (i === st || !numLead(text.charCodeAt(st))) return a;   // keywords and names: not number-shaped
     const v = Number(a);
-    return a !== "" && Number.isFinite(v) && /^[-+.\d]/.test(a) && (String(v) === a || a === "-0") ? (v === 0 ? 0 : v) : a;
+    return Number.isFinite(v) && (String(v) === a || a === "-0") ? (v === 0 ? 0 : v) : a;
   }
   for (;;) {
     while (i < n && ws(text.charCodeAt(i))) i++;

@@ -386,17 +386,42 @@ export function unflashedGeoms(doc: Doc): Set<Geom> | null {
   if (!any) return null;
   const hit = UNFLASHED.get(doc);
   if (hit && hit.key.length === key.length && hit.key.every((k, i) => k === key[i])) return hit.set;
-  type Cu = { it: Item; g: Geom; pad?: number; cond?: boolean };
-  const byLayer = new Map<string, Cu[]>();
-  const add = (layer: string, c: Cu) => { let a = byLayer.get(layer); if (!a) byLayer.set(layer, a = []); a.push(c); };
+  type Cu = { it: Item; g: Geom; pad?: number; cond?: boolean; b: Box | null; seen: number };
+  // candidates by layer and net in a coarse grid, so each unused-layer shape only looks at copper near it (the
+  // touch tests below can only pass where the boxes overlap; boards with tens of thousands of pads and vias were
+  // quadratic here)
+  const CELL = 2.5, grids = new Map<string, Map<number, Cu[]>>();
+  const cellKey = (cx: number, cy: number) => cx * 1048576 + cy;
+  const netOf = (g: Geom) => g.net === undefined ? 0 : g.net;
+  const add = (layer: string, c: Cu) => {
+    const gk = layer + "\u0000" + netOf(c.g); let grid = grids.get(gk); if (!grid) grids.set(gk, grid = new Map());
+    const b = c.b; if (!b) { let a = grid.get(NaN); if (!a) grid.set(NaN, a = []); a.push(c); return; }
+    const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) { let a = grid.get(NaN); if (!a) grid.set(NaN, a = []); a.push(c); return; }
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const k = cellKey(cx, cy); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(c); }
+  };
+  const cu = (it: Item, g: Geom, pad?: number, cond?: boolean): Cu => ({ it, g, pad, cond, b: geomBox(g), seen: -1 });
   for (const it of doc.items.values()) {
-    if (it.kind === "segment" || it.kind === "arc") { for (const g of it.geom) if (g.track) add(g.layer, { it, g }); }
-    else if (it.kind === "via") { for (const g of it.geom) if (g.via && !g.hole && !g.viaMask && !g.indicator && /\.Cu$/.test(g.layer)) add(g.layer, { it, g }); }
+    if (it.kind === "segment" || it.kind === "arc") { for (const g of it.geom) if (g.track) add(g.layer, cu(it, g)); }
+    else if (it.kind === "via") { for (const g of it.geom) if (g.via && !g.hole && !g.viaMask && !g.indicator && /\.Cu$/.test(g.layer)) add(g.layer, cu(it, g)); }
     else if (it.kind === "footprint") {
       const cond = new Set<number>(); for (const g of it.geom) if (g.pad && g.unusedLayer && g.padIndex !== undefined) cond.add(g.padIndex);
-      for (const g of it.geom) if (g.pad && !g.hole && !g.indicator && g.t !== "text" && /\.Cu$/.test(g.layer)) add(g.layer, { it, g, pad: g.padIndex, cond: g.padIndex !== undefined && cond.has(g.padIndex) });
+      for (const g of it.geom) if (g.pad && !g.hole && !g.indicator && g.t !== "text" && /\.Cu$/.test(g.layer)) add(g.layer, cu(it, g, g.padIndex, g.padIndex !== undefined && cond.has(g.padIndex)));
     }
   }
+  let stamp = 0;
+  /** The candidates on `layer` of `net` whose boxes reach box b (each once), plus any without a box. */
+  const near = (layer: string, net: number, b: Box | null): Cu[] => {
+    const grid = grids.get(layer + "\u0000" + net); if (!grid) return [];
+    const out: Cu[] = [], s = ++stamp, E = 1e-3;
+    const push = (a: Cu[] | undefined) => { if (a) for (const c of a) if (c.seen !== s) { c.seen = s; if (!b || !c.b || (c.b[0] <= b[2] + E && c.b[2] >= b[0] - E && c.b[1] <= b[3] + E && c.b[3] >= b[1] - E)) out.push(c); } };
+    push(grid.get(NaN));
+    if (!b) { for (const [k, a] of grid) if (k === k) push(a); return out; }
+    const x0 = Math.floor((b[0] - E) / CELL), x1 = Math.floor((b[2] + E) / CELL), y0 = Math.floor((b[1] - E) / CELL), y1 = Math.floor((b[3] + E) / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) { for (const [k, a] of grid) if (k === k) push(a); return out; }
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) push(grid.get(cellKey(cx, cy)));
+    return out;
+  };
   const ends = (g: Geom): number[][] => g.t === "line" ? [[g.x1, g.y1], [g.x2, g.y2]] : g.t === "arc" ? [[g.x + g.r * Math.cos(g.a0), g.y + g.r * Math.sin(g.a0)], [g.x + g.r * Math.cos(g.a1), g.y + g.r * Math.sin(g.a1)]] : [];
   const inShape = (g: Geom, p: number[]) => geomHit(g.fill || g.t === "pad" ? g : Object.assign({}, g, { fill: g.color || "#000" }) as Geom, p[0], p[1], 1e-6);
   const set = new Set<Geom>();
@@ -405,16 +430,17 @@ export function unflashedGeoms(doc: Doc): Set<Geom> | null {
     const isPad = it.kind === "footprint";
     for (const g of it.geom) {
       if (!g.unusedLayer || g.indicator || g.t === "text") continue;
-      const list = byLayer.get(g.layer) || [];
-      const net = g.net === undefined ? 0 : g.net;
+      const net = netOf(g);
       // the pad's own shapes on this layer (a custom pad has several), or the via's ring
       const own = isPad ? it.geom.filter((q) => q.pad && q.padIndex === g.padIndex && q.layer === g.layer && !q.hole && !q.indicator && q.t !== "text") : [g];
       if (own.length && own[0] !== g) continue;   // the pad's first shape on the layer decides for all of them
       const centre: number[] = g.t === "circle" || g.t === "pad" ? [g.x, g.y] : shapeSamples(g)[0] || [0, 0];
+      let ob: Box | null = [centre[0], centre[1], centre[0], centre[1]];
+      for (const q of own) { const qb = geomBox(q); if (!qb) { ob = null; break; } ob = [Math.min(ob[0], qb[0]), Math.min(ob[1], qb[1]), Math.max(ob[2], qb[2]), Math.max(ob[3], qb[3])]; }
       const mine = (p: number[]) => own.some((q) => inShape(q, p));
       let connected = false;
-      for (const c of list) {
-        if (c.it === it || (c.g.net === undefined ? 0 : c.g.net) !== net) continue;
+      for (const c of near(g.layer, net, ob)) {
+        if (c.it === it) continue;
         if (c.g.track) {
           if (ends(c.g).some(mine) || geomHit(c.g, centre[0], centre[1], 0)) { connected = true; break; }
           continue;

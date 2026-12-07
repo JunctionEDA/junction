@@ -132,10 +132,14 @@ export function nearestFootprint(x: number, y: number, radiusMm: number): ItemSu
   return best;
 }
 
-export function drawSelection() {
+/**
+ * `full`: the selection may have changed, so the document pass is redone.  A view change (pan, zoom) only repaints: the
+ * cached pass is reused, shifted or scaled, while the selection it was drawn with is the same (paint.ts checks).
+ */
+export function drawSelection(full = true) {
   selG.replaceChildren();
   if (!E.selected) return;
-  if (E.kdoc) { requestRender(); return; }   // the renderer draws KiCad's selection halo around the item itself
+  if (E.kdoc) { if (full) requestRender(); else requestRepaint(); return; }   // the renderer draws KiCad's selection halo around the item itself
   const s = pxPerMm(), x = E.selected.x / E.IU, y = E.selected.y / E.IU;
   const ring = document.createElementNS(NS, "circle");
   ring.setAttribute("cx", x); ring.setAttribute("cy", y); ring.setAttribute("r", 10 / s);

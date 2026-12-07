@@ -788,8 +788,19 @@ function buildDimensionShapes(item: Item, n: SNode): void {
   if (gt) pcbTextGeom(item, gt, tx, ty, text, tr, layer);
 }
 
+/**
+ * The footprint-level keyword children a pad falls back to (solder_mask_margin, solder_paste_margin, …), indexed once
+ * per footprint build instead of scanning the footprint's children for every pad (quadratic on a large BGA).  Only
+ * used while buildFootprintGeom is building that footprint (FP_SCOPE), so an edited node is always re-read.
+ */
+let FP_SCOPE: SNode | null = null, FP_SCOPE_KIDS: Map<string, SNode> | null = null, FP_KIDS_OF: SNode | null = null, FP_GEN = 0, FP_KIDS_GEN = -1;
+function fpScopedKid(fp: SNode, key: string): SNode | null {
+  if (fp !== FP_SCOPE) return kid(fp, key);
+  if (!FP_SCOPE_KIDS || FP_KIDS_OF !== fp || FP_KIDS_GEN !== FP_GEN) { FP_SCOPE_KIDS = new Map(); FP_KIDS_OF = fp; FP_KIDS_GEN = FP_GEN; for (let j = 1; j < fp.length; j++) { const c = fp[j]; if (isList(c) && typeof c[0] === "string" && !FP_SCOPE_KIDS.has(c[0])) FP_SCOPE_KIDS.set(c[0], c); } }
+  return FP_SCOPE_KIDS.get(key) || null;
+}
 export function buildFootprintGeom(doc: Doc, item: Item): void {
-  const n = item.node;
+  const n = item.node; FP_GEN++;
   const [fx, fy, frot] = atOf(n); const side = layerOf(n, "F.Cu"); const R = rotator(frot);
   const trN = kid(n, "transform"); const scN = trN && kid(trN, "scale"); const sx = scN ? num(scN[1], 1) || 1 : 1, sy = scN ? num(scN[2], 1) || 1 : 1;
   const tf = (lx: number, ly: number): Pt => { const [x, y] = R(lx * sx, ly * sy); return [fx + x, fy + y]; };   // TRANSFORM_TRS: scale, rotate, translate
@@ -838,7 +849,8 @@ export function buildFootprintGeom(doc: Doc, item: Item): void {
       const bl = layerOf(g, "F.SilkS");
       buildTextBoxGeom(item, g, tf, bl, frot, doc && !doc.fpEditor ? (t: string) => pcbTextShown(doc, t, bl, n) : null);
     } else if (gk === "pad") {
-      buildPadGeom(item, g, tf, side, doc, padIndex++);
+      FP_SCOPE = n;
+      try { buildPadGeom(item, g, tf, side, doc, padIndex++); } finally { FP_SCOPE = null; }
     } else if (gk === "dimension") {
       buildDimensionGeom(item, g);   // a footprint's dimension is stored in board coordinates, like its zones
     } else if (gk === "zone") {
@@ -955,13 +967,13 @@ export function buildPadGeom(item: Item, pad: SNode, tf: Tf, side: string, doc: 
   const sideTag = { padFront: layers.some((l) => /^F\./.test(l)) || undefined, padBack: layers.some((l) => /^B\./.test(l)) || undefined };
   // a footprint's private layers are not drawn on the board (PCB_PAINTER::Draw)
   const fpNode = item.kind === "footprint" ? item.node : doc && doc.fpEditor && doc.fpState ? doc.fpState.fp : null;
-  const privN = fpNode && !(doc && doc.fpEditor) ? kid(fpNode, "private_layers") : null; const priv = privN ? new Set(privN.slice(1).map(str)) : null;
+  const privN = fpNode && !(doc && doc.fpEditor) ? fpScopedKid(fpNode, "private_layers") : null; const priv = privN ? new Set(privN.slice(1).map(str)) : null;
   // PAD::GetSolderMaskExpansion / GetSolderPasteMargin: the pad's value, else its footprint's, else the board's (none for a
   // pad without copper); a negative mask margin keeps half the copper size, a paste margin half the pad size
   const hasCu = layers.some((l) => /\.Cu$/.test(l));
   const bs = boardMaskSetup(doc);
-  const own = (k: string): number | undefined => { const c = kid(pad, k) || (fpNode ? kid(fpNode, k) : null); return c ? num(c[1]) : undefined; };
-  const ratioOf = (n: SNode | null) => n ? (kid(n, "solder_paste_margin_ratio") || kid(n, "solder_paste_ratio")) : null;
+  const own = (k: string): number | undefined => { const c = kid(pad, k) || (fpNode ? fpScopedKid(fpNode, k) : null); return c ? num(c[1]) : undefined; };
+  const ratioOf = (n: SNode | null) => n ? (n === fpNode ? (fpScopedKid(n, "solder_paste_margin_ratio") || fpScopedKid(n, "solder_paste_ratio")) : (kid(n, "solder_paste_margin_ratio") || kid(n, "solder_paste_ratio"))) : null;
   let maskM = hasCu ? (own("solder_mask_margin") ?? bs.maskExp) : 0;
   if (maskM < 0) maskM = Math.max(maskM, -Math.min(w, h) / 2);
   const pm = hasCu ? (own("solder_paste_margin") ?? bs.pasteMargin) : 0;

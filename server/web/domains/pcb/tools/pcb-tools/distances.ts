@@ -267,3 +267,102 @@ export function boxGrid<T>(items: T[], boxOf: (t: T) => Box, cell = 2): { query(
     },
   };
 }
+
+// ---------------------------------------------------------------- touch tests against big polygons (connectivity)
+// clusterRoots asks of every pair of copper whose boxes meet whether they touch (shapeGap ≤ slop).  Against a zone
+// fill — thousands of corners, its box over most of the board — the exact distances walk every edge for every pad and
+// track under it.  shapesTouch answers the same question with the polygon's edges in a grid: only the edges near the
+// other shape are measured, and point-in-polygon looks only at the edges of the point's row.  The answer is the
+// same: an edge whose box is farther than the slop from the other shape can be neither crossed nor near enough.
+
+interface PolyIndex { pts: Pt[]; x0: number; y0: number; cw: number; ch: number; nx: number; ny: number; cells: (number[] | undefined)[]; rows: number[][]; rh: number; stamp: Int32Array; tick: number }
+const POLY_INDEX = new WeakMap<Pt[], PolyIndex>();
+const INDEX_MIN = 48;   // smaller polygons are measured whole
+function polyIndex(P: Pt[]): PolyIndex {
+  let ix = POLY_INDEX.get(P); if (ix) return ix;
+  const n = P.length; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of P) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  const side = Math.max(1, Math.ceil(Math.sqrt(n / 2)));
+  const nx = side, ny = side, cw = Math.max((x1 - x0) / nx, 1e-9), ch = Math.max((y1 - y0) / ny, 1e-9);
+  const cells: (number[] | undefined)[] = new Array(nx * ny);
+  const NR = Math.max(1, Math.min(4096, n)), rh = Math.max((y1 - y0) / NR, 1e-9), rows: number[][] = []; for (let r = 0; r < NR; r++) rows.push([]);
+  const cx = (x: number) => Math.min(nx - 1, Math.max(0, Math.floor((x - x0) / cw))), cy = (y: number) => Math.min(ny - 1, Math.max(0, Math.floor((y - y0) / ch)));
+  const ry = (y: number) => Math.min(NR - 1, Math.max(0, Math.floor((y - y0) / rh)));
+  for (let i = 0; i < n; i++) {
+    const a = P[i], b = P[(i + 1) % n];
+    const ax = cx(Math.min(a[0], b[0])), bx = cx(Math.max(a[0], b[0])), ay = cy(Math.min(a[1], b[1])), by = cy(Math.max(a[1], b[1]));
+    for (let gx = ax; gx <= bx; gx++) for (let gy = ay; gy <= by; gy++) { const k = gy * nx + gx; (cells[k] || (cells[k] = [])).push(i); }
+    // rows: the edge (P[j], P[i]) of pointInPoly's walk with j = i - 1 is edge i - 1 here; any edge spanning a row is in it
+    const r0 = ry(Math.min(a[1], b[1])), r1 = ry(Math.max(a[1], b[1])); for (let r = r0; r <= r1; r++) rows[r].push(i);
+  }
+  ix = { pts: P, x0, y0, cw, ch, nx, ny, cells, rows, rh, stamp: new Int32Array(n), tick: 0 };
+  POLY_INDEX.set(P, ix); return ix;
+}
+/** pointInPoly over the edges of the point's row only (the crossings it counts are edges that span y). */
+function pipIndexed(ix: PolyIndex, x: number, y: number): boolean {
+  const P = ix.pts, n = P.length; if (y < ix.y0 || y > ix.y0 + ix.rh * ix.rows.length) return false;
+  const row = ix.rows[Math.min(ix.rows.length - 1, Math.max(0, Math.floor((y - ix.y0) / ix.rh)))];
+  let inside = false;
+  for (const e of row) { const a = P[(e + 1) % n], b = P[e]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside; }
+  return inside;
+}
+/** The edges (index i: P[i]..P[i+1]) whose cells meet the box, each once. */
+function edgesNear(ix: PolyIndex, bx0: number, by0: number, bx1: number, by1: number, out: number[]): number[] {
+  out.length = 0;
+  if (bx1 < ix.x0 - ix.cw || by1 < ix.y0 - ix.ch || bx0 > ix.x0 + ix.cw * (ix.nx + 1) || by0 > ix.y0 + ix.ch * (ix.ny + 1)) return out;
+  const gx0 = Math.max(0, Math.floor((bx0 - ix.x0) / ix.cw)), gx1 = Math.min(ix.nx - 1, Math.floor((bx1 - ix.x0) / ix.cw));
+  const gy0 = Math.max(0, Math.floor((by0 - ix.y0) / ix.ch)), gy1 = Math.min(ix.ny - 1, Math.floor((by1 - ix.y0) / ix.ch));
+  const t = ++ix.tick; if (t > 2e9) { ix.stamp.fill(0); ix.tick = 1; }
+  for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) { const c = ix.cells[gy * ix.nx + gx]; if (c) for (const e of c) if (ix.stamp[e] !== ix.tick) { ix.stamp[e] = ix.tick; out.push(e); } }
+  return out;
+}
+const NEAR: number[] = [];
+/** polyPointDist(P, p) where it is ≤ reach (the same value), else some value > reach. */
+function polyPointDistNear(P: Pt[], p: Pt, reach: number): number {
+  if (P.length < INDEX_MIN) return polyPointDist(P, p);
+  const ix = polyIndex(P); if (pipIndexed(ix, p[0], p[1])) return 0;
+  let d = Infinity; const n = P.length;
+  for (const e of edgesNear(ix, p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, NEAR)) d = Math.min(d, dPS(p, P[e], P[(e + 1) % n]));
+  return d;
+}
+/** polySegDist(P, a, b) where it is ≤ reach (the same value), else some value > reach. */
+function polySegDistNear(P: Pt[], a: Pt, b: Pt, reach: number): number {
+  if (P.length < INDEX_MIN) return polySegDist(P, a, b);
+  const ix = polyIndex(P); if (pipIndexed(ix, a[0], a[1]) || pipIndexed(ix, b[0], b[1])) return 0;
+  let d = Infinity; const n = P.length;
+  for (const e of edgesNear(ix, Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach, NEAR)) {
+    const c = P[e], f = P[(e + 1) % n]; if (segsIntersect(a, b, c, f)) return 0; d = Math.min(d, dPS(a, c, f), dPS(b, c, f), dPS(c, a, b), dPS(f, a, b));
+  }
+  return d;
+}
+/** polyPolyDist(S, P) for a small S against a big P where it is ≤ reach (the same value), else some value > reach. */
+function polyPolyDistNear(S: Pt[], P: Pt[], reach: number): number {
+  if (P.length < S.length) { const t = S; S = P; P = t; }
+  if (P.length < INDEX_MIN) return polyPolyDist(S, P);
+  const ix = polyIndex(P); const n = P.length;
+  if (S.some(([x, y]) => pipIndexed(ix, x, y))) return 0;
+  let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity; for (const p of S) { if (p[0] < sx0) sx0 = p[0]; if (p[0] > sx1) sx1 = p[0]; if (p[1] < sy0) sy0 = p[1]; if (p[1] > sy1) sy1 = p[1]; }
+  const near = edgesNear(ix, sx0 - reach, sy0 - reach, sx1 + reach, sy1 + reach, NEAR).slice();
+  // a corner of P inside S lies inside S's box, so it starts one of the edges near it
+  for (const e of near) { const q = P[e]; if (q[0] >= sx0 && q[0] <= sx1 && q[1] >= sy0 && q[1] <= sy1 && pointInPoly(S, q[0], q[1])) return 0; }
+  let d = Infinity;
+  for (let i = 0; i < S.length; i++) { const a = S[i], b = S[(i + 1) % S.length]; for (const e of near) { const c = P[e], f = P[(e + 1) % n]; if (segsIntersect(a, b, c, f)) return 0; d = Math.min(d, dPS(a, c, f), dPS(c, a, b)); } }
+  return d;
+}
+/**
+ * shapeGap(s1, s2) ≤ slop, with a polygon of many corners measured only near the other shape.  The same answer as
+ * the exact gap: where that is within reach the nearby edges give it exactly; where it is not, they give more.
+ */
+export function shapesTouch(s1: CopperShape, s2: CopperShape, slop: number): boolean {
+  if (s1.t !== "poly" && s2.t !== "poly") return shapeGap(s1, s2) <= slop;
+  const o1 = shapeOffset(s1), o2 = shapeOffset(s2), reach = slop + o1 + o2 + 1e-6;
+  const rank: Record<string, number> = { circle: 0, seg: 1, path: 1, rect: 2, poly: 3 };
+  const [a, b] = rank[s1.t] > rank[s2.t] ? [s2, s1] : [s1, s2];
+  let d: number;
+  if (a.t === "circle") d = polyPointDistNear((b as PolyShape).pts, [a.x, a.y], reach);
+  else if (a.t === "seg" || a.t === "path") { d = Infinity; for (const [p, q] of shapeSegs(a)) { d = Math.min(d, polySegDistNear((b as PolyShape).pts, p, q, reach)); if (d === 0) break; } }
+  else if (a.t === "rect") d = polyPolyDistNear(rectCore(a), (b as PolyShape).pts, reach);
+  else if ((a as PolyShape).solid || (b as PolyShape).solid) d = polyPolyDistNear((a as PolyShape).pts, (b as PolyShape).pts, reach);
+  else d = Infinity;
+  return Math.max(0, d - o1 - o2) <= slop;
+}

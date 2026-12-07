@@ -146,6 +146,17 @@ function boardEnteredGroup(): Set<string> | null {
   if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb;
   try { return pcb && pcb.enteredGroupIds ? pcb.enteredGroupIds(E.kdoc) || null : null; } catch (e) { return null; }
 }
+type RatsPaint = { batches: unknown[] } | null;
+/** The board items moving under this person's hand, with the ratsnest split into static lines and the moving ones; null when nothing moves. */
+function movingNow(): { ids: Set<string>; rats: { static: RatsPaint; dynamic: RatsPaint } } | null {
+  if (isSch() || !E.kdoc || E.DOC_TYPE === "footprint") return null;
+  const pcb = CollabTools.pcb as (ToolModule & { movingIds?(): Set<string>; ratsnestPaintSplit?(ctx: ToolCtx): { static: RatsPaint; dynamic: RatsPaint } }) | undefined;
+  if (!pcb || !pcb.movingIds || !pcb.ratsnestPaintSplit) return null;
+  try {
+    const ids = pcb.movingIds(); if (!ids || !ids.size) return null;
+    return { ids, rats: pcb.ratsnestPaintSplit(toolCtx()) };
+  } catch (e) { console.warn(e); return null; }
+}
 /** The board's live ratsnest for the document pass (LAYER_RATSNEST's slot): the board module's RATSNEST_VIEW_ITEM lines. */
 function boardRatsnest(): unknown {
   if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb as (ToolModule & { ratsnestPaint?(ctx: ToolCtx): unknown }) | undefined;
@@ -161,7 +172,10 @@ export function drawCanvas() {
   // a dialog's pending edit on the canvas (DIALOG_FP_EDIT_PAD_TABLE: pads added to and removed from the view)
   const dlgE = E as { dialogGhosts?: { ids: Set<string>; dx: number; dy: number; bright?: boolean | Set<string>; doc?: KDoc }[] | null; dialogHidden?: Set<string> | null };
   const dlgGhosts = !isSch() && dlgE.dialogGhosts ? dlgE.dialogGhosts : [], dlgHidden = !isSch() && dlgE.dialogHidden ? dlgE.dialogHidden : null;
-  const skip = ghosts.length || own || dlgHidden ? new Set([...ghosts.flatMap((g) => [...g.ids]), ...(own || []), ...(dlgHidden || [])]) : null;
+  // what is moving under this person's hand (a drag, M / G / D): left out of the document pass and drawn over it each frame,
+  // as GAL draws a move's items in its overlay (the cached pass of everything else is then reused while they move)
+  const mv = movingNow();
+  const skip = ghosts.length || own || dlgHidden || mv ? new Set([...ghosts.flatMap((g) => [...g.ids]), ...(own || []), ...(dlgHidden || []), ...(mv ? mv.ids : [])]) : null;
   const force: boolean | "rest" | "zoomEnd" = E.renderFull === "rest" || E.renderFull === "zoomEnd" ? E.renderFull : E.renderFull !== false; E.renderFull = false;
   // pinned comment threads sit on their part or net: a full render means items may have moved (a local move
   // updates the item's box only when it lands, after the document version was bumped)
@@ -171,7 +185,13 @@ export function drawCanvas() {
   const peers = peerPaintIds(E.kdoc);
   const selected = peers.selected.size ? new Set([...(localSelection || []), ...peers.selected]) : localSelection;
   const highlight = E.highlightIds || (peers.highlight.size ? peers.highlight : null);
-  paintDocument(variantView(E.kdoc) as KDoc, cctx, view, Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: boardRatsnest(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts), force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  const passOpts = Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: mv ? mv.rats.static : boardRatsnest(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts);
+  const kd = variantView(E.kdoc) as KDoc;
+  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  if (mv) {
+    // the moving items (and the ratsnest lines that move with them) in their own colours and layers, over the pass
+    try { KiCadCanvas.render(kd, cctx, view, Object.assign({}, passOpts, { ids: mv.ids, skip: undefined, grid: 0, gridY: 0, frame: false, background: false, overlay: true, markers: null, ratsnest: null, liveRatsnest: mv.rats.dynamic })); } catch (e) { console.warn(e); }
+  }
   // A peer's items mid-drag: drawn where the peer has them (presence `at`), translucent, over everything else.
   if (ghosts.length) {
     const off: HTMLCanvasElement = E.ghostCanvas || (E.ghostCanvas = document.createElement("canvas"));
@@ -230,7 +250,7 @@ export function applyView() {
   // Everything on the overlay is sized in screen pixels, so a zoom or fit
   // must redraw peers too (they otherwise keep the previous scale until the
   // next presence message).
-  drawComments(); drawSelection(); drawPeers(E.peerState); refreshCrosshair(); refreshPreview(); updateScrollbars();
+  drawComments(); drawSelection(false); drawPeers(E.peerState); refreshCrosshair(); refreshPreview(); updateScrollbars();
   requestRepaint();
   if (E.presenting) sendPresence(null);
 }

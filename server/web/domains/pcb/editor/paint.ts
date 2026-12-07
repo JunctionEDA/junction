@@ -104,15 +104,21 @@ function snapshot(o: Record<string, unknown>): Record<string, unknown> {
   }
   return out;
 }
-function geomsOf(doc: KDoc, into: unknown[]): unknown[] {
+// the items the pass leaves out (opts.skip: what is moving, a peer's drag) are not in it, so their geometry does not count
+const skipOf = (opts: Record<string, unknown>): Set<string> | null => { const s = opts.skip as Set<string> | undefined; return s && s.size ? s : null; };
+function geomsOf(doc: KDoc, into: unknown[], skip: Set<string> | null): unknown[] {
   into.length = 0;
-  for (const it of doc.items.values()) { const x = it as unknown as { geom: unknown; hiddenGeom?: unknown }; into.push(x.geom, x.hiddenGeom); }
+  for (const it of doc.items.values()) { const x = it as unknown as { id: string; geom: unknown; hiddenGeom?: unknown }; if (skip && skip.has(x.id)) into.push(null, null); else into.push(x.geom, x.hiddenGeom); }
   return into;
 }
-function sameGeoms(doc: KDoc, prev: unknown[]): boolean {
+function sameGeoms(doc: KDoc, prev: unknown[], skip: Set<string> | null): boolean {
   if (prev.length !== doc.items.size * 2) return false;
   let i = 0;
-  for (const it of doc.items.values()) { const x = it as unknown as { geom: unknown; hiddenGeom?: unknown }; if (prev[i++] !== x.geom || prev[i++] !== x.hiddenGeom) return false; }
+  for (const it of doc.items.values()) {
+    const x = it as unknown as { id: string; geom: unknown; hiddenGeom?: unknown };
+    if (skip && skip.has(x.id)) { if (prev[i++] !== null || prev[i++] !== null) return false; continue; }
+    if (prev[i++] !== x.geom || prev[i++] !== x.hiddenGeom) return false;
+  }
   return true;
 }
 const sameScale = (a: KView, b: KView): boolean => a.ppm === b.ppm && a.zoom === b.zoom && a.x0 === b.x0 && a.y0 === b.y0 && (a.dpr || 1) === (b.dpr || 1);
@@ -130,7 +136,7 @@ function backgroundOf(doc: KDoc, opts: Record<string, unknown>): string | false 
 
 function full(l: Layer, doc: KDoc, view: KView, opts: Record<string, unknown>): void {
   KiCadCanvas.render(doc, l.ctx, view, opts as KRenderOpts);
-  l.view = Object.assign({}, view); l.opts = snapshot(opts); l.doc = doc; geomsOf(doc, l.geoms);
+  l.view = Object.assign({}, view); l.opts = snapshot(opts); l.doc = doc; geomsOf(doc, l.geoms, skipOf(opts));
   stats.full++;
 }
 
@@ -190,11 +196,11 @@ export function releaseLayers(): void {
   if (layer) { layer.cv.width = 0; layer.cv.height = 0; layer = null; }
 }
 function levelsValid(doc: KDoc, opts: Record<string, unknown>): boolean {
-  return !!levelKey && levelKey.doc === doc && sameOpts(opts, levelKey.opts) && sameGeoms(doc, levelKey.geoms);
+  return !!levelKey && levelKey.doc === doc && sameOpts(opts, levelKey.opts) && sameGeoms(doc, levelKey.geoms, skipOf(opts));
 }
 function keyLevels(doc: KDoc, opts: Record<string, unknown>): void {
   if (levelKey) return;
-  levelKey = { doc, opts: snapshot(opts), geoms: geomsOf(doc, []) };
+  levelKey = { doc, opts: snapshot(opts), geoms: geomsOf(doc, [], skipOf(opts)) };
 }
 
 /** Where level L lands on a frame of `view`: the scale factor and the offset of its pixel 0, 0. */
@@ -477,7 +483,7 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
   if (zoom || force) restPending = false;
   const lv = l.view;
   // (walks every item: asked only where it matters)
-  const isReusable = (): boolean => !force && !!lv && l.doc === doc && !!l.opts && sameOpts(opts, l.opts) && sameGeoms(doc, l.geoms);
+  const isReusable = (): boolean => !force && !!lv && l.doc === doc && !!l.opts && sameOpts(opts, l.opts) && sameGeoms(doc, l.geoms, skipOf(opts));
   let stand = false;
   if ((zoom || zoomEnd || restPending) && !force && costMs > SLOW_MS && (!lv || !sameScale(view, lv))) {
     // a zoom frame on a slow document: drawn from a zoom level

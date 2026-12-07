@@ -1264,6 +1264,11 @@
   var isOct = (c) => !!c && c >= "0" && c <= "7";
   var utf8 = null;
   function readQuoted(text5, start) {
+    for (let k = start, n3 = text5.length; k < n3; k++) {
+      const c = text5.charCodeAt(k);
+      if (c === 34) return { s: text5.slice(start, k), end: k + 1 };
+      if (c === 92) break;
+    }
     let i = start, s = "";
     const n2 = text5.length;
     let bytes = [];
@@ -1352,6 +1357,7 @@
     flush();
     return { s, end: i };
   }
+  var numLead = (c) => c >= 48 && c <= 57 || c === 45 || c === 43 || c === 46;
   function parse(text5) {
     let i = 0;
     const n2 = text5.length;
@@ -1386,7 +1392,7 @@
         } else {
           const at3 = out.length;
           const a = atom();
-          if (typeof a === "string" && /^[-+.\d]/.test(a)) (bare2 || (bare2 = /* @__PURE__ */ new Set())).add(at3);
+          if (typeof a === "string" && numLead(a.charCodeAt(0))) (bare2 || (bare2 = /* @__PURE__ */ new Set())).add(at3);
           out.push(a);
         }
       }
@@ -1408,8 +1414,9 @@
         i++;
       }
       const a = text5.slice(st2, i);
+      if (i === st2 || !numLead(text5.charCodeAt(st2))) return a;
       const v = Number(a);
-      return a !== "" && Number.isFinite(v) && /^[-+.\d]/.test(a) && (String(v) === a || a === "-0") ? v === 0 ? 0 : v : a;
+      return Number.isFinite(v) && (String(v) === a || a === "-0") ? v === 0 ? 0 : v : a;
     }
     for (; ; ) {
       while (i < n2 && ws(text5.charCodeAt(i))) i++;
@@ -21017,6 +21024,146 @@
       }
     };
   }
+  var POLY_INDEX = /* @__PURE__ */ new WeakMap();
+  var INDEX_MIN = 48;
+  function polyIndex(P7) {
+    let ix = POLY_INDEX.get(P7);
+    if (ix) return ix;
+    const n2 = P7.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of P7) {
+      if (p[0] < x0) x0 = p[0];
+      if (p[0] > x1) x1 = p[0];
+      if (p[1] < y0) y0 = p[1];
+      if (p[1] > y1) y1 = p[1];
+    }
+    const side = Math.max(1, Math.ceil(Math.sqrt(n2 / 2)));
+    const nx = side, ny = side, cw = Math.max((x1 - x0) / nx, 1e-9), ch = Math.max((y1 - y0) / ny, 1e-9);
+    const cells = new Array(nx * ny);
+    const NR = Math.max(1, Math.min(4096, n2)), rh = Math.max((y1 - y0) / NR, 1e-9), rows = [];
+    for (let r = 0; r < NR; r++) rows.push([]);
+    const cx = (x) => Math.min(nx - 1, Math.max(0, Math.floor((x - x0) / cw))), cy = (y) => Math.min(ny - 1, Math.max(0, Math.floor((y - y0) / ch)));
+    const ry = (y) => Math.min(NR - 1, Math.max(0, Math.floor((y - y0) / rh)));
+    for (let i = 0; i < n2; i++) {
+      const a = P7[i], b = P7[(i + 1) % n2];
+      const ax = cx(Math.min(a[0], b[0])), bx = cx(Math.max(a[0], b[0])), ay = cy(Math.min(a[1], b[1])), by = cy(Math.max(a[1], b[1]));
+      for (let gx = ax; gx <= bx; gx++) for (let gy = ay; gy <= by; gy++) {
+        const k = gy * nx + gx;
+        (cells[k] || (cells[k] = [])).push(i);
+      }
+      const r0 = ry(Math.min(a[1], b[1])), r1 = ry(Math.max(a[1], b[1]));
+      for (let r = r0; r <= r1; r++) rows[r].push(i);
+    }
+    ix = { pts: P7, x0, y0, cw, ch, nx, ny, cells, rows, rh, stamp: new Int32Array(n2), tick: 0 };
+    POLY_INDEX.set(P7, ix);
+    return ix;
+  }
+  function pipIndexed(ix, x, y) {
+    const P7 = ix.pts, n2 = P7.length;
+    if (y < ix.y0 || y > ix.y0 + ix.rh * ix.rows.length) return false;
+    const row = ix.rows[Math.min(ix.rows.length - 1, Math.max(0, Math.floor((y - ix.y0) / ix.rh)))];
+    let inside5 = false;
+    for (const e of row) {
+      const a = P7[(e + 1) % n2], b = P7[e];
+      if (a[1] > y !== b[1] > y && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside5 = !inside5;
+    }
+    return inside5;
+  }
+  function edgesNear(ix, bx0, by0, bx1, by1, out) {
+    out.length = 0;
+    if (bx1 < ix.x0 - ix.cw || by1 < ix.y0 - ix.ch || bx0 > ix.x0 + ix.cw * (ix.nx + 1) || by0 > ix.y0 + ix.ch * (ix.ny + 1)) return out;
+    const gx0 = Math.max(0, Math.floor((bx0 - ix.x0) / ix.cw)), gx1 = Math.min(ix.nx - 1, Math.floor((bx1 - ix.x0) / ix.cw));
+    const gy0 = Math.max(0, Math.floor((by0 - ix.y0) / ix.ch)), gy1 = Math.min(ix.ny - 1, Math.floor((by1 - ix.y0) / ix.ch));
+    const t = ++ix.tick;
+    if (t > 2e9) {
+      ix.stamp.fill(0);
+      ix.tick = 1;
+    }
+    for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
+      const c = ix.cells[gy * ix.nx + gx];
+      if (c) {
+        for (const e of c) if (ix.stamp[e] !== ix.tick) {
+          ix.stamp[e] = ix.tick;
+          out.push(e);
+        }
+      }
+    }
+    return out;
+  }
+  var NEAR = [];
+  function polyPointDistNear(P7, p, reach) {
+    if (P7.length < INDEX_MIN) return polyPointDist(P7, p);
+    const ix = polyIndex(P7);
+    if (pipIndexed(ix, p[0], p[1])) return 0;
+    let d = Infinity;
+    const n2 = P7.length;
+    for (const e of edgesNear(ix, p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, NEAR)) d = Math.min(d, dPS(p, P7[e], P7[(e + 1) % n2]));
+    return d;
+  }
+  function polySegDistNear(P7, a, b, reach) {
+    if (P7.length < INDEX_MIN) return polySegDist(P7, a, b);
+    const ix = polyIndex(P7);
+    if (pipIndexed(ix, a[0], a[1]) || pipIndexed(ix, b[0], b[1])) return 0;
+    let d = Infinity;
+    const n2 = P7.length;
+    for (const e of edgesNear(ix, Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach, NEAR)) {
+      const c = P7[e], f5 = P7[(e + 1) % n2];
+      if (segsIntersect2(a, b, c, f5)) return 0;
+      d = Math.min(d, dPS(a, c, f5), dPS(b, c, f5), dPS(c, a, b), dPS(f5, a, b));
+    }
+    return d;
+  }
+  function polyPolyDistNear(S4, P7, reach) {
+    if (P7.length < S4.length) {
+      const t = S4;
+      S4 = P7;
+      P7 = t;
+    }
+    if (P7.length < INDEX_MIN) return polyPolyDist(S4, P7);
+    const ix = polyIndex(P7);
+    const n2 = P7.length;
+    if (S4.some(([x, y]) => pipIndexed(ix, x, y))) return 0;
+    let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
+    for (const p of S4) {
+      if (p[0] < sx0) sx0 = p[0];
+      if (p[0] > sx1) sx1 = p[0];
+      if (p[1] < sy0) sy0 = p[1];
+      if (p[1] > sy1) sy1 = p[1];
+    }
+    const near6 = edgesNear(ix, sx0 - reach, sy0 - reach, sx1 + reach, sy1 + reach, NEAR).slice();
+    for (const e of near6) {
+      const q4 = P7[e];
+      if (q4[0] >= sx0 && q4[0] <= sx1 && q4[1] >= sy0 && q4[1] <= sy1 && pointInPoly(S4, q4[0], q4[1])) return 0;
+    }
+    let d = Infinity;
+    for (let i = 0; i < S4.length; i++) {
+      const a = S4[i], b = S4[(i + 1) % S4.length];
+      for (const e of near6) {
+        const c = P7[e], f5 = P7[(e + 1) % n2];
+        if (segsIntersect2(a, b, c, f5)) return 0;
+        d = Math.min(d, dPS(a, c, f5), dPS(c, a, b));
+      }
+    }
+    return d;
+  }
+  function shapesTouch(s1, s2, slop) {
+    if (s1.t !== "poly" && s2.t !== "poly") return shapeGap(s1, s2) <= slop;
+    const o1 = shapeOffset(s1), o2 = shapeOffset(s2), reach = slop + o1 + o2 + 1e-6;
+    const rank2 = { circle: 0, seg: 1, path: 1, rect: 2, poly: 3 };
+    const [a, b] = rank2[s1.t] > rank2[s2.t] ? [s2, s1] : [s1, s2];
+    let d;
+    if (a.t === "circle") d = polyPointDistNear(b.pts, [a.x, a.y], reach);
+    else if (a.t === "seg" || a.t === "path") {
+      d = Infinity;
+      for (const [p, q4] of shapeSegs(a)) {
+        d = Math.min(d, polySegDistNear(b.pts, p, q4, reach));
+        if (d === 0) break;
+      }
+    } else if (a.t === "rect") d = polyPolyDistNear(rectCore(a), b.pts, reach);
+    else if (a.solid || b.solid) d = polyPolyDistNear(a.pts, b.pts, reach);
+    else d = Infinity;
+    return Math.max(0, d - o1 - o2) <= slop;
+  }
 
   // web/domains/pcb/tools/pcb-tools/constraint-tool.ts
   var constraint_tool_exports = {};
@@ -23331,8 +23478,8 @@
       return "";
     } };
   }
-  function conductors(doc) {
-    const NT = netTable(doc);
+  function conductors(doc, nt) {
+    const NT = nt || netTable(doc);
     const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
     const out = [];
     const push = (c) => {
@@ -23393,22 +23540,35 @@
       }
       return i;
     };
-    const order = conds2.map((_, i) => i).sort((i, j) => conds2[i].bbox[0] - conds2[j].bbox[0]);
-    for (let ii = 0; ii < order.length; ii++) {
-      const i = order[ii], a = conds2[i];
-      for (let jj = ii + 1; jj < order.length; jj++) {
-        const j = order[jj], b = conds2[j];
-        if (b.bbox[0] > a.bbox[2] + EPS2) break;
-        if (a.net && b.net && a.net !== b.net) continue;
-        if (b.bbox[1] > a.bbox[3] + EPS2 || b.bbox[3] < a.bbox[1] - EPS2 || !shareLayer(a.layers, b.layers)) continue;
-        if (find(i) === find(j)) continue;
-        if (a.kind === "zone" && b.kind === "zone" ? zonesTouch(a, b) : shapeGap(a.shape, b.shape) <= EPS2) parent[find(i)] = find(j);
+    const byNet = /* @__PURE__ */ new Map(), free = [];
+    conds2.forEach((c, i) => {
+      if (c.net) {
+        let g = byNet.get(c.net);
+        if (!g) byNet.set(c.net, g = []);
+        g.push(i);
+      } else free.push(i);
+    });
+    const sweep = (order) => {
+      order.sort((i, j) => conds2[i].bbox[0] - conds2[j].bbox[0]);
+      for (let ii = 0; ii < order.length; ii++) {
+        const i = order[ii], a = conds2[i];
+        for (let jj = ii + 1; jj < order.length; jj++) {
+          const j = order[jj], b = conds2[j];
+          if (b.bbox[0] > a.bbox[2] + EPS2) break;
+          if (a.net && b.net && a.net !== b.net) continue;
+          if (b.bbox[1] > a.bbox[3] + EPS2 || b.bbox[3] < a.bbox[1] - EPS2 || !shareLayer(a.layers, b.layers)) continue;
+          if (find(i) === find(j)) continue;
+          if (a.kind === "zone" && b.kind === "zone" ? zonesTouch(a, b) : shapesTouch(a.shape, b.shape, EPS2)) parent[find(i)] = find(j);
+        }
       }
-    }
+    };
+    if (!byNet.size) sweep(free);
+    else for (const g of byNet.values()) sweep(free.length ? g.concat(free) : g);
     return conds2.map((_, i) => find(i));
   }
   function netlist(doc) {
-    const conds2 = conductors(doc);
+    const NT = netTable(doc);
+    const conds2 = conductors(doc, NT);
     const roots = clusterRoots(conds2);
     const byRoot = /* @__PURE__ */ new Map();
     conds2.forEach((c, i) => {
@@ -23420,7 +23580,6 @@
       cl.items.push(c);
       if (c.net) cl.nets.add(c.net);
     });
-    const NT = netTable(doc);
     const nets = /* @__PURE__ */ new Map();
     const netEntry = (key3) => {
       let e = nets.get(key3);
@@ -23514,7 +23673,7 @@
     return vis(l.layersA) && vis(l.layersB);
   }
   function zoneTouches(z2, c) {
-    return z2 === c || z2.net === c.net && shareLayer(z2.layers, c.layers) && shapeGap(z2.shape, c.shape) <= EPS2;
+    return z2 === c || z2.net === c.net && shareLayer(z2.layers, c.layers) && shapesTouch(z2.shape, c.shape, EPS2);
   }
   function closestOutlinePoints(a, b) {
     let bd = Infinity, best = null;
@@ -23649,7 +23808,7 @@
     const after2 = conductors({ ...doc, items }).filter((c) => c.kind !== "zone");
     const byId2 = /* @__PURE__ */ new Map();
     for (const c of after2) if (c.kind !== "pad") byId2.set(c.id, c);
-    const collide2 = (a, b) => shareLayer(a.layers, b.layers) && !(b.bbox[0] > a.bbox[2] + EPS2 || b.bbox[2] < a.bbox[0] - EPS2 || b.bbox[1] > a.bbox[3] + EPS2 || b.bbox[3] < a.bbox[1] - EPS2) && shapeGap(a.shape, b.shape) <= EPS2;
+    const collide2 = (a, b) => shareLayer(a.layers, b.layers) && !(b.bbox[0] > a.bbox[2] + EPS2 || b.bbox[2] < a.bbox[0] - EPS2 || b.bbox[1] > a.bbox[3] + EPS2 || b.bbox[3] < a.bbox[1] - EPS2) && shapesTouch(a.shape, b.shape, EPS2);
     const netsTable = doc.nets;
     const nameOf3 = (k) => k && k[0] === "#" && netsTable instanceof Map ? netsTable.get(Number(k.slice(1))) || k : k || "";
     const shorting = [], pads = [], padKeys = /* @__PURE__ */ new Set();
@@ -61416,7 +61575,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       return [...got].sort((x, y) => x - y).map((i) => els[i]);
     };
   }
-  function polyIndex(pts) {
+  function polyIndex2(pts) {
     const G4 = 1, cells = /* @__PURE__ */ new Map(), rows = /* @__PURE__ */ new Map();
     const cell = (v) => Math.floor(v / G4);
     for (let i = 0; i < pts.length; i++) {
@@ -61876,7 +62035,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const zel = { id: z2.id, uuid: z2.id + ":" + cuLayer, kind: "zone", node: z2.item.node, fp: null, layer: cuLayer, shapes: [z2.shape], grow: 0, bbox: zb, net: z2.net, copper: /* @__PURE__ */ new Set([cuLayer]), mask: /* @__PURE__ */ new Set() };
         let idx = zoneIdx.get(z2);
         if (!idx) {
-          idx = polyIndex(z2.shape.pts);
+          idx = polyIndex2(z2.shape.pts);
           zoneIdx.set(z2, idx);
         }
         const gap = idx(item, mtc + EPS3);
@@ -62987,7 +63146,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       grew = false;
       for (const s of shapes2) {
         if (used.has(s.id)) continue;
-        if (shapeTouchesPad(s.node, pad2) || merged.some((m) => shapesTouch(m.node, s.node))) {
+        if (shapeTouchesPad(s.node, pad2) || merged.some((m) => shapesTouch2(m.node, s.node))) {
           used.add(s.id);
           merged.push(s);
           grew = true;
@@ -63027,7 +63186,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     for (const s of merged) changes.push(removedChange(s));
     return { changes, merged: merged.map((m) => m.id) };
   }
-  function shapesTouch(a, b) {
+  function shapesTouch2(a, b) {
     const pa = shapePoints(a), pb = shapePoints(b);
     if (!pa.length || !pb.length) return false;
     const wa = num17((K.kid(K.kid(a, "stroke") || [], "width") || [])[1]), wb = num17((K.kid(K.kid(b, "stroke") || [], "width") || [])[1]);
@@ -88419,7 +88578,21 @@ Press <esc> to cancel all; double-click to finish`;
     const y = b.batches[i];
     return x.color === y.color && x.lines.length === y.lines.length && x.lines.every((l, j) => l === y.lines[j]);
   });
-  function ratsnestPaint(ctx) {
+  var lastStatic = null;
+  function ratsnestPaintSplit(ctx) {
+    const all = ratsnestPaint(ctx, true);
+    if (!all) {
+      lastStatic = null;
+      return { static: null, dynamic: null };
+    }
+    const k = all.staticCount === void 0 ? all.batches.length : all.staticCount;
+    const st2 = k ? { batches: all.batches.slice(0, k), curved: all.curved, thickness: all.thickness } : null;
+    const dyn = k < all.batches.length ? { batches: all.batches.slice(k), curved: all.curved, thickness: all.thickness } : null;
+    if (!st2) lastStatic = null;
+    else if (!lastStatic || !samePaint(lastStatic, st2)) lastStatic = st2;
+    return { static: st2 ? lastStatic : null, dynamic: dyn };
+  }
+  function ratsnestPaint(ctx, split = false) {
     bind(ctx);
     const doc = ctx.doc;
     if (!doc || !anyRatsnestShown()) {
@@ -88464,6 +88637,7 @@ Press <esc> to cancel all; double-click to finish`;
       arr.push(l);
     }
     const batches = [...byColor].map(([color4, ls]) => ({ color: color4, lines: ls }));
+    const staticCount = batches.length;
     if (!moving.size) engineDragRatsnestEnd();
     if (moving.size) {
       const dyn = /* @__PURE__ */ new Map();
@@ -88477,6 +88651,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
       for (const [color4, ls] of dyn) batches.push({ color: color4, lines: ls });
     }
+    if (split) return batches.length ? { batches, curved, thickness, staticCount } : null;
     if (!batches.length) {
       lastPaint = null;
       return null;
@@ -114495,6 +114670,14 @@ ${setEnd3(b.name)}`);
     /** RATSNEST_VIEW_ITEM: the live ratsnest the document pass draws in LAYER_RATSNEST's slot */
     ratsnestPaint(ctx) {
       return ratsnestPaint(ctx);
+    },
+    /** ratsnestPaint split into the lines that stay put and those of what is moving (a move drawn over the cached pass) */
+    ratsnestPaintSplit(ctx) {
+      return ratsnestPaintSplit(ctx);
+    },
+    /** the items moving right now (a drag or a move: D, M, G), drawn over the cached document pass */
+    movingIds() {
+      return movingIds();
     },
     undoRedo(ctx, which) {
       bind(ctx);

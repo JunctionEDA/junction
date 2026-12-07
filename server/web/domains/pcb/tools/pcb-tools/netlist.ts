@@ -1,6 +1,6 @@
 // pcb-tools/netlist.ts — connectivity: netlist, clusters, ratsnest, net inspector.
 import type { Anchor, BoardDoc, Cluster, Conductor, ConductorInit, NetEntry, NetRef, Netlist, PcbCtx, PolyShape, Pt } from "./types";
-import { arcLength, arcPoints, padCopperLayers, padShape, shapeBBox, shapeGap, shareLayer, viaLayers } from "./distances";
+import { arcLength, arcPoints, padCopperLayers, padShape, shapeBBox, shapesTouch, shareLayer, viaLayers } from "./distances";
 import { selectedItems } from "./groups";
 import { netOf } from "./nets";
 import { zoneLayers } from "./nodes";
@@ -22,8 +22,8 @@ export function netTable(doc: BoardDoc) {
   return { byCode, byName, key(net: NetRef | null | undefined) { if (!net) return ""; if (net.name) return net.name; if (net.code > 0) return byCode.get(net.code) || "#" + net.code; return ""; } };
 }
 /** Every piece of copper on the board as a shape on a layer set with a net: pads, tracks, arcs, vias and zone fills. */
-export function conductors(doc: BoardDoc) {
-  const NT = netTable(doc); const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]; const out: Conductor[] = [];
+export function conductors(doc: BoardDoc, nt?: ReturnType<typeof netTable>) {
+  const NT = nt || netTable(doc); const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]; const out: Conductor[] = [];
   const push = (c: ConductorInit) => { (c as Conductor).bbox = shapeBBox(c.shape); out.push(c as Conductor); };
   for (const it of doc.items.values()) {
     const n = it.node;
@@ -60,17 +60,25 @@ function zonesTouch(a: Conductor, b: Conductor): boolean {
 }
 export function clusterRoots(conds: Conductor[]) {
   const parent = conds.map((_, i: number) => i); const find = (i: number) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  const order = conds.map((_, i: number) => i).sort((i: number, j: number) => conds[i].bbox[0] - conds[j].bbox[0]);
-  for (let ii = 0; ii < order.length; ii++) {
-    const i = order[ii], a = conds[i];
-    for (let jj = ii + 1; jj < order.length; jj++) {
-      const j = order[jj], b = conds[j]; if (b.bbox[0] > a.bbox[2] + EPS) break;
-      if (a.net && b.net && a.net !== b.net) continue;
-      if (b.bbox[1] > a.bbox[3] + EPS || b.bbox[3] < a.bbox[1] - EPS || !shareLayer(a.layers, b.layers)) continue;
-      if (find(i) === find(j)) continue;
-      if (a.kind === "zone" && b.kind === "zone" ? zonesTouch(a, b) : shapeGap(a.shape, b.shape) <= EPS) parent[find(i)] = find(j);
+  // copper of two different nets never joins, so each net is swept on its own (with the net-less copper, which joins
+  // anything): a zone fill as wide as the board then only meets its own net's copper, not every item on the board
+  const byNet = new Map<string, number[]>(), free: number[] = [];
+  conds.forEach((c, i) => { if (c.net) { let g = byNet.get(c.net); if (!g) byNet.set(c.net, g = []); g.push(i); } else free.push(i); });
+  const sweep = (order: number[]) => {
+    order.sort((i: number, j: number) => conds[i].bbox[0] - conds[j].bbox[0]);
+    for (let ii = 0; ii < order.length; ii++) {
+      const i = order[ii], a = conds[i];
+      for (let jj = ii + 1; jj < order.length; jj++) {
+        const j = order[jj], b = conds[j]; if (b.bbox[0] > a.bbox[2] + EPS) break;
+        if (a.net && b.net && a.net !== b.net) continue;
+        if (b.bbox[1] > a.bbox[3] + EPS || b.bbox[3] < a.bbox[1] - EPS || !shareLayer(a.layers, b.layers)) continue;
+        if (find(i) === find(j)) continue;
+        if (a.kind === "zone" && b.kind === "zone" ? zonesTouch(a, b) : shapesTouch(a.shape, b.shape, EPS)) parent[find(i)] = find(j);
+      }
     }
-  }
+  };
+  if (!byNet.size) sweep(free);
+  else for (const g of byNet.values()) sweep(free.length ? g.concat(free) : g);
   return conds.map((_, i: number) => find(i));
 }
 /**
@@ -78,10 +86,10 @@ export function clusterRoots(conds: Conductor[]) {
  * that touch).  A cluster's ratsnest anchors are its pad and via centres, else its track ends, else fill corners.
  */
 export function netlist(doc: BoardDoc) {
-  const conds = conductors(doc); const roots = clusterRoots(conds);
+  const NT = netTable(doc); const conds = conductors(doc, NT); const roots = clusterRoots(conds);
   const byRoot = new Map<number, Cluster>();
   conds.forEach((c, i) => { let cl = byRoot.get(roots[i]); if (!cl) { cl = { items: [], nets: new Set(), net: "", anchors: [] }; byRoot.set(roots[i], cl); } cl.items.push(c); if (c.net) cl.nets.add(c.net); });
-  const NT = netTable(doc); const nets = new Map<string, NetEntry>();
+  const nets = new Map<string, NetEntry>();
   const netEntry = (key: string) => { let e = nets.get(key); if (!e) { const n = NT.byName.get(key); e = { key, name: key, code: n && n.code > 0 ? n.code : 0, pads: [], tracks: [], vias: [], zones: [], clusters: [], shorts: [] }; nets.set(key, e); } return e; };
   for (const c of conds) if (c.net) { const e = netEntry(c.net); (c.kind === "pad" ? e.pads : c.kind === "via" ? e.vias : c.kind === "zone" ? e.zones : e.tracks).push(c); }
   const clusters: Cluster[] = [];
@@ -141,7 +149,7 @@ export function ratsnestLineVisible(l: { layersA?: string[]; layersB?: string[] 
   return vis(l.layersA) && vis(l.layersB);
 }
 /** Whether a fill touches a conductor of its net (CN_ITEM::ConnectedItems): itself, or touching on a shared layer. */
-function zoneTouches(z: Conductor, c: Conductor): boolean { return z === c || (z.net === c.net && shareLayer(z.layers, c.layers) && shapeGap(z.shape, c.shape) <= EPS); }
+function zoneTouches(z: Conductor, c: Conductor): boolean { return z === c || (z.net === c.net && shareLayer(z.layers, c.layers) && shapesTouch(z.shape, c.shape, EPS)); }
 /** The closest points of two outlines (SHAPE_LINE_CHAIN::ClosestSegmentsFast): a vertex of one to a side of the other. */
 function closestOutlinePoints(a: Pt[], b: Pt[]): [Pt, Pt] | null {
   let bd = Infinity, best: [Pt, Pt] | null = null;
@@ -243,7 +251,7 @@ export function trackNetChangePlan(doc: BoardDoc, selectedIds: string[], staged:
   const items = new Map(doc.items); for (const [id, node] of staged) { const it = items.get(id); if (it) items.set(id, { ...it, node }); }
   const after = conductors({ ...doc, items } as BoardDoc).filter((c) => c.kind !== "zone");
   const byId = new Map<string, Conductor>(); for (const c of after) if (c.kind !== "pad") byId.set(c.id, c);
-  const collide = (a: Conductor, b: Conductor): boolean => shareLayer(a.layers, b.layers) && !(b.bbox[0] > a.bbox[2] + EPS || b.bbox[2] < a.bbox[0] - EPS || b.bbox[1] > a.bbox[3] + EPS || b.bbox[3] < a.bbox[1] - EPS) && shapeGap(a.shape, b.shape) <= EPS;
+  const collide = (a: Conductor, b: Conductor): boolean => shareLayer(a.layers, b.layers) && !(b.bbox[0] > a.bbox[2] + EPS || b.bbox[2] < a.bbox[0] - EPS || b.bbox[1] > a.bbox[3] + EPS || b.bbox[3] < a.bbox[1] - EPS) && shapesTouch(a.shape, b.shape, EPS);
   // a track carrying only its net code is keyed "#code": name it from the board's net table
   const netsTable = (doc as unknown as { nets?: Map<number, string> }).nets;
   const nameOf = (k: string | undefined): string => (k && k[0] === "#" && netsTable instanceof Map ? netsTable.get(Number(k.slice(1))) || k : k || "");
