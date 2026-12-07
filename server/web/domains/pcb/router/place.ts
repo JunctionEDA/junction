@@ -205,6 +205,7 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
   const fine = (p: Part) => { let f = fineMemo.get(p); if (f === undefined) { f = false; if (p.pads.length >= 20 && !p.thru) { let m = Infinity; for (let i = 0; i < p.pads.length; i++) for (let j = i + 1; j < p.pads.length; j++) m = Math.min(m, Math.hypot(p.pads[i].x - p.pads[j].x, p.pads[i].y - p.pads[j].y)); f = m <= 0.65 + 1e-6; } fineMemo.set(p, f); } return f; };
   const ESCAPE = 1.5;
   const clash = (a: Geo, b: Geo, g0: number) => {
+    if (!hit(a.b, b.b, g0 > 0 ? g0 + ESCAPE : g0)) return false;   // apart even at the widest gap: no need to ask more
     const g = g0 > 0 && a.p.back === b.p.back && (fine(a.p) || fine(b.p)) ? g0 + ESCAPE : g0;
     if (!hit(a.b, b.b, g)) return false; if (a.p.back === b.p.back) return !(a.poly || b.poly) || !apart(a.poly || corners(a.b), b.poly || corners(b.b), g); if (!a.p.thru && !b.p.thru) return false;
     for (const h of holesAt(a)) if (hit(h, b.b, g)) return true; for (const h of holesAt(b)) if (hit(h, a.b, g)) return true;
@@ -233,11 +234,13 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
       // the part's own body, for "does a line run back over it": the pads' box shrunk to its middle
       const size = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]);
       const core = Math.max(0.15, Math.min(p.padBox[2] - p.padBox[0], p.padBox[3] - p.padBox[1]) * 0.35);
+      // each pad's own targets, in order, worked out once for every position tried
+      const padTargets = p.pads.map((a) => a.net ? targets.filter((t) => t.net === a.net) : []);
       const cost = (rot: number, x: number, y: number) => {
         let c = 0; const lines: [Pt, Pt][] = [];
-        for (const a of p.pads) { if (!a.net) continue; let dmin = Infinity, best: Pt | null = null; const [dx, dy] = rotv(rot, a.x, a.y); const at: Pt = [x + dx, y + dy];
-          for (const t of targets) if (t.net === a.net) { const d = Math.hypot(t.at[0] - at[0], t.at[1] - at[1]); if (d < dmin) { dmin = d; best = t.at; } }
-          if (dmin < Infinity) { c += dmin * Math.max(w(a.net), 0.03); if (best && !GROUNDISH.test(a.net) && !isSupply(a.net)) lines.push([at, best]); } }
+        p.pads.forEach((a, k) => { if (!a.net) return; let dmin = Infinity, best: Pt | null = null; const [dx, dy] = rotv(rot, a.x, a.y); const at: Pt = [x + dx, y + dy];
+          for (const t of padTargets[k]) { const d = Math.hypot(t.at[0] - at[0], t.at[1] - at[1]); if (d < dmin) { dmin = d; best = t.at; } }
+          if (dmin < Infinity) { c += dmin * Math.max(w(a.net), 0.03); if (best && !GROUNDISH.test(a.net) && !isSupply(a.net)) lines.push([at, best]); } });
         // signal pins facing their nets (ground and supplies drop to a plane or run wide round the part): each crossing of two of its rat lines is a via or a loop, each line back over the part a detour round it
         let pen = 0; for (let i = 0; i < lines.length; i++) { for (let j = i + 1; j < lines.length; j++) if (crosses(lines[i][0], lines[i][1], lines[j][0], lines[j][1])) pen += 1;
           const [a, b] = lines[i]; if (Math.hypot(b[0] - x, b[1] - y) > Math.hypot(a[0] - x, a[1] - y) && segDist(x, y, a, b) < core) pen += 0.6; }

@@ -259455,6 +259455,7 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
   };
   const ESCAPE = 1.5;
   const clash = (a, b, g0) => {
+    if (!hit(a.b, b.b, g0 > 0 ? g0 + ESCAPE : g0)) return false;
     const g2 = g0 > 0 && a.p.back === b.p.back && (fine(a.p) || fine(b.p)) ? g0 + ESCAPE : g0;
     if (!hit(a.b, b.b, g2)) return false;
     if (a.p.back === b.p.back) return !(a.poly || b.poly) || !apart(a.poly || corners2(a.b), b.poly || corners2(b.b), g2);
@@ -259502,15 +259503,16 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
         }
         const size2 = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]);
         const core2 = Math.max(0.15, Math.min(p.padBox[2] - p.padBox[0], p.padBox[3] - p.padBox[1]) * 0.35);
+        const padTargets = p.pads.map((a) => a.net ? targets.filter((t) => t.net === a.net) : []);
         const cost = (rot3, x, y) => {
           let c = 0;
           const lines = [];
-          for (const a of p.pads) {
-            if (!a.net) continue;
+          p.pads.forEach((a, k) => {
+            if (!a.net) return;
             let dmin = Infinity, best2 = null;
             const [dx, dy] = rotv(rot3, a.x, a.y);
             const at7 = [x + dx, y + dy];
-            for (const t of targets) if (t.net === a.net) {
+            for (const t of padTargets[k]) {
               const d = Math.hypot(t.at[0] - at7[0], t.at[1] - at7[1]);
               if (d < dmin) {
                 dmin = d;
@@ -259521,7 +259523,7 @@ function place(K23, P5, doc2, settings3, opts2 = {}) {
               c += dmin * Math.max(w(a.net), 0.03);
               if (best2 && !GROUNDISH.test(a.net) && !isSupply(a.net)) lines.push([at7, best2]);
             }
-          }
+          });
           let pen = 0;
           for (let i = 0; i < lines.length; i++) {
             for (let j = i + 1; j < lines.length; j++) if (crosses(lines[i][0], lines[i][1], lines[j][0], lines[j][1])) pen += 1;

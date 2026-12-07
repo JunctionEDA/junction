@@ -1353,6 +1353,10 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
     auto clash = [&]( const GEO& a, const GEO& b, double g0 ) -> bool
     {
+        // apart even at the widest gap: no need to ask more
+        if( !hit( a.b, b.b, g0 > 0 ? g0 + ESCAPE : g0 ) )
+            return false;
+
         double g = g0 > 0 && a.p->back == b.p->back && ( fine( a.p ) || fine( b.p ) ) ? g0 + ESCAPE : g0;
 
         if( !hit( a.b, b.b, g ) )
@@ -1564,13 +1568,27 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
                 double size = std::max( p->box[2] - p->box[0], p->box[3] - p->box[1] );
                 double core = std::max( 0.15, std::min( p->padBox[2] - p->padBox[0], p->padBox[3] - p->padBox[1] ) * 0.35 );
 
+                // each pad's own targets, in order, worked out once for every position tried
+                std::vector<std::vector<const TARGET*>> padTargets( p->pads.size() );
+
+                for( size_t k = 0; k < p->pads.size(); k++ )
+                {
+                    for( const TARGET& t : targets )
+                    {
+                        if( !p->pads[k].net.empty() && t.net == p->pads[k].net )
+                            padTargets[k].push_back( &t );
+                    }
+                }
+
                 auto cost = [&]( double rot, double x, double y ) -> double
                 {
                     double                          c = 0;
                     std::vector<std::pair<P2, P2>> lines;
 
-                    for( const PADL& a : p->pads )
+                    for( size_t k = 0; k < p->pads.size(); k++ )
                     {
+                        const PADL& a = p->pads[k];
+
                         if( a.net.empty() )
                             continue;
 
@@ -1580,9 +1598,10 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
                         P2     dd = rotv( rot, a.x, a.y );
                         P2     at = { x + dd.x, y + dd.y };
 
-                        for( const TARGET& t : targets )
+                        for( const TARGET* tp : padTargets[k] )
                         {
-                            if( t.net == a.net )
+                            const TARGET& t = *tp;
+
                             {
                                 double d = std::hypot( t.at.x - at.x, t.at.y - at.y );
 
