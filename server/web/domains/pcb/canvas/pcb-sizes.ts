@@ -96,23 +96,21 @@ export function defaultNetclass(s: BoardSizes): NetClassValues {
 }
 
 const PATTERN_CACHE = new Map<string, RegExp | null>();
-/** EDA_COMBINED_MATCHER( pattern, CTX_NETCLASS ): an explicit regex (/…/ or ^…$) or an anchored, case-insensitive wildcard. */
+/**
+ * EDA_COMBINED_MATCHER( pattern, CTX_NETCLASS ): EDA_PATTERN_MATCH_REGEX_ANCHORED (every pattern is tried as a regex,
+ * with ^ and $ added where missing, so "in\\d+" matches in0..in9; a pattern that does not compile is looked for as
+ * literal text), then an anchored wildcard (both case-sensitive).
+ */
 export function netclassPatternMatches(pattern: string, net: string): boolean {
+  let p = pattern; if (!p.startsWith("^")) p = "^" + p; if (!p.endsWith("$")) p += "$";
   let re = PATTERN_CACHE.get(pattern);
-  if (re === undefined) {
-    re = null;
-    try {
-      if (pattern.startsWith("^") && pattern.endsWith("$") && pattern.length > 1) re = new RegExp(pattern);
-      else if (pattern.startsWith("/") && pattern.length > 1) { let body = pattern.slice(1); if (body.endsWith("/")) body = body.slice(0, -1); re = new RegExp("^(?:" + body + ")$"); }
-    } catch (e) { re = null; }
-    PATTERN_CACHE.set(pattern, re);
-  }
-  if (re && re.test(net)) return true;
-  // EDA_PATTERN_MATCH_WILDCARD_ANCHORED: * and ?, compared in lower case
-  const wild = "^" + pattern.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
+  if (re === undefined) { try { re = new RegExp(p); } catch (e) { re = null; } PATTERN_CACHE.set(pattern, re); }
+  if (re ? re.test(net) : net.includes(p)) return true;
+  // EDA_PATTERN_MATCH_WILDCARD_ANCHORED: * and ?, case-sensitive like the regex (wxRegEx without wxRE_ICASE)
+  const wild = "^" + pattern.replace(/[.+^${}()|[\]\\/]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
   let wre = PATTERN_CACHE.get("w:" + pattern);
   if (wre === undefined) { try { wre = new RegExp(wild); } catch (e) { wre = null; } PATTERN_CACHE.set("w:" + pattern, wre); }
-  return !!wre && wre.test(net.toLowerCase());
+  return !!wre && wre.test(net);
 }
 
 /**

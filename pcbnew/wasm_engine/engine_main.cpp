@@ -285,7 +285,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
 {
     nlohmann::json out = { { "abi", ENGINE_ABI },
                            { "kicad", std::string( GetBuildVersion().ToUTF8() ) },
-                           { "jobs", EngineJobTypes() } };
+                           { "jobs", EngineJobTypes() },
+                           { "analyses", ANALYSIS::AnalysisKinds() } };
     g_result = out.dump();
     return g_result.c_str();
 }

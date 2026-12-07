@@ -35,7 +35,7 @@ function boot(base: string, v: string): Promise<EngineModule> {
       const m = await JunctionEngine({ locateFile: (f: string) => base + f + q, print: () => { /* quiet */ }, printErr: (s: string) => { if (/error|assert/i.test(s)) console.warn("[engine]", s); } });
       m.FS.mkdirTree("/fonts"); m.FS.mkdirTree("/work");
       if (!m.ccall("jx_init", "number", ["number"], [1])) throw new Error("the engine did not start");
-      const ver = JSON.parse(String(m.ccall("jx_version", "string", [], []))) as { abi: number; kicad: string };
+      const ver = JSON.parse(String(m.ccall("jx_version", "string", [], []))) as { abi: number; kicad: string; analyses?: string[] };
       if (ver.abi !== ABI) throw new Error(`engine interface ${ver.abi}, expected ${ABI}`);
       M = m; return m;
     })();
@@ -111,6 +111,10 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     case "teardrops": {   // { op: "rebuild" | "remove" }
       if (!loaded) throw new Error("no board is loaded");
       return { answer: JSON.parse(str("jx_teardrops", ["string"], [JSON.stringify(d.request || {})])) };
+    }
+    case "analysis": {   // a board analysis in pcbnew/analysis (analysis_json.h): the C++ the desktop runs, same request and answer as the TS engines
+      if (!loaded) throw new Error("no board is loaded");
+      return { answer: JSON.parse(str("jx_analysis", ["string"], [JSON.stringify(d.request || {})])) };
     }
     case "counts": return { counts: JSON.parse(str("jx_counts")) };
     case "item": return { sexpr: str("jx_item", ["string"], [d.ids && d.ids[0] || ""]) };

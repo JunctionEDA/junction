@@ -449,6 +449,11 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->Add( PCB_ACTIONS::tuneSkew );
 
     routeMenu->AppendSeparator();
+    routeMenu->Add( PCB_ACTIONS::retraceSelected );
+    routeMenu->Add( PCB_ACTIONS::fanoutBga );
+    routeMenu->Add( PCB_ACTIONS::assignNetTool );
+
+    routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::routerSettingsDialog );
 
 

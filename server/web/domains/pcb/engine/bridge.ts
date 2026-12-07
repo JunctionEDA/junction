@@ -85,6 +85,8 @@ const S = {
   /** the engine's router holds a route or a drag: document changes wait until it ends (KiCad's board does not change under a router either) */
   routing: false,
   idle: 0,
+  /** the analyses this engine build answers (jx_version's "analyses"; an older build has none) */
+  analyses: new Set<string>(),
   stats: { loads: 0, reloads: 0, applied: 0, healed: 0, failed: 0, lastLoadMs: 0 },
 };
 
@@ -168,7 +170,8 @@ async function sync(): Promise<boolean> {
     S.phase = "loading"; startWorker();
     // the build's hash names the engine files, so a new engine is fetched and an unchanged one comes from the cache
     let v = ""; try { const meta = await (await fetch(host.base + "junction-engine.json", { cache: "no-cache" })).json() as { sha256?: string }; v = String(meta.sha256 || "").slice(0, 16); } catch (e) { throw new Error("this server has no engine"); }
-    await send({ t: "boot", base: host.base, v });
+    const booted = await send({ t: "boot", base: host.base, v });
+    S.analyses = new Set(((booted.version as { analyses?: string[] } | undefined) || {}).analyses || []);
     const files = await host.projectFiles();
     if (S.phase !== "loading") return false;   // the document was replaced meanwhile
     const fonts = await newFonts();
@@ -253,6 +256,22 @@ export async function engineFill(o: { teardrops?: boolean } = {}): Promise<{ cha
     return { changes, summary: f.summary as Record<string, unknown> }; }
   catch (e) { console.warn("engine fill:", e); return null; }
 }
+
+/**
+ * A board analysis of pcbnew/analysis (analysis/analysis_json.h: ir_drop, thermal, si_check, dfa, off_grid, …) on the
+ * board as it is now: the C++ the desktop's Inspect dialogs run, with the request and answer of the TS engines.  Null
+ * when the engine is off, not loaded yet, or this build has no such analysis (the caller runs its TS engine then).
+ * A request the analysis refuses answers { error }, as the TS engine throws.
+ */
+export async function engineAnalysis(request: { kind: string; [k: string]: unknown }): Promise<Record<string, unknown> | null> {
+  if (!engineUsable() || S.routing) return null;
+  if (!(await engineSync())) return null;
+  if (!S.analyses.has(request.kind)) return null;
+  try { await syncProject(); return (await send({ t: "analysis", request })).answer as Record<string, unknown>; }
+  catch (e) { console.warn("engine analysis:", e); return null; }
+}
+/** Whether the engine answers this analysis (known once it has started; false before). */
+export function engineHasAnalysis(kind: string): boolean { return engineUsable() && S.analyses.has(kind); }
 
 /** Edit > Teardrops on the whole board (TEARDROP_MANAGER): rebuild them all from the pads' settings, or remove them.  The changes, or null. */
 export async function engineTeardrops(op: "rebuild" | "remove" = "rebuild"): Promise<WireChange[] | null> {

@@ -57,6 +57,9 @@ nlohmann::json SiJson( const SI_RESULT& aResult );
 
 nlohmann::json RunAnalysisJson( const BOARD* aBoard, const nlohmann::json& aRequest );
 
+/// The kinds RunAnalysisJson answers, for a host to know what it may ask this build.
+nlohmann::json AnalysisKinds();
+
 struct PHYSICS;
 /// The same on a board already read (safe off the main thread: it touches no BOARD).
 nlohmann::json RunAnalysisJson( const PHYSICS& aPhys, const nlohmann::json& aRequest );

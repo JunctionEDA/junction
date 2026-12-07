@@ -31,6 +31,10 @@ The prompt next to the cursor names the net you are assigning.
 
 Changing a track's net doesn't move it. Run the DRC afterwards to see whether the new net now shorts something.
 
+## In the desktop app
+
+The desktop board editor has the same **Route → Assign Net by Clicking**: the net comes from the selection or from the first pad, track, via or zone you click, each later click puts that item on the net as its own undo step, and [[Esc]] stops. The status bar names the net you are assigning.
+
 ## From the AI and scripts
 
 The `set_net` edit of the MCP tool `apply_changes` takes `ids` (from `get_items`) and `net`, and puts those tracks, vias, zones and copper shapes on the net. In Python, use `board.set_net([via_id], "GND")`.

@@ -43,6 +43,7 @@
 #include <pcb_edit_frame.h>
 #include "analysis/dialog_inspect_more.h"
 #include <analysis/board_analysis_tool.h>
+#include <analysis/route_plans_tool.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <api/api_handler_common.h>
 #include <api/api_handler_libraries.h>
@@ -1150,6 +1151,7 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new DIFF_PHASE_SKEW_TOOL );
     m_toolManager->RegisterTool( new PCB_COLLAB_TOOL );
     m_toolManager->RegisterTool( new BOARD_ANALYSIS_TOOL );
+    m_toolManager->RegisterTool( new ROUTE_PLANS_TOOL );
     m_toolManager->InitTools();
 
     for( TOOL_BASE* tool : m_toolManager->Tools() )

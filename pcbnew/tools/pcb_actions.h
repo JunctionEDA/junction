@@ -301,6 +301,11 @@ public:
 
     /// Activation of the Push and Shove settings dialogs
     static TOOL_ACTION routerSettingsDialog;
+
+    // Junction's route planners (pcbnew/analysis/route_plans_tool.cpp; the web editor's Route menu)
+    static TOOL_ACTION fanoutBga;
+    static TOOL_ACTION retraceSelected;
+    static TOOL_ACTION assignNetTool;
     static TOOL_ACTION routerDiffPairDialog;
 
     /// Actions to enable switching modes via hotkey assignments
