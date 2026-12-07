@@ -35,6 +35,8 @@
  *   { "kind": "printed", "layer": "User.1", "margin": 0.5 }   -> pcb-tools/printed.ts: { "crossings", "patches" }
  *   { "kind": "rule_sets", "dru": "...", "names"?: [...], "edit"?: {...} } -> pcb-tools/rule-sets.ts:
  *     { "sets", "set_text"?, "dru"? (after the edit), "edit_error"? }
+ *   { "kind": "constraint_manager", "dru": "...", "model"?: {...} } -> pcb-tools/constraint-manager.ts:
+ *     { "model", "rules", "dru", "nets", "pairs", "chains", "groups", "markers" } (needs the BOARD, not PHYSICS)
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
  */

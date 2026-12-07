@@ -33,3 +33,11 @@ The rules are written to the project's `.kicad_dru` as plain KiCad rules, in a m
 
 > [!tip]
 > Turn on **View → Timing Vision** while routing to see each constrained net coloured by its margin.
+
+## In the desktop app
+
+The desktop board editor has **Inspect → Constraint Manager...** with the same worksheets: Physical, Spacing, Electrical, Topology and Match Groups, one row per net class, net chain, differential pair and net, the measured value beside every constraint (green when it holds, red when it does not, with the reason under the sheet) and what applies now greyed in an empty cell. Click a section heading to fold it, double-click a row's name to select its copper on the board. It reads and writes the same marked block of the `.kicad_dru` and the same net classes, so a change made in one app shows up in the other. The lengths and delays are measured with KiCad's own length calculation and net-chain topology, the same way DRC measures them.
+
+The checks KiCad's rules cannot say (a match group with a net chain, a named or fixed target, a pair's phase when the pair is in a group, and the current a copper must carry) run in the desktop DRC as well, as **Skew between tracks out of range**, **Track width** and via current warnings.
+
+A net carries the current set on its own row, else on its pair, else on its chain, else the largest current of its net classes. The Default class's current applies only to nets whose own classes set none.

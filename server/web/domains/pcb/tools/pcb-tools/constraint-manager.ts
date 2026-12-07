@@ -17,7 +17,7 @@
 // named member or a fixed value, and a pair's phase when the pair is also in a group (one skew rule per item); those
 // are checked here (cmMarkers) with KiCad's skew_out_of_range wording, from the same length measurement as the DRC.
 import type { BoardDoc, Conductor, DesignSettings, DrcMarker, Pt } from "./types";
-import { calculateLengthDetails, IU_PER_PS, ldContext, lengthItemOf, type LDContext } from "./length-delay";
+import { calculateLengthDetails, chainNetclassSettings, IU_PER_PS, ldContext, lengthItemOf, type LDContext } from "./length-delay";
 import { boardChainBridging, chainTopology, type TopologyStatus } from "./drc-chain";
 import { matchDpSuffix } from "./diffpair";
 import { boardChains, chainNets } from "./nets";
@@ -126,7 +126,8 @@ export function pairNets(base: string, nets: Iterable<string>): { P: string; N: 
 }
 /** The pair base names in a list of nets (both halves present). */
 export function boardPairs(nets: Iterable<string>): { base: string; P: string; N: string }[] {
-  const all = [...nets], set = new Set(all), out = new Map<string, { base: string; P: string; N: string }>();
+  // in name order, so that of two nets with the same base (DQS_P0 and DQS_P1) the same one wins everywhere
+  const all = [...nets].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), set = new Set(all), out = new Map<string, { base: string; P: string; N: string }>();
   for (const n of all) { const m = matchDpSuffix(n); if (!m.rv || !set.has(m.complement) || out.has(m.base)) continue; out.set(m.base, m.rv > 0 ? { base: m.base, P: n, N: m.complement } : { base: m.base, P: m.complement, N: n }); }
   return [...out.values()].sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : 0));
 }
@@ -286,20 +287,23 @@ export function ipc2221Width(amps: number, rise: number, tmm: number, inner: boo
 export const VIA_PLATING_MM = 0.025;
 /** The current object that applies to a net, the most specific first: the net, its pair, its chain, then its net class. */
 export function currentFor(doc: BoardDoc, s: DesignSettings, m: CmModel, net: string): CmObject | null {
+  s = chainNetclassSettings(doc, s);
   const withA = m.objects.filter((o) => has(o.current) && o.current! > 0); if (!withA.length || !net) return null;
   const byNet = withA.find((o) => o.kind === "net" && o.name === net); if (byNet) return byNet;
   for (const o of withA) if (o.kind === "pair") { const p = pairKey(o); if (p.P === net || p.N === net) return o; }
   for (const o of withA) if (o.kind === "chain" && chainNets(doc as never, o.name).includes(net)) return o;
-  const classes = netclassConstituents(s, net); const all = classes.length ? classes : ["Default"];
-  // several classes on one net: the largest current wins
-  let best: CmObject | null = null; for (const o of withA) if (o.kind === "class" && all.includes(o.name) && (!best || o.current! > best.current!)) best = o;
-  return best;
+  const classes = netclassConstituents(s, net);
+  // several classes on one net: the largest current wins; the Default class only fills in for a net whose own
+  // classes give none (KiCad's effective class takes from Default what its classes leave unset)
+  let best: CmObject | null = null;
+  for (const o of withA) if (o.kind === "class" && o.name !== "Default" && classes.includes(o.name) && (!best || o.current! > best.current!)) best = o;
+  return best || withA.find((o) => o.kind === "class" && o.name === "Default") || null;
 }
 const objLabel = (o: CmObject) => (o.kind === "class" ? `net class ${o.name}` : o.kind === "pair" ? `pair ${pairLabel(o.name)}` : `${o.kind} ${o.name}`);
 /** Tracks and vias too small for the current their net, pair, chain or net class must carry (IPC-2221 at the stackup's copper thickness). */
 export function currentMarkers(doc: BoardDoc, s: DesignSettings, m: CmModel, counts?: Map<string, number>): DrcMarker[] {
   if (!m.objects.some((o) => has(o.current) && o.current! > 0)) return [];
-  const ld = ldContext(doc, s); const thick = new Map<string, number>();
+  const ld = ldContext(doc, s); s = ld.s; const thick = new Map<string, number>();
   for (const it of ld.items) if (it.kind === "copper" && it.layer) thick.set(it.layer, it.th.reduce((a, b) => a + b, 0) || 0.035);
   const inner = (l: string) => l !== "F.Cu" && l !== "B.Cu"; const out: DrcMarker[] = []; const memo = new Map<string, CmObject | null>();
   const fmt = (v: number) => String(Math.round(v * 1000) / 1000);

@@ -48,6 +48,8 @@ public:
     int LibraryDrift( const TOOL_EVENT& aEvent );
     int ToggleLiveDrc( const TOOL_EVENT& aEvent );
     int PrintedElectronics( const TOOL_EVENT& aEvent );
+    int ConstraintManager( const TOOL_EVENT& aEvent );
+    int Requirements( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

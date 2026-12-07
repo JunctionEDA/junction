@@ -2744,6 +2744,18 @@ TOOL_ACTION PCB_ACTIONS::printedElectronics( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Printed Electronics..." ) )
         .Tooltip( _( "Find crossings of inks on different layers and add the dielectric patches between them" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::constraintManager( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.constraintManager" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Constraint Manager..." ) )
+        .Tooltip( _( "Every rule of the board in one spreadsheet, with match groups and the measured values" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::requirements( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.requirements" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Requirements..." ) )
+        .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

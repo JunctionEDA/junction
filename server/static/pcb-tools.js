@@ -57957,7 +57957,33 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const d = raw.Default;
     return d && typeof d.tuning_profile === "string" ? d.tuning_profile : "";
   }
+  var CHAIN_SETTINGS = /* @__PURE__ */ new WeakMap();
+  function chainNetclassSettings(doc, s) {
+    const m = s.netChainNetclasses;
+    if (!m || !Object.keys(m).length) return s;
+    let per = CHAIN_SETTINGS.get(s);
+    if (!per) CHAIN_SETTINGS.set(s, per = /* @__PURE__ */ new WeakMap());
+    const was = per.get(doc);
+    if (was) return was;
+    const netclassOf3 = Object.assign({}, s.netclassOf);
+    let any = false;
+    for (const [net, c] of boardChains(doc)) {
+      const cls2 = c && c.chain ? m[c.chain] : "";
+      if (!cls2) continue;
+      const a = netclassOf3[net];
+      const arr = Array.isArray(a) ? a.slice() : a ? [a] : [];
+      if (!arr.includes(cls2)) {
+        arr.push(cls2);
+        netclassOf3[net] = arr;
+        any = true;
+      }
+    }
+    const out = any ? Object.assign({}, s, { netclassOf: netclassOf3 }) : s;
+    per.set(doc, out);
+    return out;
+  }
   function ldContext(doc, s, conds2) {
+    s = chainNetclassSettings(doc, s);
     const copper = doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
     const own = doc;
     const profiles = /* @__PURE__ */ new Map();
@@ -58016,7 +58042,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     return ch;
   }
   var insideShape = (c) => (p) => shapeGap({ t: "circle", x: p[0], y: p[1], r: 0 }, c.shape) <= 1e-9;
-  var padPos = (c) => [c.pad.x, c.pad.y];
+  var padPos = (c) => [Math.round(c.pad.x * 1e6) / 1e6, Math.round(c.pad.y * 1e6) / 1e6];
   var padFlashes = (c, layer) => !!layer && c.layers.has(layer);
   function optimiseTraceInPad(line5, pad2, layer) {
     if (line5.length < 2) return line5;
@@ -67706,6 +67732,11 @@ Press <esc> to cancel all; double-click to finish`;
       for (const [k, v] of Object.entries(ns2.net_chain_classes)) if (typeof v === "string" && v) m[k] = v;
       s.netChainClasses = m;
     }
+    if (ns2 && ns2.net_chain_netclasses && typeof ns2.net_chain_netclasses === "object") {
+      const m = {};
+      for (const [k, v] of Object.entries(ns2.net_chain_netclasses)) if (typeof v === "string" && v) m[k] = v;
+      s.netChainNetclasses = m;
+    }
     if (ns2 && isList(ns2.classes)) {
       const classes = ns2.classes.filter((c) => !!c && !!c.name);
       const dc = classes.find((c) => c.name === "Default");
@@ -75228,7 +75259,7 @@ ${formatComponentList(target.components)}`);
     return P7 && N3 ? { P: P7, N: N3 } : null;
   }
   function boardPairs(nets) {
-    const all = [...nets], set = new Set(all), out = /* @__PURE__ */ new Map();
+    const all = [...nets].sort((a, b) => a < b ? -1 : a > b ? 1 : 0), set = new Set(all), out = /* @__PURE__ */ new Map();
     for (const n2 of all) {
       const m = matchDpSuffix(n2);
       if (!m.rv || !set.has(m.complement) || out.has(m.base)) continue;
@@ -75447,6 +75478,7 @@ ${formatComponentList(target.components)}`);
   }
   var VIA_PLATING_MM = 0.025;
   function currentFor(doc, s, m, net) {
+    s = chainNetclassSettings(doc, s);
     const withA = m.objects.filter((o) => has2(o.current) && o.current > 0);
     if (!withA.length || !net) return null;
     const byNet = withA.find((o) => o.kind === "net" && o.name === net);
@@ -75457,15 +75489,15 @@ ${formatComponentList(target.components)}`);
     }
     for (const o of withA) if (o.kind === "chain" && chainNets(doc, o.name).includes(net)) return o;
     const classes = netclassConstituents(s, net);
-    const all = classes.length ? classes : ["Default"];
     let best = null;
-    for (const o of withA) if (o.kind === "class" && all.includes(o.name) && (!best || o.current > best.current)) best = o;
-    return best;
+    for (const o of withA) if (o.kind === "class" && o.name !== "Default" && classes.includes(o.name) && (!best || o.current > best.current)) best = o;
+    return best || withA.find((o) => o.kind === "class" && o.name === "Default") || null;
   }
   var objLabel = (o) => o.kind === "class" ? `net class ${o.name}` : o.kind === "pair" ? `pair ${pairLabel2(o.name)}` : `${o.kind} ${o.name}`;
   function currentMarkers(doc, s, m, counts) {
     if (!m.objects.some((o) => has2(o.current) && o.current > 0)) return [];
     const ld = ldContext(doc, s);
+    s = ld.s;
     const thick = /* @__PURE__ */ new Map();
     for (const it of ld.items) if (it.kind === "copper" && it.layer) thick.set(it.layer, it.th.reduce((a, b) => a + b, 0) || 0.035);
     const inner = (l) => l !== "F.Cu" && l !== "B.Cu";

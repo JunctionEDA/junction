@@ -26,3 +26,7 @@ The MCP `requirements` tool has a `coverage` action. It lists requirements with 
 
 > [!note]
 > Requirements are kept for online projects only.
+
+## In the desktop app
+
+For a board opened from Online Projects, the desktop board editor has **Inspect → Requirements...** with the same list: **Add...**, **Edit...** (double-click a row), **Link Selection** (the parts selected on the board), **Delete**, **Import CSV...** and **Export as CSV...**. Picking a requirement selects the parts it is linked to. It works on the same records as the browser, so edits show up in both.

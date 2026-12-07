@@ -390,7 +390,7 @@ KICOMMON_API std::optional<nlohmann::json> Me( const wxString& aServerUrl,
                                               const wxString& aToken,
                                                ERROR_INFO* aError = nullptr );
 
-/// A JSON call to any server route (aMethod GET, POST or DELETE, aPath "/api/em"): the board analyses that run on
+/// A JSON call to any server route (aMethod GET, POST, PATCH, PUT or DELETE, aPath "/api/em"): the board analyses that run on
 /// the server (EM Simulation's openEMS queue) go through this.  aBody is sent as JSON with a POST.
 KICOMMON_API std::optional<nlohmann::json> CallJson( const wxString& aServerUrl, const wxString& aToken,
                                                      const wxString& aMethod, const wxString& aPath,

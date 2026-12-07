@@ -20,6 +20,9 @@
 #include "dialog_em_simulation.h"
 #include "dialog_inspect_checks.h"
 #include "dialog_inspect_more.h"
+#include "dialog_constraint_manager.h"
+#include "dialog_requirements.h"
+#include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 
 #include <board_commit.h>
@@ -209,6 +212,33 @@ int BOARD_ANALYSIS_TOOL::PrintedElectronics( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_ANALYSIS_TOOL::ConstraintManager( const TOOL_EVENT& aEvent )
+{
+    DIALOG_CONSTRAINT_MANAGER::Open( getEditFrame<PCB_EDIT_FRAME>() );
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::Requirements( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*  frame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_COLLAB_TOOL* collab = m_toolMgr->GetTool<PCB_COLLAB_TOOL>();
+    wxString         project = collab ? collab->ProjectId() : wxString();
+
+    if( project.IsEmpty() )
+    {
+        wxMessageBox( _( "Requirements are kept for an online project. Open the board from Online Projects (or "
+                         "share it) to keep its requirements." ),
+                      _( "Requirements" ), wxOK | wxICON_INFORMATION, frame );
+        return 0;
+    }
+
+    DIALOG_REQUIREMENTS dlg( frame, project );
+    dlg.ShowModal();
+    return 0;
+}
+
+
 void BOARD_ANALYSIS_TOOL::setTransitions()
 {
     Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
@@ -224,4 +254,6 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::LibraryDrift, PCB_ACTIONS::libraryDrift.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ToggleLiveDrc, PCB_ACTIONS::toggleLiveDrc.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::PrintedElectronics, PCB_ACTIONS::printedElectronics.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::ConstraintManager, PCB_ACTIONS::constraintManager.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::Requirements, PCB_ACTIONS::requirements.MakeEvent() );
 }

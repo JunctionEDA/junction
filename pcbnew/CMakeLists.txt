@@ -541,6 +541,8 @@ set( PCBNEW_CLASS_SRCS
     analysis/reliability.cpp
     analysis/printed.cpp
     analysis/rule_sets.cpp
+    analysis/constraint_model.cpp
+    analysis/drc_test_provider_constraint_manager.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp
@@ -548,6 +550,8 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_em_simulation.cpp
     analysis/dialog_inspect_checks.cpp
     analysis/dialog_inspect_more.cpp
+    analysis/dialog_constraint_manager.cpp
+    analysis/dialog_requirements.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp

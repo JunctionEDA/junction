@@ -631,6 +631,8 @@ public:
     static TOOL_ACTION libraryDrift;
     static TOOL_ACTION toggleLiveDrc;
     static TOOL_ACTION printedElectronics;
+    static TOOL_ACTION constraintManager;
+    static TOOL_ACTION requirements;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;

@@ -256,6 +256,8 @@ export interface DesignSettings {
   netclasses: Record<string, NetclassRules>; netclassOf: Record<string, string | string[]>; patterns: { re: RegExp; netclass: string; pattern?: string }[]; netclassRaw?: Record<string, Record<string, unknown>>; severities: Record<string, string>;
   /** net_settings.net_chain_classes: each net chain's class (NET_SETTINGS::GetNetChainClass) */
   netChainClasses?: Record<string, string>;
+  /** net_settings.net_chain_netclasses: the net class every member net of a chain gets (BOARD::SynchronizeNetsAndNetClasses chain patterns) */
+  netChainNetclasses?: Record<string, string>;
   [k: string]: unknown;
 }
 /** The .kicad_pro fields designSettings reads (parsed JSON), or design settings already in our shape. */

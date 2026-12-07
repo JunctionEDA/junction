@@ -68,6 +68,9 @@ export function designSettings(src: string | DesignSource | DesignSettings | nul
   const ns = src.net_settings;
   setExplicitDiffPairs(ns && (ns as { diff_pairs?: unknown }).diff_pairs);   // NET_SETTINGS "diff_pairs": pairs defined by name
   if (ns && ns.net_chain_classes && typeof ns.net_chain_classes === "object") { const m: Record<string, string> = {}; for (const [k, v] of Object.entries(ns.net_chain_classes as Record<string, unknown>)) if (typeof v === "string" && v) m[k] = v; s.netChainClasses = m; }
+  // net_settings.net_chain_netclasses: the class every net of a chain is assigned (NET_SETTINGS::m_netChainNetClasses, applied by
+  // BOARD as chain pattern assignments); length-delay.ts chainNetclassSettings adds them per board
+  if (ns && (ns as { net_chain_netclasses?: unknown }).net_chain_netclasses && typeof (ns as { net_chain_netclasses?: unknown }).net_chain_netclasses === "object") { const m: Record<string, string> = {}; for (const [k, v] of Object.entries((ns as { net_chain_netclasses: Record<string, unknown> }).net_chain_netclasses)) if (typeof v === "string" && v) m[k] = v; s.netChainNetclasses = m; }
   if (ns && isList(ns.classes)) {
     // a class that leaves a value out takes the Default class's (NETCLASS composite: fields unset in every assigned class come from Default)
     const classes = (ns.classes as (Partial<NetclassRules> & { name?: string } | null)[]).filter((c): c is Partial<NetclassRules> & { name: string } => !!c && !!c.name);

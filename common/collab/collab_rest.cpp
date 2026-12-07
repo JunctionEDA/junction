@@ -1051,6 +1051,10 @@ std::optional<nlohmann::json> COLLAB_REST::CallJson( const wxString& aServerUrl,
     }
     else if( aMethod != wxS( "GET" ) )
     {
+        // PATCH and PUT carry their JSON body like a POST
+        if( aBody )
+            setJsonBody( curl, *aBody );
+
         curl_easy_setopt( curl.GetCurl(), CURLOPT_CUSTOMREQUEST, aMethod.ToStdString().c_str() );
     }
 

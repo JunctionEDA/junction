@@ -21,6 +21,7 @@
 #include "off_grid.h"
 #include "printed.h"
 #include "rule_sets.h"
+#include "constraint_model.h"
 #include "reliability.h"
 #include "em_line.h"
 #include "em_model.h"
@@ -1564,6 +1565,10 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 
     try
     {
+        // the kinds that measure the board with KiCad's own code (length calculation, chain topology)
+        if( aRequest.value( "kind", std::string() ) == "constraint_manager" )
+            return CM::ConstraintManagerJson( const_cast<BOARD*>( aBoard ), aRequest );
+
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
         return RunAnalysisJson( *phys, aRequest );
     }
@@ -1632,7 +1637,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {

@@ -482,8 +482,10 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->AppendSeparator();
     inspectMenu->Add( PCB_ACTIONS::manufacturingChecks );
     inspectMenu->Add( PCB_ACTIONS::clearanceMatrix );
+    inspectMenu->Add( PCB_ACTIONS::constraintManager );
     inspectMenu->Add( PCB_ACTIONS::designRuleSets );
     inspectMenu->Add( PCB_ACTIONS::reliabilityAnalysis );
+    inspectMenu->Add( PCB_ACTIONS::requirements );
 
 
     //-- Tools menu ----------------------------------------------------------

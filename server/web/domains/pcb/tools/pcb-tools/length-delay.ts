@@ -21,7 +21,7 @@ import { ptKey } from "./connected";
 import { jointIndex } from "./dragger";
 import { isLocked } from "./groups";
 import { clusterRoots, conductors } from "./netlist";
-import { netOf } from "./nets";
+import { boardChains, netOf } from "./nets";
 import { K } from "./state";
 import { layerOf, pt, widthOf } from "./util";
 
@@ -99,7 +99,26 @@ export interface LDContext {
   items: ReturnType<typeof stackupItems>; profiles: Map<string, TuningProfile>; conds: Conductor[];
 }
 /** The calculator for a board under the design settings (BOARD::GetLengthCalculation). */
+const CHAIN_SETTINGS = new WeakMap<DesignSettings, WeakMap<object, DesignSettings>>();
+/**
+ * The settings with each net chain's net class (net_settings.net_chain_netclasses) assigned to the chain's member nets,
+ * as BOARD::SynchronizeNetsAndNetClasses adds them as chain pattern assignments: the nets' tuning profile and class
+ * rules follow it.  The same settings when the project assigns none.
+ */
+export function chainNetclassSettings(doc: BoardDoc, s: DesignSettings): DesignSettings {
+  const m = s.netChainNetclasses; if (!m || !Object.keys(m).length) return s;
+  let per = CHAIN_SETTINGS.get(s); if (!per) CHAIN_SETTINGS.set(s, (per = new WeakMap()));
+  const was = per.get(doc as object); if (was) return was;
+  const netclassOf: Record<string, string | string[]> = Object.assign({}, s.netclassOf); let any = false;
+  for (const [net, c] of boardChains(doc as unknown as KDoc)) {
+    const cls = c && c.chain ? m[c.chain] : ""; if (!cls) continue;
+    const a = netclassOf[net]; const arr = Array.isArray(a) ? a.slice() : a ? [a] : [];
+    if (!arr.includes(cls)) { arr.push(cls); netclassOf[net] = arr; any = true; }
+  }
+  const out = any ? Object.assign({}, s, { netclassOf }) : s; per.set(doc as object, out); return out;
+}
 export function ldContext(doc: BoardDoc, s: DesignSettings, conds?: Conductor[] | null): LDContext {
+  s = chainNetclassSettings(doc, s);
   const copper = doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
   const own = doc as unknown as { generalNode?: SNode | null; setupNode?: SNode | null };
   const profiles = new Map<string, TuningProfile>(); for (const p of parseTuningProfiles(s.tuningProfiles)) profiles.set(p.name, p);   // rebuildCaches
@@ -154,7 +173,8 @@ function clipForward(ch: Chain, inside: (p: Pt) => boolean, centre: Pt): Chain {
   return ch;
 }
 const insideShape = (c: Conductor) => (p: Pt) => shapeGap({ t: "circle", x: p[0], y: p[1], r: 0 }, c.shape) <= 1e-9;
-const padPos = (c: PadCond): Pt => [c.pad.x, c.pad.y];
+/** PAD::GetPosition: the footprint's rotation of the pad's place is rounded to whole nanometres (RotatePoint's KiRound). */
+const padPos = (c: PadCond): Pt => [Math.round(c.pad.x * 1e6) / 1e6, Math.round(c.pad.y * 1e6) / 1e6];
 /** PAD::FlashLayer for the line's layer */
 const padFlashes = (c: PadCond, layer: string | null) => !!layer && c.layers.has(layer);
 /** LENGTH_DELAY_CALCULATION::OptimiseTraceInPad: a line ending on the pad's position is cut at the pad's edge and runs straight to it. */
