@@ -1770,8 +1770,8 @@
   function applyFootprintVariant(fp, variant) {
     if (isDefaultVariant(variant)) return;
     const v = kids(fp.node, "variant").find((x) => {
-      const nm6 = K2(x, "name");
-      return !!nm6 && str(nm6[1]) === variant;
+      const nm7 = K2(x, "name");
+      return !!nm7 && str(nm7[1]) === variant;
     });
     if (!v) return;
     const flag2 = (key3, own) => {
@@ -1783,8 +1783,8 @@
     fp.excludeFromPos = flag2("exclude_from_pos_files", fp.excludeFromPos);
     const props = new Map(fp.props);
     for (const f5 of kids(v, "field")) {
-      const nm6 = K2(f5, "name"), val2 = K2(f5, "value");
-      if (nm6 && str(nm6[1])) props.set(str(nm6[1]), val2 ? str(val2[1]) : "");
+      const nm7 = K2(f5, "name"), val2 = K2(f5, "value");
+      if (nm7 && str(nm7[1])) props.set(str(nm7[1]), val2 ? str(val2[1]) : "");
     }
     fp.props = props;
     fp.value = props.get("Value") || "";
@@ -1792,8 +1792,8 @@
   function boardVariantNames(variants, cmp2) {
     const names = [];
     for (const v of variants ? kids(variants, "variant") : []) {
-      const nm6 = K2(v, "name");
-      const s = nm6 ? str(nm6[1]) : "";
+      const nm7 = K2(v, "name");
+      const s = nm7 ? str(nm7[1]) : "";
       if (s && !names.includes(s)) names.push(s);
     }
     return [DEFAULT_VARIANT, ...names.sort(cmp2)];
@@ -20204,8 +20204,8 @@
             const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
             const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
             const a0 = Math.atan2(ay - uy, ax - ux), am = Math.atan2(by - uy, bx - ux), a1 = Math.atan2(cy - uy, cx - ux);
-            const nm6 = (a) => (a % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-            pts = arcPoints(ux, uy, Math.hypot(ax - ux, ay - uy), a0, a1, !(nm6(am - a0) <= nm6(a1 - a0)), MAX_ERROR);
+            const nm7 = (a) => (a % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+            pts = arcPoints(ux, uy, Math.hypot(ax - ux, ay - uy), a0, a1, !(nm7(am - a0) <= nm7(a1 - a0)), MAX_ERROR);
           }
         } else if (ang) {
           const cx = num2(s[1]), cy = num2(s[2]), sx = num2(e[1]), sy = num2(e[2]);
@@ -32490,8 +32490,8 @@ ${key3}`);
     for (const r of root3) walk2(r, []);
     const entries = Object.entries(params);
     const txLike = /tx|transmit|ffe|de.?emph|pre.?shoot|tap/i, rxLike = /rx|receiv|ctle|dfe|agc/i;
-    const nm6 = String(root3[0] && Array.isArray(root3[0]) ? root3[0][0] : "");
-    out.kind = /tx/i.test(nm6) ? "tx" : /rx/i.test(nm6) ? "rx" : entries.some(([k]) => /dfe|ctle/i.test(k)) ? "rx" : entries.some(([k]) => txLike.test(k)) ? "tx" : "unknown";
+    const nm7 = String(root3[0] && Array.isArray(root3[0]) ? root3[0][0] : "");
+    out.kind = /tx/i.test(nm7) ? "tx" : /rx/i.test(nm7) ? "rx" : entries.some(([k]) => /dfe|ctle/i.test(k)) ? "rx" : entries.some(([k]) => txLike.test(k)) ? "tx" : "unknown";
     const taps = /* @__PURE__ */ new Map();
     for (const [k, v] of entries) {
       if (typeof v !== "number") continue;
@@ -33957,8 +33957,8 @@ ${key3}`);
     for (const k of FP_FLAG_KEYS) flags2[k] = boolOf(kid2(v, k), base2[k]);
     const fields = /* @__PURE__ */ new Map();
     for (const f5 of kids2(v, "field")) {
-      const nm6 = str4((kid2(f5, "name") || [])[1]);
-      if (nm6) fields.set(nm6, str4((kid2(f5, "value") || [])[1]));
+      const nm7 = str4((kid2(f5, "name") || [])[1]);
+      if (nm7) fields.set(nm7, str4((kid2(f5, "value") || [])[1]));
     }
     return { name: str4((kid2(v, "name") || [])[1]), flags: flags2, fields };
   }
@@ -38874,7 +38874,7 @@ ${xref}
     } catch (e) {
       log.push(`The drill table could not be built (${e instanceof Error ? e.message : String(e)}).`);
     }
-    const u = (nm6) => inch ? (nm6 / 254e5).toFixed(4) : (nm6 / 1e6).toFixed(3);
+    const u = (nm7) => inch ? (nm7 / 254e5).toFixed(4) : (nm7 / 1e6).toFixed(3);
     const rows = groups2.map((g) => ({
       symbol: g.symbol && g.symbol.mode === "letter" ? g.symbol.letter : g.symbol && g.symbol.mode === "size_text" ? (g.diameter / 1e6).toFixed(2) : "",
       size: g.isSlot ? `${u(g.sizeXY[0])} \xD7 ${u(g.sizeXY[1])}` : u(g.diameter),
@@ -40293,8 +40293,8 @@ ${xref}
         if (i) line3(out, [[b[0], y - ROW_H / 2 * s], [b[2], y - ROW_H / 2 * s]], 0.08 * s, GREY2);
         text2(out, r.pin, b[0] + PIN_COL / 2 * s, y, 1.6 * s, "center", "middle");
         text2(out, r.pin, b[2] - PIN_COL / 2 * s, y, 1.6 * s, "center", "middle");
-        const nm6 = c.pinNames && c.pinNames[i] || signal.get(r.pin) || "";
-        text2(out, fit2(nm6, (BOX_W - 2 * PIN_COL - 2) * s, 1.5 * s), (b[0] + b[2]) / 2, y, 1.5 * s, "center", "middle", FAINT2);
+        const nm7 = c.pinNames && c.pinNames[i] || signal.get(r.pin) || "";
+        text2(out, fit2(nm7, (BOX_W - 2 * PIN_COL - 2) * s, 1.5 * s), (b[0] + b[2]) / 2, y, 1.5 * s, "center", "middle", FAINT2);
       });
       if (c.mates && c.mates.ref) text2(out, `plugs into ${c.mates.ref}${c.mates.boardName ? " on " + c.mates.boardName : ""}`, b[0], b[1] - 1, 1.5 * s, "left", "bottom", FAINT2);
     }
@@ -46417,7 +46417,7 @@ ECHAR
     };
     const bySeq2 = (a, b) => layerId2(a) - layerId2(b);
     const layerOk2 = (l) => (isCopper(l) ? m.copper.includes(l) : !o.layers.length || o.layers.includes(l)) && layerIncluded(l);
-    const nm6 = (v) => Math.round(v * 1e6);
+    const nm7 = (v) => Math.round(v * 1e6);
     const padstackNames = /* @__PURE__ */ new Map(), pkgStacks = [], featStacks = [];
     let stackList = pkgStacks;
     const register = (def) => {
@@ -46436,7 +46436,7 @@ ECHAR
       const def = new X("PadStackDef"), dr = p.drill;
       if (dr && dr.w > 0 && !(dr.oval && Math.abs(dr.w - dr.h) > 1e-9)) {
         const dh = dr.h > 0 ? dr.h : dr.w, off2 = padShapeOn(p, "F.Cu", m.copper).offset;
-        xy3(def.add("PadstackHoleDef").a("name", `${p.type === "thru_hole" ? "PTH" : "NPTH"}${nm6(dr.w)}_${nm6(dh)}`).a("diameter", fv2(Math.min(dr.w, dh))).a("platingStatus", p.type === "thru_hole" ? "PLATED" : "NONPLATED").a("plusTol", "0.0").a("minusTol", "0.0"), off2[0], off2[1]);
+        xy3(def.add("PadstackHoleDef").a("name", `${p.type === "thru_hole" ? "PTH" : "NPTH"}${nm7(dr.w)}_${nm7(dh)}`).a("diameter", fv2(Math.min(dr.w, dh))).a("platingStatus", p.type === "thru_hole" ? "PLATED" : "NONPLATED").a("plusTol", "0.0").a("minusTol", "0.0"), off2[0], off2[1]);
       }
       for (const l of [...p.layers].sort(bySeq2)) {
         if (!layerOk2(l)) continue;
@@ -46455,7 +46455,7 @@ ECHAR
     };
     const viaStack = (v) => {
       const def = new X("PadStackDef");
-      def.add("PadstackHoleDef").a("name", `PH${nm6(v.drill)}`).a("diameter", fv2(v.drill)).a("platingStatus", "VIA").a("plusTol", "0.0").a("minusTol", "0.0").a("x", "0.0").a("y", "0.0");
+      def.add("PadstackHoleDef").a("name", `PH${nm7(v.drill)}`).a("diameter", fv2(v.drill)).a("platingStatus", "VIA").a("plusTol", "0.0").a("minusTol", "0.0").a("x", "0.0").a("y", "0.0");
       const ls = [...v.layers];
       if (!(v.tentFront ?? m.settings.tentFront) && ls.includes("F.Cu")) ls.push("F.Mask");
       if (!(v.tentBack ?? m.settings.tentBack) && ls.includes("B.Cu")) ls.push("B.Mask");
@@ -47162,9 +47162,9 @@ ECHAR
       if (s[0] === "-" && !/[1-9]/.test(s)) s = s.slice(1);
       return s;
     };
-    const nm6 = (mm9) => Math.round(mm9 * 1e6);
-    const data = (mm9) => fix(nm6(mm9) * scale / 1e6);
-    const sym = (mm9) => fix(nm6(mm9) * scale / 1e3);
+    const nm7 = (mm9) => Math.round(mm9 * 1e6);
+    const data = (mm9) => fix(nm7(mm9) * scale / 1e6);
+    const sym = (mm9) => fix(nm7(mm9) * scale / 1e3);
     const [ox, oy] = o.origin === "aux" ? m.settings.auxOrigin : o.origin === "grid" ? m.settings.gridOrigin : [0, 0];
     const X3 = (x) => data(x - ox), Y = (y) => data(oy - y);
     let maxUid = 0;
@@ -48712,20 +48712,20 @@ $EndPAD
     }
     for (const c of canonCount.keys()) taken.add(c);
     const names = [...map.keys()].sort();
-    for (const nm6 of names) {
-      const c = sanitize(nm6, true);
-      if (c.length <= 14 && c !== NC && canonCount.get(c) === 1) map.set(nm6, c);
+    for (const nm7 of names) {
+      const c = sanitize(nm7, true);
+      if (c.length <= 14 && c !== NC && canonCount.get(c) === 1) map.set(nm7, c);
     }
     let ai = 0;
-    for (const nm6 of names) {
-      if (map.get(nm6)) continue;
+    for (const nm7 of names) {
+      if (map.get(nm7)) continue;
       let c;
       do {
         c = alias(ai++);
       } while (taken.has(c));
       taken.add(c);
-      map.set(nm6, c);
-      out += `P  NNAME${pad(c, 5)} ${pad(sanitize(nm6, false).slice(-58), 66)}
+      map.set(nm7, c);
+      out += `P  NNAME${pad(c, 5)} ${pad(sanitize(nm7, false).slice(-58), 66)}
 `;
     }
     const sig = (r) => r.netname ? map.get(r.netname) : NC;
@@ -49415,8 +49415,8 @@ $EndPAD
     const vs = d.boardSetup && d.boardSetup.variants || d.variantsNode || (typeof ctx.setup === "string" ? boardHeader(ctx.setup).variants || null : null);
     const out = [];
     for (const v of vs ? vs.slice(1) : []) if (Array.isArray(v) && v[0] === "variant") {
-      const nm6 = v.find((x) => Array.isArray(x) && x[0] === "name");
-      const s = nm6 ? String(nm6[1]) : "";
+      const nm7 = v.find((x) => Array.isArray(x) && x[0] === "name");
+      const s = nm7 ? String(nm7[1]) : "";
       if (s && !out.includes(s)) out.push(s);
     }
     return out;
@@ -52004,7 +52004,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     if (!allowed.length) return cells;
     allowed = inflate2(allowed, -mm3(viaSize2) / 2, true, POLY_ERR);
     if (!allowed.length) return cells;
-    const nm6 = (n2) => netOf(n2).name || zoneNet(n2);
+    const nm7 = (n2) => netOf(n2).name || zoneNet(n2);
     const clearance = (other, layer, kind) => iu3(rulePairClearance(doc, s, st2.netName, other, layer, kind));
     const holeClear = iu3(s.holeClearance || 0), holeToHole = iu3(s.minHoleToHole || 0);
     let worst = Math.max(s.clearance || 0, s.minClearance || 0);
@@ -52028,7 +52028,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (it.kind === "segment" || it.kind === "arc") {
         const layer = K.str((K.kid(n2, "layer") || [])[1]);
         if (!viaCu.includes(layer) || !inQuery(itemBoxIU(it))) continue;
-        const net = nm6(n2);
+        const net = nm7(n2);
         if (net === st2.netName) continue;
         const w = K.num((K.kid(n2, "width") || [])[1]);
         const margin = Math.max(viaSize2 / 2 + clearance(net, layer), viaDrill2 / 2 + holeClear);
@@ -52036,7 +52036,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         for (let i = 0; i + 1 < pts.length; i++) obstacles.push(fromMm(stadiumOutside(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], w + 2 * mm3(margin), POLY_ERR)));
       } else if (it.kind === "via") {
         if (!inQuery(itemBoxIU(it))) continue;
-        const net = nm6(n2), at3 = pt3(n2, "at"), size = K.num((K.kid(n2, "size") || [])[1]), drill3 = K.num((K.kid(n2, "drill") || [])[1]);
+        const net = nm7(n2), at3 = pt3(n2, "at"), size = K.num((K.kid(n2, "size") || [])[1]), drill3 = K.num((K.kid(n2, "drill") || [])[1]);
         const ls = viaLayers(n2, copper);
         if (!viaCu.some((l) => ls.has(l))) continue;
         addHole(it.id, net, at3, at3, drill3);
@@ -52077,7 +52077,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       } else if (/^gr_(line|rect|poly|circle|arc)$/.test(it.kind)) {
         const layer = K.str((K.kid(n2, "layer") || [])[1]);
         if (!viaCu.includes(layer) || !inQuery(itemBoxIU(it))) continue;
-        const net = nm6(n2);
+        const net = nm7(n2);
         if (net === st2.netName) continue;
         const stv = K.kid(n2, "stroke"), wn = stv && K.kid(stv, "width") || K.kid(n2, "width");
         const w = wn ? K.num(wn[1]) : 0;
@@ -52127,7 +52127,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const safety = iu3(POLY_ERR) + iu3(2e-3);
       for (const it of doc.items.values()) {
         if (it.kind !== "segment" && it.kind !== "arc" && it.kind !== "via") continue;
-        if (nm6(it.node) !== st2.guardedNetName || !boxesHit(itemBoxIU(it) || [0, 0, -1, -1], sb)) continue;
+        if (nm7(it.node) !== st2.guardedNetName || !boxesHit(itemBoxIU(it) || [0, 0, -1, -1], sb)) continue;
         const n2 = it.node;
         const layer = it.kind === "via" ? "F.Cu" : K.str((K.kid(n2, "layer") || [])[1]);
         const margin = viaSize2 / 2 + clearance(st2.guardedNetName, layer, it.kind === "via" ? "via" : void 0) + safety;
@@ -52602,8 +52602,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   function uniqueZoneName(doc, base2) {
     const used = /* @__PURE__ */ new Set();
     for (const it of doc.items.values()) if (it.kind === "zone") {
-      const nm6 = K.kid(it.node, "name");
-      if (nm6) used.add(K.str(nm6[1]));
+      const nm7 = K.kid(it.node, "name");
+      if (nm7) used.add(K.str(nm7[1]));
     }
     if (!base2 || !used.has(base2)) return base2;
     let root3 = base2;
@@ -52621,11 +52621,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (isList(c) && c[0] === "attr") n2.splice(i, 1);
     }
     freshUuid(n2);
-    const nm6 = K.kid(n2, "name");
-    if (nm6) {
-      const u = uniqueZoneName(doc, K.str(nm6[1]));
-      if (u) nm6[1] = u;
-      else n2.splice(n2.indexOf(nm6), 1);
+    const nm7 = K.kid(n2, "name");
+    if (nm7) {
+      const u = uniqueZoneName(doc, K.str(nm7[1]));
+      if (u) nm7[1] = u;
+      else n2.splice(n2.indexOf(nm7), 1);
     }
     return n2;
   }
@@ -52708,8 +52708,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     const fill2 = K.kid(n2, "fill");
     if (fill2 && fill2[1] === "yes") fill2.splice(1, 1);
     freshUuid(n2);
-    const nm6 = K.kid(n2, "name");
-    if (nm6 && K.str(nm6[1])) nm6[1] = uniqueZoneName(doc, K.str(nm6[1]));
+    const nm7 = K.kid(n2, "name");
+    if (nm7 && K.str(nm7[1])) nm7[1] = uniqueZoneName(doc, K.str(nm7[1]));
     const key3 = (x) => zoneLayerList(x).slice().sort().join("|");
     if (key3(n2) === key3(zone.node)) for (const poly of K.kids(n2, "polygon")) {
       const pts = K.kid(poly, "pts");
@@ -56209,8 +56209,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     for (const k of routerWorld(doc).keepouts) {
       if (!k.layers.has(layer) || !pointInPoly(k.shape.pts, p[0], p[1])) continue;
       const z2 = k.id ? doc.items.get(k.id) : null;
-      const nm6 = z2 ? K.kid(z2.node, "name") : null;
-      const name = nm6 ? K.str(nm6[1]) : "";
+      const nm7 = z2 ? K.kid(z2.node, "name") : null;
+      const name = nm7 ? K.str(nm7[1]) : "";
       reason = name ? `Rule area '${name}' disallows tracks.` : "Rule area disallows tracks.";
     }
     const t = hitTestItem(doc, q4[0], q4[1], HIT_MM, (c) => (c.kind === "gr_text" || c.kind === "gr_text_box") && layerOf(c.node) === layer);
@@ -64264,8 +64264,8 @@ Press <esc> to cancel all; double-click to finish`;
         if (l === "*.Cu" || l === "F&B.Cu") copper.forEach((c) => layers.add(c));
         else layers.add(l);
       }
-      const nm6 = K.kid(z2, "name");
-      out.push({ id, name: nm6 ? K.str(nm6[1]) : "", layers, pts, fp, tracks: no("tracks"), vias: no("vias"), pads: no("pads") });
+      const nm7 = K.kid(z2, "name");
+      out.push({ id, name: nm7 ? K.str(nm7[1]) : "", layers, pts, fp, tracks: no("tracks"), vias: no("vias"), pads: no("pads") });
     };
     for (const it of doc.items.values()) {
       if (it.kind === "zone") take(it.node, it.id, ident, null);
@@ -64636,7 +64636,7 @@ Press <esc> to cancel all; double-click to finish`;
         if (not("copperpour")) f5 |= DISALLOW.ZONES;
         if (not("footprints")) f5 |= DISALLOW.FOOTPRINTS;
         if (!f5) return;
-        const nm6 = K.kid(z2, "name"), zn = nm6 ? K.str(nm6[1]) : "", ref = fp ? fp.ref || "" : "";
+        const nm7 = K.kid(z2, "name"), zn = nm7 ? K.str(nm7[1]) : "", ref = fp ? fp.ref || "" : "";
         const name = zn ? fp ? `keepout area '${zn}' of ${ref}` : `keepout area '${zn}'` : fp ? `keepout area of ${ref}` : "keepout area";
         out.push({ name, type, v: {}, implicit: "keepout", cond: `A.intersectsKeepout('${id}')`, layers: zoneLayers(z2), disallow: f5, keepoutOf: fp });
       };
@@ -70664,9 +70664,9 @@ Press <esc> to cancel all; double-click to finish`;
     const s = o.settings || designSettings(o.project || null);
     const tracks = [], vias = [], pads = [], gfx = [], tdZones = [], zones = [];
     const netNames = /* @__PURE__ */ new Map();
-    const name = (node, nm6) => {
+    const name = (node, nm7) => {
       const n2 = netOf(node);
-      if (n2.code > 0 && (nm6 || n2.name) && !netNames.has("#" + n2.code)) netNames.set("#" + n2.code, nm6 || n2.name);
+      if (n2.code > 0 && (nm7 || n2.name) && !netNames.has("#" + n2.code)) netNames.set("#" + n2.code, nm7 || n2.name);
       if (n2.code < 0 && n2.name) netNames.set(n2.name, n2.name);
     };
     let maxClear = Math.max(s.clearance || 0, s.minClearance || 0);
@@ -71090,8 +71090,8 @@ Press <esc> to cancel all; double-click to finish`;
     const key3 = src.id + "|" + c.id + "|" + layer;
     const got = w.pairCache.get(key3);
     if (got !== void 0) return got;
-    const nm6 = (k) => w.netNames.get(k) || (k.startsWith("#") ? w.doc.nets ? String(w.doc.nets.get(+k.slice(1)) || "") : "" : k);
-    const v = Math.max(0, iu5(rulePairClearance(w.doc, w.s, nm6(src.net), nm6(c.net), layer, c.k === "via" ? "via" : void 0)) - DRC_EPSILON2);
+    const nm7 = (k) => w.netNames.get(k) || (k.startsWith("#") ? w.doc.nets ? String(w.doc.nets.get(+k.slice(1)) || "") : "" : k);
+    const v = Math.max(0, iu5(rulePairClearance(w.doc, w.s, nm7(src.net), nm7(c.net), layer, c.k === "via" ? "via" : void 0)) - DRC_EPSILON2);
     w.pairCache.set(key3, v);
     return v;
   }
@@ -73031,8 +73031,8 @@ Press <esc> to cancel all; double-click to finish`;
         for (const parent of parentSheetPaths(sn)) if (!sheets.has(parent)) sheets.set(parent, "");
         for (const c of fpClasses(fp.node)) classes.add(c);
         for (let g = this.parentGroupOf(fp.id), guard = 0; g && guard++ < 64; g = this.parentGroupOf(g.id)) {
-          const nm6 = g.kind === "group" ? K.str(g.node[1]) : "";
-          if (nm6) grps.add(nm6);
+          const nm7 = g.kind === "group" ? K.str(g.node[1]) : "";
+          if (nm7) grps.add(nm7);
         }
       }
       const sorted = (it) => [...it].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
@@ -74099,7 +74099,7 @@ ${formatComponentList(target.components)}`);
   function setNodeNet(doc, n2, name) {
     let code = 0;
     if (name && doc.nets) {
-      for (const [c, nm7] of doc.nets) if (String(nm7) === name) {
+      for (const [c, nm8] of doc.nets) if (String(nm8) === name) {
         code = c;
         break;
       }
@@ -74111,8 +74111,8 @@ ${formatComponentList(target.components)}`);
       const l = n2.findIndex((c, k) => k > 0 && isList(c) && (c[0] === "uuid" || c[0] === "layer" || c[0] === "layers"));
       n2.splice(l > 0 ? l : n2.length, 0, nn);
     }
-    const nm6 = K.kid(n2, "net_name");
-    if (nm6) nm6[1] = name;
+    const nm7 = K.kid(n2, "net_name");
+    if (nm7) nm7[1] = name;
   }
   var pointInPoly7 = (P7, p) => {
     let c = false;
@@ -78950,10 +78950,10 @@ ${formatComponentList(target.components)}`);
       const ct = Math.cos(t), st2 = Math.sin(t);
       return 2 * (cC - cA) * ct * st2 + cB * (ct * ct - st2 * st2) - cD * st2 + cE * ct;
     };
-    const k4 = cA - cD + cF, k3 = 2 * (cE - cB), k2 = 2 * (cF - cA) + 4 * cC, k1 = 2 * (cB + cE), k0 = cA + cD + cF;
-    const scale = Math.max(Math.abs(k4), Math.abs(k3), Math.abs(k2), Math.abs(k1), Math.abs(k0));
+    const k42 = cA - cD + cF, k3 = 2 * (cE - cB), k2 = 2 * (cF - cA) + 4 * cC, k1 = 2 * (cB + cE), k0 = cA + cD + cF;
+    const scale = Math.max(Math.abs(k42), Math.abs(k3), Math.abs(k2), Math.abs(k1), Math.abs(k0));
     if (scale === 0) return [];
-    const params = quarticRoots(k4 / scale, k3 / scale, k2 / scale, k1 / scale, k0 / scale).map((u) => 2 * Math.atan(u));
+    const params = quarticRoots(k42 / scale, k3 / scale, k2 / scale, k1 / scale, k0 / scale).map((u) => 2 * Math.atan(u));
     params.push(Math.PI);
     const out = [];
     for (let t of params) {
@@ -83623,8 +83623,8 @@ ${formatComponentList(target.components)}`);
         if (p) n2.splice(n2.indexOf(p), 1);
       }
       if (n2[0] === "zone" && !doc.fpEditor) {
-        const nm6 = K.kid(n2, "name");
-        if (nm6 && K.str(nm6[1])) nm6[1] = uniqueZoneName(doc, K.str(nm6[1]));
+        const nm7 = K.kid(n2, "name");
+        if (nm7 && K.str(nm7[1])) nm7[1] = uniqueZoneName(doc, K.str(nm7[1]));
       }
     }
     const changes = [], ids = [];
@@ -91233,8 +91233,8 @@ Press <esc> to cancel all; double-click to finish`;
     if (it.kind === "zone") {
       const names = zoneLayers(n2).map(L);
       const keep = K.kid(n2, "keepout");
-      const nm6 = K.kid(n2, "name");
-      const zn = nm6 ? K.str(nm6[1]) : "";
+      const nm7 = K.kid(n2, "name");
+      const zn = nm7 ? K.str(nm7[1]) : "";
       const ld = names.length === 1 ? `on ${names[0]}` : names.length === 2 ? `on ${names[0]} and ${names[1]}` : names.length === 3 ? `on ${names[0]}, ${names[1]} and ${names[2]}` : names.length > 3 ? `on ${names[0]}, ${names[1]} and ${names.length - 2} more` : "";
       if (keep) return zn ? `Rule area '${zn}' ${ld}` : `Rule Area ${ld}`;
       if (isTeardropZone2(n2)) return `Teardrop ${netnameMsg(netOf(n2))} ${ld}`;
@@ -91249,8 +91249,8 @@ Press <esc> to cancel all; double-click to finish`;
       return `Dimension '${ellipsizeMenuText(gt ? K.str(gt[1]) : "")}' on ${L(layerOf(n2))}`;
     }
     if (it.kind === "group") {
-      const nm6 = typeof n2[1] === "string" ? K.str(n2[1]) : "", cnt = K.groupMemberIds(n2).length;
-      return nm6 ? `Group '${nm6}', ${cnt} members` : `Unnamed Group, ${cnt} members`;
+      const nm7 = typeof n2[1] === "string" ? K.str(n2[1]) : "", cnt = K.groupMemberIds(n2).length;
+      return nm7 ? `Group '${nm7}', ${cnt} members` : `Unnamed Group, ${cnt} members`;
     }
     if (it.kind === "table" && K.drillModel.isGeneratedKind(n2[0])) return K.drillModel.generatedMsg(doc, n2).description;
     if (it.kind === "table") {
@@ -91636,8 +91636,8 @@ Press <esc> to cancel all; double-click to finish`;
         if (isLocked(n2)) add6("Status", "Locked");
         const names = zl.map((l) => boardLayerName3(doc, l));
         add6("Layer", names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : names.length === 3 ? `${names[0]}, ${names[1]} and ${names[2]}` : names.length > 3 ? `${names[0]}, ${names[1]} and ${names.length - 2} more` : "");
-        const nm6 = K.kid(n2, "name");
-        if (nm6 && K.str(nm6[1])) add6("Name", K.str(nm6[1]));
+        const nm7 = K.kid(n2, "name");
+        if (nm7 && K.str(nm7[1])) add6("Name", K.str(nm7[1]));
         if (!keep) {
           const fill2 = K.kid(n2, "fill");
           const fm = fill2 && K.kid(fill2, "mode") ? K.str(K.kid(fill2, "mode")[1]) : "";
@@ -91815,8 +91815,8 @@ Press <esc> to cancel all; double-click to finish`;
       }
       if (it && it.kind === "group") {
         const n2 = it.node;
-        const nm6 = typeof n2[1] === "string" ? K.str(n2[1]) : "";
-        add6("Group", nm6 || "<unnamed>");
+        const nm7 = typeof n2[1] === "string" ? K.str(n2[1]) : "";
+        add6("Group", nm7 || "<unnamed>");
         add6("Members", K.groupMemberIds(n2).length);
         if (!fpEd && isLocked(n2)) add6("Status", "Locked");
         return out;
@@ -91872,15 +91872,15 @@ Press <esc> to cancel all; double-click to finish`;
     if (opts.net && !list.length) {
       const NT = netTable(doc), name = opts.net;
       let code = 0;
-      for (const [c, nm6] of NT.byCode) if (nm6 === name) {
+      for (const [c, nm7] of NT.byCode) if (nm7 === name) {
         code = c;
         break;
       }
       if (!code) {
         let i = 0;
-        for (const nm6 of NT.byName.keys()) {
+        for (const nm7 of NT.byName.keys()) {
           i++;
-          if (nm6 === name) {
+          if (nm7 === name) {
             code = i;
             break;
           }
@@ -93947,9 +93947,9 @@ Press <esc> to cancel all; double-click to finish`;
         const ch = [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2], v = vsub(m, ch), justOff = Math.hypot(s[0] - e[0], s[1] - e[1]) / 100;
         const A2 = vadd(ch, resized(v, justOff)), u = resized(v, 1);
         const t = Math.max(0, (raw[0] - A2[0]) * u[0] + (raw[1] - A2[1]) * u[1]);
-        const nm6 = vadd(A2, vmul(u, t));
-        if (Math.abs(crossZ(nm6[0] - s[0], nm6[1] - s[1], e[0] - s[0], e[1] - s[1])) < 1e-12) return null;
-        return { start: s, mid: nm6, end: e };
+        const nm7 = vadd(A2, vmul(u, t));
+        if (Math.abs(crossZ(nm7[0] - s[0], nm7[1] - s[1], e[0] - s[0], e[1] - s[1])) < 1e-12) return null;
+        return { start: s, mid: nm7, end: e };
       }
       const r = Math.max(ARC_MIN_RADIUS, Math.hypot(raw[0] - c[0], raw[1] - c[1]));
       return arcFromCenter(c, vadd(c, resized(vsub(s, c), r)), vadd(c, resized(vsub(e, c), r)));
@@ -97441,11 +97441,11 @@ Press <esc> to cancel all; double-click to finish`;
     return Math.min(pen, kiRound(Math.min(Math.abs(m.textW), Math.abs(m.textH)) * 0.25));
   }
   var dimUnits = (m) => m.unitsMode < 3 ? DIM_UNIT_NAMES[m.unitsMode] : sizeUnits() === "mil" ? "mil" : sizeUnits() === "in" ? "in" : "mm";
-  function dimValueString(m, nm6) {
+  function dimValueString(m, nm7) {
     const u = dimUnits(m);
     let p = m.precision;
     if (p >= 6) p = u === "in" ? p - 4 : u === "mil" ? Math.max(0, p - 7) : u === "mm" ? p - 5 : p - 4;
-    const v = u === "in" ? nm6 / 254e5 : u === "mil" ? nm6 / 25400 : nm6 / 1e6;
+    const v = u === "in" ? nm7 / 254e5 : u === "mil" ? nm7 / 25400 : nm7 / 1e6;
     let s = v.toFixed(Math.max(0, p));
     if (m.suppressZeroes && p > 0) while (s.endsWith("0")) {
       s = s.slice(0, -1);
@@ -97456,8 +97456,8 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return s;
   }
-  function dimBaseText(m, nm6) {
-    let t = m.override !== null ? m.override : dimValueString(m, nm6);
+  function dimBaseText(m, nm7) {
+    let t = m.override !== null ? m.override : dimValueString(m, nm7);
     const u = dimUnits(m);
     if (m.unitsFormat === 1) t += DIM_UNIT_SUFFIX[u];
     else if (m.unitsFormat === 2) t += " (" + DIM_UNIT_SUFFIX[u].trim() + ")";
@@ -97715,12 +97715,12 @@ Press <esc> to cancel all; double-click to finish`;
     return c;
   }
   function fieldIsHidden(node) {
-    const yes6 = (n2) => !!n2 && K.str(n2[1]) !== "no";
+    const yes7 = (n2) => !!n2 && K.str(n2[1]) !== "no";
     const h = K.kid(node, "hide");
-    if (h) return yes6(h);
+    if (h) return yes7(h);
     if (node.includes("hide")) return true;
     const e = K.kid(node, "effects");
-    return !!e && (e.includes("hide") || yes6(K.kid(e, "hide")));
+    return !!e && (e.includes("hide") || yes7(K.kid(e, "hide")));
   }
   function hiddenFieldNode(node) {
     const p = K.cloneNode(node);
@@ -99314,6 +99314,394 @@ Press <esc> to cancel all; double-click to finish`;
     return T.active && a && a.preview && a.preview.hidden && a.preview.hidden.length ? new Set(a.preview.hidden) : null;
   }
 
+  // web/domains/pcb/tools/pcb-tools/reannotate.ts
+  var SORTYFIRST = 256;
+  var DESCENDINGFIRST = 16;
+  var DESCENDINGSECOND = 1;
+  var SORTXFIRST = 0;
+  var ASCENDINGFIRST = 0;
+  var ASCENDINGSECOND = 0;
+  var FRONT_DIRS = [
+    SORTYFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
+    SORTYFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
+    SORTYFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
+    SORTYFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
+    SORTXFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
+    SORTXFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
+    SORTXFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
+    SORTXFIRST + DESCENDINGFIRST + DESCENDINGSECOND
+  ];
+  var BACK_DIRS = [
+    SORTYFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
+    SORTYFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
+    SORTYFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
+    SORTYFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
+    SORTXFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
+    SORTXFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
+    SORTXFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
+    SORTXFIRST + ASCENDINGFIRST + DESCENDINGSECOND
+  ];
+  var MINGRID = 1e3;
+  var MAXERROR = 10;
+  var ACTION_MESSAGE = ["", "(not updated)", "(unannotated; not updated)", "(excluded)", "(unknown suffix; not updated)"];
+  var MAIL_SCH_REF_SUFFIXES_TAG = "ref_suffixes";
+  function parseRefSuffixes(payload) {
+    const lines = payload.split("\n");
+    if (lines[0] !== MAIL_SCH_REF_SUFFIXES_TAG) return null;
+    const out = /* @__PURE__ */ new Map();
+    let rank2 = 0;
+    for (const line5 of lines.slice(1)) {
+      const tab = line5.indexOf("	");
+      if (tab < 0) continue;
+      out.set(line5.slice(0, tab), { rank: rank2++, suffix: line5.slice(tab + 1) });
+    }
+    return out;
+  }
+  function splitRefSuffixes(fps, suffixes, suffixMode) {
+    const splits = /* @__PURE__ */ new Map(), groups2 = /* @__PURE__ */ new Map(), grouped = /* @__PURE__ */ new Set();
+    const segs2 = (p) => p.split("/").filter(Boolean);
+    const groupKey = (fp, sp) => (segs2(fp.path).pop() || "") + "\0" + sp.base;
+    for (const fp of fps) {
+      const sp = { base: fp.ref, suffix: "", representative: fp.id, unknown: false, shared: false };
+      splits.set(fp.id, sp);
+      const sheet = segs2(fp.path);
+      let entry;
+      if (suffixes && sheet.length) {
+        entry = suffixes.get("/" + sheet.join("/"));
+        if (!entry) {
+          sheet.pop();
+          entry = suffixes.get(sheet.map((x) => "/" + x).join("") + "/");
+        }
+      }
+      if (!suffixes && suffixMode && segs2(fp.path).length > 1) {
+        sp.unknown = true;
+        continue;
+      }
+      const suffix = entry ? entry.suffix : "", ref = fp.ref;
+      if (suffix && (ref.length <= suffix.length || !ref.endsWith(suffix))) {
+        sp.unknown = true;
+        continue;
+      }
+      const base2 = ref.slice(0, ref.length - suffix.length), firstDigit = base2.search(/[0-9]/);
+      if (firstDigit < 0) continue;
+      if (/[^0-9]/.test(base2.slice(firstDigit))) {
+        sp.unknown = true;
+        continue;
+      }
+      if (!entry) continue;
+      sp.base = base2;
+      sp.suffix = suffix;
+      grouped.add(fp.id);
+      const k = groupKey(fp, sp);
+      let g = groups2.get(k);
+      if (!g) {
+        g = { rank: entry.rank, representative: fp.id, suffixed: false };
+        groups2.set(k, g);
+      } else if (entry.rank < g.rank) {
+        g.rank = entry.rank;
+        g.representative = fp.id;
+      }
+      g.suffixed = g.suffixed || !!suffix;
+    }
+    for (const fp of fps) {
+      const sp = splits.get(fp.id);
+      if (!grouped.has(fp.id)) continue;
+      const g = groups2.get(groupKey(fp, sp));
+      if (g && g.suffixed) {
+        sp.representative = g.representative;
+        sp.shared = true;
+      }
+    }
+    return splits;
+  }
+  var nm2 = (mm9) => Math.round(mm9 * 1e6);
+  function roundToGrid2(c, grid) {
+    if (!grid) grid = MINGRID;
+    const r = c % grid;
+    c -= r;
+    if (Math.abs(r) > grid / 2) c += c < 0 ? -grid : grid;
+    return c;
+  }
+  function strNumCmp4(a, b, caseSensitive = false) {
+    let i = 0, j = 0;
+    const dig = (c) => c >= "0" && c <= "9";
+    while (i < a.length && j < b.length) {
+      let c1 = a[i], c2 = b[j];
+      if (dig(c1) && dig(c2)) {
+        let n1 = 0, n2 = 0;
+        do {
+          n1 = n1 * 10 + (a.charCodeAt(i) - 48);
+          i++;
+        } while (i < a.length && dig(a[i]));
+        do {
+          n2 = n2 * 10 + (b.charCodeAt(j) - 48);
+          j++;
+        } while (j < b.length && dig(b[j]));
+        if (n1 !== n2) return n1 < n2 ? -1 : 1;
+        c1 = i < a.length ? a[i] : "\0";
+        c2 = j < b.length ? b[j] : "\0";
+      }
+      if (!caseSensitive) {
+        if (c1 !== c2) {
+          const u1 = c1.toUpperCase(), u2 = c2.toUpperCase();
+          if (u1 !== u2) return u1 < u2 ? -1 : 1;
+        }
+      } else if (c1 !== c2) return c1 < c2 ? -1 : 1;
+      if (i < a.length) i++;
+      if (j < b.length) j++;
+    }
+    return i >= a.length && j < b.length ? -1 : i < a.length && j >= b.length ? 1 : 0;
+  }
+  var matches2 = (s, pat) => new RegExp("^" + pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$").test(s);
+  var refDesNumber = (r) => {
+    const m = /\d+/.exec(r);
+    return m ? Number(m[0]) : -1;
+  };
+  function refField(n2) {
+    for (const c of n2) if (Array.isArray(c) && (c[0] === "property" && K.str(c[1]) === "Reference" || c[0] === "fp_text" && K.str(c[1]) === "reference")) return c;
+    return null;
+  }
+  function scaleOf(n2) {
+    const t = K.kid(n2, "transform"), sc = t && K.kid(t, "scale");
+    return sc ? [K.num(sc[1], 1) || 1, K.num(sc[2], 1) || 1] : [1, 1];
+  }
+  var isLocked2 = (n2) => n2.includes("locked") || (() => {
+    const l = K.kid(n2, "locked");
+    return !!l && K.str(l[1]) !== "no";
+  })();
+  function geographicalReannotate(doc, o) {
+    const report2 = [], show = (severity, text5) => {
+      for (const t of text5.split("\n")) report2.push({ severity, text: t });
+    };
+    const fmt7 = o.fmt || ((v) => v.toFixed(4) + " mm");
+    const coord = (x, y) => `${fmt7(x / 1e6)}, ${fmt7(y / 1e6)}`;
+    const excludes = o.exclude.split(/[,\s]+/).filter(Boolean);
+    const grid = nm2(o.grid);
+    const front = [], back = [];
+    const fps = Array.from(doc.items.values()).filter((it) => it.kind === "footprint");
+    const refOf6 = (n2) => {
+      const rf = refField(n2);
+      return rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
+    };
+    const pathOf = (n2) => {
+      const p = K.kid(n2, "path");
+      return p ? K.str(p[1]) : "";
+    };
+    const splits = splitRefSuffixes(fps.map((fp) => ({ id: fp.id, ref: refOf6(fp.node), path: pathOf(fp.node) })), o.suffixes ? parseRefSuffixes(o.suffixes) : null, !!o.suffixMode);
+    for (const fp of fps) {
+      const n2 = fp.node, [fx, fy, rot5] = K.atOf(n2), [sx, sy] = scaleOf(n2);
+      const rf = refField(n2), ref = rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
+      let x = fx, y = fy;
+      if (!o.useFootprintLocation && rf) {
+        const ra = K.kid(rf, "at");
+        if (ra) {
+          const r = rot5 * Math.PI / 180, lx = K.num(ra[1]) * sx, ly = K.num(ra[2]) * sy;
+          x = fx + lx * Math.cos(r) + ly * Math.sin(r);
+          y = fy - lx * Math.sin(r) + ly * Math.cos(r);
+        }
+      }
+      const layer = K.kid(n2, "layer"), isFront2 = !layer || K.str(layer[1]) === "F.Cu";
+      const sp = splits.get(fp.id);
+      const info = {
+        id: fp.id,
+        ref,
+        fpid: K.str(n2[1]),
+        x: nm2(x),
+        y: nm2(y),
+        rx: roundToGrid2(nm2(x), grid),
+        ry: roundToGrid2(nm2(y), grid),
+        front: isFront2,
+        action: 0 /* UPDATE */,
+        prefix: "",
+        suffix: sp.suffix,
+        representative: sp.representative,
+        shared: sp.shared,
+        held: isLocked2(n2) && o.excludeLocked
+      };
+      let firstnum = -1;
+      if (!ref) info.action = 1 /* EMPTY */;
+      else {
+        firstnum = ref.search(/\d/);
+        if (firstnum < 0) info.action = 2 /* INVALID */;
+      }
+      info.prefix = firstnum < 0 ? ref : ref.slice(0, firstnum);
+      for (const ex of excludes) {
+        if (ex.endsWith("*") ? matches2(ref, ex) : ex === info.prefix) {
+          info.action = 3 /* EXCLUDE */;
+          info.held = true;
+          break;
+        }
+      }
+      const outOfScope = isLocked2(n2) && o.excludeLocked || o.scope === "selection" && !(o.selected && o.selected.has(fp.id)) || o.scope === "front" && !isFront2 || o.scope === "back" && isFront2;
+      if (info.action === 0 /* UPDATE */ && outOfScope) info.action = 3 /* EXCLUDE */;
+      if (info.action === 0 /* UPDATE */ && sp.unknown) info.action = 4 /* UNKNOWN_SUFFIX */;
+      (isFront2 ? front : back).push(info);
+    }
+    const groupActions = /* @__PURE__ */ new Map(), scopedGroups = /* @__PURE__ */ new Set(), heldGroups = /* @__PURE__ */ new Set(), groupSuffixes = /* @__PURE__ */ new Map();
+    for (const side of [front, back]) for (const f5 of side) {
+      if (!f5.shared) continue;
+      if (f5.representative === f5.id) groupActions.set(f5.id, f5.action);
+      if (f5.action === 0 /* UPDATE */) scopedGroups.add(f5.representative);
+      if (f5.held) heldGroups.add(f5.representative);
+    }
+    for (const side of [front, back]) for (const f5 of side) {
+      if (!f5.shared) continue;
+      if (heldGroups.has(f5.representative)) f5.action = 3 /* EXCLUDE */;
+      else if (scopedGroups.has(f5.representative)) f5.action = 0 /* UPDATE */;
+      else f5.action = groupActions.get(f5.representative);
+      let l = groupSuffixes.get(f5.representative);
+      if (!l) {
+        l = [];
+        groupSuffixes.set(f5.representative, l);
+      }
+      l.push(f5.suffix);
+    }
+    const sorter = (dirs) => {
+      const code = dirs[o.sortCode >= 0 && o.sortCode < 8 ? o.sortCode : 0];
+      const yFirst = !!(code & SORTYFIRST), descFirst = !!(code & DESCENDINGFIRST), descSecond = !!(code & DESCENDINGSECOND);
+      return (a, b) => {
+        let x0 = a.rx, x1 = b.rx, y0 = a.ry, y1 = b.ry;
+        if (yFirst) {
+          [x0, y0] = [y0, x0];
+          [x1, y1] = [y1, x1];
+        }
+        if (descFirst) [x0, x1] = [x1, x0];
+        if (descSecond) [y0, y1] = [y1, y0];
+        return x0 !== x1 ? x0 < x1 ? -1 : 1 : y0 !== y1 ? y0 < y1 ? -1 : 1 : 0;
+      };
+    };
+    front.sort(sorter(FRONT_DIRS));
+    back.sort(sorter(BACK_DIRS));
+    const prefixes = [];
+    const prefixInfo = (p, start = 1) => {
+      let f5 = prefixes.find((x) => x.prefix === p);
+      if (!f5) {
+        f5 = { prefix: p, last: Math.max(start - 1, 0), unavailable: /* @__PURE__ */ new Set() };
+        prefixes.push(f5);
+      }
+      return f5;
+    };
+    const takenRefs = /* @__PURE__ */ new Set(), suffixedRefs = /* @__PURE__ */ new Set(), newBases = /* @__PURE__ */ new Map();
+    for (const side of [front, back]) for (const f5 of side) {
+      if (f5.action === 0 /* UPDATE */) continue;
+      takenRefs.add(f5.ref);
+      if (f5.suffix || f5.action === 4 /* UNKNOWN_SUFFIX */) suffixedRefs.add(f5.ref);
+      if (f5.action === 3 /* EXCLUDE */ || f5.action === 4 /* UNKNOWN_SUFFIX */) prefixInfo(f5.prefix).unavailable.add(refDesNumber(f5.ref));
+    }
+    const changes = [], bad = [];
+    const build = (side, startText, prefix, remove) => {
+      const start = Math.max(0, parseInt(startText, 10) || 0);
+      const have = prefix.length > 0, add6 = have && !remove;
+      remove = remove && have;
+      let msg = (side[0].front ? "Front Footprints" : "Back Footprints") + " " + (o.useFootprintLocation ? "(sorted by footprint location)" : "(sorted by reference designator location)");
+      msg += "\n-------------------------------------------------------------";
+      side.forEach((f5, i) => {
+        msg += `
+${i + 1} ${f5.ref || "unannotated footprint"} at ${coord(f5.x, f5.y)} (rounded to ${coord(f5.rx, f5.ry)})`;
+      });
+      show("info", msg);
+      if (start !== 0) for (const p of prefixes) p.last = start - 1;
+      for (const f5 of side) {
+        const c = { id: f5.id, action: f5.action, from: f5.ref, to: f5.ref, suffix: f5.suffix, representative: f5.representative };
+        if (c.action === 1 /* EMPTY */ || c.action === 2 /* INVALID */) {
+          changes.push(c);
+          bad.push({ ref: f5.ref, fpid: f5.fpid, x: f5.x / 1e6, y: f5.y / 1e6 });
+          continue;
+        }
+        if (c.action === 0 /* UPDATE */ && f5.representative !== f5.id) {
+          changes.push(c);
+          continue;
+        }
+        if (c.action === 0 /* UPDATE */) {
+          let p = f5.prefix;
+          const present = p.indexOf(prefix) === 0;
+          if (add6 && !present) p = prefix + p;
+          if (remove && present) p = p.slice(prefix.length);
+          const info = prefixInfo(p, start);
+          let num26 = info.last + 1;
+          const suffixes = groupSuffixes.get(f5.id) || [f5.suffix];
+          const clashes = (b) => suffixes.some((sfx) => (sfx ? takenRefs : suffixedRefs).has(b + sfx));
+          while (info.unavailable.has(num26) || clashes(info.prefix + num26)) num26++;
+          const base2 = info.prefix + num26;
+          for (const sfx of suffixes) {
+            takenRefs.add(base2 + sfx);
+            if (sfx) suffixedRefs.add(base2 + sfx);
+          }
+          newBases.set(f5.id, base2);
+          c.to = base2 + f5.suffix;
+          info.last = num26;
+        }
+        changes.push(c);
+      }
+    };
+    if (front.length) build(front, o.frontStart, o.frontPrefix, o.removeFrontPrefix);
+    if (back.length) build(back, o.backStart, o.backPrefix, o.removeBackPrefix);
+    for (const c of changes) if (c.action === 0 /* UPDATE */ && c.representative !== c.id) c.to = (newBases.get(c.representative) || "") + c.suffix;
+    changes.sort((a, b) => strNumCmp4(a.from, b.from, true));
+    let plan = "Reference Designator Prefixes in Use\n-------------------------------------------------------------\n";
+    plan += prefixes.map((p, i) => p.prefix + ((i + 1) % 16 === 0 ? "\n" : " ")).join("");
+    if (excludes.length) plan += `
+(Excluding ${excludes.join(" ")} from reannotation.)`;
+    show("info", plan);
+    let log = "Change Log\n-------------------------------------------------------------";
+    for (const c of changes) log += c.action !== 0 /* UPDATE */ ? `
+${c.from || "unannotated footprint"}  ${ACTION_MESSAGE[c.action]}` : `
+${c.from || "unannotated footprint"} -> ${c.to || "unannotated footprint"}`;
+    show("action", log);
+    let errors = 0;
+    for (let i = 0; i < changes.length && errors <= MAXERROR; i++) {
+      if (changes[i].action === 1 /* EMPTY */ || changes[i].action === 2 /* INVALID */) continue;
+      for (let j = i + 1; j < changes.length; j++) {
+        if (changes[i].to === changes[j].to) {
+          show("error", `Duplicate instances of ${changes[j].to}`);
+          if (errors++ > MAXERROR) {
+            show("error", "Aborted: too many errors");
+            break;
+          }
+        }
+      }
+    }
+    const ok = errors === 0;
+    if (!ok) show("error", "Selected options resulted in errors! Change them and try again.");
+    else if (bad.length) {
+      let m = `PCB has ${bad.length} empty or invalid reference designations.
+You may wish to run DRC with 'Test for parity between PCB and schematic' checked.`;
+      for (const b of bad) m += `
+    RefDes: ${b.ref || "unannotated footprint"}; footprint: ${b.fpid || "unknown"} at ${coord(nm2(b.x), nm2(b.y))} on PCB.`;
+      show("warning", m);
+    }
+    const unknownSuffixes = changes.filter((c) => c.action === 4 /* UNKNOWN_SUFFIX */).length;
+    if (ok && unknownSuffixes > 0) show("warning", `${unknownSuffixes} footprints keep their references because their sheet suffixes could not be determined. Open the schematic editor and update the PCB from it if needed before renumbering them.`);
+    const out = [], renames = [];
+    if (ok) for (const c of changes) {
+      if (c.to === c.from) continue;
+      const it = doc.items.get(c.id);
+      if (!it) continue;
+      const n2 = clone(it.node), rf = refField(n2);
+      if (!rf) continue;
+      rf[2] = c.to;
+      out.push(replacedChange(it, n2));
+      renames.push({ id: c.id, from: c.from, to: c.to });
+    }
+    return { ok, bad, report: report2, changes: out, renames };
+  }
+  function reannotateOrder(sortCode, pts) {
+    const infos = pts.map((p, i) => ({ i, rx: p[0], ry: p[1] }));
+    const code = FRONT_DIRS[sortCode] ?? FRONT_DIRS[0];
+    const yFirst = !!(code & SORTYFIRST), descFirst = !!(code & DESCENDINGFIRST), descSecond = !!(code & DESCENDINGSECOND);
+    infos.sort((a, b) => {
+      let x0 = a.rx, x1 = b.rx, y0 = a.ry, y1 = b.ry;
+      if (yFirst) {
+        [x0, y0] = [y0, x0];
+        [x1, y1] = [y1, x1];
+      }
+      if (descFirst) [x0, x1] = [x1, x0];
+      if (descSecond) [y0, y1] = [y1, y0];
+      return x0 !== x1 ? x0 < x1 ? -1 : 1 : y0 !== y1 ? y0 < y1 ? -1 : 1 : 0;
+    });
+    return infos.map((x) => x.i);
+  }
+
   // web/domains/pcb/tools/pcb-tools/off-grid.ts
   var r65 = (v) => Math.round(v * 1e6) / 1e6;
   var PER_POINT = /* @__PURE__ */ new Set(["segment", "gr_line", "gr_rect", "gr_poly"]);
@@ -99342,9 +99730,10 @@ Press <esc> to cancel all; double-click to finish`;
     return l ? String(l[1]) : void 0;
   };
   var isFree = (it) => !it.parent;
+  var k4 = (v) => Math.round(Math.round(v * 1e6) / 100);
   function landings(doc) {
     const out = /* @__PURE__ */ new Set();
-    const key3 = (x, y) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)}`;
+    const key3 = (x, y) => `${k4(x)},${k4(y)}`;
     for (const it of doc.items.values()) {
       if (it.kind === "footprint") for (const p of padsOf(it)) out.add(key3(p.x, p.y));
       else if (it.kind === "via") {
@@ -99362,7 +99751,7 @@ Press <esc> to cancel all; double-click to finish`;
     let checked = 0;
     const bad = (d) => Math.abs(d[0]) > tol || Math.abs(d[1]) > tol;
     const land = want.tracks ? landings(doc) : /* @__PURE__ */ new Set();
-    const key3 = (p) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+    const key3 = (p) => `${k4(p[0])},${k4(p[1])}`;
     const seenEnd = /* @__PURE__ */ new Set();
     for (const it of doc.items.values()) {
       if (!isFree(it)) continue;
@@ -99393,7 +99782,7 @@ Press <esc> to cancel all; double-click to finish`;
       }
     }
     const order = { footprint: 0, via: 1, track_end: 2 };
-    rows.sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || a.name.localeCompare(b.name, void 0, { numeric: true }) || a.y - b.y || a.x - b.x);
+    rows.sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || strNumCmp4(a.name, b.name) || a.y - b.y || a.x - b.x);
     return { rows, checked, grid: [g.gx, g.gy], origin: [g.ox, g.oy] };
   }
   function alignedNode(it, g) {
@@ -99429,7 +99818,7 @@ Press <esc> to cancel all; double-click to finish`;
     const out = /* @__PURE__ */ new Map();
     const items = [];
     const ends = /* @__PURE__ */ new Map();
-    const key3 = (p) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+    const key3 = (p) => `${k4(p[0])},${k4(p[1])}`;
     for (const r of rows) {
       if (r.kind === "track_end") {
         ends.set(key3([r.x, r.y]), snapPoint([r.x, r.y], g));
@@ -99856,7 +100245,7 @@ Press <esc> to cancel all; double-click to finish`;
     if (t.offset[0] || t.offset[1]) translateNode(node, t.offset[0], t.offset[1]);
     if (t.rot) rotateNode(node, pos[0] + t.offset[0], pos[1] + t.offset[1], t.rot);
   }
-  function strNumCmp4(a, b) {
+  function strNumCmp5(a, b) {
     let i = 0, j = 0;
     const dig = (c) => c >= "0" && c <= "9";
     while (i < a.length && j < b.length) {
@@ -99882,7 +100271,7 @@ Press <esc> to cancel all; double-click to finish`;
     };
     for (const b of blocks) {
       if (!b.skip) {
-        const fps = b.fps.slice().sort((p, q4) => strNumCmp4(p.ref, q4.ref) || (p.pos[1] === q4.pos[1] ? p.pos[0] - q4.pos[0] : q4.pos[1] - p.pos[1]));
+        const fps = b.fps.slice().sort((p, q4) => strNumCmp5(p.ref, q4.ref) || (p.pos[1] === q4.pos[1] ? p.pos[0] - q4.pos[0] : q4.pos[1] - p.pos[1]));
         for (const fp of fps) {
           const m = /^(.*?)(\d*)$/.exec(fp.ref);
           const stem = m[1];
@@ -100049,8 +100438,8 @@ Press <esc> to cancel all; double-click to finish`;
     }
     return true;
   }
-  var nm2 = (v) => Math.round(v * 1e6);
-  var pk = (p) => nm2(p[0]) + "," + nm2(p[1]);
+  var nm3 = (v) => Math.round(v * 1e6);
+  var pk = (p) => nm3(p[0]) + "," + nm3(p[1]);
   var isCu = (l) => /\.Cu$/.test(l);
   var solidFill2 = (n2) => {
     const f5 = K.kid(n2, "fill");
@@ -103956,7 +104345,7 @@ Press <esc> to cancel all; double-click to finish`;
 
   // web/domains/pcb/tools/pcb-tools/engine-route.ts
   var NM3 = 1e6;
-  var nm3 = (v) => Math.round(v * NM3);
+  var nm4 = (v) => Math.round(v * NM3);
   var mm8 = (v) => v / NM3;
   var api3 = () => appGlobal(() => editorState().engine || null, null);
   var apiOverride = null;
@@ -104027,24 +104416,24 @@ Press <esc> to cancel all; double-click to finish`;
       trackIndex: R3.trackIndex,
       viaIndex: R3.viaIndex,
       useCustomTrackVia: !!R3.useCustomTrackVia,
-      customTrackWidth: nm3(R3.customTrackWidth),
-      customViaSize: nm3(R3.customVia.diameter),
-      customViaDrill: nm3(R3.customVia.drill),
+      customTrackWidth: nm4(R3.customTrackWidth),
+      customViaSize: nm4(R3.customVia.diameter),
+      customViaDrill: nm4(R3.customVia.drill),
       diffPairIndex: R3.diffPairIndex,
       useCustomDiffPair: !!R3.useCustomDiffPair,
-      customDiffPair: { width: nm3(R3.customDiffPair.width), gap: nm3(R3.customDiffPair.gap), viaGap: nm3(R3.diffPairViaGapSameAsGap ? R3.customDiffPair.gap : R3.customDiffPair.via_gap) },
+      customDiffPair: { width: nm4(R3.customDiffPair.width), gap: nm4(R3.customDiffPair.gap), viaGap: nm4(R3.diffPairViaGapSameAsGap ? R3.customDiffPair.gap : R3.customDiffPair.via_gap) },
       useConnectedWidth: !!R3.useConnectedWidth,
       tempOverride: !!R3.tempOverride
     };
-    if (gx > 0) out.grid = { size: [nm3(gx), nm3(gy)], origin: [nm3(R3.gridOrigin[0]), nm3(R3.gridOrigin[1])], snap: true };
+    if (gx > 0) out.grid = { size: [nm4(gx), nm4(gy)], origin: [nm4(R3.gridOrigin[0]), nm4(R3.gridOrigin[1])], snap: true };
     return out;
   }
   function pointer(p) {
     const q4 = p || X2.raw;
     const out = { shift: X2.shift, ctrl: X2.ctrl, noGrid: X2.ctrl };
     if (q4) {
-      out.x = nm3(q4[0]);
-      out.y = nm3(q4[1]);
+      out.x = nm4(q4[0]);
+      out.y = nm4(q4[1]);
     }
     return out;
   }
@@ -104833,8 +105222,8 @@ Press <esc> to cancel all; double-click to finish`;
       if (on(o.texts)) {
         for (const it of items) if (it.kind === "gr_text" && edaMatches(unescapeKiCad(K.str(it.node[1])), o)) hits2.push({ kind: "item", id: it.id, what: "text" });
         for (const it of items) if (it.kind === "zone") {
-          const nm6 = K.kid(it.node, "name");
-          if (edaMatches(nm6 ? K.str(nm6[1]) : "", o)) hits2.push({ kind: "item", id: it.id, what: "zone" });
+          const nm7 = K.kid(it.node, "name");
+          if (edaMatches(nm7 ? K.str(nm7[1]) : "", o)) hits2.push({ kind: "item", id: it.id, what: "zone" });
         }
       }
     }
@@ -104991,7 +105380,7 @@ Press <esc> to cancel all; double-click to finish`;
       if (isList(c) && c[0] === "net") n2.splice(i, 1);
     }
   }
-  function scaleOf(n2) {
+  function scaleOf2(n2) {
     const t = K.kid(n2, "transform");
     const s = t && K.kid(t, "scale");
     return s ? [K.num(s[1], 1) || 1, K.num(s[2], 1) || 1] : [1, 1];
@@ -105399,7 +105788,7 @@ Press <esc> to cancel all; double-click to finish`;
     setFootprintAt(n2, px, py, no);
     if (orient - no) rotateFootprintNode(n2, orient - no);
     if (!opt.resetTransform) {
-      const [sx, sy] = scaleOf(existing), [nx, ny] = scaleOf(n2);
+      const [sx, sy] = scaleOf2(existing), [nx, ny] = scaleOf2(n2);
       if (sx !== nx || sy !== ny) applyScale(n2, sx, sy);
     }
     setLocked2(n2, !!(K.kid(existing, "locked") || existing.includes("locked")) && str10((K.kid(existing, "locked") || ["", "yes"])[1]) !== "no");
@@ -108103,8 +108492,8 @@ Please remove the objects that use these layers first.`, page: 1 };
     return true;
   }
   function dogbonePair(A2, B3, radius, addSlots, out, narrow) {
-    const nm6 = (p) => [Math.round(p[0] * 1e6), Math.round(p[1] * 1e6)], mm9 = (p) => [p[0] / 1e6, p[1] / 1e6];
-    const a0 = nm6(A2.a), a1 = nm6(A2.b), b0 = nm6(B3.a), b1 = nm6(B3.b);
+    const nm7 = (p) => [Math.round(p[0] * 1e6), Math.round(p[1] * 1e6)], mm9 = (p) => [p[0] / 1e6, p[1] / 1e6];
+    const a0 = nm7(A2.a), a1 = nm7(A2.b), b0 = nm7(B3.a), b1 = nm7(B3.b);
     if (a0[0] === a1[0] && a0[1] === a1[1] || b0[0] === b1[0] && b0[1] === b1[1]) return null;
     if (!shared(A2, B3)) return null;
     if (segsParallel(a0, a1, b0, b1)) return false;
@@ -108811,8 +109200,8 @@ Please remove the objects that use these layers first.`, page: 1 };
     const u = fp ? K.kid(fp.node, "units") : null;
     if (!u) return [];
     return K.kids(u, "unit").map((n2) => {
-      const nm6 = K.kid(n2, "name"), p = K.kid(n2, "pins");
-      return { name: nm6 ? K.str(nm6[1]) : "", pins: p ? p.slice(1).map(K.str) : [] };
+      const nm7 = K.kid(n2, "name"), p = K.kid(n2, "pins");
+      return { name: nm7 ? K.str(nm7[1]) : "", pins: p ? p.slice(1).map(K.str) : [] };
     });
   }
   var padOf = (doc, key3) => {
@@ -109587,18 +109976,18 @@ Please remove the objects that use these layers first.`, page: 1 };
     }
   }
   function validateShapeGeom(g) {
-    const nm6 = (v) => Math.round(v * 1e6);
-    const same5 = (a, b) => nm6(a[0]) === nm6(b[0]) && nm6(a[1]) === nm6(b[1]);
+    const nm7 = (v) => Math.round(v * 1e6);
+    const same5 = (a, b) => nm7(a[0]) === nm7(b[0]) && nm7(a[1]) === nm7(b[1]);
     if (g.kind === "rect") return same5(g.start, g.end) ? "Rectangle cannot be zero-sized." : null;
-    if (g.kind === "ellipse" || g.kind === "ellipse_arc") return !(nm6(g.major) > 0) ? "Major radius must be greater than 0" : !(nm6(g.minor) > 0) ? "Minor radius must be greater than 0" : null;
-    if (g.kind === "circle") return !(nm6(Math.hypot(g.end[0] - g.center[0], g.end[1] - g.center[1])) > 0) ? "Radius must be greater than 0" : null;
+    if (g.kind === "ellipse" || g.kind === "ellipse_arc") return !(nm7(g.major) > 0) ? "Major radius must be greater than 0" : !(nm7(g.minor) > 0) ? "Minor radius must be greater than 0" : null;
+    if (g.kind === "circle") return !(nm7(Math.hypot(g.end[0] - g.center[0], g.end[1] - g.center[1])) > 0) ? "Radius must be greater than 0" : null;
     if (g.kind === "arc") {
       if (same5(g.start, g.mid) || same5(g.mid, g.end)) return "Arc must have at least 2 distinct points";
       const a = arcAngles(g);
       if (!a) return "Arc must have at least 2 distinct points";
-      if (!(nm6(r66(a.sweep)) > 0)) return "Arc angle must be greater than 0";
-      if (!(nm6(a.r) > 0)) return "Radius must be greater than 0";
-      const ci = [nm6(a.c[0]) / 1e6, nm6(a.c[1]) / 1e6], rIU = a.r * 1e6;
+      if (!(nm7(r66(a.sweep)) > 0)) return "Arc angle must be greater than 0";
+      if (!(nm7(a.r) > 0)) return "Radius must be greater than 0";
+      const ci = [nm7(a.c[0]) / 1e6, nm7(a.c[1]) / 1e6], rIU = a.r * 1e6;
       const maxOffset = Math.max(Math.abs(a.c[0] * 1e6), Math.abs(a.c[1] * 1e6)) + rIU;
       if (maxOffset >= 2147483647 / 2 || same5(ci, g.start) || same5(ci, g.end)) return `Invalid Arc with radius ${rIU.toFixed(6)} and angle ${a.sweep.toFixed(6)}.`;
     }
@@ -109683,394 +110072,6 @@ Please remove the objects that use these layers first.`, page: 1 };
         }
       });
     }
-  }
-
-  // web/domains/pcb/tools/pcb-tools/reannotate.ts
-  var SORTYFIRST = 256;
-  var DESCENDINGFIRST = 16;
-  var DESCENDINGSECOND = 1;
-  var SORTXFIRST = 0;
-  var ASCENDINGFIRST = 0;
-  var ASCENDINGSECOND = 0;
-  var FRONT_DIRS = [
-    SORTYFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
-    SORTYFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
-    SORTYFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
-    SORTYFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
-    SORTXFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
-    SORTXFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
-    SORTXFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
-    SORTXFIRST + DESCENDINGFIRST + DESCENDINGSECOND
-  ];
-  var BACK_DIRS = [
-    SORTYFIRST + ASCENDINGFIRST + DESCENDINGSECOND,
-    SORTYFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
-    SORTYFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
-    SORTYFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
-    SORTXFIRST + DESCENDINGFIRST + ASCENDINGSECOND,
-    SORTXFIRST + DESCENDINGFIRST + DESCENDINGSECOND,
-    SORTXFIRST + ASCENDINGFIRST + ASCENDINGSECOND,
-    SORTXFIRST + ASCENDINGFIRST + DESCENDINGSECOND
-  ];
-  var MINGRID = 1e3;
-  var MAXERROR = 10;
-  var ACTION_MESSAGE = ["", "(not updated)", "(unannotated; not updated)", "(excluded)", "(unknown suffix; not updated)"];
-  var MAIL_SCH_REF_SUFFIXES_TAG = "ref_suffixes";
-  function parseRefSuffixes(payload) {
-    const lines = payload.split("\n");
-    if (lines[0] !== MAIL_SCH_REF_SUFFIXES_TAG) return null;
-    const out = /* @__PURE__ */ new Map();
-    let rank2 = 0;
-    for (const line5 of lines.slice(1)) {
-      const tab = line5.indexOf("	");
-      if (tab < 0) continue;
-      out.set(line5.slice(0, tab), { rank: rank2++, suffix: line5.slice(tab + 1) });
-    }
-    return out;
-  }
-  function splitRefSuffixes(fps, suffixes, suffixMode) {
-    const splits = /* @__PURE__ */ new Map(), groups2 = /* @__PURE__ */ new Map(), grouped = /* @__PURE__ */ new Set();
-    const segs2 = (p) => p.split("/").filter(Boolean);
-    const groupKey = (fp, sp) => (segs2(fp.path).pop() || "") + "\0" + sp.base;
-    for (const fp of fps) {
-      const sp = { base: fp.ref, suffix: "", representative: fp.id, unknown: false, shared: false };
-      splits.set(fp.id, sp);
-      const sheet = segs2(fp.path);
-      let entry;
-      if (suffixes && sheet.length) {
-        entry = suffixes.get("/" + sheet.join("/"));
-        if (!entry) {
-          sheet.pop();
-          entry = suffixes.get(sheet.map((x) => "/" + x).join("") + "/");
-        }
-      }
-      if (!suffixes && suffixMode && segs2(fp.path).length > 1) {
-        sp.unknown = true;
-        continue;
-      }
-      const suffix = entry ? entry.suffix : "", ref = fp.ref;
-      if (suffix && (ref.length <= suffix.length || !ref.endsWith(suffix))) {
-        sp.unknown = true;
-        continue;
-      }
-      const base2 = ref.slice(0, ref.length - suffix.length), firstDigit = base2.search(/[0-9]/);
-      if (firstDigit < 0) continue;
-      if (/[^0-9]/.test(base2.slice(firstDigit))) {
-        sp.unknown = true;
-        continue;
-      }
-      if (!entry) continue;
-      sp.base = base2;
-      sp.suffix = suffix;
-      grouped.add(fp.id);
-      const k = groupKey(fp, sp);
-      let g = groups2.get(k);
-      if (!g) {
-        g = { rank: entry.rank, representative: fp.id, suffixed: false };
-        groups2.set(k, g);
-      } else if (entry.rank < g.rank) {
-        g.rank = entry.rank;
-        g.representative = fp.id;
-      }
-      g.suffixed = g.suffixed || !!suffix;
-    }
-    for (const fp of fps) {
-      const sp = splits.get(fp.id);
-      if (!grouped.has(fp.id)) continue;
-      const g = groups2.get(groupKey(fp, sp));
-      if (g && g.suffixed) {
-        sp.representative = g.representative;
-        sp.shared = true;
-      }
-    }
-    return splits;
-  }
-  var nm4 = (mm9) => Math.round(mm9 * 1e6);
-  function roundToGrid2(c, grid) {
-    if (!grid) grid = MINGRID;
-    const r = c % grid;
-    c -= r;
-    if (Math.abs(r) > grid / 2) c += c < 0 ? -grid : grid;
-    return c;
-  }
-  function strNumCmp5(a, b, caseSensitive = false) {
-    let i = 0, j = 0;
-    const dig = (c) => c >= "0" && c <= "9";
-    while (i < a.length && j < b.length) {
-      let c1 = a[i], c2 = b[j];
-      if (dig(c1) && dig(c2)) {
-        let n1 = 0, n2 = 0;
-        do {
-          n1 = n1 * 10 + (a.charCodeAt(i) - 48);
-          i++;
-        } while (i < a.length && dig(a[i]));
-        do {
-          n2 = n2 * 10 + (b.charCodeAt(j) - 48);
-          j++;
-        } while (j < b.length && dig(b[j]));
-        if (n1 !== n2) return n1 < n2 ? -1 : 1;
-        c1 = i < a.length ? a[i] : "\0";
-        c2 = j < b.length ? b[j] : "\0";
-      }
-      if (!caseSensitive) {
-        if (c1 !== c2) {
-          const u1 = c1.toUpperCase(), u2 = c2.toUpperCase();
-          if (u1 !== u2) return u1 < u2 ? -1 : 1;
-        }
-      } else if (c1 !== c2) return c1 < c2 ? -1 : 1;
-      if (i < a.length) i++;
-      if (j < b.length) j++;
-    }
-    return i >= a.length && j < b.length ? -1 : i < a.length && j >= b.length ? 1 : 0;
-  }
-  var matches2 = (s, pat) => new RegExp("^" + pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$").test(s);
-  var refDesNumber = (r) => {
-    const m = /\d+/.exec(r);
-    return m ? Number(m[0]) : -1;
-  };
-  function refField(n2) {
-    for (const c of n2) if (Array.isArray(c) && (c[0] === "property" && K.str(c[1]) === "Reference" || c[0] === "fp_text" && K.str(c[1]) === "reference")) return c;
-    return null;
-  }
-  function scaleOf2(n2) {
-    const t = K.kid(n2, "transform"), sc = t && K.kid(t, "scale");
-    return sc ? [K.num(sc[1], 1) || 1, K.num(sc[2], 1) || 1] : [1, 1];
-  }
-  var isLocked2 = (n2) => n2.includes("locked") || (() => {
-    const l = K.kid(n2, "locked");
-    return !!l && K.str(l[1]) !== "no";
-  })();
-  function geographicalReannotate(doc, o) {
-    const report2 = [], show = (severity, text5) => {
-      for (const t of text5.split("\n")) report2.push({ severity, text: t });
-    };
-    const fmt7 = o.fmt || ((v) => v.toFixed(4) + " mm");
-    const coord = (x, y) => `${fmt7(x / 1e6)}, ${fmt7(y / 1e6)}`;
-    const excludes = o.exclude.split(/[,\s]+/).filter(Boolean);
-    const grid = nm4(o.grid);
-    const front = [], back = [];
-    const fps = Array.from(doc.items.values()).filter((it) => it.kind === "footprint");
-    const refOf6 = (n2) => {
-      const rf = refField(n2);
-      return rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
-    };
-    const pathOf = (n2) => {
-      const p = K.kid(n2, "path");
-      return p ? K.str(p[1]) : "";
-    };
-    const splits = splitRefSuffixes(fps.map((fp) => ({ id: fp.id, ref: refOf6(fp.node), path: pathOf(fp.node) })), o.suffixes ? parseRefSuffixes(o.suffixes) : null, !!o.suffixMode);
-    for (const fp of fps) {
-      const n2 = fp.node, [fx, fy, rot5] = K.atOf(n2), [sx, sy] = scaleOf2(n2);
-      const rf = refField(n2), ref = rf && !Array.isArray(rf[2]) ? K.str(rf[2]) : "";
-      let x = fx, y = fy;
-      if (!o.useFootprintLocation && rf) {
-        const ra = K.kid(rf, "at");
-        if (ra) {
-          const r = rot5 * Math.PI / 180, lx = K.num(ra[1]) * sx, ly = K.num(ra[2]) * sy;
-          x = fx + lx * Math.cos(r) + ly * Math.sin(r);
-          y = fy - lx * Math.sin(r) + ly * Math.cos(r);
-        }
-      }
-      const layer = K.kid(n2, "layer"), isFront2 = !layer || K.str(layer[1]) === "F.Cu";
-      const sp = splits.get(fp.id);
-      const info = {
-        id: fp.id,
-        ref,
-        fpid: K.str(n2[1]),
-        x: nm4(x),
-        y: nm4(y),
-        rx: roundToGrid2(nm4(x), grid),
-        ry: roundToGrid2(nm4(y), grid),
-        front: isFront2,
-        action: 0 /* UPDATE */,
-        prefix: "",
-        suffix: sp.suffix,
-        representative: sp.representative,
-        shared: sp.shared,
-        held: isLocked2(n2) && o.excludeLocked
-      };
-      let firstnum = -1;
-      if (!ref) info.action = 1 /* EMPTY */;
-      else {
-        firstnum = ref.search(/\d/);
-        if (firstnum < 0) info.action = 2 /* INVALID */;
-      }
-      info.prefix = firstnum < 0 ? ref : ref.slice(0, firstnum);
-      for (const ex of excludes) {
-        if (ex.endsWith("*") ? matches2(ref, ex) : ex === info.prefix) {
-          info.action = 3 /* EXCLUDE */;
-          info.held = true;
-          break;
-        }
-      }
-      const outOfScope = isLocked2(n2) && o.excludeLocked || o.scope === "selection" && !(o.selected && o.selected.has(fp.id)) || o.scope === "front" && !isFront2 || o.scope === "back" && isFront2;
-      if (info.action === 0 /* UPDATE */ && outOfScope) info.action = 3 /* EXCLUDE */;
-      if (info.action === 0 /* UPDATE */ && sp.unknown) info.action = 4 /* UNKNOWN_SUFFIX */;
-      (isFront2 ? front : back).push(info);
-    }
-    const groupActions = /* @__PURE__ */ new Map(), scopedGroups = /* @__PURE__ */ new Set(), heldGroups = /* @__PURE__ */ new Set(), groupSuffixes = /* @__PURE__ */ new Map();
-    for (const side of [front, back]) for (const f5 of side) {
-      if (!f5.shared) continue;
-      if (f5.representative === f5.id) groupActions.set(f5.id, f5.action);
-      if (f5.action === 0 /* UPDATE */) scopedGroups.add(f5.representative);
-      if (f5.held) heldGroups.add(f5.representative);
-    }
-    for (const side of [front, back]) for (const f5 of side) {
-      if (!f5.shared) continue;
-      if (heldGroups.has(f5.representative)) f5.action = 3 /* EXCLUDE */;
-      else if (scopedGroups.has(f5.representative)) f5.action = 0 /* UPDATE */;
-      else f5.action = groupActions.get(f5.representative);
-      let l = groupSuffixes.get(f5.representative);
-      if (!l) {
-        l = [];
-        groupSuffixes.set(f5.representative, l);
-      }
-      l.push(f5.suffix);
-    }
-    const sorter = (dirs) => {
-      const code = dirs[o.sortCode >= 0 && o.sortCode < 8 ? o.sortCode : 0];
-      const yFirst = !!(code & SORTYFIRST), descFirst = !!(code & DESCENDINGFIRST), descSecond = !!(code & DESCENDINGSECOND);
-      return (a, b) => {
-        let x0 = a.rx, x1 = b.rx, y0 = a.ry, y1 = b.ry;
-        if (yFirst) {
-          [x0, y0] = [y0, x0];
-          [x1, y1] = [y1, x1];
-        }
-        if (descFirst) [x0, x1] = [x1, x0];
-        if (descSecond) [y0, y1] = [y1, y0];
-        return x0 !== x1 ? x0 < x1 ? -1 : 1 : y0 !== y1 ? y0 < y1 ? -1 : 1 : 0;
-      };
-    };
-    front.sort(sorter(FRONT_DIRS));
-    back.sort(sorter(BACK_DIRS));
-    const prefixes = [];
-    const prefixInfo = (p, start = 1) => {
-      let f5 = prefixes.find((x) => x.prefix === p);
-      if (!f5) {
-        f5 = { prefix: p, last: Math.max(start - 1, 0), unavailable: /* @__PURE__ */ new Set() };
-        prefixes.push(f5);
-      }
-      return f5;
-    };
-    const takenRefs = /* @__PURE__ */ new Set(), suffixedRefs = /* @__PURE__ */ new Set(), newBases = /* @__PURE__ */ new Map();
-    for (const side of [front, back]) for (const f5 of side) {
-      if (f5.action === 0 /* UPDATE */) continue;
-      takenRefs.add(f5.ref);
-      if (f5.suffix || f5.action === 4 /* UNKNOWN_SUFFIX */) suffixedRefs.add(f5.ref);
-      if (f5.action === 3 /* EXCLUDE */ || f5.action === 4 /* UNKNOWN_SUFFIX */) prefixInfo(f5.prefix).unavailable.add(refDesNumber(f5.ref));
-    }
-    const changes = [], bad = [];
-    const build = (side, startText, prefix, remove) => {
-      const start = Math.max(0, parseInt(startText, 10) || 0);
-      const have = prefix.length > 0, add6 = have && !remove;
-      remove = remove && have;
-      let msg = (side[0].front ? "Front Footprints" : "Back Footprints") + " " + (o.useFootprintLocation ? "(sorted by footprint location)" : "(sorted by reference designator location)");
-      msg += "\n-------------------------------------------------------------";
-      side.forEach((f5, i) => {
-        msg += `
-${i + 1} ${f5.ref || "unannotated footprint"} at ${coord(f5.x, f5.y)} (rounded to ${coord(f5.rx, f5.ry)})`;
-      });
-      show("info", msg);
-      if (start !== 0) for (const p of prefixes) p.last = start - 1;
-      for (const f5 of side) {
-        const c = { id: f5.id, action: f5.action, from: f5.ref, to: f5.ref, suffix: f5.suffix, representative: f5.representative };
-        if (c.action === 1 /* EMPTY */ || c.action === 2 /* INVALID */) {
-          changes.push(c);
-          bad.push({ ref: f5.ref, fpid: f5.fpid, x: f5.x / 1e6, y: f5.y / 1e6 });
-          continue;
-        }
-        if (c.action === 0 /* UPDATE */ && f5.representative !== f5.id) {
-          changes.push(c);
-          continue;
-        }
-        if (c.action === 0 /* UPDATE */) {
-          let p = f5.prefix;
-          const present = p.indexOf(prefix) === 0;
-          if (add6 && !present) p = prefix + p;
-          if (remove && present) p = p.slice(prefix.length);
-          const info = prefixInfo(p, start);
-          let num26 = info.last + 1;
-          const suffixes = groupSuffixes.get(f5.id) || [f5.suffix];
-          const clashes = (b) => suffixes.some((sfx) => (sfx ? takenRefs : suffixedRefs).has(b + sfx));
-          while (info.unavailable.has(num26) || clashes(info.prefix + num26)) num26++;
-          const base2 = info.prefix + num26;
-          for (const sfx of suffixes) {
-            takenRefs.add(base2 + sfx);
-            if (sfx) suffixedRefs.add(base2 + sfx);
-          }
-          newBases.set(f5.id, base2);
-          c.to = base2 + f5.suffix;
-          info.last = num26;
-        }
-        changes.push(c);
-      }
-    };
-    if (front.length) build(front, o.frontStart, o.frontPrefix, o.removeFrontPrefix);
-    if (back.length) build(back, o.backStart, o.backPrefix, o.removeBackPrefix);
-    for (const c of changes) if (c.action === 0 /* UPDATE */ && c.representative !== c.id) c.to = (newBases.get(c.representative) || "") + c.suffix;
-    changes.sort((a, b) => strNumCmp5(a.from, b.from, true));
-    let plan = "Reference Designator Prefixes in Use\n-------------------------------------------------------------\n";
-    plan += prefixes.map((p, i) => p.prefix + ((i + 1) % 16 === 0 ? "\n" : " ")).join("");
-    if (excludes.length) plan += `
-(Excluding ${excludes.join(" ")} from reannotation.)`;
-    show("info", plan);
-    let log = "Change Log\n-------------------------------------------------------------";
-    for (const c of changes) log += c.action !== 0 /* UPDATE */ ? `
-${c.from || "unannotated footprint"}  ${ACTION_MESSAGE[c.action]}` : `
-${c.from || "unannotated footprint"} -> ${c.to || "unannotated footprint"}`;
-    show("action", log);
-    let errors = 0;
-    for (let i = 0; i < changes.length && errors <= MAXERROR; i++) {
-      if (changes[i].action === 1 /* EMPTY */ || changes[i].action === 2 /* INVALID */) continue;
-      for (let j = i + 1; j < changes.length; j++) {
-        if (changes[i].to === changes[j].to) {
-          show("error", `Duplicate instances of ${changes[j].to}`);
-          if (errors++ > MAXERROR) {
-            show("error", "Aborted: too many errors");
-            break;
-          }
-        }
-      }
-    }
-    const ok = errors === 0;
-    if (!ok) show("error", "Selected options resulted in errors! Change them and try again.");
-    else if (bad.length) {
-      let m = `PCB has ${bad.length} empty or invalid reference designations.
-You may wish to run DRC with 'Test for parity between PCB and schematic' checked.`;
-      for (const b of bad) m += `
-    RefDes: ${b.ref || "unannotated footprint"}; footprint: ${b.fpid || "unknown"} at ${coord(nm4(b.x), nm4(b.y))} on PCB.`;
-      show("warning", m);
-    }
-    const unknownSuffixes = changes.filter((c) => c.action === 4 /* UNKNOWN_SUFFIX */).length;
-    if (ok && unknownSuffixes > 0) show("warning", `${unknownSuffixes} footprints keep their references because their sheet suffixes could not be determined. Open the schematic editor and update the PCB from it if needed before renumbering them.`);
-    const out = [], renames = [];
-    if (ok) for (const c of changes) {
-      if (c.to === c.from) continue;
-      const it = doc.items.get(c.id);
-      if (!it) continue;
-      const n2 = clone(it.node), rf = refField(n2);
-      if (!rf) continue;
-      rf[2] = c.to;
-      out.push(replacedChange(it, n2));
-      renames.push({ id: c.id, from: c.from, to: c.to });
-    }
-    return { ok, bad, report: report2, changes: out, renames };
-  }
-  function reannotateOrder(sortCode, pts) {
-    const infos = pts.map((p, i) => ({ i, rx: p[0], ry: p[1] }));
-    const code = FRONT_DIRS[sortCode] ?? FRONT_DIRS[0];
-    const yFirst = !!(code & SORTYFIRST), descFirst = !!(code & DESCENDINGFIRST), descSecond = !!(code & DESCENDINGSECOND);
-    infos.sort((a, b) => {
-      let x0 = a.rx, x1 = b.rx, y0 = a.ry, y1 = b.ry;
-      if (yFirst) {
-        [x0, y0] = [y0, x0];
-        [x1, y1] = [y1, x1];
-      }
-      if (descFirst) [x0, x1] = [x1, x0];
-      if (descSecond) [y0, y1] = [y1, y0];
-      return x0 !== x1 ? x0 < x1 ? -1 : 1 : y0 !== y1 ? y0 < y1 ? -1 : 1 : 0;
-    });
-    return infos.map((x) => x.i);
   }
 
   // web/domains/pcb/tools/pcb-tools/printed.ts
@@ -110239,6 +110240,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     return a ? a.slice(1).map((x) => Array.isArray(x) ? "" : K.str(x)) : [];
   };
   var isFiducial = (fp) => /fiducial/i.test(fpName(fp)) || /^FID\d*$/i.test(refOf3(fp));
+  var yes6 = (n2) => !!n2 && K.str(n2[1]) === "yes";
+  var nm5 = (v) => Math.round(v * 1e6) / 1e6;
   var smdPads = (fp) => padsOf(fp).filter((p) => p.type === "smd");
   function dfaFindings(doc, o = {}) {
     const opt = { ...DEFAULT_DFA, ...o };
@@ -110269,7 +110272,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         let best = null, crosses2 = false;
         for (const poly of polys) {
           const g = polyGap(poly, outline);
-          if (g.crosses || poly.some((p) => !pointInPoly(outline, p[0], p[1]))) {
+          if (g.crosses || g.d < 1e-6 || poly.some((p) => !pointInPoly(outline, p[0], p[1]))) {
             crosses2 = true;
             break;
           }
@@ -110292,7 +110295,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       const vias = [...doc.items.values()].filter((it) => it.kind === "via").map((v) => {
         const a = K.kid(v.node, "at"), d = K.kid(v.node, "drill");
         const ls = K.kid(v.node, "layers");
-        return { id: v.id, x: a ? K.num(a[1]) : 0, y: a ? K.num(a[2]) : 0, r: d ? K.num(d[1], 0.3) / 2 : 0.15, layers: ls ? ls.slice(1).map(K.str) : ["F.Cu", "B.Cu"], filled: !!K.kid(v.node, "filling") || !!K.kid(v.node, "capping") || /\bfilled\b/.test(JSON.stringify(K.kid(v.node, "teardrops") || "")) };
+        return { id: v.id, x: a ? K.num(a[1]) : 0, y: a ? K.num(a[2]) : 0, r: d ? K.num(d[1], 0.3) / 2 : 0.15, layers: ls ? ls.slice(1).map(K.str) : ["F.Cu", "B.Cu"], filled: yes6(K.kid(v.node, "filling")) || yes6(K.kid(v.node, "capping")) };
       });
       for (const fp of fps) {
         const thermal2 = [];
@@ -110300,7 +110303,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         for (const p of smdPads(fp)) {
           const layer = p.layers.find((l) => /\.Cu$/.test(l)) || "F.Cu";
           const big2 = Math.min(p.w, p.h) >= 1;
-          const poly = padOutline2(p, 0);
+          const ps2 = padShape(p);
+          const poly = ps2.t === "poly" ? ps2.pts : padOutline2(p, 0);
           for (const v of vias) {
             if (v.filled) continue;
             const onLayer4 = v.layers.includes(layer) || v.layers.includes("F.Cu") && v.layers.includes("B.Cu");
@@ -110358,7 +110362,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           const net2 = NT.key(p.net);
           if (!net2) return false;
           const layer = p.layers.find((l) => /\.Cu$/.test(l)) || "F.Cu";
-          return zones.some((z2) => z2.net === net2 && z2.layers.has(layer) && pointInPoly(z2.pts, p.x, p.y) && padZoneConnection(p, fp, z2.node) === "solid");
+          return zones.some((z2) => z2.net === net2 && z2.layers.has(layer) && pointInPoly(z2.pts, nm5(p.x), nm5(p.y)) && padZoneConnection(p, fp, z2.node) === "solid");
         });
         if (solid2[0] === solid2[1]) continue;
         const hot = pads[solid2[0] ? 0 : 1];
@@ -110865,7 +110869,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           out.push({ key: `${it.id}#${p.number || p.index}`, kind: "hole", name: `${ref}${p.number ? "-" + p.number : ""}`, x: r42(p.x), y: r42(p.y), d: r42(d), plated, owner: it.id });
         }
       } else if (it.kind === "zone" && K.kid(it.node, "keepout")) {
-        const nm6 = K.kid(it.node, "name"), name = nm6 ? K.str(nm6[1]) : "";
+        const nm7 = K.kid(it.node, "name"), name = nm7 ? K.str(nm7[1]) : "";
         if (parseAreaName(name)) continue;
         const ko = K.kid(it.node, "keepout"), no = (k) => {
           const e = K.kid(ko, k);
@@ -111056,10 +111060,10 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       if (gt < 0) throw new Error("The file is not complete XML (an element is cut off).");
       const tag = src.slice(lt + 1, gt);
       if (tag[0] === "/") {
-        const nm6 = local(tag.slice(1).trim());
+        const nm7 = local(tag.slice(1).trim());
         while (stack.length > 1) {
           const e = stack.pop();
-          if (e.name === nm6) break;
+          if (e.name === nm7) break;
         }
         i = gt + 1;
         continue;
@@ -111603,10 +111607,10 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     const u = it && (K.kid(it.node, "uuid") || K.kid(it.node, "tstamp"));
     return u ? K.str(u[1]) : id.replace(/#.*$/, "");
   }
-  var nm5 = (mm9) => String(Math.round(mm9 * 1e6));
+  var nm6 = (mm9) => String(Math.round(mm9 * 1e6));
   function exclusionOf(doc, m, comment2) {
     const marker2 = { error_type: "DRCET_" + (DRCET[m.code] || "UNKNOWN") };
-    const x = nm5(m.x), y = nm5(m.y);
+    const x = nm6(m.x), y = nm6(m.y);
     const pos = {};
     if (x !== "0") pos.x_nm = x;
     if (y !== "0") pos.y_nm = y;
@@ -113045,8 +113049,8 @@ ${setEnd3(b.name)}`);
     } else if (it.kind === "zone") {
       const p = K.kid(n2, "priority");
       r.priority = p ? num25(p[1]) : 0;
-      const nm6 = K.kid(n2, "name");
-      if (nm6) r.text = K.str(nm6[1]);
+      const nm7 = K.kid(n2, "name");
+      if (nm7) r.text = K.str(nm7[1]);
     } else if (SHAPES7.has(it.kind)) {
       const st2 = K.kid(n2, "stroke");
       const w = st2 ? K.kid(st2, "width") : K.kid(n2, "width");

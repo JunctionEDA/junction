@@ -260,6 +260,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     editMenu->Add( PCB_ACTIONS::changeFootprints );
     editMenu->Add( PCB_ACTIONS::swapLayers );
     editMenu->Add( ACTIONS::gridOrigin );
+    editMenu->Add( PCB_ACTIONS::alignToGrid );
 
     editMenu->AppendSeparator();
     editMenu->Add( PCB_ACTIONS::zoneFillAll );
@@ -473,6 +474,13 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::inspectConstraints );
     inspectMenu->Add( PCB_ACTIONS::showFootprintAssociations );
     inspectMenu->Add( PCB_ACTIONS::diffFootprint );
+    inspectMenu->Add( PCB_ACTIONS::offGridItems );
+    inspectMenu->Add( PCB_ACTIONS::alignToGrid );
+
+    inspectMenu->AppendSeparator();
+    inspectMenu->Add( PCB_ACTIONS::manufacturingChecks );
+    inspectMenu->Add( PCB_ACTIONS::clearanceMatrix );
+    inspectMenu->Add( PCB_ACTIONS::reliabilityAnalysis );
 
 
     //-- Tools menu ----------------------------------------------------------

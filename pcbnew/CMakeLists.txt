@@ -535,11 +535,16 @@ set( PCBNEW_CLASS_SRCS
     analysis/pdn_ac.cpp
     analysis/em_model.cpp
     analysis/em_line.cpp
+    analysis/fab_rules.cpp
+    analysis/dfa.cpp
+    analysis/off_grid.cpp
+    analysis/reliability.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp
     analysis/dialog_board_analysis.cpp
     analysis/dialog_em_simulation.cpp
+    analysis/dialog_inspect_checks.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp

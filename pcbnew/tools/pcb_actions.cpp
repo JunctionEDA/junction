@@ -2689,6 +2689,36 @@ TOOL_ACTION PCB_ACTIONS::emSimulation( TOOL_ACTION_ARGS()
         .Tooltip( _( "Check the antenna's match and the RF feed: the feed as transmission lines, the antenna in 3D "
                      "with openEMS" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::manufacturingChecks( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.manufacturingChecks" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Manufacturing Checks..." ) )
+        .Tooltip( _( "Hold the board to a fab's standard process and check it for assembly (DFM and DFA)" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::clearanceMatrix( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.clearanceMatrix" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Clearance Matrix..." ) )
+        .Tooltip( _( "Set the clearance between every pair of net classes in one grid" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::offGridItems( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.offGridItems" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Off-Grid Items..." ) )
+        .Tooltip( _( "List the footprints, vias and track ends that are off the grid, and put them on it" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::alignToGrid( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.alignToGrid" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Align to Grid" ) )
+        .Tooltip( _( "Move the selected items onto the grid" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::reliabilityAnalysis( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.reliabilityAnalysis" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Reliability Analysis..." ) )
+        .Tooltip( _( "Predict the board's failure rate (FIT) and MTBF from its parts" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

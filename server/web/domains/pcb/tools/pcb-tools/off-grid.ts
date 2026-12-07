@@ -15,6 +15,7 @@ import { padsOf } from "./route-geom";
 import { anchorOf, mapNodePoints, translateNode } from "./transforms";
 import { K } from "./state";
 import { clone, pt } from "./util";
+import { strNumCmp } from "./reannotate";
 
 export interface GridSpec {
   /** grid X and Y in mm */
@@ -54,9 +55,12 @@ function nameOf(it: KItem): string {
 const layerOf = (n: SNode): string | undefined => { const l = K.kid(n, "layer"); return l ? String(l[1]) : undefined; };
 const isFree = (it: KItem) => !(it as { parent?: string }).parent;
 
+/** A point to 0.1 um, through the nanometre first so float noise in a computed pad centre does not tip a tie. */
+const k4 = (v: number) => Math.round(Math.round(v * 1e6) / 100);
+
 /** Points a track end may sit on although they are off the grid: pad centres and vias. */
 function landings(doc: BoardDoc): Set<string> {
-  const out = new Set<string>(); const key = (x: number, y: number) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)}`;
+  const out = new Set<string>(); const key = (x: number, y: number) => `${k4(x)},${k4(y)}`;
   for (const it of doc.items.values()) {
     if (it.kind === "footprint") for (const p of padsOf(it)) out.add(key(p.x, p.y));
     else if (it.kind === "via") { const [x, y] = K.atOf(it.node); out.add(key(x, y)); }
@@ -70,7 +74,7 @@ export function offGridReport(doc: BoardDoc, o: OffGridOptions): { rows: OffGrid
   const want = { footprints: o.footprints !== false, vias: o.vias !== false, tracks: o.tracks !== false, graphics: o.graphics === true };
   const rows: OffGridRow[] = []; let checked = 0;
   const bad = (d: Pt) => Math.abs(d[0]) > tol || Math.abs(d[1]) > tol;
-  const land = want.tracks ? landings(doc) : new Set<string>(); const key = (p: Pt) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+  const land = want.tracks ? landings(doc) : new Set<string>(); const key = (p: Pt) => `${k4(p[0])},${k4(p[1])}`;
   const seenEnd = new Set<string>();
   for (const it of doc.items.values()) {
     if (!isFree(it)) continue;
@@ -91,7 +95,7 @@ export function offGridReport(doc: BoardDoc, o: OffGridOptions): { rows: OffGrid
     }
   }
   const order: Record<string, number> = { footprint: 0, via: 1, track_end: 2 };
-  rows.sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || a.name.localeCompare(b.name, undefined, { numeric: true }) || a.y - b.y || a.x - b.x);
+  rows.sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || strNumCmp(a.name, b.name) || a.y - b.y || a.x - b.x);
   return { rows, checked, grid: [g.gx, g.gy], origin: [g.ox, g.oy] };
 }
 
@@ -124,7 +128,7 @@ export function alignToGridChanges(doc: BoardDoc, ids: Iterable<string>, spec: G
  */
 export function fixOffGridChanges(doc: BoardDoc, rows: OffGridRow[], spec: GridSpec): PcbChange[] {
   const g = gridOf(doc, spec); const out = new Map<string, SNode>(); const items: KItem[] = [];
-  const ends = new Map<string, Pt>(); const key = (p: Pt) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+  const ends = new Map<string, Pt>(); const key = (p: Pt) => `${k4(p[0])},${k4(p[1])}`;
   for (const r of rows) {
     if (r.kind === "track_end") { ends.set(key([r.x, r.y]), snapPoint([r.x, r.y], g)); continue; }
     const it = doc.items.get(r.id); if (!it) continue;

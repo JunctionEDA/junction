@@ -39,3 +39,7 @@ The grid and the tolerance start at the editor's current grid and 0.001 mm. Chan
 ## From the AI and scripts
 
 The MCP tool `run_checks` with `off_grid: 0.5` lists what is off a 0.5 mm grid. The `align_to_grid` edit of `apply_changes` takes `grid` with `refs` to align, or `off_grid: true` to fix everything the check lists. In Python, use `board.align_to_grid(["U1", "J1"], grid=0.5)`.
+
+## In the desktop app
+
+The desktop board editor has **Inspect → Off-Grid Items...** and **Align to Grid** (in the **Edit** and **Inspect** menus), with the same rules as the browser: the finder lists the same items, and **Fix Selected**, **Fix All** and **Align to Grid** are each one undo step. The grid starts at the editor's current grid. Rows are marked on the board while the dialog is open; picking one selects the item and zooms to it.

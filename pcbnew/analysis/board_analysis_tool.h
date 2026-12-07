@@ -34,6 +34,11 @@ public:
     int PowerIntegrity( const TOOL_EVENT& aEvent );
     int ThermalMap( const TOOL_EVENT& aEvent );
     int EmSimulation( const TOOL_EVENT& aEvent );
+    int ManufacturingChecks( const TOOL_EVENT& aEvent );
+    int ClearanceMatrix( const TOOL_EVENT& aEvent );
+    int OffGridItems( const TOOL_EVENT& aEvent );
+    int AlignToGrid( const TOOL_EVENT& aEvent );
+    int ReliabilityAnalysis( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

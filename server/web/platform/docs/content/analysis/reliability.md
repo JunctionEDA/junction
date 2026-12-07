@@ -26,3 +26,7 @@ The result lists the failure rate by part class and by part, largest first, so y
 
 > [!note]
 > The rates are typical values for commercial parts, after MIL-HDBK-217F and Siemens SN 29500. Use the result to compare designs and find weak parts, not as a qualification figure.
+
+## In the desktop app
+
+The desktop board editor has the same **Inspect → Reliability Analysis...**: the conditions on the left, the failure rate, MTBF and findings with the tables by class and by part on the right. It runs the browser's prediction, ported to C++ and checked against it part by part, so both apps give the same FIT. Click a part to select it on the board; **Export as CSV...** writes the same columns as the browser.

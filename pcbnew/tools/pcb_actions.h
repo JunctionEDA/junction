@@ -622,6 +622,11 @@ public:
     static TOOL_ACTION powerIntegrity;
     static TOOL_ACTION thermalMap;
     static TOOL_ACTION emSimulation;
+    static TOOL_ACTION manufacturingChecks;
+    static TOOL_ACTION clearanceMatrix;
+    static TOOL_ACTION offGridItems;
+    static TOOL_ACTION alignToGrid;
+    static TOOL_ACTION reliabilityAnalysis;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;

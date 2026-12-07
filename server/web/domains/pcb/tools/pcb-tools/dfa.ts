@@ -20,6 +20,7 @@ import { netTable } from "./netlist";
 import { netOf } from "./nets";
 import { zoneLayers } from "./nodes";
 import { pointInPoly } from "./hit";
+import { padShape } from "./distances";
 import { crossovers } from "./printed";
 
 export type DfaCode = "part_to_edge" | "via_in_pad" | "tombstone" | "no_fiducials" | "two_sided" | "crossover_dielectric";
@@ -64,6 +65,10 @@ const fpName = (fp: KItem): string => K.str(fp.node[1]);
 const sideOf = (fp: KItem): "F" | "B" => { const l = K.kid(fp.node, "layer"); return l && K.str(l[1]) === "B.Cu" ? "B" : "F"; };
 const attrs = (fp: KItem): string[] => { const a = K.kid(fp.node, "attr"); return a ? a.slice(1).map((x) => (Array.isArray(x) ? "" : K.str(x))) : []; };
 const isFiducial = (fp: KItem): boolean => /fiducial/i.test(fpName(fp)) || /^FID\d*$/i.test(refOf(fp));
+/** (filling yes) / (capping yes): KiCad writes "no" too, which is an open hole. */
+const yes = (n: SNode | null | undefined): boolean => !!n && K.str(n[1]) === "yes";
+/** To the nanometre, as KiCad holds it: a pad centre worked out in floats can land a hair off a zone corner it sits on. */
+const nm = (v: number) => Math.round(v * 1e6) / 1e6;
 const smdPads = (fp: KItem) => padsOf(fp).filter((p) => p.type === "smd");
 
 /** Run the assembly checks over a board. */
@@ -84,7 +89,7 @@ export function dfaFindings(doc: BoardDoc, o: Partial<DfaOptions> = {}): DfaFind
       let best: { d: number; at: Pt } | null = null, crosses = false;
       for (const poly of polys) {
         const g = polyGap(poly, outline);
-        if (g.crosses || poly.some((p) => !pointInPoly(outline, p[0], p[1]))) { crosses = true; break; }
+        if (g.crosses || g.d < 1e-6 || poly.some((p) => !pointInPoly(outline, p[0], p[1]))) { crosses = true; break; }
         if (!best || g.d < best.d) best = g;
       }
       if (crosses || !best || best.d >= opt.partToEdge - 1e-6) continue;
@@ -98,14 +103,15 @@ export function dfaFindings(doc: BoardDoc, o: Partial<DfaOptions> = {}): DfaFind
   if (opt.viaInPad) {
     const vias = [...doc.items.values()].filter((it) => it.kind === "via").map((v) => {
       const a = K.kid(v.node, "at"), d = K.kid(v.node, "drill"); const ls = K.kid(v.node, "layers");
-      return { id: v.id, x: a ? K.num(a[1]) : 0, y: a ? K.num(a[2]) : 0, r: d ? K.num(d[1], 0.3) / 2 : 0.15, layers: ls ? ls.slice(1).map(K.str) : ["F.Cu", "B.Cu"], filled: !!K.kid(v.node, "filling") || !!K.kid(v.node, "capping") || /\bfilled\b/.test(JSON.stringify(K.kid(v.node, "teardrops") || "")) };
+      return { id: v.id, x: a ? K.num(a[1]) : 0, y: a ? K.num(a[2]) : 0, r: d ? K.num(d[1], 0.3) / 2 : 0.15, layers: ls ? ls.slice(1).map(K.str) : ["F.Cu", "B.Cu"], filled: yes(K.kid(v.node, "filling")) || yes(K.kid(v.node, "capping")) };
     });
     for (const fp of fps) {
      const thermal: string[] = []; let tx = 0, ty = 0;
      for (const p of smdPads(fp)) {
       const layer = p.layers.find((l) => /\.Cu$/.test(l)) || "F.Cu";
       const big = Math.min(p.w, p.h) >= 1.0;   // an exposed / thermal pad: vias there are meant to be
-      const poly = padOutline(p, 0);
+      // custom pads and chamfered rects come back as a polygon from padShape (padOutline only draws circles, ovals and rects)
+      const ps = padShape(p); const poly = ps.t === "poly" ? ps.pts : padOutline(p, 0);
       for (const v of vias) {
         if (v.filled) continue;
         const onLayer = v.layers.includes(layer) || v.layers.includes("F.Cu") && v.layers.includes("B.Cu");
@@ -139,7 +145,7 @@ export function dfaFindings(doc: BoardDoc, o: Partial<DfaOptions> = {}): DfaFind
       const solid = pads.map((p) => {
         const net = NT.key(p.net); if (!net) return false;
         const layer = p.layers.find((l) => /\.Cu$/.test(l)) || "F.Cu";
-        return zones.some((z) => z.net === net && z.layers.has(layer) && pointInPoly(z.pts, p.x, p.y) && padZoneConnection(p, fp, z.node) === "solid");
+        return zones.some((z) => z.net === net && z.layers.has(layer) && pointInPoly(z.pts, nm(p.x), nm(p.y)) && padZoneConnection(p, fp, z.node) === "solid");
       });
       if (solid[0] === solid[1]) continue;
       const hot = pads[solid[0] ? 0 : 1]; const net = NT.key(hot.net);

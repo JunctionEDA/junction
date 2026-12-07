@@ -24,3 +24,5 @@ Each set is a marked block in the `.kicad_dru`, so the file stays a normal KiCad
 **Inspect → Clearance Matrix...** shows every net class against every other in one grid, the way Altium sets clearances. Fill a cell ("HV to Default: 1.5 mm") and Junction writes the matching custom rule. Empty cells add nothing; the net classes' own clearances apply.
 
 ![Inspect → Clearance Matrix](design-clearance-matrix.webp)
+
+In the desktop board editor, **Inspect → Clearance Matrix...** shows the same grid and writes the same rules into the project's `.kicad_dru`, so a matrix set in either app opens in the other. An empty cell shows, greyed, the clearance the two net classes give on their own.

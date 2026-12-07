@@ -16,6 +16,10 @@
  */
 
 #include "analysis_json.h"
+#include "dfa.h"
+#include "fab_rules.h"
+#include "off_grid.h"
+#include "reliability.h"
 #include "em_line.h"
 #include "em_model.h"
 
@@ -1195,6 +1199,225 @@ static json pdnJson( const PHYSICS& m, const json& a )
 }
 
 
+
+// ---- Inspect > Manufacturing Checks, Clearance Matrix, Off-Grid Items, Reliability Analysis
+
+static json dfaJson( const PHYSICS& m, const json& a )
+{
+    DFA_OPTIONS o;
+    auto        flag = [&]( const char* aSnake, const char* aCamel, bool aDefault )
+    {
+        if( a.contains( aSnake ) && a[aSnake].is_boolean() )
+            return a[aSnake].get<bool>();
+
+        if( a.contains( aCamel ) && a[aCamel].is_boolean() )
+            return a[aCamel].get<bool>();
+
+        return aDefault;
+    };
+
+    o.partToEdge = a.contains( "partToEdge" ) ? num( a, "partToEdge", o.partToEdge ) : num( a, "part_to_edge", o.partToEdge );
+    o.viaInPad = flag( "via_in_pad", "viaInPad", o.viaInPad );
+    o.tombstone = flag( "tombstone", "tombstone", o.tombstone );
+    o.fiducials = flag( "fiducials", "fiducials", o.fiducials );
+    o.twoSided = flag( "two_sided", "twoSided", o.twoSided );
+
+    json list = json::array();
+
+    for( const DFA_FINDING& f : DfaFindings( m, o ) )
+    {
+        json j = { { "code", f.code }, { "severity", f.severity }, { "message", f.message },
+                   { "x", f.x }, { "y", f.y }, { "ids", f.ids } };
+
+        if( !f.ref.empty() )
+            j["ref"] = f.ref;
+
+        list.push_back( j );
+    }
+
+    return { { "findings", list } };
+}
+
+
+static json offGridJson( const PHYSICS& m, const json& a )
+{
+    if( !m.board )
+        return { { "error", "The off-grid finder reads the board itself." } };
+
+    OFF_GRID_OPTIONS o;
+    const json       g = a.contains( "grid" ) ? a["grid"] : json( 0.0 );
+
+    if( g.is_array() && g.size() >= 2 )
+    {
+        o.gx = g[0].get<double>();
+        o.gy = g[1].get<double>();
+    }
+    else if( g.is_number() )
+    {
+        o.gx = o.gy = g.get<double>();
+    }
+
+    if( a.contains( "origin" ) && a["origin"].is_array() && a["origin"].size() >= 2 )
+    {
+        o.hasOrigin = true;
+        o.ox = a["origin"][0].get<double>();
+        o.oy = a["origin"][1].get<double>();
+    }
+
+    o.tolerance = num( a, "tolerance", o.tolerance );
+    o.footprints = a.value( "footprints", true );
+    o.vias = a.value( "vias", true );
+    o.tracks = a.value( "tracks", true );
+    o.graphics = a.value( "graphics", false );
+
+    OFF_GRID_REPORT r = OffGridReport( m.board, o );
+    json            rows = json::array();
+
+    for( const OFF_GRID_ROW& row : r.rows )
+    {
+        json j = { { "id", row.id }, { "kind", row.kind }, { "name", row.name }, { "x", row.x }, { "y", row.y },
+                   { "dx", row.dx }, { "dy", row.dy } };
+
+        if( !row.layer.empty() )
+            j["layer"] = row.layer;
+
+        rows.push_back( j );
+    }
+
+    return { { "rows", rows }, { "checked", r.checked }, { "grid", { r.gx, r.gy } }, { "origin", { r.ox, r.oy } } };
+}
+
+
+static json reliabilityJson( const PHYSICS& m, const json& a )
+{
+    if( !m.board )
+        return { { "error", "The reliability prediction reads the board itself." } };
+
+    REL_OPTIONS o;
+
+    if( a.contains( "ambient_c" ) && a["ambient_c"].is_number() )
+        o.ambientC = a["ambient_c"].get<double>();
+
+    o.environment = a.value( "environment", std::string() );
+
+    if( a.contains( "mission_h" ) && a["mission_h"].is_number() )
+        o.missionH = a["mission_h"].get<double>();
+
+    if( a.contains( "target_mtbf_h" ) && a["target_mtbf_h"].is_number() )
+        o.targetMtbfH = a["target_mtbf_h"].get<double>();
+
+    if( a.contains( "overrides" ) && a["overrides"].is_object() )
+    {
+        for( auto& [k, v] : a["overrides"].items() )
+        {
+            if( v.is_number() )
+                o.overrides[k] = v.get<double>();
+        }
+    }
+
+    REL_RESULT r = Reliability( ReliabilityParts( m.board ), o );
+    json       byClass = json::array(), rows = json::array(), fs = json::array();
+
+    for( const REL_CLASS_ROW& c : r.byClass )
+        byClass.push_back( { { "class", c.cls }, { "parts", c.parts }, { "fit", c.fit }, { "share", c.share } } );
+
+    for( const REL_ROW& x : r.rows )
+    {
+        rows.push_back( { { "ref", x.ref }, { "class", x.cls }, { "base_fit", x.baseFit }, { "pi_t", x.piT },
+                          { "pi_e", x.piE }, { "joints", x.joints }, { "fit", x.fit }, { "share", x.share },
+                          { "source", x.source } } );
+    }
+
+    for( const REL_FINDING& f : r.findings )
+    {
+        json j = { { "rule", f.rule }, { "level", f.level }, { "message", f.message } };
+
+        if( !f.items.empty() )
+            j["items"] = f.items;
+
+        fs.push_back( j );
+    }
+
+    return { { "parts", r.parts }, { "fit", r.fit }, { "mtbf_h", nanToNull( r.mtbfH ) },
+             { "mtbf_years", nanToNull( r.mtbfYears ) }, { "mission_h", r.missionH },
+             { "reliability", r.reliability }, { "ambient_c", r.ambientC }, { "environment", r.environment },
+             { "by_class", byClass }, { "rows", rows }, { "skipped", r.skipped }, { "findings", fs } };
+}
+
+
+static json optMm( const std::optional<double>& v )
+{
+    return v ? json( *v ) : json( nullptr );
+}
+
+
+static json fabRulesJson( const json& a )
+{
+    std::string dru = a.value( "dru", std::string() );
+    const FAB_PROCESS* proc = FabById( a.value( "process", std::string() ) );
+
+    if( !proc )
+        proc = AppliedFab( dru );
+
+    if( !proc )
+        proc = &SuggestProcess( (int) num( a, "copper_layers", 2 ), a.value( "hint", std::string() ) );
+
+    std::map<std::string, double> rules;
+
+    if( a.contains( "rules" ) && a["rules"].is_object() )
+    {
+        for( auto& [k, v] : a["rules"].items() )
+        {
+            if( v.is_number() )
+                rules[k] = v.get<double>();
+        }
+    }
+
+    double spacing = num( a, "part_spacing", 0 );
+    json   caps = json::array();
+
+    for( const CAP_ROW& r : CapRows( *proc, rules ) )
+    {
+        caps.push_back( { { "key", r.key }, { "label", r.label }, { "value", optMm( r.value ) },
+                          { "current", optMm( r.current ) }, { "tighter", r.tighter } } );
+    }
+
+    json processes = json::array();
+
+    for( const FAB_PROCESS& p : FabProcesses() )
+        processes.push_back( { { "id", p.id }, { "name", p.name } } );
+
+    std::string block = FabRules( *proc, spacing );
+    return { { "process", proc->id }, { "processes", processes }, { "caps", caps }, { "block", block },
+             { "dru", WithFabBlock( dru, block ) } };
+}
+
+
+static json matrixJson( const json& a )
+{
+    std::string dru = a.value( "dru", std::string() );
+    json        cells = json::array();
+
+    for( const MATRIX_CELL& c : ReadMatrix( dru ) )
+        cells.push_back( { { "a", c.a }, { "b", c.b }, { "mm", c.mm } } );
+
+    json out = { { "cells", cells } };
+
+    if( a.contains( "set" ) && a["set"].is_array() )
+    {
+        std::vector<MATRIX_CELL> next;
+
+        for( const json& c : a["set"] )
+            next.push_back( { c.value( "a", std::string() ), c.value( "b", std::string() ), num( c, "mm", 0 ) } );
+
+        out["rules"] = MatrixRules( next );
+        out["dru"] = WithMatrix( dru, next );
+    }
+
+    return out;
+}
+
+
 json EmJson( const PHYSICS& aPhys, const json& aRequest )
 {
     if( !aPhys.board )
@@ -1293,9 +1516,24 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
         if( kind == "em" )
             return EmJson( *phys, aRequest );
 
+        if( kind == "dfa" )
+            return dfaJson( *phys, aRequest );
+
+        if( kind == "off_grid" )
+            return offGridJson( *phys, aRequest );
+
+        if( kind == "reliability" )
+            return reliabilityJson( *phys, aRequest );
+
+        if( kind == "fab_rules" )
+            return fabRulesJson( aRequest );
+
+        if( kind == "clearance_matrix" )
+            return matrixJson( aRequest );
+
         return { { "error", "Unknown analysis \"" + kind
-                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em "
-                                      "or supply_nets." } };
+                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
