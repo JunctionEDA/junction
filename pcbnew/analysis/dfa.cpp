@@ -677,6 +677,29 @@ std::vector<DFA_FINDING> DfaFindings( const PHYSICS& aPhys, const DFA_OPTIONS& o
         out.push_back( f );
     }
 
+    // ---- printed electronics: crossings without a dielectric patch between the inks
+    if( opt.printed )
+    {
+        for( const CROSSING& c : Crossovers( board, *opt.printed ) )
+        {
+            if( c.covered )
+                continue;
+
+            DFA_FINDING f;
+            f.code = "crossover_dielectric";
+            f.severity = "error";
+            f.ids = { c.ids[0], c.ids[1] };
+            f.x = c.x;
+            f.y = c.y;
+            f.message = ( c.nets[0].empty() ? std::string( "(no net)" ) : c.nets[0] ) + " on " + c.layers[0]
+                        + " crosses " + ( c.nets[1].empty() ? std::string( "(no net)" ) : c.nets[1] ) + " on "
+                        + c.layers[1] + " with no dielectric on " + opt.printed->layer + " under it ("
+                        + ToFixed( 2 * c.half, 2 )
+                        + " mm square needed): add a patch (Tools > Printed Electronics > Add Dielectric Patches)";
+            out.push_back( f );
+        }
+    }
+
     return out;
 }
 

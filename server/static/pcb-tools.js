@@ -110357,7 +110357,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     const open = crossovers(doc, o).filter((c) => !c.covered);
     const boxes = [];
     for (const c of open) {
-      const b = { x0: c.x - c.half, y0: c.y - c.half, x1: c.x + c.half, y1: c.y + c.half };
+      const h = c.half + 1e-4, b = { x0: c.x - h, y0: c.y - h, x1: c.x + h, y1: c.y + h };
       const hit = boxes.find((q4) => q4.x0 <= b.x1 && b.x0 <= q4.x1 && q4.y0 <= b.y1 && b.y0 <= q4.y1);
       if (hit) {
         hit.x0 = Math.min(hit.x0, b.x0);
@@ -110366,8 +110366,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         hit.y1 = Math.max(hit.y1, b.y1);
       } else boxes.push(b);
     }
-    const r = (v) => Math.round(v * 1e4) / 1e4;
-    const nodes = boxes.map((b) => ["gr_rect", ["start", r(b.x0), r(b.y0)], ["end", r(b.x1), r(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K.newUuid()]]);
+    const lo = (v) => Math.floor(v * 1e4) / 1e4, hi = (v) => Math.ceil(v * 1e4) / 1e4;
+    const nodes = boxes.map((b) => ["gr_rect", ["start", lo(b.x0), lo(b.y0)], ["end", hi(b.x1), hi(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K.newUuid()]]);
     return { nodes, crossings: open };
   }
 

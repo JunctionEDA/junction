@@ -2719,6 +2719,31 @@ TOOL_ACTION PCB_ACTIONS::reliabilityAnalysis( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Reliability Analysis..." ) )
         .Tooltip( _( "Predict the board's failure rate (FIT) and MTBF from its parts" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::designRuleSets( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.designRuleSets" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Design Rule Sets..." ) )
+        .Tooltip( _( "Group the custom rules into sets, check one set at a time or switch a set off" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::libraryDrift( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.libraryDrift" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Library Drift Report..." ) )
+        .Tooltip( _( "Compare every footprint of the board with its library at once" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::toggleLiveDrc( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.toggleLiveDrc" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "Live DRC" ) )
+        .Tooltip( _( "Check the design rules round each edit as you make it" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::printedElectronics( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.printedElectronics" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Printed Electronics..." ) )
+        .Tooltip( _( "Find crossings of inks on different layers and add the dielectric patches between them" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

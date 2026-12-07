@@ -19,6 +19,7 @@
 #include "dialog_board_analysis.h"
 #include "dialog_em_simulation.h"
 #include "dialog_inspect_checks.h"
+#include "dialog_inspect_more.h"
 #include "off_grid.h"
 
 #include <board_commit.h>
@@ -30,6 +31,29 @@
 
 #include <pcb_edit_frame.h>
 #include <tools/pcb_actions.h>
+
+
+BOARD_ANALYSIS_TOOL::BOARD_ANALYSIS_TOOL() : PCB_TOOL_BASE( "pcbnew.BoardAnalysis" )
+{
+}
+
+
+BOARD_ANALYSIS_TOOL::~BOARD_ANALYSIS_TOOL() = default;
+
+
+void BOARD_ANALYSIS_TOOL::Reset( RESET_REASON aReason )
+{
+    PCB_EDIT_FRAME* frame = dynamic_cast<PCB_EDIT_FRAME*>( getEditFrame<PCB_BASE_FRAME>() );
+
+    if( !frame )
+        return;
+
+    if( !m_liveDrc )
+        m_liveDrc = std::make_unique<LIVE_DRC>( frame );
+
+    // a new board: follow it (the old one's live markers went with it)
+    m_liveDrc->Attach();
+}
 
 
 template <class DIALOG>
@@ -151,6 +175,40 @@ int BOARD_ANALYSIS_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_ANALYSIS_TOOL::DesignRuleSets( const TOOL_EVENT& aEvent )
+{
+    DIALOG_RULE_SETS dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::LibraryDrift( const TOOL_EVENT& aEvent )
+{
+    DIALOG_LIBRARY_DRIFT dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::ToggleLiveDrc( const TOOL_EVENT& aEvent )
+{
+    if( !m_liveDrc )
+        m_liveDrc = std::make_unique<LIVE_DRC>( getEditFrame<PCB_EDIT_FRAME>() );
+
+    m_liveDrc->Toggle();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::PrintedElectronics( const TOOL_EVENT& aEvent )
+{
+    DIALOG_PRINTED_ELECTRONICS dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
 void BOARD_ANALYSIS_TOOL::setTransitions()
 {
     Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
@@ -162,4 +220,8 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::OffGridItems, PCB_ACTIONS::offGridItems.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AlignToGrid, PCB_ACTIONS::alignToGrid.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ReliabilityAnalysis, PCB_ACTIONS::reliabilityAnalysis.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::DesignRuleSets, PCB_ACTIONS::designRuleSets.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::LibraryDrift, PCB_ACTIONS::libraryDrift.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::ToggleLiveDrc, PCB_ACTIONS::toggleLiveDrc.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::PrintedElectronics, PCB_ACTIONS::printedElectronics.MakeEvent() );
 }

@@ -26,3 +26,5 @@ Each set is a marked block in the `.kicad_dru`, so the file stays a normal KiCad
 ![Inspect → Clearance Matrix](design-clearance-matrix.webp)
 
 In the desktop board editor, **Inspect → Clearance Matrix...** shows the same grid and writes the same rules into the project's `.kicad_dru`, so a matrix set in either app opens in the other. An empty cell shows, greyed, the clearance the two net classes give on their own.
+
+In the desktop board editor, **Inspect → Design Rule Sets...** has the same two lists: the sets with their **On** tick and rule count, and the rules of the set you pick, with **New Set...**, **Rename...**, **Delete** and **Move to**. **Check Set** and **Check Each Set** run KiCad's own DRC with one set's rules at a time and list what each set finds; click a row to go to it. Both apps read and write the sets as the same marked blocks of the `.kicad_dru`.

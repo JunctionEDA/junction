@@ -100,11 +100,13 @@ export function dielectricPatchNodes(doc: BoardDoc, s: Partial<PrintedSettings> 
   const open = crossovers(doc, o).filter((c) => !c.covered);
   const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
   for (const c of open) {
-    const b = { x0: c.x - c.half, y0: c.y - c.half, x1: c.x + c.half, y1: c.y + c.half };
+    // the crossing's place is rounded to 0.1 um: the patch is that much larger so the exact crossing stays covered
+    const h = c.half + 1e-4, b = { x0: c.x - h, y0: c.y - h, x1: c.x + h, y1: c.y + h };
     const hit = boxes.find((q) => q.x0 <= b.x1 && b.x0 <= q.x1 && q.y0 <= b.y1 && b.y0 <= q.y1);
     if (hit) { hit.x0 = Math.min(hit.x0, b.x0); hit.y0 = Math.min(hit.y0, b.y0); hit.x1 = Math.max(hit.x1, b.x1); hit.y1 = Math.max(hit.y1, b.y1); } else boxes.push(b);
   }
-  const r = (v: number) => Math.round(v * 1e4) / 1e4;
-  const nodes: SNode[] = boxes.map((b) => ["gr_rect", ["start", r(b.x0), r(b.y0)], ["end", r(b.x1), r(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K.newUuid()]]);
+  // rounded outwards to 0.1 um, so a crossing on a patch's edge stays covered
+  const lo = (v: number) => Math.floor(v * 1e4) / 1e4, hi = (v: number) => Math.ceil(v * 1e4) / 1e4;
+  const nodes: SNode[] = boxes.map((b) => ["gr_rect", ["start", lo(b.x0), lo(b.y0)], ["end", hi(b.x1), hi(b.y1)], ["stroke", ["width", 0], ["type", "solid"]], ["fill", "yes"], ["layer", o.layer], ["uuid", K.newUuid()]]);
   return { nodes, crossings: open };
 }

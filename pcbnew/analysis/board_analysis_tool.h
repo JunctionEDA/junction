@@ -17,7 +17,11 @@
 
 #pragma once
 
+#include <memory>
+
 #include <tools/pcb_tool_base.h>
+
+class LIVE_DRC;
 
 /**
  * Opens the board analyses (Inspect > Power Integrity..., Inspect > Thermal Map...).  Each dialog is modeless and
@@ -26,9 +30,10 @@
 class BOARD_ANALYSIS_TOOL : public PCB_TOOL_BASE
 {
 public:
-    BOARD_ANALYSIS_TOOL() : PCB_TOOL_BASE( "pcbnew.BoardAnalysis" ) {}
+    BOARD_ANALYSIS_TOOL();
+    ~BOARD_ANALYSIS_TOOL() override;
 
-    void Reset( RESET_REASON aReason ) override {}
+    void Reset( RESET_REASON aReason ) override;
 
     int SignalIntegrity( const TOOL_EVENT& aEvent );
     int PowerIntegrity( const TOOL_EVENT& aEvent );
@@ -39,7 +44,13 @@ public:
     int OffGridItems( const TOOL_EVENT& aEvent );
     int AlignToGrid( const TOOL_EVENT& aEvent );
     int ReliabilityAnalysis( const TOOL_EVENT& aEvent );
+    int DesignRuleSets( const TOOL_EVENT& aEvent );
+    int LibraryDrift( const TOOL_EVENT& aEvent );
+    int ToggleLiveDrc( const TOOL_EVENT& aEvent );
+    int PrintedElectronics( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;
+
+    std::unique_ptr<LIVE_DRC> m_liveDrc;   ///< Inspect > Live DRC
 };

@@ -19,6 +19,8 @@
 #include "dfa.h"
 #include "fab_rules.h"
 #include "off_grid.h"
+#include "printed.h"
+#include "rule_sets.h"
 #include "reliability.h"
 #include "em_line.h"
 #include "em_model.h"
@@ -1222,6 +1224,15 @@ static json dfaJson( const PHYSICS& m, const json& a )
     o.fiducials = flag( "fiducials", "fiducials", o.fiducials );
     o.twoSided = flag( "two_sided", "twoSided", o.twoSided );
 
+    if( a.contains( "printed" ) && a["printed"].is_object() )
+    {
+        PRINTED_SETTINGS ps;
+        ps.enabled = true;
+        ps.layer = a["printed"].value( "layer", ps.layer );
+        ps.margin = num( a["printed"], "margin", ps.margin );
+        o.printed = ps;
+    }
+
     json list = json::array();
 
     for( const DFA_FINDING& f : DfaFindings( m, o ) )
@@ -1418,6 +1429,88 @@ static json matrixJson( const json& a )
 }
 
 
+static json printedJson( const PHYSICS& m, const json& a )
+{
+    if( !m.board )
+        return { { "error", "The printed electronics check reads the board itself." } };
+
+    PRINTED_SETTINGS s;
+    s.enabled = true;
+    s.layer = a.value( "layer", s.layer );
+    s.margin = num( a, "margin", s.margin );
+
+    json list = json::array();
+
+    for( const CROSSING& c : Crossovers( m.board, s ) )
+    {
+        list.push_back( { { "x", c.x }, { "y", c.y }, { "layers", c.layers }, { "nets", c.nets },
+                          { "ids", c.ids }, { "half", c.half }, { "covered", c.covered } } );
+    }
+
+    json patches = json::array();
+
+    for( const PATCH& p : DielectricPatches( m.board, s ) )
+        patches.push_back( { p.x0, p.y0, p.x1, p.y1 } );
+
+    return { { "crossings", list }, { "patches", patches } };
+}
+
+
+static json ruleSetsJson( const json& a )
+{
+    std::string dru = a.value( "dru", std::string() );
+    auto        setsOf = []( const std::string& aText )
+    {
+        json out = json::array();
+
+        for( const RULE_SET& s : RuleSets( aText ) )
+        {
+            out.push_back( { { "name", s.name }, { "kind", s.kind }, { "enabled", s.enabled },
+                             { "rules", s.rules }, { "body", s.body } } );
+        }
+
+        return out;
+    };
+
+    json out = { { "sets", setsOf( dru ) } };
+
+    if( a.contains( "names" ) && a["names"].is_array() )
+        out["set_text"] = RuleSetText( dru, a["names"].get<std::vector<std::string>>() );
+
+    if( a.contains( "edit" ) && a["edit"].is_object() )
+    {
+        const json&   e = a["edit"];
+        RULE_SET_EDIT ed;
+        ed.set = e.value( "set", std::string() );
+        ed.create = e.value( "create", false );
+        ed.remove = e.value( "remove", false );
+        ed.dropRules = e.value( "dropRules", e.value( "drop_rules", false ) );
+
+        if( e.contains( "rules" ) && e["rules"].is_array() )
+            ed.rules = e["rules"].get<std::vector<std::string>>();
+
+        if( e.contains( "rename" ) && e["rename"].is_string() )
+            ed.rename = e["rename"].get<std::string>();
+
+        if( e.contains( "enabled" ) && e["enabled"].is_boolean() )
+            ed.enabled = e["enabled"].get<bool>();
+
+        try
+        {
+            std::string next = EditRuleSets( dru, ed );
+            out["dru"] = next;
+            out["sets"] = setsOf( next );
+        }
+        catch( const RULE_SET_ERROR& err )
+        {
+            out["edit_error"] = err.what();
+        }
+    }
+
+    return out;
+}
+
+
 json EmJson( const PHYSICS& aPhys, const json& aRequest )
 {
     if( !aPhys.board )
@@ -1531,9 +1624,15 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
         if( kind == "clearance_matrix" )
             return matrixJson( aRequest );
 
+        if( kind == "printed" )
+            return printedJson( *phys, aRequest );
+
+        if( kind == "rule_sets" )
+            return ruleSetsJson( aRequest );
+
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {

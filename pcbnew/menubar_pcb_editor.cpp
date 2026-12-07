@@ -465,6 +465,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
 
     inspectMenu->AppendSeparator();
     inspectMenu->Add( PCB_ACTIONS::runDRC );
+    inspectMenu->Add( PCB_ACTIONS::toggleLiveDrc, ACTION_MENU::CHECK );
     inspectMenu->Add( ACTIONS::prevMarker );
     inspectMenu->Add( ACTIONS::nextMarker );
     inspectMenu->Add( ACTIONS::excludeMarker );
@@ -474,12 +475,14 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::inspectConstraints );
     inspectMenu->Add( PCB_ACTIONS::showFootprintAssociations );
     inspectMenu->Add( PCB_ACTIONS::diffFootprint );
+    inspectMenu->Add( PCB_ACTIONS::libraryDrift );
     inspectMenu->Add( PCB_ACTIONS::offGridItems );
     inspectMenu->Add( PCB_ACTIONS::alignToGrid );
 
     inspectMenu->AppendSeparator();
     inspectMenu->Add( PCB_ACTIONS::manufacturingChecks );
     inspectMenu->Add( PCB_ACTIONS::clearanceMatrix );
+    inspectMenu->Add( PCB_ACTIONS::designRuleSets );
     inspectMenu->Add( PCB_ACTIONS::reliabilityAnalysis );
 
 
@@ -508,6 +511,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     //Zones management
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::zonesManager );
+    toolsMenu->Add( PCB_ACTIONS::printedElectronics );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {

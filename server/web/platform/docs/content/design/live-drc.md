@@ -26,3 +26,7 @@ With Live DRC on, every edit you make on the board is checked against the design
 ## From the AI
 
 The MCP tool `apply_changes` checks the area it changed the same way and returns the violations in a `live_drc` field, so the AI sees a clearance error it caused in the same step. Pass `check: false` to skip it. `run_checks` runs the full DRC.
+
+## In the desktop app
+
+The desktop board editor has **Inspect → Live DRC** too, a tick in the menu that stays on between sessions. After each edit it runs the local checks (clearances, edge clearance, hole spacing, courtyards, widths, sizes, keep-outs, silkscreen) and marks the violations that involve what you changed or lie round it, next to the full DRC's markers, with a short note at the top of the canvas. A mark goes when the edit that fixes it is made. Unconnected items, net lengths and parity are left to **Inspect → Design Rules Checker**.

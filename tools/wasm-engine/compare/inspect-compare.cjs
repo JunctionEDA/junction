@@ -9,6 +9,11 @@
 //   off-grid items          at 0.5, 0.1 and 0.025 mm with graphics: the same rows (kind, name, place, offset)
 //   reliability             every part's class, base rate, temperature factor and FIT; the board's FIT and findings
 //   fab rules / matrix      the rules text for every process, and the rules file written around a user's rules
+//   printed electronics     every crossing (place, layers, nets, items, patch size, covered) and the patches, at two
+//                           margins, with a dielectric layer drawn over half the crossings; the dfa
+//                           crossover_dielectric findings
+//   design rule sets        the sets of a rules file, the text checked for a set, and a run of edits (create, move,
+//                           switch off and on, rename, delete, bad requests): the same file or the same error
 //
 //   JX_ENGINE_BIN   the native twin (default build/pcbnew/junction_engine)
 "use strict";
@@ -57,7 +62,7 @@ function borderline(f, o) {
 const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
 
 function dfaCompare(board, doc) {
-  const reqs = [{}, { partToEdge: 2 }];
+  const reqs = [{}, { partToEdge: 2 }, { fiducials: false, twoSided: false, printed: { layer: "User.1", margin: 0.5 } }];
   const cpp = native(board, reqs.map((o) => Object.assign({ kind: "dfa" }, o)));
   reqs.forEach((o, k) => {
     const ts = P.dfaFindings(doc, o), c = cpp[k].findings || [];
@@ -170,7 +175,86 @@ function rulesCompare(board) {
   console.log(`  fab rules for ${T.fab.FAB_PROCESSES.length} processes and the clearance matrix: compared`);
 }
 
-const ONLY = process.env.ONLY || "";   // dfa, grid, rel or rules
+
+const near4 = (a, b) => Math.abs(a - b) <= 1.01e-4;
+function printedCompare(board, doc) {
+  // a copy with dielectric drawn over every other open crossing (rectangles, one polygon, one circle, one zone), so
+  // covered crossings are compared too
+  const open = P.printed.crossovers(doc, { layer: "User.1", margin: 0.5 });
+  if (open.length && !board.includes("jx-printed-")) {
+    const r = (v) => Math.round(v * 1e4) / 1e4; const add = [];
+    open.filter((c, i) => i % 2 === 0).slice(0, 400).forEach((c, i) => {
+      const h = c.half + 0.05, x0 = r(c.x - h), y0 = r(c.y - h), x1 = r(c.x + h), y1 = r(c.y + h);
+      if (i % 4 === 1) add.push(`(gr_poly (pts (xy ${x0} ${y0}) (xy ${x1} ${y0}) (xy ${x1} ${y1}) (xy ${x0} ${y1})) (stroke (width 0) (type solid)) (fill yes) (layer "User.1"))`);
+      else if (i % 4 === 2) add.push(`(gr_circle (center ${r(c.x)} ${r(c.y)}) (end ${r(c.x + h * 1.5)} ${r(c.y)}) (stroke (width 0) (type solid)) (fill yes) (layer "User.1"))`);
+      else if (i % 4 === 3) add.push(`(zone (net 0) (net_name "") (layer "User.1") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy ${x0} ${y0}) (xy ${x1} ${y0}) (xy ${x1} ${y1}) (xy ${x0} ${y1}))))`);
+      else add.push(`(gr_rect (start ${x0} ${y0}) (end ${x1} ${y1}) (stroke (width 0) (type solid)) (fill yes) (layer "User.1"))`);
+    });
+    const text = fs.readFileSync(board, "utf8"); const cut = text.lastIndexOf(")");
+    const copy = path.join(os.tmpdir(), "jx-printed-" + path.basename(board));
+    fs.writeFileSync(copy, text.slice(0, cut) + "\n" + add.join("\n") + "\n)\n");
+    const doc2 = K.parseDoc(fs.readFileSync(copy, "utf8"), "kicad_pcb");
+    console.log(`  with ${add.length} dielectric shapes: ${P.printed.crossovers(doc2, { layer: "User.1", margin: 0.5 }).filter((c) => c.covered).length} covered in ts`);
+    printedCompare(copy, doc2);
+  }
+  for (const o of [{ layer: "User.1", margin: 0.5 }, { layer: "User.1", margin: 0 }]) {
+    const ts = P.printed.crossovers(doc, o), c = native(board, [Object.assign({ kind: "printed" }, o)])[0];
+    const tag = `printed ${JSON.stringify(o)}`;
+    if (c.error) { checks++; diff(`${tag} c++ error ${c.error}`); return; }
+    console.log(`  ${tag}: ${ts.length} / ${c.crossings.length} crossings`);
+    const key = (x) => `${[...x.ids].sort().join(",")}`;
+    const cm = new Map(c.crossings.map((x) => [key(x), x]));
+    checks++; if (ts.length !== c.crossings.length) diff(`${tag} count ${ts.length} / ${c.crossings.length}`);
+    for (const x of ts) {
+      checks++; const y = cm.get(key(x));
+      if (!y) { diff(`${tag} only in ts ${x.ids.join(",")} at ${x.x},${x.y}`); continue; }
+      if (!near4(x.x, y.x) || !near4(x.y, y.y) || x.half !== y.half || x.covered !== y.covered || x.layers.join() !== y.layers.join() || x.nets.join() !== y.nets.join())
+        diff(`${tag} ${x.ids.join(",")}\n      ts  ${JSON.stringify(x)}\n      c++ ${JSON.stringify(y)}`);
+    }
+    const tp = P.printed.dielectricPatchNodes(doc, o).nodes.map((n) => { const st = n.find((q) => q[0] === "start"), en = n.find((q) => q[0] === "end"); return [st[1], st[2], en[1], en[2]]; });
+    checks++; if (tp.length !== c.patches.length || tp.some((b, i) => b.some((v, j) => !near4(v, c.patches[i][j])))) diff(`${tag} patches\n      ts  ${JSON.stringify(tp).slice(0, 400)}\n      c++ ${JSON.stringify(c.patches).slice(0, 400)}`);
+  }
+}
+
+function ruleSetsCompare(board) {
+  const A = P.ruleSets;
+  const files = [
+    "",
+    "(version 1)\n(rule \"a\"\n\t(constraint clearance (min 0.3mm))\n\t(condition \"A.NetClass == 'HV'\"))\n\n(rule b (constraint track_width (min 0.2mm)))\n# a comment with (rule \"fake\")\n(rule \"q \\\"x\\\" (y)\" (constraint hole_size (min 0.2mm)))\n",
+    "(version 1)\n(rule \"keep\" (constraint clearance (min 0.2mm)))\n\n# --- Junction rule set: begin USB ---\n(rule \"USB: gap\" (constraint diff_pair_gap (opt 0.15mm)))\n# --- Junction rule set: end USB ---\n\n# --- Junction rule set: begin Off ---\n#~ (rule \"off one\"\n#~ \t(constraint clearance (min 1mm)))\n# --- Junction rule set: end Off ---\n\n# --- Junction clearance matrix: begin (written by Clearance Matrix) ---\n(rule \"matrix: Default-HV\" (constraint clearance (min 1.5mm)) (condition \"A.NetClass == 'Default' && B.NetClass == 'HV'\"))\n# --- Junction clearance matrix: end ---\n# --- Junction constraint manager: begin (written by Constraint Manager; edit there, not here) ---\n# cm-model {\"objects\":[]}\n(rule \"cm: w\" (constraint track_width (opt 0.2mm)))\n# --- Junction constraint manager: end ---\n# --- Junction rule set: begin Open\n(rule \"never closed\" (constraint clearance (min 0.1mm)))\n",
+  ];
+  const edits = [
+    { set: "USB 2", create: true }, { set: "USB 2", rules: ["a", "keep"] }, { set: "USB 2", enabled: false }, { set: "USB", rules: ["a"] },
+    { set: "USB 2", enabled: true }, { set: "USB 2", rename: "Power" }, { set: "Power", rename: "USB" }, { set: "Off", enabled: true },
+    { set: "Custom rules", rules: ["USB: gap"] }, { set: "Off", remove: true }, { set: "Clearance Matrix", rules: ["a"] }, { set: "Nope", rules: ["missing rule"] },
+    { set: "Bad#name", create: true }, { set: "Custom rules", rename: "x" }, { set: "USB", remove: true, dropRules: true }, { set: "Ghost" }, { set: "Fab Capabilities", create: true },
+  ];
+  let n = 0;
+  for (const f0 of files) {
+    let f = f0;
+    for (const e of [null, ...edits]) {
+      const names = A.ruleSets(f).map((s) => s.name);
+      const req = { kind: "rule_sets", dru: f, names: names.slice(0, 2) };
+      if (e) req.edit = e;
+      const c = native(board, [req])[0]; n++;
+      const tag = `rule_sets ${JSON.stringify(e)}`;
+      let tsNext = null, tsErr = null;
+      if (e) { try { tsNext = A.editRuleSets(f, e); } catch (err) { tsErr = err.message; } }
+      const tsSets = A.ruleSets(tsNext !== null ? tsNext : f).map((s) => ({ name: s.name, kind: s.kind, enabled: s.enabled, rules: s.rules, body: s.body }));
+      checks++; if (JSON.stringify(sortKeys(tsSets)) !== JSON.stringify(sortKeys(c.sets))) diff(`${tag} sets\n      ts  ${JSON.stringify(tsSets).slice(0, 300)}\n      c++ ${JSON.stringify(c.sets).slice(0, 300)}`);
+      checks++; if (A.ruleSetText(f, names.slice(0, 2)) !== c.set_text) diff(`${tag} set text\n${A.ruleSetText(f, names.slice(0, 2)).slice(0, 300)}---\n${String(c.set_text).slice(0, 300)}`);
+      if (e) {
+        checks++;
+        if ((tsErr || null) !== (c.edit_error || null)) diff(`${tag} error\n      ts  ${tsErr}\n      c++ ${c.edit_error}`);
+        else if (tsNext !== null && tsNext !== c.dru) diff(`${tag} file\n${tsNext.slice(0, 300)}---\n${String(c.dru).slice(0, 300)}`);
+        if (tsNext !== null) f = tsNext;
+      }
+    }
+  }
+  console.log(`  design rule sets: ${n} files and edits compared`);
+}
+
+const ONLY = process.env.ONLY || "";   // dfa, grid, rel, rules, printed or sets
 let first = true;
 for (const board of process.argv.slice(2)) {
   console.log(board);
@@ -180,6 +264,8 @@ for (const board of process.argv.slice(2)) {
     if (!ONLY || ONLY === "grid") gridCompare(board, doc);
     if (!ONLY || ONLY === "rel") relCompare(board, doc);
     if ((!ONLY && first) || ONLY === "rules") rulesCompare(board);
+    if (!ONLY || ONLY === "printed") printedCompare(board, doc);
+    if ((!ONLY && first) || ONLY === "sets") ruleSetsCompare(board);
     first = false;
   } catch (e) { if (!/could not load/.test(e.message)) throw e; console.log(`  skipped: ${e.message}`); }
 }

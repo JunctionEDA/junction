@@ -32,3 +32,7 @@ Once the mode is on, the board's checks report any crossing without dielectric a
 ## From the AI assistant and MCP
 
 `apply_changes` takes `{op: "dielectric_patches", layer?, margin?}`. It turns the mode on and adds the missing patches in one change.
+
+## In the desktop app
+
+The desktop board editor has **Tools → Printed Electronics...** with the same settings, list and **Add Dielectric Patches** button; **Save** writes the setting into the `.kicad_pro`, where the browser reads it too. Once the mode is on, **Inspect → Manufacturing Checks...** lists every crossing without dielectric as an error. The check is the browser's, ported to C++ and compared with it crossing by crossing.

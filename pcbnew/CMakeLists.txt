@@ -539,12 +539,15 @@ set( PCBNEW_CLASS_SRCS
     analysis/dfa.cpp
     analysis/off_grid.cpp
     analysis/reliability.cpp
+    analysis/printed.cpp
+    analysis/rule_sets.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp
     analysis/dialog_board_analysis.cpp
     analysis/dialog_em_simulation.cpp
     analysis/dialog_inspect_checks.cpp
+    analysis/dialog_inspect_more.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp

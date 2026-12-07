@@ -26,3 +26,7 @@ Symbols are compared with the settings in **Schematic Setup → Compare Symbol w
 
 > [!tip]
 > The assistant can run the report too: `run_checks` with `library_drift: true`.
+
+## In the desktop app
+
+The desktop board editor has **Inspect → Library Drift Report...** for its footprints: the same list, worst first, with the same lines KiCad's own **Compare Footprint with Library** reports, grouped per footprint and naming the parts a line is about when it is not all of them. **Update Footprints from Library...** opens KiCad's update dialog and **Save...** writes the report as text.

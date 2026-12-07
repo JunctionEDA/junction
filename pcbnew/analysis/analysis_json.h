@@ -32,6 +32,9 @@
  *   { "kind": "em", "antenna": "AE1", "band_ghz": [2.4, 2.5], "engine": "auto", ... } -> simulate_em (em-run.ts):
  *     { "simulated", "notes", "model", "circuit"?, "answer"? (a feed solved as lines), "needs_3d"? (send "model" to openEMS) }
  *   { "kind": "supply_nets" }                                            -> { "nets": [ ... ] }
+ *   { "kind": "printed", "layer": "User.1", "margin": 0.5 }   -> pcb-tools/printed.ts: { "crossings", "patches" }
+ *   { "kind": "rule_sets", "dru": "...", "names"?: [...], "edit"?: {...} } -> pcb-tools/rule-sets.ts:
+ *     { "sets", "set_text"?, "dru"? (after the edit), "edit_error"? }
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
  */

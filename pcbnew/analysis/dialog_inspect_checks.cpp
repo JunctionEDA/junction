@@ -18,6 +18,7 @@
 
 #include "dialog_inspect_checks.h"
 #include "board_physics.h"
+#include "dialog_inspect_more.h"
 
 #include <algorithm>
 #include <cmath>
@@ -473,6 +474,10 @@ std::function<void()> DIALOG_MANUFACTURING_CHECKS::prepareRun( wxString& aError 
     s_mfc.tombstone = o.tombstone;
     s_mfc.fiducials = o.fiducials;
     s_mfc.twoSided = o.twoSided;
+
+    // printed electronics: once the project turns it on, uncovered ink crossings are assembly errors too
+    if( PRINTED_SETTINGS ps = PrintedSettings( ProjectJson( m_frame ) ); ps.enabled )
+        o.printed = ps;
 
     try
     {

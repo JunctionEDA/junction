@@ -27,6 +27,7 @@
  *   tombstone      a small two-pad SMD part with one pad tied solidly into a copper pour and the other not
  *   no_fiducials   SMD parts on a side with fewer than two fiducial marks
  *   two_sided      SMD parts on both sides: a second reflow pass
+ *   crossover_dielectric  (printed electronics only) two nets' inks crossing with no dielectric patch between them
  *
  * Positions are millimetres in board coordinates; ids are the items' KIIDs.
  */
@@ -34,8 +35,11 @@
 #ifndef DFA_H
 #define DFA_H
 
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "printed.h"
 
 namespace ANALYSIS
 {
@@ -49,6 +53,9 @@ struct DFA_OPTIONS
     bool   tombstone = true;
     bool   fiducials = true;
     bool   twoSided = true;
+    /// printed electronics (printed.h): crossings of different nets on different conductive layers need a
+    /// dielectric patch (crossover_dielectric)
+    std::optional<PRINTED_SETTINGS> printed;
 };
 
 struct DFA_FINDING
