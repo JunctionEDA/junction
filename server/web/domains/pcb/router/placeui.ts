@@ -21,6 +21,41 @@ export function autoplace(ctx: any, opts: PlaceOptions & { refs?: string[] } = {
   if (ctx.requestRender) ctx.requestRender();
   return { moved: changes.length, parts: res.placements.length, groups: res.groups.length, score: res.score, ids };
 }
+/**
+ * The placement from the C++ core (pcbnew/analysis/autoplace.cpp, kind autoplace: what the desktop's Auto Place runs)
+ * when the engine runs, else null and the caller places with the TypeScript twin (the two agree:
+ * tools/wasm-engine/compare/tools-compare.cjs ONLY=place).
+ */
+// the editor bundle's engine bridge (this module is bundled apart, in autoroute.js: never import engine/bridge here)
+type EngineApi = { analysis(r: Record<string, unknown>): Promise<Record<string, unknown> | null>; hasAnalysis(kind: string): boolean };
+const engineApi = (): EngineApi | null => { try { return (root.CollabEditor && root.CollabEditor.engine && root.CollabEditor.engine.hasAnalysis) ? root.CollabEditor.engine as EngineApi : null; } catch { return null; } };
+const engineHasAnalysis = (kind: string): boolean => { const e = engineApi(); return !!e && e.hasAnalysis(kind); };
+const engineAnalysis = async (r: { kind: string; [k: string]: unknown }): Promise<Record<string, unknown> | null> => { const e = engineApi(); return e ? e.analysis(r) : null; };
+async function enginePlace(o: PlaceOptions): Promise<PlaceResult | null> {
+  if (!engineHasAnalysis("autoplace")) return null;
+  const a = await engineAnalysis({ kind: "autoplace", ...(o as Record<string, unknown>) });
+  return a && !a.error && Array.isArray(a.placements) ? a as unknown as PlaceResult : null;
+}
+async function engineCandidates(o: PlaceOptions, n: number): Promise<PlaceCandidate[] | null> {
+  if (!engineHasAnalysis("autoplace")) return null;
+  const a = await engineAnalysis({ kind: "autoplace", ...(o as Record<string, unknown>), candidates: n });
+  return a && !a.error && Array.isArray(a.candidates) ? a.candidates as PlaceCandidate[] : null;
+}
+
+/** autoplace for the dialog: the engine's placement when it runs, the same commit either way. */
+export async function autoplaceShared(ctx: any, opts: PlaceOptions & { refs?: string[] } = {}): Promise<AutoplaceSummary> {
+  const K = ctx.K || root.KiCadCanvas, P = root.PcbTools; const doc = ctx.doc; const none: AutoplaceSummary = { moved: 0, parts: 0, groups: 0, score: null, ids: [] };
+  if (!doc || ctx.viewOnly) return none;
+  const o: PlaceOptions = { footprints: opts.footprints, outline: opts.outline, spacing: opts.spacing, grid: opts.grid };
+  if (!o.footprints && opts.refs && opts.refs.length) o.footprints = opts.refs.map((ref) => ({ ref }));
+  const res = await enginePlace(o);
+  if (!res) return autoplace(ctx, opts);
+  const changes = placementChanges(K, P, doc, res.placements); const ids: string[] = changes.map((c: any) => c.id);
+  if (changes.length) ctx.commit(changes, "auto place");
+  if (ctx.requestRender) ctx.requestRender();
+  return { moved: changes.length, parts: res.placements.length, groups: res.groups.length, score: res.score, ids };
+}
+
 export function placeSummaryText(s: AutoplaceSummary): string {
   if (!s.parts) return "Auto place: no footprints to place";
   let t = `Auto place: ${plural(s.moved, "footprint")} moved in ${plural(s.groups, "group")}`;
@@ -56,9 +91,8 @@ export function openPlace(ctx: any): boolean {
     },
     ok() {
       const sp = Math.max(0, +spacing.value || 0); const n = Math.max(1, Math.min(8, Math.floor(+cands.value || 1)));
-      if (n > 1) { showCandidates(ctx, { footprints: scope.value === "sel" ? sel.map((ref) => ({ ref })) : undefined, spacing: sp }, n); return undefined; }
-      const s = autoplace(ctx, { refs: scope.value === "sel" ? sel : undefined, spacing: sp });
-      ctx.toast(placeSummaryText(s), 6000);
+      if (n > 1) { void showCandidates(ctx, { footprints: scope.value === "sel" ? sel.map((ref) => ({ ref })) : undefined, spacing: sp }, n); return undefined; }
+      void autoplaceShared(ctx, { refs: scope.value === "sel" ? sel : undefined, spacing: sp }).then((s) => ctx.toast(placeSummaryText(s), 6000));
       return undefined;
     },
   });
@@ -66,9 +100,9 @@ export function openPlace(ctx: any): boolean {
 }
 
 /** The ranked candidates of Auto Place Footprints: a table best first; the chosen row is committed as one undo step. */
-function showCandidates(ctx: any, base: PlaceOptions, n: number): void {
+async function showCandidates(ctx: any, base: PlaceOptions, n: number): Promise<void> {
   const KD = root.KDialogs, P = root.PcbTools, K = ctx.K || root.KiCadCanvas; const doc = ctx.doc;
-  const list: PlaceCandidate[] = placeCandidates(K, P, doc, P.designSettings(ctx.designSettings || null), base, n);
+  const list: PlaceCandidate[] = (await engineCandidates(base, n)) || placeCandidates(K, P, doc, P.designSettings(ctx.designSettings || null), base, n);
   if (!list.length) { ctx.toast("Auto place: no candidate could be placed"); return; }
   let pick = 0; const rows: HTMLTableRowElement[] = [];
   const mark = () => rows.forEach((r, i) => { r.style.background = i === pick ? "var(--sel-soft)" : ""; });

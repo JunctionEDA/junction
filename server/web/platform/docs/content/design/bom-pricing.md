@@ -50,3 +50,7 @@ To lower a score, add a second source to the symbol's **Part Choices** field (se
 ## From the AI and Python
 
 `get_bom` with `quote: true` adds `best_offer` and `supply_risk` to every line and a `supply` summary. `offers: true` lists every distributor's offer, and `refresh: true` asks again.
+
+## In the desktop app
+
+**Tools → Bill of Materials with Vendor Prices... → Live Quote** in either desktop editor asks the same distributors and shows the best mix, each distributor's total and how many lines it can fill, and a **Risk** column with each line's level and score. The scoring is the same code as the browser's (see [Vendor parts](/docs/design/vendor-parts#in-the-desktop-app)).

@@ -1,5 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
-import { engineDrc, engineEnabled, engineFill, engineItem, engineRatsnest, engineRoute, engineRoutePlan, engineStats, engineSync, engineText, engineUsable, setEngineEnabled, engineJob, schEngineJob, schEngineUsable, engineImport, engineNetlistUpdate, engineNetlistPlan, engineSchNetlist, engineDragRatsnest, engineTeardrops, engineSettled } from "../engine/bridge";
+import { engineDrc, engineEnabled, engineFill, engineItem, engineRatsnest, engineRoute, engineRoutePlan, engineStats, engineSync, engineText, engineUsable, setEngineEnabled, engineJob, schEngineJob, schEngineUsable, engineImport, engineNetlistUpdate, engineNetlistPlan, engineSchNetlist, engineDragRatsnest, engineTeardrops, engineSettled, engineAnalysis, engineHasAnalysis } from "../engine/bridge";
 import { installDialogs } from "../dialogs/index";
 import { openImportGraphics } from "../importgfx/dialog";
 import { appendBoard } from "./pcbdialogs/append-board";
@@ -1374,7 +1374,8 @@ setTimeout(preloadPcbToolsWhenIdle, 2500);
 E.hotkeys = { comboOf, runKicadAction, kicadActionAvailable, shiftBound: shiftComboBound };
 // KiCad's wasm engine and its bridge (engine/bridge.ts), for the tests and the console
 E.engine = { enabled: engineEnabled, setEnabled: setEngineEnabled, stats: engineStats, sync: engineSync, drc: engineDrc, fill: engineFill, text: engineText, item: engineItem, usable: engineUsable, route: engineRoute, routePlan: engineRoutePlan, ratsnest: engineRatsnest, dragRatsnest: engineDragRatsnest, teardrops: engineTeardrops, settled: engineSettled,
-  job: engineJob, schJob: schEngineJob, schUsable: schEngineUsable, importFile: engineImport, netlistUpdate: engineNetlistUpdate, netlistPlan: engineNetlistPlan, schNetlist: engineSchNetlist };
+  job: engineJob, schJob: schEngineJob, schUsable: schEngineUsable, importFile: engineImport, netlistUpdate: engineNetlistUpdate, netlistPlan: engineNetlistPlan, schNetlist: engineSchNetlist,
+  analysis: engineAnalysis, hasAnalysis: engineHasAnalysis };
 /**
  * Library files made outside the editors (a plugin that imports vendor parts): symbol libraries and footprints become
  * documents of the project and rows of its library tables.  Paths are relative to the project folder.

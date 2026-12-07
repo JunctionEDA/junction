@@ -5,6 +5,7 @@
 // undoable commit, and then offers Update Schematic from PCB so the schematic follows (as pin swaps, unit swaps or
 // relabelled nets: that dialog's own options).
 import { E } from "../state";
+import { engineAnalysis, engineHasAnalysis } from "../../engine/bridge";
 import { centerOn } from "../../dialogs/editor";
 import { checkField, ensureCss, h, messageBox, openDialog } from "./ui";
 
@@ -17,6 +18,7 @@ interface PinSwapApi {
   optimizeSwapsChanges(doc: KDoc, r: SwapResult, override?: boolean): { changes: KChange[]; label: string } | { error: string };
   swapGroupsOf(fp: KItem): SwapGroup[];
   swapGroupProblems(doc: KDoc): { id: string; ref: string; message: string }[];
+  swapResultFromMoves(doc: KDoc, r: { moves: SwapMove[]; summary: SwapSummary[]; before: number; after: number }): SwapResult;
 }
 interface SwapNetsApi { footprintUnits(fp: KItem): { name: string; pins: string[] }[] }
 const PT = (): { pinSwap?: PinSwapApi; swapNets?: SwapNetsApi } | null => (window as unknown as { PcbTools?: { pinSwap?: PinSwapApi; swapNets?: SwapNetsApi } }).PcbTools || null;
@@ -82,8 +84,22 @@ export function openPinSwaps(ctx: ToolCtx): void {
     const ids = new Set<string>(keys.map((k) => k.slice(0, k.lastIndexOf("#"))));
     ctx.setHighlight(ids.size ? ids : null); ctx.requestRender();
   };
+  // the plan comes from the C++ core (pcbnew/analysis/pin_swap.cpp, what the desktop's dialog runs) when the engine
+  // runs, else from the TypeScript twin (the two agree: tools/wasm-engine/compare/tools-compare.cjs)
+  let seq = 0;
+  async function optimize(o: { ids: string[]; pins: boolean; gates: boolean }): Promise<SwapResult> {
+    if (engineHasAnalysis("pin_swap")) {
+      const a = await engineAnalysis({ kind: "pin_swap", ...o });
+      if (a && !a.error) return api!.pinSwap!.swapResultFromMoves(doc as KDoc, a as unknown as { moves: SwapMove[]; summary: SwapSummary[]; before: number; after: number });
+    }
+    return api!.pinSwap!.optimizeSwaps(doc as KDoc, o);
+  }
   function preview(): void {
-    plan = selected.size ? api!.pinSwap!.optimizeSwaps(doc as KDoc, { ids: Array.from(selected), pins: pins.get(), gates: gates.get() }) : null;
+    const my = ++seq;
+    if (!selected.size) { plan = null; show(); return; }
+    void optimize({ ids: Array.from(selected), pins: pins.get(), gates: gates.get() }).then((r) => { if (my !== seq) return; plan = r; show(); });
+  }
+  function show(): void {
     if (!plan || !plan.moves.length) {
       const skipped = plan ? plan.summary.filter((s) => s.skipped.length) : [];
       result.replaceChildren(h("p", { class: "note", "data-k": "summary" }, selected.size ? "Every connection is already as short as the swaps allow." : "Pick the parts to optimise."),

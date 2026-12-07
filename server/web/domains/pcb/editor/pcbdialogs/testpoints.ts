@@ -2,6 +2,7 @@
 // clearance), every net with its test points or why it has none, Assign Missing (one point per net, as one undoable
 // commit), Clear, and the report as CSV (pcb-tools/testpoints.ts has the method).
 import { E } from "../state";
+import { engineAnalysis, engineHasAnalysis } from "../../engine/bridge";
 import { centerOn } from "../../dialogs/editor";
 import { checkField, download, ensureCss, form, h, lenField, messageBox, openDialog, selectField, unitLabel } from "./ui";
 
@@ -14,6 +15,7 @@ interface Api {
   testpointReport(doc: KDoc, r: Partial<Rules>): Report;
   assignTestpoints(doc: KDoc, r: Partial<Rules>, o?: { nets?: string[] | null }): { changes: KChange[]; picked: { net: string; point: Point }[]; left: { net: string; reason: string }[]; label: string };
   clearTestpoints(doc: KDoc, o?: { nets?: string[] | null; vias?: boolean }): { changes: KChange[]; label: string; count: number };
+  testpointChanges(doc: KDoc, picked: { net: string; point: Point }[], side: Side): KChange[];
   testpointCsv(r: Report): string;
   DEFAULT_TP_RULES: Rules;
 }
@@ -57,8 +59,22 @@ export function openTestpointManager(ctx: ToolCtx): void {
   const rules = (): Rules => ({ side: side.get(), minSize: minSize.get(), minPitch: minPitch.get(), edgeClearance: edge.get(), partClearance: part.get(), componentPads: smd.get(), skipSinglePad: single.get() });
   let rep: Report | null = null;
 
+  // the plan comes from the C++ core (pcbnew/analysis/testpoints.cpp, the desktop's dialog) when the engine runs, else
+  // from the TypeScript twin; the two give the same answer (tools/wasm-engine/compare/tools-compare.cjs)
+  let seq = 0;
+  async function report(r: Rules): Promise<Report> {
+    if (engineHasAnalysis("testpoints")) {
+      const a = await engineAnalysis({ kind: "testpoints", rules: r as unknown as Record<string, unknown> });
+      if (a && !a.error) return a as unknown as Report;
+    }
+    return T.testpointReport(doc as KDoc, r);
+  }
   function refresh(): void {
-    const r = rules(); saveRules(r); rep = T.testpointReport(doc as KDoc, r);
+    const r = rules(); saveRules(r); const my = ++seq;
+    void report(r).then((got) => { if (my === seq) show(r, got); });
+  }
+  function show(r: Rules, got: Report): void {
+    rep = got;
     summary.textContent = `${rep.total} net${rep.total === 1 ? "" : "s"}: ${rep.covered} covered, ${rep.missing} without a test point, ${rep.unreachable} that nothing on the ${r.side === "both" ? "board" : r.side} can reach.`;
     const rows = rep.nets.map((n) => {
       const cls = n.status === "covered" ? "ok" : n.status === "missing" ? "miss" : "bad";
@@ -72,11 +88,19 @@ export function openTestpointManager(ctx: ToolCtx): void {
   }
   const assign = (): void => {
     if (ro) { messageBox("Testpoint Manager", "This board is read-only."); return; }
-    const r = T.assignTestpoints(doc as KDoc, rules());
+    void (async () => {
+    const R0 = rules(); let r: { changes: KChange[]; picked: { net: string; point: Point }[]; left: { net: string; reason: string }[]; label: string } | null = null;
+    if (engineHasAnalysis("testpoints")) {
+      const a = await engineAnalysis({ kind: "testpoints", rules: R0 as unknown as Record<string, unknown>, assign: true });
+      const as = a && !a.error ? a.assign as { picked: { net: string; point: Point }[]; left: { net: string; reason: string }[]; label: string } | undefined : undefined;
+      if (as) r = { ...as, changes: T.testpointChanges(doc as KDoc, as.picked, R0.side) };
+    }
+    if (!r) r = T.assignTestpoints(doc as KDoc, R0);
     if (r.changes.length) ctx.commit(r.changes, r.label);
     refresh();
     const left = r.left.length ? ` ${r.left.length} net${r.left.length === 1 ? "" : "s"} still have none: ${r.left.slice(0, 6).map((l) => `${l.net} (${l.reason})`).join("; ")}${r.left.length > 6 ? "; …" : ""}.` : "";
     messageBox("Testpoint Manager", `${r.picked.length} test point${r.picked.length === 1 ? "" : "s"} assigned.${left}`);
+    })();
   };
   const clear = (): void => {
     if (ro) { messageBox("Testpoint Manager", "This board is read-only."); return; }

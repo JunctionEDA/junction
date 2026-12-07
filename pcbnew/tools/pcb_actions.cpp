@@ -2774,6 +2774,18 @@ TOOL_ACTION PCB_ACTIONS::requirements( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Requirements..." ) )
         .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::vendorBom( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.vendorBom" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Bill of Materials with Vendor Prices..." ) )
+        .Tooltip( _( "The board's parts as order lines with vendor stock, prices, checks and supply risk" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::vendorLibraries( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.vendorLibraries" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Part Libraries..." ) )
+        .Tooltip( _( "Your saved vendor part libraries and the project's: place, add, share and export parts" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::bodyClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.bodyClearance" )
         .Scope( AS_GLOBAL )

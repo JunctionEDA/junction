@@ -1675,6 +1675,38 @@ async function releasesTool(req: Request): Promise<Reply> {
   return { result: Object.assign(show(r), { note: `Kept as the named version "Release ${rev}".` }) };
 }
 
+/**
+ * part_libraries: the saved vendor part libraries (server/src/parts: /api/libraries) of the person and of the project,
+ * as the browser's Part Libraries tab and the desktop's Tools > Part Libraries... use them.
+ */
+async function partLibrariesTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list"); const p = req.project || null;
+  const showItem = (it: any) => ({ id: it.id, vendor: it.vendor, vendor_id: it.vendor_id, mpn: it.mpn || undefined, manufacturer: it.manufacturer || undefined, package: it.package || undefined, stock: it.stock, note: it.note || undefined, has_cad: it.has_cad });
+  const showLib = (l: any) => ({ id: l.id, name: l.name, nickname: l.nickname, project: l.project_name || undefined, can_edit: l.can_edit, parts: (l.items || []).map(showItem) });
+  const libs = async () => ((await api(`/api/libraries${p ? `?project=${p.projectId}` : ""}`)).libraries || []) as any[];
+  const find = async () => {
+    const want = String(a.library || "").trim(); if (!want) throw new ToolError("library is required (its name or id).");
+    const all = await libs(); const l = all.find((x) => x.id === want) || all.find((x) => String(x.name).toLowerCase() === want.toLowerCase());
+    if (!l) throw new ToolError(`There is no part library "${want}"; list shows them.`); return l;
+  };
+  const needEdit = () => { if (!req.canWrite) throw new ToolError("This connection was allowed to read only. Reconnect it and tick \"Let it make changes\" to edit."); };
+  if (action === "list") return { result: { libraries: (await libs()).map((l) => ({ id: l.id, name: l.name, parts: l.items, owner: l.mine ? "you" : l.owner_login, project: l.project_name || undefined, can_edit: l.can_edit, updated: l.updated_at })) } };
+  if (action === "show") return { result: showLib(await api(`/api/libraries/${(await find()).id}`)) };
+  if (action === "export") { const l = await find(); return { result: { library: l.name, url: `/api/libraries/${l.id}/export.zip`, note: "A zip with the .kicad_sym symbol library, the .pretty footprints and the 3D models, for desktop KiCad." } }; }
+  needEdit();
+  if (action === "create") { const name = String(a.name || "").trim(); if (!name) throw new ToolError("name is required."); return { result: showLib(await post("/api/libraries", { name, project_id: a.share === true && p ? p.projectId : undefined })) }; }
+  const l = await find();
+  if (action === "rename") { const name = String(a.name || "").trim(); if (!name) throw new ToolError("name is required."); return { result: showLib(await post(`/api/libraries/${l.id}`, { name }, "PATCH")) }; }
+  if (action === "share") { if (!p) throw new ToolError("share needs the project to share the library with."); return { result: showLib(await post(`/api/libraries/${l.id}`, { project_id: p.projectId }, "PATCH")) }; }
+  if (action === "add") { if (!a.vendor || !a.id) throw new ToolError("vendor and id name the part (find_parts gives them: {vendor, id})."); return { result: showLib(await post(`/api/libraries/${l.id}/items`, { vendor: String(a.vendor), vendor_id: String(a.id) })) }; }
+  if (action === "refresh") { const r = await post(`/api/libraries/${l.id}/refresh`, {}); return { result: { refreshed: r.refreshed, failed: r.failed, library: showLib(r.library) } }; }
+  const item = async () => { const full = await api(`/api/libraries/${l.id}`); const want = String(a.item || a.id || ""); const it = (full.items || []).find((x: any) => x.id === want || x.vendor_id === want || x.mpn === want); if (!it) throw new ToolError(`${l.name} has no part ${want}; show lists them.`); return it; };
+  if (action === "note") { const it = await item(); return { result: showLib(await post(`/api/libraries/${l.id}/items/${it.id}`, { note: String(a.note || "") }, "PATCH")) }; }
+  if (action === "remove") { const it = await item(); return { result: showLib(await api(`/api/libraries/${l.id}/items/${it.id}`, { method: "DELETE" })) }; }
+  if (action === "delete") { if (a.confirm !== true) throw new ToolError(`Deleting ${l.name} removes it for everyone who uses it; pass confirm: true.`); await api(`/api/libraries/${l.id}`, { method: "DELETE" }); return { result: { deleted: l.name } }; }
+  throw new ToolError("action is list, show, export, create, rename, share, add, note, remove, refresh or delete.");
+}
+
 /** requirements: requirements linked to the design, and their coverage against the design as it is now. */
 async function requirementsTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
@@ -2564,6 +2596,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   releases: releasesTool,
   database_libraries: databaseLibrariesTool,
   requirements: requirementsTool,
+  part_libraries: partLibrariesTool,
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
   footprint_libraries: footprintLibrariesTool,

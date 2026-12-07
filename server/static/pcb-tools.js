@@ -109304,7 +109304,8 @@ Please remove the objects that use these layers first.`, page: 1 };
     swapGroupProblems: () => swapGroupProblems,
     swapGroupRefusal: () => swapGroupRefusal,
     swapGroupText: () => swapGroupText,
-    swapGroupsOf: () => swapGroupsOf
+    swapGroupsOf: () => swapGroupsOf,
+    swapResultFromMoves: () => swapResultFromMoves
   });
   var SWAP_GROUP_FIELDS = ["Swap Groups", "Pin Swap Groups", "Swap_Groups"];
   function expandRange(tok) {
@@ -109587,6 +109588,16 @@ Please remove the objects that use these layers first.`, page: 1 };
     }
     if (!moves.length) return { moves, summary, before, after: after2, plan: null };
     return { moves, summary, before, after: after2, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
+  }
+  function swapResultFromMoves(doc, r) {
+    const NT = netTable(doc), newNets = /* @__PURE__ */ new Map();
+    for (const m of r.moves) {
+      const byName = NT.byName.get(m.to);
+      const code = /^#(\d+)$/.exec(m.to);
+      newNets.set(m.key, byName || (code ? { code: +code[1], name: "" } : { code: 0, name: m.to }));
+    }
+    if (!r.moves.length) return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: null };
+    return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
   }
   function optimizeSwapsChanges(doc, r, override = false) {
     if (!r.plan) return { changes: [], label: "Optimize Pin and Gate Swaps" };
@@ -112596,6 +112607,11 @@ Please remove the objects that use these layers first.`, page: 1 };
       taken.push(c);
       picked.push({ net: nt.net, point: c });
     }
+    const changes = testpointChanges(doc, picked, R3.side);
+    return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+  }
+  function testpointChanges(doc, picked, ruleSide) {
+    const probeSide = (p) => ruleSide === "both" ? p.sides[0] : ruleSide;
     const nodes = /* @__PURE__ */ new Map();
     const get = (id) => {
       let n2 = nodes.get(id);
@@ -112636,8 +112652,7 @@ Please remove the objects that use these layers first.`, page: 1 };
         }
       }
     }
-    const changes = Array.from(nodes.entries()).map(([id, n2]) => replacedChange(doc.items.get(id), n2));
-    return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+    return Array.from(nodes.entries()).map(([id, n2]) => replacedChange(doc.items.get(id), n2));
   }
   function clearTestpoints(doc, o = {}) {
     const want = o.nets && o.nets.length ? new Set(o.nets.map((n2) => n2.replace(/^\//, ""))) : null;
@@ -112679,7 +112694,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     }
     return lines.join("\n") + "\n";
   }
-  var testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
+  var testpointsApi = { probePoints, testpointReport, assignTestpoints, testpointChanges, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
 
   // web/domains/pcb/tools/pcb-tools/free-pad.ts
   var r43 = (v) => Math.round(v * 1e4) / 1e4;

@@ -644,6 +644,8 @@ public:
     static TOOL_ACTION testpointManager;
     static TOOL_ACTION optimizeSwaps;
     static TOOL_ACTION autoplaceFootprints;
+    static TOOL_ACTION vendorBom;
+    static TOOL_ACTION vendorLibraries;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;

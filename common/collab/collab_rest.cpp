@@ -307,6 +307,32 @@ std::optional<std::string> COLLAB_REST::DownloadLibraryModel( const wxString& aS
 }
 
 
+std::optional<std::string> COLLAB_REST::DownloadBytes( const wxString& aServerUrl, const wxString& aToken,
+                                                       const wxString& aPath, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl, aServerUrl + aPath, aToken );
+    curl.SetHeader( "Accept", "*/*" );
+    curl.SetTimeout( 120 );
+
+    int rc = curl.Perform();
+    int status = curl.GetResponseStatusCode();
+
+    if( rc != 0 || status < 200 || status >= 300 )
+    {
+        if( aError )
+        {
+            aError->status = rc != 0 ? 0 : status;
+            aError->message.clear();
+        }
+
+        return std::nullopt;
+    }
+
+    return curl.GetBuffer();
+}
+
+
 std::optional<std::string> COLLAB_REST::DownloadPartModel( const wxString& aServerUrl,
                                                            const wxString& aToken,
                                                            const wxString& aName,

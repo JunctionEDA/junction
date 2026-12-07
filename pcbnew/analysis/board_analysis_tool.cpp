@@ -22,6 +22,14 @@
 #include "dialog_inspect_more.h"
 #include "dialog_constraint_manager.h"
 #include <collab/dialog_requirements.h>
+#include <collab/dialog_vendor_bom.h>
+#include <collab/collab_vendor_parts.h>
+#include "vendor_bom_board.h"
+#include <footprint_library_adapter.h>
+#include <view/view_controls.h>
+#include <project_pcb.h>
+#include <pcb_field.h>
+#include <wx/filename.h>
 #include <footprint.h>
 #include "dialog_body_clearance.h"
 #include "dialog_ar_inspect.h"
@@ -261,6 +269,169 @@ int BOARD_ANALYSIS_TOOL::ConstraintManager( const TOOL_EVENT& aEvent )
 }
 
 
+/// What the vendor dialogs (common/collab/dialog_vendor_bom.cpp) need from the board editor.
+static VENDOR_HOST boardVendorHost( PCB_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr )
+{
+    PCB_COLLAB_TOOL* collab = aToolMgr->GetTool<PCB_COLLAB_TOOL>();
+    VENDOR_HOST      host;
+    host.isSch = false;
+    host.what = _( "this board" );
+    host.projectName = frame->Prj().GetProjectName();
+    host.projectId = collab ? collab->ProjectId() : wxString();
+    host.parts = [frame]() { return ANALYSIS::BoardBomParts( frame->GetBoard() ); };
+
+    auto byIds = [frame]( const std::vector<std::string>& aIds )
+    {
+        std::vector<FOOTPRINT*> out;
+
+        for( FOOTPRINT* fp : frame->GetBoard()->Footprints() )
+        {
+            if( std::find( aIds.begin(), aIds.end(), std::string( fp->m_Uuid.AsString().ToUTF8() ) ) != aIds.end() )
+                out.push_back( fp );
+        }
+
+        return out;
+    };
+
+    // bom.ts assignChanges: the vendor field, MPN and Manufacturer, hidden, as a placed vendor part carries them
+    host.assign = [frame, byIds]( const std::vector<std::string>& aIds, const nlohmann::json& aFields,
+                                  const wxString& aLabel )
+    {
+        std::vector<FOOTPRINT*> fps = byIds( aIds );
+
+        if( fps.empty() )
+            return false;
+
+        BOARD_COMMIT commit( frame );
+
+        for( FOOTPRINT* fp : fps )
+        {
+            commit.Modify( fp );
+
+            for( const auto& [name, value] : aFields.items() )
+            {
+                if( !value.is_string() || value.get<std::string>().empty() || name == "Datasheet" )
+                    continue;
+
+                wxString n = wxString::FromUTF8( name ), v = wxString::FromUTF8( value.get<std::string>() );
+
+                if( PCB_FIELD* f = fp->GetField( n ) )
+                {
+                    f->SetText( v );
+                    continue;
+                }
+
+                PCB_FIELD* f = new PCB_FIELD( fp, FIELD_T::USER, n );
+                f->SetText( v );
+                f->SetVisible( false );
+                f->SetLayer( fp->IsFlipped() ? B_Fab : F_Fab );
+                f->SetPosition( fp->GetPosition() );
+                fp->Add( f );
+            }
+        }
+
+        commit.Push( aLabel );
+        return true;
+    };
+
+    host.show = [frame, byIds]( const std::vector<std::string>& aIds )
+    {
+        frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+        EDA_ITEMS items;
+
+        for( FOOTPRINT* fp : byIds( aIds ) )
+            items.push_back( fp );
+
+        if( !items.empty() )
+        {
+            frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+            frame->FocusOnItem( static_cast<BOARD_ITEM*>( items.front() ) );
+        }
+    };
+
+    // a saved library's part: its footprint into the project's vendor library, then on the cursor
+    host.place = [frame]( const nlohmann::json& aPart, const wxString& aNickname, wxString& aError )
+    {
+        wxString nick = COLLAB_VENDOR_PARTS::LibraryNickname( frame->Prj() );
+        LIB_ID   id;
+
+        if( !COLLAB_VENDOR_PARTS::InstallFootprint( frame->Prj(), aPart, nick, id, aError ) || !id.IsValid() )
+        {
+            if( aError.IsEmpty() )
+                aError = _( "No vendor publishes a footprint for this part." );
+
+            return false;
+        }
+
+        if( FOOTPRINT_LIBRARY_ADAPTER* footprints = PROJECT_PCB::FootprintLibAdapter( &frame->Prj() ) )
+        {
+            footprints->AsyncLoad();
+            footprints->BlockUntilLoaded();
+            footprints->RefreshChangedLibraries();
+        }
+
+        FOOTPRINT* fp = frame->LoadFootprint( id );
+
+        if( !fp )
+        {
+            aError = wxString::Format( _( "The footprint %s could not be loaded." ), id.Format().wx_str() );
+            return false;
+        }
+
+        if( aPart.contains( "fields" ) && aPart["fields"].is_object() )
+        {
+            for( const auto& [name, value] : aPart["fields"].items() )
+            {
+                if( !value.is_string() || value.get<std::string>().empty() || fp->GetField( wxString::FromUTF8( name ) ) )
+                    continue;
+
+                PCB_FIELD* f = new PCB_FIELD( fp, FIELD_T::USER, wxString::FromUTF8( name ) );
+                f->SetText( wxString::FromUTF8( value.get<std::string>() ) );
+                f->SetVisible( false );
+                f->SetLayer( F_Fab );
+                fp->Add( f );
+            }
+        }
+
+        if( aPart.contains( "value" ) && aPart["value"].is_string() && !aPart["value"].get<std::string>().empty() )
+            fp->SetValue( wxString::FromUTF8( aPart["value"].get<std::string>() ) );
+
+        BOARD_COMMIT          commit( frame );
+        KIGFX::VIEW_CONTROLS* vc = frame->GetCanvas()->GetViewControls();
+        VECTOR2D              cursor = vc->GetCursorPosition();
+        commit.Add( fp );
+        vc->SetCrossHairCursorPosition( VECTOR2D( 0, 0 ), false );
+        frame->PlaceFootprint( fp );
+        fp->SetPosition( VECTOR2I( 0, 0 ) );
+        vc->SetCrossHairCursorPosition( cursor, false );
+        commit.Push( _( "Place Vendor Part" ) );
+        frame->Raise();
+        frame->GetToolManager()->PostAction( PCB_ACTIONS::placeFootprint, fp );
+        return true;
+    };
+
+    return host;
+}
+
+
+int BOARD_ANALYSIS_TOOL::VendorBom( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*   frame = getEditFrame<PCB_EDIT_FRAME>();
+    DIALOG_VENDOR_BOM dlg( frame, boardVendorHost( frame, m_toolMgr ) );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::VendorLibraries( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*         frame = getEditFrame<PCB_EDIT_FRAME>();
+    DIALOG_VENDOR_LIBRARIES dlg( frame, boardVendorHost( frame, m_toolMgr ) );
+    dlg.ShowModal();
+    return 0;
+}
+
+
 int BOARD_ANALYSIS_TOOL::Requirements( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME*  frame = getEditFrame<PCB_EDIT_FRAME>();
@@ -349,4 +520,6 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AutoplaceFootprints, PCB_ACTIONS::autoplaceFootprints.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::VendorBom, PCB_ACTIONS::vendorBom.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::VendorLibraries, PCB_ACTIONS::vendorLibraries.MakeEvent() );
 }

@@ -267,6 +267,21 @@ export function optimizeSwaps(doc: BoardDoc, o: SwapOptions = {}): SwapResult {
   return { moves, summary, before, after, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
 }
 
+/**
+ * A result whose moves came from elsewhere (the C++ core's analysis kind pin_swap, pcbnew/analysis/pin_swap.cpp, which
+ * the desktop's dialog runs) made whole: the plan applyNetSwap commits, built from the moves' pad keys and new nets.
+ */
+export function swapResultFromMoves(doc: BoardDoc, r: { moves: SwapMove[]; summary: SwapSummary[]; before: number; after: number }): SwapResult {
+  const NT = netTable(doc), newNets = new Map<string, NetRef>();
+  for (const m of r.moves) {
+    const byName = NT.byName.get(m.to);
+    const code = /^#(\d+)$/.exec(m.to);
+    newNets.set(m.key, byName || (code ? { code: +code[1], name: "" } : { code: 0, name: m.to }));
+  }
+  if (!r.moves.length) return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: null };
+  return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
+}
+
 /** The changes that make a plan so (one commit; the pads moved have nothing routed, so nothing else changes). */
 export function optimizeSwapsChanges(doc: BoardDoc, r: SwapResult, override = false): { changes: PcbChange[]; label: string } | { error: string } {
   if (!r.plan) return { changes: [], label: "Optimize Pin and Gate Swaps" };
