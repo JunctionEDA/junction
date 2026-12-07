@@ -663,7 +663,9 @@ private:
             return;
 
         double pw = W - ml - mr, ph = H - mt - mb;
-        double off = e.offsetMv / 1000, v0 = m_v0 + off, v1 = m_v1 + off;
+        // a differential eye is drawn round 0 V (the pulse response gives levels from 0 up)
+        double off = e.differential ? -( e.levelMv[0] + e.levelMv[1] ) / 2000 : e.offsetMv / 1000;
+        double v0 = m_v0 + off, v1 = m_v1 + off;
         auto   X = [&]( double ui ) { return ml + ui / 2 * pw; };
         auto   Y = [&]( double v ) { return mt + ph - ( v - v0 ) / ( v1 - v0 ? v1 - v0 : 1 ) * ph; };
         auto   textF = [&]( const wxString& s, double x, double y, int anchor, const wxColour& c, const wxFont& f )

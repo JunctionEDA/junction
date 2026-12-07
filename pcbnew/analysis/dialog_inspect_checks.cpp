@@ -42,6 +42,7 @@
 #include <widgets/html_window.h>
 #include <widgets/wx_grid.h>
 #include <wildcards_and_files_ext.h>
+#include <wx/settings.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>

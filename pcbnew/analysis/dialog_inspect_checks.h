@@ -39,6 +39,7 @@
 #include "fab_rules.h"
 #include "off_grid.h"
 #include "reliability.h"
+#include <wx/stattext.h>
 
 class WX_GRID;
 

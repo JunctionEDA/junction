@@ -33294,7 +33294,7 @@ ${key3}`);
     const font3 = `font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"`;
     const T2 = (x, y, s, size, fill2, anchor = "start", extra2 = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs(size)}" fill="${fill2}" text-anchor="${anchor}"${extra2}>${esc(s)}</text>`;
     const d = r.density;
-    const off2 = (r.offset_mv || 0) / 1e3;
+    const off2 = r.differential ? -(r.eye.level_mv[0] + r.eye.level_mv[1]) / 2e3 : (r.offset_mv || 0) / 1e3;
     const v0 = d.v0 + off2, v1 = d.v1 + off2;
     const X3 = (ui) => ml + ui / 2 * pw, Y = (v) => mt + ph - (v - v0) / (v1 - v0 || 1) * ph;
     const g = [`<rect width="${W3}" height="${H}" fill="${col.bg}"/>`];

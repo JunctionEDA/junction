@@ -550,7 +550,7 @@ export function eyePlotSvg(r: EyeResult, o: { width?: number; colors?: Colors } 
   const pw = W - ml - mr, ph = H - mt - mb; const fs = (n: number) => (n * k).toFixed(1);
   const font = `font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"`;
   const T = (x: number, y: number, s: string, size: number, fill: string, anchor = "start", extra = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs(size)}" fill="${fill}" text-anchor="${anchor}"${extra}>${esc(s)}</text>`;
-  const d = r.density; const off = (r.offset_mv || 0) / 1000; const v0 = d.v0 + off, v1 = d.v1 + off;
+  const d = r.density; const off = r.differential ? -(r.eye.level_mv[0] + r.eye.level_mv[1]) / 2000 : (r.offset_mv || 0) / 1000; const v0 = d.v0 + off, v1 = d.v1 + off;
   const X = (ui: number) => ml + (ui / 2) * pw, Y = (v: number) => mt + ph - ((v - v0) / (v1 - v0 || 1)) * ph;
   const g: string[] = [`<rect width="${W}" height="${H}" fill="${col.bg}"/>`];
   // the grid under the traces: every quarter UI, and the voltage in 1-2-5 steps
