@@ -367,7 +367,7 @@ public:
     /// What the eye's picture names and marks besides the density (from the channel answer).
     struct EYE_INFO
     {
-        std::string subtitle, maskText;
+        std::string subtitle;
         double      uiPs = 1, offsetMv = 0, heightMv = 0, heightAtBerMv = 0, widthUi = 0, widthAtBerUi = 0;
         double      levelMv[2] = { 0, 0 }, marginMv = 0, marginUi = 0;
         bool        differential = false;
@@ -422,9 +422,9 @@ private:
         wxAutoBufferedPaintDC dc( this );
         wxSize                sz = GetClientSize();
         bool                  dark = wxSystemSettings::GetAppearance().IsDark();
-        wxColour              bg = m_kind == EYE ? wxColour( 11, 15, 20 ) : wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOW );
-        wxColour              text = m_kind == EYE ? wxColour( 203, 213, 224 ) : wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOWTEXT );
-        wxColour              grid = m_kind == EYE ? wxColour( 45, 55, 72 ) : ( dark ? wxColour( 70, 70, 70 ) : wxColour( 208, 208, 208 ) );
+        wxColour              bg = wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOW );
+        wxColour              text = wxSystemSettings::GetColour( wxSYS_COLOUR_WINDOWTEXT );
+        wxColour              grid = dark ? wxColour( 70, 70, 70 ) : wxColour( 208, 208, 208 );
 
         dc.SetBackground( wxBrush( bg ) );
         dc.Clear();
@@ -643,21 +643,19 @@ private:
             return;
         }
 
-        // the eye as a scope shows it (si-channel.ts eyePlotSvg): the density of every bit's trace over two UI, time in
-        // ps from the bit's centre, the voltage at the receiver's die round the level its termination holds, the
-        // reference level, the mask, the eye's height and width marked, the title and the verdict
-        static const unsigned RAMP[] = { 0, 0x1e3a5f, 0x22508a, 0x2b6cb0, 0x3182ce, 0x319795, 0x38a169,
-                                         0x68a33a, 0xb7a32a, 0xd69e2e, 0xdd6b20, 0xe2531f, 0xe53e3e };
-        const int levels = 12;
+        // the eye the way KiCad's simulator and a sampling scope draw one (si-channel.ts eyePlotSvg): the plot's grid
+        // in 1-2-5 steps, the persistence of every bit's trace in one colour, the reference level dashed, the mask as a
+        // red keep-out, thin markers for the eye's height and width; the net and the figures in two lines over the plot
         const EYE_INFO& e = m_eyeInfo;
-        wxColour  ink( 247, 250, 252 ), muted( 138, 150, 168 ), frame( 74, 85, 104 );
-        wxColour  verdict = m_pass ? wxColour( 0x68, 0xd3, 0x91 ) : wxColour( 0xfc, 0x81, 0x81 );
-        wxFont    small = font, big = font.Bold().Scaled( 1.35f ), bold = font.Bold();
+        wxColour  muted = dark ? wxColour( 160, 160, 160 ) : wxColour( 102, 102, 102 );
+        wxColour  frame = dark ? wxColour( 110, 110, 110 ) : wxColour( 160, 160, 160 );
+        wxColour  trace = dark ? wxColour( 0x63, 0xb3, 0xed ) : wxColour( 0x2b, 0x6c, 0xb0 );
+        wxColour  red( 0xc5, 0x30, 0x30 ), green( 0x2f, 0x85, 0x5a );
 
-        ml = FromDIP( 64 );
-        mr = FromDIP( 20 );
-        mt = FromDIP( 62 );
-        mb = FromDIP( 62 );
+        ml = FromDIP( 56 );
+        mr = FromDIP( 16 );
+        mt = FromDIP( 46 );
+        mb = FromDIP( 38 );
 
         if( W - ml - mr < 40 || H - mt - mb < 40 )
             return;
@@ -668,137 +666,105 @@ private:
         double v0 = m_v0 + off, v1 = m_v1 + off;
         auto   X = [&]( double ui ) { return ml + ui / 2 * pw; };
         auto   Y = [&]( double v ) { return mt + ph - ( v - v0 ) / ( v1 - v0 ? v1 - v0 : 1 ) * ph; };
-        auto   textF = [&]( const wxString& s, double x, double y, int anchor, const wxColour& c, const wxFont& f )
+        auto   niceStep = []( double span, int n )
         {
-            double w, h;
-            gc->SetFont( f, c );
-            gc->GetTextExtent( s, &w, &h );
-            gc->DrawText( s, anchor == 0 ? x : anchor == 1 ? x - w / 2 : x - w, y - h * 0.8 );
-            return w;
-        };
-        auto backed = [&]( const wxString& s, double x, double y, int anchor, const wxColour& c, const wxFont& f )
-        {
-            double w, h;
-            gc->SetFont( f, c );
-            gc->GetTextExtent( s, &w, &h );
-            double x0 = anchor == 0 ? x : anchor == 1 ? x - w / 2 : x - w;
-            gc->SetPen( *wxTRANSPARENT_PEN );
-            gc->SetBrush( wxBrush( wxColour( bg.Red(), bg.Green(), bg.Blue(), 210 ) ) );
-            gc->DrawRoundedRectangle( x0 - 4, y - h * 0.8 - 1, w + 8, h + 2, 3 );
-            textF( s, x, y, anchor, c, f );
-        };
+            double raw = span / std::max( 1, n );
 
-        // the grid: every quarter UI, the voltage in 1-2-5 steps
-        double span = v1 - v0, st = 1;
-        {
-            double raw = span / 7, p10 = std::pow( 10.0, std::floor( std::log10( raw > 0 ? raw : 1 ) ) );
-            st = 10 * p10;
+            if( !( raw > 0 ) )
+                return 1.0;
+
+            double p10 = std::pow( 10.0, std::floor( std::log10( raw ) ) );
 
             for( double m : { 1.0, 2.0, 2.5, 5.0, 10.0 } )
-            {
                 if( m * p10 >= raw )
-                {
-                    st = m * p10;
-                    break;
-                }
-            }
-        }
+                    return m * p10;
 
-        int dec = std::max( 0, std::min( 3, (int) -std::floor( std::log10( st ) + 1e-9 )
-                                                + ( std::fmod( st, std::pow( 10.0, std::floor( std::log10( st ) ) ) ) > 1e-12 ? 1 : 0 ) ) );
-        std::vector<double> ys;
-
-        for( double v = std::ceil( v0 / st - 1e-9 ) * st; v <= v1 + 1e-9; v += st )
-            ys.push_back( v );
-
-        for( int q = 0; q <= 8; q++ )
+            return 10 * p10;
+        };
+        auto decimals = []( double st )
         {
-            gc->SetPen( wxPen( wxColour( grid.Red(), grid.Green(), grid.Blue(), q % 2 ? 115 : 230 ), 1 ) );
-            line( X( q / 4.0 ), mt, X( q / 4.0 ), mt + ph );
-        }
-
-        gc->SetPen( wxPen( wxColour( grid.Red(), grid.Green(), grid.Blue(), 180 ), 1 ) );
-
-        for( double v : ys )
-            line( ml, Y( v ), ml + pw, Y( v ) );
-
-        // the density
-        double max = 1;
-
-        for( double c : m_counts )
-            max = std::max( max, c );
-
-        double cw = pw / std::max( 1, m_nx ), ch = ph / std::max( 1, m_ny );
-        auto   shade = [&]( double c ) -> int
-        {
-            return c ? std::min( levels, 1 + (int) std::floor( std::log( 1 + c ) / std::log( 1 + max ) * levels ) ) : 0;
+            return std::max( 0, std::min( 3, (int) -std::floor( std::log10( st ) + 1e-9 )
+                                                    + ( std::fmod( st, std::pow( 10.0, std::floor( std::log10( st ) ) ) ) > 1e-12 ? 1 : 0 ) ) );
         };
 
-        gc->SetPen( *wxTRANSPARENT_PEN );
-        gc->Clip( ml, mt, pw, ph );
+        // the grid and its numbers: ps from the bit's centre, volts
+        double ts = niceStep( 2 * e.uiPs, 8 ), vs = niceStep( v1 - v0, 7 );
+        gc->SetPen( wxPen( grid, 1 ) );
 
-        for( int iy = 0; iy < m_ny; iy++ )
+        for( double t = std::ceil( -e.uiPs / ts - 1e-9 ) * ts; t <= e.uiPs + 1e-9; t += ts )
         {
-            int j = 0;
+            double x = X( 1 + t / e.uiPs );
+            line( x, mt, x, mt + ph );
+            textAt( wxString::Format( wxS( "%.*f" ), decimals( ts ), std::abs( t ) < 1e-9 ? 0.0 : t ), x,
+                    mt + ph + FromDIP( 15 ), 1, text );
+            gc->SetPen( wxPen( grid, 1 ) );
+        }
 
-            while( j < m_nx )
+        for( double v = std::ceil( v0 / vs - 1e-9 ) * vs; v <= v1 + 1e-9; v += vs )
+        {
+            line( ml, Y( v ), ml + pw, Y( v ) );
+            textAt( wxString::Format( wxS( "%.*f" ), decimals( vs ), std::abs( v ) < 1e-9 ? 0.0 : v ), ml - FromDIP( 6 ),
+                    Y( v ) + FromDIP( 4 ), 2, text );
+            gc->SetPen( wxPen( grid, 1 ) );
+        }
+
+        textAt( _( "ps from the bit centre" ), ml + pw / 2, H - FromDIP( 6 ), 1, text );
+        textAt( wxS( "V" ), FromDIP( 12 ), mt - FromDIP( 8 ), 0, text );
+
+        // the persistence: one colour mixed into the background by how many bits pass each cell (log scale, eight
+        // steps), drawn as an image of the grid and scaled smoothly, as a scope's display blends its dots
+        if( m_nx > 0 && m_ny > 0 && (size_t) m_nx * m_ny <= m_counts.size() )
+        {
+            const int steps = 8;
+            double    max = 1;
+
+            for( double c : m_counts )
+                max = std::max( max, c );
+
+            wxImage img( m_nx, m_ny );
+            img.InitAlpha();
+
+            for( int iy = 0; iy < m_ny; iy++ )
             {
-                size_t at = (size_t) iy * m_nx + j;
-                int    s = at < m_counts.size() ? shade( m_counts[at] ) : 0;
-                int    q = j + 1;
-
-                while( q < m_nx && (size_t) iy * m_nx + q < m_counts.size() && shade( m_counts[(size_t) iy * m_nx + q] ) == s )
-                    q++;
-
-                if( s )
+                for( int j = 0; j < m_nx; j++ )
                 {
-                    unsigned c = RAMP[s];
-                    gc->SetBrush( wxBrush( wxColour( ( c >> 16 ) & 255, ( c >> 8 ) & 255, c & 255 ) ) );
-                    gc->DrawRectangle( ml + j * cw, mt + ph - ( iy + 1 ) * ch, ( q - j ) * cw + 0.35, ch + 0.35 );
+                    double c = m_counts[(size_t) iy * m_nx + j];
+                    int    s = c ? std::min( steps, 1 + (int) std::floor( std::log( 1 + c ) / std::log( 1 + max ) * steps ) ) : 0;
+                    double a = s ? 0.18 + 0.82 * s / steps : 0;
+                    int    y = m_ny - 1 - iy;
+                    img.SetRGB( j, y, (unsigned char) std::lround( bg.Red() + ( trace.Red() - bg.Red() ) * a ),
+                                (unsigned char) std::lround( bg.Green() + ( trace.Green() - bg.Green() ) * a ),
+                                (unsigned char) std::lround( bg.Blue() + ( trace.Blue() - bg.Blue() ) * a ) );
+                    img.SetAlpha( j, y, s ? 255 : 0 );
                 }
+            }
 
-                j = q;
+            int iw = std::max( 1, (int) std::lround( pw ) ), ih = std::max( 1, (int) std::lround( ph ) );
+            gc->DrawBitmap( wxBitmap( img.Scale( iw, ih, wxIMAGE_QUALITY_BILINEAR ) ), ml, mt, pw, ph );
+        }
+
+        // the reference level, the eye's height and width at the target BER, the mask, the frame
+        double cx = m_centre, lo = e.levelMv[0] / 1000 + off, hi = e.levelMv[1] / 1000 + off, mid = ( lo + hi ) / 2;
+        gc->SetPen( wxPen( muted, 1, wxPENSTYLE_SHORT_DASH ) );
+        line( ml, Y( mid ), ml + pw, Y( mid ) );
+        textAt( e.differential ? wxString( wxS( "0 V" ) ) : wxString::Format( wxS( "Vref %.2f V" ), mid ),
+                ml + pw - FromDIP( 4 ), Y( mid ) - FromDIP( 4 ), 2, muted );
+
+        if( e.heightMv > 0 && e.widthUi > 0 )
+        {
+            double xa = X( cx ), c = FromDIP( 5 ), hb = e.heightAtBerMv / 2000, wb = e.widthAtBerUi / 2;
+            gc->SetPen( wxPen( text, 1 ) );
+            line( xa, Y( mid + hb ), xa, Y( mid - hb ) );
+            line( xa - c, Y( mid + hb ), xa + c, Y( mid + hb ) );
+            line( xa - c, Y( mid - hb ), xa + c, Y( mid - hb ) );
+
+            if( wb > 0 )
+            {
+                line( X( cx - wb ), Y( mid ), X( cx + wb ), Y( mid ) );
+                line( X( cx - wb ), Y( mid ) - c, X( cx - wb ), Y( mid ) + c );
+                line( X( cx + wb ), Y( mid ) - c, X( cx + wb ), Y( mid ) + c );
             }
         }
-
-        gc->ResetClip();
-        gc->SetPen( wxPen( frame, 1 ) );
-        gc->SetBrush( *wxTRANSPARENT_BRUSH );
-        gc->DrawRectangle( ml, mt, pw, ph );
-
-        // the axes
-        for( int q = 0; q <= 8; q++ )
-        {
-            double u = q / 4.0 - 1;
-            double ps = ( u < 0 ? -1 : u > 0 ? 1 : 0 ) * JsRound( std::abs( u ) * e.uiPs );
-            textF( wxString::FromUTF8( ( ps > 0 ? "+" : "" ) + Js( ps ) ), X( q / 4.0 ), mt + ph + FromDIP( 15 ), 1,
-                   q % 2 ? muted : text, small );
-        }
-
-        for( double v : ys )
-            textF( wxString::Format( wxS( "%.*f" ), dec, v ), ml - FromDIP( 6 ), Y( v ) + FromDIP( 4 ), 2, text, small );
-
-        textF( wxString::Format( _( "Time from the bit centre (ps), 1 UI = %s ps" ), wxString::FromUTF8( Js( e.uiPs ) ) ),
-               ml + pw / 2, mt + ph + FromDIP( 33 ), 1, text, font );
-        {
-            wxString yt = e.differential ? _( "Differential voltage at the receiver (V)" )
-                                         : _( "Voltage at the receiver die (V)" );
-            double   w, h;
-            gc->SetFont( font, text );
-            gc->GetTextExtent( yt, &w, &h );
-            gc->PushState();
-            gc->Translate( FromDIP( 6 ), mt + ph / 2 + w / 2 );
-            gc->Rotate( -M_PI / 2 );
-            gc->DrawText( yt, 0, 0 );
-            gc->PopState();
-        }
-
-        // the reference level, the mask, the eye's height and width
-        double cx = m_centre, lo = e.levelMv[0] / 1000 + off, hi = e.levelMv[1] / 1000 + off, mid = ( lo + hi ) / 2;
-        gc->SetPen( wxPen( wxColour( 247, 250, 252, 140 ), 1, wxPENSTYLE_SHORT_DASH ) );
-        line( ml, Y( mid ), ml + pw, Y( mid ) );
-        textF( e.differential ? wxString( wxS( "0 V" ) ) : wxString::Format( wxS( "Vref %.2f V" ), mid ),
-               ml + pw - FromDIP( 6 ), Y( mid ) - FromDIP( 5 ), 2, ink, small );
 
         wxGraphicsPath d = gc->CreatePath();
         d.MoveToPoint( X( cx - m_hw ), Y( mid ) );
@@ -806,96 +772,26 @@ private:
         d.AddLineToPoint( X( cx + m_hw ), Y( mid ) );
         d.AddLineToPoint( X( cx ), Y( mid - m_hh ) );
         d.CloseSubpath();
-        gc->SetPen( wxPen( verdict, 2 ) );
-        gc->SetBrush( wxBrush( wxColour( verdict.Red(), verdict.Green(), verdict.Blue(), 41 ) ) );
+        gc->SetPen( wxPen( red, 1.2 ) );
+        gc->SetBrush( wxBrush( wxColour( red.Red(), red.Green(), red.Blue(), 31 ) ) );
         gc->DrawPath( d );
 
-        auto arrow = [&]( double x1, double y1, double x2, double y2 )
-        {
-            double a = std::atan2( y2 - y1, x2 - x1 ), s = FromDIP( 7 ), w = 0.42;
-            gc->SetPen( wxPen( ink, 1.4 ) );
-            line( x1, y1, x2, y2 );
+        gc->SetPen( wxPen( frame, 1 ) );
+        gc->SetBrush( *wxTRANSPARENT_BRUSH );
+        gc->DrawRectangle( ml, mt, pw, ph );
 
-            const double ends[2][3] = { { x2, y2, a }, { x1, y1, a + M_PI } };
-
-            for( const auto& t : ends )
-            {
-                line( t[0] - s * std::cos( t[2] - w ), t[1] - s * std::sin( t[2] - w ), t[0], t[1] );
-                line( t[0] - s * std::cos( t[2] + w ), t[1] - s * std::sin( t[2] + w ), t[0], t[1] );
-            }
-        };
-
-        if( e.heightMv > 0 && e.widthUi > 0 )
-        {
-            double xa = X( cx ), gap = FromDIP( 8 );
-            arrow( xa, Y( hi ), xa, Y( lo ) );
-            double ty = ( Y( hi ) + Y( mid + m_hh ) ) / 2;
-            backed( wxString::FromUTF8( Js( e.heightMv ) + " mV" ), xa + gap, ty, 0, ink, bold );
-            backed( wxString::Format( _( "%s mV at the target BER" ), wxString::FromUTF8( Js( e.heightAtBerMv ) ) ), xa + gap,
-                    ty + FromDIP( 15 ), 0, text, small );
-
-            if( e.widthAtBerUi > 0 )
-            {
-                double yw = ( Y( mid - m_hh ) + Y( lo ) ) / 2;
-                arrow( X( cx - e.widthAtBerUi / 2 ), yw, X( cx + e.widthAtBerUi / 2 ), yw );
-                backed( wxString::Format( _( "%s UI (%s ps) at the target BER" ), wxString::FromUTF8( Js( e.widthAtBerUi ) ),
-                                          wxString::FromUTF8( Js( JsRound( e.widthAtBerUi * e.uiPs ) ) ) ),
-                        xa + gap, yw + FromDIP( 16 ), 0, ink, small );
-                backed( wxString::Format( _( "%s UI open" ), wxString::FromUTF8( Js( e.widthUi ) ) ), xa + gap,
-                        yw + FromDIP( 31 ), 0, text, small );
-            }
-        }
-
-        // the title, the line under it and the verdict
-        textF( wxString::FromUTF8( m_title ), ml, FromDIP( 24 ), 0, ink, big );
-        textF( wxString::FromUTF8( e.subtitle ), ml, FromDIP( 44 ), 0, text, small );
-        {
-            wxString v = m_pass ? _( "Passes the mask" ) : _( "Fails the mask" );
-            wxString mg = wxString::Format( _( "margin %s mV, %s UI" ),
-                                            wxString::FromUTF8( ( e.marginMv >= 0 ? "+" : "" ) + Js( e.marginMv ) ),
-                                            wxString::FromUTF8( ( e.marginUi >= 0 ? "+" : "" ) + Js( e.marginUi ) ) );
-            double w1, w2, h;
-            gc->SetFont( bold, verdict );
-            gc->GetTextExtent( v, &w1, &h );
-            gc->SetFont( small, text );
-            gc->GetTextExtent( mg, &w2, &h );
-            double bw = std::max( w1, w2 ) + FromDIP( 24 ), bh = FromDIP( 40 ), bx = W - mr - bw, by = FromDIP( 10 );
-            gc->SetPen( wxPen( wxColour( verdict.Red(), verdict.Green(), verdict.Blue(), 200 ), 1 ) );
-            gc->SetBrush( wxBrush( wxColour( verdict.Red(), verdict.Green(), verdict.Blue(), 31 ) ) );
-            gc->DrawRoundedRectangle( bx, by, bw, bh, FromDIP( 6 ) );
-            textF( v, bx + bw / 2, by + FromDIP( 17 ), 1, verdict, bold );
-            textF( mg, bx + bw / 2, by + FromDIP( 32 ), 1, text, small );
-        }
-
-        // the legend: the mask, and the density's colours
-        double ly = H - FromDIP( 10 ), sw = FromDIP( 11 );
-        {
-            wxGraphicsPath m = gc->CreatePath();
-            double         s = FromDIP( 5 ), x0 = ml + s;
-            m.MoveToPoint( x0 - s, ly - s );
-            m.AddLineToPoint( x0, ly - 2 * s );
-            m.AddLineToPoint( x0 + s, ly - s );
-            m.AddLineToPoint( x0, ly );
-            m.CloseSubpath();
-            gc->SetPen( wxPen( verdict, 1.5 ) );
-            gc->SetBrush( wxBrush( wxColour( verdict.Red(), verdict.Green(), verdict.Blue(), 41 ) ) );
-            gc->DrawPath( m );
-            textF( wxString::FromUTF8( e.maskText ), ml + 3 * s, ly, 0, text, small );
-        }
-
-        double rx0 = W - mr - FromDIP( 46 ) - levels * sw;
-        textF( _( "rare" ), rx0 - FromDIP( 6 ), ly, 2, muted, small );
-        gc->SetPen( *wxTRANSPARENT_PEN );
-
-        for( int i = 1; i <= levels; i++ )
-        {
-            unsigned c = RAMP[i];
-            gc->SetBrush( wxBrush( wxColour( ( c >> 16 ) & 255, ( c >> 8 ) & 255, c & 255 ) ) );
-            gc->DrawRectangle( rx0 + ( i - 1 ) * sw, ly - FromDIP( 9 ), sw + 0.4, FromDIP( 9 ) );
-        }
-
-        textF( _( "common" ), rx0 + levels * sw + FromDIP( 6 ), ly, 0, muted, small );
-
+        // the two lines over the plot: what is shown, then the figures and the verdict
+        auto sg = []( double v ) { return ( v >= 0 ? "+" : "" ) + Js( v ); };
+        textAt( wxString::FromUTF8( m_title ), ml, mt - FromDIP( 26 ), 0, text );
+        textAt( wxString::FromUTF8( e.subtitle ), ml + pw, mt - FromDIP( 26 ), 2, muted );
+        textAt( wxString::Format( _( "Eye %s mV x %s UI (%s ps) at the target BER" ), wxString::FromUTF8( Js( e.heightAtBerMv ) ),
+                                  wxString::FromUTF8( Js( e.widthAtBerUi ) ),
+                                  wxString::FromUTF8( Js( JsRound( e.widthAtBerUi * e.uiPs ) ) ) ),
+                ml, mt - FromDIP( 9 ), 0, trace );
+        textAt( wxString::Format( _( "Mask %s mV x %s UI: %s, margin %s mV, %s UI" ), wxString::FromUTF8( Js( m_hh * 2000 ) ),
+                                  wxString::FromUTF8( Js( m_hw * 2 ) ), m_pass ? _( "passes" ) : _( "fails" ),
+                                  wxString::FromUTF8( sg( e.marginMv ) ), wxString::FromUTF8( sg( e.marginUi ) ) ),
+                ml + pw, mt - FromDIP( 9 ), 2, m_pass ? green : red );
     }
 
     KIND                m_kind = NONE;
@@ -2787,8 +2683,6 @@ void DIALOG_SIGNAL_INTEGRITY::showChannel( const nlohmann::json& r )
         std::string           title = r.value( "net", std::string() ) + ( partner.empty() ? "" : " / " + partner ) + ": eye at "
                             + r.value( "receiver", std::string() );
         std::vector<std::string> sub;
-        sub.push_back( r.value( "driver", std::string() ) + " to " + r.value( "receiver", std::string() )
-                       + ( r.contains( "route_mm" ) ? ", " + Js( r.value( "route_mm", 0.0 ) ) + " mm" : "" ) );
         sub.push_back( Js( r.value( "rate_gbps", 0.0 ) ) + " Gb/s" );
 
         for( const char* key : { "interface", "termination" } )
@@ -2822,14 +2716,8 @@ void DIALOG_SIGNAL_INTEGRITY::showChannel( const nlohmann::json& r )
         sub.push_back( eqText.empty() ? "no equalisation" : eqText );
 
         for( size_t i = 0; i < sub.size(); i++ )
-            info.subtitle += ( i ? "  ·  " : "" ) + sub[i];
+            info.subtitle += ( i ? ", " : "" ) + sub[i];
 
-        std::string src = mk.value( "source", std::string() );
-
-        if( src.size() > 70 )
-            src = src.substr( 0, 68 ) + "...";
-
-        info.maskText = "Mask " + Js( mk.value( "height_mv", 0.0 ) ) + " mV x " + Js( mk.value( "width_ui", 0.0 ) ) + " UI: " + src;
         info.uiPs = ui ? ui : 1;
         info.offsetMv = r.value( "offset_mv", 0.0 );
         info.heightMv = e.value( "height_mv", 0.0 );

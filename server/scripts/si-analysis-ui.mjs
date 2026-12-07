@@ -110,7 +110,7 @@ await page.waitForFunction(() => /Passes the mask|Fails the mask/.test(document.
 const eyeText = await page.evaluate(() => document.body.textContent.match(/(Passes|Fails) the mask[^]{0,300}/)?.[0] || '');
 check('the eye is measured against the interface mask', /mV/.test(eyeText) && /UI/.test(eyeText), eyeText.slice(0, 200));
 const eyeSvg = await page.evaluate(() => Array.from(document.querySelectorAll('.kd-body svg')).map((x) => x.textContent || '').find((t) => /eye at/.test(t)) || '');
-check('the eye plot has its title, axes and mask legend', /eye at/.test(eyeSvg) && /Time from the bit centre/.test(eyeSvg) && /Mask \d/.test(eyeSvg), eyeSvg.slice(0, 160));
+check('the eye plot has its title, axes and mask legend', /eye at/.test(eyeSvg) && /ps from the bit centre/.test(eyeSvg) && /Mask \d/.test(eyeSvg), eyeSvg.slice(0, 160));
 const csec = await page.locator('[data-k="c-sections"] tbody tr').count();
 check('the channel is listed section by section', csec > 0, `${csec} sections`);
 await page.locator('.kd-body svg').filter({ hasText: 'eye at' }).first().scrollIntoViewIfNeeded(); await shot('02-eye');

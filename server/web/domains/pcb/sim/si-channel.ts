@@ -526,94 +526,70 @@ export function rateInterface(net: string): { name: string; rate: number | null 
 
 // ---------------------------------------------------------------- pictures
 
-type Colors = { bg?: string; text?: string; grid?: string; ink?: string; muted?: string; frame?: string };
+type Colors = { bg?: string; text?: string; grid?: string; muted?: string; frame?: string; trace?: string };
 /** The 1-2-5 step that cuts a span into about n pieces. */
 export function niceStep(span: number, n: number): number {
   const raw = span / Math.max(1, n); if (!(raw > 0)) return 1; const p = 10 ** Math.floor(Math.log10(raw));
   for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= raw) return k * p;
   return 10 * p;
 }
-/** The persistence ramp: rare paths dim blue, the common ones through green and yellow to red. */
-export const EYE_RAMP = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
-
 /**
- * The eye as a scope shows it: the density of every bit's trace over two UI (runs of one shade drawn as one rectangle),
- * time in ps from the bit's centre, the voltage at the receiver's die (round the level its termination holds), the
- * reference level, the mask, the eye's height and width marked, a title naming the net and its ends, and the verdict.
+ * The eye the way KiCad's simulator and a sampling scope draw one: a white plot with a grey 1-2-5 grid, the persistence
+ * of every bit's trace over two UI in one colour (darker where more bits pass), time in ps from the bit's centre, the
+ * voltage at the receiver (round the level its termination holds; a pair round 0 V), the reference level dashed, the
+ * mask as a red keep-out, and thin markers for the eye's height and width. The net, the rate and the figures sit in
+ * two lines of text over the plot, as the waveform plot names its traces; nothing is written over the traces.
  * pcbnew/analysis/dialog_board_analysis.cpp SI_PLOT_PANEL draws the same picture natively.
  */
 export function eyePlotSvg(r: EyeResult, o: { width?: number; colors?: Colors } = {}): string {
-  const W = Math.max(480, o.width || 960), k = W / 960, H = Math.round(W * 0.62);
-  const col = { bg: "#0b0f14", text: "#cbd5e0", grid: "#2d3748", ink: "#f7fafc", muted: "#8a96a8", frame: "#4a5568", ...(o.colors || {}) };
-  const pass = r.pass ? "#68d391" : "#fc8181";
-  const ml = Math.round(78 * k), mr = Math.round(28 * k), mt = Math.round(84 * k), mb = Math.round(84 * k);
-  const pw = W - ml - mr, ph = H - mt - mb; const fs = (n: number) => (n * k).toFixed(1);
-  const font = `font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"`;
-  const T = (x: number, y: number, s: string, size: number, fill: string, anchor = "start", extra = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs(size)}" fill="${fill}" text-anchor="${anchor}"${extra}>${esc(s)}</text>`;
+  const W = Math.max(480, o.width || 900), k = W / 900, H = Math.round(W * 0.52);
+  const col = { bg: "#ffffff", text: "#333333", muted: "#666666", grid: "#d0d0d0", frame: "#a0a0a0", trace: "#2b6cb0", ...(o.colors || {}) };
+  const red = "#c53030", green = "#2f855a";
+  const ml = Math.round(56 * k), mr = Math.round(16 * k), mt = Math.round(46 * k), mb = Math.round(38 * k);
+  const pw = W - ml - mr, ph = H - mt - mb; const f = (n: number) => (n * k).toFixed(1);
+  const T = (x: number, y: number, s: string, fill: string, anchor = "start") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${f(11)}" fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
+  const L = (x1: number, y1: number, x2: number, y2: number, stroke: string, extra = "") => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}"${extra}/>`;
   const d = r.density; const off = r.differential ? -(r.eye.level_mv[0] + r.eye.level_mv[1]) / 2000 : (r.offset_mv || 0) / 1000; const v0 = d.v0 + off, v1 = d.v1 + off;
   const X = (ui: number) => ml + (ui / 2) * pw, Y = (v: number) => mt + ph - ((v - v0) / (v1 - v0 || 1)) * ph;
   const g: string[] = [`<rect width="${W}" height="${H}" fill="${col.bg}"/>`];
-  // the grid under the traces: every quarter UI, and the voltage in 1-2-5 steps
-  const quarter: string[] = [];
-  for (let q = 0; q <= 8; q++) quarter.push(`<line x1="${X(q / 4).toFixed(1)}" y1="${mt}" x2="${X(q / 4).toFixed(1)}" y2="${mt + ph}" stroke="${col.grid}" stroke-opacity="${q % 2 ? 0.45 : 0.9}"/>`);
-  const st = niceStep(v1 - v0, 7); const dec = Math.max(0, Math.min(3, -Math.floor(Math.log10(st) + 1e-9) + (st % (10 ** Math.floor(Math.log10(st))) ? 1 : 0)));
-  const ys: number[] = []; for (let v = Math.ceil(v0 / st - 1e-9) * st; v <= v1 + 1e-9; v += st) ys.push(v);
-  for (const v of ys) quarter.push(`<line x1="${ml}" y1="${Y(v).toFixed(1)}" x2="${ml + pw}" y2="${Y(v).toFixed(1)}" stroke="${col.grid}" stroke-opacity="0.7"/>`);
-  g.push(...quarter);
-  // the density
-  const max = Math.max(1, ...d.counts); const cw = pw / d.nx, ch = ph / d.ny; const levels = EYE_RAMP.length - 1;
-  const shade = (c: number): number => (c ? Math.min(levels, 1 + Math.floor((Math.log(1 + c) / Math.log(1 + max)) * levels)) : 0);
-  g.push(`<defs><filter id="eye-soft" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.45 * Math.min(cw, ch)).toFixed(2)}"/></filter><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-soft)">`);
+  // the grid and its numbers: ps from the bit's centre, volts, both in 1-2-5 steps
+  const ts = niceStep(2 * r.ui_ps, 8), tps: number[] = []; for (let t = Math.ceil(-r.ui_ps / ts - 1e-9) * ts; t <= r.ui_ps + 1e-9; t += ts) tps.push(t);
+  const vs = niceStep(v1 - v0, 7), ys: number[] = []; for (let v = Math.ceil(v0 / vs - 1e-9) * vs; v <= v1 + 1e-9; v += vs) ys.push(v);
+  const dec = (st: number) => Math.max(0, Math.min(3, -Math.floor(Math.log10(st) + 1e-9) + (st % (10 ** Math.floor(Math.log10(st))) ? 1 : 0)));
+  for (const t of tps) { const x = X(1 + t / r.ui_ps); g.push(L(x, mt, x, mt + ph, col.grid), T(x, mt + ph + 15 * k, (Math.abs(t) < 1e-9 ? 0 : t).toFixed(dec(ts)), col.text, "middle")); }
+  for (const v of ys) g.push(L(ml, Y(v), ml + pw, Y(v), col.grid), T(ml - 6 * k, Y(v) + 4 * k, (Math.abs(v) < 1e-9 ? 0 : v).toFixed(dec(vs)), col.text, "end"));
+  g.push(T(ml + pw / 2, H - 6 * k, "ps from the bit centre", col.text, "middle"), T(12 * k, mt - 8 * k, "V", col.text));
+  // the persistence: one colour mixed into the background by how many bits pass each cell (log scale, eight steps;
+  // solid colours, so neighbouring runs do not darken where they meet)
+  const max = Math.max(1, ...d.counts); const cw = pw / d.nx, ch = ph / d.ny; const steps = 8;
+  const shade = (c: number): number => (c ? Math.min(steps, 1 + Math.floor((Math.log(1 + c) / Math.log(1 + max)) * steps)) : 0);
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [b0, t0] = [rgb(col.bg), rgb(col.trace)];
+  const tone = (s: number) => { const a = 0.18 + (0.82 * s) / steps; return "#" + b0.map((b, i) => Math.round(b + (t0[i] - b) * a).toString(16).padStart(2, "0")).join(""); };
+  g.push(`<defs><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath><filter id="eye-smooth" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.6 * Math.min(cw, ch)).toFixed(2)}"/></filter></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-smooth)" shape-rendering="crispEdges">`);
   for (let iy = 0; iy < d.ny; iy++) {
-    let j = 0; while (j < d.nx) { const s = shade(d.counts[iy * d.nx + j]); let q = j + 1; while (q < d.nx && shade(d.counts[iy * d.nx + q]) === s) q++; if (s) g.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q - j) * cw + 0.35).toFixed(2)}" height="${(ch + 0.35).toFixed(2)}" fill="${EYE_RAMP[s]}"/>`); j = q; }
+    let j = 0; while (j < d.nx) { const s = shade(d.counts[iy * d.nx + j]); let q = j + 1; while (q < d.nx && shade(d.counts[iy * d.nx + q]) === s) q++; if (s) g.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q - j) * cw).toFixed(2)}" height="${ch.toFixed(2)}" fill="${tone(s)}"/>`); j = q; }
   }
-  g.push("</g></g>", `<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
-  // the axes: time from the bit's centre in ps, the voltage in V
-  for (let q = 0; q <= 8; q++) { const ps = Math.sign(q / 4 - 1) * Math.round(Math.abs(q / 4 - 1) * r.ui_ps); g.push(T(X(q / 4), mt + ph + 18 * k, `${ps > 0 ? "+" : ""}${ps}`, 11.5, q % 2 ? col.muted : col.text, "middle")); }
-  for (const v of ys) g.push(T(ml - 8 * k, Y(v) + 4 * k, v.toFixed(dec), 11.5, col.text, "end"));
-  g.push(T(ml + pw / 2, mt + ph + 40 * k, `Time from the bit centre (ps), 1 UI = ${r.ui_ps} ps`, 12.5, col.text, "middle"));
-  const yTitle = r.differential ? "Differential voltage at the receiver (V)" : "Voltage at the receiver die (V)";
-  g.push(`<text x="${(20 * k).toFixed(1)}" y="${(mt + ph / 2).toFixed(1)}" font-size="${fs(12.5)}" fill="${col.text}" text-anchor="middle" transform="rotate(-90 ${(20 * k).toFixed(1)} ${(mt + ph / 2).toFixed(1)})">${esc(yTitle)}</text>`);
-  // the reference level, the mask, the eye's height and width
+  g.push("</g></g>");
+  // the reference level, the mask, the height and width markers, the frame
   const cx = 1 + r.eye.centre_ps / r.ui_ps; const lo = r.eye.level_mv[0] / 1000 + off, hi = r.eye.level_mv[1] / 1000 + off; const mid = (lo + hi) / 2;
   const hw = r.mask.width_ui / 2, hh = r.mask.height_mv / 2000;
-  g.push(`<line x1="${ml}" y1="${Y(mid).toFixed(1)}" x2="${ml + pw}" y2="${Y(mid).toFixed(1)}" stroke="${col.ink}" stroke-opacity="0.55" stroke-dasharray="${fs(6)} ${fs(5)}"/>`);
-  g.push(T(ml + pw - 8 * k, Y(mid) - 6 * k, `${r.differential ? "0 V" : `Vref ${mid.toFixed(2)} V`}`, 11.5, col.ink, "end"));
-  g.push(`<path d="M${X(cx - hw).toFixed(1)} ${Y(mid).toFixed(1)}L${X(cx).toFixed(1)} ${Y(mid + hh).toFixed(1)}L${X(cx + hw).toFixed(1)} ${Y(mid).toFixed(1)}L${X(cx).toFixed(1)} ${Y(mid - hh).toFixed(1)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs(2)}" stroke-linejoin="round"/>`);
-  const arrow = (x1: number, y1: number, x2: number, y2: number) => {
-    const a = Math.atan2(y2 - y1, x2 - x1), s = 7 * k, w = 0.42; const head = (x: number, y: number, b: number) => `M${(x - s * Math.cos(b - w)).toFixed(1)} ${(y - s * Math.sin(b - w)).toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}L${(x - s * Math.cos(b + w)).toFixed(1)} ${(y - s * Math.sin(b + w)).toFixed(1)}`;
-    return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}${head(x2, y2, a)}${head(x1, y1, a + Math.PI)}" fill="none" stroke="${col.ink}" stroke-width="${fs(1.4)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-  };
-  // a label over the traces gets a backing of the background, so it reads
-  const backed = (x: number, y: number, s: string, size: number, fill: string, anchor = "start", extra = "") => {
-    const w = s.length * size * 0.5 * k, h = size * 1.25 * k; const x0 = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
-    return `<rect x="${(x0 - 4 * k).toFixed(1)}" y="${(y - h * 0.8).toFixed(1)}" width="${(w + 8 * k).toFixed(1)}" height="${h.toFixed(1)}" rx="${fs(3)}" fill="${col.bg}" fill-opacity="0.82"/>` + T(x, y, s, size, fill, anchor, extra);
-  };
+  g.push(L(ml, Y(mid), ml + pw, Y(mid), col.muted, ` stroke-dasharray="${f(5)} ${f(4)}"`), T(ml + pw - 4 * k, Y(mid) - 4 * k, r.differential ? "0 V" : `Vref ${mid.toFixed(2)} V`, col.muted, "end"));
   if (r.eye.height_mv > 0 && r.eye.width_ui > 0) {
-    const xa = X(cx); g.push(arrow(xa, Y(hi), xa, Y(lo)));
-    const ty = (Y(hi) + Y(mid + hh)) / 2; g.push(backed(xa + 10 * k, ty, `${r.eye.height_mv} mV`, 13, col.ink, "start", ` font-weight="600"`), backed(xa + 10 * k, ty + 16 * k, `${r.eye.height_at_ber_mv} mV at the target BER`, 11, col.text));
-    const wb = r.eye.width_at_ber_ui; if (wb > 0) {
-      const yw = (Y(mid - hh) + Y(lo)) / 2; g.push(arrow(X(cx - wb / 2), yw, X(cx + wb / 2), yw));
-      g.push(backed(X(cx) + 10 * k, yw + 18 * k, `${wb} UI (${Math.round(wb * r.ui_ps)} ps) at the target BER`, 11.5, col.ink), backed(X(cx) + 10 * k, yw + 34 * k, `${r.eye.width_ui} UI open`, 11, col.text));
-    }
+    const xa = X(cx), c = 5 * k, hb = r.eye.height_at_ber_mv / 2000;
+    g.push(L(xa, Y(mid + hb), xa, Y(mid - hb), col.text), L(xa - c, Y(mid + hb), xa + c, Y(mid + hb), col.text), L(xa - c, Y(mid - hb), xa + c, Y(mid - hb), col.text));
+    const wb = r.eye.width_at_ber_ui / 2; const yw = Y(mid);
+    if (wb > 0) g.push(L(X(cx - wb), yw, X(cx + wb), yw, col.text), L(X(cx - wb), yw - c, X(cx - wb), yw + c, col.text), L(X(cx + wb), yw - c, X(cx + wb), yw + c, col.text));
   }
-  // the title: the net, its ends, the rate and how the pins are modelled; the verdict on the right
-  g.push(T(ml, 30 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, 18, col.ink, "start", ` font-weight="600"`));
+  g.push(`<path d="M${X(cx - hw).toFixed(1)} ${Y(mid).toFixed(1)}L${X(cx).toFixed(1)} ${Y(mid + hh).toFixed(1)}L${X(cx + hw).toFixed(1)} ${Y(mid).toFixed(1)}L${X(cx).toFixed(1)} ${Y(mid - hh).toFixed(1)}Z" fill="${red}" fill-opacity="0.12" stroke="${red}" stroke-width="${f(1.2)}"/>`);
+  g.push(`<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
+  // the two lines over the plot: what is shown, then the figures and the verdict
   const eq = r.equalisation; const eqs = [eq.ffe.length > 1 ? `FFE ${eq.ffe.join(" / ")}` : "", eq.ctle_db ? `CTLE ${eq.ctle_db} dB` : "", eq.dfe.length ? `DFE ${eq.dfe.length} taps` : ""].filter(Boolean).join(", ") || "no equalisation";
-  g.push(T(ml, 52 * k, [`${r.driver} to ${r.receiver}${r.route_mm !== undefined ? `, ${r.route_mm} mm` : ""}`, `${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join("   ·   "), 12, col.text));
-  const bw = 178 * k, bh = 46 * k, bx = W - mr - bw, by = 14 * k;
-  g.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${fs(7)}" fill="${pass}" fill-opacity="0.12" stroke="${pass}" stroke-opacity="0.8"/>`);
-  g.push(T(bx + bw / 2, by + 19 * k, r.pass ? "Passes the mask" : "Fails the mask", 13.5, pass, "middle", ` font-weight="600"`));
-  const sg = (v: number) => (v >= 0 ? "+" : "") + v; g.push(T(bx + bw / 2, by + 36 * k, `margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, 11, col.text, "middle"));
-  // the legend: the mask, and the density's colours
-  const ly = H - 16 * k; const mx = ml + 7 * k;
-  g.push(`<path d="M${(mx - 6 * k).toFixed(1)} ${(ly - 4 * k).toFixed(1)}l${fs(6)} ${fs(-6)}l${fs(6)} ${fs(6)}l${fs(-6)} ${fs(6)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs(1.5)}"/>`);
-  const src = r.mask.source.length > 70 ? r.mask.source.slice(0, 68) + "..." : r.mask.source;
-  g.push(T(mx + 12 * k, ly, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${src}`, 11, col.text));
-  const sw = 13 * k, rx0 = W - mr - 50 * k - levels * sw; g.push(T(rx0 - 8 * k, ly, "rare", 11, col.muted, "end"));
-  for (let i = 1; i <= levels; i++) g.push(`<rect x="${(rx0 + (i - 1) * sw).toFixed(1)}" y="${(ly - 9 * k).toFixed(1)}" width="${(sw + 0.4).toFixed(1)}" height="${fs(10)}" fill="${EYE_RAMP[i]}"/>`);
-  g.push(T(rx0 + levels * sw + 8 * k, ly, "common", 11, col.muted));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${font}>${g.join("")}</svg>`;
+  g.push(T(ml, mt - 26 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, col.text), T(ml + pw, mt - 26 * k, [`${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join(", "), col.muted, "end"));
+  g.push(T(ml, mt - 9 * k, `Eye ${r.eye.height_at_ber_mv} mV x ${r.eye.width_at_ber_ui} UI (${Math.round(r.eye.width_at_ber_ui * r.ui_ps)} ps) at the target BER`, col.trace));
+  const sg = (v: number) => (v >= 0 ? "+" : "") + v;
+  g.push(T(ml + pw, mt - 9 * k, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${r.pass ? "passes" : "fails"}, margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, r.pass ? green : red, "end"));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="sans-serif">${g.join("")}</svg>`;
 }
 
 export function channelSummary(r: EyeResult): string[] {

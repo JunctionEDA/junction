@@ -61583,101 +61583,74 @@ ${key32}`);
         for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= raw2) return k * p;
         return 10 * p;
       }
-      var EYE_RAMP2 = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
       function eyePlotSvg2(r, o = {}) {
-        const W32 = Math.max(480, o.width || 960), k = W32 / 960, H3 = Math.round(W32 * 0.62);
-        const col = { bg: "#0b0f14", text: "#cbd5e0", grid: "#2d3748", ink: "#f7fafc", muted: "#8a96a8", frame: "#4a5568", ...o.colors || {} };
-        const pass = r.pass ? "#68d391" : "#fc8181";
-        const ml = Math.round(78 * k), mr = Math.round(28 * k), mt = Math.round(84 * k), mb = Math.round(84 * k);
+        const W32 = Math.max(480, o.width || 900), k = W32 / 900, H3 = Math.round(W32 * 0.52);
+        const col = { bg: "#ffffff", text: "#333333", muted: "#666666", grid: "#d0d0d0", frame: "#a0a0a0", trace: "#2b6cb0", ...o.colors || {} };
+        const red = "#c53030", green = "#2f855a";
+        const ml = Math.round(56 * k), mr = Math.round(16 * k), mt = Math.round(46 * k), mb = Math.round(38 * k);
         const pw = W32 - ml - mr, ph = H3 - mt - mb;
-        const fs2 = (n22) => (n22 * k).toFixed(1);
-        const font3 = `font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"`;
-        const T2 = (x, y, s2, size2, fill22, anchor2 = "start", extra2 = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs2(size2)}" fill="${fill22}" text-anchor="${anchor2}"${extra2}>${esc10(s2)}</text>`;
+        const f52 = (n22) => (n22 * k).toFixed(1);
+        const T2 = (x, y, s2, fill22, anchor2 = "start") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${f52(11)}" fill="${fill22}" text-anchor="${anchor2}">${esc10(s2)}</text>`;
+        const L = (x1, y1, x2, y2, stroke, extra2 = "") => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}"${extra2}/>`;
         const d = r.density;
         const off2 = r.differential ? -(r.eye.level_mv[0] + r.eye.level_mv[1]) / 2e3 : (r.offset_mv || 0) / 1e3;
         const v0 = d.v0 + off2, v1 = d.v1 + off2;
         const X3 = (ui) => ml + ui / 2 * pw, Y = (v) => mt + ph - (v - v0) / (v1 - v0 || 1) * ph;
         const g2 = [`<rect width="${W32}" height="${H3}" fill="${col.bg}"/>`];
-        const quarter = [];
-        for (let q42 = 0; q42 <= 8; q42++) quarter.push(`<line x1="${X3(q42 / 4).toFixed(1)}" y1="${mt}" x2="${X3(q42 / 4).toFixed(1)}" y2="${mt + ph}" stroke="${col.grid}" stroke-opacity="${q42 % 2 ? 0.45 : 0.9}"/>`);
-        const st2 = niceStep2(v1 - v0, 7);
-        const dec = Math.max(0, Math.min(3, -Math.floor(Math.log10(st2) + 1e-9) + (st2 % 10 ** Math.floor(Math.log10(st2)) ? 1 : 0)));
-        const ys = [];
-        for (let v = Math.ceil(v0 / st2 - 1e-9) * st2; v <= v1 + 1e-9; v += st2) ys.push(v);
-        for (const v of ys) quarter.push(`<line x1="${ml}" y1="${Y(v).toFixed(1)}" x2="${ml + pw}" y2="${Y(v).toFixed(1)}" stroke="${col.grid}" stroke-opacity="0.7"/>`);
-        g2.push(...quarter);
+        const ts = niceStep2(2 * r.ui_ps, 8), tps = [];
+        for (let t = Math.ceil(-r.ui_ps / ts - 1e-9) * ts; t <= r.ui_ps + 1e-9; t += ts) tps.push(t);
+        const vs = niceStep2(v1 - v0, 7), ys = [];
+        for (let v = Math.ceil(v0 / vs - 1e-9) * vs; v <= v1 + 1e-9; v += vs) ys.push(v);
+        const dec = (st2) => Math.max(0, Math.min(3, -Math.floor(Math.log10(st2) + 1e-9) + (st2 % 10 ** Math.floor(Math.log10(st2)) ? 1 : 0)));
+        for (const t of tps) {
+          const x = X3(1 + t / r.ui_ps);
+          g2.push(L(x, mt, x, mt + ph, col.grid), T2(x, mt + ph + 15 * k, (Math.abs(t) < 1e-9 ? 0 : t).toFixed(dec(ts)), col.text, "middle"));
+        }
+        for (const v of ys) g2.push(L(ml, Y(v), ml + pw, Y(v), col.grid), T2(ml - 6 * k, Y(v) + 4 * k, (Math.abs(v) < 1e-9 ? 0 : v).toFixed(dec(vs)), col.text, "end"));
+        g2.push(T2(ml + pw / 2, H3 - 6 * k, "ps from the bit centre", col.text, "middle"), T2(12 * k, mt - 8 * k, "V", col.text));
         const max = Math.max(1, ...d.counts);
         const cw = pw / d.nx, ch = ph / d.ny;
-        const levels2 = EYE_RAMP2.length - 1;
-        const shade22 = (c) => c ? Math.min(levels2, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * levels2)) : 0;
-        g2.push(`<defs><filter id="eye-soft" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.45 * Math.min(cw, ch)).toFixed(2)}"/></filter><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-soft)">`);
+        const steps = 8;
+        const shade22 = (c) => c ? Math.min(steps, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * steps)) : 0;
+        const rgb = (h3) => [1, 3, 5].map((i) => parseInt(h3.slice(i, i + 2), 16));
+        const [b0, t0] = [rgb(col.bg), rgb(col.trace)];
+        const tone = (s2) => {
+          const a = 0.18 + 0.82 * s2 / steps;
+          return "#" + b0.map((b, i) => Math.round(b + (t0[i] - b) * a).toString(16).padStart(2, "0")).join("");
+        };
+        g2.push(`<defs><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath><filter id="eye-smooth" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.6 * Math.min(cw, ch)).toFixed(2)}"/></filter></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-smooth)" shape-rendering="crispEdges">`);
         for (let iy = 0; iy < d.ny; iy++) {
           let j = 0;
           while (j < d.nx) {
             const s2 = shade22(d.counts[iy * d.nx + j]);
             let q42 = j + 1;
             while (q42 < d.nx && shade22(d.counts[iy * d.nx + q42]) === s2) q42++;
-            if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q42 - j) * cw + 0.35).toFixed(2)}" height="${(ch + 0.35).toFixed(2)}" fill="${EYE_RAMP2[s2]}"/>`);
+            if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q42 - j) * cw).toFixed(2)}" height="${ch.toFixed(2)}" fill="${tone(s2)}"/>`);
             j = q42;
           }
         }
-        g2.push("</g></g>", `<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
-        for (let q42 = 0; q42 <= 8; q42++) {
-          const ps2 = Math.sign(q42 / 4 - 1) * Math.round(Math.abs(q42 / 4 - 1) * r.ui_ps);
-          g2.push(T2(X3(q42 / 4), mt + ph + 18 * k, `${ps2 > 0 ? "+" : ""}${ps2}`, 11.5, q42 % 2 ? col.muted : col.text, "middle"));
-        }
-        for (const v of ys) g2.push(T2(ml - 8 * k, Y(v) + 4 * k, v.toFixed(dec), 11.5, col.text, "end"));
-        g2.push(T2(ml + pw / 2, mt + ph + 40 * k, `Time from the bit centre (ps), 1 UI = ${r.ui_ps} ps`, 12.5, col.text, "middle"));
-        const yTitle = r.differential ? "Differential voltage at the receiver (V)" : "Voltage at the receiver die (V)";
-        g2.push(`<text x="${(20 * k).toFixed(1)}" y="${(mt + ph / 2).toFixed(1)}" font-size="${fs2(12.5)}" fill="${col.text}" text-anchor="middle" transform="rotate(-90 ${(20 * k).toFixed(1)} ${(mt + ph / 2).toFixed(1)})">${esc10(yTitle)}</text>`);
+        g2.push("</g></g>");
         const cx = 1 + r.eye.centre_ps / r.ui_ps;
         const lo = r.eye.level_mv[0] / 1e3 + off2, hi = r.eye.level_mv[1] / 1e3 + off2;
         const mid2 = (lo + hi) / 2;
         const hw = r.mask.width_ui / 2, hh = r.mask.height_mv / 2e3;
-        g2.push(`<line x1="${ml}" y1="${Y(mid2).toFixed(1)}" x2="${ml + pw}" y2="${Y(mid2).toFixed(1)}" stroke="${col.ink}" stroke-opacity="0.55" stroke-dasharray="${fs2(6)} ${fs2(5)}"/>`);
-        g2.push(T2(ml + pw - 8 * k, Y(mid2) - 6 * k, `${r.differential ? "0 V" : `Vref ${mid2.toFixed(2)} V`}`, 11.5, col.ink, "end"));
-        g2.push(`<path d="M${X3(cx - hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X3(cx).toFixed(1)} ${Y(mid2 + hh).toFixed(1)}L${X3(cx + hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X3(cx).toFixed(1)} ${Y(mid2 - hh).toFixed(1)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs2(2)}" stroke-linejoin="round"/>`);
-        const arrow32 = (x1, y1, x2, y2) => {
-          const a = Math.atan2(y2 - y1, x2 - x1), s2 = 7 * k, w = 0.42;
-          const head22 = (x, y, b) => `M${(x - s2 * Math.cos(b - w)).toFixed(1)} ${(y - s2 * Math.sin(b - w)).toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}L${(x - s2 * Math.cos(b + w)).toFixed(1)} ${(y - s2 * Math.sin(b + w)).toFixed(1)}`;
-          return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}${head22(x2, y2, a)}${head22(x1, y1, a + Math.PI)}" fill="none" stroke="${col.ink}" stroke-width="${fs2(1.4)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-        };
-        const backed = (x, y, s2, size2, fill22, anchor2 = "start", extra2 = "") => {
-          const w = s2.length * size2 * 0.5 * k, h3 = size2 * 1.25 * k;
-          const x0 = anchor2 === "middle" ? x - w / 2 : anchor2 === "end" ? x - w : x;
-          return `<rect x="${(x0 - 4 * k).toFixed(1)}" y="${(y - h3 * 0.8).toFixed(1)}" width="${(w + 8 * k).toFixed(1)}" height="${h3.toFixed(1)}" rx="${fs2(3)}" fill="${col.bg}" fill-opacity="0.82"/>` + T2(x, y, s2, size2, fill22, anchor2, extra2);
-        };
+        g2.push(L(ml, Y(mid2), ml + pw, Y(mid2), col.muted, ` stroke-dasharray="${f52(5)} ${f52(4)}"`), T2(ml + pw - 4 * k, Y(mid2) - 4 * k, r.differential ? "0 V" : `Vref ${mid2.toFixed(2)} V`, col.muted, "end"));
         if (r.eye.height_mv > 0 && r.eye.width_ui > 0) {
-          const xa = X3(cx);
-          g2.push(arrow32(xa, Y(hi), xa, Y(lo)));
-          const ty = (Y(hi) + Y(mid2 + hh)) / 2;
-          g2.push(backed(xa + 10 * k, ty, `${r.eye.height_mv} mV`, 13, col.ink, "start", ` font-weight="600"`), backed(xa + 10 * k, ty + 16 * k, `${r.eye.height_at_ber_mv} mV at the target BER`, 11, col.text));
-          const wb = r.eye.width_at_ber_ui;
-          if (wb > 0) {
-            const yw = (Y(mid2 - hh) + Y(lo)) / 2;
-            g2.push(arrow32(X3(cx - wb / 2), yw, X3(cx + wb / 2), yw));
-            g2.push(backed(X3(cx) + 10 * k, yw + 18 * k, `${wb} UI (${Math.round(wb * r.ui_ps)} ps) at the target BER`, 11.5, col.ink), backed(X3(cx) + 10 * k, yw + 34 * k, `${r.eye.width_ui} UI open`, 11, col.text));
-          }
+          const xa = X3(cx), c = 5 * k, hb = r.eye.height_at_ber_mv / 2e3;
+          g2.push(L(xa, Y(mid2 + hb), xa, Y(mid2 - hb), col.text), L(xa - c, Y(mid2 + hb), xa + c, Y(mid2 + hb), col.text), L(xa - c, Y(mid2 - hb), xa + c, Y(mid2 - hb), col.text));
+          const wb = r.eye.width_at_ber_ui / 2;
+          const yw = Y(mid2);
+          if (wb > 0) g2.push(L(X3(cx - wb), yw, X3(cx + wb), yw, col.text), L(X3(cx - wb), yw - c, X3(cx - wb), yw + c, col.text), L(X3(cx + wb), yw - c, X3(cx + wb), yw + c, col.text));
         }
-        g2.push(T2(ml, 30 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, 18, col.ink, "start", ` font-weight="600"`));
+        g2.push(`<path d="M${X3(cx - hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X3(cx).toFixed(1)} ${Y(mid2 + hh).toFixed(1)}L${X3(cx + hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X3(cx).toFixed(1)} ${Y(mid2 - hh).toFixed(1)}Z" fill="${red}" fill-opacity="0.12" stroke="${red}" stroke-width="${f52(1.2)}"/>`);
+        g2.push(`<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
         const eq5 = r.equalisation;
         const eqs = [eq5.ffe.length > 1 ? `FFE ${eq5.ffe.join(" / ")}` : "", eq5.ctle_db ? `CTLE ${eq5.ctle_db} dB` : "", eq5.dfe.length ? `DFE ${eq5.dfe.length} taps` : ""].filter(Boolean).join(", ") || "no equalisation";
-        g2.push(T2(ml, 52 * k, [`${r.driver} to ${r.receiver}${r.route_mm !== void 0 ? `, ${r.route_mm} mm` : ""}`, `${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join("   \xB7   "), 12, col.text));
-        const bw2 = 178 * k, bh = 46 * k, bx = W32 - mr - bw2, by = 14 * k;
-        g2.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw2.toFixed(1)}" height="${bh.toFixed(1)}" rx="${fs2(7)}" fill="${pass}" fill-opacity="0.12" stroke="${pass}" stroke-opacity="0.8"/>`);
-        g2.push(T2(bx + bw2 / 2, by + 19 * k, r.pass ? "Passes the mask" : "Fails the mask", 13.5, pass, "middle", ` font-weight="600"`));
+        g2.push(T2(ml, mt - 26 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, col.text), T2(ml + pw, mt - 26 * k, [`${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join(", "), col.muted, "end"));
+        g2.push(T2(ml, mt - 9 * k, `Eye ${r.eye.height_at_ber_mv} mV x ${r.eye.width_at_ber_ui} UI (${Math.round(r.eye.width_at_ber_ui * r.ui_ps)} ps) at the target BER`, col.trace));
         const sg = (v) => (v >= 0 ? "+" : "") + v;
-        g2.push(T2(bx + bw2 / 2, by + 36 * k, `margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, 11, col.text, "middle"));
-        const ly = H3 - 16 * k;
-        const mx = ml + 7 * k;
-        g2.push(`<path d="M${(mx - 6 * k).toFixed(1)} ${(ly - 4 * k).toFixed(1)}l${fs2(6)} ${fs2(-6)}l${fs2(6)} ${fs2(6)}l${fs2(-6)} ${fs2(6)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs2(1.5)}"/>`);
-        const src = r.mask.source.length > 70 ? r.mask.source.slice(0, 68) + "..." : r.mask.source;
-        g2.push(T2(mx + 12 * k, ly, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${src}`, 11, col.text));
-        const sw = 13 * k, rx0 = W32 - mr - 50 * k - levels2 * sw;
-        g2.push(T2(rx0 - 8 * k, ly, "rare", 11, col.muted, "end"));
-        for (let i = 1; i <= levels2; i++) g2.push(`<rect x="${(rx0 + (i - 1) * sw).toFixed(1)}" y="${(ly - 9 * k).toFixed(1)}" width="${(sw + 0.4).toFixed(1)}" height="${fs2(10)}" fill="${EYE_RAMP2[i]}"/>`);
-        g2.push(T2(rx0 + levels2 * sw + 8 * k, ly, "common", 11, col.muted));
-        return `<svg xmlns="http://www.w3.org/2000/svg" width="${W32}" height="${H3}" viewBox="0 0 ${W32} ${H3}" ${font3}>${g2.join("")}</svg>`;
+        g2.push(T2(ml + pw, mt - 9 * k, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${r.pass ? "passes" : "fails"}, margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, r.pass ? green : red, "end"));
+        return `<svg xmlns="http://www.w3.org/2000/svg" width="${W32}" height="${H3}" viewBox="0 0 ${W32} ${H3}" font-family="sans-serif">${g2.join("")}</svg>`;
       }
       function channelSummary2(r) {
         const eq5 = r.equalisation;
@@ -217354,6 +217327,25 @@ function full2(l, doc2, view, opts2) {
   geomsOf(doc2, l.geoms, skipOf(opts2));
   stats.full++;
 }
+function rasterProbe(l, recordMs) {
+  if (!probeCtx) {
+    const c = document.createElement("canvas");
+    c.width = 1;
+    c.height = 1;
+    probeCtx = c.getContext("2d", { willReadFrequently: true });
+  }
+  if (!probeCtx) return;
+  const t = performance.now();
+  try {
+    probeCtx.drawImage(l.cv, 0, 0, 1, 1, 0, 0, 1, 1);
+    probeCtx.getImageData(0, 0, 1, 1);
+  } catch {
+    return;
+  }
+  const ms = recordMs + performance.now() - t;
+  rasterMs = rasterMs ? Math.max(ms, rasterMs * 0.5 + ms * 0.5) : ms;
+  rasterAt = performance.now();
+}
 function dropLevels() {
   hidePlate();
   restPending = false;
@@ -217664,6 +217656,13 @@ function paintDocument(doc2, target2, view, opts2, forceIn, zoom, onRest) {
       stats.scaled++;
       stats.last = "scaled";
       wasScaling = true;
+      if (zoomEnd) {
+        restPending = true;
+        scheduleRest(() => {
+          restPending = false;
+          onRest();
+        }, REST_DELAY_MS);
+      }
       return;
     }
     if (!L && zoom) {
@@ -217678,17 +217677,17 @@ function paintDocument(doc2, target2, view, opts2, forceIn, zoom, onRest) {
       blitLevel(target2, L, view);
       if (zoom) prefetchAhead(L, view, zoom, W18, H3);
       wasScaling = true;
-      if (zoom) {
-        if (restTimer) {
-          clearTimeout(restTimer);
-          restTimer = 0;
-        }
-      } else if (zoomEnd) {
+      if (zoomEnd) {
         restPending = true;
         scheduleRest(() => {
           restPending = false;
           onRest();
         }, REST_DELAY_MS);
+      } else if (zoom) {
+        if (restTimer) {
+          clearTimeout(restTimer);
+          restTimer = 0;
+        }
       }
       return;
     }
@@ -217698,8 +217697,9 @@ function paintDocument(doc2, target2, view, opts2, forceIn, zoom, onRest) {
     if (dx === 0 && dy === 0) {
       stats.blits++;
       stats.last = "blit";
-    } else if (l.ms > 6 && whole(dx) && whole(dy) && Math.abs(dx) < W18 * 0.75 && Math.abs(dy) < H3 * 0.75) {
+    } else if (costOf2() > 6 && (Math.round(dx) !== 0 || Math.round(dy) !== 0) && Math.abs(dx) < W18 * 0.75 && Math.abs(dy) < H3 * 0.75) {
       const ix = Math.round(dx), iy = Math.round(dy), c = l.ctx;
+      if (!whole(dx) || !whole(dy)) view = Object.assign({}, view, { panX: lv.panX + ix / dpr, panY: lv.panY + iy / dpr });
       c.save();
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalAlpha = 1;
@@ -217717,11 +217717,11 @@ function paintDocument(doc2, target2, view, opts2, forceIn, zoom, onRest) {
       stats.last = "strip";
       stand = true;
     } else {
-      fullAndBlit(l, doc2, view, opts2, target2, now);
+      fullAndBlit(l, doc2, view, opts2, target2, now, !!force);
       return finishFull(doc2, view, opts2, zoom, W18, H3);
     }
   } else {
-    fullAndBlit(l, doc2, view, opts2, target2, now);
+    fullAndBlit(l, doc2, view, opts2, target2, now, !!force);
     return finishFull(doc2, view, opts2, zoom, W18, H3);
   }
   wasScaling = !!zoom;
@@ -217740,7 +217740,7 @@ function paintDocument(doc2, target2, view, opts2, forceIn, zoom, onRest) {
 function invalidateLayerOnly() {
   if (layer2) layer2.view = null;
 }
-function fullAndBlit(l, doc2, view, opts2, target2, t0) {
+function fullAndBlit(l, doc2, view, opts2, target2, t0, probe2 = false) {
   full2(l, doc2, view, opts2);
   hidePlate();
   target2.save();
@@ -217754,6 +217754,7 @@ function fullAndBlit(l, doc2, view, opts2, target2, t0) {
   stats.last = "full";
   jsMs = Math.max(jsMs * 0.7, l.ms);
   lastWasFull = true;
+  if (probe2 && performance.now() - rasterAt > 1e3) rasterProbe(l, l.ms);
 }
 function finishFull(doc2, view, opts2, zoom, W18, H3) {
   wasScaling = !!zoom;
@@ -217776,19 +217777,19 @@ function scheduleRest(fn, ms) {
     fn();
   }, ms);
 }
-var layer2, restTimer, SCALED_MIN_MS, SLOW_MS, wasScaling, REST_DELAY_MS, restPending, stats, paintConfig, skipOf, sameScale, whole, scaleOf5, txOf, tyOf, LEVEL_SPAN, REST_SPAN, LEVEL_BUDGET, LEVEL_MARGIN, levels, levelKey, queue, idleHandle, prefetchTimer, flushCtx, jsMs, frameMs, costOf2, lastPaint, lastWasFull, levelImage, SLICE_MIN_MS, SLICE_MAX_MS, pxMs, sliceBudget, plate, plateHeld;
+var layer2, restTimer, SCALED_MIN_MS, SLOW_MS, wasScaling, REST_DELAY_MS, restPending, stats, paintConfig, skipOf, sameScale, whole, scaleOf5, txOf, tyOf, LEVEL_SPAN, REST_SPAN, LEVEL_BUDGET, LEVEL_MARGIN, levels, levelKey, queue, idleHandle, prefetchTimer, flushCtx, jsMs, frameMs, rasterMs, rasterAt, costOf2, probeCtx, lastPaint, lastWasFull, levelImage, SLICE_MIN_MS, SLICE_MAX_MS, pxMs, sliceBudget, plate, plateHeld;
 var init_paint = __esm({
   "web/domains/pcb/editor/paint.ts"() {
     "use strict";
     layer2 = null;
     restTimer = 0;
     SCALED_MIN_MS = 33;
-    SLOW_MS = 12;
+    SLOW_MS = 6;
     wasScaling = false;
     REST_DELAY_MS = 60;
     restPending = false;
     stats = { full: 0, strips: 0, blits: 0, scaled: 0, lastFullMs: 0, down: 0, levels: 0, prefetch: 0, plates: 0, maxDownK: 0, last: "", view: null };
-    paintConfig = { plate: true, bitmap: true };
+    paintConfig = { plate: true, bitmap: true, costFloor: 0 };
     skipOf = (opts2) => {
       const s2 = opts2.skip;
       return s2 && s2.size ? s2 : null;
@@ -217810,7 +217811,10 @@ var init_paint = __esm({
     flushCtx = null;
     jsMs = 0;
     frameMs = 0;
-    costOf2 = () => Math.max(jsMs, frameMs);
+    rasterMs = 0;
+    rasterAt = 0;
+    costOf2 = () => Math.max(jsMs, frameMs, rasterMs, paintConfig.costFloor);
+    probeCtx = null;
     lastPaint = 0;
     lastWasFull = false;
     levelImage = (L) => L.el || L.cv;
@@ -220655,6 +220659,10 @@ function requestRender() {
   E.renderFull = true;
   requestRepaint();
 }
+function wheelZoomHint() {
+  const h3 = E.wheelZoomHint;
+  return h3 && performance.now() - h3.t < WHEEL_HINT_MS ? { to: h3.to, cx: h3.cx, cy: h3.cy } : null;
+}
 function requestRestRender() {
   if (E.renderFull !== true) E.renderFull = "rest";
   requestRepaint();
@@ -220815,7 +220823,7 @@ function drawCanvas() {
   const highlight = E.highlightIds || (peers.highlight.size ? peers.highlight : null);
   const passOpts = Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: mv2 ? mv2.rats.static : boardRatsnest(), skip: skip || void 0, rollover: E.hyperHover ? E.hyperHover.id : void 0, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts);
   const kd = variantView(E.kdoc);
-  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : wheelZoomHint(), requestRestRender);
   if (mv2) {
     try {
       KiCadCanvas.render(kd, cctx, view, Object.assign({}, passOpts, { ids: mv2.ids, skip: void 0, grid: 0, gridY: 0, frame: false, background: false, overlay: true, markers: null, ratsnest: null, liveRatsnest: mv2.rats.dynamic }));
@@ -221242,7 +221250,7 @@ function scheduleRenderRefresh() {
     await loadBase(false);
   }, 8e3);
 }
-var stage, world, base, overlay, peersG, selG, dragG2, cmtG, cmtPanel, mmW, mmH, mmX0, mmY0, isSch, canvas2, cctx, peerNetCache;
+var stage, world, base, overlay, peersG, selG, dragG2, cmtG, cmtPanel, mmW, mmH, mmX0, mmY0, isSch, canvas2, cctx, WHEEL_HINT_MS, peerNetCache;
 var init_view = __esm({
   "web/domains/pcb/editor/view.ts"() {
     "use strict";
@@ -221288,6 +221296,7 @@ var init_view = __esm({
     isSch = () => E.DOC_TYPE === "kicad_sch";
     canvas2 = $("#canvas");
     cctx = canvas2.getContext("2d");
+    WHEEL_HINT_MS = 200;
     E.paintStats = stats;
     E.paintConfig = paintConfig;
     E.requestRepaint = requestRepaint;
@@ -268168,101 +268177,74 @@ function niceStep(span, n3) {
   for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= raw2) return k * p;
   return 10 * p;
 }
-var EYE_RAMP = ["", "#1e3a5f", "#22508a", "#2b6cb0", "#3182ce", "#319795", "#38a169", "#68a33a", "#b7a32a", "#d69e2e", "#dd6b20", "#e2531f", "#e53e3e"];
 function eyePlotSvg(r, o = {}) {
-  const W18 = Math.max(480, o.width || 960), k = W18 / 960, H3 = Math.round(W18 * 0.62);
-  const col = { bg: "#0b0f14", text: "#cbd5e0", grid: "#2d3748", ink: "#f7fafc", muted: "#8a96a8", frame: "#4a5568", ...o.colors || {} };
-  const pass = r.pass ? "#68d391" : "#fc8181";
-  const ml = Math.round(78 * k), mr = Math.round(28 * k), mt = Math.round(84 * k), mb = Math.round(84 * k);
+  const W18 = Math.max(480, o.width || 900), k = W18 / 900, H3 = Math.round(W18 * 0.52);
+  const col = { bg: "#ffffff", text: "#333333", muted: "#666666", grid: "#d0d0d0", frame: "#a0a0a0", trace: "#2b6cb0", ...o.colors || {} };
+  const red = "#c53030", green = "#2f855a";
+  const ml = Math.round(56 * k), mr = Math.round(16 * k), mt = Math.round(46 * k), mb = Math.round(38 * k);
   const pw = W18 - ml - mr, ph = H3 - mt - mb;
-  const fs2 = (n3) => (n3 * k).toFixed(1);
-  const font = `font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"`;
-  const T = (x, y, s2, size2, fill3, anchor2 = "start", extra = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs2(size2)}" fill="${fill3}" text-anchor="${anchor2}"${extra}>${esc2(s2)}</text>`;
+  const f5 = (n3) => (n3 * k).toFixed(1);
+  const T = (x, y, s2, fill3, anchor2 = "start") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${f5(11)}" fill="${fill3}" text-anchor="${anchor2}">${esc2(s2)}</text>`;
+  const L = (x1, y1, x2, y2, stroke, extra = "") => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}"${extra}/>`;
   const d = r.density;
   const off = r.differential ? -(r.eye.level_mv[0] + r.eye.level_mv[1]) / 2e3 : (r.offset_mv || 0) / 1e3;
   const v0 = d.v0 + off, v1 = d.v1 + off;
   const X2 = (ui) => ml + ui / 2 * pw, Y = (v) => mt + ph - (v - v0) / (v1 - v0 || 1) * ph;
   const g2 = [`<rect width="${W18}" height="${H3}" fill="${col.bg}"/>`];
-  const quarter = [];
-  for (let q6 = 0; q6 <= 8; q6++) quarter.push(`<line x1="${X2(q6 / 4).toFixed(1)}" y1="${mt}" x2="${X2(q6 / 4).toFixed(1)}" y2="${mt + ph}" stroke="${col.grid}" stroke-opacity="${q6 % 2 ? 0.45 : 0.9}"/>`);
-  const st = niceStep(v1 - v0, 7);
-  const dec = Math.max(0, Math.min(3, -Math.floor(Math.log10(st) + 1e-9) + (st % 10 ** Math.floor(Math.log10(st)) ? 1 : 0)));
-  const ys = [];
-  for (let v = Math.ceil(v0 / st - 1e-9) * st; v <= v1 + 1e-9; v += st) ys.push(v);
-  for (const v of ys) quarter.push(`<line x1="${ml}" y1="${Y(v).toFixed(1)}" x2="${ml + pw}" y2="${Y(v).toFixed(1)}" stroke="${col.grid}" stroke-opacity="0.7"/>`);
-  g2.push(...quarter);
+  const ts = niceStep(2 * r.ui_ps, 8), tps = [];
+  for (let t = Math.ceil(-r.ui_ps / ts - 1e-9) * ts; t <= r.ui_ps + 1e-9; t += ts) tps.push(t);
+  const vs = niceStep(v1 - v0, 7), ys = [];
+  for (let v = Math.ceil(v0 / vs - 1e-9) * vs; v <= v1 + 1e-9; v += vs) ys.push(v);
+  const dec = (st) => Math.max(0, Math.min(3, -Math.floor(Math.log10(st) + 1e-9) + (st % 10 ** Math.floor(Math.log10(st)) ? 1 : 0)));
+  for (const t of tps) {
+    const x = X2(1 + t / r.ui_ps);
+    g2.push(L(x, mt, x, mt + ph, col.grid), T(x, mt + ph + 15 * k, (Math.abs(t) < 1e-9 ? 0 : t).toFixed(dec(ts)), col.text, "middle"));
+  }
+  for (const v of ys) g2.push(L(ml, Y(v), ml + pw, Y(v), col.grid), T(ml - 6 * k, Y(v) + 4 * k, (Math.abs(v) < 1e-9 ? 0 : v).toFixed(dec(vs)), col.text, "end"));
+  g2.push(T(ml + pw / 2, H3 - 6 * k, "ps from the bit centre", col.text, "middle"), T(12 * k, mt - 8 * k, "V", col.text));
   const max = Math.max(1, ...d.counts);
   const cw = pw / d.nx, ch = ph / d.ny;
-  const levels2 = EYE_RAMP.length - 1;
-  const shade2 = (c) => c ? Math.min(levels2, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * levels2)) : 0;
-  g2.push(`<defs><filter id="eye-soft" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.45 * Math.min(cw, ch)).toFixed(2)}"/></filter><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-soft)">`);
+  const steps = 8;
+  const shade2 = (c) => c ? Math.min(steps, 1 + Math.floor(Math.log(1 + c) / Math.log(1 + max) * steps)) : 0;
+  const rgb = (h3) => [1, 3, 5].map((i) => parseInt(h3.slice(i, i + 2), 16));
+  const [b0, t0] = [rgb(col.bg), rgb(col.trace)];
+  const tone = (s2) => {
+    const a = 0.18 + 0.82 * s2 / steps;
+    return "#" + b0.map((b, i) => Math.round(b + (t0[i] - b) * a).toString(16).padStart(2, "0")).join("");
+  };
+  g2.push(`<defs><clipPath id="eye-plot"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath><filter id="eye-smooth" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation="${(0.6 * Math.min(cw, ch)).toFixed(2)}"/></filter></defs><g clip-path="url(#eye-plot)"><g filter="url(#eye-smooth)" shape-rendering="crispEdges">`);
   for (let iy = 0; iy < d.ny; iy++) {
     let j = 0;
     while (j < d.nx) {
       const s2 = shade2(d.counts[iy * d.nx + j]);
       let q6 = j + 1;
       while (q6 < d.nx && shade2(d.counts[iy * d.nx + q6]) === s2) q6++;
-      if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q6 - j) * cw + 0.35).toFixed(2)}" height="${(ch + 0.35).toFixed(2)}" fill="${EYE_RAMP[s2]}"/>`);
+      if (s2) g2.push(`<rect x="${(ml + j * cw).toFixed(2)}" y="${(mt + ph - (iy + 1) * ch).toFixed(2)}" width="${((q6 - j) * cw).toFixed(2)}" height="${ch.toFixed(2)}" fill="${tone(s2)}"/>`);
       j = q6;
     }
   }
-  g2.push("</g></g>", `<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
-  for (let q6 = 0; q6 <= 8; q6++) {
-    const ps = Math.sign(q6 / 4 - 1) * Math.round(Math.abs(q6 / 4 - 1) * r.ui_ps);
-    g2.push(T(X2(q6 / 4), mt + ph + 18 * k, `${ps > 0 ? "+" : ""}${ps}`, 11.5, q6 % 2 ? col.muted : col.text, "middle"));
-  }
-  for (const v of ys) g2.push(T(ml - 8 * k, Y(v) + 4 * k, v.toFixed(dec), 11.5, col.text, "end"));
-  g2.push(T(ml + pw / 2, mt + ph + 40 * k, `Time from the bit centre (ps), 1 UI = ${r.ui_ps} ps`, 12.5, col.text, "middle"));
-  const yTitle = r.differential ? "Differential voltage at the receiver (V)" : "Voltage at the receiver die (V)";
-  g2.push(`<text x="${(20 * k).toFixed(1)}" y="${(mt + ph / 2).toFixed(1)}" font-size="${fs2(12.5)}" fill="${col.text}" text-anchor="middle" transform="rotate(-90 ${(20 * k).toFixed(1)} ${(mt + ph / 2).toFixed(1)})">${esc2(yTitle)}</text>`);
+  g2.push("</g></g>");
   const cx = 1 + r.eye.centre_ps / r.ui_ps;
   const lo = r.eye.level_mv[0] / 1e3 + off, hi = r.eye.level_mv[1] / 1e3 + off;
   const mid2 = (lo + hi) / 2;
   const hw = r.mask.width_ui / 2, hh = r.mask.height_mv / 2e3;
-  g2.push(`<line x1="${ml}" y1="${Y(mid2).toFixed(1)}" x2="${ml + pw}" y2="${Y(mid2).toFixed(1)}" stroke="${col.ink}" stroke-opacity="0.55" stroke-dasharray="${fs2(6)} ${fs2(5)}"/>`);
-  g2.push(T(ml + pw - 8 * k, Y(mid2) - 6 * k, `${r.differential ? "0 V" : `Vref ${mid2.toFixed(2)} V`}`, 11.5, col.ink, "end"));
-  g2.push(`<path d="M${X2(cx - hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X2(cx).toFixed(1)} ${Y(mid2 + hh).toFixed(1)}L${X2(cx + hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X2(cx).toFixed(1)} ${Y(mid2 - hh).toFixed(1)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs2(2)}" stroke-linejoin="round"/>`);
-  const arrow3 = (x1, y1, x2, y2) => {
-    const a = Math.atan2(y2 - y1, x2 - x1), s2 = 7 * k, w = 0.42;
-    const head3 = (x, y, b) => `M${(x - s2 * Math.cos(b - w)).toFixed(1)} ${(y - s2 * Math.sin(b - w)).toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}L${(x - s2 * Math.cos(b + w)).toFixed(1)} ${(y - s2 * Math.sin(b + w)).toFixed(1)}`;
-    return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}${head3(x2, y2, a)}${head3(x1, y1, a + Math.PI)}" fill="none" stroke="${col.ink}" stroke-width="${fs2(1.4)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-  };
-  const backed = (x, y, s2, size2, fill3, anchor2 = "start", extra = "") => {
-    const w = s2.length * size2 * 0.5 * k, h3 = size2 * 1.25 * k;
-    const x0 = anchor2 === "middle" ? x - w / 2 : anchor2 === "end" ? x - w : x;
-    return `<rect x="${(x0 - 4 * k).toFixed(1)}" y="${(y - h3 * 0.8).toFixed(1)}" width="${(w + 8 * k).toFixed(1)}" height="${h3.toFixed(1)}" rx="${fs2(3)}" fill="${col.bg}" fill-opacity="0.82"/>` + T(x, y, s2, size2, fill3, anchor2, extra);
-  };
+  g2.push(L(ml, Y(mid2), ml + pw, Y(mid2), col.muted, ` stroke-dasharray="${f5(5)} ${f5(4)}"`), T(ml + pw - 4 * k, Y(mid2) - 4 * k, r.differential ? "0 V" : `Vref ${mid2.toFixed(2)} V`, col.muted, "end"));
   if (r.eye.height_mv > 0 && r.eye.width_ui > 0) {
-    const xa = X2(cx);
-    g2.push(arrow3(xa, Y(hi), xa, Y(lo)));
-    const ty = (Y(hi) + Y(mid2 + hh)) / 2;
-    g2.push(backed(xa + 10 * k, ty, `${r.eye.height_mv} mV`, 13, col.ink, "start", ` font-weight="600"`), backed(xa + 10 * k, ty + 16 * k, `${r.eye.height_at_ber_mv} mV at the target BER`, 11, col.text));
-    const wb = r.eye.width_at_ber_ui;
-    if (wb > 0) {
-      const yw = (Y(mid2 - hh) + Y(lo)) / 2;
-      g2.push(arrow3(X2(cx - wb / 2), yw, X2(cx + wb / 2), yw));
-      g2.push(backed(X2(cx) + 10 * k, yw + 18 * k, `${wb} UI (${Math.round(wb * r.ui_ps)} ps) at the target BER`, 11.5, col.ink), backed(X2(cx) + 10 * k, yw + 34 * k, `${r.eye.width_ui} UI open`, 11, col.text));
-    }
+    const xa = X2(cx), c = 5 * k, hb = r.eye.height_at_ber_mv / 2e3;
+    g2.push(L(xa, Y(mid2 + hb), xa, Y(mid2 - hb), col.text), L(xa - c, Y(mid2 + hb), xa + c, Y(mid2 + hb), col.text), L(xa - c, Y(mid2 - hb), xa + c, Y(mid2 - hb), col.text));
+    const wb = r.eye.width_at_ber_ui / 2;
+    const yw = Y(mid2);
+    if (wb > 0) g2.push(L(X2(cx - wb), yw, X2(cx + wb), yw, col.text), L(X2(cx - wb), yw - c, X2(cx - wb), yw + c, col.text), L(X2(cx + wb), yw - c, X2(cx + wb), yw + c, col.text));
   }
-  g2.push(T(ml, 30 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, 18, col.ink, "start", ` font-weight="600"`));
+  g2.push(`<path d="M${X2(cx - hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X2(cx).toFixed(1)} ${Y(mid2 + hh).toFixed(1)}L${X2(cx + hw).toFixed(1)} ${Y(mid2).toFixed(1)}L${X2(cx).toFixed(1)} ${Y(mid2 - hh).toFixed(1)}Z" fill="${red}" fill-opacity="0.12" stroke="${red}" stroke-width="${f5(1.2)}"/>`);
+  g2.push(`<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="${col.frame}"/>`);
   const eq2 = r.equalisation;
   const eqs = [eq2.ffe.length > 1 ? `FFE ${eq2.ffe.join(" / ")}` : "", eq2.ctle_db ? `CTLE ${eq2.ctle_db} dB` : "", eq2.dfe.length ? `DFE ${eq2.dfe.length} taps` : ""].filter(Boolean).join(", ") || "no equalisation";
-  g2.push(T(ml, 52 * k, [`${r.driver} to ${r.receiver}${r.route_mm !== void 0 ? `, ${r.route_mm} mm` : ""}`, `${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join("   \xB7   "), 12, col.text));
-  const bw2 = 178 * k, bh = 46 * k, bx = W18 - mr - bw2, by = 14 * k;
-  g2.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw2.toFixed(1)}" height="${bh.toFixed(1)}" rx="${fs2(7)}" fill="${pass}" fill-opacity="0.12" stroke="${pass}" stroke-opacity="0.8"/>`);
-  g2.push(T(bx + bw2 / 2, by + 19 * k, r.pass ? "Passes the mask" : "Fails the mask", 13.5, pass, "middle", ` font-weight="600"`));
+  g2.push(T(ml, mt - 26 * k, `${r.net}${r.partner ? ` / ${r.partner}` : ""}: eye at ${r.receiver}`, col.text), T(ml + pw, mt - 26 * k, [`${r.rate_gbps} Gb/s`, r.interface, r.termination, eqs].filter(Boolean).join(", "), col.muted, "end"));
+  g2.push(T(ml, mt - 9 * k, `Eye ${r.eye.height_at_ber_mv} mV x ${r.eye.width_at_ber_ui} UI (${Math.round(r.eye.width_at_ber_ui * r.ui_ps)} ps) at the target BER`, col.trace));
   const sg = (v) => (v >= 0 ? "+" : "") + v;
-  g2.push(T(bx + bw2 / 2, by + 36 * k, `margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, 11, col.text, "middle"));
-  const ly = H3 - 16 * k;
-  const mx = ml + 7 * k;
-  g2.push(`<path d="M${(mx - 6 * k).toFixed(1)} ${(ly - 4 * k).toFixed(1)}l${fs2(6)} ${fs2(-6)}l${fs2(6)} ${fs2(6)}l${fs2(-6)} ${fs2(6)}Z" fill="${pass}" fill-opacity="0.16" stroke="${pass}" stroke-width="${fs2(1.5)}"/>`);
-  const src = r.mask.source.length > 70 ? r.mask.source.slice(0, 68) + "..." : r.mask.source;
-  g2.push(T(mx + 12 * k, ly, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${src}`, 11, col.text));
-  const sw = 13 * k, rx0 = W18 - mr - 50 * k - levels2 * sw;
-  g2.push(T(rx0 - 8 * k, ly, "rare", 11, col.muted, "end"));
-  for (let i = 1; i <= levels2; i++) g2.push(`<rect x="${(rx0 + (i - 1) * sw).toFixed(1)}" y="${(ly - 9 * k).toFixed(1)}" width="${(sw + 0.4).toFixed(1)}" height="${fs2(10)}" fill="${EYE_RAMP[i]}"/>`);
-  g2.push(T(rx0 + levels2 * sw + 8 * k, ly, "common", 11, col.muted));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W18}" height="${H3}" viewBox="0 0 ${W18} ${H3}" ${font}>${g2.join("")}</svg>`;
+  g2.push(T(ml + pw, mt - 9 * k, `Mask ${r.mask.height_mv} mV x ${r.mask.width_ui} UI: ${r.pass ? "passes" : "fails"}, margin ${sg(r.margin.height_mv)} mV, ${sg(r.margin.width_ui)} UI`, r.pass ? green : red, "end"));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W18}" height="${H3}" viewBox="0 0 ${W18} ${H3}" font-family="sans-serif">${g2.join("")}</svg>`;
 }
 function channelSummary(r) {
   const eq2 = r.equalisation;
