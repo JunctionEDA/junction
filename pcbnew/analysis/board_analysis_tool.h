@@ -50,6 +50,8 @@ public:
     int PrintedElectronics( const TOOL_EVENT& aEvent );
     int ConstraintManager( const TOOL_EVENT& aEvent );
     int Requirements( const TOOL_EVENT& aEvent );
+    int VendorBom( const TOOL_EVENT& aEvent );          ///< Tools > Bill of Materials with Vendor Prices...
+    int VendorLibraries( const TOOL_EVENT& aEvent );    ///< Tools > Part Libraries...
     int BodyClearance( const TOOL_EVENT& aEvent );
     int ArInspect( const TOOL_EVENT& aEvent );
     int TestpointManager( const TOOL_EVENT& aEvent );

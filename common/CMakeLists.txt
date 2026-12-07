@@ -367,6 +367,7 @@ set( KICOMMON_SRCS
     collab/collab_fonts.cpp
     collab/collab_rest.cpp
     collab/collab_vendor_parts.cpp
+    collab/vendor_bom.cpp
     collab/collab_session.cpp
     collab/collab_ws_client.cpp
     engine_host/engine_host.cpp
@@ -959,6 +960,7 @@ set( COMMON_SRCS
     collab/collab_cursor_item.cpp
     collab/collab_proposals.cpp
     collab/dialog_requirements.cpp
+    collab/dialog_vendor_bom.cpp
     column_formatter.cpp
     commit.cpp
     draw_panel_gal.cpp

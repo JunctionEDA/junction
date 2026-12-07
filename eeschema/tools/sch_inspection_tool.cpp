@@ -20,6 +20,11 @@
 
 #include <tool/tool_manager.h>
 #include <collab/dialog_requirements.h>
+#include <collab/dialog_vendor_bom.h>
+#include <collab/sch_vendor_parts.h>
+#include <sch_commit.h>
+#include <sch_field.h>
+#include <eeschema_settings.h>
 #include <collab/sch_collab_tool.h>
 #include <wx/msgdlg.h>
 #include "tools/sch_inspection_tool.h"
@@ -320,6 +325,194 @@ int SCH_INSPECTION_TOOL::ShowBusSyntaxHelp( const TOOL_EVENT& aEvent )
     }
 
     m_busSyntaxHelp = SCH_TEXT::ShowSyntaxHelp( m_frame );
+    return 0;
+}
+
+
+/// What the vendor dialogs (common/collab/dialog_vendor_bom.cpp) need from the schematic editor: the parts of every
+/// sheet (bom.ts collect on the whole design), writing fields onto symbols, showing and placing parts.
+static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr )
+{
+    SCH_COLLAB_TOOL* collab = aToolMgr->GetTool<SCH_COLLAB_TOOL>();
+    VENDOR_HOST      host;
+    host.isSch = true;
+    size_t sheets = frame->Schematic().Hierarchy().size();
+    host.what = sheets > 1 ? wxString::Format( _( "%d sheets" ), (int) sheets ) : _( "this sheet" );
+    host.projectName = frame->Prj().GetProjectName();
+    host.projectId = collab ? collab->ProjectId() : wxString();
+
+    host.parts = [frame]()
+    {
+        std::vector<VENDOR_BOM::BOM_PART> out;
+        auto u8 = []( const wxString& s ) { return std::string( s.ToUTF8() ); };
+
+        for( const SCH_SHEET_PATH& path : frame->Schematic().Hierarchy() )
+        {
+            for( SCH_ITEM* it : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+            {
+                SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( it );
+
+                if( sym->GetExcludedFromBOM( &path ) || sym->GetDNP( &path ) )
+                    continue;
+
+                VENDOR_BOM::BOM_PART part;
+                part.ref = u8( sym->GetRef( &path ) );
+                part.id = u8( sym->m_Uuid.AsString() );
+                part.value = u8( sym->GetValue( &path, INTERNAL ) );
+
+                for( const SCH_FIELD& f : sym->GetFields() )
+                {
+                    wxString text = f.GetId() == FIELD_T::REFERENCE ? sym->GetRef( &path )
+                                    : f.GetId() == FIELD_T::VALUE   ? sym->GetValue( &path, INTERNAL )
+                                    : f.GetId() == FIELD_T::FOOTPRINT ? sym->GetFootprintFieldText( &path, INTERNAL )
+                                                                      : f.GetText();
+                    part.fields.emplace_back( u8( f.GetName() ), u8( text ) );
+                }
+
+                out.push_back( std::move( part ) );
+            }
+        }
+
+        return out;
+    };
+
+    auto byIds = [frame]( const std::vector<std::string>& aIds )
+    {
+        std::vector<std::pair<SCH_SYMBOL*, SCH_SCREEN*>> out;
+        std::set<SCH_SYMBOL*>                            seen;
+
+        for( const SCH_SHEET_PATH& path : frame->Schematic().Hierarchy() )
+        {
+            for( SCH_ITEM* it : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+            {
+                SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( it );
+
+                if( std::find( aIds.begin(), aIds.end(), std::string( sym->m_Uuid.AsString().ToUTF8() ) ) != aIds.end()
+                    && seen.insert( sym ).second )
+                {
+                    out.push_back( { sym, path.LastScreen() } );
+                }
+            }
+        }
+
+        return out;
+    };
+
+    host.assign = [frame, byIds]( const std::vector<std::string>& aIds, const nlohmann::json& aFields,
+                                  const wxString& aLabel )
+    {
+        auto syms = byIds( aIds );
+
+        if( syms.empty() )
+            return false;
+
+        SCH_COMMIT commit( frame );
+
+        for( auto& [sym, screen] : syms )
+        {
+            commit.Modify( sym, screen );
+
+            for( const auto& [name, value] : aFields.items() )
+            {
+                if( !value.is_string() || value.get<std::string>().empty() || name == "Datasheet" )
+                    continue;
+
+                wxString n = wxString::FromUTF8( name ), v = wxString::FromUTF8( value.get<std::string>() );
+
+                if( SCH_FIELD* f = sym->GetField( n ) )
+                {
+                    f->SetText( v );
+                    continue;
+                }
+
+                SCH_FIELD f( sym, FIELD_T::USER, n );
+                f.SetText( v );
+                f.SetVisible( false );
+                f.SetPosition( sym->GetPosition() );
+                sym->AddField( f );
+            }
+        }
+
+        commit.Push( aLabel );
+        return true;
+    };
+
+    host.show = [frame]( const std::vector<std::string>& aIds )
+    {
+        frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+        EDA_ITEMS items;
+
+        for( SCH_ITEM* it : frame->GetScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            if( std::find( aIds.begin(), aIds.end(), std::string( it->m_Uuid.AsString().ToUTF8() ) ) != aIds.end() )
+                items.push_back( it );
+        }
+
+        if( !items.empty() )
+        {
+            frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+            frame->FocusOnItem( static_cast<SCH_ITEM*>( items.front() ) );
+        }
+    };
+
+    // a saved library's part: its symbol (and footprint) into the project's vendor libraries, then on the cursor
+    host.place = [frame]( const nlohmann::json& aPart, const wxString& aNickname, wxString& aError )
+    {
+        wxString nick = SCH_VENDOR_PARTS::LibraryNickname( frame->Prj() );
+        LIB_ID   id = SCH_VENDOR_PARTS::Install( frame->Prj(), aPart, nick, aError );
+
+        if( !id.IsValid() )
+        {
+            if( aError.IsEmpty() )
+                aError = _( "No vendor publishes a symbol for this part." );
+
+            return false;
+        }
+
+        LIB_SYMBOL* lib = frame->GetLibSymbol( id );
+
+        if( !lib )
+        {
+            aError = _( "The part's symbol could not be loaded." );
+            return false;
+        }
+
+        SCH_SYMBOL* symbol = new SCH_SYMBOL( *lib, id, &frame->GetCurrentSheet(), 1 );
+        symbol->SetParent( frame->GetScreen() );
+
+        if( EESCHEMA_SETTINGS* cfg = frame->eeconfig(); cfg && cfg->m_AutoplaceFields.enable )
+            symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
+
+        frame->Raise();
+        frame->GetToolManager()->PostAction( SCH_ACTIONS::placeSymbol,
+                                             SCH_ACTIONS::PLACE_SYMBOL_PARAMS{ symbol, true, symbol->IsMultiUnit() } );
+        return true;
+    };
+
+    return host;
+}
+
+
+int SCH_INSPECTION_TOOL::VendorBom( const TOOL_EVENT& aEvent )
+{
+    if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+    {
+        DIALOG_VENDOR_BOM dlg( frame, schVendorHost( frame, m_toolMgr ) );
+        dlg.ShowModal();
+    }
+
+    return 0;
+}
+
+
+int SCH_INSPECTION_TOOL::VendorLibraries( const TOOL_EVENT& aEvent )
+{
+    if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
+    {
+        DIALOG_VENDOR_LIBRARIES dlg( frame, schVendorHost( frame, m_toolMgr ) );
+        dlg.ShowModal();
+    }
+
     return 0;
 }
 
@@ -1495,6 +1688,8 @@ void SCH_INSPECTION_TOOL::setTransitions()
     Go( &SCH_INSPECTION_TOOL::CheckSymbol,                 SCH_ACTIONS::checkSymbol.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::DiffSymbol,                  SCH_ACTIONS::diffSymbol.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::Requirements,                SCH_ACTIONS::requirements.MakeEvent() );
+    Go( &SCH_INSPECTION_TOOL::VendorBom,                   SCH_ACTIONS::vendorBom.MakeEvent() );
+    Go( &SCH_INSPECTION_TOOL::VendorLibraries,             SCH_ACTIONS::vendorLibraries.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::CompareSchematicWithFile,    SCH_ACTIONS::compareSchematicWithFile.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::CompareSchematicWithHistory, SCH_ACTIONS::compareSchematicWithHistory.MakeEvent() );
     Go( &SCH_INSPECTION_TOOL::RunSimulation,               SCH_ACTIONS::showSimulator.MakeEvent() );

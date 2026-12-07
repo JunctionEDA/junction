@@ -51,3 +51,16 @@ The **Status** column flags parts that are obsolete, not recommended for new des
 ### Part choices and alternates
 
 Add second sources in a symbol's **Part Choices** field. BOM checks then tell you about parts with no second source, alternates in a different package, and lines that cannot be bought in your quantity.
+
+## In the desktop app
+
+Both desktop editors have **Tools → Part Libraries...** and **Tools → Bill of Materials with Vendor Prices...**, native dialogs that use the same account and server as the browser.
+
+- **Part Libraries...** lists your libraries and the project's, with each library's parts. **New...**, **Rename...**, **Delete**, **Share with Project**, **Refresh All** and **Export for KiCad...** (a zip with the symbol library, the footprints and the 3D models) do what the browser's buttons do. **Add Part...** searches the vendors and saves a part, **Edit Note...** keeps a note with it, and **Place** (or a double click) puts the part on the cursor: its footprint on the board, or its symbol on the sheet, with the vendor fields filled in.
+- **Bill of Materials with Vendor Prices...** lists every part of the board (or of every sheet) as order lines, asks each line's vendor for stock, price breaks and lifecycle, and runs the same BOM checks. **Alternates...** offers parts in the same package, cheapest in stock first, and writes the one you pick onto the line's parts (the old part stays in **Part Choices**), **Find a Part...** gives a line without a vendor part one, **Live Quote** prices every line at every distributor with its supply risk, and **JLCPCB BOM...** and **Full BOM...** save the two CSV files.
+
+The lines, prices, checks and risk scores come from one C++ core shared with the browser's engine, compared with the browser's on thousands of BOMs, so both apps show the same numbers.
+
+## From the AI
+
+The MCP tool `part_libraries` lists your part libraries and the project's, shows a library's parts, gives the export link, and creates, renames, shares, adds to, notes, refreshes and deletes them, the same as the dialogs.

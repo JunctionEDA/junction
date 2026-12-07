@@ -137229,7 +137229,8 @@ Please remove the objects that use these layers first.`, page: 1 };
         swapGroupProblems: () => swapGroupProblems,
         swapGroupRefusal: () => swapGroupRefusal,
         swapGroupText: () => swapGroupText,
-        swapGroupsOf: () => swapGroupsOf
+        swapGroupsOf: () => swapGroupsOf,
+        swapResultFromMoves: () => swapResultFromMoves
       });
       var SWAP_GROUP_FIELDS = ["Swap Groups", "Pin Swap Groups", "Swap_Groups"];
       function expandRange(tok) {
@@ -137512,6 +137513,16 @@ Please remove the objects that use these layers first.`, page: 1 };
         }
         if (!moves.length) return { moves, summary, before, after: after22, plan: null };
         return { moves, summary, before, after: after22, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
+      }
+      function swapResultFromMoves(doc2, r) {
+        const NT = netTable(doc2), newNets = /* @__PURE__ */ new Map();
+        for (const m of r.moves) {
+          const byName3 = NT.byName.get(m.to);
+          const code = /^#(\d+)$/.exec(m.to);
+          newNets.set(m.key, byName3 || (code ? { code: +code[1], name: "" } : { code: 0, name: m.to }));
+        }
+        if (!r.moves.length) return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: null };
+        return { moves: r.moves, summary: r.summary, before: r.before, after: r.after, plan: { label: "Optimize Pin and Gate Swaps", newNets, swapPads: new Set(newNets.keys()), unselectedPads: [] } };
       }
       function optimizeSwapsChanges(doc2, r, override2 = false) {
         if (!r.plan) return { changes: [], label: "Optimize Pin and Gate Swaps" };
@@ -140497,6 +140508,11 @@ Please remove the objects that use these layers first.`, page: 1 };
           taken.push(c);
           picked.push({ net: nt.net, point: c });
         }
+        const changes = testpointChanges(doc2, picked, R32.side);
+        return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+      }
+      function testpointChanges(doc2, picked, ruleSide) {
+        const probeSide = (p) => ruleSide === "both" ? p.sides[0] : ruleSide;
         const nodes = /* @__PURE__ */ new Map();
         const get = (id) => {
           let n22 = nodes.get(id);
@@ -140537,8 +140553,7 @@ Please remove the objects that use these layers first.`, page: 1 };
             }
           }
         }
-        const changes = Array.from(nodes.entries()).map(([id, n22]) => replacedChange(doc2.items.get(id), n22));
-        return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+        return Array.from(nodes.entries()).map(([id, n22]) => replacedChange(doc2.items.get(id), n22));
       }
       function clearTestpoints(doc2, o = {}) {
         const want2 = o.nets && o.nets.length ? new Set(o.nets.map((n22) => n22.replace(/^\//, ""))) : null;
@@ -140580,7 +140595,7 @@ Please remove the objects that use these layers first.`, page: 1 };
         }
         return lines.join("\n") + "\n";
       }
-      var testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
+      var testpointsApi = { probePoints, testpointReport, assignTestpoints, testpointChanges, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
       var r432 = (v) => Math.round(v * 1e4) / 1e4;
       var q32 = (s2) => JSON.stringify(s2);
       var SHAPES6 = /* @__PURE__ */ new Set(["circle", "rect", "roundrect", "oval"]);
@@ -260212,6 +260227,46 @@ function autoplace(ctx, opts2 = {}) {
   if (ctx.requestRender) ctx.requestRender();
   return { moved: changes.length, parts: res.placements.length, groups: res.groups.length, score: res.score, ids };
 }
+var engineApi = () => {
+  try {
+    return root3.CollabEditor && root3.CollabEditor.engine && root3.CollabEditor.engine.hasAnalysis ? root3.CollabEditor.engine : null;
+  } catch {
+    return null;
+  }
+};
+var engineHasAnalysis = (kind) => {
+  const e = engineApi();
+  return !!e && e.hasAnalysis(kind);
+};
+var engineAnalysis = async (r) => {
+  const e = engineApi();
+  return e ? e.analysis(r) : null;
+};
+async function enginePlace(o) {
+  if (!engineHasAnalysis("autoplace")) return null;
+  const a = await engineAnalysis({ kind: "autoplace", ...o });
+  return a && !a.error && Array.isArray(a.placements) ? a : null;
+}
+async function engineCandidates(o, n3) {
+  if (!engineHasAnalysis("autoplace")) return null;
+  const a = await engineAnalysis({ kind: "autoplace", ...o, candidates: n3 });
+  return a && !a.error && Array.isArray(a.candidates) ? a.candidates : null;
+}
+async function autoplaceShared(ctx, opts2 = {}) {
+  const K23 = ctx.K || root3.KiCadCanvas, P5 = root3.PcbTools;
+  const doc2 = ctx.doc;
+  const none = { moved: 0, parts: 0, groups: 0, score: null, ids: [] };
+  if (!doc2 || ctx.viewOnly) return none;
+  const o = { footprints: opts2.footprints, outline: opts2.outline, spacing: opts2.spacing, grid: opts2.grid };
+  if (!o.footprints && opts2.refs && opts2.refs.length) o.footprints = opts2.refs.map((ref) => ({ ref }));
+  const res = await enginePlace(o);
+  if (!res) return autoplace(ctx, opts2);
+  const changes = placementChanges(K23, P5, doc2, res.placements);
+  const ids = changes.map((c) => c.id);
+  if (changes.length) ctx.commit(changes, "auto place");
+  if (ctx.requestRender) ctx.requestRender();
+  return { moved: changes.length, parts: res.placements.length, groups: res.groups.length, score: res.score, ids };
+}
 function placeSummaryText(s2) {
   if (!s2.parts) return "Auto place: no footprints to place";
   let t = `Auto place: ${plural2(s2.moved, "footprint")} moved in ${plural2(s2.groups, "group")}`;
@@ -260303,20 +260358,19 @@ function openPlace(ctx) {
       const sp = Math.max(0, +spacing.value || 0);
       const n3 = Math.max(1, Math.min(8, Math.floor(+cands.value || 1)));
       if (n3 > 1) {
-        showCandidates(ctx, { footprints: scope.value === "sel" ? sel.map((ref) => ({ ref })) : void 0, spacing: sp }, n3);
+        void showCandidates(ctx, { footprints: scope.value === "sel" ? sel.map((ref) => ({ ref })) : void 0, spacing: sp }, n3);
         return void 0;
       }
-      const s2 = autoplace(ctx, { refs: scope.value === "sel" ? sel : void 0, spacing: sp });
-      ctx.toast(placeSummaryText(s2), 6e3);
+      void autoplaceShared(ctx, { refs: scope.value === "sel" ? sel : void 0, spacing: sp }).then((s2) => ctx.toast(placeSummaryText(s2), 6e3));
       return void 0;
     }
   });
   return true;
 }
-function showCandidates(ctx, base4, n3) {
+async function showCandidates(ctx, base4, n3) {
   const KD2 = root3.KDialogs, P5 = root3.PcbTools, K23 = ctx.K || root3.KiCadCanvas;
   const doc2 = ctx.doc;
-  const list = placeCandidates(K23, P5, doc2, P5.designSettings(ctx.designSettings || null), base4, n3);
+  const list = await engineCandidates(base4, n3) || placeCandidates(K23, P5, doc2, P5.designSettings(ctx.designSettings || null), base4, n3);
   if (!list.length) {
     ctx.toast("Auto place: no candidate could be placed");
     return;

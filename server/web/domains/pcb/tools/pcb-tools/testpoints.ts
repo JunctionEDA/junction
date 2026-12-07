@@ -148,7 +148,17 @@ export function assignTestpoints(doc: BoardDoc, rules: TestpointRules = {}, o: {
     if (!c) { left.push({ net: nt.net, reason: nt.candidates.length ? `every candidate is closer than ${R.minPitch} mm to another test point` : (nt.points.concat(allPoints().get(nt.net)?.points || []).find((p) => p.problems.length)?.problems[0] || "nothing a probe can reach") }); continue; }
     taken.push(c); picked.push({ net: nt.net, point: c });
   }
-  // the edits: one node per item
+  const changes = testpointChanges(doc, picked, R.side);
+  return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+}
+
+/**
+ * The edits that make picked points test points (one node per item): a pad gets the test point property, a via is
+ * opened in the mask on its probe side.  Shared by assignTestpoints and by the engine's picks (analysis kind
+ * testpoints with assign, pcbnew/analysis/testpoints.cpp), so both give the same commit.
+ */
+export function testpointChanges(doc: BoardDoc, picked: { net: string; point: ProbePoint; side?: string }[], ruleSide: ProbeSide): PcbChange[] {
+  const probeSide = (p: ProbePoint): "top" | "bottom" => ruleSide === "both" ? p.sides[0] : ruleSide;
   const nodes = new Map<string, SNode>(); const get = (id: string) => { let n = nodes.get(id); if (!n) { n = clone(doc.items.get(id)!.node); nodes.set(id, n); } return n; };
   for (const { point: p } of picked) {
     if (p.kind === "via") {
@@ -162,8 +172,7 @@ export function assignTestpoints(doc: BoardDoc, rules: TestpointRules = {}, o: {
       else { const li = pad.findIndex((c) => Array.isArray(c) && c[0] === "layers"); pad.splice(li >= 0 ? li : pad.length, 0, ["property", "pad_prop_testpoint"]); }
     }
   }
-  const changes = Array.from(nodes.entries()).map(([id, n]) => replacedChange(doc.items.get(id)!, n));
-  return { changes, picked, left, label: `Assign ${picked.length} test point${picked.length === 1 ? "" : "s"}` };
+  return Array.from(nodes.entries()).map(([id, n]) => replacedChange(doc.items.get(id)!, n));
 }
 
 /** Take the test point property off pads (not off TestPoint footprints) and close the vias' mask again; all when no nets are named. */
@@ -194,4 +203,4 @@ export function testpointCsv(rep: TestpointReport): string {
   return lines.join("\n") + "\n";
 }
 
-export const testpointsApi = { probePoints, testpointReport, assignTestpoints, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };
+export const testpointsApi = { probePoints, testpointReport, assignTestpoints, testpointChanges, clearTestpoints, testpointCsv, DEFAULT_TP_RULES };

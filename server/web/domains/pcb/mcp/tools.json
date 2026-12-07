@@ -1359,6 +1359,74 @@
     }
   },
   {
+    "name": "part_libraries",
+    "title": "Part libraries",
+    "write": true,
+    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part; export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name: its shared libraries are listed too, and share shares with it."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "show",
+            "export",
+            "create",
+            "rename",
+            "share",
+            "add",
+            "note",
+            "remove",
+            "refresh",
+            "delete"
+          ],
+          "description": "list (default), show, export, create, rename, share, add, note, remove, refresh or delete."
+        },
+        "library": {
+          "type": "string",
+          "description": "The library's name or id (every action but list and create)."
+        },
+        "name": {
+          "type": "string",
+          "description": "create/rename: the library's name."
+        },
+        "share": {
+          "type": "boolean",
+          "description": "create: share the new library with the project at once."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "add: lcsc, mouser, digikey or farnell."
+        },
+        "id": {
+          "type": "string",
+          "description": "add: the vendor's part number (C8734). note/remove: the part (its vendor part number, MPN or item id)."
+        },
+        "item": {
+          "type": "string",
+          "description": "note/remove: the part (its item id, vendor part number or MPN)."
+        },
+        "note": {
+          "type": "string",
+          "description": "note: the note to keep with the part."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "delete: true to delete the library."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "database_libraries",
     "title": "Database libraries",
     "write": true,

@@ -397,4 +397,8 @@ KICOMMON_API std::optional<nlohmann::json> CallJson( const wxString& aServerUrl,
                                                      const nlohmann::json* aBody = nullptr,
                                                      ERROR_INFO* aError = nullptr );
 
+/// GET any server route that answers a file (a saved library's export.zip): its bytes, or nullopt.
+KICOMMON_API std::optional<std::string> DownloadBytes( const wxString& aServerUrl, const wxString& aToken,
+                                                       const wxString& aPath, ERROR_INFO* aError = nullptr );
+
 } // namespace COLLAB_REST

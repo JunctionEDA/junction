@@ -66,6 +66,10 @@ public:
 
     /// Inspect > Requirements...: the online project's requirements, linked to symbols by reference.
     int Requirements( const TOOL_EVENT& aEvent );
+
+    /// Tools > Bill of Materials with Vendor Prices... and Tools > Part Libraries... (common/collab/dialog_vendor_bom.cpp)
+    int VendorBom( const TOOL_EVENT& aEvent );
+    int VendorLibraries( const TOOL_EVENT& aEvent );
     void DiffSymbol( SCH_SYMBOL* aSymbol );
 
     /// Diff the current schematic against a user-selected .kicad_sch file.

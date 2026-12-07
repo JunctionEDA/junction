@@ -544,6 +544,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/constraint_model.cpp
     analysis/body_clearance.cpp
     analysis/testpoints.cpp
+    analysis/vendor_bom_board.cpp
     analysis/pin_swap.cpp
     analysis/autoplace.cpp
     analysis/dialog_body_clearance.cpp

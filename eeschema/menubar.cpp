@@ -381,6 +381,8 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( SCH_ACTIONS::assignFootprints );
     toolsMenu->Add( SCH_ACTIONS::generateBOM );
     toolsMenu->Add( SCH_ACTIONS::generateBOMLegacy );
+    toolsMenu->Add( SCH_ACTIONS::vendorLibraries );
+    toolsMenu->Add( SCH_ACTIONS::vendorBom );
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( ACTIONS::updateSchematicFromPcb )->Enable( !Kiface().IsSingle() );

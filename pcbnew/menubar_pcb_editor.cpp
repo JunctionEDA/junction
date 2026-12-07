@@ -539,6 +539,10 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( PCB_ACTIONS::repairBoard );
 
     toolsMenu->AppendSeparator();
+    toolsMenu->Add( PCB_ACTIONS::vendorLibraries );
+    toolsMenu->Add( PCB_ACTIONS::vendorBom );
+
+    toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::collect3DModels );
 
     toolsMenu->AppendSeparator();

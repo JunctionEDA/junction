@@ -69,6 +69,18 @@ TOOL_ACTION SCH_ACTIONS::requirements( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Requirements..." ) )
         .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
 
+TOOL_ACTION SCH_ACTIONS::vendorBom( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.vendorBom" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Bill of Materials with Vendor Prices..." ) )
+        .Tooltip( _( "The design's parts as order lines with vendor stock, prices, checks and supply risk" ) ) );
+
+TOOL_ACTION SCH_ACTIONS::vendorLibraries( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.vendorLibraries" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Part Libraries..." ) )
+        .Tooltip( _( "Your saved vendor part libraries and the project's: place, add, share and export parts" ) ) );
+
 TOOL_ACTION SCH_ACTIONS::compareSchematicWithFile( TOOL_ACTION_ARGS()
         .Name( "eeschema.InspectionTool.CompareSchematicWithFile" )
         .Scope( AS_GLOBAL )
