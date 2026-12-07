@@ -56,7 +56,7 @@ import { harnessBomLines, harnessesTool, sweepSystems, systemsTool, type SystemD
 import { systemBoard } from "../system/boards";
 import { buildPackage, packageZip } from "../fab/index";
 import { preloadHinter } from "../fab/freetype";
-import { renderPicture, textPaths, turnSvg, type Emphasis } from "./picture";
+import { renderPicture, svgTextToPaths, textPaths, turnSvg, type Emphasis } from "./picture";
 import { PCB_BG as PCB_PICTURE_BG } from "../canvas/colors";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
@@ -2632,6 +2632,9 @@ async function handle(req: Request): Promise<any> {
     announce(req);
     let r: Reply;
     try { r = await tool(req); } finally { settleActivity(); }
+    // the server draws the pictures without fonts: a plot's text goes as stroke-font paths
+    if (r && typeof r.svg === "string") r.svg = svgTextToPaths(r.svg);
+    if (r && Array.isArray(r.svgs)) r.svgs = r.svgs.map((x) => (typeof x === "string" ? svgTextToPaths(x) : x));
     if (chosen && r && r.result && typeof r.result === "object" && !Array.isArray(r.result)) {
       (r.result as Record<string, unknown>).pcb = chosen.pcb;
       if (chosen.note) (r.result as Record<string, unknown>).pcbs = chosen.note;

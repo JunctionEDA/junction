@@ -29,6 +29,8 @@ For a serial link (USB, PCIe, HDMI, SATA, Ethernet, MIPI, LVDS...) Junction buil
 - The rate comes from the interface. For a net it does not recognise, give the rate.
 - Equalization: transmitter FFE taps, a CTLE and DFE taps, or the parameters of an IBIS-AMI model.
 - The eye is checked against the interface's mask.
+- The receiver's termination is part of the channel. A DDR data line gets the memory's on-die termination (60 Ω to VTT for DDR3, 48 Ω to VDDQ for DDR4) unless you set `odt` and `odt_to` in the pin models; `odt` 0 takes it off. The eye is drawn at the voltage the termination holds the line at, so a DDR3 eye sits round VTT.
+- The plot names the net, both ends, the rate, the pin model and the termination. Time runs in picoseconds from the bit's centre, voltage is at the receiver's die, and the eye's height and width at the target bit error ratio are marked beside the mask and the verdict.
 
 ## DDR timing
 

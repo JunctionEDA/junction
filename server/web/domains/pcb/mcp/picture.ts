@@ -141,3 +141,34 @@ export function turnSvg(svg: string, deg: number, bg: string | null): string {
   return [head, bg ? `<rect x="${fmt(X)}" y="${fmt(Y)}" width="${fmt(W)}" height="${fmt(H)}" fill="${bg}"/>` : "", `<g transform="rotate(${fmt(-r)} ${fmt(cx)} ${fmt(cy)})">`, body, "</g>", "</svg>"].filter(Boolean).join("\n");
 }
 
+
+/** Undo the five XML escapes and numeric references. */
+function unescapeXml(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e: string) => {
+    const l = e.toLowerCase();
+    if (l[0] === "#") { const n = l[1] === "x" ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10); return isFinite(n) ? String.fromCodePoint(n) : m; }
+    return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[l] || m;
+  });
+}
+
+/**
+ * A plot's <text> elements (the simulation pictures: eye, waveforms, maps) written as KiCad stroke-font paths, so the
+ * server's rasteriser, which has no fonts, still draws every title, axis and label.  Handles what the plots write:
+ * x, y (the baseline), font-size, text-anchor, fill, fill-opacity, font-weight and a rotate() transform.
+ */
+export function svgTextToPaths(svg: string): string {
+  if (svg.indexOf("<text") < 0) return svg;
+  return svg.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/g, (_m, attrs: string, body: string) => {
+    const at = (k: string): string | undefined => { const r = new RegExp(`(?:^|\\s)${k}="([^"]*)"`).exec(attrs); return r ? r[1] : undefined; };
+    const text = unescapeXml(body.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim(); if (!text) return "";
+    const x = parseFloat(at("x") || "0") || 0, y = parseFloat(at("y") || "0") || 0;
+    const em = parseFloat(at("font-size") || "12") || 12; const bold = /bold|[6-9]00/.test(at("font-weight") || "");
+    const anchor = at("text-anchor") || "start"; const fill = at("fill") || "#000"; const op = parseFloat(at("fill-opacity") || at("opacity") || "1");
+    const rot = /rotate\(\s*(-?[\d.]+)/.exec(at("transform") || ""); const deg = rot ? parseFloat(rot[1]) : 0;
+    // a stroke glyph's size is about the cap height: 0.7 of the font's em reads alike
+    // (and a little narrower than square: the stroke font runs wider than a proportional face)
+    const size = em * 0.68;
+    const g = { t: "text", x, y, text, size, sizeX: size * 0.86, w: size * (bold ? 0.17 : 0.12), color: fill, rot: -deg, h: anchor === "middle" ? "center" : anchor === "end" ? "right" : "left", v: "bottom", bold, alpha: op < 1 ? op : undefined };
+    return textPaths(g, 0, "#000");
+  });
+}

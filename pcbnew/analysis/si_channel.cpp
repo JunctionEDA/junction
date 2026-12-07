@@ -675,7 +675,7 @@ EYE eyeOf( const std::vector<double>& p0, const std::vector<double>& ffe, int nD
 
     int                 nb = (int) bits.size();
     std::vector<double> lo1( spu, INFINITY ), hi0( spu, -INFINITY );
-    const int           ny = 180, nx = 280;
+    const int           ny = 240, nx = 400;
     std::vector<uint32_t> counts( nx * ny, 0 );
     std::vector<double>   vals;
 
@@ -1454,6 +1454,20 @@ EYE_RESULT SiChannel( const PHYSICS* m, const CHANNEL_OPTIONS& o )
 
     double swing = ( diff ? 2 : 1 ) * md.vdd;
 
+    // the receiver's own termination (a pair's is the 100 ohm across it): it sets the levels the eye sits at
+    std::optional<ODT> rxTerm;
+
+    if( !diff )
+        rxTerm = mrx.odt;
+
+    out.termination = diff ? "100 Ω across the pair"
+                      : rxTerm ? Js( JR2( rxTerm->R ) ) + " Ω on die to " + Js( JR2( rxTerm->to ) ) + " V"
+                               : "unterminated";
+
+    if( rxTerm )
+        notes.push_back( rxName + " is terminated on die: " + Js( JR2( rxTerm->R ) ) + " Ω to " + Js( JR2( rxTerm->to ) )
+                         + " V (models odt / odt_to set it; odt 0 takes it off)." );
+
     if( !md.ibis )
         notes.push_back( driverName + " has no IBIS model: a " + ifc.name + " driver (" + Js( JR2( md.vdd ) )
                          + " V swing, " + Js( md.ron ? *md.ron : 30 ) + " Ω, " + Js( JR2( md.rise * 0.8 * 1e9 ) )
@@ -1580,6 +1594,8 @@ EYE_RESULT SiChannel( const PHYSICS* m, const CHANNEL_OPTIONS& o )
     // insertion loss: |H| normalised to its low-frequency value, at the Nyquist frequency
     double h0 = cabs( Hk[1] );
 
+    double offset = rxTerm ? rxTerm->to * std::max( 0.0, 1 - h0 ) : 0;
+
     if( h0 == 0 )
         h0 = 1;
 
@@ -1677,6 +1693,8 @@ EYE_RESULT SiChannel( const PHYSICS* m, const CHANNEL_OPTIONS& o )
     out.pass = pass;
     out.marginHeightMv = JsRound( hBer * 1000 - mask.heightMv );
     out.marginWidthUi = JR3( wBer / UI - mask.widthUi );
+    out.interfaceName = ifc.name;
+    out.offsetMv = JsRound( offset * 1000 );
     out.pulse.cursorPs = JsRound( cur * dt * 1e13 ) / 10;
     out.pulse.mainMv = JsRound( p[cur] * 1000 );
     out.pulse.isiMv = JsRound( e.isi * 1000 );
