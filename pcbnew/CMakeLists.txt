@@ -533,10 +533,13 @@ set( PCBNEW_CLASS_SRCS
     analysis/si_channel.cpp
     analysis/si_ddr.cpp
     analysis/pdn_ac.cpp
+    analysis/em_model.cpp
+    analysis/em_line.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp
     analysis/dialog_board_analysis.cpp
+    analysis/dialog_em_simulation.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
@@ -888,6 +891,15 @@ target_link_options( pcbnew_kiface PRIVATE
 
 #if building pcbnew, then also build pcbnew_kiface if out of date.
 add_dependencies( pcbnew pcbnew_kiface )
+
+# EM Simulation's openEMS runner (server/em/junction_em.py, also the server's): installed with the program, and found
+# in the source tree by a build run from its own folder
+install( FILES ${PROJECT_SOURCE_DIR}/server/em/junction_em.py
+    DESTINATION ${KICAD_DATA}/em
+    COMPONENT resources
+    )
+set_property( SOURCE analysis/dialog_em_simulation.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    JUNCTION_EM_RUNNER_SOURCE="${PROJECT_SOURCE_DIR}/server/em/junction_em.py" )
 
 # The headless engine of the web editor (wasm_engine/engine_main.cpp) as a native program: the
 # same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to check that

@@ -15,7 +15,7 @@ import { backdrillEdits, supplyNets, checkSignalIntegrity } from "../sim/integri
 import { siWaveform, waveSummary, wavePlotSvg, xtalkPlotSvg, type WaveOptions } from "../sim/si-wave";
 import { siChannel, channelSummary, eyePlotSvg, parseTouchstone, writeTouchstone, amiParams, type ChannelOptions } from "../sim/si-channel";
 import { ddrTiming, ddrSummary, type DdrOptions } from "../sim/si-ddr";
-import { emTouchstone } from "../sim/em-run";
+import { emOptions, emTouchstone, lineAnswer, type EmArgs } from "../sim/em-run";
 import { pdnAc, pdnBrief, pdnPlotSvg, type PdnOptions } from "../sim/pdn-ac";
 import { edgeLines } from "../sim/integrity-base";
 import { railCandidates, thermal, thermalMapSvg, thermalRange, thermalSummary, type ThermalOptions } from "../sim/thermal";
@@ -56,6 +56,17 @@ import { type OdbLayerOverride, type OdbMatrixRow, type OdbResult, legalEntityNa
 import { cmpFile, d356, footprintReport, legacyBom } from "./reports";
 import { writeHyperlynx } from "./hyperlynx";
 import { type Ipc2581Options, type Ipc2581Result, type RigidFlexOut, MODES as IPC_MODES, SECTION_KEYS as IPC_SECTION_KEYS, optionalSections as ipcOptionalSections, recommendedSections as ipcRecommendedSections, requiredSections as ipcRequiredSections, resolveSections as ipcResolveSections, writeIpc2581 } from "./ipc2581";
+/** simulate_em without the 3D run (em-run.ts): what is simulated, the model, the feed's cascade and, for a feed, its
+ *  transmission-line answer.  The C++ core's "em" analysis answers the same (tools/wasm-engine/compare). */
+function emPlan(ctx: FabContext, a: EmArgs & { engine?: string }): Record<string, unknown> {
+  const plan = emModel(ctx, emOptions(a));
+  const out: Record<string, unknown> = { simulated: plan.what, notes: plan.notes, model: plan.model };
+  if (plan.circuit) out.circuit = plan.circuit;
+  if (plan.model.mode === "line" && plan.circuit && a.engine !== "openems") { const la = lineAnswer(plan, {}); out.answer = Object.assign({}, la.result, { res: la.res }); }
+  else out.needs_3d = true;
+  return out;
+}
+
 export const VERSION_SUFFIX = "-web";
 
 // ---------------------------------------------------------------- layer names
@@ -454,7 +465,7 @@ export function drawingAnchors(ctx: FabContext) { return drawingAnchorsOf(modelO
 export const api = { renderSystem, renderHarness, harnessDiagramPlacing, drawing, drawingPdf, drawingBoard, drawingAnchors, drawingPageToBoard, drawingBoardToPage, siCheck: (ctx: FabContext, o?: SiOptions) => siCheck(ctx, o), siSummary,
   siWaveform: (ctx: FabContext, o: WaveOptions) => siWaveform(modelOf(ctx), o), waveSummary, wavePlotSvg, xtalkPlotSvg, siChannel: (ctx: FabContext | null, o: ChannelOptions) => siChannel(ctx ? modelOf(ctx) : null, o), channelSummary, eyePlotSvg,
   ddrTiming: (ctx: FabContext, o?: DdrOptions) => ddrTiming(modelOf(ctx), o), ddrSummary, parseTouchstone, writeTouchstone, amiParams, emTouchstone, checkSignalIntegrity, irDrop: (ctx: FabContext, o: IrOptions) => irDrop(ctx, o), pdnAc: (ctx: FabContext, o: PdnOptions) => pdnAc(modelOf(ctx), o), pdnPlotSvg, pdnBrief, irMapSvg, irSummary, irBestLayer, irRange, irRamp: ramp, backdrillEdits, thermal: (ctx: FabContext, o: ThermalOptions) => thermal(ctx, o), thermalMapSvg, thermalRange, thermalSummary, railCandidates: (ctx: FabContext) => railCandidates(modelOf(ctx)),
-  supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext) => drawing(ctx, assemblyDrawing(ctx)).pages, emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
+  supplyNets: (ctx: FabContext) => supplyNets(modelOf(ctx)), edgeLines: (ctx: FabContext) => edgeLines(modelOf(ctx)), assemblyPdf, assemblyPages: (ctx: FabContext) => drawing(ctx, assemblyDrawing(ctx)).pages, emModel: (ctx: FabContext, o: EmOptions) => emModel(ctx, o), emPlan,  statAreas: (ctx: FabContext, o: Parameters<typeof statAreas>[1]) => ({ ...statAreas(modelOf(ctx), o), stackupThickness: boardStackupThickness(ctx) }), odb, ipc2581, ipc2581Sections, reports, outlineText, loadHinter, preloadHinter, hinterReady, hintedGlyph, hintedCharIndex, odbMatrix, odbSections, boardVariantList, vrmlModels: (ctx: FabContext) => vrmlModels(modelOf(ctx)), writeVrml: (ctx: FabContext, o: VrmlOptions, meshOf: Parameters<typeof writeVrml>[2]) => writeVrml(modelOf(ctx), { ...vrmlStack(ctx), ...o }, meshOf), meshVrml, plotBoard, pluginPlot, drillJob, drillReport, markerParts, pnpGerber, pnpFileName, DEFAULT_VARIANT, variantNames: (variants: Node | null | undefined): string[] => boardVariantNames(variants || null, refCompare), writeSvg, writePdf, writePs, writeDxf, dxfTextString, writePng, paintPage, gerberJobFile, boardPage, plotFileName, outputPath, fillZones, filledZoneNode, storedFill, polyArea, PRESETS, presetById, plottableLayers, layerDisplayName, layerAttrs, protelExtension, model: modelOf, plotGerbers, drillFiles: drill, positions, bom: billOfMaterials, placementCsv, placementAscii, bomCsv,
   jlcPlacement, buildPackage, packageZip, boardSpecs, pcbwayQuoteZip, zip, tar, gzip, crc32, archiveSources, legalEntityName, writeGerber, primPolys };
 export type KiCadFabApi = typeof api & { open?: () => void };
 // the canvas stores a text's outlines with it when it writes the item (canvas/export.ts ensureRenderCaches)

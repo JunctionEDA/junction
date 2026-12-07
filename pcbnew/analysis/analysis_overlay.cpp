@@ -54,6 +54,7 @@ void ANALYSIS_OVERLAY::Clear()
     m_strokes.clear();
     m_marks.clear();
     m_pins.clear();
+    m_segs.clear();
     m_hasSel = false;
 }
 
@@ -113,6 +114,12 @@ const BOX2I ANALYSIS_OVERLAY::ViewBBox() const
     {
         grow( pn.x - pn.r, pn.y - pn.r );
         grow( pn.x + pn.r, pn.y + pn.r );
+    }
+
+    for( const SEG& sg : m_segs )
+    {
+        grow( sg.x1, sg.y1 );
+        grow( sg.x2, sg.y2 );
     }
 
     if( m_hasSel )
@@ -239,6 +246,13 @@ void ANALYSIS_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
             gal->DrawLine( VECTOR2D( iu( pn.x - c ), iu( pn.y - c ) ), VECTOR2D( iu( pn.x + c ), iu( pn.y + c ) ) );
             gal->DrawLine( VECTOR2D( iu( pn.x + c ), iu( pn.y - c ) ), VECTOR2D( iu( pn.x - c ), iu( pn.y + c ) ) );
         }
+    }
+
+    for( const SEG& sg : m_segs )
+    {
+        gal->SetStrokeColor( sg.colour );
+        gal->SetLineWidth( std::max( (double) iu( sg.width ), 1.5 * px ) );
+        gal->DrawLine( VECTOR2D( iu( sg.x1 ), iu( sg.y1 ) ), VECTOR2D( iu( sg.x2 ), iu( sg.y2 ) ) );
     }
 
     gal->SetLineWidth( 2 * px );

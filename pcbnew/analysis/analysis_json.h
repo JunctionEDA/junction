@@ -29,6 +29,8 @@
  *   { "kind": "ddr_timing", ... }                     -> mode "ddr"
  *     "files": { "part.ibs": "<text>" } holds the project's IBIS / AMI / Touchstone files; "waves": true adds the plots' data
  *   { "kind": "pdn_ac", "net": "+3V3", "target_ohm": 0.05, ... } -> simulate_power mode "ac" (pdn-ac.ts pdnBrief)
+ *   { "kind": "em", "antenna": "AE1", "band_ghz": [2.4, 2.5], "engine": "auto", ... } -> simulate_em (em-run.ts):
+ *     { "simulated", "notes", "model", "circuit"?, "answer"? (a feed solved as lines), "needs_3d"? (send "model" to openEMS) }
  *   { "kind": "supply_nets" }                                            -> { "nets": [ ... ] }
  *
  * A request that cannot run answers { "error": "..." }.  "maps": true adds the per-layer maps.
@@ -53,6 +55,9 @@ nlohmann::json RunAnalysisJson( const BOARD* aBoard, const nlohmann::json& aRequ
 struct PHYSICS;
 /// The same on a board already read (safe off the main thread: it touches no BOARD).
 nlohmann::json RunAnalysisJson( const PHYSICS& aPhys, const nlohmann::json& aRequest );
+
+/// The "em" kind: reads the board's copper, so call it where the board may be read.
+nlohmann::json EmJson( const PHYSICS& aPhys, const nlohmann::json& aRequest );
 
 } // namespace ANALYSIS
 

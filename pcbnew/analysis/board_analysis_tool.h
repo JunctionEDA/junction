@@ -33,6 +33,7 @@ public:
     int SignalIntegrity( const TOOL_EVENT& aEvent );
     int PowerIntegrity( const TOOL_EVENT& aEvent );
     int ThermalMap( const TOOL_EVENT& aEvent );
+    int EmSimulation( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;

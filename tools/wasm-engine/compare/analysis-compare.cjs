@@ -2,7 +2,7 @@
 // (pcbnew/analysis, run by the native engine twin junction_engine) against the web editor's TypeScript engines
 // (server/web/domains/pcb/sim/ir-drop.ts, thermal.ts through static/dist/fab.js) on the same boards.
 //
-// ONLY=si / wave / ac runs one part: the checks, the waveform / eye / DDR answers (integrity-run.ts checkSignalIntegrity),
+// ONLY=si / wave / ac / em runs one part (em: the EM model and the feed line solve, sim/em-model.ts + em-line.ts): the checks, the waveform / eye / DDR answers (integrity-run.ts checkSignalIntegrity),
 // or the PDN AC impedance (pdn-ac.ts).
 //
 // For each board: the signal integrity checks (sim/si-check.ts) three ways (the fast nets, every signal net, and
@@ -167,13 +167,51 @@ function pdnCompare(board, ctx) {
   });
 }
 
-const ONLY = process.env.ONLY || "";   // "si": the signal integrity checks only; "wave": waveform, eye and DDR only; "ac": AC impedance only
+// the EM model and the feed's line solve (sim/em-model.ts, em-line.ts through fab.js emPlan): what is simulated, the
+// ports, the parts, the feed's cascade and the answer.  The copper outlines come from different polygon code (KiCad's
+// own shapes against the web's plotter), so only the copper layers are compared, not the outline points.
+function emCompare(board, ctx) {
+  const reqs = [{ kind: "em", tag: "auto" }];
+  // every live net that leads to a chip antenna, a coax connector or a printed antenna, as a feed of its own
+  let first; try { first = F.emPlan(ctx, { model_only: true }); } catch { first = null; }
+  if (first && first.simulated) for (const n of first.simulated.chain_nets.slice(0, 3)) reqs.push({ kind: "em", net: n, mode: "line", tag: `net ${n}` });
+  if (first && first.simulated && first.simulated.mode === "antenna") reqs.push({ kind: "em", mode: "line", tag: "antenna as a feed" });
+  // boards without a radio: the fast nets as feeds from their chip to their far end (the walker on real routing)
+  let si; try { si = F.siCheck(ctx, {}); } catch { si = { nets: [] }; }
+  for (const n of si.nets.slice(0, 4)) reqs.push({ kind: "em", net: n.net, mode: "line", tag: `feed ${n.net}` });
+  reqs.push({ kind: "em", band_ghz: [5.15, 5.85], margin_mm: 4, tag: "5 GHz, margin 4" });
+  const cpp = native(board, reqs.map((r) => { const o = Object.assign({}, r); delete o.tag; return o; }));
+  reqs.forEach((req, k) => {
+    const c = cpp[k]; const tag = `em ${req.tag}`;
+    const o = Object.assign({}, req); delete o.kind; delete o.tag;
+    let ts; try { ts = JSON.parse(JSON.stringify(F.emPlan(ctx, o))); } catch (e) { ts = { error: e.message }; }
+    if (ts.error || c.error) { checks++; if (ts.error !== c.error) { fails++; console.log(`    DIFF ${tag}: ts ${ts.error || "ok"} / c++ ${c.error || "ok"}`); } else console.log(`  ${tag}: both refuse (${ts.error.slice(0, 90)})`); return; }
+    const before = fails;
+    const sim = (x) => { const y = Object.assign({}, x); delete y.points; return y; };
+    for (const x of [ts, c]) if (x.answer && x.answer.simulated) x.answer.simulated = sim(x.answer.simulated);
+    deepSame(`${tag} simulated`, sim(ts.simulated), sim(c.simulated));
+    deepSame(`${tag} notes`, ts.notes, c.notes);
+    const mt = ts.model, mc = c.model;
+    for (const f of ["title", "mode", "quality", "fmin", "fmax", "band", "z0", "farfield", "points", "region", "air", "end_db", "layers", "dielectrics", "ports", "lumped", "vias"]) deepSame(`${tag} model.${f}`, mt[f], mc[f]);
+    deepSame(`${tag} model.copper layers`, mt.copper.map((x) => x.layer), mc.copper.map((x) => x.layer));
+    deepSame(`${tag} model.fine`, mt.fine.length, mc.fine.length);
+    deepSame(`${tag} circuit`, ts.circuit, c.circuit);
+    if (ts.answer || c.answer) {
+      const a = (x) => { if (!x) return x; const y = JSON.parse(JSON.stringify(x)); if (y.res) { delete y.res.info; delete y.res.sparams; } return y; };
+      deepSame(`${tag} answer`, a(ts.answer), a(c.answer));
+    }
+    console.log(`  ${tag}: ${fails === before ? "same" : `${fails - before} differences`} (${mt.title}, ${mt.mode}${ts.answer ? ", S11 " + ts.answer.summary.worst_in_band_db + " dB" : ""})`);
+  });
+}
+
+const ONLY = process.env.ONLY || "";   // "em": the EM model and line solve only; "si": the signal integrity checks only; "wave": waveform, eye and DDR only; "ac": AC impedance only
 for (const board of process.argv.slice(2)) {
   console.log(board);
   const text = fs.readFileSync(board, "utf8");
   const ctx = { doc: K.parseDoc(text, "kicad_pcb"), setup: text, projectName: "t" };
   try {
     if (ONLY === "ac") { pdnCompare(board, ctx); continue; }
+    if (ONLY === "em") { emCompare(board, ctx); continue; }
     if (ONLY !== "wave") siCompare(board, ctx); if (!ONLY || ONLY === "wave") waveCompare(board, ctx); if (!ONLY) pdnCompare(board, ctx);
   } catch (e) { if (!/could not load/.test(e.message)) throw e; console.log(`  skipped: ${e.message}`); continue; }
   if (ONLY === "wave") continue;

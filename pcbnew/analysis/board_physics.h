@@ -185,6 +185,7 @@ struct PHYS_FILL
 
 struct PHYSICS
 {
+    const BOARD*            board = nullptr;   ///< the board it was read from (the EM model reads its copper)
     std::vector<CU_LAYER>   copper;   ///< same as stack.cu, in the board's order
     STACK                   stack;
     std::vector<PHYS_FP>    footprints;

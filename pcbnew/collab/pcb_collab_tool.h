@@ -87,6 +87,9 @@ public:
     ///< while Copy Share Link answered "No collaboration session".
     bool sessionActive() const { return !m_docId.IsEmpty(); }
 
+    ///< The server's id of the joined board doc (an online board), empty when none.
+    const wxString& DocId() const { return m_docId; }
+
     // COLLAB_DOC_ADAPTER; all calls arrive on the UI thread.
     void OnPresenceChanged() override;
     void OnSessionStateChanged() override;

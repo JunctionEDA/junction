@@ -542,7 +542,8 @@ export function emModel(ctx: FabContext, o: EmOptions = {}): EmPlan {
       const t = chainTracks.find((q) => !used.has(q) && q.net === net && q.layer === layer && (near(q.x1, q.y1, x, y, tol) || near(q.x2, q.y2, x, y, tol)));
       if (t) {
         used.add(t); const fwd = near(t.x1, t.y1, x, y, tol); const [ex, ey] = fwd ? [t.x2, t.y2] : [t.x1, t.y1]; const [sx, sy] = fwd ? [t.x1, t.y1] : [t.x2, t.y2];
-        let len = t.arc ? t.arc.r * Math.abs(((t.arc.a1 - t.arc.a0) + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI) : Math.hypot(ex - sx, ey - sy);
+        // an arc's sweep runs from a0 to a1 the way it is drawn (acw: towards smaller angles)
+        let len = t.arc ? t.arc.r * ((((t.arc.acw ? t.arc.a0 - t.arc.a1 : t.arc.a1 - t.arc.a0) + 4 * Math.PI) % (2 * Math.PI)) || 2 * Math.PI) : Math.hypot(ex - sx, ey - sy);
         // the second port on this track: the line ends there
         let end: [number, number] = [ex, ey]; let stop = false;
         if (stopAt && !t.arc) { const L = Math.hypot(ex - sx, ey - sy) || 1; const u = ((stopAt[0] - sx) * (ex - sx) + (stopAt[1] - sy) * (ey - sy)) / (L * L); const qx = sx + (ex - sx) * u, qy = sy + (ey - sy) * u;

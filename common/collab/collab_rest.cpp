@@ -1033,3 +1033,26 @@ std::optional<nlohmann::json> COLLAB_REST::Me( const wxString& aServerUrl, const
 
     return performJson( curl, aError );
 }
+
+
+std::optional<nlohmann::json> COLLAB_REST::CallJson( const wxString& aServerUrl, const wxString& aToken,
+                                                     const wxString& aMethod, const wxString& aPath,
+                                                     const nlohmann::json* aBody, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl, aServerUrl + aPath, aToken );
+
+    if( aMethod == wxS( "POST" ) )
+    {
+        if( aBody )
+            setJsonBody( curl, *aBody );
+        else
+            setEmptyPost( curl );
+    }
+    else if( aMethod != wxS( "GET" ) )
+    {
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_CUSTOMREQUEST, aMethod.ToStdString().c_str() );
+    }
+
+    return performJson( curl, aError );
+}

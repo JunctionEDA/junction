@@ -2682,6 +2682,13 @@ TOOL_ACTION PCB_ACTIONS::thermalMap( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Thermal Map..." ) )
         .Tooltip( _( "Solve the board's steady temperature from the parts' power and the rails' copper loss" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::emSimulation( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.emSimulation" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "EM Simulation (openEMS)..." ) )
+        .Tooltip( _( "Check the antenna's match and the RF feed: the feed as transmission lines, the antenna in 3D "
+                     "with openEMS" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

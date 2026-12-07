@@ -17,6 +17,7 @@
 
 #include "board_analysis_tool.h"
 #include "dialog_board_analysis.h"
+#include "dialog_em_simulation.h"
 
 #include <pcb_edit_frame.h>
 #include <tools/pcb_actions.h>
@@ -59,9 +60,17 @@ int BOARD_ANALYSIS_TOOL::ThermalMap( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_ANALYSIS_TOOL::EmSimulation( const TOOL_EVENT& aEvent )
+{
+    showOne<DIALOG_EM_SIMULATION>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionEmSimulation" ) );
+    return 0;
+}
+
+
 void BOARD_ANALYSIS_TOOL::setTransitions()
 {
     Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::PowerIntegrity, PCB_ACTIONS::powerIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ThermalMap, PCB_ACTIONS::thermalMap.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::EmSimulation, PCB_ACTIONS::emSimulation.MakeEvent() );
 }

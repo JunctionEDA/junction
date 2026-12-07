@@ -1135,15 +1135,15 @@ void DIALOG_BOARD_ANALYSIS::setOverlay( const LAYER_MAP* aMap, double aLo, doubl
 }
 
 
-void DIALOG_BOARD_ANALYSIS::setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins )
+void DIALOG_BOARD_ANALYSIS::setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins, std::vector<ANALYSIS_OVERLAY::SEG> aSegs )
 {
     KIGFX::VIEW* view = m_frame->GetCanvas()->GetView();
 
     m_overlay.Clear();
 
-    if( m_showOnBoard->GetValue() && !aPins.empty() )
+    if( m_showOnBoard->GetValue() && ( !aPins.empty() || !aSegs.empty() ) )
     {
-        m_overlay.SetPins( std::move( aPins ) );
+        m_overlay.SetPins( std::move( aPins ), std::move( aSegs ) );
 
         // re-added so the view indexes the new extent
         if( m_overlayInView )

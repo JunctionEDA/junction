@@ -621,6 +621,7 @@ public:
     static TOOL_ACTION signalIntegrity;
     static TOOL_ACTION powerIntegrity;
     static TOOL_ACTION thermalMap;
+    static TOOL_ACTION emSimulation;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;

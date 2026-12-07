@@ -58,17 +58,28 @@ public:
         bool           cross = false;
     };
 
+    /// A line in its own colour (the EM dialog's simulated region and ports), width in mm (0: a hairline).
+    struct SEG
+    {
+        double         x1, y1, x2, y2, width;
+        KIGFX::COLOR4D colour;
+    };
+
     ANALYSIS_OVERLAY();
 
     /// Markers drawn over the board without a map (replaced by Set() and Clear()).
-    void SetPins( std::vector<PIN> aPins ) { m_pins = std::move( aPins ); }
+    void SetPins( std::vector<PIN> aPins, std::vector<SEG> aSegs = {} )
+    {
+        m_pins = std::move( aPins );
+        m_segs = std::move( aSegs );
+    }
 
     /// What to draw: aMap's cells (NaN where empty) coloured over lo..hi, the strokes and the marks.
     void Set( const ANALYSIS::LAYER_MAP& aMap, double aLo, double aHi, std::vector<STROKE> aStrokes,
               std::vector<MARK> aMarks );
     void Clear();
     void SetSelected( bool aHas, double x = 0, double y = 0 );
-    bool IsEmpty() const { return m_map.v.empty() && m_strokes.empty() && m_pins.empty(); }
+    bool IsEmpty() const { return m_map.v.empty() && m_strokes.empty() && m_pins.empty() && m_segs.empty(); }
 
     const BOX2I ViewBBox() const override;
     std::vector<int> ViewGetLayers() const override { return { LAYER_GP_OVERLAY }; }
@@ -89,6 +100,7 @@ private:
     std::vector<STROKE> m_strokes;
     std::vector<MARK>   m_marks;
     std::vector<PIN>    m_pins;
+    std::vector<SEG>    m_segs;
     bool                m_hasSel = false;
     double              m_selX = 0, m_selY = 0;
 };

@@ -355,6 +355,7 @@ static STACK readStack( const BOARD* aBoard, const std::vector<PCB_LAYER_ID>& aC
 std::unique_ptr<PHYSICS> ReadBoard( const BOARD* aBoard )
 {
     auto phys = std::make_unique<PHYSICS>();
+    phys->board = aBoard;
 
     std::vector<PCB_LAYER_ID> cuIds;
 

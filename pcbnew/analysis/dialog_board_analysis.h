@@ -98,7 +98,7 @@ protected:
     void setOverlay( const ANALYSIS::LAYER_MAP* aMap, double aLo, double aHi, const wxString& aUnit,
                      std::vector<ANALYSIS_OVERLAY::STROKE> aStrokes, std::vector<ANALYSIS_OVERLAY::MARK> aMarks );
     /// Markers on the board without a map (signal integrity), shown while "show on board" is ticked.
-    void setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins );
+    void setPins( std::vector<ANALYSIS_OVERLAY::PIN> aPins, std::vector<ANALYSIS_OVERLAY::SEG> aSegs = {} );
     void focusOn( double x, double y );
     void refreshCanvas();
 

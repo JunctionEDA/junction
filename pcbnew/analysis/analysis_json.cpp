@@ -16,6 +16,8 @@
  */
 
 #include "analysis_json.h"
+#include "em_line.h"
+#include "em_model.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1193,6 +1195,49 @@ static json pdnJson( const PHYSICS& m, const json& a )
 }
 
 
+json EmJson( const PHYSICS& aPhys, const json& aRequest )
+{
+    if( !aPhys.board )
+        return { { "error", "The EM model reads the board's copper, so it needs the board itself." } };
+
+    EM_PLAN     plan = EmModel( aPhys.board, aPhys, EmOptionsFromJson( aRequest ) );
+    std::string engine = aRequest.value( "engine", std::string( "auto" ) );
+    const json& m = plan.model;
+    json        out = { { "simulated", plan.what }, { "notes", plan.notes }, { "model", m } };
+
+    if( plan.circuit )
+        out["circuit"] = FeedCircuitJson( *plan.circuit );
+
+    if( aRequest.value( "model_only", false ) )
+        return out;
+
+    if( m["mode"] == "line" && engine != "openems" )
+    {
+        if( plan.circuit )
+        {
+            out["answer"] = EmLineAnswer( plan );
+            return out;
+        }
+
+        if( engine == "line" )
+        {
+            throw ANALYSIS_ERROR( "The feed could not be followed from the source pad to the second port track by "
+                                  "track, so it cannot be solved as a line; engine \"openems\" solves it in 3D." );
+        }
+    }
+
+    if( m["mode"] != "line" && engine == "line" )
+    {
+        throw ANALYSIS_ERROR( "An antenna radiates: only the 3D solve (openEMS) can say how well. Leave engine out, "
+                              "or pass \"openems\"." );
+    }
+
+    // the 3D solve runs where openEMS is: the caller sends "model" to it
+    out["needs_3d"] = true;
+    return out;
+}
+
+
 json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 {
     if( !aBoard )
@@ -1245,9 +1290,12 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
         if( kind == "pdn_ac" )
             return pdnJson( *phys, aRequest );
 
+        if( kind == "em" )
+            return EmJson( *phys, aRequest );
+
         return { { "error", "Unknown analysis \"" + kind
-                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac or "
-                                      "supply_nets." } };
+                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em "
+                                      "or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
