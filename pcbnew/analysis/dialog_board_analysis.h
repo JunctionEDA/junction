@@ -249,6 +249,10 @@ private:
     /// The project's IBIS, AMI and Touchstone files, name to text, for the request's "files".
     nlohmann::json modelFiles() const;
     void showWaveform( const nlohmann::json& r );
+    /// The net's sections (layer, length, width, impedance, step), a click shows one on the board.
+    wxListCtrl* sectionsList( const PAGE& p, int aPage );
+    void        showSections( wxListCtrl* aList, const nlohmann::json& r );
+
     void showChannel( const nlohmann::json& r );
     void showDdr( const nlohmann::json& r );
     void showFindings( wxListCtrl* aList, const nlohmann::json& r );
@@ -285,6 +289,7 @@ private:
     SI_PLOT_PANEL* m_wXPlot;
     wxListCtrl*    m_wRx;
     wxListCtrl*    m_wXList;
+    wxListCtrl*    m_wSect;
     wxListCtrl*    m_wFind;
 
     // Eye / Channel
@@ -299,6 +304,7 @@ private:
     wxTextCtrl*    m_cModels;
     wxTextCtrl*    m_cRj;
     SI_PLOT_PANEL* m_cEye;
+    wxListCtrl*    m_cSect;
     wxListCtrl*    m_cFind;
 
     // DDR Timing

@@ -103,18 +103,23 @@ function ddrArgs(a: any, models: Record<string, PinSpec>): DdrOptions {
 function siAnalysis(m: BoardModel, a: any): { result: any; svg?: string; svgs?: string[] } {
   const files: Record<string, string> | undefined = a.__files; const pm = pinModels(m, a, files);
   const width = typeof a.width_px === "number" ? a.width_px : undefined;
+  // the sections along the net (layer, length, width, impedance, where), the way to the receivers first
+  const capSections = (list: any[] | undefined): { sections?: any[]; more_sections?: number } => {
+    if (!list || !list.length) return {}; const max = typeof a.limit === "number" ? Math.max(1, a.limit) : 80;
+    return { sections: list.slice(0, max), more_sections: list.length > max ? list.length - max : undefined };
+  };
   if (a.mode === "waveform") {
     const r = siWaveform(m, waveArgs(a, pm.models));
     const svgs = a.plot === false ? [] : [wavePlotSvg(r.waves, { width, title: `${r.net}: reflections` })].concat(r.xtalk_wave ? [xtalkPlotSvg(r.xtalk_wave, { width })] : []);
     return { result: { ok: r.ok, summary: waveSummary(r), net: r.net, nets: r.nets.length > 1 ? r.nets : undefined, driver: r.driver, receivers: r.receivers, crosstalk: r.crosstalk.length ? r.crosstalk : undefined,
-      findings: r.findings, stubs: r.stubs.length ? r.stubs : undefined, line_sections: r.lines.length, impedance_ohm: r.lines.length ? [Math.min(...r.lines.map((l) => l.z0)), Math.max(...r.lines.map((l) => l.z0))] : undefined,
+      findings: r.findings, ...capSections(r.sections), stubs: r.stubs.length ? r.stubs : undefined, line_sections: r.lines.length, impedance_ohm: r.lines.length ? [Math.min(...r.lines.map((l) => l.z0)), Math.max(...r.lines.map((l) => l.z0))] : undefined,
       time_step_ps: r.dt_ps, notes: pm.notes.concat(r.notes), plot: svgs.length ? `volts against ns at the driver (dashed) and every receiver, with VIH / VIL${svgs.length > 1 ? "; then the crosstalk at the receiver" : ""}` : undefined }, svgs: svgs.length ? svgs : undefined };
   }
   if (a.mode === "channel") {
     const r = siChannel(m, channelArgs(a, pm.models, files));
     const svg = a.plot === false ? undefined : eyePlotSvg(r, { width });
-    const { density, pulse, insertion, ...rest } = r; void density;
-    return { result: Object.assign({ ok: r.pass, summary: channelSummary(r) }, rest, { notes: pm.notes.concat(r.notes),
+    const { density, pulse, insertion, sections, ...rest } = r; void density;
+    return { result: Object.assign({ ok: r.pass, summary: channelSummary(r) }, rest, capSections(sections), { notes: pm.notes.concat(r.notes),
       pulse: { cursor_ps: pulse.cursor_ps, main_mv: pulse.main_mv, isi_mv: pulse.isi_mv }, insertion_db: insertion.f_ghz.filter((_, i) => i % 20 === 0).map((f, i) => ({ ghz: f, db: insertion.db[i * 20] })),
       plot: svg ? "the eye at the receiver's latch (density) with the mask" : undefined }), svg };
   }

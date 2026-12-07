@@ -640,6 +640,52 @@ static json waveFindings( const std::vector<WAVE_FINDING>& fs )
 }
 
 
+/// A net's sections (si_topology NetSections), capped at `limit` (80) with more_sections.
+static void sectionsJson( json& out, const std::vector<NET_SECTION>& list, const json& a )
+{
+    if( list.empty() )
+        return;
+
+    size_t max = 80;
+
+    if( a.contains( "limit" ) && a["limit"].is_number() )
+        max = (size_t) std::max( 1.0, a["limit"].get<double>() );
+
+    json ss = json::array();
+
+    for( size_t i = 0; i < list.size() && i < max; i++ )
+    {
+        const NET_SECTION& s = list[i];
+        json j = { { "what", s.what },
+                   { "route", s.route },
+                   { "len_mm", s.len },
+                   { "z0", s.z0 },
+                   { "td_ps", s.tdPs },
+                   { "from", json::array( { s.from[0], s.from[1] } ) },
+                   { "to", json::array( { s.to[0], s.to[1] } ) } };
+
+        if( !s.layer.empty() )
+            j["layer"] = s.layer;
+
+        if( s.width )
+            j["width_mm"] = *s.width;
+
+        if( s.stepPct )
+            j["step_pct"] = *s.stepPct;
+
+        if( !s.ref.empty() )
+            j["ref"] = s.ref;
+
+        ss.push_back( j );
+    }
+
+    out["sections"] = ss;
+
+    if( list.size() > max )
+        out["more_sections"] = list.size() - max;
+}
+
+
 static json waveformJson( const PHYSICS& m, const json& a )
 {
     std::vector<std::string> pmNotes;
@@ -723,6 +769,8 @@ static json waveformJson( const PHYSICS& m, const json& a )
 
     if( r.nets.size() > 1 )
         out["nets"] = r.nets;
+
+    sectionsJson( out, r.sections, a );
 
     if( !r.crosstalk.empty() )
     {
@@ -973,6 +1021,8 @@ static json channelJson( const PHYSICS& m, const json& a )
 
     if( !r.partner.empty() )
         out["partner"] = r.partner;
+
+    sectionsJson( out, r.sections, a );
 
     if( r.routeMm )
         out["route_mm"] = *r.routeMm;

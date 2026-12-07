@@ -16,6 +16,7 @@ Pick a net and see the voltage at the driver and at every receiver.
 ![The Waveform tab: the SPI clock ICM_SCK from the STM32 to the IMU, with clean edges](an-si-waveform.webp)
 
 - Each track is a transmission line with the impedance and delay of its width, layer and stackup. Vias, series resistors and termination are part of the net.
+- **Sections** lists the net as the signal meets it, from the driver to each receiver and then the side branches and stubs: each run of track (layer, length, width), each via and each series part, with its impedance, the step from the section before it (more than 10 % is marked), its delay and where it starts and ends. Click a row to see it on the board. The Eye / Channel page has the same list.
 - The driver and receivers use the part's **IBIS** model when a `.ibs` file sits next to the project. Without one, Junction uses a model for the interface it recognises from the net name (USB, Ethernet, DDR, 3.3 V CMOS and so on).
 - You get the delay to each receiver, overshoot, undershoot and ringback, against the receiver's thresholds.
 - **Crosstalk:** neighbouring tracks that run alongside are switched too, and the noise they put on the net is shown.

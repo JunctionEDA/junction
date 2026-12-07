@@ -228,6 +228,24 @@ struct PATH_STEP
 /// The path of edges from one node to another (breadth first); nullopt when they are not joined.
 std::optional<std::vector<PATH_STEP>> PathBetween( const TOPOLOGY& t, int aFrom, int aTo );
 
+/// One stretch of a net as a signal sees it: a run of track of one layer and width, a via (all of its barrel the
+/// signal passes) or a part in series, with where it starts and ends (si-topology.ts NetSection).
+struct NET_SECTION
+{
+    std::string           what;    ///< track, via, stub (a track leading nowhere) or part
+    std::string           route;   ///< the receiver it leads to, or "branch"
+    std::string           layer;
+    double                len = 0, z0 = 0, tdPs = 0;
+    std::optional<double> width;
+    double                from[2] = { 0, 0 }, to[2] = { 0, 0 };
+    std::optional<int>    stepPct;   ///< the change of impedance from the section before it, %
+    std::string           ref;
+};
+
+/// The net's sections in the order the signal meets them: from the driver to each receiver (the first receiver's
+/// path, then what the others add), then the side branches.
+std::vector<NET_SECTION> NetSections( const TOPOLOGY& t, int aFrom, const std::vector<std::pair<int, std::string>>& aReceivers );
+
 struct PATH_DELAY
 {
     double td = 0, len = 0;

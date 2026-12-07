@@ -1498,6 +1498,15 @@ WAVE_RESULT SiWaveform( const PHYSICS& m, const WAVE_OPTIONS& o )
             out.lines.push_back( { e.what, e.layer, JR3( e.len ), JsRound( e.z0 * 10 ) / 10,
                                    JsRound( e.td * 1e13 ) / 10 } );
 
+    {
+        std::vector<std::pair<int, std::string>> ends;
+
+        for( const TPIN& r : rx )
+            ends.emplace_back( r.node, r.name );
+
+        out.sections = NetSections( t, driver.node, ends );
+    }
+
     if( !dm.ibis )
         notes.push_back( driver.name + " has no IBIS model: it is a " + IfaceDefaults( t.nets[0] ).name + " driver ("
                          + Js( JR2( dm.vdd ) ) + " V, " + Js( dm.ron ? *dm.ron : 30 ) + " Ω, "

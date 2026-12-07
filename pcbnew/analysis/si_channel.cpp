@@ -1371,6 +1371,7 @@ EYE_RESULT SiChannel( const PHYSICS* m, const CHANNEL_OPTIONS& o )
 
         driverName = ends.driver.name;
         rxName = rxPin->name;
+        out.sections = NetSections( t, ends.driver.node, { { rxPin->node, rxPin->name } } );
         md = mk( ends.driver.name, ends.driver.ref, ends.driver.padNumber );
         mrx = mk( rxPin->name, rxPin->ref, rxPin->padNumber );
 

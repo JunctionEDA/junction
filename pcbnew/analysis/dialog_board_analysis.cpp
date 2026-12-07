@@ -2438,6 +2438,8 @@ void DIALOG_SIGNAL_INTEGRITY::buildWaveform( const PAGE& p )
     m_wRx->SetColumnWidth( 2, FromDIP( 130 ) );
     m_wRx->SetColumnWidth( 5, FromDIP( 115 ) );
 
+    m_wSect = sectionsList( p, WAVEFORM );
+
     wxStaticBoxSizer* xt = box( p.right, p.rightSizer, _( "Crosstalk" ) );
     wxBoxSizer*       xrow = new wxBoxSizer( wxHORIZONTAL );
     m_wXList = new wxListCtrl( xt->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 80 ) ),
@@ -2512,6 +2514,7 @@ void DIALOG_SIGNAL_INTEGRITY::buildChannel( const PAGE& p )
     eye->Add( m_cEye, 1, wxEXPAND | wxALL, 2 );
     p.rightSizer->GetItem( eye )->SetProportion( 5 );
 
+    m_cSect = sectionsList( p, CHANNEL );
     m_cFind = list( p.right, p.rightSizer, _( "Findings" ), { wxString(), _( "Description" ) }, 80 );
     m_cFind->SetColumnWidth( 0, FromDIP( 64 ) );
     m_cFind->SetColumnWidth( 1, FromDIP( 900 ) );
@@ -2669,7 +2672,80 @@ void DIALOG_SIGNAL_INTEGRITY::showWaveform( const nlohmann::json& r )
         m_wXList->SetItem( i, 6, jsText( x["at_receiver_mv"] ) + wxS( " mV" ) );
     }
 
+    showSections( m_wSect, r );
     showFindings( m_wFind, r );
+}
+
+
+wxListCtrl* DIALOG_SIGNAL_INTEGRITY::sectionsList( const PAGE& p, int aPage )
+{
+    wxListCtrl* l = list( p.right, p.rightSizer, _( "Sections (driver to receiver, then branches)" ),
+                          { wxS( "#" ), _( "Section" ), _( "Layer" ), _( "Length" ), _( "Width" ), _( "Z0" ), _( "Step" ),
+                            _( "Delay" ), _( "From / to (mm)" ) },
+                          110 );
+    l->SetColumnWidth( 0, FromDIP( 34 ) );
+    l->SetColumnWidth( 1, FromDIP( 120 ) );
+    l->SetColumnWidth( 2, FromDIP( 110 ) );
+
+    for( int c : { 3, 4, 5, 6, 7 } )
+        l->SetColumnWidth( c, FromDIP( 72 ) );
+
+    l->SetColumnWidth( 8, FromDIP( 210 ) );
+    l->SetMinSize( wxSize( FromDIP( 300 ), FromDIP( 90 ) ) );
+    l->Bind( wxEVT_LIST_ITEM_SELECTED,
+             [this, aPage]( wxListEvent& e )
+             {
+                 const nlohmann::json& ss = m_answer[aPage].value( "sections", nlohmann::json::array() );
+
+                 if( e.GetIndex() >= 0 && e.GetIndex() < (long) ss.size() )
+                 {
+                     const nlohmann::json& x = ss[e.GetIndex()];
+                     focusOn( ( x["from"][0].get<double>() + x["to"][0].get<double>() ) / 2,
+                              ( x["from"][1].get<double>() + x["to"][1].get<double>() ) / 2 );
+                 }
+             } );
+    return l;
+}
+
+
+void DIALOG_SIGNAL_INTEGRITY::showSections( wxListCtrl* aList, const nlohmann::json& r )
+{
+    aList->DeleteAllItems();
+    long n = 0;
+
+    for( const nlohmann::json& x : r.value( "sections", nlohmann::json::array() ) )
+    {
+        std::string what = x.value( "what", std::string() );
+        wxString    name = what == "part" ? wxString::Format( _( "%s in series" ), wxString::FromUTF8( x.value( "ref", std::string( "part" ) ) ) )
+                                          : wxString::FromUTF8( what );
+
+        if( x.value( "route", std::string() ) == "branch" )
+            name << _( " (branch)" );
+
+        long i = aList->InsertItem( aList->GetItemCount(), wxString::Format( wxS( "%ld" ), ++n ) );
+        aList->SetItem( i, 1, name );
+        aList->SetItem( i, 2, wxString::FromUTF8( x.value( "layer", std::string() ) ) );
+        aList->SetItem( i, 3, fmtJ( x["len_mm"], 2 ) + wxS( " mm" ) );
+        aList->SetItem( i, 4, x.contains( "width_mm" ) ? fmtJ( x["width_mm"] ) + wxS( " mm" ) : wxString() );
+        aList->SetItem( i, 5, what == "part" ? wxString() : fmtJ( x["z0"], 1 ) + wxS( " Ω" ) );
+
+        if( x.contains( "step_pct" ) )
+        {
+            int st = x["step_pct"].get<int>();
+            aList->SetItem( i, 6, wxString::Format( wxS( "%s%d %%" ), st > 0 ? wxS( "+" ) : wxS( "" ), st ) );
+
+            if( std::abs( st ) > 10 )
+                aList->SetItemTextColour( i, levelColour( "warning", 1 ).Darkened( 0.15 ).ToColour() );
+        }
+
+        aList->SetItem( i, 7, fmtJ( x["td_ps"], 1 ) + wxS( " ps" ) );
+        aList->SetItem( i, 8, fmtJ( x["from"][0], 2 ) + wxS( ", " ) + fmtJ( x["from"][1], 2 ) + wxS( "  to  " )
+                                  + fmtJ( x["to"][0], 2 ) + wxS( ", " ) + fmtJ( x["to"][1], 2 ) );
+    }
+
+    if( r.contains( "more_sections" ) )
+        aList->SetItem( aList->InsertItem( aList->GetItemCount(), wxString() ), 1,
+                        wxString::Format( _( "%s more" ), jsText( r["more_sections"] ) ) );
 }
 
 
@@ -2770,6 +2846,7 @@ void DIALOG_SIGNAL_INTEGRITY::showChannel( const nlohmann::json& r )
                         title, info );
     }
 
+    showSections( m_cSect, r );
     showFindings( m_cFind, r );
 }
 

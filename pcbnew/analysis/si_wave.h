@@ -165,6 +165,7 @@ struct WAVE_RESULT
         double      len = 0, z0 = 0, tdPs = 0;
     };
     std::vector<LINE> lines;
+    std::vector<NET_SECTION> sections;   ///< the net's sections in the order the signal meets them
 
     struct STUB
     {

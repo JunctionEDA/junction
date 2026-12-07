@@ -56,6 +56,17 @@ test("topology: one 50 mm track is one line at the microstrip's impedance and de
   near(r.receivers[0].route_ns, 0.3, 0.12, "route delay");
 });
 
+test("sections: the way from the driver in order, a series part as its own section, the impedance step marked", () => {
+  const r = F.siWaveform(line(40, { series: "33" }), { net: "SIG", crosstalk: false, models: { "*": { ron: 50, rise_ns: 0.5 } } });
+  const way = r.sections.filter((x) => x.route !== "branch");
+  assert.deepEqual(way.map((x) => x.what), ["track", "part", "track"], JSON.stringify(way));
+  assert.equal(way[1].ref, "R1"); assert.equal(way[0].layer, "F.Cu"); assert.equal(way[0].width_mm, 0.36);
+  near(way[0].len_mm + way[2].len_mm, 39, 0.05, "routed length");
+  assert.deepEqual(way[0].from, [10, 10]); assert.deepEqual(way[2].to, [50, 10]);
+  const c = F.siChannel(line(30), { net: "SIG", rate_gbps: 1, models: { "*": { ron: 50, rise_ns: 0.05, vdd: 1 } } });
+  assert.equal(c.sections.length, 1); assert.equal(c.sections[0].route, "U2.1"); near(c.sections[0].z0, 50, 0.15, "z0");
+});
+
 test("topology: a branch landing off the centre of a track, with two branches from that point, a via and a pad on a track's middle are joined", () => {
   const nets = ["SIG"];
   const parts = [part("U1", "MCU", [10, 10], pad(nets, "1", [0, 0], "SIG", "output")), part("U2", "BUF", [35, 30], pad(nets, "1", [0, 0], "SIG", "input")),

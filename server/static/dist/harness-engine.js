@@ -59986,6 +59986,120 @@ ${key32}`);
         }
         return null;
       }
+      function netSections2(t, from, receivers) {
+        const out2 = [];
+        const used = /* @__PURE__ */ new Set();
+        const deg3 = /* @__PURE__ */ new Map();
+        for (const e of t.edges) {
+          deg3.set(e.a, (deg3.get(e.a) || 0) + 1);
+          deg3.set(e.b, (deg3.get(e.b) || 0) + 1);
+        }
+        const xy3 = (n22) => [r322(t.nodes[n22].x), r322(t.nodes[n22].y)];
+        const same5 = (s2, e) => e.what === "track" && s2.what === "track" && s2.layer === e.layer && Math.abs((s2.width_mm ?? -1) - (e.w ?? -2)) < 1e-6 && Math.abs(s2.z0 - e.z0) < 0.05 || e.what === "via" && s2.what === "via" && s2._via === e.via;
+        const add6 = (list, e, a, b, route3, joinable) => {
+          const last3 = list[list.length - 1];
+          const layer4 = e.what === "via" && e.layer && a !== e.a ? e.layer.split("-").reverse().join("-") : e.layer;
+          if (joinable && last3 && same5(last3, e)) {
+            const l = last3;
+            l._len += e.len;
+            l._td += e.td;
+            l._z += e.z0 * Math.max(e.len, 1e-6);
+            l.to = xy3(b);
+            if (e.what === "via" && layer4) l.layer = `${l.layer.split("-")[0]}-${layer4.split("-").pop()}`;
+            return;
+          }
+          const s2 = { what: e.kind === "series" ? "part" : e.what, route: route3, layer: layer4, len_mm: 0, z0: 0, td_ps: 0, from: xy3(a), to: xy3(b) };
+          if (e.what === "track" && e.w !== void 0) s2.width_mm = r322(e.w);
+          if (e.kind === "series") s2.ref = e.ref;
+          s2._z = e.z0 * Math.max(e.len, 1e-6);
+          s2._len = e.len;
+          s2._td = e.td;
+          s2._via = e.what === "via" ? e.via : void 0;
+          list.push(s2);
+        };
+        const finish2 = (list) => {
+          let prev;
+          for (const s0 of list) {
+            const s2 = s0;
+            s2.len_mm = r28(s2._len);
+            s2.td_ps = Math.round(s2._td * 1e13) / 10;
+            s2.z0 = s2.what === "part" ? 0 : Math.round(s2._z / Math.max(s2._len, 1e-6) * 10) / 10;
+            if (s2.what !== "part" && prev !== void 0 && prev > 0) {
+              const p = Math.round((s2.z0 - prev) / prev * 100);
+              if (p) s2.step_pct = p;
+            }
+            if (s2.what !== "part") prev = s2.z0;
+            delete s2._z;
+            delete s2._len;
+            delete s2._td;
+            delete s2._via;
+            if (s2.width_mm === void 0) delete s2.width_mm;
+            if (s2.ref === void 0) delete s2.ref;
+            if (s2.layer === void 0) delete s2.layer;
+            out2.push(s2);
+          }
+        };
+        for (const r of receivers) {
+          const path2 = pathBetween2(t, from, r.node);
+          if (!path2) continue;
+          const list = [];
+          let joinable = false;
+          for (const p of path2) {
+            const e = t.edges[p.edge];
+            const a = p.fwd ? e.a : e.b, b = p.fwd ? e.b : e.a;
+            if (used.has(p.edge)) {
+              joinable = false;
+              continue;
+            }
+            used.add(p.edge);
+            add6(list, e, a, b, r.name, joinable && (deg3.get(a) === 2 || e.what === "via"));
+            joinable = true;
+          }
+          finish2(list);
+        }
+        const adj = /* @__PURE__ */ new Map();
+        t.edges.forEach((e, i) => {
+          (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(i);
+          (adj.get(e.b) || adj.set(e.b, []).get(e.b)).push(i);
+        });
+        const onWay = /* @__PURE__ */ new Set();
+        for (const i of used) {
+          onWay.add(t.edges[i].a);
+          onWay.add(t.edges[i].b);
+        }
+        if (!used.size) onWay.add(from);
+        const stack2 = Array.from(onWay);
+        const seen = new Set(onWay);
+        while (stack2.length) {
+          const n22 = stack2.shift();
+          for (const i of adj.get(n22) || []) {
+            if (used.has(i)) continue;
+            const list = [];
+            let a = n22, ei = i, joinable = false, tipNode = n22;
+            for (; ; ) {
+              used.add(ei);
+              const e = t.edges[ei];
+              const b = e.a === a ? e.b : e.a;
+              add6(list, e, a, b, "branch", joinable);
+              tipNode = b;
+              if (seen.has(b)) break;
+              seen.add(b);
+              const next = (adj.get(b) || []).filter((j) => !used.has(j));
+              if (deg3.get(b) !== 2 || next.length !== 1) {
+                stack2.push(b);
+                break;
+              }
+              a = b;
+              ei = next[0];
+              joinable = true;
+            }
+            const tip = list[list.length - 1];
+            if (tip && tip.what === "track" && deg3.get(tipNode) === 1 && !t.pins.some((p) => p.node === tipNode) && !t.loads.some((l) => l.node === tipNode)) tip.what = "stub";
+            finish2(list);
+          }
+        }
+        return out2;
+      }
       var C_MM_S22 = 299792458e3;
       function curve2(t, c) {
         const rows3 = t.map((e) => [e.V, Number.isNaN(e.I[c]) ? e.I[0] : e.I[c]]).filter(([v, i]) => Number.isFinite(v) && Number.isFinite(i)).sort((p, q42) => p[0] - q42[0]);
@@ -60590,6 +60704,7 @@ ${key32}`);
           receivers: out2,
           crosstalk: xt,
           lines,
+          sections: netSections2(t, driver.node, rx.map((r) => ({ node: r.node, name: r.name }))),
           stubs,
           waves: {
             t: pick22(Float64Array.from(sim.t, (x) => x * 1e9)),
@@ -61132,6 +61247,7 @@ ${key32}`);
         let partner;
         let diff = false;
         let model2;
+        let sections;
         const spec = (name, ref) => o.models ? o.models[name] || o.models[ref] || o.models["*"] || {} : {};
         const mk5 = (name, ref, pad22) => {
           const s2 = spec(name, ref);
@@ -61158,6 +61274,7 @@ ${key32}`);
           if (!rxPin) throw new TopologyError2(`No receiver is joined to ${driver.name} by the routing: finish the route first.`);
           driverName = driver.name;
           rxName = rxPin.name;
+          sections = netSections2(t, driver.node, [{ node: rxPin.node, name: rxPin.name }]);
           const d = mk5(driver.name, driver.ref, driver.pad.number), rx = mk5(rxPin.name, rxPin.ref, rxPin.pad.number);
           const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => {
             const md = mk5(p2.name, p2.ref, p2.pad.number);
@@ -61312,6 +61429,7 @@ ${key32}`);
           margin: { height_mv: Math.round(hBer * 1e3 - mask.height_mv), width_ui: r322(wBer / UI2 - mask.width_ui) },
           interface: ifc.name,
           termination,
+          sections,
           offset_mv: Math.round(offset * 1e3),
           pulse: { t_ps: pt52, v: pv, cursor_ps: Math.round(cur2 * dt * 1e13) / 10, main_mv: Math.round(p[cur2] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
           density: e.density,
@@ -61856,6 +61974,11 @@ ${key32}`);
         const files = a.__files;
         const pm = pinModels2(m, a, files);
         const width = typeof a.width_px === "number" ? a.width_px : void 0;
+        const capSections = (list) => {
+          if (!list || !list.length) return {};
+          const max2 = typeof a.limit === "number" ? Math.max(1, a.limit) : 80;
+          return { sections: list.slice(0, max2), more_sections: list.length > max2 ? list.length - max2 : void 0 };
+        };
         if (a.mode === "waveform") {
           const r5 = siWaveform2(m, waveArgs2(a, pm.models));
           const svgs = a.plot === false ? [] : [wavePlotSvg2(r5.waves, { width, title: `${r5.net}: reflections` })].concat(r5.xtalk_wave ? [xtalkPlotSvg2(r5.xtalk_wave, { width })] : []);
@@ -61868,6 +61991,7 @@ ${key32}`);
             receivers: r5.receivers,
             crosstalk: r5.crosstalk.length ? r5.crosstalk : void 0,
             findings: r5.findings,
+            ...capSections(r5.sections),
             stubs: r5.stubs.length ? r5.stubs : void 0,
             line_sections: r5.lines.length,
             impedance_ohm: r5.lines.length ? [Math.min(...r5.lines.map((l) => l.z0)), Math.max(...r5.lines.map((l) => l.z0))] : void 0,
@@ -61879,9 +62003,9 @@ ${key32}`);
         if (a.mode === "channel") {
           const r5 = siChannel2(m, channelArgs2(a, pm.models, files));
           const svg2 = a.plot === false ? void 0 : eyePlotSvg2(r5, { width });
-          const { density, pulse, insertion, ...rest } = r5;
+          const { density, pulse, insertion, sections, ...rest } = r5;
           void density;
-          return { result: Object.assign({ ok: r5.pass, summary: channelSummary2(r5) }, rest, {
+          return { result: Object.assign({ ok: r5.pass, summary: channelSummary2(r5) }, rest, capSections(sections), {
             notes: pm.notes.concat(r5.notes),
             pulse: { cursor_ps: pulse.cursor_ps, main_mv: pulse.main_mv, isi_mv: pulse.isi_mv },
             insertion_db: insertion.f_ghz.filter((_, i) => i % 20 === 0).map((f52, i) => ({ ghz: f52, db: insertion.db[i * 20] })),
@@ -266369,6 +266493,120 @@ function partnerNet(m, net) {
   }
   return null;
 }
+function netSections(t, from, receivers) {
+  const out2 = [];
+  const used = /* @__PURE__ */ new Set();
+  const deg = /* @__PURE__ */ new Map();
+  for (const e of t.edges) {
+    deg.set(e.a, (deg.get(e.a) || 0) + 1);
+    deg.set(e.b, (deg.get(e.b) || 0) + 1);
+  }
+  const xy = (n3) => [r33(t.nodes[n3].x), r33(t.nodes[n3].y)];
+  const same = (s2, e) => e.what === "track" && s2.what === "track" && s2.layer === e.layer && Math.abs((s2.width_mm ?? -1) - (e.w ?? -2)) < 1e-6 && Math.abs(s2.z0 - e.z0) < 0.05 || e.what === "via" && s2.what === "via" && s2._via === e.via;
+  const add4 = (list, e, a, b, route3, joinable) => {
+    const last3 = list[list.length - 1];
+    const layer4 = e.what === "via" && e.layer && a !== e.a ? e.layer.split("-").reverse().join("-") : e.layer;
+    if (joinable && last3 && same(last3, e)) {
+      const l = last3;
+      l._len += e.len;
+      l._td += e.td;
+      l._z += e.z0 * Math.max(e.len, 1e-6);
+      l.to = xy(b);
+      if (e.what === "via" && layer4) l.layer = `${l.layer.split("-")[0]}-${layer4.split("-").pop()}`;
+      return;
+    }
+    const s2 = { what: e.kind === "series" ? "part" : e.what, route: route3, layer: layer4, len_mm: 0, z0: 0, td_ps: 0, from: xy(a), to: xy(b) };
+    if (e.what === "track" && e.w !== void 0) s2.width_mm = r33(e.w);
+    if (e.kind === "series") s2.ref = e.ref;
+    s2._z = e.z0 * Math.max(e.len, 1e-6);
+    s2._len = e.len;
+    s2._td = e.td;
+    s2._via = e.what === "via" ? e.via : void 0;
+    list.push(s2);
+  };
+  const finish = (list) => {
+    let prev;
+    for (const s0 of list) {
+      const s2 = s0;
+      s2.len_mm = r2(s2._len);
+      s2.td_ps = Math.round(s2._td * 1e13) / 10;
+      s2.z0 = s2.what === "part" ? 0 : Math.round(s2._z / Math.max(s2._len, 1e-6) * 10) / 10;
+      if (s2.what !== "part" && prev !== void 0 && prev > 0) {
+        const p = Math.round((s2.z0 - prev) / prev * 100);
+        if (p) s2.step_pct = p;
+      }
+      if (s2.what !== "part") prev = s2.z0;
+      delete s2._z;
+      delete s2._len;
+      delete s2._td;
+      delete s2._via;
+      if (s2.width_mm === void 0) delete s2.width_mm;
+      if (s2.ref === void 0) delete s2.ref;
+      if (s2.layer === void 0) delete s2.layer;
+      out2.push(s2);
+    }
+  };
+  for (const r of receivers) {
+    const path2 = pathBetween(t, from, r.node);
+    if (!path2) continue;
+    const list = [];
+    let joinable = false;
+    for (const p of path2) {
+      const e = t.edges[p.edge];
+      const a = p.fwd ? e.a : e.b, b = p.fwd ? e.b : e.a;
+      if (used.has(p.edge)) {
+        joinable = false;
+        continue;
+      }
+      used.add(p.edge);
+      add4(list, e, a, b, r.name, joinable && (deg.get(a) === 2 || e.what === "via"));
+      joinable = true;
+    }
+    finish(list);
+  }
+  const adj = /* @__PURE__ */ new Map();
+  t.edges.forEach((e, i) => {
+    (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(i);
+    (adj.get(e.b) || adj.set(e.b, []).get(e.b)).push(i);
+  });
+  const onWay = /* @__PURE__ */ new Set();
+  for (const i of used) {
+    onWay.add(t.edges[i].a);
+    onWay.add(t.edges[i].b);
+  }
+  if (!used.size) onWay.add(from);
+  const stack2 = Array.from(onWay);
+  const seen = new Set(onWay);
+  while (stack2.length) {
+    const n3 = stack2.shift();
+    for (const i of adj.get(n3) || []) {
+      if (used.has(i)) continue;
+      const list = [];
+      let a = n3, ei = i, joinable = false, tipNode = n3;
+      for (; ; ) {
+        used.add(ei);
+        const e = t.edges[ei];
+        const b = e.a === a ? e.b : e.a;
+        add4(list, e, a, b, "branch", joinable);
+        tipNode = b;
+        if (seen.has(b)) break;
+        seen.add(b);
+        const next = (adj.get(b) || []).filter((j) => !used.has(j));
+        if (deg.get(b) !== 2 || next.length !== 1) {
+          stack2.push(b);
+          break;
+        }
+        a = b;
+        ei = next[0];
+        joinable = true;
+      }
+      const tip = list[list.length - 1];
+      if (tip && tip.what === "track" && deg.get(tipNode) === 1 && !t.pins.some((p) => p.node === tipNode) && !t.loads.some((l) => l.node === tipNode)) tip.what = "stub";
+      finish(list);
+    }
+  }
+  return out2;
+}
 
 // web/domains/pcb/sim/si-wave.ts
 var C_MM_S2 = 299792458e3;
@@ -266975,6 +267213,7 @@ function siWaveform(m, o) {
     receivers: out2,
     crosstalk: xt,
     lines,
+    sections: netSections(t, driver.node, rx.map((r) => ({ node: r.node, name: r.name }))),
     stubs,
     waves: {
       t: pick2(Float64Array.from(sim.t, (x) => x * 1e9)),
@@ -267520,6 +267759,7 @@ function siChannel(m, o) {
   let partner;
   let diff = false;
   let model2;
+  let sections;
   const spec = (name, ref) => o.models ? o.models[name] || o.models[ref] || o.models["*"] || {} : {};
   const mk = (name, ref, pad2) => {
     const s2 = spec(name, ref);
@@ -267546,6 +267786,7 @@ function siChannel(m, o) {
     if (!rxPin) throw new TopologyError(`No receiver is joined to ${driver.name} by the routing: finish the route first.`);
     driverName = driver.name;
     rxName = rxPin.name;
+    sections = netSections(t, driver.node, [{ node: rxPin.node, name: rxPin.name }]);
     const d = mk(driver.name, driver.ref, driver.pad.number), rx = mk(rxPin.name, rxPin.ref, rxPin.pad.number);
     const others = receivers.filter((r) => r !== rxPin && reach.has(r.node)).map((p2) => {
       const md = mk(p2.name, p2.ref, p2.pad.number);
@@ -267700,6 +267941,7 @@ function siChannel(m, o) {
     margin: { height_mv: Math.round(hBer * 1e3 - mask.height_mv), width_ui: r33(wBer / UI2 - mask.width_ui) },
     interface: ifc.name,
     termination,
+    sections,
     offset_mv: Math.round(offset * 1e3),
     pulse: { t_ps: pt5, v: pv, cursor_ps: Math.round(cur2 * dt * 1e13) / 10, main_mv: Math.round(p[cur2] * 1e3), isi_mv: Math.round(e.isi * 1e3) },
     density: e.density,
@@ -268248,6 +268490,11 @@ function siAnalysis(m, a) {
   const files = a.__files;
   const pm = pinModels(m, a, files);
   const width = typeof a.width_px === "number" ? a.width_px : void 0;
+  const capSections = (list) => {
+    if (!list || !list.length) return {};
+    const max2 = typeof a.limit === "number" ? Math.max(1, a.limit) : 80;
+    return { sections: list.slice(0, max2), more_sections: list.length > max2 ? list.length - max2 : void 0 };
+  };
   if (a.mode === "waveform") {
     const r5 = siWaveform(m, waveArgs(a, pm.models));
     const svgs = a.plot === false ? [] : [wavePlotSvg(r5.waves, { width, title: `${r5.net}: reflections` })].concat(r5.xtalk_wave ? [xtalkPlotSvg(r5.xtalk_wave, { width })] : []);
@@ -268260,6 +268507,7 @@ function siAnalysis(m, a) {
       receivers: r5.receivers,
       crosstalk: r5.crosstalk.length ? r5.crosstalk : void 0,
       findings: r5.findings,
+      ...capSections(r5.sections),
       stubs: r5.stubs.length ? r5.stubs : void 0,
       line_sections: r5.lines.length,
       impedance_ohm: r5.lines.length ? [Math.min(...r5.lines.map((l) => l.z0)), Math.max(...r5.lines.map((l) => l.z0))] : void 0,
@@ -268271,9 +268519,9 @@ function siAnalysis(m, a) {
   if (a.mode === "channel") {
     const r5 = siChannel(m, channelArgs(a, pm.models, files));
     const svg2 = a.plot === false ? void 0 : eyePlotSvg(r5, { width });
-    const { density, pulse, insertion, ...rest } = r5;
+    const { density, pulse, insertion, sections, ...rest } = r5;
     void density;
-    return { result: Object.assign({ ok: r5.pass, summary: channelSummary(r5) }, rest, {
+    return { result: Object.assign({ ok: r5.pass, summary: channelSummary(r5) }, rest, capSections(sections), {
       notes: pm.notes.concat(r5.notes),
       pulse: { cursor_ps: pulse.cursor_ps, main_mv: pulse.main_mv, isi_mv: pulse.isi_mv },
       insertion_db: insertion.f_ghz.filter((_, i) => i % 20 === 0).map((f5, i) => ({ ghz: f5, db: insertion.db[i * 20] })),

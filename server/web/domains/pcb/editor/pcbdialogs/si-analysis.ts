@@ -70,6 +70,21 @@ const findingsList = (holder: HTMLElement, list: { level: string; text: string; 
   holder.replaceChildren(...list.map((x) => { const d = h("div", { style: `cursor:${x.at ? "pointer" : "default"};color:${x.level === "error" ? "var(--danger, #c33)" : x.level === "warning" ? "var(--warn, #b7791f)" : "inherit"}` }, x.text); if (x.at) d.addEventListener("click", () => { focusOnLocation(x.at![0], x.at![1]); try { ctx.requestRender(); } catch { /* not up */ } }); return d; }),
     ...notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));
 };
+/** The net's sections in the order the signal meets them (layer, length, width, impedance, the step from the one
+ *  before): a click shows the section on the board. */
+function sectionsGrid(key: string, ctx: ToolCtx): { el: HTMLElement; set(list: any[] | undefined, more?: number): void } {
+  let rows: any[] = [];
+  const g: GridApi = grid([{ label: "#", key: "n", type: "ro", width: "34px" }, { label: "Section", key: "what", type: "ro" }, { label: "Layer", key: "layer", type: "ro" }, { label: "Length", key: "len", type: "ro" },
+    { label: "Width", key: "w", type: "ro" }, { label: "Z0", key: "z", type: "ro" }, { label: "Step", key: "step", type: "ro" }, { label: "Delay", key: "td", type: "ro" }, { label: "From → to (mm)", key: "at", type: "ro", width: "26%" }], [],
+  { ro: true, height: "170px", key, onSelect: (i) => { const x = rows[i]; if (x) { focusOnLocation((x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2); try { ctx.requestRender(); } catch { /* not up */ } } } });
+  const what = (x: any): string => (x.what === "part" ? `${x.ref || "part"} in series` : x.what === "stub" ? "stub" : x.what) + (x.route === "branch" ? " (branch)" : "");
+  const set = (list: any[] | undefined, more?: number): void => {
+    rows = list || [];
+    g.setRows(rows.map((x, i) => ({ n: String(i + 1), what: what(x), layer: x.layer || "", len: `${fmt(x.len_mm, 2)} mm`, w: x.width_mm !== undefined ? `${fmt(x.width_mm)} mm` : "", z: x.what === "part" ? "" : `${fmt(x.z0, 1)} Ω`,
+      step: x.step_pct === undefined ? "" : `${x.step_pct > 0 ? "+" : ""}${x.step_pct} %${Math.abs(x.step_pct) > 10 ? " !" : ""}`, td: `${fmt(x.td_ps, 1)} ps`, at: `${fmt(x.from[0], 2)}, ${fmt(x.from[1], 2)} → ${fmt(x.to[0], 2)}, ${fmt(x.to[1], 2)}` })).concat(more ? [{ n: "", what: `${more} more`, layer: "", len: "", w: "", z: "", step: "", td: "", at: "" }] : []));
+  };
+  return { el: g.el, set };
+}
 const head = (ok: boolean, good: string, bad: string): HTMLElement => h("div", { style: `font-weight:600;color:${ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, ok ? good : bad);
 
 // ---------------------------------------------------------------- Waveform
@@ -83,6 +98,7 @@ export function waveformPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<vo
   const plot = h("div"), xplot = h("div"), finds = h("div", { style: "font-size:12px;line-height:1.5" });
   const rxGrid: GridApi = grid([{ label: "Receiver", key: "pin", type: "ro" }, { label: "Delay rise / fall (ns)", key: "delay", type: "ro" }, { label: "Route", key: "route", type: "ro" }, { label: "Overshoot", key: "os", type: "ro" },
     { label: "Undershoot", key: "us", type: "ro" }, { label: "Ringback margin", key: "rb", type: "ro" }, { label: "Settles (ns)", key: "settle", type: "ro" }, { label: "Crosstalk", key: "xt", type: "ro" }], [], { ro: true, height: "110px", key: "w-rx" });
+  const wSections = sectionsGrid("w-sections", ctx);
   let xrows: any[] = [];
   const xGrid: GridApi = grid([{ label: "Aggressor", key: "agg", type: "ro" }, { label: "Layer", key: "layer", type: "ro" }, { label: "Coupled", key: "len", type: "ro" }, { label: "Gap", key: "gap", type: "ro" },
     { label: "Kb / Kf", key: "k", type: "ro" }, { label: "Near / far end", key: "nf", type: "ro" }, { label: "At receiver", key: "rx", type: "ro" }], [], { ro: true, height: "110px", key: "w-xt", onSelect: (i) => { const x = xrows[i]; if (x) { focusOnLocation(x.at[0], x.at[1]); try { ctx.requestRender(); } catch { /* */ } } } });
@@ -96,6 +112,7 @@ export function waveformPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<vo
       const th = themed();
       picture(plot, svgs && svgs[0] ? svgs[0].replace('fill="#ffffff"', `fill="${th.bg}"`) : ""); picture(xplot, svgs && svgs[1] ? svgs[1].replace('fill="#ffffff"', `fill="${th.bg}"`) : "");
       rxGrid.setRows(r.receivers.map((x: any) => ({ pin: x.pin, delay: `${fmt(x.delay_rise_ns)} / ${fmt(x.delay_fall_ns)}`, route: `${fmt(x.route_mm, 2)} mm, ${x.vias} vias`, os: `${fmt(x.overshoot_v)} V`, us: `${fmt(x.undershoot_v)} V`, rb: x.ringback_margin_v === null ? "-" : `${fmt(x.ringback_margin_v)} V`, settle: fmt(x.settle_ns), xt: x.crosstalk_mv === undefined ? "" : `${x.crosstalk_mv} mV` })));
+      wSections.set(r.sections, r.more_sections);
       xrows = r.crosstalk || []; xGrid.setRows(xrows.map((x: any) => ({ agg: x.aggressor, layer: x.layer, len: `${fmt(x.coupled_mm, 2)} mm`, gap: `${fmt(x.gap_mm)} mm`, k: `${fmt(x.kb)} / ${fmt(x.kf)}`, nf: `${x.next_mv} / ${x.fext_mv} mV`, rx: `${x.at_receiver_mv} mV` })));
       findingsList(finds, r.findings, r.notes || [], ctx);
     } catch (e) { summary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
@@ -105,7 +122,7 @@ export function waveformPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<vo
       box("Net", row("Net:", net), row("Driver pin:", driver)), box("Models", row("Pin models:", models), row("Corner:", corner)), box("Stimulus", row("Clock (MHz, 0 pulse):", freq), xt.el),
       note("The routed net is read as transmission lines: each track at the impedance and delay its width gives on the stackup, each via barrel a short line with its stub, the series parts and terminations as they are. The driver and receivers come from their IBIS files (a pin model line such as U1 = mcu.ibs names the file, its component and model; a footprint whose Sim.Library field names an .ibs file is read from it), else the interface's usual CMOS pin. Crosstalk takes each track beside the net, simulates its own driver, and couples its edge with the coefficients a 2D field solve of the pair's cross-section gives.")),
     h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
-      box("Result", summary), box("Waveforms", plot), box("Receivers", rxGrid.el), box("Crosstalk", xGrid.el, xplot), box("Findings", finds)));
+      box("Result", summary), box("Waveforms", plot), box("Receivers", rxGrid.el), box("Sections (driver to receiver, then branches)", wSections.el), box("Crosstalk", xGrid.el, xplot), box("Findings", finds)));
   return { el, run, nets: (n) => net.fill(n) };
 }
 
@@ -119,6 +136,7 @@ export function channelPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<voi
   const ts: Field<string> = selectField(cSaved.ts, fileOptions(/\.s\d+p$/i), { key: "c-ts" });
   const models = textField(cSaved.models, { key: "c-models", placeholder: "U1 = phy.ibs" });
   const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Choose the net (a pair's positive net) and run."); const eye = h("div"), finds = h("div", { style: "font-size:12px;line-height:1.5" });
+  const cSections = sectionsGrid("c-sections", ctx);
   const run = async (): Promise<void> => {
     if (!net.get() && !ts.get()) { summary.textContent = "Choose the net or a Touchstone file."; return; }
     Object.assign(cSaved, { net: net.get(), rate: rate.get(), ffe: ffe.get(), ctle: ctle.get(), dfe: dfe.get(), tx: txAmi.get(), rx: rxAmi.get(), ts: ts.get(), models: models.get(), rj: rj.get() });
@@ -130,7 +148,7 @@ export function channelPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<voi
         tx_ami: txAmi.get() || undefined, rx_ami: rxAmi.get() || undefined, rj_ps: rj.get() > 0 ? rj.get() : undefined, models: parseModels(models.get()) });
       summary.replaceChildren(head(r.ok, "Passes the mask", "Fails the mask"), ...r.summary.map((t: string) => h("div", null, t)),
         h("div", null, `Equalisation: FFE ${r.equalisation.ffe.join(" / ")}, CTLE ${r.equalisation.ctle_db} dB, DFE ${r.equalisation.dfe.length ? r.equalisation.dfe.map((x: number) => fmt(x * 1000, 1)).join(" / ") + " mV" : "off"}.`));
-      picture(eye, svg); findingsList(finds, r.findings, r.notes || [], ctx);
+      picture(eye, svg); cSections.set(r.sections, r.more_sections); findingsList(finds, r.findings, r.notes || [], ctx);
     } catch (e) { summary.replaceChildren(h("div", { style: "color:var(--danger, #c33)" }, errorText(e))); }
   };
   const el = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" },
@@ -139,7 +157,7 @@ export function channelPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<voi
       box("Equalisation", row("Tx FFE taps:", ffe), row("Rx CTLE (dB):", ctle), row("Rx DFE taps:", dfe), row("Tx .ami:", txAmi), row("Rx .ami:", rxAmi)),
       box("Pins and jitter", row("Pin models:", models), row("Random jitter (ps):", rj)),
       note("The channel's transfer function from the driver to the receiver's die, with conductor and dielectric loss on every line, the vias, stubs and other loads, or from a Touchstone file (simulate_em writes one). Its pulse response builds the eye of a pseudo-random pattern, after a transmitter FFE, a receiver CTLE and a DFE: the statistical flow of IBIS-AMI. An .ami file's executable cannot run in the browser: its declared taps, CTLE peaking and DFE taps set the built-in equalisers. The eye is checked against the interface's receiver mask at a 1e-12 bit error ratio.")),
-    h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" }, box("Result", summary), box("Eye", eye), box("Findings", finds)));
+    h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" }, box("Result", summary), box("Eye", eye), box("Sections (driver to receiver, then branches)", cSections.el), box("Findings", finds)));
   return { el, run, nets: (n) => net.fill(n) };
 }
 

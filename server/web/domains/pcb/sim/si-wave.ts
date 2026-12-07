@@ -17,7 +17,7 @@ import type { IbisModelData, IvEntry, KibisFile } from "./kibis";
 import { parseKibis } from "./kibis";
 import { coupling } from "./si-coupling";
 import { bare, r2, r3 } from "./integrity-base";
-import { coupledRuns, netTopology, pathBetween, pathDelay, pickEnds, reached, TopologyError, type CoupledRun, type Topology, type TPin } from "./si-topology";
+import { coupledRuns, netSections, netTopology, pathBetween, pathDelay, pickEnds, reached, TopologyError, type CoupledRun, type NetSection, type Topology, type TPin } from "./si-topology";
 
 export { TopologyError };
 const C_MM_S = 299792458e3;
@@ -291,6 +291,8 @@ export interface WaveResult {
   net: string; nets: string[]; driver: { pin: string; model: string; vdd: number; ron_ohm?: number; rise_ns: number; fall_ns: number; source: string };
   receivers: RxResult[]; crosstalk: XtalkResult[];
   lines: { what: string; layer?: string; len_mm: number; z0: number; td_ps: number }[];
+  /** the net's sections in the order the signal meets them, with where each starts and ends (si-topology netSections) */
+  sections: NetSection[];
   stubs: { at: string; len_mm: number; td_ps: number; z0: number }[];
   waves: { t: number[]; series: { name: string; v: number[]; dashed?: boolean }[]; vih: number; vil: number; vdd: number };
   xtalk_wave?: { t: number[]; v: number[] };
@@ -456,7 +458,7 @@ export function siWaveform(m: BoardModel, o: WaveOptions): WaveResult {
   return {
     net: bare(t.nets[0]), nets: t.nets.map(bare),
     driver: { pin: driver.name, model: dm.source === "ibis" ? `IBIS ${dm.type}` : ifaceDefaults(t.nets[0]).name, vdd: dm.vdd, ron_ohm: dm.ron, rise_ns: r3(dm.rise * 1e9), fall_ns: r3(dm.fall * 1e9), source: dm.source },
-    receivers: out, crosstalk: xt, lines, stubs,
+    receivers: out, crosstalk: xt, lines, sections: netSections(t, driver.node, rx.map((r) => ({ node: r.node, name: r.name }))), stubs,
     waves: { t: pick(Float64Array.from(sim.t, (x) => x * 1e9)), series: [{ name: `${driver.name} (driver)`, v: pick(sim.v[0]), dashed: true }, ...rms.map((r, i) => ({ name: r.pin.name, v: pick(sim.v[i + 1]) }))],
       vih: rms[0] ? rms[0].model.vih : dm.vih, vil: rms[0] ? rms[0].model.vil : dm.vil, vdd: dm.vdd },
     xtalk_wave: xwave, findings, ok: !findings.some((f) => f.level === "error"), dt_ps: Math.round(dt * 1e13) / 10, notes,

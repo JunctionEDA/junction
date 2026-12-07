@@ -389,3 +389,91 @@ export function partnerNet(m: BoardModel, net: string): string | null {
   for (const n of names) { if (n === net) continue; const q = pairName(n); if (q && q.base === p.base && q.pol !== p.pol) return n; }
   return null;
 }
+
+/** One stretch of a net as a signal sees it: a run of track of one layer and width, a via (all of its barrel the
+ *  signal passes) or a part in series, with where it starts and ends, so an impedance step can be found on the board. */
+export interface NetSection {
+  /** "track", "via", "stub" (a via barrel past its last joined layer is in the via; a track leading nowhere is a stub) or "part" */
+  what: string;
+  /** which way the signal goes through it: the receiver it leads to, or "branch" for a side branch / stub */
+  route: string;
+  layer?: string; len_mm: number; width_mm?: number; z0: number; td_ps: number;
+  from: [number, number]; to: [number, number];
+  /** the change of impedance from the section before it on the way, % (more than 10 % reflects) */
+  step_pct?: number;
+  ref?: string;
+}
+
+/**
+ * The net's sections in the order the signal meets them: from the driver to each receiver (the first receiver's
+ * path, then what the others add), then the side branches.  Neighbouring pieces of track on one layer with one width
+ * are one section; the pieces of one via's barrel are one section.
+ */
+export function netSections(t: Topology, from: number, receivers: { node: number; name: string }[]): NetSection[] {
+  const out: NetSection[] = []; const used = new Set<number>();
+  const deg = new Map<number, number>(); for (const e of t.edges) { deg.set(e.a, (deg.get(e.a) || 0) + 1); deg.set(e.b, (deg.get(e.b) || 0) + 1); }
+  const xy = (n: number): [number, number] => [r3(t.nodes[n].x), r3(t.nodes[n].y)];
+  const same = (s: NetSection, e: TEdge): boolean => (e.what === "track" && s.what === "track" && s.layer === e.layer && Math.abs((s.width_mm ?? -1) - (e.w ?? -2)) < 1e-6 && Math.abs(s.z0 - e.z0) < 0.05)
+    || (e.what === "via" && s.what === "via" && (s as NetSection & { _via?: number })._via === e.via);
+  const add = (list: NetSection[], e: TEdge, a: number, b: number, route: string, joinable: boolean): void => {
+    const last = list[list.length - 1];
+    // a via piece's layers in the order the signal passes them
+    const layer = e.what === "via" && e.layer && a !== e.a ? e.layer.split("-").reverse().join("-") : e.layer;
+    if (joinable && last && same(last, e)) {
+      const l = last as NetSection & { _z?: number; _len?: number; _td?: number };
+      l._len! += e.len; l._td! += e.td; l._z! += e.z0 * Math.max(e.len, 1e-6);
+      l.to = xy(b); if (e.what === "via" && layer) l.layer = `${l.layer!.split("-")[0]}-${layer.split("-").pop()}`;
+      return;
+    }
+    const s: NetSection & { _z?: number; _len?: number; _td?: number; _via?: number } = { what: e.kind === "series" ? "part" : e.what, route, layer, len_mm: 0, z0: 0, td_ps: 0, from: xy(a), to: xy(b) };
+    if (e.what === "track" && e.w !== undefined) s.width_mm = r3(e.w);
+    if (e.kind === "series") s.ref = e.ref;
+    s._z = e.z0 * Math.max(e.len, 1e-6); s._len = e.len; s._td = e.td; s._via = e.what === "via" ? e.via : undefined;
+    list.push(s);
+  };
+  const finish = (list: NetSection[]): void => {
+    let prev: number | undefined;
+    for (const s0 of list) {
+      const s = s0 as NetSection & { _z?: number; _len?: number; _td?: number; _via?: number };
+      s.len_mm = r2(s._len!); s.td_ps = Math.round(s._td! * 1e13) / 10; s.z0 = s.what === "part" ? 0 : Math.round(s._z! / Math.max(s._len!, 1e-6) * 10) / 10;
+      if (s.what !== "part" && prev !== undefined && prev > 0) { const p = Math.round((s.z0 - prev) / prev * 100); if (p) s.step_pct = p; }
+      if (s.what !== "part") prev = s.z0;
+      delete s._z; delete s._len; delete s._td; delete s._via;
+      if (s.width_mm === undefined) delete s.width_mm; if (s.ref === undefined) delete s.ref; if (s.layer === undefined) delete s.layer;
+      out.push(s);
+    }
+  };
+  // the ways to the receivers
+  for (const r of receivers) {
+    const path = pathBetween(t, from, r.node); if (!path) continue;
+    const list: NetSection[] = []; let joinable = false;
+    for (const p of path) {
+      const e = t.edges[p.edge]; const a = p.fwd ? e.a : e.b, b = p.fwd ? e.b : e.a;
+      if (used.has(p.edge)) { joinable = false; continue; }
+      used.add(p.edge); add(list, e, a, b, r.name, joinable && (deg.get(a) === 2 || e.what === "via")); joinable = true;
+    }
+    finish(list);
+  }
+  // the side branches: walked out from where they leave the way, a stretch joined while it does not fork
+  const adj = new Map<number, number[]>(); t.edges.forEach((e, i) => { (adj.get(e.a) || adj.set(e.a, []).get(e.a)!).push(i); (adj.get(e.b) || adj.set(e.b, []).get(e.b)!).push(i); });
+  const onWay = new Set<number>(); for (const i of used) { onWay.add(t.edges[i].a); onWay.add(t.edges[i].b); } if (!used.size) onWay.add(from);
+  const stack: number[] = Array.from(onWay); const seen = new Set(onWay);
+  while (stack.length) {
+    const n = stack.shift()!;
+    for (const i of adj.get(n) || []) {
+      if (used.has(i)) continue; const list: NetSection[] = []; let a = n, ei = i, joinable = false, tipNode = n;
+      for (;;) {
+        used.add(ei); const e = t.edges[ei]; const b = e.a === a ? e.b : e.a; add(list, e, a, b, "branch", joinable); tipNode = b;
+        if (seen.has(b)) break; seen.add(b);
+        const next = (adj.get(b) || []).filter((j) => !used.has(j));
+        if (deg.get(b) !== 2 || next.length !== 1) { stack.push(b); break; }
+        a = b; ei = next[0]; joinable = true;
+      }
+      // a track that leads to nothing (no pin, no part) is a stub
+      const tip = list[list.length - 1];
+      if (tip && tip.what === "track" && deg.get(tipNode) === 1 && !t.pins.some((p) => p.node === tipNode) && !t.loads.some((l) => l.node === tipNode)) tip.what = "stub";
+      finish(list);
+    }
+  }
+  return out;
+}

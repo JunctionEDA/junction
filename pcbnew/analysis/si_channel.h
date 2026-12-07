@@ -110,6 +110,7 @@ struct EYE_RESULT
 
     std::string interfaceName;   ///< the interface the pins are modelled as (DDR3 SSTL15, USB 2.0 HS ...)
     std::string termination;     ///< the receiver's termination in words
+    std::vector<NET_SECTION> sections;   ///< the routed channel's sections, the way to the receiver first
     /// The DC level the receiver's termination holds the signal at, mV: the eye's levels are this much above their
     /// own (a DDR line terminated to VTT swings round VTT); 0 for a pair or an unterminated input.
     double      offsetMv = 0;

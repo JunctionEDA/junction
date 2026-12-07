@@ -1850,4 +1850,222 @@ std::vector<COUPLED_RUN> CoupledRuns( const PHYSICS& m, const std::vector<std::s
     return out;
 }
 
+
+
+namespace
+{
+struct SECTION_ACC
+{
+    NET_SECTION s;
+    double      z = 0, len = 0, td = 0;
+    int         via = -1;
+};
+}
+
+
+std::vector<NET_SECTION> NetSections( const TOPOLOGY& t, int from, const std::vector<std::pair<int, std::string>>& receivers )
+{
+    std::vector<NET_SECTION> out;
+    std::set<int>            used;
+    std::vector<int>         usedOrder;
+    std::map<int, int>       deg;
+
+    for( const TEDGE& e : t.edges )
+    {
+        deg[e.a]++;
+        deg[e.b]++;
+    }
+
+    auto degOf = [&]( int n ) { auto it = deg.find( n ); return it == deg.end() ? 0 : it->second; };
+    auto xy = [&]( int n, double* p )
+    {
+        p[0] = JR3( t.nodes[n].x );
+        p[1] = JR3( t.nodes[n].y );
+    };
+    auto reversed = []( const std::string& l )
+    {
+        size_t d = l.find( '-' );
+        return d == std::string::npos ? l : l.substr( d + 1 ) + "-" + l.substr( 0, d );
+    };
+    auto same = [&]( const SECTION_ACC& s, const TEDGE& e )
+    {
+        if( e.what == "track" && s.s.what == "track" )
+            return s.s.layer == e.layer && std::abs( s.s.width.value_or( -1 ) - ( std::isfinite( e.w ) ? e.w : -2 ) ) < 1e-6
+                   && std::abs( s.s.z0 - e.z0 ) < 0.05;
+
+        return e.what == "via" && s.s.what == "via" && s.via == e.via;
+    };
+    auto add = [&]( std::vector<SECTION_ACC>& list, const TEDGE& e, int a, int b, const std::string& route, bool joinable )
+    {
+        // a via piece's layers in the order the signal passes them
+        std::string layer = e.what == "via" && !e.layer.empty() && a != e.a ? reversed( e.layer ) : e.layer;
+
+        if( joinable && !list.empty() && same( list.back(), e ) )
+        {
+            SECTION_ACC& l = list.back();
+            l.len += e.len;
+            l.td += e.td;
+            l.z += e.z0 * std::max( e.len, 1e-6 );
+            xy( b, l.s.to );
+
+            if( e.what == "via" && !layer.empty() )
+                l.s.layer = l.s.layer.substr( 0, l.s.layer.find( '-' ) ) + "-" + layer.substr( layer.rfind( '-' ) + 1 );
+
+            return;
+        }
+
+        SECTION_ACC x;
+        x.s.what = e.series ? "part" : e.what;
+        x.s.route = route;
+        x.s.layer = layer;
+        xy( a, x.s.from );
+        xy( b, x.s.to );
+
+        if( e.what == "track" && std::isfinite( e.w ) )
+            x.s.width = JR3( e.w );
+
+        if( e.series )
+            x.s.ref = e.ref;
+
+        x.z = e.z0 * std::max( e.len, 1e-6 );
+        x.len = e.len;
+        x.td = e.td;
+        x.via = e.what == "via" ? e.via : -1;
+        list.push_back( x );
+    };
+    auto finish = [&]( std::vector<SECTION_ACC>& list )
+    {
+        std::optional<double> prev;
+
+        for( SECTION_ACC& x : list )
+        {
+            NET_SECTION& s = x.s;
+            s.len = JR2( x.len );
+            s.tdPs = JsRound( x.td * 1e13 ) / 10;
+            s.z0 = s.what == "part" ? 0 : JsRound( x.z / std::max( x.len, 1e-6 ) * 10 ) / 10;
+
+            if( s.what != "part" && prev && *prev > 0 )
+            {
+                int pct = (int) JsRound( ( s.z0 - *prev ) / *prev * 100 );
+
+                if( pct )
+                    s.stepPct = pct;
+            }
+
+            if( s.what != "part" )
+                prev = s.z0;
+
+            out.push_back( s );
+        }
+    };
+
+    // the ways to the receivers
+    for( const auto& [node, name] : receivers )
+    {
+        std::optional<std::vector<PATH_STEP>> path = PathBetween( t, from, node );
+
+        if( !path )
+            continue;
+
+        std::vector<SECTION_ACC> list;
+        bool                     joinable = false;
+
+        for( const PATH_STEP& p : *path )
+        {
+            const TEDGE& e = t.edges[p.edge];
+            int          a = p.fwd ? e.a : e.b, b = p.fwd ? e.b : e.a;
+
+            if( used.count( p.edge ) )
+            {
+                joinable = false;
+                continue;
+            }
+
+            used.insert( p.edge );
+            usedOrder.push_back( p.edge );
+            add( list, e, a, b, name, joinable && ( degOf( a ) == 2 || e.what == "via" ) );
+            joinable = true;
+        }
+
+        finish( list );
+    }
+
+    // the side branches: walked out from where they leave the way, a stretch joined while it does not fork
+    std::map<int, std::vector<int>> adj;
+
+    for( size_t i = 0; i < t.edges.size(); i++ )
+    {
+        adj[t.edges[i].a].push_back( (int) i );
+        adj[t.edges[i].b].push_back( (int) i );
+    }
+
+    std::deque<int> queue;
+    std::set<int>   seen;
+
+    for( int i : usedOrder )
+    {
+        for( int n : { t.edges[i].a, t.edges[i].b } )
+            if( seen.insert( n ).second )
+                queue.push_back( n );
+    }
+
+    if( usedOrder.empty() && seen.insert( from ).second )
+        queue.push_back( from );
+
+    while( !queue.empty() )
+    {
+        int n = queue.front();
+        queue.pop_front();
+
+        for( int i : adj[n] )
+        {
+            if( used.count( i ) )
+                continue;
+
+            std::vector<SECTION_ACC> list;
+            int                      a = n, ei = i, tipNode = n;
+            bool                     joinable = false;
+
+            for( ;; )
+            {
+                used.insert( ei );
+                const TEDGE& e = t.edges[ei];
+                int          b = e.a == a ? e.b : e.a;
+                add( list, e, a, b, "branch", joinable );
+                tipNode = b;
+
+                if( !seen.insert( b ).second )
+                    break;
+
+                std::vector<int> next;
+
+                for( int j : adj[b] )
+                    if( !used.count( j ) )
+                        next.push_back( j );
+
+                if( degOf( b ) != 2 || next.size() != 1 )
+                {
+                    queue.push_back( b );
+                    break;
+                }
+
+                a = b;
+                ei = next[0];
+                joinable = true;
+            }
+
+            // a track that leads to nothing (no pin, no part) is a stub
+            bool pinHere = std::any_of( t.pins.begin(), t.pins.end(), [&]( const TPIN& p ) { return p.node == tipNode; } )
+                           || std::any_of( t.loads.begin(), t.loads.end(), [&]( const TLOAD& l ) { return l.node == tipNode; } );
+
+            if( !list.empty() && list.back().s.what == "track" && degOf( tipNode ) == 1 && !pinHere )
+                list.back().s.what = "stub";
+
+            finish( list );
+        }
+    }
+
+    return out;
+}
+
 } // namespace ANALYSIS

@@ -13,7 +13,7 @@
 import type { BoardModel } from "../fab/model";
 import { traceOn, zdiff } from "../router/impedance";
 import { bare, r2, r3 } from "./integrity-base";
-import { coupledRuns, netTopology, partnerNet, pathBetween, pathDelay, pickEnds, reached, TopologyError, type TEdge, type Topology } from "./si-topology";
+import { coupledRuns, netSections, netTopology, partnerNet, pathBetween, pathDelay, pickEnds, reached, TopologyError, type NetSection, type TEdge, type Topology } from "./si-topology";
 import { esc, ifaceDefaults, type PinModel, type PinSpec, defaultPin, ibisPin } from "./si-wave";
 
 type Cx = [number, number];
@@ -301,6 +301,8 @@ export interface EyeResult {
   mask: EyeMask; pass: boolean; margin: { height_mv: number; width_ui: number };
   /** the interface the pins are modelled as (DDR3 SSTL15, USB 2.0 HS ...), and the receiver's termination in words */
   interface?: string; termination: string;
+  /** the routed channel's sections from the driver to the receiver, then its side branches (none for a Touchstone file) */
+  sections?: NetSection[];
   /** the DC level the receiver's termination holds the signal at, mV: the eye's levels are this much above their
    *  own (a DDR line terminated to VTT swings round VTT); 0 for a pair or an unterminated input */
   offset_mv: number;
@@ -330,7 +332,7 @@ export function siChannel(m: BoardModel | null, o: ChannelOptions): EyeResult {
   if (!given && !iface.rate) throw new TopologyError(`${bare(o.net)} is not a serial link this knows by its name (USB, PCIe, HDMI, SATA, Ethernet, DDR, MIPI, LVDS ...): give its line rate (rate_gbps) for an eye.`);
   const rate = (given ?? iface.rate!) * 1e9; const UI = 1 / rate;
   let H: (f: number) => Cx; let driverName = o.driver || "driver", rxName = o.receiver || "receiver"; let routeMm: number | undefined, routeNs: number | undefined; let partner: string | undefined;
-  let diff = false; let model: { d: PinModel; rx: PinModel };
+  let diff = false; let model: { d: PinModel; rx: PinModel }; let sections: NetSection[] | undefined;
   const spec = (name: string, ref: string) => (o.models ? o.models[name] || o.models[ref] || o.models["*"] || {} : {});
   const mk = (name: string, ref: string, pad: string): PinModel => { const s = spec(name, ref); const d = defaultPin(name, s, ifc); return s.ibis ? ibisPin(name, Object.assign({ corner: o.corner }, s), pad, d) : d; };
   if (o.touchstone) {
@@ -348,7 +350,7 @@ export function siChannel(m: BoardModel | null, o: ChannelOptions): EyeResult {
     const t = netTopology(m, o.net); const { driver, receivers } = pickEnds(t, o.driver, o.receiver ? [o.receiver] : undefined);
     const reach = reached(t, driver.node); const rxPin = receivers.find((r) => reach.has(r.node));
     if (!rxPin) throw new TopologyError(`No receiver is joined to ${driver.name} by the routing: finish the route first.`);
-    driverName = driver.name; rxName = rxPin.name;
+    driverName = driver.name; rxName = rxPin.name; sections = netSections(t, driver.node, [{ node: rxPin.node, name: rxPin.name }]);
     const d = mk(driver.name, driver.ref, driver.pad.number), rx = mk(rxPin.name, rxPin.ref, rxPin.pad.number);
     // the interface's default termination is at the receiver only: another pin of its connector (USB-C's A6 and B6),
     // an ESD part or another chip on the net is a load without it
@@ -431,7 +433,7 @@ export function siChannel(m: BoardModel | null, o: ChannelOptions): EyeResult {
     equalisation: { ffe: e.ffe.map(r3), ctle_db: bestDb, dfe: e.dfe.map((x) => Math.round(x * 1e4) / 1e4) },
     eye: { height_mv: Math.round(e.height * 1000), width_ui: r3(e.width * dt / UI), width_ps: Math.round(e.width * dt * 1e13) / 10, height_at_ber_mv: Math.round(hBer * 1000), width_at_ber_ui: r3(Math.max(0, wBer / UI)), centre_ps: Math.round(e.centre * dt * 1e13) / 10, level_mv: [Math.round(e.levels[0] * 1000), Math.round(e.levels[1] * 1000)] },
     mask, pass, margin: { height_mv: Math.round(hBer * 1000 - mask.height_mv), width_ui: r3(wBer / UI - mask.width_ui) },
-    interface: ifc.name, termination, offset_mv: Math.round(offset * 1000),
+    interface: ifc.name, termination, sections, offset_mv: Math.round(offset * 1000),
     pulse: { t_ps: pt, v: pv, cursor_ps: Math.round(cur * dt * 1e13) / 10, main_mv: Math.round(p[cur] * 1000), isi_mv: Math.round(e.isi * 1000) },
     density: e.density, insertion: { f_ghz: ilF, db: ilDb }, findings, ami: ami.tx || ami.rx ? ami : undefined, notes,
   };
