@@ -28,6 +28,10 @@ A ball's via normally goes to the corner that points away from the package centr
 
 The fanout also plans the escape. The outer rings leave on the surface. Each further signal layer takes one ring, plus one more for every track that fits between two vias. Layers that hold a supply plane are left out, and so is the far side when bypass capacitors sit under the package. If the rings do not all fit, the result says how many more signal layers are needed.
 
+## In the desktop app
+
+The desktop board editor has the same **Route → Fanout BGA...**. Choose the package, the rings left for surface escape, the via size and whether vias may go in the pads; the dialog selects the package and lists the vias and tracks it will add, the balls it skips and why, and which layer each ring leaves on. **Fanout** adds them as one undo step. The plan is worked out by the same C++ as the browser's engine, compared with it on real boards, so both apps fan a package out the same way.
+
 ## From the AI and Python
 
 The `fanout` edit of `apply_changes` does the same, and so does `board.fanout("U5", kind="bga")` in [Python](/docs/ai/python) (`via_in_pad=True` where nothing else fits, `skip_rings="auto"` to leave as many rings on the surface as tracks fit between the balls). The result lists `rings`, each with its layer and nets, so the escape can be routed ring by ring: `board.route(nets=ring["nets"], layers=[ring["layer"]])`.

@@ -25,6 +25,19 @@ function holeOf(c: Conductor): CopperShape | null {
   return { t: "seg", a, b, r: Math.min(w, h) / 2 };
 }
 
+/** PCB_VIA / PAD::ConditionallyFlashed: whether "remove unused layers" may take its ring off this layer. */
+function conditionallyFlashed(c: Conductor, layer: string, copper: string[]): boolean {
+  if (c.kind !== "via" && c.kind !== "pad") return false;
+  const node = c.kind === "pad" ? c.pad.node : c.item.node;
+  const startEnd = flag(node, "start_end_only"), remove = flag(node, "remove_unused_layers");
+  if (!remove && !startEnd) return false;
+  if (!startEnd && !flag(node, "keep_end_layers")) return true;   // REMOVE_ALL
+  let ends: string[];
+  if (c.kind === "via") { const ls = K.kid(node, "layers"); ends = ls ? [K.str(ls[1]), K.str(ls[2])] : [copper[0], copper[copper.length - 1]]; }
+  else ends = [copper[0], copper[copper.length - 1]];
+  return !ends.includes(layer);
+}
+
 /**
  * The per-layer shape of every conductor that is not flashed on some of its copper layers: conductor → layer → hole
  * shape.  `copper` is the board's copper stack, front to back.
@@ -49,7 +62,14 @@ export function unflashedLayers(conds: Conductor[], copper: string[]): Map<Condu
       if (ends.includes(layer) && keepEnds) continue;
       if (!startEnd) {
         if (forced.has(layer)) continue;
-        if (c.net && grid.query(c.bbox, EPS).some((o) => o !== c && o.net === c.net && o.layers.has(layer) && shapeGap(o.shape, c.shape) <= EPS)) continue;
+        // CONNECTIVITY_DATA::IsConnectedOnLayer: a via or pad touching it counts only where the two touch on this
+        // layer as ItemsTouchOnLayer sees them, each conditionally flashed one being only its hole there
+        if (c.net && grid.query(c.bbox, EPS).some((o) => {
+          if (o === c || o.net !== c.net || !o.layers.has(layer)) return false;
+          if (o.kind !== "via" && !(o.kind === "pad" && o.pad.type === "thru_hole")) return shapeGap(o.shape, c.shape) <= EPS;
+          const mine = holeOf(c), theirs = conditionallyFlashed(o, layer, copper) ? holeOf(o) : o.shape;
+          return !!mine && !!theirs && shapeGap(theirs, mine) <= EPS;
+        })) continue;
       }
       if (hole === undefined) hole = holeOf(c);
       if (!hole) break;

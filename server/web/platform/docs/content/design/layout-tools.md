@@ -10,6 +10,8 @@ keywords: [retrace, pin swap, gate swap, swap groups, query, batch edit, find si
 
 **Route → Retrace...** fits tracks you have already routed to the rules as they are now, after you changed a width or a pair gap, without re-routing. Each track keeps its path; widths change, and the two sides of a differential pair move apart or together to the new gap. A preview lists every change, and the changes that would break a clearance are left out and listed.
 
+In the desktop app, **Route → Retrace...** does the same with the same C++ plan: choose the selected tracks, their whole nets or every track, and whether to fit widths, pair gaps or both. The list shows each change and the ones kept for clearance; click a row to see it on the board, and OK applies them as one undo step.
+
 ## Pin and gate swapping
 
 Tell Junction which pins of a part are interchangeable in its **Swap Groups** field, for example `IO: 1-8, 11; ADC: A1-A4`. Then **Tools → Optimize Pin and Gate Swaps...** lets those pins (and the identical gates of multi-unit parts) take the nets that make the connections shortest, which untangles the ratsnest before you route. Afterwards **Update Schematic from PCB** carries the swaps back.

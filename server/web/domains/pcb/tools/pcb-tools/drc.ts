@@ -76,9 +76,10 @@ export function designSettings(src: string | DesignSource | DesignSettings | nul
     const classes = (ns.classes as (Partial<NetclassRules> & { name?: string } | null)[]).filter((c): c is Partial<NetclassRules> & { name: string } => !!c && !!c.name);
     const dc = classes.find((c) => c.name === "Default"); const num = (v: unknown): v is number => typeof v === "number";
     const base = { clearance: dc && num(dc.clearance) ? dc.clearance : s.clearance, track_width: dc && num(dc.track_width) ? dc.track_width : s.trackWidth, via_diameter: dc && num(dc.via_diameter) ? dc.via_diameter : s.viaDiameter, via_drill: dc && num(dc.via_drill) ? dc.via_drill : s.viaDrill };
-    const dpGap = dc && num(dc.diff_pair_gap) ? dc.diff_pair_gap : undefined;
+    const dpGap = dc && num(dc.diff_pair_gap) ? dc.diff_pair_gap : undefined, dpWidth = dc && num(dc.diff_pair_width) ? dc.diff_pair_width : undefined;
     for (const c of classes) s.netclasses[c.name] = { clearance: num(c.clearance) ? c.clearance : base.clearance, track_width: num(c.track_width) ? c.track_width : base.track_width, via_diameter: num(c.via_diameter) ? c.via_diameter : base.via_diameter, via_drill: num(c.via_drill) ? c.via_drill : base.via_drill,
       ...(num(c.diff_pair_gap) ? { diff_pair_gap: c.diff_pair_gap } : num(dpGap) ? { diff_pair_gap: dpGap } : {}),
+      ...(num(c.diff_pair_width) ? { diff_pair_width: c.diff_pair_width } : num(dpWidth) ? { diff_pair_width: dpWidth } : {}),
       ...(typeof c.microvia_diameter === "number" ? { microvia_diameter: c.microvia_diameter } : {}), ...(typeof c.microvia_drill === "number" ? { microvia_drill: c.microvia_drill } : {}) };
     if (s.netclasses.Default) { s.clearance = s.netclasses.Default.clearance; s.trackWidth = s.netclasses.Default.track_width; s.viaDiameter = s.netclasses.Default.via_diameter; s.viaDrill = s.netclasses.Default.via_drill; }
     // NET_SETTINGS keeps the classes' own values and priorities: a net in several classes gets their composite

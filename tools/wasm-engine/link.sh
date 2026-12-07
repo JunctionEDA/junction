@@ -58,6 +58,6 @@ em++ ${OPT:--O2} $EH $TH -o $OUT/junction-engine.js \
   -sMALLOC=mimalloc -sMODULARIZE=1 -sEXPORT_NAME=JunctionEngine \
   -sENVIRONMENT=web,worker,node -sEXIT_RUNTIME=0 \
   -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString,ENV \
-  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_load,_jx_apply,_jx_item,_jx_conn,_jx_fonts_changed,_jx_counts,_jx_fill,_jx_zone_changes,_jx_drc,_jx_save,_jx_job,_jx_netlist,_jx_ratsnest,_jx_teardrops,_jx_drag_ratsnest,_jx_route,_jx_route_start,_jx_route_move,_jx_route_fix,_jx_route_cancel \
+  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_load,_jx_apply,_jx_item,_jx_conn,_jx_fonts_changed,_jx_counts,_jx_fill,_jx_zone_changes,_jx_drc,_jx_save,_jx_job,_jx_netlist,_jx_ratsnest,_jx_teardrops,_jx_drag_ratsnest,_jx_route,_jx_route_start,_jx_route_move,_jx_route_fix,_jx_route_cancel,_jx_analysis \
   --pre-js $ENG/pre.js ${EXTRA}
 ls -la $OUT

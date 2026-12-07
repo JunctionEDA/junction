@@ -3221,6 +3221,25 @@ TOOL_ACTION PCB_ACTIONS::routerSettingsDialog( TOOL_ACTION_ARGS()
         .Tooltip( _( "Open Interactive Router settings" ) )
         .Icon( BITMAPS::tools ) );
 
+TOOL_ACTION PCB_ACTIONS::fanoutBga( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.fanoutBga" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Fanout BGA..." ) )
+        .Tooltip( _( "Give every ball of a grid array a dogbone to a via between the balls" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::retraceSelected( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.retraceSelected" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Retrace..." ) )
+        .Tooltip( _( "Fit the routed tracks to the rules as they stand now: widths and pair gaps, keeping each path" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::assignNetTool( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.assignNetTool" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Assign Net by Clicking" ) )
+        .Tooltip( _( "Take a net from a pad, track, via or zone, then click copper to put it on that net" ) )
+        .Flags( AF_ACTIVATE ) );
+
 TOOL_ACTION PCB_ACTIONS::routerDiffPairDialog( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.DiffPairDialog" )
         .Scope( AS_GLOBAL )

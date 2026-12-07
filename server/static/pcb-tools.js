@@ -63974,6 +63974,19 @@ Press <esc> to cancel all; double-click to finish`;
     const a = [p.x - dx, p.y - dy], b = [p.x + dx, p.y + dy];
     return { t: "seg", a, b, r: Math.min(w, h) / 2 };
   }
+  function conditionallyFlashed(c, layer, copper) {
+    if (c.kind !== "via" && c.kind !== "pad") return false;
+    const node = c.kind === "pad" ? c.pad.node : c.item.node;
+    const startEnd = flag(node, "start_end_only"), remove = flag(node, "remove_unused_layers");
+    if (!remove && !startEnd) return false;
+    if (!startEnd && !flag(node, "keep_end_layers")) return true;
+    let ends;
+    if (c.kind === "via") {
+      const ls = K.kid(node, "layers");
+      ends = ls ? [K.str(ls[1]), K.str(ls[2])] : [copper[0], copper[copper.length - 1]];
+    } else ends = [copper[0], copper[copper.length - 1]];
+    return !ends.includes(layer);
+  }
   function unflashedLayers(conds2, copper) {
     const out = /* @__PURE__ */ new Map();
     const cand = conds2.filter((c) => c.kind === "via" || c.kind === "pad" && c.pad.type === "thru_hole");
@@ -63997,7 +64010,12 @@ Press <esc> to cancel all; double-click to finish`;
         if (ends.includes(layer) && keepEnds) continue;
         if (!startEnd) {
           if (forced.has(layer)) continue;
-          if (c.net && grid.query(c.bbox, EPS2).some((o) => o !== c && o.net === c.net && o.layers.has(layer) && shapeGap(o.shape, c.shape) <= EPS2)) continue;
+          if (c.net && grid.query(c.bbox, EPS2).some((o) => {
+            if (o === c || o.net !== c.net || !o.layers.has(layer)) return false;
+            if (o.kind !== "via" && !(o.kind === "pad" && o.pad.type === "thru_hole")) return shapeGap(o.shape, c.shape) <= EPS2;
+            const mine = holeOf(c), theirs = conditionallyFlashed(o, layer, copper) ? holeOf(o) : o.shape;
+            return !!mine && !!theirs && shapeGap(theirs, mine) <= EPS2;
+          })) continue;
         }
         if (hole === void 0) hole = holeOf(c);
         if (!hole) break;
@@ -67742,13 +67760,14 @@ Press <esc> to cancel all; double-click to finish`;
       const dc = classes.find((c) => c.name === "Default");
       const num26 = (v) => typeof v === "number";
       const base2 = { clearance: dc && num26(dc.clearance) ? dc.clearance : s.clearance, track_width: dc && num26(dc.track_width) ? dc.track_width : s.trackWidth, via_diameter: dc && num26(dc.via_diameter) ? dc.via_diameter : s.viaDiameter, via_drill: dc && num26(dc.via_drill) ? dc.via_drill : s.viaDrill };
-      const dpGap = dc && num26(dc.diff_pair_gap) ? dc.diff_pair_gap : void 0;
+      const dpGap = dc && num26(dc.diff_pair_gap) ? dc.diff_pair_gap : void 0, dpWidth = dc && num26(dc.diff_pair_width) ? dc.diff_pair_width : void 0;
       for (const c of classes) s.netclasses[c.name] = {
         clearance: num26(c.clearance) ? c.clearance : base2.clearance,
         track_width: num26(c.track_width) ? c.track_width : base2.track_width,
         via_diameter: num26(c.via_diameter) ? c.via_diameter : base2.via_diameter,
         via_drill: num26(c.via_drill) ? c.via_drill : base2.via_drill,
         ...num26(c.diff_pair_gap) ? { diff_pair_gap: c.diff_pair_gap } : num26(dpGap) ? { diff_pair_gap: dpGap } : {},
+        ...num26(c.diff_pair_width) ? { diff_pair_width: c.diff_pair_width } : num26(dpWidth) ? { diff_pair_width: dpWidth } : {},
         ...typeof c.microvia_diameter === "number" ? { microvia_diameter: c.microvia_diameter } : {},
         ...typeof c.microvia_drill === "number" ? { microvia_drill: c.microvia_drill } : {}
       };
@@ -112057,16 +112076,22 @@ Please remove the objects that use these layers first.`, page: 1 };
     const added = [];
     const conds2 = conductors(doc).filter((c) => c.kind !== "zone");
     const grid = boxGrid(conds2, (c) => c.bbox, 2);
+    const unfl = unflashedLayers(conds2, doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]);
     const conflict = (net, layer, a, b, w, ignore) => {
       const shape2 = { t: "seg", a, b, r: w / 2 };
       const bb = shapeBBox(shape2);
       const myClr = netClearance(s, net);
+      const rank2 = (k) => k === "pad" ? 0 : k === "via" ? 1 : 2;
+      let best = null;
       for (const c of grid.query(bb, 2)) {
         if (!c.net || c.net === net || ignore.has(c.id) || !c.layers.has(layer)) continue;
-        const need = Math.max(myClr, netClearance(s, c.net));
-        if (shapeGap(shape2, c.shape) < need - 1e-4) return `${c.kind === "pad" ? "a pad" : c.kind === "via" ? "a via" : "a track"} of ${c.net} would be ${Math.round(shapeGap(shape2, c.shape) * 1e3) / 1e3} mm away (clearance ${need} mm)`;
+        const need = Math.max(myClr, netClearance(s, c.net)), d = shapeGap(shape2, unfl.get(c)?.get(layer) || c.shape);
+        if (!(d < need - 1e-4)) continue;
+        const gap = Math.round(d * 1e3) / 1e3;
+        const tie = !!best && Math.abs(gap - best.gap) <= 15e-4;
+        if (!best || !tie && gap < best.gap || tie && (rank2(c.kind) < rank2(best.kind) || rank2(c.kind) === rank2(best.kind) && c.net < best.net)) best = { kind: c.kind, net: c.net, gap, need };
       }
-      return null;
+      return best ? `${best.kind === "pad" ? "a pad" : best.kind === "via" ? "a via" : "a track"} of ${best.net} would be ${best.gap} mm away (clearance ${best.need} mm)` : null;
     };
     let pairs = 0;
     const moved = /* @__PURE__ */ new Map();
@@ -112198,7 +112223,7 @@ Please remove the objects that use these layers first.`, page: 1 };
     for (const { node, item } of out.values()) changes.push(replacedChange(item, node));
     for (const n2 of added) {
       const a = pt(n2, "start"), b = pt(n2, "end");
-      if (len3(sub9(a, b)) > 1e-4) changes.push(addedChange(doc, n2));
+      if (len3(sub9(a, b)) > 1e-4) changes.push(upsertChange({ id: K.str(K.kid(n2, "uuid")[1]), kind: "segment", node: n2 }, "ADDED", { name: netName2(doc, n2), code: 0 }));
     }
     const nw = rows.filter((r) => r.what === "width").length, ng = rows.filter((r) => r.what === "gap").length;
     const label2 = `Retrace ${[nw ? `${nw} track width${nw === 1 ? "" : "s"}` : "", ng ? `${ng} pair gap${ng === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") || "nothing"}`;
@@ -113005,15 +113030,15 @@ ${setEnd3(b.name)}`);
     const supply = o.supplies || SUPPLY;
     const viasAt = [];
     for (const it of doc.items.values()) if (it.kind === "via") {
-      const a = K.atOf(it.node), sz = K.kid(it.node, "size"), n2 = K.kid(it.node, "net");
-      viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: n2 ? K.str(n2[n2.length - 1]) : "" });
+      const a = K.atOf(it.node), sz = K.kid(it.node, "size");
+      viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: netName2(doc, it.node) });
     }
     const before = viasAt.length;
     const tracks = [];
     for (const it of doc.items.values()) if (it.kind === "segment") {
-      const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer"), n2 = K.kid(it.node, "net");
+      const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer");
       if (!a || !b) continue;
-      tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: n2 ? K.str(n2[n2.length - 1]) : "" });
+      tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: netName2(doc, it.node) });
     }
     const reach = Math.hypot(grid.cols * grid.pitchX, grid.rows * grid.pitchY) / 2 + 2;
     const others = [];

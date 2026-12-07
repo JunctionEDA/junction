@@ -16,6 +16,7 @@ import type { IrResult } from "../../sim/ir-drop";
 import type { PdnResult } from "../../sim/pdn-ac";
 import type { ThermalResult } from "../../sim/thermal";
 import { channelPage, ddrPage, signalNets, waveformPage } from "./si-analysis";
+import { engineAnalysis } from "../../engine/bridge";
 
 type Pt = [number, number];
 const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -157,8 +158,13 @@ export function openSignalIntegrity(ctx: ToolCtx): void {
     try {
       const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
       const list = nets.get().split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-      res = f.siCheck(fctx, { scope: scope.get() === "all" ? "all" : "fast", nets: list.length ? list : undefined, rate_gbps: rate.get() > 0 ? rate.get() : undefined,
-        max_stub_mm: stub.get() > 0 ? stub.get() : undefined, margin: margin.get() > 0 ? margin.get() : undefined, return_via_mm: reach.get() > 0 ? reach.get() : undefined });
+      const opts = { scope: scope.get() === "all" ? "all" as const : "fast" as const, nets: list.length ? list : undefined, rate_gbps: rate.get() > 0 ? rate.get() : undefined,
+        max_stub_mm: stub.get() > 0 ? stub.get() : undefined, margin: margin.get() > 0 ? margin.get() : undefined, return_via_mm: reach.get() > 0 ? reach.get() : undefined };
+      // the shared C++ check (pcbnew/analysis/si_check.cpp, the desktop's Inspect > Signal Integrity) when the engine
+      // runs it; its answer is the TS one's shape.  A refusal comes back as { error } and is shown like the TS throw.
+      const fromEngine = await engineAnalysis({ kind: "si_check", ...opts });
+      if (fromEngine && typeof fromEngine.error === "string") throw new Error(fromEngine.error);
+      res = fromEngine ? (fromEngine as unknown as SiResult) : f.siCheck(fctx, opts);
       const r = res;
       summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "No errors" : "Needs work"),
         ...f.siSummary(r).map((t) => h("div", null, t)), h("div", { style: "color:var(--muted)" }, `Stackup: ${r.stackup}`), ...r.notes.map((t) => h("div", { style: "color:var(--muted)" }, t)));

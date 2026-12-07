@@ -546,6 +546,9 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_body_clearance.cpp
     analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp
+    analysis/bga_fanout.cpp
+    analysis/retrace.cpp
+    analysis/route_plans_tool.cpp
     analysis/analysis_json.cpp
     analysis/analysis_overlay.cpp
     analysis/board_analysis_tool.cpp

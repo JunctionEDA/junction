@@ -15,7 +15,8 @@ import { matchDpSuffix } from "./diffpair";
 import { netName } from "./dru-eval";
 import { ruleSize } from "./global-tracks";
 import { conductors } from "./netlist";
-import { addedChange, replacedChange } from "./changes";
+import { unflashedLayers } from "./drc-flash";
+import { replacedChange, upsertChange } from "./changes";
 import { K } from "./state";
 import { clone, layerOf, pt, r6, widthOf } from "./util";
 
@@ -85,14 +86,22 @@ export function retracePlan(doc: BoardDoc, s: DesignSettings, o: RetraceOpts = {
   // clearance: the copper of other nets, by box
   const conds: Conductor[] = conductors(doc).filter((c) => c.kind !== "zone");
   const grid = boxGrid(conds, (c) => c.bbox, 2);
+  // a via or plated hole that is not flashed on a layer (remove unused layers) is only its hole there (GetEffectiveShape)
+  const unfl = unflashedLayers(conds, doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]);
   const conflict = (net: string, layer: string, a: Pt, b: Pt, w: number, ignore: Set<string>): string | null => {
     const shape = { t: "seg" as const, a, b, r: w / 2 }; const bb = shapeBBox(shape); const myClr = netClearance(s, net);
+    // the closest offender is named (then pad, via, track, then by net), so the desktop's C++ names the same one
+    const rank = (k: string) => (k === "pad" ? 0 : k === "via" ? 1 : 2);
+    let best: { kind: string; net: string; gap: number; need: number } | null = null;
     for (const c of grid.query(bb, 2)) {
       if (!c.net || c.net === net || ignore.has(c.id) || !c.layers.has(layer)) continue;
-      const need = Math.max(myClr, netClearance(s, c.net));
-      if (shapeGap(shape, c.shape) < need - 1e-4) return `${c.kind === "pad" ? "a pad" : c.kind === "via" ? "a via" : "a track"} of ${c.net} would be ${(Math.round(shapeGap(shape, c.shape) * 1000) / 1000)} mm away (clearance ${need} mm)`;
+      const need = Math.max(myClr, netClearance(s, c.net)), d = shapeGap(shape, unfl.get(c)?.get(layer) || c.shape);
+      if (!(d < need - 1e-4)) continue;
+      const gap = Math.round(d * 1000) / 1000;
+      const tie = !!best && Math.abs(gap - best.gap) <= 0.0015;   // within 1.5 um: equal (each engine rounds a moved end its own way)
+      if (!best || (!tie && gap < best.gap) || (tie && (rank(c.kind) < rank(best.kind) || (rank(c.kind) === rank(best.kind) && c.net < best.net)))) best = { kind: c.kind, net: c.net, gap, need };
     }
-    return null;
+    return best ? `${best.kind === "pad" ? "a pad" : best.kind === "via" ? "a via" : "a track"} of ${best.net} would be ${best.gap} mm away (clearance ${best.need} mm)` : null;
   };
 
   // 1. gaps: the coupled runs of each pair on each layer
@@ -180,7 +189,8 @@ export function retracePlan(doc: BoardDoc, s: DesignSettings, o: RetraceOpts = {
 
   const changes: PcbChange[] = [];
   for (const { node, item } of out.values()) changes.push(replacedChange(item, node));
-  for (const n of added) { const a = pt(n, "start")!, b = pt(n, "end")!; if (len(sub(a, b)) > 1e-4) changes.push(addedChange(doc, n)); }
+  // a plan only: the necks go out as ADDED changes without joining the board (the dialog previews the plan on every option change)
+  for (const n of added) { const a = pt(n, "start")!, b = pt(n, "end")!; if (len(sub(a, b)) > 1e-4) changes.push(upsertChange({ id: K.str(K.kid(n, "uuid")![1]), kind: "segment", node: n } as never, "ADDED", { name: netName(doc, n), code: 0 } as never)); }
   const nw = rows.filter((r) => r.what === "width").length, ng = rows.filter((r) => r.what === "gap").length;
   const label = `Retrace ${[nw ? `${nw} track width${nw === 1 ? "" : "s"}` : "", ng ? `${ng} pair gap${ng === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") || "nothing"}`;
   return { changes, rows, skipped, label, tracks: picked.length, pairs };

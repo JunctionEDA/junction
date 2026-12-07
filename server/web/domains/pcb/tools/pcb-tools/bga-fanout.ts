@@ -12,6 +12,7 @@ import { upsertChange } from "./changes";
 import { segmentNode, viaNode } from "./nodes";
 import { netclassOf } from "./drc";
 import { K } from "./state";
+import { netName } from "./dru-eval";
 
 export interface BgaGrid { pitchX: number; pitchY: number; cols: number; rows: number; balls: number }
 export interface BgaOptions { skipRings?: number | "auto"; viaInPad?: boolean; viaSize?: number; viaDrill?: number; width?: number; nets?: string[] | null; supplies?: RegExp }
@@ -66,12 +67,12 @@ export function bgaFanout(doc: BoardDoc, fp: KItem, s: DesignSettings, o: BgaOpt
   const skipRings = o.skipRings === "auto" ? surface : Math.max(0, Math.floor(o.skipRings ?? 1)); const nets = o.nets ? new Set(o.nets) : null; const supply = o.supplies || SUPPLY;
   // vias and copper already there (a ball fanned before keeps its via)
   const viasAt: { x: number; y: number; r: number; net: string }[] = [];
-  for (const it of doc.items.values()) if (it.kind === "via") { const a = K.atOf(it.node), sz = K.kid(it.node, "size"), n = K.kid(it.node, "net"); viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: n ? K.str(n[n.length - 1]) : "" }); }
+  for (const it of doc.items.values()) if (it.kind === "via") { const a = K.atOf(it.node), sz = K.kid(it.node, "size"); viasAt.push({ x: a[0], y: a[1], r: sz ? K.num(sz[1]) / 2 : 0.3, net: netName(doc, it.node) }); }
   const before = viasAt.length;
   // other copper a new via or dogbone must keep clear of: tracks on any layer (the via goes through them all) and the pads of other parts (bypass capacitors under the package)
   const tracks: { a: [number, number]; b: [number, number]; r: number; layer: string; net: string }[] = [];
-  for (const it of doc.items.values()) if (it.kind === "segment") { const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer"), n = K.kid(it.node, "net"); if (!a || !b) continue;
-    tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: n ? K.str(n[n.length - 1]) : "" }); }
+  for (const it of doc.items.values()) if (it.kind === "segment") { const a = K.kid(it.node, "start"), b = K.kid(it.node, "end"), wd = K.kid(it.node, "width"), l = K.kid(it.node, "layer"); if (!a || !b) continue;
+    tracks.push({ a: [K.num(a[1]), K.num(a[2])], b: [K.num(b[1]), K.num(b[2])], r: wd ? K.num(wd[1]) / 2 : 0.1, layer: l ? K.str(l[1]) : "", net: netName(doc, it.node) }); }
   const reach = Math.hypot(grid.cols * grid.pitchX, grid.rows * grid.pitchY) / 2 + 2;
   const others: { p: ReturnType<typeof padsOf>[number]; net: string }[] = [];
   for (const it of doc.items.values()) if (it.kind === "footprint" && it.id !== fp.id) { const at = K.atOf(it.node); if (Math.hypot(at[0] - fx, at[1] - fy) > reach + 10) continue;
