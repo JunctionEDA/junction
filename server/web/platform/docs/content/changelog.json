@@ -3,6 +3,7 @@
     "id": "2026-12-08",
     "date": "2026-12-08",
     "items": [
+      { "title": "3D thermal simulation", "summary": "Inspect > 3D Thermal Simulation... solves the board and every part on it in 3D for their steady temperature: each copper layer as a slab of its own thickness, via barrels, every part's body with a package model inside (die, paddle or substrate, leads, solder, the air under it), natural or forced convection and radiation from every face, and heatsinks, cold plates, clamps or insulated faces. It gives each part's junction, case and board temperature, its theta JA, JC and JB, the coupling between parts with what-if powers, layer and surface maps, sections, sweeps, a report and a VTK export for ParaView. The browser and the desktop run the same C++ solver, and MCP has it as simulate_power mode thermal3d.", "doc": "analysis/thermal-3d" },
       { "title": "Autoroute in the desktop app", "summary": "The desktop board editor now has Tools > External Plugins > Autoroute... with the browser's options (scope, layers, vias, rip-up, zones, effort), a progress window with Stop and Keep, one undo step and a report of what is left. It is the browser's autorouter ported line by line to the shared C++ core and compared with it on the demo boards.", "doc": "design/autorouter" }
     ]
   },

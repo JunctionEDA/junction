@@ -467,6 +467,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::signalIntegrity );
     inspectMenu->Add( PCB_ACTIONS::powerIntegrity );
     inspectMenu->Add( PCB_ACTIONS::thermalMap );
+    inspectMenu->Add( PCB_ACTIONS::thermal3d );
     inspectMenu->Add( PCB_ACTIONS::arInspect, ACTION_MENU::CHECK );
     inspectMenu->Add( ACTIONS::measureTool );
 

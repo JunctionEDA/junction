@@ -2682,6 +2682,13 @@ TOOL_ACTION PCB_ACTIONS::thermalMap( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Thermal Map..." ) )
         .Tooltip( _( "Solve the board's steady temperature from the parts' power and the rails' copper loss" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::thermal3d( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.thermal3d" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "3D Thermal Simulation..." ) )
+        .Tooltip( _( "Solve the board and its parts in 3D for their steady temperature: junctions, cases, thermal "
+                     "resistances and coupling" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::emSimulation( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.emSimulation" )
         .Scope( AS_GLOBAL )

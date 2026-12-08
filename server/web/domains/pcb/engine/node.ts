@@ -94,6 +94,19 @@ export async function nodeEngineRoute(input: { pcb: string; pro: string | null; 
   const ratsnest = JSON.parse(M.ccall("jx_ratsnest", "string", [], []));
   return { answers, changes, ratsnest, version: M.jxVersion };
 }
+/**
+ * A board analysis of pcbnew/analysis (analysis_json.h: thermal3d, ir_drop, …) on a board given as text, in this process:
+ * the C++ the desktop and the web editor's engine run.  The answer as JSON (an { error } when the analysis refuses), or
+ * null when there is no engine here.
+ */
+export async function nodeEngineAnalysis(input: { pcb: string; pro: string | null; dru: string | null }, request: Record<string, unknown>): Promise<any | null> {
+  if (!nodeEngineAvailable()) return null;
+  const M = await open();
+  const put = (name: string, text: string | null): void => { const p = "/work/" + name; if (text === null) { if (M.FS.analyzePath(p).exists) M.FS.unlink(p); } else M.FS.writeFile(p, text); };
+  put("board.kicad_pcb", input.pcb); put("board.kicad_pro", input.pro); put("board.kicad_dru", input.dru);
+  if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");
+  return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request)]));
+}
 /** KiCad's ratsnest of a board given as text (RN_NET edges in nm, by net code), or null. */
 export async function nodeEngineRatsnest(input: { pcb: string; pro: string | null; dru: string | null }): Promise<NodeEngineRouteResult["ratsnest"] | null> {
   const r = await nodeEngineRoute(input, []); return r ? r.ratsnest : null;

@@ -28,7 +28,7 @@ import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { textFaces } from "../fonts-used";
-import { nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob } from "../engine/node";
+import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
 import { zip as zipFiles } from "../fab/zip";
 import { checkLayout } from "../ai/layout";
@@ -710,12 +710,32 @@ async function simulateEmTool(req: Request): Promise<Reply> {
   });
 }
 
+/**
+ * simulate_power mode "thermal3d": the board and its parts solved in 3D (pcbnew/analysis/thermal_3d.cpp on the wasm
+ * engine in this process, the code the desktop and the web dialog run).  The answer without its maps unless plot.
+ */
+async function thermal3dOf(sess: DocSession, doc: any, ed: any, a: any): Promise<Reply> {
+  if (!nodeEngineAvailable()) throw new ToolError("The 3D thermal solver runs on the board engine, which this server does not have. Use mode \"thermal\" for the 2.5D map.");
+  const rq: Record<string, unknown> = { kind: "thermal3d" };
+  for (const k of ["powers", "rails", "limits", "heights", "packages", "die_fraction", "ambient_c", "airflow_ms", "airflow_dir", "orientation", "resolution", "bodies", "couple", "board_max_c",
+    "heatsinks", "cold_plate", "clamps", "insulate", "sources", "coupling", "coupling_max", "section", "profile", "sweep", "cell", "plating"]) if (a[k] !== undefined) rq[k] = a[k];
+  rq.maps = a.plot === true || a.map === true; rq.view = false;
+  const out = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: ed && ed.proSettings ? ed.proSettings : null, dru: ed && ed.druText ? ed.druText : null }, rq);
+  if (!out) throw new ToolError("The board engine is not available on this server.");
+  if (typeof out.error === "string") throw new ToolError(out.error);
+  const result: any = Object.assign({ document: sess.entry.path }, out);
+  if (a.summary === true) { for (const k of ["maps", "coupling", "rails", "section", "profile"]) delete result[k]; if (Array.isArray(result.parts)) result.parts = result.parts.slice(0, typeof a.limit === "number" ? a.limit : 12); }
+  else if (typeof a.limit === "number" && Array.isArray(result.parts)) result.parts = result.parts.slice(0, a.limit);
+  return { result };
+}
+
 /** check_signal_integrity and simulate_power: sim/integrity-run.ts on the board as it stands (fills included). */
 function integrityTool(which: "si" | "pi") {
   return async (req: Request): Promise<Reply> => {
     const p = needProject(req); const a = Object.assign({}, req.args || {}); delete a.project; delete a.document;
-    return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc) => {
+    return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc, ed) => {
       if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
+      if (which === "pi" && a.mode === "thermal3d") return thermal3dOf(sess, doc, ed, a);
       try {
         if (which === "si" && ["waveform", "channel", "ddr"].includes(a.mode)) {
           // the project's IBIS, AMI and Touchstone files, for the pin models and the channel (read by name)

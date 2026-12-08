@@ -15,6 +15,7 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "an-sim-file-menu.webp" => (include_bytes!("../web/platform/docs/content/img/an-sim-file-menu.webp"), "image/webp"),
         "an-sim-menu.webp" => (include_bytes!("../web/platform/docs/content/img/an-sim-menu.webp"), "image/webp"),
         "an-simulator.webp" => (include_bytes!("../web/platform/docs/content/img/an-simulator.webp"), "image/webp"),
+        "an-thermal-3d.webp" => (include_bytes!("../web/platform/docs/content/img/an-thermal-3d.webp"), "image/webp"),
         "an-thermal-map.webp" => (include_bytes!("../web/platform/docs/content/img/an-thermal-map.webp"), "image/webp"),
         "basics-board.webp" => (include_bytes!("../web/platform/docs/content/img/basics-board.webp"), "image/webp"),
         "collab-chat.webp" => (include_bytes!("../web/platform/docs/content/img/collab-chat.webp"), "image/webp"),

@@ -49340,6 +49340,13 @@ var require_pcb_tools = __commonJS({
                 local2 = q42;
               }
             }
+            if (local2) {
+              const L = local2, n22 = (v) => Math.round(v * 1e6);
+              local2 = L.filter((u, i) => {
+                const a = L[(i + L.length - 1) % L.length], b = L[(i + 1) % L.length];
+                return (n22(u[0]) - n22(a[0])) * (n22(b[1]) - n22(u[1])) - (n22(u[1]) - n22(a[1])) * (n22(b[0]) - n22(u[0])) !== 0;
+              });
+            }
           }
           if (local2 && local2.length >= 3) {
             const R32 = rotator2(p.rot);
@@ -169144,7 +169151,7 @@ var init_tables = __esm({
           ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]
         ]],
         ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "module:fanoutBga", "module:assignNetTool", "-", "routerSettingsDialog"]],
-        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "module:arInspect", "measureTool", "-", "runDRC", "toggleLiveDrc", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "libraryDrift|Library Drift Report...", "offGridItems", "module:alignToGrid", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
+        ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "module:arInspect", "measureTool", "-", "runDRC", "toggleLiveDrc", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "libraryDrift|Library Drift Report...", "offGridItems", "module:alignToGrid", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
         ["&Tools", [
           "updatePcbFromSchematic",
           "showEeschema",
@@ -169358,6 +169365,7 @@ var init_tables = __esm({
       "signalIntegrity",
       "powerIntegrity",
       "thermalMap",
+      "thermal3d",
       "offGridItems",
       "clearPinnedRulers",
       "pinRuler",
@@ -254130,8 +254138,11 @@ var Router = class _Router {
       const names2 = l ? [K23.str(l[1])] : ls ? ls.slice(1).map(K23.str) : [];
       const out2 = /* @__PURE__ */ new Set();
       for (const nm5 of names2) {
-        if (nm5 === "*.Cu" || nm5 === "F&B.Cu") all2.forEach((i) => out2.add(i));
-        else {
+        if (nm5 === "*.Cu") all2.forEach((i) => out2.add(i));
+        else if (nm5 === "F&B.Cu") {
+          out2.add(0);
+          out2.add(copper.length - 1);
+        } else {
           const i = copper.indexOf(nm5);
           if (i >= 0) out2.add(i);
         }
@@ -258870,6 +258881,28 @@ function selectedNets(ctx) {
   }
   return Array.from(out2);
 }
+var engineApi = () => {
+  try {
+    return root2.CollabEditor && root2.CollabEditor.engine && root2.CollabEditor.engine.hasAnalysis ? root2.CollabEditor.engine : null;
+  } catch {
+    return null;
+  }
+};
+var engineRoutes = () => {
+  const e = engineApi();
+  return !!e && e.hasAnalysis("autoroute");
+};
+async function engineRun(ctx, opts2) {
+  const e = engineApi();
+  if (!e || !e.hasAnalysis("autoroute")) return null;
+  const a = await e.analysis({ kind: "autoroute", options: opts2 });
+  if (!a || a.error || !Array.isArray(a.items)) return null;
+  const P5 = root2.PcbTools, doc2 = ctx.doc;
+  const table4 = P5.netTable(doc2);
+  const netObj = (name) => name ? table4.byName.get(name) || { code: 0, name } : null;
+  const changes = a.items.map((i) => P5.addedChange(doc2, i.kind === "via" ? P5.viaNode(doc2, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null) : P5.segmentNode(doc2, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)), netObj(i.netName)));
+  return { res: a, changes };
+}
 async function autoroute(ctx, opts2 = {}, ui) {
   const K23 = ctx.K || root2.KiCadCanvas, P5 = root2.PcbTools;
   const doc2 = ctx.doc;
@@ -258877,6 +258910,28 @@ async function autoroute(ctx, opts2 = {}, ui) {
   if (!doc2 || ctx.viewOnly || running) return empty2;
   const stamp2 = docStamp(doc2);
   const me3 = running = { router: null, cancelled: false, done: false };
+  if (engineRoutes()) {
+    let got = null;
+    try {
+      got = await engineRun(ctx, opts2);
+    } catch (e) {
+      console.warn("autoroute engine", e);
+    }
+    if (me3.cancelled) {
+      me3.done = true;
+      if (running === me3) running = null;
+      return Object.assign(empty2, { cancelled: true });
+    }
+    if (got && docStamp(doc2) === stamp2 && doc2 === (ctx.liveDoc ? ctx.liveDoc() : doc2)) {
+      me3.done = true;
+      if (running === me3) running = null;
+      const r = got.res;
+      const ids2 = got.changes.map((c) => c.id);
+      for (let i = 0; i < got.changes.length; i += CHUNK) ctx.commit(got.changes.slice(i, i + CHUNK), "autoroute");
+      if (ctx.requestRender) ctx.requestRender();
+      return { refillAsked: false, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids: ids2, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
+    }
+  }
   let res, router;
   try {
     const it = routeRuns(K23, P5, doc2, settingsOf(ctx), opts2, (r) => {
@@ -259050,23 +259105,23 @@ function runWithProgress(ctx, opts2) {
     width: 420,
     okLabel: "Stop and keep",
     build(body) {
-      text7 = note(body, "Reading the board\u2026");
+      text7 = note(body, engineRoutes() ? "Routing with the board engine\u2026" : "Reading the board\u2026");
       const track = document.createElement("div");
       track.style.cssText = "height:8px;border:1px solid var(--line);border-radius:var(--r-3);background:var(--panel);overflow:hidden;margin:8px 0";
       bar = document.createElement("div");
       bar.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s";
       track.appendChild(bar);
       body.appendChild(track);
-      note(body, "Stop and keep lays down what is routed so far. Cancel changes nothing.");
+      note(body, engineRoutes() ? "The board engine lays the whole route at once. Cancel changes nothing." : "Stop and keep lays down what is routed so far. Cancel changes nothing.");
     },
     ok() {
-      if (running) running.router.stopped = true;
+      if (running && running.router) running.router.stopped = true;
       return finished ? void 0 : false;
     },
     cancel() {
       if (running && !finished) {
         running.cancelled = true;
-        running.router.stopped = true;
+        if (running.router) running.router.stopped = true;
       }
     }
   });
@@ -260236,7 +260291,7 @@ function autoplace(ctx, opts2 = {}) {
   if (ctx.requestRender) ctx.requestRender();
   return { moved: changes.length, parts: res.placements.length, groups: res.groups.length, score: res.score, ids };
 }
-var engineApi = () => {
+var engineApi2 = () => {
   try {
     return root3.CollabEditor && root3.CollabEditor.engine && root3.CollabEditor.engine.hasAnalysis ? root3.CollabEditor.engine : null;
   } catch {
@@ -260244,11 +260299,11 @@ var engineApi = () => {
   }
 };
 var engineHasAnalysis = (kind) => {
-  const e = engineApi();
+  const e = engineApi2();
   return !!e && e.hasAnalysis(kind);
 };
 var engineAnalysis = async (r) => {
-  const e = engineApi();
+  const e = engineApi2();
   return e ? e.analysis(r) : null;
 };
 async function enginePlace(o) {

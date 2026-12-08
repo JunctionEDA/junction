@@ -78,6 +78,7 @@ import { clearStitchViaExclusions, excludeStitchVia, newViaStitchDialog } from "
 import { openVertexEditor } from "./vertex-editor";
 import { openEmSimulation } from "./em-sim";
 import { openPowerIntegrity, openSignalIntegrity, openThermalMap } from "./integrity";
+import { openThermal3d } from "./thermal3d";
 import { applyDesignBlockLayout, expandSelection, generatePlacementRuleAreas, installMultichannel, repeatLayout, unlinkLayout, updateLinkedLayouts } from "./multichannel";
 
 type Run = (ctx: ToolCtx) => void | boolean;
@@ -220,6 +221,7 @@ export function installPcbDialogs(): void {
   action("signalIntegrity", "Signal Integrity...", "", openSignalIntegrity);   // ours: reference plane, return vias, via stubs and backdrill (sim/si-check.ts)
   action("powerIntegrity", "Power Integrity...", "", openPowerIntegrity);   // ours: DC voltage drop and current density (sim/ir-drop.ts), AC PDN impedance (sim/pdn-ac.ts)
   action("thermalMap", "Thermal Map...", "", openThermalMap);
+  action("thermal3d", "3D Thermal Simulation...", "", openThermal3d);
   action("offGridItems", "Off-Grid Items...", "", openOffGrid);   // ours: footprints, vias and track ends off the grid, and the fix (pcb-tools/off-grid.ts)   // ours: the board's temperature from the parts' power and the rails' copper, coupled with the DC drop (sim/thermal.ts)
   action("inspectClearance", "Clearance Resolution", "", openClearance);
   action("inspectConstraints", "Constraints Resolution", "", openConstraints);

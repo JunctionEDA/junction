@@ -17,6 +17,7 @@
 
 #include "board_analysis_tool.h"
 #include "dialog_board_analysis.h"
+#include "dialog_thermal_3d.h"
 #include "dialog_em_simulation.h"
 #include "dialog_inspect_checks.h"
 #include "dialog_inspect_more.h"
@@ -105,6 +106,13 @@ int BOARD_ANALYSIS_TOOL::PowerIntegrity( const TOOL_EVENT& aEvent )
 int BOARD_ANALYSIS_TOOL::ThermalMap( const TOOL_EVENT& aEvent )
 {
     showOne<DIALOG_THERMAL_MAP>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionThermalMap" ) );
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::Thermal3d( const TOOL_EVENT& aEvent )
+{
+    showOne<DIALOG_THERMAL_3D>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionThermal3d" ) );
     return 0;
 }
 
@@ -503,6 +511,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::PowerIntegrity, PCB_ACTIONS::powerIntegrity.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ThermalMap, PCB_ACTIONS::thermalMap.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::Thermal3d, PCB_ACTIONS::thermal3d.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::EmSimulation, PCB_ACTIONS::emSimulation.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ManufacturingChecks, PCB_ACTIONS::manufacturingChecks.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ClearanceMatrix, PCB_ACTIONS::clearanceMatrix.MakeEvent() );

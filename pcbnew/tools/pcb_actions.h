@@ -628,6 +628,7 @@ public:
     static TOOL_ACTION signalIntegrity;
     static TOOL_ACTION powerIntegrity;
     static TOOL_ACTION thermalMap;
+    static TOOL_ACTION thermal3d;
     static TOOL_ACTION emSimulation;
     static TOOL_ACTION manufacturingChecks;
     static TOOL_ACTION clearanceMatrix;

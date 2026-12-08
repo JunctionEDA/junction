@@ -7614,6 +7614,33 @@ def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambien
     return res
 
 
+def _thermal3d(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+               airflow_dir: str | None = None, orientation: str | None = None, resolution: str | None = None, limits: dict | None = None,
+               heights: dict | None = None, packages: dict | None = None, heatsinks: list | None = None, cold_plate: dict | None = None,
+               clamps: list | None = None, insulate: list | None = None, sweep: dict | None = None, section: dict | None = None,
+               profile: dict | None = None, coupling: bool | None = None, board_max_c: float | None = None, fill: bool = True) -> dict:
+    """The board and its parts solved in 3D for their steady temperature (pcbnew/analysis/thermal_3d.cpp; Inspect >
+    3D Thermal Simulation): every copper layer a slab of its own thickness, the laminate and via barrels between, each
+    part a body (Height field, 3D model or class; heights={"J1": 8.5}) with its package inside (packages={"U1": "bga"}:
+    chip, leaded, exposed_pad, bga, bare_die, tht, module), heat into the dies (powers={"U1": 0.8} W, else a Power
+    field or a linear regulator's (Vin - Vout) I; rails={"3V3": 0.5} A adds the copper's Joule heat), every free face
+    losing heat by convection (airflow_ms along airflow_dir, orientation "flat" or "vertical") and radiation, or to
+    heatsinks=[{"ref": "U1", "r_sa": 12}], cold_plate={"side": "bottom", "temp_c": 40}, clamps=[{"x", "y", "r", "temp_c"}],
+    insulate=["bottom"].  Returns {"ok", "summary", "parts" (junction_c, case_c, board_c, thermal: theta_ja, psi_jt,
+    psi_jb, to_board_pct), "coupling" (refs, k_per_w, offset_c: junction = offset + k_per_w x W), "board_max",
+    "heat", "findings", "assumed"}; with sweep={"param": "ambient_c", "values": [...]}, section or profile those too."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal3d", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, airflow_dir=airflow_dir,
+                orientation=orientation, resolution=resolution, limits=limits, heights=heights, packages=packages, heatsinks=heatsinks,
+                cold_plate=cold_plate, clamps=clamps, insulate=insulate, sweep=sweep, section=section, profile=profile,
+                coupling=coupling, board_max_c=board_max_c, plot=False)
+    return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+
+
 def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
     """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
     \`max_drop_pct\` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
@@ -7710,6 +7737,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.power_check = _power_check
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
+    Board.thermal3d = _thermal3d
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare
@@ -15162,9 +15190,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),j=new Int32Array(new SharedArrayBuffer(4)),i="";function S(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
-`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=Y.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(j,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
+`;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
+`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=Y.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
+`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh
@@ -15200,6 +15228,6 @@ def __kc_run(code, dry=False):
     if project is not None and project.log:
         out["notes"] = project.log[-60:]
     return json.dumps(out)
-`;async function $(){let e=JSON.parse(S()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:A}=require(s+"pyodide.js"),a=await A({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),S())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let C=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(C(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
+`;async function $(){let e=JSON.parse(j()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:A}=require(s+"pyodide.js"),a=await A({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),j())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let C=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(C(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
 `).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=n.join(`
 `),d(o),process.exit(0)}$().catch(e=>{try{d({done:!0,ok:!1,error:"The Python runtime could not be started: "+String(e&&e.message||e),output:""})}finally{process.exit(1)}});

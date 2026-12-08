@@ -657,6 +657,33 @@ def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambien
     return res
 
 
+def _thermal3d(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+               airflow_dir: str | None = None, orientation: str | None = None, resolution: str | None = None, limits: dict | None = None,
+               heights: dict | None = None, packages: dict | None = None, heatsinks: list | None = None, cold_plate: dict | None = None,
+               clamps: list | None = None, insulate: list | None = None, sweep: dict | None = None, section: dict | None = None,
+               profile: dict | None = None, coupling: bool | None = None, board_max_c: float | None = None, fill: bool = True) -> dict:
+    """The board and its parts solved in 3D for their steady temperature (pcbnew/analysis/thermal_3d.cpp; Inspect >
+    3D Thermal Simulation): every copper layer a slab of its own thickness, the laminate and via barrels between, each
+    part a body (Height field, 3D model or class; heights={"J1": 8.5}) with its package inside (packages={"U1": "bga"}:
+    chip, leaded, exposed_pad, bga, bare_die, tht, module), heat into the dies (powers={"U1": 0.8} W, else a Power
+    field or a linear regulator's (Vin - Vout) I; rails={"3V3": 0.5} A adds the copper's Joule heat), every free face
+    losing heat by convection (airflow_ms along airflow_dir, orientation "flat" or "vertical") and radiation, or to
+    heatsinks=[{"ref": "U1", "r_sa": 12}], cold_plate={"side": "bottom", "temp_c": 40}, clamps=[{"x", "y", "r", "temp_c"}],
+    insulate=["bottom"].  Returns {"ok", "summary", "parts" (junction_c, case_c, board_c, thermal: theta_ja, psi_jt,
+    psi_jb, to_board_pct), "coupling" (refs, k_per_w, offset_c: junction = offset + k_per_w x W), "board_max",
+    "heat", "findings", "assumed"}; with sweep={"param": "ambient_c", "values": [...]}, section or profile those too."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal3d", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, airflow_dir=airflow_dir,
+                orientation=orientation, resolution=resolution, limits=limits, heights=heights, packages=packages, heatsinks=heatsinks,
+                cold_plate=cold_plate, clamps=clamps, insulate=insulate, sweep=sweep, section=section, profile=profile,
+                coupling=coupling, board_max_c=board_max_c, plot=False)
+    return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+
+
 def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
     """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
     `max_drop_pct` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
@@ -753,6 +780,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.power_check = _power_check
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
+    Board.thermal3d = _thermal3d
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare
