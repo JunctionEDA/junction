@@ -60,6 +60,9 @@
 #include <sexpr/sexpr_parser.h>
 #include <wx/filename.h>
 #include <symbol_editor/symbol_editor_settings.h>
+#include <datasheet/datasheet_part.h>
+#include <fstream>
+#include <sstream>
 
 using namespace JX;
 
@@ -481,7 +484,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
 
     json out = { { "abi", SCH_ENGINE_ABI },
                  { "kicad", std::string( GetBuildVersion().ToUTF8() ) },
-                 { "jobs", jobs } };
+                 { "jobs", jobs },
+                 { "datasheet", true } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -497,6 +501,42 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
  * The answer: { ok, code (kicad-cli's exit code), messages: [ { severity, text } ],
  * outputs: [ paths the job reported ], files: [ { name, bytes } ] under "list", ms }.
  */
+/**
+ * The Symbol and Footprint from Datasheet wizard (common/datasheet/datasheet_part.h): { op: "read", pdf: "<file>" }
+ * reads a datasheet, { op: "build", ... } makes the symbol and the footprint, { op: "ipc", id, values } builds one
+ * IPC-7351B footprint wizard.
+ */
+EMSCRIPTEN_KEEPALIVE const char* jx_datasheet( const char* aRequestJson )
+{
+    json request = json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+
+    if( !request.is_object() )
+        request = json::object();
+
+    std::string bytes;
+    std::string pdf = request.value( "pdf", std::string() );
+
+    if( !pdf.empty() )
+    {
+        std::ifstream     f( pdf, std::ios::binary );
+        std::stringstream ss;
+        ss << f.rdbuf();
+        bytes = ss.str();
+    }
+
+    try
+    {
+        g_result = DATASHEET::DatasheetPartJson( request, bytes ).dump();
+    }
+    catch( const std::exception& e )
+    {
+        g_result = json( { { "error", e.what() } } ).dump();
+    }
+
+    return g_result.c_str();
+}
+
+
 /// The host put new font files in the font folder: read it again before the next text is drawn.
 EMSCRIPTEN_KEEPALIVE void jx_fonts_changed()
 {
@@ -697,6 +737,8 @@ int main()
                 out = jx_version();
             else if( fn == "job" )
                 out = jx_job( cmd.value( "request", json::object() ).dump().c_str() );
+            else if( fn == "datasheet" )
+                out = jx_datasheet( cmd.value( "request", json::object() ).dump().c_str() );
             else
                 out = "{\"error\":\"unknown fn\"}";
         }

@@ -3,6 +3,7 @@
     "id": "2026-12-08",
     "date": "2026-12-08",
     "items": [
+      { "title": "Symbol and footprint from a datasheet", "summary": "The symbol and footprint editors (browser and desktop) have File > New Symbol from Datasheet... and New Footprint from Datasheet...: give a datasheet PDF's address or file and it reads the pin table and the package's dimension table, fills in the IPC-7351B footprint wizard (values it had to estimate are marked), lays the symbol out the KiCad way and shows both before you create them. AI assistants get the same as the part_from_datasheet tool.", "doc": "design/part-from-datasheet" },
       { "title": "Autoroute in the desktop app", "summary": "The desktop board editor now has Tools > External Plugins > Autoroute... with the browser's options (scope, layers, vias, rip-up, zones, effort), a progress window with Stop and Keep, one undo step and a report of what is left. It is the browser's autorouter ported line by line to the shared C++ core and compared with it on the demo boards.", "doc": "design/autorouter" }
     ]
   },

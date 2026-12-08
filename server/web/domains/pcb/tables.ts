@@ -142,7 +142,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
 };
 /** The Footprint Editor's menu bar (pcbnew/menubar_footprint_editor.cpp), in its order. */
 export const FPEDIT_MENUS: [string, MenuEntry[]][] = [
-  ["&File", ["newLibrary", "addLibrary", "newFootprint", "createFootprint", "editLibFpInFpEditor", "-", "save", "saveAs", "revert", "-",
+  ["&File", ["newLibrary", "addLibrary", "newFootprint", "createFootprint", "createFootprintFromDatasheet", "editLibFpInFpEditor", "-", "save", "saveAs", "revert", "-",
     ["Import", ["importFootprint|Footprint...", "importPackedLibrary|Packed Library...", "placeImportedGraphics|Graphics...", "module:importPadDelays|Pad-to-Die Delays..."]],
     ["Export", ["exportFootprint|Footprint...", "exportFootprintAsSVG|Footprint as &SVG...", "exportFootprintAsPNG|View as &PNG...", "-", "exportPackedLibrary|Library as Packed File..."]],
     "-", "compareFpLibraryWithFile", "-", "footprintProperties", "-", "print", "-", "close"]],
@@ -162,7 +162,7 @@ export const FPEDIT_MENUS: [string, MenuEntry[]][] = [
   ["&Help", HELP_MENU],
 ];
 /** Actions only the Footprint Editor runs: the board editor's hotkeys skip them (Ctrl+N stays New there). */
-export const FPEDIT_ONLY = new Set(["newLibrary", "addLibrary", "newFootprint", "createFootprint", "editLibFpInFpEditor", "saveAs", "footprintProperties", "importFootprint", "exportFootprint", "importPackedLibrary", "exportPackedLibrary",
+export const FPEDIT_ONLY = new Set(["newLibrary", "addLibrary", "newFootprint", "createFootprint", "createFootprintFromDatasheet", "editLibFpInFpEditor", "saveAs", "footprintProperties", "importFootprint", "exportFootprint", "importPackedLibrary", "exportPackedLibrary",
   "exportFootprintAsSVG", "exportFootprintAsPNG", "compareFpLibraryWithFile", "showLibFootprintFieldsTable", "padTable", "enumeratePads", "showLibraryTree", "nextFootprintTab", "prevFootprintTab", "closeFootprintTab",
   "placePad", "placeThtPad", "placeSmdPad", "placeNpthPad", "placePasteAperturePad", "setAnchor", "checkFootprint", "showFootprintUsers", "loadFpFromBoard", "saveFpToBoard", "repairFootprint",
   "explodePad", "recombinePad", "pushPadSettings", "copyPadSettings", "applyPadSettings", "defaultPadProperties", "deleteFootprint", "renameFootprint"]);

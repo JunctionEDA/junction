@@ -1287,6 +1287,13 @@ TOOL_ACTION PCB_ACTIONS::createFootprint( TOOL_ACTION_ARGS()
         .Tooltip( _( "Create a new footprint using the Footprint Wizard" ) )
         .Icon( BITMAPS::module_wizard ) );
 
+TOOL_ACTION PCB_ACTIONS::createFootprintFromDatasheet( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.ModuleEditor.createFootprintFromDatasheet" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "New Footprint from Datasheet..." ) )
+        .Tooltip( _( "Create a footprint (and its symbol) from the package drawing and pin table of a datasheet PDF" ) )
+        .Icon( BITMAPS::datasheet ) );
+
 TOOL_ACTION PCB_ACTIONS::editFootprint( TOOL_ACTION_ARGS()
         .Name( "pcbnew.ModuleEditor.editFootprint" )
         .Scope( AS_GLOBAL )

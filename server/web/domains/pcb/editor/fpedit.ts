@@ -23,7 +23,8 @@ import { showPane, syncSchModes } from "./panes";
 import { commitObservers, setTool, toolCtx, undoStack } from "./tools";
 import { api, toast } from "./util";
 import { liveDocument, saveTextDocument, sendDocOps } from "./projectfile";
-import { confirmBox, promptText } from "../dialogs/dom";
+import { confirmBox, promptText, download } from "../dialogs/dom";
+import { datasheetPartDialog } from "./datasheet";
 import { listDialog, messageBox } from "./pcbdialogs/ui";
 import { enumPadsDialog, footprintCheckerDialog, footprintUsersDialog, footprintPropertiesDialog, padTableDialog, pushPadDialog } from "./pcbdialogs/fp-editor";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
@@ -641,6 +642,21 @@ async function newFootprint(targetLib?: string): Promise<void> {
 async function createFootprint(targetLib?: string): Promise<void> {
   if (E.viewOnly || !state.project) { toast("You can view this project but not change it"); return; }
   const text = await footprintWizardDialog(); if (!text) return;
+  await addBuiltFootprint(text, "Create Footprint", targetLib);
+}
+/**
+ * FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromDatasheet: DIALOG_DATASHEET_PART (editor/datasheet.ts) reads a
+ * datasheet's package and pins; its footprint goes into the target library the way the Footprint Wizard's does, and
+ * the symbol is downloaded as a .kicad_sym when asked for.
+ */
+async function createFootprintFromDatasheet(targetLib?: string): Promise<void> {
+  if (E.viewOnly || !state.project) { toast("You can view this project but not change it"); return; }
+  const part = await datasheetPartDialog("footprint"); if (!part || !part.footprint) return;
+  if (part.downloadSymbol && part.symbolLib) download(`${part.symbolName || "symbol"}.kicad_sym`, part.symbolLib, "text/plain;charset=utf-8");
+  await addBuiltFootprint(part.footprint, "New Footprint from Datasheet", targetLib);
+}
+/** BeginNewFootprint / AddFootprintToBoard / tryToSaveFootprintInLibrary for a footprint a wizard built. */
+async function addBuiltFootprint(text: string, title: string, targetLib?: string): Promise<void> {
   let t: Any = null; try { t = KiCadCanvas.parse(text); } catch { t = null; }
   if (!Array.isArray(t) || t[0] !== "footprint") { toast("The wizard did not build a footprint the editor can read.", 4000); return; }
   const t2: Any = wizardFootprintTree(t, NEW_FILE_VERSION, KiCadCanvas.parse);
@@ -648,7 +664,7 @@ async function createFootprint(targetLib?: string): Promise<void> {
   const want = targetLib || (isFpReadOnlyLib() ? state.docId!.slice(4).split(":")[0] : state.doc && state.doc.docType === "footprint" && !isFpPrivate() ? fpLibIdOf(state.doc.path).lib : "");
   let lib = want ? projectFpLibs().find((l) => l.name === want) || null : null;
   if (want && !lib) await messageBoxAsync(`The footprint could not be added to the selected library ('${want}'). This library is read-only.`);
-  if (!lib) lib = await pickLibrary("Create Footprint"); if (!lib) return;
+  if (!lib) lib = await pickLibrary(title); if (!lib) return;
   const name = str(t2[1]).split("").filter((c) => !FP_NAME_INVALID.includes(c)).join("") || "Untitled"; t2[1] = name;
   const text2 = FD().prettify(KiCadCanvas.serialize(t2));
   // tryToSaveFootprintInLibrary -> SaveFootprintInLibrary: an existing file of that name is written over (the same
@@ -656,7 +672,7 @@ async function createFootprint(targetLib?: string): Promise<void> {
   const existing = lib.footprints.find((f) => f.name === name);
   if (existing) {
     if (!(await confirmBox("Confirmation", `Footprint ${name} already exists in ${lib.name}.`, "Overwrite"))) return;
-    if (await overwriteFootprintDoc(existing.docId, text2, "Create Footprint")) { setStatusBar({ message: `Footprint '${name}' saved in library '${lib.name}'.` }); publishLibs(); }
+    if (await overwriteFootprintDoc(existing.docId, text2, title)) { setStatusBar({ message: `Footprint '${name}' saved in library '${lib.name}'.` }); publishLibs(); }
     return;
   }
   const d = await createFootprintDoc(lib, name, text2); if (!d) return;
@@ -1300,7 +1316,7 @@ export function installFpEditHandlers(HANDLERS: Record<string, ActionHandler>): 
   close: ((a) => { if (isFpEdit()) { void closeFootprintEditor(); return; } if (prevClose) prevClose(a); }) as ActionHandler,
   save: ((a) => { if (isFpEdit()) { saveFootprint(); return; } prevSave(a); }) as ActionHandler,
   revert: ((a) => { if (isFpEdit()) { revertFootprint(); return; } if (prevRevert) prevRevert(a); }) as ActionHandler,
-  saveAs: fpOnly(saveAs), newFootprint: fpOnly(() => newFootprint()), createFootprint: fpOnly(() => createFootprint()), newLibrary: fpOnly(newLibrary), footprintProperties: fpOnly(footprintProperties),
+  saveAs: fpOnly(saveAs), newFootprint: fpOnly(() => newFootprint()), createFootprint: fpOnly(() => createFootprint()), createFootprintFromDatasheet: fpOnly(() => createFootprintFromDatasheet()), newLibrary: fpOnly(newLibrary), footprintProperties: fpOnly(footprintProperties),
   enumeratePads: fpOnly(enumeratePads), checkFootprint: fpOnly(checkFootprint), padTable: fpOnly(padTable), showLibFootprintFieldsTable: fpOnly(libFootprintFieldsTable), pushPadSettings,
   copyPadSettings, applyPadSettings,
   explodePad: fpOnly(editPad), recombinePad: fpOnly(editPad), exportFootprint: fpOnly(exportFootprint), exportFootprintAsSVG: fpOnly(exportFootprintAsSVG), exportFootprintAsPNG: fpOnly(exportFootprintAsPNG),
@@ -1339,3 +1355,25 @@ export const fpEditApi = { footprintDocUrl, repairChanges, treeLibs, doc: () => 
   footprintText: (docId: string): Promise<string | null> => footprintTextOf(docId),
   action: (id: string) => { const h = handlersRef && handlersRef[id]; if (h) h(null); return !!h; } };
 (window as unknown as { KiCadFpEdit?: typeof fpEditApi }).KiCadFpEdit = fpEditApi;
+
+/**
+ * The symbol editor's "Also save the footprint in library" (New Symbol from Datasheet...): a footprint a wizard built
+ * written into the project footprint library `libName` (an existing footprint of that name is replaced), as
+ * SYMBOL_EDIT_FRAME::CreateSymbolFromDatasheet writes the .kicad_mod beside the symbol.  The "<lib>:<name>" it was
+ * saved as, or null.
+ */
+export async function saveBuiltFootprint(libName: string, text: string): Promise<string | null> {
+  await libTableRows();
+  const lib = projectFpLibs().find((l) => l.name === libName); if (!lib) return null;
+  let t: Any = null; try { t = KiCadCanvas.parse(text); } catch { t = null; }
+  if (!Array.isArray(t) || t[0] !== "footprint") return null;
+  const t2: Any = wizardFootprintTree(t, NEW_FILE_VERSION, KiCadCanvas.parse);
+  const name = str(t2[1]).split("").filter((c) => !FP_NAME_INVALID.includes(c)).join("") || "Untitled"; t2[1] = name;
+  const dir = lib.uri.replace(/^\$\{KIPRJMOD\}\/?/, "").replace(/\/+$/, "") || `${lib.name}.pretty`;
+  const r = await importFootprintFiles([{ path: `${dir}/${name}.kicad_mod`, text: FD().prettify(KiCadCanvas.serialize(t2)) }]);
+  if (r.failed.length) return null;
+  publishLibs();
+  return `${lib.name}:${name}`;
+}
+/** The project's footprint libraries, for a "save the footprint in" choice outside the footprint editor. */
+export async function projectFpLibNames(): Promise<string[]> { await libTableRows(); return projectFpLibs().map((l) => l.name); }

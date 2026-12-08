@@ -380,7 +380,7 @@ int SYMBOL_EDITOR_CONTROL::AddSymbol( const TOOL_EVENT& aEvent )
     wxString           msg;
 
     // Allow creating a new symbol before choosing a library
-    if( !aEvent.IsAction( &SCH_ACTIONS::newSymbol ) )
+    if( !aEvent.IsAction( &SCH_ACTIONS::newSymbol ) && !aEvent.IsAction( &SCH_ACTIONS::newSymbolFromDatasheet ) )
     {
         if( libName.IsEmpty() )
         {
@@ -410,6 +410,8 @@ int SYMBOL_EDITOR_CONTROL::AddSymbol( const TOOL_EVENT& aEvent )
         editFrame->CreateNewSymbol( target.GetLibItemName() );
     else if( aEvent.IsAction( &SCH_ACTIONS::importSymbol ) )
         editFrame->ImportSymbol();
+    else if( aEvent.IsAction( &SCH_ACTIONS::newSymbolFromDatasheet ) )
+        editFrame->CreateSymbolFromDatasheet();
 
     return 0;
 }
@@ -1275,6 +1277,7 @@ void SYMBOL_EDITOR_CONTROL::setTransitions()
     Go( &SYMBOL_EDITOR_CONTROL::AddSymbol,             SCH_ACTIONS::newSymbol.MakeEvent() );
     Go( &SYMBOL_EDITOR_CONTROL::AddSymbol,             SCH_ACTIONS::deriveFromExistingSymbol.MakeEvent() );
     Go( &SYMBOL_EDITOR_CONTROL::AddSymbol,             SCH_ACTIONS::importSymbol.MakeEvent() );
+    Go( &SYMBOL_EDITOR_CONTROL::AddSymbol,             SCH_ACTIONS::newSymbolFromDatasheet.MakeEvent() );
     Go( &SYMBOL_EDITOR_CONTROL::EditSymbol,            SCH_ACTIONS::editSymbol.MakeEvent() );
     Go( &SYMBOL_EDITOR_CONTROL::EditLibrarySymbol,     SCH_ACTIONS::editLibSymbolWithLibEdit.MakeEvent() );
 

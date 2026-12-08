@@ -370,6 +370,7 @@ set ( EESCHEMA_LIBEDIT_SRCS
     symbol_editor/symbol_editor.cpp
     symbol_editor/symbol_editor_tab_context.cpp
     symbol_editor/symbol_editor_import_export.cpp
+    symbol_editor/symbol_editor_datasheet.cpp
     symbol_editor/symbol_editor_plotter.cpp
     symbol_editor/symbol_editor_settings.cpp
     symbol_editor/symbol_editor_undo_redo.cpp

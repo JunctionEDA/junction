@@ -538,6 +538,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/github/restore-file", post(github::restore_file))
         // The design assistant (ai.rs)
         .route("/api/ai/datasheet", post(datasheet::read))
+        .route("/api/datasheet/pdf", post(datasheet::pdf))
         .route("/api/fonts/catalog", get(fonts::catalog_json))
         .route("/api/fonts/preview", get(fonts::preview))
         .route("/api/projects/{id}/fonts", get(fonts::project_fonts))

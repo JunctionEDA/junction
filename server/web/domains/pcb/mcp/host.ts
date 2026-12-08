@@ -28,7 +28,7 @@ import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { textFaces } from "../fonts-used";
-import { nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob } from "../engine/node";
+import { nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
 import { zip as zipFiles } from "../fab/zip";
 import { checkLayout } from "../ai/layout";
@@ -2037,6 +2037,57 @@ async function footprintWizardTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * part_from_datasheet: New Symbol / Footprint from Datasheet (editor/datasheet.ts, common/datasheet/datasheet_part.cpp)
+ * on the schematic engine here.  The server fetches the PDF; the engine reads its packages, dimension tables and pin
+ * tables and builds the symbol (laid out as the symbol tidy does) and the IPC-7351B footprint for the chosen package.
+ */
+async function partFromDatasheetTool(req: Request): Promise<Reply> {
+  const a = req.args || {};
+  const url = String(a.url || "").trim();
+  if (!/^https?:\/\//i.test(url)) throw new ToolError("part_from_datasheet needs the https address of the datasheet PDF (find_datasheets lists a design's links).");
+  if (!nodeSchEngineAvailable()) throw new ToolError("The datasheet reader runs on KiCad's schematic engine, which is not available on this server.");
+  let resp: Response;
+  try { resp = await W.fetch("/api/datasheet/pdf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }); }
+  catch { throw new ToolError("The datasheet could not be fetched: the server could not be reached."); }
+  if (!resp.ok) { let m = ""; try { const j: any = await resp.json(); m = j.message || j.error || ""; } catch { /* not JSON */ } throw new ToolError(m || `The datasheet could not be fetched (${resp.status}).`); }
+  const pdf = new Uint8Array(await resp.arrayBuffer());
+  const info: any = await nodeEngineDatasheet({ op: "read" }, pdf);
+  if (!info) throw new ToolError("The datasheet reader did not start.");
+  if (info.error) throw new ToolError(`This PDF could not be read: ${info.error}`);
+  const packages = (info.packages || []) as any[]; const pinSets = (info.pinSets || []) as any[];
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let pk = info.package as number;
+  if (typeof a.package === "string" && a.package.trim()) {
+    const want = norm(a.package);
+    pk = packages.findIndex((p) => norm(p.name) === want); if (pk < 0) pk = packages.findIndex((p) => norm(p.name).includes(want) || want.includes(norm(p.name)));
+    if (pk < 0 && !a.wizard) throw new ToolError(`The datasheet has no package "${a.package}"; it has ${packages.map((p) => p.name).join(", ") || "none it could read"}. Give wizard and values to build the footprint yourself.`);
+  }
+  const pkg = pk >= 0 ? packages[pk] : null; const prop = pkg && pkg.proposal;
+  let set = typeof a.pin_list === "number" ? a.pin_list : pkg && pkg.pinSet >= 0 ? pkg.pinSet : info.pinSet;
+  if (typeof a.pin_list === "string") set = pinSets.findIndex((s) => norm(s.label).includes(norm(a.pin_list)));
+  const pins = Array.isArray(a.pins) && a.pins.length ? a.pins.map((p: any) => ({ number: String(p.number), name: String(p.name || ""), etype: String(p.type || p.etype || "passive") }))
+    : set >= 0 && pinSets[set] ? pinSets[set].pins.map((p: any) => ({ number: p.number, name: p.name, etype: p.etype })) : [];
+  const wizard = typeof a.wizard === "string" && a.wizard ? a.wizard : prop ? prop.wizard : "";
+  const given = a.values && typeof a.values === "object" ? a.values as Record<string, unknown> : {};
+  const values: Record<string, string> = { ...(prop && prop.wizard === wizard ? prop.values : {}) }; for (const [k, v] of Object.entries(given)) values[k] = String(v);
+  const lib = typeof a.library === "string" && a.library.trim() ? a.library.trim() : "Datasheet";
+  const out: any = await nodeEngineDatasheet({ op: "build", name: String(a.name || info.part || "PART"), reference: String(a.reference || "U"), datasheet: url, description: String(a.description || ""),
+    pins, footprint: wizard ? { wizard, values, extra: prop && prop.wizard === wizard ? prop.extra : {}, name: String(a.footprint_name || (prop && prop.footprintName) || "") } : undefined, footprintLibrary: lib });
+  if (!out) throw new ToolError("The datasheet reader did not start.");
+  if (out.error) throw new ToolError(String(out.error));
+  const estimated = prop && prop.wizard === wizard ? (prop.estimated as string[]).filter((k) => !(k in given)) : [];
+  return { result: {
+    part: info.part, pages: info.pageCount,
+    packages: packages.map((p, i) => ({ index: i, name: p.name, family: p.family, pins: p.pins, dimensions_page: p.dimsPage || undefined, chosen: i === pk || undefined })),
+    pin_lists: pinSets.map((s, i) => ({ index: i, label: s.label, source: s.source, page: s.page, pins: s.pins.length, chosen: i === set || undefined })),
+    pins: pins.length, wizard: wizard || undefined, values: wizard ? values : undefined, estimated: estimated.length ? estimated : undefined, notes: prop && prop.notes && prop.notes.length ? prop.notes : undefined,
+    warnings: out.warnings && out.warnings.length ? out.warnings : undefined, messages: out.messages || undefined,
+    symbol_name: out.symbolName || undefined, symbol: out.symbol || undefined, fpid: out.footprintId || undefined, footprint: out.footprint || undefined,
+    note: (estimated.length ? `Check the estimated values (${estimated.join(", ")}) against the datasheet's package drawing (read_datasheet, view_datasheet) and pass them in values. ` : "")
+      + "Put the part in a design with apply_changes: the symbol text as a library symbol, footprints {fpid: footprint} to update_from_schematic." } };
+}
+
+/**
  * hdi: the board's HDI construction (pcb-tools/hdi.ts): report (structure, IPC-2226 type, the presses of its
  * sequential lamination with what is drilled after each, vias by span, via-in-pad), check (the HDI checks alone),
  * set (the settings, written to the project file under junction.hdi), fix_via_in_pad (fill and cap the vias in pads).
@@ -2599,6 +2650,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   part_libraries: partLibrariesTool,
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
+  part_from_datasheet: partFromDatasheetTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

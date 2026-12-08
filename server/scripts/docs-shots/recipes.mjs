@@ -36,6 +36,14 @@ export const RECIPES = [
   { name: 'sch-erc', open: 'sch', steps: async (h) => { await h.run('Inspect', 'runERC'); await h.wait(800); await h.btn('Run ERC'); await h.wait(6000); }, clip: 'dialog' },
   { name: 'sch-assign-footprints', open: 'sch', steps: async (h) => { await h.run('Tools', 'assignFootprints'); await h.wait(4000); } },
   { name: 'sch-symbol-editor', open: 'sch', steps: async (h) => { await h.run('Tools', 'showSymbolEditor'); await h.wait(3000); } },
+  { name: 'design-datasheet-wizard', open: 'sch', steps: async (h) => {
+      // New Symbol from Datasheet... on the small datasheet scripts/datasheet-fixture.cjs makes (no vendor's PDF copied)
+      const { mkPdf } = (await import('../datasheet-fixture.cjs')).default;
+      await h.run('Tools', 'showSymbolEditor'); await h.wait(3000);
+      await h.click('.se-mb[data-menu="File"]'); await h.wait(300); await h.page.getByText('New Symbol from Datasheet...', { exact: true }).first().click(); await h.wait(800);
+      await h.page.setInputFiles('input[data-k="ds-file"]', { name: 'XYZ1234.pdf', mimeType: 'application/pdf', buffer: mkPdf() });
+      await h.page.waitForFunction(() => /packages/.test((document.querySelector('[data-k="ds-summary"]') || {}).textContent || ''), null, { timeout: 30000 }); await h.wait(2500);
+    }, clip: 'dialog' },
   { name: 'sch-lib-table', open: 'sch', steps: async (h) => { await h.run('Preferences', 'showSymbolLibTable'); await h.wait(1500); }, clip: 'dialog' },
 
   // ---------------------------------------------------------------- basics: the board
