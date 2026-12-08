@@ -3251,6 +3251,13 @@ TOOL_ACTION PCB_ACTIONS::routerSettingsDialog( TOOL_ACTION_ARGS()
         .Tooltip( _( "Open Interactive Router settings" ) )
         .Icon( BITMAPS::tools ) );
 
+TOOL_ACTION PCB_ACTIONS::autoroute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.autoroute" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Autoroute..." ) )
+        .Tooltip( _( "Route the unrouted connections of the board, or of the selection, within the design rules" ) )
+        .Icon( BITMAPS::ps_router ) );
+
 TOOL_ACTION PCB_ACTIONS::fanoutBga( TOOL_ACTION_ARGS()
         .Name( "pcbnew.RoutePlans.fanoutBga" )
         .Scope( AS_GLOBAL )

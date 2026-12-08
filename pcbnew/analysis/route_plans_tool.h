@@ -34,6 +34,7 @@ public:
 
     void Reset( RESET_REASON aReason ) override {}
 
+    int Autoroute( const TOOL_EVENT& aEvent );
     int FanoutBga( const TOOL_EVENT& aEvent );
     int RetraceSelected( const TOOL_EVENT& aEvent );
     int AssignNetTool( const TOOL_EVENT& aEvent );

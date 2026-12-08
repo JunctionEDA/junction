@@ -547,6 +547,29 @@ set( PCBNEW_CLASS_SRCS
     analysis/vendor_bom_board.cpp
     analysis/pin_swap.cpp
     analysis/autoplace.cpp
+    analysis/autoroute/ar_fanout.cpp
+    analysis/autoroute/ar_globalplan.cpp
+    analysis/autoroute/ar_grid.cpp
+    analysis/autoroute/ar_json.cpp
+    analysis/autoroute/ar_model.cpp
+    analysis/autoroute/ar_names.cpp
+    analysis/autoroute/ar_probe.cpp
+    analysis/autoroute/ar_ripcut.cpp
+    analysis/autoroute/ar_router_access.cpp
+    analysis/autoroute/ar_router_build.cpp
+    analysis/autoroute/ar_router_final.cpp
+    analysis/autoroute/ar_router_find.cpp
+    analysis/autoroute/ar_router_lay.cpp
+    analysis/autoroute/ar_router_pairs.cpp
+    analysis/autoroute/ar_router_pairs2.cpp
+    analysis/autoroute/ar_router_pairs3.cpp
+    analysis/autoroute/ar_router_pour.cpp
+    analysis/autoroute/ar_router_repair.cpp
+    analysis/autoroute/ar_router_rescue.cpp
+    analysis/autoroute/ar_router_result.cpp
+    analysis/autoroute/ar_router_run.cpp
+    analysis/autoroute/ar_router_tune.cpp
+    analysis/autoroute/ar_router_view.cpp
     analysis/dialog_body_clearance.cpp
     analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp
@@ -561,6 +584,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_em_simulation.cpp
     analysis/dialog_inspect_checks.cpp
     analysis/dialog_inspect_more.cpp
+    analysis/dialog_autoroute.cpp
     analysis/dialog_constraint_manager.cpp
     analysis/dialog_tools_menu.cpp
 

@@ -41,6 +41,7 @@
 #include <layer_ids.h>
 
 class BOARD;
+class PCB_SHAPE;
 class FOOTPRINT;
 
 namespace ANALYSIS
@@ -128,6 +129,18 @@ nlohmann::json PlaceResultJson( const PLACE_RESULT& aResult );
 std::vector<std::vector<std::array<double, 2>>> CourtyardLoops( const FOOTPRINT* aFootprint, PCB_LAYER_ID aLayer );
 
 bool EdgeOutlineRing( const BOARD* aBoard, std::vector<std::array<double, 2>>& aRing );
+
+/// A drawing as the web's edgeShapes / courtyards take it: one open or closed polyline (circles as aCircleN points,
+/// arcs as kicad-canvas arcFrom3 + pcb-tools arcPoints, curves as 16 steps).  Appends to aChains.
+void WebShapeChain( const PCB_SHAPE* aShape, int aCircleN, std::vector<std::vector<std::array<double, 2>>>& aChains );
+
+/// pcb-tools arcPoints( K.arcFrom3( a, m, b ), a, b ), or [a, b] when the three points make no arc.
+std::vector<std::array<double, 2>> WebArcPoints( const std::array<double, 2>& a, const std::array<double, 2>& m,
+                                                 const std::array<double, 2>& b );
+
+/// pcb-tools chainLoops( chains, tol ).loops.
+std::vector<std::vector<std::array<double, 2>>> WebChainLoops( const std::vector<std::vector<std::array<double, 2>>>& aChains,
+                                                               double aTol );
 
 nlohmann::json AutoplaceJson( const BOARD* aBoard, const nlohmann::json& aRequest );
 

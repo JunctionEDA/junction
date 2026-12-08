@@ -1,0 +1,177 @@
+/*
+ * This program source code file is part of Junction, a KiCad fork.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// The board as the web editor's router reads it (the document's items in file order, pcb-tools' padsOf, padShape,
+// conductors, clusterRoots, netlist, designSettings, netclassOf, edgeShapes, boardOutline and courtyards, and
+// canvas/keepout-layer.ts), read off a BOARD.  The router (ar_router) only sees this, never the BOARD.
+
+#ifndef AR_MODEL_H
+#define AR_MODEL_H
+
+#include "../si_topology.h"
+#include "ar_grid.h"
+
+class BOARD;
+
+namespace ANALYSIS
+{
+namespace AR
+{
+
+struct MItem;
+
+/// route-geom.ts padsOf: a pad with its absolute centre.
+struct MPad
+{
+    double      x = 0, y = 0, rot = 0, w = 1, h = 1;
+    std::string net;                    ///< nl.table.key(p.net), "" when none
+    std::string number, type, shape;    ///< type: smd, thru_hole, np_thru_hole, connect
+    std::vector<std::string> layers;    ///< as the file lists them ("*.Cu", "F&B.Cu", "F.Cu", ...)
+    int         index = 0;
+    ShapeP      copper;                 ///< distances.ts padShape
+    std::vector<double> drill;          ///< the numbers of (drill ...): none, one (round) or two (a slot)
+};
+
+/// A zone or rule area as the router reads its node.
+struct MZone
+{
+    std::string              net;
+    std::vector<std::string> layers;        ///< (layer X) or (layers ...), as written
+    std::vector<std::vector<Pt>> polygons;  ///< every (polygon ...) outline, holes as further polygons
+    bool   keepout = false;
+    bool   noTracks = false, noVias = false, noPour = false;
+    bool   hasConnectClearance = false;
+    double connectClearance = 0;            ///< (connect_pads (clearance c))
+    bool   hasMinThickness = false;
+    double minThickness = 0.25;
+};
+
+struct MItem
+{
+    enum KIND { OTHER, FOOTPRINT, SEGMENT, ARC, VIA, ZONE };
+
+    KIND              kind = OTHER;
+    std::string       id;
+    std::string       ref, lib, value;      ///< a footprint's reference, library id and value
+    std::vector<MPad> pads;
+    /// drc.ts courtyards(): every loop of the front and back courtyards (only their points are used)
+    std::vector<std::vector<Pt>> courtyard;
+    MZone             zone;
+};
+
+/// netlist.ts Conductor.
+struct MCond
+{
+    enum KIND { PAD, SEGMENT, ARC, VIA, ZONE };
+
+    KIND                     kind = PAD;
+    std::string              net;
+    std::vector<std::string> layers;     ///< copper layer names, in the set's insertion order
+    ShapeP                   shape;
+    std::vector<Pt>          anchors;
+    Box                      bbox{};
+    const MPad*              pad = nullptr;
+    const MItem*             item = nullptr;
+    double                   size = 0, drill = 0;   ///< a via's
+    double                   width = 0;             ///< a track's
+};
+
+struct MCluster
+{
+    std::vector<const MCond*> items;
+};
+
+struct MNet
+{
+    std::string                  key, name;
+    int                          code = 0;
+    std::vector<const MCluster*> clusters;
+};
+
+struct MNetlist
+{
+    std::vector<MCond>                     conductors;
+    std::vector<std::unique_ptr<MCluster>> clusters;
+    JsMap<std::string, MNet>               nets;
+};
+
+/// drc.ts netclassOf: the effective class's values (the Default class's where it sets none).
+struct MNetclass
+{
+    std::string name;
+    bool        hasClearance = false, hasTrack = false, hasViaD = false, hasViaDrill = false, hasDpWidth = false, hasDpGap = false;
+    double      clearance = 0, track_width = 0, via_diameter = 0, via_drill = 0, diff_pair_width = 0, diff_pair_gap = 0;
+    bool        isDefault = false;      ///< the Default class itself (nc === s.netclasses.Default)
+};
+
+/// drc.ts DesignSettings, the fields the router reads.
+struct MSettings
+{
+    double clearance = 0.2, trackWidth = 0.2, viaDiameter = 0.6, viaDrill = 0.3;
+    double edgeClearance = 0;
+    bool   hasHoleClearance = false;
+    double holeClearance = 0;
+    double minClearance = 0, minTrackWidth = 0, minViaDiameter = 0, minThroughDrill = 0, minViaAnnular = 0;
+    std::vector<MNetclass> netclasses;          ///< Object.values(s.netclasses), Default first
+    bool                   hasDefault = true;   ///< s.netclasses.Default exists
+
+    std::function<MNetclass( const std::string& )> netclassOf;
+
+    double netClearance( const std::string& aNet ) const
+    {
+        const MNetclass nc = netclassOf( aNet );
+        return nc.hasClearance ? nc.clearance : clearance;
+    }
+};
+
+struct MKeepoutShape
+{
+    std::vector<Pt>          pts;
+    std::vector<std::string> layers;
+};
+
+struct MDoc
+{
+    std::vector<MItem>       items;
+    std::vector<std::string> copper;                  ///< the board's copper layer names, top first
+    JsMap<std::string, std::string> layerType;        ///< copper layer name -> signal | power | mixed | jumper
+    bool                     hasOutline = false;
+    std::vector<Pt>          outline;                 ///< drc.ts boardOutline(doc).outline
+    std::vector<ShapeP>      edgeShapes;              ///< drc.ts edgeShapes(doc).shapes
+    std::vector<MKeepoutShape> keepoutShapes;         ///< canvas/keepout-layer.ts keepoutShapes
+    STACKUP                  stackup;                 ///< impedance.ts stackupOf(K, doc)
+    MSettings                settings;
+    MNetlist                 netlist;                 ///< netlist.ts netlist(doc)
+};
+
+/// Read the board (call on the thread that owns it).
+std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard );
+
+/// distances.ts shapeGap: the gap between two copper shapes (0 when they touch or overlap).
+double shapeGap( const Shape& a, const Shape& b );
+/// distances.ts shapesTouch.
+bool   shapesTouch( const Shape& a, const Shape& b, double slop );
+/// distances.ts shapeBBox.
+Box    shapeBBox( const Shape& s );
+
+/// The copper of a round or slotted hole or pad: distances.ts padShape for the shapes "circle" and "oval".
+ShapeP roundPadShape( double x, double y, double w, double h, double rot );
+
+} // namespace AR
+} // namespace ANALYSIS
+
+#endif

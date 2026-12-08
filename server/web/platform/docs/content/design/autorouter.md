@@ -37,6 +37,10 @@ What it does beyond plain routing:
 
 Every connection it cannot make is listed with the reason (no room, a rule that leaves no way out of a pad), so you know what to fix in the placement.
 
+### In the desktop app
+
+The desktop board editor has the same **Tools → External Plugins → Autoroute...**, with the same options. It runs the same router: the browser's, ported line by line to C++ and compared with it on the demo boards, so both apps lay the same tracks and vias on the same board. While it runs, a progress window counts the connections routed; **Stop and Keep** keeps what is routed so far and **Cancel** changes nothing. The tracks and vias are added as one undo step, and in a live session your collaborators see them appear like any other edit. When something is left, a report lists each connection that could not be routed, with its ends, and how many rely on a pour that needs refilling.
+
 ## Auto place
 
 **Tools → External Plugins → Auto Place...** places all unlocked footprints, or only the selected ones, inside the board outline. Small parts are gathered around the larger part they connect to (decoupling capacitors around their chip), each group is laid out as a tight block with the spacing you set, and the blocks are then placed and turned where their connections are shortest. Locked footprints and parts nothing connects to, such as mounting holes, stay where they are and are kept clear of.

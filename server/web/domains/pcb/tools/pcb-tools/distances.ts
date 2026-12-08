@@ -232,6 +232,9 @@ export function padShape(p0: Pick<PadInfo, "shape" | "x" | "y" | "w" | "h" | "ro
     } else if (sh.shape === "custom") {
       let best = 0;
       for (const q of unionPolys(customPolys(sh)) as Pt[][]) { let a = 0; for (let i = 0; i < q.length; i++) { const u = q[i], v = q[(i + 1) % q.length]; a += u[0] * v[1] - v[0] * u[1]; } if (Math.abs(a) > best) { best = Math.abs(a); local = q; } }
+      // without the points in line with their neighbours (on whole nanometres): Clipper2's ports keep different ones
+      // where two primitives share an edge, and the outline is the same without them
+      if (local) { const L = local, n = (v: number) => Math.round(v * 1e6); local = L.filter((u, i) => { const a = L[(i + L.length - 1) % L.length], b = L[(i + 1) % L.length]; return (n(u[0]) - n(a[0])) * (n(b[1]) - n(u[1])) - (n(u[1]) - n(a[1])) * (n(b[0]) - n(u[0])) !== 0; }); }
     }
     if (local && local.length >= 3) { const R = rotator(p.rot); return { t: "poly", solid: true, pts: local.map(([x, y]) => { const [dx, dy] = R(x, y); return [p.x + dx, p.y + dy] as Pt; }) }; }
   }

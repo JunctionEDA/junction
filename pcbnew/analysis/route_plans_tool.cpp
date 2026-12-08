@@ -20,6 +20,7 @@
 #include "route_plans_tool.h"
 #include "bga_fanout.h"
 #include "retrace.h"
+#include "dialog_autoroute.h"
 #include "bus_tune.h"
 #include "dialog_constraint_manager.h"
 #include "dialog_inspect_checks.h"
@@ -432,6 +433,13 @@ private:
 } // namespace
 
 
+int ROUTE_PLANS_TOOL::Autoroute( const TOOL_EVENT& aEvent )
+{
+    ANALYSIS::RunAutoroute( getEditFrame<PCB_EDIT_FRAME>() );
+    return 0;
+}
+
+
 int ROUTE_PLANS_TOOL::FanoutBga( const TOOL_EVENT& aEvent )
 {
     PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
@@ -788,6 +796,7 @@ int ROUTE_PLANS_TOOL::TuneMatchGroup( const TOOL_EVENT& aEvent )
 void ROUTE_PLANS_TOOL::setTransitions()
 {
     Go( &ROUTE_PLANS_TOOL::TuneMatchGroup, PCB_ACTIONS::tuneMatchGroup.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::Autoroute, PCB_ACTIONS::autoroute.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::FanoutBga, PCB_ACTIONS::fanoutBga.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::RetraceSelected, PCB_ACTIONS::retraceSelected.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::AssignNetTool, PCB_ACTIONS::assignNetTool.MakeEvent() );

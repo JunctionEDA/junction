@@ -303,6 +303,7 @@ public:
     static TOOL_ACTION routerSettingsDialog;
 
     // Junction's route planners (pcbnew/analysis/route_plans_tool.cpp; the web editor's Route menu)
+    static TOOL_ACTION autoroute;
     static TOOL_ACTION fanoutBga;
     static TOOL_ACTION retraceSelected;
     static TOOL_ACTION assignNetTool;

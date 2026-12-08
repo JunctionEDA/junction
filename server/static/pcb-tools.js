@@ -20963,6 +20963,13 @@
             local2 = q4;
           }
         }
+        if (local2) {
+          const L = local2, n2 = (v) => Math.round(v * 1e6);
+          local2 = L.filter((u, i) => {
+            const a = L[(i + L.length - 1) % L.length], b = L[(i + 1) % L.length];
+            return (n2(u[0]) - n2(a[0])) * (n2(b[1]) - n2(u[1])) - (n2(u[1]) - n2(a[1])) * (n2(b[0]) - n2(u[0])) !== 0;
+          });
+        }
       }
       if (local2 && local2.length >= 3) {
         const R3 = rotator(p.rot);

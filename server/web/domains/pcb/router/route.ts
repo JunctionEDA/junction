@@ -381,7 +381,7 @@ export class Router {
     // just outside the pad's corner still puts the hole in it), so via centres keep a drill radius off those pads
     for (const sh of chip) stamp(G, G.noVia, sh, 0.15, 1);
     // rule areas
-    const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu" || nm === "F&B.Cu") all.forEach((i) => out.add(i)); else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
+    const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu") all.forEach((i) => out.add(i)); else if (nm === "F&B.Cu") { out.add(0); out.add(copper.length - 1); } else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
     // A zone's outline may carry holes as further polygons: inside means inside an odd number of them.
     const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number }[] = [];
     const cellsIn = (polys: Pt[][]): Uint8Array => { const t = new Uint8Array(W * H); for (const pts of polys) fillPoly(G, pts, (x0, x1, iy) => { for (let i = iy * W + x0; i <= iy * W + x1; i++) t[i] ^= 1; }); return t; };

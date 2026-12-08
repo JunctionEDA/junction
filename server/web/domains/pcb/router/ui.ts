@@ -29,6 +29,27 @@ function selectedNets(ctx: any): string[] {
   return Array.from(out);
 }
 
+// the editor bundle's engine bridge (this module is bundled apart, in autoroute.js: never import engine/bridge here)
+type EngineApi = { analysis(r: Record<string, unknown>): Promise<Record<string, unknown> | null>; hasAnalysis(kind: string): boolean };
+const engineApi = (): EngineApi | null => { try { return (root.CollabEditor && root.CollabEditor.engine && root.CollabEditor.engine.hasAnalysis) ? root.CollabEditor.engine as EngineApi : null; } catch { return null; } };
+/** Whether the board engine runs the shared C++ router (pcbnew/analysis/autoroute: what the desktop's Autoroute runs;
+ *  the two lay the same tracks: tools/wasm-engine/compare/autoroute-compare.cjs). */
+export const engineRoutes = (): boolean => { const e = engineApi(); return !!e && e.hasAnalysis("autoroute"); };
+type EngineItem = { kind: string; x?: number; y?: number; size?: number; drill?: number; span?: string[]; x1?: number; y1?: number; x2?: number; y2?: number; width?: number; layer?: string; netName: string; conn: number };
+
+/** The route from the board engine as the editor's changes, or null when the engine cannot run it. */
+async function engineRun(ctx: any, opts: RouteOptions): Promise<{ res: RouteResult; changes: any[] } | null> {
+  const e = engineApi(); if (!e || !e.hasAnalysis("autoroute")) return null;
+  const a = await e.analysis({ kind: "autoroute", options: opts as Record<string, unknown> });
+  if (!a || a.error || !Array.isArray(a.items)) return null;
+  const P = root.PcbTools, doc = ctx.doc; const table = P.netTable(doc);
+  const netObj = (name: string) => (name ? table.byName.get(name) || { code: 0, name } : null);
+  const changes = (a.items as EngineItem[]).map((i) => P.addedChange(doc, i.kind === "via"
+    ? P.viaNode(doc, i.x!, i.y!, i.size!, i.drill!, netObj(i.netName), i.span && i.span.length ? i.span : null)
+    : P.segmentNode(doc, [i.x1!, i.y1!], [i.x2!, i.y2!], i.width!, i.layer!, netObj(i.netName)), netObj(i.netName)));
+  return { res: a as unknown as RouteResult, changes };
+}
+
 /**
  * Route and commit.  `ui` receives progress; resolves with what happened.  Nothing is committed when cancelled.
  * This is also the entry point for other tools (pass no ui for a headless run).
@@ -38,6 +59,20 @@ export async function autoroute(ctx: any, opts: RouteOptions = {}, ui?: { progre
   const empty: AutorouteSummary = { total: 0, routed: 0, failed: [], segments: 0, vias: 0, length: 0, ms: 0, zoneEnds: 0, zoneCovered: 0, dropped: 0, cancelled: false, ids: [] };
   if (!doc || ctx.viewOnly || running) return empty;
   const stamp = docStamp(doc); const me: Running = running = { router: null as unknown as Router, cancelled: false, done: false };
+  // the board engine's router when it has one, unless the board changed while it ran (the TypeScript twin then routes,
+  // and re-checks its tracks against the changed board)
+  if (engineRoutes()) {
+    let got: { res: RouteResult; changes: any[] } | null = null;
+    try { got = await engineRun(ctx, opts); } catch (e) { console.warn("autoroute engine", e); }
+    if (me.cancelled) { me.done = true; if (running === me) running = null; return Object.assign(empty, { cancelled: true }); }
+    if (got && docStamp(doc) === stamp && doc === (ctx.liveDoc ? ctx.liveDoc() : doc)) {
+      me.done = true; if (running === me) running = null;
+      const r = got.res; const ids: string[] = got.changes.map((c: any) => c.id);
+      for (let i = 0; i < got.changes.length; i += CHUNK) ctx.commit(got.changes.slice(i, i + CHUNK), "autoroute");
+      if (ctx.requestRender) ctx.requestRender();
+      return { refillAsked: false, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
+    }
+  }
   let res: RouteResult, router: Router;
   try {
     // with escapes, a second run follows a first that left pins boxed in (not one that was stopped)
@@ -135,13 +170,13 @@ function runWithProgress(ctx: any, opts: RouteOptions): void {
   KD.open({
     title: "Autorouting…", width: 420, okLabel: "Stop and keep",
     build(body: HTMLElement) {
-      text = note(body, "Reading the board…");
+      text = note(body, engineRoutes() ? "Routing with the board engine…" : "Reading the board…");
       const track = document.createElement("div"); track.style.cssText = "height:8px;border:1px solid var(--line);border-radius:var(--r-3);background:var(--panel);overflow:hidden;margin:8px 0";
       bar = document.createElement("div"); bar.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s"; track.appendChild(bar); body.appendChild(track);
-      note(body, "Stop and keep lays down what is routed so far. Cancel changes nothing.");
+      note(body, engineRoutes() ? "The board engine lays the whole route at once. Cancel changes nothing." : "Stop and keep lays down what is routed so far. Cancel changes nothing.");
     },
-    ok() { if (running) running.router.stopped = true; return finished ? undefined : false; },
-    cancel() { if (running && !finished) { running.cancelled = true; running.router.stopped = true; } },
+    ok() { if (running && running.router) running.router.stopped = true; return finished ? undefined : false; },
+    cancel() { if (running && !finished) { running.cancelled = true; if (running.router) running.router.stopped = true; } },
   });
   // let the window paint before the grid is built
   setTimeout(() => {

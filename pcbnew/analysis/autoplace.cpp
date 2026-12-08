@@ -942,6 +942,72 @@ std::vector<std::vector<std::array<double, 2>>> CourtyardLoops( const FOOTPRINT*
 }
 
 
+namespace
+{
+std::vector<P2> toP2( const std::vector<std::array<double, 2>>& v )
+{
+    std::vector<P2> o;
+    o.reserve( v.size() );
+
+    for( const auto& q : v )
+        o.push_back( { q[0], q[1] } );
+
+    return o;
+}
+
+std::vector<std::array<double, 2>> fromP2( const std::vector<P2>& v )
+{
+    std::vector<std::array<double, 2>> o;
+    o.reserve( v.size() );
+
+    for( const P2& q : v )
+        o.push_back( { q.x, q.y } );
+
+    return o;
+}
+} // namespace
+
+
+void WebShapeChain( const PCB_SHAPE* aShape, int aCircleN, std::vector<std::vector<std::array<double, 2>>>& aChains )
+{
+    std::vector<std::vector<P2>> chains;
+    shapeChain( aShape, aCircleN, chains );
+
+    for( const auto& c : chains )
+        aChains.push_back( fromP2( c ) );
+}
+
+
+std::vector<std::array<double, 2>> WebArcPoints( const std::array<double, 2>& a, const std::array<double, 2>& m,
+                                                 const std::array<double, 2>& b )
+{
+    P2   pa{ a[0], a[1] }, pm{ m[0], m[1] }, pb{ b[0], b[1] };
+    ARC3 arc;
+
+    if( !arcFrom3( pa, pm, pb, arc ) )
+        return { a, b };
+
+    return fromP2( arcPoints( arc, pa, pb ) );
+}
+
+
+std::vector<std::vector<std::array<double, 2>>> WebChainLoops( const std::vector<std::vector<std::array<double, 2>>>& aChains,
+                                                               double aTol )
+{
+    std::vector<std::vector<P2>> chains;
+
+    for( const auto& c : aChains )
+        chains.push_back( toP2( c ) );
+
+    std::vector<std::vector<std::array<double, 2>>> out;
+
+    for( const auto& l : chainLoops( chains, aTol ) )
+        out.push_back( fromP2( l ) );
+
+    return out;
+}
+
+
 bool EdgeOutlineRing( const BOARD* aBoard, std::vector<std::array<double, 2>>& aRing )
 {
     // pcb-tools boardOutline: every Edge.Cuts drawing (board and footprints) as a polyline, chained 0.01 mm apart

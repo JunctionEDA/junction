@@ -569,7 +569,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     if( Pgm().GetCommonSettings()->m_Api.enable_server && AddApiPluginMenuItems( submenuActionPlugins ) > 0 )
         submenuActionPlugins->AppendSeparator();
 
-    // Junction's own placer is an external tool, listed like the API plugins' actions above KiCad's two entries
+    // Junction's own router and placer are external tools, listed like the API plugins' actions above KiCad's two entries
+    submenuActionPlugins->Add( PCB_ACTIONS::autoroute );
     submenuActionPlugins->Add( PCB_ACTIONS::autoplaceFootprints );
     submenuActionPlugins->AppendSeparator();
     submenuActionPlugins->Add( ACTIONS::pluginsReload );

@@ -25,6 +25,7 @@
 #include "printed.h"
 #include "testpoints.h"
 #include "pin_swap.h"
+#include "autoroute/ar_router.h"
 #include "autoplace.h"
 #include "vendor_bom_board.h"
 #include "rule_sets.h"
@@ -1655,6 +1656,10 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "autoplace" )
             return AutoplaceJson( aBoard, aRequest );
 
+        // the autorouter (router/route.ts in the shared core)
+        if( aRequest.value( "kind", std::string() ) == "autoroute" )
+            return AR::AutorouteJson( aBoard, aRequest );
+
         // the bill of materials with vendor parts (common/collab/vendor_bom.cpp, the BOM dialogs' core)
         if( aRequest.value( "kind", std::string() ) == "vendor_bom" )
             return VendorBomJson( aBoard, aRequest );
@@ -1727,7 +1732,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1742,7 +1747,7 @@ json AnalysisKinds()
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "bga_fanout", "retrace", "tune_group", "testpoints",
-                          "pin_swap", "autoplace", "vendor_bom" } );
+                          "pin_swap", "autoplace", "autoroute", "vendor_bom" } );
 }
 
 } // namespace ANALYSIS

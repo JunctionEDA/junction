@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-08",
+    "date": "2026-12-08",
+    "items": [
+      { "title": "Autoroute in the desktop app", "summary": "The desktop board editor now has Tools > External Plugins > Autoroute... with the browser's options (scope, layers, vias, rip-up, zones, effort), a progress window with Stop and Keep, one undo step and a report of what is left. It is the browser's autorouter ported line by line to the shared C++ core and compared with it on the demo boards.", "doc": "design/autorouter" }
+    ]
+  },
+  {
     "id": "2026-12-07",
     "date": "2026-12-07",
     "items": [
