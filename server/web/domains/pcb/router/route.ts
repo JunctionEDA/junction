@@ -297,6 +297,8 @@ export class Router {
       const w = nums.length ? nums[0] : p.w, h = nums.length > 1 ? nums[1] : nums.length ? nums[0] : p.h;
       push({ net: "", layers: all, shape: P.padShape({ shape: w === h ? "circle" : "oval", x: p.x, y: p.y, w, h, rot: p.rot }), clr: Math.max(s.clearance, s.holeClearance !== undefined ? s.holeClearance : 0.25) });   // Board Setup > Constraints: hole clearance
     }
+    // text on a copper layer is copper with no net: kept clear of by its box, at the board's clearance
+    for (const t of copperTexts(K, doc, copper)) { const li = copper.indexOf(t.layer), b = t.box; if (li < 0) continue; push({ net: "", layers: [li], shape: { t: "poly", pts: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], solid: true } as Shape, clr: s.clearance }); }
     for (const e of P.edgeShapes(doc).shapes) push({ net: "", layers: all, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);   // the fan-out laid before routing stays copper of its net
     // Fan-out lanes.  Each pin of a fine-pitch chip (QFN, QFP, 0.5 mm pitch and finer) keeps a short straight lane
@@ -2737,6 +2739,48 @@ export class Router {
 }
 
 /** A footprint's reference designator. */
+/** A text box rounded outward to whole micrometres (10 nm slack), so the web and desktop engines' last-digit differences cannot move it. */
+const textBoxMicrons = (b: number[]): [number, number, number, number] =>
+  [Math.floor(b[0] * 1000 + 0.01) / 1000, Math.floor(b[1] * 1000 + 0.01) / 1000, Math.ceil(b[2] * 1000 - 0.01) / 1000, Math.ceil(b[3] * 1000 - 0.01) / 1000];
+/**
+ * Text on a copper layer: board texts, text boxes and the shown texts and fields of footprints, each by its box
+ * (PCB_TEXT::GetBoundingBox: EDA_TEXT::GetTextBox turned with the text), sorted by layer (top first) and box.  It is
+ * copper with no net, so the router keeps clear of it.  The desktop twin is ar_model.cpp (MDoc::copperText).
+ */
+export function copperTexts(K: any, doc: any, copper: string[]): { layer: string; box: [number, number, number, number] }[] {
+  const out: { layer: string; box: [number, number, number, number] }[] = [];
+  for (const it of doc.items.values()) {
+    if (it.kind === "gr_text_box") {
+      const l = K.kid(it.node, "layer"); const layer = l ? K.str(l[1]) : ""; if (!copper.includes(layer)) continue;
+      const b = textBoxBounds(K, it.node); if (b) out.push({ layer, box: textBoxMicrons(b) });
+    } else if (it.kind === "gr_text" || it.kind === "footprint") {
+      // one box per text: a later line of a multi-line text widens its first line's box (EDA_TEXT::GetTextBox is the
+      // whole block); a knockout text is copper out to its margin (PCB_TEXT::GetBoundingBox: GetKnockoutTextMargin)
+      let open: (number[] & { layer: string }) | null = null; const flush = () => { if (open) out.push({ layer: open.layer, box: textBoxMicrons(open) }); open = null; };
+      for (const g of it.geom || []) {
+        if (g.t !== "text" || g.padText || !copper.includes(g.layer)) continue;
+        const b = K.geomBox(g); if (!b) continue;
+        // the margin is added before the box is turned: a turned rectangle grown by m spans m(|cos| + |sin|) more each side
+        if (g.knockout) { const a = (g.rot || 0) * Math.PI / 180; const m = Math.max(Math.round(g.w * 1e6 / 2), Math.round(g.size * 1e6 / 9)) / 1e6 * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))); b[0] -= m; b[1] -= m; b[2] += m; b[3] += m; }
+        if (g.lineNo && open && open.layer === g.layer) { open[0] = Math.min(open[0], b[0]); open[1] = Math.min(open[1], b[1]); open[2] = Math.max(open[2], b[2]); open[3] = Math.max(open[3], b[3]); continue; }
+        flush(); open = Object.assign(b.slice(), { layer: g.layer });
+      }
+      flush();
+    }
+  }
+  const ix = (l: string) => copper.indexOf(l);
+  return out.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3]);
+}
+/** PCB_TEXTBOX::GetBoundingBox: the corners' extent ((start)/(end) or (pts …) when turned), grown by half the border's pen. */
+function textBoxBounds(K: any, n: any): number[] | null {
+  const pts: number[][] = []; const st = K.kid(n, "start"), en = K.kid(n, "end"), ps = K.kid(n, "pts");
+  if (st && en) pts.push([K.num(st[1], 0), K.num(st[2], 0)], [K.num(en[1], 0), K.num(en[2], 0)]); else if (ps) for (const q of K.ptsOf(n)) pts.push(q);
+  if (!pts.length) return null;
+  const bd = K.kid(n, "border"); const border = !bd || K.str(bd[1]) !== "no"; const stroke = K.kid(n, "stroke"); const sw = stroke && K.kid(stroke, "width");
+  const w = border && sw ? Math.max(0, K.num(sw[1], 0)) / 2 : 0;
+  return [Math.min(...pts.map((p) => p[0])) - w, Math.min(...pts.map((p) => p[1])) - w, Math.max(...pts.map((p) => p[0])) + w, Math.max(...pts.map((p) => p[1])) + w];
+}
+
 export function refOf(K: any, node: any): string {
   const p = K.kids(node, "property").find((q: any) => K.str(q[1]) === "Reference"); if (p) return K.str(p[2]);
   const t = K.kids(node, "fp_text").find((q: any) => K.str(q[1]) === "reference"); return t ? K.str(t[2]) : "";

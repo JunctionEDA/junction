@@ -22,7 +22,7 @@ keywords: [autorouter, autoroute, auto route, autoplace, auto place, placement, 
 | Connect to zones | Whether a pad may be joined by reaching its net's pour |
 | Effort | How long it keeps trying |
 
-Track width, clearance and via size come from each net's class in Board Setup, and your existing tracks are never moved. Press **Route** and you watch the tracks appear. **Stop and keep** keeps what is routed so far; **Cancel** changes nothing. Undo takes the whole run back in one step. If some connections rely on a pour, refill the zones ([[B]]) afterwards.
+Track width, clearance and via size come from each net's class in Board Setup, and your existing tracks are never moved. Text on a copper layer (board text, text boxes and footprint texts that are shown) counts as copper: tracks and vias keep the board clearance from its box. Press **Route** and you watch the tracks appear. **Stop and keep** keeps what is routed so far; **Cancel** changes nothing. Undo takes the whole run back in one step. If some connections rely on a pour, refill the zones ([[B]]) afterwards.
 
 What it does beyond plain routing:
 

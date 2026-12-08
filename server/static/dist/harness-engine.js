@@ -17879,7 +17879,9 @@ function textLines(item, x, y, text7, size2, color2, rot3, just, layer4, extra) 
   const out2 = [];
   lines.forEach((ln, i) => {
     const [dx, dy] = R3(0, off0 + i * il);
-    out2.push(textGeom(item, x + dx, y + dy, ln, size2, color2, rot3, just, layer4, block(i, extra)));
+    const g2 = textGeom(item, x + dx, y + dy, ln, size2, color2, rot3, just, layer4, block(i, extra));
+    if (i) g2.lineNo = i;
+    out2.push(g2);
   });
   return out2[0];
 }
@@ -254287,6 +254289,11 @@ var Router = class _Router {
         push({ net: "", layers: all2, shape: P5.padShape({ shape: w === h3 ? "circle" : "oval", x: p.x, y: p.y, w, h: h3, rot: p.rot }), clr: Math.max(s2.clearance, s2.holeClearance !== void 0 ? s2.holeClearance : 0.25) });
       }
     }
+    for (const t of copperTexts(K23, doc2, copper)) {
+      const li = copper.indexOf(t.layer), b = t.box;
+      if (li < 0) continue;
+      push({ net: "", layers: [li], shape: { t: "poly", pts: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], solid: true }, clr: s2.clearance });
+    }
     for (const e of P5.edgeShapes(doc2).shapes) push({ net: "", layers: all2, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);
     if (this.opts.fanoutLanes !== false) {
@@ -259124,6 +259131,63 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     };
   }
 };
+var textBoxMicrons = (b) => [Math.floor(b[0] * 1e3 + 0.01) / 1e3, Math.floor(b[1] * 1e3 + 0.01) / 1e3, Math.ceil(b[2] * 1e3 - 0.01) / 1e3, Math.ceil(b[3] * 1e3 - 0.01) / 1e3];
+function copperTexts(K23, doc2, copper) {
+  const out2 = [];
+  for (const it of doc2.items.values()) {
+    if (it.kind === "gr_text_box") {
+      const l = K23.kid(it.node, "layer");
+      const layer4 = l ? K23.str(l[1]) : "";
+      if (!copper.includes(layer4)) continue;
+      const b = textBoxBounds(K23, it.node);
+      if (b) out2.push({ layer: layer4, box: textBoxMicrons(b) });
+    } else if (it.kind === "gr_text" || it.kind === "footprint") {
+      let open6 = null;
+      const flush = () => {
+        if (open6) out2.push({ layer: open6.layer, box: textBoxMicrons(open6) });
+        open6 = null;
+      };
+      for (const g2 of it.geom || []) {
+        if (g2.t !== "text" || g2.padText || !copper.includes(g2.layer)) continue;
+        const b = K23.geomBox(g2);
+        if (!b) continue;
+        if (g2.knockout) {
+          const a = (g2.rot || 0) * Math.PI / 180;
+          const m = Math.max(Math.round(g2.w * 1e6 / 2), Math.round(g2.size * 1e6 / 9)) / 1e6 * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)));
+          b[0] -= m;
+          b[1] -= m;
+          b[2] += m;
+          b[3] += m;
+        }
+        if (g2.lineNo && open6 && open6.layer === g2.layer) {
+          open6[0] = Math.min(open6[0], b[0]);
+          open6[1] = Math.min(open6[1], b[1]);
+          open6[2] = Math.max(open6[2], b[2]);
+          open6[3] = Math.max(open6[3], b[3]);
+          continue;
+        }
+        flush();
+        open6 = Object.assign(b.slice(), { layer: g2.layer });
+      }
+      flush();
+    }
+  }
+  const ix = (l) => copper.indexOf(l);
+  return out2.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3]);
+}
+function textBoxBounds(K23, n3) {
+  const pts2 = [];
+  const st = K23.kid(n3, "start"), en = K23.kid(n3, "end"), ps = K23.kid(n3, "pts");
+  if (st && en) pts2.push([K23.num(st[1], 0), K23.num(st[2], 0)], [K23.num(en[1], 0), K23.num(en[2], 0)]);
+  else if (ps) for (const q6 of K23.ptsOf(n3)) pts2.push(q6);
+  if (!pts2.length) return null;
+  const bd = K23.kid(n3, "border");
+  const border = !bd || K23.str(bd[1]) !== "no";
+  const stroke = K23.kid(n3, "stroke");
+  const sw = stroke && K23.kid(stroke, "width");
+  const w = border && sw ? Math.max(0, K23.num(sw[1], 0)) / 2 : 0;
+  return [Math.min(...pts2.map((p) => p[0])) - w, Math.min(...pts2.map((p) => p[1])) - w, Math.max(...pts2.map((p) => p[0])) + w, Math.max(...pts2.map((p) => p[1])) + w];
+}
 function refOf(K23, node2) {
   const p = K23.kids(node2, "property").find((q6) => K23.str(q6[1]) === "Reference");
   if (p) return K23.str(p[2]);

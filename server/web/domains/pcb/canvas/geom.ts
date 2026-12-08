@@ -117,7 +117,7 @@ export function textLines(item: GeomSink, x: number, y: number, text: SAtom | nu
   const j = justOf(just || [], extra && extra.defH, extra && extra.defV); const il = size * INTERLINE * ((extra && extra.lineSpacing) || 1);   // EDA_TEXT::GetInterline × GetLineSpacing
   const off0 = j.v === "top" ? 0 : j.v === "bottom" ? -(lines.length - 1) * il : -(lines.length - 1) * il / 2;
   const R = rotator(rot || 0); const out: TextGeom[] = [];
-  lines.forEach((ln, i) => { const [dx, dy] = R(0, off0 + i * il); out.push(textGeom(item, x + dx, y + dy, ln, size, color, rot, just, layer, block(i, extra))); });
+  lines.forEach((ln, i) => { const [dx, dy] = R(0, off0 + i * il); const g = textGeom(item, x + dx, y + dy, ln, size, color, rot, just, layer, block(i, extra)); if (i) g.lineNo = i; out.push(g); });
   return out[0];
 }
 

@@ -1098,9 +1098,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     RULES R;
     readObstacles( D, layer, R );
 
-    // text on a copper layer is copper too (the router's board model has no text in it): the lanes keep clear of it
-    // here, and what the autorouter lays is checked against it afterwards
-    std::vector<std::pair<std::string, ShapeP>> texts;
+    // text on a copper layer is copper too: the lanes keep clear of it here (the autorouter does so itself)
     {
         const PCB_LAYER_ID lid = aBoard->GetLayerID( wxString::FromUTF8( layer ) );
 
@@ -1119,8 +1117,6 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
             o.kind = OBST::COPPER;
             o.shape = AR::mk( Shape::Poly( { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } }, true ) );
             o.bbox = AR::shapeBBox( *o.shape );
-            texts.push_back( { LSET::Name( aItem->GetLayer() ).ToStdString( wxConvUTF8 ), o.shape } );
-
             if( aItem->GetLayer() == lid )
                 R.obst.push_back( std::move( o ) );
         };
@@ -1493,7 +1489,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         }
     }
 
-    std::set<std::string> stillOpen, textNets;
+    std::set<std::string> stillOpen;
 
     if( !rest.empty() && !aRequest.value( "finish", true ) )
     {
@@ -1545,34 +1541,8 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         const AR::RouteResult rr = AR::Route( *with, AR::OptionsFromJson( o ) );
         const json            rj = AR::ResultToJson( rr );
 
-        // a connection the autorouter ran over copper text is not laid
-        std::set<int> overText;
-
-        for( const json& it : rj["items"] )
-        {
-            const bool        via = it.value( "kind", std::string() ) == "via";
-            const std::string net = it.value( "netName", std::string() );
-            const Shape       sh = via ? Shape::Circle( it.value( "x", 0.0 ), it.value( "y", 0.0 ), it.value( "size", 0.0 ) / 2 )
-                                       : Shape::Seg( { it.value( "x1", 0.0 ), it.value( "y1", 0.0 ) },
-                                                     { it.value( "x2", 0.0 ), it.value( "y2", 0.0 ) }, it.value( "width", 0.0 ) / 2 );
-
-            for( const auto& [tl, ts] : texts )
-            {
-
-                if( ( via || tl == it.value( "layer", std::string() ) ) && AR::shapeGap( sh, *ts ) < R.clearance( net ) - 1e-6 )
-                {
-                    overText.insert( it.value( "conn", 0 ) );
-                    stillOpen.insert( net );
-                    textNets.insert( net );
-                }
-            }
-        }
-
         for( json it : rj["items"] )
         {
-            if( overText.count( it.value( "conn", 0 ) ) )
-                continue;
-
             it["conn"] = conn + it.value( "conn", 0 );
             items.push_back( std::move( it ) );
         }
@@ -2206,8 +2176,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         if( !open )
             routed++;
         else
-            failed.push_back( { { "net", m.net }, { "reason", textNets.count( m.net ) ? "The only way the autorouter found runs over text on the copper layer."
-                                                              : m.reason.empty() ? "The autorouter found no way to finish this net within the design rules."
+            failed.push_back( { { "net", m.net }, { "reason", m.reason.empty() ? "The autorouter found no way to finish this net within the design rules."
                                                                                 : m.reason + " The autorouter found no other way." } } );
 
         ms.push_back( { { "net", m.net }, { "width", m.width }, { "lane", m.body }, { "start", m.start }, { "end", m.end } } );

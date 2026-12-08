@@ -23,6 +23,8 @@
 
 #include "ar_model.h"
 
+#include <algorithm>
+#include <cmath>
 #include <regex>
 #include <unordered_map>
 
@@ -33,6 +35,9 @@
 #include <netclass.h>
 #include <pad.h>
 #include <pcb_shape.h>
+#include <pcb_text.h>
+#include <pcb_textbox.h>
+#include <pcb_field.h>
 #include <pcb_track.h>
 #include <project/net_settings.h>
 #include <zone.h>
@@ -1222,6 +1227,28 @@ ShapeP roundPadShape( double x, double y, double w, double h, double rot )
 
 // ---------------------------------------------------------------- the model
 
+/// route.ts textBoxMicrons: a text box rounded outward to whole micrometres (10 nm slack for last-digit noise).
+static Box TextBoxMicrons( const Box& b )
+{
+    return { std::floor( b[0] * 1000 + 0.01 ) / 1000, std::floor( b[1] * 1000 + 0.01 ) / 1000,
+             std::ceil( b[2] * 1000 - 0.01 ) / 1000, std::ceil( b[3] * 1000 - 0.01 ) / 1000 };
+}
+
+/// route.ts copperTexts' order: by copper layer (top first), then by box.
+static void SortCopperText( std::vector<MText>& aTexts, const std::vector<std::string>& aCopper )
+{
+    auto ix = [&]( const std::string& l ) { return std::find( aCopper.begin(), aCopper.end(), l ) - aCopper.begin(); };
+
+    std::stable_sort( aTexts.begin(), aTexts.end(),
+                      [&]( const MText& a, const MText& b )
+                      {
+                          if( ix( a.layer ) != ix( b.layer ) )
+                              return ix( a.layer ) < ix( b.layer );
+
+                          return a.box < b.box;
+                      } );
+}
+
 std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PCB_TRACK*>& aExtra )
 {
     auto        doc = std::make_unique<MDoc>();
@@ -1701,6 +1728,47 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
 
         for( const BOARD_ITEM* g : aBoard->Drawings() )
             take( g );
+    }
+
+    // ---- text on copper (route.ts copperTexts): board texts, text boxes and footprint texts / fields that are shown,
+    // each by its box (PCB_TEXT::GetBoundingBox = EDA_TEXT::GetTextBox turned with the text), rounded outward to whole
+    // micrometres so the two engines' last-digit differences cannot move a box, sorted by layer and position
+    {
+        auto take = [&]( const BOARD_ITEM* aItem, bool aBoardLevel )
+        {
+            const KICAD_T t = aItem->Type();
+
+            if( t != PCB_TEXT_T && t != PCB_FIELD_T && !( aBoardLevel && t == PCB_TEXTBOX_T ) )
+                return;
+
+            if( !IsCopperLayer( aItem->GetLayer() ) )
+                return;
+
+            if( t != PCB_TEXTBOX_T && !static_cast<const PCB_TEXT*>( aItem )->IsVisible() )
+                return;
+
+            const std::string layer = LSET::Name( aItem->GetLayer() ).ToStdString();
+
+            if( std::find( copper.begin(), copper.end(), layer ) == copper.end() )
+                return;
+
+            const BOX2I b = aItem->GetBoundingBox();
+            D.copperText.push_back( { layer, TextBoxMicrons( { b.GetLeft() / 1e6, b.GetTop() / 1e6, b.GetRight() / 1e6, b.GetBottom() / 1e6 } ) } );
+        };
+
+        for( const BOARD_ITEM* g : aBoard->Drawings() )
+            take( g, true );
+
+        for( const FOOTPRINT* fp : aBoard->Footprints() )
+        {
+            for( const PCB_FIELD* f : fp->GetFields() )
+                take( f, false );
+
+            for( const BOARD_ITEM* g : fp->GraphicalItems() )
+                take( g, false );
+        }
+
+        SortCopperText( D.copperText, copper );
     }
 
     // ---- the stackup (router/impedance.ts stackupOf)

@@ -88,6 +88,7 @@ function tsModel(doc, S) {
   const st = IMP.stackupOf(K, doc);
   return {
     copper, layerType: lt, outline: P.boardOutline(doc).outline || [], edgeShapes: P.edgeShapes(doc).shapes.map(shapeJson),
+    copperText: R.copperTexts(K, doc, copper),
     keepouts: KO.keepoutShapes({ items: doc.items, layers: doc.layers, copper }).map((k) => ({ pts: k.pts, layers: Array.from(k.layers) })),
     settings: { clearance: S.clearance, trackWidth: S.trackWidth, viaDiameter: S.viaDiameter, viaDrill: S.viaDrill, edgeClearance: S.edgeClearance, holeClearance: S.holeClearance, minClearance: S.minClearance, minTrackWidth: S.minTrackWidth, minViaDiameter: S.minViaDiameter, minThroughDrill: S.minThroughDrill, minViaAnnular: S.minViaAnnular },
     items,

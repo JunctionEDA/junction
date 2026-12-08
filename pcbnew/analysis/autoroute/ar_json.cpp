@@ -695,6 +695,11 @@ J ModelToJson( const MDoc& D )
     for( const ShapeP& e : D.edgeShapes )
         j["edgeShapes"].push_back( shapeJson( e ) );
 
+    j["copperText"] = J::array();
+
+    for( const MText& t : D.copperText )
+        j["copperText"].push_back( { { "layer", t.layer }, { "box", t.box } } );
+
     j["keepouts"] = J::array();
 
     for( const MKeepoutShape& k : D.keepoutShapes )

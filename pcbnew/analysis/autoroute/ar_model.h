@@ -145,6 +145,13 @@ struct MKeepoutShape
     std::vector<std::string> layers;
 };
 
+/// route.ts copperTexts: a visible text on a copper layer, by its box (copper with no net the router keeps clear of).
+struct MText
+{
+    std::string layer;   ///< canonical copper layer name
+    Box         box{};   ///< x0, y0, x1, y1 in mm, rounded outward to whole micrometres
+};
+
 struct MDoc
 {
     std::vector<MItem>       items;
@@ -154,6 +161,7 @@ struct MDoc
     std::vector<Pt>          outline;                 ///< drc.ts boardOutline(doc).outline
     std::vector<ShapeP>      edgeShapes;              ///< drc.ts edgeShapes(doc).shapes
     std::vector<MKeepoutShape> keepoutShapes;         ///< canvas/keepout-layer.ts keepoutShapes
+    std::vector<MText>       copperText;              ///< route.ts copperTexts(K, doc, copper), sorted
     STACKUP                  stackup;                 ///< impedance.ts stackupOf(K, doc)
     MSettings                settings;
     MNetlist                 netlist;                 ///< netlist.ts netlist(doc)

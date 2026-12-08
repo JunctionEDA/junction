@@ -179,7 +179,7 @@ Router::Router( const MDoc& aDoc, const RouteOptions& aOpts ) : m( aDoc ), s( aD
     build();
 }
 
-/// Everything on the board a new track must keep clear of: copper by net, unplated holes and the board edge.
+/// Everything on the board a new track must keep clear of: copper by net, unplated holes, text on copper and the board edge.
 JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
 {
     const MNetlist&                 nl = m.netlist;
@@ -236,6 +236,22 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
             o.clr = std::max( s.clearance, s.hasHoleClearance ? s.holeClearance : 0.25 );   // Board Setup > Constraints: hole clearance
             push( std::move( o ) );
         }
+    }
+
+    // text on a copper layer is copper with no net: kept clear of by its box, at the board's clearance
+    for( const MText& t : m.copperText )
+    {
+        const int li = (int) ( std::find( copper.begin(), copper.end(), t.layer ) - copper.begin() );
+
+        if( li >= L )
+            continue;
+
+        const Box& b = t.box;
+        Obstacle   o;
+        o.layers = { li };
+        o.shape = mk( Shape::Poly( { { b[0], b[1] }, { b[2], b[1] }, { b[2], b[3] }, { b[0], b[3] } }, true ) );
+        o.clr = s.clearance;
+        push( std::move( o ) );
     }
 
     for( const ShapeP& e : m.edgeShapes )

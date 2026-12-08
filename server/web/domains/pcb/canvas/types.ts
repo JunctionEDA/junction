@@ -139,6 +139,8 @@ export type TextGeom = GeomFlags & {
   /** the marked-up source: the stroke painter lays out ~{} _{} ^{} itself */
   raw?: string;
   multiline?: boolean; knockout?: boolean | number[]; layoutW?: number;
+  /** a later line (1, 2, …) of a multi-line text: it belongs to the record of line 0 before it (one EDA_TEXT box) */
+  lineNo?: number;
   padMin?: number; padLayers?: string[]; minPx?: number;
   /** an outline-font text's stored render cache (board coordinates) and where the text was when it was noted */
   outline?: { node: SNode; x: number; y: number; rot: number; shown: string; upright?: boolean };
