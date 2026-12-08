@@ -182,6 +182,7 @@ stage.addEventListener("drop", (ev) => {
 stage.addEventListener("dblclick", (ev) => {
   if (E.boxSel && E.boxSel.open) { finishBoardLasso(); return; }   // SelectPolyArea: evt->IsDblClick( BUT_LEFT ) closes the polygon
   if (!E.kdoc || !window.KDialogs || (E.tool !== "select" && E.tool !== "highlight")) return;
+  { const done = !isSch() && CollabTools.pcb && CollabTools.pcb.state ? (CollabTools.pcb.state as { sketchDoneAt?: number }).sketchDoneAt : 0; if (done && performance.now() - done < 700) return; }   // the double click that finished a sketched line
   if ((ev.target as Element).closest("#cmtPanel") || (ev.target as Element).closest("[data-schtools]")) return;
   const [x, y] = worldMm(ev); const ctx = toolCtx();
   // CONSTRAINT_EDIT_TOOL::EditConstraintAt: a double click on a badge edits that constraint's value

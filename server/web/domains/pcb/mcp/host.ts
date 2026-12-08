@@ -295,6 +295,8 @@ function editorFor(req: Request, p: Project, sess: DocSession | null, pro: strin
     engineDrc: sess && sess.entry.docType === "kicad_pcb" ? (o: { refill?: boolean; allTrackErrors?: boolean }) => engineDrcOf(sess, pro, dru, o || {}) : undefined,
     // KiCad's interactive router and ratsnest on the wasm engine in this process, on the live board as it stands
     engineRoutePlan: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (commands: Record<string, unknown>[]) => nodeEngineRoute({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, commands) : undefined,
+    // the shared core's planners (pcbnew/analysis: sketch_route, sketch_place) on the live board as it stands
+    engineAnalysis: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (request: Record<string, unknown>) => nodeEngineAnalysis({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, request) : undefined,
     engineRatsnest: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? () => nodeEngineRatsnest({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }) : undefined,
     // Update PCB from Schematic on the engine: KiCad's netlist of the project's schematic, and KiCad's updater on the live board
     engineSchNetlist: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() && nodeSchEngineAvailable() ? async (): Promise<string | null> => {

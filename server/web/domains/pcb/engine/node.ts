@@ -95,13 +95,15 @@ export async function nodeEngineRoute(input: { pcb: string; pro: string | null; 
   return { answers, changes, ratsnest, version: M.jxVersion };
 }
 /**
- * A board analysis of pcbnew/analysis (analysis_json.h: thermal3d, ir_drop, …) on a board given as text, in this process:
+ * A board analysis of pcbnew/analysis (analysis_json.h: thermal3d, sketch_route, ir_drop, …) on a board given as text, in this process:
  * the C++ the desktop and the web editor's engine run.  The answer as JSON (an { error } when the analysis refuses), or
  * null when there is no engine here.
  */
 export async function nodeEngineAnalysis(input: { pcb: string; pro: string | null; dru: string | null }, request: Record<string, unknown>): Promise<any | null> {
   if (!nodeEngineAvailable()) return null;
   const M = await open();
+  const kinds: unknown = M.jxVersion && M.jxVersion.analyses;
+  if (!M._jx_analysis || (Array.isArray(kinds) && !kinds.includes(request.kind))) return null;   // a build without this kind
   const put = (name: string, text: string | null): void => { const p = "/work/" + name; if (text === null) { if (M.FS.analyzePath(p).exists) M.FS.unlink(p); } else M.FS.writeFile(p, text); };
   put("board.kicad_pcb", input.pcb); put("board.kicad_pro", input.pro); put("board.kicad_dru", input.dru);
   if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");

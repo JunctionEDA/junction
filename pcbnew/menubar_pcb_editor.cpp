@@ -350,6 +350,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     ACTION_MENU* placeMenu = new ACTION_MENU( false, selTool );
 
     placeMenu->Add( PCB_ACTIONS::placeFootprint );
+    placeMenu->Add( PCB_ACTIONS::sketchPlace );
     placeMenu->Add( PCB_ACTIONS::drawVia );
     placeMenu->Add( PCB_ACTIONS::placeViaStack );
     placeMenu->Add( PCB_ACTIONS::makeViaStack );
@@ -441,6 +442,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::routeSingleTrack );
     routeMenu->Add( PCB_ACTIONS::routeDiffPair );
+    routeMenu->Add( PCB_ACTIONS::sketchRoute );
+    routeMenu->Add( PCB_ACTIONS::routeBus );
     routeMenu->Add( PCB_ACTIONS::routerSpreadTracks );
 
     routeMenu->AppendSeparator();

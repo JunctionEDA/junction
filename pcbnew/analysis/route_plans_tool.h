@@ -26,6 +26,8 @@
 #pragma once
 
 #include <tools/pcb_tool_base.h>
+#include <utility>
+#include <vector>
 
 class ROUTE_PLANS_TOOL : public PCB_TOOL_BASE
 {
@@ -39,7 +41,15 @@ public:
     int RetraceSelected( const TOOL_EVENT& aEvent );
     int AssignNetTool( const TOOL_EVENT& aEvent );
     int TuneMatchGroup( const TOOL_EVENT& aEvent );
+    int SketchRoute( const TOOL_EVENT& aEvent );
+    int RouteBus( const TOOL_EVENT& aEvent );
+    int SketchPlace( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;
+
+    /// Let the person draw a rough line (drag it, or click its corners); false when cancelled.  Points in mm.
+    bool sketch( const TOOL_EVENT& aEvent, const wxString& aPrompt, double aBand, bool aCanClose,
+                 std::vector<std::pair<double, double>>& aPts, bool& aClosed );
+    int  sketchRoute( const TOOL_EVENT& aEvent, bool aBus );
 };

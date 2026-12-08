@@ -3291,6 +3291,27 @@ TOOL_ACTION PCB_ACTIONS::assignNetTool( TOOL_ACTION_ARGS()
         .Tooltip( _( "Take a net from a pad, track, via or zone, then click copper to put it on that net" ) )
         .Flags( AF_ACTIVATE ) );
 
+TOOL_ACTION PCB_ACTIONS::sketchRoute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.sketchRoute" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Sketch Route" ) )
+        .Tooltip( _( "Draw a rough line and the tracks follow it: the selected nets, or the connections at its ends" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::routeBus( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.routeBus" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Bus" ) )
+        .Tooltip( _( "Route the selected nets side by side along a line you draw, evenly spaced" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::sketchPlace( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.sketchPlace" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Sketch Placement..." ) )
+        .Tooltip( _( "Spread the selected footprints along a line you draw, or pack them inside a loop" ) )
+        .Flags( AF_ACTIVATE ) );
+
 TOOL_ACTION PCB_ACTIONS::tuneMatchGroup( TOOL_ACTION_ARGS()
         .Name( "pcbnew.RoutePlans.tuneMatchGroup" )
         .Scope( AS_GLOBAL )

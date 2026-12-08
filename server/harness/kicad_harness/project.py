@@ -2902,6 +2902,59 @@ class Board(_Doc):
         return self._call("get_items", insight_at=a).get("insight")
 
     # ---- placing
+    def sketch_route(self, path, nets=None, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                     reach: float | None = None, allow_vias: bool = True, time_s: float | None = None) -> dict:
+        """Lay tracks along a rough line, as a person sketches a route: path is [[x, y], ...] in mm, from the pads to
+        connect to where they connect.  One net follows it in 45 degree steps; several are laid side by side as a bus
+        (route_bus).  nets left out: every open connection with one end within reach mm (default 3) of the path's
+        start and the other of its end.  Nothing that breaks a clearance is laid; what does not fit along the path is
+        finished by the autorouter.  Returns {"nets", "routed", "segments", "vias", "layer", "order", "members",
+        "unrouted", "notes"}."""
+        return self._sketch("sketch_route", path, nets, layer, gap, width, reach, allow_vias, time_s)
+
+    def route_bus(self, nets, path, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                  allow_vias: bool = True, time_s: float | None = None) -> dict:
+        """Route two or more nets together as one bundle of parallel tracks along path ([[x, y], ...] in mm): each net
+        gets a lane in the order its pads lie across the bundle (widths from the net classes, gap the larger clearance
+        unless given) and every pad joins its lane with a straight run and one staggered 45 degree jog.  Pads on
+        another layer, blocked lanes and ends that cross over are finished by the autorouter; "members" says how each
+        end was joined (direct, routed, open)."""
+        return self._sketch("route_bus", path, list(nets), layer, gap, width, None, allow_vias, time_s)
+
+    def _sketch(self, op, path, nets, layer, gap, width, reach, allow_vias, time_s) -> dict:
+        self.flush()
+        e: dict = {"op": op, "path": [[float(p[0]), float(p[1])] for p in path]}
+        if nets:
+            e["nets"] = list(nets)
+        for k, v in (("layer", layer), ("gap", gap), ("width", width), ("reach", reach), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if not allow_vias:
+            e["allow_vias"] = False
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x[op] for x in res.get("details") or [] if op in x), {})
+        self.project.note(f"board: {op} {d.get('routed')} of {d.get('nets')} nets")
+        return d
+
+    def sketch_place(self, refs, path, closed: bool | None = None, spacing: float | None = None, rotate: str | None = None,
+                     angle_step: float | None = None, sort: str | None = None, grid: float | None = None) -> dict:
+        """Place footprints by a rough line: along an open path ([[x, y], ...] in mm) they are spread evenly from its
+        start to its end; with closed=True (or a path that ends where it began) they are packed inside the loop.
+        rotate "along" / "across" turns each part's long side to follow or cross the line (angle_step degrees, default
+        45); sort "path" keeps the order they lie in now, "ref" sorts by reference, "net" puts connected parts next to
+        each other.  Courtyards keep spacing mm (default 0.5).  Returns {"mode", "placed", "unplaced", "notes"}."""
+        self.flush()
+        e: dict = {"op": "sketch_place", "refs": list(refs), "path": [[float(p[0]), float(p[1])] for p in path]}
+        for k, v in (("closed", closed), ("spacing", spacing), ("rotate", rotate), ("angle_step", angle_step), ("sort", sort), ("grid", grid)):
+            if v is not None:
+                e[k] = v
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["sketch_place"] for x in res.get("details") or [] if "sketch_place" in x), {})
+        self.project.note(f"board: sketch_place {len(d.get('placed') or [])} footprints ({d.get('mode')})")
+        return d
+
     def place(self, ref: str, at, rotation: float | None = None, side: str | None = None) -> None:
         """Put a footprint at a point, optionally turned and on a side ("front" or "back")."""
         e = {"op": "move", "ref": ref, "x": _r(at[0]), "y": _r(at[1])}

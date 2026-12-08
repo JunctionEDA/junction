@@ -307,6 +307,9 @@ public:
     static TOOL_ACTION fanoutBga;
     static TOOL_ACTION retraceSelected;
     static TOOL_ACTION assignNetTool;
+    static TOOL_ACTION sketchRoute;
+    static TOOL_ACTION routeBus;
+    static TOOL_ACTION sketchPlace;
     static TOOL_ACTION tuneMatchGroup;
     static TOOL_ACTION routerDiffPairDialog;
 

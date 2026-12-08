@@ -1799,6 +1799,10 @@ act("zoneUnfill", "Unfill Selected Zone(s)", "", (ctx: PcbCtx) => { if (!canEdit
 act("zoneUnfillAll", "Unfill All Zones", "Ctrl+B", (ctx: PcbCtx) => { if (!canEdit(ctx)) return true; return commitSel(ctx, unfillChanges(ctx.doc, Array.from(ctx.doc.items.values())), "Unfill All Zones"); });
 // The autorouter is its own bundle (web/domains/pcb/router → dist/autoroute.js); this is its entry in the Route menu.
 act("autoroute", "Autoroute…", "", (ctx: PcbCtx) => { const r = root.PcbAutoRouter; if (!r || !r.open) { ctx.toast("The autorouter is not loaded"); return true; } return r.open(ctx); }, { menu: "Route" });
+// Sketch Route, Route Bus and Sketch Placement (ours; router/sketchui.ts over the board engine's sketch_route / sketch_place)
+act("sketchRoute", "Sketch Route", "", (ctx: PcbCtx) => { const r = root.PcbAutoRouter; if (!r || !r.openSketchRoute) { ctx.toast("The router is not loaded"); return true; } return r.openSketchRoute(ctx, {}); }, { menu: "Route" });
+act("routeBus", "Route Bus", "", (ctx: PcbCtx) => { const r = root.PcbAutoRouter; if (!r || !r.openSketchRoute) { ctx.toast("The router is not loaded"); return true; } return r.openSketchRoute(ctx, { bus: true }); }, { menu: "Route" });
+act("sketchPlace", "Sketch Placement…", "", (ctx: PcbCtx) => { const r = root.PcbAutoRouter; if (!r || !r.openSketchPlace) { ctx.toast("The placer is not loaded"); return true; } return r.openSketchPlace(ctx); }, { menu: "Place" });
 act("autoplace", "Auto Place Footprints…", "", (ctx: PcbCtx) => { const r = root.PcbAutoRouter; if (!r || !r.openPlace) { ctx.toast("The placer is not loaded"); return true; } return r.openPlace(ctx); }, { menu: "Tools" });
 // library access (web/domains/pcb/editor/library.ts, window.KiCadLibrary): KiCad's footprint chooser and the footprint library browser
 export const libraryAction = (opts?: Record<string, unknown>) => (ctx: PcbCtx) => { const L = root.KiCadLibrary; if (!L || !L.chooseAndPlace) { ctx.toast("The library module is not loaded"); return true; } L.chooseAndPlace("footprint", opts); return true; };

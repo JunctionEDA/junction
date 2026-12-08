@@ -26,6 +26,7 @@
 #include "ar_grid.h"
 
 class BOARD;
+class PCB_TRACK;
 
 namespace ANALYSIS
 {
@@ -159,7 +160,8 @@ struct MDoc
 };
 
 /// Read the board (call on the thread that owns it).
-std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard );
+/// aExtra: tracks and vias that are not on the board yet but count as if they were (on the board's nets).
+std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PCB_TRACK*>& aExtra = {} );
 
 /// distances.ts shapeGap: the gap between two copper shapes (0 when they touch or overlap).
 double shapeGap( const Shape& a, const Shape& b );

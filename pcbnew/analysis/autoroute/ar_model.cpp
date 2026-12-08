@@ -1222,7 +1222,7 @@ ShapeP roundPadShape( double x, double y, double w, double h, double rot )
 
 // ---------------------------------------------------------------- the model
 
-std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard )
+std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PCB_TRACK*>& aExtra )
 {
     auto        doc = std::make_unique<MDoc>();
     MDoc&       D = *doc;
@@ -1294,7 +1294,11 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard )
         src.push_back( fp );
     }
 
-    for( const PCB_TRACK* t : aBoard->Tracks() )
+    // the board's tracks, then the ones a planner has laid but not committed (a bus's body before its ends are routed)
+    std::vector<const PCB_TRACK*> tracks( aBoard->Tracks().begin(), aBoard->Tracks().end() );
+    tracks.insert( tracks.end(), aExtra.begin(), aExtra.end() );
+
+    for( const PCB_TRACK* t : tracks )
     {
         MItem it;
         it.kind = t->Type() == PCB_VIA_T ? MItem::VIA : t->Type() == PCB_ARC_T ? MItem::ARC : MItem::SEGMENT;

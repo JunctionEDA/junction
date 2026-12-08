@@ -800,4 +800,7 @@ void ROUTE_PLANS_TOOL::setTransitions()
     Go( &ROUTE_PLANS_TOOL::FanoutBga, PCB_ACTIONS::fanoutBga.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::RetraceSelected, PCB_ACTIONS::retraceSelected.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::AssignNetTool, PCB_ACTIONS::assignNetTool.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::SketchRoute, PCB_ACTIONS::sketchRoute.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::RouteBus, PCB_ACTIONS::routeBus.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::SketchPlace, PCB_ACTIONS::sketchPlace.MakeEvent() );
 }

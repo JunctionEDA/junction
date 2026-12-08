@@ -71,7 +71,7 @@ interface ToolsRoot {
   /** web/domains/pcb/editor/tablecells.ts: the table cell editing; the schematic Draw Table hands its new table to the dialog. */
   CollabTableCells?: { newSchTableDialog?(ctx: ToolCtx, node: SNode, done: (node: SNode | null) => void): boolean };
   /** web/domains/pcb/router (static/dist/autoroute.js): the autorouter and placer dialogs. */
-  PcbAutoRouter?: { open?(ctx: ToolCtx): boolean; openPlace?(ctx: ToolCtx): boolean };
+  PcbAutoRouter?: { open?(ctx: ToolCtx): boolean; openPlace?(ctx: ToolCtx): boolean; openSketchRoute?(ctx: ToolCtx, o: { bus?: boolean }): boolean; openSketchPlace?(ctx: ToolCtx): boolean };
   /** web/domains/pcb/editor/pcbdialogs: the zone filler. */
   PcbZoneFill?: { fillAll(ctx: ToolCtx): boolean; fillSelected(ctx: ToolCtx): boolean };
   /** pcb-tools.js' geometry and node builders, for the node tests. */

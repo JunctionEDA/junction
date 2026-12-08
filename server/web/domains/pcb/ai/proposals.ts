@@ -461,6 +461,39 @@ function kicadRouter(): ((commands: Record<string, unknown>[]) => Promise<{ answ
   const ed = ED(); if (!ed) return null;
   return typeof ed.engineRoutePlan === "function" ? ed.engineRoutePlan : ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() && typeof ed.engine.routePlan === "function" ? ed.engine.routePlan : null;
 }
+/**
+ * sketch_route / route_bus / sketch_place on the shared C++ core (pcbnew/analysis/sketch_route.cpp, what the web
+ * tools and the desktop run): the MCP host asks the engine on the board's text, the page its own engine.  Undefined
+ * when neither has one; { error } when the request is not well formed.
+ */
+const SKETCH_OPS = new Set(["sketch_route", "route_bus", "sketch_place"]);
+async function planSketch(doc: any, e: Edit): Promise<Record<string, any> | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const okPt = (p: unknown) => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]));
+  if (!Array.isArray(e.path) || e.path.length < 2 || !e.path.every(okPt)) return { error: `${e.op}: path is the rough line to follow, [[x, y], ...] in mm, two points or more` };
+  const path = e.path.map((p: any) => [Number(p[0]), Number(p[1])]);
+  let request: Record<string, unknown>;
+  if (e.op === "sketch_place") {
+    const refs: string[] = Array.isArray(e.refs) ? e.refs.map(String) : [];
+    if (!refs.length) return { error: "sketch_place: refs lists the footprints to place" };
+    for (const r of refs) if (!findByRef(doc, r).length) return { error: `sketch_place: there is no ${r} on the board` };
+    if (e.rotate !== undefined && !["keep", "along", "across"].includes(e.rotate)) return { error: "sketch_place: rotate is keep, along or across" };
+    if (e.sort !== undefined && !["path", "ref", "net"].includes(e.sort)) return { error: "sketch_place: sort is path, ref or net" };
+    request = { kind: "sketch_place", path, footprints: refs, closed: typeof e.closed === "boolean" ? e.closed : undefined, spacing: typeof e.spacing === "number" ? e.spacing : undefined,
+      rotate: e.rotate, angle_step: typeof e.angle_step === "number" ? e.angle_step : undefined, order: e.sort, grid: typeof e.grid === "number" ? e.grid : undefined };
+  } else {
+    let nets: string[] | undefined;
+    if (e.nets !== undefined) { if (!Array.isArray(e.nets) || !e.nets.length) return { error: `${e.op}: nets must be a non-empty list of net names, or left out for the connections whose ends lie at the ends of the path` }; try { nets = e.nets.map((n: unknown) => boardNet(doc, String(n)).name); } catch (err) { return { error: `${e.op}: ${(err as Error).message}` }; } }
+    if (e.op === "route_bus" && (!nets || nets.length < 2)) return { error: "route_bus: nets lists the two or more nets of the bus" };
+    if (e.layer !== undefined && !(doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]).includes(e.layer)) return { error: `${e.op}: ${e.layer} is not a copper layer of this board` };
+    request = { kind: "sketch_route", path, nets, layer: e.layer, mode: e.op === "route_bus" ? "bus" : "auto", gap: typeof e.gap === "number" ? e.gap : undefined, width: typeof e.width === "number" ? e.width : undefined,
+      reach: typeof e.reach === "number" ? e.reach : undefined, vias: e.allow_vias === false ? false : undefined, time_ms: typeof e.time_s === "number" ? Math.round(1000 * Math.min(300, Math.max(2, e.time_s))) : undefined };
+  }
+  const run: ((r: Record<string, unknown>) => Promise<Record<string, unknown> | null>) | null =
+    typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis(request.kind) && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run) return undefined;
+  const a = await run(request); return a || undefined;
+}
 /** What KiCad's engine answered for route_selected / tune / teardrops / regenerate. */
 interface KicadEnginePlan { changes: any[]; detail: Record<string, unknown>; line: string; error?: string }
 const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]);
@@ -575,6 +608,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
       else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
       else if (ENGINE_OPS.has(e.op) && doc.type === "pcb") e.__kengine = await planKicadEngine(doc, e);
+      else if (SKETCH_OPS.has(e.op) && doc.type === "pcb") e.__sketch = await planSketch(doc, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
@@ -949,6 +983,40 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             ground_vias: Array.isArray(res.fences) && res.fences.length ? res.fences.map((f: any) => ({ net: f.net, ground: f.ground, fence: f.fence, return_vias: f.returns, spacing_mm: f.spacing, note: f.note })) : undefined,
             note: "Judge this before the person does: a net left unrouted, a power net with a long detour or many vias, or a sensitive net crossing the board is a reason to change the placement or the net order and options and propose again instead." } });
           lines.push({ kind: "add", text: `Autoroute ${nets ? nets.join(", ") : "all unrouted nets"}: ${res.routed} of ${res.total} connection${res.total === 1 ? "" : "s"}, ${res.segments} track segment${res.segments === 1 ? "" : "s"}, ${res.vias} via${res.vias === 1 ? "" : "s"}, ${Math.round(res.length * 10) / 10} mm${failed.length ? ` (${failed.length} left unrouted)` : ""}`, ids });
+          break;
+        }
+        case "sketch_route": case "route_bus": {
+          // tracks along a rough line: one net, or several side by side as a bus (planSketch, the shared C++ core)
+          pcbOnly(e.op); const P = PCB(); const a = e.__sketch as Record<string, any> | undefined;
+          if (!a) throw new ToolError("the board engine is not available here: this server was built without it, or it could not start in this editor");
+          const items: any[] = Array.isArray(a.items) ? a.items : [];
+          if (a.error && !items.length) throw new ToolError(String(a.error));
+          const failed: any[] = Array.isArray(a.failed) ? a.failed : [];
+          if (!items.length) throw new ToolError(`${e.op}: nothing could be laid along that path within the design rules${failed.length ? ": " + JSON.stringify(failed.slice(0, 12)) : ""}`);
+          const ids: string[] = []; const have = segKeys(doc); let segs = 0, vias = 0;
+          for (const i of items) {
+            const net = i.netName ? boardNet(doc, i.netName) : null;
+            const node = i.kind === "via" ? P.viaNode(doc, i.x, i.y, i.size, i.drill, net, i.span && i.span.length ? i.span : null) : P.segmentNode(doc, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, net);
+            const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key);
+            const c = added(doc, node); if (!c.netName && i.netName) c.netName = i.netName; changes.push(c); ids.push(c.id); if (i.kind === "via") vias++; else segs++;
+          }
+          const bus = a.bus || {};
+          details.push({ [e.op]: { nets: a.total, routed: a.routed, segments: segs, vias, layer: bus.layer, bundle_width_mm: bus.width, gap_mm: bus.gap, order: bus.nets, centre_line: bus.centre,
+            members: a.members, unrouted: failed.length ? failed : undefined, notes: Array.isArray(a.notes) && a.notes.length ? a.notes : undefined,
+            note: "start/end of a member: direct = a straight run and one 45 degree jog onto its lane; routed = finished by the autorouter; open = still to connect. Check with run_checks and render_view." } });
+          lines.push({ kind: "add", text: `${e.op === "route_bus" ? "Route bus" : "Sketch route"} ${(bus.nets || []).join(", ") || "along the path"}: ${a.routed} of ${a.total} net${a.total === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}${failed.length ? ` (${failed.length} left open)` : ""}`, ids });
+          break;
+        }
+        case "sketch_place": {
+          // footprints spread along a line or packed inside a loop (planSketch, the shared C++ core)
+          pcbOnly(e.op); const P = PCB(); const R = (window as any).PcbAutoRouter; const a = e.__sketch as Record<string, any> | undefined;
+          if (!a) throw new ToolError("the board engine is not available here: this server was built without it, or it could not start in this editor");
+          if (a.error) throw new ToolError(String(a.error));
+          if (!R || !R.placementChanges) throw new ToolError("the placement engine is not loaded in this editor");
+          const cs: any[] = R.placementChanges(k, P, doc, a.placements || []); if (!cs.length) throw new ToolError("sketch_place: every footprint already stands where the path puts it, or none fits");
+          const ids: string[] = []; for (const c of cs) { const it = doc.items.get(c.id); if (it) touch(it, e.op); changes.push(c); ids.push(c.id); }
+          details.push({ sketch_place: { mode: a.mode, placed: (a.placements || []).map((q: any) => ({ ref: q.ref, x: q.x, y: q.y, rotation: q.rot })), unplaced: a.unplaced && a.unplaced.length ? a.unplaced : undefined, notes: a.notes && a.notes.length ? a.notes : undefined } });
+          lines.push({ kind: "modify", text: `Place ${cs.length} footprint${cs.length === 1 ? "" : "s"} ${a.mode === "area" ? "inside the loop" : "along the line"}`, ids });
           break;
         }
         case "fill_zones": {

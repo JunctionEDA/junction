@@ -18,6 +18,7 @@
 #include "analysis_json.h"
 #include "bga_fanout.h"
 #include "retrace.h"
+#include "sketch_route.h"
 #include "bus_tune.h"
 #include "dfa.h"
 #include "fab_rules.h"
@@ -1665,6 +1666,13 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "autoroute" )
             return AR::AutorouteJson( aBoard, aRequest );
 
+        // Sketch Route, Route Bus and Sketch Placement (sketch_route.cpp)
+        if( aRequest.value( "kind", std::string() ) == "sketch_route" )
+            return SketchRouteJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "sketch_place" )
+            return SketchPlaceJson( aBoard, aRequest );
+
         // the bill of materials with vendor parts (common/collab/vendor_bom.cpp, the BOM dialogs' core)
         if( aRequest.value( "kind", std::string() ) == "vendor_bom" )
             return VendorBomJson( aBoard, aRequest );
@@ -1752,7 +1760,7 @@ json AnalysisKinds()
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "bga_fanout", "retrace", "tune_group", "testpoints",
-                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d" } );
+                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place" } );
 }
 
 } // namespace ANALYSIS

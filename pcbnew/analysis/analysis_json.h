@@ -43,6 +43,10 @@
  *     { "rules", "nets", "covered", "missing", "unreachable", "total", "csv", "assign"?: { "picked", "left", "label" } } (BOARD)
  *   { "kind": "pin_swap", "ids"?: [...], "pins"?: true, "gates"?: true, "minGain"?: 0.05 } -> pcb-tools/pin-swap.ts
  *     optimizeSwaps: { "moves", "summary", "before", "after", "problems" } (BOARD)
+ *   { "kind": "sketch_route", "path": [[x,y],...], "nets"?: [...], "layer"?, "gap"?, "width"?, "vias"?, "finish"?, "info"? }
+ *       -> sketch_route.cpp SketchRouteJson: tracks along a sketched line, a bus as side-by-side lanes
+ *   { "kind": "sketch_place", "path": [[x,y],...], "footprints": [refs], "closed"?, "spacing"?, "rotate"?, "angle_step"?,
+ *     "order"? } -> sketch_route.cpp SketchPlaceJson: the footprints along the line, or packed inside the loop
  *   { "kind": "autoplace", "footprints"?: [...], "spacing"?: 0.5, ... } -> router/place.ts place():
  *     { "placements", "score", "outline", "groups", "unknown", ... } (BOARD)
  *
