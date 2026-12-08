@@ -655,6 +655,9 @@ PANEL_RESULT Panelize( const std::vector<PANEL_SOURCE>& aSources, const PANEL_OP
     BOARD* panel = res.panel.get();
     panel->RemoveAll();
 
+    // RemoveAll() takes net 0 too; put it back so unplated holes and loose items can stand on it
+    panel->Add( new NETINFO_ITEM( panel, wxEmptyString, NETINFO_LIST::UNCONNECTED ) );
+
     bool onBack = false;
     std::vector<std::vector<PCB_SHAPE*>> outlines( res.copies.size() );
 

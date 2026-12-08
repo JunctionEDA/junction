@@ -82527,6 +82527,7 @@ ${formatComponentList(target.components)}`);
     ANCHOR_OUTLINE: () => ANCHOR_OUTLINE,
     ANCHOR_SNAPPABLE: () => ANCHOR_SNAPPABLE,
     MAGNETIC_DEFAULTS: () => MAGNETIC_DEFAULTS,
+    PAD_EDGE_SNAP_PIXELS: () => PAD_EDGE_SNAP_PIXELS,
     SNAP_HYSTERESIS_PX: () => SNAP_HYSTERESIS_PX,
     SNAP_INFERENCE_DEFAULTS: () => SNAP_INFERENCE_DEFAULTS,
     SNAP_SCREEN_RADIUS: () => SNAP_SCREEN_RADIUS2,
@@ -82541,6 +82542,7 @@ ${formatComponentList(target.components)}`);
     magneticSettings: () => magneticSettings,
     nearestAnchor: () => nearestAnchor,
     nearestSnapLinePoint: () => nearestSnapLinePoint,
+    padEdgeNearest: () => padEdgeNearest,
     proposePersistentConstruction: () => proposePersistentConstruction,
     setAngleRestriction: () => setAngleRestriction,
     setConstructionGeometryEnabled: () => setConstructionGeometryEnabled,
@@ -82878,6 +82880,41 @@ ${formatComponentList(target.components)}`);
   var ANCHOR_CONSTRUCTED = 64;
   var MAGNETIC_DEFAULTS = { pads: "trackTool", tracks: "trackTool", graphics: true };
   var magneticSettings = () => Object.assign({}, MAGNETIC_DEFAULTS, S.magnetic || {});
+  var PAD_EDGE_SNAP_PIXELS = 6;
+  function padEdgeNearest(p, ref) {
+    const cx = p.x + rotator(p.rot)(p.off[0], p.off[1])[0], cy = p.y + rotator(p.rot)(p.off[0], p.off[1])[1];
+    const [lx, ly] = rotator(-p.rot)(ref[0] - cx, ref[1] - cy);
+    const hw = p.w / 2, hh = p.h / 2;
+    let rr = 0;
+    if (p.shape === "circle") rr = hw;
+    else if (p.shape === "oval") rr = Math.min(hw, hh);
+    else if (p.shape === "roundrect") {
+      const r = K.kid(p.node, "roundrect_rratio");
+      rr = Math.min(hw, hh, (r ? K.num(r[1]) : 0.25) * Math.min(p.w, p.h));
+    }
+    const iw = Math.max(0, hw - rr), ih = Math.max(0, hh - rr);
+    let qx, qy;
+    if (Math.abs(lx) <= iw && Math.abs(ly) <= ih) {
+      if (hw - Math.abs(lx) <= hh - Math.abs(ly)) {
+        qx = Math.sign(lx || 1) * hw;
+        qy = ly;
+      } else {
+        qx = lx;
+        qy = Math.sign(ly || 1) * hh;
+      }
+    } else {
+      const cx2 = Math.max(-iw, Math.min(iw, lx)), cy2 = Math.max(-ih, Math.min(ih, ly)), dx = lx - cx2, dy = ly - cy2, d = Math.hypot(dx, dy);
+      if (rr > 0) {
+        qx = cx2 + dx / d * rr;
+        qy = cy2 + dy / d * rr;
+      } else {
+        qx = Math.max(-hw, Math.min(hw, lx));
+        qy = Math.max(-hh, Math.min(hh, ly));
+      }
+    }
+    const [x, y] = rotator(p.rot)(qx, qy);
+    return [cx + x, cy + y];
+  }
   var C2 = ANCHOR_CORNER;
   var O = ANCHOR_OUTLINE;
   var SN = ANCHOR_SNAPPABLE;
@@ -82970,9 +83007,11 @@ ${formatComponentList(target.components)}`);
     };
     if (k === "footprint") {
       if (mouse && (from ? !off2("pads") : mag.pads === "always")) for (const p of padsOf(it)) {
-        if (!padCovers(p, mouse[0], mouse[1])) continue;
+        const edge = !from && opts && opts.padEdge ? opts.padEdge : 0;
+        if (!padCovers(edge ? { ...p, w: p.w + 2 * edge, h: p.h + 2 * edge, off: p.off } : p, mouse[0], mouse[1])) continue;
         add6([p.x, p.y], OR2 | SN, "center");
         if (from) continue;
+        const firstPadAnchor = out.length;
         const R3 = rotator(p.rot), at3 = (lx, ly) => {
           const [x, y] = R3(lx + p.off[0], ly + p.off[1]);
           return [p.x + x, p.y + y];
@@ -82993,6 +83032,10 @@ ${formatComponentList(target.components)}`);
         }
         const dr = K.kid(p.node, "drill");
         const dv = dr ? dr.slice(1).filter((v) => typeof v === "number" || typeof v === "string" && isFinite(Number(v))) : [];
+        if (edge) {
+          const q4 = padEdgeNearest(p, mouse);
+          if (Math.hypot(q4[0] - mouse[0], q4[1] - mouse[1]) <= edge && !out.slice(firstPadAnchor).some((a) => Math.hypot(a[0] - q4[0], a[1] - q4[1]) <= edge)) add6(q4, O | SN, "onElement");
+        }
         if (dv.length) {
           const r = K.num(dv[0]) / 2;
           add6([p.x, p.y], O | SN, "center");
@@ -83393,7 +83436,7 @@ ${formatComponentList(target.components)}`);
     });
     const src = toIU5(mm9), nearestGrid = toIU5(g);
     const only = snapAllLayers(ctx) ? "" : K.pcbSizes.state.activeLayer || S.gfxLayer || S.layer || "";
-    const vis = snapVisibility(ctx), opts = { hidden: vis.hidden, gridY: ctx.gridPitchY };
+    const vis = snapVisibility(ctx), opts = { hidden: vis.hidden, gridY: ctx.gridPitchY, padEdge: PAD_EDGE_SNAP_PIXELS / (ctx.pxPerMm || 4) };
     const doc = ctx.doc;
     const half2 = range2 / 2, visibleItems = [];
     if (doc) for (const it of doc.items.values()) {
@@ -102950,6 +102993,36 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
     ctx.requestRender();
     return true;
   }, { tip: "Moves the selected items onto the grid" });
+  act("alignHolesToCentres", "Align Vias and Holes to Part Centres", "", (ctx) => {
+    if (!canEdit(ctx)) return true;
+    const sel = requestSelection(ctx, { rerun: (c) => runAction("alignHolesToCentres", c) });
+    if (!sel) return true;
+    const R3 = root;
+    const eng = R3.CollabEditor && R3.CollabEditor.engine ? R3.CollabEditor.engine : null;
+    if (!eng || typeof eng.hasAnalysis !== "function" || !eng.hasAnalysis("align_centres")) {
+      ctx.toast("Aligning to part centres needs the board engine, which is not running");
+      return true;
+    }
+    const ids = sel.ids.slice();
+    void eng.analysis({ kind: "align_centres", ids }).then((a) => {
+      if (!a || typeof a.error === "string") {
+        ctx.toast(a && typeof a.error === "string" ? a.error : "The board engine did not answer");
+        return;
+      }
+      const moves = a.moves || [], skipped = a.skipped || [];
+      const ch = [];
+      for (const m of moves) ch.push(...moveExactChanges(ctx.doc, [m.id], { dx: m.dx, dy: m.dy }));
+      if (ch.length) {
+        ctx.commit(ch, "Align Vias and Holes to Part Centres");
+        solveAfterTransform(ctx, moves.map((m) => m.id));
+      }
+      if (!moves.length && !skipped.length) ctx.toast("Select vias or mounting holes (and one part, to line them all up with it)");
+      else if (skipped.length) ctx.toast(`${moves.length} moved, ${skipped.length} left where they were (not over a part, or locked)`);
+      endHover(ctx, sel);
+      ctx.requestRender();
+    });
+    return true;
+  }, { tip: "Moves the selected vias and mounting holes onto the centre of the part they sit over, or of the selected part" });
   alias2("distributeHorizontallyGaps", "distributeH");
   alias2("distributeVerticallyGaps", "distributeV");
   alias2("distributeHorizontallyCenters", "distributeHCenters");
