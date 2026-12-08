@@ -1036,6 +1036,7 @@ set( COMMON_SRCS
     tool/actions.cpp
     tool/arc_mode_session.cpp
     tool/arc_tangent_seed.cpp
+    tool/bug_recorder.cpp
     tool/common_control.cpp
     tool/construction_manager.cpp
     tool/common_tools.cpp

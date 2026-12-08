@@ -253,7 +253,19 @@
           "mousebite_drill": { "type": "number" }, "mousebite_pitch": { "type": "number" },
           "fiducials": { "type": "string", "enum": ["top", "both", "none"], "description": "Three fiducials on the rails (default top; both when parts sit on the bottom)." },
           "tooling_holes": { "type": "boolean", "description": "Four non-plated tooling holes on the rails (default true)." },
-          "tooling_drill": { "type": "number", "description": "mm (default 2)." } }, "additionalProperties": false },
+          "tooling_drill": { "type": "number", "description": "mm (default 2)." },
+          "yinyang": { "type": "boolean", "description": "Turn every other copy of this board by 180 degrees (yin-yang), so parts along one edge pack both ways." },
+          "boards": { "type": "array", "description": "Other boards of the project on the same panel (board combining): each a block of nx by ny copies beside this board's block.", "items": { "type": "object", "properties": {
+            "document": { "type": "string", "description": "The board's path, as get_project lists it." },
+            "nx": { "type": "integer", "minimum": 1 }, "ny": { "type": "integer", "minimum": 1 }, "yinyang": { "type": "boolean" } }, "required": ["document"], "additionalProperties": false } },
+          "arrange": { "type": "string", "enum": ["row", "column"], "description": "Several boards: blocks side by side (row, default) or one under the other." },
+          "dimensions": { "type": "boolean", "description": "Dimensions of the panel and the first copy on User.Drawings (default true)." },
+          "name": { "type": "string", "description": "Text on the rail (default the board's name; empty leaves it out)." },
+          "checks": { "type": "object", "description": "Limits of the panel checks, whose findings come back as warnings.", "properties": {
+            "mill_diameter": { "type": "number", "description": "Router bit, mm (default 2): a narrower channel is an error." },
+            "vscore_clearance": { "type": "number", "description": "Copper to a V-score line, mm (default 0.4)." },
+            "cut_clearance": { "type": "number", "description": "Copper to a row of mouse bites, mm (default 0.3)." },
+            "min_width": { "type": "number" }, "min_height": { "type": "number" }, "max_width": { "type": "number", "description": "mm (default 480)." }, "max_height": { "type": "number" } }, "additionalProperties": false } }, "additionalProperties": false },
         "outputs": {
           "type": "array",
           "items": {

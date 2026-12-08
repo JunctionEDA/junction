@@ -591,6 +591,31 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
   return { changes: r.changes, detail: { changed: r.changes.length }, line: `Regenerate ${ids ? ids.length : "every"} tuning pattern${ids && ids.length === 1 ? "" : "s"}` };
 }
 
+/** What the engine answered for align_centres: moves in mm, and the items it left alone. */
+interface AlignCentresPlan { moves: { id: string; dx: number; dy: number; part: string }[]; skipped: { id: string; reason: string }[]; error?: string }
+/**
+ * Edit > Align Vias and Holes to Part Centres on the shared core (pcbnew/analysis/board_extras.cpp, kind align_centres):
+ * {refs?/ids?: the vias and mounting holes, target?: the part whose centre they go to, axis?: both | x | y}.
+ * The MCP host runs it on the board's text in this process, the page on its own engine.  Undefined when neither has one.
+ */
+async function planAlignCentres(doc: any, e: Edit): Promise<AlignCentresPlan | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const run: ((r: { kind: string; [k: string]: unknown }) => Promise<any>) | null = typeof ed.engineAnalysis === "function" ? ed.engineAnalysis
+    : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("align_centres") ? ed.engine.analysis : null;
+  if (!run) return undefined;
+  const fail = (error: string): AlignCentresPlan => ({ moves: [], skipped: [], error });
+  const idOf = (n: string): string | null => { if (doc.items.has(n)) return n; const hit = [...doc.items.values()].find((x: any) => x.kind === "footprint" && x.ref === n); return hit ? hit.id : null; };
+  const names: string[] = (Array.isArray(e.refs) ? e.refs : e.ref ? [e.ref] : []).map(String).concat((Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String));
+  if (!names.length) return fail("align_centres: give ids (vias) or refs (mounting holes) to move, and target: the part whose centre they go to");
+  const ids: string[] = []; for (const n of names) { const id = idOf(n); if (!id) return fail(`align_centres: no item or footprint ${n}`); ids.push(id); }
+  const req: Record<string, unknown> = { kind: "align_centres", ids };
+  if (e.target !== undefined) { const t = idOf(String(e.target)); if (!t) return fail(`align_centres: no footprint ${e.target}`); req.target = t; }
+  if (e.axis !== undefined) { if (e.axis !== "both" && e.axis !== "x" && e.axis !== "y") return fail("align_centres: axis is both, x or y"); req.axis = e.axis; }
+  const a = await run(req as { kind: string }); if (!a) return undefined;
+  if (typeof a.error === "string") return fail(a.error);
+  return { moves: Array.isArray(a.moves) ? a.moves : [], skipped: Array.isArray(a.skipped) ? a.skipped : [] };
+}
+
 /** What an edit needs from a library or a vendor is fetched first, so that building stays one synchronous pass over the document. */
 async function fetchSources(edits: Edit[] | undefined): Promise<void> {
   const doc = ED()?.kdoc; if (!doc || !Array.isArray(edits)) return;
@@ -609,6 +634,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
       else if (ENGINE_OPS.has(e.op) && doc.type === "pcb") e.__kengine = await planKicadEngine(doc, e);
       else if (SKETCH_OPS.has(e.op) && doc.type === "pcb") e.__sketch = await planSketch(doc, e);
+      else if (e.op === "align_centres" && doc.type === "pcb") e.__align = await planAlignCentres(doc, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
@@ -1498,6 +1524,23 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (got.change) changes.unshift(got.change);
           if (sx) changes.push(added(doc, k.parse(sx)));
           lines.push({ kind: "add", text: `Keep-out ${e.rect ? "rectangle" : e.circle ? "circle" : e.polygon ? "polygon" : "barrier line"} on ${got.layer}${got.change ? " (new keep-out layer)" : ""}, keeping copper out on ${target === "all" ? "every copper layer" : target}`, ids: [] });
+          break;
+        }
+        case "align_centres": {
+          // Edit > Align Vias and Holes to Part Centres (planAlignCentres, on the shared core)
+          pcbOnly(e.op); const plan = e.__align as AlignCentresPlan | undefined;
+          if (!plan) throw new ToolError("align_centres runs on the board engine, which is not available here");
+          if (plan.error) throw new ToolError(plan.error);
+          const moved: string[] = [];
+          for (const m of plan.moves) {
+            const it = doc.items.get(m.id); if (!it) continue; if (touched.has(it.id)) throw new ToolError(`${nameOf(it)} is already changed in this call`);
+            for (const c of PCB().moveExactChanges(doc, [m.id], { dx: m.dx, dy: m.dy })) { const ci = doc.items.get(c.id); if (ci) touch(ci, e.op); changes.push(c); }
+            moved.push(m.id);
+          }
+          if (plan.skipped.length) details.push({ align_centres: { skipped: plan.skipped } });
+          if (!moved.length) throw new ToolError(plan.skipped.length ? `nothing moved: ${plan.skipped.map((s) => s.reason).join("; ")}` : "those items are on their part's centre already");
+          const parts = Array.from(new Set(plan.moves.map((m) => m.part)));
+          lines.push({ kind: "modify", text: `Align ${moved.length} via${moved.length === 1 ? "" : "s"} / hole${moved.length === 1 ? "" : "s"} to the centre of ${parts.join(", ")}${plan.skipped.length ? ` (${plan.skipped.length} left alone)` : ""}`, ids: moved });
           break;
         }
         case "align_to_grid": {

@@ -195,6 +195,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     submenuFabOutputs->Add( PCB_ACTIONS::generateD356File );
     submenuFabOutputs->Add( PCB_ACTIONS::generateBOM );
     submenuFabOutputs->Add( PCB_ACTIONS::generateBOMLegacy );
+    submenuFabOutputs->AppendSeparator();
+    submenuFabOutputs->Add( PCB_ACTIONS::panelize );
     fileMenu->Add( submenuFabOutputs );
 
     fileMenu->AppendSeparator();
@@ -261,6 +263,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     editMenu->Add( PCB_ACTIONS::swapLayers );
     editMenu->Add( ACTIONS::gridOrigin );
     editMenu->Add( PCB_ACTIONS::alignToGrid );
+    editMenu->Add( PCB_ACTIONS::alignHolesToCentres );
 
     editMenu->AppendSeparator();
     editMenu->Add( PCB_ACTIONS::zoneFillAll );

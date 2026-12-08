@@ -22,7 +22,7 @@ import { state as appStore } from "../appstore";
 import { lastFallback, serverDrc, toMarker, uuidIndex, reportScale } from "../kicad-check";
 import { toast } from "../util";
 import { libraryParityMarkers } from "./drc-library";
-import { engineDrc, engineEnabled } from "../../engine/bridge";
+import { engineAnalysis, engineDrc, engineEnabled, engineHasAnalysis } from "../../engine/bridge";
 import { projectDocs } from "../projectfile";
 
 export interface Marker { code: string; severity: string; x: number; y: number; text: string; ids: string[]; kiids?: string[]; descs?: string[]; layer?: string; excluded?: boolean; comment?: string; selected?: boolean; ruleSeverity?: boolean; items?: { x: number; y: number; desc: string; id?: string; uuid?: string }[] }
@@ -595,6 +595,8 @@ export function openBoardStatistics(ctx: ToolCtx): void {
   const drillHost = h("div");
   let data: StatsData = P.PcbTools.boardStats.boardStatsData(doc, { excludeNoPads: statsState.excludeNoPins });
   let areas: StatAreas | null = null, areaSeq = 0, projectName = "";
+  // the copper the solder mask leaves open (ComputeBoardStatistics on the board engine, kind board_areas)
+  let exposed: { front: number; back: number } | null = null; const exposedOn = engineHasAnalysis("board_areas");
   const row = (t: HTMLElement, cells: (string | number)[], cls?: string): void => { t.append(h("tr", cls ? { class: cls } : null, ...cells.map((c, i) => h("td", i ? { class: "n" } : null, String(c))))); };
   const unknownOr = (v: number | null): string => (v === null ? "unknown" : fmtLenU(v));
   const pct = (v: number): string => `${v.toFixed(2)} %`;
@@ -611,6 +613,8 @@ export function openBoardStatistics(ctx: ToolCtx): void {
       ["Board stackup thickness:", fmtLenU(stackupT())],
       ["Front footprint area:", A ? areaText(A.frontCourtyard) : pending], ["Front footprint density:", !data.hasOutline ? "unknown" : A && A.boardArea > 0 ? pct(A.frontCourtyard * 100 / A.boardArea) : pending],
       ["Back footprint area:", A ? areaText(A.backCourtyard) : pending], ["Back footprint density:", !data.hasOutline ? "unknown" : A && A.boardArea > 0 ? pct(A.backCourtyard * 100 / A.boardArea) : pending],
+      // Junction's rows, after KiCad's own as in the desktop dialog
+      ...(exposedOn ? [["Front exposed copper area:", exposed ? areaText(exposed.front) : pending], ["Back exposed copper area:", exposed ? areaText(exposed.back) : pending]] as [string, string][] : []),
     ];
   };
   const draw = (): void => {
@@ -636,7 +640,11 @@ export function openBoardStatistics(ctx: ToolCtx): void {
   const defaultClearance = (): number => { const c = ((E.proSettings || {}) as { net_settings?: { classes?: { name: string; clearance?: number }[] } }).net_settings?.classes?.find((x) => x.name === "Default"); return c && typeof c.clearance === "number" ? c.clearance : 0.2; };
   // the areas come from the plotters' geometry (web/domains/pcb/fab), fetched with the fab bundle
   const loadAreas = async (): Promise<void> => {
-    const seq = ++areaSeq; areas = null; draw();
+    const seq = ++areaSeq; areas = null; exposed = null; draw();
+    if (exposedOn) void engineAnalysis({ kind: "board_areas", subtract_holes: statsState.subtractHoles, subtract_holes_from_copper: statsState.subtractHolesFromCopper }).then((a) => {
+      if (seq !== areaSeq || !a || typeof a.error === "string") return;
+      exposed = { front: Number(a.front_exposed_copper_area) || 0, back: Number(a.back_exposed_copper_area) || 0 }; draw();
+    }).catch(() => undefined);
     try {
       const F = await loadFab(); const fctx = await fabContext(); if (!fctx || seq !== areaSeq) return;
       projectName = fctx.projectName || "";
@@ -656,7 +664,9 @@ export function openBoardStatistics(ctx: ToolCtx): void {
     const A = areas;
     if (data.hasOutline) L.push(`- Width: ${fmtLenU(data.width)}`, `- Height: ${fmtLenU(data.height)}`, `- Area: ${A ? areaText(A.boardArea) : "unknown"}`);
     else L.push("- Dimensions: unknown", "- Area: unknown");
-    L.push(`- Front copper area: ${A ? areaText(A.frontCopper) : "unknown"}`, `- Back copper area: ${A ? areaText(A.backCopper) : "unknown"}`, `- Min track clearance: ${unknownOr(data.minClearance)}`,
+    L.push(`- Front copper area: ${A ? areaText(A.frontCopper) : "unknown"}`, `- Back copper area: ${A ? areaText(A.backCopper) : "unknown"}`);
+    if (exposed) L.push(`- Front exposed copper area: ${areaText(exposed.front)}`, `- Back exposed copper area: ${areaText(exposed.back)}`);
+    L.push(`- Min track clearance: ${unknownOr(data.minClearance)}`,
       `- Min track width: ${unknownOr(data.minTrackWidth)}`, `- Min drill diameter: ${unknownOr(data.minDrill)}`, `- Board stackup thickness: ${fmtLenU(stackupT())}`, "",
       `- Front footprint area: ${A ? areaText(A.frontCourtyard) : "unknown"}`, `- Back footprint area: ${A ? areaText(A.backCourtyard) : "unknown"}`,
       `- Front component density: ${data.hasOutline && A && A.boardArea > 0 ? pct(A.frontCourtyard * 100 / A.boardArea) : "unknown"}`,

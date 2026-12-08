@@ -1244,12 +1244,34 @@ async function exportFab(req: Request): Promise<Reply> {
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
     let rigidFlex: unknown = null, embedded: unknown = undefined; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; embedded = P.embedded ? P.embedded.embeddedModel(doc, pro) : undefined; } catch { rigidFlex = null; }
     let ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex, embedded };
-    // panel: the package is made of the panel (Panelize, pcb-tools/panelize.ts) instead of the single board
+    // panel: the package is made of the panel (Panelize, pcbnew/analysis/panelize.cpp on the engine; the older
+    // pcb-tools/panelize.ts without one) instead of the single board
     let panel: any = null;
     if (a.panel !== undefined && a.panel !== false) {
-      if (!P.panelize) throw new ToolError("the panelize tool is not loaded in this editor");
-      try { panel = P.panelize.panelize(doc, typeof sess.file === "string" ? sess.file : null, a.panel === true ? {} : a.panel); }
-      catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      const o: any = a.panel === true ? {} : { ...a.panel };
+      const pro = await projectFile(p), dru = await rulesFile(p);
+      let viaEngine: any = null;
+      if (nodeEngineAvailable()) {
+        // the other boards of the panel, by document: their text as it stands now
+        const boards: any[] = [{ name: baseName(sess.entry.path).replace(/\.kicad_pcb$/, ""), nx: o.nx ?? 2, ny: o.ny ?? 2, yinyang: !!o.yinyang }];
+        for (const b of Array.isArray(o.boards) ? o.boards : []) {
+          const entry = findDocument(p, b && b.document); if (entry.docType !== "kicad_pcb") throw new ToolError(`panel: ${entry.path} is not a board.`);
+          const other = session(entry); const od = await other.current();
+          boards.push({ name: baseName(entry.path).replace(/\.kicad_pcb$/, ""), nx: b.nx ?? 1, ny: b.ny ?? 1, yinyang: !!b.yinyang, text: entry.docId === sess.entry.docId ? undefined : engineBoardText(other, od) });
+        }
+        delete o.boards; delete o.nx; delete o.ny; delete o.yinyang;
+        try { viaEngine = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "panelize", ...o, boards, preview: false }); }
+        catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+        if (viaEngine && typeof viaEngine.error === "string") throw new ToolError(`panel: ${viaEngine.error}`);
+      }
+      if (viaEngine) panel = viaEngine;
+      else {
+        if (Array.isArray(o.boards) && o.boards.length) throw new ToolError("panel: several boards need the board engine, which this server does not have.");
+        if (!P.panelize) throw new ToolError("the panelize tool is not loaded in this editor");
+        try { panel = P.panelize.panelize(doc, typeof sess.file === "string" ? sess.file : null, o); }
+        catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      }
+      for (const c of panel.checks || []) panel.warnings.push(`Panel check, ${c.severity}: ${c.text}`);
       if (rigidFlex) panel.warnings.push("The board is rigid-flex: the panel carries the rigid stackup only.");
       ctx = { doc: K().parseDoc(panel.text, "kicad_pcb"), setup: panel.text, projectName: `${p.name}-panel`, rigidFlex: null };
     }
@@ -2673,7 +2695,18 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),
   find_datasheets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.findDatasheets(without(req.args)) })),
-  get_board_info: (req) => withDocument(req, "board", async () => ({ result: await design.boardInfo() })),
+  get_board_info: (req) => withDocument(req, "board", async (sess, doc) => {
+    const info: any = await design.boardInfo();
+    // the board, copper and exposed copper areas as KiCad's Board Statistics measures them (board_extras.cpp)
+    if (info && typeof info === "object" && doc && doc.type === "pcb") {
+      try {
+        const p = needProject(req);
+        const a = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: await projectFile(p), dru: await rulesFile(p) }, { kind: "board_areas" });
+        if (a && typeof a.error !== "string") info.areas_mm2 = { board: a.board_area, front_copper: a.front_copper_area, back_copper: a.back_copper_area, front_exposed_copper: a.front_exposed_copper_area, back_exposed_copper: a.back_exposed_copper_area };
+      } catch { /* the engine is optional here */ }
+    }
+    return { result: info };
+  }),
   read_datasheet: async (req) => ({ result: await library.readDatasheet(req.args || {}) }),
   find_parts: async (req) => ({ result: await library.findParts(req.args || {}) }),
   get_library_part: async (req) => ({ result: await library.getLibraryPart(req.args || {}) }),

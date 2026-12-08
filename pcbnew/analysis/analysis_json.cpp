@@ -29,6 +29,8 @@
 #include "autoroute/ar_router.h"
 #include "autoplace.h"
 #include "vendor_bom_board.h"
+#include "panelize.h"
+#include "board_extras.h"
 #include "rule_sets.h"
 #include "body_clearance.h"
 #include "enclosure.h"
@@ -1681,6 +1683,17 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "vendor_bom" )
             return VendorBomJson( aBoard, aRequest );
 
+        // File > Fabrication Outputs > Panelize (panelize.cpp)
+        if( aRequest.value( "kind", std::string() ) == "panelize" )
+            return PanelizeJson( aBoard, aRequest );
+
+        // Edit > Align Vias and Holes to Part Centres, and the board's areas (board_extras.cpp)
+        if( aRequest.value( "kind", std::string() ) == "align_centres" )
+            return AlignCentresJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "board_areas" )
+            return BoardAreasJson( aBoard, aRequest );
+
         std::unique_ptr<PHYSICS> phys = ReadBoard( aBoard );
         return RunAnalysisJson( *phys, aRequest );
     }
@@ -1749,7 +1762,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, sketch_route, sketch_place, panelize, align_centres, board_areas or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1764,7 +1777,8 @@ json AnalysisKinds()
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "enclosure", "bga_fanout", "retrace", "tune_group", "testpoints",
-                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place" } );
+                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place",
+                          "panelize", "align_centres", "board_areas" } );
 }
 
 } // namespace ANALYSIS

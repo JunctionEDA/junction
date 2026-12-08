@@ -1736,6 +1736,10 @@ std::vector<PCB_GRID_HELPER::ANCHOR_SPEC> PCB_GRID_HELPER::GetArcAnchors( const 
 }
 
 
+/// How near (screen pixels) the cursor must be to a pad's edge to snap onto it.
+static constexpr double PAD_EDGE_SNAP_PIXELS = 6.0;
+
+
 void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos, bool aFrom,
                                       const PCB_SELECTION_FILTER_OPTIONS* aSelectionFilter )
 {
@@ -1786,6 +1790,8 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
                 /// If we are getting a drag point, we don't want to center the edge of pads
                 if( aFrom )
                     return;
+
+                const size_t firstPadAnchor = m_anchors.size();
 
                 switch( aPad->GetShape( aLayer ) )
                 {
@@ -1855,6 +1861,22 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
 
                     break;
                 }
+                }
+
+                // Snap to pad edges: the point of the pad's outline nearest the cursor, when the cursor is
+                // within a few pixels of the edge (inside or out) and no corner or midpoint is nearer
+                if( const std::shared_ptr<SHAPE_POLY_SET>& poly = aPad->GetEffectivePolygon( aLayer, ERROR_INSIDE );
+                    poly && poly->OutlineCount() > 0 )
+                {
+                    const double   edgeRange = view->ToWorld( PAD_EDGE_SNAP_PIXELS );
+                    const VECTOR2I onEdge = poly->Outline( 0 ).NearestPoint( aRefPos );
+                    bool           keyPointNear = false;
+
+                    for( size_t ii = firstPadAnchor; ii < m_anchors.size(); ++ii )
+                        keyPointNear |= ( m_anchors[ii].pos - onEdge ).EuclideanNorm() <= edgeRange;
+
+                    if( !keyPointNear && ( onEdge - aRefPos ).EuclideanNorm() <= edgeRange )
+                        addAnchor( onEdge, OUTLINE | SNAPPABLE, aPad, POINT_TYPE::PT_ON_ELEMENT );
                 }
 
                 if( aPad->HasHole() )
@@ -2026,7 +2048,7 @@ void PCB_GRID_HELPER::computeAnchors( BOARD_ITEM* aItem, const VECTOR2I& aRefPos
             if( !checkVisibility( pad ) )
                 continue;
 
-            if( !pad->GetBoundingBox().Contains( aRefPos ) )
+            if( !BOX2I( pad->GetBoundingBox() ).Inflate( KiROUND( view->ToWorld( PAD_EDGE_SNAP_PIXELS ) ) ).Contains( aRefPos ) )
                 continue;
 
             pad->Padstack().ForEachUniqueLayer(

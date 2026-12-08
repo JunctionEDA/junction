@@ -547,6 +547,8 @@ set( PCBNEW_CLASS_SRCS
     analysis/body_clearance.cpp
     analysis/enclosure.cpp
     analysis/testpoints.cpp
+    analysis/panelize.cpp
+    analysis/board_extras.cpp
     analysis/vendor_bom_board.cpp
     analysis/pin_swap.cpp
     analysis/autoplace.cpp
@@ -574,6 +576,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/autoroute/ar_router_tune.cpp
     analysis/autoroute/ar_router_view.cpp
     analysis/dialog_body_clearance.cpp
+    analysis/dialog_panelize.cpp
     analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp
     analysis/bga_fanout.cpp

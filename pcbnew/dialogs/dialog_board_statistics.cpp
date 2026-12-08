@@ -64,6 +64,8 @@
 #define ROW_FRONT_COMPONENT_DENSITY 9
 #define ROW_FOOTPRINT_COURTYARD_BACK_AREA 10
 #define ROW_BACK_COMPONENT_DENSITY 11
+#define ROW_FRONT_EXPOSED_COPPER_AREA 12
+#define ROW_BACK_EXPOSED_COPPER_AREA 13
 
 
 /**
@@ -125,6 +127,12 @@ DIALOG_BOARD_STATISTICS::DIALOG_BOARD_STATISTICS( PCB_EDIT_FRAME* aParentFrame )
     for( int col = COL_AMOUNT; col < m_gridComponents->GetNumberCols(); col++ )
         m_gridComponents->SetCellFont( ROW_LABEL, col, headingFont );
 
+    // the rows Junction adds after KiCad's own (the grid's base class makes twelve)
+    if( m_gridBoard->GetNumberRows() < ROW_BACK_EXPOSED_COPPER_AREA + 1 )   // the base dialog makes 14
+        m_gridBoard->AppendRows( ROW_BACK_EXPOSED_COPPER_AREA + 1 - m_gridBoard->GetNumberRows() );
+
+    m_gridBoard->SetCellValue( ROW_FRONT_EXPOSED_COPPER_AREA, COL_LABEL, _( "Front exposed copper area:" ) );
+    m_gridBoard->SetCellValue( ROW_BACK_EXPOSED_COPPER_AREA, COL_LABEL, _( "Back exposed copper area:" ) );
     m_gridBoard->SetCellValue( ROW_BOARD_DIMS,        COL_LABEL, _( "Dimensions:" ) );
     m_gridBoard->SetCellValue( ROW_BOARD_AREA,        COL_LABEL, _( "Area:" ) );
     m_gridBoard->SetCellValue( ROW_FRONT_COPPER_AREA, COL_LABEL, _( "Front copper area:" ) );
@@ -336,6 +344,13 @@ void DIALOG_BOARD_STATISTICS::updateWidgets()
             m_frame->MessageTextFromValue( m_statsData.frontCopperArea, true, EDA_DATA_TYPE::AREA ) );
     m_gridBoard->SetCellValue( ROW_BACK_COPPER_AREA, COL_AMOUNT,
                                m_frame->MessageTextFromValue( m_statsData.backCopperArea, true, EDA_DATA_TYPE::AREA ) );
+
+    m_gridBoard->SetCellValue( ROW_FRONT_EXPOSED_COPPER_AREA, COL_AMOUNT,
+                               m_frame->MessageTextFromValue( m_statsData.frontExposedCopperArea, true,
+                                                              EDA_DATA_TYPE::AREA ) );
+    m_gridBoard->SetCellValue( ROW_BACK_EXPOSED_COPPER_AREA, COL_AMOUNT,
+                               m_frame->MessageTextFromValue( m_statsData.backExposedCopperArea, true,
+                                                              EDA_DATA_TYPE::AREA ) );
 
     m_gridBoard->SetCellValue( ROW_MIN_CLEARANCE, COL_AMOUNT,
                                FormatBoardStatisticsMinimum( m_statsData.minClearanceTrackToTrack, *m_frame ) );

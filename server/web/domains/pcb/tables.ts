@@ -53,7 +53,7 @@ export type MenuEntry = string | [string, MenuEntry[]];
 // File's collaboration block, as this fork's KiCad menus have it (eeschema/menubar.cpp:151-161, menubar_pcb_editor.cpp:199-209)
 const COLLAB_FILE: MenuEntry[] = ["collabStartSession", "collabJoinSession", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabCompare", "collabGithub", "collabVendorParts", "collabLeaveSession"];
 // EDA_BASE_FRAME::AddStandardHelpMenu
-const HELP_MENU: MenuEntry[] = ["junctionDocs", "commandSearch", "-", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "-", "about"];
+const HELP_MENU: MenuEntry[] = ["junctionDocs", "commandSearch", "-", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "recordBugReport", "-", "about"];
 const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 // Tools > External Plugins: the plugins' own actions join it above a separator (plugins/PluginUi.tsx, AddApiPluginMenuItems)
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
@@ -103,7 +103,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "fabPackage",
       "-", ...COLLAB_FILE, "-", "boardSetup", "-", "pageSettings", "print", "plot", "-", "close"]],
     ["&Edit", ["undo", "redo", "-", "cut", "copy", "paste", "pasteSpecial", "doDelete", "-", ["&Select", ["selectAll", "unselectAll"]],
-      "-", "find", "findByProperties", "module:queryBatchEdit", "-", "extendGraphic", "trimGraphic", "editTracksAndVias", "editTextAndGraphics", "mirrorInteractive", "editTeardrops", "changeFootprints", "swapLayers", "gridOrigin", "module:toggleFootprintShove",
+      "-", "find", "findByProperties", "module:queryBatchEdit", "-", "extendGraphic", "trimGraphic", "editTracksAndVias", "editTextAndGraphics", "mirrorInteractive", "editTeardrops", "changeFootprints", "swapLayers", "gridOrigin", "alignHolesToCentres", "module:toggleFootprintShove",
       "-", "zoneFillAll", "zoneUnfillAll", "regenerateAllTuning", "-", "deleteTool", "globalDeletions",
       // Junction: stacking within a layer (editor/draw-order.ts)
       "-", ["Draw &Order", ["bringToFront", "bringForward", "sendBackward", "sendToBack"]],

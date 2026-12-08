@@ -59,6 +59,8 @@ public:
 
     /// Tools > Enclosure from Board... (dialog_enclosure.cpp)
     int EnclosureFromBoard( const TOOL_EVENT& aEvent );
+    int Panelize( const TOOL_EVENT& aEvent );              ///< File > Fabrication Outputs > Panelize...
+    int AlignHolesToCentres( const TOOL_EVENT& aEvent );   ///< Edit > Align Vias and Holes to Part Centres
     int OptimizeSwaps( const TOOL_EVENT& aEvent );
     int AutoplaceFootprints( const TOOL_EVENT& aEvent );
 

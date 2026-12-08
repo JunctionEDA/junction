@@ -751,6 +751,28 @@ act("alignToGrid", "Align to Grid", "", (ctx: PcbCtx) => {
   const ch = alignToGridChanges(ctx.doc, ids, { grid: [g, gy] }); if (ch.length) ctx.commit(ch, "Align to Grid");
   endHover(ctx, sel); ctx.requestRender(); return true;
 }, { tip: "Moves the selected items onto the grid" });
+act("alignHolesToCentres", "Align Vias and Holes to Part Centres", "", (ctx: PcbCtx) => {
+  // pcbnew/analysis/board_extras.cpp (kind align_centres, the desktop's same action): each selected via or mounting
+  // hole onto the centre of the part it sits over, or of the one selected part; locked items stay
+  if (!canEdit(ctx)) return true;
+  const sel = requestSelection(ctx, { rerun: (c: PcbCtx) => runAction("alignHolesToCentres", c) }); if (!sel) return true;
+  type EngineApi = { analysis(r: Record<string, unknown>): Promise<Record<string, unknown> | null>; hasAnalysis?(kind: string): boolean };
+  const R = root as unknown as { CollabEditor?: { engine?: EngineApi } };
+  const eng = R.CollabEditor && R.CollabEditor.engine ? R.CollabEditor.engine : null;
+  if (!eng || typeof eng.hasAnalysis !== "function" || !eng.hasAnalysis("align_centres")) { ctx.toast("Aligning to part centres needs the board engine, which is not running"); return true; }
+  const ids = sel.ids.slice();
+  void eng.analysis({ kind: "align_centres", ids }).then((a) => {
+    if (!a || typeof a.error === "string") { ctx.toast(a && typeof a.error === "string" ? a.error : "The board engine did not answer"); return; }
+    const moves = (a.moves || []) as { id: string; dx: number; dy: number }[], skipped = (a.skipped || []) as unknown[];
+    const ch: PcbChange[] = [];
+    for (const m of moves) ch.push(...(moveExactChanges(ctx.doc, [m.id], { dx: m.dx, dy: m.dy }) as PcbChange[]));
+    if (ch.length) { ctx.commit(ch, "Align Vias and Holes to Part Centres"); solveAfterTransform(ctx, moves.map((m) => m.id)); }
+    if (!moves.length && !skipped.length) ctx.toast("Select vias or mounting holes (and one part, to line them all up with it)");
+    else if (skipped.length) ctx.toast(`${moves.length} moved, ${skipped.length} left where they were (not over a part, or locked)`);
+    endHover(ctx, sel); ctx.requestRender();
+  });
+  return true;
+}, { tip: "Moves the selected vias and mounting holes onto the centre of the part they sit over, or of the selected part" });
 alias("distributeHorizontallyGaps", "distributeH"); alias("distributeVerticallyGaps", "distributeV"); alias("distributeHorizontallyCenters", "distributeHCenters"); alias("distributeVerticallyCenters", "distributeVCenters");
 /**
  * A board footprint the app itself is dragging (its pointer drag) goes over to the module's move first, so a turn
