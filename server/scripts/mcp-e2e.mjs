@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 63 && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 64 && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -406,6 +406,8 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   if (fs.existsSync(new URL('../static/dist/pyodide/junction-engine.wasm', import.meta.url))) {
     const kdrc = await call(T(), 'run_checks', { project: NAME, document: pcbPath, engine: 'kicad' });
     check("run_checks engine kicad runs KiCad's engine on the live board", !kdrc.isError && kdrc.data.check === 'DRC' && /^KiCad engine \(wasm\)/.test(kdrc.data.engine || '') && typeof kdrc.data.errors === 'number' && !kdrc.data.violations.some((v) => v.code === 'unconnected_items' || v.code === 'clearance' || v.code === 'shorting_items'), kdrc.text.slice(0, 500));
+    const enc = await call(T(), 'enclosure_from_board', { project: NAME, document: pcbPath, format: 'step', wall: 2.5 });
+    check('enclosure_from_board fits a case to the board outline and writes it as STEP', !enc.isError && enc.data.size_mm && Math.abs(enc.data.size_mm[0] - (20 + 2 * 3)) < 0.01 && enc.data.options.wall === 2.5 && enc.data.file && enc.data.file.parts.join() === 'Base,Lid' && enc.data.file.size_kb > 5, enc.text.slice(0, 400));
   }
   const pic = await call(T(), 'render_view', { project: NAME, document: 'board' });
   check('render_view draws the board', !pic.isError && pic.image && Buffer.from(pic.image.data, 'base64').length > 3000, pic.text.slice(0, 200));

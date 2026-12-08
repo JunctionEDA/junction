@@ -56,6 +56,9 @@ public:
     int BodyClearance( const TOOL_EVENT& aEvent );
     int ArInspect( const TOOL_EVENT& aEvent );
     int TestpointManager( const TOOL_EVENT& aEvent );
+
+    /// Tools > Enclosure from Board... (dialog_enclosure.cpp)
+    int EnclosureFromBoard( const TOOL_EVENT& aEvent );
     int OptimizeSwaps( const TOOL_EVENT& aEvent );
     int AutoplaceFootprints( const TOOL_EVENT& aEvent );
 

@@ -7,6 +7,7 @@ export {
   OpenDoc, OpenStudio, addSceneKind, api, createDocument, findDocument, freePath, kernel, needProject, needWrite, pickFields, renderScene, standingMesh, studioOf, studioParts,
   undoRecorded, type Built, type Scene, type SceneKind, type ScenePart,
 } from "./host";
+export { featureModelFile } from "./host";
 export { fieldDoc } from "./catalog";
 export { looksOf } from "../document/appearance-items";
 export { placedBox } from "./describe";

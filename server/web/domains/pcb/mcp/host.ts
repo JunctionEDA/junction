@@ -2059,6 +2059,55 @@ async function footprintWizardTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
+ * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
+ * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
+ */
+async function enclosureTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("The enclosure planner runs on KiCad's board engine, which is not available on this server.");
+  const format = String(a.format || "plan").toLowerCase().replace("stp", "step");
+  if (!["plan", "step", "stl"].includes(format)) throw new ToolError("format is plan, step or stl.");
+  if (a.part_studio === true && (!req.canWrite || p.role !== "editor")) throw new ToolError(!req.canWrite ? "This connection was allowed to read only, so it cannot add a part studio." : `This person can only view "${p.name}".`);
+  const keys = ["wall", "floor", "gap", "topClearance", "bottomClearance", "minStandoff", "lip", "lipHeight", "lipClearance", "screw", "lidScrews", "openings", "openingClearance", "edgeReach", "vents", "ventWidth", "ventPitch", "skip"];
+  const snake = (k: string): string => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+  const options: Record<string, unknown> = {};
+  const given = a.options && typeof a.options === "object" ? a.options : {};
+  for (const k of keys) { const v = given[k] !== undefined ? given[k] : given[snake(k)] !== undefined ? given[snake(k)] : a[snake(k)]; if (v !== undefined) options[k] = v; }
+  return withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("enclosure_from_board works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const need = format !== "plan" || a.part_studio === true || a.recipe === true;
+    const plan: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "enclosure", options, recipe: need });
+    if (!plan) throw new ToolError("This server's board engine has no enclosure planner yet; it comes with the next engine build.");
+    if (plan.error) throw new ToolError(plan.error);
+    const stem = (sess.entry.path.split("/").pop() || "board").replace(/\.kicad_pcb$/, "") + "-enclosure";
+    const out: any = { document: sess.entry.path, frame: plan.frame, size_mm: plan.size, z: plan.z, standoff_height: plan.standoffHeight, tallest: plan.tallest, holes: plan.holes, openings: plan.openings,
+      vents: plan.vents, screws: plan.screws, warnings: plan.warnings, options: plan.options };
+    if (a.recipe === true) out.bodies = plan.bodies;
+    const params = { bodies: plan.bodies, bottom: plan.z.bottom, top: plan.z.top, printable: format === "stl", spread: format === "stl" ? Math.ceil(plan.size[0] + 10) : 0 };
+    if (format !== "plan") {
+      const M = await import("../../mechanical/mcp/api");
+      const file = await M.featureModelFile([{ id: "enclosure", type: "board-enclosure", name: "Enclosure", suppressed: false, params: params as never }], format as "step" | "stl");
+      const link = await storeExport(p, `${stem}.${format}`, file.data, a.__site);
+      out.file = { name: link.file, format, parts: file.parts, download: link.download, size_kb: Math.round(file.data.length / 102.4) / 10,
+        note: format === "stl" ? "Laid out to print: the base on its floor, the lid beside it turned over onto its top." : "Base and Lid as named parts, in the frame of the board's own STEP export (z = 0 at the board's back face)." };
+    }
+    if (a.part_studio === true) {
+      const M = await import("../../mechanical/mcp/api");
+      const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
+      let path = `Enclosure/${stem}.jpart`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `Enclosure/${stem} ${n}.jpart`;
+      const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
+      const items = [{ featureType: "board-enclosure", id: "enclosure", name: "Enclosure from board", order: "V", params: { ...params, printable: false, spread: 0 }, type: "feature" }, { id: "studio", rollback: null, type: "studio", units: "mm" }];
+      const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
+      out.part_studio = { path: made.path, note: "Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it." };
+    }
+    out.summary = `Outside ${plan.size.map((v: number) => Math.round(v * 10) / 10).join(" x ")} mm; ${plan.holes.length} standoff${plan.holes.length === 1 ? "" : "s"} ${plan.standoffHeight} mm high; ${plan.openings.length} opening${plan.openings.length === 1 ? "" : "s"} (${plan.openings.map((o: any) => `${o.ref} ${o.side}`).join(", ") || "none"})${plan.screws.size ? `; ${plan.screws.count} x ${plan.screws.size} x ${plan.screws.length || "?"} mm screws` : ""}.`;
+    return { result: out };
+  });
+}
+
+/**
  * part_from_datasheet: New Symbol / Footprint from Datasheet (editor/datasheet.ts, common/datasheet/datasheet_part.cpp)
  * on the schematic engine here.  The server fetches the PDF; the engine reads its packages, dimension tables and pin
  * tables and builds the symbol (laid out as the symbol tidy does) and the IPC-7351B footprint for the chosen package.
@@ -2673,6 +2722,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
   part_from_datasheet: partFromDatasheetTool,
+  enclosure_from_board: enclosureTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

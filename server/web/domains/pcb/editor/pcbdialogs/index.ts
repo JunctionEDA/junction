@@ -36,6 +36,7 @@ import { swapGateNets, swapPadNets } from "./swap-nets";
 import { openPinSwaps } from "./pin-swaps";
 import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
+import { openEnclosure } from "./enclosure";
 import { openOffGrid } from "./off-grid";
 import { noteLiveDrc } from "../live-drc";
 import { openRuleSets } from "./rule-sets";
@@ -170,6 +171,7 @@ export function installPcbDialogs(): void {
   action("panelize", "Panelize (Board Array)...", "", openPanelize);   // nx by ny copies with rails, tabs, mouse bites or V-scores (panelize.ts)
   action("bodyClearance", "3D Body Clearance...", "", openBodyClearance);   // part bodies in 3D, flat and folded at the bends (body-clearance.ts)
   action("testpointManager", "Testpoint Manager...", "", openTestpointManager);   // test point per net for a fixture or flying probe (testpoints.ts)
+  action("enclosureFromBoard", "Enclosure from Board...", "", openEnclosure);   // a base and lid fitted to the board, STEP / STL (enclosure.ts)
   action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)
   action("mcadExchange", "MCAD Exchange (IDX)...", "", (ctx) => { void openMcadExchange(ctx); });   // incremental ECAD/MCAD exchange (mcad-exchange.ts)
   action("mcadImport", "IDX from MCAD...", "", (ctx) => { void importIdx(ctx); });

@@ -99,6 +99,7 @@ const FEATURE_HINTS: { [type: string]: string } = {
   "board-reference": "Show a circuit board of this project in the model, kept current.",
   "board-cutout": "An opening that follows a part of the board.",
   "board-standoffs": "Posts under the board's mounting holes.",
+  "board-enclosure": "The case Tools > Enclosure from Board fitted to a board: base and lid.",
 };
 
 const byOrder = <T extends { title: string }>(order: (x: T) => number | undefined) => (a: T, b: T) => (order(a) ?? 1e6) - (order(b) ?? 1e6) || a.title.localeCompare(b.title);

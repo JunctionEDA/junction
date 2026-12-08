@@ -21,6 +21,7 @@ this folder's: the link names the Board feature and takes its frame (CONTRACT.md
 | `ShownBoards.tsx` | page | The first part of the Board panel: the boards this studio shows. |
 | `../features/board-reference.ts` | page, worker | The **Board** feature. |
 | `../features/board-cutout.ts`, `board-standoffs.ts` | page, worker | **Opening** and **Standoffs**: features that hang off a board's faces. |
+| `../features/board-enclosure.ts` | worker | **Enclosure from board**: the base and lid the board editor's Tools > Enclosure from Board plans (pcbnew/analysis/enclosure.cpp, engine kind `enclosure`), built from the plan's recipe of prisms and cylinders. Made by the board editor and the MCP tool `enclosure_from_board`, not from the toolbar. |
 | `../services/board-placement.ts` | worker | Where the worker put each board (for a board on a face of the model). |
 | `../panels/boardlink.tsx` | page | The Board panel (with `../boardlink/Panel.tsx`); importing `link.ts` through it is what starts the link. |
 | `../../pcb/editor/cad-usage.ts` | board editor | "Used in Part Studio 1": from a board to the CAD documents that use it. |

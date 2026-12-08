@@ -35,6 +35,7 @@
 #include "dialog_body_clearance.h"
 #include "dialog_ar_inspect.h"
 #include "dialog_tools_menu.h"
+#include "dialog_enclosure.h"
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 
@@ -236,6 +237,14 @@ int BOARD_ANALYSIS_TOOL::PrintedElectronics( const TOOL_EVENT& aEvent )
 int BOARD_ANALYSIS_TOOL::TestpointManager( const TOOL_EVENT& aEvent )
 {
     DIALOG_TESTPOINT_MANAGER dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::EnclosureFromBoard( const TOOL_EVENT& aEvent )
+{
+    DIALOG_ENCLOSURE dlg( getEditFrame<PCB_EDIT_FRAME>() );
     dlg.ShowModal();
     return 0;
 }
@@ -527,6 +536,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::BodyClearance, PCB_ACTIONS::bodyClearance.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::EnclosureFromBoard, PCB_ACTIONS::enclosureFromBoard.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AutoplaceFootprints, PCB_ACTIONS::autoplaceFootprints.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::VendorBom, PCB_ACTIONS::vendorBom.MakeEvent() );

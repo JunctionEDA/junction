@@ -527,6 +527,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( PCB_ACTIONS::zonesManager );
     toolsMenu->Add( PCB_ACTIONS::printedElectronics );
     toolsMenu->Add( PCB_ACTIONS::testpointManager );
+    toolsMenu->Add( PCB_ACTIONS::enclosureFromBoard );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {

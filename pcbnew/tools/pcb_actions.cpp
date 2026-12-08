@@ -2764,6 +2764,14 @@ TOOL_ACTION PCB_ACTIONS::testpointManager( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Testpoint Manager..." ) )
         .Tooltip( _( "Which nets a test fixture or flying probe can reach, and one test point per net" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::enclosureFromBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.enclosureFromBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Enclosure from Board..." ) )
+        .Tooltip( _( "Make a two-part case that fits the board: standoffs at the mounting holes, openings for the "
+                     "connectors at the edge; export it as STEP or STL" ) )
+        .Icon( BITMAPS::export_step ) );
+
 TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )
         .Scope( AS_GLOBAL )

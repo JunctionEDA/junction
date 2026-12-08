@@ -545,6 +545,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/rule_sets.cpp
     analysis/constraint_model.cpp
     analysis/body_clearance.cpp
+    analysis/enclosure.cpp
     analysis/testpoints.cpp
     analysis/vendor_bom_board.cpp
     analysis/pin_swap.cpp
@@ -592,6 +593,8 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_autoroute.cpp
     analysis/dialog_constraint_manager.cpp
     analysis/dialog_tools_menu.cpp
+    analysis/dialog_enclosure.cpp
+    analysis/enclosure_occ.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
