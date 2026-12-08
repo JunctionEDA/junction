@@ -361,7 +361,7 @@ export class ViewerWindow {
     // AddStandardHelpMenu
     const link = (id: string) => () => { const u = this.opts.links && this.opts.links[id]; if (u) window.open(u, "_blank", "noopener"); };
     add({ id: "help", label: "Help", tip: "Open product documentation in a web browser", icon: "help_online", run: link("help") });
-    add({ id: "gettingStarted", label: "Getting Started with KiCad", tip: "Open \"Getting Started in KiCad\" guide for beginners", icon: "help", run: link("gettingStarted") });
+    add({ id: "gettingStarted", label: "Getting Started with Junction", tip: "Open the Junction guide for beginners", icon: "help", run: link("gettingStarted") });
     add({ id: "listHotKeys", label: "List Hotkeys...", tip: "Displays current hotkeys table and corresponding commands", icon: "hotkeys", key: "Ctrl+F1", run: () => { if (this.opts.runAction) this.opts.runAction("listHotKeys"); } });
     add({ id: "getInvolved", label: "Get Involved", tip: "Open \"Contribute to KiCad\" in a web browser", icon: "info", run: link("getInvolved") });
     add({ id: "donate", label: "Donate", tip: "Open \"Donate to KiCad\" in a web browser", run: link("donate") });

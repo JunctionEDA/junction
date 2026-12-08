@@ -165161,7 +165161,7 @@ function route2() {
     openEditor(m[1]);
     return;
   }
-  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : "projects";
+  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : location.pathname.startsWith("/teams") ? "teams" : "projects";
   showHome();
 }
 async function loadMe() {
@@ -169790,7 +169790,7 @@ var init_tables = __esm({
       downloadDesktop: "https://github.com/JunctionEDA/junction/releases",
       sourceCode: "https://github.com/JunctionEDA/junction",
       help: "https://docs.kicad.org/",
-      gettingStarted: "https://docs.kicad.org/master/en/getting_started_in_kicad/getting_started_in_kicad.html",
+      gettingStarted: "/docs/getting-started/first-project",
       getInvolved: "https://github.com/JunctionEDA/junction",
       donate: "https://go.kicad.org/app-donate",
       reportBug: "https://github.com/JunctionEDA/junction/issues/new"
@@ -212528,6 +212528,64 @@ var init_gestures = __esm({
 });
 
 // web/domains/pcb/editor/comments.ts
+function jiraLinks(projectId5, fresh2 = false) {
+  if (fresh2 || !jiraFor || jiraFor.id !== projectId5 || Date.now() - jiraFor.at > 6e4)
+    jiraFor = { id: projectId5, at: Date.now(), links: request3(`/api/projects/${projectId5}/jira`).then((j) => j, () => null) };
+  return jiraFor.links;
+}
+function jiraRow(root6, thread, write) {
+  const row3 = el4("div", "cmt-task cmt-jira");
+  row3.dataset.jira = "";
+  const pid = project2()?.projectId;
+  if (!pid) return row3;
+  const fill3 = (fresh2) => void jiraLinks(pid, fresh2).then((j) => {
+    row3.replaceChildren();
+    if (!j) return;
+    const mine = j.links.filter((l) => l.commentId === root6.id);
+    if (!mine.length && !(write && j.connected)) return;
+    row3.appendChild(el4("span", "lbl", "Jira"));
+    for (const l of mine) {
+      const a = el4("a", "cmt-jira-key", l.status ? `${l.key} \xB7 ${l.status}` : l.key);
+      a.href = l.url;
+      a.target = "_blank";
+      a.rel = "noreferrer";
+      a.title = l.summary;
+      a.dataset.jiraKey = l.key;
+      row3.appendChild(a);
+    }
+    if (!write || !j.connected) return;
+    const make = el4("button", "btn sm", "Create issue");
+    make.type = "button";
+    make.dataset.jiraCreate = "";
+    make.addEventListener("click", () => {
+      make.disabled = true;
+      const summary = root6.body.split("\n")[0].slice(0, 200);
+      const description = thread.map((c) => `${c.authorLogin}: ${c.body}`).join("\n\n");
+      void call4(`/api/projects/${pid}/jira/issues`, "POST", { summary, description, commentId: root6.id }).then(() => fill3(true));
+    });
+    const link = el4("button", "btn sm", "Link\u2026");
+    link.type = "button";
+    link.addEventListener("click", () => {
+      const inp = el4("input");
+      inp.placeholder = "ABC-123";
+      inp.size = 9;
+      inp.dataset.jiraKeyInput = "";
+      const go = () => {
+        const k = inp.value.trim();
+        if (k) void call4(`/api/projects/${pid}/jira/link`, "POST", { key: k, commentId: root6.id }).then(() => fill3(true));
+      };
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") go();
+        ev.stopPropagation();
+      });
+      link.replaceWith(inp);
+      inp.focus();
+    });
+    row3.append(make, link);
+  });
+  fill3(false);
+  return row3;
+}
 function people(projectId5) {
   if (peopleFor && peopleFor.id === projectId5) return peopleFor.logins;
   const logins = fetch(`/api/projects/${projectId5}/members`, { credentials: "same-origin" }).then((r) => r.ok ? r.json() : {}).then((j) => Array.from(/* @__PURE__ */ new Set([...j.owner ? [j.owner.login] : [], ...(j.members || []).map((m) => m.login)])).sort()).catch(() => []);
@@ -212886,6 +212944,7 @@ function showThread(rootId, keepPlace = false) {
     panel2.appendChild(el4("div", "cmt-gone", `${what} is no longer on this ${E.DOC_TYPE === "kicad_sch" ? "sheet" : "board"}. The thread stays where it was.`));
   }
   panel2.appendChild(taskRow(root6, write));
+  panel2.appendChild(jiraRow(root6, thread, write));
   const listEl = el4("div", "cmt-list");
   for (const c of thread) {
     const item = el4("div", "cmt-item");
@@ -212995,7 +213054,7 @@ function openThreadAction(id) {
   showThread(c.id);
   if (c.anchor && c.anchor.kind === "item") focusAnchor(c);
 }
-var TASK_STATES, peopleFor, comments, kdoc2, IU4, me2, docId2, project2, canComment, panel2, pins, stageEl, worldEl, request3, draft, ownHighlight, PARTS, projectLoad;
+var TASK_STATES, jiraFor, peopleFor, comments, kdoc2, IU4, me2, docId2, project2, canComment, panel2, pins, stageEl, worldEl, request3, draft, ownHighlight, PARTS, projectLoad;
 var init_comments = __esm({
   "web/domains/pcb/editor/comments.ts"() {
     "use strict";
@@ -213012,6 +213071,7 @@ var init_comments = __esm({
     init_kicon_dom();
     init_erc_rules();
     TASK_STATES = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"]];
+    jiraFor = null;
     peopleFor = null;
     comments = () => E.comments;
     kdoc2 = () => E.kdoc;
@@ -219809,7 +219869,7 @@ async function openEditor(id) {
     info = early && await early.catch(() => null) || await api4(`/api/projects/${id}/info`);
   } catch (e) {
     if (!state.me) {
-      location.href = "/auth/github/login?next=" + encodeURIComponent(location.pathname + location.search);
+      location.href = "/signin?next=" + encodeURIComponent(location.pathname + location.search);
       return;
     }
     toast("Project not found or private", 3500);

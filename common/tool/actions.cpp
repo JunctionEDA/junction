@@ -1417,8 +1417,8 @@ TOOL_ACTION ACTIONS::showDesignBlockLibTable( TOOL_ACTION_ARGS()
 TOOL_ACTION ACTIONS::gettingStarted( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.gettingStarted" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Getting Started with KiCad" ) )
-        .Tooltip( _( "Open \"Getting Started in KiCad\" guide for beginners" ) )
+        .FriendlyName( _( "Getting Started with Junction" ) )
+        .Tooltip( _( "Open the Junction guide for beginners" ) )
         .Icon( BITMAPS::help ) );
 
 TOOL_ACTION ACTIONS::help( TOOL_ACTION_ARGS()

@@ -312,35 +312,9 @@ int COMMON_CONTROL::ShowHelp( const TOOL_EVENT& aEvent )
      */
     if( aEvent.IsAction( &ACTIONS::gettingStarted ) )
     {
-        // List of possible names for Getting Started in KiCad
-        const wxChar* names[2] = {
-                wxT( "getting_started_in_kicad" ),
-                wxT( "Getting_Started_in_KiCad" )
-        };
-
-        // Search for "getting_started_in_kicad.html" or "getting_started_in_kicad.pdf"
-        // or "Getting_Started_in_KiCad.html" or "Getting_Started_in_KiCad.pdf"
-        for( auto& name : names )
-        {
-            helpFile = SearchHelpFileFullPath( name );
-
-            if( !helpFile.IsEmpty() )
-                break;
-        }
-
-        if( !helpFile )
-        {
-            msg = wxString::Format( _( "Help file '%s' or\n'%s' could not be found.\n"
-                                       "Do you want to access the KiCad online help?" ),
-                                    names[0], names[1] );
-            KICAD_MESSAGE_DIALOG dlg( nullptr, msg, _( "File Not Found" ),
-                                      wxYES_NO | wxNO_DEFAULT | wxCANCEL );
-
-            if( dlg.ShowModal() != wxID_YES )
-                return -1;
-
-            helpFile = baseUrl + names[0] + wxS( "/" );
-        }
+        // Junction's own beginners' guide, on the web docs
+        wxLaunchDefaultBrowser( wxS( "https://junctioneda.com/docs/getting-started/first-project" ) );
+        return 0;
     }
     else
     {

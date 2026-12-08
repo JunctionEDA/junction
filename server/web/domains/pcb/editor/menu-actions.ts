@@ -257,7 +257,7 @@ export const MENU_HANDLERS: Record<string, ActionHandler> = {
   // COMMON_CONTROL::ShowHelp / GetInvolved / ReportBug: the online manual of this editor (help_name), Getting Started,
   // the source repository and a new issue carrying the version, each in a new browser tab as wxLaunchDefaultBrowser
   help: () => openUrl(`${DOCS}${docsVersion()}/en/${isSch() ? "eeschema" : "pcbnew"}/`),
-  gettingStarted: () => openUrl(`${DOCS}${docsVersion()}/en/getting_started_in_kicad/`),
+  gettingStarted: () => openUrl("/docs/getting-started/first-project"),
   getInvolved: () => openUrl(PRODUCT_REPO),
   reportBug: () => openUrl(`${PRODUCT_REPO}/issues/new?body=${encodeURIComponent("```\n" + versionInfo() + "\n```")}`),
   // COMMON_CONTROL::RecordBugReport: record the tab while the problem is shown, then the issue with a note to attach it
