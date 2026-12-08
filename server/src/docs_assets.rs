@@ -36,6 +36,7 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "design-clearance-matrix.webp" => (include_bytes!("../web/platform/docs/content/img/design-clearance-matrix.webp"), "image/webp"),
         "design-constraint-manager.webp" => (include_bytes!("../web/platform/docs/content/img/design-constraint-manager.webp"), "image/webp"),
         "design-database-libraries.webp" => (include_bytes!("../web/platform/docs/content/img/design-database-libraries.webp"), "image/webp"),
+        "design-datasheet-wizard.webp" => (include_bytes!("../web/platform/docs/content/img/design-datasheet-wizard.webp"), "image/webp"),
         "design-insight-hud.webp" => (include_bytes!("../web/platform/docs/content/img/design-insight-hud.webp"), "image/webp"),
         "design-pin-swap.webp" => (include_bytes!("../web/platform/docs/content/img/design-pin-swap.webp"), "image/webp"),
         "design-printed-electronics.webp" => (include_bytes!("../web/platform/docs/content/img/design-printed-electronics.webp"), "image/webp"),

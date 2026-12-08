@@ -420,6 +420,20 @@ function schBoot(): Promise<void> {
   }
   return SCH.booted;
 }
+/**
+ * The Symbol and Footprint from Datasheet wizard on the schematic engine (common/datasheet/datasheet_part.h, the C++
+ * the desktop's dialog runs): { op: "read" } with the PDF's bytes answers with the packages, their footprint wizard
+ * values and the pin lists; { op: "build", name, pins, footprint } with the symbol library text and the footprint.
+ * Null when the engine cannot be used here.
+ */
+export async function engineDatasheet(request: Record<string, unknown>, pdf?: ArrayBuffer): Promise<Record<string, unknown> | null> {
+  if (!engineEnabled() || !S.host || !S.host.schWorkerUrl) return null;
+  try {
+    await schBoot();
+    const r = await schSend(pdf ? { t: "datasheet", request, pdf: pdf.slice(0) } : { t: "datasheet", request });
+    return r.answer as Record<string, unknown>;
+  } catch (e) { console.warn("datasheet engine:", e); return null; }
+}
 /** Whether schematic jobs can run on the engine here (the engine runs and the editor gave it the project). */
 export function schEngineUsable(): boolean { return engineEnabled() && !!S.host && !!S.host.schWorkerUrl && !!S.host.schProject; }
 /**

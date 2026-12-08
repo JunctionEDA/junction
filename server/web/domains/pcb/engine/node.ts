@@ -213,6 +213,15 @@ export async function nodeSchEngineJob(project: { root: string; files: Record<st
   const r = runJob(M.FS, run, { job, settings, output, vars });
   return { answer: r.answer, files: r.files, version: M.jxVersion };
 }
+/** The Symbol and Footprint from Datasheet wizard (bridge.ts engineDatasheet) on the schematic engine here.  Null without one. */
+export async function nodeEngineDatasheet(request: Record<string, unknown>, pdf?: Uint8Array): Promise<Record<string, unknown> | null> {
+  if (!nodeSchEngineAvailable()) return null;
+  const M = await schOpen();
+  const req = { ...request } as Record<string, unknown>;
+  if (pdf) { M.FS.mkdirTree("/work"); M.FS.writeFile("/work/datasheet.pdf", pdf); req.pdf = "/work/datasheet.pdf"; }
+  try { return JSON.parse(M.ccall("jx_datasheet", "string", ["string"], [JSON.stringify(req)])); }
+  finally { if (pdf) M.FS.unlink("/work/datasheet.pdf"); }
+}
 /** A schematic file of another tool read by KiCad's importers ("sch_import"). */
 export async function nodeSchEngineImport(name: string, data: Uint8Array | string, settings: Record<string, unknown> = {}, output = ""): Promise<NodeEngineJobResult | null> {
   if (!nodeSchEngineAvailable()) return null;

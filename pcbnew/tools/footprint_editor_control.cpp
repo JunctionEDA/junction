@@ -68,6 +68,9 @@
 #include <diff_merge/pcb_diff_canvas_context.h>
 #include <diff_merge/pcb_geometry_extractor.h>
 #include <libraries/library_manager.h>
+#include <datasheet/dialog_datasheet_part.h>
+#include <datasheet/datasheet_part.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <wx/dirdlg.h>
 
 
@@ -326,6 +329,71 @@ int FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromWizard( const TOOL_EVENT& aEven
         wizard->Destroy();
     }
 
+    return 0;
+}
+
+
+int FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromDatasheet( const TOOL_EVENT& aEvent )
+{
+    const LIB_ID        selected = m_frame->GetTargetFPID();
+    DATASHEET_PART_HOST host;
+
+    host.footprintEditor = true;
+    host.kiway = &m_frame->Kiway();
+
+    DIALOG_DATASHEET_PART dlg( m_frame, host );
+
+    if( dlg.ShowModal() != wxID_OK || dlg.GetFootprint().empty() )
+        return 0;
+
+    FOOTPRINT* newFootprint = nullptr;
+
+    try
+    {
+        PCB_IO_KICAD_SEXPR io;
+        static_assert( DATASHEET::FOOTPRINT_FILE_VERSION == SEXPR_BOARD_FILE_VERSION,
+                       "datasheet_part.h FOOTPRINT_FILE_VERSION follows SEXPR_BOARD_FILE_VERSION" );
+        BOARD_ITEM* parsed = io.Parse( wxString::FromUTF8( DATASHEET::FootprintFileText( dlg.GetFootprint() ) ) );
+
+        newFootprint = dynamic_cast<FOOTPRINT*>( parsed );
+
+        if( !newFootprint )
+            delete parsed;
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        m_frame->ShowInfoBarError( ioe.What() );
+        return 0;
+    }
+
+    if( !newFootprint )
+        return 0;
+
+    if( !m_frame->BeginNewFootprint( selected.GetLibNickname() ) )
+    {
+        delete newFootprint;
+        return 0;
+    }
+
+    newFootprint->SetParent( nullptr );
+    m_frame->CreateUnsavedFootprintTab();
+
+    canvas()->GetViewControls()->SetCrossHairCursorPosition( VECTOR2D( 0, 0 ), false );
+    m_frame->AddFootprintToBoard( newFootprint );
+    board()->BuildListOfNets();
+    newFootprint->SetPosition( VECTOR2I( 0, 0 ) );
+    newFootprint->ClearFlags();
+
+    m_frame->Zoom_Automatique( false );
+    m_frame->GetScreen()->SetContentModified();
+    m_frame->OnModify();
+
+    tryToSaveFootprintInLibrary( *newFootprint, selected );
+
+    m_frame->UpdateView();
+    canvas()->Refresh();
+    m_frame->Update3DView( true, true );
+    m_frame->SyncLibraryTree( false );
     return 0;
 }
 
@@ -1283,6 +1351,8 @@ void FOOTPRINT_EDITOR_CONTROL::setTransitions()
     Go( &FOOTPRINT_EDITOR_CONTROL::NewFootprint,         PCB_ACTIONS::newFootprint.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromWizard,
         PCB_ACTIONS::createFootprint.MakeEvent() );
+    Go( &FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromDatasheet,
+        PCB_ACTIONS::createFootprintFromDatasheet.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::Save,                 ACTIONS::save.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::SaveAs,               ACTIONS::saveAs.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::Revert,               ACTIONS::revert.MakeEvent() );

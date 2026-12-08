@@ -961,6 +961,12 @@ set( COMMON_SRCS
     collab/collab_proposals.cpp
     collab/dialog_requirements.cpp
     collab/dialog_vendor_bom.cpp
+    datasheet/dialog_datasheet_part.cpp
+    datasheet/pdf_text.cpp
+    datasheet/datasheet_reader.cpp
+    datasheet/ipc7351.cpp
+    datasheet/symbol_builder.cpp
+    datasheet/datasheet_part.cpp
     column_formatter.cpp
     commit.cpp
     draw_panel_gal.cpp
@@ -1138,6 +1144,7 @@ add_dependencies( common compoundfilereader )  # used by altium_parser.cpp
 
 target_link_libraries( common
     libcontext
+    ZLIB::ZLIB
     kimath
     kinng
     kiplatform

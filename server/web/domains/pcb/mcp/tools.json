@@ -1898,6 +1898,30 @@
     }
   },
   {
+    "name": "part_from_datasheet",
+    "title": "Part from datasheet",
+    "write": false,
+    "description": "New Symbol / Footprint from Datasheet: reads a datasheet PDF (by its https address) and makes the part's KiCad symbol and footprint. It finds the packages the datasheet describes with their dimension tables (SOIC, SOP, QFP, QFN, DFN, LGA, SOT, BGA, DIP) and its pin tables (number, name, type), proposes the IPC-7351B footprint wizard and its values from the dimensions, and builds the symbol (pins grouped the KiCad way: supplies on top, ground at the bottom, ports and buses together) and the footprint. Values the datasheet does not give are estimated from JEDEC typicals and listed under estimated: check them with read_datasheet or view_datasheet and pass the real ones in values. Without package the best documented package is used; the result lists every package and pin list found, so call again with another. The symbol and footprint go into a design through apply_changes (update_from_schematic's footprints).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "description": "The https address of the datasheet PDF (find_datasheets lists a design's links)." },
+        "package": { "type": "string", "description": "The package to build, as the datasheet names it (e.g. LQFP48, VQFN-56, SOT-23-6)." },
+        "pin_list": { "type": ["integer", "string"], "description": "Which pin table to use (its index or label) when the datasheet has one per package." },
+        "pins": { "type": "array", "items": { "type": "object" }, "description": "Pins to use instead of the datasheet's: [{number, name, type}] with KiCad types (input, output, bidirectional, power_in, power_out, passive, open_collector, no_connect ...)." },
+        "wizard": { "type": "string", "description": "Footprint wizard to use instead of the proposed one: ipc_chip, ipc_gullwing, ipc_nolead, ipc_bga, ipc_sot or ipc_dip." },
+        "values": { "type": "object", "description": "{parameter name: value} overriding the wizard values read from the datasheet; lengths in mm." },
+        "name": { "type": "string", "description": "Symbol name (default the datasheet's part number)." },
+        "reference": { "type": "string", "description": "Reference designator prefix (default U)." },
+        "description": { "type": "string", "description": "The symbol's description." },
+        "footprint_name": { "type": "string", "description": "Footprint name (default KiCad library style, e.g. QFN-28-1EP_4x4mm_P0.4mm_EP2.6x2.6mm)." },
+        "library": { "type": "string", "description": "Footprint library nickname for the symbol's Footprint field (default Datasheet)." }
+      },
+      "required": ["url"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "create_checkpoint",
     "title": "Create checkpoint",
     "write": true,

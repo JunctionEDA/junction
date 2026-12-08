@@ -45,6 +45,7 @@ public:
 
     int NewFootprint( const TOOL_EVENT& aEvent );
     int CreateFootprintFromWizard( const TOOL_EVENT& aEvent );
+    int CreateFootprintFromDatasheet( const TOOL_EVENT& aEvent );
 
     int Save( const TOOL_EVENT& aEvent );
     int SaveAs( const TOOL_EVENT& aEvent );

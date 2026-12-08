@@ -242,6 +242,13 @@ TOOL_ACTION SCH_ACTIONS::newSymbol( TOOL_ACTION_ARGS()
         .Tooltip( _( "Create a new symbol in an existing library" ) )
         .Icon( BITMAPS::new_component ) );
 
+TOOL_ACTION SCH_ACTIONS::newSymbolFromDatasheet( TOOL_ACTION_ARGS()
+        .Name( "eeschema.SymbolLibraryControl.newSymbolFromDatasheet" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "New Symbol from Datasheet..." ) )
+        .Tooltip( _( "Create a symbol (and its footprint) from the pin table and package drawing of a datasheet PDF" ) )
+        .Icon( BITMAPS::datasheet ) );
+
 TOOL_ACTION SCH_ACTIONS::deriveFromExistingSymbol( TOOL_ACTION_ARGS()
         .Name( "eeschema.SymbolLibraryControl.deriveFromExistingSymbol" )
         .Scope( AS_GLOBAL )

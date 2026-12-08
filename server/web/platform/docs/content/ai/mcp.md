@@ -47,7 +47,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |
 | `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |
 | `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
-| `footprint_wizard`, `design_blocks` | Generate footprints; reuse blocks |
+| `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks |
 | `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
 | `list_comments`, `add_comment`, `resolve_comment` | Review threads |
 | `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |

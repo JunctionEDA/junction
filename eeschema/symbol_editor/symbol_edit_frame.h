@@ -194,6 +194,9 @@ public:
     void CreateNewSymbol( const wxString& newName = wxEmptyString );
 
     void ImportSymbol();
+
+    /// File > New Symbol from Datasheet...: the symbol (and optionally its footprint) from a datasheet PDF.
+    void CreateSymbolFromDatasheet();
     void ExportSymbol();
 
     /**

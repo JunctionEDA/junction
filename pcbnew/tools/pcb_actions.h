@@ -542,6 +542,9 @@ public:
     // Create a new footprint using the Footprint Wizard
     static TOOL_ACTION createFootprint;
 
+    // Create a footprint (and its symbol) from a datasheet
+    static TOOL_ACTION createFootprintFromDatasheet;
+
     static TOOL_ACTION editFootprint;
     static TOOL_ACTION duplicateFootprint;
     static TOOL_ACTION renameFootprint;

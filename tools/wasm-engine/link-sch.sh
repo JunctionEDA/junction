@@ -33,6 +33,6 @@ em++ ${OPT:--O2} $EH -o $OUT/junction-sch-engine.js \
   -sMALLOC=mimalloc -sMODULARIZE=1 -sEXPORT_NAME=JunctionSchEngine \
   -sENVIRONMENT=web,worker,node -sEXIT_RUNTIME=0 \
   -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString,ENV \
-  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_job,_jx_fonts_changed \
+  -sEXPORTED_FUNCTIONS=_main,_jx_init,_jx_version,_jx_job,_jx_fonts_changed,_jx_datasheet \
   --pre-js $SRC/pcbnew/wasm_engine/pre.js ${EXTRA}
 ls -la $OUT

@@ -25,7 +25,7 @@ function boot(base: string, v: string): Promise<SchEngineModule> {
       const m = await JunctionSchEngine({ locateFile: (f: string) => base + f + q, print: () => { /* quiet */ }, printErr: (s: string) => { if (/error|assert/i.test(s)) console.warn("[sch engine]", s); } });
       m.FS.mkdirTree("/fonts"); m.FS.mkdirTree("/work");
       if (!m.ccall("jx_init", "number", ["number"], [1])) throw new Error("the schematic engine did not start");
-      const ver = JSON.parse(String(m.ccall("jx_version", "string", [], []))) as { abi: number };
+      const ver = JSON.parse(String(m.ccall("jx_version", "string", [], []))) as { abi: number; datasheet?: boolean };
       if (ver.abi !== ABI) throw new Error(`schematic engine interface ${ver.abi}, expected ${ABI}`);
       M = m; return m;
     })();
@@ -34,7 +34,7 @@ function boot(base: string, v: string): Promise<SchEngineModule> {
   return booting;
 }
 
-type Msg = { id: number; t: string; base?: string; v?: string; project?: Record<string, string | ArrayBuffer>; fonts?: Record<string, ArrayBuffer>; request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; footprints?: Record<string, string> };
+type Msg = { id: number; t: string; base?: string; v?: string; pdf?: ArrayBuffer; project?: Record<string, string | ArrayBuffer>; fonts?: Record<string, ArrayBuffer>; request?: Record<string, unknown>; inputs?: Record<string, string | ArrayBuffer>; footprints?: Record<string, string> };
 
 async function handle(d: Msg): Promise<Record<string, unknown>> {
   if (d.t === "boot") { await boot(d.base || "/static/pyodide/", d.v || ""); return { version: JSON.parse(String(M!.ccall("jx_version", "string", [], []))) }; }
@@ -58,6 +58,14 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     };
     const r = runJob(m.FS, run, request, d.inputs);
     return { answer: r.answer, files: r.files, transfer: r.files.map((f) => f.data.buffer) };
+  }
+  if (d.t === "datasheet") {
+    // the Symbol and Footprint from Datasheet wizard (common/datasheet/datasheet_part.h): read a PDF, build a part
+    const request = { ...(d.request || {}) } as Record<string, unknown>;
+    if (d.pdf) { m.FS.mkdirTree("/work"); m.FS.writeFile("/work/datasheet.pdf", new Uint8Array(d.pdf)); request.pdf = "/work/datasheet.pdf"; }
+    const answer = JSON.parse(String(m.ccall("jx_datasheet", "string", ["string"], [JSON.stringify(request)])));
+    if (d.pdf) m.FS.unlink("/work/datasheet.pdf");
+    return { answer };
   }
   throw new Error("unknown message " + d.t);
 }

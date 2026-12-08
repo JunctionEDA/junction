@@ -679,7 +679,7 @@ export class SymbolEditor {
     const a = (id: string, enabled?: () => boolean, check?: () => boolean, label?: string): MenuEntry => this.act(id, A[id], { enabled, check, label });
     const link = (id: string): MenuEntry => { const m = meta(id); return { id, label: m.label !== id ? m.label : (LOCAL_LABELS[id] || id), icon: m.icon, run: () => { window.open(LINKS[id], "_blank", "noopener"); }, enabled: () => !!LINKS[id] }; };
     return [
-      ["File", [a("newLibrary", () => !E.viewOnly), a("addLibrary", () => !E.viewOnly), a("saveLibraryAs", () => !!this.currentLib()), a("newSymbol", () => !E.viewOnly), a("editLibSymbolWithLibEdit", fromSch, undefined, "Open Symbol from Library"), S,
+      ["File", [a("newLibrary", () => !E.viewOnly), a("addLibrary", () => !E.viewOnly), a("saveLibraryAs", () => !!this.currentLib()), a("newSymbol", () => !E.viewOnly), a("newSymbolFromDatasheet", () => !E.viewOnly), a("editLibSymbolWithLibEdit", fromSch, undefined, "Open Symbol from Library"), S,
         a("save", () => has() || !!this.currentLib()), a("saveSymbolAs", has), a("saveSymbolCopyAs", has), ...(fromSch() ? [] : [a("saveAll", () => this.projectLibs().some((l) => l.doc && l.doc.isModified))]), a("revert", () => !!this.tab && !(this.tab.scratch && !this.tab.origin) && this.isModified(this.tab)), S,
         { label: "Import", sub: [a("importSymbol", () => !E.viewOnly, undefined, "Symbol..."), a("importGraphics", undefined, undefined, "Graphics..."), a("importPinout", () => !E.viewOnly, undefined, "Symbol from Pinout CSV...")] },
         { label: "Export", sub: [a("exportSymbol", has, undefined, "Symbol..."), a("exportSymbolView", has, undefined, "View as PNG..."), a("exportSymbolAsSVG", has, undefined, "Symbol as SVG...")] }, S,
@@ -1036,6 +1036,7 @@ export class SymbolEditor {
       allPinned: libRows.every((r) => pins.has(r.lib)), allUnpinned: libRows.every((r) => !pins.has(r.lib)), multiSymbol: multi, unpacked, packed, related });
     const runs: Record<string, [() => void, (() => boolean)?]> = {
       newSymbol: [() => void D.newSymbol(this), () => proj],
+      newSymbolFromDatasheet: [() => void D.newSymbolFromDatasheet(this), () => !E.viewOnly],
       deriveFromExistingSymbol: [() => void D.newSymbol(this, name || undefined), () => proj],
       save: [() => void this.saveLib(lib!), () => proj && !!lib!.doc && (name ? lib!.doc.isSymbolModified(name) : lib!.doc.isModified)],
       saveLibraryAs: [() => void D.saveLibraryAs(this, lib!), () => !E.viewOnly],
@@ -1329,7 +1330,7 @@ export class SymbolEditor {
       newLibrary: () => void D.newLibrary(this), addLibrary: () => void D.addLibrary(this),
       openPreferences: () => openPreferences(), configurePaths: () => { void import("../dialogs/configure-paths").then((m) => m.configurePaths()); }, showSymbolLibTable: () => void D.manageSymbolLibraries(this),
       showSymbolBrowser: () => void this.symbolBrowser(), saveLibraryAs: () => { const l = this.currentLib(); if (l) void D.saveLibraryAs(this, l); },
-      newSymbol: () => void D.newSymbol(this), editLibSymbolWithLibEdit: () => { const t = this.tab; if (t && t.origin) void this.editLibrarySymbol(t.origin.libId); },
+      newSymbol: () => void D.newSymbol(this), newSymbolFromDatasheet: () => void D.newSymbolFromDatasheet(this), editLibSymbolWithLibEdit: () => { const t = this.tab; if (t && t.origin) void this.editLibrarySymbol(t.origin.libId); },
       save: () => void this.save(), saveSymbolAs: () => void D.saveSymbolAs(this, false), saveSymbolCopyAs: () => void D.saveSymbolAs(this, true), saveAll: () => void this.saveAll(),
       revert: () => { const t = this.tab; if (t && !t.origin) { const l = this.libs.get(t.lib); if (l) void this.revertSymbol(l, t.name); } else if (t && t.origin) void this.revertScratch(); },
       importSymbol: () => { const l = this.currentLib(); if (l && l.kind === "project") void D.importSymbol(this, l); else void messageBox("Select a project library to import into."); },

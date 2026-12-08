@@ -25,6 +25,8 @@ import { libDocFor } from "./libdoc";
 import { libraryFiles, saveAsPath, uniqueNickname, SAVEAS_TYPE_LABELS, type SymbolSaveAsType } from "./symdir";
 import type { Units } from "../../../shared/store";
 import { choiceBox, firstSnapshot, manageLibraries } from "../dialogs/lib-tables";
+import { datasheetPartDialog } from "../editor/datasheet";
+import { projectFpLibNames, saveBuiltFootprint } from "../editor/fpedit";
 import { chooserPins, netlistFilters, netlistOf, symbolFpFilters, type FpChooserFilters } from "../library/fpchoice";
 
 const K = (): KiCadCanvasApi => window.KiCadCanvas;
@@ -1376,4 +1378,28 @@ export async function importPinout(se: SymbolEditor, lib: Lib): Promise<void> {
       cancel() { fin(); },
     });
   });
+}
+
+/**
+ * SYMBOL_EDIT_FRAME::CreateSymbolFromDatasheet: DIALOG_DATASHEET_PART (editor/datasheet.ts) reads a datasheet's pins
+ * and package; its symbol goes into the target library (getTargetLib) as New Symbol's does, or opens in an unsaved
+ * tab when there is none, and its footprint is written into the footprint library the person chose.
+ */
+export async function newSymbolFromDatasheet(se: SymbolEditor): Promise<void> {
+  if (E.viewOnly) { void messageBox("You have view-only access to this project."); return; }
+  const cand = se.currentLib();
+  const target = cand && cand.kind === "project" && cand.doc && cand.doc.canEdit ? cand : null;
+  const part = await datasheetPartDialog("symbol", await projectFpLibNames());
+  if (!part || !part.symbolLib) return;
+  if (part.footprintLibrary && part.footprint) {
+    const id = await saveBuiltFootprint(part.footprintLibrary, part.footprint);
+    if (!id) void messageBox(`The footprint could not be saved in library '${part.footprintLibrary}'.`);
+  }
+  const lib = M.parseLibrary(part.symbolLib);
+  const [nm, s] = [...lib.symbols.entries()][0] || [];
+  if (!nm || !s) return;
+  if (!target) { se.openUnsaved(s); return; }
+  if (target.doc!.lib.symbols.has(nm) && !(await confirmBox("Confirmation", `Symbol '${M.unescapeLibId(nm)}' already exists in library '${target.nick}'.`, "Overwrite"))) return;
+  await target.doc!.commit([[nm, M.text(s)]]);
+  target.rows = null; void se.loadSymbol(target.nick, nm);
 }
