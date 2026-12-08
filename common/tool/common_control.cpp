@@ -50,6 +50,11 @@
 #include <reporter.h>
 #include <widgets/kistatusbar.h>
 #include <collab/collab_product.h>
+#include <tool/bug_recorder.h>
+#include <wx/datetime.h>
+#include <wx/filedlg.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
 
 #define URL_GET_INVOLVED KICAD_COLLAB_PRODUCT_REPO
 #define URL_DONATE wxS( "https://go.kicad.org/app-donate" )
@@ -428,6 +433,76 @@ int COMMON_CONTROL::ReportBug( const TOOL_EVENT& aEvent )
 }
 
 
+int COMMON_CONTROL::RecordBugReport( const TOOL_EVENT& aEvent )
+{
+    BUG_RECORDER& rec = BUG_RECORDER::Get();
+
+    if( !rec.IsRecording() )
+    {
+        rec.Start( m_frame );
+
+        if( !rec.IsRecording() )
+        {
+            DisplayErrorMessage( m_frame, _( "The screen could not be recorded on this system." ) );
+            return 0;
+        }
+
+        if( m_frame->GetStatusBar() )
+            m_frame->SetStatusText( _( "Recording this window for a bug report. Choose Help > Record Screen for Bug "
+                                       "Report again to stop." ) );
+        return 0;
+    }
+
+    rec.Stop();
+
+    if( m_frame->GetStatusBar() )
+        m_frame->SetStatusText( wxEmptyString );
+
+    wxFileName fn( wxStandardPaths::Get().GetDocumentsDir(),
+                   wxDateTime::Now().Format( wxS( "junction-bug-%Y%m%d-%H%M%S" ) ), wxS( "gif" ) );
+    wxFileDialog dlg( m_frame, _( "Save Screen Recording" ), fn.GetPath(), fn.GetFullName(),
+                      _( "GIF files (*.gif)|*.gif" ), wxFD_SAVE | wxFD_OVERWRITE_PROMPT );
+
+    if( dlg.ShowModal() != wxID_OK )
+    {
+        rec.Clear();
+        return 0;
+    }
+
+    wxString error;
+    bool     saved;
+
+    {
+        wxBusyCursor busy;
+        saved = rec.SaveGif( dlg.GetPath(), error );
+    }
+
+    rec.Clear();
+
+    if( !saved )
+    {
+        DisplayErrorMessage( m_frame, error );
+        return 0;
+    }
+
+    // the issue opens with the version text and a note to drop the recording in (a browser page cannot be handed
+    // a file); the folder opens beside it so the file is one drag away
+    wxString version = GetVersionInfoData( m_frame->GetUntranslatedAboutTitle(), false, true );
+    wxString message;
+    message.Printf( m_bugReportTemplate, version );
+    message << wxS( "\n\nScreen recording: drag " ) << wxFileName( dlg.GetPath() ).GetFullName()
+            << wxS( " here.\n" );
+
+    KICAD_CURL_EASY kcurl;
+    wxString        url_string;
+    url_string.Printf( m_bugReportUrl, kcurl.Escape( std::string( message.utf8_str() ) ) );
+
+    wxLaunchDefaultBrowser( url_string );
+    wxLaunchDefaultApplication( wxFileName( dlg.GetPath() ).GetPath() );
+    return 0;
+}
+
+
 int COMMON_CONTROL::ReloadPlugins( const TOOL_EVENT& aEvent )
 {
     if( Pgm().GetCommonSettings()->m_Api.enable_server )
@@ -489,6 +564,7 @@ void COMMON_CONTROL::setTransitions()
     Go( &COMMON_CONTROL::GetInvolved,        ACTIONS::getInvolved.MakeEvent() );
     Go( &COMMON_CONTROL::Donate,             ACTIONS::donate.MakeEvent() );
     Go( &COMMON_CONTROL::ReportBug,          ACTIONS::reportBug.MakeEvent() );
+    Go( &COMMON_CONTROL::RecordBugReport,    BUG_RECORDER_ACTIONS::recordBugReport.MakeEvent() );
     Go( &COMMON_CONTROL::About,              ACTIONS::about.MakeEvent() );
     Go( &COMMON_CONTROL::ReloadPlugins,      ACTIONS::pluginsReload.MakeEvent() );
     Go( &COMMON_CONTROL::ShowPluginFolder,   ACTIONS::pluginsShowFolder.MakeEvent() );

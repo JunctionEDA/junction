@@ -2758,11 +2758,32 @@ TOOL_ACTION PCB_ACTIONS::printedElectronics( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Printed Electronics..." ) )
         .Tooltip( _( "Find crossings of inks on different layers and add the dielectric patches between them" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::panelize( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.panelize" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Panelize (Board Array)..." ) )
+        .Tooltip( _( "Repeat this board, and others, into a panel with rails, tabs, mouse bites or V-scores" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::alignHolesToCentres( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.alignHolesToCentres" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Align Vias and Holes to Part Centres" ) )
+        .Tooltip( _( "Move the selected vias and mounting holes onto the centre of the part they sit over, or of "
+                     "the selected part" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::testpointManager( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.testpointManager" )
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Testpoint Manager..." ) )
         .Tooltip( _( "Which nets a test fixture or flying probe can reach, and one test point per net" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::enclosureFromBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.enclosureFromBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Enclosure from Board..." ) )
+        .Tooltip( _( "Make a two-part case that fits the board: standoffs at the mounting holes, openings for the "
+                     "connectors at the edge; export it as STEP or STL" ) )
+        .Icon( BITMAPS::export_step ) );
 
 TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )

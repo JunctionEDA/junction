@@ -127,7 +127,7 @@ DIALOG_BOARD_STATISTICS_BASE::DIALOG_BOARD_STATISTICS_BASE( wxWindow* parent, wx
 	m_gridBoard = new wxGrid( m_generalPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL );
 
 	// Grid
-	m_gridBoard->CreateGrid( 12, 2 );
+	m_gridBoard->CreateGrid( 14, 2 );
 	m_gridBoard->EnableEditing( false );
 	m_gridBoard->EnableGridLines( false );
 	m_gridBoard->EnableDragGridSize( false );
@@ -148,7 +148,7 @@ DIALOG_BOARD_STATISTICS_BASE::DIALOG_BOARD_STATISTICS_BASE( wxWindow* parent, wx
 
 	// Cell Defaults
 	m_gridBoard->SetDefaultCellAlignment( wxALIGN_CENTER, wxALIGN_CENTER );
-	m_gridBoard->SetMaxSize( wxSize( -1,300 ) );
+	m_gridBoard->SetMaxSize( wxSize( -1,350 ) );
 
 	bSizerBrdSize->Add( m_gridBoard, 1, wxBOTTOM|wxEXPAND|wxLEFT|wxRIGHT, 5 );
 

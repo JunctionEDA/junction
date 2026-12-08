@@ -29,7 +29,7 @@ import { loadKernel } from "../kernel/load";
 import { faceOutline, sketchDrawing, writeDxf, writeSvg } from "../kernel/ops/exchange-2d";
 import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlBinary, type MeshPart } from "../kernel/ops/exchange-mesh";
 import { writeBrep, writeStep, type ExportPart } from "../kernel/ops/exchange-step";
-import type { BodyMesh } from "../kernel/protocol";
+import type { BodyMesh, FeatureInput } from "../kernel/protocol";
 import type { Shape } from "../kernel/types";
 import { brepOf, placed } from "../services/_measure-kernel";
 import type { SketchData } from "../sketch/format";
@@ -925,6 +925,25 @@ async function describe(req: McpRequest): Promise<McpReply> {
 // ---------------------------------------------------------------- the tools: files out and in
 
 const MIME: { [ext: string]: string } = { step: "model/step", stl: "model/stl", "3mf": "model/3mf", obj: "model/obj", glb: "model/gltf-binary", brep: "application/octet-stream", dxf: "image/vnd.dxf", svg: "image/svg+xml" };
+
+/**
+ * A feature list built headless and written as a file: what another domain's tool uses to hand over a model it planned
+ * (the board editor's enclosure_from_board, a board-enclosure feature).  STEP has one named product per body; STL is
+ * every body in one mesh.
+ */
+export async function featureModelFile(features: FeatureInput[], format: "step" | "stl"): Promise<{ data: Uint8Array; parts: string[]; triangles?: number }> {
+  const k = await kernel();
+  const engine = new RegenEngine(k, FEATURES);
+  const result = await engine.regenerate(features, features.length);
+  const failed = result.features.find((f) => f.status === "error");
+  if (failed) throw new McpToolError(failed.message || "The model could not be built.");
+  const bodies = engine.state.bodies;
+  if (!bodies.length) throw new McpToolError("The model has no solids.");
+  const list: ExportPart[] = bodies.map((b) => ({ id: b.id, name: b.name, shape: b.shape as Shape, color: null }));
+  if (format === "step") return { data: writeStep(k, list, { schema: "AP214", unit: "mm" }), parts: list.map((x) => x.name) };
+  const meshes: MeshPart[] = list.map((x) => meshOf(k, x.shape, RESOLUTIONS.fine, x.name, x.color));
+  return { data: writeStlBinary(meshes), parts: list.map((x) => x.name), triangles: triangleCount(meshes) };
+}
 
 async function exportTool(req: McpRequest): Promise<McpReply> {
   const p = needProject(req), a = req.args || {};

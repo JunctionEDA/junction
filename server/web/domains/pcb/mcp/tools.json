@@ -253,7 +253,19 @@
           "mousebite_drill": { "type": "number" }, "mousebite_pitch": { "type": "number" },
           "fiducials": { "type": "string", "enum": ["top", "both", "none"], "description": "Three fiducials on the rails (default top; both when parts sit on the bottom)." },
           "tooling_holes": { "type": "boolean", "description": "Four non-plated tooling holes on the rails (default true)." },
-          "tooling_drill": { "type": "number", "description": "mm (default 2)." } }, "additionalProperties": false },
+          "tooling_drill": { "type": "number", "description": "mm (default 2)." },
+          "yinyang": { "type": "boolean", "description": "Turn every other copy of this board by 180 degrees (yin-yang), so parts along one edge pack both ways." },
+          "boards": { "type": "array", "description": "Other boards of the project on the same panel (board combining): each a block of nx by ny copies beside this board's block.", "items": { "type": "object", "properties": {
+            "document": { "type": "string", "description": "The board's path, as get_project lists it." },
+            "nx": { "type": "integer", "minimum": 1 }, "ny": { "type": "integer", "minimum": 1 }, "yinyang": { "type": "boolean" } }, "required": ["document"], "additionalProperties": false } },
+          "arrange": { "type": "string", "enum": ["row", "column"], "description": "Several boards: blocks side by side (row, default) or one under the other." },
+          "dimensions": { "type": "boolean", "description": "Dimensions of the panel and the first copy on User.Drawings (default true)." },
+          "name": { "type": "string", "description": "Text on the rail (default the board's name; empty leaves it out)." },
+          "checks": { "type": "object", "description": "Limits of the panel checks, whose findings come back as warnings.", "properties": {
+            "mill_diameter": { "type": "number", "description": "Router bit, mm (default 2): a narrower channel is an error." },
+            "vscore_clearance": { "type": "number", "description": "Copper to a V-score line, mm (default 0.4)." },
+            "cut_clearance": { "type": "number", "description": "Copper to a row of mouse bites, mm (default 0.3)." },
+            "min_width": { "type": "number" }, "min_height": { "type": "number" }, "max_width": { "type": "number", "description": "mm (default 480)." }, "max_height": { "type": "number" } }, "additionalProperties": false } }, "additionalProperties": false },
         "outputs": {
           "type": "array",
           "items": {
@@ -1918,6 +1930,25 @@
         "library": { "type": "string", "description": "Footprint library nickname for the symbol's Footprint field (default Datasheet)." }
       },
       "required": ["url"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "enclosure_from_board",
+    "title": "Enclosure from board",
+    "write": false,
+    "description": "Tools > Enclosure from Board: a two-part case (base and lid) fitted to a board in one step. The walls follow the board outline at a gap; every mounting hole (MountingHole footprints, round holes on Edge.Cuts) gets a standoff in the base and a post in the lid, so one screw through the lid and the board into the standoff holds all three (screw size from the hole, length from the heights); the halves locate on a lip; the wall is opened in front of every connector or switch at the board edge and every part over it; heights come from the parts' 3D bodies (the tallest part on each side). Answers the plan: outside size, heights, holes with their screws, openings by reference and side, warnings. format step or stl also builds the case and returns a download (STEP: Base and Lid in the frame of the board's own STEP export; STL: laid out to print). part_studio: true adds it to the project as a part studio in Enclosure/ (needs edit rights).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
+        "document": { "type": "string", "description": "The board (its path from get_project); the project's board when omitted." },
+        "format": { "type": "string", "enum": ["plan", "step", "stl"], "description": "plan (default) answers the plan only; step or stl also writes the case as a file." },
+        "options": { "type": "object", "description": "Any of, in mm: wall (2), floor (2, also the lid's top), gap (0.5, board edge to wall), top_clearance (2, above the tallest part), bottom_clearance (1), min_standoff (3), lip (true), lip_height (2), lip_clearance (0.2), screw (\"auto\" from the hole, or M2, M2.5, M3, M4), lid_screws (true: lid posts with through holes), openings (true), opening_clearance (0.5), edge_reach (1: how close to the edge a part must be for an opening), vents (false: slots in the lid), vent_width (2), vent_pitch (4), skip (references whose opening is left out)." },
+        "recipe": { "type": "boolean", "description": "Also return the solids as the recipe both apps build: bodies, each a list of prisms and cylinders added or cut in order." },
+        "part_studio": { "type": "boolean", "description": "Add the case to the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools." }
+      },
+      "required": ["project"],
       "additionalProperties": false
     }
   },

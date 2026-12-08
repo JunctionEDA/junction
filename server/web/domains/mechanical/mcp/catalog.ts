@@ -38,6 +38,7 @@ const ABOUT: { [type: string]: string } = {
   "board-reference": "Show a circuit board of this project in the model, kept current.",
   "board-cutout": "An opening that follows a part of the board.",
   "board-standoffs": "Posts under the board's mounting holes.",
+  "board-enclosure": "The case Tools > Enclosure from Board fitted to a board: base and lid.",
 };
 
 /** The families that are listed in full when nothing is asked for: what most parts are made of. */

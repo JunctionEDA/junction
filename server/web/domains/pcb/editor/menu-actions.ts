@@ -17,6 +17,7 @@ import { gridIndex, gridList, navigateDocs, rootSchematic, setActiveLayer, setGr
 import { HANDLERS, toggleRenderOpt } from "./actions";
 import { setToggle, state, store } from "./appstore";
 import { openAbout, openHotkeyList } from "./help-dialogs";
+import { toggleBugRecording } from "./bug-recorder";
 import { setCrosshair, setUnitsAction, toggleAlwaysShowCursor } from "./panes";
 import { cycleInactiveMode, layerAlphaStep, toggleInactiveMode } from "./panels/appearance";
 import { loadSheets, schDocs, sheetDoc, sheetInstances, stepSheetPage } from "./panels/hierarchy";
@@ -259,6 +260,8 @@ export const MENU_HANDLERS: Record<string, ActionHandler> = {
   gettingStarted: () => openUrl(`${DOCS}${docsVersion()}/en/getting_started_in_kicad/`),
   getInvolved: () => openUrl(PRODUCT_REPO),
   reportBug: () => openUrl(`${PRODUCT_REPO}/issues/new?body=${encodeURIComponent("```\n" + versionInfo() + "\n```")}`),
+  // COMMON_CONTROL::RecordBugReport: record the tab while the problem is shown, then the issue with a note to attach it
+  recordBugReport: () => { void toggleBugRecording((name) => openUrl(`${PRODUCT_REPO}/issues/new?body=${encodeURIComponent("```\n" + versionInfo() + "\n```\n\nScreen recording: drag " + name + " (in your Downloads) here.\n")}`)); },
   gridNext: () => stepGrid(1), gridPrev: () => stepGrid(-1),
   millimetersUnits: () => setUnits("mm"), inchesUnits: () => setUnits("in"), milsUnits: () => setUnits("mil"), toggleUnits,
   resetLocalCoords,

@@ -46,6 +46,8 @@ BOARD_STATISTICS_DATA::BOARD_STATISTICS_DATA() :
         boardArea( 0.0 ),
         frontCopperArea( 0.0 ),
         backCopperArea( 0.0 ),
+        frontExposedCopperArea( 0.0 ),
+        backExposedCopperArea( 0.0 ),
         frontFootprintCourtyardArea( 0.0 ),
         backFootprintCourtyardArea( 0.0 ),
         frontFootprintDensity( 0.0 ),
@@ -71,6 +73,8 @@ void BOARD_STATISTICS_DATA::ResetCounts()
     boardArea = 0.0;
     frontCopperArea = 0.0;
     backCopperArea = 0.0;
+    frontExposedCopperArea = 0.0;
+    backExposedCopperArea = 0.0;
     frontFootprintCourtyardArea = 0.0;
     backFootprintCourtyardArea = 0.0;
     minClearanceTrackToTrack = std::numeric_limits<int>::max();
@@ -434,6 +438,18 @@ void ComputeBoardStatistics( BOARD* aBoard, const BOARD_STATISTICS_OPTIONS& aOpt
     aData.frontCopperArea = frontCopper.Area();
     aData.backCopperArea = backCopper.Area();
 
+    // the copper the solder mask leaves open (pads, untented vias, mask openings over copper): the area a surface
+    // finish such as ENIG is plated on
+    SHAPE_POLY_SET frontMask, backMask;
+    aBoard->ConvertBrdLayerToPolygonalContours( F_Mask, frontMask );
+    aBoard->ConvertBrdLayerToPolygonalContours( B_Mask, backMask );
+    frontMask.Simplify();
+    backMask.Simplify();
+    frontMask.BooleanIntersection( frontCopper );
+    backMask.BooleanIntersection( backCopper );
+    aData.frontExposedCopperArea = frontMask.Area();
+    aData.backExposedCopperArea = backMask.Area();
+
     aData.boardThickness = aBoard->GetStackupOrDefault().BuildBoardThicknessFromStackup();
 }
 
@@ -586,6 +602,12 @@ wxString FormatBoardStatisticsReport( const BOARD_STATISTICS_DATA& aData, BOARD*
            << aUnitsProvider.MessageTextFromValue( aData.frontCopperArea, true, EDA_DATA_TYPE::AREA ) << wxS( "\n" );
     report << wxS( "- " ) << _( "Back copper area" ) << wxS( ": " )
            << aUnitsProvider.MessageTextFromValue( aData.backCopperArea, true, EDA_DATA_TYPE::AREA ) << wxS( "\n" );
+    report << wxS( "- " ) << _( "Front exposed copper area" ) << wxS( ": " )
+           << aUnitsProvider.MessageTextFromValue( aData.frontExposedCopperArea, true, EDA_DATA_TYPE::AREA )
+           << wxS( "\n" );
+    report << wxS( "- " ) << _( "Back exposed copper area" ) << wxS( ": " )
+           << aUnitsProvider.MessageTextFromValue( aData.backExposedCopperArea, true, EDA_DATA_TYPE::AREA )
+           << wxS( "\n" );
 
     report << wxS( "- " ) << _( "Min track clearance" ) << wxS( ": " )
            << FormatBoardStatisticsMinimum( aData.minClearanceTrackToTrack, aUnitsProvider ) << wxS( "\n" );
@@ -782,6 +804,10 @@ wxString FormatBoardStatisticsJson( const BOARD_STATISTICS_DATA& aData, BOARD* a
                                                                       EDA_DATA_TYPE::AREA );
     board["back_copper_area"] = aUnitsProvider.MessageTextFromValue( aData.backCopperArea, true,
                                                                      EDA_DATA_TYPE::AREA );
+    board["front_exposed_copper_area"] = aUnitsProvider.MessageTextFromValue( aData.frontExposedCopperArea, true,
+                                                                              EDA_DATA_TYPE::AREA );
+    board["back_exposed_copper_area"] = aUnitsProvider.MessageTextFromValue( aData.backExposedCopperArea, true,
+                                                                             EDA_DATA_TYPE::AREA );
     board["min_track_clearance"] = formatMinimum( aData.minClearanceTrackToTrack );
     board["min_track_width"] = formatMinimum( aData.minTrackWidth );
     board["min_drill_diameter"] = formatMinimum( aData.minDrillSize );

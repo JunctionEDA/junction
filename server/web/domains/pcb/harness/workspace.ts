@@ -28,7 +28,7 @@ import { drawingsTool } from "../mcp/drawings";
 import { systemsTool, harnessesTool } from "../mcp/systems";
 import { systemBoard } from "../system/boards";
 import { runKicadExport } from "../engine/exports";
-import { nodeEngineAvailable, nodeEngineDrc, nodeEngineRatsnest, nodeEngineRoute } from "../engine/node";
+import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineRatsnest, nodeEngineRoute } from "../engine/node";
 import { applyChanges as applyItemChanges, parseItemDoc, serializeItemDoc, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
 const W = globalThis as any;
@@ -241,8 +241,16 @@ export class Workspace {
       case "panelize": {
         // Panelize (Board Array): the panel board's text and what it holds (pcb-tools/panelize.ts)
         const b = this.docs.find((d) => d.docType === "kicad_pcb"); if (!b) throw new ToolError("This project has no board."); const ed = this.open(b);
+        // on the engine (pcbnew/analysis/panelize.cpp, with other boards and the panel checks) when this process has it
+        const o: any = rest();
+        const boards: any[] = [{ name: b.path.split("/").pop()!.replace(/\.kicad_pcb$/, ""), nx: o.nx ?? 2, ny: o.ny ?? 2, yinyang: !!o.yinyang }];
+        for (const x of Array.isArray(o.boards) ? o.boards : []) { const d = this.find(x && x.document); if (!d || d.docType !== "kicad_pcb") throw new ToolError(`panel: ${x && x.document} is not a board.`); boards.push({ name: d.path.split("/").pop()!.replace(/\.kicad_pcb$/, ""), nx: x.nx ?? 1, ny: x.ny ?? 1, yinyang: !!x.yinyang, text: d === b ? undefined : this.textOf(d) }); }
+        const eo = { ...o }; delete eo.boards; delete eo.nx; delete eo.ny; delete eo.yinyang;
+        const viaEngine = await nodeEngineAnalysis({ pcb: this.textOf(b), pro: this.pro, dru: this.dru }, { kind: "panelize", ...eo, boards, preview: false }).catch((e: unknown) => { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); });
+        if (viaEngine) { if (typeof viaEngine.error === "string") throw new ToolError(`panel: ${viaEngine.error}`); return Object.assign({ document: b.path }, viaEngine); }
+        if (boards.length > 1) throw new ToolError("panel: several boards need the board engine.");
         const PZ = (W.PcbTools || {}).panelize; if (!PZ) throw new ToolError("the panelize tool is not loaded");
-        try { return Object.assign({ document: b.path }, PZ.panelize(ed.kdoc, this.textOf(b), rest())); } catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+        try { return Object.assign({ document: b.path }, PZ.panelize(ed.kdoc, this.textOf(b), o)); } catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
       }
       case "kicad_export": {
         // KiCad's own exporters (engine/exports.ts) on the files as this script has them now

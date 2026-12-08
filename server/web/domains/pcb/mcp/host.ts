@@ -1244,12 +1244,34 @@ async function exportFab(req: Request): Promise<Reply> {
     let open = 0; try { for (const n of P.netlist(doc).nets.values()) open += n.unconnected || 0; } catch { /* reported by the checks */ }
     let rigidFlex: unknown = null, embedded: unknown = undefined; try { const pro = await projectFile(p); rigidFlex = P.rigidFlex ? P.rigidFlex.rigidFlexModel(doc, pro) : null; embedded = P.embedded ? P.embedded.embeddedModel(doc, pro) : undefined; } catch { rigidFlex = null; }
     let ctx: any = { doc, setup: sess.file, projectName: p.name, rigidFlex, embedded };
-    // panel: the package is made of the panel (Panelize, pcb-tools/panelize.ts) instead of the single board
+    // panel: the package is made of the panel (Panelize, pcbnew/analysis/panelize.cpp on the engine; the older
+    // pcb-tools/panelize.ts without one) instead of the single board
     let panel: any = null;
     if (a.panel !== undefined && a.panel !== false) {
-      if (!P.panelize) throw new ToolError("the panelize tool is not loaded in this editor");
-      try { panel = P.panelize.panelize(doc, typeof sess.file === "string" ? sess.file : null, a.panel === true ? {} : a.panel); }
-      catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      const o: any = a.panel === true ? {} : { ...a.panel };
+      const pro = await projectFile(p), dru = await rulesFile(p);
+      let viaEngine: any = null;
+      if (nodeEngineAvailable()) {
+        // the other boards of the panel, by document: their text as it stands now
+        const boards: any[] = [{ name: baseName(sess.entry.path).replace(/\.kicad_pcb$/, ""), nx: o.nx ?? 2, ny: o.ny ?? 2, yinyang: !!o.yinyang }];
+        for (const b of Array.isArray(o.boards) ? o.boards : []) {
+          const entry = findDocument(p, b && b.document); if (entry.docType !== "kicad_pcb") throw new ToolError(`panel: ${entry.path} is not a board.`);
+          const other = session(entry); const od = await other.current();
+          boards.push({ name: baseName(entry.path).replace(/\.kicad_pcb$/, ""), nx: b.nx ?? 1, ny: b.ny ?? 1, yinyang: !!b.yinyang, text: entry.docId === sess.entry.docId ? undefined : engineBoardText(other, od) });
+        }
+        delete o.boards; delete o.nx; delete o.ny; delete o.yinyang;
+        try { viaEngine = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "panelize", ...o, boards, preview: false }); }
+        catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+        if (viaEngine && typeof viaEngine.error === "string") throw new ToolError(`panel: ${viaEngine.error}`);
+      }
+      if (viaEngine) panel = viaEngine;
+      else {
+        if (Array.isArray(o.boards) && o.boards.length) throw new ToolError("panel: several boards need the board engine, which this server does not have.");
+        if (!P.panelize) throw new ToolError("the panelize tool is not loaded in this editor");
+        try { panel = P.panelize.panelize(doc, typeof sess.file === "string" ? sess.file : null, o); }
+        catch (e) { throw new ToolError(`panel: ${e instanceof Error ? e.message : String(e)}`); }
+      }
+      for (const c of panel.checks || []) panel.warnings.push(`Panel check, ${c.severity}: ${c.text}`);
       if (rigidFlex) panel.warnings.push("The board is rigid-flex: the panel carries the rigid stackup only.");
       ctx = { doc: K().parseDoc(panel.text, "kicad_pcb"), setup: panel.text, projectName: `${p.name}-panel`, rigidFlex: null };
     }
@@ -2059,6 +2081,55 @@ async function footprintWizardTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
+ * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
+ * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
+ */
+async function enclosureTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("The enclosure planner runs on KiCad's board engine, which is not available on this server.");
+  const format = String(a.format || "plan").toLowerCase().replace("stp", "step");
+  if (!["plan", "step", "stl"].includes(format)) throw new ToolError("format is plan, step or stl.");
+  if (a.part_studio === true && (!req.canWrite || p.role !== "editor")) throw new ToolError(!req.canWrite ? "This connection was allowed to read only, so it cannot add a part studio." : `This person can only view "${p.name}".`);
+  const keys = ["wall", "floor", "gap", "topClearance", "bottomClearance", "minStandoff", "lip", "lipHeight", "lipClearance", "screw", "lidScrews", "openings", "openingClearance", "edgeReach", "vents", "ventWidth", "ventPitch", "skip"];
+  const snake = (k: string): string => k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+  const options: Record<string, unknown> = {};
+  const given = a.options && typeof a.options === "object" ? a.options : {};
+  for (const k of keys) { const v = given[k] !== undefined ? given[k] : given[snake(k)] !== undefined ? given[snake(k)] : a[snake(k)]; if (v !== undefined) options[k] = v; }
+  return withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("enclosure_from_board works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const need = format !== "plan" || a.part_studio === true || a.recipe === true;
+    const plan: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "enclosure", options, recipe: need });
+    if (!plan) throw new ToolError("This server's board engine has no enclosure planner yet; it comes with the next engine build.");
+    if (plan.error) throw new ToolError(plan.error);
+    const stem = (sess.entry.path.split("/").pop() || "board").replace(/\.kicad_pcb$/, "") + "-enclosure";
+    const out: any = { document: sess.entry.path, frame: plan.frame, size_mm: plan.size, z: plan.z, standoff_height: plan.standoffHeight, tallest: plan.tallest, holes: plan.holes, openings: plan.openings,
+      vents: plan.vents, screws: plan.screws, warnings: plan.warnings, options: plan.options };
+    if (a.recipe === true) out.bodies = plan.bodies;
+    const params = { bodies: plan.bodies, bottom: plan.z.bottom, top: plan.z.top, printable: format === "stl", spread: format === "stl" ? Math.ceil(plan.size[0] + 10) : 0 };
+    if (format !== "plan") {
+      const M = await import("../../mechanical/mcp/api");
+      const file = await M.featureModelFile([{ id: "enclosure", type: "board-enclosure", name: "Enclosure", suppressed: false, params: params as never }], format as "step" | "stl");
+      const link = await storeExport(p, `${stem}.${format}`, file.data, a.__site);
+      out.file = { name: link.file, format, parts: file.parts, download: link.download, size_kb: Math.round(file.data.length / 102.4) / 10,
+        note: format === "stl" ? "Laid out to print: the base on its floor, the lid beside it turned over onto its top." : "Base and Lid as named parts, in the frame of the board's own STEP export (z = 0 at the board's back face)." };
+    }
+    if (a.part_studio === true) {
+      const M = await import("../../mechanical/mcp/api");
+      const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
+      let path = `Enclosure/${stem}.jpart`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `Enclosure/${stem} ${n}.jpart`;
+      const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
+      const items = [{ featureType: "board-enclosure", id: "enclosure", name: "Enclosure from board", order: "V", params: { ...params, printable: false, spread: 0 }, type: "feature" }, { id: "studio", rollback: null, type: "studio", units: "mm" }];
+      const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
+      out.part_studio = { path: made.path, note: "Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it." };
+    }
+    out.summary = `Outside ${plan.size.map((v: number) => Math.round(v * 10) / 10).join(" x ")} mm; ${plan.holes.length} standoff${plan.holes.length === 1 ? "" : "s"} ${plan.standoffHeight} mm high; ${plan.openings.length} opening${plan.openings.length === 1 ? "" : "s"} (${plan.openings.map((o: any) => `${o.ref} ${o.side}`).join(", ") || "none"})${plan.screws.size ? `; ${plan.screws.count} x ${plan.screws.size} x ${plan.screws.length || "?"} mm screws` : ""}.`;
+    return { result: out };
+  });
+}
+
+/**
  * part_from_datasheet: New Symbol / Footprint from Datasheet (editor/datasheet.ts, common/datasheet/datasheet_part.cpp)
  * on the schematic engine here.  The server fetches the PDF; the engine reads its packages, dimension tables and pin
  * tables and builds the symbol (laid out as the symbol tidy does) and the IPC-7351B footprint for the chosen package.
@@ -2624,7 +2695,18 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),
   find_datasheets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.findDatasheets(without(req.args)) })),
-  get_board_info: (req) => withDocument(req, "board", async () => ({ result: await design.boardInfo() })),
+  get_board_info: (req) => withDocument(req, "board", async (sess, doc) => {
+    const info: any = await design.boardInfo();
+    // the board, copper and exposed copper areas as KiCad's Board Statistics measures them (board_extras.cpp)
+    if (info && typeof info === "object" && doc && doc.type === "pcb") {
+      try {
+        const p = needProject(req);
+        const a = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: await projectFile(p), dru: await rulesFile(p) }, { kind: "board_areas" });
+        if (a && typeof a.error !== "string") info.areas_mm2 = { board: a.board_area, front_copper: a.front_copper_area, back_copper: a.back_copper_area, front_exposed_copper: a.front_exposed_copper_area, back_exposed_copper: a.back_exposed_copper_area };
+      } catch { /* the engine is optional here */ }
+    }
+    return { result: info };
+  }),
   read_datasheet: async (req) => ({ result: await library.readDatasheet(req.args || {}) }),
   find_parts: async (req) => ({ result: await library.findParts(req.args || {}) }),
   get_library_part: async (req) => ({ result: await library.getLibraryPart(req.args || {}) }),
@@ -2673,6 +2755,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   part_revisions: partRevisionsTool,
   footprint_wizard: footprintWizardTool,
   part_from_datasheet: partFromDatasheetTool,
+  enclosure_from_board: enclosureTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

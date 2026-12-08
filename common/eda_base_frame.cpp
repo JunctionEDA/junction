@@ -86,6 +86,7 @@
 
 #include <functional>
 #include <kiface_ids.h>
+#include <tool/bug_recorder.h>
 
 
 
@@ -716,6 +717,12 @@ void EDA_BASE_FRAME::setupUIConditions()
                                LanguagesList[ii].m_WX_Lang_Identifier ) );
         RegisterUIUpdateHandler( LanguagesList[ii].m_KI_Lang_Identifier, cond );
     }
+
+    // Help > Record Screen for Bug Report is ticked while it records
+    ACTION_CONDITIONS recording;
+    recording.Check( []( const SELECTION& ) { return BUG_RECORDER::Get().IsRecording(); } );
+    if( m_toolManager && m_toolManager->GetActionManager() )
+        m_toolManager->GetActionManager()->SetConditions( BUG_RECORDER_ACTIONS::recordBugReport, recording );
 }
 
 
@@ -924,6 +931,7 @@ void EDA_BASE_FRAME::AddStandardHelpMenu( wxMenuBar* aMenuBar )
     // Junction: its own source and issue tracker; KiCad's donation page is not ours to send people to
     helpMenu->Add( ACTIONS::getInvolved );
     helpMenu->Add( ACTIONS::reportBug );
+    helpMenu->Add( BUG_RECORDER_ACTIONS::recordBugReport, ACTION_MENU::CHECK );
 
     helpMenu->AppendSeparator();
     helpMenu->Add( ACTIONS::about );

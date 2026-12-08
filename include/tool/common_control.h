@@ -56,6 +56,7 @@ public:
     int GetInvolved( const TOOL_EVENT& aEvent );
     int Donate( const TOOL_EVENT& aEvent );
     int ReportBug( const TOOL_EVENT& aEvent );
+    int RecordBugReport( const TOOL_EVENT& aEvent );
     int ReloadPlugins( const TOOL_EVENT& aEvent );
     int ShowPluginFolder( const TOOL_EVENT& aEvent );
 

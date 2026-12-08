@@ -35,8 +35,11 @@
 #include "dialog_body_clearance.h"
 #include "dialog_ar_inspect.h"
 #include "dialog_tools_menu.h"
+#include "dialog_enclosure.h"
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
+#include "board_extras.h"
+#include "dialog_panelize.h"
 
 #include <board_commit.h>
 #include <gal/graphics_abstraction_layer.h>
@@ -237,6 +240,89 @@ int BOARD_ANALYSIS_TOOL::TestpointManager( const TOOL_EVENT& aEvent )
 {
     DIALOG_TESTPOINT_MANAGER dlg( getEditFrame<PCB_EDIT_FRAME>() );
     dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::EnclosureFromBoard( const TOOL_EVENT& aEvent )
+{
+    DIALOG_ENCLOSURE dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::Panelize( const TOOL_EVENT& aEvent )
+{
+    showOne<DIALOG_PANELIZE>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionPanelize" ) );
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::AlignHolesToCentres( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*     frame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    PCB_SELECTION&      sel = selTool->GetSelection();
+
+    std::vector<BOARD_ITEM*> items;
+    FOOTPRINT*               target = nullptr;
+    int                      parts = 0;
+
+    for( EDA_ITEM* it : sel )
+    {
+        if( !it->IsBOARD_ITEM() )
+            continue;
+
+        BOARD_ITEM* bi = static_cast<BOARD_ITEM*>( it );
+
+        if( ANALYSIS::IsHoleItem( bi ) )
+            items.push_back( bi );
+        else if( bi->Type() == PCB_FOOTPRINT_T )
+        {
+            target = static_cast<FOOTPRINT*>( bi );
+            parts++;
+        }
+    }
+
+    if( items.empty() )
+    {
+        frame->ShowInfoBarMsg( _( "Select the vias and mounting holes to line up first (and one part, to line them "
+                                  "all up with it)." ) );
+        return 0;
+    }
+
+    if( parts > 1 )
+        target = nullptr;   // several parts: each hole takes the part it sits over
+
+    std::vector<ANALYSIS::CENTRE_MOVE> moves;
+    std::vector<ANALYSIS::CENTRE_SKIP> skipped;
+    ANALYSIS::PlanAlignToCentres( frame->GetBoard(), items, target, "both", moves, skipped );
+
+    if( !moves.empty() )
+    {
+        BOARD_COMMIT commit( frame );
+
+        for( const ANALYSIS::CENTRE_MOVE& m : moves )
+        {
+            commit.Modify( m.item );
+            m.item->Move( m.delta );
+        }
+
+        commit.Push( _( "Align Vias and Holes to Part Centres" ) );
+    }
+
+    if( !skipped.empty() )
+    {
+        frame->ShowInfoBarMsg( wxString::Format( _( "%d moved, %d left where they were (not over a part, or "
+                                                    "locked)." ),
+                                                 (int) moves.size(), (int) skipped.size() ) );
+    }
+    else if( moves.empty() )
+    {
+        frame->ShowInfoBarMsg( _( "The selected vias and holes are already on their parts' centres." ) );
+    }
+
     return 0;
 }
 
@@ -527,6 +613,9 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::BodyClearance, PCB_ACTIONS::bodyClearance.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::EnclosureFromBoard, PCB_ACTIONS::enclosureFromBoard.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::Panelize, PCB_ACTIONS::panelize.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::AlignHolesToCentres, PCB_ACTIONS::alignHolesToCentres.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AutoplaceFootprints, PCB_ACTIONS::autoplaceFootprints.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::VendorBom, PCB_ACTIONS::vendorBom.MakeEvent() );

@@ -1,5 +1,5 @@
 // pcb-tools/grid-helper.ts — select-tool drags and PCB_GRID_HELPER's drag origin and magnetic snapping.
-import type { BoardDoc, Mods, PcbCtx, Pt, SelectMove, SnapAnchor, SnapType } from "./types";
+import type { BoardDoc, Mods, PcbCtx, Pt, PadInfo, SelectMove, SnapAnchor, SnapType } from "./types";
 import { LOCKED_WARNING, overrideLocks } from "./actions";
 import { isLocked } from "./groups";
 import { padCovers, padsOf } from "./route-geom";
@@ -48,7 +48,30 @@ export interface MagneticSettings { pads: MagneticOption; tracks: MagneticOption
 export const MAGNETIC_DEFAULTS: MagneticSettings = { pads: "trackTool", tracks: "trackTool", graphics: true };
 export const magneticSettings = (): MagneticSettings => Object.assign({}, MAGNETIC_DEFAULTS, S.magnetic || {});
 /** computeAnchors' options: the Selection Filter (drag origins only), the reference position, hidden layers. */
-export interface AnchorOpts { filter?: Record<string, boolean | undefined> | null; hidden?: Set<string> | null; magnetic?: MagneticSettings | null; /** GetGrid().y when the grid is not square (gridPitch is its x) */ gridY?: number }
+export interface AnchorOpts { filter?: Record<string, boolean | undefined> | null; hidden?: Set<string> | null; magnetic?: MagneticSettings | null; /** GetGrid().y when the grid is not square (gridPitch is its x) */ gridY?: number; /** PAD_EDGE_SNAP_PIXELS in mm at this zoom: how near a pad's edge the cursor snaps onto it */ padEdge?: number }
+/** PCB_GRID_HELPER PAD_EDGE_SNAP_PIXELS: how near (screen pixels) the cursor must be to a pad's edge to snap onto it. */
+export const PAD_EDGE_SNAP_PIXELS = 6;
+/**
+ * The point of a pad's outline nearest `ref` (SHAPE_LINE_CHAIN::NearestPoint on GetEffectivePolygon): circles, ovals,
+ * rectangles and rounded rectangles exactly, other shapes by their box.
+ */
+export function padEdgeNearest(p: PadInfo, ref: Pt): Pt {
+  const cx = p.x + rotator(p.rot)(p.off[0], p.off[1])[0], cy = p.y + rotator(p.rot)(p.off[0], p.off[1])[1];
+  const [lx, ly] = rotator(-p.rot)(ref[0] - cx, ref[1] - cy); const hw = p.w / 2, hh = p.h / 2;
+  let rr = 0;
+  if (p.shape === "circle") rr = hw; else if (p.shape === "oval") rr = Math.min(hw, hh);
+  else if (p.shape === "roundrect") { const r = K.kid(p.node, "roundrect_rratio"); rr = Math.min(hw, hh, (r ? K.num(r[1]) : 0.25) * Math.min(p.w, p.h)); }
+  const iw = Math.max(0, hw - rr), ih = Math.max(0, hh - rr);
+  let qx: number, qy: number;
+  if (Math.abs(lx) <= iw && Math.abs(ly) <= ih) {   // inside the inner box: straight out to the nearer side
+    if (hw - Math.abs(lx) <= hh - Math.abs(ly)) { qx = Math.sign(lx || 1) * hw; qy = ly; } else { qx = lx; qy = Math.sign(ly || 1) * hh; }
+  } else {
+    const cx2 = Math.max(-iw, Math.min(iw, lx)), cy2 = Math.max(-ih, Math.min(ih, ly)), dx = lx - cx2, dy = ly - cy2, d = Math.hypot(dx, dy);
+    if (rr > 0) { qx = cx2 + (dx / d) * rr; qy = cy2 + (dy / d) * rr; }
+    else { qx = Math.max(-hw, Math.min(hw, lx)); qy = Math.max(-hh, Math.min(hh, ly)); }
+  }
+  const [x, y] = rotator(p.rot)(qx, qy); return [cx + x, cy + y];
+}
 const C = ANCHOR_CORNER, O = ANCHOR_OUTLINE, SN = ANCHOR_SNAPPABLE, OR = ANCHOR_ORIGIN, CO = ANCHOR_CONSTRUCTED;
 /** SHAPE_LINE_CHAIN::NearestPoint on a closed chain. */
 function nearestOnChain(pts: Pt[], ref: Pt): Pt | null {
@@ -104,14 +127,18 @@ export function itemAnchors(it: KItem, from: boolean, mouse: Pt | null, gridPitc
   if (k === "footprint") {
     // the pads: only one the reference position is inside; a drag origin gets its centre, a snap target its outline too
     if (mouse && (from ? !off("pads") : mag.pads === "always")) for (const p of padsOf(it)) {
-      if (!padCovers(p, mouse[0], mouse[1])) continue;
+      const edge = !from && opts && opts.padEdge ? opts.padEdge : 0;
+      if (!padCovers(edge ? { ...p, w: p.w + 2 * edge, h: p.h + 2 * edge, off: p.off } as PadInfo : p, mouse[0], mouse[1])) continue;
       add([p.x, p.y], OR | SN, "center"); if (from) continue;
+      const firstPadAnchor = out.length;
       const R = rotator(p.rot), at = (lx: number, ly: number): Pt => { const [x, y] = R(lx + p.off[0], ly + p.off[1]); return [p.x + x, p.y + y]; };
       const hw = p.w / 2, hh = p.h / 2;
       if (p.shape === "circle") { for (const [dx, dy] of [[0, -hw], [hw, 0], [0, hw], [-hw, 0]]) add([p.x + p.off[0] + dx, p.y + p.off[1] + dy], O | SN, "quadrant"); }
       else if (p.shape === "oval") { add(at(0, 0), O | SN, "center"); for (const q of [[-hw, 0], [hw, 0], [0, -hh], [0, hh]]) add(at(q[0], q[1]), O | SN, "quadrant"); }
       else { const cs: Pt[] = [at(-hw, hh), at(hw, hh), at(hw, -hh), at(-hw, -hh)]; for (let i = 0; i < 4; i++) { const a = cs[i], b = cs[(i + 1) % 4]; add(a, O | SN, "corner"); add([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], O | SN, "mid"); } }
       const dr = K.kid(p.node, "drill"); const dv = dr ? dr.slice(1).filter((v) => typeof v === "number" || (typeof v === "string" && isFinite(Number(v)))) : [];
+      // snap to pad edges: the outline's point nearest the cursor, within a few pixels and no corner or midpoint nearer
+      if (edge) { const q = padEdgeNearest(p, mouse); if (Math.hypot(q[0] - mouse[0], q[1] - mouse[1]) <= edge && !out.slice(firstPadAnchor).some((a) => Math.hypot(a[0] - q[0], a[1] - q[1]) <= edge)) add(q, O | SN, "onElement"); }
       if (dv.length) { const r = K.num(dv[0]) / 2; add([p.x, p.y], O | SN, "center"); for (const [dx, dy] of [[0, -r], [r, 0], [0, r], [-r, 0]]) add([p.x + dx, p.y + dy], O | SN, "quadrant"); }
     }
     if (off("footprints")) return out;
@@ -386,7 +413,7 @@ export function snapCursor(ctx: PcbCtx, mm: Pt, skip: Set<string> | null, mods?:
   const src = toIU(mm), nearestGrid = toIU(g);
   // MAGNETIC_SETTINGS::allLayers off: only what is on the active layer (ResolveSnap's LSET{ GetActiveLayer() })
   const only = snapAllLayers(ctx) ? "" : (K.pcbSizes.state.activeLayer || S.gfxLayer || S.layer || "");
-  const vis = snapVisibility(ctx), opts: AnchorOpts = { hidden: vis.hidden, gridY: ctx.gridPitchY };
+  const vis = snapVisibility(ctx), opts: AnchorOpts = { hidden: vis.hidden, gridY: ctx.gridPitchY, padEdge: PAD_EDGE_SNAP_PIXELS / (ctx.pxPerMm || 4) };
   const doc = ctx.doc;
   // queryVisible( { the box of the snap range around the cursor }, aSkip )
   const half = range / 2, visibleItems: KItem[] = [];
