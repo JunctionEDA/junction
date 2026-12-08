@@ -367,7 +367,7 @@ async function load(): Promise<void> {
   btn.disabled = true;
   try {
     const r = await fetch("/api/admin/stats", { credentials: "same-origin", headers: { Accept: "application/json" } });
-    if (r.status === 401) { location.href = "/auth/github/login?next=/admin"; return; }
+    if (r.status === 401) { location.href = "/signin?next=/admin"; return; }
     if (!r.ok) {
       let msg = `The server answered ${r.status}.`;
       try { const j = await r.json(); if (j && j.error) msg = String(j.message || j.error); } catch { /* not JSON */ }

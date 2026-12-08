@@ -274,7 +274,7 @@ fn build_catalog() -> Vec<Tool> {
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
         "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "ideas", "crash_reports", "create_project", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "create_project", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
@@ -902,6 +902,17 @@ fn own_address() -> String {
 }
 
 /// Run a tool and return its MCP content, or the message of a failure the model can act on.
+/// The kind of server compute a tool call is billed as, if any.
+fn metered_kind(name: &str, args: &Value) -> Option<&'static str> {
+    match name {
+        "run_python" => Some("run_python"),
+        "simulate_em" => Some("em"),
+        "simulate" => Some("spice"),
+        "apply_changes" if args.to_string().contains("\"autoroute\"") => Some("autoroute"),
+        _ => None,
+    }
+}
+
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
     if tool.write && !caller.can_write {
         return Err("This connection was allowed to read only. To let it make changes, disconnect it under Connected apps and connect again with \"Let it make changes\" ticked.".into());
@@ -1036,7 +1047,20 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     });
     // The autorouter may be given up to five minutes by the call itself.
     let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 150 });
+    // Server compute is metered on the hosted service (billing.rs); off on self-hosted servers.
+    let metered = metered_kind(name, &request["args"]);
+    let project_id = project.as_ref().map(|p| p.id);
+    if metered.is_some() {
+        if let Err(e) = crate::billing::check_credits(state, caller.user.id, project_id).await {
+            return Err(e.to_string());
+        }
+    }
+    let started = std::time::Instant::now();
     let reply = hosts().call(caller.user.id, request, limit).await.map_err(|e| e.to_string())?;
+    if let Some(kind) = metered {
+        let cost = crate::billing::credit_cost(kind, started.elapsed().as_secs_f64());
+        crate::billing::record_usage(state, caller.user.id, project_id, kind, cost).await;
+    }
     if reply["ok"] != true {
         return Err(reply["error"].as_str().unwrap_or("The tool failed.").to_string());
     }
@@ -1266,7 +1290,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "ideas", "crash_reports"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.

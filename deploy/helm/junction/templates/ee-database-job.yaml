@@ -1,0 +1,63 @@
+{{- if and .Values.ee.enabled .Values.postgresql.enabled }}
+{{- $p := .Values.postgresql -}}
+# The bundled PostgreSQL creates junction-ee's database on first start (postgresql.yaml init script).  When
+# Enterprise is switched on for a release whose database already exists, this hook creates it before the upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "junction.pgName" . }}-ee-db
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "db-init") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "junction.labels" (dict "ctx" . "component" "db-init") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      {{- include "junction.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-ee-database
+          image: {{ include "junction.image" (dict "ctx" . "image" $p.image) | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: PGHOST
+              value: {{ include "junction.pgName" . }}
+            - name: PGUSER
+              value: {{ $p.username | quote }}
+            - name: PGDATABASE
+              value: {{ $p.database | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.pgSecretName" . }}
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - >-
+              psql -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ $p.eeDatabase }}'" | grep -q 1
+              || psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE {{ $p.eeDatabase }} OWNER {{ $p.username }}'
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+{{- end }}

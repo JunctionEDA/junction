@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Junction status</title>
+<meta name="description" content="Current status of Junction: core API, editor, enterprise services and database.">
+<style>
+:root{color-scheme:light dark;--fg:#111;--bg:#fff;--mute:#666;--line:#e5e5e5;--card:#fafafa;
+  --ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--maint:#0969da;--none:#d0d7de}
+@media (prefers-color-scheme:dark){:root{--fg:#eee;--bg:#0d0d0d;--mute:#9a9a9a;--line:#262626;--card:#151515;
+  --ok:#3fb950;--warn:#d29922;--bad:#f85149;--maint:#58a6ff;--none:#30363d}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+main{max-width:860px;margin:0 auto;padding:32px 20px 64px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:36px 0 12px}
+.mute{color:var(--mute)}.small{font-size:13px}
+.banner{border-radius:8px;padding:16px 20px;font-weight:600;font-size:17px;color:#fff;background:var(--none)}
+.banner.operational{background:var(--ok)}.banner.degraded{background:var(--warn)}
+.banner.major_outage{background:var(--bad)}.banner.maintenance{background:var(--maint)}.banner.stale{background:var(--mute)}
+.comp{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:10px 0;background:var(--card)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.name{font-weight:600}
+.state{font-size:13px;font-weight:600;white-space:nowrap}
+.state.operational{color:var(--ok)}.state.degraded{color:var(--warn)}.state.outage{color:var(--bad)}
+.state.unknown,.state.not_configured{color:var(--mute)}
+.bars{display:flex;gap:2px;height:28px;margin:10px 0 4px}
+.bar{flex:1;border-radius:2px;background:var(--none);min-width:2px}
+.bar.g{background:var(--ok)}.bar.y{background:var(--warn)}.bar.r{background:var(--bad)}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.inc{border-left:3px solid var(--line);padding:4px 0 4px 14px;margin:18px 0}
+.inc.major,.inc.critical{border-color:var(--bad)}.inc.minor{border-color:var(--warn)}.inc.maintenance{border-color:var(--maint)}
+.inc h3{font-size:15px;margin:0 0 4px}
+.upd{margin:6px 0;font-size:14px}.upd b{text-transform:capitalize}
+.err{color:var(--bad)}
+footer{margin-top:48px;font-size:13px;color:var(--mute)}
+a{color:inherit}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Junction status</h1>
+    <span class="mute small" id="updated">Loading…</span>
+  </header>
+  <div class="banner" id="banner" role="status" aria-live="polite">Checking…</div>
+
+  <section aria-labelledby="h-comp">
+    <h2 id="h-comp">Components <span class="mute small">· uptime over the last 90 days</span></h2>
+    <div id="components"></div>
+  </section>
+
+  <section aria-labelledby="h-active">
+    <h2 id="h-active">Active incidents and maintenance</h2>
+    <div id="active"><p class="mute">None.</p></div>
+  </section>
+
+  <section aria-labelledby="h-hist">
+    <h2 id="h-hist">Incident history</h2>
+    <div id="history"><p class="mute">No incidents reported.</p></div>
+  </section>
+
+  <footer>
+    Times are UTC. This page refreshes every minute. Uptime is measured by external checks once a minute.
+  </footer>
+</main>
+<script>
+"use strict";
+// Where the checker (check.py) writes its output.  ?src=<url> overrides, for pointing one page at another tenant.
+const SRC = new URLSearchParams(location.search).get("src") || "status.json";
+const POLL_MS = 60000;
+const STALE_MS = 5 * 60000;
+const DAYS = 90;
+
+const LABEL = {
+  operational: "All systems operational", degraded: "Some systems are degraded",
+  major_outage: "Major outage", maintenance: "Maintenance in progress",
+};
+const COMP_LABEL = { operational: "Operational", degraded: "Degraded", outage: "Outage", unknown: "Unknown", not_configured: "Not enabled" };
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);   // strings are inserted as text, never as HTML
+  return e;
+}
+function fmt(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+}
+function duration(a, b) {
+  const m = Math.round((new Date(b) - new Date(a)) / 60000);
+  if (!(m >= 0)) return "";
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+function bars(days) {
+  const byDate = new Map((days || []).map(d => [d.date, d]));
+  const wrap = el("div", { class: "bars" });
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+  for (let i = DAYS - 1; i >= 0; i--) {
+    const day = new Date(today - i * 86400000).toISOString().slice(0, 10);
+    const d = byDate.get(day);
+    let cls = "bar", tip = `${day}: no data`;
+    if (d && d.checks) {
+      const up = 100 * (d.checks - d.failures) / d.checks;
+      cls += up >= 99.9 ? " g" : up >= 99 ? " y" : " r";
+      tip = `${day}: ${up.toFixed(2)}% (${d.failures} failed of ${d.checks} checks)`;
+    }
+    wrap.append(el("div", { class: cls, title: tip, "aria-label": tip }));
+  }
+  return wrap;
+}
+
+function renderComponents(comps) {
+  const box = document.getElementById("components");
+  box.replaceChildren();
+  for (const c of comps) {
+    const state = el("span", { class: "state " + c.status }, COMP_LABEL[c.status] || c.status);
+    const up = c.uptime90d == null ? "no data" : `${c.uptime90d.toFixed(3)}% uptime`;
+    box.append(el("div", { class: "comp" },
+      el("div", { class: "row" }, el("span", { class: "name" }, c.name), state),
+      c.status === "not_configured" ? null : bars(c.days),
+      c.status === "not_configured" ? null : el("div", { class: "axis" }, el("span", {}, `${DAYS} days ago`), el("span", {}, up), el("span", {}, "today")),
+      c.detail && c.status !== "operational" ? el("div", { class: "mute small" }, c.detail) : null));
+  }
+}
+
+function incident(i) {
+  const head = el("h3", {}, i.title || "Incident");
+  const meta = el("div", { class: "mute small" },
+    `${fmt(i.startedAt)}` + (i.resolvedAt ? ` – ${fmt(i.resolvedAt)} (${duration(i.startedAt, i.resolvedAt)})` : " – ongoing") +
+    (i.component ? ` · ${i.component}` : "") + (i.impact ? ` · ${i.impact}` : ""));
+  const ups = (i.updates || []).slice().reverse().map(u =>
+    el("div", { class: "upd" }, el("b", {}, (u.status || "").replace(/_/g, " ")), " — ", u.text || "", " ",
+       el("span", { class: "mute small" }, fmt(u.at))));
+  return el("div", { class: "inc " + (i.impact || "") }, head, meta, ...ups);
+}
+
+function renderIncidents(list) {
+  const active = list.filter(i => i.status !== "resolved");
+  const past = list.filter(i => i.status === "resolved");
+  const a = document.getElementById("active"), h = document.getElementById("history");
+  a.replaceChildren(...(active.length ? active.map(incident) : [el("p", { class: "mute" }, "None.")]));
+  h.replaceChildren(...(past.length ? past.slice(0, 50).map(incident) : [el("p", { class: "mute" }, "No incidents reported.")]));
+}
+
+async function refresh() {
+  const banner = document.getElementById("banner"), updated = document.getElementById("updated");
+  try {
+    const r = await fetch(SRC + (SRC.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const s = await r.json();
+    document.getElementById("title").textContent = `${s.name || "Junction"} status`;
+    document.title = `${s.name || "Junction"} status`;
+    const age = Date.now() - new Date(s.generatedAt);
+    if (age > STALE_MS) {
+      banner.className = "banner stale";
+      banner.textContent = `Status data is stale (last check ${fmt(s.generatedAt)})`;
+    } else {
+      banner.className = "banner " + s.overall;
+      banner.textContent = LABEL[s.overall] || s.overall;
+    }
+    updated.textContent = "Last checked " + fmt(s.generatedAt);
+    renderComponents(s.components || []);
+    renderIncidents(s.incidents || []);
+  } catch (e) {
+    banner.className = "banner stale";
+    banner.textContent = "Status data could not be loaded";
+    updated.replaceChildren(el("span", { class: "err" }, String(e.message || e)));
+  }
+}
+refresh();
+setInterval(refresh, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

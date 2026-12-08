@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "junction.coreName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "core") | nindent 4 }}
+  {{- with .Values.core.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.core.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.core.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 4 }}

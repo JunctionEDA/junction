@@ -10,6 +10,13 @@ mod kicadlib;
 mod modelgen;
 mod models3d;
 mod auth;
+mod billing;
+mod teams;
+mod teamhooks;
+mod tokens;
+mod oidc;
+mod jira;
+mod ext;
 mod blobs;
 mod chat;
 mod compact;
@@ -72,7 +79,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -291,6 +298,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     fonts::spawn_refresh();
+    teamhooks::start(state.clone());
 
     // Stored schematics written before 2026-11-15 can carry a quoted `private` keyword KiCad refuses.
     {
@@ -385,6 +393,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/j/{token}", get(pages::join_page))
         .route("/auth/github/login", get(auth::github_login))
         .route("/auth/github/callback", get(auth::github_callback))
+        .route("/signin", get(oidc::signin))
+        .route("/auth/{provider}/login", get(oidc::login))
+        .route("/auth/{provider}/callback", get(oidc::callback))
         .route("/auth/desktop/authorize", get(auth::desktop_authorize))
         .route("/auth/desktop/token", post(auth::desktop_token))
         .route("/auth/desktop/confirm", post(auth::desktop_confirm))
@@ -397,6 +408,22 @@ async fn main() -> anyhow::Result<()> {
         .route("/time", get(pages::app_page))
         .route("/ideas", get(pages::app_page))
         .route("/ideas/{id}", get(pages::app_page))
+        .route("/teams", get(pages::app_page))
+        .route("/teams/{id}", get(pages::app_page))
+        .route("/teams/join/{token}", get(pages::app_page))
+        .route("/api/teams", get(teams::list).post(teams::create))
+        .route("/api/teams/join/{token}", post(teams::join))
+        .route("/api/teams/{id}", get(teams::get_one).patch(teams::edit).delete(teams::remove))
+        .route("/api/teams/{id}/invites", post(teams::invite))
+        .route("/api/teams/{id}/invites/{token}", delete(teams::revoke_invite))
+        .route("/api/teams/{id}/members/{user}", patch(teams::set_member).delete(teams::remove_member))
+        .route("/api/teams/{id}/audit", get(teams::audit_log))
+        .route("/api/teams/{id}/billing/checkout", post(billing::checkout))
+        .route("/api/teams/{id}/billing/portal", post(billing::portal))
+        .route("/api/teams/{id}/billing/credits", post(billing::buy_credits))
+        .route("/api/projects/{id}/team", put(teams::move_project))
+        .route("/api/billing/me", get(billing::me))
+        .route("/api/billing/stripe/webhook", post(billing::webhook))
         .route("/api/ideas", get(ideas::list).post(ideas::create))
         .route("/api/ideas/{id}", get(ideas::get_one).patch(ideas::edit).delete(ideas::remove))
         .route("/api/ideas/{id}/vote", post(ideas::vote))
@@ -494,6 +521,10 @@ async fn main() -> anyhow::Result<()> {
         .merge(lifecycle::routes())
         .merge(secrets::routes())
         .merge(plm::routes())
+        .merge(jira::routes())
+        .merge(teamhooks::routes())
+        .merge(tokens::routes())
+        .merge(ext::routes())
         .merge(dblib::routes())
         .merge(kicad_check::routes())
         .merge(kicad_jobs::routes())

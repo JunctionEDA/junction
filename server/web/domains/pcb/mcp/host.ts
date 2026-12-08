@@ -1689,6 +1689,26 @@ async function releaseWebhooks(req: Request, p: Project, action: string): Promis
   throw new ToolError("Unknown webhook action.");
 }
 
+/** jira: the project's Jira link (server/src/jira.rs). */
+async function jiraTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const show = (l: any) => ({ key: l.key, summary: l.summary, status: l.status || undefined, url: l.url, comment_id: l.commentId ?? undefined });
+  if (action === "list") {
+    const j = await api(`/api/projects/${p.projectId}/jira`);
+    return { result: { connected: j.connected, issues: (j.links || []).map(show),
+      note: j.connected ? undefined : "Jira is not set up for this project: set the secrets JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN (database_libraries set_secret), and JIRA_PROJECT for the default project." } };
+  }
+  needWrite(req, p);
+  if (action === "create") {
+    if (typeof a.summary !== "string" || !a.summary.trim()) throw new ToolError("summary is the issue's one-line summary.");
+    return { result: show(await post(`/api/projects/${p.projectId}/jira/issues`, { summary: a.summary, description: a.description || "", projectKey: a.project_key, issueType: a.issue_type, commentId: a.comment_id })) };
+  }
+  const key = String(a.key || "").trim(); if (!key) throw new ToolError("key is the issue key, ABC-123.");
+  if (action === "link") return { result: show(await post(`/api/projects/${p.projectId}/jira/link`, { key, commentId: a.comment_id })) };
+  if (action === "unlink") { await post(`/api/projects/${p.projectId}/jira/${encodeURIComponent(key)}`, undefined, "DELETE"); return { result: { unlinked: key } }; }
+  throw new ToolError("action is list, create, link or unlink.");
+}
+
 /** releases: Project Releaser.  create runs ERC (root sheet) and DRC (board) first and keeps their counts with the release. */
 async function releasesTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
@@ -1992,6 +2012,193 @@ async function gitSyncTool(req: Request): Promise<Reply> {
     return { result: { pushed: j.pushed, commit: j.commit, conflicts: j.conflicts || undefined, note: j.note } };
   }
   throw new ToolError("action is info, link, status, pull, push or unlink.");
+}
+
+/** teams: teams and the hosted Team plan (src/teams.rs, src/billing.rs, platform/teams). */
+async function teamsTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list");
+  const findTeam = async (): Promise<any> => {
+    const want = String(a.team || "").trim();
+    if (!want) throw new ToolError("team is the team's id or exact name (list gives them).");
+    const j = await api("/api/teams");
+    const t = (j.teams || []).find((x: any) => x.id === want || x.name.toLowerCase() === want.toLowerCase());
+    if (!t) throw new ToolError(`The person is in no team called "${want}". list shows their teams.`);
+    return t;
+  };
+  const brief = (t: any) => ({ id: t.id, name: t.name, role: t.role, plan: t.plan, members: t.members, projects: t.projects });
+  const findMember = (team: any): any => {
+    const u = String(a.user || "").trim().replace(/^@/, "").toLowerCase();
+    const m = (team.members || []).find((x: any) => String(x.id) === u || x.login.toLowerCase() === u);
+    if (!m) throw new ToolError(`No member "${a.user}" in ${team.name}.`);
+    return m;
+  };
+  if (action === "list") { const j = await api("/api/teams"); return { result: { teams: (j.teams || []).map(brief), note: (j.teams || []).length ? undefined : "The person is in no team yet: create makes one." } }; }
+  if (action === "create") {
+    if (typeof a.name !== "string" || !a.name.trim()) throw new ToolError("name is the team's name.");
+    const j = await post("/api/teams", { name: a.name });
+    return { result: { id: j.id, name: j.name, url: `/teams/${j.id}`, note: "The person owns it. invite adds people; move_project brings projects in." } };
+  }
+  const t = await findTeam();
+  const full = async () => api(`/api/teams/${t.id}`);
+  if (action === "get") {
+    const j = await full();
+    return { result: { id: j.id, name: j.name, my_role: j.myRole, member_role: j.memberRole, join_domain: j.joinDomain || undefined,
+      members: j.members.map((m: any) => ({ id: m.id, login: m.login, role: m.role })),
+      invites: j.invites.length ? j.invites.map((i: any) => ({ url: i.url, invitee: i.invitee || "anyone with the link", role: i.role, expires: i.expiresAt })) : undefined,
+      projects: j.projects, billing: billingBrief(j.billing), url: `/teams/${j.id}` } };
+  }
+  if (action === "invite") {
+    const j = await post(`/api/teams/${t.id}/invites`, { invitee: typeof a.invitee === "string" ? a.invitee : "", role: a.role || "member" });
+    return { result: { url: j.url, role: j.role, invitee: j.invitee || "anyone with the link", note: "Give the link to the person invited; it lasts 14 days." } };
+  }
+  if (action === "set_role") { const m = findMember(await full()); await post(`/api/teams/${t.id}/members/${m.id}`, { role: a.role }, "PATCH"); return { result: { user: m.login, role: a.role } }; }
+  if (action === "remove_member") { const m = findMember(await full()); await api(`/api/teams/${t.id}/members/${m.id}`, { method: "DELETE" }); return { result: { user: m.login, removed: true } }; }
+  if (action === "settings") {
+    const j = await post(`/api/teams/${t.id}`, { name: a.name, memberRole: a.member_role, joinDomain: a.join_domain }, "PATCH");
+    return { result: { ok: j.ok } };
+  }
+  if (action === "move_project") {
+    const want = String(a.which_project || "").trim();
+    if (!want) throw new ToolError("which_project is the project's id or exact name.");
+    const ps = (await api("/api/projects")).projects || [];
+    const p = ps.find((x: any) => x.projectId === want || x.name.toLowerCase() === want.toLowerCase());
+    if (!p) throw new ToolError(`The person has no project "${want}".`);
+    const into = String(a.team).toLowerCase() === "none" ? null : t.id;
+    await post(`/api/projects/${p.projectId}/team`, { teamId: into }, "PUT");
+    return { result: { project: p.name, team: into ? t.name : null } };
+  }
+  if (action === "audit") {
+    const q = new URLSearchParams({ days: String(Math.min(30, Math.max(1, Number(a.days) || 30))) });
+    const j = await api(`/api/teams/${t.id}/audit?${q}`);
+    return { result: { days: j.days, events: j.events.slice(0, 200).map((e: any) => ({ at: e.at, who: e.actor || "Junction", action: e.action, target: e.target || undefined, details: Object.keys(e.meta || {}).length ? e.meta : undefined })) } };
+  }
+  if (action === "billing") {
+    const j = await full();
+    if (!j.billing.enabled) return { result: { plan: "self-hosted", note: "This server has no billing: every team has everything, with no limits." } };
+    let link: string | undefined;
+    if (a.manage) link = (await post(`/api/teams/${t.id}/billing/portal`, {})).url;
+    else if (a.interval) link = (await post(`/api/teams/${t.id}/billing/checkout`, { interval: a.interval })).url;
+    return { result: { ...billingBrief(j.billing), link, note: link ? "Give the person this link to open: payment happens on the payment provider's page, never here." : undefined } };
+  }
+  throw new ToolError("action is list, get, create, invite, set_role, remove_member, move_project, settings, audit or billing.");
+}
+
+/** enterprise: the team's enterprise service through /ee/api (approvals, ECOs, part library, AVL; junction-ee). */
+async function enterpriseTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "status");
+  const ent = await api("/api/enterprise");
+  if (action === "status") return { result: ent.enabled ? { installed: true, admin: ent.admin, admin_url: ent.adminUrl, licence: ent.licence || undefined } : { installed: false, note: "This server has no enterprise service; approvals, change orders, the part library and the vendor list are not available." } };
+  if (!ent.enabled) throw new ToolError("This server has no enterprise service installed.");
+  const enc = encodeURIComponent;
+  const team = async (): Promise<any> => {
+    const want = String(a.team || "").trim();
+    if (!want) throw new ToolError("team is the team's id or exact name (the teams tool lists them).");
+    const t = ((await api("/api/teams")).teams || []).find((x: any) => x.id === want || x.name.toLowerCase() === want.toLowerCase());
+    if (!t) throw new ToolError(`The person is in no team called "${want}".`);
+    return t;
+  };
+  const projectId = async (want: unknown): Promise<string> => {
+    const w = String(want || "").trim();
+    if (!w) throw new ToolError("which_project is the project's id or exact name.");
+    if (/^[0-9a-f-]{36}$/i.test(w)) return w;
+    const list = await api("/api/projects"); const all: any[] = Array.isArray(list) ? list : (list.projects || []);
+    const p = all.find((x: any) => String(x.name).toLowerCase() === w.toLowerCase());
+    if (!p) throw new ToolError(`No project called "${w}".`);
+    return p.projectId || p.id;
+  };
+  const item = async (it: any) => ({ project: await projectId(it && it.project), from: String((it && it.from) || ""), to: String((it && it.to) || "") });
+  switch (action) {
+    case "approvals": { const j = await api("/ee/api/approvals"); return { result: { waiting_for_you: j.waiting, all: j.requests.slice(0, 50), unread: j.unread } }; }
+    case "decide": {
+      if (!a.id) throw new ToolError("id is the approval request's id (approvals lists them).");
+      if (a.decision !== "approve" && a.decision !== "reject") throw new ToolError("decision is approve or reject.");
+      return { result: await post(`/ee/api/approvals/${enc(String(a.id))}`, { decision: a.decision, comment: String(a.comment || "") }) };
+    }
+    case "ecos": { const t = await team(); return { result: { team: t.name, ...(await api(`/ee/api/eco?team=${t.id}`)) } }; }
+    case "create_eco": {
+      const t = await team();
+      if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is the change order's title.");
+      const items = Array.isArray(a.items) ? await Promise.all(a.items.map(item)) : [];
+      return { result: await post("/ee/api/eco", { team: t.id, title: a.title, reason: String(a.reason || ""), parts: Array.isArray(a.parts) ? a.parts.map(String) : [], items, submit: !!a.submit }) };
+    }
+    case "eco_action": {
+      const t = await team();
+      if (!a.number) throw new ToolError("number is the change order, e.g. ECO-0003.");
+      const act = String(a.eco_action || "");
+      if (act !== "add_item" && act !== "submit") throw new ToolError("eco_action is add_item or submit.");
+      return { result: await post(`/ee/api/eco/${enc(String(a.number))}`, { team: t.id, action: act, item: act === "add_item" ? await item(a.item) : undefined }) };
+    }
+    case "bom_diff": {
+      const p = await projectId(a.which_project);
+      return { result: await api(`/ee/api/bom/diff?project=${p}&from=${enc(String(a.from || ""))}&to=${enc(String(a.to || ""))}`) };
+    }
+    case "parts": {
+      const t = await team(); const q = new URLSearchParams({ team: t.id });
+      for (const k of ["query", "state", "ipn", "mpn"]) if (typeof a[k] === "string" && a[k]) q.set(k === "query" ? "q" : k, a[k]);
+      return { result: await api(`/ee/api/parts?${q}`) };
+    }
+    case "part": { if (!a.id) throw new ToolError("id is the part's id (parts lists them)."); return { result: await api(`/ee/api/parts/${enc(String(a.id))}/where-used`) }; }
+    case "create_part": {
+      const t = await team();
+      if (typeof a.ipn !== "string" || !a.ipn.trim()) throw new ToolError("ipn is the new part's internal part number.");
+      return { result: await post("/ee/api/parts", { team: t.id, ipn: a.ipn, mpn: a.mpn || "", manufacturer: a.manufacturer || "", description: a.description || "", symbol: a.symbol || "", footprint: a.footprint || "", datasheet: a.datasheet || "", attributes: a.attributes || {} }) };
+    }
+    case "part_state": {
+      if (!a.id || !a.state) throw new ToolError("id is the part's id and state is draft, active, nrnd or obsolete.");
+      return { result: await post(`/ee/api/parts/${enc(String(a.id))}/state`, { state: a.state, reason: String(a.reason || "") }) };
+    }
+    case "avl_check": { const p = await projectId(a.which_project); return { result: await api(`/ee/api/avl/check?project=${p}`) }; }
+  }
+  throw new ToolError(`Unknown action "${action}".`);
+}
+
+/** team_integrations: a team's webhooks and org API tokens (src/teamhooks.rs, src/tokens.rs; Enterprise plan). */
+async function teamIntegrationsTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list");
+  const want = String(a.team || "").trim();
+  if (!want) throw new ToolError("team is the team's id or exact name (the teams tool lists them).");
+  const teams = (await api("/api/teams")).teams || [];
+  const t = teams.find((x: any) => x.id === want || x.name.toLowerCase() === want.toLowerCase());
+  if (!t) throw new ToolError(`The person is in no team called "${want}". The teams tool lists their teams.`);
+  const base = `/api/teams/${t.id}`;
+  const needId = (): number => { const n = Number(a.id); if (!Number.isInteger(n) || n <= 0) throw new ToolError("id is the webhook's or token's id (list gives them)."); return n; };
+  const hook = (h: any) => ({ id: h.id, name: h.name || undefined, url: h.url, events: h.events, enabled: h.enabled, disabled_reason: h.disabledReason || undefined,
+    last: h.lastAt ? { at: h.lastAt, status: h.lastStatus, error: h.lastError || undefined } : undefined });
+  const token = (k: any) => ({ id: k.id, name: k.name, scope: k.scope, prefix: k.prefix, bot: k.bot, created_by: k.createdBy, expires: k.expiresAt || undefined,
+    last_used: k.lastUsedAt || undefined, revoked: k.revokedAt || undefined, expired: k.expired || undefined });
+  if (action === "list") {
+    const [h, k] = await Promise.all([api(`${base}/webhooks`), api(`${base}/tokens`)]);
+    return { result: { team: t.name, webhooks: h.webhooks.map(hook), events: h.events, tokens: k.tokens.map(token) } };
+  }
+  if (action === "create_webhook") {
+    if (typeof a.url !== "string" || !a.url.trim()) throw new ToolError("url is the https endpoint.");
+    const j = await post(`${base}/webhooks`, { url: a.url, name: typeof a.name === "string" ? a.name : "", events: Array.isArray(a.events) ? a.events : undefined });
+    return { result: { ...hook(j), secret: j.secret, note: "Give the person the secret for their endpoint to check X-Junction-Signature; it is not shown again." } };
+  }
+  if (action === "update_webhook") {
+    const j = await post(`${base}/webhooks/${needId()}`, { url: a.url, name: a.name, events: Array.isArray(a.events) ? a.events : undefined, enabled: a.enabled, rotateSecret: !!a.rotate_secret }, "PATCH");
+    return { result: { ...hook(j), secret: j.secret || undefined } };
+  }
+  if (action === "delete_webhook") { await api(`${base}/webhooks/${needId()}`, { method: "DELETE" }); return { result: { deleted: true } }; }
+  if (action === "test_webhook") { const j = await post(`${base}/webhooks/${needId()}/test`, {}); return { result: { ok: j.ok, status: j.status, error: j.error || undefined, ms: j.durationMs } }; }
+  if (action === "deliveries") {
+    const j = await api(`${base}/webhooks/${needId()}/deliveries`);
+    return { result: { deliveries: j.deliveries.slice(0, 30).map((d: any) => ({ id: d.id, event: d.event, status: d.status, attempts: d.attempts, http: d.lastStatus ?? undefined, error: d.lastError || undefined, at: d.createdAt, next_try: d.nextAttemptAt || undefined })) } };
+  }
+  if (action === "create_token") {
+    if (typeof a.name !== "string" || !a.name.trim()) throw new ToolError("name says what the token is for (CI, PLM sync, ...).");
+    const j = await post(`${base}/tokens`, { name: a.name, scope: a.scope || "read", expiresInDays: a.expires_in_days });
+    return { result: { ...token(j), token: j.token, note: "Give the person this token now: it is not shown again. Send it as Authorization: Bearer <token>." } };
+  }
+  if (action === "revoke_token") { await api(`${base}/tokens/${needId()}`, { method: "DELETE" }); return { result: { revoked: true } }; }
+  throw new ToolError("action is list, create_webhook, update_webhook, delete_webhook, test_webhook, deliveries, create_token or revoke_token.");
+}
+
+function billingBrief(b: any): any {
+  if (!b || !b.enabled) return { plan: "self-hosted", limits: "none" };
+  return { plan: b.plan, editor_seats: b.editorSeats, max_editors: b.maxEditors ?? undefined,
+    credits: { monthly: b.credits.monthly, used: b.credits.used, extra: b.credits.extra || undefined, left: b.credits.left },
+    subscription: b.subscription ? { status: b.subscription.status, interval: b.subscription.interval, seats: b.subscription.seats, renews: b.subscription.currentPeriodEnd, trial_ends: b.subscription.trialEnd || undefined, cancels: b.subscription.cancelAtPeriodEnd || undefined } : undefined };
 }
 
 /** ideas: the public ideas board (/ideas, platform/home/IdeasPage.tsx, src/ideas.rs). */
@@ -2749,6 +2956,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   mcad_exchange: mcadExchange,
   design_blocks: designBlocksTool,
   releases: releasesTool,
+  jira: jiraTool,
   database_libraries: databaseLibrariesTool,
   requirements: requirementsTool,
   part_libraries: partLibrariesTool,
@@ -2760,6 +2968,9 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,
   git_sync: gitSyncTool,
+  teams: teamsTool,
+  team_integrations: teamIntegrationsTool,
+  enterprise: enterpriseTool,
   ideas: ideasTool,
   crash_reports: crashReportsTool,
   create_project: createProject,

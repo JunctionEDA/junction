@@ -178,17 +178,25 @@ pub struct ProjectListing {
     pub starred: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// The team that owns it (teams.rs), if any.
+    pub team_id: Option<Uuid>,
+    pub team_name: Option<String>,
 }
 
-/// Every project the user owns or has a claimed grant on, most recently
+/// Every project the user owns, has a claimed grant on, or reaches through a team, most recently
 /// edited first. "Edited" is the newest op or snapshot in any of its docs.
 pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec<ProjectListing>> {
     sqlx::query_as::<_, ProjectListing>(
         "SELECT p.id, p.name, p.owner_id, u.login AS owner_login,
                 u.avatar_url AS owner_avatar_url, p.description,
-                CASE WHEN p.owner_id = $1 THEN 'editor' ELSE perm.role END AS role,
+                CASE WHEN p.owner_id = $1 OR tm.role IN ('owner', 'admin') THEN 'editor'
+                     ELSE (ARRAY['viewer', 'commenter', 'editor'])[GREATEST(
+                         array_position(ARRAY['viewer', 'commenter', 'editor'], perm.role),
+                         CASE WHEN tm.role = 'member' THEN array_position(ARRAY['viewer', 'commenter', 'editor'], t.member_role) END)]
+                END AS role,
                 p.public,
-                (p.owner_id = $1 OR perm.role = 'editor' OR p.viewers_can_copy) AS can_copy,
+                (p.owner_id = $1 OR perm.role = 'editor' OR tm.role IN ('owner', 'admin')
+                 OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) AS can_copy,
                 (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count,
                 (SELECT COUNT(*) FROM permissions m WHERE m.project_id = p.id AND m.user_id IS NOT NULL AND m.user_id <> p.owner_id) AS member_count,
                 EXISTS (SELECT 1 FROM project_stars st
@@ -202,12 +210,15 @@ pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec
                     COALESCE((SELECT MAX(s.created_at) FROM snapshots s
                               JOIN documents d ON d.id = s.doc_id
                               WHERE d.project_id = p.id), p.created_at)
-                ) AS updated_at
+                ) AS updated_at,
+                t.id AS team_id, t.name AS team_name
          FROM projects p
          JOIN users u ON u.id = p.owner_id
          LEFT JOIN permissions perm ON perm.project_id = p.id AND perm.user_id = $1
-         WHERE (p.owner_id = $1 OR perm.user_id IS NOT NULL) AND p.deleted_at IS NULL
-           AND p.parent_id IS NULL
+         LEFT JOIN teams t ON t.id = p.team_id AND t.deleted_at IS NULL
+         LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = $1
+         WHERE (p.owner_id = $1 OR perm.user_id IS NOT NULL OR tm.role IN ('owner', 'admin', 'member'))
+           AND p.deleted_at IS NULL AND p.parent_id IS NULL
          ORDER BY updated_at DESC",
     )
     .bind(user_id)

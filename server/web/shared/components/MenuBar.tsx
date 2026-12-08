@@ -562,7 +562,7 @@ export function MenuBar() {
             <span className="max-[800px]:hidden">{me.name || me.login}</span>
             {!inProject ? <button type="button" className="btn sm" id="logoutBtn" onClick={() => window.CollabHome?.signOut()}>Log out</button> : null}
           </>
-        ) : <a className="btn sm" id="signinBtn" href={`/auth/github/login?next=${next}`}>Sign in with GitHub</a>}
+        ) : <a className="btn sm" id="signinBtn" href={`/signin?next=${next}`}>Sign in</a>}
       </div>
     </div>
   );

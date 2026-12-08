@@ -1556,6 +1556,7 @@ pub async fn import_project(
     AuthUser(user): AuthUser,
     LenientJson(req): LenientJson<ImportRequest>,
 ) -> AppResult<Response> {
+    crate::billing::check_storage(&state.pool, crate::billing::Storage::Owner(user.id), 0).await?;
     let gh = Gh::for_user(&state, &user).await?;
     let repo = RepoRef::parse(&req.repo)?;
     let public = persist::public_unless_private(req.private, req.public);

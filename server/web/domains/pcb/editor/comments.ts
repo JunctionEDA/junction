@@ -29,6 +29,50 @@ export interface CommentRow {
 export interface Task { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null }
 export const TASK_STATES: [Task["state"], string][] = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"]];
 
+/** Jira issues linked to the project's threads (server/src/jira.rs), cached per project for a minute. */
+interface JiraLink { key: string; url: string; summary: string; status: string; commentId: number | null }
+let jiraFor: { id: string; at: number; links: Promise<{ connected: boolean; links: JiraLink[] } | null> } | null = null;
+function jiraLinks(projectId: string, fresh = false): Promise<{ connected: boolean; links: JiraLink[] } | null> {
+  if (fresh || !jiraFor || jiraFor.id !== projectId || Date.now() - jiraFor.at > 60_000)
+    jiraFor = { id: projectId, at: Date.now(), links: request(`/api/projects/${projectId}/jira`).then((j) => j as { connected: boolean; links: JiraLink[] }, () => null) };
+  return jiraFor.links;
+}
+/** The thread's Jira issues, and (editors, once the project's Jira secrets are set) make or link one. */
+function jiraRow(root: CommentRow, thread: CommentRow[], write: boolean): HTMLElement {
+  const row = el("div", "cmt-task cmt-jira"); row.dataset.jira = "";
+  const pid = project()?.projectId as string | undefined;
+  if (!pid) return row;
+  const fill = (fresh: boolean) => void jiraLinks(pid, fresh).then((j) => {
+    row.replaceChildren();
+    if (!j) return;
+    const mine = j.links.filter((l) => l.commentId === root.id);
+    if (!mine.length && !(write && j.connected)) return;
+    row.appendChild(el("span", "lbl", "Jira"));
+    for (const l of mine) {
+      const a = el("a", "cmt-jira-key", l.status ? `${l.key} · ${l.status}` : l.key) as HTMLAnchorElement;
+      a.href = l.url; a.target = "_blank"; a.rel = "noreferrer"; a.title = l.summary; a.dataset.jiraKey = l.key; row.appendChild(a);
+    }
+    if (!write || !j.connected) return;
+    const make = el("button", "btn sm", "Create issue"); make.type = "button"; make.dataset.jiraCreate = "";
+    make.addEventListener("click", () => {
+      make.disabled = true;
+      const summary = root.body.split("\n")[0].slice(0, 200);
+      const description = thread.map((c) => `${c.authorLogin}: ${c.body}`).join("\n\n");
+      void call(`/api/projects/${pid}/jira/issues`, "POST", { summary, description, commentId: root.id }).then(() => fill(true));
+    });
+    const link = el("button", "btn sm", "Link…"); link.type = "button";
+    link.addEventListener("click", () => {
+      const inp = el("input") as HTMLInputElement; inp.placeholder = "ABC-123"; inp.size = 9; inp.dataset.jiraKeyInput = "";
+      const go = () => { const k = inp.value.trim(); if (k) void call(`/api/projects/${pid}/jira/link`, "POST", { key: k, commentId: root.id }).then(() => fill(true)); };
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); ev.stopPropagation(); });
+      link.replaceWith(inp); inp.focus();
+    });
+    row.append(make, link);
+  });
+  fill(false);
+  return row;
+}
+
 /** The people a task can go to: the project's owner and members (cached per project). */
 let peopleFor: { id: string; logins: Promise<string[]> } | null = null;
 function people(projectId: string): Promise<string[]> {
@@ -332,6 +376,7 @@ export function showThread(rootId: number, keepPlace = false): void {
     panel.appendChild(el("div", "cmt-gone", `${what} is no longer on this ${E.DOC_TYPE === "kicad_sch" ? "sheet" : "board"}. The thread stays where it was.`));
   }
   panel.appendChild(taskRow(root, write));
+  panel.appendChild(jiraRow(root, thread, write));
   const listEl = el("div", "cmt-list");
   for (const c of thread) {
     const item = el("div", "cmt-item"); item.dataset.comment = String(c.id);

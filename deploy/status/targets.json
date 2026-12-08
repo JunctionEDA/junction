@@ -1,0 +1,12 @@
+{
+  "name": "Junction",
+  "publicUrl": "https://junction.example.com",
+  "ee": true,
+  "timeoutSeconds": 10,
+  "slowMs": 2000,
+  "failuresBeforeOutage": 2,
+  "certWarnDays": 14,
+  "databaseHost": "",
+  "databasePort": 5432,
+  "caFile": ""
+}

@@ -1,0 +1,25 @@
+Junction {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Public address: {{ include "junction.publicUrl" . }}
+  - Health:  {{ include "junction.publicUrl" . }}/healthz
+  - GitHub OAuth callback to register: {{ include "junction.publicUrl" . }}/auth/github/callback
+
+Watch the rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "junction.coreName" . }}
+{{- if .Values.ee.enabled }}
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "junction.eeName" . }}
+
+Junction Enterprise is on; its pages are served by the core at {{ include "junction.publicUrl" . }}/ee/
+{{- if and (not .Values.ee.licence) (not .Values.secrets.existingEeSecret) }}
+WARNING: no licence key (ee.licence).  Enterprise features answer 402 until one is set.
+{{- end }}
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+
+The bundled PostgreSQL ({{ include "junction.pgName" . }}) has no replication or point-in-time recovery.
+For production use a managed database (postgresql.enabled=false, externalDatabase.url).
+{{- end }}
+{{- if not .Values.core.config.githubClientId }}
+
+Sign-in is disabled until core.config.githubClientId and secrets.githubClientSecret are set.
+{{- end }}

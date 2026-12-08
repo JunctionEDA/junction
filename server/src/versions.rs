@@ -297,14 +297,19 @@ pub async fn keep_doc(pool: &PgPool, project_id: Uuid, user_id: i64, label: &str
     Ok(())
 }
 
+/// The kept versions a project shows.  On the hosted Free plan only those of the last
+/// `history_days` (src/billing.rs); older ones stay stored and come back with the Team plan.
 async fn versions_json(pool: &PgPool, project_id: Uuid) -> AppResult<Vec<Value>> {
+    let days = crate::billing::history_days(pool, project_id).await?;
     let rows = sqlx::query(
         "SELECT v.id, v.name, v.description, v.kind, v.created_at, v.author_id,
                 u.login, u.name AS author_name, u.avatar_url
          FROM versions v LEFT JOIN users u ON u.id = v.author_id
-         WHERE v.project_id = $1 ORDER BY v.created_at DESC, v.id",
+         WHERE v.project_id = $1 AND ($2::int IS NULL OR v.created_at > now() - make_interval(days => $2::int))
+         ORDER BY v.created_at DESC, v.id",
     )
     .bind(project_id)
+    .bind(days.map(|d| d as i32))
     .fetch_all(pool)
     .await?;
     let docs = sqlx::query(
@@ -676,6 +681,7 @@ pub async fn restore_version(
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
     version_project(&state.pool, id, vid).await?;
+    within_history(&state.pool, id, vid).await?;
     let label = version_label(&state.pool, vid).await?;
     let points = version_points(&state.pool, vid).await?;
     let docs = restore_points(&state, &user, id, &points, &label).await?;
@@ -723,6 +729,7 @@ pub async fn restore(
         };
         let vid = vid.ok_or(AppError::NotFound)?;
         version_project(&state.pool, id, vid).await?;
+        within_history(&state.pool, id, vid).await?;
         (version_points(&state.pool, vid).await?, version_label(&state.pool, vid).await?)
     };
     let docs = restore_points(&state, &user, id, &points, &label).await?;
@@ -951,6 +958,22 @@ pub async fn doc_history(
 
 /// The project's history for the timeline: its kept versions and the runs of edits
 /// in between (one person working on one file without a long pause).
+/// A version older than the plan's history (hosted Free: 90 days) is hidden, and restoring it asks for the Team plan.
+async fn within_history(pool: &PgPool, project_id: Uuid, vid: Uuid) -> AppResult<()> {
+    let Some(days) = crate::billing::history_days(pool, project_id).await? else { return Ok(()) };
+    let old: bool = sqlx::query_scalar("SELECT created_at <= now() - make_interval(days => $2::int) FROM versions WHERE id = $1")
+        .bind(vid)
+        .bind(days as i32)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(false);
+    if old {
+        return Err(AppError::Api(axum::http::StatusCode::PAYMENT_REQUIRED, "plan_required",
+            format!("The Free plan shows {days} days of history. Move the project into a team on the Team plan to restore older versions")));
+    }
+    Ok(())
+}
+
 pub async fn timeline(
     State(state): State<AppState>,
     MaybeAuthUser(viewer): MaybeAuthUser,
@@ -1022,7 +1045,7 @@ pub async fn timeline(
     Ok(Json(json!({
         "projectId": id, "parentId": family.parent, "branchName": family.branch_name,
         "docs": docs_json, "versions": versions_json(&state.pool, id).await?, "runs": runs,
-        "keptDays": 30, "signedIn": signed_in,
+        "keptDays": 30, "historyDays": crate::billing::history_days(&state.pool, id).await?, "signedIn": signed_in,
     }))
     .into_response())
 }

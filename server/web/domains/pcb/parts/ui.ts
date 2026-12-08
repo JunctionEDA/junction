@@ -214,7 +214,7 @@ class PartsDialog {
       if (this.q && this.tab === "search") void this.search();
       if (this.tab === "libraries" && !this.lib && this.libs.length) void this.openLibrary(this.libs[0].id);
       if (this.tab === "bom") void this.loadBom();
-    } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/auth/github/login?next=${encodeURIComponent(location.pathname)}` }, "Sign in with GitHub")) : null)); }
+    } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/signin?next=${encodeURIComponent(location.pathname)}` }, "Sign in")) : null)); }
   }
 
   private setTab(t: Tab) {

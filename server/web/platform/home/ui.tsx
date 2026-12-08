@@ -85,7 +85,11 @@ function dismissToast(item: ToastItem) {
   item.out = true; toasts = [...toasts]; emitToasts();
   setTimeout(() => { toasts = toasts.filter((t) => t !== item); emitToasts(); }, 160);
 }
-export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), { kind: "err" });
+/** An error as a toast.  A 402 (the hosted plan's limit, src/billing.rs) offers the way to a team's plan. */
+export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), {
+  kind: "err",
+  action: (e as { status?: number } | null)?.status === 402 ? { label: "See plans", run: () => { if (window.CollabNav) window.CollabNav.navigate("/teams"); else location.href = "/teams"; } } : undefined,
+});
 export function Toasts() {
   const list = useSyncExternalStore((fn) => { toastSubs.add(fn); return () => { toastSubs.delete(fn); }; }, () => toasts, () => toasts);
   return createPortal(

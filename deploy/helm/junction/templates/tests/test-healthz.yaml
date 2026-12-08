@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "junction.fullname" . }}-test-healthz
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: healthz
+      # the core image has curl; using it keeps air-gapped installs to the images in the bundle
+      image: {{ include "junction.image" (dict "ctx" . "image" .Values.core.image) | quote }}
+      command: ["curl", "-fsS", "--max-time", "10", "http://{{ include "junction.coreName" . }}:{{ .Values.core.service.port }}/healthz"]
+      securityContext:
+        {{- toYaml .Values.containerSecurityContext | nindent 8 }}
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi

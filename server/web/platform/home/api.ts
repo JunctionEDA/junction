@@ -8,6 +8,8 @@ export interface Project {
   createdAt?: string; updatedAt: string;
   /** The GitHub repository the project is linked to, if any. */
   github?: { repo: string; branch: string } | null;
+  /** The team the project belongs to, if any (src/teams.rs). */
+  teamId?: string | null; teamName?: string | null;
 }
 export interface Member { userId: number; login: string; avatarUrl?: string | null; role: Role }
 export interface Invite { inviteId: number; login?: string | null; email?: string | null; role: Role }
@@ -54,7 +56,7 @@ function signedOut() {
   window.dispatchEvent(new Event(SIGNED_OUT));
 }
 /** Where "Sign in" leads: GitHub, and then back to the page the person is on. */
-export const loginUrl = (next: string = location.pathname) => `/auth/github/login?next=${encodeURIComponent(next)}`;
+export const loginUrl = (next: string = location.pathname) => `/signin?next=${encodeURIComponent(next)}`;
 
 export async function api<T = unknown>(path: string, opts: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = opts;

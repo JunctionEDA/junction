@@ -1,0 +1,135 @@
+{{- if .Values.ee.enabled }}
+{{- $e := .Values.ee -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "junction.eeName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+spec:
+  replicas: {{ $e.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 8 }}
+      {{- with $e.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "junction.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "junction.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ee
+          image: {{ include "junction.image" (dict "ctx" . "image" $e.image) | quote }}
+          imagePullPolicy: {{ $e.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $e.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ $e.port | quote }}
+            - name: RUST_LOG
+              value: {{ $e.logLevel | quote }}
+            - name: EE_CORE_URL
+              value: {{ printf "http://%s:%d" (include "junction.coreName" .) (int .Values.core.service.port) | quote }}
+            - name: EE_PUBLIC_URL
+              value: {{ include "junction.publicUrl" . | quote }}
+            - name: EE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.eeSecretName" . }}
+                  key: EE_SECRET
+            - name: EE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.eeSecretName" . }}
+                  key: EE_DATABASE_URL
+            - name: EE_LICENCE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.eeSecretName" . }}
+                  key: EE_LICENCE
+                  optional: true
+            {{- with $e.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $e.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with $e.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+      {{- with $e.extraVolumes }}
+      {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "junction.eeName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+spec:
+  # internal only: the browser reaches /ee/* through the core's proxy
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $e.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 4 }}
+{{- end }}

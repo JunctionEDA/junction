@@ -497,7 +497,7 @@ export async function openEditor(id: string) {
   try { info = (early && await early.catch(() => null)) as ProjectInfo || await api(`/api/projects/${id}/info`); }
   catch (e) {
     // Signed out, a private project looks the same as a missing one: sign in and come straight back.
-    if (!state.me) { location.href = "/auth/github/login?next=" + encodeURIComponent(location.pathname + location.search); return; }
+    if (!state.me) { location.href = "/signin?next=" + encodeURIComponent(location.pathname + location.search); return; }
     toast("Project not found or private", 3500); navigate("/", true); return;
   }
   unbindPcb(); installPathScope();

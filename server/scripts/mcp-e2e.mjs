@@ -100,7 +100,7 @@ let clientId, tokens;
   check('a client registers itself', r.status === 201 && /^kcm_/.test(clientId) && j.token_endpoint_auth_method === 'none', JSON.stringify(j).slice(0, 200));
 
   const anon = await fetch(`${BASE}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256' })}`, { redirect: 'manual' });
-  check('someone who is not signed in is sent to sign in first, and back', anon.status === 303 && /^\/auth\/github\/login\?next=%2Foauth%2Fauthorize/.test(anon.headers.get('location') || ''), anon.headers.get('location'));
+  check('someone who is not signed in is sent to sign in first, and back', anon.status === 303 && /^\/(auth\/github\/login|signin)\?next=%2Foauth%2Fauthorize/.test(anon.headers.get('location') || ''), anon.headers.get('location'));
   const stranger = await authorize('kcm_nobody', adaJwt);
   check('an unknown client gets a page, never a redirect', stranger.status === 400 && /not registered/.test(stranger.html));
   const elsewhere = await authorize(clientId, adaJwt, { redirect: 'https://evil.example/cb' });
@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 64 && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 73 && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'team_integrations') && list.some((t) => t.name === 'enterprise') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);

@@ -92,6 +92,16 @@ pub struct Access {
     /// member: what joining through it would give them.
     pub link_role: Option<Role>,
     pub settings: Settings,
+    /// A team's custom role (ext.rs, set by an enterprise service): what its holder may do beyond its base role.
+    pub caps: Option<Caps>,
+}
+
+/// What a custom role adds to (or takes from) its base role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Caps {
+    pub share: bool,
+    pub copy: bool,
+    pub release: bool,
 }
 
 impl Access {
@@ -105,12 +115,29 @@ impl Access {
 
     /// Download the files or make a copy of the project.
     pub fn can_copy(&self) -> bool {
-        self.can_edit() || self.settings.viewers_can_copy
+        if self.owner {
+            return true;
+        }
+        match self.caps {
+            Some(c) => c.copy,
+            None => self.can_edit() || self.settings.viewers_can_copy,
+        }
     }
 
     /// Invite people and make share links.
     pub fn can_share(&self) -> bool {
-        self.owner || (self.member && self.can_edit() && self.settings.editors_can_share)
+        if self.owner {
+            return true;
+        }
+        match self.caps {
+            Some(c) => self.member && c.share,
+            None => self.member && self.can_edit() && self.settings.editors_can_share,
+        }
+    }
+
+    /// Release the project (Project Releaser): editors, unless a custom role says otherwise.
+    pub fn can_release(&self) -> bool {
+        self.can_edit() && self.caps.map(|c| c.release).unwrap_or(true)
     }
 
     pub fn can_manage(&self) -> bool {
@@ -126,7 +153,7 @@ impl Access {
     pub fn can_json(&self) -> Value {
         json!({
             "edit": self.can_edit(), "comment": self.can_comment(), "copy": self.can_copy(),
-            "share": self.can_share(), "manage": self.can_manage(),
+            "share": self.can_share(), "manage": self.can_manage(), "release": self.can_release(),
             // Signed in and looking through a link: "Join as …" is on offer.
             "join": if self.signed_in && !self.member { self.link_role.map(Role::as_str) } else { None },
         })
@@ -222,10 +249,18 @@ pub async fn resolve_for(
         // A branch (versions.rs) has no access list of its own: it answers with its
         // parent's owner, members, links and settings.
         "SELECT r.id AS root_id, r.owner_id, r.public, r.public_role, r.editors_can_share,
-                r.viewers_can_copy, r.links_require_signin, perm.role AS member_role
+                r.viewers_can_copy, r.links_require_signin, perm.role AS member_role,
+                tm.role AS team_role, t.member_role AS team_member_role, COALESCE(t.policies, '{}'::jsonb) AS policies,
+                tr.base_role AS custom_base, tr.can_share AS custom_share, tr.can_copy AS custom_copy,
+                tr.can_release AS custom_release, tr.can_manage AS custom_manage,
+                t.id AS live_team_id, bu.bot_team_id, bu.bot_scope
          FROM projects p
          JOIN projects r ON r.id = COALESCE(p.parent_id, p.id)
          LEFT JOIN permissions perm ON perm.project_id = r.id AND perm.user_id = $1
+         LEFT JOIN teams t ON t.id = r.team_id AND t.deleted_at IS NULL
+         LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = $1
+         LEFT JOIN team_roles tr ON tr.team_id = t.id AND tr.name = tm.custom_role
+         LEFT JOIN users bu ON bu.id = $1
          WHERE p.id = $2 AND p.deleted_at IS NULL AND r.deleted_at IS NULL",
     )
     .bind(user_id)
@@ -234,18 +269,43 @@ pub async fn resolve_for(
     .await?;
     let Some(row) = row else { return Ok(None) };
 
-    let settings = Settings {
+    let policy = Policies::from_json(&row.get::<Value, _>("policies"));
+    let settings = policy.apply(Settings {
         public: row.get("public"),
         public_role: Role::parse(row.get::<String, _>("public_role").as_str()).unwrap_or(Role::Viewer),
         editors_can_share: row.get("editors_can_share"),
         viewers_can_copy: row.get("viewers_can_copy"),
         links_require_signin: row.get("links_require_signin"),
-    };
+    });
     let signed_in = user_id.is_some();
-    let owner = user_id == Some(row.get::<i64, _>("owner_id"));
+    // An org API token's bot (tokens.rs) reaches its own team's projects, with its scope's role, and nothing
+    // else: not another team's, not a public one, not through a link.
+    if let Some(bot_team) = row.get::<Option<Uuid>, _>("bot_team_id") {
+        if row.get::<Option<Uuid>, _>("live_team_id") != Some(bot_team) || row.get::<Option<String>, _>("team_role").is_none() {
+            return Ok(None);
+        }
+        let scope = row.get::<Option<String>, _>("bot_scope").unwrap_or_default();
+        let role = if scope == "read" { Role::Viewer } else { Role::Editor };
+        return Ok(Some(Access { role, owner: scope == "admin", member: true, signed_in, link_role: None, settings, caps: None }));
+    }
+    let mut team = team_grant(row.get::<Option<String>, _>("team_role").as_deref(), row.get::<Option<String>, _>("team_member_role").as_deref());
+    // A custom role (members and guests only: owners and admins keep theirs) sets the team's grant and its extras.
+    let mut caps = None;
+    if let Some(base) = row.get::<Option<String>, _>("custom_base").as_deref().and_then(Role::parse) {
+        if !team.1 {
+            team = (Some(base), row.get::<Option<bool>, _>("custom_manage").unwrap_or(false));
+            caps = Some(Caps {
+                share: row.get::<Option<bool>, _>("custom_share").unwrap_or(false),
+                copy: row.get::<Option<bool>, _>("custom_copy").unwrap_or(false),
+                release: row.get::<Option<bool>, _>("custom_release").unwrap_or(false),
+            });
+        }
+    }
+    // A team's owners and admins manage every project the team owns, like its owner.
+    let owner = user_id == Some(row.get::<i64, _>("owner_id")) || team.1;
     let member_role = row.get::<Option<String>, _>("member_role").and_then(|r| Role::parse(&r));
 
-    let mut role = if owner { Some(Role::Editor) } else { member_role };
+    let mut role = if owner { Some(Role::Editor) } else { member_role.max(team.0) };
     let member = role.is_some();
 
     if settings.public {
@@ -256,14 +316,93 @@ pub async fn resolve_for(
     // A link that was opened but not joined: reading, unless the project wants a sign-in
     // first (then the link has to be joined, which makes its holder a member).
     let mut link_role = None;
-    if !member && !links.is_empty() && !(settings.links_require_signin && !signed_in) {
+    if !member && !links.is_empty() && !policy.no_share_links && !(settings.links_require_signin && !signed_in) {
         link_role = best_opened_link(pool, links, row.get("root_id")).await?.and_then(|l| Role::parse(&l.role));
         if link_role.is_some() {
             role = role.max(Some(Role::Viewer));
         }
     }
 
-    Ok(role.map(|role| Access { role, owner, member, signed_in, link_role, settings }))
+    Ok(role.map(|role| Access { role, owner, member, signed_in, link_role, settings, caps }))
+}
+
+/// A team's org policies (teams.policies, set through ext.rs).  They win over each project's own settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Policies {
+    /// Team projects are never public.
+    pub no_public: bool,
+    /// Only editors download or copy team projects.
+    pub no_copy: bool,
+    /// Share links do not work on team projects (and cannot be made).
+    pub no_share_links: bool,
+    /// Only the project's owner and the team's admins share team projects.
+    pub restrict_sharing: bool,
+    /// People may be invited to the team or its projects only with an email (or account email) at these domains.
+    pub invite_domains: Vec<String>,
+}
+
+impl Policies {
+    pub fn from_json(v: &Value) -> Policies {
+        let b = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        Policies {
+            no_public: b("noPublic"),
+            no_copy: b("noCopy"),
+            no_share_links: b("noShareLinks"),
+            restrict_sharing: b("restrictSharing"),
+            invite_domains: v.get("inviteDomains").and_then(Value::as_array).map(|a| a.iter().filter_map(|d| d.as_str()).map(|d| d.trim().to_ascii_lowercase()).filter(|d| !d.is_empty()).collect()).unwrap_or_default(),
+        }
+    }
+    pub fn to_json(&self) -> Value {
+        json!({ "noPublic": self.no_public, "noCopy": self.no_copy, "noShareLinks": self.no_share_links,
+                "restrictSharing": self.restrict_sharing, "inviteDomains": self.invite_domains })
+    }
+    pub fn apply(&self, mut s: Settings) -> Settings {
+        if self.no_public {
+            s.public = false;
+        }
+        if self.no_copy {
+            s.viewers_can_copy = false;
+        }
+        if self.restrict_sharing {
+            s.editors_can_share = false;
+        }
+        s
+    }
+    /// Whether an invite to `email` (or an account whose email is `email`) passes the domain list.
+    pub fn invite_ok(&self, email: Option<&str>) -> bool {
+        if self.invite_domains.is_empty() {
+            return true;
+        }
+        let Some(d) = email.and_then(|e| e.rsplit_once('@')).map(|(_, d)| d.trim().to_ascii_lowercase()) else { return false };
+        self.invite_domains.iter().any(|x| *x == d)
+    }
+}
+
+/// The policies of the team a project belongs to (none: the defaults).
+pub async fn policies_of_project(pool: &PgPool, project_id: Uuid) -> Result<Policies, sqlx::Error> {
+    let v: Option<Value> = sqlx::query_scalar(
+        "SELECT t.policies FROM projects p JOIN projects r ON r.id = COALESCE(p.parent_id, p.id) JOIN teams t ON t.id = r.team_id WHERE p.id = $1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(v.map(|v| Policies::from_json(&v)).unwrap_or_default())
+}
+
+/// Whether `user_id` manages the project: its owner, or an owner or admin of its team.
+pub async fn manages(pool: &PgPool, user_id: i64, project_id: Uuid) -> Result<bool, sqlx::Error> {
+    Ok(resolve_for(pool, Some(user_id), &[], project_id).await?.map(|a| a.can_manage()).unwrap_or(false))
+}
+
+/// What a team membership gives on a project the team owns: (role, manages).  Owners and
+/// admins edit and manage; members get the team's member role; guests only what they are
+/// given on each project.
+pub fn team_grant(team_role: Option<&str>, member_role: Option<&str>) -> (Option<Role>, bool) {
+    match team_role {
+        Some("owner") | Some("admin") => (Some(Role::Editor), true),
+        Some("member") => (Some(member_role.and_then(Role::parse).unwrap_or(Role::Editor)), false),
+        _ => (None, false),
+    }
 }
 
 /// The share link with the most rights among those this browser opened for the project.
@@ -317,7 +456,37 @@ mod tests {
             role, owner, member, signed_in, link_role: None,
             settings: Settings { public: false, public_role: Role::Viewer, editors_can_share: false,
                                  viewers_can_copy: true, links_require_signin: false },
+            caps: None,
         }
+    }
+
+    #[test]
+    fn policies_and_custom_roles() {
+        let p = Policies::from_json(&json!({ "noPublic": true, "noCopy": true, "restrictSharing": true, "inviteDomains": ["Acme.com"] }));
+        let s = p.apply(Settings { public: true, public_role: Role::Viewer, editors_can_share: true, viewers_can_copy: true, links_require_signin: false });
+        assert!(!s.public && !s.viewers_can_copy && !s.editors_can_share);
+        assert!(p.invite_ok(Some("x@acme.com")) && !p.invite_ok(Some("x@evil.com")) && !p.invite_ok(None));
+        assert!(Policies::default().invite_ok(None));
+        // a reviewer: comments only, but may download; a release manager: edits and releases, cannot share
+        let mut a = access(Role::Commenter, false, true, true);
+        a.caps = Some(Caps { share: false, copy: true, release: false });
+        assert!(a.can_copy() && !a.can_share() && !a.can_release() && !a.can_edit());
+        let mut b = access(Role::Editor, false, true, true);
+        b.caps = Some(Caps { share: false, copy: false, release: true });
+        assert!(b.can_release() && !b.can_share() && !b.can_copy());
+        b.caps = Some(Caps { share: false, copy: false, release: false });
+        assert!(!b.can_release());
+        assert!(access(Role::Editor, false, true, true).can_release());
+    }
+
+    #[test]
+    fn team_membership_grants() {
+        assert_eq!(team_grant(Some("owner"), Some("viewer")), (Some(Role::Editor), true));
+        assert_eq!(team_grant(Some("admin"), None), (Some(Role::Editor), true));
+        assert_eq!(team_grant(Some("member"), Some("commenter")), (Some(Role::Commenter), false));
+        assert_eq!(team_grant(Some("member"), None), (Some(Role::Editor), false));
+        assert_eq!(team_grant(Some("guest"), Some("editor")), (None, false));
+        assert_eq!(team_grant(None, Some("editor")), (None, false));
     }
 
     #[test]

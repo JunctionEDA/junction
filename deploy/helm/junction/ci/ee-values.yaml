@@ -1,0 +1,27 @@
+# CI: enterprise service on, bundled PostgreSQL, cache on a PVC, ingress restricted to ingress-nginx.
+publicUrl: https://eda.acme.example
+ee:
+  enabled: true
+  licence: "JEE1.eyJsaWNlbnNlZSI6ImNpIn0.c2ln"
+core:
+  config:
+    admins: "octocat"
+    githubClientId: "Iv1.0123456789abcdef"
+  cache:
+    persistence:
+      enabled: true
+secrets:
+  githubClientSecret: "ci-client-secret"
+networkPolicy:
+  ingressControllerNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx
+ingress:
+  hosts:
+    - host: eda.acme.example
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: eda-acme-tls
+      hosts: [eda.acme.example]

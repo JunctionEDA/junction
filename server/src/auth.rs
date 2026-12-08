@@ -210,11 +210,20 @@ impl FromRequestParts<AppState> for AuthUser {
                 })
             });
 
+        // An org API token (tokens.rs) acts as its team's bot.
+        if let Some(t) = bearer.as_deref().filter(|t| t.starts_with(crate::tokens::PREFIX)) {
+            let (user, _, _) = crate::tokens::authenticate(&state.pool, t.trim()).await?;
+            return Ok(AuthUser(user));
+        }
         let token = bearer.or(cookie).ok_or(AppError::Unauthorized)?;
         let claims = verify_jwt(state, &token).ok_or(AppError::Unauthorized)?;
         let user = persist::get_user(&state.pool, claims.sub)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        // An account the company's directory turned off (SCIM) signs nobody in.
+        if crate::ext::is_disabled(&state.pool, user.id).await? {
+            return Err(AppError::Unauthorized);
+        }
         Ok(AuthUser(user))
     }
 }
@@ -233,10 +242,12 @@ pub struct LoginQuery {
     pub next: Option<String>,
     /// The origin to return the session to (set by the broker redirect only).
     pub origin: Option<String>,
+    /// The desktop app's parked sign-in, when it was picked on the sign-in choice (oidc.rs).
+    pub desktop: Option<String>,
 }
 
 /// The origin (scheme://host) this request arrived on; prod is always https.
-fn request_origin(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn request_origin(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
     Some(format!("https://{host}"))
 }
@@ -257,6 +268,10 @@ pub async fn github_login(
     let (client_id, _) = github_configured(&state)?;
     let next = sanitize_next(q.next.as_deref());
     let canonical = state.cfg.public_url.trim_end_matches('/');
+    if let Some(ticket) = q.desktop.as_deref() {
+        let desktop = crate::oidc::take_desktop_ticket(&state, ticket).await?;
+        return start_github_flow(&state, client_id, "/".into(), Some(desktop), None, None, SIGN_IN_SCOPE).await;
+    }
 
     // The GitHub OAuth app's callback + the flow's cookies all live on
     // public_url.  If the browser started somewhere else (the custom domain),
@@ -379,7 +394,7 @@ async fn start_github_flow(
 }
 
 /// Only allow same-site relative redirect targets.
-fn sanitize_next(next: Option<&str>) -> String {
+pub(crate) fn sanitize_next(next: Option<&str>) -> String {
     match next {
         Some(n) if n.starts_with('/') && !n.starts_with("//") => n.to_string(),
         _ => "/".to_string(),
@@ -519,7 +534,22 @@ pub async fn github_callback(
     // A new account starts with its own copy of the Devboard Demo (once; a no-op for everyone else).
     crate::demo::ensure_quietly(&state, user.id).await;
 
-    finish_login(&state, jar, user, pending).await
+    finish_login_checked(&state, jar, user, pending).await
+}
+
+/// `finish_login` for GitHub, Google and Microsoft sign-in: a deactivated account stops here, and
+/// someone whose email domain must sign in through their company (an enforced SAML connection) goes there
+/// instead.  Server admins (`KC_ADMINS`) are never sent away, so a broken connection cannot lock them out.
+pub(crate) async fn finish_login_checked(state: &AppState, jar: CookieJar, user: User, pending: PendingLogin) -> AppResult<Response> {
+    if crate::ext::is_disabled(&state.pool, user.id).await? {
+        return Err(AppError::Api(axum::http::StatusCode::FORBIDDEN, "user_disabled", "This account was deactivated by your organization.".into()));
+    }
+    if !crate::plugins::is_admin(&user.login) && pending.connect.is_none() {
+        if let Some(to) = crate::ext::sso_required(state, user.email.as_deref(), &pending.next).await? {
+            return Ok((jar, Redirect::to(&to)).into_response());
+        }
+    }
+    finish_login(state, jar, user, pending).await
 }
 
 #[derive(Deserialize)]
@@ -587,7 +617,7 @@ pub async fn adopt(
     Ok((CookieJar::new().add(cookie), Redirect::to(&pending.next)).into_response())
 }
 
-async fn finish_login(
+pub(crate) async fn finish_login(
     state: &AppState,
     jar: CookieJar,
     user: User,
@@ -742,7 +772,11 @@ pub async fn desktop_authorize(
     Query(q): Query<DesktopAuthorizeQuery>,
     jar: CookieJar,
 ) -> AppResult<Response> {
-    let (client_id, _) = github_configured(&state)?;
+    // GitHub, or Google / Microsoft (oidc.rs): at least one way to sign in.
+    let github = github_configured(&state).ok().map(|(id, _)| id.to_string());
+    if github.is_none() && crate::oidc::configured().is_empty() {
+        return Err(AppError::AuthNotConfigured);
+    }
 
     // The GitHub callback + the state cookie must live on public_url.  Desktop
     // apps still point at a non-canonical host (e.g. the old railway default),
@@ -794,6 +828,9 @@ pub async fn desktop_authorize(
         }
     }
 
+    let Some(client_id) = github.as_deref().filter(|_| crate::oidc::configured().is_empty()) else {
+        return crate::oidc::desktop_choice(&state, desktop).await;
+    };
     start_github_flow(&state, client_id, "/".into(), Some(desktop), None, None, SIGN_IN_SCOPE).await
 }
 

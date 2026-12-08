@@ -13,12 +13,13 @@ import { cachedThumb, localThumb } from "./thumb";
 import { filesFromDrop, UploadDialog } from "./UploadDialog";
 import { TimePage } from "./TimePage";
 import { IdeasPage } from "./IdeasPage";
+import { MoveToTeam, TeamsPage } from "./TeamsPage";
 import { FirstProject } from "../onboarding/FirstProject";
 import { miniBoard, startGuidedProject } from "../onboarding/state";
 import { ago, Avatar, Confirm, copyText, Ic, layerOpen, Menu, Modal, PHONE, toast, toastError, useMedia, type MenuAt, type MenuEntry } from "./ui";
 
 const RELEASES = "https://github.com/JunctionEDA/junction/releases";
-type Tab = "projects" | "explore" | "trash" | "time" | "ideas";
+type Tab = "projects" | "explore" | "trash" | "time" | "ideas" | "teams";
 type Scope = "all" | "owned" | "shared" | "starred";
 type Sort = "updated" | "name" | "created";
 type Layout = "grid" | "list";
@@ -223,6 +224,7 @@ function ProjectItem({ p, me, layout, renaming, fresh, onMenu, onRename, onStart
         <div className="hp-item-tags">
           {role ? <span className={"pill " + role}>{role}</span> : null}
           {p.public ? <span className="pill" title="Listed in Explore">public</span> : null}
+          {p.teamName ? <span className="pill" title={`In the team ${p.teamName}`}>{p.teamName}</span> : null}
         </div>
       </a>
       <button type="button" className={"hp-star" + (p.starred ? " on" : "")} aria-pressed={!!p.starred} title={p.starred ? "Starred. Click to unstar" : "Star to keep at the top"}
@@ -254,7 +256,7 @@ function JoinDialog({ me, onClose }: { me: User | null; onClose: () => void }) {
     if (direct) { onClose(); go(editUrl(direct[1])); return; }
     const token = API.linkToken(raw);
     if (!token) { setError("That doesn't look like a share link. It should look like https://…/j/…"); return; }
-    if (!me) { location.href = `/auth/github/login?next=${encodeURIComponent("/j/" + token)}`; return; }
+    if (!me) { location.href = `/signin?next=${encodeURIComponent("/j/" + token)}`; return; }
     going.current = true; setBusy(true); setError(null);
     try { const j = await API.claimLink(token); cache.mine = null; onClose(); toast(`Joined as ${j.role}`); go(editUrl(j.projectId)); }
     catch (e) { going.current = false; setBusy(false); setError(e instanceof API.ApiError && e.status === 404 ? "That link is no longer valid. Ask the owner for a new one." : e instanceof Error ? e.message : String(e)); }
@@ -317,6 +319,7 @@ function Projects({ me, tick, onUpload, onGuided, onJoin, onShare }: { me: User;
   const [menu, setMenu] = useState<{ p: Project; at: MenuAt } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [details, setDetails] = useState<Project | null>(null);
+  const [moving, setMoving] = useState<Project | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: "delete" | "leave" | "bulk"; p: Project }>(null);
   const search = useRef<HTMLInputElement>(null);
   // Selecting several projects to act on at once.  `sel` is null while selection mode is off.
@@ -465,6 +468,7 @@ function Projects({ me, tick, onUpload, onGuided, onJoin, onShare }: { me: User;
       ...(mine ? [
         { id: "rename", label: "Rename", icon: "edit", run: () => setRenaming(p.projectId) },
         { id: "details", label: "Edit details…", icon: "info", run: () => setDetails(p) },
+        { id: "team", label: p.teamId ? "Move to another team…" : "Move to team…", icon: "people", run: () => setMoving(p) },
         { id: "public", label: p.public ? "Make private" : "Make public", icon: p.public ? "lock" : "globe", run: () => { setPublic(p, !p.public); } },
       ] as MenuEntry[] : []),
       "-",
@@ -551,6 +555,7 @@ function Projects({ me, tick, onUpload, onGuided, onJoin, onShare }: { me: User;
       ) : null}
 
       {menu ? <Menu items={menuFor(menu.p)} at={menu.at} title={menu.p.name} onClose={() => setMenu(null)} /> : null}
+      {moving ? <MoveToTeam projectId={moving.projectId} name={moving.name} current={moving.teamId || null} onClose={() => setMoving(null)} onMoved={() => reload()} /> : null}
       {details ? <DetailsDialog p={details} onClose={() => setDetails(null)} onSaved={(c) => patch(details.projectId, c)} /> : null}
       {confirm?.kind === "delete" ? (
         <Confirm title="Move to Trash" action="Move to Trash" danger onClose={() => setConfirm(null)}
@@ -587,7 +592,7 @@ function Explore({ me, tick }: { me: User | null; tick: number }) {
     return (list || []).filter((p) => !needle || p.name.toLowerCase().includes(needle) || p.ownerLogin.toLowerCase().includes(needle) || (p.description || "").toLowerCase().includes(needle));
   }, [list, q]);
   const copy = async (p: Project) => {
-    if (!me) { location.href = `/auth/github/login?next=${encodeURIComponent("/gallery")}`; return; }
+    if (!me) { location.href = `/signin?next=${encodeURIComponent("/gallery")}`; return; }
     setBusy(p.projectId);
     try { const c = await API.cloneProject(p.projectId); cache.mine = null; freshId = c.projectId; toast(`“${c.name}” is in your projects`, { action: { label: "Open", run: () => go(editUrl(c.projectId)) } }); }
     catch (e) { toastError(e); }
@@ -722,7 +727,7 @@ export function Home() {
   const me = useApp((s) => s.me);
   const view = useApp((s) => s.view);
   const homeTab = useApp((s) => s.homeTab);
-  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : homeTab === "ideas" ? "ideas" : "projects";
+  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : homeTab === "ideas" ? "ideas" : homeTab === "teams" ? "teams" : "projects";
   const tick = useApp((s) => s.homeTick) || 0;
   const [share, setShare] = useState<ShareTarget | null>(null);
   const phone = useMedia(PHONE);
@@ -845,6 +850,7 @@ export function Home() {
               {me ? <a aria-label="Import from GitHub" className="hp-side-btn" href="/github"><Ic name="branch" size={18} /><span>Import from GitHub</span></a> : null}
               {me ? <button type="button" id="homeParts" aria-label="Part libraries" className="hp-side-btn" onClick={() => (window as unknown as { KiCadParts?: { open(o: { tab: string }): void } }).KiCadParts?.open({ tab: "libraries" })}><Ic name="grid" size={18} /><span>Part libraries</span></button> : null}
               {me ? <button type="button" id="homePlugins" aria-label="Plugins" className="hp-side-btn" onClick={() => (window as unknown as { KcPlugins?: { openManager(): void } }).KcPlugins?.openManager()}><Ic name="plugin" size={18} /><span>Plugins</span></button> : null}
+              {me ? <a aria-label="Teams" aria-current={tab === "teams" ? "page" : undefined} className={"hp-side-btn" + (tab === "teams" ? " on" : "")} id="homeTeams" href="/teams" onClick={(ev) => { ev.preventDefault(); go("/teams"); }}><Ic name="people" size={18} /><span>Teams</span></a> : null}
               {me ? <a aria-label="Time spent" aria-current={tab === "time" ? "page" : undefined} className={"hp-side-btn" + (tab === "time" ? " on" : "")} id="homeTime" href="/time" onClick={(ev) => { ev.preventDefault(); go("/time"); }}><Ic name="clock" size={18} /><span>Time spent</span></a> : null}
               <a aria-label="Ideas" aria-current={tab === "ideas" ? "page" : undefined} className={"hp-side-btn" + (tab === "ideas" ? " on" : "")} id="homeIdeas" href="/ideas" onClick={(ev) => { ev.preventDefault(); go("/ideas"); }}><Ic name="idea" size={18} /><span>Ideas</span></a>
               {me ? <a aria-label="Connect AI" className="hp-side-btn" id="homeConnect" href="/connect"><Ic name="link" size={18} /><span>Connect AI</span></a> : null}
@@ -861,6 +867,7 @@ export function Home() {
                 : tab === "trash" && me ? <Trash tick={tick + bump} />
                 : tab === "time" && me ? <TimePage tick={tick + bump} />
                 : tab === "ideas" ? <IdeasPage me={me} tick={tick + bump} />
+                : tab === "teams" ? <TeamsPage me={me} tick={tick + bump} />
                 : me ? <Projects me={me} tick={tick + bump} onUpload={() => startUpload()} onGuided={() => startGuided("home")} onJoin={() => setJoin(true)} onShare={setShare} />
                 : <Welcome onJoin={() => setJoin(true)} />}
             </div>

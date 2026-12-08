@@ -167,6 +167,8 @@ pub async fn import_gerbers(State(state): State<AppState>, AuthUser(user): AuthU
                             Json(req): Json<GerberRequest>) -> AppResult<Json<Value>> {
     let role = persist::effective_role(&state.pool, user.id, id).await?.ok_or(AppError::Forbidden)?;
     if role != "editor" { return Err(AppError::Forbidden); }
+    let room = crate::billing::storage_of_project(&state.pool, id).await?;
+    crate::billing::check_storage(&state.pool, room, 0).await?;
     if req.files.is_empty() || req.files.len() > MAX_FILES {
         return Err(AppError::BadRequest(format!("give 1 to {MAX_FILES} Gerber and drill files")));
     }

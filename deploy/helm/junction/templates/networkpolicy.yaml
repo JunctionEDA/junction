@@ -1,0 +1,120 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+# Core: reachable on its HTTP port (from the ingress controller's namespaces when set).  Egress is open: it
+# talks to GitHub, part vendors, the database and junction-ee.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "junction.coreName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "core") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- with $np.ingressControllerNamespaceSelector }}
+      from:
+        - namespaceSelector:
+            {{- toYaml . | nindent 12 }}
+        # the ee service calls back into the core's extension API, and the status checker may run in-namespace
+        - podSelector: {}
+      {{- end }}
+{{- if .Values.ee.enabled }}
+---
+# junction-ee: only the core may reach it.  Its egress is limited to DNS, the core and the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "junction.eeName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 14 }}
+      ports:
+        - port: http
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 14 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "database") | nindent 14 }}
+      ports:
+        - port: 5432
+          protocol: TCP
+    {{- else if .Values.externalDatabase.cidrs }}
+    - to:
+        {{- range .Values.externalDatabase.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.externalDatabase.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with $np.eeExtraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+---
+# Bundled PostgreSQL: only the core and junction-ee.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "junction.pgName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "database") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 14 }}
+        {{- if .Values.ee.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "db-init") | nindent 14 }}
+        {{- end }}
+      ports:
+        - port: 5432
+          protocol: TCP
+{{- end }}
+{{- end }}

@@ -254,6 +254,29 @@ struct NewRelease {
 /// and record the release with the checks it passed (editors).  A revision name is used once per project.
 async fn create_release(State(state): State<AppState>, AuthUser(user): AuthUser, Path(id): Path<Uuid>, Json(req): Json<NewRelease>) -> AppResult<Json<Value>> {
     editor(&state, &user, id).await?;
+    let access = crate::access::resolve(&state.pool, &crate::access::Viewer::user(&user), id).await?.ok_or(AppError::NotFound)?;
+    if !access.can_release() {
+        return Err(AppError::Api(StatusCode::FORBIDDEN, "release_denied", "Your role in this project's team does not release projects.".into()));
+    }
+    // An enterprise service may hold releases for approval (ext.rs; junction-ee's approval workflows).
+    if let Some(held) = crate::ext::release_gate(&state, id, &user, &req.revision, &req.notes).await? {
+        return Err(held);
+    }
+    let out = release_now(&state, &user, id, req).await?;
+    if let Some(team) = crate::teams::team_of_project(&state.pool, id).await? {
+        crate::teams::audit(&state.pool, team, Some(user.id), "release.create", out["revision"].as_str().unwrap_or(""), json!({ "project": id, "release": out["id"], "revision": out["revision"], "state": out["state"] })).await;
+    }
+    Ok(Json(out))
+}
+
+/// Release as `user` without asking the gate: the enterprise service, once a release is approved.
+pub(crate) async fn release_approved(state: &AppState, user: &User, id: Uuid, revision: &str, notes: &str) -> AppResult<Value> {
+    release_now(state, user, id, NewRelease { revision: revision.into(), notes: notes.into(), checks: json!({}), fab_token: None }).await
+}
+
+async fn release_now(state: &AppState, user: &User, id: Uuid, req: NewRelease) -> AppResult<Value> {
+    let state = state.clone();
+    let user = user.clone();
     let rev = clip(&req.revision, 40);
     if rev.is_empty() || rev.chars().any(char::is_control) {
         return Err(bad("A release needs a revision name, such as A or 1.0."));
@@ -279,7 +302,9 @@ async fn create_release(State(state): State<AppState>, AuthUser(user): AuthUser,
     let out = release_json(&state, &r);
     // PLM: the project's webhooks hear of the release (secrets.rs)
     crate::secrets::fire(&state, id, "release", json!({ "release": out }));
-    Ok(Json(out))
+    // An enterprise service hears of every team release, approved through it or not (ext.rs).
+    crate::ext::released(&state, id, user.id, &rev);
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -303,6 +328,10 @@ async fn update_release(State(state): State<AppState>, AuthUser(user): AuthUser,
     let out = release_json(&state, &r);
     if req.state.is_some() {
         crate::secrets::fire(&state, pid, "release_state", json!({ "release": out }));
+        if let Some(team) = crate::teams::team_of_project(&state.pool, pid).await? {
+            crate::teams::audit(&state.pool, team, Some(user.id), "release.state", out["revision"].as_str().unwrap_or(""),
+                json!({ "project": pid, "release": out["id"], "revision": out["revision"], "state": out["state"] })).await;
+        }
     }
     Ok(Json(out))
 }

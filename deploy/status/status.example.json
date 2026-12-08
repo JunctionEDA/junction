@@ -1,0 +1,1935 @@
+{
+ "schema": 1,
+ "name": "Junction (example data)",
+ "publicUrl": "https://junction.example.com",
+ "generatedAt": "2026-12-08T20:31:00Z",
+ "overall": "operational",
+ "components": [
+  {
+   "id": "core",
+   "name": "Core API",
+   "status": "operational",
+   "latencyMs": 122,
+   "detail": "",
+   "checkedAt": "2026-12-08T20:31:00Z",
+   "failStreak": 0,
+   "days": [
+    {
+     "date": "2026-09-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-02",
+     "checks": 1440,
+     "failures": 38
+    },
+    {
+     "date": "2026-10-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-31",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-18",
+     "checks": 1440,
+     "failures": 1
+    },
+    {
+     "date": "2026-11-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-08",
+     "checks": 1231,
+     "failures": 0
+    }
+   ],
+   "uptime90d": 99.97
+  },
+  {
+   "id": "editor",
+   "name": "Editor",
+   "status": "operational",
+   "latencyMs": 78,
+   "detail": "",
+   "checkedAt": "2026-12-08T20:31:00Z",
+   "failStreak": 0,
+   "days": [
+    {
+     "date": "2026-09-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-31",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-08",
+     "checks": 1231,
+     "failures": 0
+    }
+   ],
+   "uptime90d": 100.0
+  },
+  {
+   "id": "ee",
+   "name": "Enterprise (SSO, audit, approvals)",
+   "status": "operational",
+   "latencyMs": 141,
+   "detail": "",
+   "checkedAt": "2026-12-08T20:31:00Z",
+   "failStreak": 0,
+   "days": [
+    {
+     "date": "2026-09-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-31",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-23",
+     "checks": 1440,
+     "failures": 9
+    },
+    {
+     "date": "2026-11-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-08",
+     "checks": 1231,
+     "failures": 0
+    }
+   ],
+   "uptime90d": 99.993
+  },
+  {
+   "id": "database",
+   "name": "Database",
+   "status": "operational",
+   "latencyMs": 52,
+   "detail": "",
+   "checkedAt": "2026-12-08T20:31:00Z",
+   "failStreak": 0,
+   "days": [
+    {
+     "date": "2026-09-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-09-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-02",
+     "checks": 1440,
+     "failures": 38
+    },
+    {
+     "date": "2026-10-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-18",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-10-31",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-08",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-09",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-10",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-11",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-12",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-13",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-14",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-15",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-16",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-17",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-18",
+     "checks": 1440,
+     "failures": 1
+    },
+    {
+     "date": "2026-11-19",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-20",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-21",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-22",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-23",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-24",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-25",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-26",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-27",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-28",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-29",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-11-30",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-01",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-02",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-03",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-04",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-05",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-06",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-07",
+     "checks": 1440,
+     "failures": 0
+    },
+    {
+     "date": "2026-12-08",
+     "checks": 1231,
+     "failures": 0
+    }
+   ],
+   "uptime90d": 99.97
+  }
+ ],
+ "incidents": [
+  {
+   "id": "auto-ee-2026-11-23T14:02:00Z",
+   "source": "checker",
+   "component": "ee",
+   "impact": "major",
+   "title": "Enterprise (SSO, audit, approvals) unavailable",
+   "status": "resolved",
+   "startedAt": "2026-11-23T14:02:00Z",
+   "resolvedAt": "2026-11-23T14:11:00Z",
+   "updates": [
+    {
+     "at": "2026-11-23T14:02:00Z",
+     "status": "investigating",
+     "text": "Automated check failing: HTTP 502 from the /ee proxy"
+    },
+    {
+     "at": "2026-11-23T14:11:00Z",
+     "status": "resolved",
+     "text": "Automated checks are passing again."
+    }
+   ]
+  },
+  {
+   "id": "2026-11-18-maintenance",
+   "impact": "maintenance",
+   "component": "database",
+   "title": "Scheduled database maintenance (PostgreSQL minor upgrade)",
+   "status": "resolved",
+   "startedAt": "2026-11-18T03:00:00Z",
+   "resolvedAt": "2026-11-18T03:24:00Z",
+   "updates": [
+    {
+     "at": "2026-11-11T09:00:00Z",
+     "status": "scheduled",
+     "text": "Database minor version upgrade on Sunday 18 November, 03:00-04:00 UTC. Editing may pause for up to 5 minutes during the failover."
+    },
+    {
+     "at": "2026-11-18T03:00:00Z",
+     "status": "in_progress",
+     "text": "Maintenance has started."
+    },
+    {
+     "at": "2026-11-18T03:24:00Z",
+     "status": "resolved",
+     "text": "Maintenance is complete. Total interruption: 47 seconds during failover."
+    }
+   ],
+   "source": "manual"
+  },
+  {
+   "id": "2026-10-02-db-failover",
+   "source": "manual",
+   "component": "database",
+   "impact": "major",
+   "title": "Editing unavailable during unplanned database failover",
+   "status": "resolved",
+   "startedAt": "2026-10-02T08:14:00Z",
+   "resolvedAt": "2026-10-02T08:52:00Z",
+   "updates": [
+    {
+     "at": "2026-10-02T08:16:00Z",
+     "status": "investigating",
+     "text": "Designs fail to open and saves are not accepted. We are investigating."
+    },
+    {
+     "at": "2026-10-02T08:31:00Z",
+     "status": "identified",
+     "text": "The primary database host failed; the standby did not take over automatically. We are promoting it manually."
+    },
+    {
+     "at": "2026-10-02T08:52:00Z",
+     "status": "resolved",
+     "text": "Service is restored. No saved work was lost. A post-incident review will be published within 5 business days."
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,269 @@
+# Default values for the Junction chart.
+#
+# The defaults give a working single-namespace install: the core server (2+ replicas behind an HPA), a bundled
+# PostgreSQL, and no enterprise service.  Turn on `ee.enabled` for Junction Enterprise, and set
+# `postgresql.enabled: false` + `externalDatabase.*` for a managed database (RDS, Cloud SQL, Azure Flexible Server).
+
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  # Prefixed to every image repository below when set (an air-gapped mirror, e.g. "registry.corp.example:5000").
+  imageRegistry: ""
+  imagePullSecrets: []
+  # - name: regcred
+
+# Public address people use, without a trailing slash.  Becomes PUBLIC_URL (OAuth callbacks, links in mail and
+# the MCP endpoint) and EE_PUBLIC_URL.  When empty it is derived from the first ingress host (https when TLS is on).
+publicUrl: ""
+
+core:
+  image:
+    repository: junction/junction-server
+    tag: ""            # defaults to .Chart.AppVersion
+    digest: ""         # sha256:...; wins over tag when set
+    pullPolicy: IfNotPresent
+
+  replicaCount: 2      # ignored while autoscaling.enabled
+
+  # The core server's own settings.  Each maps to an environment variable read in server/src (see
+  # deploy/README.md for the full list).
+  config:
+    # GitHub logins (comma separated) that administer the server: KC_ADMINS
+    admins: ""
+    # Extra origins allowed to call the API cross-site (the desktop app's origin is built in): ALLOWED_ORIGINS
+    allowedOrigins: ""
+    # GitHub OAuth app; the secret half goes in the core Secret (secrets.githubClientSecret)
+    githubClientId: ""
+    # GitHub Enterprise Server: e.g. https://ghe.corp.example/api/v3 and https://ghe.corp.example
+    githubApiUrl: ""
+    githubWebUrl: ""
+    # Free storage per account in bytes: KC_FREE_STORAGE_BYTES (empty = server default, 2 GiB)
+    freeStorageBytes: ""
+    # KiCad libraries for air-gapped sites.  KC_LIBS_SYMBOLS_URL / KC_LIBS_FOOTPRINTS_URL are zip archive URL
+    # templates with {ref} (default https://gitlab.com/kicad/libraries/kicad-symbols/-/archive/{ref}/kicad-symbols-{ref}.zip);
+    # KC_LIBS_REF the tag; KICAD_LIBS_URL a host with gitlab.com's layout (server/scripts/kicad-libs-mirror.mjs).
+    kicadLibsUrl: ""
+    libsSymbolsUrl: ""
+    libsFootprintsUrl: ""
+    libsRef: ""
+    # openEMS jobs run on the server: KC_EM_JOBS (parallel jobs), KC_EM_THREADS, KC_EM_TIMEOUT_S
+    emJobs: ""
+    emThreads: ""
+    emTimeoutSeconds: ""
+    # log filter (tracing EnvFilter syntax): RUST_LOG
+    logLevel: "info,sqlx=warn"
+
+  # Plain environment variables added to the core container (name/value or valueFrom).
+  extraEnv: []
+  # - name: MOUSER_API_KEY
+  #   valueFrom: {secretKeyRef: {name: parts-keys, key: mouser}}
+  # Whole Secrets/ConfigMaps added as environment.
+  extraEnvFrom: []
+  # - secretRef: {name: junction-parts-keys}
+
+  # Extra volumes and mounts (a CA bundle for sslrootcert=, an internal CA for outbound TLS).
+  extraVolumes: []
+  # - name: db-ca
+  #   configMap: {name: rds-ca-bundle}
+  extraVolumeMounts: []
+  # - name: db-ca
+  #   mountPath: /etc/junction/db-ca
+  #   readOnly: true
+
+  # Caches the server keeps on local disk (rendered previews: RENDER_CACHE_DIR; KiCad libraries: KC_LIBS_CACHE_DIR).
+  # Designs, files and blobs are stored in PostgreSQL (server/src/blobs.rs), never on local disk, so this volume
+  # only holds data the server can rebuild.  emptyDir by default; a PVC keeps it warm across restarts.
+  cache:
+    sizeLimit: 10Gi
+    persistence:
+      enabled: false
+      # ReadWriteMany lets every replica share one cache; ReadWriteOnce works with a single replica only.
+      accessModes: [ReadWriteMany]
+      size: 20Gi
+      storageClass: ""
+      existingClaim: ""
+
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 6Gi    # openEMS runs and headless editor hosts (MCP) need headroom
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+  probes:
+    # /healthz runs SELECT 1 against the database: it is the readiness signal.  Liveness uses a longer
+    # threshold so a database blip makes pods unready rather than restarting them all.
+    startup:
+      periodSeconds: 5
+      failureThreshold: 60       # migrations run at start; allow up to 5 minutes
+    readiness:
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    liveness:
+      periodSeconds: 20
+      timeoutSeconds: 5
+      failureThreshold: 6
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  # Seconds to let open WebSocket sessions move to another replica on shutdown.
+  terminationGracePeriodSeconds: 45
+
+ee:
+  # Junction Enterprise (junction-ee).  Reached only by the core: the browser gets its pages through the core's
+  # /ee/* proxy, so it has no Service exposure and no Ingress of its own.
+  enabled: false
+  image:
+    repository: junction/junction-ee
+    tag: "0.1.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  port: 8200
+  # The licence key (JEE1.<terms>.<signature>), as EE_LICENCE.  Prefer secrets.existingEeSecret in production.
+  licence: ""
+  logLevel: info
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+secrets:
+  # Use Secrets you manage yourself (External Secrets, Sealed Secrets, Vault).  When empty the chart creates them
+  # and keeps generated values across upgrades (it looks the existing Secret up before generating).
+  #
+  # existingCoreSecret keys: JWT_SECRET, DATABASE_URL, KC_EE_SECRET (when ee.enabled), GITHUB_CLIENT_SECRET (optional)
+  existingCoreSecret: ""
+  # existingEeSecret keys: EE_SECRET (same value as KC_EE_SECRET), EE_DATABASE_URL, EE_LICENCE
+  existingEeSecret: ""
+  # Values used when the chart creates the Secrets; empty ones are generated (48 random characters).
+  jwtSecret: ""          # signs sessions and derives the key that encrypts stored tokens: never rotate casually
+  eeSharedSecret: ""     # KC_EE_SECRET / EE_SECRET, 32+ characters
+  githubClientSecret: ""
+
+# The bundled PostgreSQL: one StatefulSet with a PVC.  Fine for evaluation and small sites; use a managed,
+# replicated database (externalDatabase) for production and dedicated-cloud tenants.
+postgresql:
+  enabled: true
+  image:
+    repository: library/postgres
+    tag: "16.6-bookworm"
+    digest: ""
+    pullPolicy: IfNotPresent
+  database: junction
+  username: junction
+  # junction-ee's own database in the same server (created at first start; ee never reads Junction's tables).
+  eeDatabase: junction_ee
+  # Password for `username`; generated and preserved across upgrades when empty.
+  password: ""
+  existingSecret: ""     # key: password
+  persistence:
+    size: 50Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  # Extra settings passed as `postgres -c key=value`
+  parameters:
+    max_connections: "200"
+    shared_buffers: 512MB
+
+# Used when postgresql.enabled is false.
+externalDatabase:
+  # Full URLs (postgres://user:pass@host:5432/db?sslmode=require).  Ignored when secrets.existingCoreSecret /
+  # secrets.existingEeSecret are set, which then must hold DATABASE_URL / EE_DATABASE_URL.
+  url: ""
+  eeUrl: ""
+  # Where the database lives, for the NetworkPolicy egress rule (CIDR of the managed DB's subnet), e.g. 10.20.0.0/16
+  cidrs: []
+  port: 5432
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    # WebSockets carry live editing; keep them open and allow large design uploads (server limit 50 MiB).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "64m"
+    # cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: junction.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: junction-tls
+      hosts:
+        - junction.example.com
+
+networkPolicy:
+  enabled: true
+  # Namespaces whose pods may reach the core on its HTTP port (the ingress controller's).  Empty = any source.
+  ingressControllerNamespaceSelector: {}
+  # matchLabels:
+  #   kubernetes.io/metadata.name: ingress-nginx
+  # Extra egress rules for junction-ee (it otherwise reaches only DNS, the core and the database).
+  eeExtraEgress: []
+  # - to: [{ipBlock: {cidr: 203.0.113.10/32}}]   # an IdP's SAML metadata host
+  #   ports: [{port: 443, protocol: TCP}]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}      # e.g. eks.amazonaws.com/role-arn for IRSA
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]

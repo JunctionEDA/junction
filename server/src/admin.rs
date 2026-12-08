@@ -24,7 +24,7 @@ const DAYS: i32 = 90;
 /// GET /admin
 pub async fn page(State(state): State<AppState>, headers: HeaderMap, jar: CookieJar) -> Response {
     let Some(user) = auth::user_from_jar(&state, &jar).await else {
-        return Redirect::to("/auth/github/login?next=/admin").into_response();
+        return Redirect::to("/signin?next=/admin").into_response();
     };
     if !crate::plugins::is_admin(&user.login) {
         let origin = crate::oauth::origin_of(&state, &headers);

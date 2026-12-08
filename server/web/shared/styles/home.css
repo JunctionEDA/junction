@@ -577,3 +577,36 @@ body:has(.hp-scrim) .hp-toasts, body:has(.hp-menu-scrim.sheet) .hp-toasts { bott
 .ip-row input { flex: 1 1 200px; min-width: 0; }
 .ip-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; }
 .ip-hint { color: var(--ink-2); font-size: 12px; margin: 0; }
+
+/* Teams (web/platform/home/TeamsPage.tsx) */
+.tm .tp-card { margin-top: 14px; }
+.tm-sub { margin: 0; color: var(--ink-2); font-size: 13px; }
+.tm-members { list-style: none; margin: 0; padding: 0; }
+.tm-members li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.tm-members li:first-child { border-top: 0; }
+.tm-members .ip-main b { display: block; font-size: 13px; font-weight: 600; }
+.tm-login { color: var(--ink-2); font-size: 12px; }
+.tm-role { color: var(--ink-2); font-size: 12px; }
+.tm-pending { margin-top: 8px; }
+.tm-invite { display: flex; gap: 8px; flex-wrap: wrap; }
+.tm-invite input { flex: 1 1 260px; min-width: 0; }
+.tm-plan p { margin: 0 0 10px; }
+.tm-limits { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; font-size: 13px; }
+.tm-limits dt { color: var(--ink-2); }
+.tm-limits dd { margin: 0; }
+.tm-plan-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.tm-ghost { margin-left: auto; }
+.tm-danger { margin-left: auto; color: var(--danger, #e5484d); }
+.tm-cardhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tm-cardhead h2 { margin: 0; }
+.tm-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tm-table td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+.tm-when { color: var(--ink-2); white-space: nowrap; }
+.tm-target { overflow-wrap: anywhere; color: var(--ink-2); }
+.tm-ee { margin-left: auto; font-weight: 600; }
+.tm-events { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; }
+.tm-event { display: inline-flex; gap: 5px; align-items: center; }
+.tm-reveal { margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.tm-secret { flex: 1 1 auto; overflow-wrap: anywhere; font-size: 12px; user-select: all; }
+.tm-log { margin-top: 10px; }
+.tm-dim { opacity: .55; }

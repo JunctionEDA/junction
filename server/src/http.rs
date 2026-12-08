@@ -223,11 +223,14 @@ pub async fn create_project(
     // Nothing of an upload is held in memory: each file is written to a spool folder as it
     // arrives (a zip is unpacked there entry by entry) and read back one at a time when it is
     // stored, so a 200 MB board costs one copy of itself, not one per step.
+    crate::billing::check_storage(&state.pool, crate::billing::Storage::Owner(user.id), 0).await?;
     let spool = SpoolDir::new().map_err(|e| anyhow::anyhow!("upload spool: {e}"))?;
     let mut spooled = 0usize;
     let mut archive: Option<std::path::PathBuf> = None;
     let mut archive_name: Option<String> = None;
     let mut name: Option<String> = None;
+    // A team to make the project in (`team` part: its id); an API token's bot always makes it in its own team.
+    let mut team_field: Option<String> = None;
     // "Private" ticked at creation (a `private` part of "1"/"true"/"on"); else the project is public.
     let mut private = false;
     // Files that may be another tool's design (EasyEDA, Altium, Eagle, ... by extension, or a .json / .xml / .txt /
@@ -257,6 +260,7 @@ pub async fn create_project(
                 }
             }
             Some("name") => name = field.text().await.ok(),
+            Some("team") => team_field = field.text().await.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
             Some("private") => {
                 private = matches!(field.text().await.unwrap_or_default().trim(), "1" | "true" | "on" | "yes")
             }
@@ -472,7 +476,25 @@ pub async fn create_project(
         .unwrap_or_else(|| "untitled".to_string());
     let project_name: String = project_name.chars().take(MAX_NAME_CHARS).collect();
 
+    let bot = crate::tokens::bot_of(&state.pool, user.id).await?;
+    let team: Option<Uuid> = match (&bot, team_field.as_deref()) {
+        (Some((_, scope)), _) if scope == "read" => return Err(AppError::Api(axum::http::StatusCode::FORBIDDEN, "token_scope", "a read-only API token cannot make projects".into())),
+        (Some((t, _)), _) => Some(*t),
+        (None, Some(t)) => Some(Uuid::parse_str(t).map_err(|_| AppError::BadRequest("team is a team's id".into()))?),
+        (None, None) => None,
+    };
+    if let Some(t) = team {
+        crate::teams::require(&state.pool, t, user.id, crate::teams::TeamRole::Member).await?;
+        crate::billing::check_project_room(&state, t).await?;
+        let policy: serde_json::Value = sqlx::query_scalar("SELECT policies FROM teams WHERE id = $1").bind(t).fetch_one(&state.pool).await?;
+        if crate::access::Policies::from_json(&policy).no_public {
+            private = true;
+        }
+    }
     let project = persist::create_project(&state.pool, user.id, &project_name, !private).await?;
+    if let Some(t) = team {
+        sqlx::query("UPDATE projects SET team_id = $2 WHERE id = $1").bind(project.id).bind(t).execute(&state.pool).await?;
+    }
     let mut docs = Vec::new();
     // Libraries and 3D models the project names as its own and did not bring along.
     let mut lacking = crate::projectlibs::MissingScan::default();
@@ -499,10 +521,14 @@ pub async fn create_project(
     }
 
     let missing = lacking.finish();
+    if let Some(t) = team {
+        crate::teams::audit(&state.pool, t, Some(user.id), "project.create", &project.id.to_string(), json!({ "project": project.id, "name": project.name })).await;
+        state.access_changed();
+    }
 
     Ok(Json(json!({
         "projectId": project.id, "name": project.name, "docs": docs, "skipped": skipped, "missing": missing,
-        "converted": converted_from,
+        "converted": converted_from, "teamId": team,
     }))
     .into_response())
 }
@@ -514,7 +540,14 @@ pub async fn list_projects(
 ) -> AppResult<Response> {
     // Sign-in already made the Devboard Demo; this catches an account whose copy failed then.
     crate::demo::ensure_quietly(&state, user.id).await;
-    let list = persist::list_projects_for_user(&state.pool, user.id).await?;
+    let mut list = persist::list_projects_for_user(&state.pool, user.id).await?;
+    // An API token's bot: its team's projects, with its scope's role (access.rs).
+    if let Some((team, scope)) = crate::tokens::bot_of(&state.pool, user.id).await? {
+        list.retain(|p| p.team_id == Some(team));
+        for p in &mut list {
+            p.role = if scope == "read" { "viewer".into() } else { "editor".into() };
+        }
+    }
     let ids: Vec<Uuid> = list.iter().map(|p| p.id).collect();
     let linked = crate::github::linked_repos(&state.pool, &ids).await?;
     let projects: Vec<_> = list
@@ -527,7 +560,7 @@ pub async fn list_projects(
                 "ownerId": p.owner_id, "ownerLogin": p.owner_login,
                 "ownerAvatarUrl": p.owner_avatar_url,
                 "role": p.role, "public": p.public, "canCopy": p.can_copy, "docCount": p.doc_count,
-                "memberCount": p.member_count, "starred": p.starred,
+                "memberCount": p.member_count, "starred": p.starred, "teamId": p.team_id, "teamName": p.team_name,
                 "createdAt": p.created_at.to_rfc3339(),
                 "updatedAt": p.updated_at.to_rfc3339(),
             })
@@ -566,7 +599,8 @@ pub async fn update_project(
     LenientJson(req): LenientJson<UpdateProjectRequest>,
 ) -> AppResult<Response> {
     let project = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
-    if project.owner_id != user.id {
+    // The owner, or an owner or admin of the team that owns it (teams.rs).
+    if project.owner_id != user.id && !access::manages(&state.pool, user.id, id).await? {
         return Err(AppError::Forbidden);
     }
     let name = req.name.as_deref().map(str::trim);
@@ -582,6 +616,9 @@ pub async fn update_project(
     }
     if name.is_none() && req.public.is_none() && description.is_none() {
         return Err(AppError::BadRequest("nothing to update".into()));
+    }
+    if req.public == Some(true) && access::policies_of_project(&state.pool, id).await?.no_public {
+        return Err(policy_denied("This project's team keeps its projects private."));
     }
     persist::update_project(&state.pool, id, name, req.public, description).await?;
     if req.public.is_some() {
@@ -629,6 +666,8 @@ pub async fn clone_project(
         ));
     }
 
+    let size = crate::billing::project_bytes(&state.pool, id).await?;
+    crate::billing::check_storage(&state.pool, crate::billing::Storage::Owner(user.id), size).await?;
     let name = format!("{} (copy)", project.name);
     // A copy is as public as what it was copied from: a private project's copy stays private.
     let clone = persist::create_project(&state.pool, user.id, &name, project.public).await?;
@@ -1314,6 +1353,10 @@ pub async fn create_comment(
                 payload: json!({ "action": "added", "comment": comment.to_json() }),
         })
         .await;
+    if let Some(team) = crate::teams::team_of_project(&state.pool, doc.project_id).await? {
+        crate::teams::audit(&state.pool, team, Some(user.id), "comment.create", &comment.id.to_string(),
+            json!({ "project": doc.project_id, "doc": doc_id, "path": doc.path, "reply": req.parent_id.is_some(), "body": body.chars().take(500).collect::<String>() })).await;
+    }
 
     Ok(Json(comment.to_json()).into_response())
 }
@@ -1458,6 +1501,10 @@ pub async fn delete_project(
         Some(project) => {
             if project.owner_id != user.id {
                 return Err(AppError::Forbidden);
+            }
+            if let Some(team) = crate::teams::team_of_project(&state.pool, id).await? {
+                crate::teams::audit(&state.pool, team, Some(user.id), "project.delete", &id.to_string(),
+                    json!({ "project": id, "name": project.name, "permanent": q.permanent })).await;
             }
             if q.permanent {
                 persist::delete_project(&state.pool, id).await?;
@@ -1825,6 +1872,10 @@ pub async fn download_archive(
 // Changing or removing someone who is already in stays with the owner.
 
 /// The caller's access, refused unless they may share the project.
+fn policy_denied(msg: &str) -> AppError {
+    AppError::Api(StatusCode::FORBIDDEN, "policy", msg.to_string())
+}
+
 async fn sharing_access(state: &AppState, user: &persist::User, id: Uuid) -> AppResult<access::Access> {
     let access = access::resolve(&state.pool, &Viewer::user(user), id).await?.ok_or(AppError::NotFound)?;
     if !access.can_share() {
@@ -1835,7 +1886,8 @@ async fn sharing_access(state: &AppState, user: &persist::User, id: Uuid) -> App
 
 async fn owner_only(state: &AppState, user: &persist::User, id: Uuid) -> AppResult<persist::Project> {
     let project = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
-    if project.owner_id != user.id {
+    // The owner, or an owner or admin of the team that owns it (teams.rs).
+    if project.owner_id != user.id && !access::manages(&state.pool, user.id, id).await? {
         return Err(AppError::Forbidden);
     }
     Ok(project)
@@ -1870,6 +1922,9 @@ pub async fn create_link(
     LenientJson(req): LenientJson<CreateLinkRequest>,
 ) -> AppResult<Response> {
     sharing_access(&state, &user, id).await?;
+    if access::policies_of_project(&state.pool, id).await?.no_share_links {
+        return Err(policy_denied("This project's team does not allow share links."));
+    }
     let role = Role::checked(req.role.as_deref().unwrap_or("editor"))?;
     let expires_at = match req.expires_in_days {
         Some(d) if (1..=3650).contains(&d) => Some(
@@ -2128,6 +2183,11 @@ pub async fn invite(
         (None, Some(email)) => persist::find_user_by_email(&state.pool, email).await?,
         (None, None) => None,
     };
+    let policy = access::policies_of_project(&state.pool, id).await?;
+    let email = existing.as_ref().and_then(|u| u.email.clone()).or_else(|| req.email.clone());
+    if !policy.invite_ok(email.as_deref()) {
+        return Err(policy_denied(&format!("This project's team invites only people with an email at {}.", policy.invite_domains.join(", "))));
+    }
 
     if let Some(invitee) = existing {
         if invitee.id == project.owner_id {

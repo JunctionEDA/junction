@@ -122,7 +122,7 @@ export function SignInOverlay() {
   const roleWord = offer === "editor" ? "an editor" : offer === "commenter" ? "a commenter" : "a viewer";
   return createPortal(
     <div id="signinOverlay" data-kind={guest ? "guest" : offer ? "join" : undefined} style={{ display: inEditor && (guest || offer) ? "block" : "none" }}>
-      {guest ? <>Viewing as a guest. <a id="signinLink" href={`/auth/github/login?next=${encodeURIComponent(location.pathname)}`}>Sign in</a> to comment or edit, if the project lets you.</>
+      {guest ? <>Viewing as a guest. <a id="signinLink" href={`/signin?next=${encodeURIComponent(location.pathname)}`}>Sign in</a> to comment or edit, if the project lets you.</>
         : <>You opened this project from a share link. <button type="button" id="joinLinkBtn" className="btn sm primary" disabled={busy} onClick={join}>{busy ? "Joining…" : `Join as ${roleWord}`}</button></>}
     </div>, stage);
 }

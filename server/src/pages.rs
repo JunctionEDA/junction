@@ -494,7 +494,7 @@ pub async fn join_page(
         _ => ("Viewer", "You can look at everything. You cannot comment or change the design."),
     };
     let signin_btn = format!(
-        r#"<a class="btn secondary" href="/auth/github/login?next=/j/{}">Sign in with GitHub</a>"#,
+        r#"<a class="btn secondary" href="/signin?next=/j/{}">Sign in</a>"#,
         esc(&token)
     );
     let signin_html = if let Some(role) = already {
@@ -525,7 +525,7 @@ pub async fn join_page(
         "Right here in your browser, view only until you sign in."
     };
     let web_href = if !signed_in && require_signin {
-        format!("/auth/github/login?next=/j/{}", esc(&token))
+        format!("/signin?next=/j/{}", esc(&token))
     } else {
         format!("/p/{}/edit", link.project_id)
     };
@@ -805,7 +805,7 @@ pub async fn live_page(
         String::new()
     } else {
         format!(
-            r#"<p class="muted"><a href="/auth/github/login?next=/p/{id}/live">Sign in</a>
+            r#"<p class="muted"><a href="/signin?next=/p/{id}/live">Sign in</a>
                to see live cursors; without signing in this is a static preview.</p>"#
         )
     };

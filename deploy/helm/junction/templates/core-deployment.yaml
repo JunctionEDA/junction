@@ -1,0 +1,191 @@
+{{- $c := .Values.core -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "junction.coreName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "core") | nindent 4 }}
+spec:
+  {{- if not $c.autoscaling.enabled }}
+  replicas: {{ $c.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "junction.labels" (dict "ctx" . "component" "core") | nindent 8 }}
+        {{- with $c.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # roll the pods when settings change (Secrets are read at start: restart the Deployment after rotating one)
+        checksum/config: {{ toJson (list $c.config .Values.publicUrl .Values.ee.enabled) | sha256sum }}
+        {{- with $c.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "junction.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "junction.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+      containers:
+        - name: core
+          image: {{ include "junction.image" (dict "ctx" . "image" $c.image) | quote }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: PUBLIC_URL
+              value: {{ include "junction.publicUrl" . | quote }}
+            - name: HOME
+              value: /tmp
+            - name: RUST_LOG
+              value: {{ $c.config.logLevel | quote }}
+            - name: RENDER_CACHE_DIR
+              value: /var/cache/junction/render
+            - name: KC_LIBS_CACHE_DIR
+              value: /var/cache/junction/libs
+            {{- $opt := dict
+                  "KC_ADMINS" $c.config.admins
+                  "ALLOWED_ORIGINS" $c.config.allowedOrigins
+                  "GITHUB_CLIENT_ID" $c.config.githubClientId
+                  "GITHUB_API_URL" $c.config.githubApiUrl
+                  "GITHUB_WEB_URL" $c.config.githubWebUrl
+                  "KC_FREE_STORAGE_BYTES" (toString $c.config.freeStorageBytes)
+                  "KC_LIBS_SYMBOLS_URL" $c.config.libsSymbolsUrl
+                  "KC_LIBS_FOOTPRINTS_URL" $c.config.libsFootprintsUrl
+                  "KC_LIBS_REF" $c.config.libsRef
+                  "KICAD_LIBS_URL" $c.config.kicadLibsUrl
+                  "KC_EM_JOBS" (toString $c.config.emJobs)
+                  "KC_EM_THREADS" (toString $c.config.emThreads)
+                  "KC_EM_TIMEOUT_S" (toString $c.config.emTimeoutSeconds) }}
+            {{- range $k := keys $opt | sortAlpha }}
+            {{- with get $opt $k }}
+            - name: {{ $k }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.coreSecretName" . }}
+                  key: JWT_SECRET
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.coreSecretName" . }}
+                  key: DATABASE_URL
+            - name: GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.coreSecretName" . }}
+                  key: GITHUB_CLIENT_SECRET
+                  optional: true
+            {{- if .Values.ee.enabled }}
+            - name: KC_EE_URL
+              value: {{ printf "http://%s:%d" (include "junction.eeName" .) (int .Values.ee.port) | quote }}
+            - name: KC_EE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.coreSecretName" . }}
+                  key: KC_EE_SECRET
+            {{- end }}
+            {{- with $c.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $c.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ $c.probes.startup.periodSeconds }}
+            failureThreshold: {{ $c.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ $c.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ $c.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ $c.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ $c.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ $c.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ $c.probes.liveness.failureThreshold }}
+          lifecycle:
+            preStop:
+              # let the load balancer drop the pod before the server stops taking connections
+              exec:
+                command: ["/bin/sleep", "10"]
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with $c.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            - name: cache
+              mountPath: /var/cache/junction
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: cache
+          {{- if $c.cache.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-cache" (include "junction.coreName" .)) $c.cache.persistence.existingClaim }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ $c.cache.sizeLimit }}
+          {{- end }}
+      {{- with $c.extraVolumes }}
+      {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $c.affinity }}
+      affinity:
+        {{- toYaml $c.affinity | nindent 8 }}
+      {{- else }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 20 }}
+      {{- end }}
+      {{- with $c.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

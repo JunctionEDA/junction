@@ -1387,6 +1387,26 @@
     }
   },
   {
+    "name": "jira",
+    "title": "Jira issues",
+    "write": true,
+    "description": "The project's Jira link: list shows the Jira issues linked to the project (key, summary, status, and the comment thread an issue was made from); create makes an issue in Jira (summary, description, project_key or the JIRA_PROJECT secret, issue_type default Task; comment_id links it to a comment thread) and links it; link links an issue that exists (key ABC-123); unlink removes the link (the issue stays in Jira). The connection is the project secrets JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN (database_libraries set_secret). Making an issue writes to the person's Jira: do it when they asked. On junctioneda.com it comes with the Team plan.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "link", "unlink"], "description": "list (default), create, link or unlink." },
+        "key": { "type": "string", "description": "link/unlink: the issue key, ABC-123." },
+        "summary": { "type": "string", "description": "create: the issue's summary (one line)." },
+        "description": { "type": "string", "description": "create: the issue's description; a link back to the project is added." },
+        "project_key": { "type": "string", "description": "create: the Jira project key (default the JIRA_PROJECT secret)." },
+        "issue_type": { "type": "string", "description": "create: Task (default), Bug, Story..." },
+        "comment_id": { "type": "integer", "description": "create/link: the comment thread (list_comments id) the issue belongs to." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
     "name": "part_libraries",
     "title": "Part libraries",
     "write": true,
@@ -1651,6 +1671,194 @@
       "required": [
         "project"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "teams",
+    "title": "Teams and the Team plan",
+    "write": true,
+    "description": "The person's teams: a team owns projects, and its members reach every team project (owners and admins edit and manage, members get the team's member role, guests only what each project gives them). list shows the person's teams; get shows one with its members, open invites, projects, plan, editor seats and compute credits; create makes a team (name) with the person as owner; invite makes an invite link (invitee: a GitHub login or e-mail, or none for a link anyone may use; role admin, member or guest); set_role changes a member's role (user: login or id; role owner, admin, member or guest); remove_member takes someone out (or the person leaves, user = their own login); move_project moves a project into the team (team) or out of it (team: \"none\"); settings changes name, member_role (viewer, commenter, editor) or join_domain; audit lists what happened in the team (admins, Team plan); billing gives the plan, seats, credits and, for admins, a link to subscribe (interval month or year) or to manage the subscription. Invites, role changes and moves change who can see the person's designs: do them when the person asked. Viewers and commenters never take a paid seat.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "invite",
+            "set_role",
+            "remove_member",
+            "move_project",
+            "settings",
+            "audit",
+            "billing"
+          ],
+          "description": "list (default), get, create, invite, set_role, remove_member, move_project, settings, audit or billing."
+        },
+        "team": {
+          "type": "string",
+          "description": "The team's id or exact name (all but list and create); move_project: \"none\" takes the project out of its team."
+        },
+        "name": {
+          "type": "string",
+          "description": "create, settings: the team's name."
+        },
+        "invitee": {
+          "type": "string",
+          "description": "invite: a GitHub login or e-mail the invite is for; leave out for a link anyone with it may use."
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "admin",
+            "member",
+            "guest"
+          ],
+          "description": "invite (admin, member or guest; default member), set_role: the role."
+        },
+        "user": {
+          "type": "string",
+          "description": "set_role, remove_member: the member's GitHub login or user id."
+        },
+        "which_project": {
+          "type": "string",
+          "description": "move_project: the project's id or exact name (from list_projects)."
+        },
+        "member_role": {
+          "type": "string",
+          "enum": [
+            "viewer",
+            "commenter",
+            "editor"
+          ],
+          "description": "settings: what members get on team projects."
+        },
+        "join_domain": {
+          "type": "string",
+          "description": "settings: an e-mail domain whose people may join without an invite (\"\" turns it off)."
+        },
+        "days": {
+          "type": "integer",
+          "description": "audit: how many days back, up to 30."
+        },
+        "interval": {
+          "type": "string",
+          "enum": [
+            "month",
+            "year"
+          ],
+          "description": "billing: subscribe monthly or yearly (default year); gives a checkout link for the person to open."
+        },
+        "manage": {
+          "type": "boolean",
+          "description": "billing: true gives a link to manage the existing subscription."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "team_integrations",
+    "title": "Team webhooks and API tokens",
+    "write": true,
+    "description": "A team's webhooks and org API tokens (Enterprise plan; owners and admins). Webhooks POST the team's events (project.created, project.moved, project.deleted, release.created, release.state, comment.created, member.*, invite.*, token.*, webhook.*, team.*, or * for all) to an HTTPS endpoint, signed with HMAC-SHA256 (X-Junction-Signature: sha256=<hex of \"<X-Junction-Timestamp>.<body>\">), retried with backoff and turned off after repeated failures. API tokens (jt_...) let scripts and CI act as a bot of the team that reaches only the team's projects: scope read (view), write (edit and make projects in the team) or admin (manage like a team admin; owners only). list shows both; create_webhook (url, events, name) answers with the signing secret, shown once; test_webhook sends a ping now; deliveries shows a webhook's recent deliveries; update_webhook (enabled, events, url, name, rotate_secret); delete_webhook; create_token (name, scope, expires_in_days) answers with the token, shown once: give it to the person and tell them it will not be shown again; revoke_token. Tokens and webhooks send the team's data elsewhere: make them only when the person asked.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["list", "create_webhook", "update_webhook", "delete_webhook", "test_webhook", "deliveries", "create_token", "revoke_token"],
+          "description": "list (default), create_webhook, update_webhook, delete_webhook, test_webhook, deliveries, create_token or revoke_token."
+        },
+        "team": {
+          "type": "string",
+          "description": "The team's id or exact name (the teams tool lists them)."
+        },
+        "id": {
+          "type": "integer",
+          "description": "update_webhook, delete_webhook, test_webhook, deliveries: the webhook's id; revoke_token: the token's id (from list)."
+        },
+        "url": {
+          "type": "string",
+          "description": "create_webhook, update_webhook: the https endpoint."
+        },
+        "name": {
+          "type": "string",
+          "description": "create_webhook, update_webhook, create_token: a name saying what it is for."
+        },
+        "events": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "create_webhook, update_webhook: event filters (exact names, prefix.* or *; default *)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "update_webhook: false turns it off, true back on (resets its failure count)."
+        },
+        "rotate_secret": {
+          "type": "boolean",
+          "description": "update_webhook: true makes a new signing secret (shown once)."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["read", "write", "admin"],
+          "description": "create_token: read (default), write or admin."
+        },
+        "expires_in_days": {
+          "type": "integer",
+          "description": "create_token: days until it stops working (leave out: no expiry)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "enterprise",
+    "title": "Enterprise approvals, change orders, parts and vendors",
+    "write": true,
+    "description": "The team's enterprise service, when this server has one (status says): release approvals, change orders (ECOs), the shared part library with lifecycle, and the approved vendor list (AVL). status: whether it is installed, the licence and the admin page. approvals lists requests (releases, ECOs, part state changes), marking those waiting for the person; decide approves or rejects one (id, decision approve|reject, comment): do it only when the person says so. ecos lists a team's change orders; create_eco (title, reason, parts, items [{project, from, to}], submit) makes one and can send it for review; eco_action (number, action add_item with item, or submit). bom_diff (which_project, from, to; to empty = the files now) compares the BOM of two revisions. parts searches the library (query, state, ipn, mpn); part reads one with where it is used; create_part (ipn, mpn, manufacturer, description, symbol, footprint, datasheet, attributes) adds a draft; part_state (id, state draft|active|nrnd|obsolete, reason) moves it, through approval when the team's rules ask. avl_check (which_project) lists BOM lines whose part is not on the approved vendor list, obsolete or missing. A release the team's rules hold answers with an approval link from the releases tool.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["status", "approvals", "decide", "ecos", "create_eco", "eco_action", "bom_diff", "parts", "part", "create_part", "part_state", "avl_check"],
+          "description": "status (default), approvals, decide, ecos, create_eco, eco_action, bom_diff, parts, part, create_part, part_state or avl_check."
+        },
+        "team": { "type": "string", "description": "The team's id or exact name (the teams tool lists them); needed by ecos, create_eco, eco_action, parts, create_part." },
+        "which_project": { "type": "string", "description": "bom_diff, avl_check: the team project's id or exact name." },
+        "id": { "type": "string", "description": "decide: the approval request's id; part, part_state: the part's id." },
+        "decision": { "type": "string", "enum": ["approve", "reject"], "description": "decide: approve or reject." },
+        "comment": { "type": "string", "description": "decide: a comment kept with the decision." },
+        "title": { "type": "string", "description": "create_eco: the change order's title." },
+        "reason": { "type": "string", "description": "create_eco: why the change is made; part_state: why the part changes state." },
+        "parts": { "type": "array", "items": { "type": "string" }, "description": "create_eco: the part numbers it affects." },
+        "items": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "project": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }, "required": ["project", "to"] },
+          "description": "create_eco: projects it changes: project id or name, from (the released revision it replaces; empty for a first release), to (the new revision)."
+        },
+        "item": { "type": "object", "properties": { "project": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }, "description": "eco_action add_item: one project as in items." },
+        "submit": { "type": "boolean", "description": "create_eco: true sends it for review at once." },
+        "number": { "type": "string", "description": "eco_action: the change order, e.g. ECO-0003." },
+        "eco_action": { "type": "string", "enum": ["add_item", "submit"], "description": "eco_action: add_item or submit." },
+        "from": { "type": "string", "description": "bom_diff: the older revision (empty: nothing)." },
+        "to": { "type": "string", "description": "bom_diff: the newer revision (empty: the files now)." },
+        "query": { "type": "string", "description": "parts: words to find in part numbers and descriptions." },
+        "state": { "type": "string", "description": "parts: only parts in this state; part_state: draft, active, nrnd or obsolete." },
+        "ipn": { "type": "string", "description": "parts: an internal part number; create_part: the new part's internal part number." },
+        "mpn": { "type": "string", "description": "parts, create_part: a manufacturer part number." },
+        "manufacturer": { "type": "string", "description": "create_part." },
+        "description": { "type": "string", "description": "create_part." },
+        "symbol": { "type": "string", "description": "create_part: symbol lib id, e.g. Device:R." },
+        "footprint": { "type": "string", "description": "create_part: footprint lib id." },
+        "datasheet": { "type": "string", "description": "create_part: datasheet URL." },
+        "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "create_part: other fields, name to value." }
+      },
       "additionalProperties": false
     }
   },

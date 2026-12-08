@@ -2081,6 +2081,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "futures-util",
+ "hmac",
  "http-body",
  "jsonwebtoken",
  "kicad-collab-protocol",

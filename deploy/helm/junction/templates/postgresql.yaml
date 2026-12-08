@@ -1,0 +1,134 @@
+{{- if .Values.postgresql.enabled }}
+{{- $p := .Values.postgresql -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "junction.pgName" . }}-init
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 4 }}
+data:
+  # Runs once, on an empty data directory: junction-ee's own database, owned by the same role.
+  10-ee-database.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-SQL
+      SELECT 'CREATE DATABASE {{ $p.eeDatabase }} OWNER {{ $p.username }}'
+      WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ $p.eeDatabase }}')\gexec
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "junction.pgName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+  selector:
+    {{- include "junction.selectorLabels" (dict "ctx" . "component" "database") | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "junction.pgName" . }}
+  labels:
+    {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 4 }}
+spec:
+  serviceName: {{ include "junction.pgName" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "junction.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        # the official image's postgres user
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: {{ include "junction.image" (dict "ctx" . "image" $p.image) | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          args:
+            {{- range $k, $v := $p.parameters }}
+            - "-c"
+            - {{ printf "%s=%v" $k $v | quote }}
+            {{- end }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ $p.database | quote }}
+            - name: POSTGRES_USER
+              value: {{ $p.username | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "junction.pgSecretName" . }}
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: init
+          configMap:
+            name: {{ include "junction.pgName" . }}-init
+            defaultMode: 0555
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "junction.selectorLabels" (dict "ctx" . "component" "database") | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $p.persistence.accessModes | nindent 10 }}
+        {{- with $p.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $p.persistence.size }}
+{{- end }}
