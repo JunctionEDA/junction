@@ -861,7 +861,7 @@ def _rounded(pts, w):
         m = (c[0] - bis[0] / lb * r, c[1] - bis[1] / lb * r)
         if math.hypot(a[0] - cur[0], a[1] - cur[1]) > 1e-4:
             out.append(("seg", cur, a))
-        out.append(("arc", a, m, b)); cur = b
+        out.append(("arc", a, m, b, p1)); cur = b
     out.append(("seg", cur, pts[-1]))
     return out
 
@@ -870,6 +870,102 @@ def _seg_dist(p, a, b):
     ax, ay = b[0] - a[0], b[1] - a[1]; L = ax * ax + ay * ay
     t = 0 if L == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ax + (p[1] - a[1]) * ay) / L))
     return math.hypot(p[0] - a[0] - t * ax, p[1] - a[1] - t * ay)
+
+
+def _seg_seg(a, b, c, d):
+    """Distance between segments a-b and c-d (0 when they cross)."""
+    def cross(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4:
+        return 0.0
+    return min(_seg_dist(a, c, d), _seg_dist(b, c, d), _seg_dist(c, a, b), _seg_dist(d, a, b))
+
+
+def _in_poly(p, poly):
+    inside = False
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i - 1], poly[i]
+        if (y0 > p[1]) != (y1 > p[1]) and p[0] < x0 + (p[1] - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _seg_poly(a, b, poly):
+    """Distance from segment a-b to a filled polygon (0 when it touches or lies inside)."""
+    if _in_poly(a, poly) or _in_poly(b, poly):
+        return 0.0
+    return min(_seg_seg(a, b, poly[i - 1], poly[i]) for i in range(len(poly)))
+
+
+def _pad_poly(q):
+    """A pad row of get_geometry ([number, x, y, net, w, h, rot]) as its rotated rectangle."""
+    x, y, w, h = q[1], q[2], q[4] or 0, q[5] or 0
+    t = math.radians(-(q[6] if len(q) > 6 and q[6] else 0)); c, s = math.cos(t), math.sin(t)
+    return [(x + dx * c - dy * s, y + dx * s + dy * c) for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+
+
+_TRACK = re.compile(r"\((?:start|mid|end) ([\d.\-]+) ([\d.\-]+)\)")
+
+
+def _copper_of(self, skip_net: str):
+    """Other nets' copper as (layer or None for every layer, kind, geometry, net): pads as rectangles, track pieces as
+    (a, b, half width), vias as (centre, radius).  Arcs go as their two chords."""
+    out = []
+    with contextlib.suppress(HarnessError, KeyError, TypeError):
+        for p_ in self.geometry()["parts"]:
+            for q in p_["pads"]:
+                if len(q) > 5 and q[3] != skip_net and q[4] and q[5]:
+                    out.append((None, "poly", _pad_poly(q), q[3]))
+    for it in self._all_items(["segment", "arc", "via"]):
+        sx = it.get("sexpr") or ""
+        nm = re.search(r'\(net "((?:[^"\\]|\\.)*)"\)', sx); net = nm.group(1) if nm else ""
+        if net == skip_net:
+            continue
+        if sx.startswith("(via"):
+            at = re.search(r"\(at ([\d.\-]+) ([\d.\-]+)\)", sx); sz = re.search(r"\(size ([\d.]+)", sx)
+            if at and sz:
+                out.append((None, "via", ((float(at.group(1)), float(at.group(2))), float(sz.group(1)) / 2), net))
+            continue
+        lay = re.search(r'\(layer "([^"]+)"\)', sx); wd = re.search(r"\(width ([\d.]+)\)", sx)
+        pts = [(float(a), float(b)) for a, b in _TRACK.findall(sx)]
+        if sx.startswith("(arc") and len(pts) == 3:
+            pts = _arc_pts(*pts)
+        if lay and wd and len(pts) >= 2:
+            for i in range(len(pts) - 1):
+                out.append((lay.group(1), "seg", (pts[i], pts[i + 1], float(wd.group(1)) / 2), net, it["id"]))
+    return out
+
+
+def _arc_pts(a, m, b, n=8):
+    """Points along the arc through a, m and b (n pieces), so chords follow it within a micron or so."""
+    ax, ay, bx, by, cx, cy = a[0], a[1], m[0], m[1], b[0], b[1]
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return [a, b]
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy); t0, tm, t1 = (math.atan2(p[1] - uy, p[0] - ux) for p in (a, m, b))
+    span = (t1 - t0) % (2 * math.pi)
+    if (tm - t0) % (2 * math.pi) > span:      # the arc runs the other way round
+        span -= 2 * math.pi
+    return [(ux + r * math.cos(t0 + span * i / n), uy + r * math.sin(t0 + span * i / n)) for i in range(n + 1)]
+
+
+def _room(a, b, layer, copper, clr):
+    """The widest track along a-b on `layer` that keeps `clr` from all of `copper`."""
+    best = math.inf
+    for c in copper:
+        if c[0] is not None and c[0] != layer:
+            continue
+        if c[1] == "poly":
+            d = _seg_poly(a, b, c[2])
+        elif c[1] == "via":
+            d = _seg_dist(c[2][0], a, b) - c[2][1]
+        else:
+            d = _seg_seg(a, b, c[2][0], c[2][1]) - c[2][2]
+        best = min(best, 2 * (d - clr))
+    return best
 
 
 def _clear_stitching(self, segs, reach):
@@ -933,15 +1029,58 @@ def _rf_feeds(self, net: str | None = None, impedance: float = 50, min_width: fl
                 x0, y0, x1, y1 = map(float, m.groups()); segs.append(((x0, y0), (x1, y1)))
                 self._edit({"op": "remove", "id": it["id"]})
         nm = self._net(full)
+        # the width it was routed at: always clear, so a piece never necks below it
+        w0 = min([float(x) for it in items for x in re.findall(r"\(width ([\d.]+)\)", it["sexpr"])] or [w])
+        rl0 = self.rules(); clr = max(rl0.get("clearance") or 0.1, ((rl0.get("net_classes") or {}).get("Default") or {}).get("clearance") or 0)
+        # the planes cut away under the feed: another net's track there now runs through a keep-out; it is laid again
+        voids = [[tuple(p) for p in poly] for poly in f.get("void_polygons") or []]
+        copper = _copper_of(self, nm)
+        moved = sorted({c[3] for c in copper if c[1] == "seg" and c[0] in (f.get("voided") or []) and c[3]
+                        and any(_seg_poly(c[2][0], c[2][1], v) <= c[2][2] for v in voids)})
+        if moved:
+            gnd = None
+            with contextlib.suppress(HarnessError, KeyError):
+                gnd = self._net("GND")
+            # the ground net keeps its stitching: only its pieces inside the cut-away are taken up
+            for c in copper:
+                if c[1] == "seg" and c[3] == gnd and c[0] in (f.get("voided") or []) and any(_seg_poly(c[2][0], c[2][1], v) <= c[2][2] for v in voids):
+                    self._edit({"op": "remove", "id": c[4]})
+            if [n_ for n_ in moved if n_ != gnd]:
+                self.unroute(*[n_ for n_ in moved if n_ != gnd])
+            self.flush()
+            copper = _copper_of(self, nm)
+        necked = 0
+        def neck_room(p):
+            ap = [p[1], p[2]] if p[0] == "seg" else _arc_pts(p[1], p[2], p[3])
+            return min(_room(a, b, layer, copper, clr + 0.002) for a, b in zip(ap, ap[1:]))
         for run in _chain(segs):
             parts = _rounded(run, w) if round_bends else [("seg", run[i], run[i + 1]) for i in range(len(run) - 1)]
+            # a rounded bend cuts inside the corner the router laid: where that brings it nearer other copper than
+            # even the routed width allows, the bend keeps the router's corner
+            flat = []
             for p in parts:
-                if p[0] == "seg":
-                    self.add_item(f'(segment (start {_r(p[1][0])} {_r(p[1][1])}) (end {_r(p[2][0])} {_r(p[2][1])}) (width {_r(w)}) (layer "{layer}") (net "{nm}"))')
+                if p[0] == "arc" and neck_room(p) < w0 - 1e-6:
+                    flat += [("seg", p[1], p[4]), ("seg", p[4], p[3])]
                 else:
-                    self.add_item(f'(arc (start {_r(p[1][0])} {_r(p[1][1])}) (mid {_r(p[2][0])} {_r(p[2][1])}) (end {_r(p[3][0])} {_r(p[3][1])}) (width {_r(w)}) (layer "{layer}") (net "{nm}"))')
+                    flat.append(p)
+            for p in flat:
+                # a piece that passes another net's pad or track closer than the clearance at the full width keeps
+                # the widest width that fits there (a neck into the pad), never less than it was routed at
+                room = neck_room(p)
+                pw = w if room >= w else max(w0, math.floor(room * 1000) / 1000)
+                necked += pw < w
+                if p[0] == "seg":
+                    self.add_item(f'(segment (start {_r(p[1][0])} {_r(p[1][1])}) (end {_r(p[2][0])} {_r(p[2][1])}) (width {_r(pw)}) (layer "{layer}") (net "{nm}"))')
+                else:
+                    self.add_item(f'(arc (start {_r(p[1][0])} {_r(p[1][1])}) (mid {_r(p[2][0])} {_r(p[2][1])}) (end {_r(p[3][0])} {_r(p[3][1])}) (width {_r(pw)}) (layer "{layer}") (net "{nm}"))')
         self.flush()
-        row = {k: f[k] for k in ("net", "layer", "width", "gap", "impedance", "model", "reference", "voided", "note") if k in f}
+        if necked:
+            f["note"] = (f.get("note", "") + f" {necked} piece(s) necked beside other copper").strip()
+        if moved:
+            # the nets taken out of the cut-away planes, laid again round the keep-outs and the finished feed
+            r_ = self.route(nets=moved, fill=False)
+            f["rerouted"] = {"nets": moved, "left": r_.get("left") or {}}
+        row = {k: f[k] for k in ("net", "layer", "width", "gap", "impedance", "model", "reference", "voided", "note", "rerouted") if k in f}
         if fence:
             try:
                 rl = self.rules(); dc = (rl.get("net_classes") or {}).get("Default", {})

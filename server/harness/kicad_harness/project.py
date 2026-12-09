@@ -3318,7 +3318,22 @@ class Board(_Doc):
             nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', sx); net = (nm.group(1) or names.get(nm.group(2), nm.group(2))) if nm else ""
             lay = re.search(r'\(layers? "([^"]+)"', sx); layer = lay.group(1) if lay else ""
             a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
-            if it.get("kind") in ("segment", "arc") and a:
+            arc = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(mid ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
+            if it.get("kind") == "arc" and arc:
+                # an arc track: distance to the curve itself (an arc's chord would miss its bulge)
+                ax, ay, mx, my, bx, by = map(float, arc.groups()); w = float((re.search(r"\(width ([\d.]+)\)", sx) or [0, 0.2])[1])
+                dd = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+                if abs(dd) < 1e-12:
+                    gap = min(math.hypot(x - ax, y - ay), math.hypot(x - bx, y - by)) - w / 2
+                else:
+                    ux = ((ax * ax + ay * ay) * (my - by) + (mx * mx + my * my) * (by - ay) + (bx * bx + by * by) * (ay - my)) / dd
+                    uy = ((ax * ax + ay * ay) * (bx - mx) + (mx * mx + my * my) * (ax - bx) + (bx * bx + by * by) * (mx - ax)) / dd
+                    rr = math.hypot(ax - ux, ay - uy); t0, tm, t1, tp = (math.atan2(q[1] - uy, q[0] - ux) for q in ((ax, ay), (mx, my), (bx, by), (x, y)))
+                    span = (t1 - t0) % (2 * math.pi); ccw = (tm - t0) % (2 * math.pi) <= span
+                    on = ((tp - t0) % (2 * math.pi) <= span) if ccw else ((t0 - tp) % (2 * math.pi) <= 2 * math.pi - span)
+                    gap = (abs(math.hypot(x - ux, y - uy) - rr) if on else min(math.hypot(x - ax, y - ay), math.hypot(x - bx, y - by))) - w / 2
+                where = {"start": [ax, ay], "mid": [mx, my], "end": [bx, by], "width": w}
+            elif it.get("kind") in ("segment", "arc") and a:
                 x0, y0, x1, y1 = map(float, a.groups()); w = float((re.search(r"\(width ([\d.]+)\)", sx) or [0, 0.2])[1])
                 dx, dy = x1 - x0, y1 - y0; t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / ((dx * dx + dy * dy) or 1)))
                 gap = math.hypot(x - (x0 + t * dx), y - (y0 + t * dy)) - w / 2
