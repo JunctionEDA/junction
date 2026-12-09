@@ -20,6 +20,10 @@
 
 #include "ar_router.h"
 #include "ar_router_util.h"
+#include <array>
+#include <map>
+#include <set>
+#include <tuple>
 
 namespace ANALYSIS
 {
@@ -57,6 +61,56 @@ static std::optional<FanReport> fanoutOf( const std::optional<FanReport>& aRepor
     return out;
 }
 
+/// route.ts uncovered: the parts of the track a-b that no track in aKept (of the same net and layer, at least as
+/// wide) lies along.
+static std::vector<std::array<Pt, 2>> uncovered( const Pt& a, const Pt& b, double w, const std::vector<std::tuple<Pt, Pt, double>>& aKept )
+{
+    const double dx = b[0] - a[0], dy = b[1] - a[1], L = jsHypot( dx, dy );
+    std::vector<std::array<double, 2>> iv{ { 0, L } };
+
+    for( const auto& [p, q, tw] : aKept )
+    {
+        if( tw < w - 1e-9 )
+            continue;
+
+        if( std::abs( dx * ( p[1] - a[1] ) - dy * ( p[0] - a[0] ) ) / L > 1e-6 || std::abs( dx * ( q[1] - a[1] ) - dy * ( q[0] - a[0] ) ) / L > 1e-6 )
+            continue;
+
+        const double s0 = ( dx * ( p[0] - a[0] ) + dy * ( p[1] - a[1] ) ) / L, s1 = ( dx * ( q[0] - a[0] ) + dy * ( q[1] - a[1] ) ) / L;
+        const double lo = std::min( s0, s1 ), hi = std::max( s0, s1 );
+        std::vector<std::array<double, 2>> next;
+
+        for( const auto& [u, v] : iv )
+        {
+            if( hi <= u || lo >= v )
+            {
+                next.push_back( { u, v } );
+                continue;
+            }
+
+            if( lo > u )
+                next.push_back( { u, lo } );
+
+            if( hi < v )
+                next.push_back( { hi, v } );
+        }
+
+        iv = next;
+    }
+
+    auto at = [&]( double t ) -> Pt { return t <= 0 ? a : t >= L ? b : Pt{ r6( a[0] + dx * t / L ), r6( a[1] + dy * t / L ) }; };
+    std::vector<std::array<Pt, 2>> out;
+
+    for( const auto& [u, v] : iv )
+    {
+        if( v - u > 1e-6 )
+            out.push_back( { at( u ), at( v ) } );
+    }
+
+    return out;
+}
+
+
 RouteResult Router::result()
 {
     RouteResult R;
@@ -80,6 +134,107 @@ RouteResult Router::result()
     };
 
     JsSet<std::string> viaSeen;   // two connections of a net may each hold a via at the same spot: one is laid
+    // two routes of a net may run along the same stretch (a stitch between two pads along a row, over a third): the
+    // stretch is laid once, as KiCad flags a track lying along another of its own net (track_self_crossing)
+    std::map<std::string, std::vector<std::tuple<Pt, Pt, double>>> laidSegs;
+
+    // route.ts danglingStubs: last pieces of routes too short to count: a piece shorter than its width that leads from
+    // a joint of its route to a free end lying on other copper of its net (a route landed on another one), when the
+    // joint already touches all that copper.  KiCad takes such a piece, both of whose ends touch the same track, for a
+    // track with an unconnected end (CONNECTIVITY_DATA::TestTrackEndpointDangling).
+    std::set<const Obstacle*> dropped;
+    {
+        struct E
+        {
+            const Obstacle* o;
+            const Conn*     c;
+        };
+
+        auto same = []( const Pt& p, const Pt& q ) { return jsHypot( p[0] - q[0], p[1] - q[1] ) < 1e-6; };
+        JsMap<std::string, std::vector<E>> by;
+        JsSet<std::string>                 vias;
+
+        for( const ConnP& c : conns )
+        {
+            if( !c->nodes )
+                continue;
+
+            for( const ObstacleP& o : c->shapes )
+            {
+                if( o->shape->t == Shape::SEG )
+                    by.at( c->net + "\n" + std::to_string( o->layers[0] ) ).push_back( { o.get(), c.get() } );
+            }
+
+            for( int gi : c->viaCells )
+                vias.add( c->net + "\n" + key3( mm( gi % G.W, gi / G.W ) ) );
+        }
+
+        for( auto& [k, list] : by )
+        {
+            const std::string net = k.substr( 0, k.find( '\n' ) );
+
+            for( const E& ex : list )
+            {
+                const Shape& X = *ex.o->shape;
+
+                if( jsHypot( X.a[0] - X.b[0], X.a[1] - X.b[1] ) >= 2 * X.r )
+                    continue;
+
+                for( const auto& [F, J] : { std::pair<Pt, Pt>{ X.a, X.b }, std::pair<Pt, Pt>{ X.b, X.a } } )
+                {
+                    if( padNames.has( key3( F ) ) || vias.has( net + "\n" + key3( F ) ) )
+                        continue;
+
+                    bool joint = false;   // F is a joint too
+                    const E* adj = nullptr;
+
+                    for( const E& e : list )
+                    {
+                        if( e.o != ex.o && !dropped.count( e.o ) && ( same( e.o->shape->a, F ) || same( e.o->shape->b, F ) ) )
+                        {
+                            joint = true;
+                            break;
+                        }
+                    }
+
+                    if( joint )
+                        continue;
+
+                    for( const E& e : list )
+                    {
+                        if( e.o != ex.o && e.c == ex.c && !dropped.count( e.o ) && ( same( e.o->shape->a, J ) || same( e.o->shape->b, J ) ) )
+                        {
+                            adj = &e;
+                            break;
+                        }
+                    }
+
+                    if( !adj )
+                        continue;
+
+                    const double reach = std::min( X.r, adj->o->shape->r );
+                    bool         any = false, all = true;
+
+                    for( const E& e : list )
+                    {
+                        if( e.o == ex.o || &e == adj || dropped.count( e.o ) || !( pointGap( *e.o->shape, F[0], F[1] ) <= X.r ) )
+                            continue;
+
+                        any = true;
+
+                        if( !( pointGap( *e.o->shape, J[0], J[1] ) <= reach ) )
+                            all = false;
+                    }
+
+                    if( any && all )
+                    {
+                        dropped.insert( ex.o );
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     for( const ConnP& c : conns )
     {
@@ -171,18 +326,25 @@ RouteResult Router::result()
         {
             const Shape& sh = *o->shape;
 
-            if( sh.t != Shape::SEG || jsHypot( sh.a[0] - sh.b[0], sh.a[1] - sh.b[1] ) < 1e-6 )
+            if( sh.t != Shape::SEG || dropped.count( o.get() ) || jsHypot( sh.a[0] - sh.b[0], sh.a[1] - sh.b[1] ) < 1e-6 )
                 continue;
 
-            RouteItem it;
-            it.x1 = sh.a[0]; it.y1 = sh.a[1]; it.x2 = sh.b[0]; it.y2 = sh.b[1];
-            it.width = jsFixed( sh.r * 2, 4 );
-            it.layer = G.layers[o->layers[0]];
-            it.net = c->net;
-            it.conn = c->id;
-            R.items.push_back( it );
-            R.segments++;
-            R.length += jsHypot( sh.a[0] - sh.b[0], sh.a[1] - sh.b[1] );
+            const double w = jsFixed( sh.r * 2, 4 );
+            auto&        kept = laidSegs[c->net + "\n" + std::to_string( o->layers[0] )];
+
+            for( const auto& [a, b] : uncovered( sh.a, sh.b, w, kept ) )
+            {
+                kept.emplace_back( a, b, w );
+                RouteItem it;
+                it.x1 = a[0]; it.y1 = a[1]; it.x2 = b[0]; it.y2 = b[1];
+                it.width = w;
+                it.layer = G.layers[o->layers[0]];
+                it.net = c->net;
+                it.conn = c->id;
+                R.items.push_back( it );
+                R.segments++;
+                R.length += jsHypot( a[0] - b[0], a[1] - b[1] );
+            }
         }
 
         for( int gi : c->viaCells )

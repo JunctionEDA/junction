@@ -45,6 +45,11 @@ struct MPad
     int         index = 0;
     ShapeP      copper;                 ///< distances.ts padShape
     std::vector<double> drill;          ///< the numbers of (drill ...): none, one (round) or two (a slot)
+    // route.ts padThermal: how the pad meets a pour of its net
+    int    zoneConnect = -1;                ///< ZONE_CONNECTION of the pad, else its footprint's; -1 = the zone's
+    double thermalAngle = 90;               ///< spoke angle in degrees
+    double thermalGap = -1;                 ///< the pad's own thermal gap, -1 = the zone's
+    bool   circle = false;                  ///< round, or a custom pad with a round anchor
 };
 
 /// A zone or rule area as the router reads its node.
@@ -59,6 +64,8 @@ struct MZone
     double connectClearance = 0;            ///< (connect_pads (clearance c))
     bool   hasMinThickness = false;
     double minThickness = 0.25;
+    double thermalGap = 0.5;                ///< (fill (thermal_gap g))
+    int    padConnection = 1;               ///< ZONE_CONNECTION: 0 none, 1 thermal, 2 solid, 3 thermal for THT only
 };
 
 struct MItem
@@ -152,6 +159,14 @@ struct MText
     Box         box{};   ///< x0, y0, x1, y1 in mm, rounded outward to whole micrometres
 };
 
+/// route.ts copperShapes: a graphic shape on a copper layer, as the solid polygons of its copper.
+struct MCopperShape
+{
+    std::string                  layer;   ///< canonical copper layer name
+    std::string                  net;     ///< "" when none
+    std::vector<std::vector<Pt>> polys;   ///< to the nanometre
+};
+
 struct MDoc
 {
     std::vector<MItem>       items;
@@ -162,6 +177,7 @@ struct MDoc
     std::vector<ShapeP>      edgeShapes;              ///< drc.ts edgeShapes(doc).shapes
     std::vector<MKeepoutShape> keepoutShapes;         ///< canvas/keepout-layer.ts keepoutShapes
     std::vector<MText>       copperText;              ///< route.ts copperTexts(K, doc, copper), sorted
+    std::vector<MCopperShape> copperShapes;           ///< route.ts copperShapes(K, doc, copper), sorted
     STACKUP                  stackup;                 ///< impedance.ts stackupOf(K, doc)
     MSettings                settings;
     MNetlist                 netlist;                 ///< netlist.ts netlist(doc)
@@ -170,6 +186,9 @@ struct MDoc
 /// Read the board (call on the thread that owns it).
 /// aExtra: tracks and vias that are not on the board yet but count as if they were (on the board's nets).
 std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PCB_TRACK*>& aExtra = {} );
+
+/// netlist.ts clusterRoots: which island of touching copper each conductor is in (the index of its root).
+std::vector<int> ClusterRoots( const std::vector<MCond>& aConds );
 
 /// distances.ts shapeGap: the gap between two copper shapes (0 when they touch or overlap).
 double shapeGap( const Shape& a, const Shape& b );

@@ -69,14 +69,14 @@ function tsModel(doc, S) {
   for (const it of doc.items.values()) {
     if (it.kind === "footprint") {
       const pads = P.padsOf(it).map((p) => { const d = K.kid(p.node, "drill"); const nums = d ? d.slice(1).filter((v) => typeof v === "number") : [];
-        return { x: p.x, y: p.y, rot: p.rot, w: p.w, h: p.h, net: nl.table.key(p.net), number: p.number, type: p.type, shape: p.shape, drill: nums, copper: shapeJson(P.padShape(p)) }; });
+        return { x: p.x, y: p.y, rot: p.rot, w: p.w, h: p.h, net: nl.table.key(p.net), number: p.number, type: p.type, shape: p.shape, drill: nums, copper: shapeJson(P.padShape(p)), thermal: ((t) => [t.conn, t.angle, t.gap, t.circle])(R.padThermal(K, it, p)) }; });
       items.push({ kind: "footprint", ref: R.refOf(K, it.node), pads });
     } else if (it.kind === "zone") {
       const n = it.node, ko = K.kid(n, "keepout"); const no = (k) => { const c = ko && K.kid(ko, k); return !!c && K.str(c[1]) === "not_allowed"; };
       const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const layers = zoneLayerSet(l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : [], copper);
       const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness");
       items.push({ kind: "zone", net: nl.table.key(P.netOf(n)), layers, keepout: !!ko, polys: K.kids(n, "polygon").map((q) => K.ptsOf(q)).filter((q) => q.length >= 3).length,
-        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25 });
+        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25, thermal: ko ? [0.5, 1] : ((t) => [t.gap, t.conn])(R.zoneThermal(K, n)) });
     } else if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") items.push({ kind: it.kind });
   }
   const nets = [];
@@ -89,6 +89,7 @@ function tsModel(doc, S) {
   return {
     copper, layerType: lt, outline: P.boardOutline(doc).outline || [], edgeShapes: P.edgeShapes(doc).shapes.map(shapeJson),
     copperText: R.copperTexts(K, doc, copper),
+    copperShapes: R.copperShapes(K, P, doc, copper, nl),
     keepouts: KO.keepoutShapes({ items: doc.items, layers: doc.layers, copper }).map((k) => ({ pts: k.pts, layers: Array.from(k.layers) })),
     settings: { clearance: S.clearance, trackWidth: S.trackWidth, viaDiameter: S.viaDiameter, viaDrill: S.viaDrill, edgeClearance: S.edgeClearance, holeClearance: S.holeClearance, minClearance: S.minClearance, minTrackWidth: S.minTrackWidth, minViaDiameter: S.minViaDiameter, minThroughDrill: S.minThroughDrill, minViaAnnular: S.minViaAnnular },
     items,

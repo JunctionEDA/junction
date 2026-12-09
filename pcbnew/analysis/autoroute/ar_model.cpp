@@ -488,6 +488,27 @@ std::vector<std::vector<Pt>> keepoutPolys( const PCB_SHAPE* s )
     }
 }
 
+/// keepout-layer.ts copperPolys: a graphic shape on copper as the copper it is: the bands of its stroke round its
+/// outline (a rectangle, circle or polygon closed), and, when it is filled (solid or hatched), its area too.
+std::vector<std::vector<Pt>> copperPolys( const PCB_SHAPE* s )
+{
+    std::vector<std::vector<Pt>> g = keepoutPolys( s );
+    const SHAPE_T                t = s->GetShape();
+
+    if( g.empty() || t == SHAPE_T::SEGMENT || t == SHAPE_T::ARC || t == SHAPE_T::BEZIER )
+        return g;
+
+    const double    w = std::max( 0, s->GetWidth() ) / 1e6;
+    std::vector<Pt> ring = g[0];
+    ring.push_back( ring[0] );
+    std::vector<std::vector<Pt>> out = koBand( ring, w );
+
+    if( s->IsAnyFill() )
+        out.insert( out.begin(), g[0] );
+
+    return out;
+}
+
 // ---------------------------------------------------------------- pads
 
 std::string padType( const PAD* p )
@@ -1227,11 +1248,50 @@ ShapeP roundPadShape( double x, double y, double w, double h, double rot )
 
 // ---------------------------------------------------------------- the model
 
+/// netlist.ts clusterRoots: which island of touching copper each conductor is in (the index of its root).
+std::vector<int> ClusterRoots( const std::vector<MCond>& aConds )
+{
+    return clusterRoots( aConds );
+}
+
 /// route.ts textBoxMicrons: a text box rounded outward to whole micrometres (10 nm slack for last-digit noise).
 static Box TextBoxMicrons( const Box& b )
 {
     return { std::floor( b[0] * 1000 + 0.01 ) / 1000, std::floor( b[1] * 1000 + 0.01 ) / 1000,
              std::ceil( b[2] * 1000 - 0.01 ) / 1000, std::ceil( b[3] * 1000 - 0.01 ) / 1000 };
+}
+
+/// route.ts copperShapes' order: by copper layer (top first), then by the box of the copper.
+static void SortCopperShapes( std::vector<MCopperShape>& aShapes, const std::vector<std::string>& aCopper )
+{
+    auto ix = [&]( const std::string& l ) { return std::find( aCopper.begin(), aCopper.end(), l ) - aCopper.begin(); };
+
+    auto box = []( const MCopperShape& g )
+    {
+        Box b{ INFINITY, INFINITY, -INFINITY, -INFINITY };
+
+        for( const std::vector<Pt>& q : g.polys )
+        {
+            for( const Pt& p : q )
+                b = { std::min( b[0], p[0] ), std::min( b[1], p[1] ), std::max( b[2], p[0] ), std::max( b[3], p[1] ) };
+        }
+
+        return b;
+    };
+
+    std::stable_sort( aShapes.begin(), aShapes.end(),
+                      [&]( const MCopperShape& a, const MCopperShape& b )
+                      {
+                          if( ix( a.layer ) != ix( b.layer ) )
+                              return ix( a.layer ) < ix( b.layer );
+
+                          const Box ba = box( a ), bb = box( b );
+
+                          if( ba != bb )
+                              return ba < bb;
+
+                          return a.polys.size() < b.polys.size();
+                      } );
 }
 
 /// route.ts copperTexts' order: by copper layer (top first), then by box.
@@ -1308,6 +1368,15 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
                 p.drill.push_back( drill.y / 1e6 );
 
             p.copper = padCopper( pad, p );
+            p.zoneConnect = static_cast<int>( pad->GetLocalZoneConnection() );
+
+            if( p.zoneConnect < 0 )
+                p.zoneConnect = static_cast<int>( fp->GetLocalZoneConnection() );
+
+            p.circle = pad->GetShape( F_Cu ) == PAD_SHAPE::CIRCLE
+                       || ( pad->GetShape( F_Cu ) == PAD_SHAPE::CUSTOM && pad->GetAnchorPadShape( F_Cu ) == PAD_SHAPE::CIRCLE );
+            p.thermalAngle = pad->GetThermalSpokeAngle().AsDegrees();
+            p.thermalGap = pad->GetLocalThermalGapOverride().has_value() ? *pad->GetLocalThermalGapOverride() / 1e6 : -1;
             it.pads.push_back( std::move( p ) );
         }
 
@@ -1381,6 +1450,8 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
             mz.connectClearance = z->GetLocalClearance().value_or( 0 ) / 1e6;
             mz.hasMinThickness = true;
             mz.minThickness = z->GetMinThickness() / 1e6;
+            mz.thermalGap = z->GetThermalReliefGap() / 1e6;
+            mz.padConnection = static_cast<int>( z->GetPadConnection() );
         }
 
         D.items.push_back( std::move( it ) );
@@ -1728,6 +1799,48 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
 
         for( const BOARD_ITEM* g : aBoard->Drawings() )
             take( g );
+    }
+
+    // ---- graphic shapes on copper (route.ts copperShapes): the board's, and footprints' but for net ties
+    {
+        auto take = [&]( const BOARD_ITEM* g )
+        {
+            if( g->Type() != PCB_SHAPE_T || !IsCopperLayer( g->GetLayer() ) )
+                return;
+
+            const std::string layer = LSET::Name( g->GetLayer() ).ToStdString();
+
+            if( std::find( copper.begin(), copper.end(), layer ) == copper.end() )
+                return;
+
+            const PCB_SHAPE*             sh = static_cast<const PCB_SHAPE*>( g );
+            std::vector<std::vector<Pt>> polys = copperPolys( sh );
+
+            if( polys.empty() )
+                return;
+
+            for( std::vector<Pt>& q : polys )
+            {
+                for( Pt& p : q )
+                    p = { r6( p[0] ), r6( p[1] ) };
+            }
+
+            D.copperShapes.push_back( { layer, sh->GetNetCode() > 0 ? sh->GetNetname().ToStdString() : std::string(), std::move( polys ) } );
+        };
+
+        for( const FOOTPRINT* fp : aBoard->Footprints() )
+        {
+            if( fp->IsNetTie() )
+                continue;
+
+            for( const BOARD_ITEM* g : fp->GraphicalItems() )
+                take( g );
+        }
+
+        for( const BOARD_ITEM* g : aBoard->Drawings() )
+            take( g );
+
+        SortCopperShapes( D.copperShapes, copper );
     }
 
     // ---- text on copper (route.ts copperTexts): board texts, text boxes and footprint texts / fields that are shown,

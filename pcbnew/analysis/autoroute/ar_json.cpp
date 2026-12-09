@@ -700,6 +700,11 @@ J ModelToJson( const MDoc& D )
     for( const MText& t : D.copperText )
         j["copperText"].push_back( { { "layer", t.layer }, { "box", t.box } } );
 
+    j["copperShapes"] = J::array();
+
+    for( const MCopperShape& g : D.copperShapes )
+        j["copperShapes"].push_back( { { "layer", g.layer }, { "net", g.net }, { "polys", g.polys } } );
+
     j["keepouts"] = J::array();
 
     for( const MKeepoutShape& k : D.keepoutShapes )
@@ -729,7 +734,8 @@ J ModelToJson( const MDoc& D )
             for( const MPad& p : it.pads )
                 pads.push_back( { { "x", p.x }, { "y", p.y }, { "rot", p.rot }, { "w", p.w }, { "h", p.h }, { "net", p.net },
                                   { "number", p.number }, { "type", p.type }, { "shape", p.shape }, { "drill", p.drill },
-                                  { "copper", shapeJson( p.copper ) } } );
+                                  { "copper", shapeJson( p.copper ) },
+                                  { "thermal", { p.zoneConnect, p.thermalAngle, p.thermalGap, p.circle } } } );
 
             items.push_back( { { "kind", "footprint" }, { "ref", it.ref }, { "pads", pads } } );
         }
@@ -738,7 +744,8 @@ J ModelToJson( const MDoc& D )
             const MZone& z = it.zone;
             items.push_back( { { "kind", "zone" }, { "net", z.net }, { "layers", z.layers }, { "keepout", z.keepout },
                                { "polys", z.polygons.size() }, { "noTracks", z.noTracks }, { "noVias", z.noVias },
-                               { "noPour", z.noPour }, { "clr", z.connectClearance }, { "minW", z.minThickness } } );
+                               { "noPour", z.noPour }, { "clr", z.connectClearance }, { "minW", z.minThickness },
+                               { "thermal", { z.thermalGap, z.padConnection } } } );
         }
         else
         {

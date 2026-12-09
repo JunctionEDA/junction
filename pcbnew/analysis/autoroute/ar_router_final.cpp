@@ -21,6 +21,9 @@
 #include "ar_router.h"
 #include "ar_router_util.h"
 
+#include <map>
+#include <set>
+
 namespace ANALYSIS
 {
 namespace AR
@@ -255,6 +258,10 @@ void Router::joinOwn()
         Pt     p;
     };
 
+    // a route cut back to end on another one hangs on it from then on, like one laid to land on it: the other may not
+    // be cut back past that place (two routes sharing their last stretch into a pad would each leave it to the other)
+    std::map<const Conn*, std::set<const Conn*>> hungOn;
+
     for( auto& [netKey, list] : byNet )
     {
         const NetInfoP net = netOf( netKey );
@@ -387,6 +394,8 @@ void Router::joinOwn()
             // where it touches the other routes of its net, and where another route ends on it (that one hangs on it)
             double              head = 0, tail = total;
             std::optional<Pt>   headAt, tailAt;
+            const Conn*         headBy = nullptr;
+            const Conn*         tailBy = nullptr;
             std::vector<double> holds;
             bool                unknown = false;
 
@@ -396,7 +405,8 @@ void Router::joinOwn()
                     continue;
 
                 const int  sd = find( d->a->cluster );
-                const bool hangs = d->landed == c->id;
+                const auto hd = hungOn.find( d.get() );
+                const bool hangs = d->landed == c->id || ( hd != hungOn.end() && hd->second.count( c.get() ) );
                 bool       seen = false;
 
                 if( d->pair )
@@ -460,12 +470,14 @@ void Router::joinOwn()
                             {
                                 tail = h.t;
                                 tailAt = h.p;
+                                tailBy = d.get();
                             }
 
                             if( sd == side0 && h.t > head )
                             {
                                 head = h.t;
                                 headAt = h.p;
+                                headBy = d.get();
                             }
                         }
                     }
@@ -565,6 +577,12 @@ void Router::joinOwn()
             c->viaCells = vias;
             place( *c, 1 );
             stat.joinedOwn++;
+
+            for( const Conn* by : { headAt ? headBy : nullptr, tailAt ? tailBy : nullptr } )
+            {
+                if( by )
+                    hungOn[c.get()].insert( by );
+            }
         }
     }
 }

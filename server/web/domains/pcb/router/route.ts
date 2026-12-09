@@ -1,7 +1,9 @@
 // Autorouter — the run: what to connect, in which order, with rip-up and retry, and the tracks and vias that
 // come out.  Pure: reads a parsed board and the design rules, returns item nodes; nothing is written to the board
 // here (the caller commits them as ordinary edits).
-import { keepoutShapes } from "../canvas/keepout-layer";
+import { copperPolys, keepoutShapes, SHAPE_HEADS } from "../canvas/keepout-layer";
+import { atOf, rotator } from "../canvas/sexpr";
+import { strokeTextBox } from "../canvas/text";
 import { bboxOf, buildClass, domainGap, DX, DY, fillPoly, Grid, growFor, growVia, Obstacle, pickGrid, pointGap, Pt, RuleClass, Shape, stamp, stampClass, viaFits } from "./grid";
 import { minCut } from "./ripcut";
 import { costOf, dirOf, Features, featuresOf, Node, probe, ProbeResult, Terminal, Win, work } from "./probe";
@@ -234,7 +236,9 @@ export interface ConnReport {
   routed: boolean; length: number; vias: number; bends: number; layers: string[]; detourRatio: number;
   reason?: "blocked" | "no-room" | "rule" | "budget"; detail?: string; blockedBy?: { nets: string[]; items: string[] };
 }
-export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt }
+export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt; pad?: PadThermal }
+/** How a pad meets a pour of its net (padThermal): its size and turn, its zone connection (-1 = the zone's), spoke angle and thermal gap (-1 = the zone's). */
+export interface PadThermal { w: number; h: number; rot: number; circle: boolean; tht: boolean; conn: number; angle: number; gap: number }
 export interface Conn {
   id: number; net: string; cls: RuleClass; a: Anchor; b: Anchor; len: number;
   nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
@@ -265,7 +269,7 @@ interface EscEnd { P: Anchor; N: Anchor; legP: Pt[]; legN: Pt[]; len: number }
 interface Lead { e: Pt; s: number }   // each track first leaves its pad straight, this far, before it turns in to its partner
 interface Guide { allowed: boolean[] | null; allowVias: boolean; maxVias: number; avoid: [number, number, number, number][]; viaAvoid: [number, number, number, number][]; rank: number; priority: number }
 interface Found { res: ProbeResult; owner: Map<number, number>; flip: boolean; esc?: (Pt | undefined)[] }
-interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number } }
+interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number; gap: number; conn: number } }
 
 const r6 = (v: number) => { const x = +(+v).toFixed(6); return x === 0 ? 0 : x; };
 
@@ -299,6 +303,8 @@ export class Router {
     }
     // text on a copper layer is copper with no net: kept clear of by its box, at the board's clearance
     for (const t of copperTexts(K, doc, copper)) { const li = copper.indexOf(t.layer), b = t.box; if (li < 0) continue; push({ net: "", layers: [li], shape: { t: "poly", pts: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], solid: true } as Shape, clr: s.clearance }); }
+    // graphic shapes on a copper layer are copper too: of their net when they have one, else of none (net ties' excepted)
+    for (const g of copperShapes(K, P, doc, copper, nl)) { const net = g.net; for (const pts of g.polys) push({ net, layers: [copper.indexOf(g.layer)], shape: { t: "poly", pts, solid: true } as Shape, clr: net ? P.netClearance(s, net) : s.clearance }); }
     for (const e of P.edgeShapes(doc).shapes) push({ net: "", layers: all, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);   // the fan-out laid before routing stays copper of its net
     // Fan-out lanes.  Each pin of a fine-pitch chip (QFN, QFP, 0.5 mm pitch and finer) keeps a short straight lane
@@ -385,7 +391,7 @@ export class Router {
     // rule areas
     const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu") all.forEach((i) => out.add(i)); else if (nm === "F&B.Cu") { out.add(0); out.add(copper.length - 1); } else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
     // A zone's outline may carry holes as further polygons: inside means inside an odd number of them.
-    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number }[] = [];
+    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number; gap: number; conn: number }[] = [];
     const cellsIn = (polys: Pt[][]): Uint8Array => { const t = new Uint8Array(W * H); for (const pts of polys) fillPoly(G, pts, (x0, x1, iy) => { for (let i = iy * W + x0; i <= iy * W + x1; i++) t[i] ^= 1; }); return t; };
     const ncs = Object.values(s.netclasses || {}) as { track_width?: number; via_diameter?: number }[];
     const maxTrack = Math.max(s.trackWidth || 0, ...ncs.map((c) => c.track_width || 0)), maxVia = Math.max(s.viaDiameter || 0, ...ncs.map((c) => c.via_diameter || 0));
@@ -416,7 +422,7 @@ export class Router {
         const tt = band(polys, t, maxTrack / 2), tv = band(polys, t, maxVia / 2);
         if (no("tracks")) for (const l of layers) { const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
         if (no("vias")) for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
-      } else if (layers.length) { const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness"); zones.push({ net: nl.table.key(P.netOf(n)), layers, polys, clr: cc ? K.num(cc[1], 0) : 0, minW: mt ? K.num(mt[1], 0.25) : 0.25 }); }
+      } else if (layers.length) { const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness"); zones.push({ net: nl.table.key(P.netOf(n)), layers, polys, clr: cc ? K.num(cc[1], 0) : 0, minW: mt ? K.num(mt[1], 0.25) : 0.25, ...zoneThermal(K, n) }); }
     }
     // ours: shapes on a keep-out layer (canvas/keepout-layer.ts) keep tracks, vias and pours out like such a rule area
     for (const k of keepoutShapes({ items: doc.items, layers: doc.layers, copper } as never)) {
@@ -523,15 +529,25 @@ export class Router {
       if (!net.key || (want && !want.has(net.key) && !poured.has(net.key))) continue;
       const watchOnly = !!want && !want.has(net.key);
       const clusters: Anchor[][] = [];
+      // A net this run pours: its fill as it is in the file predates these tracks and will be filled again, so the
+      // pads it joins are not counted as joined: each island is taken as its tracks, vias and pads make it, and what
+      // the new fill really joins is worked out by the pour model (pourState) and stitched where it falls short.
+      const refill = useZones && zones.some((z: any) => z.net === net.key); const groups: any[][] = [];
       for (const cl of net.clusters) {
+        if (!refill || !cl.items.some((c: any) => c.kind === "zone")) { groups.push(cl.items); continue; }
+        const conds = cl.items.filter((c: any) => c.kind !== "zone"); const roots: number[] = P.clusterRoots(conds); const by = new Map<number, any[]>();
+        conds.forEach((c: any, i: number) => { let g = by.get(roots[i]); if (!g) by.set(roots[i], g = []); g.push(c); });
+        for (const g of by.values()) groups.push(g);
+      }
+      for (const items of groups) {
         const anchors: Anchor[] = [];
-        for (const c of cl.items) {
+        for (const c of items) {
           if (c.kind === "zone") continue;
           const layers = Array.from(c.layers as Set<string>).map((l) => copper.indexOf(l)).filter((i) => i >= 0); if (!layers.length) continue;
           for (const p of c.anchors) {
             const ix = Math.round((p[0] - G.ox) / G.g), iy = Math.round((p[1] - G.oy) / G.g);
             if (ix < 0 || iy < 0 || ix >= W || iy >= H || (G.outside && G.outside[iy * W + ix])) continue;   // off the board: nothing to route to
-            anchors.push({ p: [p[0], p[1]], layers, shape: c.kind === "pad" || c.kind === "via" ? c.shape : { t: "circle", x: p[0], y: p[1], r: (c.width || 0.2) / 2 }, cluster: 0, narrow: c.kind === "pad" && c.pad.type === "smd" ? Math.min(c.pad.w, c.pad.h) : undefined, axis: c.kind === "pad" && c.pad.type === "smd" ? padAxis(c.pad) : undefined });
+            anchors.push({ p: [p[0], p[1]], layers, shape: c.kind === "pad" || c.kind === "via" ? c.shape : { t: "circle", x: p[0], y: p[1], r: (c.width || 0.2) / 2 }, cluster: 0, narrow: c.kind === "pad" && c.pad.type === "smd" ? Math.min(c.pad.w, c.pad.h) : undefined, axis: c.kind === "pad" && c.pad.type === "smd" ? padAxis(c.pad) : undefined, pad: c.kind === "pad" ? padThermal(K, c.item, c.pad) : undefined });
           }
         }
         if (anchors.length) { for (const a of anchors) a.grp = clusters.length; clusters.push(anchors); }
@@ -563,7 +579,7 @@ export class Router {
           const merged: Anchor[] = []; for (const i of covered) merged.push(...clusters[i]);
           this.zoneCovered += covered.length - 1; clusters.length = 0; clusters.push(merged, ...rest); zoneCluster = 0;
           zoneCells = [];
-          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)) };
+          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)), gap: mine[0].gap, conn: mine[0].conn };
           for (const z of mine) { const t = cellsIn(z.polys); for (const l of z.layers) { const m = pour.mask[l] || (pour.mask[l] = new Uint8Array(W * H)); const sh = this.opts.splitPlaneEnds ? shared()[l] : null; for (let i = 0; i < t.length; i++) if (t[i] && !(G.noPour && G.noPour[i])) { m[i] = 1; if (!sh || sh[i] !== 2) zoneCells.push({ ix: i % W, iy: (i / W) | 0, l }); } } }   // where pours of two nets overlap, the fill may be the other's: no end there
         }
       }
@@ -2422,22 +2438,36 @@ export class Router {
     const key = `pour/${pour.width}/${pour.clr}`; let cls = G.classes.get(key);
     if (!cls) { cls = buildClass(G, key, pour.width, pour.clr, nc.viaD, nc.viaDrill); for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G, cls, sh, 1, false); }
     const label: (Int32Array | null)[] = pour.mask.map(() => null); let pieces = 0;
+    // A pad the pour meets with a thermal relief (or not at all) keeps the fill a thermal gap away: its copper and the
+    // ring round it are no pour, so the pad joins only what its four spokes reach (ZONE_FILLER::buildThermalSpokes),
+    // not every piece that comes near it.  A pad connected solidly is pour like the net's tracks and vias.
+    const anchors = net.anchors || []; const reach = (a: Anchor) => (a.pad!.gap >= 0 ? a.pad!.gap : pour.gap) + pour.width / 2;
+    const connOf = (a: Anchor): number => { const pd = a.pad; if (!pd || !a.shape) return 2; const k = pd.conn >= 0 ? pd.conn : pour.conn; return k === 3 ? (pd.tht ? 1 : 2) : k; };
+    const block: (Uint8Array | null)[] = pour.mask.map(() => null);
+    for (const a of anchors) {
+      if (connOf(a) === 2) continue; const pd = a.pad!, rr = reach(a), R0 = Math.hypot(pd.w, pd.h) / 2 + rr;
+      const x0 = Math.max(0, Math.floor((a.p[0] - R0 - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((a.p[0] + R0 - G.ox) / G.g)), y0 = Math.max(0, Math.floor((a.p[1] - R0 - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((a.p[1] + R0 - G.oy) / G.g));
+      for (const l of a.layers) { if (!pour.mask[l]) continue; const b = block[l] || (block[l] = new Uint8Array(W * H));
+        for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) if (pointGap(a.shape!, G.ox + ix * G.g, G.oy + iy * G.g) < rr) b[iy * W + ix] = 1; }
+    }
     this.lift(net, 1, cls);
     try {
       for (let l = 0; l < pour.mask.length; l++) {
-        const mask = pour.mask[l]; if (!mask) continue; const free = cls.full[l]; const lab = label[l] = new Int32Array(W * H); const stack: number[] = [];
+        const mask = pour.mask[l]; if (!mask) continue; const free = cls.full[l]; const lab = label[l] = new Int32Array(W * H); const stack: number[] = []; const blk = block[l];
         for (let i0 = 0; i0 < W * H; i0++) {
-          if (!mask[i0] || free[i0] || lab[i0]) continue; lab[i0] = ++pieces; stack.push(i0);
+          if (!mask[i0] || free[i0] || lab[i0] || (blk && blk[i0])) continue; lab[i0] = ++pieces; stack.push(i0);
           while (stack.length) { const i = stack.pop()!; const x = i % W;
-            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && mask[j] && !free[j] && !lab[j]) { lab[j] = pieces; stack.push(j); } }
+            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && mask[j] && !free[j] && !lab[j] && !(blk && blk[j])) { lab[j] = pieces; stack.push(j); } }
         }
       }
     } finally { this.lift(net, -1, cls); }
-    const anchors = net.anchors || []; let ng = 0; for (const a of anchors) ng = Math.max(ng, (a.grp || 0) + 1);
+    let ng = 0; for (const a of anchors) ng = Math.max(ng, (a.grp || 0) + 1);
     const routed = net.conns.filter((c) => c.nodes); const parent = Array.from({ length: ng + pieces + 1 + routed.length }, (_, i) => i);
     const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }; const join = (a: number, b: number) => { parent[find(a)] = find(b); };
     const at = (l: number, ix: number, iy: number) => { const lab = label[l]; return lab && ix >= 0 && iy >= 0 && ix < W && iy < H ? lab[iy * W + ix] : 0; };
-    for (const a of anchors) {   // a pad joins the piece its copper lies in
+    for (const a of anchors) {   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
+      const k = connOf(a); if (k === 0) continue;
+      if (k === 1) { const pd = a.pad!; for (const [tx, ty] of spokeTips(pd, reach(a) + G.g)) { const ix = Math.round((a.p[0] + tx - G.ox) / G.g), iy = Math.round((a.p[1] + ty - G.oy) / G.g); for (const l of a.layers) { const id = at(l, ix, iy); if (id) join(a.grp || 0, ng + id); } } continue; }
       const sh = a.shape as any; const r = sh ? (sh.t === "circle" ? sh.r : Math.min(sh.w || 0, sh.h || 0) / 2 || sh.r || 0) : 0; const n = Math.max(0, Math.floor(r / G.g));
       const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
       for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) join(a.grp || 0, ng + id); }
@@ -2559,6 +2589,9 @@ export class Router {
     const byNet = new Map<string, Conn[]>(); for (const c of this.conns) if (c.nodes) { let l = byNet.get(c.net); if (!l) byNet.set(c.net, l = []); l.push(c); }
     const key = (p: Pt) => p[0].toFixed(4) + "," + p[1].toFixed(4); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3;
     const orient = (a: Pt, b: Pt, c: Pt) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    // a route cut back to end on another one hangs on it from then on, like one laid to land on it: the other may not
+    // be cut back past that place (two routes sharing their last stretch into a pad would each leave it to the other)
+    const hungOn = new Map<Conn, Set<Conn>>();
     for (const [netKey, list] of byNet) {
       const net = this.netOf(netKey); if (list.length < 2 || net.zoneCells || this.kindOf(netKey) === "rf") continue;
       for (const c of list) {
@@ -2577,9 +2610,9 @@ export class Router {
         if (used.size !== segs.length) continue; const total = t; const E0 = chain[0].from, E1 = chain[chain.length - 1].to;
         const side0 = same(E0, c.a.p) ? sideA : same(E0, c.b.p) ? sideB : same(E1, c.a.p) ? sideB : same(E1, c.b.p) ? sideA : -1; if (side0 < 0) continue; const side1 = side0 === sideA ? sideB : sideA;
         // where it touches the other routes of its net, and where another route ends on it (that one hangs on it)
-        let head = 0, tail = total, headAt: Pt | null = null, tailAt: Pt | null = null; const holds: number[] = []; let unknown = false;
+        let head = 0, tail = total, headAt: Pt | null = null, tailAt: Pt | null = null, headBy: Conn | null = null, tailBy: Conn | null = null; const holds: number[] = []; let unknown = false;
         for (const d of list) {
-          if (d === c || !d.nodes) continue; const sd = find(d.a.cluster); const hangs = d.landed === c.id; let seen = false;
+          if (d === c || !d.nodes) continue; const sd = find(d.a.cluster); const hangs = d.landed === c.id || !!(hungOn.get(d) && hungOn.get(d)!.has(c)); let seen = false;
           if (d.pair) { if (hangs) unknown = true; continue; }
           for (const q0 of d.shapes) { if (q0.shape.t !== "seg") continue; const q = q0.shape as Seg; const line = { ...q, t: "seg", r: 0 } as unknown as Shape;
             for (let i = 0; i < chain.length; i++) { const pc = chain[i]; if (pc.l !== q0.layers[0] || pc.len < 1e-6) continue; const hits: { t: number; p: Pt }[] = [];
@@ -2589,7 +2622,7 @@ export class Router {
               const mine = { t: "seg", a: pc.from, b: pc.to, r: 0 } as unknown as Shape;
               for (const e of [q.a, q.b]) if (pointGap(mine, e[0], e[1]) <= 1e-4 && !same(e, pc.from) && !same(e, pc.to)) hits.push({ t: pc.t0 + Math.hypot(e[0] - pc.from[0], e[1] - pc.from[1]), p: e });   // the other track ends on it
               for (const h of hits) { if (h.t < 1e-3 || h.t > total - 1e-3) continue; if (hangs) { holds.push(h.t); seen = true; continue; }
-                if (sd === side1 && h.t < tail) { tail = h.t; tailAt = h.p; } if (sd === side0 && h.t > head) { head = h.t; headAt = h.p; } } } }
+                if (sd === side1 && h.t < tail) { tail = h.t; tailAt = h.p; tailBy = d; } if (sd === side0 && h.t > head) { head = h.t; headAt = h.p; headBy = d; } } } }
           if (hangs && !seen) unknown = true;
         }
         if (unknown || (!headAt && !tailAt)) continue;
@@ -2606,6 +2639,7 @@ export class Router {
         c.shapes = [...kept, ...c.shapes.filter((o) => o.shape.t !== "seg" && (o.shape.t !== "circle" || stays((o.shape as { x: number }).x, (o.shape as unknown as { y: number }).y)))];
         c.viaCells = c.viaCells.filter((gi) => { const p = this.mm({ ix: gi % this.G.W, iy: (gi / this.G.W) | 0 }); return stays(p[0], p[1]); });
         this.place(c, 1); this.stat.joinedOwn = (this.stat.joinedOwn || 0) + 1;
+        for (const by of [headAt ? headBy : null, tailAt ? tailBy : null]) if (by) { let h = hungOn.get(c); if (!h) hungOn.set(c, h = new Set()); h.add(by); }
       }
     }
   }
@@ -2700,6 +2734,36 @@ export class Router {
     for (const n of this.G.obstacles.keys()) if (n) { const k = this.kindOf(n); if (k !== "digital" && k !== "supply") kinds[n] = k; }
     return { kinds, quiet: this.sepGaps.quiet, noisy: this.sepGaps.noisy, relaxed: Array.from(this.relaxed) };
   }
+  /**
+   * Last pieces of routes too short to count: a piece shorter than its width that leads from a joint of its route to a
+   * free end lying on other copper of its net (a route landed on another one), when the joint already touches all
+   * that copper.  KiCad takes such a piece, both of whose ends touch the same track, for a track with an unconnected
+   * end (CONNECTIVITY_DATA::TestTrackEndpointDangling); without it the route still meets the same copper.
+   */
+  danglingStubs(): Set<Obstacle> {
+    type Seg = { a: Pt; b: Pt; r: number }; const G = this.G; const out = new Set<Obstacle>(); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
+    const by = new Map<string, { o: Obstacle; c: Conn }[]>(); const vias = new Set<string>(); const k3 = (p: Pt) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    for (const c of this.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) if (o.shape.t === "seg") { const k = c.net + "\n" + o.layers[0]; let l = by.get(k); if (!l) by.set(k, l = []); l.push({ o, c }); }
+      for (const gi of c.viaCells) vias.add(c.net + "\n" + k3(this.mm({ ix: gi % G.W, iy: (gi / G.W) | 0 })));
+    }
+    for (const [k, list] of by) {
+      const net = k.slice(0, k.indexOf("\n"));
+      for (const { o: x, c } of list) {
+        const X = x.shape as Seg; if (Math.hypot(X.a[0] - X.b[0], X.a[1] - X.b[1]) >= 2 * X.r) continue;
+        for (const [F, J] of [[X.a, X.b], [X.b, X.a]] as [Pt, Pt][]) {
+          if (this.padNames.has(k3(F)) || vias.has(net + "\n" + k3(F))) continue;
+          if (list.some((e) => e.o !== x && !out.has(e.o) && (same((e.o.shape as Seg).a, F) || same((e.o.shape as Seg).b, F)))) continue;   // F is a joint too
+          const adj = list.find((e) => e.o !== x && e.c === c && !out.has(e.o) && (same((e.o.shape as Seg).a, J) || same((e.o.shape as Seg).b, J))); if (!adj) continue;
+          const reach = Math.min(X.r, (adj.o.shape as Seg).r);
+          const hit = list.filter((e) => e.o !== x && e !== adj && !out.has(e.o) && pointGap(e.o.shape, F[0], F[1]) <= X.r);
+          if (hit.length && hit.every((e) => pointGap(e.o.shape, J[0], J[1]) <= reach)) { out.add(x); break; }
+        }
+      }
+    }
+    return out;
+  }
   ms = 0; passes = 0;
   result(): RouteResult {
     const ms = this.ms, passes = this.passes;
@@ -2707,6 +2771,10 @@ export class Router {
     const span = [G.layers[0], G.layers[G.layers.length - 1]];
     const connections: ConnReport[] = []; const end = (p: Pt) => { const pad = this.padNames.get(p[0].toFixed(3) + "," + p[1].toFixed(3)); return pad ? { x: r6(p[0]), y: r6(p[1]), pad } : { x: r6(p[0]), y: r6(p[1]) }; };
     const viaSeen = new Set<string>();   // two connections of a net may each hold a via at the same spot: one is laid
+    // two routes of a net may run along the same stretch (a stitch between two pads along a row, over a third): the
+    // stretch is laid once, as KiCad flags a track lying along another of its own net (track_self_crossing)
+    const laidSegs = new Map<string, [Pt, Pt, number][]>();
+    const dropped = this.danglingStubs();
     for (const c of this.conns) {
       if (c.moot && !c.nodes) continue;
       const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b; const rep: ConnReport = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 }; connections.push(rep);
@@ -2719,8 +2787,11 @@ export class Router {
       { let len = 0; const ls = new Set<number>(); for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") { len += Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]); ls.add(o.layers[0]); } }
         rep.length = +len.toFixed(3); rep.vias = c.viaCells.length; rep.bends = c.feat ? c.feat.b45 + c.feat.b90 : 0; rep.layers = Array.from(ls).sort().map((l) => G.layers[l]); rep.detourRatio = c.len > 1e-6 ? +(len / c.len).toFixed(2) : 1; }
       const net = this.netOf(c.net).obj; if (c.zoneEnd) zoneEnds++;
-      const seg = (a: Pt, b: Pt, l: number, w: number) => { if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) return; items.push({ kind: "segment", node: P.segmentNode(doc, a, b, w, G.layers[l], net), net, netName: c.net, conn: c.id }); segments++; length += Math.hypot(a[0] - b[0], a[1] - b[1]); };
-      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") seg(sh.a, sh.b, o.layers[0], +(sh.r * 2).toFixed(4)); }   // stubs and runs, each at its own width
+      const seg = (a0: Pt, b0: Pt, l: number, w: number) => {
+        if (Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) < 1e-6) return; const k = c.net + "\n" + l; let kept = laidSegs.get(k); if (!kept) laidSegs.set(k, kept = []);
+        for (const [a, b] of uncovered(a0, b0, w, kept)) { kept.push([a, b, w]); items.push({ kind: "segment", node: P.segmentNode(doc, a, b, w, G.layers[l], net), net, netName: c.net, conn: c.id }); segments++; length += Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      };
+      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg" && !dropped.has(o)) seg(sh.a, sh.b, o.layers[0], +(sh.r * 2).toFixed(4)); }   // stubs and runs, each at its own width
       for (const gi of c.viaCells) { const vk = c.net + "\n" + gi; if (viaSeen.has(vk)) continue; viaSeen.add(vk); const p = this.mm({ ix: gi % G.W, iy: (gi / G.W) | 0 }); items.push({ kind: "via", node: P.viaNode(doc, p[0], p[1], c.cls.viaD, c.cls.viaDrill, net, span), net, netName: c.net, conn: c.id }); vias++; }
     }
     // an escape is laid with the first route that starts from it; one nothing was routed from stays off the board
@@ -2738,7 +2809,56 @@ export class Router {
   }
 }
 
-/** A footprint's reference designator. */
+/** The parts of the track a-b that no track in `kept` (of the same net and layer, at least as wide) lies along. */
+export function uncovered(a: Pt, b: Pt, w: number, kept: [Pt, Pt, number][]): [Pt, Pt][] {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); let iv: [number, number][] = [[0, L]];
+  for (const [p, q, tw] of kept) {
+    if (tw < w - 1e-9) continue;
+    if (Math.abs(dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / L > 1e-6 || Math.abs(dx * (q[1] - a[1]) - dy * (q[0] - a[0])) / L > 1e-6) continue;
+    const s0 = (dx * (p[0] - a[0]) + dy * (p[1] - a[1])) / L, s1 = (dx * (q[0] - a[0]) + dy * (q[1] - a[1])) / L; const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+    const next: [number, number][] = []; for (const [u, v] of iv) { if (hi <= u || lo >= v) { next.push([u, v]); continue; } if (lo > u) next.push([u, lo]); if (hi < v) next.push([hi, v]); } iv = next;
+  }
+  const at = (t: number): Pt => t <= 0 ? a : t >= L ? b : [r6(a[0] + dx * t / L), r6(a[1] + dy * t / L)];
+  return iv.filter(([u, v]) => v - u > 1e-6).map(([u, v]) => [at(u), at(v)]);
+}
+/** cos and sin of a whole number of degrees, exact at the quarter turns (EDA_ANGLE::Cos / Sin). */
+function cosSin(deg: number): [number, number] {
+  const d = ((deg % 360) + 360) % 360;
+  if (d === 0) return [1, 0]; if (d === 90) return [0, 1]; if (d === 180) return [-1, 0]; if (d === 270) return [0, -1];
+  const r = d * Math.PI / 180; return [Math.cos(r), Math.sin(r)];
+}
+/** RotatePoint: (x, y) turned by deg the way KiCad turns a pad. */
+function turn(x: number, y: number, deg: number): Pt { const [c, s] = cosSin(deg); return [x * c + y * s, -x * s + y * c]; }
+/**
+ * The test points of a pad's four thermal spokes, from its centre (ZONE_FILLER::buildThermalSpokes): where each spoke
+ * leaves the pad's unturned box grown by `grow`, the box turned with the pad.  A round pad's spokes are laid at 0 and
+ * turned by the spoke angle; any other pad's run at the spoke angle and its quarter turns, cut by the box.
+ */
+export function spokeTips(pd: PadThermal, grow: number): Pt[] {
+  const hx = pd.w / 2 + grow, hy = pd.h / 2 + grow; const out: Pt[] = [];
+  for (let k = 0; k < 4; k++) {
+    let t: Pt;
+    if (pd.circle) { const [c, s] = cosSin(k * 90); t = turn(c * hx, s * hy, pd.angle); }
+    else { const [dx, dy] = cosSin(k * 90 + pd.angle);
+      if (dx === 0) t = [0, dy * hy]; else if (dy === 0) t = [dx * hx, 0];
+      else { const d = Math.min(hx / Math.abs(dx), hy / Math.abs(dy)); t = [dx * d, dy * d]; } }
+    out.push(turn(t[0], t[1], pd.rot));
+  }
+  return out;
+}
+/** How a pad meets its net's pours: (zone_connect) of the pad, else of its footprint (-1: the zone's), (thermal_bridge_angle) or the shape's default, (thermal_gap). */
+export function padThermal(K: any, fp: any, p: any): PadThermal {
+  const n = p.node; const zc = K.kid(n, "zone_connect") || (fp && fp.node && K.kid(fp.node, "zone_connect"));
+  const ang = K.kid(n, "thermal_bridge_angle"), tg = K.kid(n, "thermal_gap"); const opt = K.kid(n, "options"), anc = opt && K.kid(opt, "anchor");
+  const base = p.shape === "custom" ? (anc ? K.str(anc[1]) : "circle") : p.shape; const circle = base === "circle";
+  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K.num(zc[1], -1) : -1, angle: ang ? K.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K.num(tg[1], -1) : -1 };
+}
+/** A zone's thermal gap and pad connection (ZONE_CONNECTION: 0 none, 1 thermal, 2 solid, 3 thermal for through-hole pads only). */
+export function zoneThermal(K: any, n: any): { gap: number; conn: number } {
+  const cp = K.kid(n, "connect_pads"); const mode = cp ? cp.slice(1).find((x: any) => !Array.isArray(x)) : undefined; const m = mode === undefined ? "" : K.str(mode);
+  const fl = K.kid(n, "fill"), tg = fl && K.kid(fl, "thermal_gap");
+  return { gap: tg ? K.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
+}
 /** A text box rounded outward to whole micrometres (10 nm slack), so the web and desktop engines' last-digit differences cannot move it. */
 const textBoxMicrons = (b: number[]): [number, number, number, number] =>
   [Math.floor(b[0] * 1000 + 0.01) / 1000, Math.floor(b[1] * 1000 + 0.01) / 1000, Math.ceil(b[2] * 1000 - 0.01) / 1000, Math.ceil(b[3] * 1000 - 0.01) / 1000];
@@ -2754,22 +2874,83 @@ export function copperTexts(K: any, doc: any, copper: string[]): { layer: string
       const l = K.kid(it.node, "layer"); const layer = l ? K.str(l[1]) : ""; if (!copper.includes(layer)) continue;
       const b = textBoxBounds(K, it.node); if (b) out.push({ layer, box: textBoxMicrons(b) });
     } else if (it.kind === "gr_text" || it.kind === "footprint") {
-      // one box per text: a later line of a multi-line text widens its first line's box (EDA_TEXT::GetTextBox is the
-      // whole block); a knockout text is copper out to its margin (PCB_TEXT::GetBoundingBox: GetKnockoutTextMargin)
-      let open: (number[] & { layer: string }) | null = null; const flush = () => { if (open) out.push({ layer: open.layer, box: textBoxMicrons(open) }); open = null; };
+      // one box per text, as PCB_TEXT::GetBoundingBox makes it: EDA_TEXT::GetTextBox (the whole block of a multi-line
+      // text, unturned), grown by the knockout margin (GetKnockoutTextMargin) when it is a knockout text, then turned
+      // with the text about its first line's place and its corners' extent taken.  An outline-face text has its own
+      // block box (outlineBoxCorners).
+      type Open = { layer: string; g: any; loc: number[] | null; box: number[] | null };
+      let open: Open | null = null;
+      const flush = () => {
+        if (!open) return; const o = open; open = null; let b = o.box;
+        if (o.loc) {
+          const g = o.g, l = o.loc.slice(); if (g.knockout) { const m = Math.max(Math.round(g.w * 1e6 / 2), Math.round(g.size * 1e6 / 9)) / 1e6; l[0] -= m; l[1] -= m; l[2] += m; l[3] += m; }
+          const R = rotator(g.rot || 0); b = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const [px, py] of [[l[0], l[1]], [l[2], l[1]], [l[0], l[3]], [l[2], l[3]]]) { const [rx, ry] = R(px, py); b = [Math.min(b[0], g.x + rx), Math.min(b[1], g.y + ry), Math.max(b[2], g.x + rx), Math.max(b[3], g.y + ry)]; }
+        }
+        if (b) out.push({ layer: o.layer, box: textBoxMicrons(b) });
+      };
       for (const g of it.geom || []) {
         if (g.t !== "text" || g.padText || !copper.includes(g.layer)) continue;
-        const b = K.geomBox(g); if (!b) continue;
-        // the margin is added before the box is turned: a turned rectangle grown by m spans m(|cos| + |sin|) more each side
-        if (g.knockout) { const a = (g.rot || 0) * Math.PI / 180; const m = Math.max(Math.round(g.w * 1e6 / 2), Math.round(g.size * 1e6 / 9)) / 1e6 * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))); b[0] -= m; b[1] -= m; b[2] += m; b[3] += m; }
-        if (g.lineNo && open && open.layer === g.layer) { open[0] = Math.min(open[0], b[0]); open[1] = Math.min(open[1], b[1]); open[2] = Math.max(open[2], b[2]); open[3] = Math.max(open[3], b[3]); continue; }
-        flush(); open = Object.assign(b.slice(), { layer: g.layer });
+        const cont = !!(g.lineNo && open && open.layer === g.layer); if (!cont) flush();
+        if (K.outlineBoxCorners(g)) {   // an outline face: its box as the canvas has it
+          const b = K.geomBox(g); if (!b) continue;
+          if (cont && open!.box) { const o = open!.box; open!.box = [Math.min(o[0], b[0]), Math.min(o[1], b[1]), Math.max(o[2], b[2]), Math.max(o[3], b[3])]; } else open = { layer: g.layer, g, loc: null, box: b.slice() };
+          continue;
+        }
+        // this line's box in the frame of the block's first line (unturned, mirrored as the text is)
+        const [x0, y0, x1, y1] = strokeTextBox(g); const mx = (v: number) => g.mirror ? -v : v;
+        const lx = [mx(x0), mx(x1)], first: any = cont ? open!.g : g; const [ox, oy] = rotator(-(first.rot || 0))(g.x - first.x, g.y - first.y);
+        const lb = [Math.min(...lx) + ox, y0 + oy, Math.max(...lx) + ox, y1 + oy];
+        if (cont && open!.loc) { const o = open!.loc; open!.loc = [Math.min(o[0], lb[0]), Math.min(o[1], lb[1]), Math.max(o[2], lb[2]), Math.max(o[3], lb[3])]; }
+        else open = { layer: g.layer, g, loc: lb, box: null };
       }
       flush();
     }
   }
   const ix = (l: string) => copper.indexOf(l);
   return out.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3]);
+}
+/**
+ * Graphic shapes on a copper layer (the board's, and footprints' but for net ties, whose copper joins their pads), each
+ * as the solid polygons of its copper (keepout-layer.ts copperPolys) on the board to the nanometre, with its net (one it
+ * touches when it has none), sorted by layer (top first) and box.  The desktop twin is ar_model.cpp (MDoc::copperShapes).
+ */
+export function copperShapes(K: any, P: any, doc: any, copper: string[], nl: any): { layer: string; net: string; polys: Pt[][] }[] {
+  const out: { layer: string; node: any; polys: Pt[][]; box: number[] }[] = [];
+  const take = (n: any) => {
+    const lc = K.kid(n, "layer"); const layer = lc ? K.str(lc[1]) : ""; if (!copper.includes(layer)) return;
+    const polys = copperPolys(n); if (!polys || !polys.length) return;
+    const ps = polys.map((q) => { const r = q.map((p) => [r6(p[0]), r6(p[1])] as Pt); return r.length > 3 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] && String(n[0]).endsWith("poly") ? r.slice(0, -1) : r; });
+    const all = ps.flat(); out.push({ layer, node: n, polys: ps, box: [Math.min(...all.map((p) => p[0])), Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[0])), Math.max(...all.map((p) => p[1]))] });
+  };
+  for (const it of doc.items.values()) {
+    if (it.kind.startsWith("gr_") && SHAPE_HEADS.has(it.kind.slice(3))) take(it.node);
+    else if (it.kind === "footprint" && !K.kid(it.node, "net_tie_pad_groups")) {
+      // a footprint's shape on the board, as KiCad places it (EDA_SHAPE::rotate): its points turned and moved, a
+      // rectangle turned off the quarter turns becoming a polygon
+      const [fx, fy, frot] = atOf(it.node); const r = (-frot * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r); const cardinal = ((frot % 90) + 90) % 90 === 0;
+      const tf = (p: Pt): Pt => [fx + p[0] * cs - p[1] * sn, fy + p[0] * sn + p[1] * cs];
+      const xy = (c: any): any[] => { const q = tf([K.num(c[1], 0), K.num(c[2], 0)]); return [c[0], r6(q[0]), r6(q[1])]; };   // KiCad keeps whole nanometres
+      for (const g of it.node) {
+        if (!Array.isArray(g) || typeof g[0] !== "string" || !g[0].startsWith("fp_") || !SHAPE_HEADS.has(g[0].slice(3))) continue;
+        let n: any[] = g.map((c: any) => Array.isArray(c) && ["start", "end", "center", "mid"].includes(c[0]) ? xy(c) : Array.isArray(c) && c[0] === "pts" ? [c[0], ...c.slice(1).map((x: any) => Array.isArray(x) && x[0] === "xy" ? xy(x) : x)] : c);
+        if (g[0] === "fp_rect" && !cardinal) { const a = K.kid(g, "start"), b = K.kid(g, "end"); if (!a || !b) continue; const [x0, y0, x1, y1] = [a[1], a[2], b[1], b[2]].map((v) => K.num(v, 0));
+          n = ["fp_poly", ["pts", ...[[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => { const q = tf(p as Pt); return ["xy", r6(q[0]), r6(q[1])]; })], ...g.slice(1).filter((c: any) => !(Array.isArray(c) && (c[0] === "start" || c[0] === "end")))]; }
+        take(n);
+      }
+    }
+  }
+  // by layer (top first), then by the box of the copper (the same whichever corner a polygon is written from)
+  const ix = (l: string) => copper.indexOf(l);
+  return out.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3] || a.polys.length - b.polys.length).map(({ layer, node, polys }) => ({ layer, net: nl.table.key(P.netOf(node)) || (String(node[0]).startsWith("gr_") ? shapeNet(layer, polys) : ""), polys }));
+  // A board shape with no net that touches copper of one net takes that net, as KiCad gives it on loading the board
+  // (CN_CONNECTIVITY_ALGO::propagateConnections; touching two nets, it keeps none; a footprint's shape keeps none).
+  function shapeNet(layer: string, pp: Pt[][]): string {
+    const nets = new Set<string>(); const polys = pp.map((pts) => ({ t: "poly", pts, solid: true } as Shape)); const boxes = polys.map(bboxOf);
+    for (const c of nl.conductors) { if (!c.net || c.kind === "zone" || !(c.layers as Set<string>).has(layer)) continue; const cb = bboxOf(c.shape);
+      if (polys.some((q, i) => { const b = boxes[i]; return cb[0] <= b[2] && cb[2] >= b[0] && cb[1] <= b[3] && cb[3] >= b[1] && P.shapeGap(c.shape, q) <= 0; })) nets.add(c.net); }
+    return nets.size === 1 ? nets.values().next().value! : "";
+  }
 }
 /** PCB_TEXTBOX::GetBoundingBox: the corners' extent ((start)/(end) or (pts …) when turned), grown by half the border's pen. */
 function textBoxBounds(K: any, n: any): number[] | null {
@@ -2781,6 +2962,7 @@ function textBoxBounds(K: any, n: any): number[] | null {
   return [Math.min(...pts.map((p) => p[0])) - w, Math.min(...pts.map((p) => p[1])) - w, Math.max(...pts.map((p) => p[0])) + w, Math.max(...pts.map((p) => p[1])) + w];
 }
 
+/** A footprint's reference designator. */
 export function refOf(K: any, node: any): string {
   const p = K.kids(node, "property").find((q: any) => K.str(q[1]) === "Reference"); if (p) return K.str(p[2]);
   const t = K.kids(node, "fp_text").find((q: any) => K.str(q[1]) === "reference"); return t ? K.str(t[2]) : "";

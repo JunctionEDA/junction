@@ -176,6 +176,16 @@ struct RouteOptions
 /// A new number for an anchor's point (route.ts compares the point arrays by identity).
 int newPid();
 
+/// route.ts PadThermal: how a pad meets a pour of its net: its size and turn, its zone connection (-1 = the zone's),
+/// spoke angle and thermal gap (-1 = the zone's).
+struct PadThermal
+{
+    double w = 0, h = 0, rot = 0;
+    bool   circle = false, tht = false;
+    int    conn = -1;
+    double angle = 90, gap = -1;
+};
+
 struct Anchor
 {
     Pt               p{};
@@ -187,6 +197,7 @@ struct Anchor
     std::optional<double> narrow;
     std::optional<Pt> axis;
     int              pid = newPid();   ///< which point array this is: anchors that share one in route.ts share the number
+    std::optional<PadThermal> pad;
 };
 
 using AnchorP = std::shared_ptr<Anchor>;
@@ -237,7 +248,8 @@ struct Guide
 struct Pour
 {
     std::vector<U8> mask;      ///< per layer; an empty one = none
-    double          width = 0, clr = 0;
+    double          width = 0, clr = 0, gap = 0;
+    int             conn = 1;
 };
 
 struct NetInfo

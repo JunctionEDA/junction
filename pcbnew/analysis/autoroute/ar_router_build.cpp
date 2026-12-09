@@ -154,7 +154,8 @@ struct ZONE
     std::string                  net;
     std::vector<int>             layers;
     std::vector<std::vector<Pt>> polys;
-    double                       clr = 0, minW = 0.25;
+    double                       clr = 0, minW = 0.25, gap = 0.5;
+    int                          conn = 1;
 };
 
 } // namespace
@@ -252,6 +253,22 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
         o.shape = mk( Shape::Poly( { { b[0], b[1] }, { b[2], b[1] }, { b[2], b[3] }, { b[0], b[3] } }, true ) );
         o.clr = s.clearance;
         push( std::move( o ) );
+    }
+
+    // graphic shapes on a copper layer are copper too: of their net when they have one, else of none (net ties' excepted)
+    for( const MCopperShape& g : m.copperShapes )
+    {
+        const int li = (int) ( std::find( copper.begin(), copper.end(), g.layer ) - copper.begin() );
+
+        for( const std::vector<Pt>& pts : g.polys )
+        {
+            Obstacle o;
+            o.net = g.net;
+            o.layers = { li };
+            o.shape = mk( Shape::Poly( pts, true ) );
+            o.clr = !g.net.empty() ? s.netClearance( g.net ) : s.clearance;
+            push( std::move( o ) );
+        }
     }
 
     for( const ShapeP& e : m.edgeShapes )
@@ -839,6 +856,8 @@ void Router::build()
             z.net = n.net; z.layers = layers; z.polys = polys;
             z.clr = n.hasConnectClearance ? n.connectClearance : 0;
             z.minW = n.hasMinThickness ? n.minThickness : 0.25;
+            z.gap = n.thermalGap;
+            z.conn = n.padConnection;
             zones.push_back( std::move( z ) );
         }
     }
@@ -1407,12 +1426,47 @@ void Router::build()
 
         const bool                        watchOnly = hasWant && !want.count( net.key );
         std::vector<std::vector<AnchorP>> clusters;
+        // A net this run pours: its fill as it is in the file predates these tracks and will be filled again, so the
+        // pads it joins are not counted as joined: each island is taken as its tracks, vias and pads make it, and what
+        // the new fill really joins is worked out by the pour model (pourState) and stitched where it falls short.
+        const bool refill = useZones && std::any_of( zones.begin(), zones.end(), [&]( const ZONE& z ) { return z.net == net.key; } );
+        std::vector<std::vector<const MCond*>> groups;
 
         for( const MCluster* cl : net.clusters )
         {
-            std::vector<AnchorP> anchors;
+            if( !refill || std::none_of( cl->items.begin(), cl->items.end(), []( const MCond* c ) { return c->kind == MCond::ZONE; } ) )
+            {
+                groups.push_back( cl->items );
+                continue;
+            }
+
+            std::vector<MCond>        conds;
+            std::vector<const MCond*> ptrs;
 
             for( const MCond* c : cl->items )
+            {
+                if( c->kind != MCond::ZONE )
+                {
+                    conds.push_back( *c );
+                    ptrs.push_back( c );
+                }
+            }
+
+            const std::vector<int>                 roots = ClusterRoots( conds );
+            JsMap<int, std::vector<const MCond*>> by;
+
+            for( size_t i = 0; i < ptrs.size(); i++ )
+                by.at( roots[i] ).push_back( ptrs[i] );
+
+            for( auto& [r, g] : by )
+                groups.push_back( g );
+        }
+
+        for( const std::vector<const MCond*>& items : groups )
+        {
+            std::vector<AnchorP> anchors;
+
+            for( const MCond* c : items )
             {
                 if( c->kind == MCond::ZONE )
                     continue;
@@ -1441,6 +1495,12 @@ void Router::build()
                     {
                         a->narrow = std::min( c->pad->w, c->pad->h );
                         a->axis = padAxis( *c->pad );
+                    }
+
+                    if( c->kind == MCond::PAD )
+                    {
+                        const MPad& pd = *c->pad;
+                        a->pad = PadThermal{ pd.w, pd.h, pd.rot, pd.circle, pd.type == "thru_hole", pd.zoneConnect, pd.thermalAngle, pd.thermalGap };
                     }
 
                     anchors.push_back( a );
@@ -1678,6 +1738,9 @@ void Router::build()
                     pr.width = std::max( pr.width, z->minW );
                     pr.clr = std::max( pr.clr, z->clr );
                 }
+
+                pr.gap = mine[0]->gap;
+                pr.conn = mine[0]->conn;
 
                 for( const ZONE* z : mine )
                 {

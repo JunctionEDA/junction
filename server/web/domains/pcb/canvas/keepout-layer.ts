@@ -83,11 +83,13 @@ export function shapePolys(n: Node): { what: "area" | "barrier"; polys: Pt[][] }
     case "poly": { const p = ptsOf(n); return p.length >= 3 ? { what: "area", polys: [p] } : null; }
     case "line": { const a = pt(n, "start"), b = pt(n, "end"); return a && b ? { what: "barrier", polys: band([a, b], w) } : null; }
     case "arc": {
-      const a = pt(n, "start"), m = pt(n, "mid"), b = pt(n, "end"); if (!a || !m || !b) return null;
-      const c = arcCentre(a, m, b); if (!c) return { what: "barrier", polys: band([a, b], w) };
-      const ang = (p: Pt) => Math.atan2(p[1] - c[1], p[0] - c[0]); const a0 = ang(a), am = ang(m), a1 = ang(b);
+      let a = pt(n, "start"), b = pt(n, "end"); const m = pt(n, "mid"); if (!a || !m || !b) return null;
+      let c = arcCentre(a, m, b); if (!c) return { what: "barrier", polys: band([a, b], w) };
+      const ang = (p: Pt) => Math.atan2(p[1] - c![1], p[0] - c![0]);
       const norm = (x: number) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-      let sweep = norm(a1 - a0); if (norm(am - a0) > sweep) sweep -= 2 * Math.PI;   // the way through the midpoint
+      const sweepOf = (p: Pt, q: Pt) => { const s0 = norm(ang(q) - ang(p)); return norm(ang(m) - ang(p)) > s0 ? s0 - 2 * Math.PI : s0; };   // the way through the midpoint
+      if (sweepOf(a, b) < 0) { [a, b] = [b, a]; c = arcCentre(a, m, b)!; }   // KiCad keeps an arc running the positive way (EDA_SHAPE::SetArcGeometry)
+      const a0 = ang(a), sweep = sweepOf(a, b);
       return { what: "barrier", polys: band(arcPts(c, Math.hypot(a[0] - c[0], a[1] - c[1]), a0, sweep), w) };
     }
     case "curve": {
@@ -98,7 +100,19 @@ export function shapePolys(n: Node): { what: "area" | "barrier"; polys: Pt[][] }
   }
   return null;
 }
-const SHAPE_HEADS = new Set(["rect", "circle", "poly", "line", "arc", "curve"]);
+/**
+ * One graphic shape on a copper layer as the copper it is, in its own coordinates: the bands of its stroke round its
+ * outline (a rectangle, circle or polygon closed), and, when it is filled (solid or hatched), its area too.  The
+ * desktop twin is ar_model.cpp copperPolys.
+ */
+export function copperPolys(n: Node): Pt[][] | null {
+  const g = shapePolys(n); if (!g) return null;
+  if (g.what === "barrier") return g.polys;
+  const st = kid(n, "stroke"), sw = st ? kid(st, "width") : kid(n, "width"); const w = sw ? num(sw[1], 0) : 0;
+  const fl = kid(n, "fill"); const ft = fl && (isList(fl[1]) ? kid(fl, "type") : fl); const filled = !!ft && ["yes", "solid", "hatch", "reverse_hatch", "cross_hatch"].includes(str(ft[1]));
+  const ring = g.polys[0]; const out = band([...ring, ring[0]], w); if (filled) out.unshift(ring); return out;
+}
+export const SHAPE_HEADS = new Set(["rect", "circle", "poly", "line", "arc", "curve"]);
 /** Every keep-out shape of the board, as polygons in board coordinates (the shapes of footprints included). */
 export function keepoutShapes(doc: DocLike): KeepoutShape[] {
   const layers = keepoutLayers(doc); if (!layers.size) return [];

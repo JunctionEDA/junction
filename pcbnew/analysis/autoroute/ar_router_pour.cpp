@@ -20,6 +20,8 @@
 
 #include "ar_router.h"
 #include "ar_router_util.h"
+#include <array>
+#include <cmath>
 
 namespace ANALYSIS
 {
@@ -285,6 +287,73 @@ int PourState::connRoot( const Conn* c ) const
 /// How a net's pour really falls once it is filled: the pour is cut into pieces by the other nets' copper, and a pad or
 /// a track end that sits in a piece is joined only to what else sits in that piece.  Returns which of the net's
 /// original islands end up joined (through pour pieces and this run's tracks), and the pieces of the main body.
+/// route.ts cosSin: cos and sin of a whole number of degrees, exact at the quarter turns (EDA_ANGLE::Cos / Sin).
+static std::array<double, 2> cosSin( double deg )
+{
+    const double d = std::fmod( std::fmod( deg, 360.0 ) + 360, 360.0 );
+
+    if( d == 0 )   return { 1, 0 };
+    if( d == 90 )  return { 0, 1 };
+    if( d == 180 ) return { -1, 0 };
+    if( d == 270 ) return { 0, -1 };
+
+    const double r = d * M_PI / 180;
+    return { jsCos( r ), jsSin( r ) };
+}
+
+
+/// route.ts turn: (x, y) turned by deg the way KiCad turns a pad (RotatePoint).
+static Pt turn( double x, double y, double deg )
+{
+    const auto [c, s] = cosSin( deg );
+    return { x * c + y * s, -x * s + y * c };
+}
+
+
+/// route.ts spokeTips: the test points of a pad's four thermal spokes, from its centre
+/// (ZONE_FILLER::buildThermalSpokes): where each spoke leaves the pad's unturned box grown by aGrow, the box turned
+/// with the pad.  A round pad's spokes are laid at 0 and turned by the spoke angle; any other pad's run at the spoke
+/// angle and its quarter turns, cut by the box.
+std::vector<Pt> spokeTips( const PadThermal& pd, double aGrow )
+{
+    const double    hx = pd.w / 2 + aGrow, hy = pd.h / 2 + aGrow;
+    std::vector<Pt> out;
+
+    for( int k = 0; k < 4; k++ )
+    {
+        Pt t;
+
+        if( pd.circle )
+        {
+            const auto [c, s] = cosSin( k * 90 );
+            t = turn( c * hx, s * hy, pd.angle );
+        }
+        else
+        {
+            const auto [dx, dy] = cosSin( k * 90 + pd.angle );
+
+            if( dx == 0 )
+            {
+                t = { 0, dy * hy };
+            }
+            else if( dy == 0 )
+            {
+                t = { dx * hx, 0 };
+            }
+            else
+            {
+                const double d = std::min( hx / std::abs( dx ), hy / std::abs( dy ) );
+                t = { dx * d, dy * d };
+            }
+        }
+
+        out.push_back( turn( t[0], t[1], pd.rot ) );
+    }
+
+    return out;
+}
+
+
 std::optional<PourState> Router::pourState( const NetInfo& net )
 {
     const int        GW = G.W, GH = G.H, WH = GW * GH;
@@ -313,6 +382,58 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
 
     std::vector<std::vector<int>> label( pour.mask.size() );
     int                           pieces = 0;
+    // A pad the pour meets with a thermal relief (or not at all) keeps the fill a thermal gap away: its copper and the
+    // ring round it are no pour, so the pad joins only what its four spokes reach (ZONE_FILLER::buildThermalSpokes),
+    // not every piece that comes near it.  A pad connected solidly is pour like the net's tracks and vias.
+    const std::vector<AnchorP>& anchors = net.anchors;
+    auto reach = [&]( const Anchor& a ) { return ( a.pad->gap >= 0 ? a.pad->gap : pour.gap ) + pour.width / 2; };
+
+    auto connOf = [&]( const Anchor& a ) -> int
+    {
+        if( !a.pad || !a.shape )
+            return 2;
+
+        const int k = a.pad->conn >= 0 ? a.pad->conn : pour.conn;
+        return k == 3 ? ( a.pad->tht ? 1 : 2 ) : k;
+    };
+
+    std::vector<U8> block( pour.mask.size() );
+
+    for( const AnchorP& ap : anchors )
+    {
+        const Anchor& a = *ap;
+
+        if( connOf( a ) == 2 )
+            continue;
+
+        const PadThermal& pd = *a.pad;
+        const double      rr = reach( a ), R0 = jsHypot( pd.w, pd.h ) / 2 + rr;
+        const int x0 = (int) std::max( 0.0, std::floor( ( a.p[0] - R0 - G.ox ) / G.g ) );
+        const int x1 = (int) std::min( GW - 1.0, std::ceil( ( a.p[0] + R0 - G.ox ) / G.g ) );
+        const int y0 = (int) std::max( 0.0, std::floor( ( a.p[1] - R0 - G.oy ) / G.g ) );
+        const int y1 = (int) std::min( GH - 1.0, std::ceil( ( a.p[1] + R0 - G.oy ) / G.g ) );
+
+        for( int l : a.layers )
+        {
+            if( pour.mask[l].empty() )
+                continue;
+
+            U8& b = block[l];
+
+            if( b.empty() )
+                b.assign( WH, 0 );
+
+            for( int iy = y0; iy <= y1; iy++ )
+            {
+                for( int ix = x0; ix <= x1; ix++ )
+                {
+                    if( pointGap( *a.shape, G.ox + ix * G.g, G.oy + iy * G.g ) < rr )
+                        b[iy * GW + ix] = 1;
+                }
+            }
+        }
+    }
+
     lift( net, 1, cls );
 
     for( size_t l = 0; l < pour.mask.size(); l++ )
@@ -326,10 +447,11 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         std::vector<int>& lab = label[l];
         lab.assign( WH, 0 );
         std::vector<int> stack;
+        const U8*        blk = block[l].empty() ? nullptr : &block[l];
 
         for( int i0 = 0; i0 < WH; i0++ )
         {
-            if( !mask[i0] || free[i0] || lab[i0] )
+            if( !mask[i0] || free[i0] || lab[i0] || ( blk && ( *blk )[i0] ) )
                 continue;
 
             lab[i0] = ++pieces;
@@ -343,7 +465,7 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
 
                 for( int j : { x > 0 ? i - 1 : -1, x < GW - 1 ? i + 1 : -1, i - GW, i + GW } )
                 {
-                    if( j >= 0 && j < WH && mask[j] && !free[j] && !lab[j] )
+                    if( j >= 0 && j < WH && mask[j] && !free[j] && !lab[j] && !( blk && ( *blk )[j] ) )
                     {
                         lab[j] = pieces;
                         stack.push_back( j );
@@ -354,7 +476,6 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
     }
 
     lift( net, -1, cls );
-    const std::vector<AnchorP>& anchors = net.anchors;
     int                         ng = 0;
 
     for( const AnchorP& a : anchors )
@@ -388,8 +509,29 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         return !lab.empty() && ix >= 0 && iy >= 0 && ix < GW && iy < GH ? lab[iy * GW + ix] : 0;
     };
 
-    for( const AnchorP& a : anchors )   // a pad joins the piece its copper lies in
+    for( const AnchorP& a : anchors )   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
     {
+        const int k = connOf( *a );
+
+        if( k == 0 )
+            continue;
+
+        if( k == 1 )
+        {
+            for( const Pt& t : spokeTips( *a->pad, reach( *a ) + G.g ) )
+            {
+                const int ix = (int) jsRound( ( a->p[0] + t[0] - G.ox ) / G.g ), iy = (int) jsRound( ( a->p[1] + t[1] - G.oy ) / G.g );
+
+                for( int l : a->layers )
+                {
+                    if( const int id = at( l, ix, iy ) )
+                        join( grpOf( *a ), ng + id );
+                }
+            }
+
+            continue;
+        }
+
         double r = 0;
 
         if( a->shape )

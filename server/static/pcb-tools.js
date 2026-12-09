@@ -24097,15 +24097,22 @@
         return a && b ? { what: "barrier", polys: band([a, b], w) } : null;
       }
       case "arc": {
-        const a = pt2(n2, "start"), m = pt2(n2, "mid"), b = pt2(n2, "end");
+        let a = pt2(n2, "start"), b = pt2(n2, "end");
+        const m = pt2(n2, "mid");
         if (!a || !m || !b) return null;
-        const c = arcCentre(a, m, b);
+        let c = arcCentre(a, m, b);
         if (!c) return { what: "barrier", polys: band([a, b], w) };
         const ang = (p) => Math.atan2(p[1] - c[1], p[0] - c[0]);
-        const a0 = ang(a), am = ang(m), a1 = ang(b);
         const norm4 = (x) => (x % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-        let sweep = norm4(a1 - a0);
-        if (norm4(am - a0) > sweep) sweep -= 2 * Math.PI;
+        const sweepOf = (p, q4) => {
+          const s0 = norm4(ang(q4) - ang(p));
+          return norm4(ang(m) - ang(p)) > s0 ? s0 - 2 * Math.PI : s0;
+        };
+        if (sweepOf(a, b) < 0) {
+          [a, b] = [b, a];
+          c = arcCentre(a, m, b);
+        }
+        const a0 = ang(a), sweep = sweepOf(a, b);
         return { what: "barrier", polys: band(arcPts(c, Math.hypot(a[0] - c[0], a[1] - c[1]), a0, sweep), w) };
       }
       case "curve": {
