@@ -439,9 +439,14 @@ class Blinker(unittest.TestCase):
         self.assertEqual(island["priority"], 1)
         with self.assertRaises(kh.HarnessError):
             board.zone("+5V", layer="F.Cu", box=[100, 100, 130, 125])         # the whole layer again at GND's priority: refused
+        with self.assertRaises(kh.HarnessError):      # a plane a little larger than the board is not an island round a whole-board pour
+            board.zone("+5V", layer="F.Cu", box=[99.8, 99.9, 130.1, 125.2])
+        board.zone("+5V", layer="B.Cu", box=[99.8, 99.9, 130.1, 125.2])      # a person's supply plane over the whole layer
+        with self.assertRaises(kh.HarnessError):      # ground over all of it would take the plane: refused, not raised above it
+            board.zone("GND", layer="B.Cu")
         self.assertEqual(board.zone("+5V", layer="F.Cu", box=[(100, 100), (130, 100), (130, 125)], priority=2)["priority"], 2)   # a polygon, priority given
         zs = sorted((z["net"], z["priority"]) for z in board.zones())
-        self.assertEqual(zs, [("+5V", 1), ("+5V", 2), ("GND", 0)])
+        self.assertEqual(zs, [("+5V", 0), ("+5V", 1), ("+5V", 2), ("GND", 0)])
         board.add_item('(zone (net "GND") (layer "B.Cu") (priority 3) (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.25) '
                        '(fill (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts (xy 100 100) (xy 130 100) (xy 130 125) (xy 100 125))))')
         self.assertIn(("GND", 3), [(z["net"], z["priority"]) for z in board.zones()])     # a zone written by hand is on its net, not netless

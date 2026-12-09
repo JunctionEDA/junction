@@ -280,7 +280,21 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
         copper = self.info().get("copper_layers") or ["F.Cu", "B.Cu"]
         names = [c if isinstance(c, str) else c.get("name") for c in copper]
         try:      # a layer that already has a ground pour (one zone on several layers too) gets no second one on top
-            grounded = {lay for z in self.zones() if not z.get("keepout") and _GROUNDISH.match(z.get("net") or "") for lay in z.get("layers") or []}
+            zs = [z for z in self.zones() if not z.get("keepout")]
+            grounded = {lay for z in zs if _GROUNDISH.match(z.get("net") or "") for lay in z.get("layers") or []}
+            # a layer another net already planes (Ember's +3.3V on In2) stays that net's plane: ground laid over it
+            # would take the copper and leave the rail to be routed as tracks
+            outline = self.geometry().get("outline")
+            if outline:
+                pts = outline if isinstance(outline[0], (list, tuple)) else [outline[:2], outline[2:4]]
+                ob = [min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts)]
+                full = (ob[2] - ob[0]) * (ob[3] - ob[1])
+                for z in zs:
+                    b = z.get("box")
+                    if z.get("net") and not _GROUNDISH.match(z["net"]) and b and full > 0:
+                        w = min(b[2], ob[2]) - max(b[0], ob[0]); h = min(b[3], ob[3]) - max(b[1], ob[1])
+                        if w > 0 and h > 0 and w * h >= 0.5 * full:
+                            grounded.update(z.get("layers") or [])
         except HarnessError:
             grounded = set()
         for layer in names:

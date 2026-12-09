@@ -2681,7 +2681,9 @@ class Board(_Doc):
         others = [z for z in self.zones() if not z.get("keepout") and z["net"] not in ("", net) and layer in z["layers"] and z.get("box")
                   and _overlap_frac(z["box"], bb) > 0.5]
         if priority is None:
-            inside = [z for z in others if area(bb) < area(z["box"])]
+            # an island clearly smaller than the pour round it; a pour about the size of the plane under it (the whole
+            # board over a person's +3.3V plane, whose outline runs a little past the edge) is not one: it is refused below
+            inside = [z for z in others if area(bb) < 0.8 * area(z["box"])]
             priority = max((z["priority"] for z in inside), default=-1) + 1 if inside else 0
         for z in others:      # a plane of another net over this area of the layer at the same priority: the two would fight for the copper
             if z["priority"] == priority:
