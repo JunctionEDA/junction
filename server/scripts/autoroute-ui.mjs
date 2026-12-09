@@ -71,7 +71,7 @@ async function open(jwt, colorScheme) {
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
 const counts = (page) => page.evaluate(() => { const c = { segment: 0, via: 0 }; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind in c) c[it.kind]++; return c; });
 const board = (page) => page.evaluate(() => {
-  const P = window.PcbTools, doc = window.CollabEditor.kdoc, s = P.designSettings(window.CollabEditor.proSettings || null); const m = P.drc(doc, s);
+  const P = window.PcbTools, doc = window.CollabEditor.kdoc, s = P.designSettings(window.CollabEditor.proSettings || null); const m = P.drc(doc, s).filter((x) => !(x.ids || []).some((id) => { const it = doc.items.get(id); return it && it.kind === 'zone'; })); // not against a pour's old fill: Fill All Zones (B) redraws it round the new tracks
   return { unconnected: P.ratsnest(doc).length, violations: m.filter((x) => ['clearance', 'copper_edge_clearance', 'shorting_items', 'track_width', 'via_diameter'].includes(x.code)).length };
 });
 
@@ -81,9 +81,10 @@ check('the board starts unrouted', c0.segment === 0 && c0.via === 0 && before.un
 await shot(a, '01-unrouted');
 
 // ---- the command and its dialog
-await a.click('#kmenus [data-menu="route"] > button');
-const entry = a.locator('#kmenus [data-menu="route"] .dd >> text=Autoroute…');
-check('Route menu offers Autoroute…', await entry.count() === 1);
+// the autorouter is listed like an external tool: Tools ▸ External Plugins ▸ Autoroute…
+const openMenu = async (page) => { await page.click('#kmenus [data-menu="tools"] > button'); await page.click('[data-sub="External Plugins"]'); const e = page.locator('[data-uiact$="autoroute"]'); await e.first().waitFor({ timeout: 5000 }).catch(() => {}); return e; };
+const entry = await openMenu(a);
+check('Tools ▸ External Plugins offers Autoroute…', await entry.count() === 1);
 await shot(a, '02-route-menu');
 await entry.click();
 await a.waitForSelector('.kd-dialog');
@@ -98,10 +99,14 @@ await a.click('.kd-foot .btn.primary');
 // ---- progress with a live preview; nothing is on the board (or at Bob's) until it finishes
 await a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); const n = document.querySelector('.kd-body .note'); return t && /Autorouting/.test(t.textContent) && n && /routed/.test(n.textContent); }, null, { timeout: 60000 });
 await shot(a, '04-routing-preview');
+// the board engine's run tells its log: the line under the bar is the router's own (grid, precheck, each pass, the repair)
+const said = await a.waitForFunction(() => { const t = Array.from(document.querySelectorAll('.kd-body .note')).map((n) => n.textContent || ''); return t.find((x) => /^(grid |precheck: |pass \d|repair: |the time allowance)/.test(x)) || false; }, null, { timeout: 60000 }).then((h) => h.jsonValue()).catch(() => '');
+check('the progress window shows the router\'s log', !!said, String(said));
 const mid = await counts(b); check('nothing reaches the other person while the router is still working', mid.segment === 0, JSON.stringify(mid));
 await a.waitForFunction(() => { let n = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') n++; const t = document.querySelector('.kd-title span'); return n > 0 && !(t && /Autorouting/.test(t.textContent)); }, null, { timeout: 300000 });
 await a.waitForTimeout(500);
 if (await a.locator('.kd-title span', { hasText: 'Autoroute finished' }).count()) { await shot(a, '05-report'); await a.click('.kd-foot .btn.primary'); }
+await a.waitForFunction((n) => window.PcbTools.ratsnest(window.CollabEditor.kdoc).length < n, before.unconnected, { timeout: 20000 }).catch(() => {});
 const c1 = await counts(a); const after = await board(a);
 check('tracks were laid', c1.segment > 50, JSON.stringify(c1));
 check('at least 95% of the connections are made', after.unconnected <= Math.ceil(before.unconnected * 0.05), `${before.unconnected} before, ${after.unconnected} left`);
@@ -121,12 +126,43 @@ await a.waitForFunction(() => { for (const it of window.CollabEditor.kdoc.items.
 const cu = await counts(a); check('one undo takes the whole run back', cu.segment === 0 && cu.via === 0, JSON.stringify(cu));
 await b.waitForFunction(() => { for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') return false; return true; }, null, { timeout: 15000 }).catch(() => {});
 const cbu = await counts(b); check('…for the other person too', cbu.segment === 0 && cbu.via === 0, JSON.stringify(cbu));
-await a.keyboard.press('Control+Shift+z');
+await a.keyboard.press('Control+y');
 await a.waitForFunction((n) => { let k = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') k++; return k === n; }, c1.segment, { timeout: 15000 }).catch(() => {});
 const cr = await counts(a); check('redo lays it again', cr.segment === c1.segment && cr.via === c1.via, JSON.stringify(cr));
 
+// ---- Stop and keep lays down what is routed so far; Cancel changes nothing (the engine hears both while it computes)
+const cleared = () => a.waitForFunction(() => { for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') return false; return true; }, null, { timeout: 15000 }).catch(() => {});
+const startRun = async () => {
+  for (let i = 0; i < 3; i++) { await a.waitForTimeout(400); await (await openMenu(a)).click(); if (await a.waitForSelector('.kd-dialog', { timeout: 5000 }).then(() => true).catch(() => false)) break; await a.keyboard.press('Escape'); }
+  await a.click('.kd-foot .btn.primary');
+  await a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); const n = document.querySelector('.kd-body .note'); return t && /Autorouting/.test(t.textContent) && n && /routed/.test(n.textContent); }, null, { timeout: 60000 });
+};
+const ended = () => a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); return !(t && /Autorouting/.test(t.textContent)); }, null, { timeout: 120000 });
+await a.mouse.move(700, 450); await a.keyboard.press('Control+z'); await cleared();
+await startRun();
+const tStop = Date.now(); await a.click('.kd-foot .btn.primary'); await ended(); const stopMs = Date.now() - tStop;
+await a.waitForTimeout(600);
+const ck = await counts(a);
+check('Stop and keep lays down what is routed so far', ck.segment > 0 && ck.segment <= c1.segment, JSON.stringify({ kept: ck, full: c1, stopMs }));
+check('…and the run ends soon after the click', stopMs < 30000, `${stopMs} ms`);
+const keptBoard = await board(a);
+check('what is kept breaks no design rule', keptBoard.violations === before.violations, JSON.stringify(keptBoard));
+if (await a.locator('.kd-title span', { hasText: 'Autoroute finished' }).count()) { await shot(a, '06-stopped-report'); await a.click('.kd-foot .btn.primary'); }
+await a.mouse.move(700, 450); await a.keyboard.press('Control+z'); await cleared();
+await startRun();
+await a.locator('.kd-foot .btn', { hasText: 'Cancel' }).click(); await ended(); await a.waitForTimeout(800);
+const cc = await counts(a);
+check('Cancel changes nothing', cc.segment === 0 && cc.via === 0, JSON.stringify(cc));
+// the board as the first run left it, for the checks below
+await startRun(); await a.waitForFunction((n) => { let k = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') k++; const t = document.querySelector('.kd-title span'); return k > 0 && !(t && /Autorouting/.test(t.textContent)); }, null, { timeout: 300000 });
+await a.waitForTimeout(500);
+if (await a.locator('.kd-title span', { hasText: 'Autoroute finished' }).count()) await a.click('.kd-foot .btn.primary');
+const c2 = await counts(a);
+check('the same board routes the same way again', c2.segment === c1.segment && c2.via === c1.via, JSON.stringify({ first: c1, again: c2 }));
+await b.waitForFunction((n) => { let k = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') k++; return k === n; }, c2.segment, { timeout: 30000 }).catch(() => {});
+
 // ---- the dialog in the dark theme, and a view of nothing left to do
-await b.click('#kmenus [data-menu="route"] > button'); await b.locator('#kmenus [data-menu="route"] .dd >> text=Autoroute…').click();
+await (await openMenu(b)).click();
 await b.waitForTimeout(400);
 if (await b.locator('.kd-dialog').count()) { await shot(b, '08-dialog-dark'); await b.keyboard.press('Escape'); } else await shot(b, '08-nothing-left-dark');
 

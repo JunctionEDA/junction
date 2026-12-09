@@ -58,6 +58,21 @@ The [AI assistant](/docs/ai/assistant) uses the same engine: it plans which conn
 > [!tip]
 > Route the critical nets by hand first (RF feeds, USB, crystals), lock them, then let the autorouter do the rest.
 
+## Watching, stopping and cancelling a run
+
+A run tells you what it is doing while it works, in the browser, the desktop app and the AI tools alike:
+
+- **Before it routes** it looks for pads that no track can leave on the board as it stands: a pad outside the outline, under a keep-out, or closed in by its neighbours at the narrowest width its net may use. Those are named at once (`U4.20 ... no 0.2 mm track can leave`), the passes spend no time on them, and the report lists them first. Move or turn the part, or relax the rule, and route again.
+- **While it routes** the progress window shows the pass, how many connections are made and the net in hand, the line under the bar is the router's own log (each pass with its cost, the repair of the last open connections, the final check), and the board shows what the last pass laid.
+- **Stop and keep** ends the run and lays down the best state it reached, checked against the rules exactly like a full run. **Cancel** changes nothing.
+- **When the time allowance runs out** the run does not fail: it keeps the best state so far and says so.
+- **A pass that would only repeat the one before is not run.** Its time goes to the repair of the last open connections.
+- **At the end** every route is checked exactly against the real shapes and clearances. Anything that fails is taken off again and listed, so what is laid down is clean.
+
+The same board with the same options always gives the same route. The router uses no random numbers, and its time allowance is counted in search steps, not seconds, so a slow machine routes the same tracks as a fast one.
+
+For AI assistants (MCP), a long `autoroute` or `auto_place` answers with a `run_id`. `get_run` returns the progress and the last log lines while it works, and `cancel_run` stops it (`keep: true` keeps what is routed). An edit with a field the router does not know is refused before anything runs, naming the field and the nearest known one, and every failed call carries a stable error code.
+
 ## If routing stops half way
 
 A route that fails or runs out of time changes nothing: every track it had already added is taken back, and the message tells you so. If something could not be taken back (the connection to the server was lost), the message says how many items are left on the board, so you never have to guess.

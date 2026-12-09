@@ -169,6 +169,11 @@ struct RouteOptions
     bool stitch = true;
     std::optional<int> connRips, blockerRips;
     ViewOptions view;
+    /// Before the first pass, find the connections whose pad no track can leave on the board as it stands; they are
+    /// named in the report and the passes spend nothing on them (the repair steps still try).
+    bool precheck = true;
+    /// A pass that would repeat the one before (the same connections failed, the same ones may change layer) is not run.
+    bool earlyStop = true;
 
     const NetPlan* planOf( const std::string& aNet ) const { return netOpts.get( aNet ); }
 };
@@ -233,6 +238,7 @@ struct Conn
     std::optional<int> planeOnly;
     bool       moot = false, pair = false;
     std::optional<std::string> why, pairOnly;   ///< pairOnly: a pair's connection whose coupled run could not be laid
+    bool       sealed = false;                  ///< precheck(): no track can leave one of its pads on the board as it stands
     std::shared_ptr<Conn> partner;              ///< the other line of a pair that cannot be one coupled run
 };
 
@@ -383,8 +389,27 @@ struct GroupReport
     JsMap<std::string, std::vector<std::string>> members;
 };
 
+/// A connection the precheck found closed in before anything was routed.
+struct SealedReport
+{
+    std::string net, pad, detail;
+    Pt          p{};
+};
+
+/// One offender of the exact check at the end of a run (validate()): its copper was taken off again.
+struct SelfCheckHit
+{
+    std::string net, other;
+    double      gap = 0, need = 0;
+};
+
 struct RouteResult
 {
+    std::vector<std::string>  log;          ///< the run's log, a line per step
+    std::vector<SealedReport> sealed;
+    std::vector<SelfCheckHit> selfCheck;    ///< what the exact check took off (none on a clean run)
+    int                       selfChecked = 0;
+    std::string               stopped;      ///< "" a full run, "deadline" the time allowance ran out, "stopped" the host stopped it
     std::vector<RouteItem> items;
     int    total = 0, routed = 0;
     std::vector<Failed> failed;
@@ -615,6 +640,17 @@ public:
     bool                  allowVias = true;
     bool                  tight = false;   ///< while a fine-pitch row is laid again in pin order
     bool                  stopped = false;
+    // The run as a job (analysis_job.h): its log, and what a host hears and may answer while it runs.  A host sets the
+    // three functions when it hears of the router (Route()'s aOnRouter); the lines said before that are in logLines.
+    std::vector<std::string>                  logLines;
+    std::function<void( const std::string& )> onLog;
+    std::function<void( int, bool )>          onPass;   ///< a pass ended: its number, and whether it is the best so far
+    std::function<bool()>                     onPoll;   ///< asked between searches; true stops the run, which keeps its best
+    bool                                      deadline = false;   ///< the time allowance ended the run
+    std::vector<SealedReport>                 sealedPads;
+    int                                       selfChecked = 0;
+    void say( const std::string& aLine );
+    void precheck();
     int                   zoneCovered = 0;
     std::vector<DroppedHit> dropped;
     Stat                  stat;
@@ -788,6 +824,8 @@ RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::funct
 /// The options from the JSON of a request (route.ts RouteOptions), and a result as JSON.
 RouteOptions   OptionsFromJson( const nlohmann::ordered_json& aJson );
 nlohmann::json ResultToJson( const RouteResult& aResult );
+/// What is wrong with a request's options: [{ "field", "message" }], empty when they are all known and of the right type.
+nlohmann::json ValidateOptions( const nlohmann::ordered_json& aJson );
 
 /// The board model as JSON (to compare with the web's), and the analysis kind "autoroute":
 /// { "kind": "autoroute", "options"?: RouteOptions, "dump"?: "model" }.

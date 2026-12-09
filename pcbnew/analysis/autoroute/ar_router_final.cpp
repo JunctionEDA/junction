@@ -225,6 +225,14 @@ void Router::validate()
         }
     };
 
+    selfChecked = 0;
+
+    for( const ConnP& c : conns )
+    {
+        if( c->nodes )
+            selfChecked++;
+    }
+
     for( int id : bad )
         kill( id );
 }

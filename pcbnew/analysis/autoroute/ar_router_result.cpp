@@ -116,6 +116,14 @@ RouteResult Router::result()
     RouteResult R;
     R.ms = ms;
     R.passes = passes;
+    R.log = logLines;
+    R.sealed = sealedPads;
+    R.selfChecked = selfChecked;
+    R.stopped = stopped ? "stopped" : deadline ? "deadline" : "";
+
+    for( size_t i = 0; i < dropped.size() && i < 40; i++ )
+        R.selfCheck.push_back( { dropped[i].net, dropped[i].other, dropped[i].gap, dropped[i].need } );
+
     const std::vector<std::string> span{ G.layers[0], G.layers.back() };
 
     auto end = [&]( const Pt& p )

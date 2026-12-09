@@ -379,6 +379,10 @@ async function planSync(board: any, e: Edit): Promise<SyncPlan> {
 
 /** Turn the model's edits into changes plus a line of plain words for each.  Throws ToolError naming the edit at fault. */
 export async function buildProposal(input: { title?: string; rationale?: string; edits?: Edit[] }): Promise<Proposal> {
+  // a run the person cancelled (cancel_run) lays nothing more down: a script's later edits are refused
+  { const ed = ED(); if (ed && typeof ed.runControl === "function" && ed.runControl() === 2) throw coded("CANCELLED", "this run was cancelled; no further changes are made"); }
+  // every edit's fields are checked before any of them computes
+  if (Array.isArray(input.edits)) input.edits.forEach((e, i) => checkOpFields(e, i, input.edits!.length));
   await fetchSources(input.edits);
   return build(input);
 }
@@ -460,6 +464,103 @@ async function planKicadRoute(doc: any, e: Edit): Promise<KicadRoutePlan | undef
 function kicadRouter(): ((commands: Record<string, unknown>[]) => Promise<{ answers: any[]; changes: any[] } | null>) | null {
   const ed = ED(); if (!ed) return null;
   return typeof ed.engineRoutePlan === "function" ? ed.engineRoutePlan : ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() && typeof ed.engine.routePlan === "function" ? ed.engine.routePlan : null;
+}
+/** engine: "ts" on an autoroute or auto_place edit (or JX_AUTOROUTE=ts in the process) keeps the TypeScript twin, to compare the two. */
+const twinAsked = (e: Edit): boolean => { if (e.engine !== undefined && e.engine !== "ts" && e.engine !== "core") throw coded("INVALID_PARAM", `${e.op}: engine is "core" (the shared C++ engine, the default) or "ts"`, "engine");
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process; return e.engine === "ts" || (e.engine !== "core" && !!env && !!env.env && env.env.JX_AUTOROUTE === "ts"); };
+/** The fields each long-running op reads.  Any other field of such an edit is refused by name before anything runs:
+ *  a misspelt option that is quietly ignored gives a run that looks right and is not the one asked for. */
+const OP_FIELDS: Record<string, string[]> = {
+  autoroute: ["nets", "net_options", "order", "keepouts", "groups", "separate", "fence", "plan", "view", "pair_escape", "max_uncoupled", "layers", "allow_vias", "zones", "time_s", "max_vias",
+    "planes", "critical_first", "fanout_lanes", "escapes", "ripup", "via_cost", "explain", "precheck", "early_stop", "engine"],
+  auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"],
+};
+/** A failure with a stable code in front (INVALID_PARAM, CANCELLED, ...): the MCP server turns it into the error envelope. */
+export function coded(code: string, message: string, field?: string): ToolError { return new ToolError(`${code}${field ? ` [${field}]` : ""}: ${message}`); }
+function checkOpFields(e: Edit, i: number, n: number): void {
+  const known = e && typeof e === "object" && typeof e.op === "string" ? OP_FIELDS[e.op] : undefined; if (!known) return;
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const key of Object.keys(e)) {
+    if (key === "op" || key.startsWith("__") || known.includes(key)) continue;
+    // the nearest known name: the same letters, one inside the other, or two slips of the keyboard away
+    const dist = (x: string, y: string): number => { let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+      for (let a = 1; a <= x.length; a++) { const next = [a]; for (let b = 1; b <= y.length; b++) next[b] = Math.min(row[b] + 1, next[b - 1] + 1, row[b - 1] + (x[a - 1] === y[b - 1] ? 0 : 1)); row = next; }
+      return row[y.length]; };
+    const near = known.find((f) => norm(f) === norm(key)) || known.find((f) => norm(f).startsWith(norm(key)) || norm(key).startsWith(norm(f))) || known.find((f) => dist(norm(f), norm(key)) <= 2);
+    throw coded("INVALID_PARAM", `${n > 1 ? `edit ${i + 1}: ` : ""}${e.op} has no field "${key}"${near ? `; did you mean "${near}"?` : "."} Its fields: ${known.join(", ")}.`, key);
+  }
+}
+/** An autoroute edit as the router's options (the board's own net names), with what the edit asked to look at. */
+function routeRequest(doc: any, e: Edit, R: any): { nets: string[] | null; view: any; ropts: Record<string, any> } {
+  if (e.nets !== undefined && (!Array.isArray(e.nets) || !e.nets.length)) throw new ToolError("nets must be a non-empty list of net names, or left out for every unrouted net");
+  const nets: string[] | null = e.nets ? e.nets.map((n: unknown) => boardNet(doc, text(n, "net")).name) : null;
+  const netOpts: Record<string, any> = {};
+  for (const [name, o] of Object.entries((e.net_options && typeof e.net_options === "object" ? e.net_options : {}) as Record<string, any>)) {
+    const net = boardNet(doc, name).name; if (!o || typeof o !== "object") continue;
+    netOpts[net] = { layers: Array.isArray(o.layers) && o.layers.length ? o.layers : undefined, width: typeof o.width === "number" ? o.width : undefined, allowVias: typeof o.allow_vias === "boolean" ? o.allow_vias : undefined,
+      maxVias: typeof o.max_vias === "number" ? o.max_vias : undefined, avoid: Array.isArray(o.avoid) ? o.avoid : undefined, viaAvoid: Array.isArray(o.via_avoid) ? o.via_avoid : undefined,
+      // named: what the schematic's author called a net that carries no label (it is wired inside its block), so its name still says what it carries
+      kind: ["analog", "rf", "switching", "fast", "digital", "supply"].includes(o.kind) ? o.kind : typeof o.named === "string" && o.named && R.netKind ? R.netKind(o.named) : undefined, impedance: typeof o.impedance === "number" && o.impedance > 0 ? o.impedance : undefined };
+    if (o.kind !== undefined && !netOpts[net].kind) throw new ToolError(`net_options.${name}.kind must be one of analog, rf, switching, fast, digital, supply`);
+  }
+  const order = Array.isArray(e.order) ? e.order.map((n: unknown) => boardNet(doc, text(n, "net")).name) : undefined;
+  const keepouts = Array.isArray(e.keepouts) ? e.keepouts.filter((q: any) => q && Array.isArray(q.box) && q.box.length === 4).map((q: any) => ({ layers: Array.isArray(q.layers) ? q.layers : undefined, box: q.box })) : undefined;
+  const num = (v: unknown) => typeof v === "number" && v >= 0 ? v : undefined;
+  // clusters: {name: [refs]}; connections inside one cluster are laid before any between clusters
+  const groups: Record<string, string[]> | undefined = e.groups && typeof e.groups === "object" && !Array.isArray(e.groups) ? Object.fromEntries(Object.entries(e.groups as Record<string, unknown>).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [n, (v as unknown[]).map(String)])) : undefined;
+  const separate = e.separate === false ? false : e.separate && typeof e.separate === "object" ? { quiet: num(e.separate.quiet), noisy: num(e.separate.noisy) } : undefined;
+  const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n: unknown) => boardNet(doc, text(n, "net")).name) : undefined, returnVias: e.fence.return_vias === false ? false : undefined } : undefined;
+  // the routing AI's own paths (plan.paths: {net: [[[x, y, layer], ...], ...]}), by the board's net names
+  const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths as Record<string, unknown>).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [boardNet(doc, n).name, (v as unknown[]).filter(Array.isArray)])) : undefined;
+  // view: look at a part (or a box) instead of routing: its pin rows, the free channels per layer, the open connections and the plan's hot spots
+  const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : undefined, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : undefined, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v: number) => isFinite(v) && v >= 0) : undefined, margin: num(e.view.margin) } : undefined;
+  const ropts: Record<string, any> = { separate, fence, nets, pairEscape: e.pair_escape === false ? false : undefined, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : undefined, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : undefined, timeMs: Math.round(1000 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts, groups, groupsFirst: e.groups === false ? false : undefined, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : undefined, planes: e.planes === true ? true : undefined, criticalFirst: e.critical_first === false ? false : undefined, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : undefined, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num(e.escapes.depth), spread: num(e.escapes.spread), small: e.escapes.small === true ? true : undefined } : undefined, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num(e.plan.tile), iters: num(e.plan.iters), layerCost: num(e.plan.layer_cost), outside: num(e.plan.outside), mask: e.plan.mask === true ? true : undefined, vias: e.plan.vias === true ? true : undefined, open: num(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : undefined, order: e.plan.order === false ? false : undefined, rip: e.plan.rip === false ? false : undefined, paths: planPaths, ring: num(e.plan.ring), strict: e.plan.strict === true ? true : undefined } : undefined, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : undefined, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : undefined, precheck: e.precheck === false ? false : undefined, earlyStop: e.early_stop === false ? false : undefined };
+  return { nets, view, ropts };
+}
+/**
+ * An autoroute edit on the board engine (pcbnew/analysis/autoroute, the router the desktop and the web dialog run), as
+ * a job: the MCP host hears its progress and log and can stop or cancel it (get_run, cancel_run).  Undefined when there
+ * is no engine here: the TypeScript twin then routes.
+ */
+async function planEngineRoute(doc: any, e: Edit): Promise<Record<string, any> | undefined> {
+  const ed = ED(); if (!ed) return undefined; const R = (window as any).PcbAutoRouter;
+  const run: ((r: Record<string, unknown>) => Promise<Record<string, any> | null>) | null = typeof ed.engineAnalysisJob === "function" ? ed.engineAnalysisJob
+    : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("autoroute") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run) return undefined;
+  const { ropts } = routeRequest(doc, e, R);
+  const a = await run({ kind: "autoroute", options: ropts });
+  if (!a) return undefined;
+  if (a.cancelled) throw coded("CANCELLED", "the autoroute was cancelled; nothing was changed");
+  if (a.error) { if (a.code === "INVALID_PARAM") throw coded("INVALID_PARAM", String(a.error), String(a.field || "")); return undefined; }
+  if (!Array.isArray(a.items)) return undefined;
+  const P = PCB(), table = P.netTable(doc); const netObj = (name: string) => (name ? table.byName.get(name) || { code: 0, name } : null);
+  a.items = a.items.map((i: any) => ({ netName: i.netName, conn: i.conn, node: i.kind === "via"
+    ? P.viaNode(doc, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null)
+    : P.segmentNode(doc, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)) }));
+  a.__core = true;
+  return a;
+}
+/** An auto_place edit as the placer's options. */
+function placeRequest(doc: any, e: Edit): Record<string, any> {
+  const specs = (Array.isArray(e.parts) ? e.parts : []).map((q: any) => { if (!q || typeof q.ref !== "string") throw new ToolError("each entry of parts needs a ref");
+    if (!findByRef(doc, q.ref).length) throw new ToolError(`there is no ${q.ref} on the board`);
+    return { ref: q.ref, group: q.group, near: q.near, anchor: q.anchor === true ? true : undefined, side: q.side, edge: q.edge, rot: typeof q.rotation === "number" ? q.rotation : undefined,
+      fixed: q.fixed && typeof q.fixed.x === "number" && typeof q.fixed.y === "number" ? { x: q.fixed.x, y: q.fixed.y, rot: q.fixed.rotation || 0 } : undefined }; });
+  const outline = Array.isArray(e.outline) && e.outline.length === 4 && e.outline.every((v: any) => typeof v === "number") ? e.outline : undefined;
+  return { footprints: specs.length ? specs : undefined, outline, spacing: typeof e.spacing === "number" ? e.spacing : undefined, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : undefined };
+}
+/** An auto_place edit on the board engine (pcbnew/analysis/autoplace.cpp), as a job like planEngineRoute.  Undefined without an engine. */
+async function planEnginePlace(doc: any, e: Edit): Promise<Record<string, any> | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const run: ((r: Record<string, unknown>) => Promise<Record<string, any> | null>) | null = typeof ed.engineAnalysisJob === "function" ? ed.engineAnalysisJob
+    : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("autoplace") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run) return undefined;
+  const n = typeof e.candidates === "number" && e.candidates > 1 ? e.candidates : 0;
+  const a = await run({ kind: "autoplace", ...placeRequest(doc, e), candidates: n || undefined });
+  if (!a) return undefined;
+  if (a.cancelled) throw coded("CANCELLED", "the placement was cancelled; nothing was changed");
+  if (a.error || !(Array.isArray(a.placements) || Array.isArray(a.candidates))) return undefined;
+  return a;
 }
 /**
  * sketch_route / route_bus / sketch_place on the shared C++ core (pcbnew/analysis/sketch_route.cpp, what the web
@@ -634,6 +735,9 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
       else if (ENGINE_OPS.has(e.op) && doc.type === "pcb") e.__kengine = await planKicadEngine(doc, e);
       else if (SKETCH_OPS.has(e.op) && doc.type === "pcb") e.__sketch = await planSketch(doc, e);
+      // the engine reads the board as it stands: an edit that follows others of the same call is planned on the document they changed, by the twin
+      else if (e.op === "autoroute" && doc.type === "pcb" && edits[0] === e && !(e.view && typeof e.view === "object") && !twinAsked(e)) e.__route = await planEngineRoute(doc, e);
+      else if (e.op === "auto_place" && doc.type === "pcb" && edits[0] === e && !twinAsked(e)) e.__place = await planEnginePlace(doc, e);
       else if (e.op === "align_centres" && doc.type === "pcb") e.__align = await planAlignCentres(doc, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
@@ -853,16 +957,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         case "auto_place": {
           pcbOnly(e.op); const P = PCB(); const R = (window as any).PcbAutoRouter;
           if (!R || !R.place || !R.placementChanges) throw new ToolError("the placement engine is not loaded in this editor");
-          const specs = (Array.isArray(e.parts) ? e.parts : []).map((q: any) => { if (!q || typeof q.ref !== "string") throw new ToolError("each entry of parts needs a ref");
-            if (!findByRef(doc, q.ref).length) throw new ToolError(`there is no ${q.ref} on the board`);
-            return { ref: q.ref, group: q.group, near: q.near, anchor: q.anchor === true ? true : undefined, side: q.side, edge: q.edge, rot: typeof q.rotation === "number" ? q.rotation : undefined,
-              fixed: q.fixed && typeof q.fixed.x === "number" && typeof q.fixed.y === "number" ? { x: q.fixed.x, y: q.fixed.y, rot: q.fixed.rotation || 0 } : undefined }; });
-          const outline = Array.isArray(e.outline) && e.outline.length === 4 && e.outline.every((v: any) => typeof v === "number") ? e.outline : undefined;
-          const popts = { footprints: specs.length ? specs : undefined, outline, spacing: typeof e.spacing === "number" ? e.spacing : undefined, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : undefined };
+          const popts = placeRequest(doc, e); const core = e.__place as any;
           // candidates: N placements ranked, the best one proposed (router/place.ts placeCandidates)
           let ranking: any[] | undefined;
-          const res = typeof e.candidates === "number" && e.candidates > 1 && R.placeCandidates ? (() => {
-            const list = R.placeCandidates(k, P, doc, P.designSettings(ed.proSettings || null), popts, e.candidates); if (!list.length) throw new ToolError("no placement candidate finished");
+          const res = core && Array.isArray(core.placements) ? core : (core && Array.isArray(core.candidates)) || (typeof e.candidates === "number" && e.candidates > 1 && R.placeCandidates) ? (() => {
+            const list = core ? core.candidates : R.placeCandidates(k, P, doc, P.designSettings(ed.proSettings || null), popts, e.candidates); if (!list.length) throw new ToolError("no placement candidate finished");
             ranking = list.map((c: any) => ({ rank: c.rank, choice: c.choice, cost: c.cost, ratsnest_mm: c.result.score.ratsnest, clashes: c.result.score.overlaps + c.result.score.courtyardClashes, outside: c.result.score.outside, area_mm2: c.result.score.area }));
             return list[0].result; })() : R.place(k, P, doc, P.designSettings(ed.proSettings || null), popts);
           const cs: any[] = R.placementChanges(k, P, doc, res.placements); if (!cs.length) throw new ToolError("the placement engine moved nothing");
@@ -960,29 +1059,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         case "autoroute": {
           pcbOnly(e.op); const P = PCB(); const R = (window as any).PcbAutoRouter;
           if (!R || !R.route) throw new ToolError("the autorouter is not loaded in this editor");
-          if (e.nets !== undefined && (!Array.isArray(e.nets) || !e.nets.length)) throw new ToolError("nets must be a non-empty list of net names, or left out for every unrouted net");
-          const nets: string[] | null = e.nets ? e.nets.map((n: unknown) => boardNet(doc, text(n, "net")).name) : null;
-          const netOpts: Record<string, any> = {};
-          for (const [name, o] of Object.entries((e.net_options && typeof e.net_options === "object" ? e.net_options : {}) as Record<string, any>)) {
-            const net = boardNet(doc, name).name; if (!o || typeof o !== "object") continue;
-            netOpts[net] = { layers: Array.isArray(o.layers) && o.layers.length ? o.layers : undefined, width: typeof o.width === "number" ? o.width : undefined, allowVias: typeof o.allow_vias === "boolean" ? o.allow_vias : undefined,
-              maxVias: typeof o.max_vias === "number" ? o.max_vias : undefined, avoid: Array.isArray(o.avoid) ? o.avoid : undefined, viaAvoid: Array.isArray(o.via_avoid) ? o.via_avoid : undefined,
-              // named: what the schematic's author called a net that carries no label (it is wired inside its block), so its name still says what it carries
-              kind: ["analog", "rf", "switching", "fast", "digital", "supply"].includes(o.kind) ? o.kind : typeof o.named === "string" && o.named && R.netKind ? R.netKind(o.named) : undefined, impedance: typeof o.impedance === "number" && o.impedance > 0 ? o.impedance : undefined };
-            if (o.kind !== undefined && !netOpts[net].kind) throw new ToolError(`net_options.${name}.kind must be one of analog, rf, switching, fast, digital, supply`);
-          }
-          const order = Array.isArray(e.order) ? e.order.map((n: unknown) => boardNet(doc, text(n, "net")).name) : undefined;
-          const keepouts = Array.isArray(e.keepouts) ? e.keepouts.filter((q: any) => q && Array.isArray(q.box) && q.box.length === 4).map((q: any) => ({ layers: Array.isArray(q.layers) ? q.layers : undefined, box: q.box })) : undefined;
-          const num = (v: unknown) => typeof v === "number" && v >= 0 ? v : undefined;
-          // clusters: {name: [refs]}; connections inside one cluster are laid before any between clusters
-          const groups: Record<string, string[]> | undefined = e.groups && typeof e.groups === "object" && !Array.isArray(e.groups) ? Object.fromEntries(Object.entries(e.groups as Record<string, unknown>).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [n, (v as unknown[]).map(String)])) : undefined;
-          const separate = e.separate === false ? false : e.separate && typeof e.separate === "object" ? { quiet: num(e.separate.quiet), noisy: num(e.separate.noisy) } : undefined;
-          const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n: unknown) => boardNet(doc, text(n, "net")).name) : undefined, returnVias: e.fence.return_vias === false ? false : undefined } : undefined;
-          // the routing AI's own paths (plan.paths: {net: [[[x, y, layer], ...], ...]}), by the board's net names
-          const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths as Record<string, unknown>).filter(([, v]) => Array.isArray(v)).map(([n, v]) => [boardNet(doc, n).name, (v as unknown[]).filter(Array.isArray)])) : undefined;
-          // view: look at a part (or a box) instead of routing: its pin rows, the free channels per layer, the open connections and the plan's hot spots
-          const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : undefined, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : undefined, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v: number) => isFinite(v) && v >= 0) : undefined, margin: num(e.view.margin) } : undefined;
-          const res = R.route(k, P, doc, P.designSettings(ed.proSettings || null), { separate, fence, nets, pairEscape: e.pair_escape === false ? false : undefined, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : undefined, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : undefined, timeMs: Math.round(1000 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts, groups, groupsFirst: e.groups === false ? false : undefined, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : undefined, planes: e.planes === true ? true : undefined, criticalFirst: e.critical_first === false ? false : undefined, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : undefined, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num(e.escapes.depth), spread: num(e.escapes.spread), small: e.escapes.small === true ? true : undefined } : undefined, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num(e.plan.tile), iters: num(e.plan.iters), layerCost: num(e.plan.layer_cost), outside: num(e.plan.outside), mask: e.plan.mask === true ? true : undefined, vias: e.plan.vias === true ? true : undefined, open: num(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : undefined, order: e.plan.order === false ? false : undefined, rip: e.plan.rip === false ? false : undefined, paths: planPaths, ring: num(e.plan.ring), strict: e.plan.strict === true ? true : undefined } : undefined, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : undefined, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : undefined });
+          const { nets, view, ropts } = routeRequest(doc, e, R); const core = e.__route as any;
+          // the shared C++ router on the board engine when it ran (fetchSources), else its TypeScript twin here
+          const res = core || R.route(k, P, doc, P.designSettings(ed.proSettings || null), ropts);
           const failed = (res.failed || []).map((f: any) => ({ net: f.net, from: f.a.map(r4), to: f.b.map(r4) }));
           if (view) { details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : undefined } }); lines.push({ kind: "add", text: "Looked at the routing round " + (view.ref || "the box") + " (nothing laid)", ids: [] }); break; }
           if (!res.total) throw new ToolError(`nothing to route: every connection ${nets ? "of " + nets.join(", ") : "on the board"} is already made`);
@@ -995,7 +1074,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const have = segKeys(doc);      // a track the router lays over copper already there (a re-route of a half-routed net) is not laid twice
           for (const it of res.items) { const key = segKey(it.node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, it.node); if (!c.netName && it.netName) c.netName = it.netName; changes.push(c); ids.push(c.id); }   // not P.addedChange: that one inserts into the live board
           const conns: any[] = Array.isArray(res.connections) ? res.connections : [];
-          details.push({ autoroute: { connections: res.total, routed: res.routed, segments: res.segments, vias: res.vias, length_mm: r4(res.length),
+          details.push({ autoroute: { engine: core ? "core" : "ts", connections: res.total, routed: res.routed, segments: res.segments, vias: res.vias, length_mm: r4(res.length),
+            // the run as a job: how it ended, the pads found closed in before routing, what the exact check took off again, and (explain: true) its log
+            stopped: res.stopped || undefined, sealed: Array.isArray(res.sealed) && res.sealed.length ? res.sealed.slice(0, 20).map((x: any) => ({ net: x.net, pad: x.pad, detail: x.detail })) : undefined,
+            self_check: res.selfCheck ? { checked: res.selfCheck.checked, removed: res.selfCheck.removed.length ? res.selfCheck.removed.slice(0, 12) : 0 } : undefined,
+            log: e.explain === true && Array.isArray(res.log) ? res.log.slice(-200) : undefined,
             unrouted: conns.length ? conns.filter((c) => !c.routed).slice(0, 40).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, reason: c.reason, detail: c.detail, blocked_by_nets: c.blockedBy && c.blockedBy.nets })) : failed.slice(0, 40),
             longest_detours: conns.filter((c) => c.routed && c.detourRatio > 1.6).sort((a, b) => b.detourRatio - a.detourRatio).slice(0, 12).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, length_mm: r4(c.length), detour_ratio: r4(c.detourRatio), vias: c.vias, layers: c.layers })),
             fanout: res.fanout && res.fanout.escapes + res.fanout.boxed.length ? { escapes: res.fanout.escapes, ring: res.fanout.ring, via: res.fanout.via, used: res.fanout.used, rows: res.fanout.rows, kept: res.fanout.kept, open: res.fanout.open, boxed: res.fanout.boxed.slice(0, 20).map((b: any) => ({ pad: b.pad, net: b.net, reason: b.reason, blocked_by: b.blockedBy })) } : undefined,

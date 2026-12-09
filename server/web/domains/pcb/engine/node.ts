@@ -99,7 +99,8 @@ export async function nodeEngineRoute(input: { pcb: string; pro: string | null; 
  * the C++ the desktop and the web editor's engine run.  The answer as JSON (an { error } when the analysis refuses), or
  * null when there is no engine here.
  */
-export async function nodeEngineAnalysis(input: { pcb: string; pro: string | null; dru: string | null }, request: Record<string, unknown>): Promise<any | null> {
+export async function nodeEngineAnalysis(input: { pcb: string; pro: string | null; dru: string | null }, request: Record<string, unknown>,
+  job?: { event?(e: Record<string, unknown>): void; control?(): number }): Promise<any | null> {
   if (!nodeEngineAvailable()) return null;
   const M = await open();
   const kinds: unknown = M.jxVersion && M.jxVersion.analyses;
@@ -107,7 +108,13 @@ export async function nodeEngineAnalysis(input: { pcb: string; pro: string | nul
   const put = (name: string, text: string | null): void => { const p = "/work/" + name; if (text === null) { if (M.FS.analyzePath(p).exists) M.FS.unlink(p); } else M.FS.writeFile(p, text); };
   put("board.kicad_pcb", input.pcb); put("board.kicad_pro", input.pro); put("board.kicad_dru", input.dru);
   if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");
-  return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request)]));
+  if (!job) return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request)]));
+  // as a job (pcbnew/analysis/analysis_job.h): the analysis tells what it does and asks whether to go on (0), stop and keep (1) or cancel (2)
+  const control = (): number => { try { return job.control ? job.control() | 0 : 0; } catch { return 0; } };
+  M.jxJobEvent = (json: string): number => { try { if (job.event) job.event(JSON.parse(json)); } catch { /* a listener must not break the run */ } return control(); };
+  M.jxJobControl = control;
+  try { return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request)])); }
+  finally { delete M.jxJobEvent; delete M.jxJobControl; }
 }
 /** KiCad's ratsnest of a board given as text (RN_NET edges in nm, by net code), or null. */
 export async function nodeEngineRatsnest(input: { pcb: string; pro: string | null; dru: string | null }): Promise<NodeEngineRouteResult["ratsnest"] | null> {

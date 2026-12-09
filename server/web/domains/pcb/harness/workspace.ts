@@ -129,6 +129,8 @@ export class Workspace {
       engineDrc: board ? (o: { refill?: boolean; allTrackErrors?: boolean }) => nodeEngineDrc(Object.assign(input(), { refill: !o || o.refill !== false, allTrackErrors: !!(o && o.allTrackErrors) })) : undefined,
       engineRoutePlan: board ? (commands: Record<string, unknown>[]) => nodeEngineRoute(input(), commands) : undefined,
       engineRatsnest: board ? () => nodeEngineRatsnest(input()) : undefined,
+      // the shared core's planners and the autorouter and placer themselves (pcbnew/analysis), as the MCP host has them
+      engineAnalysis: board ? (request: Record<string, unknown>) => nodeEngineAnalysis(input(), request) : undefined,
       api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
     W.CollabEditor = ed; design.forgetDocs();
     return ed;

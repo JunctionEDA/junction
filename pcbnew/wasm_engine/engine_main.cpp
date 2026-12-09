@@ -108,6 +108,7 @@
 #include <settings/color_settings.h>
 #include <lset.h>
 #include <analysis/analysis_json.h>
+#include <analysis/analysis_job.h>
 
 using JX::kiRuntime;
 using JX::trace;
@@ -1391,10 +1392,55 @@ static nlohmann::json plotOpenBoard( const nlohmann::json& aRequest )
  * The board analyses (pcbnew/analysis: DC voltage drop, thermal map, signal integrity) on the open board, with the request and answer
  * the web editor's TypeScript engines use (analysis/analysis_json.h).
  */
+#ifdef __EMSCRIPTEN__
+// A long analysis as a job (analysis/analysis_job.h): what it tells goes to Module.jxJobEvent(json), which answers
+// 0 go on, 1 stop and keep, 2 cancel; Module.jxJobControl() is asked the same between events.  The worker sets the two
+// for the length of a call (web/domains/pcb/engine/worker.ts); the Node hosts do too (engine/node.ts).
+EM_JS( int, jx_host_event, ( const char* aJson ), {
+    return Module.jxJobEvent ? ( Module.jxJobEvent( UTF8ToString( aJson ) ) | 0 ) : 0;
+} );
+EM_JS( int, jx_host_control, (), {
+    return Module.jxJobControl ? ( Module.jxJobControl() | 0 ) : 0;
+} );
+EM_JS( int, jx_host_listens, (), {
+    return Module.jxJobEvent || Module.jxJobControl ? 1 : 0;
+} );
+#endif
+
 EMSCRIPTEN_KEEPALIVE const char* jx_analysis( const char* aRequestJson )
 {
     nlohmann::json request = nlohmann::json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+    ANALYSIS::JOB_HOST host;
+
+#ifdef __EMSCRIPTEN__
+    if( jx_host_listens() )
+    {
+        host.event = []( const nlohmann::json& aEvent ) { return jx_host_event( aEvent.dump().c_str() ); };
+        host.control = []() { return jx_host_control(); };
+    }
+#else
+    // The command line: with "job": true each event is a line of its own before the answer, { "event": {...} }.
+    // "jobStopAfter": { "events": n, "control": 1 | 2 } answers stop (1) or cancel (2) from the n-th event on (for tests).
+    int       heard = 0;
+    const int stopAt = request.contains( "jobStopAfter" ) ? request["jobStopAfter"].value( "events", 0 ) : 0;
+    const int stopWith = request.contains( "jobStopAfter" ) ? request["jobStopAfter"].value( "control", 1 ) : 0;
+
+    if( request.is_object() && request.value( "job", false ) )
+    {
+        host.event = [&]( const nlohmann::json& aEvent )
+        {
+            std::cout << nlohmann::json( { { "event", aEvent } } ).dump() << std::endl;
+            heard++;
+            return stopAt && heard >= stopAt ? stopWith : 0;
+        };
+    }
+#endif
+
+    if( host.event )
+        ANALYSIS::SetJobHost( &host );
+
     g_result = ANALYSIS::RunAnalysisJson( g_board, request ).dump();
+    ANALYSIS::SetJobHost( nullptr );
     return g_result.c_str();
 }
 

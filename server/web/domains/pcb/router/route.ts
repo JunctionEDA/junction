@@ -140,6 +140,10 @@ export interface FenceReport { net: string; ground: string; fence: number; retur
 const RIM_MM = 1.3, RIM_FREE_MM = 4, RIM_COST = 3;
 
 export interface RouteOptions {
+  /** Board engine only (pcbnew/analysis/autoroute): find the pads no track can leave before routing and spend no pass on them (default on). */
+  precheck?: boolean;
+  /** Board engine only: do not run a pass that would repeat the one before (default on). */
+  earlyStop?: boolean;
   /** true lets tracks run along the board edge at no extra cost (by default a long run in the rim is priced up). */
   edgeRuns?: boolean;
   /** Ground vias for high-frequency nets.  A fence: vias down both sides of every track of an RF net (and of the

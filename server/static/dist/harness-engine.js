@@ -171219,13 +171219,16 @@ function engineEnabled() {
 function installEngine(host4) {
   S3.host = host4;
 }
-function send(msg, transfer) {
+function send(msg, transfer, onEvent) {
   const w = S3.worker;
   if (!w) return Promise.reject(new Error("no engine worker"));
   const id = S3.nextId++;
+  if (onEvent) S3.events.set(id, onEvent);
   return new Promise((ok2, fail) => {
     S3.waiting.set(id, { ok: ok2, fail });
     w.postMessage({ id, ...msg }, transfer || []);
+  }).finally(() => {
+    S3.events.delete(id);
   }).then((r) => {
     if (!r.ok) throw new Error(r.error || "engine error");
     return r;
@@ -171235,7 +171238,19 @@ function startWorker() {
   if (S3.worker || !S3.host) return;
   const w = new Worker(S3.host.workerUrl, { name: "junction-engine" });
   w.onmessage = (ev) => {
-    const r = ev.data, p = S3.waiting.get(r.id);
+    const r = ev.data;
+    if (r.event) {
+      const f5 = S3.events.get(r.id);
+      if (f5) {
+        try {
+          f5(r.event);
+        } catch (e) {
+          console.warn("engine job event:", e);
+        }
+      }
+      return;
+    }
+    const p = S3.waiting.get(r.id);
     if (p) {
       S3.waiting.delete(r.id);
       p.ok(r);
@@ -171622,6 +171637,8 @@ var init_bridge = __esm({
       worker: null,
       nextId: 1,
       waiting: /* @__PURE__ */ new Map(),
+      /** what a running job tells before its answer (worker messages { id, event }), by message id */
+      events: /* @__PURE__ */ new Map(),
       phase: "off",
       baseText: null,
       queue: [],
@@ -224315,6 +224332,11 @@ async function planSync(board3, e) {
   return { adds, updates, extra, nets: netNames2.size, problems, copper, renamed };
 }
 async function buildProposal(input) {
+  {
+    const ed = ED();
+    if (ed && typeof ed.runControl === "function" && ed.runControl() === 2) throw coded("CANCELLED", "this run was cancelled; no further changes are made");
+  }
+  if (Array.isArray(input.edits)) input.edits.forEach((e, i) => checkOpFields(e, i, input.edits.length));
   await fetchSources(input.edits);
   return build3(input);
 }
@@ -224408,6 +224430,110 @@ function kicadRouter() {
   const ed = ED();
   if (!ed) return null;
   return typeof ed.engineRoutePlan === "function" ? ed.engineRoutePlan : ed.engine && typeof ed.engine.usable === "function" && ed.engine.usable() && typeof ed.engine.routePlan === "function" ? ed.engine.routePlan : null;
+}
+function coded(code, message, field5) {
+  return new ToolError(`${code}${field5 ? ` [${field5}]` : ""}: ${message}`);
+}
+function checkOpFields(e, i, n3) {
+  const known = e && typeof e === "object" && typeof e.op === "string" ? OP_FIELDS[e.op] : void 0;
+  if (!known) return;
+  const norm6 = (v) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const key4 of Object.keys(e)) {
+    if (key4 === "op" || key4.startsWith("__") || known.includes(key4)) continue;
+    const dist = (x, y) => {
+      let row3 = Array.from({ length: y.length + 1 }, (_, j) => j);
+      for (let a = 1; a <= x.length; a++) {
+        const next = [a];
+        for (let b = 1; b <= y.length; b++) next[b] = Math.min(row3[b] + 1, next[b - 1] + 1, row3[b - 1] + (x[a - 1] === y[b - 1] ? 0 : 1));
+        row3 = next;
+      }
+      return row3[y.length];
+    };
+    const near2 = known.find((f5) => norm6(f5) === norm6(key4)) || known.find((f5) => norm6(f5).startsWith(norm6(key4)) || norm6(key4).startsWith(norm6(f5))) || known.find((f5) => dist(norm6(f5), norm6(key4)) <= 2);
+    throw coded("INVALID_PARAM", `${n3 > 1 ? `edit ${i + 1}: ` : ""}${e.op} has no field "${key4}"${near2 ? `; did you mean "${near2}"?` : "."} Its fields: ${known.join(", ")}.`, key4);
+  }
+}
+function routeRequest(doc2, e, R3) {
+  if (e.nets !== void 0 && (!Array.isArray(e.nets) || !e.nets.length)) throw new ToolError("nets must be a non-empty list of net names, or left out for every unrouted net");
+  const nets2 = e.nets ? e.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : null;
+  const netOpts = {};
+  for (const [name, o] of Object.entries(e.net_options && typeof e.net_options === "object" ? e.net_options : {})) {
+    const net = boardNet2(doc2, name).name;
+    if (!o || typeof o !== "object") continue;
+    netOpts[net] = {
+      layers: Array.isArray(o.layers) && o.layers.length ? o.layers : void 0,
+      width: typeof o.width === "number" ? o.width : void 0,
+      allowVias: typeof o.allow_vias === "boolean" ? o.allow_vias : void 0,
+      maxVias: typeof o.max_vias === "number" ? o.max_vias : void 0,
+      avoid: Array.isArray(o.avoid) ? o.avoid : void 0,
+      viaAvoid: Array.isArray(o.via_avoid) ? o.via_avoid : void 0,
+      // named: what the schematic's author called a net that carries no label (it is wired inside its block), so its name still says what it carries
+      kind: ["analog", "rf", "switching", "fast", "digital", "supply"].includes(o.kind) ? o.kind : typeof o.named === "string" && o.named && R3.netKind ? R3.netKind(o.named) : void 0,
+      impedance: typeof o.impedance === "number" && o.impedance > 0 ? o.impedance : void 0
+    };
+    if (o.kind !== void 0 && !netOpts[net].kind) throw new ToolError(`net_options.${name}.kind must be one of analog, rf, switching, fast, digital, supply`);
+  }
+  const order = Array.isArray(e.order) ? e.order.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0;
+  const keepouts2 = Array.isArray(e.keepouts) ? e.keepouts.filter((q6) => q6 && Array.isArray(q6.box) && q6.box.length === 4).map((q6) => ({ layers: Array.isArray(q6.layers) ? q6.layers : void 0, box: q6.box })) : void 0;
+  const num23 = (v) => typeof v === "number" && v >= 0 ? v : void 0;
+  const groups = e.groups && typeof e.groups === "object" && !Array.isArray(e.groups) ? Object.fromEntries(Object.entries(e.groups).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [n3, v.map(String)])) : void 0;
+  const separate = e.separate === false ? false : e.separate && typeof e.separate === "object" ? { quiet: num23(e.separate.quiet), noisy: num23(e.separate.noisy) } : void 0;
+  const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num23(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0, returnVias: e.fence.return_vias === false ? false : void 0 } : void 0;
+  const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [boardNet2(doc2, n3).name, v.filter(Array.isArray)])) : void 0;
+  const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num23(e.view.margin) } : void 0;
+  const ropts = { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0, precheck: e.precheck === false ? false : void 0, earlyStop: e.early_stop === false ? false : void 0 };
+  return { nets: nets2, view, ropts };
+}
+async function planEngineRoute(doc2, e) {
+  const ed = ED();
+  if (!ed) return void 0;
+  const R3 = window.PcbAutoRouter;
+  const run2 = typeof ed.engineAnalysisJob === "function" ? ed.engineAnalysisJob : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("autoroute") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run2) return void 0;
+  const { ropts } = routeRequest(doc2, e, R3);
+  const a = await run2({ kind: "autoroute", options: ropts });
+  if (!a) return void 0;
+  if (a.cancelled) throw coded("CANCELLED", "the autoroute was cancelled; nothing was changed");
+  if (a.error) {
+    if (a.code === "INVALID_PARAM") throw coded("INVALID_PARAM", String(a.error), String(a.field || ""));
+    return void 0;
+  }
+  if (!Array.isArray(a.items)) return void 0;
+  const P5 = PCB6(), table4 = P5.netTable(doc2);
+  const netObj = (name) => name ? table4.byName.get(name) || { code: 0, name } : null;
+  a.items = a.items.map((i) => ({ netName: i.netName, conn: i.conn, node: i.kind === "via" ? P5.viaNode(doc2, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null) : P5.segmentNode(doc2, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)) }));
+  a.__core = true;
+  return a;
+}
+function placeRequest(doc2, e) {
+  const specs = (Array.isArray(e.parts) ? e.parts : []).map((q6) => {
+    if (!q6 || typeof q6.ref !== "string") throw new ToolError("each entry of parts needs a ref");
+    if (!findByRef(doc2, q6.ref).length) throw new ToolError(`there is no ${q6.ref} on the board`);
+    return {
+      ref: q6.ref,
+      group: q6.group,
+      near: q6.near,
+      anchor: q6.anchor === true ? true : void 0,
+      side: q6.side,
+      edge: q6.edge,
+      rot: typeof q6.rotation === "number" ? q6.rotation : void 0,
+      fixed: q6.fixed && typeof q6.fixed.x === "number" && typeof q6.fixed.y === "number" ? { x: q6.fixed.x, y: q6.fixed.y, rot: q6.fixed.rotation || 0 } : void 0
+    };
+  });
+  const outline = Array.isArray(e.outline) && e.outline.length === 4 && e.outline.every((v) => typeof v === "number") ? e.outline : void 0;
+  return { footprints: specs.length ? specs : void 0, outline, spacing: typeof e.spacing === "number" ? e.spacing : void 0, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : void 0 };
+}
+async function planEnginePlace(doc2, e) {
+  const ed = ED();
+  if (!ed) return void 0;
+  const run2 = typeof ed.engineAnalysisJob === "function" ? ed.engineAnalysisJob : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("autoplace") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run2) return void 0;
+  const n3 = typeof e.candidates === "number" && e.candidates > 1 ? e.candidates : 0;
+  const a = await run2({ kind: "autoplace", ...placeRequest(doc2, e), candidates: n3 || void 0 });
+  if (!a) return void 0;
+  if (a.cancelled) throw coded("CANCELLED", "the placement was cancelled; nothing was changed");
+  if (a.error || !(Array.isArray(a.placements) || Array.isArray(a.candidates))) return void 0;
+  return a;
 }
 async function planSketch(doc2, e) {
   const ed = ED();
@@ -224609,6 +224735,8 @@ async function fetchSources(edits) {
       else if (e.op === "route" && doc2.type === "pcb") e.__kroute = await planKicadRoute(doc2, e);
       else if (ENGINE_OPS.has(e.op) && doc2.type === "pcb") e.__kengine = await planKicadEngine(doc2, e);
       else if (SKETCH_OPS.has(e.op) && doc2.type === "pcb") e.__sketch = await planSketch(doc2, e);
+      else if (e.op === "autoroute" && doc2.type === "pcb" && edits[0] === e && !(e.view && typeof e.view === "object") && !twinAsked(e)) e.__route = await planEngineRoute(doc2, e);
+      else if (e.op === "auto_place" && doc2.type === "pcb" && edits[0] === e && !twinAsked(e)) e.__place = await planEnginePlace(doc2, e);
       else if (e.op === "align_centres" && doc2.type === "pcb") e.__align = await planAlignCentres(doc2, e);
       else if (e.op === "place_design_block") await prepareBlock(e, doc2.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc2.type === "pcb") await prepareBoardOp(e, doc2);
@@ -224960,25 +225088,11 @@ function build3(input) {
           const P5 = PCB6();
           const R3 = window.PcbAutoRouter;
           if (!R3 || !R3.place || !R3.placementChanges) throw new ToolError("the placement engine is not loaded in this editor");
-          const specs = (Array.isArray(e.parts) ? e.parts : []).map((q6) => {
-            if (!q6 || typeof q6.ref !== "string") throw new ToolError("each entry of parts needs a ref");
-            if (!findByRef(doc2, q6.ref).length) throw new ToolError(`there is no ${q6.ref} on the board`);
-            return {
-              ref: q6.ref,
-              group: q6.group,
-              near: q6.near,
-              anchor: q6.anchor === true ? true : void 0,
-              side: q6.side,
-              edge: q6.edge,
-              rot: typeof q6.rotation === "number" ? q6.rotation : void 0,
-              fixed: q6.fixed && typeof q6.fixed.x === "number" && typeof q6.fixed.y === "number" ? { x: q6.fixed.x, y: q6.fixed.y, rot: q6.fixed.rotation || 0 } : void 0
-            };
-          });
-          const outline = Array.isArray(e.outline) && e.outline.length === 4 && e.outline.every((v) => typeof v === "number") ? e.outline : void 0;
-          const popts = { footprints: specs.length ? specs : void 0, outline, spacing: typeof e.spacing === "number" ? e.spacing : void 0, fit: e.fit === true, maxFill: typeof e.max_fill === "number" ? e.max_fill : void 0 };
+          const popts = placeRequest(doc2, e);
+          const core2 = e.__place;
           let ranking;
-          const res = typeof e.candidates === "number" && e.candidates > 1 && R3.placeCandidates ? (() => {
-            const list = R3.placeCandidates(k, P5, doc2, P5.designSettings(ed.proSettings || null), popts, e.candidates);
+          const res = core2 && Array.isArray(core2.placements) ? core2 : core2 && Array.isArray(core2.candidates) || typeof e.candidates === "number" && e.candidates > 1 && R3.placeCandidates ? (() => {
+            const list = core2 ? core2.candidates : R3.placeCandidates(k, P5, doc2, P5.designSettings(ed.proSettings || null), popts, e.candidates);
             if (!list.length) throw new ToolError("no placement candidate finished");
             ranking = list.map((c) => ({ rank: c.rank, choice: c.choice, cost: c.cost, ratsnest_mm: c.result.score.ratsnest, clashes: c.result.score.overlaps + c.result.score.courtyardClashes, outside: c.result.score.outside, area_mm2: c.result.score.area }));
             return list[0].result;
@@ -225202,34 +225316,9 @@ function build3(input) {
           const P5 = PCB6();
           const R3 = window.PcbAutoRouter;
           if (!R3 || !R3.route) throw new ToolError("the autorouter is not loaded in this editor");
-          if (e.nets !== void 0 && (!Array.isArray(e.nets) || !e.nets.length)) throw new ToolError("nets must be a non-empty list of net names, or left out for every unrouted net");
-          const nets2 = e.nets ? e.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : null;
-          const netOpts = {};
-          for (const [name, o] of Object.entries(e.net_options && typeof e.net_options === "object" ? e.net_options : {})) {
-            const net = boardNet2(doc2, name).name;
-            if (!o || typeof o !== "object") continue;
-            netOpts[net] = {
-              layers: Array.isArray(o.layers) && o.layers.length ? o.layers : void 0,
-              width: typeof o.width === "number" ? o.width : void 0,
-              allowVias: typeof o.allow_vias === "boolean" ? o.allow_vias : void 0,
-              maxVias: typeof o.max_vias === "number" ? o.max_vias : void 0,
-              avoid: Array.isArray(o.avoid) ? o.avoid : void 0,
-              viaAvoid: Array.isArray(o.via_avoid) ? o.via_avoid : void 0,
-              // named: what the schematic's author called a net that carries no label (it is wired inside its block), so its name still says what it carries
-              kind: ["analog", "rf", "switching", "fast", "digital", "supply"].includes(o.kind) ? o.kind : typeof o.named === "string" && o.named && R3.netKind ? R3.netKind(o.named) : void 0,
-              impedance: typeof o.impedance === "number" && o.impedance > 0 ? o.impedance : void 0
-            };
-            if (o.kind !== void 0 && !netOpts[net].kind) throw new ToolError(`net_options.${name}.kind must be one of analog, rf, switching, fast, digital, supply`);
-          }
-          const order = Array.isArray(e.order) ? e.order.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0;
-          const keepouts2 = Array.isArray(e.keepouts) ? e.keepouts.filter((q6) => q6 && Array.isArray(q6.box) && q6.box.length === 4).map((q6) => ({ layers: Array.isArray(q6.layers) ? q6.layers : void 0, box: q6.box })) : void 0;
-          const num23 = (v) => typeof v === "number" && v >= 0 ? v : void 0;
-          const groups = e.groups && typeof e.groups === "object" && !Array.isArray(e.groups) ? Object.fromEntries(Object.entries(e.groups).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [n3, v.map(String)])) : void 0;
-          const separate = e.separate === false ? false : e.separate && typeof e.separate === "object" ? { quiet: num23(e.separate.quiet), noisy: num23(e.separate.noisy) } : void 0;
-          const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num23(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0, returnVias: e.fence.return_vias === false ? false : void 0 } : void 0;
-          const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [boardNet2(doc2, n3).name, v.filter(Array.isArray)])) : void 0;
-          const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num23(e.view.margin) } : void 0;
-          const res = R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0 });
+          const { nets: nets2, view, ropts } = routeRequest(doc2, e, R3);
+          const core2 = e.__route;
+          const res = core2 || R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), ropts);
           const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r46), to: f5.b.map(r46) }));
           if (view) {
             details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : void 0 } });
@@ -225254,11 +225343,17 @@ function build3(input) {
           }
           const conns = Array.isArray(res.connections) ? res.connections : [];
           details.push({ autoroute: {
+            engine: core2 ? "core" : "ts",
             connections: res.total,
             routed: res.routed,
             segments: res.segments,
             vias: res.vias,
             length_mm: r46(res.length),
+            // the run as a job: how it ended, the pads found closed in before routing, what the exact check took off again, and (explain: true) its log
+            stopped: res.stopped || void 0,
+            sealed: Array.isArray(res.sealed) && res.sealed.length ? res.sealed.slice(0, 20).map((x) => ({ net: x.net, pad: x.pad, detail: x.detail })) : void 0,
+            self_check: res.selfCheck ? { checked: res.selfCheck.checked, removed: res.selfCheck.removed.length ? res.selfCheck.removed.slice(0, 12) : 0 } : void 0,
+            log: e.explain === true && Array.isArray(res.log) ? res.log.slice(-200) : void 0,
             unrouted: conns.length ? conns.filter((c) => !c.routed).slice(0, 40).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, reason: c.reason, detail: c.detail, blocked_by_nets: c.blockedBy && c.blockedBy.nets })) : failed2.slice(0, 40),
             longest_detours: conns.filter((c) => c.routed && c.detourRatio > 1.6).sort((a, b) => b.detourRatio - a.detourRatio).slice(0, 12).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, length_mm: r46(c.length), detour_ratio: r46(c.detourRatio), vias: c.vias, layers: c.layers })),
             fanout: res.fanout && res.fanout.escapes + res.fanout.boxed.length ? { escapes: res.fanout.escapes, ring: res.fanout.ring, via: res.fanout.via, used: res.fanout.used, rows: res.fanout.rows, kept: res.fanout.kept, open: res.fanout.open, boxed: res.fanout.boxed.slice(0, 20).map((b) => ({ pad: b.pad, net: b.net, reason: b.reason, blocked_by: b.blockedBy })) } : void 0,
@@ -226834,7 +226929,7 @@ function showPreview(p, quiet3 = false) {
     }
   }
 }
-var W13, SCH8, PCB6, r46, num22, text6, fmt8, one, all, nameOf2, VENDOR_FIELDS3, ROUTER_MODES, SKETCH_OPS, ENGINE_OPS, RULE_KEYS, NS4, COLOR2, previewOf, previewed, lastZoom, previewing, noScroll;
+var W13, SCH8, PCB6, r46, num22, text6, fmt8, one, all, nameOf2, VENDOR_FIELDS3, ROUTER_MODES, twinAsked, OP_FIELDS, SKETCH_OPS, ENGINE_OPS, RULE_KEYS, NS4, COLOR2, previewOf, previewed, lastZoom, previewing, noScroll;
 var init_proposals2 = __esm({
   "web/domains/pcb/ai/proposals.ts"() {
     "use strict";
@@ -226878,6 +226973,42 @@ var init_proposals2 = __esm({
     nameOf2 = (it) => it.ref || `${it.kind} ${String(it.id).slice(0, 8)}`;
     VENDOR_FIELDS3 = [["LCSC", "lcsc"], ["Mouser", "mouser"], ["DigiKey", "digikey"]];
     ROUTER_MODES = { highlight: 0, shove: 1, walkaround: 2 };
+    twinAsked = (e) => {
+      if (e.engine !== void 0 && e.engine !== "ts" && e.engine !== "core") throw coded("INVALID_PARAM", `${e.op}: engine is "core" (the shared C++ engine, the default) or "ts"`, "engine");
+      const env = globalThis.process;
+      return e.engine === "ts" || e.engine !== "core" && !!env && !!env.env && env.env.JX_AUTOROUTE === "ts";
+    };
+    OP_FIELDS = {
+      autoroute: [
+        "nets",
+        "net_options",
+        "order",
+        "keepouts",
+        "groups",
+        "separate",
+        "fence",
+        "plan",
+        "view",
+        "pair_escape",
+        "max_uncoupled",
+        "layers",
+        "allow_vias",
+        "zones",
+        "time_s",
+        "max_vias",
+        "planes",
+        "critical_first",
+        "fanout_lanes",
+        "escapes",
+        "ripup",
+        "via_cost",
+        "explain",
+        "precheck",
+        "early_stop",
+        "engine"
+      ],
+      auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"]
+    };
     SKETCH_OPS = /* @__PURE__ */ new Set(["sketch_route", "route_bus", "sketch_place"]);
     ENGINE_OPS = /* @__PURE__ */ new Set(["route_selected", "tune", "teardrops", "regenerate"]);
     RULE_KEYS = [
@@ -259875,11 +260006,31 @@ var engineRoutes = () => {
   const e = engineApi();
   return !!e && e.hasAnalysis("autoroute");
 };
-async function engineRun(ctx, opts2) {
+async function engineRun(ctx, opts2, me3, onEvent, fresh2) {
   const e = engineApi();
   if (!e || !e.hasAnalysis("autoroute")) return null;
-  const a = await e.analysis({ kind: "autoroute", options: opts2 });
-  if (!a || a.error || !Array.isArray(a.items)) return null;
+  let a;
+  if (e.analysisJob && me3) {
+    const job = e.analysisJob({ kind: "autoroute", options: opts2, iterations: true }, (ev) => {
+      const r = ev;
+      if (r.type === "iteration" && Array.isArray(r.items)) {
+        me3.items = r.items;
+        if (ctx.requestRender) ctx.requestRender();
+      }
+      if (onEvent) onEvent(r);
+    });
+    me3.job = job;
+    if (me3.cancelled) job.cancel();
+    try {
+      a = await job.done;
+    } finally {
+      me3.job = null;
+      me3.items = null;
+    }
+  } else a = await e.analysis({ kind: "autoroute", options: opts2 });
+  if (a && a.error && a.code === "INVALID_PARAM") throw Object.assign(new Error(String(a.error)), { code: "INVALID_PARAM", field: a.field });
+  if (!a || a.error || a.cancelled || !Array.isArray(a.items)) return null;
+  if (me3 && me3.cancelled || fresh2 && !fresh2()) return null;
   const P5 = root2.PcbTools, doc2 = ctx.doc;
   const table4 = P5.netTable(doc2);
   const netObj = (name) => name ? table4.byName.get(name) || { code: 0, name } : null;
@@ -259896,8 +260047,17 @@ async function autoroute(ctx, opts2 = {}, ui) {
   if (engineRoutes()) {
     let got = null;
     try {
-      got = await engineRun(ctx, opts2);
+      got = await engineRun(ctx, opts2, me3, (ev) => {
+        if (!ui) return;
+        if (ev.type === "progress" && ev.stage === "pass") ui.progress({ done: ev.done || 0, total: ev.total || 0, routed: ev.routed || 0, pass: ev.pass || 0, net: ev.net || "" });
+        else if (ev.type === "log" && ev.line && ui.log) ui.log(ev.line);
+      }, () => docStamp(doc2) === stamp2 && doc2 === (ctx.liveDoc ? ctx.liveDoc() : doc2));
     } catch (e) {
+      if (e.code === "INVALID_PARAM") {
+        me3.done = true;
+        if (running === me3) running = null;
+        throw e;
+      }
       console.warn("autoroute engine", e);
     }
     if (me3.cancelled) {
@@ -259905,7 +260065,7 @@ async function autoroute(ctx, opts2 = {}, ui) {
       if (running === me3) running = null;
       return Object.assign(empty2, { cancelled: true });
     }
-    if (got && docStamp(doc2) === stamp2 && doc2 === (ctx.liveDoc ? ctx.liveDoc() : doc2)) {
+    if (got) {
       me3.done = true;
       if (running === me3) running = null;
       const r = got.res;
@@ -260082,37 +260242,48 @@ function openDialog(ctx) {
 }
 function runWithProgress(ctx, opts2) {
   const KD2 = root2.KDialogs;
-  let bar, text7, finished = false;
+  let bar, text7, step, finished = false;
   KD2.open({
     title: "Autorouting\u2026",
     width: 420,
     okLabel: "Stop and keep",
     build(body) {
-      text7 = note(body, engineRoutes() ? "Routing with the board engine\u2026" : "Reading the board\u2026");
+      text7 = note(body, "Reading the board\u2026");
       const track = document.createElement("div");
       track.style.cssText = "height:8px;border:1px solid var(--line);border-radius:var(--r-3);background:var(--panel);overflow:hidden;margin:8px 0";
       bar = document.createElement("div");
       bar.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s";
       track.appendChild(bar);
       body.appendChild(track);
-      note(body, engineRoutes() ? "The board engine lays the whole route at once. Cancel changes nothing." : "Stop and keep lays down what is routed so far. Cancel changes nothing.");
+      step = note(body, "");
+      step.style.cssText += ";min-height:2.6em;color:var(--muted,inherit);font-size:12px";
+      note(body, "Stop and keep lays down what is routed so far. Cancel changes nothing.");
     },
     ok() {
+      if (running && running.job) running.job.stop();
       if (running && running.router) running.router.stopped = true;
+      if (!finished && text7) text7.textContent = "Stopping: keeping what is routed so far\u2026";
       return finished ? void 0 : false;
     },
     cancel() {
       if (running && !finished) {
         running.cancelled = true;
+        if (running.job) running.job.cancel();
         if (running.router) running.router.stopped = true;
       }
     }
   });
   setTimeout(() => {
-    autoroute(ctx, opts2, { progress(p) {
-      bar.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%";
-      text7.textContent = `Pass ${p.pass + 1}: ${p.routed} of ${plural(p.total, "connection")} routed \u2014 ${p.net}`;
-    } }).then((s2) => {
+    autoroute(ctx, opts2, {
+      progress(p) {
+        bar.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%";
+        text7.textContent = `Pass ${p.pass + 1}: ${p.routed} of ${plural(p.total, "connection")} routed \u2014 ${p.net}`;
+      },
+      // the engine's log, a line per step (the sealed pads it found before routing, each pass, the repair, the self-check)
+      log(line3) {
+        if (step) step.textContent = line3.length > 150 ? line3.slice(0, 149) + "\u2026" : line3;
+      }
+    }).then((s2) => {
       finished = true;
       if (KD2.close) KD2.close();
       ctx.toast(summaryText(s2), 6e3);
@@ -260151,6 +260322,30 @@ function report(ctx, s2) {
   });
 }
 function drawPreview(c, K23) {
+  const items = running && !running.done ? running.items : null;
+  if (items) {
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.globalAlpha = 0.8;
+    for (const i of items) {
+      if (i.kind === "via") {
+        c.fillStyle = "#ECECEC";
+        c.beginPath();
+        c.arc(i.x, i.y, (i.size || 0.6) / 2, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.strokeStyle = K23.PCB_COLORS && K23.PCB_COLORS[i.layer || ""] || "#C83434";
+        c.lineWidth = i.width || 0.2;
+        c.beginPath();
+        c.moveTo(i.x1, i.y1);
+        c.lineTo(i.x2, i.y2);
+        c.stroke();
+      }
+    }
+    c.restore();
+    return;
+  }
   const r = running && !running.done ? running.router : null;
   if (!r) return;
   const G5 = r.G;
@@ -293378,7 +293573,7 @@ async function nodeEngineRoute(input, commands) {
   const ratsnest = JSON.parse(M.ccall("jx_ratsnest", "string", [], []));
   return { answers, changes, ratsnest, version: M.jxVersion };
 }
-async function nodeEngineAnalysis(input, request4) {
+async function nodeEngineAnalysis(input, request4, job) {
   if (!nodeEngineAvailable()) return null;
   const M = await open5();
   const kinds = M.jxVersion && M.jxVersion.analyses;
@@ -293393,7 +293588,28 @@ async function nodeEngineAnalysis(input, request4) {
   put4("board.kicad_pro", input.pro);
   put4("board.kicad_dru", input.dru);
   if (!M.ccall("jx_load", "number", ["string"], ["/work/board.kicad_pcb"])) throw new Error("the engine could not read the board");
-  return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request4)]));
+  if (!job) return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request4)]));
+  const control = () => {
+    try {
+      return job.control ? job.control() | 0 : 0;
+    } catch {
+      return 0;
+    }
+  };
+  M.jxJobEvent = (json2) => {
+    try {
+      if (job.event) job.event(JSON.parse(json2));
+    } catch {
+    }
+    return control();
+  };
+  M.jxJobControl = control;
+  try {
+    return JSON.parse(M.ccall("jx_analysis", "string", ["string"], [JSON.stringify(request4)]));
+  } finally {
+    delete M.jxJobEvent;
+    delete M.jxJobControl;
+  }
 }
 async function nodeEngineRatsnest(input) {
   const r = await nodeEngineRoute(input, []);
@@ -293668,6 +293884,8 @@ var Workspace = class {
       engineDrc: board3 ? (o) => nodeEngineDrc(Object.assign(input(), { refill: !o || o.refill !== false, allTrackErrors: !!(o && o.allTrackErrors) })) : void 0,
       engineRoutePlan: board3 ? (commands) => nodeEngineRoute(input(), commands) : void 0,
       engineRatsnest: board3 ? () => nodeEngineRatsnest(input()) : void 0,
+      // the shared core's planners and the autorouter and placer themselves (pcbnew/analysis), as the MCP host has them
+      engineAnalysis: board3 ? (request4) => nodeEngineAnalysis(input(), request4) : void 0,
       api: { state: state2, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing }
     };
     W16.CollabEditor = ed;

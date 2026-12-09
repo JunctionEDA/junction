@@ -114,7 +114,23 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     }
     case "analysis": {   // a board analysis in pcbnew/analysis (analysis_json.h): the C++ the desktop runs, same request and answer as the TS engines
       if (!loaded) throw new Error("no board is loaded");
-      return { answer: JSON.parse(str("jx_analysis", ["string"], [JSON.stringify(d.request || {})])) };
+      const job = (d as unknown as { job?: { stop?: string; cancel?: string } }).job;
+      if (!job) return { answer: JSON.parse(str("jx_analysis", ["string"], [JSON.stringify(d.request || {})])) };
+      // The analysis as a job (pcbnew/analysis/analysis_job.h): what it tells is posted to the page as { id, event }
+      // while it computes, and the page's Stop and Cancel reach it although this thread is busy: the page holds two
+      // object URLs and revokes one, which a synchronous read here sees at once (no shared memory, so no special
+      // page headers).  Where the URLs cannot be read from a worker, the page is told (ready.control false) and
+      // gives up waiting instead.
+      const post = (event: unknown) => (self as unknown as { postMessage(m: unknown): void }).postMessage({ id: d.id, event });
+      const gone = (url: string): boolean => { try { const x = new XMLHttpRequest(); x.open("GET", url, false); x.send(); return !(x.status === 200 || (x.status === 0 && !!x.responseText)); } catch (e) { return true; } };
+      const can = !!job.stop && !!job.cancel && !gone(job.stop) && !gone(job.cancel);
+      const control = (): number => !can ? 0 : gone(job.cancel!) ? 2 : gone(job.stop!) ? 1 : 0;
+      const mod = M as unknown as { jxJobEvent?: (json: string) => number; jxJobControl?: () => number };
+      post({ type: "ready", control: can });
+      mod.jxJobEvent = (json: string) => { try { post(JSON.parse(json)); } catch (e) { /* a bad event is skipped */ } return control(); };
+      mod.jxJobControl = control;
+      try { return { answer: JSON.parse(str("jx_analysis", ["string"], [JSON.stringify(d.request || {})])) }; }
+      finally { delete mod.jxJobEvent; delete mod.jxJobControl; }
     }
     case "counts": return { counts: JSON.parse(str("jx_counts")) };
     case "item": return { sexpr: str("jx_item", ["string"], [d.ids && d.ids[0] || ""]) };

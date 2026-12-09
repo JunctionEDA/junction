@@ -522,9 +522,11 @@
               "engine": {
                 "type": "string",
                 "enum": [
-                  "kicad"
+                  "kicad",
+                  "core",
+                  "ts"
                 ],
-                "description": "update_from_schematic: \"kicad\" runs KiCad's own netlist exporter and board updater (the desktop's Update PCB from Schematic) instead of the editor's."
+                "description": "update_from_schematic: \"kicad\" runs KiCad's own netlist exporter and board updater (the desktop's Update PCB from Schematic) instead of the editor's. autoroute, auto_place: \"core\" (the default) runs the shared C++ engine the desktop runs; \"ts\" runs its older TypeScript twin, only to compare the two."
               },
               "replace_footprints": {
                 "type": "boolean",
@@ -869,6 +871,14 @@
               },
               "time_s": {
                 "type": "number"
+              },
+              "precheck": {
+                "type": "boolean",
+                "description": "autoroute: before routing, the pads no track can leave on the board as it stands are found and named (details.autoroute.sealed) and the passes spend no time on them. Default true; false routes without the precheck."
+              },
+              "early_stop": {
+                "type": "boolean",
+                "description": "autoroute: a pass that would only repeat the one before is not run, and its time goes to the repair of the last open connections. Default true."
               },
               "max_vias": {
                 "type": "integer",

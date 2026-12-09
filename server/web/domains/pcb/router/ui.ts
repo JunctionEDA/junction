@@ -11,7 +11,11 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const CHUNK = 600;   // changes per commit: keeps one edit message well under the server's size limit
 
 export interface AutorouteSummary { total: number; routed: number; failed: { net: string; a: [number, number]; b: [number, number] }[]; segments: number; vias: number; length: number; ms: number; zoneEnds: number; zoneCovered: number; dropped: number; cancelled: boolean; ids: string[]; pairs?: any[]; impedance?: any[]; matched?: any[]; refillAsked?: boolean }
-interface Running { router: Router; cancelled: boolean; done: boolean }
+type EngineItem = { kind: string; x?: number; y?: number; size?: number; drill?: number; span?: string[]; x1?: number; y1?: number; x2?: number; y2?: number; width?: number; layer?: string; netName: string; conn: number };
+type EngineJob = { done: Promise<Record<string, unknown> | null>; stop(): void; cancel(): void };
+/** What the board engine's router tells while it runs (pcbnew/analysis/analysis_job.h). */
+export interface RouteEvent { type: string; stage?: string; run?: number; pass?: number; done?: number; total?: number; routed?: number; net?: string; line?: string; best?: boolean; items?: EngineItem[] }
+interface Running { router: Router; cancelled: boolean; done: boolean; job?: EngineJob | null; items?: EngineItem[] | null }
 let running: Running | null = null;
 
 const docStamp = (doc: any) => { let v = 0; try { v = root.CollabApp.getState().document.version; } catch (e) { /* node, tests */ } return v + ":" + doc.items.size; };
@@ -30,18 +34,33 @@ function selectedNets(ctx: any): string[] {
 }
 
 // the editor bundle's engine bridge (this module is bundled apart, in autoroute.js: never import engine/bridge here)
-type EngineApi = { analysis(r: Record<string, unknown>): Promise<Record<string, unknown> | null>; hasAnalysis(kind: string): boolean };
+type EngineApi = { analysis(r: Record<string, unknown>): Promise<Record<string, unknown> | null>; analysisJob?(r: Record<string, unknown>, onEvent?: (e: Record<string, unknown>) => void): EngineJob; hasAnalysis(kind: string): boolean };
 const engineApi = (): EngineApi | null => { try { return (root.CollabEditor && root.CollabEditor.engine && root.CollabEditor.engine.hasAnalysis) ? root.CollabEditor.engine as EngineApi : null; } catch { return null; } };
 /** Whether the board engine runs the shared C++ router (pcbnew/analysis/autoroute: what the desktop's Autoroute runs;
  *  the two lay the same tracks: tools/wasm-engine/compare/autoroute-compare.cjs). */
 export const engineRoutes = (): boolean => { const e = engineApi(); return !!e && e.hasAnalysis("autoroute"); };
-type EngineItem = { kind: string; x?: number; y?: number; size?: number; drill?: number; span?: string[]; x1?: number; y1?: number; x2?: number; y2?: number; width?: number; layer?: string; netName: string; conn: number };
 
 /** The route from the board engine as the editor's changes, or null when the engine cannot run it. */
-async function engineRun(ctx: any, opts: RouteOptions): Promise<{ res: RouteResult; changes: any[] } | null> {
+async function engineRun(ctx: any, opts: RouteOptions, me?: Running, onEvent?: (e: RouteEvent) => void, fresh?: () => boolean): Promise<{ res: RouteResult; changes: any[] } | null> {
   const e = engineApi(); if (!e || !e.hasAnalysis("autoroute")) return null;
-  const a = await e.analysis({ kind: "autoroute", options: opts as Record<string, unknown> });
-  if (!a || a.error || !Array.isArray(a.items)) return null;
+  let a: Record<string, unknown> | null;
+  if (e.analysisJob && me) {
+    // as a job: the run tells where it is and what each pass laid (drawn as the live preview), and can be stopped
+    const job = e.analysisJob({ kind: "autoroute", options: opts as Record<string, unknown>, iterations: true }, (ev) => {
+      const r = ev as unknown as RouteEvent;
+      if (r.type === "iteration" && Array.isArray(r.items)) { me.items = r.items; if (ctx.requestRender) ctx.requestRender(); }
+      if (onEvent) onEvent(r);
+    });
+    me.job = job;
+    if (me.cancelled) job.cancel();
+    try { a = await job.done; } finally { me.job = null; me.items = null; }
+  } else a = await e.analysis({ kind: "autoroute", options: opts as Record<string, unknown> });
+  // an option the engine refuses by name is the caller's mistake: it is said, not papered over by the other router
+  if (a && a.error && a.code === "INVALID_PARAM") throw Object.assign(new Error(String(a.error)), { code: "INVALID_PARAM", field: a.field });
+  if (!a || a.error || a.cancelled || !Array.isArray(a.items)) return null;
+  // the board changed while the engine routed, or nothing is to be laid: no item is made (making one puts it in
+  // the document, so this is asked before, never after)
+  if ((me && me.cancelled) || (fresh && !fresh())) return null;
   const P = root.PcbTools, doc = ctx.doc; const table = P.netTable(doc);
   const netObj = (name: string) => (name ? table.byName.get(name) || { code: 0, name } : null);
   const changes = (a.items as EngineItem[]).map((i) => P.addedChange(doc, i.kind === "via"
@@ -54,7 +73,7 @@ async function engineRun(ctx: any, opts: RouteOptions): Promise<{ res: RouteResu
  * Route and commit.  `ui` receives progress; resolves with what happened.  Nothing is committed when cancelled.
  * This is also the entry point for other tools (pass no ui for a headless run).
  */
-export async function autoroute(ctx: any, opts: RouteOptions = {}, ui?: { progress(p: { done: number; total: number; routed: number; pass: number; net: string }): void }): Promise<AutorouteSummary> {
+export async function autoroute(ctx: any, opts: RouteOptions = {}, ui?: { progress(p: { done: number; total: number; routed: number; pass: number; net: string }): void; log?(line: string): void }): Promise<AutorouteSummary> {
   const K = ctx.K || root.KiCadCanvas, P = root.PcbTools; const doc = ctx.doc;
   const empty: AutorouteSummary = { total: 0, routed: 0, failed: [], segments: 0, vias: 0, length: 0, ms: 0, zoneEnds: 0, zoneCovered: 0, dropped: 0, cancelled: false, ids: [] };
   if (!doc || ctx.viewOnly || running) return empty;
@@ -63,9 +82,18 @@ export async function autoroute(ctx: any, opts: RouteOptions = {}, ui?: { progre
   // and re-checks its tracks against the changed board)
   if (engineRoutes()) {
     let got: { res: RouteResult; changes: any[] } | null = null;
-    try { got = await engineRun(ctx, opts); } catch (e) { console.warn("autoroute engine", e); }
+    try {
+      got = await engineRun(ctx, opts, me, (ev) => {
+        if (!ui) return;
+        if (ev.type === "progress" && ev.stage === "pass") ui.progress({ done: ev.done || 0, total: ev.total || 0, routed: ev.routed || 0, pass: ev.pass || 0, net: ev.net || "" });
+        else if (ev.type === "log" && ev.line && ui.log) ui.log(ev.line);
+      }, () => docStamp(doc) === stamp && doc === (ctx.liveDoc ? ctx.liveDoc() : doc));
+    } catch (e) {
+      if ((e as { code?: string }).code === "INVALID_PARAM") { me.done = true; if (running === me) running = null; throw e; }
+      console.warn("autoroute engine", e);
+    }
     if (me.cancelled) { me.done = true; if (running === me) running = null; return Object.assign(empty, { cancelled: true }); }
-    if (got && docStamp(doc) === stamp && doc === (ctx.liveDoc ? ctx.liveDoc() : doc)) {
+    if (got) {
       me.done = true; if (running === me) running = null;
       const r = got.res; const ids: string[] = got.changes.map((c: any) => c.id);
       for (let i = 0; i < got.changes.length; i += CHUNK) ctx.commit(got.changes.slice(i, i + CHUNK), "autoroute");
@@ -166,21 +194,24 @@ function openDialog(ctx: any): boolean {
 }
 
 function runWithProgress(ctx: any, opts: RouteOptions): void {
-  const KD = root.KDialogs; let bar: HTMLElement, text: HTMLElement, finished = false;
+  const KD = root.KDialogs; let bar: HTMLElement, text: HTMLElement, step: HTMLElement, finished = false;
   KD.open({
     title: "Autorouting…", width: 420, okLabel: "Stop and keep",
     build(body: HTMLElement) {
-      text = note(body, engineRoutes() ? "Routing with the board engine…" : "Reading the board…");
+      text = note(body, "Reading the board…");
       const track = document.createElement("div"); track.style.cssText = "height:8px;border:1px solid var(--line);border-radius:var(--r-3);background:var(--panel);overflow:hidden;margin:8px 0";
       bar = document.createElement("div"); bar.style.cssText = "height:100%;width:0;background:var(--blue);transition:width .1s"; track.appendChild(bar); body.appendChild(track);
-      note(body, engineRoutes() ? "The board engine lays the whole route at once. Cancel changes nothing." : "Stop and keep lays down what is routed so far. Cancel changes nothing.");
+      step = note(body, ""); step.style.cssText += ";min-height:2.6em;color:var(--muted,inherit);font-size:12px";
+      note(body, "Stop and keep lays down what is routed so far. Cancel changes nothing.");
     },
-    ok() { if (running && running.router) running.router.stopped = true; return finished ? undefined : false; },
-    cancel() { if (running && !finished) { running.cancelled = true; if (running.router) running.router.stopped = true; } },
+    ok() { if (running && running.job) running.job.stop(); if (running && running.router) running.router.stopped = true; if (!finished && text) text.textContent = "Stopping: keeping what is routed so far…"; return finished ? undefined : false; },
+    cancel() { if (running && !finished) { running.cancelled = true; if (running.job) running.job.cancel(); if (running.router) running.router.stopped = true; } },
   });
   // let the window paint before the grid is built
   setTimeout(() => {
-    autoroute(ctx, opts, { progress(p) { bar.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%"; text.textContent = `Pass ${p.pass + 1}: ${p.routed} of ${plural(p.total, "connection")} routed — ${p.net}`; } })
+    autoroute(ctx, opts, { progress(p) { bar.style.width = (100 * p.done / Math.max(1, p.total)).toFixed(1) + "%"; text.textContent = `Pass ${p.pass + 1}: ${p.routed} of ${plural(p.total, "connection")} routed — ${p.net}`; },
+      // the engine's log, a line per step (the sealed pads it found before routing, each pass, the repair, the self-check)
+      log(line) { if (step) step.textContent = line.length > 150 ? line.slice(0, 149) + "…" : line; } })
       .then((s) => { finished = true; if (KD.close) KD.close(); ctx.toast(summaryText(s), 6000); if (!s.cancelled && s.total) report(ctx, s); })
       .catch((e) => { finished = true; if (KD.close) KD.close(); console.warn(e); ctx.toast("Autoroute failed: " + (e && e.message ? e.message : e)); });
   }, 30);
@@ -206,6 +237,16 @@ function report(ctx: any, s: AutorouteSummary): void {
 
 // ---------------------------------------------------------------- live preview
 function drawPreview(c: CanvasRenderingContext2D, K: any): void {
+  // the board engine's run: what its last pass laid (the "iteration" events of the job)
+  const items = running && !running.done ? running.items : null;
+  if (items) {
+    c.save(); c.lineCap = "round"; c.lineJoin = "round"; c.globalAlpha = 0.8;
+    for (const i of items) {
+      if (i.kind === "via") { c.fillStyle = "#ECECEC"; c.beginPath(); c.arc(i.x!, i.y!, (i.size || 0.6) / 2, 0, Math.PI * 2); c.fill(); }
+      else { c.strokeStyle = (K.PCB_COLORS && K.PCB_COLORS[i.layer || ""]) || "#C83434"; c.lineWidth = i.width || 0.2; c.beginPath(); c.moveTo(i.x1!, i.y1!); c.lineTo(i.x2!, i.y2!); c.stroke(); }
+    }
+    c.restore(); return;
+  }
   const r = running && !running.done ? running.router : null; if (!r) return; const G = r.G;
   c.save(); c.lineCap = "round"; c.lineJoin = "round"; c.globalAlpha = 0.8;
   for (const conn of r.conns) {

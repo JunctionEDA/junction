@@ -66,6 +66,8 @@ const S = {
   worker: null as Worker | null,
   nextId: 1,
   waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(),
+  /** what a running job tells before its answer (worker messages { id, event }), by message id */
+  events: new Map<number, (event: Record<string, unknown>) => void>(),
   phase: "off" as Phase,
   baseText: null as string | null,
   queue: [] as WireChange[],
@@ -103,16 +105,22 @@ export function installEngine(host: EngineHost): void { S.host = host; }
 /** What the bridge has done, for the status line and the tests. */
 export function engineStats(): typeof S.stats & { phase: Phase; queued: number } { return { ...S.stats, phase: S.phase, queued: S.queue.length }; }
 
-function send(msg: Record<string, unknown>, transfer?: Transferable[]): Promise<Reply> {
+function send(msg: Record<string, unknown>, transfer?: Transferable[], onEvent?: (event: Record<string, unknown>) => void): Promise<Reply> {
   const w = S.worker; if (!w) return Promise.reject(new Error("no engine worker"));
   const id = S.nextId++;
+  if (onEvent) S.events.set(id, onEvent);
   return new Promise<Reply>((ok, fail) => { S.waiting.set(id, { ok, fail }); w.postMessage({ id, ...msg }, transfer || []); })
+    .finally(() => { S.events.delete(id); })
     .then((r) => { if (!r.ok) throw new Error(r.error || "engine error"); return r; });
 }
 function startWorker(): void {
   if (S.worker || !S.host) return;
   const w = new Worker(S.host.workerUrl, { name: "junction-engine" });
-  w.onmessage = (ev: MessageEvent) => { const r = ev.data as Reply, p = S.waiting.get(r.id); if (p) { S.waiting.delete(r.id); p.ok(r); } };
+  w.onmessage = (ev: MessageEvent) => {
+    const r = ev.data as Reply;
+    if (r.event) { const f = S.events.get(r.id); if (f) { try { f(r.event as Record<string, unknown>); } catch (e) { console.warn("engine job event:", e); } } return; }
+    const p = S.waiting.get(r.id); if (p) { S.waiting.delete(r.id); p.ok(r); }
+  };
   w.onerror = (ev) => { ev.preventDefault(); failAll(new Error(ev.message || "engine worker failed")); S.phase = S.phase === "off" ? "off" : "failed"; };
   S.worker = w;
 }
@@ -269,6 +277,48 @@ export async function engineAnalysis(request: { kind: string; [k: string]: unkno
   if (!S.analyses.has(request.kind)) return null;
   try { await syncProject(); return (await send({ t: "analysis", request })).answer as Record<string, unknown>; }
   catch (e) { console.warn("engine analysis:", e); return null; }
+}
+/** A long analysis running as a job: its answer, and the two things a person can do while it runs. */
+export interface EngineJob {
+  /** the analysis's answer; { cancelled: true } after cancel(); null when the engine could not run it */
+  done: Promise<Record<string, unknown> | null>;
+  /** stop now and answer with the best state so far */
+  stop(): void;
+  /** stop now and throw the answer away */
+  cancel(): void;
+}
+/**
+ * engineAnalysis as a job (pcbnew/analysis/analysis_job.h: the autorouter, auto place): `onEvent` hears what the
+ * analysis tells while it computes ({ type: "progress" | "log" | "iteration", … }), and the run can be stopped (it
+ * answers with its best state) or cancelled.  The engine's thread is busy for the whole run, so the two reach it
+ * through object URLs it reads between steps: revoking one is the signal.
+ */
+export function engineAnalysisJob(request: { kind: string; [k: string]: unknown }, onEvent?: (event: Record<string, unknown>) => void): EngineJob {
+  let stopUrl = "", cancelUrl = "", listens = false, over = false;
+  try { stopUrl = URL.createObjectURL(new Blob(["1"])); cancelUrl = URL.createObjectURL(new Blob(["1"])); } catch (e) { stopUrl = cancelUrl = ""; }
+  const drop = (url: string) => { if (url) { try { URL.revokeObjectURL(url); } catch (e) { /* already gone */ } } };
+  let giveUp: (v: Record<string, unknown>) => void = () => { /* set below */ };
+  const abandoned = new Promise<Record<string, unknown>>((ok) => { giveUp = ok; });
+  const run = (async (): Promise<Record<string, unknown> | null> => {
+    if (!engineUsable() || S.routing) return null;
+    if (!(await engineSync())) return null;
+    if (!S.analyses.has(request.kind)) return null;
+    try {
+      await syncProject();
+      const r = await send({ t: "analysis", request, job: { stop: stopUrl, cancel: cancelUrl } }, undefined, (ev) => {
+        if (ev.type === "ready") { listens = !!ev.control; return; }
+        if (!over && onEvent) onEvent(ev);
+      });
+      return r.answer as Record<string, unknown>;
+    } catch (e) { console.warn("engine analysis job:", e); return null; }
+  })().finally(() => { over = true; drop(stopUrl); drop(cancelUrl); });
+  return {
+    done: Promise.race([run, abandoned]),
+    stop() { drop(stopUrl); },
+    // where the engine cannot hear (it reads no object URLs), its answer is not waited for: it runs to its time
+    // allowance behind the scenes and what it answers is dropped
+    cancel() { drop(cancelUrl); if (!listens) { over = true; giveUp({ cancelled: true }); } },
+  };
 }
 /** Whether the engine answers this analysis (known once it has started; false before). */
 export function engineHasAnalysis(kind: string): boolean { return engineUsable() && S.analyses.has(kind); }

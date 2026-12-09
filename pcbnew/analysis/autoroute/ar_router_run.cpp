@@ -59,9 +59,113 @@ double nowMs()
 
 } // namespace
 
+void Router::say( const std::string& aLine )
+{
+    if( logLines.size() < 4000 )
+        logLines.push_back( aLine );
+
+    if( onLog )
+        onLog( aLine );
+}
+
+// The connections no track can make on the board as it stands, found before anything is routed: a pad outside the
+// outline, under a keep-out, or closed in by pads and fixed copper at the narrowest width its net may use.  The passes
+// then spend nothing on them, and the report names them at the start instead of after minutes of routing.  The cheap
+// look (access) only picks the candidates; the search itself, on the empty board, has the last word.  A pad of a group
+// that is already joined by copper is only called sealed when no connection of its group finds a way.
+void Router::precheck()
+{
+    std::unordered_map<int, AnchorP> shut;   // by connection: the end that has no way out
+
+    for( const ConnP& c : conns )
+    {
+        if( c->moot || c->nodes || c->pair || c->pairOnly || c->planeOnly || c->stitch )
+            continue;
+
+        const NetInfoP net = netOf( c->net );
+
+        if( net->zoneCells )   // a pour may still reach it
+            continue;
+
+        lift( *net, 1, c->cls );
+        cur = c;
+        curSoft = true;
+        const bool end0 = !!access( *c->a, c->cls->fixed ), end1 = !!access( *c->b, c->cls->fixed );
+        lift( *net, -1, c->cls );
+
+        if( end0 && end1 )
+            continue;
+
+        if( !find( c, true ) )
+            shut[c->id] = !end0 ? c->a : c->b;
+    }
+
+    cur.reset();
+    curSoft = false;
+
+    for( const ConnP& c : conns )
+    {
+        auto it = shut.find( c->id );
+
+        if( it == shut.end() )
+            continue;
+
+        const AnchorP  e = it->second;
+        const NetInfoP net = netOf( c->net );
+        bool           every = true;
+
+        for( const ConnP& d : net->conns )
+        {
+            if( ( d->a->cluster == e->cluster || d->b->cluster == e->cluster ) && !shut.count( d->id ) )
+                every = false;
+        }
+
+        if( !every )
+            continue;
+
+        c->sealed = true;
+        SealedReport rep;
+        rep.net = c->net;
+        rep.pad = padName( e->p );
+        rep.p = e->p;
+        rep.detail = "no " + num( c->cls->width ) + " mm track can leave " + rep.pad
+                     + " on the board as it stands: pads, keep-outs, the edge or fixed copper close it in";
+        sealedPads.push_back( rep );
+        say( "precheck: " + c->net + ": " + rep.detail );
+    }
+
+    if( sealedPads.empty() )
+        say( "precheck: every connection has a way out of both its pads" );
+}
+
 RouteResult Router::run( const std::function<void( const Progress& )>& aProgress )
 {
     const double t0 = nowMs();
+    {
+        std::string ls;
+
+        for( size_t i = 0; i < G.layers.size(); i++ )
+        {
+            if( G.routable[i] )
+                ls += ( ls.empty() ? "" : " " ) + G.layers[i];
+        }
+
+        int open = 0;
+
+        for( const ConnP& c : conns )
+        {
+            if( !c->nodes && !c->moot )
+                open++;
+        }
+
+        say( "grid " + num( G.g ) + " mm, " + std::to_string( G.W ) + " x " + std::to_string( G.H ) + " cells on " + ls + "; "
+             + std::to_string( nets.size() ) + " nets, " + std::to_string( open ) + " connections to make"
+             + ( laid.empty() ? std::string() : ", " + std::to_string( laid.size() ) + " fine-pitch escapes reserved" ) );
+    }
+
+    if( opts.precheck )
+        precheck();
+
     const int    passes = std::max( 1, opts.passes && *opts.passes ? *opts.passes : 3 );
     const bool   ripUp = opts.ripUp;
     std::unordered_map<std::string, const Guide*> gOf;
@@ -196,7 +300,22 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
 
     const std::function<bool()> timeUp = [&]()
     {
-        return stopped || ( budget && ( work.steps - w0 > budget || nowMs() - t0 > 4 * *opts.timeMs ) );
+        if( !stopped && onPoll && onPoll() )   // the host stops the run: it keeps its best
+            stopped = true;
+
+        if( stopped )
+            return true;
+
+        if( budget && ( work.steps - w0 > budget || nowMs() - t0 > 4 * *opts.timeMs ) )
+        {
+            if( !deadline )
+                say( "the time allowance is used up: the best state so far is kept" );
+
+            deadline = true;
+            return true;
+        }
+
+        return false;
     };
 
     std::unordered_set<int> later;   // connections found to need a layer change: in the next pass they go first and may take it at once
@@ -225,6 +344,8 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
 
     for( ; pass < passes; pass++ )
     {
+        const size_t laterAtStart = later.size();
+
         for( size_t i = 0; i < conns.size(); i++ )
         {
             if( conns[i]->nodes )
@@ -286,6 +407,13 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
 
             if( c->nodes )
                 continue;
+
+            if( c->sealed )   // precheck(): nothing can leave its pad; the repair steps have their own go at it
+            {
+                failed.insert( c->id );
+                done++;
+                continue;
+            }
 
             c->why.reset();
             // One layer first: a signal is laid without a via while that can be done, taking routes in its way out and
@@ -415,6 +543,10 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
 
         const double score = nRouted * 1e6 - cost;
 
+        const bool isBest = !haveBest || score > bestScore;
+        say( "pass " + std::to_string( pass + 1 ) + ": " + std::to_string( nRouted ) + " of " + std::to_string( conns.size() ) + " routed, cost "
+             + num( jsRound( cost ) ) + ( isBest ? " (best so far)" : " (the earlier best is kept)" ) );
+
         if( !haveBest || score > bestScore )
         {
             haveBest = true;
@@ -425,10 +557,19 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
                 bestSnap.push_back( { c->cls, c->pair, c->nodes, c->shapes, c->viaCells, c->landed, c->feat, c->stubs, c->zoneEnd } );
         }
 
+        if( onPass )
+            onPass( pass, isBest );
+
+        // the next pass takes what failed first, then the rest in the same order: with the same failures and the same
+        // connections allowed a layer change as this one had, it would lay this pass again
+        const bool repeat = opts.earlyStop && pass > 0 && failed == failedLast && later.size() == laterAtStart;
         failedLast = failed;
 
-        if( failed.empty() || timeUp() )
+        if( failed.empty() || timeUp() || repeat )
         {
+            if( repeat && pass + 1 < passes )
+                say( "pass " + std::to_string( pass + 2 ) + " would repeat this one: stopping the passes early" );
+
             pass++;
             break;
         }
@@ -468,12 +609,33 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
         return false;
     };
 
+    auto openNow = [&]()
+    {
+        int n = 0;
+
+        for( const ConnP& c : conns )
+        {
+            if( !c->nodes && !c->moot )
+                n++;
+        }
+
+        return n;
+    };
+
     if( opts.zones && !stopped )
         stitch( timeUp );
 
     if( ripUp && !stopped )
     {
+        const int before = openNow();
+
+        if( before )
+            say( "repair: " + std::to_string( before ) + " connections still open" );
+
         repair( timeUp );
+
+        if( before )
+            say( "repair: " + std::to_string( before - openNow() ) + " more made, " + std::to_string( openNow() ) + " left" );
 
         if( opts.zones )
             stitch( timeUp );
@@ -511,7 +673,12 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
         stitch( timeUp );
 
     unsquare();
-    validate();
+    {
+        const size_t before = dropped.size();
+        validate();
+        say( "self-check: " + std::to_string( selfChecked ) + " routes checked exactly against the rules, "
+             + ( dropped.size() == before ? std::string( "all clean" ) : std::to_string( dropped.size() - before ) + " taken off again" ) );
+    }
 
     if( opts.joinOwn )
         joinOwn();
@@ -525,6 +692,8 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
     ms = nowMs() - t0;
     this->passes = pass;
     workSteps = work.steps - w0;
+    say( std::string( stopped ? "stopped" : deadline ? "finished at the time allowance" : "finished" ) + ": " + std::to_string( countRouted() )
+         + " routed, " + std::to_string( openNow() ) + " open, " + num( jsRound( ms ) ) + " ms" );
     return result();
 }
 

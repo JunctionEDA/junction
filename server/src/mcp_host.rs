@@ -53,6 +53,90 @@ impl std::fmt::Display for HostError {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
+// ------------------------------------------------------------------ a call as a job
+//
+// A long call (an autoroute, a placement, a script of them) tells what it is doing while it
+// computes: the host writes { run, event } lines between its answers (host.ts runHooks), kept
+// here by run.  A stop or a cancel goes the other way as a small file the host looks for,
+// because its process is busy for the whole computation and reads nothing meanwhile.
+
+/// What a running call has told so far.
+struct JobState {
+    user: i64,
+    progress: Option<Value>,
+    log: std::collections::VecDeque<String>,
+    lines: u64,
+    asked: Option<&'static str>,
+}
+
+fn jobs() -> &'static Mutex<HashMap<String, JobState>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, JobState>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn job_file(run: &str) -> PathBuf {
+    let clean: String = run.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    std::env::temp_dir().join(format!("junction-run-{clean}.ctl"))
+}
+
+/// A call starts as a run of this person.
+pub fn job_begin(run: &str, user: i64) {
+    let _ = std::fs::remove_file(job_file(run));
+    jobs().lock().unwrap().insert(run.to_string(), JobState { user, progress: None, log: Default::default(), lines: 0, asked: None });
+}
+
+/// The run is over (answered, collected or forgotten).
+pub fn job_end(run: &str) {
+    jobs().lock().unwrap().remove(run);
+    let _ = std::fs::remove_file(job_file(run));
+}
+
+fn job_event(run: &str, event: &Value) {
+    let mut all = jobs().lock().unwrap();
+    let Some(job) = all.get_mut(run) else { return };
+    match event["type"].as_str() {
+        Some("log") => {
+            if let Some(line) = event["line"].as_str() {
+                job.lines += 1;
+                job.log.push_back(line.chars().take(400).collect());
+                while job.log.len() > 200 {
+                    job.log.pop_front();
+                }
+            }
+        }
+        Some("progress") => job.progress = Some(event.clone()),
+        _ => {}
+    }
+}
+
+/// Where a run is: its last progress event, how many log lines it has said and the last `tail`
+/// of them.  None when the run is not this person's or is over.
+pub fn job_snapshot(run: &str, user: i64, tail: usize) -> Option<Value> {
+    let all = jobs().lock().unwrap();
+    let job = all.get(run).filter(|j| j.user == user)?;
+    let skip = job.log.len().saturating_sub(tail);
+    Some(serde_json::json!({
+        "progress": job.progress,
+        "log_lines": job.lines,
+        "log": job.log.iter().skip(skip).collect::<Vec<_>>(),
+        "asked": job.asked,
+    }))
+}
+
+/// Ask a running call to stop and keep what it has (`keep`) or to cancel.  False when there is
+/// no such run of this person.
+pub fn job_control(run: &str, user: i64, keep: bool) -> bool {
+    let mut all = jobs().lock().unwrap();
+    let Some(job) = all.get_mut(run).filter(|j| j.user == user) else { return false };
+    // a cancel is never softened into a stop afterwards
+    if job.asked == Some("cancel") {
+        return true;
+    }
+    let what = if keep { "stop" } else { "cancel" };
+    job.asked = Some(what);
+    std::fs::write(job_file(run), what).is_ok()
+}
+
 struct Host {
     /// Held for the length of a call: the process runs one at a time, and a call's time
     /// limit must start when it starts running, not while it waits behind a long one.
@@ -189,6 +273,10 @@ impl HostPool {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    if let (Some(run), Some(event)) = (msg.get("run").and_then(Value::as_str), msg.get("event")) {
+                        job_event(run, event);
+                        continue;
+                    }
                     let Some(id) = msg.get("id").and_then(Value::as_u64) else { continue };
                     if let Some(tx) = pending.lock().unwrap().remove(&id) {
                         let _ = tx.send(msg);

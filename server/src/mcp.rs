@@ -240,7 +240,7 @@ fn build_catalog() -> Vec<Tool> {
         let title = t["title"].as_str().unwrap_or(&name).to_string();
         let write = t["write"].as_bool().unwrap_or(false);
         let project = t["input_schema"]["properties"].get("project").is_some();
-        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "view_datasheet");
+        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet");
         out.push(Tool {
             def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
                          "annotations": annotations(&title, write, name == "undo_changes" || name == "redo_changes") }),
@@ -272,7 +272,7 @@ fn build_catalog() -> Vec<Tool> {
     // The order a model reads them in: find the project, read, look, change, then the rest.
     let order = [
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
-        "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "apply_changes", "propose_fixes", "list_proposals",
+        "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
         "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "create_project", "get_geometry",
     ];
@@ -589,7 +589,8 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
                 Some(tool) if tool.cad && !cad_on(state, caller).await => Ok(json!({ "content": [{ "type": "text", "text": CAD_OFF }], "isError": true })),
                 Some(tool) => Ok(match run_tool(state, caller, site, tool, &name, args).await {
                     Ok(content) => json!({ "content": content, "isError": false }),
-                    Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true }),
+                    // every failure in one shape: the sentence for the model to read, and beside it a stable code (and the field at fault)
+                    Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true, "structuredContent": error_envelope(&message) }),
                 }),
             }
         }
@@ -617,7 +618,52 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
     })
 }
 
+// ------------------------------------------------------------------ failures
+
+/// The codes a tool failure can carry.  A tool that knows its failure names it in front of the
+/// sentence ("INVALID_PARAM [field]: ..."); the rest are told from who refused.
+const ERROR_CODES: [&str; 9] = ["INVALID_PARAM", "CANCELLED", "RUN_NOT_FOUND", "TIMEOUT", "BUSY", "HOST_DIED", "UNAVAILABLE", "QUOTA", "FORBIDDEN"];
+
+/// A failure as { ok: false, error: { code, message, field? } }.
+fn error_envelope(message: &str) -> Value {
+    for code in ERROR_CODES {
+        let Some(at) = message.find(code) else { continue };
+        let rest = &message[at + code.len()..];
+        let (field, tail) = match rest.strip_prefix(" [").and_then(|r| r.split_once(']')) {
+            Some((f, t)) => (Some(f.to_string()), t),
+            None => (None, rest),
+        };
+        let Some(text) = tail.strip_prefix(": ") else { continue };
+        let mut error = json!({ "code": code, "message": format!("{}{}", &message[..at], text) });
+        if let Some(f) = field.filter(|f| !f.is_empty()) {
+            error["field"] = json!(f);
+        }
+        return json!({ "ok": false, "error": error });
+    }
+    let code = if message.starts_with("The tool ran out of time") {
+        "TIMEOUT"
+    } else if message.starts_with("The server is working on too many designs") {
+        "BUSY"
+    } else if message.starts_with("The design tools stopped unexpectedly") || message.starts_with("The run stopped unexpectedly") {
+        "HOST_DIED"
+    } else if message.starts_with("The design tools cannot run on this server") {
+        "UNAVAILABLE"
+    } else if message.contains("compute credits are used up") {
+        "QUOTA"
+    } else if message.contains(" is required") || message.contains("must be ") || message.contains("needs a") || message.contains("needs an ") {
+        "INVALID_PARAM"
+    } else {
+        "TOOL_ERROR"
+    };
+    json!({ "ok": false, "error": { "code": code, "message": message } })
+}
+
 // ------------------------------------------------------------------ long calls
+
+tokio::task_local! {
+    /// The run a tool call is part of: the host is told, so that what the call says while it computes finds its run.
+    static RUN_ID: String;
+}
 
 /// A tool call that outlived the wait its caller was given: it goes on here and get_run collects it.
 struct Run {
@@ -642,41 +688,72 @@ fn runs() -> &'static Mutex<HashMap<String, Run>> {
 async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'static Tool, name: &str, args: Value) -> Result<Value, String> {
     if name == "get_run" {
         let id = args["run_id"].as_str().unwrap_or("").to_string();
-        let run = runs().lock().unwrap().remove(&id).filter(|r| r.user == caller.user.id);
+        let run = { let mut all = runs().lock().unwrap(); if all.get(&id).is_some_and(|r| r.user == caller.user.id) { all.remove(&id) } else { None } };
         let Some(run) = run else {
-            return Err("There is no run with that id still waiting to be collected: its result was already returned, or it is more than an hour old. list_changes shows what it changed.".into());
+            return Err("RUN_NOT_FOUND: There is no run with that id still waiting to be collected: its result was already returned, or it is more than an hour old. list_changes shows what it changed.".into());
         };
-        let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).clamp(1, 50));
-        return settle(Some(id), run, wait).await;
+        // wait_s 0 only looks: where the run is and the end of its log, at once
+        let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).min(50));
+        let tail = args["log_lines"].as_u64().unwrap_or(12).min(200) as usize;
+        return settle(id, run, wait, tail).await;
+    }
+    if name == "cancel_run" {
+        let id = args["run_id"].as_str().unwrap_or("").to_string();
+        let keep = args["keep"].as_bool().unwrap_or(false);
+        if !crate::mcp_host::job_control(&id, caller.user.id, keep) {
+            return Err("RUN_NOT_FOUND: There is no run with that id still working: it has finished (get_run returns its result), or the id is wrong.".into());
+        }
+        return Ok(json!([text_content(&json!({
+            "ok": true, "run_id": id, "asked": if keep { "stop" } else { "cancel" },
+            "note": if keep {
+                "The run was asked to stop and keep its best state so far: an autoroute lays down what it has routed. Call get_run for the result."
+            } else {
+                "The run was asked to cancel: a route or placement still computing lays nothing down, and a script's further edits are refused. Edits it had already made stay (undo_changes takes them back). Call get_run for how it ended."
+            },
+        }))]));
     }
     if !matches!(name, "run_python" | "apply_changes") {
         return call_tool(state, caller, site, tool, name, args).await;
     }
     let (state, caller, site, name) = (state.clone(), caller.clone(), site.to_string(), name.to_string());
     let user = caller.user.id;
-    let task = tokio::spawn(async move { call_tool(&state, &caller, &site, tool, &name, args).await });
+    let id = Uuid::new_v4().simple().to_string()[..12].to_string();
+    crate::mcp_host::job_begin(&id, user);
+    let task = tokio::spawn(RUN_ID.scope(id.clone(), async move { call_tool(&state, &caller, &site, tool, &name, args).await }));
     // KC_MCP_RUN_WAIT (seconds) shortens the wait, for tests of the hand-over
     let wait = std::env::var("KC_MCP_RUN_WAIT").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RUN_WAIT);
-    settle(None, Run { user, started: Instant::now(), task }, wait).await
+    settle(id, Run { user, started: Instant::now(), task }, wait, 6).await
 }
 
 /// The run's result when it comes within `wait`; otherwise the run is kept and the answer says how to collect it.
-async fn settle(id: Option<String>, mut run: Run, wait: Duration) -> Result<Value, String> {
+async fn settle(id: String, mut run: Run, wait: Duration, tail: usize) -> Result<Value, String> {
     match tokio::time::timeout(wait, &mut run.task).await {
-        Ok(Ok(result)) => result,
+        Ok(Ok(result)) => {
+            crate::mcp_host::job_end(&id);
+            result
+        }
         Ok(Err(e)) => {
+            crate::mcp_host::job_end(&id);
             tracing::error!("mcp: a run stopped: {e}");
             Err("The run stopped unexpectedly. list_changes shows what it changed before that.".into())
         }
         Err(_) => {
-            let id = id.unwrap_or_else(|| Uuid::new_v4().simple().to_string()[..12].to_string());
             let seconds = run.started.elapsed().as_secs();
+            // where it is and the end of its log, from what the call has told so far (an autoroute, a placement)
+            let told = crate::mcp_host::job_snapshot(&id, run.user, tail).unwrap_or(Value::Null);
             let mut all = runs().lock().unwrap();
-            all.retain(|_, r| r.started.elapsed() < RUN_KEPT);
+            all.retain(|old, r| {
+                let keep = r.started.elapsed() < RUN_KEPT;
+                if !keep {
+                    crate::mcp_host::job_end(old);
+                }
+                keep
+            });
             all.insert(id.clone(), run);
             Ok(json!([text_content(&json!({
-                "running": true, "run_id": id, "seconds": seconds,
-                "note": "Still working: the design is drawn in the document as each part of the script finishes planning. Call get_run with this run_id to wait for the result; do not start the same call again.",
+                "running": true, "run_id": id, "state": "running", "seconds": seconds,
+                "progress": told["progress"], "log_lines": told["log_lines"], "log": told["log"], "asked": told["asked"],
+                "note": "Still working: the design is drawn in the document as each part of the script finishes planning. Call get_run with this run_id to wait for the result (wait_s 0 only looks at the progress and the log); cancel_run stops it (keep: true keeps what an autoroute has routed so far). Do not start the same call again.",
             }))]))
         }
     }
@@ -1035,7 +1112,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     }
 
     let width_px = args["width_px"].as_u64().unwrap_or(1500).clamp(400, 2000) as u32;
-    let request = json!({
+    let mut request = json!({
         "base": own_address(),
         "token": internal_token(state, caller),
         "agent": if caller.client.is_empty() { "AI assistant" } else { caller.client.as_str() },
@@ -1045,6 +1122,9 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         "project": project.as_ref().map(ProjectCtx::to_json),
         "args": args,
     });
+    if let Ok(run) = RUN_ID.try_with(|r| r.clone()) {
+        request["run"] = json!(run);
+    }
     // The autorouter may be given up to five minutes by the call itself.
     let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 150 });
     // Server compute is metered on the hosted service (billing.rs); off on self-hosted servers.

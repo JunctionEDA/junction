@@ -18,7 +18,12 @@
 // The autorouter's options and result as JSON: the shapes of route.ts RouteOptions and RouteResult.  A result's
 // items carry plain numbers (the web builds its nodes from them, the desktop its tracks and vias).
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+
 #include "ar_router.h"
+#include "../analysis_job.h"
 
 namespace ANALYSIS
 {
@@ -402,6 +407,8 @@ RouteOptions OptionsFromJson( const OJ& j )
 
     flag( j, "explain", o.explain );
     flag( j, "stitch", o.stitch );
+    flag( j, "precheck", o.precheck );
+    flag( j, "earlyStop", o.earlyStop );
     whole( j, "connRips", o.connRips );
     whole( j, "blockerRips", o.blockerRips );
 
@@ -468,6 +475,23 @@ J ResultToJson( const RouteResult& R )
     j["length"] = R.length;
     j["ms"] = R.ms;
     j["passes"] = R.passes;
+    j["log"] = R.log;
+    J sealed = J::array();
+
+    for( const SealedReport& sr : R.sealed )
+        sealed.push_back( { { "net", sr.net }, { "pad", sr.pad }, { "at", pt( sr.p ) }, { "detail", sr.detail } } );
+
+    j["sealed"] = sealed;
+    J hits = J::array();
+
+    for( const SelfCheckHit& h : R.selfCheck )
+        hits.push_back( { { "net", h.net }, { "against", h.other }, { "gap", h.gap }, { "need", h.need } } );
+
+    j["selfCheck"] = { { "checked", R.selfChecked }, { "removed", hits } };
+
+    if( !R.stopped.empty() )
+        j["stopped"] = R.stopped;
+
     j["zoneEnds"] = R.zoneEnds;
     j["zoneCovered"] = R.zoneCovered;
     j["grid"] = { { "pitch", R.gridPitch }, { "w", R.gridW }, { "h", R.gridH }, { "layers", R.gridLayers } };
@@ -807,15 +831,233 @@ J ModelToJson( const MDoc& D )
 }
 
 
+// What each option may be: b a boolean, n a number, s a string, a a list, o an object.  An option that is not here, or
+// is of another type, is refused by name before anything runs: read quietly as "not given", a misspelt option gives a
+// run that looks right and is not what was asked for.
+namespace
+{
+struct KEY
+{
+    const char* name;
+    const char* types;
+};
+
+const KEY TOP[] = {
+    { "edgeRuns", "b" }, { "fence", "bo" }, { "separate", "bo" }, { "nets", "a" }, { "layers", "a" }, { "allowVias", "b" },
+    { "ripUp", "b" }, { "ripup", "s" }, { "passes", "n" }, { "pitch", "n" }, { "weights", "o" }, { "signalWidth", "n" },
+    { "powerWidth", "n" }, { "impedance", "b" }, { "splitPairs", "b" }, { "fanoutVias", "b" }, { "plan", "bo" },
+    { "escapes", "bno" }, { "escapeRows", "a" }, { "fanoutLanes", "bn" }, { "matchLengths", "b" }, { "match", "a" },
+    { "skewTolerance", "n" }, { "maxAmplitude", "n" }, { "pairs", "b" }, { "pairGap", "n" }, { "pairEscape", "b" },
+    { "maxUncoupled", "n" }, { "fewerVias", "b" }, { "maxViasPerConnection", "n" }, { "antennaBand", "n" }, { "smallVias", "b" },
+    { "bundle", "b" }, { "planarFirst", "b" }, { "timeMs", "n" }, { "zones", "b" }, { "joinOwn", "b" }, { "groups", "o" },
+    { "groupsFirst", "b" }, { "criticalFirst", "b" }, { "splitPlaneEnds", "b" }, { "planeShortcuts", "b" }, { "planeDrops", "b" },
+    { "planeCost", "n" }, { "planes", "b" }, { "order", "a" }, { "netOpts", "o" }, { "keepouts", "a" }, { "explain", "b" },
+    { "stitch", "b" }, { "connRips", "n" }, { "blockerRips", "n" }, { "view", "o" }, { "precheck", "b" }, { "earlyStop", "b" },
+};
+const KEY FENCE[] = { { "spacing", "n" }, { "nets", "a" }, { "returnVias", "b" } };
+const KEY SEPARATE[] = { { "quiet", "n" }, { "noisy", "n" }, { "nearPads", "n" } };
+const KEY WEIGHTS[] = { { "length", "n" }, { "via", "n" }, { "bend45", "n" }, { "bend90", "n" }, { "wrongDir", "n" },
+                        { "viaLevel", "n" }, { "extraLevels", "n" }, { "mitre", "n" } };
+const KEY PLAN[] = { { "tile", "n" }, { "iters", "n" }, { "layerCost", "n" }, { "outside", "n" }, { "open", "n" }, { "ring", "n" },
+                     { "mask", "b" }, { "vias", "b" }, { "strict", "b" }, { "order", "b" }, { "rip", "b" }, { "steer", "s" },
+                     { "paths", "o" } };
+const KEY ESCAPES[] = { { "depth", "n" }, { "spread", "n" }, { "small", "b" } };
+const KEY NETOPT[] = { { "layers", "a" }, { "width", "n" }, { "impedance", "n" }, { "priority", "n" }, { "maxVias", "n" },
+                       { "allowVias", "b" }, { "kind", "s" }, { "avoid", "a" }, { "viaAvoid", "a" } };
+const KEY VIEW[] = { { "ref", "s" }, { "box", "a" }, { "depths", "a" }, { "margin", "n" } };
+
+char typeOf( const OJ& v )
+{
+    return v.is_boolean() ? 'b' : v.is_number() ? 'n' : v.is_string() ? 's' : v.is_array() ? 'a' : v.is_object() ? 'o' : '0';
+}
+
+std::string wanted( const char* types )
+{
+    std::string out;
+
+    for( const char* t = types; *t; t++ )
+    {
+        out += out.empty() ? "" : " or ";
+        out += *t == 'b' ? "true or false" : *t == 'n' ? "a number" : *t == 's' ? "text" : *t == 'a' ? "a list" : "an object";
+    }
+
+    return out;
+}
+
+template <size_t N>
+void check( const OJ& j, const KEY ( &keys )[N], const std::string& where, J& problems )
+{
+    for( auto it = j.begin(); it != j.end(); ++it )
+    {
+        const KEY* k = nullptr;
+
+        for( const KEY& c : keys )
+        {
+            if( it.key() == c.name )
+                k = &c;
+        }
+
+        const std::string field = where + it.key();
+
+        if( !k )
+        {
+            // the nearest known name, for the common slip of a letter or of the case
+            std::string near;
+            auto        lower = []( std::string v ) { for( char& c : v ) c = (char) std::tolower( (unsigned char) c ); return v; };
+            std::string want = lower( it.key() );
+            want.erase( std::remove( want.begin(), want.end(), '_' ), want.end() );
+
+            for( const KEY& c : keys )
+            {
+                if( lower( c.name ) == want )
+                    near = c.name;
+            }
+
+            problems.push_back( { { "field", field },
+                                  { "message", "there is no option \"" + field + "\"" + ( near.empty() ? "" : "; did you mean \"" + where + near + "\"?" ) } } );
+            continue;
+        }
+
+        // undefined in the web's options arrives as null: the same as not given
+        if( it.value().is_null() )
+            continue;
+
+        if( !strchr( k->types, typeOf( it.value() ) ) )
+            problems.push_back( { { "field", field }, { "message", "\"" + field + "\" must be " + wanted( k->types ) } } );
+    }
+}
+} // namespace
+
+J ValidateOptions( const OJ& j )
+{
+    J problems = J::array();
+
+    if( j.is_null() )
+        return problems;
+
+    if( !j.is_object() )
+    {
+        problems.push_back( { { "field", "options" }, { "message", "the options must be an object" } } );
+        return problems;
+    }
+
+    check( j, TOP, "", problems );
+
+    auto sub = [&]( const char* key, auto& keys )
+    {
+        auto it = j.find( key );
+
+        if( it != j.end() && it->is_object() )
+            check( *it, keys, std::string( key ) + ".", problems );
+    };
+
+    sub( "fence", FENCE );
+    sub( "separate", SEPARATE );
+    sub( "weights", WEIGHTS );
+    sub( "plan", PLAN );
+    sub( "escapes", ESCAPES );
+    sub( "view", VIEW );
+
+    if( auto it = j.find( "netOpts" ); it != j.end() && it->is_object() )
+    {
+        for( auto n = it->begin(); n != it->end(); ++n )
+        {
+            if( n.value().is_object() )
+                check( n.value(), NETOPT, "netOpts." + n.key() + ".", problems );
+            else if( !n.value().is_null() )
+                problems.push_back( { { "field", "netOpts." + n.key() }, { "message", "\"netOpts." + n.key() + "\" must be an object" } } );
+        }
+    }
+
+    auto positive = [&]( const char* key, double least, const char* what )
+    {
+        auto it = j.find( key );
+
+        if( it != j.end() && it->is_number() && !( it->get<double>() >= least ) )
+            problems.push_back( { { "field", key }, { "message", std::string( "\"" ) + key + "\" must be " + what } } );
+    };
+
+    positive( "passes", 1, "1 or more" );
+    positive( "timeMs", 0, "0 or more (milliseconds)" );
+    positive( "pitch", 0, "0 or more (mm)" );
+    positive( "maxViasPerConnection", 0, "0 or more" );
+
+    if( auto it = j.find( "ripup" ); it != j.end() && it->is_string() )
+    {
+        const std::string v = it->get<std::string>();
+
+        if( v != "near" && v != "mincut" && v != "ladder" )
+            problems.push_back( { { "field", "ripup" }, { "message", "\"ripup\" must be near, mincut or ladder" } } );
+    }
+
+    return problems;
+}
+
 J AutorouteJson( const BOARD* aBoard, const J& aRequest )
 {
+    const OJ opts = OJ::parse( aRequest.contains( "options" ) ? aRequest["options"].dump() : std::string( "{}" ) );
+
+    // refused before the board is read and before any job starts, each bad field by name
+    if( !aRequest.value( "lenient", false ) )
+    {
+        const J problems = ValidateOptions( opts );
+
+        if( !problems.empty() )
+        {
+            return { { "error", problems[0]["message"] }, { "code", "INVALID_PARAM" }, { "field", problems[0]["field"] }, { "problems", problems } };
+        }
+    }
+
+    if( aRequest.value( "validate", false ) )
+        return { { "ok", true } };
+
     std::unique_ptr<MDoc> doc = ReadModel( aBoard );
 
     if( aRequest.value( "dump", std::string() ) == "model" )
         return ModelToJson( *doc );
 
-    const OJ    opts = OJ::parse( aRequest.contains( "options" ) ? aRequest["options"].dump() : std::string( "{}" ) );
-    RouteResult r = Route( *doc, OptionsFromJson( opts ) );
+    // The run as a job (analysis_job.h): the host hears where it is, its log and, when it asks, the state after each
+    // pass; and may stop it (the best state so far is the answer) or cancel it.
+    JOB_TALK   talk( "autoroute" );
+    const bool iterations = aRequest.value( "iterations", false );
+    int        runNo = 0;
+
+    auto progress = [&]( const Progress& p )
+    {
+        talk.Progress( { { "stage", "pass" }, { "run", runNo }, { "pass", p.pass }, { "done", p.done }, { "total", p.total }, { "routed", p.routed },
+                         { "net", p.net }, { "progress", p.total ? std::min( 1.0, (double) p.done / p.total ) : 0.0 } } );
+    };
+
+    auto onRouter = [&]( Router* r )
+    {
+        if( !r )
+            return;
+
+        runNo++;
+
+        for( const std::string& line : r->logLines )
+            talk.Log( line );
+
+        r->onLog = [&talk]( const std::string& line ) { talk.Log( line ); };
+        r->onPoll = [&talk]() { return talk.Stop(); };
+
+        if( iterations && talk.Listening() )
+        {
+            r->onPass = [&talk, r, &runNo]( int pass, bool best )
+            {
+                RouteResult now = r->result();
+                J           ev = { { "type", "iteration" }, { "run", runNo }, { "pass", pass }, { "best", best }, { "routed", now.routed }, { "total", now.total } };
+                ev["items"] = ResultToJson( now )["items"];
+                talk.Send( ev );
+            };
+        }
+    };
+
+    RouteResult r = Route( *doc, OptionsFromJson( opts ), progress, onRouter );
+
+    if( talk.control == JOB_CANCEL )
+        return { { "cancelled", true }, { "total", r.total }, { "log", r.log } };
+
     return ResultToJson( r );
 }
 

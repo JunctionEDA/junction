@@ -16,6 +16,7 @@
  */
 
 #include "autoplace.h"
+#include "analysis_job.h"
 #include "printed.h"      // ToFixed
 #include "testpoints.h"   // BoardOutlineRing
 
@@ -3075,6 +3076,11 @@ double PlacementCost( const PLACE_SCORE& s )
 }
 
 
+namespace
+{
+bool g_placeCancelled = false;   ///< the host cancelled the last PlaceCandidates run
+}
+
 std::vector<PLACE_CANDIDATE> PlaceCandidates( const BOARD* aBoard, const PLACE_OPTIONS& base, int n )
 {
     double sp = base.spacing, fill = base.maxFill > 0 ? base.maxFill : 0.45;
@@ -3100,9 +3106,18 @@ std::vector<PLACE_CANDIDATE> PlaceCandidates( const BOARD* aBoard, const PLACE_O
 
     std::vector<PLACE_CANDIDATE> out;
     int                          count = std::max( 2, std::min( 8, n ) );
+    // the candidates as a job (analysis_job.h): the host hears each one start and may stop after any of them
+    JOB_TALK                     talk( "autoplace" );
 
     for( int i = 0; i < count; i++ )
     {
+        if( i && talk.Stop( 0 ) )
+        {
+            talk.Log( "stopped after " + std::to_string( i ) + " of " + std::to_string( count ) + " candidates" );
+            break;
+        }
+
+        talk.Progress( { { "stage", "candidate" }, { "done", i }, { "total", count }, { "choice", choices[i].text }, { "progress", (double) i / count } }, 0 );
         PLACE_OPTIONS o = base;
 
         if( choices[i].spacing )
@@ -3118,8 +3133,12 @@ std::vector<PLACE_CANDIDATE> PlaceCandidates( const BOARD* aBoard, const PLACE_O
         c.choice = choices[i].text;
         c.result = Autoplace( aBoard, o );
         c.cost = PlacementCost( c.result.score );
+        talk.Log( "candidate " + std::to_string( i + 1 ) + " (" + c.choice + "): cost " + jsNum( jsRound( c.cost ) ) + ", ratsnest "
+                  + jsNum( jsRound( c.result.score.ratsnest ) ) + " mm, " + std::to_string( c.result.score.overlaps ) + " overlaps" );
         out.push_back( std::move( c ) );
     }
+
+    g_placeCancelled = talk.control == JOB_CANCEL;
 
     std::stable_sort( out.begin(), out.end(), []( const PLACE_CANDIDATE& a, const PLACE_CANDIDATE& b ) { return a.cost < b.cost; } );
 
@@ -3187,10 +3206,23 @@ nlohmann::json AutoplaceJson( const BOARD* aBoard, const nlohmann::json& a )
                               { "result", PlaceResultJson( c.result ) } } );
         }
 
+        if( g_placeCancelled )
+            return { { "cancelled", true } };
+
         return { { "candidates", list } };
     }
 
-    return PlaceResultJson( Autoplace( aBoard, o ) );
+    JOB_TALK talk( "autoplace" );
+    talk.Progress( { { "stage", "place" }, { "done", 0 }, { "total", 1 }, { "progress", 0.0 } }, 0 );
+    PLACE_RESULT r = Autoplace( aBoard, o );
+    talk.Log( "placed " + std::to_string( r.placements.size() ) + " footprints: ratsnest " + jsNum( jsRound( r.score.ratsnest ) ) + " mm, "
+              + std::to_string( r.score.overlaps ) + " overlaps, " + std::to_string( r.score.outside ) + " outside the outline" );
+
+    // one placement is one step: the host's answer is heard once it is done
+    if( talk.Stop( 0 ) && talk.control == JOB_CANCEL )
+        return { { "cancelled", true } };
+
+    return PlaceResultJson( r );
 }
 
 } // namespace ANALYSIS

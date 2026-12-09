@@ -84,10 +84,32 @@ const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }
-interface Request { id: number; base: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
+interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
 interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[] }
 
 const SESSION_IDLE_MS = 5 * 60 * 1000, PROCESS_IDLE_MS = 15 * 60 * 1000;
+
+// ---------------------------------------------------------------- a call as a job
+// A long call (an autoroute, a placement, a script of them) tells the server what it is doing while it computes, and
+// hears a stop or a cancel.  This process is busy for the whole computation, so both go round it: what the job tells
+// is written straight to stdout as a line of its own, { run, event }, and the server's answer is a small file beside
+// the temporary files, "stop" (keep the best so far) or "cancel" (change nothing), looked for a few times a second.
+let currentRun = "";
+const runControlFile = (run: string): string => require("node:path").join(require("node:os").tmpdir(), `junction-run-${run.replace(/[^A-Za-z0-9]/g, "")}.ctl`);
+function runHooks(): { event(e: Record<string, unknown>): void; control(): number } | undefined {
+  const run = currentRun; if (!run) return undefined;
+  const fs = require("node:fs"), file = runControlFile(run); let last = 0, answer = 0;
+  return {
+    event(e) { if (e.type === "iteration") return; try { fs.writeSync(1, JSON.stringify({ run, event: e }) + "\n"); } catch { /* a full pipe drops the line, never the run */ } },
+    control() {
+      if (answer) return answer; const now = Date.now(); if (now - last < 200) return 0; last = now;
+      try { answer = String(fs.readFileSync(file, "utf8")).trim() === "cancel" ? 2 : 1; } catch { answer = 0; }
+      return answer;
+    },
+  };
+}
+/** What the server asked of the running call: 0 nothing, 1 stop and keep, 2 cancel. */
+function runControl(): number { const h = runHooks(); return h ? h.control() : 0; }
 
 // ---------------------------------------------------------------- the server, as the person
 
@@ -297,6 +319,9 @@ function editorFor(req: Request, p: Project, sess: DocSession | null, pro: strin
     engineRoutePlan: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (commands: Record<string, unknown>[]) => nodeEngineRoute({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, commands) : undefined,
     // the shared core's planners (pcbnew/analysis: sketch_route, sketch_place) on the live board as it stands
     engineAnalysis: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (request: Record<string, unknown>) => nodeEngineAnalysis({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, request) : undefined,
+    // the same as a job: the autorouter and the placer tell their progress and log and can be stopped or cancelled (get_run, cancel_run)
+    engineAnalysisJob: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? (request: Record<string, unknown>) => nodeEngineAnalysis({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }, request, runHooks()) : undefined,
+    runControl,
     engineRatsnest: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() ? () => nodeEngineRatsnest({ pcb: engineBoardText(sess, sess.kdoc), pro, dru }) : undefined,
     // Update PCB from Schematic on the engine: KiCad's netlist of the project's schematic, and KiCad's updater on the live board
     engineSchNetlist: sess && sess.entry.docType === "kicad_pcb" && nodeEngineAvailable() && nodeSchEngineAvailable() ? async (): Promise<string | null> => {
@@ -3021,6 +3046,7 @@ export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
 }
 
 async function handle(req: Request): Promise<any> {
+  currentRun = typeof req.run === "string" ? req.run : "";
   useFontProject(req.project ? req.project.projectId : "");
   conn = { base: req.base, token: req.token, agent: req.agent || "" };
   // the electronics tools are this file's; every other domain brings its own table (web/domains/mcp-tools.ts)

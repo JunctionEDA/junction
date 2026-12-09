@@ -134,7 +134,7 @@ function compareRoute(board, doc, S) {
   const realNow = Date.now, t0 = realNow(); let ts; Date.now = () => t0;
   try { ts = R.route(K, P, doc, S, JSON.parse(JSON.stringify(OPTS))); } finally { Date.now = realNow; }
   const tms = Date.now() - t0;
-  const t1 = Date.now(); const [c] = native(board, [{ kind: "autoroute", options: OPTS }]); const cms = Date.now() - t1;
+  const t1 = Date.now(); const [c] = native(board, [{ kind: "autoroute", options: { precheck: false, earlyStop: false, ...OPTS } }]); const cms = Date.now() - t1;
   if (c.error) { checks++; diff(`route c++ error ${c.error}`); return; }
   console.log(`  route: ts ${ts.routed}/${ts.total} routed, ${ts.items.length} items (${(tms / 1000).toFixed(1)} s) / c++ ${c.routed}/${c.total}, ${c.items.length} items (${(cms / 1000).toFixed(1)} s, incl. load)`);
   checks++; if (ts.total !== c.total || ts.routed !== c.routed) diff(`totals ts ${ts.routed}/${ts.total} / c++ ${c.routed}/${c.total}`);
