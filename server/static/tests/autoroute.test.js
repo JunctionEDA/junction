@@ -13,6 +13,8 @@ require(path.join(__dirname, "..", "kicad-canvas.js"));
 require(path.join(__dirname, "..", "pcb-tools.js"));
 require(path.join(__dirname, "..", "dist", "autoroute.js"));
 const K = globalThis.KiCadCanvas, P = globalThis.PcbTools, R = globalThis.PcbAutoRouter;
+// One run per call in these cases (each states what a single run does); the second tries have a case of their own.
+const routeAgain = R.route; R.route = (k, p, doc, settings, opts) => routeAgain(k, p, doc, settings, Object.assign({ retryOpen: false }, opts));
 
 const HEAD = `(kicad_pcb (version 20260728) (generator "pcbnew")
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
@@ -26,6 +28,22 @@ const board = (...items) => K.parseDoc(HEAD + "\n" + items.join("\n") + "\n)", "
 const apply = (doc, res) => { for (const it of res.items) K.createItem(doc, it.node); };
 const errors = (doc, settings) => P.drc(doc, settings).filter((m) => m.severity === "error");
 const octilinear = (node) => { const a = K.kid(node, "start"), b = K.kid(node, "end"); const dx = Math.abs(b[1] - a[1]), dy = Math.abs(b[2] - a[2]); return dx < 1e-6 || dy < 1e-6 || Math.abs(dx - dy) < 1e-6; };
+
+test("connections left open are tried again with the plane layers open to tracks, and the run is kept when fewer stay open", () => {
+  // F.Cu is typed "power": left to the planes.  On B.Cu a track of W runs across the whole board between A's two pads
+  const head = HEAD.replace('(0 "F.Cu" signal)', '(0 "F.Cu" power)');
+  const tht = (x, y, net) => `(footprint "t:p" (layer "F.Cu") (uuid "tf${++n}") (at ${x} ${y}) (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu") (net "${net}") (uuid "tp${n}")))`;
+  const wall = `(segment (start 90.5 55) (end 129.5 55) (width 0.3) (layer "B.Cu") (net "W") (uuid "tw1"))`;
+  const make = () => K.parseDoc(head + "\n" + [tht(100, 45, "A"), tht(100, 65, "A"), tht(91, 55, "W"), tht(129, 55, "W"), wall].join("\n") + "\n)", "kicad_pcb");
+  const one = R.route(K, P, make(), null, { retryOpen: false });
+  assert.equal(one.routed, 0); assert.deepEqual(one.grid.layers, ["B.Cu"]); assert.equal(one.layersOpened, undefined);
+  const doc = make(); const two = R.route(K, P, doc, null, { retryOpen: true });
+  assert.equal(two.routed, 1); assert.deepEqual(two.layersOpened, { layers: ["F.Cu"], kept: true, open: [1, 0] });
+  assert.ok(two.items.every((i) => i.kind !== "segment" || K.str(K.kid(i.node, "layer")[1]) === "F.Cu"));
+  apply(doc, two); assert.equal(P.ratsnest(doc).filter((r) => r.netName === "A" || r.net === "A").length, 0);
+  // layers named by the caller are kept as named
+  const named = R.route(K, P, make(), null, { retryOpen: true, layers: ["B.Cu"] }); assert.equal(named.routed, 0); assert.equal(named.layersOpened, undefined);
+});
 
 test("two pads of a net get a track at the netclass width, and the board passes DRC", () => {
   const doc = board(smd(100, 50, "A"), smd(115, 58, "A")); const before = doc.items.size;
