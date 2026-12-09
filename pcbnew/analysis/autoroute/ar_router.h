@@ -183,8 +183,11 @@ struct PadThermal
     double w = 0, h = 0, rot = 0;
     bool   circle = false, tht = false;
     int    conn = -1;
-    double angle = 90, gap = -1;
+    double angle = 90, gap = -1, bw = -1;
 };
+
+/// route.ts spokeTips: the test points of a pad's four thermal spokes, from its centre (ar_router_pour.cpp).
+std::vector<Pt> spokeTips( const PadThermal& pd, double aGrow );
 
 struct Anchor
 {
@@ -248,7 +251,7 @@ struct Guide
 struct Pour
 {
     std::vector<U8> mask;      ///< per layer; an empty one = none
-    double          width = 0, clr = 0, gap = 0;
+    double          width = 0, clr = 0, gap = 0, bw = 0.5;
     int             conn = 1;
 };
 
@@ -624,6 +627,9 @@ public:
     // build
     JsMap<std::string, NetInfoP>     netMap;
     JsMap<std::string, std::string>  padNames;
+    /// route.ts place: the via cells each laid connection's vias hold off (hole to hole), as counted
+    std::map<const Conn*, std::vector<std::vector<int>>> viaHoles;
+    double holeGap = 0, maxViaDrill = 0;
     JsMap<std::string, std::string>  groupOf;
     JsMap<std::string, double>       zWidth, zGap;
     std::vector<Laid>                laid;
@@ -641,6 +647,7 @@ public:
     JsMap<int, Explain>              reports;
     std::optional<JsMap<std::string, Pt>> refPads;
     std::vector<ObstacleP>           escapeObs;
+    std::vector<ObstacleP>           spokeObs;   ///< route.ts spokeObs: thermal spokes kept free (build)
     int                              fanned = 0;
     std::set<std::string>            xtalNets, feedNets, pairNets;
     std::vector<std::string>         planeLayers;

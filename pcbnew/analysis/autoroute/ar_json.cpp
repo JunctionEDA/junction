@@ -735,7 +735,7 @@ J ModelToJson( const MDoc& D )
                 pads.push_back( { { "x", p.x }, { "y", p.y }, { "rot", p.rot }, { "w", p.w }, { "h", p.h }, { "net", p.net },
                                   { "number", p.number }, { "type", p.type }, { "shape", p.shape }, { "drill", p.drill },
                                   { "copper", shapeJson( p.copper ) },
-                                  { "thermal", { p.zoneConnect, p.thermalAngle, p.thermalGap, p.circle } } } );
+                                  { "thermal", { p.zoneConnect, p.thermalAngle, p.thermalGap, p.circle, p.thermalSpokeWidth } } } );
 
             items.push_back( { { "kind", "footprint" }, { "ref", it.ref }, { "pads", pads } } );
         }
@@ -745,7 +745,7 @@ J ModelToJson( const MDoc& D )
             items.push_back( { { "kind", "zone" }, { "net", z.net }, { "layers", z.layers }, { "keepout", z.keepout },
                                { "polys", z.polygons.size() }, { "noTracks", z.noTracks }, { "noVias", z.noVias },
                                { "noPour", z.noPour }, { "clr", z.connectClearance }, { "minW", z.minThickness }, { "teardrop", z.teardrop },
-                               { "thermal", { z.thermalGap, z.padConnection } } } );
+                               { "thermal", { z.thermalGap, z.padConnection, z.thermalSpokeWidth } } } );
         }
         else
         {

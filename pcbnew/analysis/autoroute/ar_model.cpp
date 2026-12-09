@@ -1377,6 +1377,7 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
                        || ( pad->GetShape( F_Cu ) == PAD_SHAPE::CUSTOM && pad->GetAnchorPadShape( F_Cu ) == PAD_SHAPE::CIRCLE );
             p.thermalAngle = pad->GetThermalSpokeAngle().AsDegrees();
             p.thermalGap = pad->GetLocalThermalGapOverride().has_value() ? *pad->GetLocalThermalGapOverride() / 1e6 : -1;
+            p.thermalSpokeWidth = pad->GetLocalThermalSpokeWidthOverride().has_value() ? *pad->GetLocalThermalSpokeWidthOverride() / 1e6 : -1;
             it.pads.push_back( std::move( p ) );
         }
 
@@ -1452,6 +1453,7 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
             mz.hasMinThickness = true;
             mz.minThickness = z->GetMinThickness() / 1e6;
             mz.thermalGap = z->GetThermalReliefGap() / 1e6;
+            mz.thermalSpokeWidth = z->GetThermalReliefSpokeWidth() / 1e6;
             mz.padConnection = static_cast<int>( z->GetPadConnection() );
         }
 

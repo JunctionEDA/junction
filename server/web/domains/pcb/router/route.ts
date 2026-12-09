@@ -238,7 +238,7 @@ export interface ConnReport {
 }
 export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt; pad?: PadThermal }
 /** How a pad meets a pour of its net (padThermal): its size and turn, its zone connection (-1 = the zone's), spoke angle and thermal gap (-1 = the zone's). */
-export interface PadThermal { w: number; h: number; rot: number; circle: boolean; tht: boolean; conn: number; angle: number; gap: number }
+export interface PadThermal { w: number; h: number; rot: number; circle: boolean; tht: boolean; conn: number; angle: number; gap: number; bw: number }
 export interface Conn {
   id: number; net: string; cls: RuleClass; a: Anchor; b: Anchor; len: number;
   nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
@@ -269,7 +269,7 @@ interface EscEnd { P: Anchor; N: Anchor; legP: Pt[]; legN: Pt[]; len: number }
 interface Lead { e: Pt; s: number }   // each track first leaves its pad straight, this far, before it turns in to its partner
 interface Guide { allowed: boolean[] | null; allowVias: boolean; maxVias: number; avoid: [number, number, number, number][]; viaAvoid: [number, number, number, number][]; rank: number; priority: number }
 interface Found { res: ProbeResult; owner: Map<number, number>; flip: boolean; esc?: (Pt | undefined)[] }
-interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number; gap: number; conn: number } }
+interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number; gap: number; conn: number; bw: number } }
 
 const r6 = (v: number) => { const x = +(+v).toFixed(6); return x === 0 ? 0 : x; };
 
@@ -307,6 +307,7 @@ export class Router {
     for (const g of copperShapes(K, P, doc, copper, nl)) { const net = g.net; for (const pts of g.polys) push({ net, layers: [copper.indexOf(g.layer)], shape: { t: "poly", pts, solid: true } as Shape, clr: net ? P.netClearance(s, net) : s.clearance }); }
     for (const e of P.edgeShapes(doc).shapes) push({ net: "", layers: all, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);   // the fan-out laid before routing stays copper of its net
+    for (const o of this.spokeObs) push(o);   // thermal spokes kept free (build)
     // Fan-out lanes.  Each pin of a fine-pitch chip (QFN, QFP, 0.5 mm pitch and finer) keeps a short straight lane
     // out from the end of its pad that only its own net may use: a neighbour's track may not jog across in front of
     // it, so every pin can still get out, as a person fans a chip out before routing anything else.
@@ -391,7 +392,7 @@ export class Router {
     // rule areas
     const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu") all.forEach((i) => out.add(i)); else if (nm === "F&B.Cu") { out.add(0); out.add(copper.length - 1); } else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
     // A zone's outline may carry holes as further polygons: inside means inside an odd number of them.
-    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number; gap: number; conn: number }[] = [];
+    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number; gap: number; conn: number; bw: number }[] = [];
     const cellsIn = (polys: Pt[][]): Uint8Array => { const t = new Uint8Array(W * H); for (const pts of polys) fillPoly(G, pts, (x0, x1, iy) => { for (let i = iy * W + x0; i <= iy * W + x1; i++) t[i] ^= 1; }); return t; };
     const ncs = Object.values(s.netclasses || {}) as { track_width?: number; via_diameter?: number }[];
     const maxTrack = Math.max(s.trackWidth || 0, ...ncs.map((c) => c.track_width || 0)), maxVia = Math.max(s.viaDiameter || 0, ...ncs.map((c) => c.via_diameter || 0));
@@ -435,6 +436,7 @@ export class Router {
     // a via's hole keeps the board's hole-to-hole distance from every drilled pad hole, of any net
     // (DRC_TEST_PROVIDER_HOLE_TO_HOLE): no via in or right beside a through-hole pad
     { const maxDrill = Math.max(s.viaDrill || 0, ...ncs.map((c: any) => c.via_drill || 0)), h2h = typeof s.minHoleToHole === "number" ? s.minHoleToHole : 0.25;
+      this.maxViaDrill = maxDrill; this.holeGap = h2h;
       for (const it of doc.items.values()) if (it.kind === "footprint") for (const p of P.padsOf(it)) {
         const d = K.kid(p.node, "drill"); const nums: number[] = d ? d.slice(1).filter((v: any) => typeof v === "number") : []; if (!nums.length || !(nums[0] > 0)) continue;
         const R = Math.max(...nums) / 2 + h2h + maxDrill / 2; const x0 = Math.max(0, Math.floor((p.x - R - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((p.x + R - G.ox) / G.g)), y0 = Math.max(0, Math.floor((p.y - R - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((p.y + R - G.oy) / G.g));
@@ -590,7 +592,7 @@ export class Router {
           const merged: Anchor[] = []; for (const i of covered) merged.push(...clusters[i]);
           this.zoneCovered += covered.length - 1; clusters.length = 0; clusters.push(merged, ...rest); zoneCluster = 0;
           zoneCells = [];
-          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)), gap: mine[0].gap, conn: mine[0].conn };
+          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)), gap: mine[0].gap, conn: mine[0].conn, bw: mine[0].bw };
           for (const z of mine) { const t = cellsIn(z.polys); for (const l of z.layers) { const m = pour.mask[l] || (pour.mask[l] = new Uint8Array(W * H)); const sh = this.opts.splitPlaneEnds ? shared()[l] : null; for (let i = 0; i < t.length; i++) if (t[i] && !(G.noPour && G.noPour[i])) { m[i] = 1; if (!sh || sh[i] !== 2) zoneCells.push({ ix: i % W, iy: (i / W) | 0, l }); } } }   // where pours of two nets overlap, the fill may be the other's: no end there
         }
       }
@@ -627,12 +629,32 @@ export class Router {
       }
       this.nets.push(info);
     }
+    // A thermal pad on a poured layer keeps the board's minimum of spokes (min_resolved_spokes): that many of its spokes
+    // that would reach the fill on the bare board are kept free of other nets' tracks, as copper of its net.
+    { const need = typeof s.minResolvedSpokes === "number" ? s.minResolvedSpokes : 2;
+      for (const net of this.nets) {
+        const pour = net.pour; if (!pour || !net.anchors || need <= 0) continue;
+        for (const a of net.anchors) {
+          const pd = a.pad; if (!pd || !a.shape) continue; const k0 = pd.conn >= 0 ? pd.conn : pour.conn; if ((k0 === 3 ? (pd.tht ? 1 : 2) : k0) !== 1) continue;
+          const reach = (pd.gap >= 0 ? pd.gap : pour.gap) + pour.width / 2, bw = pd.bw >= 0 ? pd.bw : pour.bw; const tips = spokeTips(pd, reach + G.g);
+          for (const l of a.layers) {
+            const m = pour.mask[l]; if (!m) continue; let n = 0;
+            for (const t of tips) {
+              if (n >= need) break; const e: Pt = [r6(a.p[0] + t[0]), r6(a.p[1] + t[1])]; const ix = Math.round((e[0] - G.ox) / G.g), iy = Math.round((e[1] - G.oy) / G.g);
+              if (ix < 0 || iy < 0 || ix >= W || iy >= H || !m[iy * W + ix]) continue;
+              const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: bw / 2 } as Shape; if (!this.clearOf(sh, l, net.key, pour.clr)) continue;
+              const o: Obstacle = { net: net.key, layers: [l], shape: sh, clr: pour.clr }; let lst = G.obstacles.get(o.net); if (!lst) G.obstacles.set(o.net, lst = []); lst.push(o);
+              this.spokeObs.push(o); for (const c of G.classes.values()) stampClass(G, c, o, 1, true); this.oidx = null; n++;
+            }
+          }
+        }
+      } }
     this.rows = this.fineRows(nl);
     if ((this.opts.escapes ?? ESCAPES) !== false) this.fanout();
   }
 
   // ------------------------------------------------------------------ fan-out before routing (fanout.ts)
-  escapeObs: Obstacle[] = []; private laid: { e: Escape; anchors: Anchor[]; obs: Obstacle[]; orig: Pick<Anchor, "p" | "layers" | "shape" | "narrow" | "axis">[] }[] = []; fanReport: RouteResult["fanout"]; fanNote?: Partial<NonNullable<RouteResult["fanout"]>>;   // set by routeRuns
+  escapeObs: Obstacle[] = []; spokeObs: Obstacle[] = []; private laid: { e: Escape; anchors: Anchor[]; obs: Obstacle[]; orig: Pick<Anchor, "p" | "layers" | "shape" | "narrow" | "axis">[] }[] = []; fanReport: RouteResult["fanout"]; fanNote?: Partial<NonNullable<RouteResult["fanout"]>>;   // set by routeRuns
   /** The fine-pitch rows of the board, by key: Copper's needs_fanout (fanout.py) picks the parts, those with a row
    *  where two tracks do not fit between neighbouring pads (pitch < 2 (w + clr) + pad width, at the board's own
    *  track and clearance) or with 16 pads or more; every SMD row of such a part counts. */
@@ -846,7 +868,21 @@ export class Router {
   }
   private place(conn: Conn, sign: number): void {
     const G = this.G; for (const c of G.classes.values()) for (const o of conn.shapes) stampClass(G, c, o, sign, false);
+    // A laid via keeps the hole-to-hole distance from any other via, of its own net too (KiCad's hole_to_hole check):
+    // the cells round it are no place for a via's centre.  Its own cell stays open, so another route of the net may
+    // share the via.  The cells are kept as counted, and given back as counted.
+    if (sign > 0) {
+      const cells: number[] = [];
+      if (this.holeGap > 0) for (const gi of conn.viaCells) {
+        const R = conn.cls.viaDrill / 2 + this.holeGap + this.maxViaDrill / 2, n = Math.ceil(R / G.g), cx = gi % G.W, cy = (gi / G.W) | 0;
+        for (let iy = Math.max(0, cy - n); iy <= Math.min(G.H - 1, cy + n); iy++) for (let ix = Math.max(0, cx - n); ix <= Math.min(G.W - 1, cx + n); ix++) {
+          const d = Math.hypot(ix - cx, iy - cy) * G.g; if (d > 0 && d < R) { const i = iy * G.W + ix; G.noVia[i]++; cells.push(i); }
+        }
+      }
+      let st = this.viaHoles.get(conn); if (!st) this.viaHoles.set(conn, st = []); st.push(cells);
+    } else { const st = this.viaHoles.get(conn); const cells = st && st.pop(); if (cells) for (const i of cells) G.noVia[i]--; }
   }
+  private viaHoles = new Map<Conn, number[][]>(); private holeGap = 0; private maxViaDrill = 0;
   private mm(n: { ix: number; iy: number }): Pt { return [r6(this.G.ox + n.ix * this.G.g), r6(this.G.oy + n.iy * this.G.g)]; }
 
   /** The free cell a route starts from at an anchor: its own cell, else the nearest free one still on the pad. */
@@ -2866,15 +2902,15 @@ export function spokeTips(pd: PadThermal, grow: number): Pt[] {
 /** How a pad meets its net's pours: (zone_connect) of the pad, else of its footprint (-1: the zone's), (thermal_bridge_angle) or the shape's default, (thermal_gap). */
 export function padThermal(K: any, fp: any, p: any): PadThermal {
   const n = p.node; const zc = K.kid(n, "zone_connect") || (fp && fp.node && K.kid(fp.node, "zone_connect"));
-  const ang = K.kid(n, "thermal_bridge_angle"), tg = K.kid(n, "thermal_gap"); const opt = K.kid(n, "options"), anc = opt && K.kid(opt, "anchor");
+  const ang = K.kid(n, "thermal_bridge_angle"), tg = K.kid(n, "thermal_gap"), tb = K.kid(n, "thermal_bridge_width"); const opt = K.kid(n, "options"), anc = opt && K.kid(opt, "anchor");
   const base = p.shape === "custom" ? (anc ? K.str(anc[1]) : "circle") : p.shape; const circle = base === "circle";
-  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K.num(zc[1], -1) : -1, angle: ang ? K.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K.num(tg[1], -1) : -1 };
+  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K.num(zc[1], -1) : -1, angle: ang ? K.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K.num(tg[1], -1) : -1, bw: tb ? K.num(tb[1], -1) : -1 };
 }
 /** A zone's thermal gap and pad connection (ZONE_CONNECTION: 0 none, 1 thermal, 2 solid, 3 thermal for through-hole pads only). */
-export function zoneThermal(K: any, n: any): { gap: number; conn: number } {
+export function zoneThermal(K: any, n: any): { gap: number; conn: number; bw: number } {
   const cp = K.kid(n, "connect_pads"); const mode = cp ? cp.slice(1).find((x: any) => !Array.isArray(x)) : undefined; const m = mode === undefined ? "" : K.str(mode);
-  const fl = K.kid(n, "fill"), tg = fl && K.kid(fl, "thermal_gap");
-  return { gap: tg ? K.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
+  const fl = K.kid(n, "fill"), tg = fl && K.kid(fl, "thermal_gap"), tb = fl && K.kid(fl, "thermal_bridge_width");
+  return { bw: tb ? K.num(tb[1], 0.5) : 0.5, gap: tg ? K.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
 }
 /** A text box rounded outward to whole micrometres (10 nm slack), so the web and desktop engines' last-digit differences cannot move it. */
 const textBoxMicrons = (b: number[]): [number, number, number, number] =>

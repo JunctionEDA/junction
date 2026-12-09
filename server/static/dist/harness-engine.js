@@ -254423,6 +254423,7 @@ var Router = class _Router {
     this.stat = { noSoft: 0, noBlockers: 0, tooMany: 0, ripped: 0, ripLimit: 0 };
     // ------------------------------------------------------------------ fan-out before routing (fanout.ts)
     this.escapeObs = [];
+    this.spokeObs = [];
     this.laid = [];
     // set by routeRuns
     /** The fine-pitch rows of the board, by key: Copper's needs_fanout (fanout.py) picks the parts, those with a row
@@ -254442,6 +254443,9 @@ var Router = class _Router {
     this.padNames = /* @__PURE__ */ new Map();
     /** The cluster each part belongs to (a chip's reference, or a plan's group name). */
     this.groupOf = /* @__PURE__ */ new Map();
+    this.viaHoles = /* @__PURE__ */ new Map();
+    this.holeGap = 0;
+    this.maxViaDrill = 0;
     this.zWidth = /* @__PURE__ */ new Map();
     this.zGap = /* @__PURE__ */ new Map();
     this.zReports = [];
@@ -254525,6 +254529,7 @@ var Router = class _Router {
     }
     for (const e of P5.edgeShapes(doc2).shapes) push({ net: "", layers: all2, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);
+    for (const o of this.spokeObs) push(o);
     if (this.opts.fanoutLanes !== false) {
       const lane = typeof this.opts.fanoutLanes === "number" ? this.opts.fanoutLanes : 0.25;
       const byPart = /* @__PURE__ */ new Map();
@@ -254823,6 +254828,8 @@ var Router = class _Router {
     }
     {
       const maxDrill = Math.max(s2.viaDrill || 0, ...ncs.map((c) => c.via_drill || 0)), h2h = typeof s2.minHoleToHole === "number" ? s2.minHoleToHole : 0.25;
+      this.maxViaDrill = maxDrill;
+      this.holeGap = h2h;
       for (const it of doc2.items.values()) if (it.kind === "footprint") for (const p of P5.padsOf(it)) {
         const d = K23.kid(p.node, "drill");
         const nums = d ? d.slice(1).filter((v) => typeof v === "number") : [];
@@ -255149,7 +255156,7 @@ var Router = class _Router {
           clusters.push(merged, ...rest);
           zoneCluster = 0;
           zoneCells = [];
-          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z2) => z2.minW)), clr: Math.max(P5.netClearance(s2, net.key), s2.minClearance || 0, ...mine.map((z2) => z2.clr)), gap: mine[0].gap, conn: mine[0].conn };
+          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z2) => z2.minW)), clr: Math.max(P5.netClearance(s2, net.key), s2.minClearance || 0, ...mine.map((z2) => z2.clr)), gap: mine[0].gap, conn: mine[0].conn, bw: mine[0].bw };
           for (const z2 of mine) {
             const t = cellsIn(z2.polys);
             for (const l of z2.layers) {
@@ -255225,6 +255232,42 @@ var Router = class _Router {
         update(j);
       }
       this.nets.push(info);
+    }
+    {
+      const need = typeof s2.minResolvedSpokes === "number" ? s2.minResolvedSpokes : 2;
+      for (const net of this.nets) {
+        const pour = net.pour;
+        if (!pour || !net.anchors || need <= 0) continue;
+        for (const a of net.anchors) {
+          const pd = a.pad;
+          if (!pd || !a.shape) continue;
+          const k0 = pd.conn >= 0 ? pd.conn : pour.conn;
+          if ((k0 === 3 ? pd.tht ? 1 : 2 : k0) !== 1) continue;
+          const reach = (pd.gap >= 0 ? pd.gap : pour.gap) + pour.width / 2, bw2 = pd.bw >= 0 ? pd.bw : pour.bw;
+          const tips = spokeTips(pd, reach + G5.g);
+          for (const l of a.layers) {
+            const m = pour.mask[l];
+            if (!m) continue;
+            let n3 = 0;
+            for (const t of tips) {
+              if (n3 >= need) break;
+              const e = [r63(a.p[0] + t[0]), r63(a.p[1] + t[1])];
+              const ix = Math.round((e[0] - G5.ox) / G5.g), iy = Math.round((e[1] - G5.oy) / G5.g);
+              if (ix < 0 || iy < 0 || ix >= W18 || iy >= H3 || !m[iy * W18 + ix]) continue;
+              const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: bw2 / 2 };
+              if (!this.clearOf(sh, l, net.key, pour.clr)) continue;
+              const o = { net: net.key, layers: [l], shape: sh, clr: pour.clr };
+              let lst = G5.obstacles.get(o.net);
+              if (!lst) G5.obstacles.set(o.net, lst = []);
+              lst.push(o);
+              this.spokeObs.push(o);
+              for (const c of G5.classes.values()) stampClass(G5, c, o, 1, true);
+              this.oidx = null;
+              n3++;
+            }
+          }
+        }
+      }
     }
     this.rows = this.fineRows(nl);
     if ((this.opts.escapes ?? ESCAPES) !== false) this.fanout();
@@ -255577,6 +255620,27 @@ var Router = class _Router {
   place(conn, sign) {
     const G5 = this.G;
     for (const c of G5.classes.values()) for (const o of conn.shapes) stampClass(G5, c, o, sign, false);
+    if (sign > 0) {
+      const cells2 = [];
+      if (this.holeGap > 0) for (const gi of conn.viaCells) {
+        const R3 = conn.cls.viaDrill / 2 + this.holeGap + this.maxViaDrill / 2, n3 = Math.ceil(R3 / G5.g), cx = gi % G5.W, cy = gi / G5.W | 0;
+        for (let iy = Math.max(0, cy - n3); iy <= Math.min(G5.H - 1, cy + n3); iy++) for (let ix = Math.max(0, cx - n3); ix <= Math.min(G5.W - 1, cx + n3); ix++) {
+          const d = Math.hypot(ix - cx, iy - cy) * G5.g;
+          if (d > 0 && d < R3) {
+            const i = iy * G5.W + ix;
+            G5.noVia[i]++;
+            cells2.push(i);
+          }
+        }
+      }
+      let st = this.viaHoles.get(conn);
+      if (!st) this.viaHoles.set(conn, st = []);
+      st.push(cells2);
+    } else {
+      const st = this.viaHoles.get(conn);
+      const cells2 = st && st.pop();
+      if (cells2) for (const i of cells2) G5.noVia[i]--;
+    }
   }
   mm(n3) {
     return [r63(this.G.ox + n3.ix * this.G.g), r63(this.G.oy + n3.iy * this.G.g)];
@@ -259542,18 +259606,18 @@ function spokeTips(pd, grow7) {
 function padThermal(K23, fp, p) {
   const n3 = p.node;
   const zc = K23.kid(n3, "zone_connect") || fp && fp.node && K23.kid(fp.node, "zone_connect");
-  const ang = K23.kid(n3, "thermal_bridge_angle"), tg = K23.kid(n3, "thermal_gap");
+  const ang = K23.kid(n3, "thermal_bridge_angle"), tg = K23.kid(n3, "thermal_gap"), tb = K23.kid(n3, "thermal_bridge_width");
   const opt = K23.kid(n3, "options"), anc = opt && K23.kid(opt, "anchor");
   const base4 = p.shape === "custom" ? anc ? K23.str(anc[1]) : "circle" : p.shape;
   const circle = base4 === "circle";
-  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K23.num(zc[1], -1) : -1, angle: ang ? K23.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K23.num(tg[1], -1) : -1 };
+  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K23.num(zc[1], -1) : -1, angle: ang ? K23.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K23.num(tg[1], -1) : -1, bw: tb ? K23.num(tb[1], -1) : -1 };
 }
 function zoneThermal(K23, n3) {
   const cp2 = K23.kid(n3, "connect_pads");
   const mode = cp2 ? cp2.slice(1).find((x) => !Array.isArray(x)) : void 0;
   const m = mode === void 0 ? "" : K23.str(mode);
-  const fl = K23.kid(n3, "fill"), tg = fl && K23.kid(fl, "thermal_gap");
-  return { gap: tg ? K23.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
+  const fl = K23.kid(n3, "fill"), tg = fl && K23.kid(fl, "thermal_gap"), tb = fl && K23.kid(fl, "thermal_bridge_width");
+  return { bw: tb ? K23.num(tb[1], 0.5) : 0.5, gap: tg ? K23.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
 }
 var textBoxMicrons = (b) => [Math.floor(b[0] * 1e3 + 0.01) / 1e3, Math.floor(b[1] * 1e3 + 0.01) / 1e3, Math.ceil(b[2] * 1e3 - 0.01) / 1e3, Math.ceil(b[3] * 1e3 - 0.01) / 1e3];
 function copperTexts(K23, doc2, copper) {

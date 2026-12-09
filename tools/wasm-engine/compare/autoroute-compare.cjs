@@ -69,14 +69,14 @@ function tsModel(doc, S) {
   for (const it of doc.items.values()) {
     if (it.kind === "footprint") {
       const pads = P.padsOf(it).map((p) => { const d = K.kid(p.node, "drill"); const nums = d ? d.slice(1).filter((v) => typeof v === "number") : [];
-        return { x: p.x, y: p.y, rot: p.rot, w: p.w, h: p.h, net: nl.table.key(p.net), number: p.number, type: p.type, shape: p.shape, drill: nums, copper: shapeJson(P.padShape(p)), thermal: ((t) => [t.conn, t.angle, t.gap, t.circle])(R.padThermal(K, it, p)) }; });
+        return { x: p.x, y: p.y, rot: p.rot, w: p.w, h: p.h, net: nl.table.key(p.net), number: p.number, type: p.type, shape: p.shape, drill: nums, copper: shapeJson(P.padShape(p)), thermal: ((t) => [t.conn, t.angle, t.gap, t.circle, t.bw])(R.padThermal(K, it, p)) }; });
       items.push({ kind: "footprint", ref: R.refOf(K, it.node), pads });
     } else if (it.kind === "zone") {
       const n = it.node, ko = K.kid(n, "keepout"); const no = (k) => { const c = ko && K.kid(ko, k); return !!c && K.str(c[1]) === "not_allowed"; };
       const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const layers = zoneLayerSet(l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : [], copper);
       const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness");
       items.push({ kind: "zone", net: nl.table.key(P.netOf(n)), layers, keepout: !!ko, polys: K.kids(n, "polygon").map((q) => K.ptsOf(q)).filter((q) => q.length >= 3).length,
-        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25, teardrop: R.isTeardrop(K, n), thermal: ko ? [0.5, 1] : ((t) => [t.gap, t.conn])(R.zoneThermal(K, n)) });
+        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25, teardrop: R.isTeardrop(K, n), thermal: ko ? [0.5, 1, 0.5] : ((t) => [t.gap, t.conn, t.bw])(R.zoneThermal(K, n)) });
     } else if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") items.push({ kind: it.kind });
   }
   const nets = [];

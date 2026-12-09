@@ -49,6 +49,7 @@ struct MPad
     int    zoneConnect = -1;                ///< ZONE_CONNECTION of the pad, else its footprint's; -1 = the zone's
     double thermalAngle = 90;               ///< spoke angle in degrees
     double thermalGap = -1;                 ///< the pad's own thermal gap, -1 = the zone's
+    double thermalSpokeWidth = -1;          ///< the pad's own spoke width, -1 = the zone's
     bool   circle = false;                  ///< round, or a custom pad with a round anchor
 };
 
@@ -66,6 +67,7 @@ struct MZone
     bool   hasMinThickness = false;
     double minThickness = 0.25;
     double thermalGap = 0.5;                ///< (fill (thermal_gap g))
+    double thermalSpokeWidth = 0.5;         ///< (fill (thermal_bridge_width w))
     int    padConnection = 1;               ///< ZONE_CONNECTION: 0 none, 1 thermal, 2 solid, 3 thermal for THT only
 };
 

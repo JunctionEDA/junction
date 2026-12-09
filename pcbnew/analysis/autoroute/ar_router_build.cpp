@@ -154,7 +154,7 @@ struct ZONE
     std::string                  net;
     std::vector<int>             layers;
     std::vector<std::vector<Pt>> polys;
-    double                       clr = 0, minW = 0.25, gap = 0.5;
+    double                       clr = 0, minW = 0.25, gap = 0.5, bw = 0.5;
     int                          conn = 1;
 };
 
@@ -279,6 +279,9 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
     }
 
     for( const ObstacleP& o : escapeObs )   // the fan-out laid before routing stays copper of its net
+        obstacles.at( o->net ).push_back( o );
+
+    for( const ObstacleP& o : spokeObs )    // thermal spokes kept free (build)
         obstacles.at( o->net ).push_back( o );
 
     // Fan-out lanes.  Each pin of a fine-pitch chip (QFN, QFP, 0.5 mm pitch and finer) keeps a short straight lane
@@ -858,6 +861,7 @@ void Router::build()
             z.clr = n.hasConnectClearance ? n.connectClearance : 0;
             z.minW = n.hasMinThickness ? n.minThickness : 0.25;
             z.gap = n.thermalGap;
+            z.bw = n.thermalSpokeWidth;
             z.conn = n.padConnection;
             zones.push_back( std::move( z ) );
         }
@@ -910,6 +914,9 @@ void Router::build()
 
         for( const MNetclass& c : s.netclasses )
             maxDrill = std::max( maxDrill, c.hasViaDrill ? c.via_drill : 0.0 );
+
+        maxViaDrill = maxDrill;
+        holeGap = s.minHoleToHole;
 
         for( const MItem& it : m.items )
         {
@@ -1539,7 +1546,7 @@ void Router::build()
                     if( c->kind == MCond::PAD )
                     {
                         const MPad& pd = *c->pad;
-                        a->pad = PadThermal{ pd.w, pd.h, pd.rot, pd.circle, pd.type == "thru_hole", pd.zoneConnect, pd.thermalAngle, pd.thermalGap };
+                        a->pad = PadThermal{ pd.w, pd.h, pd.rot, pd.circle, pd.type == "thru_hole", pd.zoneConnect, pd.thermalAngle, pd.thermalGap, pd.thermalSpokeWidth };
                     }
 
                     anchors.push_back( a );
@@ -1780,6 +1787,7 @@ void Router::build()
 
                 pr.gap = mine[0]->gap;
                 pr.conn = mine[0]->conn;
+                pr.bw = mine[0]->bw;
 
                 for( const ZONE* z : mine )
                 {
@@ -1961,6 +1969,73 @@ void Router::build()
         }
 
         nets.push_back( info );
+    }
+
+    // A thermal pad on a poured layer keeps the board's minimum of spokes (min_resolved_spokes): that many of its spokes
+    // that would reach the fill on the bare board are kept free of other nets' tracks, as copper of its net.
+    {
+        const int need = s.minResolvedSpokes;
+
+        for( const NetInfoP& net : nets )
+        {
+            if( !net->pour || net->anchors.empty() || need <= 0 )
+                continue;
+
+            const Pour& pour = *net->pour;
+
+            for( const AnchorP& a : net->anchors )
+            {
+                if( !a->pad || !a->shape )
+                    continue;
+
+                const PadThermal& pd = *a->pad;
+                const int         k0 = pd.conn >= 0 ? pd.conn : pour.conn;
+
+                if( ( k0 == 3 ? ( pd.tht ? 1 : 2 ) : k0 ) != 1 )
+                    continue;
+
+                const double          reach = ( pd.gap >= 0 ? pd.gap : pour.gap ) + pour.width / 2, bw = pd.bw >= 0 ? pd.bw : pour.bw;
+                const std::vector<Pt> tips = spokeTips( pd, reach + G.g );
+
+                for( int l : a->layers )
+                {
+                    const U8& m = pour.mask[l];
+
+                    if( m.empty() )
+                        continue;
+
+                    int n = 0;
+
+                    for( const Pt& t : tips )
+                    {
+                        if( n >= need )
+                            break;
+
+                        const Pt  e{ r6( a->p[0] + t[0] ), r6( a->p[1] + t[1] ) };
+                        const int ix = (int) jsRound( ( e[0] - G.ox ) / G.g ), iy = (int) jsRound( ( e[1] - G.oy ) / G.g );
+
+                        if( ix < 0 || iy < 0 || ix >= G.W || iy >= G.H || !m[iy * G.W + ix] )
+                            continue;
+
+                        const Shape sh = Shape::Seg( { a->p[0], a->p[1] }, e, bw / 2 );
+
+                        if( !clearOf( sh, l, net->key, pour.clr ) )
+                            continue;
+
+                        ObstacleP o = std::make_shared<Obstacle>();
+                        o->net = net->key; o->layers = { l }; o->shape = mk( sh ); o->clr = pour.clr;
+                        G.obstacles.at( o->net ).push_back( o );
+                        spokeObs.push_back( o );
+
+                        for( auto& [key, c] : G.classes )
+                            stampClass( G, *c, *o, 1, true );
+
+                        oidx.reset();
+                        n++;
+                    }
+                }
+            }
+        }
     }
 
     rows = fineRows();
@@ -2842,6 +2917,52 @@ void Router::place( const Conn& conn, int sign )
     {
         for( const ObstacleP& o : conn.shapes )
             stampClass( G, *c, *o, sign, false );
+    }
+
+    // A laid via keeps the hole-to-hole distance from any other via, of its own net too (KiCad's hole_to_hole check):
+    // the cells round it are no place for a via's centre.  Its own cell stays open, so another route of the net may
+    // share the via.  The cells are kept as counted, and given back as counted.
+    if( sign > 0 )
+    {
+        std::vector<int> cells;
+
+        if( holeGap > 0 )
+        {
+            for( int gi : conn.viaCells )
+            {
+                const double R = conn.cls->viaDrill / 2 + holeGap + maxViaDrill / 2;
+                const int    n = (int) std::ceil( R / G.g ), cx = gi % G.W, cy = gi / G.W;
+
+                for( int iy = std::max( 0, cy - n ); iy <= std::min( G.H - 1, cy + n ); iy++ )
+                {
+                    for( int ix = std::max( 0, cx - n ); ix <= std::min( G.W - 1, cx + n ); ix++ )
+                    {
+                        const double d = jsHypot( ix - cx, iy - cy ) * G.g;
+
+                        if( d > 0 && d < R )
+                        {
+                            const int i = iy * G.W + ix;
+                            G.noVia[i]++;
+                            cells.push_back( i );
+                        }
+                    }
+                }
+            }
+        }
+
+        viaHoles[&conn].push_back( std::move( cells ) );
+    }
+    else
+    {
+        auto it = viaHoles.find( &conn );
+
+        if( it != viaHoles.end() && !it->second.empty() )
+        {
+            for( int i : it->second.back() )
+                G.noVia[i]--;
+
+            it->second.pop_back();
+        }
     }
 }
 
