@@ -2292,6 +2292,45 @@ async function crashReportsTool(req: Request): Promise<Reply> {
   throw new ToolError("action is list, get or set_status.");
 }
 
+/** email_addresses: the site's email addresses through Cloudflare Email Routing, for administrators (src/email_routing.rs). */
+async function emailAddressesTool(req: Request): Promise<Reply> {
+  const a = req.args || {}; const action = String(a.action || "list");
+  const needId = (): string => { const id = String(a.id || ""); if (!/^[0-9A-Za-z]{1,64}$/.test(id)) throw new ToolError("id is the address's or inbox's id (list gives them)."); return id; };
+  const needTo = (): string => { const t = typeof a.forward_to === "string" ? a.forward_to.trim() : ""; if (!t) throw new ToolError("forward_to is the inbox mail goes to."); return t; };
+  const verifyNote = (j: any, to: string): string | undefined => j && j.inboxVerified === false ? `Cloudflare mailed ${to} a verification link; nothing is forwarded there until it is clicked.` : undefined;
+  if (action === "list") {
+    const j = await api("/api/admin/email");
+    if (!j.configured) return { result: { configured: false, domain: j.domain, note: "Email addresses need KC_CLOUDFLARE_API_TOKEN on the server (Docs > Email addresses)." } };
+    return { result: { domain: j.domain, receiving: j.enabled, status: j.status, addresses: (j.routes || []).map((r: any) => ({ id: r.id, address: r.address, forward_to: r.forwardTo, action: r.action, enabled: r.enabled })),
+      catch_all: { enabled: j.catchAll.enabled, action: j.catchAll.action, forward_to: j.catchAll.forwardTo }, inboxes: j.destinations,
+      note: j.enabled ? undefined : "Email Routing is off, so no mail is received: call with action enable." } };
+  }
+  if (action === "enable") return { result: await post("/api/admin/email/enable", {}) };
+  if (action === "create") {
+    const address = typeof a.address === "string" ? a.address.trim() : ""; if (!address) throw new ToolError("address is the new address, such as hello.");
+    const to = needTo(); const j = await post("/api/admin/email/routes", { address, forward_to: to, name: typeof a.name === "string" ? a.name : undefined });
+    return { result: { address: j.route && j.route.address, id: j.route && j.route.id, forward_to: to, note: verifyNote(j, to) } };
+  }
+  if (action === "update") {
+    const id = needId(); const body: any = {};
+    if (typeof a.forward_to === "string" && a.forward_to.trim()) body.forward_to = a.forward_to.trim();
+    if (typeof a.enabled === "boolean") body.enabled = a.enabled;
+    if (!Object.keys(body).length) throw new ToolError("Give forward_to, enabled or both.");
+    const j = await post(`/api/admin/email/routes/${id}`, body, "PATCH");
+    return { result: { ...j.route, note: body.forward_to ? verifyNote(j, body.forward_to) : undefined } };
+  }
+  if (action === "delete") return { result: await api(`/api/admin/email/routes/${needId()}`, { method: "DELETE" }) };
+  if (action === "catch_all") {
+    if (typeof a.enabled !== "boolean") throw new ToolError("enabled is true (forward every other address to forward_to) or false (drop it).");
+    const to = a.enabled ? needTo() : undefined;
+    const j = await post("/api/admin/email/catch-all", { enabled: a.enabled, forward_to: to }, "PUT");
+    return { result: { ...j.catchAll, note: to ? verifyNote(j, to) : undefined } };
+  }
+  if (action === "add_inbox") { const to = needTo(); const j = await post("/api/admin/email/destinations", { email: to }); return { result: { ...j, note: j.verified ? undefined : `Cloudflare mailed ${to} a verification link.` } }; }
+  if (action === "remove_inbox") return { result: await api(`/api/admin/email/destinations/${needId()}`, { method: "DELETE" }) };
+  throw new ToolError("action is list, enable, create, update, delete, catch_all, add_inbox or remove_inbox.");
+}
+
 /** footprint_wizard: the built-in IPC-7351B land pattern wizards of the Footprint Wizard (plugins/ipc7351.ts). */
 async function footprintWizardTool(req: Request): Promise<Reply> {
   const a = req.args || {};
@@ -2998,6 +3037,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   enterprise: enterpriseTool,
   ideas: ideasTool,
   crash_reports: crashReportsTool,
+  email_addresses: emailAddressesTool,
   create_project: createProject,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),

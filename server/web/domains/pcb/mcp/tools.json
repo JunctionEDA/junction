@@ -2020,6 +2020,52 @@
     }
   },
   {
+    "name": "email_addresses",
+    "title": "Site email addresses",
+    "write": true,
+    "description": "The site's email addresses (hello@, support@, ... at the server's domain), for this server's administrators (KC_ADMINS; others are refused). Cloudflare Email Routing receives the mail and forwards each address to a real inbox; nothing is stored or sent by Junction. Needs KC_CLOUDFLARE_API_TOKEN on the server. list gives whether routing is on, the addresses and where each forwards, the catch-all and the forwarding inboxes (an inbox must be verified once through the link Cloudflare mails it); enable turns Email Routing on (Cloudflare adds its MX and SPF records); create adds an address (address: the part before the @, forward_to: the inbox); update changes where one forwards or pauses it (id, forward_to, enabled); delete removes one (id); catch_all forwards every other address to forward_to (enabled true) or drops it (enabled false); add_inbox adds a forwarding inbox (forward_to) and remove_inbox removes one (id).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "enable",
+            "create",
+            "update",
+            "delete",
+            "catch_all",
+            "add_inbox",
+            "remove_inbox"
+          ],
+          "description": "list (default), enable, create, update, delete, catch_all, add_inbox or remove_inbox."
+        },
+        "address": {
+          "type": "string",
+          "description": "create: the new address, such as hello (the domain is added) or hello@<domain>."
+        },
+        "forward_to": {
+          "type": "string",
+          "description": "create, update, catch_all, add_inbox: the inbox mail is forwarded to."
+        },
+        "id": {
+          "type": "string",
+          "description": "update, delete: the address's id; remove_inbox: the inbox's id (list gives them)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "update: false pauses the address; catch_all: true forwards every other address, false drops it."
+        },
+        "name": {
+          "type": "string",
+          "description": "create: a label for the rule in Cloudflare."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pin_planning",
     "title": "Pin planning (pinout tables)",
     "write": true,

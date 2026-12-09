@@ -279,6 +279,8 @@ function render(): void {
       box("Newest people", "",
         people(d.users.recent, [["Joined", (p) => (p.at ? ago(p.at) : "")]], "Nobody has signed up yet."))),
 
+    emailBox(),
+
     crashBox(d.crashes),
 
     box("Storage", `${bytes(d.storage.databaseBytes)} in the database`,
@@ -288,6 +290,120 @@ function render(): void {
   );
   stamp.textContent = `Updated ${new Date(d.generatedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
 }
+
+// ---- email addresses (src/email_routing.rs, Cloudflare Email Routing) ----
+interface EmailRoute { id: string; address: string; name: string; enabled: boolean; action: string; forwardTo: string[] }
+interface EmailState { configured: boolean; domain: string; enabled?: boolean; status?: string; routes?: EmailRoute[];
+  catchAll?: { enabled: boolean; action: string; forwardTo: string[] }; destinations?: { id: string; email: string; verified: boolean }[] }
+let email: EmailState | null = null;
+let emailError = "";
+let emailNote = "";
+const emailEl = h("section", { class: "box", id: "email" });
+
+async function emailCall(method: string, path: string, body?: unknown): Promise<any> {
+  const r = await fetch(`/api/admin/email${path}`, { method, credentials: "same-origin",
+    headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  let j: any = null; try { j = await r.json(); } catch { /* empty */ }
+  if (!r.ok) throw new Error(j && j.message ? String(j.message) : `The server answered ${r.status}.`);
+  return j;
+}
+async function loadEmail(): Promise<void> {
+  try { email = await emailCall("GET", ""); emailError = ""; } catch (e) { emailError = (e as Error).message; }
+  drawEmail();
+}
+/** Runs an action, then reloads; a failure shows under the box's title. */
+async function emailDo(btn: HTMLButtonElement | null, f: () => Promise<any>, note?: (j: any) => string): Promise<void> {
+  if (btn) btn.disabled = true;
+  try { const j = await f(); emailNote = note ? note(j) : ""; emailError = ""; await loadEmail(); }
+  catch (e) { emailError = (e as Error).message; drawEmail(); }
+  finally { if (btn) btn.disabled = false; }
+}
+const unverifiedNote = (inbox: string) => (j: any): string => j && j.inboxVerified === false ? `Cloudflare sent a verification link to ${inbox}. Mail is forwarded once it is clicked.` : "";
+
+/** A delete button that asks once more in place (no browser dialog). */
+function confirmButton(label: string, run: (b: HTMLButtonElement) => void): HTMLButtonElement {
+  const b = h("button", { class: "btn sm ghost", type: "button" }, label) as HTMLButtonElement;
+  let armed = false; let t = 0;
+  b.addEventListener("click", () => {
+    if (!armed) { armed = true; b.textContent = "Delete?"; b.classList.add("danger"); t = window.setTimeout(() => { armed = false; b.textContent = label; b.classList.remove("danger"); }, 3000); return; }
+    window.clearTimeout(t); run(b);
+  });
+  return b;
+}
+function sw(on: boolean, label: string, flip: (b: HTMLButtonElement) => void): HTMLButtonElement {
+  const b = h("button", { class: "btn sm ghost", type: "button", role: "switch", "aria-checked": String(on), title: label, "aria-label": label },
+    h("i", { class: on ? "switch on" : "switch" })) as HTMLButtonElement;
+  b.addEventListener("click", () => flip(b));
+  return b;
+}
+
+function drawEmail(): void {
+  const e = email;
+  const kids: Kids = [];
+  if (emailError) kids.push(h("p", { class: "note", style: "color:var(--err)" }, emailError));
+  if (emailNote) kids.push(h("p", { class: "note" }, emailNote));
+  if (!e) {
+    if (!emailError) kids.push(h("p", { class: "empty" }, "Loading…"));
+  } else if (!e.configured) {
+    kids.push(h("p", {}, `Addresses at @${e.domain} (hello@, support@, …) forwarded to your own inbox, through Cloudflare Email Routing.`),
+      h("p", { class: "note" }, "To turn this on, set KC_CLOUDFLARE_API_TOKEN on the server to a Cloudflare API token with Zone > Email Routing Rules: Edit, Zone > DNS: Edit, Zone > Zone: Read and Account > Email Routing Addresses: Edit. See Docs > Email addresses."));
+  } else {
+    if (!e.enabled) {
+      const on = h("button", { class: "btn primary sm", type: "button" }, "Turn on Email Routing") as HTMLButtonElement;
+      on.addEventListener("click", () => void emailDo(on, () => emailCall("POST", "/enable"), () => "Email Routing is on. Cloudflare added its MX and SPF records."));
+      kids.push(h("div", { class: "email-warn" }, h("span", {}, `Email Routing is off for ${e.domain}${e.status ? ` (${e.status})` : ""}: no mail is received yet.`), h("span", { class: "sp" }), on));
+    }
+    const dests = e.destinations || [];
+    const verified = new Map(dests.map((d) => [d.email.toLowerCase(), d.verified]));
+    const inboxCell = (list: string[]): HTMLElement => h("span", { class: "email-to" }, ...list.map((x) => h("span", {}, x,
+      verified.get(x.toLowerCase()) === false ? h("small", { class: "email-pending", title: "Cloudflare mailed this inbox a link; nothing is forwarded until it is clicked." }, " · not verified") : null)));
+    const routes = e.routes || [];
+    kids.push(routes.length ? h("table", { class: "people email-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Address"), h("th", {}, "Forwards to"), h("th", { class: "n" }, ""))),
+      h("tbody", {}, ...routes.map((r) => h("tr", {},
+        h("td", {}, h("b", { class: "email-addr" }, r.address)),
+        h("td", {}, r.action === "forward" ? inboxCell(r.forwardTo) : h("span", { class: "empty" }, r.action)),
+        h("td", { class: "n" },
+          sw(r.enabled, r.enabled ? "On: click to pause" : "Paused: click to turn on", (b) => void emailDo(b, () => emailCall("PATCH", `/routes/${r.id}`, { enabled: !r.enabled }))),
+          confirmButton("Delete", (b) => void emailDo(b, () => emailCall("DELETE", `/routes/${r.id}`), () => `${r.address} deleted.`)))))))
+      : h("p", { class: "empty" }, `No addresses at @${e.domain} yet.`));
+
+    // new address
+    const last = routes.length && routes[routes.length - 1].forwardTo[0] || (dests.find((d) => d.verified) || dests[0] || { email: "" }).email;
+    const addr = h("input", { class: "input", placeholder: "hello", "aria-label": "New address", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
+    const to = h("input", { class: "input", type: "email", placeholder: "you@example.com", "aria-label": "Forward to", value: last }) as HTMLInputElement;
+    const add = h("button", { class: "btn primary", type: "submit" }, "Add address") as HTMLButtonElement;
+    const form = h("form", { class: "email-form" },
+      h("label", {}, h("span", { class: "label" }, "Address"), h("span", { class: "email-at" }, addr, h("span", {}, `@${e.domain}`))),
+      h("label", {}, h("span", { class: "label" }, "Forward to"), to), add);
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (!addr.value.trim() || !to.value.trim()) { (addr.value.trim() ? to : addr).focus(); return; }
+      void emailDo(add, () => emailCall("POST", "/routes", { address: addr.value.trim(), forward_to: to.value.trim() }), unverifiedNote(to.value.trim()));
+    });
+    kids.push(form);
+
+    // catch-all
+    const ca = e.catchAll || { enabled: false, action: "drop", forwardTo: [] };
+    const caTo = h("input", { class: "input", type: "email", placeholder: "you@example.com", "aria-label": "Catch-all forwards to", value: ca.forwardTo[0] || last }) as HTMLInputElement;
+    const caSw = sw(ca.enabled && ca.action === "forward", "Catch-all", (b) => {
+      const on = !(ca.enabled && ca.action === "forward");
+      void emailDo(b, () => emailCall("PUT", "/catch-all", { enabled: on, forward_to: on ? caTo.value.trim() : undefined }), on ? unverifiedNote(caTo.value.trim()) : undefined);
+    });
+    kids.push(h("div", { class: "email-catch" }, caSw, h("span", {}, `Every other address @${e.domain} forwards to`), caTo));
+
+    // forwarding inboxes
+    if (dests.length) kids.push(h("p", { class: "label", style: "margin-top:14px" }, "Forwarding inboxes"),
+      h("div", { class: "rows" }, ...dests.map((d) => h("div", { class: "row" },
+        h("span", { class: "k" }, d.email, d.verified ? null : h("small", { class: "email-pending" }, " · waiting for the link in Cloudflare's email")),
+        h("span", { class: "n" }, confirmButton("Remove", (b) => void emailDo(b, () => emailCall("DELETE", `/destinations/${d.id}`), () => `${d.email} removed.`)))))));
+    kids.push(h("p", { class: "note" }, "Cloudflare receives the mail and forwards it; nothing is stored here. To reply as one of these addresses, add it in your mail app with an SMTP service (Docs > Email addresses). The MCP email_addresses tool does the same as this card."));
+  }
+  const aside = e && e.configured ? `${(e.routes || []).length} address${(e.routes || []).length === 1 ? "" : "es"} · ${e.enabled ? "receiving" : "off"}` : "";
+  emailEl.replaceChildren(h("h2", {}, "Email addresses", h("span", { class: "sp" }), aside ? h("small", {}, aside) : null), h("div", { class: "in" }, ...kids));
+}
+function emailBox(): HTMLElement { if (!email && !emailError) void loadEmail(); else drawEmail(); return emailEl; }
 
 // ---- desktop crash reports ----
 function crashBox(c: Crashes | undefined): HTMLElement {
@@ -383,6 +499,6 @@ async function load(): Promise<void> {
   }
 }
 
-document.getElementById("refresh")?.addEventListener("click", () => void load());
+document.getElementById("refresh")?.addEventListener("click", () => { void load(); void loadEmail(); });
 window.addEventListener("scroll", hideTip, { passive: true });
 void load();

@@ -100,6 +100,20 @@
   .crash-head .n { font: var(--fs-sm) var(--mono); color: var(--ink-2); }
   .crash-head select { font: inherit; font-size: var(--fs-sm); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-2); padding: 1px 4px; }
   .crash-text { margin: 6px 0 0; max-height: 360px; overflow: auto; font: var(--fs-xs)/1.45 var(--mono); background: var(--bench); border: 1px solid var(--line); border-radius: var(--r-2); padding: 8px; white-space: pre-wrap; word-break: break-word; }
+  .email-warn { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bench); font-size: var(--fs-sm); }
+  .email-warn .sp { flex: 1; }
+  .email-table td.n { white-space: nowrap; }
+  .email-table td.n .btn { margin-left: 4px; }
+  .email-addr { font-weight: 500; }
+  .email-to { display: grid; color: var(--ink-2); }
+  .email-pending { color: var(--warn, var(--ink-3)); font-size: var(--fs-xs); }
+  .email-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: var(--s-3) 0 0; }
+  .email-form label { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; }
+  .email-at { display: flex; align-items: center; gap: 6px; }
+  .email-at .input { flex: 1; min-width: 0; }
+  .email-at span { color: var(--ink-2); font: var(--fs-sm) var(--mono); white-space: nowrap; }
+  .email-catch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: var(--s-3) 0 0; font-size: var(--fs-sm); color: var(--ink-2); }
+  .email-catch .input { flex: 1 1 200px; min-width: 0; }
 </style>
 </head>
 <body>
