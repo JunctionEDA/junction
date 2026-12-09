@@ -7,8 +7,8 @@ metadata:
   labels:
     {{- include "junction.labels" (dict "ctx" . "component" "database") | nindent 4 }}
 data:
-  # Runs once, on an empty data directory: junction-ee's own database, owned by the same role.
-  10-ee-database.sh: |
+  # Runs once, on an empty data directory: junction-enterprise's own database, owned by the same role.
+  10-enterprise-database.sh: |
     #!/bin/bash
     set -euo pipefail
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-SQL

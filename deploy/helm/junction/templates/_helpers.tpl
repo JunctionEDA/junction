@@ -37,14 +37,14 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
 {{- define "junction.coreName" -}}{{ include "junction.fullname" . }}{{- end }}
-{{- define "junction.eeName" -}}{{ printf "%s-ee" (include "junction.fullname" .) | trunc 63 | trimSuffix "-" }}{{- end }}
+{{- define "junction.eeName" -}}{{ printf "%s-enterprise" (include "junction.fullname" .) | trunc 63 | trimSuffix "-" }}{{- end }}
 {{- define "junction.pgName" -}}{{ printf "%s-postgresql" (include "junction.fullname" .) | trunc 63 | trimSuffix "-" }}{{- end }}
 
 {{- define "junction.coreSecretName" -}}
 {{- default (printf "%s-core" (include "junction.fullname" .)) .Values.secrets.existingCoreSecret }}
 {{- end }}
 {{- define "junction.eeSecretName" -}}
-{{- default (printf "%s-ee" (include "junction.fullname" .)) .Values.secrets.existingEeSecret }}
+{{- default (printf "%s-enterprise" (include "junction.fullname" .)) .Values.secrets.existingEeSecret }}
 {{- end }}
 {{- define "junction.pgSecretName" -}}
 {{- default (include "junction.pgName" .) .Values.postgresql.existingSecret }}

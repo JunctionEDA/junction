@@ -6,12 +6,12 @@ Public address: {{ include "junction.publicUrl" . }}
 
 Watch the rollout:
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "junction.coreName" . }}
-{{- if .Values.ee.enabled }}
+{{- if .Values.enterprise.enabled }}
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "junction.eeName" . }}
 
-Junction Enterprise is on; its pages are served by the core at {{ include "junction.publicUrl" . }}/ee/
-{{- if and (not .Values.ee.licence) (not .Values.secrets.existingEeSecret) }}
-WARNING: no licence key (ee.licence).  Enterprise features answer 402 until one is set.
+Junction Enterprise is on; its pages are served by the core at {{ include "junction.publicUrl" . }}/enterprise/
+{{- if and (not .Values.enterprise.licence) (not .Values.secrets.existingEeSecret) }}
+WARNING: no licence key (enterprise.licence).  Enterprise features answer 402 until one is set.
 {{- end }}
 {{- end }}
 {{- if .Values.postgresql.enabled }}

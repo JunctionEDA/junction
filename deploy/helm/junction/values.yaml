@@ -1,7 +1,7 @@
 # Default values for the Junction chart.
 #
 # The defaults give a working single-namespace install: the core server (2+ replicas behind an HPA), a bundled
-# PostgreSQL, and no enterprise service.  Turn on `ee.enabled` for Junction Enterprise, and set
+# PostgreSQL, and no enterprise service.  Turn on `enterprise.enabled` for Junction Enterprise, and set
 # `postgresql.enabled: false` + `externalDatabase.*` for a managed database (RDS, Cloud SQL, Azure Flexible Server).
 
 nameOverride: ""
@@ -14,7 +14,7 @@ global:
   # - name: regcred
 
 # Public address people use, without a trailing slash.  Becomes PUBLIC_URL (OAuth callbacks, links in mail and
-# the MCP endpoint) and EE_PUBLIC_URL.  When empty it is derived from the first ingress host (https when TLS is on).
+# the MCP endpoint) and ENTERPRISE_PUBLIC_URL.  When empty it is derived from the first ingress host (https when TLS is on).
 publicUrl: ""
 
 core:
@@ -132,18 +132,18 @@ core:
   # Seconds to let open WebSocket sessions move to another replica on shutdown.
   terminationGracePeriodSeconds: 45
 
-ee:
-  # Junction Enterprise (junction-ee).  Reached only by the core: the browser gets its pages through the core's
-  # /ee/* proxy, so it has no Service exposure and no Ingress of its own.
+enterprise:
+  # Junction Enterprise (junction-enterprise).  Reached only by the core: the browser gets its pages through the core's
+  # /enterprise/* proxy, so it has no Service exposure and no Ingress of its own.
   enabled: false
   image:
-    repository: junction/junction-ee
+    repository: junction/junction-enterprise
     tag: "0.1.0"
     digest: ""
     pullPolicy: IfNotPresent
   replicaCount: 2
   port: 8200
-  # The licence key (JEE1.<terms>.<signature>), as EE_LICENCE.  Prefer secrets.existingEeSecret in production.
+  # The licence key (JENT1.<terms>.<signature>), as ENTERPRISE_LICENCE.  Prefer secrets.existingEeSecret in production.
   licence: ""
   logLevel: info
   extraEnv: []
@@ -168,13 +168,13 @@ secrets:
   # Use Secrets you manage yourself (External Secrets, Sealed Secrets, Vault).  When empty the chart creates them
   # and keeps generated values across upgrades (it looks the existing Secret up before generating).
   #
-  # existingCoreSecret keys: JWT_SECRET, DATABASE_URL, KC_EE_SECRET (when ee.enabled), GITHUB_CLIENT_SECRET (optional)
+  # existingCoreSecret keys: JWT_SECRET, DATABASE_URL, KC_ENTERPRISE_SECRET (when enterprise.enabled), GITHUB_CLIENT_SECRET (optional)
   existingCoreSecret: ""
-  # existingEeSecret keys: EE_SECRET (same value as KC_EE_SECRET), EE_DATABASE_URL, EE_LICENCE
+  # existingEeSecret keys: ENTERPRISE_SECRET (same value as KC_ENTERPRISE_SECRET), ENTERPRISE_DATABASE_URL, ENTERPRISE_LICENCE
   existingEeSecret: ""
   # Values used when the chart creates the Secrets; empty ones are generated (48 random characters).
   jwtSecret: ""          # signs sessions and derives the key that encrypts stored tokens: never rotate casually
-  eeSharedSecret: ""     # KC_EE_SECRET / EE_SECRET, 32+ characters
+  eeSharedSecret: ""     # KC_ENTERPRISE_SECRET / ENTERPRISE_SECRET, 32+ characters
   githubClientSecret: ""
 
 # The bundled PostgreSQL: one StatefulSet with a PVC.  Fine for evaluation and small sites; use a managed,
@@ -188,8 +188,8 @@ postgresql:
     pullPolicy: IfNotPresent
   database: junction
   username: junction
-  # junction-ee's own database in the same server (created at first start; ee never reads Junction's tables).
-  eeDatabase: junction_ee
+  # junction-enterprise's own database in the same server (created at first start; enterprise never reads Junction's tables).
+  eeDatabase: junction_enterprise
   # Password for `username`; generated and preserved across upgrades when empty.
   password: ""
   existingSecret: ""     # key: password
@@ -212,7 +212,7 @@ postgresql:
 # Used when postgresql.enabled is false.
 externalDatabase:
   # Full URLs (postgres://user:pass@host:5432/db?sslmode=require).  Ignored when secrets.existingCoreSecret /
-  # secrets.existingEeSecret are set, which then must hold DATABASE_URL / EE_DATABASE_URL.
+  # secrets.existingEeSecret are set, which then must hold DATABASE_URL / ENTERPRISE_DATABASE_URL.
   url: ""
   eeUrl: ""
   # Where the database lives, for the NetworkPolicy egress rule (CIDR of the managed DB's subnet), e.g. 10.20.0.0/16
@@ -244,7 +244,7 @@ networkPolicy:
   ingressControllerNamespaceSelector: {}
   # matchLabels:
   #   kubernetes.io/metadata.name: ingress-nginx
-  # Extra egress rules for junction-ee (it otherwise reaches only DNS, the core and the database).
+  # Extra egress rules for junction-enterprise (it otherwise reaches only DNS, the core and the database).
   eeExtraEgress: []
   # - to: [{ipBlock: {cidr: 203.0.113.10/32}}]   # an IdP's SAML metadata host
   #   ports: [{port: 443, protocol: TCP}]

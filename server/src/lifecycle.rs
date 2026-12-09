@@ -258,7 +258,7 @@ async fn create_release(State(state): State<AppState>, AuthUser(user): AuthUser,
     if !access.can_release() {
         return Err(AppError::Api(StatusCode::FORBIDDEN, "release_denied", "Your role in this project's team does not release projects.".into()));
     }
-    // An enterprise service may hold releases for approval (ext.rs; junction-ee's approval workflows).
+    // An enterprise service may hold releases for approval (ext.rs; junction-enterprise's approval workflows).
     if let Some(held) = crate::ext::release_gate(&state, id, &user, &req.revision, &req.notes).await? {
         return Err(held);
     }

@@ -930,7 +930,7 @@
    "uptime90d": 100.0
   },
   {
-   "id": "ee",
+   "id": "enterprise",
    "name": "Enterprise (SSO, audit, approvals)",
    "status": "operational",
    "latencyMs": 141,
@@ -1856,9 +1856,9 @@
  ],
  "incidents": [
   {
-   "id": "auto-ee-2026-11-23T14:02:00Z",
+   "id": "auto-enterprise-2026-11-23T14:02:00Z",
    "source": "checker",
-   "component": "ee",
+   "component": "enterprise",
    "impact": "major",
    "title": "Enterprise (SSO, audit, approvals) unavailable",
    "status": "resolved",
@@ -1868,7 +1868,7 @@
     {
      "at": "2026-11-23T14:02:00Z",
      "status": "investigating",
-     "text": "Automated check failing: HTTP 502 from the /ee proxy"
+     "text": "Automated check failing: HTTP 502 from the /enterprise proxy"
     },
     {
      "at": "2026-11-23T14:11:00Z",

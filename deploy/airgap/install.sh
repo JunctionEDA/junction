@@ -106,7 +106,7 @@ while IFS=$'\t' read -r role file source repo tag id; do
   fi
   case "$role" in
     core) helm_set+=(--set "core.image.repository=$repo" --set "core.image.tag=$tag") ;;
-    ee) helm_set+=(--set "ee.image.repository=$repo" --set "ee.image.tag=$tag") ;;
+    enterprise) helm_set+=(--set "enterprise.image.repository=$repo" --set "enterprise.image.tag=$tag") ;;
     postgres) helm_set+=(--set "postgresql.image.repository=$repo" --set "postgresql.image.tag=$tag") ;;
     *) die "unknown image role $role in images.tsv" ;;
   esac

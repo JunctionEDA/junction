@@ -1,7 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy -}}
 # Core: reachable on its HTTP port (from the ingress controller's namespaces when set).  Egress is open: it
-# talks to GitHub, part vendors, the database and junction-ee.
+# talks to GitHub, part vendors, the database and junction-enterprise.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,22 +21,22 @@ spec:
       from:
         - namespaceSelector:
             {{- toYaml . | nindent 12 }}
-        # the ee service calls back into the core's extension API, and the status checker may run in-namespace
+        # the enterprise service calls back into the core's extension API, and the status checker may run in-namespace
         - podSelector: {}
       {{- end }}
-{{- if .Values.ee.enabled }}
+{{- if .Values.enterprise.enabled }}
 ---
-# junction-ee: only the core may reach it.  Its egress is limited to DNS, the core and the database.
+# junction-enterprise: only the core may reach it.  Its egress is limited to DNS, the core and the database.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "junction.eeName" . }}
   labels:
-    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+    {{- include "junction.labels" (dict "ctx" . "component" "enterprise") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 6 }}
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "enterprise") | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -88,7 +88,7 @@ spec:
 {{- end }}
 {{- if .Values.postgresql.enabled }}
 ---
-# Bundled PostgreSQL: only the core and junction-ee.
+# Bundled PostgreSQL: only the core and junction-enterprise.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -105,10 +105,10 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 14 }}
-        {{- if .Values.ee.enabled }}
+        {{- if .Values.enterprise.enabled }}
         - podSelector:
             matchLabels:
-              {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 14 }}
+              {{- include "junction.selectorLabels" (dict "ctx" . "component" "enterprise") | nindent 14 }}
         - podSelector:
             matchLabels:
               {{- include "junction.selectorLabels" (dict "ctx" . "component" "db-init") | nindent 14 }}

@@ -2083,7 +2083,7 @@ async function teamsTool(req: Request): Promise<Reply> {
   throw new ToolError("action is list, get, create, invite, set_role, remove_member, move_project, settings, audit or billing.");
 }
 
-/** enterprise: the team's enterprise service through /ee/api (approvals, ECOs, part library, AVL; junction-ee). */
+/** enterprise: the team's enterprise service through /enterprise/api (approvals, ECOs, part library, AVL; junction-enterprise). */
 async function enterpriseTool(req: Request): Promise<Reply> {
   const a = req.args || {}; const action = String(a.action || "status");
   const ent = await api("/api/enterprise");
@@ -2108,46 +2108,46 @@ async function enterpriseTool(req: Request): Promise<Reply> {
   };
   const item = async (it: any) => ({ project: await projectId(it && it.project), from: String((it && it.from) || ""), to: String((it && it.to) || "") });
   switch (action) {
-    case "approvals": { const j = await api("/ee/api/approvals"); return { result: { waiting_for_you: j.waiting, all: j.requests.slice(0, 50), unread: j.unread } }; }
+    case "approvals": { const j = await api("/enterprise/api/approvals"); return { result: { waiting_for_you: j.waiting, all: j.requests.slice(0, 50), unread: j.unread } }; }
     case "decide": {
       if (!a.id) throw new ToolError("id is the approval request's id (approvals lists them).");
       if (a.decision !== "approve" && a.decision !== "reject") throw new ToolError("decision is approve or reject.");
-      return { result: await post(`/ee/api/approvals/${enc(String(a.id))}`, { decision: a.decision, comment: String(a.comment || "") }) };
+      return { result: await post(`/enterprise/api/approvals/${enc(String(a.id))}`, { decision: a.decision, comment: String(a.comment || "") }) };
     }
-    case "ecos": { const t = await team(); return { result: { team: t.name, ...(await api(`/ee/api/eco?team=${t.id}`)) } }; }
+    case "ecos": { const t = await team(); return { result: { team: t.name, ...(await api(`/enterprise/api/eco?team=${t.id}`)) } }; }
     case "create_eco": {
       const t = await team();
       if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is the change order's title.");
       const items = Array.isArray(a.items) ? await Promise.all(a.items.map(item)) : [];
-      return { result: await post("/ee/api/eco", { team: t.id, title: a.title, reason: String(a.reason || ""), parts: Array.isArray(a.parts) ? a.parts.map(String) : [], items, submit: !!a.submit }) };
+      return { result: await post("/enterprise/api/eco", { team: t.id, title: a.title, reason: String(a.reason || ""), parts: Array.isArray(a.parts) ? a.parts.map(String) : [], items, submit: !!a.submit }) };
     }
     case "eco_action": {
       const t = await team();
       if (!a.number) throw new ToolError("number is the change order, e.g. ECO-0003.");
       const act = String(a.eco_action || "");
       if (act !== "add_item" && act !== "submit") throw new ToolError("eco_action is add_item or submit.");
-      return { result: await post(`/ee/api/eco/${enc(String(a.number))}`, { team: t.id, action: act, item: act === "add_item" ? await item(a.item) : undefined }) };
+      return { result: await post(`/enterprise/api/eco/${enc(String(a.number))}`, { team: t.id, action: act, item: act === "add_item" ? await item(a.item) : undefined }) };
     }
     case "bom_diff": {
       const p = await projectId(a.which_project);
-      return { result: await api(`/ee/api/bom/diff?project=${p}&from=${enc(String(a.from || ""))}&to=${enc(String(a.to || ""))}`) };
+      return { result: await api(`/enterprise/api/bom/diff?project=${p}&from=${enc(String(a.from || ""))}&to=${enc(String(a.to || ""))}`) };
     }
     case "parts": {
       const t = await team(); const q = new URLSearchParams({ team: t.id });
       for (const k of ["query", "state", "ipn", "mpn"]) if (typeof a[k] === "string" && a[k]) q.set(k === "query" ? "q" : k, a[k]);
-      return { result: await api(`/ee/api/parts?${q}`) };
+      return { result: await api(`/enterprise/api/parts?${q}`) };
     }
-    case "part": { if (!a.id) throw new ToolError("id is the part's id (parts lists them)."); return { result: await api(`/ee/api/parts/${enc(String(a.id))}/where-used`) }; }
+    case "part": { if (!a.id) throw new ToolError("id is the part's id (parts lists them)."); return { result: await api(`/enterprise/api/parts/${enc(String(a.id))}/where-used`) }; }
     case "create_part": {
       const t = await team();
       if (typeof a.ipn !== "string" || !a.ipn.trim()) throw new ToolError("ipn is the new part's internal part number.");
-      return { result: await post("/ee/api/parts", { team: t.id, ipn: a.ipn, mpn: a.mpn || "", manufacturer: a.manufacturer || "", description: a.description || "", symbol: a.symbol || "", footprint: a.footprint || "", datasheet: a.datasheet || "", attributes: a.attributes || {} }) };
+      return { result: await post("/enterprise/api/parts", { team: t.id, ipn: a.ipn, mpn: a.mpn || "", manufacturer: a.manufacturer || "", description: a.description || "", symbol: a.symbol || "", footprint: a.footprint || "", datasheet: a.datasheet || "", attributes: a.attributes || {} }) };
     }
     case "part_state": {
       if (!a.id || !a.state) throw new ToolError("id is the part's id and state is draft, active, nrnd or obsolete.");
-      return { result: await post(`/ee/api/parts/${enc(String(a.id))}/state`, { state: a.state, reason: String(a.reason || "") }) };
+      return { result: await post(`/enterprise/api/parts/${enc(String(a.id))}/state`, { state: a.state, reason: String(a.reason || "") }) };
     }
-    case "avl_check": { const p = await projectId(a.which_project); return { result: await api(`/ee/api/avl/check?project=${p}`) }; }
+    case "avl_check": { const p = await projectId(a.which_project); return { result: await api(`/enterprise/api/avl/check?project=${p}`) }; }
   }
   throw new ToolError(`Unknown action "${action}".`);
 }

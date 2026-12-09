@@ -1,11 +1,11 @@
-{{- if .Values.ee.enabled }}
-{{- $e := .Values.ee -}}
+{{- if .Values.enterprise.enabled }}
+{{- $e := .Values.enterprise -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "junction.eeName" . }}
   labels:
-    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+    {{- include "junction.labels" (dict "ctx" . "component" "enterprise") | nindent 4 }}
 spec:
   replicas: {{ $e.replicaCount }}
   revisionHistoryLimit: 5
@@ -16,11 +16,11 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 6 }}
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "enterprise") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 8 }}
+        {{- include "junction.labels" (dict "ctx" . "component" "enterprise") | nindent 8 }}
       {{- with $e.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
@@ -32,7 +32,7 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-        - name: ee
+        - name: enterprise
           image: {{ include "junction.image" (dict "ctx" . "image" $e.image) | quote }}
           imagePullPolicy: {{ $e.image.pullPolicy }}
           securityContext:
@@ -46,25 +46,25 @@ spec:
               value: {{ $e.port | quote }}
             - name: RUST_LOG
               value: {{ $e.logLevel | quote }}
-            - name: EE_CORE_URL
+            - name: ENTERPRISE_CORE_URL
               value: {{ printf "http://%s:%d" (include "junction.coreName" .) (int .Values.core.service.port) | quote }}
-            - name: EE_PUBLIC_URL
+            - name: ENTERPRISE_PUBLIC_URL
               value: {{ include "junction.publicUrl" . | quote }}
-            - name: EE_SECRET
+            - name: ENTERPRISE_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "junction.eeSecretName" . }}
-                  key: EE_SECRET
-            - name: EE_DATABASE_URL
+                  key: ENTERPRISE_SECRET
+            - name: ENTERPRISE_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ include "junction.eeSecretName" . }}
-                  key: EE_DATABASE_URL
-            - name: EE_LICENCE
+                  key: ENTERPRISE_DATABASE_URL
+            - name: ENTERPRISE_LICENCE
               valueFrom:
                 secretKeyRef:
                   name: {{ include "junction.eeSecretName" . }}
-                  key: EE_LICENCE
+                  key: ENTERPRISE_LICENCE
                   optional: true
             {{- with $e.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -121,9 +121,9 @@ kind: Service
 metadata:
   name: {{ include "junction.eeName" . }}
   labels:
-    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+    {{- include "junction.labels" (dict "ctx" . "component" "enterprise") | nindent 4 }}
 spec:
-  # internal only: the browser reaches /ee/* through the core's proxy
+  # internal only: the browser reaches /enterprise/* through the core's proxy
   type: ClusterIP
   ports:
     - name: http
@@ -131,5 +131,5 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
-    {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 4 }}
+    {{- include "junction.selectorLabels" (dict "ctx" . "component" "enterprise") | nindent 4 }}
 {{- end }}

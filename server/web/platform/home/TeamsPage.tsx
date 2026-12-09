@@ -271,7 +271,7 @@ function TokensCard({ team }: { team: Team }) {
 function TeamView({ id, me }: { id: string; me: User | null }) {
   const [team, setTeam] = useState<Team | null>(null), [err, setErr] = useState(""), [name, setName] = useState(""), [memberRole, setMemberRole] = useState("editor");
   const [domain, setDomain] = useState(""), [confirm, setConfirm] = useState<null | { kind: "delete" } | { kind: "remove"; id: number; login: string }>(null);
-  const [ee, setEe] = useState<{ enabled: boolean; admin?: boolean; adminUrl?: string } | null>(null);
+  const [enterprise, setEe] = useState<{ enabled: boolean; admin?: boolean; adminUrl?: string } | null>(null);
   useEffect(() => { API.api<{ enabled: boolean; admin?: boolean; adminUrl?: string }>("/api/enterprise").then(setEe, () => setEe(null)); }, []);
   const load = useCallback(() => API.api<Team>(`/api/teams/${id}`).then((t) => { setTeam(t); setName(t.name); setMemberRole(t.memberRole); setDomain(t.joinDomain); setErr(""); }, (e) => setErr(e.message)), [id]);
   useEffect(() => { void load(); }, [load]);
@@ -289,7 +289,7 @@ function TeamView({ id, me }: { id: string; me: User | null }) {
       <button type="button" className="btn ip-back" onClick={() => go("/teams")}><Ic name="chevron" size={14} />All teams</button>
       <h1>{team.name}</h1>
       <div className="ip-meta"><span className="ip-status">{planName(team.billing)}</span><span>You are {ROLE_LABEL[team.myRole].toLowerCase()}</span><span>Made {ago(team.createdAt)}</span>
-        {ee?.enabled && ee.admin ? <a className="tm-ee" href={ee.adminUrl || "/ee/admin"}>Enterprise admin</a> : null}</div>
+        {enterprise?.enabled && enterprise.admin ? <a className="tm-enterprise" href={enterprise.adminUrl || "/enterprise/admin"}>Enterprise admin</a> : null}</div>
 
       <div className="tp-card" id="teamMembers">
         <h2>Members ({team.members.length})</h2>

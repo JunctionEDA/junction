@@ -1,11 +1,11 @@
-//! The open extension API: how an enterprise service (junction-ee, a separate program under its own licence)
+//! The open extension API: how an enterprise service (junction-enterprise, a separate program under its own licence)
 //! works with this server without being linked into it.  Everything here is plain HTTP and documented in
 //! server/docs/extension-api.md, so anyone may write such a service.
 //!
-//! Configured by `KC_EE_URL` (where the service listens, e.g. http://junction-ee:8200) and `KC_EE_SECRET` (a
+//! Configured by `KC_ENTERPRISE_URL` (where the service listens, e.g. http://junction-enterprise:8200) and `KC_ENTERPRISE_SECRET` (a
 //! shared secret, 32+ characters).  Without them nothing here is reachable and the hooks do nothing.
 //!
-//! The service calls the server (`/api/ext/v1/...`, `Authorization: Bearer <KC_EE_SECRET>`):
+//! The service calls the server (`/api/ext/v1/...`, `Authorization: Bearer <KC_ENTERPRISE_SECRET>`):
 //! - `GET  audit?after=<id>&limit=` — every team's audit events in order, to archive, export and stream to a SIEM.
 //! - `POST users` — find or make the account for an identity (a SAML connection's or SCIM's); `PATCH users/{id}`
 //!   changes name and email or deactivates it (`active: false`: no more sign-in, no token works); `GET users/{id}`.
@@ -16,11 +16,11 @@
 //! - `POST projects/{id}/releases` `{userId, revision, notes}` — release as that person once approved.
 //!
 //! The server calls the service:
-//! - `GET  {KC_EE_URL}/v1/licence` — what the licence covers (cached for five minutes), shown to admins.
-//! - `POST {KC_EE_URL}/v1/hooks/release` — before a release: `{allow, reason, url}`; a held release answers 409
+//! - `GET  {KC_ENTERPRISE_URL}/v1/licence` — what the licence covers (cached for five minutes), shown to admins.
+//! - `POST {KC_ENTERPRISE_URL}/v1/hooks/release` — before a release: `{allow, reason, url}`; a held release answers 409
 //!   `approval_required` with the link to the approval.  When the service cannot be reached, releases of team
 //!   projects wait (503) rather than slip past an approval.
-//! - `/ee/*` in the browser is passed through to the service, with `X-Junction-User: <id>:<login>:<unix>:<hmac>`
+//! - `/enterprise/*` in the browser is passed through to the service, with `X-Junction-User: <id>:<login>:<unix>:<hmac>`
 //!   (HMAC-SHA256 under the shared secret) naming the signed-in person, so its pages share this site and session.
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -47,16 +47,16 @@ use crate::AppState;
 
 const KIND_EXT_LOGIN: &str = "ext_login";
 
-pub struct Ee {
+pub struct Enterprise {
     pub url: String,
     pub secret: String,
 }
 
 /// The enterprise service, when one is configured.
-pub fn configured() -> Option<Ee> {
-    let url = std::env::var("KC_EE_URL").ok().filter(|v| !v.trim().is_empty())?;
-    let secret = std::env::var("KC_EE_SECRET").ok().filter(|v| v.len() >= 32)?;
-    Some(Ee { url: url.trim_end_matches('/').to_string(), secret })
+pub fn configured() -> Option<Enterprise> {
+    let url = std::env::var("KC_ENTERPRISE_URL").ok().filter(|v| !v.trim().is_empty())?;
+    let secret = std::env::var("KC_ENTERPRISE_SECRET").ok().filter(|v| v.len() >= 32)?;
+    Some(Enterprise { url: url.trim_end_matches('/').to_string(), secret })
 }
 
 fn same(a: &[u8], b: &[u8]) -> bool {
@@ -76,9 +76,9 @@ pub struct ExtCaller;
 impl FromRequestParts<AppState> for ExtCaller {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, _: &AppState) -> Result<Self, Self::Rejection> {
-        let ee = configured().ok_or(AppError::NotFound)?;
+        let enterprise = configured().ok_or(AppError::NotFound)?;
         let got = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-        if same(got.as_bytes(), ee.secret.as_bytes()) { Ok(ExtCaller) } else { Err(AppError::Unauthorized) }
+        if same(got.as_bytes(), enterprise.secret.as_bytes()) { Ok(ExtCaller) } else { Err(AppError::Unauthorized) }
     }
 }
 
@@ -100,8 +100,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ext/v1/projects/{id}/releases", post(release))
         .route("/auth/ext/{code}", get(ext_login))
         .route("/api/enterprise", get(enterprise))
-        .route("/ee", get(proxy).post(proxy))
-        .route("/ee/{*rest}", get(proxy).post(proxy).put(proxy).patch(proxy).delete(proxy))
+        .route("/enterprise", get(proxy).post(proxy))
+        .route("/enterprise/{*rest}", get(proxy).post(proxy).put(proxy).patch(proxy).delete(proxy))
 }
 
 async fn health(_: ExtCaller) -> Json<Value> {
@@ -255,7 +255,7 @@ pub async fn sso_required(state: &AppState, email: Option<&str>, next: &str) -> 
     }
     let Some(domain) = email.and_then(|e| e.rsplit_once('@')).map(|(_, d)| d.trim().to_ascii_lowercase()) else { return Ok(None) };
     let hit: Option<String> = sqlx::query_scalar("SELECT connection FROM sso_domains WHERE domain = $1 AND enforce").bind(&domain).fetch_optional(&state.pool).await?;
-    Ok(hit.map(|c| format!("/ee/saml/{}/start?next={}", auth::urlencode(&c), auth::urlencode(next))))
+    Ok(hit.map(|c| format!("/enterprise/saml/{}/start?next={}", auth::urlencode(&c), auth::urlencode(next))))
 }
 
 /// Whether an account was turned off (SCIM).
@@ -526,7 +526,7 @@ async fn enterprise(State(state): State<AppState>, crate::auth::AuthUser(user): 
     let manages: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM team_members WHERE user_id = $1 AND role IN ('owner', 'admin'))").bind(user.id).fetch_one(&state.pool).await?;
     let admin = manages || crate::plugins::is_admin(&user.login);
     let lic = if admin { licence().await } else { None };
-    Ok(Json(json!({ "enabled": true, "admin": admin, "adminUrl": "/ee/admin", "licence": lic })))
+    Ok(Json(json!({ "enabled": true, "admin": admin, "adminUrl": "/enterprise/admin", "licence": lic })))
 }
 
 // ---------- the server calling the service ----------
@@ -535,13 +535,13 @@ static LICENCE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 /// What the service's licence covers (`{valid, licensee, features, seats, expires}`), cached five minutes.
 pub async fn licence() -> Option<Value> {
-    let ee = configured()?;
+    let enterprise = configured()?;
     if let Some((at, v)) = LICENCE.lock().ok()?.as_ref() {
         if at.elapsed() < Duration::from_secs(300) {
             return Some(v.clone());
         }
     }
-    let v: Value = reqwest::Client::new().get(format!("{}/v1/licence", ee.url)).bearer_auth(&ee.secret).timeout(Duration::from_secs(5)).send().await.ok()?.json().await.ok()?;
+    let v: Value = reqwest::Client::new().get(format!("{}/v1/licence", enterprise.url)).bearer_auth(&enterprise.secret).timeout(Duration::from_secs(5)).send().await.ok()?.json().await.ok()?;
     if let Ok(mut g) = LICENCE.lock() {
         *g = Some((Instant::now(), v.clone()));
     }
@@ -550,10 +550,10 @@ pub async fn licence() -> Option<Value> {
 
 /// Before a release: ask the service whether it may go out now.  `Some(err)` holds it.
 pub async fn release_gate(state: &AppState, project: Uuid, user: &User, revision: &str, notes: &str) -> AppResult<Option<AppError>> {
-    let Some(ee) = configured() else { return Ok(None) };
+    let Some(enterprise) = configured() else { return Ok(None) };
     let Some(team) = crate::teams::team_of_project(&state.pool, project).await? else { return Ok(None) };
     let body = json!({ "projectId": project, "teamId": team, "revision": revision.trim(), "notes": notes, "user": { "id": user.id, "login": user.login } });
-    let resp = reqwest::Client::new().post(format!("{}/v1/hooks/release", ee.url)).bearer_auth(&ee.secret).json(&body).timeout(Duration::from_secs(15)).send().await;
+    let resp = reqwest::Client::new().post(format!("{}/v1/hooks/release", enterprise.url)).bearer_auth(&enterprise.secret).json(&body).timeout(Duration::from_secs(15)).send().await;
     let answer: Option<Value> = match resp {
         Ok(r) if r.status().is_success() => r.json().await.ok(),
         // No approvals in this service, or its licence does not cover them: nothing to wait for.
@@ -572,16 +572,16 @@ pub async fn release_gate(state: &AppState, project: Uuid, user: &User, revision
     Ok(Some(AppError::Api(StatusCode::CONFLICT, "approval_required", format!("{reason}{url}"))))
 }
 
-/// After any release of a team project: tell the service (`POST {EE}/v1/hooks/released`), in the background.
+/// After any release of a team project: tell the service (`POST {Enterprise}/v1/hooks/released`), in the background.
 pub fn released(state: &AppState, project: Uuid, user_id: i64, revision: &str) {
-    let Some(ee) = configured() else { return };
+    let Some(enterprise) = configured() else { return };
     let (pool, revision) = (state.pool.clone(), revision.to_string());
     tokio::spawn(async move {
         let Ok(Some(team)) = crate::teams::team_of_project(&pool, project).await else { return };
         let body = json!({ "projectId": project, "teamId": team, "revision": revision, "userId": user_id });
         for wait in [0u64, 2, 10, 60] {
             tokio::time::sleep(Duration::from_secs(wait)).await;
-            match reqwest::Client::new().post(format!("{}/v1/hooks/released", ee.url)).bearer_auth(&ee.secret).json(&body).timeout(Duration::from_secs(15)).send().await {
+            match reqwest::Client::new().post(format!("{}/v1/hooks/released", enterprise.url)).bearer_auth(&enterprise.secret).json(&body).timeout(Duration::from_secs(15)).send().await {
                 Ok(r) if r.status().is_success() || matches!(r.status().as_u16(), 402 | 404) => return,
                 _ => {}
             }
@@ -590,12 +590,12 @@ pub fn released(state: &AppState, project: Uuid, user_id: i64, revision: &str) {
     });
 }
 
-/// `/ee/*`: the service's own pages and endpoints, on this site, with the signed-in person named.
+/// `/enterprise/*`: the service's own pages and endpoints, on this site, with the signed-in person named.
 async fn proxy(State(state): State<AppState>, crate::auth::MaybeAuthUser(user): crate::auth::MaybeAuthUser, method: Method, headers: HeaderMap, uri: axum::http::Uri, body: Bytes) -> AppResult<Response> {
-    let Some(ee) = configured() else { return Err(AppError::NotFound) };
-    let path = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/ee");
+    let Some(enterprise) = configured() else { return Err(AppError::NotFound) };
+    let path = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/enterprise");
     let mut rb = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| anyhow::anyhow!("{e}"))?
-        .request(reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|_| AppError::BadRequest("method".into()))?, format!("{}{}", ee.url, path))
+        .request(reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|_| AppError::BadRequest("method".into()))?, format!("{}{}", enterprise.url, path))
         .timeout(Duration::from_secs(60));
     for h in ["content-type", "accept", "user-agent"] {
         if let Some(v) = headers.get(h).and_then(|v| v.to_str().ok()) {
@@ -605,8 +605,8 @@ async fn proxy(State(state): State<AppState>, crate::auth::MaybeAuthUser(user): 
     // The person signed in here (session cookie, or a Junction token as the assistant sends) is named to the
     // service; a bearer token that is not ours (a SCIM client's, a part-library token) is the service's business.
     match user {
-        Some(user) => rb = rb.header("x-junction-user", sign_user(&ee.secret, user.id, &user.login, chrono::Utc::now().timestamp())),
-        None if path.starts_with("/ee/scim/") || path.starts_with("/ee/api/") => {
+        Some(user) => rb = rb.header("x-junction-user", sign_user(&enterprise.secret, user.id, &user.login, chrono::Utc::now().timestamp())),
+        None if path.starts_with("/enterprise/scim/") || path.starts_with("/enterprise/api/") => {
             if let Some(v) = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
                 rb = rb.header("authorization", v);
             }
@@ -614,7 +614,7 @@ async fn proxy(State(state): State<AppState>, crate::auth::MaybeAuthUser(user): 
         None => {}
     }
     rb = rb.header("x-junction-origin", state.cfg.public_url.trim_end_matches('/'));
-    let r = rb.body(body).send().await.map_err(|e| AppError::Api(StatusCode::BAD_GATEWAY, "ee_unreachable", format!("the enterprise service did not answer: {e}")))?;
+    let r = rb.body(body).send().await.map_err(|e| AppError::Api(StatusCode::BAD_GATEWAY, "enterprise_unreachable", format!("the enterprise service did not answer: {e}")))?;
     let status = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut out = axum::http::Response::builder().status(status);
     for h in ["content-type", "location", "content-disposition", "cache-control"] {

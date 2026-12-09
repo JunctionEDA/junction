@@ -1,4 +1,4 @@
-# CI: managed database, ee on, HPA off, private registry, pinned digest.
+# CI: managed database, enterprise on, HPA off, private registry, pinned digest.
 global:
   imageRegistry: registry.corp.example:5000
   imagePullSecrets:
@@ -7,9 +7,9 @@ postgresql:
   enabled: false
 externalDatabase:
   url: postgres://junction:pw@db.internal:5432/junction?sslmode=require
-  eeUrl: postgres://junction:pw@db.internal:5432/junction_ee?sslmode=require
+  eeUrl: postgres://junction:pw@db.internal:5432/junction_enterprise?sslmode=require
   cidrs: [10.20.0.0/16]
-ee:
+enterprise:
   enabled: true
 core:
   replicaCount: 3

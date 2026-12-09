@@ -9,7 +9,7 @@ sees what users see.  Standard library only.
 Components and how each is judged:
   core      GET {publicUrl}/healthz          "ok" (it also runs SELECT 1 against the database)
   editor    GET {publicUrl}/app and {publicUrl}/static/dist/editor.js, both 200: the browser editor can load
-  ee        GET {publicUrl}/ee/              any answer below 500 (the core proxies /ee/*; 502 = ee unreachable)
+  enterprise        GET {publicUrl}/enterprise/              any answer below 500 (the core proxies /enterprise/*; 502 = enterprise unreachable)
   database  inferred: /healthz failing while the core itself answers means the database is down; optionally also a
             TCP connect to databaseHost:databasePort when the checker can reach it
 
@@ -42,7 +42,7 @@ INCIDENTS_KEPT = 200
 COMPONENTS = [
     ("core", "Core API"),
     ("editor", "Editor"),
-    ("ee", "Enterprise (SSO, audit, approvals)"),
+    ("enterprise", "Enterprise (SSO, audit, approvals)"),
     ("database", "Database"),
 ]
 
@@ -119,13 +119,13 @@ def probe(cfg: dict) -> dict[str, dict]:
     ed_ok = as_ == 200 and js == 200
     out["editor"] = result(ed_ok, max(ams, jms), "" if ed_ok else f"/app: {aerr or as_}; editor.js: {jerr or js}")
 
-    if cfg.get("ee", True):
-        es, _, ems, eerr = fetch(f"{base}/ee/", timeout, ctx)
+    if cfg.get("enterprise", True):
+        es, _, ems, eerr = fetch(f"{base}/enterprise/", timeout, ctx)
         if es == 404:
-            out["ee"] = {"ok": True, "state": "not_configured", "latencyMs": round(ems), "detail": "the server has no enterprise service configured"}
+            out["enterprise"] = {"ok": True, "state": "not_configured", "latencyMs": round(ems), "detail": "the server has no enterprise service configured"}
         else:
-            ee_ok = es is not None and es < 500
-            out["ee"] = result(ee_ok, ems, "" if ee_ok else (f"HTTP {es} from the /ee proxy" if es else eerr))
+            enterprise_ok = es is not None and es < 500
+            out["enterprise"] = result(enterprise_ok, ems, "" if enterprise_ok else (f"HTTP {es} from the /enterprise proxy" if es else eerr))
 
     # The core answering at all (any HTTP status on /app) while /healthz fails points at the database.
     core_up = as_ is not None

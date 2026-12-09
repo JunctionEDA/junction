@@ -2,7 +2,7 @@ apiVersion: v2
 name: junction
 description: >-
   Junction, the collaborative EDA server (real-time schematic and board editing, MCP endpoint), with the
-  optional Junction Enterprise service (junction-ee) and an optional bundled PostgreSQL.
+  optional Junction Enterprise service (junction-enterprise) and an optional bundled PostgreSQL.
 type: application
 version: 0.1.0
 appVersion: "2.2.0"

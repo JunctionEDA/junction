@@ -1,7 +1,7 @@
 {
   "name": "Junction",
   "publicUrl": "https://junction.example.com",
-  "ee": true,
+  "enterprise": true,
   "timeoutSeconds": 10,
   "slowMs": 2000,
   "failuresBeforeOutage": 2,

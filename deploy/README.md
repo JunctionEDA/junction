@@ -5,8 +5,8 @@ service's container image, an offline installer and a status page.
 
 ```
 deploy/
-  helm/junction/        Helm chart: core server, optional junction-ee, optional bundled PostgreSQL
-  ee/Dockerfile         container image for junction-ee (built from the junction-ee repository)
+  helm/junction/        Helm chart: core server, optional junction-enterprise, optional bundled PostgreSQL
+  enterprise/Dockerfile         container image for junction-enterprise (built from the junction-enterprise repository)
   airgap/               signed offline bundle: build-bundle.sh, install.sh, README.md
   status/               status page (index.html), checker (check.py), targets.json, incidents.json, example data
 ```
@@ -15,16 +15,16 @@ deploy/
 
 ```
             Ingress (TLS)
-                 │  all traffic, including /ee/* and WebSockets
+                 │  all traffic, including /enterprise/* and WebSockets
                  ▼
-   ┌────────────────────────────┐   KC_EE_URL + KC_EE_SECRET    ┌──────────────────────┐
-   │ core: kicad-collab-server  │ ────────────────────────────▶ │ junction-ee (:8200)  │
+   ┌────────────────────────────┐   KC_ENTERPRISE_URL + KC_ENTERPRISE_SECRET    ┌──────────────────────┐
+   │ core: kicad-collab-server  │ ────────────────────────────▶ │ junction-enterprise (:8200)  │
    │ :8080, N replicas (HPA)    │ ◀──────────────────────────── │ only the core may    │
    │ /healthz = SELECT 1        │   /api/ext/v1 (Bearer secret)  │ reach it (NetPol)    │
    └─────────────┬──────────────┘                                └──────────┬───────────┘
-                 │ DATABASE_URL                                 EE_DATABASE_URL │
+                 │ DATABASE_URL                                 ENTERPRISE_DATABASE_URL │
                  ▼                                                          ▼
-          PostgreSQL: database "junction" (all designs, files, blobs)   database "junction_ee"
+          PostgreSQL: database "junction" (all designs, files, blobs)   database "junction_enterprise"
 ```
 
 - The core keeps **all** durable data in PostgreSQL, including file contents (content-addressed, zstd-compressed
@@ -33,7 +33,7 @@ deploy/
   store.
 - Replicas need nothing but the same `DATABASE_URL` and `JWT_SECRET`: no Redis, no sticky sessions
   (`server/README.md`, "Replicas").
-- junction-ee has no ingress of its own: the browser reaches its pages at `/ee/*` through the core's proxy, which
+- junction-enterprise has no ingress of its own: the browser reaches its pages at `/enterprise/*` through the core's proxy, which
   signs the user into an `X-Junction-User` header (`server/src/ext.rs`).
 
 ## Quick start (Helm)
@@ -49,16 +49,16 @@ helm upgrade --install junction deploy/helm/junction -n junction --create-namesp
 helm test junction -n junction
 ```
 
-Enterprise: add `--set ee.enabled=true --set ee.licence=JEE1....` (better: `secrets.existingEeSecret`).
+Enterprise: add `--set enterprise.enabled=true --set enterprise.licence=JENT1....` (better: `secrets.existingEeSecret`).
 Managed database: `--set postgresql.enabled=false --set externalDatabase.url=postgres://...` (and
 `externalDatabase.eeUrl` with Enterprise).  All options are documented in `helm/junction/values.yaml`.
 
-What the chart creates: core Deployment + Service + Ingress (TLS) + HPA + PodDisruptionBudget; junction-ee
+What the chart creates: core Deployment + Service + Ingress (TLS) + HPA + PodDisruptionBudget; junction-enterprise
 Deployment + ClusterIP Service + PDB when enabled; a PostgreSQL StatefulSet with a PVC and an init script that
-creates the ee database when bundled (plus a
-`pre-upgrade` hook Job that creates it when Enterprise is switched on for an existing release); Secrets (JWT secret, database URLs, the shared core/ee secret, licence),
-generated once and kept across upgrades (`lookup`) unless you bring your own; NetworkPolicies (ee reachable only
-from the core, PostgreSQL only from core and ee, ee egress limited to DNS, core and database); a ServiceAccount
+creates the enterprise database when bundled (plus a
+`pre-upgrade` hook Job that creates it when Enterprise is switched on for an existing release); Secrets (JWT secret, database URLs, the shared core/enterprise secret, licence),
+generated once and kept across upgrades (`lookup`) unless you bring your own; NetworkPolicies (enterprise reachable only
+from the core, PostgreSQL only from core and enterprise, enterprise egress limited to DNS, core and database); a ServiceAccount
 without a token.  Every pod runs non-root with a read-only root filesystem, no capabilities and the
 `RuntimeDefault` seccomp profile, so namespaces can enforce Pod Security `restricted`.
 
@@ -67,12 +67,12 @@ without a token.  Every pod runs non-root with a read-only root filesystem, no c
 | Image | Built from | Notes |
 |---|---|---|
 | `junction/junction-server` | `server/Dockerfile` (context `server/`) | Ubuntu 24.04 base, includes node, openEMS, kicad-cli.  The image sets no `USER`; the chart runs it as uid 10001 |
-| `junction/junction-ee` | `deploy/ee/Dockerfile` (context: the junction-ee repository root) | distroless `cc-debian12:nonroot`, uid 65532 |
+| `junction/junction-enterprise` | `deploy/enterprise/Dockerfile` (context: the junction-enterprise repository root) | distroless `cc-debian12:nonroot`, uid 65532 |
 | `library/postgres` | upstream `postgres:16.6-bookworm` | only with `postgresql.enabled` |
 
 ```bash
 docker build -t registry.example.com/junction/junction-server:2.2.0 --build-arg JUNCTION_RELEASE=v2.2.0 server
-docker build -f deploy/ee/Dockerfile -t registry.example.com/junction/junction-ee:0.1.0 /path/to/junction-ee
+docker build -f deploy/enterprise/Dockerfile -t registry.example.com/junction/junction-enterprise:0.1.0 /path/to/junction-enterprise
 ```
 
 Set `global.imageRegistry` to pull every image from a mirror, and `*.image.digest` to pin by digest.
@@ -90,7 +90,7 @@ The chart sets these for you; anything else goes in `core.extraEnv` / `core.extr
 | `PUBLIC_URL` | `publicUrl` / first ingress host | public address (OAuth callbacks, links, MCP) |
 | `SITE_URL` | `core.extraEnv` | marketing site address when different from `PUBLIC_URL` |
 | `PORT`, `KC_BIND_ADDR` | fixed `8080`, all addresses | listen port and address |
-| `KC_EE_URL`, `KC_EE_SECRET` | set when `ee.enabled` | the Enterprise service and the shared secret (32+ characters) (`ext.rs`) |
+| `KC_ENTERPRISE_URL`, `KC_ENTERPRISE_SECRET` | set when `enterprise.enabled` | the Enterprise service and the shared secret (32+ characters) (`ext.rs`) |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `core.config.githubClientId`, `secrets.githubClientSecret` | GitHub OAuth sign-in; sign-in is off without them |
 | `GITHUB_API_URL`, `GITHUB_WEB_URL` | `core.config.githubApiUrl`, `githubWebUrl` | GitHub Enterprise Server |
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | `core.extraEnv` | a hand-made GitHub App (`github_app.rs`) |
@@ -108,16 +108,16 @@ The chart sets these for you; anything else goes in `core.extraEnv` / `core.extr
 | Part vendors and 3D models: `MOUSER_API_KEY`, `DIGIKEY_*`, `FARNELL_API_KEY`, `MCMASTER_*`, `TRACEPARTS_*`, `MODELS3D_*`; AI: `GEMINI_API_KEY`, `MODELGEN_AI_*` | `core.extraEnvFrom` | optional integrations (`server/README.md`) |
 | `RUST_LOG` | `core.config.logLevel` | log filter |
 
-**junction-ee** (`src/main.rs`, `src/licence.rs` in that repository):
+**junction-enterprise** (`src/main.rs`, `src/licence.rs` in that repository):
 
 | Variable | Chart value | Meaning |
 |---|---|---|
-| `EE_DATABASE_URL` | Secret (`postgresql.eeDatabase` / `externalDatabase.eeUrl`) | its own PostgreSQL database, never Junction's |
-| `EE_CORE_URL` | `http://<release>:<core.service.port>` | the core, inside the cluster |
-| `EE_SECRET` | Secret, same value as `KC_EE_SECRET` | shared secret, 32+ characters (startup fails otherwise) |
-| `EE_PUBLIC_URL` | `publicUrl` | the site people use; ee pages live at `{it}/ee/` |
-| `EE_LICENCE` | `ee.licence` / Secret | `JEE1.<terms>.<signature>`; without a valid one features answer 402 |
-| `PORT` | `ee.port` (8200) | listen port |
+| `ENTERPRISE_DATABASE_URL` | Secret (`postgresql.eeDatabase` / `externalDatabase.eeUrl`) | its own PostgreSQL database, never Junction's |
+| `ENTERPRISE_CORE_URL` | `http://<release>:<core.service.port>` | the core, inside the cluster |
+| `ENTERPRISE_SECRET` | Secret, same value as `KC_ENTERPRISE_SECRET` | shared secret, 32+ characters (startup fails otherwise) |
+| `ENTERPRISE_PUBLIC_URL` | `publicUrl` | the site people use; enterprise pages live at `{it}/enterprise/` |
+| `ENTERPRISE_LICENCE` | `enterprise.licence` / Secret | `JENT1.<terms>.<signature>`; without a valid one features answer 402 |
+| `PORT` | `enterprise.port` (8200) | listen port |
 
 ## Offline installation
 
@@ -160,8 +160,8 @@ human updates in `incidents.json`.  It exits 1 on a major outage, so it can also
 
 ```bash
 helm lint deploy/helm/junction
-helm lint deploy/helm/junction -f deploy/helm/junction/ci/ee-values.yaml
-for v in "" "-f deploy/helm/junction/ci/ee-values.yaml" "-f deploy/helm/junction/ci/external-db-values.yaml"; do
+helm lint deploy/helm/junction -f deploy/helm/junction/ci/enterprise-values.yaml
+for v in "" "-f deploy/helm/junction/ci/enterprise-values.yaml" "-f deploy/helm/junction/ci/external-db-values.yaml"; do
   helm template t deploy/helm/junction $v | kubeconform -strict -summary -kubernetes-version 1.29.0 -
 done
 shellcheck deploy/airgap/*.sh

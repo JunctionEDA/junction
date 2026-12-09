@@ -9,7 +9,7 @@
 #   deploy/airgap/build-bundle.sh \
 #     --version 2.2.0 \
 #     --core-image registry.example.com/junction/junction-server:2.2.0 \
-#     [--ee-image registry.example.com/junction/junction-ee:0.1.0] \
+#     [--enterprise-image registry.example.com/junction/junction-enterprise:0.1.0] \
 #     [--postgres-image docker.io/library/postgres:16.6-bookworm | --no-postgres] \
 #     --signing-key /secure/junction-bundle-signing.pem \
 #     [--helm-binary /usr/local/bin/helm] [--out ./dist] [--no-pull]
@@ -29,7 +29,7 @@ CHART_DIR=$(cd "$SCRIPT_DIR/../helm/junction" && pwd)
 
 version=""
 core_image=""
-ee_image=""
+enterprise_image=""
 pg_image="docker.io/library/postgres:16.6-bookworm"
 signing_key=""
 helm_binary=""
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) version=${2:?}; shift 2 ;;
     --core-image) core_image=${2:?}; shift 2 ;;
-    --ee-image) ee_image=${2:?}; shift 2 ;;
+    --enterprise-image) enterprise_image=${2:?}; shift 2 ;;
     --postgres-image) pg_image=${2:?}; shift 2 ;;
     --no-postgres) pg_image=""; shift ;;
     --signing-key) signing_key=${2:?}; shift 2 ;;
@@ -111,7 +111,7 @@ save_image() {
 }
 
 save_image core "$core_image"
-[ -n "$ee_image" ] && save_image ee "$ee_image"
+[ -n "$enterprise_image" ] && save_image enterprise "$enterprise_image"
 [ -n "$pg_image" ] && save_image postgres "$pg_image"
 
 log "packaging the Helm chart (version $version)"

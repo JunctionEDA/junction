@@ -1,8 +1,8 @@
 # CI: enterprise service on, bundled PostgreSQL, cache on a PVC, ingress restricted to ingress-nginx.
 publicUrl: https://eda.acme.example
-ee:
+enterprise:
   enabled: true
-  licence: "JEE1.eyJsaWNlbnNlZSI6ImNpIn0.c2ln"
+  licence: "JENT1.eyJsaWNlbnNlZSI6ImNpIn0.c2ln"
 core:
   config:
     admins: "octocat"

@@ -11,17 +11,17 @@ spec:
     matchLabels:
       {{- include "junction.selectorLabels" (dict "ctx" . "component" "core") | nindent 6 }}
 {{- end }}
-{{- if and .Values.ee.enabled .Values.ee.podDisruptionBudget.enabled }}
+{{- if and .Values.enterprise.enabled .Values.enterprise.podDisruptionBudget.enabled }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: {{ include "junction.eeName" . }}
   labels:
-    {{- include "junction.labels" (dict "ctx" . "component" "ee") | nindent 4 }}
+    {{- include "junction.labels" (dict "ctx" . "component" "enterprise") | nindent 4 }}
 spec:
-  minAvailable: {{ .Values.ee.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ .Values.enterprise.podDisruptionBudget.minAvailable }}
   selector:
     matchLabels:
-      {{- include "junction.selectorLabels" (dict "ctx" . "component" "ee") | nindent 6 }}
+      {{- include "junction.selectorLabels" (dict "ctx" . "component" "enterprise") | nindent 6 }}
 {{- end }}

@@ -1,11 +1,11 @@
-{{- if and .Values.ee.enabled .Values.postgresql.enabled }}
+{{- if and .Values.enterprise.enabled .Values.postgresql.enabled }}
 {{- $p := .Values.postgresql -}}
-# The bundled PostgreSQL creates junction-ee's database on first start (postgresql.yaml init script).  When
+# The bundled PostgreSQL creates junction-enterprise's database on first start (postgresql.yaml init script).  When
 # Enterprise is switched on for a release whose database already exists, this hook creates it before the upgrade.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "junction.pgName" . }}-ee-db
+  name: {{ include "junction.pgName" . }}-enterprise-db
   labels:
     {{- include "junction.labels" (dict "ctx" . "component" "db-init") | nindent 4 }}
   annotations:
@@ -30,7 +30,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: create-ee-database
+        - name: create-enterprise-database
           image: {{ include "junction.image" (dict "ctx" . "image" $p.image) | quote }}
           imagePullPolicy: {{ $p.image.pullPolicy }}
           securityContext:

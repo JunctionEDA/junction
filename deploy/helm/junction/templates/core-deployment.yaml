@@ -27,7 +27,7 @@ spec:
         {{- end }}
       annotations:
         # roll the pods when settings change (Secrets are read at start: restart the Deployment after rotating one)
-        checksum/config: {{ toJson (list $c.config .Values.publicUrl .Values.ee.enabled) | sha256sum }}
+        checksum/config: {{ toJson (list $c.config .Values.publicUrl .Values.enterprise.enabled) | sha256sum }}
         {{- with $c.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -97,14 +97,14 @@ spec:
                   name: {{ include "junction.coreSecretName" . }}
                   key: GITHUB_CLIENT_SECRET
                   optional: true
-            {{- if .Values.ee.enabled }}
-            - name: KC_EE_URL
-              value: {{ printf "http://%s:%d" (include "junction.eeName" .) (int .Values.ee.port) | quote }}
-            - name: KC_EE_SECRET
+            {{- if .Values.enterprise.enabled }}
+            - name: KC_ENTERPRISE_URL
+              value: {{ printf "http://%s:%d" (include "junction.eeName" .) (int .Values.enterprise.port) | quote }}
+            - name: KC_ENTERPRISE_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "junction.coreSecretName" . }}
-                  key: KC_EE_SECRET
+                  key: KC_ENTERPRISE_SECRET
             {{- end }}
             {{- with $c.extraEnv }}
             {{- toYaml . | nindent 12 }}
