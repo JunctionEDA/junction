@@ -16,6 +16,7 @@ Cloudflare Email Routing receives the mail and forwards it. Junction stores no m
 1. In Cloudflare, open **My Profile > API Tokens > Create Token > Create Custom Token** and give it these permissions for your domain's zone:
    - Zone > **Email Routing Rules**: Edit
    - Zone > **DNS**: Edit
+   - Zone > **Zone Settings**: Edit
    - Zone > **Zone**: Read
    - Account > **Email Routing Addresses**: Edit
 2. Set it on the server as `KC_CLOUDFLARE_API_TOKEN`.

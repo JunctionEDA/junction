@@ -6,7 +6,7 @@
 //!
 //! Settings (environment):
 //! - `KC_CLOUDFLARE_API_TOKEN`: an API token with Zone > Email Routing Rules: Edit, Zone > DNS: Edit,
-//!   Zone > Zone: Read and Account > Email Routing Addresses: Edit, for the site's zone.
+//!   Zone > Zone Settings: Edit, Zone > Zone: Read and Account > Email Routing Addresses: Edit, for the site's zone.
 //! - `KC_EMAIL_DOMAIN` (optional): the domain; by default the host of `SITE_URL`.
 //! - `KC_CLOUDFLARE_ZONE_ID`, `KC_CLOUDFLARE_ACCOUNT_ID` (optional): otherwise looked up from the domain.
 //! - `KC_CLOUDFLARE_API_BASE` (tests only): another API root than https://api.cloudflare.com/client/v4.
@@ -139,7 +139,7 @@ impl Cf {
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| format!("Cloudflare answered {status}"));
         let code = if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED { "cloudflare_token" } else { "cloudflare" };
-        let hint = if code == "cloudflare_token" { " (check the token's permissions: Email Routing Rules, Email Routing Addresses, DNS and Zone Read)" } else { "" };
+        let hint = if code == "cloudflare_token" { " (check the token's permissions: Email Routing Rules, Email Routing Addresses, DNS, Zone Settings and Zone Read)" } else { "" };
         Err(AppError::Api(StatusCode::BAD_GATEWAY, code, format!("Cloudflare, while {}: {msg}{hint}", step_of(path))))
     }
 
@@ -189,9 +189,9 @@ fn step_of(path: &str) -> &'static str {
     } else if path.contains("/email/routing/rules") {
         "reading or changing the addresses (Zone: Email Routing Rules)"
     } else if path.ends_with("/email/routing/dns") {
-        "turning Email Routing on (Zone: DNS and Email Routing Rules)"
+        "turning Email Routing on (Zone: Zone Settings Edit and DNS Edit)"
     } else {
-        "reading the Email Routing settings (Zone: Email Routing Rules)"
+        "reading the Email Routing settings (Zone: Zone Settings)"
     }
 }
 

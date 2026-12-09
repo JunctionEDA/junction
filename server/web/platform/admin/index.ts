@@ -347,7 +347,7 @@ function drawEmail(): void {
     if (!emailError) kids.push(h("p", { class: "empty" }, "Loading…"));
   } else if (!e.configured) {
     kids.push(h("p", {}, `Addresses at @${e.domain} (hello@, support@, …) forwarded to your own inbox, through Cloudflare Email Routing.`),
-      h("p", { class: "note" }, "To turn this on, set KC_CLOUDFLARE_API_TOKEN on the server to a Cloudflare API token with Zone > Email Routing Rules: Edit, Zone > DNS: Edit, Zone > Zone: Read and Account > Email Routing Addresses: Edit. See Docs > Email addresses."));
+      h("p", { class: "note" }, "To turn this on, set KC_CLOUDFLARE_API_TOKEN on the server to a Cloudflare API token with Zone > Email Routing Rules: Edit, Zone > DNS: Edit, Zone > Zone Settings: Edit, Zone > Zone: Read and Account > Email Routing Addresses: Edit. See Docs > Email addresses."));
   } else {
     if (!e.enabled) {
       const on = h("button", { class: "btn primary sm", type: "button" }, "Turn on Email Routing") as HTMLButtonElement;
