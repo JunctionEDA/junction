@@ -140,7 +140,7 @@ impl Cf {
             .unwrap_or_else(|| format!("Cloudflare answered {status}"));
         let code = if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED { "cloudflare_token" } else { "cloudflare" };
         let hint = if code == "cloudflare_token" { " (check the token's permissions: Email Routing Rules, Email Routing Addresses, DNS and Zone Read)" } else { "" };
-        Err(AppError::Api(StatusCode::BAD_GATEWAY, code, format!("Cloudflare: {msg}{hint}")))
+        Err(AppError::Api(StatusCode::BAD_GATEWAY, code, format!("Cloudflare, while {}: {msg}{hint}", step_of(path))))
     }
 
     /// (zone id, account id) of the domain.
@@ -177,6 +177,21 @@ impl Cf {
         }
         self.call(reqwest::Method::POST, &format!("/accounts/{account}/email/routing/addresses"), Some(json!({ "email": email }))).await?;
         Ok(false)
+    }
+}
+
+/// What a call to Cloudflare was doing, for its error message.
+fn step_of(path: &str) -> &'static str {
+    if path.starts_with("/zones?") {
+        "finding the zone (Zone: Read)"
+    } else if path.contains("/email/routing/addresses") {
+        "reading or changing the forwarding inboxes (Account: Email Routing Addresses)"
+    } else if path.contains("/email/routing/rules") {
+        "reading or changing the addresses (Zone: Email Routing Rules)"
+    } else if path.ends_with("/email/routing/dns") {
+        "turning Email Routing on (Zone: DNS and Email Routing Rules)"
+    } else {
+        "reading the Email Routing settings (Zone: Email Routing Rules)"
     }
 }
 
@@ -435,6 +450,8 @@ mod tests {
         assert_eq!(v["forwardTo"][0], "me@gmail.com");
         assert!(route_of(&json!({ "matchers": [{ "type": "all" }] })).is_none());
         assert!(safe_id("../zones").is_err());
+        assert!(step_of("/zones?name=x").contains("Zone: Read"));
+        assert!(step_of("/accounts/a/email/routing/addresses").contains("Account"));
         assert_eq!(safe_id("a1b2").unwrap(), "a1b2");
     }
 }
