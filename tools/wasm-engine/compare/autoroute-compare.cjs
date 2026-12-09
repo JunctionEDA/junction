@@ -76,7 +76,7 @@ function tsModel(doc, S) {
       const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const layers = zoneLayerSet(l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : [], copper);
       const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness");
       items.push({ kind: "zone", net: nl.table.key(P.netOf(n)), layers, keepout: !!ko, polys: K.kids(n, "polygon").map((q) => K.ptsOf(q)).filter((q) => q.length >= 3).length,
-        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25, thermal: ko ? [0.5, 1] : ((t) => [t.gap, t.conn])(R.zoneThermal(K, n)) });
+        noTracks: no("tracks"), noVias: no("vias"), noPour: no("copperpour"), clr: ko ? 0 : cc ? K.num(cc[1], 0) : 0, minW: ko ? 0.25 : mt ? K.num(mt[1], 0.25) : 0.25, teardrop: R.isTeardrop(K, n), thermal: ko ? [0.5, 1] : ((t) => [t.gap, t.conn])(R.zoneThermal(K, n)) });
     } else if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") items.push({ kind: it.kind });
   }
   const nets = [];
@@ -91,7 +91,7 @@ function tsModel(doc, S) {
     copperText: R.copperTexts(K, doc, copper),
     copperShapes: R.copperShapes(K, P, doc, copper, nl),
     keepouts: KO.keepoutShapes({ items: doc.items, layers: doc.layers, copper }).map((k) => ({ pts: k.pts, layers: Array.from(k.layers) })),
-    settings: { clearance: S.clearance, trackWidth: S.trackWidth, viaDiameter: S.viaDiameter, viaDrill: S.viaDrill, edgeClearance: S.edgeClearance, holeClearance: S.holeClearance, minClearance: S.minClearance, minTrackWidth: S.minTrackWidth, minViaDiameter: S.minViaDiameter, minThroughDrill: S.minThroughDrill, minViaAnnular: S.minViaAnnular },
+    settings: { clearance: S.clearance, trackWidth: S.trackWidth, viaDiameter: S.viaDiameter, viaDrill: S.viaDrill, edgeClearance: S.edgeClearance, holeClearance: S.holeClearance, minClearance: S.minClearance, minTrackWidth: S.minTrackWidth, minViaDiameter: S.minViaDiameter, minThroughDrill: S.minThroughDrill, minViaAnnular: S.minViaAnnular, minResolvedSpokes: typeof S.minResolvedSpokes === "number" ? S.minResolvedSpokes : 2, minHoleToHole: typeof S.minHoleToHole === "number" ? S.minHoleToHole : 0.25 },
     items,
     conductors: nl.conductors.map((c) => ({ kind: c.kind, net: c.net || "", layers: Array.from(c.layers), shape: shapeJson(c.shape), anchors: c.anchors.map((p) => p.slice()), bbox: c.bbox.slice() })),
     nets, stackup: st.layers.map((l) => ({ name: l.name, copper: l.copper, thickness: l.thickness, er: l.er })),

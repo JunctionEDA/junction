@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-09",
+    "date": "2026-12-09",
+    "items": [
+      { "title": "Autorouter: teardrops, thermal spokes and pad holes", "summary": "The autorouter no longer takes old teardrops for pours, so routes stop ending in copper that KiCad removes when it lays teardrops again (the complex_hierarchy demo went from 35 DRC errors and 46 unconnected items to 1 and 9, each of those a connection the router reports as not fitted). Pads that a pour reaches with fewer thermal spokes than the board's minimum get a track, and vias keep the hole-to-hole distance from through-hole pads. Browser and desktop route the same.", "doc": "design/autorouter" }
+    ]
+  },
+  {
     "id": "2026-12-08",
     "date": "2026-12-08",
     "items": [

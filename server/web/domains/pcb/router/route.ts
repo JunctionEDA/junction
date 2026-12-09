@@ -320,7 +320,7 @@ export class Router {
       const fan = this.opts.fanoutVias === true && copper.length > 1; const viaR = (s.viaDiameter || 0.5) / 2;
       const padsOf = new Map<string, Pt[]>(); const allPads: { x: number; y: number; r: number; net: string; item: any }[] = [];
       if (fan) for (const c of nl.conductors) if (c.kind === "pad" && c.pad) { allPads.push({ x: c.pad.x, y: c.pad.y, r: Math.max(c.pad.w, c.pad.h) / 2, net: c.net || "", item: c.item }); if (c.net) { let l = padsOf.get(c.net); if (!l) padsOf.set(c.net, l = []); l.push([c.pad.x, c.pad.y]); } }
-      const zoned = new Set<string>(); if (fan) for (const it of doc.items.values()) if (it.kind === "zone") { const n = nl.table.key(P.netOf(it.node)); if (n) zoned.add(n); }
+      const zoned = new Set<string>(); if (fan) for (const it of doc.items.values()) if (it.kind === "zone" && !isTeardrop(K, it.node)) { const n = nl.table.key(P.netOf(it.node)); if (n) zoned.add(n); }
       for (const cs of byPart.values()) {
         let pitch = Infinity; if (fan && cs.length >= 8) for (let i = 1; i < cs.length; i++) pitch = Math.min(pitch, Math.hypot(cs[i].pad.x - cs[i - 1].pad.x, cs[i].pad.y - cs[i - 1].pad.y) || Infinity);
         if (cs.length < 8) continue; const cx = cs.reduce((a, c) => a + c.pad.x, 0) / cs.length, cy = cs.reduce((a, c) => a + c.pad.y, 0) / cs.length;
@@ -411,7 +411,8 @@ export class Router {
       return t;
     };
     for (const it of doc.items.values()) {
-      if (it.kind !== "zone") continue; const n = it.node; const polys: Pt[][] = K.kids(n, "polygon").map((poly: any) => K.ptsOf(poly) as Pt[]).filter((pts: Pt[]) => pts.length >= 3); if (!polys.length) continue;
+      // a teardrop is part of the tracks it widens: KiCad lays it again for the new tracks before it fills (no pour)
+      if (it.kind !== "zone" || isTeardrop(K, it.node)) continue; const n = it.node; const polys: Pt[][] = K.kids(n, "polygon").map((poly: any) => K.ptsOf(poly) as Pt[]).filter((pts: Pt[]) => pts.length >= 3); if (!polys.length) continue;
       const ko = K.kid(n, "keepout"); const layers = zoneLayers(n);
       if (ko) {
         const no = (k: string) => { const c = K.kid(ko, k); return !!c && K.str(c[1]) === "not_allowed"; };
@@ -431,6 +432,14 @@ export class Router {
       for (const nm of k.layers) { const l = copper.indexOf(nm); if (l < 0) continue; const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
       for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
     }
+    // a via's hole keeps the board's hole-to-hole distance from every drilled pad hole, of any net
+    // (DRC_TEST_PROVIDER_HOLE_TO_HOLE): no via in or right beside a through-hole pad
+    { const maxDrill = Math.max(s.viaDrill || 0, ...ncs.map((c: any) => c.via_drill || 0)), h2h = typeof s.minHoleToHole === "number" ? s.minHoleToHole : 0.25;
+      for (const it of doc.items.values()) if (it.kind === "footprint") for (const p of P.padsOf(it)) {
+        const d = K.kid(p.node, "drill"); const nums: number[] = d ? d.slice(1).filter((v: any) => typeof v === "number") : []; if (!nums.length || !(nums[0] > 0)) continue;
+        const R = Math.max(...nums) / 2 + h2h + maxDrill / 2; const x0 = Math.max(0, Math.floor((p.x - R - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((p.x + R - G.ox) / G.g)), y0 = Math.max(0, Math.floor((p.y - R - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((p.y + R - G.oy) / G.g));
+        for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) if (Math.hypot(G.ox + ix * G.g - p.x, G.oy + iy * G.g - p.y) < R) G.noVia[iy * W + ix]++;
+      } }
     for (const ko of this.opts.keepouts || []) {
       const b = this.cellBox(ko.box); if (!b) continue; const ls = ko.layers && ko.layers.length ? ko.layers.map((nm) => copper.indexOf(nm)).filter((i) => i >= 0) : all;
       for (const l of ls) { const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let iy = b[1]; iy <= b[3]; iy++) m.fill(1, iy * W + b[0], iy * W + b[2] + 1); }
@@ -532,10 +541,12 @@ export class Router {
       // A net this run pours: its fill as it is in the file predates these tracks and will be filled again, so the
       // pads it joins are not counted as joined: each island is taken as its tracks, vias and pads make it, and what
       // the new fill really joins is worked out by the pour model (pourState) and stitched where it falls short.
+      // A teardrop is laid again too: two left from tracks that are gone may still touch and seem to join their pads.
       const refill = useZones && zones.some((z: any) => z.net === net.key); const groups: any[][] = [];
+      const stale = (c: any) => c.kind === "zone" && (refill || isTeardrop(K, c.item.node));
       for (const cl of net.clusters) {
-        if (!refill || !cl.items.some((c: any) => c.kind === "zone")) { groups.push(cl.items); continue; }
-        const conds = cl.items.filter((c: any) => c.kind !== "zone"); const roots: number[] = P.clusterRoots(conds); const by = new Map<number, any[]>();
+        if (!cl.items.some(stale)) { groups.push(cl.items); continue; }
+        const conds = cl.items.filter((c: any) => !stale(c)); const roots: number[] = P.clusterRoots(conds); const by = new Map<number, any[]>();
         conds.forEach((c: any, i: number) => { let g = by.get(roots[i]); if (!g) by.set(roots[i], g = []); g.push(c); });
         for (const g of by.values()) groups.push(g);
       }
@@ -2465,9 +2476,13 @@ export class Router {
     const routed = net.conns.filter((c) => c.nodes); const parent = Array.from({ length: ng + pieces + 1 + routed.length }, (_, i) => i);
     const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }; const join = (a: number, b: number) => { parent[find(a)] = find(b); };
     const at = (l: number, ix: number, iy: number) => { const lab = label[l]; return lab && ix >= 0 && iy >= 0 && ix < W && iy < H ? lab[iy * W + ix] : 0; };
+    const minSpokes = typeof this.s.minResolvedSpokes === "number" ? this.s.minResolvedSpokes : 2;
     for (const a of anchors) {   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
       const k = connOf(a); if (k === 0) continue;
-      if (k === 1) { const pd = a.pad!; for (const [tx, ty] of spokeTips(pd, reach(a) + G.g)) { const ix = Math.round((a.p[0] + tx - G.ox) / G.g), iy = Math.round((a.p[1] + ty - G.oy) / G.g); for (const l of a.layers) { const id = at(l, ix, iy); if (id) join(a.grp || 0, ng + id); } } continue; }
+      // on each layer, as KiCad's DRC counts them, fewer spokes than the board's minimum (min_resolved_spokes) are a
+      // starved thermal: the pad is not taken as joined there, so it gets a track instead
+      if (k === 1) { const tips = spokeTips(a.pad!, reach(a) + G.g).map(([tx, ty]) => [Math.round((a.p[0] + tx - G.ox) / G.g), Math.round((a.p[1] + ty - G.oy) / G.g)]);
+        for (const l of a.layers) { const ids = tips.map(([ix, iy]) => at(l, ix, iy)).filter((id) => id); if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id); } continue; }
       const sh = a.shape as any; const r = sh ? (sh.t === "circle" ? sh.r : Math.min(sh.w || 0, sh.h || 0) / 2 || sh.r || 0) : 0; const n = Math.max(0, Math.floor(r / G.g));
       const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
       for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) join(a.grp || 0, ng + id); }
@@ -2809,6 +2824,8 @@ export class Router {
   }
 }
 
+/** A zone KiCad made as a teardrop ((attr (teardrop …)), ZONE::IsTeardropArea). */
+export function isTeardrop(K: any, n: any): boolean { const a = K.kid(n, "attr"); return !!(a && K.kid(a, "teardrop")); }
 /** The parts of the track a-b that no track in `kept` (of the same net and layer, at least as wide) lies along. */
 export function uncovered(a: Pt, b: Pt, w: number, kept: [Pt, Pt, number][]): [Pt, Pt][] {
   const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); let iv: [number, number][] = [[0, L]];

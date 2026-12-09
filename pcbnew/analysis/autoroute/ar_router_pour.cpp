@@ -516,15 +516,28 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         if( k == 0 )
             continue;
 
+        // on each layer, as KiCad's DRC counts them, fewer spokes than the board's minimum (min_resolved_spokes) are a
+        // starved thermal: the pad is not taken as joined there, so it gets a track instead
         if( k == 1 )
         {
-            for( const Pt& t : spokeTips( *a->pad, reach( *a ) + G.g ) )
-            {
-                const int ix = (int) jsRound( ( a->p[0] + t[0] - G.ox ) / G.g ), iy = (int) jsRound( ( a->p[1] + t[1] - G.oy ) / G.g );
+            std::vector<std::array<int, 2>> tips;
 
-                for( int l : a->layers )
+            for( const Pt& t : spokeTips( *a->pad, reach( *a ) + G.g ) )
+                tips.push_back( { (int) jsRound( ( a->p[0] + t[0] - G.ox ) / G.g ), (int) jsRound( ( a->p[1] + t[1] - G.oy ) / G.g ) } );
+
+            for( int l : a->layers )
+            {
+                std::vector<int> ids;
+
+                for( const auto& [ix, iy] : tips )
                 {
                     if( const int id = at( l, ix, iy ) )
+                        ids.push_back( id );
+                }
+
+                if( (int) ids.size() >= s.minResolvedSpokes )
+                {
+                    for( int id : ids )
                         join( grpOf( *a ), ng + id );
                 }
             }

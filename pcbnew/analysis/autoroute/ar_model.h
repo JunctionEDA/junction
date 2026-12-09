@@ -59,6 +59,7 @@ struct MZone
     std::vector<std::string> layers;        ///< (layer X) or (layers ...), as written
     std::vector<std::vector<Pt>> polygons;  ///< every (polygon ...) outline, holes as further polygons
     bool   keepout = false;
+    bool   teardrop = false;                ///< ZONE::IsTeardropArea: part of the tracks it widens, laid again by KiCad
     bool   noTracks = false, noVias = false, noPour = false;
     bool   hasConnectClearance = false;
     double connectClearance = 0;            ///< (connect_pads (clearance c))
@@ -134,6 +135,8 @@ struct MSettings
     bool   hasHoleClearance = false;
     double holeClearance = 0;
     double minClearance = 0, minTrackWidth = 0, minViaDiameter = 0, minThroughDrill = 0, minViaAnnular = 0;
+    int    minResolvedSpokes = 2;           ///< rules.min_resolved_spokes
+    double minHoleToHole = 0.25;            ///< rules.min_hole_to_hole
     std::vector<MNetclass> netclasses;          ///< Object.values(s.netclasses), Default first
     bool                   hasDefault = true;   ///< s.netclasses.Default exists
 

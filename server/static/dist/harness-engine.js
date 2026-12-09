@@ -94622,7 +94622,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const [x, y] of pts2) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
         return b;
       };
-      var isTeardrop = (z22) => {
+      var isTeardrop2 = (z22) => {
         const a = K23.kid(z22, "attr");
         return !!a && !!K23.kid(a, "teardrop");
       };
@@ -94647,7 +94647,7 @@ Press <esc> to cancel all; double-click to finish`;
         const netOfPad = (p) => p.net.name || (p.net.code > 0 && doc2.nets ? String(doc2.nets.get(p.net.code) || "") : "");
         const defMin = typeof s2.minResolvedSpokes === "number" ? s2.minResolvedSpokes : 2;
         for (const z22 of doc2.items.values()) {
-          if (z22.kind !== "zone" || K23.kid(z22.node, "keepout") || isTeardrop(z22.node)) continue;
+          if (z22.kind !== "zone" || K23.kid(z22.node, "keepout") || isTeardrop2(z22.node)) continue;
           const zf = fills.get(z22.id);
           if (!zf) continue;
           const zNet = (all2.find((c) => c.id === z22.id) || { net: "" }).net;
@@ -94743,7 +94743,7 @@ Press <esc> to cancel all; double-click to finish`;
         });
         const done2 = /* @__PURE__ */ new Set();
         all2.forEach((c, i) => {
-          if (c.kind !== "zone" || zoneFillMode(c.item.node) === "thieving" || isTeardrop(c.item.node)) return;
+          if (c.kind !== "zone" || zoneFillMode(c.item.node) === "thieving" || isTeardrop2(c.item.node)) return;
           if (padded.has(roots[i] + "\0" + (c.net || ""))) return;
           const layer4 = [...c.layers][0];
           const poly = c.shape;
@@ -134659,7 +134659,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       var GLOBAL_DELETION_DEFAULTS = { unlockedGraphics: true, unlockedFootprints: true, unlockedTracks: true, unlockedVias: true };
       var SHAPE = /* @__PURE__ */ new Set(["gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly", "gr_curve", "gr_bbox", "gr_ellipse", "gr_ellipse_arc"]);
       var DRAWING2 = /* @__PURE__ */ new Set([...SHAPE, "gr_text", "gr_text_box", "dimension", "target", "image", "table", "barcode"]);
-      var isTeardrop2 = (n22) => {
+      var isTeardrop22 = (n22) => {
         const a = K23.kid(n22, "attr");
         return !!(a && K23.kid(a, "teardrop"));
       };
@@ -134672,7 +134672,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         for (const it of items) {
           if (it.kind !== "zone") continue;
           if (all2) out2.push(it.id);
-          else if (isTeardrop2(it.node)) {
+          else if (isTeardrop22(it.node)) {
             if (o.teardrops && onFilter(it)) out2.push(it.id);
           } else if (o.zones && onFilter(it)) out2.push(it.id);
         }
@@ -254549,7 +254549,7 @@ var Router = class _Router {
       }
       const zoned = /* @__PURE__ */ new Set();
       if (fan) {
-        for (const it of doc2.items.values()) if (it.kind === "zone") {
+        for (const it of doc2.items.values()) if (it.kind === "zone" && !isTeardrop(K23, it.node)) {
           const n3 = nl.table.key(P5.netOf(it.node));
           if (n3) zoned.add(n3);
         }
@@ -254776,7 +254776,7 @@ var Router = class _Router {
       return t;
     };
     for (const it of doc2.items.values()) {
-      if (it.kind !== "zone") continue;
+      if (it.kind !== "zone" || isTeardrop(K23, it.node)) continue;
       const n3 = it.node;
       const polys = K23.kids(n3, "polygon").map((poly) => K23.ptsOf(poly)).filter((pts2) => pts2.length >= 3);
       if (!polys.length) continue;
@@ -254820,6 +254820,17 @@ var Router = class _Router {
         for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1;
       }
       for (let i = 0; i < tv.length; i++) if (tv[i]) G5.noVia[i]++;
+    }
+    {
+      const maxDrill = Math.max(s2.viaDrill || 0, ...ncs.map((c) => c.via_drill || 0)), h2h = typeof s2.minHoleToHole === "number" ? s2.minHoleToHole : 0.25;
+      for (const it of doc2.items.values()) if (it.kind === "footprint") for (const p of P5.padsOf(it)) {
+        const d = K23.kid(p.node, "drill");
+        const nums = d ? d.slice(1).filter((v) => typeof v === "number") : [];
+        if (!nums.length || !(nums[0] > 0)) continue;
+        const R3 = Math.max(...nums) / 2 + h2h + maxDrill / 2;
+        const x0 = Math.max(0, Math.floor((p.x - R3 - G5.ox) / G5.g)), x1 = Math.min(W18 - 1, Math.ceil((p.x + R3 - G5.ox) / G5.g)), y0 = Math.max(0, Math.floor((p.y - R3 - G5.oy) / G5.g)), y1 = Math.min(H3 - 1, Math.ceil((p.y + R3 - G5.oy) / G5.g));
+        for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) if (Math.hypot(G5.ox + ix * G5.g - p.x, G5.oy + iy * G5.g - p.y) < R3) G5.noVia[iy * W18 + ix]++;
+      }
     }
     for (const ko of this.opts.keepouts || []) {
       const b = this.cellBox(ko.box);
@@ -255042,12 +255053,13 @@ var Router = class _Router {
       const clusters = [];
       const refill = useZones && zones.some((z2) => z2.net === net.key);
       const groups = [];
+      const stale2 = (c) => c.kind === "zone" && (refill || isTeardrop(K23, c.item.node));
       for (const cl of net.clusters) {
-        if (!refill || !cl.items.some((c) => c.kind === "zone")) {
+        if (!cl.items.some(stale2)) {
           groups.push(cl.items);
           continue;
         }
-        const conds = cl.items.filter((c) => c.kind !== "zone");
+        const conds = cl.items.filter((c) => !stale2(c));
         const roots = P5.clusterRoots(conds);
         const by = /* @__PURE__ */ new Map();
         conds.forEach((c, i) => {
@@ -258665,17 +258677,15 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       const lab = label[l];
       return lab && ix >= 0 && iy >= 0 && ix < W18 && iy < H3 ? lab[iy * W18 + ix] : 0;
     };
+    const minSpokes = typeof this.s.minResolvedSpokes === "number" ? this.s.minResolvedSpokes : 2;
     for (const a of anchors) {
       const k = connOf(a);
       if (k === 0) continue;
       if (k === 1) {
-        const pd = a.pad;
-        for (const [tx2, ty] of spokeTips(pd, reach(a) + G5.g)) {
-          const ix = Math.round((a.p[0] + tx2 - G5.ox) / G5.g), iy = Math.round((a.p[1] + ty - G5.oy) / G5.g);
-          for (const l of a.layers) {
-            const id = at7(l, ix, iy);
-            if (id) join(a.grp || 0, ng + id);
-          }
+        const tips = spokeTips(a.pad, reach(a) + G5.g).map(([tx2, ty]) => [Math.round((a.p[0] + tx2 - G5.ox) / G5.g), Math.round((a.p[1] + ty - G5.oy) / G5.g)]);
+        for (const l of a.layers) {
+          const ids = tips.map(([ix, iy]) => at7(l, ix, iy)).filter((id) => id);
+          if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id);
         }
         continue;
       }
@@ -259469,6 +259479,10 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     };
   }
 };
+function isTeardrop(K23, n3) {
+  const a = K23.kid(n3, "attr");
+  return !!(a && K23.kid(a, "teardrop"));
+}
 function uncovered(a, b, w, kept) {
   const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
   let iv = [[0, L]];

@@ -332,7 +332,7 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
         {
             for( const MItem& it : m.items )
             {
-                if( it.kind == MItem::ZONE && !it.zone.net.empty() )
+                if( it.kind == MItem::ZONE && !it.zone.teardrop && !it.zone.net.empty() )
                     zoned.insert( it.zone.net );
             }
         }
@@ -792,7 +792,8 @@ void Router::build()
 
     for( const MItem& it : m.items )
     {
-        if( it.kind != MItem::ZONE )
+        // a teardrop is part of the tracks it widens: KiCad lays it again for the new tracks before it fills (no pour)
+        if( it.kind != MItem::ZONE || it.zone.teardrop )
             continue;
 
         const MZone&                       n = it.zone;
@@ -899,6 +900,42 @@ void Router::build()
         {
             if( tv[i] )
                 G.noVia[i]++;
+        }
+    }
+
+    // a via's hole keeps the board's hole-to-hole distance from every drilled pad hole, of any net
+    // (DRC_TEST_PROVIDER_HOLE_TO_HOLE): no via in or right beside a through-hole pad
+    {
+        double maxDrill = s.viaDrill;
+
+        for( const MNetclass& c : s.netclasses )
+            maxDrill = std::max( maxDrill, c.hasViaDrill ? c.via_drill : 0.0 );
+
+        for( const MItem& it : m.items )
+        {
+            if( it.kind != MItem::FOOTPRINT )
+                continue;
+
+            for( const MPad& p : it.pads )
+            {
+                if( p.drill.empty() || !( p.drill[0] > 0 ) )
+                    continue;
+
+                const double R = *std::max_element( p.drill.begin(), p.drill.end() ) / 2 + s.minHoleToHole + maxDrill / 2;
+                const int    x0 = (int) std::max( 0.0, std::floor( ( p.x - R - G.ox ) / G.g ) );
+                const int    x1 = (int) std::min( W_ - 1.0, std::ceil( ( p.x + R - G.ox ) / G.g ) );
+                const int    y0 = (int) std::max( 0.0, std::floor( ( p.y - R - G.oy ) / G.g ) );
+                const int    y1 = (int) std::min( H_ - 1.0, std::ceil( ( p.y + R - G.oy ) / G.g ) );
+
+                for( int iy = y0; iy <= y1; iy++ )
+                {
+                    for( int ix = x0; ix <= x1; ix++ )
+                    {
+                        if( jsHypot( G.ox + ix * G.g - p.x, G.oy + iy * G.g - p.y ) < R )
+                            G.noVia[iy * W_ + ix]++;
+                    }
+                }
+            }
         }
     }
 
@@ -1430,11 +1467,13 @@ void Router::build()
         // pads it joins are not counted as joined: each island is taken as its tracks, vias and pads make it, and what
         // the new fill really joins is worked out by the pour model (pourState) and stitched where it falls short.
         const bool refill = useZones && std::any_of( zones.begin(), zones.end(), [&]( const ZONE& z ) { return z.net == net.key; } );
+        // A teardrop is laid again too: two left from tracks that are gone may still touch and seem to join their pads.
         std::vector<std::vector<const MCond*>> groups;
+        auto stale = [&]( const MCond* c ) { return c->kind == MCond::ZONE && ( refill || ( c->item && c->item->zone.teardrop ) ); };
 
         for( const MCluster* cl : net.clusters )
         {
-            if( !refill || std::none_of( cl->items.begin(), cl->items.end(), []( const MCond* c ) { return c->kind == MCond::ZONE; } ) )
+            if( std::none_of( cl->items.begin(), cl->items.end(), stale ) )
             {
                 groups.push_back( cl->items );
                 continue;
@@ -1445,7 +1484,7 @@ void Router::build()
 
             for( const MCond* c : cl->items )
             {
-                if( c->kind != MCond::ZONE )
+                if( !stale( c ) )
                 {
                     conds.push_back( *c );
                     ptrs.push_back( c );

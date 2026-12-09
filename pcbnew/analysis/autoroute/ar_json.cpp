@@ -722,7 +722,7 @@ J ModelToJson( const MDoc& D )
                       { "viaDrill", S.viaDrill }, { "edgeClearance", S.edgeClearance }, { "holeClearance", S.holeClearance },
                       { "minClearance", S.minClearance }, { "minTrackWidth", S.minTrackWidth },
                       { "minViaDiameter", S.minViaDiameter }, { "minThroughDrill", S.minThroughDrill },
-                      { "minViaAnnular", S.minViaAnnular } };
+                      { "minViaAnnular", S.minViaAnnular }, { "minResolvedSpokes", S.minResolvedSpokes }, { "minHoleToHole", S.minHoleToHole } };
     J items = J::array();
 
     for( const MItem& it : D.items )
@@ -744,7 +744,7 @@ J ModelToJson( const MDoc& D )
             const MZone& z = it.zone;
             items.push_back( { { "kind", "zone" }, { "net", z.net }, { "layers", z.layers }, { "keepout", z.keepout },
                                { "polys", z.polygons.size() }, { "noTracks", z.noTracks }, { "noVias", z.noVias },
-                               { "noPour", z.noPour }, { "clr", z.connectClearance }, { "minW", z.minThickness },
+                               { "noPour", z.noPour }, { "clr", z.connectClearance }, { "minW", z.minThickness }, { "teardrop", z.teardrop },
                                { "thermal", { z.thermalGap, z.padConnection } } } );
         }
         else

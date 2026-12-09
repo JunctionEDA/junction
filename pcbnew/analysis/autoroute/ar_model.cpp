@@ -1437,6 +1437,7 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
         }
 
         mz.keepout = z->GetIsRuleArea();
+        mz.teardrop = z->IsTeardropArea();
 
         if( mz.keepout )
         {
@@ -1650,6 +1651,8 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
 
     S.edgeClearance = bds.m_CopperEdgeClearance / 1e6;
     S.minClearance = bds.m_MinClearance / 1e6;
+    S.minResolvedSpokes = bds.m_MinResolvedSpokes;
+    S.minHoleToHole = bds.m_HoleToHoleMin / 1e6;
     S.minTrackWidth = bds.m_TrackMinWidth / 1e6;
     S.minViaDiameter = bds.m_ViasMinSize / 1e6;
     S.minThroughDrill = bds.m_MinThroughDrill / 1e6;
