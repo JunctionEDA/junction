@@ -293908,7 +293908,17 @@ var Workspace = class {
       if (n3[0] === "paper" && h3.titleBlock) out2.push(k.parse(h3.titleBlock));
     }
     if (doc2.type === "sch") out2.push(["lib_symbols", ...doc2.lib.values()]);
-    else for (const n3 of base4.slice(1)) if (Array.isArray(n3) && n3[0] === "net") out2.push(n3);
+    else {
+      const declared = /* @__PURE__ */ new Map();
+      for (const n3 of base4.slice(1)) if (Array.isArray(n3) && n3[0] === "net") declared.set(Number(n3[1]), n3);
+      if (declared.size && doc2.nets) {
+        for (const [code, name] of doc2.nets) {
+          if (code < 0) continue;
+          const was = declared.get(code);
+          out2.push(was && String(was[2]) === name ? was : ["net", code, name]);
+        }
+      } else for (const n3 of declared.values()) out2.push(n3);
+    }
     for (const it of doc2.items.values()) out2.push(it.node);
     if (doc2.type !== "sch" && doc2.netChainsNode) out2.push(doc2.netChainsNode);
     if (doc2.type === "sch") {

@@ -2,7 +2,7 @@
 // (server/src/admin.rs) and draws it: headline numbers, per-day charts for the last 30 or
 // 90 days, and short ranked lists.  Every colour comes from the theme tokens.
 
-export {};
+import { createSelect } from "../../shared/components/kselect";   // <k-select>, the themed drop-down used in place of <select>
 
 type Day = [string, number];
 type Pair = [string, number];
@@ -300,7 +300,7 @@ function crashBox(c: Crashes | undefined): HTMLElement {
 }
 function crashRow(b: CrashBug): HTMLElement {
   const detail = h("pre", { class: "crash-text", hidden: "" });
-  const status = h("select", { "aria-label": "Status" }) as HTMLSelectElement;
+  const status = createSelect(); status.setAttribute("aria-label", "Status");
   for (const st of ["open", "fixed", "ignored"]) { const o = h("option", { value: st }, st) as HTMLOptionElement; o.selected = b.status === st; status.append(o); }
   status.addEventListener("change", async () => {
     const fixedIn = status.value === "fixed" ? (b.versions.slice().sort().pop() || "") : undefined;

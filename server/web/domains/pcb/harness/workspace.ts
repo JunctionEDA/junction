@@ -149,7 +149,13 @@ export class Workspace {
       if (n[0] === "paper" && h.titleBlock) out.push(k.parse(h.titleBlock));
     }
     if (doc.type === "sch") out.push(["lib_symbols", ...doc.lib.values()]);
-    else for (const n of base.slice(1)) if (Array.isArray(n) && n[0] === "net") out.push(n);
+    else {
+      // the file's own net declarations where the name still stands (they keep their quoting), and one for each net
+      // made since (a netlist update): KiCad's reader drops a pad's net whose number the file never declared
+      const declared = new Map<number, any>(); for (const n of base.slice(1)) if (Array.isArray(n) && n[0] === "net") declared.set(Number(n[1]), n);
+      if (declared.size && doc.nets) { for (const [code, name] of doc.nets as Map<number, string>) { if (code < 0) continue; const was = declared.get(code); out.push(was && String(was[2]) === name ? was : ["net", code, name]); } }
+      else for (const n of declared.values()) out.push(n);
+    }
     for (const it of doc.items.values()) out.push(it.node);
     if (doc.type !== "sch" && doc.netChainsNode) out.push(doc.netChainsNode);   // the nets' chains, after the items as PCB_IO_KICAD_SEXPR writes them
     if (doc.type === "sch") for (const n of base.slice(1)) if (Array.isArray(n) && (n[0] === "sheet_instances" || n[0] === "embedded_fonts") && !HEADER.includes(n[0])) out.push(n[0] === "sheet_instances" && h.pageNumber ? withRootPage(n, h.pageNumber) : n);
