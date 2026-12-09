@@ -261,6 +261,7 @@ export const MENU_HANDLERS: Record<string, ActionHandler> = {
   getInvolved: () => openUrl(PRODUCT_REPO),
   reportBug: () => openUrl(`${PRODUCT_REPO}/issues/new?body=${encodeURIComponent("```\n" + versionInfo() + "\n```")}`),
   // COMMON_CONTROL::RecordBugReport: record the tab while the problem is shown, then the issue with a note to attach it
+  contactSupport: () => { location.href = `mailto:support@junctioneda.com?subject=${encodeURIComponent("Junction support")}&body=${encodeURIComponent("\n\n---\n" + versionInfo())}`; },
   recordBugReport: () => { void toggleBugRecording((name) => openUrl(`${PRODUCT_REPO}/issues/new?body=${encodeURIComponent("```\n" + versionInfo() + "\n```\n\nScreen recording: drag " + name + " (in your Downloads) here.\n")}`)); },
   gridNext: () => stepGrid(1), gridPrev: () => stepGrid(-1),
   millimetersUnits: () => setUnits("mm"), inchesUnits: () => setUnits("in"), milsUnits: () => setUnits("mil"), toggleUnits,

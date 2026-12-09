@@ -259,6 +259,7 @@
   .titleblock a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
   .titleblock .big { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 9px; }
   .titleblock .big svg { width: 20px; height: 20px; }
+  .titleblock a[href^="mailto:"] { overflow-wrap: anywhere; }
   .titleblock .wide { grid-column: span 4; color: var(--ink-2); font-size: 12.5px; }
 
   /* ---- the page's own look: KiCad's lettering and drawing-sheet furniture, the app's flat panels ---- */
@@ -338,7 +339,7 @@
     .get-grid { grid-template-columns: 1fr; }
     .get-grid > div + div { border-left: 0; border-top: 1px solid var(--line); }
     .titleblock { grid-template-columns: 1fr 1fr; }
-    .titleblock .wide, .titleblock .t1, .titleblock > div:nth-child(4), .titleblock > div:nth-last-child(2) { grid-column: span 2; }
+    .titleblock .wide, .titleblock .t1, .titleblock > div:nth-child(4), .titleblock > div:nth-child(8), .titleblock > div:nth-child(n+9) { grid-column: span 2; }
   }
   @media (max-width: 520px) {
     .wrap { width: calc(100% - 32px); }
@@ -577,6 +578,10 @@
     <div><small>Guide</small><a href="https://github.com/JunctionEDA/junction/blob/master/COLLABORATION.md">Collaboration</a></div>
     <div><small>Explore</small><a href="/gallery">Public projects</a></div>
     <div><small>Sheet</small>1 / 1</div>
+    <div class="t1"><small>Contact</small><a href="mailto:hello@junctioneda.com">hello@junctioneda.com</a></div>
+    <div><small>Support</small><a href="mailto:support@junctioneda.com">support@junctioneda.com</a></div>
+    <div><small>Sales</small><a href="mailto:sales@junctioneda.com">sales@junctioneda.com</a></div>
+    <div><small>Ideas</small><a href="/ideas">Ideas board</a></div>
     <div class="wide">An independent fork of <a href="https://www.kicad.org/">KiCad</a>, not affiliated with or endorsed by the KiCad project. Built on the work of the KiCad developers.</div>
   </div>
 </footer>

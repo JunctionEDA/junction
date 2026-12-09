@@ -53,7 +53,7 @@ export type MenuEntry = string | [string, MenuEntry[]];
 // File's collaboration block, as this fork's KiCad menus have it (eeschema/menubar.cpp:151-161, menubar_pcb_editor.cpp:199-209)
 const COLLAB_FILE: MenuEntry[] = ["collabStartSession", "collabJoinSession", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabCompare", "collabGithub", "collabVendorParts", "collabLeaveSession"];
 // EDA_BASE_FRAME::AddStandardHelpMenu
-const HELP_MENU: MenuEntry[] = ["junctionDocs", "commandSearch", "-", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "recordBugReport", "-", "about"];
+const HELP_MENU: MenuEntry[] = ["junctionDocs", "commandSearch", "-", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "recordBugReport", "contactSupport", "-", "about"];
 const LANG_MENU: MenuEntry = ["Set Language", ["languageEnglish"]];
 // Tools > External Plugins: the plugins' own actions join it above a separator (plugins/PluginUi.tsx, AddApiPluginMenuItems)
 const PLUGINS_MENU: MenuEntry = ["External Plugins", ["pluginsReload", "pluginsShowFolder"]];
@@ -439,7 +439,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 /** Labels for entries that are ours rather than KiCad TOOL_ACTIONs. */
 export const LOCAL_LABELS: Record<string, string> = {
   togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...",
-  junctionDocs: "Junction Documentation", recordBugReport: "Record Screen for Bug Report", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
+  junctionDocs: "Junction Documentation", recordBugReport: "Record Screen for Bug Report", contactSupport: "Email Support...", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
   ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
   collabLeave: "Leave Session", close: "Close", archive: "Download Project (.zip)", clone: "Clone to My Account", openInKicad: "Open in Junction...", home: "Back to Projects",

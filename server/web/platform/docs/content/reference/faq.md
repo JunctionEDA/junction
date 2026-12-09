@@ -32,3 +32,9 @@ Yes, at [github.com/JunctionEDA/junction](https://github.com/JunctionEDA/junctio
 ### Where do I report a bug?
 
 **Help → Report Bug**, which opens an issue on GitHub.
+
+### How do I contact you?
+
+- Help with your account or a project: [support@junctioneda.com](mailto:support@junctioneda.com), or **Help → Email Support** in the editor (it adds your Junction version).
+- Team and Enterprise plans, self-hosting and quotes: [sales@junctioneda.com](mailto:sales@junctioneda.com).
+- Anything else: [hello@junctioneda.com](mailto:hello@junctioneda.com).
