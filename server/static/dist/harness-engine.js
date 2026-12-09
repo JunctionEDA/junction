@@ -258815,7 +258815,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
   /** How a net's pour really falls once it is filled: the pour is cut into pieces by the other nets' copper, and a pad
    *  or a track end that sits in a piece is joined only to what else sits in that piece.  Returns which of the net's
    *  original islands end up joined (through pour pieces and this run's tracks), and the pieces of the main body. */
-  pourState(net) {
+  pourState(net, strict = false) {
     const G5 = this.G, W18 = G5.W, H3 = G5.H, pour = net.pour;
     const nc = net.cls;
     const key4 = `pour/${pour.width}/${pour.clr}`;
@@ -258854,14 +258854,27 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
         const lab = label[l] = new Int32Array(W18 * H3);
         const stack2 = [];
         const blk = block[l];
+        let ok2 = new Uint8Array(W18 * H3);
+        for (let i = 0; i < W18 * H3; i++) ok2[i] = mask[i] && !free[i] && !(blk && blk[i]) ? 1 : 0;
+        if (strict) {
+          const nb = (a, i) => {
+            const x = i % W18;
+            return [x > 0 ? a[i - 1] : 0, x < W18 - 1 ? a[i + 1] : 0, i >= W18 ? a[i - W18] : 0, i + W18 < W18 * H3 ? a[i + W18] : 0];
+          };
+          const er = new Uint8Array(W18 * H3);
+          for (let i = 0; i < W18 * H3; i++) er[i] = ok2[i] && nb(ok2, i).every((v) => v) ? 1 : 0;
+          const op = new Uint8Array(W18 * H3);
+          for (let i = 0; i < W18 * H3; i++) op[i] = ok2[i] && (er[i] || nb(er, i).some((v) => v)) ? 1 : 0;
+          ok2 = op;
+        }
         for (let i0 = 0; i0 < W18 * H3; i0++) {
-          if (!mask[i0] || free[i0] || lab[i0] || blk && blk[i0]) continue;
+          if (!ok2[i0] || lab[i0]) continue;
           lab[i0] = ++pieces3;
           stack2.push(i0);
           while (stack2.length) {
             const i = stack2.pop();
             const x = i % W18;
-            for (const j of [x > 0 ? i - 1 : -1, x < W18 - 1 ? i + 1 : -1, i - W18, i + W18]) if (j >= 0 && j < W18 * H3 && mask[j] && !free[j] && !lab[j] && !(blk && blk[j])) {
+            for (const j of [x > 0 ? i - 1 : -1, x < W18 - 1 ? i + 1 : -1, i - W18, i + W18]) if (j >= 0 && j < W18 * H3 && ok2[j] && !lab[j]) {
               lab[j] = pieces3;
               stack2.push(j);
             }
@@ -258890,16 +258903,27 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       return lab && ix >= 0 && iy >= 0 && ix < W18 && iy < H3 ? lab[iy * W18 + ix] : 0;
     };
     const minSpokes = typeof this.s.minResolvedSpokes === "number" ? this.s.minResolvedSpokes : 2;
-    for (const a of anchors) {
+    const touch = /* @__PURE__ */ new Map();
+    const touched = (id, who) => {
+      let t = touch.get(id);
+      if (!t) touch.set(id, t = /* @__PURE__ */ new Set());
+      t.add(who);
+    };
+    const thermal2 = [];
+    anchors.forEach((a, ai) => {
       const k = connOf(a);
-      if (k === 0) continue;
+      if (k === 0) return;
       if (k === 1) {
-        const tips = spokeTips(a.pad, reach(a) + G5.g).map(([tx2, ty]) => [Math.round((a.p[0] + tx2 - G5.ox) / G5.g), Math.round((a.p[1] + ty - G5.oy) / G5.g)]);
+        const tips = spokeTips(a.pad, reach(a) + G5.g).map(([tx2, ty]) => [Math.round((a.p[0] + tx2 - G5.ox) / G5.g), Math.round((a.p[1] + ty - G5.oy) / G5.g), tx2, ty]);
         for (const l of a.layers) {
           const ids = tips.map(([ix, iy]) => at7(l, ix, iy)).filter((id) => id);
           if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id);
+          if (pour.mask[l]) {
+            for (const id of ids) touched(id, ai);
+            thermal2.push({ a, i: ai, l, tips: tips.map(([ix, iy, tx2, ty]) => [ix, iy, at7(l, ix, iy), [tx2, ty]]) });
+          }
         }
-        continue;
+        return;
       }
       const sh = a.shape;
       const r = sh ? sh.t === "circle" ? sh.r : Math.min(sh.w || 0, sh.h || 0) / 2 || sh.r || 0 : 0;
@@ -258908,9 +258932,12 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       for (const l of a.layers) for (let dy = -n3; dy <= n3; dy++) for (let dx = -n3; dx <= n3; dx++) {
         if (dx * dx + dy * dy > n3 * n3) continue;
         const id = at7(l, cx + dx, cy + dy);
-        if (id) join(a.grp || 0, ng + id);
+        if (id) {
+          join(a.grp || 0, ng + id);
+          touched(id, ai);
+        }
       }
-    }
+    });
     const node2 = /* @__PURE__ */ new Map();
     routed.forEach((c, i) => node2.set(c, ng + pieces3 + 1 + i));
     const owner = /* @__PURE__ */ new Map();
@@ -258924,12 +258951,28 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       for (const n3 of c.nodes) cells3.push(n3);
       for (const n3 of cells3) {
         const id = at7(n3.l, n3.ix, n3.iy);
-        if (id) join(me3, ng + id);
+        if (id) {
+          join(me3, ng + id);
+          touched(id, -1 - c.id);
+        }
       }
       for (const gi of c.viaCells) for (let l = 0; l < label.length; l++) {
         const id = at7(l, gi % W18, gi / W18 | 0);
-        if (id) join(me3, ng + id);
+        if (id) {
+          join(me3, ng + id);
+          touched(id, -1 - c.id);
+        }
       }
+    }
+    const starved = [];
+    for (const t of thermal2) {
+      const lone = (id) => (touch.get(id) || /* @__PURE__ */ new Set()).size <= 1;
+      let S7 = 0, I = 0;
+      for (const [, , id] of t.tips) if (id) {
+        if (lone(id)) I++;
+        else S7++;
+      }
+      if (S7 > 0 && S7 < minSpokes || S7 === 0 && I > 0) starved.push({ a: t.a, l: t.l, S: S7, need: minSpokes, tips: t.tips.filter(([, , id]) => id).map(([ix, iy, id, d]) => ({ ix, iy, d, lone: lone(id), id })) });
     }
     const count3 = /* @__PURE__ */ new Map();
     const hasPiece = /* @__PURE__ */ new Set();
@@ -258947,7 +258990,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       if (!lab) continue;
       for (let i = 0; i < W18 * H3; i++) if (lab[i] && find(ng + lab[i]) === main) cells2.push({ ix: i % W18, iy: i / W18 | 0, l });
     }
-    return { root: (g2) => find(g2), main, cells: cells2, connRoot: (c) => node2.has(c) ? find(node2.get(c)) : -1 };
+    return { root: (g2) => find(g2), main, cells: cells2, connRoot: (c) => node2.has(c) ? find(node2.get(c)) : -1, starved };
   }
   /** Tracks cut a pour into pieces.  Whatever the pour was counted on to join but that ends up in a cut-off piece is
    *  joined to the main body with a track of its own; a route that ended in a cut-off piece is taken out again. */
@@ -259017,6 +259060,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
         for (const c of net.conns) c.moot = !c.nodes && comp[c.a.cluster] === comp[c.b.cluster];
         if (!gained) break;
       }
+      this.feedThermals(net);
       const loose = () => {
         const st = this.pourState(net);
         if (!st) return Infinity;
@@ -259027,7 +259071,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       let base4 = -1;
       for (const c of net.conns) {
         if (timeUp()) break;
-        if (!c.nodes || !c.zoneEnd || this.conns.some((o) => o.nodes && o.landed === c.id)) continue;
+        if (!c.nodes || !c.zoneEnd || c.spoke || this.conns.some((o) => o.nodes && o.landed === c.id)) continue;
         if (base4 < 0) base4 = loose();
         const old = { nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b };
         this.rip(c);
@@ -259040,6 +259084,84 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
         }
       }
     }
+  }
+  /** A thermal pad whose spokes reach too little live fill on a layer (tracks fenced the fill round it into an island,
+   *  or took most of its spokes' room) gets short tracks out along its spokes into the fill: KiCad's DRC counts each as
+   *  a spoke (DRC_TEST_PROVIDER_ZONE_CONNECTIONS), and one into an island joins the island to more than the pad. */
+  feedThermals(net) {
+    const st = this.pourState(net, true);
+    if (!st || !st.starved.length) return;
+    const G5 = this.G, pour = net.pour;
+    for (const sv of st.starved) {
+      const a = sv.a, pd = a.pad;
+      let S7 = sv.S;
+      const opened3 = /* @__PURE__ */ new Set();
+      const cls2 = (net.conns.find((c) => c.nodes) || net.conns[0] || { cls: this.classFor(net.key, Infinity) }).cls;
+      const bw2 = pd.bw >= 0 ? pd.bw : pour.bw, w = Math.max(cls2.width, bw2);
+      for (const t of [...sv.tips.filter((q6) => !q6.lone), ...sv.tips.filter((q6) => q6.lone)]) {
+        if (S7 >= sv.need) break;
+        const e = [r63(a.p[0] + t.d[0]), r63(a.p[1] + t.d[1])];
+        const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: w / 2 };
+        if (!this.clearOf(sh, sv.l, net.key, cls2.clr) || this.crossesOwn(net, sv.l, a.p, e)) continue;
+        const cx = Math.round((a.p[0] - G5.ox) / G5.g), cy = Math.round((a.p[1] - G5.oy) / G5.g);
+        const c = {
+          id: this.conns.length,
+          net: net.key,
+          cls: cls2,
+          a,
+          b: a,
+          len: 0,
+          nodes: [{ ix: cx, iy: cy, l: sv.l }, { ix: t.ix, iy: t.iy, l: sv.l }],
+          shapes: [{ net: net.key, layers: [sv.l], shape: sh, clr: cls2.clr }],
+          viaCells: [],
+          landed: -1,
+          rips: 0,
+          feat: null,
+          stubs: [],
+          zoneEnd: true,
+          stitch: true,
+          spoke: true
+        };
+        this.conns.push(c);
+        net.conns.push(c);
+        this.place(c, 1);
+        this.stat.thermalTracks = (this.stat.thermalTracks || 0) + 1;
+        S7++;
+        if (t.lone && !opened3.has(t.id)) {
+          opened3.add(t.id);
+          S7 += sv.tips.filter((q6) => q6.id === t.id).length;
+        }
+      }
+    }
+  }
+  /** Would a straight track p-q on layer l cross one of the net's own tracks anywhere but at p (KiCad's DRC flags a
+   *  track crossing another of its own net: track_self_crossing)? */
+  crossesOwn(net, l, p, q6) {
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const at7 = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const c of net.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) {
+        const sh = o.shape;
+        if (sh.t !== "seg" || o.layers[0] !== l) continue;
+        const a = sh.a, b = sh.b;
+        const d1 = cr(a, b, p), d2 = cr(a, b, q6), d3 = cr(p, q6, a), d4 = cr(p, q6, b), eps = 1e-9;
+        if (Math.abs(d1) < eps && Math.abs(d2) < eps) {
+          const L = Math.hypot(q6[0] - p[0], q6[1] - p[1]) || 1, ux = (q6[0] - p[0]) / L, uy = (q6[1] - p[1]) / L;
+          const ta = (a[0] - p[0]) * ux + (a[1] - p[1]) * uy, tb = (b[0] - p[0]) * ux + (b[1] - p[1]) * uy;
+          if (Math.max(ta, tb) > 1e-6 && Math.min(ta, tb) < L - 1e-6) return true;
+          continue;
+        }
+        if ((d1 > eps && d2 < -eps || d1 < -eps && d2 > eps) && (d3 > eps && d4 < -eps || d3 < -eps && d4 > eps)) return true;
+        if (Math.abs(d2) < eps && Math.min(a[0], b[0]) - 1e-9 <= q6[0] && q6[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= q6[1] && q6[1] <= Math.max(a[1], b[1]) + 1e-9 && !at7(q6, a) && !at7(q6, b)) return true;
+        if (Math.abs(d3) < eps && !at7(a, p) || Math.abs(d4) < eps && !at7(b, p)) {
+          const w = Math.abs(d3) < eps ? a : b;
+          const L2 = (q6[0] - p[0]) ** 2 + (q6[1] - p[1]) ** 2, t = ((w[0] - p[0]) * (q6[0] - p[0]) + (w[1] - p[1]) * (q6[1] - p[1])) / (L2 || 1);
+          if (t > 1e-6 && t < 1 - 1e-6) return true;
+        }
+      }
+    }
+    return false;
   }
   /** Supply tracks are routed at the class width, so they never cost a connection, and then fattened piece by
    *  piece wherever the exact clearances leave the room — wide along the run, necked down at tight pads. */
@@ -259532,6 +259654,41 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
    * that copper.  KiCad takes such a piece, both of whose ends touch the same track, for a track with an unconnected
    * end (CONNECTIVITY_DATA::TestTrackEndpointDangling); without it the route still meets the same copper.
    */
+  /** Two tracks of one net that cross on a layer (routes laid at different times may) are each cut where they cross,
+   *  so they meet there end to end instead: KiCad's DRC warns of a track crossing another of its own net. */
+  crossCuts(dropped) {
+    const by = /* @__PURE__ */ new Map();
+    const out2 = /* @__PURE__ */ new Map();
+    for (const c of this.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) {
+        const sh = o.shape;
+        if (sh.t !== "seg" || dropped.has(o) || Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]) < 1e-6) continue;
+        const k = c.net + "\n" + o.layers[0];
+        let l = by.get(k);
+        if (!l) by.set(k, l = []);
+        l.push(o);
+      }
+    }
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const eps = 1e-9;
+    const near2 = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const list of by.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const A = list[i].shape, B = list[j].shape;
+      const a = A.a, b = A.b, p = B.a, q6 = B.b;
+      const d1 = cr(p, q6, a), d2 = cr(p, q6, b), d3 = cr(a, b, p), d4 = cr(a, b, q6);
+      if (!((d1 > eps && d2 < -eps || d1 < -eps && d2 > eps) && (d3 > eps && d4 < -eps || d3 < -eps && d4 > eps))) continue;
+      const t = d1 / (d1 - d2);
+      const x = [r63(a[0] + (b[0] - a[0]) * t), r63(a[1] + (b[1] - a[1]) * t)];
+      if ([a, b, p, q6].some((e) => near2(e, x))) continue;
+      for (const o of [list[i], list[j]]) {
+        let l = out2.get(o);
+        if (!l) out2.set(o, l = []);
+        l.push(x);
+      }
+    }
+    return out2;
+  }
   danglingStubs() {
     const G5 = this.G;
     const out2 = /* @__PURE__ */ new Set();
@@ -259585,11 +259742,12 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     const viaSeen = /* @__PURE__ */ new Set();
     const laidSegs = /* @__PURE__ */ new Map();
     const dropped = this.danglingStubs();
+    const cuts = this.crossCuts(dropped);
     for (const c of this.conns) {
       if (c.moot && !c.nodes) continue;
       const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b;
       const rep = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 };
-      connections.push(rep);
+      if (!c.spoke) connections.push(rep);
       if (!c.nodes) {
         failed2.push({ net: c.net, a: ea.p, b: eb.p });
         Object.assign(rep, this.reports.get(c.id) || {});
@@ -259629,7 +259787,14 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       };
       for (const o of c.shapes) {
         const sh = o.shape;
-        if (sh.t === "seg" && !dropped.has(o)) seg2(sh.a, sh.b, o.layers[0], +(sh.r * 2).toFixed(4));
+        if (sh.t !== "seg" || dropped.has(o)) continue;
+        const w = +(sh.r * 2).toFixed(4), at7 = cuts.get(o);
+        if (!at7) {
+          seg2(sh.a, sh.b, o.layers[0], w);
+          continue;
+        }
+        const pts2 = [sh.a, ...at7.slice().sort((p, q6) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) - Math.hypot(q6[0] - sh.a[0], q6[1] - sh.a[1])), sh.b];
+        for (let i = 0; i + 1 < pts2.length; i++) seg2(pts2[i], pts2[i + 1], o.layers[0], w);
       }
       for (const gi of c.viaCells) {
         const vk = c.net + "\n" + gi;
@@ -259663,7 +259828,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       items.push({ kind: "via", node: P5.viaNode(doc2, v.p[0], v.p[1], v.cls.viaD, v.cls.viaDrill, v.obj, span), net: v.obj, netName: v.net, conn: -1 });
       vias2++;
     }
-    const total2 = this.conns.filter((c) => c.nodes || !c.moot).length;
+    const total2 = this.conns.filter((c) => !c.spoke && (c.nodes || !c.moot)).length;
     return {
       items,
       total: total2,

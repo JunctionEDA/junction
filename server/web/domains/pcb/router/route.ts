@@ -244,12 +244,15 @@ export interface ConnReport {
   routed: boolean; length: number; vias: number; bends: number; layers: string[]; detourRatio: number;
   reason?: "blocked" | "no-room" | "rule" | "budget"; detail?: string; blockedBy?: { nets: string[]; items: string[] };
 }
+/** A thermal pad KiCad's DRC would call starved on a layer (pourState): S spokes reach fill that joins something, need
+ *  the board's minimum; tips are its spokes' ends with the piece each reaches (lone: an island only this pad touches). */
+interface Starved { a: Anchor; l: number; S: number; need: number; tips: { ix: number; iy: number; d: Pt; lone: boolean; id: number }[] }
 export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt; pad?: PadThermal }
 /** How a pad meets a pour of its net (padThermal): its size and turn, its zone connection (-1 = the zone's), spoke angle and thermal gap (-1 = the zone's). */
 export interface PadThermal { w: number; h: number; rot: number; circle: boolean; tht: boolean; conn: number; angle: number; gap: number; bw: number }
 export interface Conn {
   id: number; net: string; cls: RuleClass; a: Anchor; b: Anchor; len: number;
-  nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
+  nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; spoke?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
   why?: string; pairOnly?: string;   // a differential pair's connection whose coupled run could not be laid: it is never routed alone
   partner?: Conn;                    // the other line of a pair that cannot be one coupled run (its pads change layer): routed beside it
 }
@@ -2493,7 +2496,7 @@ export class Router {
   /** How a net's pour really falls once it is filled: the pour is cut into pieces by the other nets' copper, and a pad
    *  or a track end that sits in a piece is joined only to what else sits in that piece.  Returns which of the net's
    *  original islands end up joined (through pour pieces and this run's tracks), and the pieces of the main body. */
-  private pourState(net: NetInfo): { root: (g: number) => number; main: number; cells: Node[]; connRoot: (c: Conn) => number } | null {
+  private pourState(net: NetInfo, strict = false): { root: (g: number) => number; main: number; cells: Node[]; connRoot: (c: Conn) => number; starved: Starved[] } | null {
     const G = this.G, W = G.W, H = G.H, pour = net.pour!; const nc = net.cls;
     const key = `pour/${pour.width}/${pour.clr}`; let cls = G.classes.get(key);
     if (!cls) { cls = buildClass(G, key, pour.width, pour.clr, nc.viaD, nc.viaDrill); for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G, cls, sh, 1, false); }
@@ -2514,10 +2517,16 @@ export class Router {
     try {
       for (let l = 0; l < pour.mask.length; l++) {
         const mask = pour.mask[l]; if (!mask) continue; const free = cls.full[l]; const lab = label[l] = new Int32Array(W * H); const stack: number[] = []; const blk = block[l];
+        let ok = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) ok[i] = mask[i] && !free[i] && !(blk && blk[i]) ? 1 : 0;
+        if (strict) {   // KiCad's fill drops necks narrower than its minimum width: a grid's one-cell channel joins nothing
+          const nb = (a: Uint8Array, i: number) => { const x = i % W; return [x > 0 ? a[i - 1] : 0, x < W - 1 ? a[i + 1] : 0, i >= W ? a[i - W] : 0, i + W < W * H ? a[i + W] : 0]; };
+          const er = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) er[i] = ok[i] && nb(ok, i).every((v) => v) ? 1 : 0;
+          const op = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) op[i] = ok[i] && (er[i] || nb(er, i).some((v) => v)) ? 1 : 0; ok = op;
+        }
         for (let i0 = 0; i0 < W * H; i0++) {
-          if (!mask[i0] || free[i0] || lab[i0] || (blk && blk[i0])) continue; lab[i0] = ++pieces; stack.push(i0);
+          if (!ok[i0] || lab[i0]) continue; lab[i0] = ++pieces; stack.push(i0);
           while (stack.length) { const i = stack.pop()!; const x = i % W;
-            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && mask[j] && !free[j] && !lab[j] && !(blk && blk[j])) { lab[j] = pieces; stack.push(j); } }
+            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && ok[j] && !lab[j]) { lab[j] = pieces; stack.push(j); } }
         }
       }
     } finally { this.lift(net, -1, cls); }
@@ -2526,31 +2535,46 @@ export class Router {
     const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }; const join = (a: number, b: number) => { parent[find(a)] = find(b); };
     const at = (l: number, ix: number, iy: number) => { const lab = label[l]; return lab && ix >= 0 && iy >= 0 && ix < W && iy < H ? lab[iy * W + ix] : 0; };
     const minSpokes = typeof this.s.minResolvedSpokes === "number" ? this.s.minResolvedSpokes : 2;
-    for (const a of anchors) {   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
-      const k = connOf(a); if (k === 0) continue;
+    // what touches each piece of fill (pads by index, routes by id): a piece only one pad touches is what KiCad's DRC
+    // calls an isolated island, and spokes into it do not count
+    const touch = new Map<number, Set<number>>(); const touched = (id: number, who: number) => { let t = touch.get(id); if (!t) touch.set(id, t = new Set()); t.add(who); };
+    const thermal: { a: Anchor; i: number; l: number; tips: [number, number, number, Pt][] }[] = [];
+    anchors.forEach((a, ai) => {   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
+      const k = connOf(a); if (k === 0) return;
       // on each layer, as KiCad's DRC counts them, fewer spokes than the board's minimum (min_resolved_spokes) are a
       // starved thermal: the pad is not taken as joined there, so it gets a track instead
-      if (k === 1) { const tips = spokeTips(a.pad!, reach(a) + G.g).map(([tx, ty]) => [Math.round((a.p[0] + tx - G.ox) / G.g), Math.round((a.p[1] + ty - G.oy) / G.g)]);
-        for (const l of a.layers) { const ids = tips.map(([ix, iy]) => at(l, ix, iy)).filter((id) => id); if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id); } continue; }
+      if (k === 1) { const tips = spokeTips(a.pad!, reach(a) + G.g).map(([tx, ty]) => [Math.round((a.p[0] + tx - G.ox) / G.g), Math.round((a.p[1] + ty - G.oy) / G.g), tx, ty]);
+        for (const l of a.layers) { const ids = tips.map(([ix, iy]) => at(l, ix, iy)).filter((id) => id); if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id);
+          if (pour.mask[l]) { for (const id of ids) touched(id, ai); thermal.push({ a, i: ai, l, tips: tips.map(([ix, iy, tx, ty]) => [ix, iy, at(l, ix, iy), [tx, ty] as Pt]) }); } }
+        return; }
       const sh = a.shape as any; const r = sh ? (sh.t === "circle" ? sh.r : Math.min(sh.w || 0, sh.h || 0) / 2 || sh.r || 0) : 0; const n = Math.max(0, Math.floor(r / G.g));
       const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
-      for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) join(a.grp || 0, ng + id); }
-    }
+      for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) { join(a.grp || 0, ng + id); touched(id, ai); } }
+    });
     const node = new Map<Conn, number>(); routed.forEach((c, i) => node.set(c, ng + pieces + 1 + i)); const owner = new Map<number, number>();
     for (const c of routed) {
       const me = node.get(c)!; const first = this.mm(c.nodes![0]), last = this.mm(c.nodes![c.nodes!.length - 1]);
       for (const e of c.ends || [c.a, c.b]) if (c.stubs.some((st) => st[0] === e.p) || [first, last].some((q) => Math.hypot(q[0] - e.p[0], q[1] - e.p[1]) < 1e-3)) join(me, e.grp || 0);
       if (c.landed >= 0 && node.has(this.conns[c.landed])) join(me, node.get(this.conns[c.landed])!);
       const cells: Node[] = []; this.cellsOf(c, cells, owner); for (const n of c.nodes!) cells.push(n);
-      for (const n of cells) { const id = at(n.l, n.ix, n.iy); if (id) join(me, ng + id); }
-      for (const gi of c.viaCells) for (let l = 0; l < label.length; l++) { const id = at(l, gi % W, (gi / W) | 0); if (id) join(me, ng + id); }
+      for (const n of cells) { const id = at(n.l, n.ix, n.iy); if (id) { join(me, ng + id); touched(id, -1 - c.id); } }
+      for (const gi of c.viaCells) for (let l = 0; l < label.length; l++) { const id = at(l, gi % W, (gi / W) | 0); if (id) { join(me, ng + id); touched(id, -1 - c.id); } }
+    }
+    // the pads KiCad's DRC would call starved: fewer spokes into fill that joins something than the minimum.  Spokes
+    // into an isolated island count only when nothing else does, and any track that leaves the pad (on any layer) with
+    // its far end over this layer's fill counts as a spoke first, so a pad whose spokes reach only such an island is
+    // starved as soon as it has a track: it gets one along a spoke, which joins the island to more than the pad.
+    const starved: Starved[] = [];
+    for (const t of thermal) {
+      const lone = (id: number) => (touch.get(id) || new Set()).size <= 1; let S = 0, I = 0; for (const [, , id] of t.tips) if (id) { if (lone(id)) I++; else S++; }
+      if ((S > 0 && S < minSpokes) || (S === 0 && I > 0)) starved.push({ a: t.a, l: t.l, S, need: minSpokes, tips: t.tips.filter(([, , id]) => id).map(([ix, iy, id, d]) => ({ ix, iy, d, lone: lone(id), id })) });
     }
     const count = new Map<number, number>(); const hasPiece = new Set<number>(); for (let i = 1; i <= pieces; i++) hasPiece.add(find(ng + i));
     for (const a of anchors) { const r = find(a.grp || 0); count.set(r, (count.get(r) || 0) + 1); }
     let main = -1; for (const [r, n] of count) if (hasPiece.has(r) && (main < 0 || n > count.get(main)!)) main = r;
     if (main < 0) return null;
     const cells: Node[] = []; for (let l = 0; l < label.length; l++) { const lab = label[l]; if (!lab) continue; for (let i = 0; i < W * H; i++) if (lab[i] && find(ng + lab[i]) === main) cells.push({ ix: i % W, iy: (i / W) | 0, l }); }
-    return { root: (g) => find(g), main, cells, connRoot: (c) => node.has(c) ? find(node.get(c)!) : -1 };
+    return { root: (g) => find(g), main, cells, connRoot: (c) => node.has(c) ? find(node.get(c)!) : -1, starved };
   }
   /** Tracks cut a pour into pieces.  Whatever the pour was counted on to join but that ends up in a cut-off piece is
    *  joined to the main body with a track of its own; a route that ended in a cut-off piece is taken out again. */
@@ -2588,17 +2612,60 @@ export class Router {
         const comp = this.components(net); for (const c of net.conns) c.moot = !c.nodes && comp[c.a.cluster] === comp[c.b.cluster];
         if (!gained) break;
       }
+      this.feedThermals(net);
       // A drop into the pour that no longer joins anything (its pad has since been tied to the main body another way,
       // or it ended in a piece nothing else is in) is a stub: take out each one the net stays whole without.
       const loose = () => { const st = this.pourState(net); if (!st) return Infinity; let n = 0; for (const a of net.anchors!) if (st.root(a.grp || 0) !== st.main) n++; return n; };
       let base = -1;
       for (const c of net.conns) {
-        if (timeUp()) break; if (!c.nodes || !c.zoneEnd || this.conns.some((o) => o.nodes && o.landed === c.id)) continue; if (base < 0) base = loose();
+        if (timeUp()) break; if (!c.nodes || !c.zoneEnd || c.spoke || this.conns.some((o) => o.nodes && o.landed === c.id)) continue; if (base < 0) base = loose();
         const old = { nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b };
         this.rip(c);
         if (loose() > base) { Object.assign(c, old); this.place(c, 1); } else { c.moot = true; this.stat.stubsRemoved = (this.stat.stubsRemoved || 0) + 1; }
       }
     }
+  }
+  /** A thermal pad whose spokes reach too little live fill on a layer (tracks fenced the fill round it into an island,
+   *  or took most of its spokes' room) gets short tracks out along its spokes into the fill: KiCad's DRC counts each as
+   *  a spoke (DRC_TEST_PROVIDER_ZONE_CONNECTIONS), and one into an island joins the island to more than the pad. */
+  private feedThermals(net: NetInfo): void {
+    const st = this.pourState(net, true); if (!st || !st.starved.length) return; const G = this.G, pour = net.pour!;
+    for (const sv of st.starved) {
+      const a = sv.a, pd = a.pad!; let S = sv.S; const opened = new Set<number>();
+      const cls = (net.conns.find((c) => c.nodes) || net.conns[0] || { cls: this.classFor(net.key, Infinity) }).cls;
+      const bw = pd.bw >= 0 ? pd.bw : pour.bw, w = Math.max(cls.width, bw);
+      for (const t of [...sv.tips.filter((q) => !q.lone), ...sv.tips.filter((q) => q.lone)]) {
+        if (S >= sv.need) break;
+        const e: Pt = [r6(a.p[0] + t.d[0]), r6(a.p[1] + t.d[1])]; const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: w / 2 } as Shape;
+        if (!this.clearOf(sh, sv.l, net.key, cls.clr) || this.crossesOwn(net, sv.l, a.p, e)) continue;
+        const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
+        const c: Conn = { id: this.conns.length, net: net.key, cls, a, b: a, len: 0, nodes: [{ ix: cx, iy: cy, l: sv.l }, { ix: t.ix, iy: t.iy, l: sv.l }], shapes: [{ net: net.key, layers: [sv.l], shape: sh, clr: cls.clr }],
+          viaCells: [], landed: -1, rips: 0, feat: null, stubs: [], zoneEnd: true, stitch: true, spoke: true };
+        this.conns.push(c); net.conns.push(c); this.place(c, 1); this.stat.thermalTracks = (this.stat.thermalTracks || 0) + 1;
+        S++; if (t.lone && !opened.has(t.id)) { opened.add(t.id); S += sv.tips.filter((q) => q.id === t.id).length; }   // the island now joins the track too
+      }
+    }
+  }
+  /** Would a straight track p-q on layer l cross one of the net's own tracks anywhere but at p (KiCad's DRC flags a
+   *  track crossing another of its own net: track_self_crossing)? */
+  private crossesOwn(net: NetInfo, l: number, p: Pt, q: Pt): boolean {
+    const cr = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); const at = (u: Pt, v: Pt) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const c of net.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) {
+        const sh = o.shape as any; if (sh.t !== "seg" || o.layers[0] !== l) continue; const a: Pt = sh.a, b: Pt = sh.b;
+        const d1 = cr(a, b, p), d2 = cr(a, b, q), d3 = cr(p, q, a), d4 = cr(p, q, b), eps = 1e-9;
+        if (Math.abs(d1) < eps && Math.abs(d2) < eps) {   // on one line: any shared stretch past p is a crossing
+          const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
+          const ta = (a[0] - p[0]) * ux + (a[1] - p[1]) * uy, tb = (b[0] - p[0]) * ux + (b[1] - p[1]) * uy;
+          if (Math.max(ta, tb) > 1e-6 && Math.min(ta, tb) < L - 1e-6) return true; continue;
+        }
+        if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
+        if (Math.abs(d2) < eps && Math.min(a[0], b[0]) - 1e-9 <= q[0] && q[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= q[1] && q[1] <= Math.max(a[1], b[1]) + 1e-9 && !at(q, a) && !at(q, b)) return true;   // ends on its side
+        if ((Math.abs(d3) < eps && !at(a, p)) || (Math.abs(d4) < eps && !at(b, p))) { const w = Math.abs(d3) < eps ? a : b; const L2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2, t = ((w[0] - p[0]) * (q[0] - p[0]) + (w[1] - p[1]) * (q[1] - p[1])) / (L2 || 1); if (t > 1e-6 && t < 1 - 1e-6) return true; }
+      }
+    }
+    return false;
   }
   /** Supply tracks are routed at the class width, so they never cost a connection, and then fattened piece by
    *  piece wherever the exact clearances leave the room — wide along the run, necked down at tight pads. */
@@ -2804,6 +2871,22 @@ export class Router {
    * that copper.  KiCad takes such a piece, both of whose ends touch the same track, for a track with an unconnected
    * end (CONNECTIVITY_DATA::TestTrackEndpointDangling); without it the route still meets the same copper.
    */
+  /** Two tracks of one net that cross on a layer (routes laid at different times may) are each cut where they cross,
+   *  so they meet there end to end instead: KiCad's DRC warns of a track crossing another of its own net. */
+  crossCuts(dropped: Set<Obstacle>): Map<Obstacle, Pt[]> {
+    const by = new Map<string, Obstacle[]>(); const out = new Map<Obstacle, Pt[]>();
+    for (const c of this.conns) { if (!c.nodes) continue; for (const o of c.shapes) { const sh = o.shape as any; if (sh.t !== "seg" || dropped.has(o) || Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]) < 1e-6) continue; const k = c.net + "\n" + o.layers[0]; let l = by.get(k); if (!l) by.set(k, l = []); l.push(o); } }
+    const cr = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); const eps = 1e-9; const near = (u: Pt, v: Pt) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const list of by.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const A = list[i].shape as any, B = list[j].shape as any; const a: Pt = A.a, b: Pt = A.b, p: Pt = B.a, q: Pt = B.b;
+      const d1 = cr(p, q, a), d2 = cr(p, q, b), d3 = cr(a, b, p), d4 = cr(a, b, q);
+      if (!(((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps)))) continue;
+      const t = d1 / (d1 - d2); const x: Pt = [r6(a[0] + (b[0] - a[0]) * t), r6(a[1] + (b[1] - a[1]) * t)];
+      if ([a, b, p, q].some((e) => near(e, x))) continue;
+      for (const o of [list[i], list[j]]) { let l = out.get(o); if (!l) out.set(o, l = []); l.push(x); }
+    }
+    return out;
+  }
   danglingStubs(): Set<Obstacle> {
     type Seg = { a: Pt; b: Pt; r: number }; const G = this.G; const out = new Set<Obstacle>(); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
     const by = new Map<string, { o: Obstacle; c: Conn }[]>(); const vias = new Set<string>(); const k3 = (p: Pt) => p[0].toFixed(3) + "," + p[1].toFixed(3);
@@ -2838,10 +2921,10 @@ export class Router {
     // two routes of a net may run along the same stretch (a stitch between two pads along a row, over a third): the
     // stretch is laid once, as KiCad flags a track lying along another of its own net (track_self_crossing)
     const laidSegs = new Map<string, [Pt, Pt, number][]>();
-    const dropped = this.danglingStubs();
+    const dropped = this.danglingStubs(); const cuts = this.crossCuts(dropped);
     for (const c of this.conns) {
       if (c.moot && !c.nodes) continue;
-      const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b; const rep: ConnReport = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 }; connections.push(rep);
+      const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b; const rep: ConnReport = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 }; if (!c.spoke) connections.push(rep);
       if (!c.nodes) {
         failed.push({ net: c.net, a: ea.p, b: eb.p }); Object.assign(rep, this.reports.get(c.id) || {});
         const bx = this.fanReport && this.fanReport.boxed.find((b) => b.pad === rep.from.pad || b.pad === rep.to.pad);   // the fan-out found no way out of the pin
@@ -2855,7 +2938,10 @@ export class Router {
         if (Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) < 1e-6) return; const k = c.net + "\n" + l; let kept = laidSegs.get(k); if (!kept) laidSegs.set(k, kept = []);
         for (const [a, b] of uncovered(a0, b0, w, kept)) { kept.push([a, b, w]); items.push({ kind: "segment", node: P.segmentNode(doc, a, b, w, G.layers[l], net), net, netName: c.net, conn: c.id }); segments++; length += Math.hypot(a[0] - b[0], a[1] - b[1]); }
       };
-      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg" && !dropped.has(o)) seg(sh.a, sh.b, o.layers[0], +(sh.r * 2).toFixed(4)); }   // stubs and runs, each at its own width
+      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t !== "seg" || dropped.has(o)) continue;   // stubs and runs, each at its own width
+        const w = +(sh.r * 2).toFixed(4), at = cuts.get(o); if (!at) { seg(sh.a, sh.b, o.layers[0], w); continue; }
+        const pts: Pt[] = [sh.a, ...at.slice().sort((p, q) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) - Math.hypot(q[0] - sh.a[0], q[1] - sh.a[1])), sh.b];
+        for (let i = 0; i + 1 < pts.length; i++) seg(pts[i], pts[i + 1], o.layers[0], w); }
       for (const gi of c.viaCells) { const vk = c.net + "\n" + gi; if (viaSeen.has(vk)) continue; viaSeen.add(vk); const p = this.mm({ ix: gi % G.W, iy: (gi / G.W) | 0 }); items.push({ kind: "via", node: P.viaNode(doc, p[0], p[1], c.cls.viaD, c.cls.viaDrill, net, span), net, netName: c.net, conn: c.id }); vias++; }
     }
     // an escape is laid with the first route that starts from it; one nothing was routed from stays off the board
@@ -2867,7 +2953,7 @@ export class Router {
     }
     if (this.fanReport) this.fanReport.used = used;
     for (const v of this.fenceVias) { items.push({ kind: "via", node: P.viaNode(doc, v.p[0], v.p[1], v.cls.viaD, v.cls.viaDrill, v.obj, span), net: v.obj, netName: v.net, conn: -1 }); vias++; }
-    const total = this.conns.filter((c) => c.nodes || !c.moot).length;
+    const total = this.conns.filter((c) => !c.spoke && (c.nodes || !c.moot)).length;
     return { items, total, routed: total - failed.length, failed, segments, vias, length, ms, passes, zoneEnds, zoneCovered: this.zoneCovered,
       grid: { pitch: G.g, w: G.W, h: G.H, layers: G.layers.filter((_, i) => G.routable[i]) }, nets: this.nets.length, connections, pairs: Array.from(this.pairReports.values()), impedance: this.zReports, matched: this.matchReports, domains: this.domainReport(), fences: this.fenceReports, groups: this.groupReport(), fanout: (this.fanReport ? Object.assign({}, this.fanReport, this.fanNote) : this.fanNote) as RouteResult["fanout"], plan: this.planReport(), ladder: this.ladderRep || ((this.opts.ripup ?? RIPUP) === "ladder" ? emptyLadder() : undefined) };
   }

@@ -21,6 +21,8 @@
 #include "ar_router.h"
 #include "ar_router_util.h"
 #include <array>
+#include <map>
+#include <set>
 #include <cmath>
 
 namespace ANALYSIS
@@ -354,7 +356,7 @@ std::vector<Pt> spokeTips( const PadThermal& pd, double aGrow )
 }
 
 
-std::optional<PourState> Router::pourState( const NetInfo& net )
+std::optional<PourState> Router::pourState( const NetInfo& net, bool strict )
 {
     const int        GW = G.W, GH = G.H, WH = GW * GH;
     const Pour&      pour = *net.pour;
@@ -448,10 +450,39 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         lab.assign( WH, 0 );
         std::vector<int> stack;
         const U8*        blk = block[l].empty() ? nullptr : &block[l];
+        std::vector<uint8_t> ok( WH );
+
+        for( int i = 0; i < WH; i++ )
+            ok[i] = mask[i] && !free[i] && !( blk && ( *blk )[i] ) ? 1 : 0;
+
+        if( strict )   // KiCad's fill drops necks narrower than its minimum width: a grid's one-cell channel joins nothing
+        {
+            auto nb = [&]( const std::vector<uint8_t>& a, int i ) -> std::array<uint8_t, 4>
+            {
+                const int x = i % GW;
+                return { (uint8_t) ( x > 0 ? a[i - 1] : 0 ), (uint8_t) ( x < GW - 1 ? a[i + 1] : 0 ), (uint8_t) ( i >= GW ? a[i - GW] : 0 ),
+                         (uint8_t) ( i + GW < WH ? a[i + GW] : 0 ) };
+            };
+            std::vector<uint8_t> er( WH ), op( WH );
+
+            for( int i = 0; i < WH; i++ )
+            {
+                const auto n = nb( ok, i );
+                er[i] = ok[i] && n[0] && n[1] && n[2] && n[3] ? 1 : 0;
+            }
+
+            for( int i = 0; i < WH; i++ )
+            {
+                const auto n = nb( er, i );
+                op[i] = ok[i] && ( er[i] || n[0] || n[1] || n[2] || n[3] ) ? 1 : 0;
+            }
+
+            ok.swap( op );
+        }
 
         for( int i0 = 0; i0 < WH; i0++ )
         {
-            if( !mask[i0] || free[i0] || lab[i0] || ( blk && ( *blk )[i0] ) )
+            if( !ok[i0] || lab[i0] )
                 continue;
 
             lab[i0] = ++pieces;
@@ -465,7 +496,7 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
 
                 for( int j : { x > 0 ? i - 1 : -1, x < GW - 1 ? i + 1 : -1, i - GW, i + GW } )
                 {
-                    if( j >= 0 && j < WH && mask[j] && !free[j] && !lab[j] && !( blk && ( *blk )[j] ) )
+                    if( j >= 0 && j < WH && ok[j] && !lab[j] )
                     {
                         lab[j] = pieces;
                         stack.push_back( j );
@@ -509,8 +540,25 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         return !lab.empty() && ix >= 0 && iy >= 0 && ix < GW && iy < GH ? lab[iy * GW + ix] : 0;
     };
 
+    // what touches each piece of fill (pads by index, routes by id): a piece only one pad touches is what KiCad's DRC
+    // calls an isolated island, and spokes into it do not count
+    std::map<int, std::set<int>> touch;
+    auto touched = [&]( int id, int who ) { touch[id].insert( who ); };
+
+    struct Thermal
+    {
+        AnchorP a;
+        int     l;
+        std::vector<std::array<int, 3>> tips;
+        std::vector<Pt> d;
+    };
+
+    std::vector<Thermal> thermal;
+    int ai = -1;
+
     for( const AnchorP& a : anchors )   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
     {
+        ai++;
         const int k = connOf( *a );
 
         if( k == 0 )
@@ -521,8 +569,9 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         if( k == 1 )
         {
             std::vector<std::array<int, 2>> tips;
+            const std::vector<Pt>           offs = spokeTips( *a->pad, reach( *a ) + G.g );
 
-            for( const Pt& t : spokeTips( *a->pad, reach( *a ) + G.g ) )
+            for( const Pt& t : offs )
                 tips.push_back( { (int) jsRound( ( a->p[0] + t[0] - G.ox ) / G.g ), (int) jsRound( ( a->p[1] + t[1] - G.oy ) / G.g ) } );
 
             for( int l : a->layers )
@@ -539,6 +588,19 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
                 {
                     for( int id : ids )
                         join( grpOf( *a ), ng + id );
+                }
+
+                if( l < (int) label.size() && !label[l].empty() )
+                {
+                    for( int id : ids )
+                        touched( id, ai );
+
+                    Thermal t{ a, l, {}, offs };
+
+                    for( const auto& [ix, iy] : tips )
+                        t.tips.push_back( { ix, iy, at( l, ix, iy ) } );
+
+                    thermal.push_back( std::move( t ) );
                 }
             }
 
@@ -577,7 +639,10 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
                         continue;
 
                     if( const int id = at( l, cx + dx, cy + dy ) )
+                    {
                         join( grpOf( *a ), ng + id );
+                        touched( id, ai );
+                    }
                 }
             }
         }
@@ -619,7 +684,10 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
         for( const Node& n : cells )
         {
             if( const int id = at( n.l, n.ix, n.iy ) )
+            {
                 join( me, ng + id );
+                touched( id, -1 - c->id );
+            }
         }
 
         for( int gi : c->viaCells )
@@ -627,8 +695,40 @@ std::optional<PourState> Router::pourState( const NetInfo& net )
             for( size_t l = 0; l < label.size(); l++ )
             {
                 if( const int id = at( (int) l, gi % GW, gi / GW ) )
+                {
                     join( me, ng + id );
+                    touched( id, -1 - c->id );
+                }
             }
+        }
+    }
+
+    // the pads KiCad's DRC would call starved: fewer spokes into fill that joins something than the minimum.  Spokes
+    // into an isolated island count only when nothing else does, and any track that leaves the pad (on any layer) with
+    // its far end over this layer's fill counts as a spoke first, so a pad whose spokes reach only such an island is
+    // starved as soon as it has a track: it gets one along a spoke, which joins the island to more than the pad.
+    for( const Thermal& t : thermal )
+    {
+        auto lone = [&]( int id ) { auto it = touch.find( id ); return it == touch.end() || it->second.size() <= 1; };
+        int  S = 0, I = 0;
+
+        for( const auto& q : t.tips )
+        {
+            if( q[2] )
+                ( lone( q[2] ) ? I : S )++;
+        }
+
+        if( ( S > 0 && S < s.minResolvedSpokes ) || ( S == 0 && I > 0 ) )
+        {
+            Starved sv{ t.a, t.l, S, s.minResolvedSpokes, {} };
+
+            for( size_t i = 0; i < t.tips.size(); i++ )
+            {
+                if( t.tips[i][2] )
+                    sv.tips.push_back( { t.tips[i][0], t.tips[i][1], t.d[i], lone( t.tips[i][2] ), t.tips[i][2] } );
+            }
+
+            st.starved.push_back( std::move( sv ) );
         }
     }
 
@@ -852,6 +952,8 @@ void Router::stitch( const std::function<bool()>& timeUp )
                 break;
         }
 
+        feedThermals( *net );
+
         // A drop into the pour that no longer joins anything (its pad has since been tied to the main body another way,
         // or it ended in a piece nothing else is in) is a stub: take out each one the net stays whole without.
         auto loose = [&]() -> double
@@ -881,7 +983,7 @@ void Router::stitch( const std::function<bool()>& timeUp )
             if( timeUp() )
                 break;
 
-            if( !c->nodes || !c->zoneEnd || std::any_of( conns.begin(), conns.end(), [&]( const ConnP& o ) { return o->nodes && o->landed == c->id; } ) )
+            if( !c->nodes || !c->zoneEnd || c->spoke || std::any_of( conns.begin(), conns.end(), [&]( const ConnP& o ) { return o->nodes && o->landed == c->id; } ) )
                 continue;
 
             if( base < 0 )
@@ -906,6 +1008,160 @@ void Router::stitch( const std::function<bool()>& timeUp )
 
 /// Supply tracks are routed at the class width, so they never cost a connection, and then fattened piece by piece
 /// wherever the exact clearances leave the room: wide along the run, necked down at tight pads.
+/// route.ts crossesOwn: would a straight track p-q on layer l cross one of the net's own tracks anywhere but at p
+/// (KiCad's DRC flags a track crossing another of its own net: track_self_crossing)?
+bool Router::crossesOwn( const NetInfo& net, int l, const Pt& p, const Pt& q )
+{
+    auto cr = []( const Pt& o, const Pt& a, const Pt& b ) { return ( a[0] - o[0] ) * ( b[1] - o[1] ) - ( a[1] - o[1] ) * ( b[0] - o[0] ); };
+    auto at = []( const Pt& u, const Pt& v ) { return jsHypot( u[0] - v[0], u[1] - v[1] ) < 1e-6; };
+    const double eps = 1e-9;
+
+    for( const ConnP& c : net.conns )
+    {
+        if( !c->nodes )
+            continue;
+
+        for( const ObstacleP& o : c->shapes )
+        {
+            const Shape& sh = *o->shape;
+
+            if( sh.t != Shape::SEG || o->layers[0] != l )
+                continue;
+
+            const Pt     a = sh.a, b = sh.b;
+            const double d1 = cr( a, b, p ), d2 = cr( a, b, q ), d3 = cr( p, q, a ), d4 = cr( p, q, b );
+
+            if( std::abs( d1 ) < eps && std::abs( d2 ) < eps )   // on one line: any shared stretch past p is a crossing
+            {
+                double L = jsHypot( q[0] - p[0], q[1] - p[1] );
+
+                if( !L )
+                    L = 1;
+
+                const double ux = ( q[0] - p[0] ) / L, uy = ( q[1] - p[1] ) / L;
+                const double ta = ( a[0] - p[0] ) * ux + ( a[1] - p[1] ) * uy, tb = ( b[0] - p[0] ) * ux + ( b[1] - p[1] ) * uy;
+
+                if( std::max( ta, tb ) > 1e-6 && std::min( ta, tb ) < L - 1e-6 )
+                    return true;
+
+                continue;
+            }
+
+            if( ( ( d1 > eps && d2 < -eps ) || ( d1 < -eps && d2 > eps ) ) && ( ( d3 > eps && d4 < -eps ) || ( d3 < -eps && d4 > eps ) ) )
+                return true;
+
+            if( std::abs( d2 ) < eps && std::min( a[0], b[0] ) - 1e-9 <= q[0] && q[0] <= std::max( a[0], b[0] ) + 1e-9
+                && std::min( a[1], b[1] ) - 1e-9 <= q[1] && q[1] <= std::max( a[1], b[1] ) + 1e-9 && !at( q, a ) && !at( q, b ) )
+                return true;   // ends on its side
+
+            if( ( std::abs( d3 ) < eps && !at( a, p ) ) || ( std::abs( d4 ) < eps && !at( b, p ) ) )
+            {
+                const Pt     w = std::abs( d3 ) < eps ? a : b;
+                const double L2 = ( q[0] - p[0] ) * ( q[0] - p[0] ) + ( q[1] - p[1] ) * ( q[1] - p[1] );
+                const double t = ( ( w[0] - p[0] ) * ( q[0] - p[0] ) + ( w[1] - p[1] ) * ( q[1] - p[1] ) ) / ( L2 ? L2 : 1 );
+
+                if( t > 1e-6 && t < 1 - 1e-6 )
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+
+/// route.ts feedThermals: a thermal pad whose spokes reach too little live fill on a layer (tracks fenced the fill round
+/// it into an island, or took most of its spokes' room) gets short tracks out along its spokes into the fill: KiCad's
+/// DRC counts each as a spoke (DRC_TEST_PROVIDER_ZONE_CONNECTIONS), and one into an island joins the island to more
+/// than the pad.
+void Router::feedThermals( NetInfo& net )
+{
+    const std::optional<PourState> st = pourState( net, true );
+
+    if( !st || st->starved.empty() )
+        return;
+
+    const Pour& pour = *net.pour;
+
+    for( const Starved& sv : st->starved )
+    {
+        const AnchorP&     a = sv.a;
+        const PadThermal&  pd = *a->pad;
+        int                S = sv.S;
+        std::set<int>      opened;
+        RuleClassP         cls;
+
+        for( const ConnP& c : net.conns )
+        {
+            if( c->nodes )
+            {
+                cls = c->cls;
+                break;
+            }
+        }
+
+        if( !cls )
+            cls = !net.conns.empty() ? net.conns[0]->cls : classFor( net.key, INF );
+
+        const double bw = pd.bw >= 0 ? pd.bw : pour.bw, w = std::max( cls->width, bw );
+        std::vector<const StarvedTip*> order;
+
+        for( const StarvedTip& t : sv.tips )
+            if( !t.lone )
+                order.push_back( &t );
+
+        for( const StarvedTip& t : sv.tips )
+            if( t.lone )
+                order.push_back( &t );
+
+        for( const StarvedTip* t : order )
+        {
+            if( S >= sv.need )
+                break;
+
+            const Pt    e = { r6( a->p[0] + t->d[0] ), r6( a->p[1] + t->d[1] ) };
+            const Shape sh = Shape::Seg( { a->p[0], a->p[1] }, e, w / 2 );
+
+            if( !clearOf( sh, sv.l, net.key, cls->clr ) || crossesOwn( net, sv.l, a->p, e ) )
+                continue;
+
+            const int cx = (int) jsRound( ( a->p[0] - G.ox ) / G.g ), cy = (int) jsRound( ( a->p[1] - G.oy ) / G.g );
+            ConnP     c = std::make_shared<Conn>();
+            c->id = (int) conns.size();
+            c->net = net.key;
+            c->cls = cls;
+            c->a = a;
+            c->b = a;
+            c->len = 0;
+            c->nodes = std::make_shared<std::vector<Node>>( std::vector<Node>{ { cx, cy, sv.l }, { t->ix, t->iy, sv.l } } );
+            auto o = std::make_shared<Obstacle>();
+            o->net = net.key;
+            o->layers = { sv.l };
+            o->shape = mk( sh );
+            o->clr = cls->clr;
+            c->shapes.push_back( o );
+            c->zoneEnd = true;
+            c->stitch = true;
+            c->spoke = true;
+            conns.push_back( c );
+            net.conns.push_back( c );
+            place( *c, 1 );
+            stat.thermalTracks++;
+            S++;
+
+            if( t->lone && !opened.count( t->id ) )   // the island now joins the track too
+            {
+                opened.insert( t->id );
+
+                for( const StarvedTip& q : sv.tips )
+                    if( q.id == t->id )
+                        S++;
+            }
+        }
+    }
+}
+
+
 void Router::widen()
 {
     for( const ConnP& c : conns )

@@ -246,14 +246,67 @@ RouteResult Router::result()
         }
     }
 
+    // route.ts crossCuts: two tracks of one net that cross on a layer (routes laid at different times may) are each cut
+    // where they cross, so they meet there end to end instead: KiCad's DRC warns of a track crossing another of its own net.
+    std::map<const Obstacle*, std::vector<Pt>> cuts;
+    {
+        JsMap<std::string, std::vector<const Obstacle*>> by;
+
+        for( const ConnP& c : conns )
+        {
+            if( !c->nodes )
+                continue;
+
+            for( const ObstacleP& o : c->shapes )
+            {
+                const Shape& sh = *o->shape;
+
+                if( sh.t != Shape::SEG || dropped.count( o.get() ) || jsHypot( sh.a[0] - sh.b[0], sh.a[1] - sh.b[1] ) < 1e-6 )
+                    continue;
+
+                const std::string k = c->net + "\n" + std::to_string( o->layers[0] );
+
+                by.at( k ).push_back( o.get() );
+            }
+        }
+
+        auto cr = []( const Pt& o, const Pt& a, const Pt& b ) { return ( a[0] - o[0] ) * ( b[1] - o[1] ) - ( a[1] - o[1] ) * ( b[0] - o[0] ); };
+        auto near = []( const Pt& u, const Pt& v ) { return jsHypot( u[0] - v[0], u[1] - v[1] ) < 1e-6; };
+        const double eps = 1e-9;
+
+        for( const auto& [k, list] : by )
+        {
+            for( size_t i = 0; i < list.size(); i++ )
+            {
+                for( size_t j = i + 1; j < list.size(); j++ )
+                {
+                    const Pt a = list[i]->shape->a, b = list[i]->shape->b, p = list[j]->shape->a, q = list[j]->shape->b;
+                    const double d1 = cr( p, q, a ), d2 = cr( p, q, b ), d3 = cr( a, b, p ), d4 = cr( a, b, q );
+
+                    if( !( ( ( d1 > eps && d2 < -eps ) || ( d1 < -eps && d2 > eps ) ) && ( ( d3 > eps && d4 < -eps ) || ( d3 < -eps && d4 > eps ) ) ) )
+                        continue;
+
+                    const double t = d1 / ( d1 - d2 );
+                    const Pt     x = { r6( a[0] + ( b[0] - a[0] ) * t ), r6( a[1] + ( b[1] - a[1] ) * t ) };
+
+                    if( near( a, x ) || near( b, x ) || near( p, x ) || near( q, x ) )
+                        continue;
+
+                    cuts[list[i]].push_back( x );
+                    cuts[list[j]].push_back( x );
+                }
+            }
+        }
+    }
+
     for( const ConnP& c : conns )
     {
         if( c->moot && !c->nodes )
             continue;
 
         const AnchorP ea = c->ends ? c->ends->first : c->a, eb = c->ends ? c->ends->second : c->b;
-        R.connections.emplace_back();
-        ConnReport& rep = R.connections.back();
+        ConnReport  spare;   // a thermal pad's spoke track is laid but is no connection of its own
+        ConnReport& rep = c->spoke ? spare : R.connections.emplace_back();
         rep.net = c->net;
         rep.from = end( ea->p );
         rep.to = end( eb->p );
@@ -341,8 +394,19 @@ RouteResult Router::result()
 
             const double w = jsFixed( sh.r * 2, 4 );
             auto&        kept = laidSegs[c->net + "\n" + std::to_string( o->layers[0] )];
+            std::vector<Pt> pts{ sh.a };
 
-            for( const auto& [a, b] : uncovered( sh.a, sh.b, w, kept ) )
+            if( auto ct = cuts.find( o.get() ); ct != cuts.end() )
+            {
+                std::vector<Pt> at = ct->second;
+                jsSort( at, [&]( const Pt& p, const Pt& q ) { return jsHypot( p[0] - sh.a[0], p[1] - sh.a[1] ) - jsHypot( q[0] - sh.a[0], q[1] - sh.a[1] ); } );
+                pts.insert( pts.end(), at.begin(), at.end() );
+            }
+
+            pts.push_back( sh.b );
+
+            for( size_t pi = 0; pi + 1 < pts.size(); pi++ )
+            for( const auto& [a, b] : uncovered( pts[pi], pts[pi + 1], w, kept ) )
             {
                 kept.emplace_back( a, b, w );
                 RouteItem it;
@@ -453,7 +517,7 @@ RouteResult Router::result()
 
     for( const ConnP& c : conns )
     {
-        if( c->nodes || !c->moot )
+        if( !c->spoke && ( c->nodes || !c->moot ) )
             total++;
     }
 

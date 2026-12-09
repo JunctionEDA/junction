@@ -239,6 +239,7 @@ struct Conn
     bool       zoneEnd = false;
     std::optional<std::pair<AnchorP, AnchorP>> ends;
     bool       stitch = false;
+    bool       spoke = false;                   ///< feedThermals(): a track out along a thermal pad's spoke
     std::optional<int> planeOnly;
     bool       moot = false, pair = false;
     std::optional<std::string> why, pairOnly;   ///< pairOnly: a pair's connection whose coupled run could not be laid
@@ -596,12 +597,33 @@ struct FenceVia
     RuleClassP  cls;
 };
 
+/// route.ts Starved: a thermal pad KiCad's DRC would call starved on a layer (pourState): S spokes reach fill that
+/// joins something, need is the board's minimum; tips are its spokes' ends with the piece each reaches (lone: an island
+/// only this pad touches).
+struct StarvedTip
+{
+    int  ix, iy;
+    Pt   d;
+    bool lone;
+    int  id;
+};
+
+struct Starved
+{
+    AnchorP                 a;
+    int                     l;
+    int                     S;
+    int                     need;
+    std::vector<StarvedTip> tips;
+};
+
 struct PourState
 {
     mutable std::vector<int>   parent;
     int                        main = 0;
     std::vector<Node>          cells;
     std::map<const Conn*, int> node;
+    std::vector<Starved>       starved;
 
     int root( int i ) const;
     int connRoot( const Conn* c ) const;
@@ -611,7 +633,7 @@ struct Stat
 {
     int noSoft = 0, noBlockers = 0, tooMany = 0, ripped = 0, ripLimit = 0, cornersCut = 0, planeShortcuts = 0, cuts = 0, noCut = 0,
         cutRipped = 0, combed = 0, necked = 0, unescaped = 0, replans = 0, replanBooked = 0, replanConns = 0, fine = 0, viasSaved = 0,
-        deadEnds = 0, stitched = 0, stitchFailed = 0, stubsRemoved = 0, joinedOwn = 0;
+        deadEnds = 0, stitched = 0, stitchFailed = 0, stubsRemoved = 0, joinedOwn = 0, thermalTracks = 0;
 };
 
 struct PlanStat
@@ -815,8 +837,10 @@ public:
     void fewerVias( const std::function<bool()>& timeUp );
 
     void planeShortcuts( const std::function<bool()>& timeUp );
-    std::optional<PourState> pourState( const NetInfo& net );
+    std::optional<PourState> pourState( const NetInfo& net, bool strict = false );
     void stitch( const std::function<bool()>& timeUp );
+    void feedThermals( NetInfo& net );
+    bool crossesOwn( const NetInfo& net, int l, const Pt& p, const Pt& q );
     void widen();
 
     void validate();
