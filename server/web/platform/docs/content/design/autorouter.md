@@ -5,7 +5,7 @@ section: design
 order: 2
 new: true
 where: Tools → External Plugins → Autoroute... / Auto Place...
-keywords: [autorouter, autoroute, auto route, autoplace, auto place, placement, routing, ai routing, fanout, differential pairs, length matching, impedance, vias]
+keywords: [ground pour, power pour, copper pour, high current, via array, stitching vias, autorouter, autoroute, auto route, autoplace, auto place, placement, routing, ai routing, fanout, differential pairs, length matching, impedance, vias]
 ---
 ## Autoroute
 
@@ -20,6 +20,7 @@ keywords: [autorouter, autoroute, auto route, autoplace, auto place, placement, 
 | Place vias | Whether it may change layers |
 | Rip up and retry | Whether it may take its own routes up again to make room |
 | Connect to zones | Whether a pad may be joined by reaching its net's pour |
+| Add pours | Let the router design the ground and high-current power pours itself (see below) |
 | Effort | How long it keeps trying |
 
 Track width, clearance and via size come from each net's class in Board Setup, and your existing tracks are never moved. Text on a copper layer (board text, text boxes and footprint texts that are shown) counts as copper: tracks and vias keep the board clearance from its box (for multi-line text, the box of the whole block, turned with the text). Graphic shapes drawn on a copper layer (lines, arcs, curves, rectangles, circles and polygons, on the board or in footprints other than net ties) count as copper too: their stroke, and their inside when filled. A shape with no net that touches copper of one net belongs to that net, as KiCad gives it; any other shape with no net is kept clear of at the board clearance. Where a pour connects pads with thermal reliefs, the autorouter counts a pad as joined only where its four spokes reach the fill, and lays a track to the pads the spokes cannot reach, or that fewer spokes reach than the board's minimum (Board Setup > Constraints, minimum thermal relief spoke count). Teardrops are not pours: KiCad lays them again for the new tracks, so a route never ends in one, and pads that seem joined only through old teardrops are routed. No via is placed closer to a drilled pad hole, or to another via, than the board's minimum hole-to-hole distance. Around each pad with thermal reliefs, the paths of the minimum number of spokes are kept free of tracks, so the refilled pour still reaches the pad. Where tracks still fence the fill round such a pad into an island that joins nothing else, or leave it fewer live spokes than the minimum, the pad gets a short track out along a spoke into the fill, which KiCad counts as a spoke. Two tracks of one net that cross are cut where they cross, so they meet end to end. Press **Route** and you watch the tracks appear. **Stop and keep** keeps what is routed so far; **Cancel** changes nothing. Undo takes the whole run back in one step. If some connections rely on a pour, refill the zones ([[B]]) afterwards.
@@ -36,6 +37,22 @@ What it does beyond plain routing:
 - **Pours:** pads cut off from a ground pour are stitched back to it.
 
 Every connection it cannot make is listed with the reason (no room, a rule that leaves no way out of a pad), so you know what to fix in the placement.
+
+### Ground and power pours for high-current boards
+
+Tick **Add pours** (on by default on a board with no copper pour yet) and the router designs the pours itself before it routes, the way you would on a power board:
+
+- **Ground.** The ground net (the ground-named net with the most pads) is poured on both sides of a one or two layer board. On four layers and more it gets the outer layers and the first inner layer as a solid reference plane.
+- **Which supplies count as high current.** A supply carrying 1 A or more gets a pour of its own. The current comes from the Constraint Manager (Inspect → Constraint Manager, the current column), or from what its net class's track width carries when you gave it a wide class. A supply with two or more power-sized pads (4 mm² and up) and no current anywhere is sized like a 1 mm track, and the report tells you to give it a current.
+- **Width from the current.** The copper width each supply needs comes from IPC-2221 for its current, the stackup's copper thickness and a 10 °C rise. That is the same rule the current-carrying check in DRC uses, so what the router lays passes it.
+- **Supplies routed first, then poured.** On one and two layer boards each high-current supply is routed before anything else, with tracks that full width. That track is the narrowest neck the current ever meets. The router then pours the supply around its tracks, vias and pads. If the full width cannot get through, it tries again with vias, then at half the width, and the report says which nets ended up narrower than they should be. On four layers and more, the supply with the most current gets the last inner layer as its plane. Other supplies get an island there around their pads when one fits, and are routed wide and poured on the outer layer when it doesn't.
+- **Switch nodes stay small.** A converter's switch node (a net named SW, LX, PHASE or SW_NODE) carries high current but switches fast, so it radiates. It gets the width its current needs on its pads' layer and a tight pour around that copper, and never a plane or an island.
+- **Via arrays.** Where a current changes layer (a power pad dropping into its plane, a via in a supply's track), the router places as many vias side by side as the current needs. Each via counts for what its barrel carries under IPC-2221.
+- **Stitching vias.** Wherever a net is poured on two layers, stitching vias tie the pours together, every 4 mm for the ground.
+- **Thermal reliefs.** Ground pours use thermal reliefs. A supply's pour connects its surface-mount pads solid and its through-hole pads with thermal reliefs, with spokes sized to the current. The router keeps the spoke paths free, as it does for any pour.
+- **Existing pours are left alone.** A layer another net already uses as a plane gets no new pour, and new outlines keep clear of existing ones instead of covering them.
+
+Everything else is then routed around the pours. The zones are added in the same undo step and filled right away. The report lists each poured net with its layers, current, width, array vias and stitching vias. For AI tools, `pours: true` on an autoroute does the same, and `pours: {currents: {"+12V": 8}}` gives currents directly.
 
 ### In the desktop app
 

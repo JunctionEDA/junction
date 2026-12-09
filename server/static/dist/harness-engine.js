@@ -29209,6 +29209,38 @@ var require_pcb_tools = __commonJS({
         if (zoneDefaultSettings().fillMode === 2 && thievingAllowed(doc2)) setZoneFillMode(node2, "thieving");
         return node2;
       }
+      function pourZoneNode(doc2, z22, net) {
+        const node2 = zoneNode(doc2, z22.outline, z22.layer, net);
+        const set2 = (key32, value) => {
+          const i = node2.findIndex((c) => Array.isArray(c) && c[0] === key32);
+          if (i >= 0) node2[i] = value;
+          return i >= 0;
+        };
+        const conn = ["connect_pads"];
+        if (z22.padConnection === "thermal_tht") conn.push("thru_hole_only");
+        else if (z22.padConnection === "solid") conn.push("yes");
+        else if (z22.padConnection === "none") conn.push("no");
+        conn.push(["clearance", r66(z22.clearance ?? zoneDefaultSettings().clearance)]);
+        set2("connect_pads", conn);
+        if (typeof z22.minThickness === "number") set2("min_thickness", ["min_thickness", r66(z22.minThickness)]);
+        const fill22 = node2.find((c) => Array.isArray(c) && c[0] === "fill");
+        if (fill22) {
+          for (const c of fill22) if (Array.isArray(c)) {
+            if (c[0] === "thermal_gap" && typeof z22.thermalGap === "number") c[1] = r66(z22.thermalGap);
+            if (c[0] === "thermal_bridge_width" && typeof z22.spokeWidth === "number") c[1] = r66(z22.spokeWidth);
+          }
+        }
+        if (typeof z22.priority === "number") {
+          if (!set2("priority", ["priority", z22.priority]) && z22.priority > 0) {
+            const at32 = node2.findIndex((c) => Array.isArray(c) && c[0] === "connect_pads");
+            node2.splice(at32, 0, ["priority", z22.priority]);
+          }
+        }
+        if (Array.isArray(z22.holes)) {
+          for (const h3 of z22.holes) if (h3.length >= 3) node2.push(["polygon", ["pts", ...h3.map(xy)]]);
+        }
+        return node2;
+      }
       function ruleAreaNode(pts2, layers) {
         return [
           "zone",
@@ -143868,6 +143900,7 @@ ${setEnd3(b.name)}`);
         base64Bytes: base64Bytes2,
         imageMm,
         zoneNode,
+        pourZoneNode,
         ruleAreaNode,
         zonePriority,
         setZoneFillMode,
@@ -224483,6 +224516,32 @@ function routeRequest(doc2, e, R3) {
   const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [boardNet2(doc2, n3).name, v.filter(Array.isArray)])) : void 0;
   const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num23(e.view.margin) } : void 0;
   const ropts = { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0, precheck: e.precheck === false ? false : void 0, earlyStop: e.early_stop === false ? false : void 0, retryOpen: e.retry_open === false ? false : void 0 };
+  if (e.pours !== void 0 && e.pours !== false) {
+    if (e.pours === true) ropts.pours = true;
+    else if (e.pours && typeof e.pours === "object" && !Array.isArray(e.pours)) {
+      const q6 = e.pours;
+      const known = ["nets", "currents", "temp_rise", "min_current", "ground", "stitch_spacing", "stitch"];
+      for (const k of Object.keys(q6)) if (!known.includes(k)) throw coded("INVALID_PARAM", `autoroute: pours has no field "${k}". Its fields: ${known.join(", ")}.`, "pours." + k);
+      const currents = {};
+      if (q6.currents !== void 0) {
+        if (!q6.currents || typeof q6.currents !== "object") throw coded("INVALID_PARAM", "pours.currents must be an object of net name to amps", "pours.currents");
+        for (const [n3, a] of Object.entries(q6.currents)) {
+          if (typeof a !== "number" || !(a >= 0)) throw coded("INVALID_PARAM", `pours.currents.${n3} must be 0 or more (amps)`, "pours.currents");
+          currents[boardNet2(doc2, n3).name] = a;
+        }
+      }
+      ropts.pours = {
+        nets: Array.isArray(q6.nets) ? q6.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0,
+        currents: Object.keys(currents).length ? currents : void 0,
+        tempRise: num23(q6.temp_rise),
+        minCurrent: num23(q6.min_current),
+        ground: q6.ground === false ? false : void 0,
+        stitchSpacing: num23(q6.stitch_spacing),
+        stitch: q6.stitch === false ? false : void 0
+      };
+    } else throw coded("INVALID_PARAM", "pours must be true, false or an object", "pours");
+    ropts.zones = true;
+  }
   return { nets: nets2, view, ropts };
 }
 async function planEngineRoute(doc2, e) {
@@ -224503,6 +224562,7 @@ async function planEngineRoute(doc2, e) {
   const P5 = PCB6(), table4 = P5.netTable(doc2);
   const netObj = (name) => name ? table4.byName.get(name) || { code: 0, name } : null;
   a.items = a.items.map((i) => ({ netName: i.netName, conn: i.conn, node: i.kind === "via" ? P5.viaNode(doc2, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null) : P5.segmentNode(doc2, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)) }));
+  a.zoneNodes = Array.isArray(a.zones) ? a.zones.map((z2) => ({ netName: z2.netName, node: P5.pourZoneNode(doc2, z2, netObj(z2.netName)) })) : [];
   a.__core = true;
   return a;
 }
@@ -225319,6 +225379,7 @@ function build3(input) {
           if (!R3 || !R3.route) throw new ToolError("the autorouter is not loaded in this editor");
           const { nets: nets2, view, ropts } = routeRequest(doc2, e, R3);
           const core2 = e.__route;
+          if (ropts.pours && !core2) throw coded("UNSUPPORTED", "autoroute: pours are planned by the board engine, which is not running here; leave pours out or use an editor with the engine");
           const res = core2 || R3.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), ropts);
           const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r46), to: f5.b.map(r46) }));
           if (view) {
@@ -225339,6 +225400,12 @@ function build3(input) {
             if (key4) have.add(key4);
             const c = added(doc2, it.node);
             if (!c.netName && it.netName) c.netName = it.netName;
+            changes.push(c);
+            ids.push(c.id);
+          }
+          for (const z2 of core2 && Array.isArray(core2.zoneNodes) ? core2.zoneNodes : []) {
+            const c = added(doc2, z2.node);
+            if (!c.netName && z2.netName) c.netName = z2.netName;
             changes.push(c);
             ids.push(c.id);
           }
@@ -225369,6 +225436,24 @@ function build3(input) {
               layer_changes: conns.filter((c) => c.routed && c.vias > 0).slice(0, 80).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, vias: c.vias, layers: c.layers, length_mm: r46(c.length), straight_mm: c.detourRatio ? r46(c.length / c.detourRatio) : void 0 }))
             } : void 0,
             domains: res.domains ? { kept_apart: res.domains.kinds, quiet_mm: res.domains.quiet, noisy_mm: res.domains.noisy, relaxed: res.domains.relaxed } : void 0,
+            pours: Array.isArray(res.pours) ? {
+              zones: Array.isArray(res.zones) ? res.zones.length : 0,
+              nets: res.pours.map((p) => ({
+                net: p.net,
+                role: p.role,
+                layers: p.layers,
+                plane: p.plane,
+                current_a: p.current,
+                current_from: p.source,
+                width_mm: p.width,
+                laid_width_mm: p.laidWidth || void 0,
+                via_amps: p.viaAmps,
+                array_vias: p.viasWanted ? { placed: p.viasPlaced, wanted: p.viasWanted } : void 0,
+                stitching_vias: p.stitchVias,
+                notes: p.notes && p.notes.length ? p.notes : void 0
+              })),
+              note: "The pours are added unfilled: apply a fill_zones edit next (its own call), then run_checks for clearance and the current-carrying checks."
+            } : void 0,
             ground_vias: Array.isArray(res.fences) && res.fences.length ? res.fences.map((f5) => ({ net: f5.net, ground: f5.ground, fence: f5.fence, return_vias: f5.returns, spacing_mm: f5.spacing, note: f5.note })) : void 0,
             note: "Judge this before the person does: a net left unrouted, a power net with a long detour or many vias, or a sensitive net crossing the board is a reason to change the placement or the net order and options and propose again instead."
           } });
@@ -227008,6 +227093,7 @@ var init_proposals2 = __esm({
         "precheck",
         "early_stop",
         "retry_open",
+        "pours",
         "engine"
       ],
       auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"]
@@ -260261,7 +260347,9 @@ async function engineRun(ctx, opts2, me3, onEvent, fresh2) {
   const table4 = P5.netTable(doc2);
   const netObj = (name) => name ? table4.byName.get(name) || { code: 0, name } : null;
   const changes = a.items.map((i) => P5.addedChange(doc2, i.kind === "via" ? P5.viaNode(doc2, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null) : P5.segmentNode(doc2, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)), netObj(i.netName)));
-  return { res: a, changes };
+  const zones = Array.isArray(a.zones) ? a.zones : [];
+  for (const z2 of zones) changes.push(P5.addedChange(doc2, P5.pourZoneNode(doc2, z2, netObj(z2.netName)), netObj(z2.netName)));
+  return { res: Object.assign(a, { zoneCount: zones.length }), changes };
 }
 async function autoroute(ctx, opts2 = {}, ui) {
   const K23 = ctx.K || root2.KiCadCanvas, P5 = root2.PcbTools;
@@ -260298,7 +260386,19 @@ async function autoroute(ctx, opts2 = {}, ui) {
       const ids2 = got.changes.map((c) => c.id);
       for (let i = 0; i < got.changes.length; i += CHUNK) ctx.commit(got.changes.slice(i, i + CHUNK), "autoroute");
       if (ctx.requestRender) ctx.requestRender();
-      return { refillAsked: false, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids: ids2, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
+      const zoneCount = r.zoneCount || 0;
+      if (zoneCount && root2.PcbZoneFill && typeof root2.PcbZoneFill.run === "function") {
+        const zoneIds = ids2.filter((id) => {
+          const it = doc2.items.get(id);
+          return !!it && it.kind === "zone";
+        });
+        try {
+          await root2.PcbZoneFill.run(ctx, { ids: zoneIds, title: null, label: "autoroute", amend: true });
+        } catch (e) {
+          console.warn("autoroute fill", e);
+        }
+      }
+      return { pours: r.pours || void 0, zones: zoneCount, refillAsked: zoneCount > 0, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids: ids2, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
     }
   }
   let res, router;
@@ -260408,7 +260508,7 @@ function openDialog(ctx) {
   }
   const s2 = settingsOf(ctx);
   const dflt = P5.netclassOf(s2, "");
-  let scope, effort, vias2, rip, zones;
+  let scope, effort, vias2, rip, zones, pours = null;
   const layerBoxes = [];
   KD2.open({
     title: "Autoroute",
@@ -260442,6 +260542,15 @@ function openDialog(ctx) {
       row(body, "Rip up and retry", rip);
       zones = check(true, "zones");
       row(body, "Connect to zones", zones);
+      if (engineRoutes()) {
+        const poured = [...doc2.items.values()].some((it) => it.kind === "zone" && !root2.KiCadCanvas.kid(it.node, "keepout") && !root2.KiCadCanvas.kid(it.node, "attr") && (it.net || (root2.KiCadCanvas.kid(it.node, "net") || [])[1]));
+        pours = check(!poured, "pours");
+        pours.title = "Pour the ground on the outer layers (and the first inner layer), give each supply that carries a high current (Constraint Manager current, or a wide net class) a pour round a track as wide as its current needs or an inner plane, with via arrays and stitching vias.";
+        const l = document.createElement("label");
+        l.style.cssText = "display:inline-flex;align-items:center;gap:4px";
+        l.append(pours, document.createTextNode("Ground and high-current supplies"));
+        row(body, "Add pours", l);
+      }
       effort = document.createElement("k-select");
       effort.dataset.k = "effort";
       effort.style.cssText = FIELD;
@@ -260459,7 +260568,8 @@ function openDialog(ctx) {
         return false;
       }
       const e = EFFORT[effort.value] || EFFORT.normal;
-      const opts2 = { nets: scope.value === "sel" ? sel : null, layers, allowVias: vias2.checked, ripUp: rip.checked, zones: zones.checked, passes: e.passes, timeMs: e.timeMs };
+      const opts2 = { nets: scope.value === "sel" ? sel : null, layers, allowVias: vias2.checked, ripUp: rip.checked, zones: zones.checked || !!(pours && pours.checked), passes: e.passes, timeMs: e.timeMs };
+      if (pours && pours.checked) opts2.pours = true;
       setTimeout(() => runWithProgress(ctx, opts2), 0);
       return void 0;
     }
@@ -260524,14 +260634,31 @@ function runWithProgress(ctx, opts2) {
 }
 function report(ctx, s2) {
   const KD2 = root2.KDialogs;
-  if (!s2.failed.length && !s2.zoneEnds && !s2.zoneCovered && !s2.dropped) return;
+  if (!s2.failed.length && !s2.zoneEnds && !s2.zoneCovered && !s2.dropped && !(s2.pours && s2.pours.length)) return;
   KD2.open({
     title: "Autoroute finished",
     width: 460,
     okLabel: "Close",
     build(body) {
       note(body, `${s2.routed} of ${plural(s2.total, "connection")} routed with ${plural(s2.segments, "track segment")} and ${plural(s2.vias, "via")} (${s2.length.toFixed(1)} mm) in ${(s2.ms / 1e3).toFixed(1)} s. Undo takes the whole run back.`);
-      if (s2.zoneEnds || s2.zoneCovered) note(body, `${plural(s2.zoneEnds + s2.zoneCovered, "connection")} rely on a copper zone of their net (${s2.zoneEnds} reach it through a new via). Refill the zones (Edit > Fill All Zones, B) to complete them.`);
+      if ((s2.zoneEnds || s2.zoneCovered) && !s2.zones) note(body, `${plural(s2.zoneEnds + s2.zoneCovered, "connection")} rely on a copper zone of their net (${s2.zoneEnds} reach it through a new via). Refill the zones (Edit > Fill All Zones, B) to complete them.`);
+      if (s2.pours && s2.pours.length) {
+        note(body, `Pours: ${plural(s2.zones || 0, "zone")} added and filled.`);
+        const box3 = document.createElement("div");
+        box3.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
+        for (const p of s2.pours) {
+          const d = document.createElement("div");
+          d.textContent = `${p.net}: ${p.layers.length ? p.layers.join(", ") : "not poured"}` + (p.role === "power" ? ` \u2014 ${(p.current || 0).toFixed(2)} A (${p.source}), ${(p.width || 0).toFixed(2)} mm wide${p.viasWanted ? `, ${p.viasPlaced} of ${p.viasWanted} array vias` : ""}` : "") + (p.stitchVias ? `, ${plural(p.stitchVias, "stitching via")}` : "");
+          box3.appendChild(d);
+          for (const n3 of p.notes || []) {
+            const e = document.createElement("div");
+            e.style.paddingLeft = "16px";
+            e.textContent = n3;
+            box3.appendChild(e);
+          }
+        }
+        body.appendChild(box3);
+      }
       if (s2.dropped) note(body, `The board changed while routing: ${plural(s2.dropped, "route")} no longer fitted and were left out.`);
       if (s2.failed.length) {
         note(body, `${plural(s2.failed.length, "connection")} could not be routed within the design rules and are still shown in the ratsnest:`);

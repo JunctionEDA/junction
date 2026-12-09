@@ -794,6 +794,38 @@
     if (zoneDefaultSettings().fillMode === 2 && thievingAllowed(doc)) setZoneFillMode(node, "thieving");
     return node;
   }
+  function pourZoneNode(doc, z2, net) {
+    const node = zoneNode(doc, z2.outline, z2.layer, net);
+    const set = (key3, value) => {
+      const i = node.findIndex((c) => Array.isArray(c) && c[0] === key3);
+      if (i >= 0) node[i] = value;
+      return i >= 0;
+    };
+    const conn = ["connect_pads"];
+    if (z2.padConnection === "thermal_tht") conn.push("thru_hole_only");
+    else if (z2.padConnection === "solid") conn.push("yes");
+    else if (z2.padConnection === "none") conn.push("no");
+    conn.push(["clearance", r6(z2.clearance ?? zoneDefaultSettings().clearance)]);
+    set("connect_pads", conn);
+    if (typeof z2.minThickness === "number") set("min_thickness", ["min_thickness", r6(z2.minThickness)]);
+    const fill2 = node.find((c) => Array.isArray(c) && c[0] === "fill");
+    if (fill2) {
+      for (const c of fill2) if (Array.isArray(c)) {
+        if (c[0] === "thermal_gap" && typeof z2.thermalGap === "number") c[1] = r6(z2.thermalGap);
+        if (c[0] === "thermal_bridge_width" && typeof z2.spokeWidth === "number") c[1] = r6(z2.spokeWidth);
+      }
+    }
+    if (typeof z2.priority === "number") {
+      if (!set("priority", ["priority", z2.priority]) && z2.priority > 0) {
+        const at3 = node.findIndex((c) => Array.isArray(c) && c[0] === "connect_pads");
+        node.splice(at3, 0, ["priority", z2.priority]);
+      }
+    }
+    if (Array.isArray(z2.holes)) {
+      for (const h of z2.holes) if (h.length >= 3) node.push(["polygon", ["pts", ...h.map(xy)]]);
+    }
+    return node;
+  }
   function ruleAreaNode(pts, layers) {
     return [
       "zone",
@@ -116012,6 +116044,7 @@ ${setEnd3(b.name)}`);
     base64Bytes: base64Bytes2,
     imageMm,
     zoneNode,
+    pourZoneNode,
     ruleAreaNode,
     zonePriority,
     setZoneFillMode,

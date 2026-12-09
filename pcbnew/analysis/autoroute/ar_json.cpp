@@ -410,6 +410,34 @@ RouteOptions OptionsFromJson( const OJ& j )
     flag( j, "precheck", o.precheck );
     flag( j, "earlyStop", o.earlyStop );
     flag( j, "retryOpen", o.retryOpen );
+
+    // pours: boolean | { nets, currents, tempRise, minCurrent, ground, stitchSpacing, stitch }
+    if( auto it = j.find( "pours" ); it != j.end() )
+    {
+        if( it->is_boolean() )
+        {
+            o.pours.on = it->get<bool>();
+        }
+        else if( it->is_object() )
+        {
+            o.pours.on = true;
+            o.pours.hasNets = strings( *it, "nets", o.pours.nets );
+            number( *it, "tempRise", o.pours.tempRise );
+            number( *it, "minCurrent", o.pours.minCurrent );
+            number( *it, "stitchSpacing", o.pours.stitchSpacing );
+            flag( *it, "ground", o.pours.ground );
+            flag( *it, "stitch", o.pours.stitch );
+
+            if( auto c = it->find( "currents" ); c != it->end() && c->is_object() )
+            {
+                for( auto n = c->begin(); n != c->end(); ++n )
+                {
+                    if( n.value().is_number() )
+                        o.pours.currents.set( n.key(), n.value().get<double>() );
+                }
+            }
+        }
+    }
     whole( j, "connRips", o.connRips );
     whole( j, "blockerRips", o.blockerRips );
 
@@ -501,6 +529,61 @@ J ResultToJson( const RouteResult& R )
 
     j["zoneEnds"] = R.zoneEnds;
     j["zoneCovered"] = R.zoneCovered;
+
+    if( !R.pours.empty() || !R.pourNets.empty() )
+    {
+        J zones = J::array();
+
+        for( const PlannedPour& p : R.pours )
+        {
+            J polys = J::array();
+
+            for( const std::vector<Pt>& q : p.polygons )
+            {
+                J pts = J::array();
+
+                for( const Pt& v : q )
+                    pts.push_back( { r6( v[0] ), r6( v[1] ) } );
+
+                polys.push_back( pts );
+            }
+
+            const char* conn = p.padConnection == 0 ? "none" : p.padConnection == 2 ? "solid" : p.padConnection == 3 ? "thermal_tht" : "thermal";
+            zones.push_back( { { "netName", p.net }, { "role", p.role }, { "layer", p.layer }, { "outline", polys[0] },
+                               { "holes", J( polys.begin() + 1, polys.end() ) }, { "priority", p.priority }, { "clearance", p.clearance },
+                               { "minThickness", p.minThickness }, { "thermalGap", p.thermalGap }, { "spokeWidth", p.spokeWidth },
+                               { "padConnection", conn } } );
+        }
+
+        j["zones"] = zones;
+        J nets = J::array();
+
+        for( const PourNetReport& r : R.pourNets )
+        {
+            J o = { { "net", r.net }, { "role", r.role }, { "layers", r.layers } };
+
+            if( r.role == "power" )
+            {
+                o["current"] = jsFixed( r.current, 3 );
+                o["source"] = r.source;
+                o["tempRise"] = r.rise;
+                o["width"] = r.width;
+                o["laidWidth"] = r.laidWidth;
+                o["viaAmps"] = jsFixed( r.viaAmps, 3 );
+                o["viasWanted"] = r.viasWanted;
+                o["viasPlaced"] = r.viasPlaced;
+
+                if( !r.plane.empty() )
+                    o["plane"] = r.plane[0];
+            }
+
+            o["stitchVias"] = r.stitchVias;
+            o["notes"] = r.notes;
+            nets.push_back( o );
+        }
+
+        j["pours"] = nets;
+    }
     j["grid"] = { { "pitch", R.gridPitch }, { "w", R.gridW }, { "h", R.gridH }, { "layers", R.gridLayers } };
     j["nets"] = R.nets;
     J conns = J::array();
@@ -860,7 +943,10 @@ const KEY TOP[] = {
     { "groupsFirst", "b" }, { "criticalFirst", "b" }, { "splitPlaneEnds", "b" }, { "planeShortcuts", "b" }, { "planeDrops", "b" },
     { "planeCost", "n" }, { "planes", "b" }, { "order", "a" }, { "netOpts", "o" }, { "keepouts", "a" }, { "explain", "b" },
     { "stitch", "b" }, { "connRips", "n" }, { "blockerRips", "n" }, { "view", "o" }, { "precheck", "b" }, { "earlyStop", "b" }, { "retryOpen", "b" },
+    { "pours", "bo" },
 };
+const KEY POURS[] = { { "nets", "a" }, { "currents", "o" }, { "tempRise", "n" }, { "minCurrent", "n" }, { "ground", "b" },
+                      { "stitchSpacing", "n" }, { "stitch", "b" } };
 const KEY FENCE[] = { { "spacing", "n" }, { "nets", "a" }, { "returnVias", "b" } };
 const KEY SEPARATE[] = { { "quiet", "n" }, { "noisy", "n" }, { "nearPads", "n" } };
 const KEY WEIGHTS[] = { { "length", "n" }, { "via", "n" }, { "bend45", "n" }, { "bend90", "n" }, { "wrongDir", "n" },
@@ -964,6 +1050,19 @@ J ValidateOptions( const OJ& j )
     sub( "plan", PLAN );
     sub( "escapes", ESCAPES );
     sub( "view", VIEW );
+    sub( "pours", POURS );
+
+    if( auto it = j.find( "pours" ); it != j.end() && it->is_object() )
+    {
+        if( auto c = it->find( "currents" ); c != it->end() && c->is_object() )
+        {
+            for( auto n = c->begin(); n != c->end(); ++n )
+            {
+                if( !n.value().is_number() || !( n.value().get<double>() >= 0 ) )
+                    problems.push_back( { { "field", "pours.currents." + n.key() }, { "message", "\"pours.currents." + n.key() + "\" must be 0 or more (amps)" } } );
+            }
+        }
+    }
 
     if( auto it = j.find( "netOpts" ); it != j.end() && it->is_object() )
     {
@@ -1060,7 +1159,12 @@ J AutorouteJson( const BOARD* aBoard, const J& aRequest )
         }
     };
 
-    RouteResult r = Route( *doc, OptionsFromJson( opts ), progress, onRouter );
+    RouteOptions ropts = OptionsFromJson( opts );
+
+    if( ropts.pours.on )
+        AddConstraintCurrents( aBoard, ropts.pours );
+
+    RouteResult r = Route( *doc, ropts, progress, onRouter );
 
     if( talk.control == JOB_CANCEL )
         return { { "cancelled", true }, { "total", r.total }, { "log", r.log } };

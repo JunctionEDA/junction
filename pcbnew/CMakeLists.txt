@@ -560,6 +560,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/autoroute/ar_names.cpp
     analysis/autoroute/ar_probe.cpp
     analysis/autoroute/ar_ripcut.cpp
+    analysis/autoroute/ar_pours.cpp
     analysis/autoroute/ar_router_access.cpp
     analysis/autoroute/ar_router_build.cpp
     analysis/autoroute/ar_router_final.cpp

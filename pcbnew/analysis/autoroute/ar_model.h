@@ -192,6 +192,15 @@ struct MDoc
 /// aExtra: tracks and vias that are not on the board yet but count as if they were (on the board's nets).
 std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PCB_TRACK*>& aExtra = {} );
 
+/// netlist.ts netlist: find the clusters and each net's clusters again from the conductors (after some were added).
+void Recluster( MDoc& aDoc );
+/// Which item (and pad of it) each conductor stands for, by index; and the pointers set again from such indexes (after
+/// the items were copied or grew).
+std::vector<std::pair<long, long>> ConductorIndex( const MDoc& aDoc );
+void Repoint( MDoc& aDoc, const std::vector<std::pair<long, long>>& aIndex );
+/// A deep copy of a model, to add copper to before a run (ar_pours.cpp).
+std::unique_ptr<MDoc> CloneModel( const MDoc& aDoc );
+
 /// netlist.ts clusterRoots: which island of touching copper each conductor is in (the index of its root).
 std::vector<int> ClusterRoots( const std::vector<MCond>& aConds );
 

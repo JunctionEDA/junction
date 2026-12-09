@@ -862,6 +862,206 @@ void Router::fence()
     }
 }
 
+/// The pours option's vias (ar_pours.cpp plans them as opts.pourVias): for each net poured on two or more layers, as
+/// many vias beside each pad that carries a current as the current needs (the via array where the current changes
+/// layer), then a stitching grid over the pour.  A via goes only where the net's pour fills on two layers or more and
+/// it keeps clear of everything else (the same test as fence()'s vias).
+void Router::pourStitch()
+{
+    const int GW = G.W;
+
+    for( const PourViaPlan& plan : opts.pourVias )
+    {
+        const NetInfoP net = netOf( plan.net );
+        std::array<int, 3> count{ 0, 0, 0 };
+
+        for( const auto& pd : plan.pads )
+            count[1] += pd.second;
+
+        if( !net || !net->pour )
+        {
+            pourViaCount.set( plan.net, count );
+            continue;
+        }
+
+        const Pour&       pour = *net->pour;
+        const RuleClassP  cls = net->cls;
+        const std::string pkey = "pour/" + num( pour.width ) + "/" + num( pour.clr );
+        RuleClassP        pcls;
+
+        if( RuleClassP* have = G.classes.get( pkey ) )
+        {
+            pcls = *have;
+        }
+        else
+        {
+            pcls = buildClass( G, pkey, pour.width, pour.clr, cls->viaD, cls->viaDrill, "", true, false );
+
+            for( const ConnP& c : conns )
+            {
+                if( c->nodes )
+                {
+                    for( const ObstacleP& sh : c->shapes )
+                        stampClass( G, *pcls, *sh, 1, false );
+                }
+            }
+        }
+
+        std::vector<Pt> holes;
+
+        if( const std::vector<ObstacleP>* list = G.obstacles.get( net->key ) )
+        {
+            for( const ObstacleP& ob : *list )
+            {
+                if( ob->thru )
+                    holes.push_back( *ob->thru );
+            }
+        }
+
+        for( const ConnP& c : net->conns )
+        {
+            if( c->nodes )
+            {
+                for( int gi : c->viaCells )
+                    holes.push_back( mm( gi % GW, gi / GW ) );
+            }
+        }
+
+        for( const FenceVia& v : fenceVias )
+            holes.push_back( v.p );
+
+        for( const FenceVia& v : pourViaList )
+            holes.push_back( v.p );
+
+        const double     apart = cls->viaD + std::max( 0.25, s.minHoleToHole ), r = cls->viaD / 2;
+        std::vector<int> all;
+
+        for( size_t i = 0; i < G.layers.size(); i++ )
+            all.push_back( (int) i );
+
+        lift( *net, 1, cls );
+        lift( *net, 1, pcls );
+        cur.reset();
+        curSoft = false;
+        std::vector<ObstacleP> added;
+
+        auto tryAt = [&]( double x, double y )
+        {
+            const int ix = (int) jsRound( ( x - G.ox ) / G.g ), iy = (int) jsRound( ( y - G.oy ) / G.g );
+
+            if( ix < 1 || iy < 1 || ix >= GW - 1 || iy >= G.H - 1 )
+                return false;
+
+            const int gi = iy * GW + ix;
+
+            if( ( !G.outside.empty() && G.outside[gi] ) || !viaFits( G, cls->vfull, gi ) || ( !G.noVia.empty() && G.noVia[gi] ) )
+                return false;
+
+            int n = 0;
+
+            for( size_t l = 0; l < pour.mask.size(); l++ )
+            {
+                const U8& mp = pour.mask[l];
+
+                if( !mp.empty() && mp[gi] && !pcls->full[l][gi] )
+                    n++;
+            }
+
+            if( n < 2 )
+                return false;
+
+            const Pt p = mm( ix, iy );
+
+            for( const Pt& h : holes )
+            {
+                if( jsHypot( h[0] - p[0], h[1] - p[1] ) < apart )
+                    return false;
+            }
+
+            const Shape shape = Shape::Circle( p[0], p[1], r );
+
+            for( int l : all )
+            {
+                if( !clearOf( shape, l, net->key, cls->clr ) )
+                    return false;
+            }
+
+            for( const ObstacleP& o : added )
+            {
+                if( jsHypot( o->shape->x - p[0], o->shape->y - p[1] ) < apart )
+                    return false;
+            }
+
+            holes.push_back( p );
+            pourViaList.push_back( { p, net->key, cls } );
+            ObstacleP ob = std::make_shared<Obstacle>();
+            ob->net = net->key; ob->layers = all; ob->shape = mk( shape ); ob->clr = cls->clr; ob->thru = p;
+            added.push_back( ob );
+            return true;
+        };
+
+        // the via arrays first: rings round each place where the current changes layer, nearest first
+        for( size_t k = 0; k < plan.pads.size(); k++ )
+        {
+            const Pt     c = plan.pads[k].first;
+            const int    want = plan.pads[k].second;
+            const double R = k < plan.padR.size() ? plan.padR[k] : 0;
+            int          got = 0;
+
+            for( int ring = 0; ring < 6 && got < want; ring++ )
+            {
+                const double d = R + r + cls->clr * 0.5 + ring * ( cls->viaD * 0.6 + 0.1 );
+                const int    steps = std::max( 8, (int) std::ceil( 2 * M_PI * d / ( cls->viaD + 0.3 ) ) );
+
+                for( int a = 0; a < steps && got < want; a++ )
+                {
+                    const double t = 2 * M_PI * a / steps + ( ring % 2 ? M_PI / steps : 0 );
+
+                    if( tryAt( c[0] + jsCos( t ) * d, c[1] + jsSin( t ) * d ) )
+                        got++;
+                }
+            }
+
+            count[0] += got;
+        }
+
+        // then the stitching grid, rows staggered by half a step
+        if( plan.spacing > 0 )
+        {
+            const double sp = std::max( plan.spacing, cls->viaD * 2 );
+            const double x0 = G.ox + G.g, y0 = G.oy + G.g, x1 = G.ox + G.g * ( GW - 2 ), y1 = G.oy + G.g * ( G.H - 2 );
+            int          row = 0;
+
+            for( double y = y0 + sp / 2; y <= y1; y += sp * 0.866, row++ )
+            {
+                for( double x = x0 + sp / 2 + ( row % 2 ? sp / 2 : 0 ); x <= x1; x += sp )
+                {
+                    if( stopped )
+                        break;
+
+                    if( tryAt( x, y ) )
+                        count[2]++;
+                }
+            }
+        }
+
+        lift( *net, -1, pcls );
+        lift( *net, -1, cls );
+
+        for( auto& [key, c] : G.classes )
+        {
+            for( const ObstacleP& ob : added )
+                stampClass( G, *c, *ob, 1, false );
+        }
+
+        for( const ObstacleP& ob : added )
+            fenceShapes.push_back( ob );
+
+        pourViaCount.set( plan.net, count );
+    }
+}
+
+
 /// Why each connection that is still open failed: what is in its way, or that there is no way at all.
 void Router::explain()
 {

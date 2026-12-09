@@ -3765,7 +3765,7 @@ class Board(_Doc):
               fill: bool = True, max_vias: int | None = 2, kinds: dict | None = None, separate=None, fence=None,
               ground_vias: bool = True, fanout_lanes=None, via_cost: float | None = None, groups=None, explain: bool = False,
               keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None, pair_escape: bool = True,
-              max_uncoupled: float | None = None) -> dict:
+              max_uncoupled: float | None = None, pours=None) -> dict:
         """Autoroute the missing connections (every unrouted net by default) and report what was done.
 
         pair_escape: a differential pair whose pads have no room for two tracks side by side (balls inside a BGA) leaves
@@ -3799,6 +3799,12 @@ class Board(_Doc):
         [...], "return_vias": False} sets the pitch, fences more nets, or drops the return vias.
         The result's `domains` and `ground_vias` say what was kept apart, where the gap had to give, and how many
         vias went in.  Areas nothing may cross (under an antenna, an isolation gap) are `board.keepout(...)`.
+        pours: True (or {"currents": {net: amps}, "temp_rise": K, "min_current": A, "nets": [...], "ground": bool,
+        "stitch_spacing": mm, "stitch": bool}) lets the engine design the ground and high-current supply pours itself:
+        ground on the outer layers (and the first inner plane), each supply of 1 A or more routed first at its IPC-2221
+        width and poured round it (or given the last inner plane), via arrays where the current changes layer and
+        stitching vias.  The result's `pours` lists each net's current, width, layers and vias; the zones are filled
+        with the rest when fill is on.
 
         On a board with copper zones the zones are then filled, what the real fill leaves open is routed again
         (twice at most) and the zones are filled once more, so the result counts a pour the way KiCad does.
@@ -3907,6 +3913,8 @@ class Board(_Doc):
             e["keepouts"] = keepouts
         if not allow_vias:
             e["allow_vias"] = False
+        if pours:
+            e["pours"] = True if pours is True else {k: ({fix(n): a for n, a in v.items()} if k == "currents" else [fix(n) for n in v] if k == "nets" else v) for k, v in dict(pours).items()}
         if not time_s and not nets:      # a dense board needs longer than a breakout: the budget follows the work there is
             try:
                 time_s = min(300, 30 + 1.5 * (self.info().get("unrouted_connections") or 0))
@@ -4023,7 +4031,7 @@ class Board(_Doc):
             out["more_unrouted"] = len(un) - 25
         if d.get("explain"):
             out["explain"] = dict(d["explain"], longest_detours=d.get("longest_detours") or [])
-        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder"):
+        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder", "pours"):
             if d.get(k):
                 out[k] = d[k]
         return out

@@ -140,6 +140,10 @@ export interface FenceReport { net: string; ground: string; fence: number; retur
 const RIM_MM = 1.3, RIM_FREE_MM = 4, RIM_COST = 3;
 
 export interface RouteOptions {
+  /** Board engine only (pcbnew/analysis/autoroute/ar_pours.cpp): plan ground and high-current supply pours before
+   *  routing (true, or { nets, currents: {net: amps}, tempRise, minCurrent, ground, stitchSpacing, stitch }); the
+   *  result's `zones` are the pours to add.  This TypeScript twin does not plan pours. */
+  pours?: boolean | { nets?: string[]; currents?: Record<string, number>; tempRise?: number; minCurrent?: number; ground?: boolean; stitchSpacing?: number; stitch?: boolean };
   /** Board engine only (pcbnew/analysis/autoroute): find the pads no track can leave before routing and spend no pass on them (default on). */
   precheck?: boolean;
   /** Board engine only: do not run a pass that would repeat the one before (default on). */

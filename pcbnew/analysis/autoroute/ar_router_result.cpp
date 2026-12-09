@@ -513,6 +513,29 @@ RouteResult Router::result()
         R.vias++;
     }
 
+    for( const FenceVia& v : pourViaList )
+    {
+        RouteItem it;
+        it.via = true;
+        it.x1 = v.p[0]; it.y1 = v.p[1];
+        it.size = v.cls->viaD; it.drill = v.cls->viaDrill;
+        it.span = span;
+        it.net = v.net;
+        it.conn = -1;
+        R.items.push_back( it );
+        R.vias++;
+    }
+
+    for( auto& [net, c] : pourViaCount )
+    {
+        PourNetReport rep;
+        rep.net = net;
+        rep.viasPlaced = c[0];
+        rep.viasWanted = c[1];
+        rep.stitchVias = c[2];
+        R.pourNets.push_back( rep );
+    }
+
     int total = 0;
 
     for( const ConnP& c : conns )
@@ -704,6 +727,9 @@ static RouteResult routeEscapes( const MDoc& aDoc, const RouteOptions& aOpts, co
 RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress,
                    const std::function<void( Router* )>& aOnRouter )
 {
+    if( aOpts.pours.on && !aOpts.view.on )
+        return RouteWithPours( aDoc, aOpts, aProgress, aOnRouter );
+
     RouteResult  best = routeEscapes( aDoc, aOpts, aProgress, aOnRouter );
     RouteOptions used = aOpts;
 

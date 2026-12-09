@@ -472,7 +472,7 @@ const twinAsked = (e: Edit): boolean => { if (e.engine !== undefined && e.engine
  *  a misspelt option that is quietly ignored gives a run that looks right and is not the one asked for. */
 const OP_FIELDS: Record<string, string[]> = {
   autoroute: ["nets", "net_options", "order", "keepouts", "groups", "separate", "fence", "plan", "view", "pair_escape", "max_uncoupled", "layers", "allow_vias", "zones", "time_s", "max_vias",
-    "planes", "critical_first", "fanout_lanes", "escapes", "ripup", "via_cost", "explain", "precheck", "early_stop", "retry_open", "engine"],
+    "planes", "critical_first", "fanout_lanes", "escapes", "ripup", "via_cost", "explain", "precheck", "early_stop", "retry_open", "pours", "engine"],
   auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"],
 };
 /** A failure with a stable code in front (INVALID_PARAM, CANCELLED, ...): the MCP server turns it into the error envelope. */
@@ -515,6 +515,20 @@ function routeRequest(doc: any, e: Edit, R: any): { nets: string[] | null; view:
   // view: look at a part (or a box) instead of routing: its pin rows, the free channels per layer, the open connections and the plan's hot spots
   const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : undefined, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : undefined, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v: number) => isFinite(v) && v >= 0) : undefined, margin: num(e.view.margin) } : undefined;
   const ropts: Record<string, any> = { separate, fence, nets, pairEscape: e.pair_escape === false ? false : undefined, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : undefined, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : undefined, timeMs: Math.round(1000 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts, groups, groupsFirst: e.groups === false ? false : undefined, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : undefined, planes: e.planes === true ? true : undefined, criticalFirst: e.critical_first === false ? false : undefined, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : undefined, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num(e.escapes.depth), spread: num(e.escapes.spread), small: e.escapes.small === true ? true : undefined } : undefined, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num(e.plan.tile), iters: num(e.plan.iters), layerCost: num(e.plan.layer_cost), outside: num(e.plan.outside), mask: e.plan.mask === true ? true : undefined, vias: e.plan.vias === true ? true : undefined, open: num(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : undefined, order: e.plan.order === false ? false : undefined, rip: e.plan.rip === false ? false : undefined, paths: planPaths, ring: num(e.plan.ring), strict: e.plan.strict === true ? true : undefined } : undefined, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : undefined, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : undefined, precheck: e.precheck === false ? false : undefined, earlyStop: e.early_stop === false ? false : undefined, retryOpen: e.retry_open === false ? false : undefined };
+  // pours: true, or { nets, currents: {net: amps}, temp_rise, min_current, ground, stitch_spacing, stitch } (board engine only)
+  if (e.pours !== undefined && e.pours !== false) {
+    if (e.pours === true) ropts.pours = true;
+    else if (e.pours && typeof e.pours === "object" && !Array.isArray(e.pours)) {
+      const q = e.pours as Record<string, any>; const known = ["nets", "currents", "temp_rise", "min_current", "ground", "stitch_spacing", "stitch"];
+      for (const k of Object.keys(q)) if (!known.includes(k)) throw coded("INVALID_PARAM", `autoroute: pours has no field "${k}". Its fields: ${known.join(", ")}.`, "pours." + k);
+      const currents: Record<string, number> = {};
+      if (q.currents !== undefined) { if (!q.currents || typeof q.currents !== "object") throw coded("INVALID_PARAM", "pours.currents must be an object of net name to amps", "pours.currents");
+        for (const [n, a] of Object.entries(q.currents as Record<string, unknown>)) { if (typeof a !== "number" || !(a >= 0)) throw coded("INVALID_PARAM", `pours.currents.${n} must be 0 or more (amps)`, "pours.currents"); currents[boardNet(doc, n).name] = a; } }
+      ropts.pours = { nets: Array.isArray(q.nets) ? q.nets.map((n: unknown) => boardNet(doc, text(n, "net")).name) : undefined, currents: Object.keys(currents).length ? currents : undefined,
+        tempRise: num(q.temp_rise), minCurrent: num(q.min_current), ground: q.ground === false ? false : undefined, stitchSpacing: num(q.stitch_spacing), stitch: q.stitch === false ? false : undefined };
+    } else throw coded("INVALID_PARAM", "pours must be true, false or an object", "pours");
+    ropts.zones = true;
+  }
   return { nets, view, ropts };
 }
 /**
@@ -537,6 +551,8 @@ async function planEngineRoute(doc: any, e: Edit): Promise<Record<string, any> |
   a.items = a.items.map((i: any) => ({ netName: i.netName, conn: i.conn, node: i.kind === "via"
     ? P.viaNode(doc, i.x, i.y, i.size, i.drill, netObj(i.netName), i.span && i.span.length ? i.span : null)
     : P.segmentNode(doc, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, netObj(i.netName)) }));
+  // the pours the engine planned (pours option), as zone nodes to add with the tracks
+  a.zoneNodes = Array.isArray(a.zones) ? a.zones.map((z: any) => ({ netName: z.netName, node: P.pourZoneNode(doc, z, netObj(z.netName)) })) : [];
   a.__core = true;
   return a;
 }
@@ -1061,6 +1077,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           if (!R || !R.route) throw new ToolError("the autorouter is not loaded in this editor");
           const { nets, view, ropts } = routeRequest(doc, e, R); const core = e.__route as any;
           // the shared C++ router on the board engine when it ran (fetchSources), else its TypeScript twin here
+          if (ropts.pours && !core) throw coded("UNSUPPORTED", "autoroute: pours are planned by the board engine, which is not running here; leave pours out or use an editor with the engine");
           const res = core || R.route(k, P, doc, P.designSettings(ed.proSettings || null), ropts);
           const failed = (res.failed || []).map((f: any) => ({ net: f.net, from: f.a.map(r4), to: f.b.map(r4) }));
           if (view) { details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : undefined } }); lines.push({ kind: "add", text: "Looked at the routing round " + (view.ref || "the box") + " (nothing laid)", ids: [] }); break; }
@@ -1073,6 +1090,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           const ids: string[] = [];
           const have = segKeys(doc);      // a track the router lays over copper already there (a re-route of a half-routed net) is not laid twice
           for (const it of res.items) { const key = segKey(it.node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, it.node); if (!c.netName && it.netName) c.netName = it.netName; changes.push(c); ids.push(c.id); }   // not P.addedChange: that one inserts into the live board
+          for (const z of (core && Array.isArray(core.zoneNodes) ? core.zoneNodes : [])) { const c = added(doc, z.node); if (!c.netName && z.netName) c.netName = z.netName; changes.push(c); ids.push(c.id); }
           const conns: any[] = Array.isArray(res.connections) ? res.connections : [];
           details.push({ autoroute: { engine: core ? "core" : "ts", connections: res.total, routed: res.routed, segments: res.segments, vias: res.vias, length_mm: r4(res.length),
             // the run as a job: how it ended, the pads found closed in before routing, what the exact check took off again, and (explain: true) its log
@@ -1090,6 +1108,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             explain: e.explain === true ? { critical_first: res.groups ? res.groups.critical : [], clusters: res.groups ? res.groups.members : {},
               layer_changes: conns.filter((c) => c.routed && c.vias > 0).slice(0, 80).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, vias: c.vias, layers: c.layers, length_mm: r4(c.length), straight_mm: c.detourRatio ? r4(c.length / c.detourRatio) : undefined })) } : undefined,
             domains: res.domains ? { kept_apart: res.domains.kinds, quiet_mm: res.domains.quiet, noisy_mm: res.domains.noisy, relaxed: res.domains.relaxed } : undefined,
+            pours: Array.isArray(res.pours) ? { zones: Array.isArray(res.zones) ? res.zones.length : 0, nets: res.pours.map((p: any) => ({ net: p.net, role: p.role, layers: p.layers, plane: p.plane, current_a: p.current, current_from: p.source, width_mm: p.width, laid_width_mm: p.laidWidth || undefined,
+              via_amps: p.viaAmps, array_vias: p.viasWanted ? { placed: p.viasPlaced, wanted: p.viasWanted } : undefined, stitching_vias: p.stitchVias, notes: p.notes && p.notes.length ? p.notes : undefined })),
+              note: "The pours are added unfilled: apply a fill_zones edit next (its own call), then run_checks for clearance and the current-carrying checks." } : undefined,
             ground_vias: Array.isArray(res.fences) && res.fences.length ? res.fences.map((f: any) => ({ net: f.net, ground: f.ground, fence: f.fence, return_vias: f.returns, spacing_mm: f.spacing, note: f.note })) : undefined,
             note: "Judge this before the person does: a net left unrouted, a power net with a long detour or many vias, or a sensitive net crossing the board is a reason to change the placement or the net order and options and propose again instead." } });
           lines.push({ kind: "add", text: `Autoroute ${nets ? nets.join(", ") : "all unrouted nets"}: ${res.routed} of ${res.total} connection${res.total === 1 ? "" : "s"}, ${res.segments} track segment${res.segments === 1 ? "" : "s"}, ${res.vias} via${res.vias === 1 ? "" : "s"}, ${Math.round(res.length * 10) / 10} mm${failed.length ? ` (${failed.length} left unrouted)` : ""}`, ids });

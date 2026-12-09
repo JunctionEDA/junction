@@ -83,6 +83,20 @@ for (const board of boards) {
   const ca = engine(bare, { kind: "autoroute", job: true, jobStopAfter: { events: n, control: 2 }, options: opts });
   check(name + ": a cancel lays nothing down", ca.answer.cancelled === true && !ca.answer.items, JSON.stringify(ca.answer).slice(0, 200));
 
+  // pours: the engine plans ground and supply pours itself, sized for the current it is given
+  const pin = { ...opts, pours: { currents: { VCC: 3 } } };
+  r = engine(bare, { kind: "autoroute", options: { ...opts, pours: { currents: { VCC: 3 }, tempRise: 10, spacing: 3 } } }).answer;
+  check(name + ": a misspelt pours option is refused by name", r.code === "INVALID_PARAM" && /^pours\.spacing/.test(r.field || ""), JSON.stringify(r).slice(0, 300));
+  const pp = engine(bare, { kind: "autoroute", options: pin }).answer, rep = (pp.pours || []).find((q) => q.net === "VCC");
+  check(name + ": pours: zones planned, each with a net, a layer and an outline", (pp.zones || []).length > 0 && pp.zones.every((z) => z.netName && z.layer && z.outline && z.outline.length >= 3), JSON.stringify(pp.zones || pp).slice(0, 300));
+  check(name + ": pours: VCC's report gives the current and an IPC-2221 width (3 A, 10 K: over 1 mm on 1 oz)", !!rep && rep.current === 3 && rep.source === "given" && rep.width >= 1.0, JSON.stringify(pp.pours).slice(0, 400));
+  if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify(pp));
+  // (a stub under 0.1 mm inside a pad may keep the class width)
+  const vccTracks = (pp.items || []).filter((i) => i.netName === "VCC" && i.width > 0 && Math.hypot(i.x2 - i.x1, i.y2 - i.y1) > 0.1);
+  check(name + ": pours: the supply's own tracks are laid at its width", vccTracks.length > 0 && vccTracks.every((i) => i.width >= rep.width - 1e-6), JSON.stringify(vccTracks.slice(0, 3)));
+  check(name + ": pours: the same run twice lays the same copper", geometry(engine(bare, { kind: "autoroute", options: pin }).answer) === geometry(pp));
+  check(name + ": pours left off plan no zones", !(engine(bare, { kind: "autoroute", options: opts }).answer.zones || []).length);
+
   // a pad shut in by a keep-out: named before routing, and skipped by the passes
   const model = engine(bare, { kind: "autoroute", dump: "model" }).answer;
   const first = (A.connections || []).find((c) => c.routed && c.from && c.from.pad);

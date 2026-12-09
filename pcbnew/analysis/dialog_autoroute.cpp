@@ -38,7 +38,9 @@
 #include <project/net_settings.h>
 #include <ratsnest/ratsnest_data.h>
 #include <tool/tool_manager.h>
+#include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
+#include <zone.h>
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -198,6 +200,19 @@ public:
         m_zones = new wxCheckBox( this, wxID_ANY, wxEmptyString );
         m_zones->SetValue( true );
         row( _( "Connect to zones:" ), m_zones );
+        // the router plans ground and high-current supply pours itself (ar_pours.cpp); on by default on a board that
+        // has no copper pour yet
+        bool poured = false;
+
+        for( const AR::MItem& it : aDoc.items )
+            poured = poured || ( it.kind == AR::MItem::ZONE && !it.zone.keepout && !it.zone.teardrop && !it.zone.net.empty() );
+
+        m_pours = new wxCheckBox( this, wxID_ANY, _( "Ground and high-current supplies" ) );
+        m_pours->SetValue( !poured );
+        m_pours->SetToolTip( _( "Pour the ground on the outer layers (and the first inner layer), give each supply that carries "
+                                "a high current (Constraint Manager current, or a wide net class) a pour round a track as "
+                                "wide as its current needs or an inner plane, with via arrays and stitching vias." ) );
+        row( _( "Add pours:" ), m_pours );
 
         m_effort = new wxChoice( this, wxID_ANY );
 
@@ -264,7 +279,8 @@ public:
         const EFFORT& e = EFFORTS[std::max( 0, m_effort->GetSelection() )];
         m_opts.allowVias = m_vias->GetValue();
         m_opts.ripUp = m_rip->GetValue();
-        m_opts.zones = m_zones->GetValue();
+        m_opts.zones = m_zones->GetValue() || m_pours->GetValue();
+        m_opts.pours.on = m_pours->GetValue();
         m_opts.passes = e.passes;
         m_opts.timeMs = e.timeMs;
         return true;
@@ -279,6 +295,7 @@ private:
     wxCheckBox*                                 m_vias = nullptr;
     wxCheckBox*                                 m_rip = nullptr;
     wxCheckBox*                                 m_zones = nullptr;
+    wxCheckBox*                                 m_pours = nullptr;
     std::vector<std::pair<std::string, wxCheckBox*>> m_layers;
     AR::RouteOptions                            m_opts;
 };
@@ -504,7 +521,12 @@ void RunAutoroute( PCB_EDIT_FRAME* aFrame )
     if( dlg.ShowModal() != wxID_OK )
         return;
 
-    DIALOG_AUTOROUTE_PROGRESS run( aFrame, std::move( doc ), dlg.Options() );
+    AR::RouteOptions opts = dlg.Options();
+
+    if( opts.pours.on )
+        AR::AddConstraintCurrents( board, opts.pours );
+
+    DIALOG_AUTOROUTE_PROGRESS run( aFrame, std::move( doc ), opts );
     run.ShowModal();
 
     if( !run.Error().empty() )
@@ -578,13 +600,56 @@ void RunAutoroute( PCB_EDIT_FRAME* aFrame )
             }
         }
 
+        // the pours the run planned (ar_pours.cpp): one zone per outline and layer, filled below
+        for( const AR::PlannedPour& p : res.pours )
+        {
+            const int layer = board->GetLayerID( wxString::FromUTF8( p.layer ) );
+
+            if( layer < 0 || p.polygons.empty() )
+                continue;
+
+            ZONE* zone = new ZONE( board );
+            zone->SetLayer( ToLAYER_ID( layer ) );
+
+            if( NETINFO_ITEM* net = board->FindNet( wxString::FromUTF8( p.net ) ) )
+                zone->SetNet( net );
+
+            SHAPE_POLY_SET poly;
+            poly.NewOutline();
+
+            for( const AR::Pt& v : p.polygons[0] )
+                poly.Append( nm( v[0] ), nm( v[1] ) );
+
+            for( size_t h = 1; h < p.polygons.size(); h++ )
+            {
+                poly.NewHole();
+
+                for( const AR::Pt& v : p.polygons[h] )
+                    poly.Append( nm( v[0] ), nm( v[1] ), 0, (int) h - 1 );
+            }
+
+            zone->SetOutline( new SHAPE_POLY_SET( poly ) );
+            zone->SetLocalClearance( nm( p.clearance ) );
+            zone->SetMinThickness( nm( p.minThickness ) );
+            zone->SetThermalReliefGap( nm( p.thermalGap ) );
+            zone->SetThermalReliefSpokeWidth( nm( p.spokeWidth ) );
+            zone->SetPadConnection( p.padConnection == 2 ? ZONE_CONNECTION::FULL : p.padConnection == 3 ? ZONE_CONNECTION::THT_THERMAL
+                                    : p.padConnection == 0 ? ZONE_CONNECTION::NONE : ZONE_CONNECTION::THERMAL );
+            zone->SetAssignedPriority( p.priority );
+            zone->SetIsFilled( false );
+            commit.Add( zone );
+        }
+
         commit.Push( _( "Autoroute" ) );
+
+        if( !res.pours.empty() )
+            aFrame->GetToolManager()->RunAction( PCB_ACTIONS::zoneFillAll );
     }
 
     aFrame->SetStatusText( u8( summaryText( res ) ) );
 
     // router/ui.ts report(): what is left, when something is
-    if( res.failed.empty() && !res.zoneEnds && !res.zoneCovered )
+    if( res.failed.empty() && !res.zoneEnds && !res.zoneCovered && res.pourNets.empty() )
         return;
 
     std::string text = std::to_string( res.routed ) + " of " + plural( res.total, "connection" ) + " routed with "
@@ -595,6 +660,37 @@ void RunAutoroute( PCB_EDIT_FRAME* aFrame )
         text += "\n\n" + plural( res.zoneEnds + res.zoneCovered, "connection" ) + " rely on a copper zone of their net ("
                 + std::to_string( res.zoneEnds ) + " reach it through a new via). Refill the zones (Edit > Fill All "
                 "Zones, B) to complete them.";
+
+    if( !res.pourNets.empty() )
+    {
+        text += "\n\nPours (" + plural( res.pours.size(), "zone" ) + ", filled):\n";
+
+        for( const AR::PourNetReport& r : res.pourNets )
+        {
+            std::string layers;
+
+            for( const std::string& l : r.layers )
+                layers += ( layers.empty() ? "" : ", " ) + l;
+
+            text += "  " + r.net + ": " + ( layers.empty() ? std::string( "not poured" ) : layers );
+
+            if( r.role == "power" )
+            {
+                text += " — " + fixed( r.current, 2 ) + " A (" + r.source + "), " + fixed( r.width, 2 ) + " mm wide";
+
+                if( r.viasWanted )
+                    text += ", " + std::to_string( r.viasPlaced ) + " of " + std::to_string( r.viasWanted ) + " array vias";
+            }
+
+            if( r.stitchVias )
+                text += ", " + plural( r.stitchVias, "stitching via" );
+
+            text += "\n";
+
+            for( const std::string& n : r.notes )
+                text += "      " + n + "\n";
+        }
+    }
 
     if( !res.failed.empty() )
     {

@@ -2795,7 +2795,9 @@ class Board(_Doc):
         others = [z for z in self.zones() if not z.get("keepout") and z["net"] not in ("", net) and layer in z["layers"] and z.get("box")
                   and _overlap_frac(z["box"], bb) > 0.5]
         if priority is None:
-            inside = [z for z in others if area(bb) < area(z["box"])]
+            # an island clearly smaller than the pour round it; a pour about the size of the plane under it (the whole
+            # board over a person's +3.3V plane, whose outline runs a little past the edge) is not one: it is refused below
+            inside = [z for z in others if area(bb) < 0.8 * area(z["box"])]
             priority = max((z["priority"] for z in inside), default=-1) + 1 if inside else 0
         for z in others:      # a plane of another net over this area of the layer at the same priority: the two would fight for the copper
             if z["priority"] == priority:
@@ -3877,7 +3879,7 @@ class Board(_Doc):
               fill: bool = True, max_vias: int | None = 2, kinds: dict | None = None, separate=None, fence=None,
               ground_vias: bool = True, fanout_lanes=None, via_cost: float | None = None, groups=None, explain: bool = False,
               keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None, pair_escape: bool = True,
-              max_uncoupled: float | None = None) -> dict:
+              max_uncoupled: float | None = None, pours=None) -> dict:
         """Autoroute the missing connections (every unrouted net by default) and report what was done.
 
         pair_escape: a differential pair whose pads have no room for two tracks side by side (balls inside a BGA) leaves
@@ -3911,6 +3913,12 @@ class Board(_Doc):
         [...], "return_vias": False} sets the pitch, fences more nets, or drops the return vias.
         The result's \`domains\` and \`ground_vias\` say what was kept apart, where the gap had to give, and how many
         vias went in.  Areas nothing may cross (under an antenna, an isolation gap) are \`board.keepout(...)\`.
+        pours: True (or {"currents": {net: amps}, "temp_rise": K, "min_current": A, "nets": [...], "ground": bool,
+        "stitch_spacing": mm, "stitch": bool}) lets the engine design the ground and high-current supply pours itself:
+        ground on the outer layers (and the first inner plane), each supply of 1 A or more routed first at its IPC-2221
+        width and poured round it (or given the last inner plane), via arrays where the current changes layer and
+        stitching vias.  The result's \`pours\` lists each net's current, width, layers and vias; the zones are filled
+        with the rest when fill is on.
 
         On a board with copper zones the zones are then filled, what the real fill leaves open is routed again
         (twice at most) and the zones are filled once more, so the result counts a pour the way KiCad does.
@@ -4019,6 +4027,8 @@ class Board(_Doc):
             e["keepouts"] = keepouts
         if not allow_vias:
             e["allow_vias"] = False
+        if pours:
+            e["pours"] = True if pours is True else {k: ({fix(n): a for n, a in v.items()} if k == "currents" else [fix(n) for n in v] if k == "nets" else v) for k, v in dict(pours).items()}
         if not time_s and not nets:      # a dense board needs longer than a breakout: the budget follows the work there is
             try:
                 time_s = min(300, 30 + 1.5 * (self.info().get("unrouted_connections") or 0))
@@ -4135,7 +4145,7 @@ class Board(_Doc):
             out["more_unrouted"] = len(un) - 25
         if d.get("explain"):
             out["explain"] = dict(d["explain"], longest_detours=d.get("longest_detours") or [])
-        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder"):
+        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder", "pours"):
             if d.get(k):
                 out[k] = d[k]
         return out
@@ -8782,7 +8792,21 @@ def _design(self, outline=None, fab: str = "jlcpcb", layers: int | None = None, 
         copper = self.info().get("copper_layers") or ["F.Cu", "B.Cu"]
         names = [c if isinstance(c, str) else c.get("name") for c in copper]
         try:      # a layer that already has a ground pour (one zone on several layers too) gets no second one on top
-            grounded = {lay for z in self.zones() if not z.get("keepout") and _GROUNDISH.match(z.get("net") or "") for lay in z.get("layers") or []}
+            zs = [z for z in self.zones() if not z.get("keepout")]
+            grounded = {lay for z in zs if _GROUNDISH.match(z.get("net") or "") for lay in z.get("layers") or []}
+            # a layer another net already planes (Ember's +3.3V on In2) stays that net's plane: ground laid over it
+            # would take the copper and leave the rail to be routed as tracks
+            outline = self.geometry().get("outline")
+            if outline:
+                pts = outline if isinstance(outline[0], (list, tuple)) else [outline[:2], outline[2:4]]
+                ob = [min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts)]
+                full = (ob[2] - ob[0]) * (ob[3] - ob[1])
+                for z in zs:
+                    b = z.get("box")
+                    if z.get("net") and not _GROUNDISH.match(z["net"]) and b and full > 0:
+                        w = min(b[2], ob[2]) - max(b[0], ob[0]); h = min(b[3], ob[3]) - max(b[1], ob[1])
+                        if w > 0 and h > 0 and w * h >= 0.5 * full:
+                            grounded.update(z.get("layers") or [])
         except HarnessError:
             grounded = set()
         for layer in names:

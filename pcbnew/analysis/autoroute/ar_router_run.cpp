@@ -686,6 +686,17 @@ RouteResult Router::run( const std::function<void( const Progress& )>& aProgress
     if( !opts.fenceOff && !stopped )
         fence();
 
+    if( !opts.pourVias.empty() && !stopped )
+    {
+        pourStitch();
+        int n = 0;
+
+        for( auto& [net, c] : pourViaCount )
+            n += c[0] + c[2];
+
+        say( "pours: " + std::to_string( n ) + " stitching and array vias added" );
+    }
+
     if( opts.explain )
         explain();
 

@@ -206,6 +206,22 @@ export function zoneNode(doc: BoardDoc, pts: Pt[], layer: string, net: NetRef | 
   if (zoneDefaultSettings().fillMode === 2 && thievingAllowed(doc)) setZoneFillMode(node, "thieving");   // the default fill mode is COPPER_THIEVING
   return node;
 }
+/** A pour the autorouter planned (pcbnew/analysis/autoroute/ar_pours.cpp): a zone of its net on one layer, with the
+ *  outline, holes, clearance, minimum width, thermal relief and priority the engine gives it. */
+export interface PlannedPour { netName: string; layer: string; outline: Pt[]; holes?: Pt[][]; priority?: number; clearance?: number; minThickness?: number; thermalGap?: number; spokeWidth?: number; padConnection?: string }
+export function pourZoneNode(doc: BoardDoc, z: PlannedPour, net: NetRef | null): SNode {
+  const node = zoneNode(doc, z.outline, z.layer, net);
+  const set = (key: string, value: SNode) => { const i = node.findIndex((c) => Array.isArray(c) && c[0] === key); if (i >= 0) node[i] = value; return i >= 0; };
+  const conn: SNode = ["connect_pads"];
+  if (z.padConnection === "thermal_tht") conn.push("thru_hole_only"); else if (z.padConnection === "solid") conn.push("yes"); else if (z.padConnection === "none") conn.push("no");
+  conn.push(["clearance", r6(z.clearance ?? zoneDefaultSettings().clearance)]); set("connect_pads", conn);
+  if (typeof z.minThickness === "number") set("min_thickness", ["min_thickness", r6(z.minThickness)]);
+  const fill = node.find((c) => Array.isArray(c) && c[0] === "fill") as SNode | undefined;
+  if (fill) for (const c of fill) if (Array.isArray(c)) { if (c[0] === "thermal_gap" && typeof z.thermalGap === "number") c[1] = r6(z.thermalGap); if (c[0] === "thermal_bridge_width" && typeof z.spokeWidth === "number") c[1] = r6(z.spokeWidth); }
+  if (typeof z.priority === "number") { if (!set("priority", ["priority", z.priority]) && z.priority > 0) { const at = node.findIndex((c) => Array.isArray(c) && c[0] === "connect_pads"); node.splice(at, 0, ["priority", z.priority]); } }
+  if (Array.isArray(z.holes)) for (const h of z.holes) if (h.length >= 3) node.push(["polygon", ["pts", ...h.map(xy)]]);
+  return node;
+}
 // A rule area with ZONE_SETTINGS' default keepouts: tracks, vias and pads out; copper pours and footprints allowed.
 export function ruleAreaNode(pts: Pt[], layers: string[]): SNode {
   return ["zone", layers.length > 1 ? ["layers", ...layers] : ["layer", layers[0]], ["uuid", K.newUuid()], zoneHatchNode(),

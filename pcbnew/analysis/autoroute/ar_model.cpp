@@ -1248,6 +1248,146 @@ ShapeP roundPadShape( double x, double y, double w, double h, double rot )
 
 // ---------------------------------------------------------------- the model
 
+/// netlist.ts netlist: the islands of touching copper (clusters) and each net's clusters, from the conductors.
+void Recluster( MDoc& D )
+{
+    MNetlist& nl = D.netlist;
+    nl.clusters.clear();
+
+    for( auto& [key, net] : nl.nets )
+        net.clusters.clear();
+
+    const std::vector<int>  roots = clusterRoots( nl.conductors );
+    JsMap<int, MCluster*>   byRoot;
+    std::vector<JsSet<std::string>> clNets;
+    std::vector<MCluster*>  order;
+
+    for( size_t i = 0; i < nl.conductors.size(); i++ )
+    {
+        MCluster** cl = byRoot.get( roots[i] );
+
+        if( !cl )
+        {
+            nl.clusters.push_back( std::make_unique<MCluster>() );
+            byRoot.set( roots[i], nl.clusters.back().get() );
+            clNets.emplace_back();
+            cl = byRoot.get( roots[i] );
+        }
+
+        ( *cl )->items.push_back( &nl.conductors[i] );
+    }
+
+    auto netEntry = [&]( const std::string& key ) -> MNet&
+    {
+        if( MNet* e = nl.nets.get( key ) )
+            return *e;
+
+        MNet e;
+        e.key = key;
+        e.name = key;
+        return nl.nets.set( key, std::move( e ) );
+    };
+
+    for( const MCond& c : nl.conductors )
+    {
+        if( !c.net.empty() )
+            netEntry( c.net );
+    }
+
+    for( size_t k = 0; k < nl.clusters.size(); k++ )
+    {
+        MCluster& cl = *nl.clusters[k];
+        std::string net;
+
+        for( const MCond* c : cl.items )
+        {
+            if( c->kind == MCond::PAD && !c->net.empty() )
+            {
+                net = c->net;
+                break;
+            }
+        }
+
+        if( net.empty() )
+        {
+            for( const MCond* c : cl.items )
+            {
+                if( !c->net.empty() )
+                {
+                    net = c->net;
+                    break;
+                }
+            }
+        }
+
+        if( !net.empty() )
+            netEntry( net ).clusters.push_back( &cl );
+    }
+
+}
+
+
+/// A copy of a board model (its conductors point into the copy's own items, its clusters are found again).
+std::unique_ptr<MDoc> CloneModel( const MDoc& aDoc )
+{
+    auto D = std::make_unique<MDoc>();
+    D->items = aDoc.items;
+    D->copper = aDoc.copper;
+    D->layerType = aDoc.layerType;
+    D->hasOutline = aDoc.hasOutline;
+    D->outline = aDoc.outline;
+    D->edgeShapes = aDoc.edgeShapes;
+    D->keepoutShapes = aDoc.keepoutShapes;
+    D->copperText = aDoc.copperText;
+    D->copperShapes = aDoc.copperShapes;
+    D->stackup = aDoc.stackup;
+    D->settings = aDoc.settings;
+    D->netlist.conductors = aDoc.netlist.conductors;
+
+    for( auto& [key, net] : aDoc.netlist.nets )
+    {
+        MNet n;
+        n.key = net.key;
+        n.name = net.name;
+        n.code = net.code;
+        D->netlist.nets.set( key, std::move( n ) );
+    }
+
+    Repoint( *D, ConductorIndex( aDoc ) );
+    Recluster( *D );
+    return D;
+}
+
+
+/// Which item (and pad of it) each conductor stands for, by index.
+std::vector<std::pair<long, long>> ConductorIndex( const MDoc& D )
+{
+    std::vector<std::pair<long, long>> out;
+    out.reserve( D.netlist.conductors.size() );
+
+    for( const MCond& c : D.netlist.conductors )
+    {
+        const long k = c.item ? (long) ( c.item - D.items.data() ) : -1;
+        const long p = c.item && c.pad ? (long) ( c.pad - c.item->pads.data() ) : -1;
+        out.push_back( { k, p } );
+    }
+
+    return out;
+}
+
+
+/// Point each conductor at its item and pad again, by the indexes ConductorIndex took.
+void Repoint( MDoc& D, const std::vector<std::pair<long, long>>& aIndex )
+{
+    for( size_t i = 0; i < D.netlist.conductors.size() && i < aIndex.size(); i++ )
+    {
+        MCond& c = D.netlist.conductors[i];
+        c.item = aIndex[i].first >= 0 ? &D.items[(size_t) aIndex[i].first] : nullptr;
+        c.pad = c.item && aIndex[i].second >= 0 ? &c.item->pads[(size_t) aIndex[i].second] : nullptr;
+    }
+}
+
+
 /// netlist.ts clusterRoots: which island of touching copper each conductor is in (the index of its root).
 std::vector<int> ClusterRoots( const std::vector<MCond>& aConds )
 {
@@ -1577,73 +1717,7 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
         }
     }
 
-    // ---- clusters and nets (netlist.ts netlist)
-    const std::vector<int>  roots = clusterRoots( nl.conductors );
-    JsMap<int, MCluster*>   byRoot;
-    std::vector<JsSet<std::string>> clNets;
-    std::vector<MCluster*>  order;
-
-    for( size_t i = 0; i < nl.conductors.size(); i++ )
-    {
-        MCluster** cl = byRoot.get( roots[i] );
-
-        if( !cl )
-        {
-            nl.clusters.push_back( std::make_unique<MCluster>() );
-            byRoot.set( roots[i], nl.clusters.back().get() );
-            clNets.emplace_back();
-            cl = byRoot.get( roots[i] );
-        }
-
-        ( *cl )->items.push_back( &nl.conductors[i] );
-    }
-
-    auto netEntry = [&]( const std::string& key ) -> MNet&
-    {
-        if( MNet* e = nl.nets.get( key ) )
-            return *e;
-
-        MNet e;
-        e.key = key;
-        e.name = key;
-        return nl.nets.set( key, std::move( e ) );
-    };
-
-    for( const MCond& c : nl.conductors )
-    {
-        if( !c.net.empty() )
-            netEntry( c.net );
-    }
-
-    for( size_t k = 0; k < nl.clusters.size(); k++ )
-    {
-        MCluster& cl = *nl.clusters[k];
-        std::string net;
-
-        for( const MCond* c : cl.items )
-        {
-            if( c->kind == MCond::PAD && !c->net.empty() )
-            {
-                net = c->net;
-                break;
-            }
-        }
-
-        if( net.empty() )
-        {
-            for( const MCond* c : cl.items )
-            {
-                if( !c->net.empty() )
-                {
-                    net = c->net;
-                    break;
-                }
-            }
-        }
-
-        if( !net.empty() )
-            netEntry( net ).clusters.push_back( &cl );
-    }
+    Recluster( D );
 
     // ---- design settings (drc.ts designSettings / netclassOf, from the project's rules)
     const BOARD_DESIGN_SETTINGS& bds = aBoard->GetDesignSettings();

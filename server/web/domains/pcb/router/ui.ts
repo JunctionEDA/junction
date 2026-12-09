@@ -10,7 +10,9 @@ const root = globalThis as any;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const CHUNK = 600;   // changes per commit: keeps one edit message well under the server's size limit
 
-export interface AutorouteSummary { total: number; routed: number; failed: { net: string; a: [number, number]; b: [number, number] }[]; segments: number; vias: number; length: number; ms: number; zoneEnds: number; zoneCovered: number; dropped: number; cancelled: boolean; ids: string[]; pairs?: any[]; impedance?: any[]; matched?: any[]; refillAsked?: boolean }
+/** What the pours option planned for one net (the engine's result.pours). */
+export interface PourReport { net: string; role: string; layers: string[]; current?: number; source?: string; width?: number; laidWidth?: number; viasWanted?: number; viasPlaced?: number; stitchVias?: number; plane?: string; notes?: string[] }
+export interface AutorouteSummary { pours?: PourReport[]; zones?: number; total: number; routed: number; failed: { net: string; a: [number, number]; b: [number, number] }[]; segments: number; vias: number; length: number; ms: number; zoneEnds: number; zoneCovered: number; dropped: number; cancelled: boolean; ids: string[]; pairs?: any[]; impedance?: any[]; matched?: any[]; refillAsked?: boolean }
 type EngineItem = { kind: string; x?: number; y?: number; size?: number; drill?: number; span?: string[]; x1?: number; y1?: number; x2?: number; y2?: number; width?: number; layer?: string; netName: string; conn: number };
 type EngineJob = { done: Promise<Record<string, unknown> | null>; stop(): void; cancel(): void };
 /** What the board engine's router tells while it runs (pcbnew/analysis/analysis_job.h). */
@@ -66,7 +68,10 @@ async function engineRun(ctx: any, opts: RouteOptions, me?: Running, onEvent?: (
   const changes = (a.items as EngineItem[]).map((i) => P.addedChange(doc, i.kind === "via"
     ? P.viaNode(doc, i.x!, i.y!, i.size!, i.drill!, netObj(i.netName), i.span && i.span.length ? i.span : null)
     : P.segmentNode(doc, [i.x1!, i.y1!], [i.x2!, i.y2!], i.width!, i.layer!, netObj(i.netName)), netObj(i.netName)));
-  return { res: a as unknown as RouteResult, changes };
+  // the pours the engine planned (pours option): one zone per outline and layer, filled after the commit
+  const zones = Array.isArray(a.zones) ? (a.zones as any[]) : [];
+  for (const z of zones) changes.push(P.addedChange(doc, P.pourZoneNode(doc, z, netObj(z.netName)), netObj(z.netName)));
+  return { res: Object.assign(a as unknown as RouteResult, { zoneCount: zones.length }), changes };
 }
 
 /**
@@ -98,7 +103,14 @@ export async function autoroute(ctx: any, opts: RouteOptions = {}, ui?: { progre
       const r = got.res; const ids: string[] = got.changes.map((c: any) => c.id);
       for (let i = 0; i < got.changes.length; i += CHUNK) ctx.commit(got.changes.slice(i, i + CHUNK), "autoroute");
       if (ctx.requestRender) ctx.requestRender();
-      return { refillAsked: false, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
+      // the new pours are filled at once, in the run's own undo step, so the connections they make show as made and
+      // one undo takes the whole run back
+      const zoneCount = (r as any).zoneCount || 0;
+      if (zoneCount && root.PcbZoneFill && typeof root.PcbZoneFill.run === "function") {
+        const zoneIds = ids.filter((id) => { const it = doc.items.get(id); return !!it && it.kind === "zone"; });
+        try { await root.PcbZoneFill.run(ctx, { ids: zoneIds, title: null, label: "autoroute", amend: true }); } catch (e) { console.warn("autoroute fill", e); }
+      }
+      return { pours: (r as any).pours || undefined, zones: zoneCount, refillAsked: zoneCount > 0, total: r.total, routed: r.routed, failed: r.failed, segments: r.segments, vias: r.vias, length: r.length, ms: r.ms, zoneEnds: r.zoneEnds, zoneCovered: r.zoneCovered, dropped: 0, cancelled: false, ids, pairs: r.pairs || [], impedance: r.impedance || [], matched: r.matched || [] };
     }
   }
   let res: RouteResult, router: Router;
@@ -158,7 +170,7 @@ function openDialog(ctx: any): boolean {
   const rats = P.ratsnest(doc); const sel = selectedNets(ctx); const selSet = new Set(sel); const selCount = rats.filter((l: any) => selSet.has(l.net)).length;
   if (!rats.length) { ctx.toast("Autoroute: the board has no unrouted connections"); return true; }
   const s = settingsOf(ctx); const dflt = P.netclassOf(s, "");
-  let scope: HTMLSelectElement, effort: HTMLSelectElement, vias: HTMLInputElement, rip: HTMLInputElement, zones: HTMLInputElement; const layerBoxes: [string, HTMLInputElement][] = [];
+  let scope: HTMLSelectElement, effort: HTMLSelectElement, vias: HTMLInputElement, rip: HTMLInputElement, zones: HTMLInputElement, pours: HTMLInputElement | null = null; const layerBoxes: [string, HTMLInputElement][] = [];
   KD.open({
     title: "Autoroute", width: 470, okLabel: "Route",
     build(body: HTMLElement) {
@@ -175,6 +187,12 @@ function openDialog(ctx: any): boolean {
       vias = check(copper.length > 1, "vias"); row(body, "Place vias", vias);
       rip = check(true, "rip"); row(body, "Rip up and retry", rip);
       zones = check(true, "zones"); row(body, "Connect to zones", zones);
+      // the engine plans ground and high-current supply pours itself; on by default on a board with no copper pour yet
+      if (engineRoutes()) {
+        const poured = [...doc.items.values()].some((it: any) => it.kind === "zone" && !root.KiCadCanvas.kid(it.node, "keepout") && !root.KiCadCanvas.kid(it.node, "attr") && (it.net || (root.KiCadCanvas.kid(it.node, "net") || [])[1]));
+        pours = check(!poured, "pours"); pours.title = "Pour the ground on the outer layers (and the first inner layer), give each supply that carries a high current (Constraint Manager current, or a wide net class) a pour round a track as wide as its current needs or an inner plane, with via arrays and stitching vias.";
+        const l = document.createElement("label"); l.style.cssText = "display:inline-flex;align-items:center;gap:4px"; l.append(pours, document.createTextNode("Ground and high-current supplies")); row(body, "Add pours", l);
+      }
       effort = document.createElement("k-select"); effort.dataset.k = "effort"; effort.style.cssText = FIELD;
       for (const [k, e] of Object.entries(EFFORT)) effort.add(new Option(e.label, k)); effort.value = "normal";
       row(body, "Effort", effort);
@@ -185,7 +203,8 @@ function openDialog(ctx: any): boolean {
     ok() {
       const layers = layerBoxes.filter(([, c]) => c.checked).map(([nm]) => nm); if (!layers.length) { ctx.toast("Autoroute: pick at least one layer"); return false; }
       const e = EFFORT[effort.value] || EFFORT.normal;
-      const opts: RouteOptions = { nets: scope.value === "sel" ? sel : null, layers, allowVias: vias.checked, ripUp: rip.checked, zones: zones.checked, passes: e.passes, timeMs: e.timeMs };
+      const opts: RouteOptions = { nets: scope.value === "sel" ? sel : null, layers, allowVias: vias.checked, ripUp: rip.checked, zones: zones.checked || !!(pours && pours.checked), passes: e.passes, timeMs: e.timeMs };
+      if (pours && pours.checked) opts.pours = true;
       setTimeout(() => runWithProgress(ctx, opts), 0);
       return undefined;
     },
@@ -218,12 +237,23 @@ function runWithProgress(ctx: any, opts: RouteOptions): void {
 }
 
 function report(ctx: any, s: AutorouteSummary): void {
-  const KD = root.KDialogs; if (!s.failed.length && !s.zoneEnds && !s.zoneCovered && !s.dropped) return;
+  const KD = root.KDialogs; if (!s.failed.length && !s.zoneEnds && !s.zoneCovered && !s.dropped && !(s.pours && s.pours.length)) return;
   KD.open({
     title: "Autoroute finished", width: 460, okLabel: "Close",
     build(body: HTMLElement) {
       note(body, `${s.routed} of ${plural(s.total, "connection")} routed with ${plural(s.segments, "track segment")} and ${plural(s.vias, "via")} (${s.length.toFixed(1)} mm) in ${(s.ms / 1000).toFixed(1)} s. Undo takes the whole run back.`);
-      if (s.zoneEnds || s.zoneCovered) note(body, `${plural(s.zoneEnds + s.zoneCovered, "connection")} rely on a copper zone of their net (${s.zoneEnds} reach it through a new via). Refill the zones (Edit > Fill All Zones, B) to complete them.`);
+      if ((s.zoneEnds || s.zoneCovered) && !s.zones) note(body, `${plural(s.zoneEnds + s.zoneCovered, "connection")} rely on a copper zone of their net (${s.zoneEnds} reach it through a new via). Refill the zones (Edit > Fill All Zones, B) to complete them.`);
+      if (s.pours && s.pours.length) {
+        note(body, `Pours: ${plural(s.zones || 0, "zone")} added and filled.`);
+        const box = document.createElement("div"); box.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
+        for (const p of s.pours) {
+          const d = document.createElement("div");
+          d.textContent = `${p.net}: ${p.layers.length ? p.layers.join(", ") : "not poured"}` + (p.role === "power" ? ` — ${(p.current || 0).toFixed(2)} A (${p.source}), ${(p.width || 0).toFixed(2)} mm wide${p.viasWanted ? `, ${p.viasPlaced} of ${p.viasWanted} array vias` : ""}` : "") + (p.stitchVias ? `, ${plural(p.stitchVias, "stitching via")}` : "");
+          box.appendChild(d);
+          for (const n of p.notes || []) { const e = document.createElement("div"); e.style.paddingLeft = "16px"; e.textContent = n; box.appendChild(e); }
+        }
+        body.appendChild(box);
+      }
       if (s.dropped) note(body, `The board changed while routing: ${plural(s.dropped, "route")} no longer fitted and were left out.`);
       if (s.failed.length) {
         note(body, `${plural(s.failed.length, "connection")} could not be routed within the design rules and are still shown in the ratsnest:`);

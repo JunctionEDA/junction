@@ -888,6 +888,9 @@
                 "type": "integer",
                 "description": "autoroute: the most vias one pad-to-pad connection may use."
               },
+              "pours": {
+                "description": "autoroute: let the router design the ground and power pours itself (board engine). true, or {nets, currents: {net: amps}, temp_rise, min_current, ground, stitch_spacing, stitch}. The ground gets a pour on every layer of a 1-2 layer board (outer layers and the first inner plane on 4+ layers); each supply carrying at least min_current amps (default 1; currents given here, else the Constraint Manager's, else what its net class width carries) is routed first with tracks as wide as IPC-2221 needs for its current (temp_rise K, default 10) and poured round them, or gets the last inner layer as a plane (an island when another supply has it). Layer changes get as many vias side by side as the current needs; nets poured on two layers get stitching vias every stitch_spacing mm (default 4). Existing pours and other nets' planes are left alone. The zones come back unfilled in the same proposal: apply fill_zones next. details.autoroute.pours reports each net's current, width, layers and vias."
+              },
               "separate": {
                 "description": "autoroute: signal domains. By default analog and RF nets (told by name, or net_options.<net>.kind) are kept quiet mm from digital tracks and noisy mm from switching nodes, clocks and pairs, except within 1.2 mm of a pad. false turns it off; {quiet, noisy} sets the gaps in mm."
               },

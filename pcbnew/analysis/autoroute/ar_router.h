@@ -102,6 +102,54 @@ struct ViewOptions
     std::optional<double> margin;
 };
 
+/// pours: copper pours the router plans before it routes (ar_pours.cpp): the board's ground on the outer layers (and
+/// the first inner layer), and each supply that carries a high current as a pour round a track as wide as the current
+/// needs, or on an inner plane; layer changes through as many vias side by side as the current needs, and stitching
+/// vias wherever a net is poured on two layers.
+struct PourOptions
+{
+    bool                       on = false;
+    bool                       hasNets = false;
+    std::vector<std::string>   nets;          ///< only these nets are poured (ground by its name, the rest as supplies)
+    JsMap<std::string, double> currents;      ///< amps a net carries (a host adds the Constraint Manager's)
+    double                     tempRise = 10; ///< allowed temperature rise, K (IPC-2221, as the current DRC checks)
+    double                     minCurrent = 1;///< a supply poured on its own: at least this many amps
+    bool                       ground = true; ///< pour the board's ground
+    double                     stitchSpacing = 0;   ///< mm between stitching vias of a ground poured on two layers; 0 = 4
+    bool                       stitch = true; ///< stitching vias and via arrays
+};
+
+/// Vias a run adds to a net poured on two or more layers (Router::pourVias): beside each pad that carries a current,
+/// as many as the current needs, then a grid at `spacing` (0 = none).
+struct PourViaPlan
+{
+    std::string                         net;
+    double                              spacing = 0;
+    std::vector<std::pair<Pt, int>>     pads;   ///< where a current enters a layer, and how many vias it needs there
+    std::vector<double>                 padR;   ///< each such place's radius (the pad's half diagonal, a via's radius)
+};
+
+/// One pour a run planned: a zone for the host to add (one layer; holes after the outline).
+struct PlannedPour
+{
+    std::string                  net, role;    ///< role: "ground" or "power"
+    std::string                  layer;
+    std::vector<std::vector<Pt>> polygons;     ///< the outline, then its holes
+    int                          priority = 0;
+    double                       clearance = 0, minThickness = 0.25, thermalGap = 0.5, spokeWidth = 0.5;
+    int                          padConnection = 1;   ///< ZONE_CONNECTION: 1 thermal, 2 solid, 3 thermal for THT only
+};
+
+/// What the pour planning did for one net.
+struct PourNetReport
+{
+    std::string              net, role, source;   ///< source of the current: given, constraint manager, net class, pads
+    double                   current = 0, rise = 10, width = 0, laidWidth = 0, viaAmps = 0;
+    std::vector<std::string> layers, plane;       ///< layers poured; plane: the inner layer it has, if any
+    int                      viasWanted = 0, viasPlaced = 0, stitchVias = 0;
+    std::vector<std::string> notes;
+};
+
 /// route.ts RouteOptions (see there for what each does).
 struct RouteOptions
 {
@@ -178,6 +226,8 @@ struct RouteOptions
     /// the copper layers held back as planes (typed "power" in the stackup) open to tracks, then up to twice with the
     /// nets that stayed open first in the order.  Off: one run, as given.
     bool retryOpen = true;
+    PourOptions pours;
+    std::vector<PourViaPlan> pourVias;   ///< set by the pour planning for the run after it (not an option of its own)
 
     const NetPlan* planOf( const std::string& aNet ) const { return netOpts.get( aNet ); }
 };
@@ -441,6 +491,8 @@ struct RouteResult
     std::optional<FanReport>   fanout;
     std::optional<LadderReport> ladder;
     nlohmann::json plan, view;
+    std::vector<PlannedPour>   pours;      ///< zones to add (pours option)
+    std::vector<PourNetReport> pourNets;
 };
 
 /// What a shape came too close to in clearOf().
@@ -712,6 +764,8 @@ public:
     std::vector<FenceVia>            fenceVias;
     std::vector<FenceReport>         fenceReports;
     std::vector<ObstacleP>           fenceShapes;
+    std::vector<FenceVia>            pourViaList;   ///< pourStitch(): stitching vias and via arrays
+    JsMap<std::string, std::array<int, 3>> pourViaCount;   ///< per net: placed beside pads, wanted there, grid
     JsMap<int, std::string>          ruleHit;
     JsMap<int, Explain>              reports;
     std::optional<JsMap<std::string, Pt>> refPads;
@@ -846,6 +900,7 @@ public:
     void validate();
     void joinOwn();
     void fence();
+    void pourStitch();
     void explain();
     GroupReport groupReport();
     std::optional<DomainReport> domainReport();
@@ -855,6 +910,14 @@ public:
 /// each Router as it starts, and of nullptr when the last has finished (setting its `stopped` ends the run).
 RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress = nullptr,
                    const std::function<void( Router* )>& aOnRouter = nullptr );
+
+/// Route with the pours option: plan the pours, lay the high-current supplies first, then route the rest round them
+/// (ar_pours.cpp; Route() hands over to it).
+RouteResult RouteWithPours( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress,
+                            const std::function<void( Router* )>& aOnRouter );
+
+/// The currents the board's Constraint Manager gives its nets (its .kicad_dru), for the nets the options give none.
+void AddConstraintCurrents( const BOARD* aBoard, PourOptions& aPours );
 
 /// The options from the JSON of a request (route.ts RouteOptions), and a result as JSON.
 RouteOptions   OptionsFromJson( const nlohmann::ordered_json& aJson );
