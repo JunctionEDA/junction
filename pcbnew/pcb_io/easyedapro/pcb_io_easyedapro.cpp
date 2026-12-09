@@ -134,7 +134,8 @@ void PCB_IO_EASYEDAPRO::loadBoard( const wxString& aFileName, BOARD& aBoard, boo
     wxFileName fname( aFileName );
     wxString   fpLibName = EASYEDAPRO::ShortenLibName( fname.GetName() );
 
-    if( fname.GetExt() == wxS( "epro" ) || fname.GetExt() == wxS( "eprj" ) || fname.GetExt() == wxS( "zip" ) )
+    if( fname.GetExt() == wxS( "epro" ) || fname.GetExt() == wxS( "eprj" )
+        || fname.GetExt() == wxS( "eprj2" ) || fname.GetExt() == wxS( "zip" ) )
     {
         nlohmann::json project = EASYEDAPRO::ReadProjectOrDeviceFile( aFileName );
 
@@ -305,6 +306,7 @@ void PCB_IO_EASYEDAPRO::FootprintEnumerate( wxArrayString&  aFootprintNames,
         }
     }
     else if( fname.GetExt() == wxS( "elibz" ) || fname.GetExt() == wxS( "epro" ) || fname.GetExt() == wxS( "eprj" )
+             || fname.GetExt() == wxS( "eprj2" )
              || fname.GetExt() == wxS( "zip" ) )
     {
         nlohmann::json project = EASYEDAPRO::ReadProjectOrDeviceFile( aLibraryPath );
@@ -439,6 +441,7 @@ std::unique_ptr<FOOTPRINT> PCB_IO_EASYEDAPRO::FootprintLoad( const wxString& aLi
         footprint->AutoPositionFields();
     }
     else if( libFname.GetExt() == wxS( "elibz" ) || libFname.GetExt() == wxS( "epro" ) || libFname.GetExt() == wxS( "eprj" )
+             || libFname.GetExt() == wxS( "eprj2" )
              || libFname.GetExt() == wxS( "zip" ) )
     {
         nlohmann::json project = EASYEDAPRO::ReadProjectOrDeviceFile( aLibraryPath );

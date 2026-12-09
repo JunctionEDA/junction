@@ -131,6 +131,14 @@ void IMPORT_PROJ_HELPER::ImportIndividualFile( KICAD_T aFT, int aImportedFileTyp
     default: return;
     }
 
+    // An EasyEDA Pro .eprj3 file is the index of a project folder: its sheets and boards are files
+    // beside it, so a lone copy in the target folder would read as an empty project.
+    if( m_InputFile.GetExt().CmpNoCase( wxS( "eprj3" ) ) == 0 )
+    {
+        doImport( m_InputFile.GetFullPath(), frame_type, aImportedFileType );
+        return;
+    }
+
     std::list<SCOPED_FILE_REMOVER> copiedFiles;
 
     for( wxString ext : neededExts )

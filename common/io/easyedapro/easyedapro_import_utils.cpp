@@ -260,7 +260,7 @@ bool EASYEDAPRO::IsProjectArchive( const wxString& aFileName )
     if( lower.EndsWith( wxS( ".epro" ) ) )
         return true;
 
-    if( lower.EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aFileName ) )
         return IsEprjFile( aFileName );
 
     if( lower.EndsWith( wxS( ".zip" ) ) )
@@ -290,7 +290,7 @@ bool EASYEDAPRO::IsProjectArchive( const wxString& aFileName )
 nlohmann::json EASYEDAPRO::FindJsonFile( const wxString&           aZipFileName,
                                          const std::set<wxString>& aFileNames )
 {
-    if( aZipFileName.Lower().EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aZipFileName ) )
     {
         std::shared_ptr<const EPRJ_FILES> files = ReadEprjFiles( aZipFileName );
 
@@ -366,7 +366,7 @@ void EASYEDAPRO::IterateZipFiles(
         const wxString&                                                         aFileName,
         std::function<bool( const wxString&, const wxString&, wxInputStream& )> aCallback )
 {
-    if( aFileName.Lower().EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aFileName ) )
     {
         std::shared_ptr<const EPRJ_FILES> files = ReadEprjFiles( aFileName );
 

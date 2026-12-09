@@ -362,7 +362,14 @@ pub async fn create_project(
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| crate::nonkicad_import::project_name_for(&eda_sources[0].0));
+            .unwrap_or_else(|| {
+                // a project folder's index names it better than the first of its sheet files
+                let lead = eda_sources
+                    .iter()
+                    .find(|(n, _)| n.to_ascii_lowercase().ends_with(".eprj3"))
+                    .unwrap_or(&eda_sources[0]);
+                crate::nonkicad_import::project_name_for(&lead.0)
+            });
         let converted = crate::nonkicad_import::convert(&eda_sources, &suggested).await.map_err(AppError::BadRequest)?;
         if name.as_deref().map(str::trim).unwrap_or("").is_empty() {
             name = Some(suggested);

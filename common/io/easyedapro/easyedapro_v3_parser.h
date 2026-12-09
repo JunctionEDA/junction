@@ -31,6 +31,8 @@
 
 #include <nlohmann/json.hpp>
 
+class wxInputStream;
+
 
 namespace EASYEDAPRO
 {
@@ -84,7 +86,35 @@ nlohmann::json V3ParseIdArray( const wxString& aId );
 
 
 /**
- * Parses EasyEDA Pro v3 .epro2 archives.
+ * Parse a v3 log stream (the text of an .epru entry, or of one .esch2 / .epcb2 / .ecfg / .epan2
+ * file of an .eprj3 project folder) and append each document it holds to @a aDocs.
+ *
+ * @throw IO_ERROR on malformed lines.
+ */
+void V3ParseDocStream( wxInputStream& aInput, const wxString& aSource, std::vector<V3_DOC_RAW>& aDocs );
+
+
+/// Fold the rows of another copy of the same document into @a aInto (the newer row of each id wins).
+/// A folder project stores a part's symbol, footprint and device, and a board's fonts, in every file that
+/// uses them, each copy holding what that file needs.
+void MergeV3Doc( V3_DOC_RAW& aInto, V3_DOC_RAW&& aFrom );
+
+
+/// True for an EasyEDA Pro .eprj3 project index (the JSON file at the root of a project folder).
+bool IsEprj3File( const wxString& aFileName );
+
+/**
+ * Read the documents of an .eprj3 project folder: every source file beside and below the index,
+ * with schematic coordinates turned back to the Y-down space the .epro2 documents use and the
+ * board documents the folder keeps in its index.
+ *
+ * @throw IO_ERROR when the index or a source file cannot be read.
+ */
+std::vector<V3_DOC_RAW> ReadEprj3Docs( const wxString& aFileName, nlohmann::json& aProject2 );
+
+
+/**
+ * Parses EasyEDA Pro v3 projects: .epro2 archives and .eprj3 project folders.
  *
  * Provides raw document access (GetRawDocs/FindRawDoc) for direct v3 parsing.
  */
@@ -99,6 +129,7 @@ public:
      * Supported detection:
      * - .epro2 extension
      * - .zip containing project2.json and at least one .epru document file
+     * - .eprj3 project index (folder-based project)
      */
     static bool IsV3Archive( const wxString& aFileName );
 

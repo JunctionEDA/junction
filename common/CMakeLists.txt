@@ -878,6 +878,7 @@ set( COMMON_IO_SRCS
     io/easyedapro/easyedapro_parser.cpp
     io/easyedapro/easyedapro_import_utils.cpp
     io/easyedapro/easyedapro_eprj.cpp
+    io/easyedapro/easyedapro_eprj3.cpp
     io/easyedapro/easyedapro_v3_parser.cpp
 
     # DipTrace

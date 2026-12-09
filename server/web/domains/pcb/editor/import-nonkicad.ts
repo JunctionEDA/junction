@@ -17,9 +17,9 @@ import { toast } from "./util";
  * gEDA, Sprint Layout, DipTrace, CADSTAR, Altium (Designer, Circuit Maker, Circuit Studio, Solidworks), P-CAD and PADS;
  * ODB++ is write-only.
  */
-export const BOARD_IMPORT_EXTS = ["pcb", "txt", "fab", "brd", "T3001", "mdd", "epro", "eprj", "zip", "epro2", "lay6", "lay", "dip", "cpa", "json",
+export const BOARD_IMPORT_EXTS = ["pcb", "txt", "fab", "brd", "T3001", "mdd", "epro", "eprj", "eprj2", "zip", "epro2", "lay6", "lay", "dip", "cpa", "json",
   "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "asc"];
-export const SCHEMATIC_IMPORT_EXTS = ["sch", "prj", "T3001", "epro2", "epro", "eprj", "zip", "dch", "csa", "json", "dsn", "asc", "SchDoc", "txt"];
+export const SCHEMATIC_IMPORT_EXTS = ["sch", "prj", "T3001", "epro2", "epro", "eprj", "eprj2", "zip", "dch", "csa", "json", "dsn", "asc", "SchDoc", "txt"];
 export const importAccept = (kind: "board" | "schematic"): string => (kind === "board" ? BOARD_IMPORT_EXTS : SCHEMATIC_IMPORT_EXTS).map((e) => "." + e).join(",");
 
 interface ImportResult { projectId: string; name: string; docs?: { docId?: string; path?: string; docType?: string }[]; converted?: { notes?: string[] } | null }

@@ -200465,6 +200465,7 @@ var init_import_nonkicad = __esm({
       "mdd",
       "epro",
       "eprj",
+      "eprj2",
       "zip",
       "epro2",
       "lay6",
@@ -200478,7 +200479,7 @@ var init_import_nonkicad = __esm({
       "SWPcbDoc",
       "asc"
     ];
-    SCHEMATIC_IMPORT_EXTS = ["sch", "prj", "T3001", "epro2", "epro", "eprj", "zip", "dch", "csa", "json", "dsn", "asc", "SchDoc", "txt"];
+    SCHEMATIC_IMPORT_EXTS = ["sch", "prj", "T3001", "epro2", "epro", "eprj", "eprj2", "zip", "dch", "csa", "json", "dsn", "asc", "SchDoc", "txt"];
     importAccept = (kind) => (kind === "board" ? BOARD_IMPORT_EXTS : SCHEMATIC_IMPORT_EXTS).map((e) => "." + e).join(",");
   }
 });

@@ -633,6 +633,12 @@ static std::vector<V3_DOC_RAW> ParseV3DocsFromLibraryArchive( const wxString& aF
 namespace EASYEDAPRO
 {
 
+void V3ParseDocStream( wxInputStream& aInput, const wxString& aSource, std::vector<V3_DOC_RAW>& aDocs )
+{
+    ParseEpruStream( aInput, aSource, aDocs );
+}
+
+
 V3_DOC_PARSER::V3_DOC_PARSER( const wxString& aFileName ) :
         m_fileName( aFileName )
 {
@@ -643,6 +649,9 @@ bool V3_DOC_PARSER::IsV3Archive( const wxString& aFileName )
 {
     wxFileName fn( aFileName );
     wxString   ext = fn.GetExt().Lower();
+
+    if( ext == wxS( "eprj3" ) )
+        return IsEprj3File( aFileName );
 
     if( ext != wxS( "epro2" ) && ext != wxS( "zip" ) )
         return false;
@@ -708,10 +717,25 @@ void V3_DOC_PARSER::Load()
     m_libraryIndex = nlohmann::json();
     m_skippedCount = 0;
 
-    std::vector<V3_DOC_RAW> rawDocs = ParseV3DocsFromArchive( m_fileName, m_project2 );
+    bool                    folder = wxFileName( m_fileName ).GetExt().Lower() == wxS( "eprj3" );
+    std::vector<V3_DOC_RAW> rawDocs = folder ? ReadEprj3Docs( m_fileName, m_project2 )
+                                             : ParseV3DocsFromArchive( m_fileName, m_project2 );
 
     for( V3_DOC_RAW& raw : rawDocs )
     {
+        // A folder project repeats the symbols, footprints and devices of a part, and the fonts of a
+        // board, in every file that uses them: one document made of all the copies.
+        if( folder )
+        {
+            auto& byUuid = m_rawDocs[raw.docType];
+
+            if( auto it = byUuid.find( raw.uuid ); it != byUuid.end() )
+            {
+                MergeV3Doc( it->second, std::move( raw ) );
+                continue;
+            }
+        }
+
         m_rawDocs[raw.docType][raw.uuid] = std::move( raw );
     }
 }
