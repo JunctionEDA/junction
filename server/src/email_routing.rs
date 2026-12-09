@@ -252,12 +252,12 @@ async fn overview(State(state): State<AppState>, AuthUser(user): AuthUser) -> Ap
     })))
 }
 
-/// POST /api/admin/email/enable
+/// POST /api/admin/email/enable (no `name`: Cloudflare takes that only for a subdomain)
 async fn enable(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Json<Value>> {
     admin_only(&user)?;
     let cf = need_cf(&state)?;
     let (zone, _) = cf.ids().await?;
-    let r = cf.call(reqwest::Method::POST, &format!("/zones/{zone}/email/routing/dns"), Some(json!({ "name": cf.domain }))).await?;
+    let r = cf.call(reqwest::Method::POST, &format!("/zones/{zone}/email/routing/dns"), Some(json!({}))).await?;
     Ok(Json(json!({ "enabled": r["enabled"].as_bool().unwrap_or(true), "status": r["status"] })))
 }
 
