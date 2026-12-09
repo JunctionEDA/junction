@@ -409,6 +409,7 @@ RouteOptions OptionsFromJson( const OJ& j )
     flag( j, "stitch", o.stitch );
     flag( j, "precheck", o.precheck );
     flag( j, "earlyStop", o.earlyStop );
+    flag( j, "retryOpen", o.retryOpen );
     whole( j, "connRips", o.connRips );
     whole( j, "blockerRips", o.blockerRips );
 
@@ -491,6 +492,12 @@ J ResultToJson( const RouteResult& R )
 
     if( !R.stopped.empty() )
         j["stopped"] = R.stopped;
+
+    if( R.failedFirst.rounds )
+        j["failedFirst"] = { { "rounds", R.failedFirst.rounds }, { "kept", R.failedFirst.kept }, { "open", { R.failedFirst.open[0], R.failedFirst.open[1] } } };
+
+    if( R.layersOpened.tried )
+        j["layersOpened"] = { { "layers", R.layersOpened.layers }, { "kept", R.layersOpened.kept }, { "open", { R.layersOpened.open[0], R.layersOpened.open[1] } } };
 
     j["zoneEnds"] = R.zoneEnds;
     j["zoneCovered"] = R.zoneCovered;
@@ -852,7 +859,7 @@ const KEY TOP[] = {
     { "bundle", "b" }, { "planarFirst", "b" }, { "timeMs", "n" }, { "zones", "b" }, { "joinOwn", "b" }, { "groups", "o" },
     { "groupsFirst", "b" }, { "criticalFirst", "b" }, { "splitPlaneEnds", "b" }, { "planeShortcuts", "b" }, { "planeDrops", "b" },
     { "planeCost", "n" }, { "planes", "b" }, { "order", "a" }, { "netOpts", "o" }, { "keepouts", "a" }, { "explain", "b" },
-    { "stitch", "b" }, { "connRips", "n" }, { "blockerRips", "n" }, { "view", "o" }, { "precheck", "b" }, { "earlyStop", "b" },
+    { "stitch", "b" }, { "connRips", "n" }, { "blockerRips", "n" }, { "view", "o" }, { "precheck", "b" }, { "earlyStop", "b" }, { "retryOpen", "b" },
 };
 const KEY FENCE[] = { { "spacing", "n" }, { "nets", "a" }, { "returnVias", "b" } };
 const KEY SEPARATE[] = { { "quiet", "n" }, { "noisy", "n" }, { "nearPads", "n" } };

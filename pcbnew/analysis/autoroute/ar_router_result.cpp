@@ -120,6 +120,8 @@ RouteResult Router::result()
     R.sealed = sealedPads;
     R.selfChecked = selfChecked;
     R.stopped = stopped ? "stopped" : deadline ? "deadline" : "";
+    R.heldLayers = heldLayers;
+    R.copperLayers = G.layers;
 
     for( size_t i = 0; i < dropped.size() && i < 40; i++ )
         R.selfCheck.push_back( { dropped[i].net, dropped[i].other, dropped[i].gap, dropped[i].need } );
@@ -528,8 +530,8 @@ std::vector<Node> simplify( const std::vector<Node>& nodes )
 /// only those rows.  The second run is kept only when it is strictly better: fewer open connections, then fewer vias,
 /// then less track (Copper's second opinion and via-frugal ladder compare the same way); otherwise the first stands,
 /// so a board that routes cleanly without escapes comes out exactly as it would with them off.
-RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress,
-                   const std::function<void( Router* )>& aOnRouter )
+static RouteResult routeEscapes( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress,
+                                 const std::function<void( Router* )>& aOnRouter )
 {
     struct RUN
     {
@@ -624,6 +626,125 @@ RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::funct
         aOnRouter( nullptr );
 
     return kept.result;
+}
+
+/// Route a board; zero open connections come first.
+///  - A layer the stackup types "power" is left to its planes, but a board whose connections stay open that way is
+///    routed once more with those layers open to tracks, and that run is kept when it leaves fewer open (a one-sided
+///    board drawn with a "power" front, a plane layer that is mostly free).
+///  - Connections still open are mostly shut in by routes laid before them: the board is routed again with the nets
+///    that stayed open first in the order, up to twice, each kept only when it leaves fewer open.  (A differential
+///    pair with no room for a coupled run stays open: it is never laid as two lone tracks unless splitPairs asks.)
+/// A board that routes fully the first time comes out exactly as before, and a run that was stopped or ran out of its
+/// time allowance is not followed by another.
+RouteResult Route( const MDoc& aDoc, const RouteOptions& aOpts, const std::function<void( const Progress& )>& aProgress,
+                   const std::function<void( Router* )>& aOnRouter )
+{
+    RouteResult  best = routeEscapes( aDoc, aOpts, aProgress, aOnRouter );
+    RouteOptions used = aOpts;
+
+    if( aOpts.view.on || !aOpts.retryOpen || best.failed.empty() || !best.stopped.empty() )   // stopped, or out of time: no more is spent
+        return best;
+
+    auto adopt = [&]( RouteResult& aNext, const std::string& aLine )
+    {
+        std::vector<std::string> log = best.log;
+        log.push_back( aLine );
+        log.insert( log.end(), aNext.log.begin(), aNext.log.end() );
+        aNext.log = std::move( log );
+        aNext.ms += best.ms;
+        aNext.layersOpened = best.layersOpened;
+        aNext.failedFirst = best.failedFirst;
+        best = std::move( aNext );
+    };
+
+    if( aOpts.layers.empty() && !best.heldLayers.empty() )
+    {
+        const std::vector<std::string> held = best.heldLayers;
+        RouteOptions o = aOpts;
+        o.layers = best.copperLayers;
+        RouteResult second = routeEscapes( aDoc, o, aProgress, aOnRouter );
+        const bool  better = second.failed.size() < best.failed.size() && second.stopped != "stopped";
+        const int   was = (int) best.failed.size(), now = (int) second.failed.size();
+        std::string names;
+
+        for( const std::string& l : held )
+            names += ( names.empty() ? "" : ", " ) + l;
+
+        const std::string line = std::to_string( was ) + " open with " + names + " left to the planes; routed again with tracks allowed there: "
+                                 + std::to_string( now ) + " open, " + ( better ? "kept" : "not kept" );
+
+        if( better )
+        {
+            adopt( second, line );
+            used = o;
+        }
+        else
+        {
+            best.log.push_back( line );
+            best.ms += second.ms;
+        }
+
+        best.layersOpened.tried = true;
+        best.layersOpened.layers = held;
+        best.layersOpened.kept = better;
+        best.layersOpened.open[0] = was;
+        best.layersOpened.open[1] = now;
+
+        if( second.stopped == "stopped" || !best.stopped.empty() )
+            return best;
+    }
+
+    // an order the caller gave is kept: the nets that stayed open are put first only when none was asked for
+    for( int round = 0; round < 2 && !best.failed.empty() && aOpts.order.empty(); round++ )
+    {
+        RouteOptions             o = used;
+        std::vector<std::string> first;
+
+        for( const Failed& f : best.failed )
+        {
+            if( std::find( first.begin(), first.end(), f.net ) == first.end() )
+                first.push_back( f.net );
+        }
+
+        for( const std::string& n : used.order )
+        {
+            if( std::find( first.begin(), first.end(), n ) == first.end() )
+                first.push_back( n );
+        }
+
+        o.order = first;
+        RouteResult next = routeEscapes( aDoc, o, aProgress, aOnRouter );
+        const bool  better = next.failed.size() < best.failed.size() && next.stopped != "stopped";
+        const bool  halt = next.stopped == "stopped";
+        const int   was = (int) best.failed.size(), now = (int) next.failed.size();
+        const std::string line = std::to_string( was ) + " open; routed again with their nets first: " + std::to_string( now ) + " open, "
+                                 + ( better ? "kept" : "not kept" );
+
+        if( better )
+        {
+            adopt( next, line );
+            used = o;
+        }
+        else
+        {
+            best.log.push_back( line );
+            best.ms += next.ms;
+        }
+
+        best.failedFirst.rounds = round + 1;
+        best.failedFirst.kept = better || best.failedFirst.kept;
+
+        if( round == 0 )
+            best.failedFirst.open[0] = was;
+
+        best.failedFirst.open[1] = (int) best.failed.size();
+
+        if( halt || !better || !best.stopped.empty() )
+            break;
+    }
+
+    return best;
 }
 
 } // namespace AR

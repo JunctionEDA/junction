@@ -135,7 +135,7 @@ const cleared = () => a.waitForFunction(() => { for (const it of window.CollabEd
 const startRun = async () => {
   for (let i = 0; i < 3; i++) { await a.waitForTimeout(400); await (await openMenu(a)).click(); if (await a.waitForSelector('.kd-dialog', { timeout: 5000 }).then(() => true).catch(() => false)) break; await a.keyboard.press('Escape'); }
   await a.click('.kd-foot .btn.primary');
-  await a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); const n = document.querySelector('.kd-body .note'); return t && /Autorouting/.test(t.textContent) && n && /routed/.test(n.textContent); }, null, { timeout: 60000 });
+  await a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); const n = document.querySelector('.kd-body .note'); return t && /Autorouting/.test(t.textContent) && n && /routed/.test(n.textContent); }, null, { timeout: 180000 });
 };
 const ended = () => a.waitForFunction(() => { const t = document.querySelector('.kd-title span'); return !(t && /Autorouting/.test(t.textContent)); }, null, { timeout: 120000 });
 await a.mouse.move(700, 450); await a.keyboard.press('Control+z'); await cleared();

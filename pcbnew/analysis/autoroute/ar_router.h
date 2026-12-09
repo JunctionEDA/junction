@@ -174,6 +174,10 @@ struct RouteOptions
     bool precheck = true;
     /// A pass that would repeat the one before (the same connections failed, the same ones may change layer) is not run.
     bool earlyStop = true;
+    /// When connections stay open the board is routed again, each run kept only when it leaves fewer open: once with
+    /// the copper layers held back as planes (typed "power" in the stackup) open to tracks, then up to twice with the
+    /// nets that stayed open first in the order.  Off: one run, as given.
+    bool retryOpen = true;
 
     const NetPlan* planOf( const std::string& aNet ) const { return netOpts.get( aNet ); }
 };
@@ -410,6 +414,12 @@ struct RouteResult
     std::vector<SelfCheckHit> selfCheck;    ///< what the exact check took off (none on a clean run)
     int                       selfChecked = 0;
     std::string               stopped;      ///< "" a full run, "deadline" the time allowance ran out, "stopped" the host stopped it
+    std::vector<std::string>  heldLayers;   ///< copper layers left to the planes (typed "power"), no track was laid there
+    std::vector<std::string>  copperLayers; ///< every copper layer of the board, top first
+    /// The second run with the held layers open to tracks (Route()): which layers, whether it was kept, open before/after.
+    struct LayersOpened { bool tried = false; std::vector<std::string> layers; bool kept = false; int open[2] = { 0, 0 }; } layersOpened;
+    /// The runs with the nets that stayed open routed first (Route()): how many, whether one was kept, open before/after.
+    struct FailedFirst { int rounds = 0; bool kept = false; int open[2] = { 0, 0 }; } failedFirst;
     std::vector<RouteItem> items;
     int    total = 0, routed = 0;
     std::vector<Failed> failed;
@@ -659,6 +669,7 @@ public:
     double                workSteps = 0;
 
     std::optional<FanReport> fanReport, fanNote;
+    std::vector<std::string> heldLayers;   ///< copper layers not routed on because the stackup types them "power"
 
     // build
     JsMap<std::string, NetInfoP>     netMap;

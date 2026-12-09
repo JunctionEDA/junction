@@ -144,6 +144,10 @@ export interface RouteOptions {
   precheck?: boolean;
   /** Board engine only: do not run a pass that would repeat the one before (default on). */
   earlyStop?: boolean;
+  /** When connections stay open the board is routed again, each run kept only when it leaves fewer open: once with the
+   *  copper layers held back as planes (typed "power") open to tracks, then up to twice with the nets that stayed open
+   *  first in the order (default on).  Off: one run, as given. */
+  retryOpen?: boolean;
   /** true lets tracks run along the board edge at no extra cost (by default a long run in the rim is priced up). */
   edgeRuns?: boolean;
   /** Ground vias for high-frequency nets.  A fence: vias down both sides of every track of an RF net (and of the
@@ -256,6 +260,8 @@ export interface RouteResult {
   grid: { pitch: number; w: number; h: number; layers: string[] }; nets: number;
   connections: ConnReport[]; domains?: DomainReport; fences?: FenceReport[];
   groups?: { clusters: number; inside: number; insideRouted: number; insideVias: number; critical: string[]; members: Record<string, string[]> };   // connections that lie inside one cluster, and how they came out
+  failedFirst?: { rounds: number; kept: boolean; open: [number, number] };   // the runs with the nets that stayed open routed first (routeRuns)
+  layersOpened?: { layers: string[]; kept: boolean; open: [number, number] };   // the second run with the plane layers open to tracks (routeRuns)
   fanout?: { escapes: number; ring: number; via: number; used: number; boxed: Boxed[]; rows?: number; kept?: boolean; open?: [number, number] };   // the escapes laid before routing, and the pins that got none; with routeRuns: the rows escaped, whether that run was kept, and the open connections without / with escapes
   ladder?: LadderReport;   // ripup "ladder": connections each rung laid (rescued, by rescue rung in rungs; mincut; permuted, and the orders tried; feedback), transactions tried and rolled back
   plan?: { tile: number; tiles: [number, number]; conns: number; iterations: number; overflowFirst: number; overflow: number; crossings: number; relayered: number; moved: number; contested: number; viaConns: number; ms: number; inside: number; outside: number; given?: number; givenInside?: number; givenMissed?: string[]; givenOutside?: string[] };
@@ -280,6 +286,8 @@ const r6 = (v: number) => { const x = +(+v).toFixed(6); return x === 0 ? 0 : x; 
 export class Router {
   G!: Grid; rim: Uint8Array | null = null; nets: NetInfo[] = []; conns: Conn[] = []; pref: number[] = []; W: Weights; allowVias: boolean; s: any;
   tight = false;   // while a fine-pitch row is laid again in pin order: each track takes the lane next to the last
+  timedOut = false;   // the time allowance ran out during run()
+  heldLayers: string[] = [];   // copper layers not routed on because the stackup types them "power"
   stopped = false; zoneCovered = 0; dropped: any[] = []; stat: Record<string, number> = { noSoft: 0, noBlockers: 0, tooMany: 0, ripped: 0, ripLimit: 0 };
   constructor(public K: any, public P: any, public doc: any, settings: any, public opts: RouteOptions = {}) {
     // the weights were fitted to how people route; a via is then charged four times over, because a board with few layer
@@ -378,7 +386,8 @@ export class Router {
     const W = Math.floor((bounds[2] - pg.ox) / pg.g) + 2, H = Math.floor((bounds[3] - pg.oy) / pg.g) + 2;
     const allow = this.opts.layers && this.opts.layers.length ? this.opts.layers : null;
     const routable = copper.map((name) => allow ? allow.includes(name) : (doc.layers.get(name) || { type: "signal" }).type !== "power");
-    if (!routable.some(Boolean)) routable.fill(true);
+    this.heldLayers = allow ? [] : copper.filter((_, i) => !routable[i]);
+    if (!routable.some(Boolean)) { routable.fill(true); this.heldLayers = []; }
     const rmin = s.clearance + s.trackWidth / 2;
     const G: Grid = this.G = { g: pg.g, ox: pg.ox, oy: pg.oy, W, H, layers: copper, routable, noVia: new Uint16Array(W * H), thru: new Uint8Array(W * H), outside: null, keep: copper.map(() => null),
       edgeClr: Math.max(s.edgeClearance || 0, 0), holeClr: Math.max(s.holeClearance || 0, 0), margin: pg.g * pg.g / (4 * Math.max(rmin, 0.05)) + 0.002, obstacles, classes: new Map(), weights: this.W };
@@ -1992,7 +2001,7 @@ export class Router {
     // a slow one and a busy server.  STEPS_PER_MS is what an ordinary machine does; the clock only stops a run that
     // takes four times its allowance.
     const w0 = work.steps; const budget = this.opts.timeMs ? this.opts.timeMs * STEPS_PER_MS : 0;
-    const timeUp = () => this.stopped || (!!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs!));
+    const timeUp = () => { if (this.stopped) return true; if (!!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs!)) { this.timedOut = true; return true; } return false; };
     const later = new Set<number>();   // connections found to need a layer change: in the next pass they go first and may take it at once
     if (planned && this.gplan) for (const [id, cor] of this.gplan.corridors) if (cor.vias > 0 && (cor.given || this.planOpts().vias)) later.add(id);   // a written path through a via is laid with it at once
     for (; pass < passes; pass++) {
@@ -3053,7 +3062,7 @@ export { DX, DY };
  *  then less track (Copper's second opinion and via-frugal ladder compare the same way); otherwise the first stands,
  *  so a board that routes cleanly without escapes comes out exactly as it would with them off.  `onRouter` hears of
  *  each Router as it starts (the editor stops the one running). */
-export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
+function* routeEscapes(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
   const run = function* (o: RouteOptions) { const r = new Router(K, P, doc, settings, o); if (onRouter) onRouter(r); const result: RouteResult = yield* r.run(); return { router: r, result }; };
   if (opts.view) { const r = new Router(K, P, doc, settings, opts); if (onRouter) onRouter(r); const view = r.viewReport(); const result = r.result(); result.view = view; return { router: r, result }; }
   const want = opts.escapes ?? ESCAPES;
@@ -3067,6 +3076,44 @@ export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteO
   // the first run laid no escape: it reports the second's, as tried and not kept
   kept.router.fanNote = better ? note : Object.assign({}, second.result.fanout, { used: 0 }, note); kept.result.fanout = (kept.router.fanReport ? Object.assign({}, kept.router.fanReport, kept.router.fanNote) : kept.router.fanNote) as RouteResult["fanout"];
   return kept;
+}
+
+/** Route a board; zero open connections come first.
+ *  - A layer the stackup types "power" is left to its planes, but a board whose connections stay open that way is
+ *    routed once more with those layers open to tracks, and that run is kept when it leaves fewer open.
+ *  - Connections still open are mostly shut in by routes laid before them: the board is routed again with the nets
+ *    that stayed open first in the order, up to twice, each kept only when it leaves fewer open.  (A differential
+ *    pair with no room for a coupled run stays open: it is never laid as two lone tracks unless splitPairs asks.)
+ *  A board that routes fully the first time comes out exactly as before. */
+export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
+  let best = yield* routeEscapes(K, P, doc, settings, opts, onRouter); let used = opts;
+  if (opts.view || opts.retryOpen === false || !best.result.failed.length || best.router.stopped || best.router.timedOut) return best;   // stopped, or out of time: no more is spent
+  const adopt = (next: { router: Router; result: RouteResult }) => { next.result.ms += best.result.ms; next.result.layersOpened = best.result.layersOpened; next.result.failedFirst = best.result.failedFirst; best = next; };
+  const held = best.router.heldLayers;
+  if (!(opts.layers && opts.layers.length) && held.length) {
+    const o = Object.assign({}, opts, { layers: best.router.G.layers.slice() });
+    const second = yield* routeEscapes(K, P, doc, settings, o, onRouter);
+    const better = second.result.failed.length < best.result.failed.length && !second.router.stopped;
+    const was = best.result.failed.length, now = second.result.failed.length;
+    if (better) { adopt(second); used = o; } else best.result.ms += second.result.ms;
+    best.result.layersOpened = { layers: held.slice(), kept: better, open: [was, now] };
+    if (second.router.stopped || best.router.timedOut) return best;
+  }
+  // an order the caller gave is kept: the nets that stayed open are put first only when none was asked for
+  for (let round = 0; round < 2 && best.result.failed.length && !(opts.order && opts.order.length); round++) {
+    const o: RouteOptions = Object.assign({}, used);
+    const first: string[] = [];
+    for (const f of best.result.failed) if (!first.includes(f.net)) first.push(f.net);
+    for (const n of used.order || []) if (!first.includes(n)) first.push(n);
+    o.order = first;
+    const next = yield* routeEscapes(K, P, doc, settings, o, onRouter);
+    const better = next.result.failed.length < best.result.failed.length && !next.router.stopped; const halt = next.router.stopped;
+    const was = best.result.failed.length; const before = best.result.failedFirst;
+    if (better) { adopt(next); used = o; } else best.result.ms += next.result.ms;
+    best.result.failedFirst = { rounds: round + 1, kept: better || !!(before && before.kept), open: [round === 0 || !before ? was : before.open[0], best.result.failed.length] };
+    if (halt || !better || best.router.timedOut) break;
+  }
+  return best;
 }
 
 /** Route a board in one go (the editor drives routeRuns() in slices instead, to stay responsive). */

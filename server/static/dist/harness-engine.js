@@ -224481,7 +224481,7 @@ function routeRequest(doc2, e, R3) {
   const fence = e.fence === false ? false : e.fence && typeof e.fence === "object" ? { spacing: num23(e.fence.spacing), nets: Array.isArray(e.fence.nets) ? e.fence.nets.map((n3) => boardNet2(doc2, text6(n3, "net")).name) : void 0, returnVias: e.fence.return_vias === false ? false : void 0 } : void 0;
   const planPaths = e.plan && typeof e.plan === "object" && e.plan.paths && typeof e.plan.paths === "object" ? Object.fromEntries(Object.entries(e.plan.paths).filter(([, v]) => Array.isArray(v)).map(([n3, v]) => [boardNet2(doc2, n3).name, v.filter(Array.isArray)])) : void 0;
   const view = e.view && typeof e.view === "object" ? { ref: typeof e.view.ref === "string" ? e.view.ref : void 0, box: Array.isArray(e.view.box) && e.view.box.length === 4 ? e.view.box.map(Number) : void 0, depths: Array.isArray(e.view.depths) ? e.view.depths.map(Number).filter((v) => isFinite(v) && v >= 0) : void 0, margin: num23(e.view.margin) } : void 0;
-  const ropts = { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0, precheck: e.precheck === false ? false : void 0, earlyStop: e.early_stop === false ? false : void 0 };
+  const ropts = { separate, fence, nets: nets2, pairEscape: e.pair_escape === false ? false : void 0, maxUncoupled: typeof e.max_uncoupled === "number" && e.max_uncoupled > 0 ? e.max_uncoupled : void 0, layers: Array.isArray(e.layers) && e.layers.length ? e.layers : null, allowVias: e.allow_vias !== false, zones: e.zones === false ? false : void 0, timeMs: Math.round(1e3 * Math.min(900, Math.max(5, typeof e.time_s === "number" ? e.time_s : 20))), order, netOpts, keepouts: keepouts2, groups, groupsFirst: e.groups === false ? false : void 0, maxViasPerConnection: typeof e.max_vias === "number" && e.max_vias >= 0 ? Math.floor(e.max_vias) : void 0, planes: e.planes === true ? true : void 0, criticalFirst: e.critical_first === false ? false : void 0, fanoutLanes: e.fanout_lanes === false ? false : typeof e.fanout_lanes === "number" ? e.fanout_lanes : void 0, escapes: e.escapes === true || e.escapes === false ? e.escapes : typeof e.escapes === "number" && e.escapes >= 0 ? e.escapes : e.escapes && typeof e.escapes === "object" ? { depth: num23(e.escapes.depth), spread: num23(e.escapes.spread), small: e.escapes.small === true ? true : void 0 } : void 0, plan: e.plan === true || e.plan === false ? e.plan : e.plan && typeof e.plan === "object" ? { tile: num23(e.plan.tile), iters: num23(e.plan.iters), layerCost: num23(e.plan.layer_cost), outside: num23(e.plan.outside), mask: e.plan.mask === true ? true : void 0, vias: e.plan.vias === true ? true : void 0, open: num23(e.plan.open), steer: e.plan.steer === "all" || e.plan.steer === "none" || e.plan.steer === "moved" ? e.plan.steer : void 0, order: e.plan.order === false ? false : void 0, rip: e.plan.rip === false ? false : void 0, paths: planPaths, ring: num23(e.plan.ring), strict: e.plan.strict === true ? true : void 0 } : void 0, view, ripup: e.ripup === "mincut" || e.ripup === "near" || e.ripup === "ladder" ? e.ripup : void 0, weights: typeof e.via_cost === "number" && e.via_cost >= 0 ? { via: e.via_cost } : void 0, precheck: e.precheck === false ? false : void 0, earlyStop: e.early_stop === false ? false : void 0, retryOpen: e.retry_open === false ? false : void 0 };
   return { nets: nets2, view, ropts };
 }
 async function planEngineRoute(doc2, e) {
@@ -225352,6 +225352,7 @@ function build3(input) {
             // the run as a job: how it ended, the pads found closed in before routing, what the exact check took off again, and (explain: true) its log
             stopped: res.stopped || void 0,
             sealed: Array.isArray(res.sealed) && res.sealed.length ? res.sealed.slice(0, 20).map((x) => ({ net: x.net, pad: x.pad, detail: x.detail })) : void 0,
+            retried: res.layersOpened || res.failedFirst ? { layers_opened: res.layersOpened || void 0, open_nets_first: res.failedFirst || void 0 } : void 0,
             self_check: res.selfCheck ? { checked: res.selfCheck.checked, removed: res.selfCheck.removed.length ? res.selfCheck.removed.slice(0, 12) : 0 } : void 0,
             log: e.explain === true && Array.isArray(res.log) ? res.log.slice(-200) : void 0,
             unrouted: conns.length ? conns.filter((c) => !c.routed).slice(0, 40).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, reason: c.reason, detail: c.detail, blocked_by_nets: c.blockedBy && c.blockedBy.nets })) : failed2.slice(0, 40),
@@ -227005,6 +227006,7 @@ var init_proposals2 = __esm({
         "explain",
         "precheck",
         "early_stop",
+        "retry_open",
         "engine"
       ],
       auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"]
@@ -254548,6 +254550,10 @@ var Router = class _Router {
     this.pref = [];
     this.tight = false;
     // while a fine-pitch row is laid again in pin order: each track takes the lane next to the last
+    this.timedOut = false;
+    // the time allowance ran out during run()
+    this.heldLayers = [];
+    // copper layers not routed on because the stackup types them "power"
     this.stopped = false;
     this.zoneCovered = 0;
     this.dropped = [];
@@ -254800,7 +254806,11 @@ var Router = class _Router {
     const W18 = Math.floor((bounds[2] - pg.ox) / pg.g) + 2, H3 = Math.floor((bounds[3] - pg.oy) / pg.g) + 2;
     const allow = this.opts.layers && this.opts.layers.length ? this.opts.layers : null;
     const routable = copper.map((name) => allow ? allow.includes(name) : (doc2.layers.get(name) || { type: "signal" }).type !== "power");
-    if (!routable.some(Boolean)) routable.fill(true);
+    this.heldLayers = allow ? [] : copper.filter((_, i) => !routable[i]);
+    if (!routable.some(Boolean)) {
+      routable.fill(true);
+      this.heldLayers = [];
+    }
     const rmin = s2.clearance + s2.trackWidth / 2;
     const G5 = this.G = {
       g: pg.g,
@@ -257889,7 +257899,14 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     const RC = this.opts.connRips || 4, RB = this.opts.blockerRips || 3;
     const w0 = work.steps;
     const budget = this.opts.timeMs ? this.opts.timeMs * STEPS_PER_MS : 0;
-    const timeUp = () => this.stopped || !!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs);
+    const timeUp = () => {
+      if (this.stopped) return true;
+      if (!!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs)) {
+        this.timedOut = true;
+        return true;
+      }
+      return false;
+    };
     const later = /* @__PURE__ */ new Set();
     if (planned2 && this.gplan) {
       for (const [id, cor] of this.gplan.corridors) if (cor.vias > 0 && (cor.given || this.planOpts().vias)) later.add(id);
@@ -259919,7 +259936,7 @@ function simplify(nodes) {
   }
   return out2;
 }
-function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
+function* routeEscapes(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
   const run2 = function* (o) {
     const r = new Router(K23, P5, doc2, settings3, o);
     if (onRouter) onRouter(r);
@@ -259948,6 +259965,49 @@ function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
   kept.router.fanNote = better ? note3 : Object.assign({}, second.result.fanout, { used: 0 }, note3);
   kept.result.fanout = kept.router.fanReport ? Object.assign({}, kept.router.fanReport, kept.router.fanNote) : kept.router.fanNote;
   return kept;
+}
+function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
+  let best = yield* routeEscapes(K23, P5, doc2, settings3, opts2, onRouter);
+  let used = opts2;
+  if (opts2.view || opts2.retryOpen === false || !best.result.failed.length || best.router.stopped || best.router.timedOut) return best;
+  const adopt = (next) => {
+    next.result.ms += best.result.ms;
+    next.result.layersOpened = best.result.layersOpened;
+    next.result.failedFirst = best.result.failedFirst;
+    best = next;
+  };
+  const held3 = best.router.heldLayers;
+  if (!(opts2.layers && opts2.layers.length) && held3.length) {
+    const o = Object.assign({}, opts2, { layers: best.router.G.layers.slice() });
+    const second = yield* routeEscapes(K23, P5, doc2, settings3, o, onRouter);
+    const better = second.result.failed.length < best.result.failed.length && !second.router.stopped;
+    const was = best.result.failed.length, now = second.result.failed.length;
+    if (better) {
+      adopt(second);
+      used = o;
+    } else best.result.ms += second.result.ms;
+    best.result.layersOpened = { layers: held3.slice(), kept: better, open: [was, now] };
+    if (second.router.stopped || best.router.timedOut) return best;
+  }
+  for (let round = 0; round < 2 && best.result.failed.length && !(opts2.order && opts2.order.length); round++) {
+    const o = Object.assign({}, used);
+    const first2 = [];
+    for (const f5 of best.result.failed) if (!first2.includes(f5.net)) first2.push(f5.net);
+    for (const n3 of used.order || []) if (!first2.includes(n3)) first2.push(n3);
+    o.order = first2;
+    const next = yield* routeEscapes(K23, P5, doc2, settings3, o, onRouter);
+    const better = next.result.failed.length < best.result.failed.length && !next.router.stopped;
+    const halt = next.router.stopped;
+    const was = best.result.failed.length;
+    const before = best.result.failedFirst;
+    if (better) {
+      adopt(next);
+      used = o;
+    } else best.result.ms += next.result.ms;
+    best.result.failedFirst = { rounds: round + 1, kept: better || !!(before && before.kept), open: [round === 0 || !before ? was : before.open[0], best.result.failed.length] };
+    if (halt || !better || best.router.timedOut) break;
+  }
+  return best;
 }
 function route(K23, P5, doc2, settings3, opts2) {
   const it = routeRuns(K23, P5, doc2, settings3, opts2);

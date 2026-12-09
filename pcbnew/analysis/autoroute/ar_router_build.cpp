@@ -575,11 +575,17 @@ void Router::build()
         {
             const std::string* t = m.layerType.get( name );
             routable.push_back( ( t ? *t : std::string( "signal" ) ) != "power" );
+
+            if( !routable.back() )
+                heldLayers.push_back( name );
         }
     }
 
     if( std::none_of( routable.begin(), routable.end(), []( uint8_t r ) { return r != 0; } ) )
+    {
         std::fill( routable.begin(), routable.end(), 1 );
+        heldLayers.clear();
+    }
 
     const double rmin = s.clearance + s.trackWidth / 2;
     G.g = pg.g; G.ox = pg.ox; G.oy = pg.oy; G.W = W_; G.H = H_; G.layers = copper; G.routable = routable;

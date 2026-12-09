@@ -880,6 +880,10 @@
                 "type": "boolean",
                 "description": "autoroute: a pass that would only repeat the one before is not run, and its time goes to the repair of the last open connections. Default true."
               },
+              "retry_open": {
+                "type": "boolean",
+                "description": "autoroute: zero open connections come first. When connections stay open the board is routed again, each run kept only when it leaves fewer open: once with copper layers typed \"power\" in the stackup open to tracks, then, unless an order was given, up to twice with the nets that stayed open first (details.autoroute.retried says what was kept). Each extra run takes up to time_s again. Default true; false gives one run."
+              },
               "max_vias": {
                 "type": "integer",
                 "description": "autoroute: the most vias one pad-to-pad connection may use."
