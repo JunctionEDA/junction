@@ -32,7 +32,8 @@
 #include <project/project_file.h>
 #include <dialogs/html_message_box.h>
 #include <settings/app_settings.h>
-#include <string_utils.h>
+include <string_utils.h>
+#include <wildcards_and_files_ext.h>
 #include <wx/log.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
@@ -41,6 +42,17 @@
 #include <wx/wxhtml.h>
 #include <wx/msgdlg.h>
 #include <widgets/wx_progress_reporters.h>
+#include <collab/collab_auth.h>
+#include <collab/collab_rest.h>
+#include <collab/collab_session.h>
+#include <confirm.h>
+#include <eda_pattern_match.h>
+#include <wx/app.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
+#include <wx/utils.h>
+#include <set>
+#include <thread>
 
 
 wxString PANEL_DESIGN_BLOCK_CHOOSER::g_designBlockSearchString;
@@ -124,6 +136,8 @@ PANEL_DESIGN_BLOCK_CHOOSER::PANEL_DESIGN_BLOCK_CHOOSER( EDA_DRAW_FRAME* aFrame, 
     // This is done on a timer because we need a gross hack to keep GTK from garbling the
     // display. Must be longer than the search debounce timer.
     m_open_libs_timer->StartOnce( 300 );
+
+    buildLibrarySection();
 }
 
 
@@ -133,6 +147,9 @@ PANEL_DESIGN_BLOCK_CHOOSER::~PANEL_DESIGN_BLOCK_CHOOSER()
     Unbind( EVT_LIBITEM_SELECTED, &PANEL_DESIGN_BLOCK_CHOOSER::onDesignBlockSelected, this );
     Unbind( EVT_LIBITEM_CHOSEN, &PANEL_DESIGN_BLOCK_CHOOSER::onDesignBlockChosen, this );
     Unbind( wxEVT_CHAR_HOOK, &PANEL_DESIGN_BLOCK_CHOOSER::OnChar, this );
+
+    if( m_libraryAlive )
+        m_libraryAlive->store( false );
 
     // Stop the timer during destruction early to avoid potential race conditions (that do happen)
     m_dbl_click_timer->Stop();
@@ -297,9 +314,15 @@ void PANEL_DESIGN_BLOCK_CHOOSER::RefreshLibs( bool aProgress )
             adapter->SetPreselectNode( m_historyList[0], 0 );
 
         adapter->AddLibraries( m_frame );
+
+        // Junction: the Library, as a group of its own below the project's and KiCad's libraries
+        m_libraryGroup = &adapter->AddSourceGroup( _( "Junction Library" ), wxEmptyString );
     }
 
     m_tree->Regenerate( true );
+
+    if( m_libraryAlive )
+        setLibraryRows( m_libraryDesc, m_libraryBusy );
 
     if( savedSelection.IsValid() )
         SelectLibId( savedSelection );
@@ -378,6 +401,12 @@ void PANEL_DESIGN_BLOCK_CHOOSER::displaySelectedDesignBlock()
     if( !m_preview || !m_preview->IsInitialized() )
         return;
 
+    if( const nlohmann::json* item = libraryItem( GetSelectedLibId() ) )
+    {
+        previewLibraryBlock( *item );
+        return;
+    }
+
     if( GetSelectedLibId().IsValid() )
     {
         std::unique_ptr<DESIGN_BLOCK> designBlock( m_parent->GetDesignBlock( GetSelectedLibId(), true, false ) );
@@ -388,6 +417,17 @@ void PANEL_DESIGN_BLOCK_CHOOSER::displaySelectedDesignBlock()
 
 void PANEL_DESIGN_BLOCK_CHOOSER::onDesignBlockChosen( wxCommandEvent& aEvent )
 {
+    // Junction: a Library block is kept in the project first, then placed like any other
+    if( const nlohmann::json* item = libraryItem( m_tree->GetSelectedLibId() ) )
+    {
+        LIB_ID added;
+
+        if( !installLibraryBlock( *item, added ) )
+            return;
+
+        SelectLibId( added );
+    }
+
     if( m_tree->GetSelectedLibId().IsValid() )
     {
         // Got a selection. We can't just end the modal dialog here, because wx leaks some events
@@ -491,3 +531,321 @@ void PANEL_DESIGN_BLOCK_CHOOSER::displayErrors( wxTopLevelWindow* aWindow )
 
     dlg.ShowModal();
 }
+
+
+// ---------------------------------------------------------------------------------- Junction: the Library
+
+namespace
+{
+/// A Library block as a row of the "Junction Library" group
+class LIBRARY_TREE_ITEM : public LIB_TREE_ITEM
+{
+public:
+    LIBRARY_TREE_ITEM( const wxString& aNickname, const wxString& aName, const wxString& aDesc,
+                       std::vector<SEARCH_TERM> aTerms ) :
+            m_nickname( aNickname ),
+            m_name( aName ),
+            m_desc( aDesc ),
+            m_terms( std::move( aTerms ) )
+    {}
+
+    LIB_ID GetLIB_ID() const override
+    {
+        LIB_ID id;
+        id.SetLibNickname( m_nickname );
+        id.SetLibItemName( m_name );
+        return id;
+    }
+
+    wxString                  GetName() const override { return m_name; }
+    wxString                  GetLibNickname() const override { return m_nickname; }
+    wxString                  GetDesc() override { return m_desc; }
+    std::vector<SEARCH_TERM>& GetSearchTerms() override { return m_terms; }
+
+private:
+    wxString                 m_nickname;
+    wxString                 m_name;
+    wxString                 m_desc;
+    std::vector<SEARCH_TERM> m_terms;
+};
+
+
+wxString jsonText( const nlohmann::json& aObj, const char* aKey )
+{
+    return COLLAB_VENDOR_PARTS::Text( aObj, aKey );
+}
+} // namespace
+
+
+void PANEL_DESIGN_BLOCK_CHOOSER::buildLibrarySection()
+{
+    m_libraryAlive = std::make_shared<std::atomic<bool>>( true );
+    fetchLibrary();
+}
+
+
+void PANEL_DESIGN_BLOCK_CHOOSER::fetchLibrary()
+{
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() )
+    {
+        m_libraryItems = nlohmann::json::array();
+        setLibraryRows( _( "Sign in to Junction to use your Library and the Community's blocks" ) );
+        return;
+    }
+
+    setLibraryRows( wxEmptyString, true );
+
+    std::shared_ptr<std::atomic<bool>> alive = m_libraryAlive;
+
+    std::thread(
+            [this, alive, server, token]()
+            {
+                // The person's own blocks (and their team's) first, then the Community's with Junction's set
+                nlohmann::json      all = nlohmann::json::array();
+                std::set<std::string> seen;
+                bool                failed = false;
+
+                for( const wxString& scope : { wxString( wxS( "mine" ) ), wxString( wxS( "community" ) ) } )
+                {
+                    std::optional<nlohmann::json> got = COLLAB_REST::SearchLibrary( server, token, scope, wxEmptyString, 200 );
+
+                    if( !got || !got->contains( "items" ) || !( *got )["items"].is_array() )
+                    {
+                        failed = true;
+                        continue;
+                    }
+
+                    for( const nlohmann::json& it : ( *got )["items"] )
+                    {
+                        std::string id = it.value( "id", std::string() );
+
+                        if( !id.empty() && seen.insert( id ).second )
+                            all.push_back( it );
+                    }
+                }
+
+                wxTheApp->CallAfter(
+                        [this, alive, all, failed]()
+                        {
+                            if( !alive->load() )
+                                return;
+
+                            m_libraryItems = all;
+                            setLibraryRows( all.empty() ? ( failed ? _( "The Library could not be reached" )
+                                                                   : _( "Nothing in the Library yet" ) )
+                                                        : wxString() );
+                        } );
+            } )
+            .detach();
+}
+
+
+void PANEL_DESIGN_BLOCK_CHOOSER::setLibraryRows( const wxString& aDesc, bool aBusy )
+{
+    m_libraryDesc = aDesc;
+    m_libraryBusy = aBusy;
+
+    if( !m_libraryGroup )
+        return;
+
+    LIB_ID selected = m_tree->GetSelectedLibId();
+    DESIGN_BLOCK_TREE_MODEL_ADAPTER* adapter = static_cast<DESIGN_BLOCK_TREE_MODEL_ADAPTER*>( m_adapter.get() );
+
+    COLLAB_VENDOR_PARTS::TREE_ROWS& out = m_libraryRows;
+    out.rows.clear();
+    out.origins.clear();
+    out.rowOf.clear();
+    std::vector<std::unique_ptr<LIB_TREE_ITEM>> old = std::move( out.items );
+    out.items.clear();
+
+    for( int row = 0; row < (int) m_libraryItems.size(); ++row )
+    {
+        const nlohmann::json& it = m_libraryItems[row];
+        wxString              id = jsonText( it, "id" );
+        wxString              name = wxString( LIB_ID::FixIllegalChars( jsonText( it, "name" ), false ).wx_str() );
+
+        if( id.IsEmpty() || name.IsEmpty() )
+            continue;
+
+        wxString nickname = LIB_TREE_MODEL_ADAPTER::SourceLibPrefix()
+                            + wxString( LIB_ID::FixIllegalChars( wxS( "library/" ) + id, true ).wx_str() );
+
+        if( out.rowOf.count( nickname ) )
+            continue;
+
+        out.rowOf[nickname] = row;
+
+        bool     official = it.value( "official", false );
+        bool     mine = it.value( "mine", false );
+        wxString owner = official ? wxString( wxS( "Junction" ) ) : jsonText( it, "owner" );
+        wxString desc = jsonText( it, "description" );
+        wxString category = jsonText( it, "category" );
+
+        std::vector<SEARCH_TERM> terms;
+        terms.emplace_back( name, 8, true );
+
+        if( !category.IsEmpty() )
+            terms.emplace_back( category, 4 );
+
+        if( !owner.IsEmpty() )
+            terms.emplace_back( owner, 2 );
+
+        if( !desc.IsEmpty() )
+            terms.emplace_back( desc, 1 );
+
+        out.items.push_back( std::make_unique<LIBRARY_TREE_ITEM>( nickname, name, desc, std::move( terms ) ) );
+        out.rows.push_back( out.items.back().get() );
+        out.origins.push_back( mine ? wxString( _( "Mine" ) ) : owner );
+
+        // The details: what it is, who shared it, how many parts, whether it keeps a board layout
+        wxString html = wxS( "<b>" ) + EscapeHTML( name ) + wxS( "</b>" );
+
+        if( !desc.IsEmpty() )
+            html << wxS( "<br>" ) << EscapeHTML( desc );
+
+        html << wxS( "<hr><table border=0>" );
+        html << wxS( "<tr><td><b>" ) << _( "Shared by" ) << wxS( "</b></td><td>" ) << EscapeHTML( owner ) << wxS( "</td></tr>" );
+
+        if( int parts = it.value( "parts", 0 ); parts > 0 )
+            html << wxS( "<tr><td><b>" ) << _( "Parts" ) << wxS( "</b></td><td>" ) << parts << wxS( "</td></tr>" );
+
+        html << wxS( "<tr><td><b>" ) << _( "Board layout" ) << wxS( "</b></td><td>" )
+             << ( it.value( "has_pcb", false ) ? _( "Yes, placed and routed" ) : _( "No" ) ) << wxS( "</td></tr>" );
+
+        if( !jsonText( it, "license" ).IsEmpty() )
+            html << wxS( "<tr><td><b>" ) << _( "License" ) << wxS( "</b></td><td>" ) << EscapeHTML( jsonText( it, "license" ) ) << wxS( "</td></tr>" );
+
+        html << wxS( "</table><p>" ) << _( "Double-click to add it to this project and place it." ) << wxS( "</p>" );
+        adapter->SetSourceInfo( nickname, html );
+    }
+
+    m_adapter->SetSourceGroupItems( *m_libraryGroup, aDesc, out.rows, out.origins, aBusy );
+    m_tree->Regenerate( true );
+
+    if( selected.IsValid() )
+        m_tree->SelectLibId( selected );
+}
+
+
+const nlohmann::json* PANEL_DESIGN_BLOCK_CHOOSER::libraryItem( const LIB_ID& aLibId ) const
+{
+    int row = m_libraryRows.RowOf( aLibId );
+
+    if( row < 0 || !m_libraryItems.is_array() || row >= (int) m_libraryItems.size() )
+        return nullptr;
+
+    return &m_libraryItems[row];
+}
+
+
+void PANEL_DESIGN_BLOCK_CHOOSER::previewLibraryBlock( const nlohmann::json& aItem )
+{
+    wxString id = jsonText( aItem, "id" );
+
+    // The block's files, written where the preview reads them
+    auto show = [this]( const nlohmann::json& aFull )
+    {
+        if( !m_preview || !m_preview->IsInitialized() )
+            return;
+
+        wxFileName dir = wxFileName::DirName( wxFileName::GetTempDir() );
+        dir.AppendDir( wxS( "junction-library" ) );
+        dir.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+        DESIGN_BLOCK blk;
+        blk.SetLibId( LIB_ID( wxS( "Library" ), jsonText( aFull, "name" ) ) );
+        blk.SetLibDescription( jsonText( aFull, "description" ) );
+
+        auto write = [&]( const char* aKey, const wxString& aExt ) -> wxString
+        {
+            wxString text = jsonText( aFull, aKey );
+
+            if( text.IsEmpty() )
+                return wxEmptyString;
+
+            wxFileName fn( dir.GetPath(), jsonText( aFull, "id" ), aExt );
+            wxFFile    f( fn.GetFullPath(), wxS( "wb" ) );
+
+            return f.IsOpened() && f.Write( text, wxConvUTF8 ) ? fn.GetFullPath() : wxString();
+        };
+
+        blk.SetSchematicFile( write( "sch", FILEEXT::KiCadSchematicFileExtension ) );
+        blk.SetBoardFile( write( "pcb", FILEEXT::KiCadPcbFileExtension ) );
+        m_preview->DisplayDesignBlock( &blk );
+    };
+
+    if( auto it = m_libraryFull.find( id ); it != m_libraryFull.end() )
+    {
+        show( it->second );
+        return;
+    }
+
+    wxString                           server = COLLAB_SESSION::ServerUrl();
+    wxString                           token = COLLAB_AUTH::StoredToken( server );
+    std::shared_ptr<std::atomic<bool>> alive = m_libraryAlive;
+
+    std::thread(
+            [this, alive, server, token, id, show]()
+            {
+                std::optional<nlohmann::json> full = COLLAB_REST::GetLibraryBlock( server, token, id );
+
+                wxTheApp->CallAfter(
+                        [this, alive, full, id, show]()
+                        {
+                            if( !alive->load() || !full )
+                                return;
+
+                            m_libraryFull[id] = *full;
+
+                            // Still the row being looked at
+                            if( const nlohmann::json* item = libraryItem( GetSelectedLibId() ) )
+                            {
+                                if( jsonText( *item, "id" ) == id )
+                                    show( *full );
+                            }
+                        } );
+            } )
+            .detach();
+}
+
+
+bool PANEL_DESIGN_BLOCK_CHOOSER::installLibraryBlock( const nlohmann::json& aItem, LIB_ID& aOut )
+{
+    wxString id = jsonText( aItem, "id" );
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    nlohmann::json full;
+
+    if( auto it = m_libraryFull.find( id ); it != m_libraryFull.end() )
+    {
+        full = it->second;
+    }
+    else
+    {
+        wxBusyCursor                  busy;
+        COLLAB_REST::ERROR_INFO       error;
+        std::optional<nlohmann::json> got = COLLAB_REST::GetLibraryBlock( server, token, id, &error );
+
+        if( !got )
+        {
+            DisplayErrorMessage( m_frame, _( "The block could not be fetched from the Library." ),
+                                 COLLAB_REST::DescribeError( error ) );
+            return false;
+        }
+
+        full = *got;
+        m_libraryFull[id] = full;
+    }
+
+    if( !m_parent->AddLibraryBlock( full, aOut ) )
+        return false;
+
+    // Counted as used, as the web's Use in Project does
+    std::thread( [server, token, id]() { COLLAB_REST::UseLibraryBlock( server, token, id ); } ).detach();
+    return true;
+}
+

@@ -234,6 +234,8 @@ const schLockMenu = () => new CondMenu("Locking", "locked")
   .item("SCH_ACTIONS::lock", (c) => c.hasUnlocked).item("SCH_ACTIONS::unlock", (c) => c.hasLocked).item("SCH_ACTIONS::toggleLock");
 /** Junction's own context-menu entries (Figma's distribute and align-as-group modes, the measurement): KiCad's spec has no row for them. */
 export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> = {
+  "SCH_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
+  "PCB_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
   "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
   "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
   "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
@@ -299,6 +301,7 @@ function schSelectionMenu(): CondMenu {
   // SCH_SELECTION_TOOL::Init
   m.item("ACTIONS::groupEnter", (c) => !!c.groupSelected, 1).item("ACTIONS::groupLeave", (c) => !!c.inGroup, 1);
   m.item("SCH_ACTIONS::placeLinkedDesignBlock", (c) => !!c.groupSelected, 1).item("SCH_ACTIONS::saveToLinkedDesignBlock", (c) => !!c.groupSelected, 1);
+  m.item("SCH_ACTIONS::saveAsBlock", and(notEmpty, idle), 1);   // Junction: the Library
   m.item("SCH_ACTIONS::convertImageToOutlines", and(count(1), onlyTypes(set("image"))), 1);   // imageSelection
   m.item("SCH_ACTIONS::clearHighlight", and(haveHighlight, idle), 1).sep(and(haveHighlight, idle), 1);
   m.item("SCH_ACTIONS::selectConnection", and(hasTypes(SCH_EXPANDABLE), idle), 2);
@@ -527,6 +530,7 @@ function pcbSelectionMenu(): CondMenu {
   m.item("ACTIONS::groupEnter", (c) => !!c.groupSelected, 1).item("ACTIONS::groupLeave", (c) => !!c.inGroup, 1);
   m.item("PCB_ACTIONS::applyDesignBlockLayout", (c) => !!c.designBlockGroup, 1);
   m.item("PCB_ACTIONS::placeLinkedDesignBlock", (c) => !!c.groupSelected, 1).item("PCB_ACTIONS::saveToLinkedDesignBlock", (c) => !!c.groupSelected, 1);
+  m.item("PCB_ACTIONS::saveAsBlock", and(notEmpty, not(inFpEditor)), 1);   // Junction: the Library
   m.item("PCB_ACTIONS::convertImageToOutlines", and(count(1), onlyTypes(set("image"))), 1);   // referenceImageSelection
   m.item("PCB_ACTIONS::clearHighlight", haveHighlight, 1).sep(haveHighlight, 1);
   addTableSelectItems(m, tableCellSelection);

@@ -3,6 +3,9 @@
     "id": "2026-12-10",
     "date": "2026-12-10",
     "items": [
+      { "title": "The Library", "summary": "One page for design blocks and part libraries, yours and the Community's, with Junction's starter blocks (USB-C, regulators, MCUs and more). Replaces Part libraries and Browse Public Design Blocks. Home > Library, and the Library tab of the Design Blocks pane.", "doc": "design/library" },
+      { "title": "Design blocks bring their board layout", "summary": "A block placed in a sheet arrives on the board placed and routed when you run Update PCB, as a group that follows your cursor. Save as Block keeps the board layout of the parts you selected.", "doc": "design/blocks-tour-find" },
+      { "title": "Save as Block", "summary": "Right-click a selection > Save as Block... to keep it in the Library, for you, your team or everyone.", "doc": "design/blocks-tour-save" },
       { "title": "Autorouter: via spacing follows your DRC", "summary": "Vias keep the minimum hole-to-hole distance from each other only when the board's DRC counts hole-to-hole spacing as an error. A board that lowers it to a warning lets vias sit closer, which leaves more room round crowded chips.", "doc": "design/autorouter" },
       { "title": "Docs: what runs in the desktop app", "summary": "Web editor and desktop app now lists, menu by menu, every tool that is in both and what is still in the browser only. The MCP connector page lists every tool.", "doc": "getting-started/web-and-desktop" }
     ]

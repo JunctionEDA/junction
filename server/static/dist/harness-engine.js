@@ -165201,7 +165201,7 @@ function route2() {
     openEditor(m[1]);
     return;
   }
-  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : location.pathname.startsWith("/teams") ? "teams" : "projects";
+  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : location.pathname.startsWith("/teams") ? "teams" : location.pathname.startsWith("/library") ? "library" : "projects";
   showHome();
 }
 async function loadMe() {
@@ -195629,6 +195629,13 @@ var init_public_blocks = __esm({
   }
 });
 
+// web/domains/pcb/library/block-layout.ts
+var init_block_layout = __esm({
+  "web/domains/pcb/library/block-layout.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/editor/design-blocks.ts
 async function readText(docId3) {
   const r = await fetch(`/api/docs/${docId3}/content?v=${Date.now()}`, { credentials: "same-origin" });
@@ -195657,6 +195664,8 @@ var init_design_blocks2 = __esm({
     init_design_blocks();
     init_pinned();
     init_public_blocks();
+    init_block_layout();
+    init_ui();
     project = () => state.project || null;
     libTables = () => Promise.resolve().then(() => (init_lib_tables(), lib_tables_exports));
     projectStore = {
@@ -210755,6 +210764,7 @@ function schSelectionMenu() {
   const m = new CondMenu();
   m.item("ACTIONS::groupEnter", (c) => !!c.groupSelected, 1).item("ACTIONS::groupLeave", (c) => !!c.inGroup, 1);
   m.item("SCH_ACTIONS::placeLinkedDesignBlock", (c) => !!c.groupSelected, 1).item("SCH_ACTIONS::saveToLinkedDesignBlock", (c) => !!c.groupSelected, 1);
+  m.item("SCH_ACTIONS::saveAsBlock", and(notEmpty, idle), 1);
   m.item("SCH_ACTIONS::convertImageToOutlines", and(count(1), onlyTypes(set("image"))), 1);
   m.item("SCH_ACTIONS::clearHighlight", and(haveHighlight, idle), 1).sep(and(haveHighlight, idle), 1);
   m.item("SCH_ACTIONS::selectConnection", and(hasTypes(SCH_EXPANDABLE), idle), 2);
@@ -210843,6 +210853,7 @@ function pcbSelectionMenu() {
   m.item("ACTIONS::groupEnter", (c) => !!c.groupSelected, 1).item("ACTIONS::groupLeave", (c) => !!c.inGroup, 1);
   m.item("PCB_ACTIONS::applyDesignBlockLayout", (c) => !!c.designBlockGroup, 1);
   m.item("PCB_ACTIONS::placeLinkedDesignBlock", (c) => !!c.groupSelected, 1).item("PCB_ACTIONS::saveToLinkedDesignBlock", (c) => !!c.groupSelected, 1);
+  m.item("PCB_ACTIONS::saveAsBlock", and(notEmpty, not(inFpEditor)), 1);
   m.item("PCB_ACTIONS::convertImageToOutlines", and(count(1), onlyTypes(set("image"))), 1);
   m.item("PCB_ACTIONS::clearHighlight", haveHighlight, 1).sep(haveHighlight, 1);
   addTableSelectItems(m, tableCellSelection);
@@ -211049,6 +211060,8 @@ var init_ctxmenus = __esm({
     schConvertMenu = () => new CondMenu("Change To", "right").item("SCH_ACTIONS::toLabel", convertTo("label")).item("SCH_ACTIONS::toDLabel", convertTo("netclass_flag")).item("SCH_ACTIONS::toHLabel", convertTo("hierarchical_label")).item("SCH_ACTIONS::toGLabel", convertTo("global_label")).item("SCH_ACTIONS::toText", convertTo("text")).item("SCH_ACTIONS::toTextBox", convertTo("text_box"));
     schLockMenu = () => new CondMenu("Locking", "locked").item("SCH_ACTIONS::lock", (c) => c.hasUnlocked).item("SCH_ACTIONS::unlock", (c) => c.hasLocked).item("SCH_ACTIONS::toggleLock");
     JUNCTION_ACTIONS = {
+      "SCH_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
+      "PCB_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
       "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
       "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
       "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
@@ -220377,8 +220390,11 @@ async function openDoc(doc2) {
   setupEditorChrome();
   publishDocs();
   const several = state.docs.length > 1 || !!(boundPcb() && boundPcb().dir) || shellOn() && allDocs().some((d) => isHostedDoc(d));
-  const url = `/p/${state.project.projectId}/edit` + (doc2.docType === "footprint" ? `?fp=${encodeURIComponent(doc2.docId)}` : several ? `?doc=${doc2.docId}` : "");
+  let url = `/p/${state.project.projectId}/edit` + (doc2.docType === "footprint" ? `?fp=${encodeURIComponent(doc2.docId)}` : several ? `?doc=${doc2.docId}` : "");
+  const linked = new URLSearchParams(location.search).get("block");
+  if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);
   if (location.pathname + location.search !== url) history.replaceState(null, "", url);
+  if (linked) setTimeout(() => window.dispatchEvent(new CustomEvent("kc-block-link")), 0);
   setStatusBar({ message: "" });
   world.style.width = stage.clientWidth + "px";
   E.viewTouched = false;
@@ -223478,7 +223494,8 @@ function boardOp(e, env) {
       break;
     }
     case "repeat_layout":
-    case "rule_areas": {
+    case "rule_areas":
+    case "apply_block_layout": {
       const plan2 = e.__mc;
       if (!plan2) throw new ToolError("the multichannel tool did not run");
       if (plan2.error) throw new ToolError(plan2.error);
@@ -223668,12 +223685,16 @@ function placeBlockBoard(e, env) {
   env.details.push({ place_design_block: { block: libId, items: res.ids.length, layers_dropped: res.pruned ? true : void 0 } });
 }
 async function prepareBoardOp(e, doc2) {
-  if (e.op !== "repeat_layout" && e.op !== "rule_areas") return;
+  if (e.op !== "repeat_layout" && e.op !== "rule_areas" && e.op !== "apply_block_layout") return;
   const k = K6();
   const P5 = PCB5();
   const M = P5 && P5.multichannel;
   if (!M) {
     e.__mc = { error: "the multichannel tools are not loaded in this editor" };
+    return;
+  }
+  if (e.op === "apply_block_layout") {
+    await planBlockLayout(e, doc2);
     return;
   }
   const mc = new M.Multichannel(doc2);
@@ -223770,6 +223791,79 @@ async function prepareBoardOp(e, doc2) {
     empty: "no target channel matches the reference (see targets: each one's status says why)"
   };
 }
+async function planBlockLayout(e, doc2) {
+  const k = K6();
+  const P5 = PCB5();
+  const M = P5.multichannel;
+  const { ctx, taken } = scratchCtx(doc2);
+  const sc = ctx.doc;
+  const libOf = (n3) => {
+    const c = k.kid(n3, "lib_id");
+    return c ? k.str(c[1]) : "";
+  };
+  let grp = null;
+  let libId = typeof e.block === "string" ? e.block.trim() : "";
+  if (typeof e.group === "string" && e.group) {
+    grp = [...sc.items.values()].find((it) => it.kind === "group" && (it.id === e.group || k.str(it.node[1]) === e.group)) || null;
+    if (!grp) {
+      e.__mc = { error: `no group ${e.group} on the board (get_items kinds ["group"] lists them)` };
+      return;
+    }
+  } else if (Array.isArray(e.refs) && e.refs.length) {
+    if (!libId) {
+      e.__mc = { error: 'block is "library:name": the design block whose layout the footprints take' };
+      return;
+    }
+    const ids = e.refs.map((r5) => fpByRef(sc, String(r5)).id);
+    for (const it of sc.items.values()) if (it.kind === "group" && (k.kid(it.node, "members") || []).slice(1).some((m) => ids.includes(k.str(m)))) {
+      e.__mc = { error: `${e.refs.join(", ")} are already in group ${k.str(it.node[1]) || it.id}: pass group instead of refs` };
+      return;
+    }
+    const g2 = P5.addedChange(sc, ["group", libId.split(":").slice(1).join(":") || libId, ["uuid", k.newUuid()], ["lib_id", libId], ["members", ...ids]]);
+    ctx.commit([g2]);
+    grp = sc.items.get(g2.id);
+  } else {
+    const linked = [...sc.items.values()].filter((it) => it.kind === "group" && libOf(it.node));
+    if (linked.length !== 1) {
+      e.__mc = { error: linked.length ? `give group: one of ${linked.map((g2) => `${k.str(g2.node[1]) || g2.id} (${libOf(g2.node)})`).join(", ")}` : "the board has no group linked to a design block: give refs and block" };
+      return;
+    }
+    grp = linked[0];
+  }
+  if (!libId) libId = libOf(grp.node);
+  if (!libId) {
+    e.__mc = { error: 'the group is not linked to a design block: pass block "library:name"' };
+    return;
+  }
+  if (!libOf(grp.node)) {
+    const n3 = k.cloneNode(grp.node);
+    n3.splice(2, 0, ["lib_id", libId]);
+    ctx.commit([P5.replacedChange(grp, n3)]);
+    grp = sc.items.get(grp.id);
+  }
+  let text7;
+  try {
+    text7 = (await loadBlockText(libId, "pcb")).text;
+  } catch (err) {
+    e.__mc = { error: err.message };
+    return;
+  }
+  const st = new M.Stage(sc), mc = new M.Multichannel(sc);
+  const r = mc.applyDesignBlockToGroup(st, grp, text7);
+  if (!r.ok) {
+    e.__mc = { error: `the layout of ${libId} could not be applied: ${r.error}` };
+    return;
+  }
+  ctx.commit(st.changes());
+  const changes = taken();
+  e.__mc = { changes, text: `Apply the board layout of design block ${libId} to ${k.str(grp.node[1]) || "the group"}`, report: {
+    block: libId,
+    group: grp.id,
+    items: changes.length,
+    netless: r.netless || void 0,
+    note: "The footprints now sit as the block lays them out, with its tracks, vias and zones on their nets; move the group with a move edit (id: the group) to put it in place."
+  }, empty: "nothing would change" };
+}
 var W12, PCB5, r45, fmt7, num21, str17, bool, obj6, SHEET_OPS, BOARD_OPS, designSettings, scratchOf, fpByRef, itemOf, pendingAliases, schTools, GFX, TEXTS, MATCH_KEYS, blockOf;
 var init_board_ops = __esm({
   "web/domains/pcb/ai/board-ops.ts"() {
@@ -223793,7 +223887,7 @@ var init_board_ops = __esm({
     bool = (v, d) => typeof v === "boolean" ? v : d;
     obj6 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
     SHEET_OPS = /* @__PURE__ */ new Set(["set_variant", "place_design_block", "harness", "place_harness"]);
-    BOARD_OPS = /* @__PURE__ */ new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout", "dielectric_patches"]);
+    BOARD_OPS = /* @__PURE__ */ new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "apply_block_layout", "set_where", "fanout", "dielectric_patches"]);
     designSettings = () => obj6(obj6(obj6(projectOpts().project).board).design_settings);
     scratchOf = (doc2) => Object.assign(Object.create(Object.getPrototypeOf(doc2)), doc2, { items: new Map(doc2.items) });
     fpByRef = (doc2, ref) => {

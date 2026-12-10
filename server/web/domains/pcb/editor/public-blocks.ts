@@ -45,21 +45,23 @@ export async function shareDesignBlockPublicly(host: PublicBlocksHost, id: DbLib
   if (!sch && !pcb) { await host.error("This design block has no schematic or board to share."); return false; }
   return new Promise<boolean>((resolve) => {
     const lic = selectField<string>("CC-BY-4.0", PUBLIC_LICENSES, { key: "pub-license" });
+    const vis = selectField<string>("private", [["private", "Only me"], ["public", "Everyone (Community)"]], { key: "pub-visibility" });
     let desc: HTMLTextAreaElement | null = null;
-    KD().open({ title: `Share '${id.name}' Publicly`, width: 520, okLabel: "Share",
+    KD().open({ title: `Add '${id.name}' to My Library`, width: 520, okLabel: "Add",
       build(b) {
         desc = h("textarea", { rows: 3, style: "width:100%" }) as HTMLTextAreaElement; desc.value = blk.description;
         b.append(
-          h("p", null, `Anyone, signed in or not, will be able to find, preview and copy this block${sch && pcb ? " (schematic and board)" : sch ? " (schematic)" : " (board)"}, with your GitHub name on it. Sharing it again replaces the public copy; you can take it down from Browse Public Design Blocks.`),
+          h("p", null, `The block${sch && pcb ? " (schematic and board layout)" : sch ? " (schematic)" : " (board layout)"} goes into your Library, where you can use it in any project. Shared with everyone, it is listed in Community with your GitHub name on it. Adding it again replaces your copy.`),
           h("label", null, "Description:"), desc,
+          h("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, h("label", null, "Who can see it:"), vis.el),
           h("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, h("label", null, "License:"), lic.el));
       },
       ok() {
         void (async () => {
           try {
             const r = await api<{ id: string }>("/api/public/design-blocks", { method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({ name: id.name, description: desc ? desc.value : blk.description, keywords: blk.keywords, sch, pcb, meta, license: lic.get() }) });
-            toast(`'${id.name}' is shared publicly.`, 5000, { text: "Browse", run: () => { void browsePublicDesignBlocks(host); } });
+              body: JSON.stringify({ name: id.name, description: desc ? desc.value : blk.description, keywords: blk.keywords, sch, pcb, meta, license: lic.get(), visibility: vis.get() }) });
+            toast(`'${id.name}' is in your Library.`, 5000, { text: "Open Library", run: () => { window.open("/library", "_blank"); } });
             resolve(!!r);
           } catch (e) { await host.error((e as Error).message); resolve(false); }
         })();

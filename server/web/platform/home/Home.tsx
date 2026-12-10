@@ -13,13 +13,14 @@ import { cachedThumb, localThumb } from "./thumb";
 import { filesFromDrop, UploadDialog } from "./UploadDialog";
 import { TimePage } from "./TimePage";
 import { IdeasPage } from "./IdeasPage";
+import { LibraryPage } from "./LibraryPage";
 import { MoveToTeam, TeamsPage } from "./TeamsPage";
 import { FirstProject } from "../onboarding/FirstProject";
 import { miniBoard, startGuidedProject } from "../onboarding/state";
 import { ago, Avatar, Confirm, copyText, Ic, layerOpen, Menu, Modal, PHONE, toast, toastError, useMedia, type MenuAt, type MenuEntry } from "./ui";
 
 const RELEASES = "https://github.com/JunctionEDA/junction/releases";
-type Tab = "projects" | "explore" | "trash" | "time" | "ideas" | "teams";
+type Tab = "projects" | "explore" | "trash" | "time" | "ideas" | "teams" | "library";
 type Scope = "all" | "owned" | "shared" | "starred";
 type Sort = "updated" | "name" | "created";
 type Layout = "grid" | "list";
@@ -727,7 +728,7 @@ export function Home() {
   const me = useApp((s) => s.me);
   const view = useApp((s) => s.view);
   const homeTab = useApp((s) => s.homeTab);
-  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : homeTab === "ideas" ? "ideas" : homeTab === "teams" ? "teams" : "projects";
+  const tab: Tab = homeTab === "explore" ? "explore" : homeTab === "trash" ? "trash" : homeTab === "time" ? "time" : homeTab === "ideas" ? "ideas" : homeTab === "teams" ? "teams" : homeTab === "library" ? "library" : "projects";
   const tick = useApp((s) => s.homeTick) || 0;
   const [share, setShare] = useState<ShareTarget | null>(null);
   const phone = useMedia(PHONE);
@@ -848,7 +849,7 @@ export function Home() {
               <button type="button" aria-label="Join with link" className="hp-side-btn" onClick={() => setJoin(true)}><Ic name="link" size={18} /><span>Join with link</span></button>
               {me ? <a aria-label="Trash" aria-current={tab === "trash" ? "page" : undefined} className={"hp-side-btn" + (tab === "trash" ? " on" : "")} href="/trash" onClick={(ev) => { ev.preventDefault(); go("/trash"); }}><Ic name="trash" size={18} /><span>Trash</span></a> : null}
               {me ? <a aria-label="Import from GitHub" className="hp-side-btn" href="/github"><Ic name="branch" size={18} /><span>Import from GitHub</span></a> : null}
-              {me ? <button type="button" id="homeParts" aria-label="Part libraries" className="hp-side-btn" onClick={() => (window as unknown as { KiCadParts?: { open(o: { tab: string }): void } }).KiCadParts?.open({ tab: "libraries" })}><Ic name="grid" size={18} /><span>Part libraries</span></button> : null}
+              <a aria-label="Library" aria-current={tab === "library" ? "page" : undefined} className={"hp-side-btn" + (tab === "library" ? " on" : "")} id="homeLibrary" href="/library" onClick={(ev) => { ev.preventDefault(); go("/library"); }}><Ic name="library" size={18} /><span>Library</span></a>
               {me ? <button type="button" id="homePlugins" aria-label="Plugins" className="hp-side-btn" onClick={() => (window as unknown as { KcPlugins?: { openManager(): void } }).KcPlugins?.openManager()}><Ic name="plugin" size={18} /><span>Plugins</span></button> : null}
               {me ? <a aria-label="Teams" aria-current={tab === "teams" ? "page" : undefined} className={"hp-side-btn" + (tab === "teams" ? " on" : "")} id="homeTeams" href="/teams" onClick={(ev) => { ev.preventDefault(); go("/teams"); }}><Ic name="people" size={18} /><span>Teams</span></a> : null}
               {me ? <a aria-label="Time spent" aria-current={tab === "time" ? "page" : undefined} className={"hp-side-btn" + (tab === "time" ? " on" : "")} id="homeTime" href="/time" onClick={(ev) => { ev.preventDefault(); go("/time"); }}><Ic name="clock" size={18} /><span>Time spent</span></a> : null}
@@ -867,6 +868,7 @@ export function Home() {
                 : tab === "trash" && me ? <Trash tick={tick + bump} />
                 : tab === "time" && me ? <TimePage tick={tick + bump} />
                 : tab === "ideas" ? <IdeasPage me={me} tick={tick + bump} />
+                : tab === "library" ? <LibraryPage me={me} tick={tick + bump} />
                 : tab === "teams" ? <TeamsPage me={me} tick={tick + bump} />
                 : me ? <Projects me={me} tick={tick + bump} onUpload={() => startUpload()} onGuided={() => startGuided("home")} onJoin={() => setJoin(true)} onShare={setShare} />
                 : <Welcome onJoin={() => setJoin(true)} />}
@@ -895,6 +897,7 @@ export function Home() {
           { id: "sync", label: "Import from GitHub", icon: "branch", run: () => { location.href = "/github"; } },
           { id: "time", label: "Time spent", icon: "clock", run: () => go("/time") },
           { id: "ideas", label: "Ideas board", icon: "idea", run: () => go("/ideas") },
+          { id: "library", label: "Library: design blocks and part libraries", icon: "library", run: () => go("/library") },
           { id: "mcp", label: "Connect AI", icon: "link", run: () => { location.href = "/connect"; } },
           "-" as const,
         ] as MenuEntry[] : []),

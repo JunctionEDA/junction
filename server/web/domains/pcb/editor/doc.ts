@@ -873,8 +873,11 @@ export async function openDoc(doc: DocEntry) {
   setupEditorChrome(); publishDocs();
   // the address names the document whenever the project has more than one thing to open
   const several = state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir) || (shellOn() && allDocs().some((d) => isHostedDoc(d)));
-  const url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
+  let url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
+  // Junction: a Library link's ?block= stays until the design blocks code has placed it (design-blocks.ts)
+  const linked = new URLSearchParams(location.search).get("block"); if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);
   if (location.pathname + location.search !== url) history.replaceState(null, "", url);
+  if (linked) setTimeout(() => window.dispatchEvent(new CustomEvent("kc-block-link")), 0);
   setStatusBar({ message: "" });   // KiCad leaves the message field empty until something reports there
   world.style.width = stage.clientWidth + "px";
   E.viewTouched = false;

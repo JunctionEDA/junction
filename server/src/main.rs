@@ -73,6 +73,7 @@ mod ws;
 mod wrl_convert;
 mod gerber_import;
 mod public_blocks;
+mod library;
 mod traffic;
 
 use std::sync::atomic::AtomicUsize;
@@ -408,6 +409,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/time", get(timetrack::project_time))
         .route("/time", get(pages::app_page))
         .route("/ideas", get(pages::app_page))
+        .route("/library", get(pages::app_page))
         .route("/ideas/{id}", get(pages::app_page))
         .route("/teams", get(pages::app_page))
         .route("/teams/{id}", get(pages::app_page))
@@ -459,7 +461,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/docs", post(http::create_doc))
         .route("/api/projects/{id}/models/wrl-to-step", post(wrl_convert::wrl_to_step))
         .route("/api/public/design-blocks", get(public_blocks::list).post(public_blocks::publish).layer(DefaultBodyLimit::max(public_blocks::MAX_BODY_BYTES)))
-        .route("/api/public/design-blocks/{id}", get(public_blocks::get_one).delete(public_blocks::remove))
+        .route("/api/public/design-blocks/{id}", get(public_blocks::get_one).delete(public_blocks::remove).patch(public_blocks::patch))
+        .route("/api/public/design-blocks/{id}/copy", post(public_blocks::copy))
+        .route("/api/library", get(library::search))
         .route("/api/public/design-blocks/{id}/use", post(public_blocks::used))
         .route("/api/projects/{id}/import/gerbers", post(gerber_import::import_gerbers).layer(DefaultBodyLimit::max(gerber_import::MAX_BODY_BYTES)))
         .route("/api/projects/{id}/shell", post(shell::ensure_shell))
@@ -608,6 +612,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/libraries/{id}/items", post(parts::add_item))
         .route("/api/libraries/{id}/items/{item}", axum::routing::patch(parts::update_item).delete(parts::remove_item))
         .route("/api/libraries/{id}/refresh", post(parts::refresh_library))
+        .route("/api/libraries/{id}/copy", post(parts::copy_library))
         .route("/api/libraries/{id}/export.zip", get(parts::export_library))
         // web editor plugins (the per-account store, KiCad's repository and repositories a person added)
         .route("/api/plugins", get(plugins::list))

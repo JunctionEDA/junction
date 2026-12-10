@@ -374,11 +374,11 @@ export function expandSelection(ctx: ToolCtx, largest: boolean): void {
 
 // ---------------------------------------------------------------- Apply Design Block Layout
 /** PCB_CONTROL::ApplyDesignBlockLayout on the selected groups linked to a design block. */
-export async function applyDesignBlockLayout(ctx: ToolCtx): Promise<boolean> {
+export async function applyDesignBlockLayout(ctx: ToolCtx, groups?: KItem[]): Promise<boolean> {
   const doc = board(ctx); if (!doc) return false;
   if (E.viewOnly) { ctx.toast("This board is read-only"); return false; }
   const linked: KItem[] = []; let skippedNoLink = 0;
-  for (const it of selected(ctx)) { if (it.kind !== "group") continue; if (kidStr(it.node, "lib_id")) linked.push(it); else skippedNoLink++; }
+  for (const it of groups || selected(ctx)) { if (it.kind !== "group") continue; if (kidStr(it.node, "lib_id")) linked.push(it); else skippedNoLink++; }
   if (!linked.length) { infoError("No groups with a linked design block are selected."); return false; }
   const M = MC();
   if (!E.overrideLocks) {
@@ -436,11 +436,11 @@ export async function applyDesignBlockLayout(ctx: ToolCtx): Promise<boolean> {
 
 /** DIALOG_UPDATE_PCB::PerformUpdate with "Apply design block layouts to new groups": each added linked group in turn. */
 export async function applyDesignBlockLayoutsToGroups(ctx: ToolCtx, groupIds: string[]): Promise<void> {
+  // Junction: the groups are handed over directly; the editor's selection of a fresh group need not be the group itself
   for (const id of groupIds) {
     const c = toolCtx(); const doc = board(c); const g = doc && doc.items.get(id);
     if (!g || g.kind !== "group" || !kidStr(g.node, "lib_id")) continue;
-    select(c, []); select(c, [id]);
-    await applyDesignBlockLayout(c);
+    await applyDesignBlockLayout(c, [g]);
   }
   select(ctx, []);
 }

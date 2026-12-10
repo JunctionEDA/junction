@@ -23,7 +23,11 @@
 #include <design_block_library_adapter.h>
 #include <sch_design_block_pane.h>
 #include <sch_edit_frame.h>
-#include <sch_group.h>
+include <sch_group.h>
+#include <sch_symbol.h>
+#include <mail_type.h>
+#include <frame_type.h>
+#include <set>
 #include <wx/choicdlg.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
@@ -295,6 +299,54 @@ bool SCH_EDIT_FRAME::SaveSelectionAsDesignBlock( const wxString& aLibraryName )
     if( Prj().DesignBlockLibs()->DesignBlockExists( libName, newName ) && !checkOverwriteDb( this, libName, newName ) )
         return false;
 
+    // Junction: the block keeps the parts' board layout too, when the board is open: the footprints of the selected
+    // symbols and the copper only they touch (PCB_EDIT_FRAME::SaveBlockLayout)
+    wxString layoutFile;
+    {
+        std::set<wxString> refs;
+
+        auto addRef = [&]( EDA_ITEM* aItem )
+        {
+            if( aItem->Type() != SCH_SYMBOL_T )
+                return;
+
+            wxString ref = static_cast<SCH_SYMBOL*>( aItem )->GetRef( &GetCurrentSheet() );
+
+            if( !ref.IsEmpty() && !ref.StartsWith( wxS( "#" ) ) )
+                refs.insert( ref );
+        };
+
+        for( EDA_ITEM* item : selection )
+        {
+            addRef( item );
+
+            if( item->Type() == SCH_GROUP_T )
+                static_cast<SCH_GROUP*>( item )->RunOnChildren( addRef, RECURSE_MODE::RECURSE );
+        }
+
+        if( !refs.empty() && Kiway().Player( FRAME_PCB_EDITOR, false ) )
+        {
+            layoutFile = wxFileName::CreateTempFileName( "design_block_pcb" );
+
+            std::string payload = TO_UTF8( layoutFile ) + std::string( "\n" );
+
+            for( const wxString& ref : refs )
+                payload += TO_UTF8( ref ) + std::string( "\n" );
+
+            Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_PCB_BLOCK_LAYOUT, payload, this );
+
+            if( payload.rfind( "ok", 0 ) == 0 )
+            {
+                blk.SetBoardFile( layoutFile );
+            }
+            else
+            {
+                wxRemoveFile( layoutFile );
+                layoutFile.clear();
+            }
+        }
+    }
+
     // Create a temporary screen
     SCH_SCREEN* tempScreen = new SCH_SCREEN( m_schematic );
 
@@ -433,6 +485,9 @@ bool SCH_EDIT_FRAME::SaveSelectionAsDesignBlock( const wxString& aLibraryName )
 
     // Clean up the temporaries
     wxRemoveFile( tempFile );
+
+    if( !layoutFile.IsEmpty() && wxFileExists( layoutFile ) )
+        wxRemoveFile( layoutFile );
 
     m_designBlocksPane->RefreshLibs();
     m_designBlocksPane->SelectLibId( blk.GetLibId() );

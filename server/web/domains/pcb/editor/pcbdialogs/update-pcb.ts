@@ -139,8 +139,9 @@ export function planChanges(doc: KDoc, plan: UpdatePlan, addedIds?: string[]): K
 const OPTIONS: { key: keyof UpdateOptions; group: number; label: string; tip?: string; def: boolean }[] = [
   { key: "relinkByRef", group: 0, label: "Re-link footprints to schematic symbols based on their reference designators", def: false,
     tip: "Normally footprints are linked to their symbols via their Unique IDs.  Select this option only if you want to reset the footprint linkages based on their reference designators." },
-  { key: "transferGroups", group: 0, label: "Group footprints based on symbol group", def: false },
-  { key: "applyDesignBlockLayouts", group: 0, label: "Apply design block layouts to new groups", def: false,
+  // Junction: both on by default, so a design block placed in the schematic reaches the board placed and routed
+  { key: "transferGroups", group: 0, label: "Group footprints based on symbol group", def: true },
+  { key: "applyDesignBlockLayouts", group: 0, label: "Apply design block layouts to new groups", def: true,
     tip: "For each new group created from a design block, apply the block's saved footprint placement and routing automatically." },
   { key: "replaceFootprints", group: 1, label: "Replace footprints with those specified by symbols", def: true,
     tip: "Normally footprints on the board should be changed to match footprint assignment changes made in the schematic. Uncheck this only if you don't want to change existing footprints on the board." },
@@ -193,6 +194,8 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
   // PCB_EDIT_FRAME::OnNetlistChanged selects the new footprints and ~DIALOG_UPDATE_PCB starts the move tool with
   // them (m_runDragCommand): closing the dialog hands them to the cursor for placing
   const newFootprints: string[] = [];
+  /** Junction: design block groups laid out by the update (and the loose new footprints), for Move on Close */
+  const blockGroups: string[] = [];
   const vp = (store.get() as { viewport?: { units?: Parameters<typeof messageText>[1] } }).viewport || {};
   const options = (): UpdateOptions => {
     const st = fabTextStyle();
@@ -298,8 +301,15 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
       if (opts.applyDesignBlockLayouts) {
         const kidOf = (n: SNode, k: string): string => { const c = n.find((x, i) => i > 1 && Array.isArray(x) && x[0] === k) as SNode | undefined; return c ? String(c[1] ?? "") : ""; };
         const linkedGroups = real.added.filter((n) => n[0] === "group" && !!kidOf(n, "lib_id")).map((n) => kidOf(n, "uuid"));
-        if (linkedGroups.length) void applyDesignBlockLayoutsToGroups(ctx, linkedGroups);
         newFootprints.splice(0, newFootprints.length);
+        // Junction: the laid-out blocks (and any other new footprints) are then handed to Move together, so the routed
+        // block follows the cursor until it is clicked down, like a pasted one
+        if (linkedGroups.length) {
+          const inGroup = new Set<string>();
+          for (const n of real.added) if (n[0] === "group") for (const c of n) if (Array.isArray(c) && c[0] === "members") for (const m of c.slice(1)) inGroup.add(String(m));
+          const loose = added.filter((id) => !inGroup.has(id));
+          void applyDesignBlockLayoutsToGroups(ctx, linkedGroups).then(() => { blockGroups.splice(0, blockGroups.length, ...linkedGroups, ...loose); });
+        }
       }
       report.set(real.report);
       // the netlist's net chains: assignments, terminal pads and the chain classes (after the commit, on the updated nets)
@@ -310,6 +320,24 @@ export async function openUpdatePcb(ctx: ToolCtx): Promise<void> {
       return false;                       // KiCad keeps the dialog open with the report; Close dismisses it
     },
     cancel() {
+      if (blockGroups.length && !E.viewOnly) {
+        const ids = blockGroups.slice(); blockGroups.length = 0;
+        window.setTimeout(() => { void import("../tools").then((T) => {
+          const c = T.toolCtx() as unknown as { setSelection(ids: string[]): void }, doc = E.kdoc;
+          // the reference point is the middle of what moves, so it comes to the cursor centred
+          let b: number[] | null = null;
+          const grow = (id: string, depth: number): void => {
+            const it = doc && doc.items.get(id); if (!it) return;
+            if (it.kind === "group" && depth < 8) { for (const c of it.node) if (Array.isArray(c) && c[0] === "members") for (const m of c.slice(1)) grow(String(m), depth + 1); return; }
+            const ib = it.bbox; if (ib) b = b ? [Math.min(b[0], ib[0]), Math.min(b[1], ib[1]), Math.max(b[2], ib[2]), Math.max(b[3], ib[3])] : [ib[0], ib[1], ib[2], ib[3]];
+          };
+          for (const id of ids) grow(id, 0);
+          const m = CollabTools.pcb as unknown as { moveFromReference?(c: unknown, ids: string[], origin: [number, number]): boolean } | undefined;
+          if (b && m && m.moveFromReference) m.moveFromReference(T.toolCtx(), ids, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+          else { c.setSelection(ids); T.runModuleAction("move"); }
+        }); }, 0);
+        return;
+      }
       if (!newFootprints.length || E.viewOnly) return;
       const ids = newFootprints.slice();
       // the selection's reference point is (0,0), where the footprints were spread, so they come to the cursor from there

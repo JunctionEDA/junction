@@ -26,6 +26,7 @@
 #include <board.h>
 #include <mail_type.h>
 #include <settings/app_settings.h>
+include <set>
 #include <variant>
 
 class PCB_SCREEN;
@@ -813,6 +814,21 @@ protected:
     bool saveBoardAsFile( BOARD& aBoard, const wxString& aFileName, bool aHeadless = false );
 
     bool saveSelectionToDesignBlock( const wxString& aNickname, PCB_SELECTION& aSelection, DESIGN_BLOCK& aBlock );
+
+    /// Junction: the selected items as a board file of their own (what a design block keeps as its layout)
+    bool saveSelectionAsBoardFile( PCB_SELECTION& aSelection, const wxString& aFileName );
+
+public:
+    /**
+     * Junction: the layout that goes with a schematic selection saved as a design block (Save Selection as Design
+     * Block in the schematic editor asks for it by KIWAY mail): the footprints of these references and the tracks,
+     * arcs, vias and zones on their nets that lie inside the footprints' area (grown by 1.5 mm), written to
+     * aFileName.  Twin of the web's library/block-layout.ts pickBlockLayout.
+     * @return false when none of the references has a footprint on the board.
+     */
+    bool SaveBlockLayout( const std::set<wxString>& aRefs, const wxString& aFileName, int& aFootprints, int& aCopper );
+
+protected:
 
 
     bool canCloseWindow( wxCloseEvent& aCloseEvent ) override;

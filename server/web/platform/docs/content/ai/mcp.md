@@ -47,7 +47,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |
 | `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |
 | `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
-| `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks |
+| `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks: search the [Library](/docs/design/library), add, save with board layout, share |
 | `enclosure_from_board` | A case fitted to the board (standoffs, connector openings) as a plan, STEP or STL |
 | `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
 | `bom_export` | The BOM as CSV for an ERP or PLM (SAP, NetSuite, Arena, Duro or your own template) |
@@ -56,7 +56,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `systems`, `harnesses` | Multi-board systems and cable harnesses |
 | `hdi`, `pin_planning` | HDI build-up and via rules; FPGA and MCU pinout tables |
 | `releases`, `requirements`, `part_revisions` | Project releases, linked requirements, revisions of the project's own parts |
-| `part_libraries`, `footprint_libraries`, `database_libraries` | Saved vendor part lists, the project's footprint libraries, company parts databases |
+| `part_libraries`, `footprint_libraries`, `database_libraries` | Saved vendor part lists (yours and the Community's, copy, who can see them), the project's footprint libraries, company parts databases |
 | `import_gerbers` | Gerber and drill files into an editable board |
 | `git_sync` | Sync with a repository on any git host |
 | `teams`, `team_integrations`, `jira` | Teams and their members, team webhooks and API tokens, the project's Jira link |

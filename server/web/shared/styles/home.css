@@ -610,3 +610,50 @@ body:has(.hp-scrim) .hp-toasts, body:has(.hp-menu-scrim.sheet) .hp-toasts { bott
 .tm-secret { flex: 1 1 auto; overflow-wrap: anywhere; font-size: 12px; user-select: all; }
 .tm-log { margin-top: 10px; }
 .tm-dim { opacity: .55; }
+
+/* ---- Library (/library, LibraryPage.tsx) */
+.lb-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.lb-search { max-width: 420px; }
+.lb-chips { display: inline-flex; gap: 4px; }
+.lb-chips button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-2); display: inline-flex; gap: 5px; align-items: center; }
+.lb-chips button.on { background: var(--panel); color: var(--ink); border-color: var(--ink-2); font-weight: 600; }
+.lb-chips small { color: var(--ink-2); font-weight: 400; }
+.lb-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.lb-card { border: 1px solid var(--line); border-radius: var(--r-3, 8px); background: var(--panel); overflow: hidden; animation: hp-in .25s calc(var(--i, 0) * 20ms) both; }
+.lb-card.skel { height: 222px; opacity: .5; }
+.lb-card-btn { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.lb-card-btn:hover .lb-name { text-decoration: underline; }
+.lb-card-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.lb-pic { position: relative; height: 150px; display: grid; grid-template-columns: 1fr; background: var(--bg); border-bottom: 1px solid var(--line); }
+.lb-pic.pair { grid-template-columns: 1fr 1fr; }
+.lb-pic.pair .lb-canvas.sch { border-right: 1px solid var(--line); }
+.lb-canvas { width: 100%; height: 100%; display: block; min-width: 0; }
+.lb-canvas.empty { visibility: hidden; }
+.lb-kind { position: absolute; left: 6px; top: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--ink-2); }
+.lb-parts-pic { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 5px; padding: 14px; color: var(--ink-2); }
+.lb-parts-pic span { font: 11px var(--mono); border: 1px solid var(--line); border-radius: var(--r-1); padding: 2px 6px; background: var(--panel); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-body { padding: 9px 11px 10px; display: grid; gap: 3px; }
+.lb-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-line { color: var(--ink-2); font-size: 12px; }
+.lb-meta { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); min-width: 0; }
+.lb-meta > span:last-child { margin-left: auto; }
+.lb-official { display: inline-flex; gap: 3px; align-items: center; color: var(--ink); font-weight: 600; }
+.lb-vis { display: inline-flex; gap: 3px; align-items: center; }
+.lb-view { display: grid; gap: 10px; }
+.lb-view .hp-seg { justify-self: start; }
+.lb-big { height: 380px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--bg); overflow: hidden; }
+.lb-desc { margin: 0; white-space: pre-wrap; }
+.lb-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; font-size: 13px; }
+.lb-facts dt { color: var(--ink-2); }
+.lb-facts dd { margin: 0; }
+.lb-visrow { display: flex; gap: 12px; flex-wrap: wrap; }
+.lb-visrow label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); min-width: 200px; }
+.lb-projects { list-style: none; padding: 0; margin: 8px 0 0; max-height: 320px; overflow: auto; }
+.lb-projects button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 7px 8px; border: 0; border-radius: var(--r-2); background: none; color: var(--ink); text-align: left; }
+.lb-projects button:hover { background: var(--panel); }
+.lb-projects small { margin-left: auto; color: var(--ink-2); }
+.lb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lb-table th, .lb-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lb-table th { color: var(--ink-2); font-weight: 500; }
+.lb-table small { display: block; color: var(--ink-2); }
+@media (max-width: 640px) { .lb-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .lb-pic { height: 110px; } .lb-big { height: 260px; } }

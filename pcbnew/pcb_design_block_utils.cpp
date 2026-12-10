@@ -25,7 +25,9 @@
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_generator.h>
-#include <pcb_group.h>
+include <pcb_group.h>
+#include <pcb_track.h>
+#include <zone.h>
 #include <widgets/pcb_design_block_pane.h>
 #include <pcb_edit_frame.h>
 #include <pcb_io/pcb_io.h>
@@ -239,6 +241,94 @@ bool PCB_EDIT_FRAME::UpdateDesignBlockFromBoard( const LIB_ID& aLibId )
 bool PCB_EDIT_FRAME::saveSelectionToDesignBlock( const wxString& aNickname, PCB_SELECTION& aSelection,
                                                  DESIGN_BLOCK& aBlock )
 {
+    wxString tempFile = wxFileName::CreateTempFileName( "design_block" );
+
+    if( !saveSelectionAsBoardFile( aSelection, tempFile ) )
+    {
+        DisplayErrorMessage( this, _( "Error saving temporary board file to create design block." ) );
+        wxRemoveFile( tempFile );
+        return false;
+    }
+
+    aBlock.SetBoardFile( tempFile );
+
+    bool success = false;
+
+    try
+    {
+        success = Prj().DesignBlockLibs()->SaveDesignBlock( aNickname, &aBlock )
+                == DESIGN_BLOCK_LIBRARY_ADAPTER::SAVE_OK;
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        DisplayError( this, ioe.What() );
+    }
+
+    // Clean up the temporary file
+    wxRemoveFile( tempFile );
+
+    m_designBlocksPane->RefreshLibs();
+    m_designBlocksPane->SelectLibId( aBlock.GetLibId() );
+
+    return success;
+}
+
+
+bool PCB_EDIT_FRAME::SaveBlockLayout( const std::set<wxString>& aRefs, const wxString& aFileName, int& aFootprints,
+                                      int& aCopper )
+{
+    aFootprints = aCopper = 0;
+
+    PCB_SELECTION picked;
+    BOX2I         area;
+    std::set<int> nets;
+
+    for( FOOTPRINT* fp : GetBoard()->Footprints() )
+    {
+        if( !aRefs.count( fp->GetReference() ) )
+            continue;
+
+        picked.Add( fp );
+        area.Merge( fp->GetBoundingBox( false ) );
+        aFootprints++;
+
+        for( PAD* pad : fp->Pads() )
+        {
+            if( pad->GetNetCode() > 0 )
+                nets.insert( pad->GetNetCode() );
+        }
+    }
+
+    if( !aFootprints )
+        return false;
+
+    // the copper that is theirs alone: on one of their nets and inside their area
+    area.Inflate( pcbIUScale.mmToIU( 1.5 ) );
+
+    auto take = [&]( BOARD_CONNECTED_ITEM* aItem )
+    {
+        if( nets.count( aItem->GetNetCode() ) && area.Contains( aItem->GetBoundingBox() ) )
+        {
+            picked.Add( aItem );
+            aCopper++;
+        }
+    };
+
+    for( PCB_TRACK* track : GetBoard()->Tracks() )
+        take( track );
+
+    for( ZONE* zone : GetBoard()->Zones() )
+    {
+        if( !zone->GetIsRuleArea() )
+            take( zone );
+    }
+
+    return saveSelectionAsBoardFile( picked, aFileName );
+}
+
+
+bool PCB_EDIT_FRAME::saveSelectionAsBoardFile( PCB_SELECTION& aSelection, const wxString& aFileName )
+{
     // Create a temporary board
     BOARD* tempBoard = new BOARD();
     tempBoard->SetDesignSettings( GetBoard()->GetDesignSettings() );
@@ -332,37 +422,9 @@ bool PCB_EDIT_FRAME::saveSelectionToDesignBlock( const wxString& aNickname, PCB_
             addNetIfNeeded( copy );
     }
 
-    wxString tempFile = wxFileName::CreateTempFileName( "design_block" );
-
-    if( !saveBoardAsFile( *tempBoard, tempFile, false ) )
-    {
-        DisplayErrorMessage( this, _( "Error saving temporary board file to create design block." ) );
-        wxRemoveFile( tempFile );
-        return false;
-    }
-
-    aBlock.SetBoardFile( tempFile );
-
-    bool success = false;
-
-    try
-    {
-        success = Prj().DesignBlockLibs()->SaveDesignBlock( aNickname, &aBlock )
-                == DESIGN_BLOCK_LIBRARY_ADAPTER::SAVE_OK;
-    }
-    catch( const IO_ERROR& ioe )
-    {
-        DisplayError( this, ioe.What() );
-    }
-
-    // Clean up the temporary file
-    wxRemoveFile( tempFile );
+    bool ok = saveBoardAsFile( *tempBoard, aFileName, false );
     delete tempBoard;
-
-    m_designBlocksPane->RefreshLibs();
-    m_designBlocksPane->SelectLibId( aBlock.GetLibId() );
-
-    return success;
+    return ok;
 }
 
 

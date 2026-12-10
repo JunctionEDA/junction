@@ -1331,14 +1331,20 @@
     "name": "design_blocks",
     "title": "Design blocks",
     "write": true,
-    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block. Public sharing: public searches the blocks people shared with everyone (no project library needed), add_public copies one (public_id) into a library of the project, share publishes one of the project's blocks to everyone under a license (sharing again replaces it), unshare takes one of yours down.",
+    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block. The Library (the person's account-wide blocks, their team's, and the Community's, with a starter set by Junction): library searches it (scope mine or community), add_from_library copies one (library_id) into a project library (a \"Blocks\" library is made when the project has none), share puts one of the project's blocks into the person's Library (visibility private, team or public; public needs confirm), set_visibility changes who can see one of theirs, unshare takes one down. public and add_public are the older names for the public part of it. A block keeps its board layout: save from a sheet takes the matching footprints and the tracks, vias and zones only they touch from the board along (with_layout false leaves it out); after placing a block on a sheet and update_from_schematic, apply_changes {op: \"apply_block_layout\", group} on the board gives its parts the block's routed layout.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore", "public", "add_public", "share", "unshare"], "description": "list (default), save, delete, revisions, release, restore, public, add_public, share or unshare." },
-        "query": { "type": "string", "description": "list: only blocks whose name, description or keywords contain this text." },
-        "library": { "type": "string", "description": "save: the library nickname." },
+        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore", "library", "add_from_library", "share", "set_visibility", "unshare", "public", "add_public"], "description": "list (default), save, delete, revisions, release, restore, library, add_from_library, share, set_visibility, unshare, public or add_public." },
+        "scope": { "type": "string", "enum": ["community", "mine"], "description": "library: community (everyone's shared blocks and Junction's starter set, default) or mine (the person's own and their team's)." },
+        "library_id": { "type": "string", "description": "add_from_library, set_visibility, unshare: the Library block's id (from library)." },
+        "visibility": { "type": "string", "enum": ["private", "team", "public"], "description": "share, set_visibility: who can see it in the Library (share defaults to public)." },
+        "team_id": { "type": "string", "description": "share, set_visibility with visibility team: the team (teams lists them)." },
+        "with_layout": { "type": "boolean", "description": "save from a sheet: take the parts' board layout along (default when the project has a board)." },
+        "limit": { "type": "integer", "description": "library: how many to return (default 40)." },
+        "query": { "type": "string", "description": "list, library, public: only blocks whose name, description or keywords contain this text." },
+        "library": { "type": "string", "description": "save, add_from_library: the project library's nickname." },
         "create_library": { "type": "boolean", "description": "save: make the library (<nickname>.kicad_blocks in the project, added to the design block library table) when it does not exist." },
         "library_description": { "type": "string", "description": "save with create_library: the new library's description." },
         "name": { "type": "string", "description": "save: the block's name." },
@@ -1353,7 +1359,7 @@
         "revision": { "type": "integer", "description": "restore: the revision number to put back." },
         "state": { "type": "string", "enum": ["released", "obsolete", "draft"], "description": "release: the state to give the block's latest revision (default released)." },
         "note": { "type": "string", "description": "save, release: a note kept with the revision." },
-        "confirm": { "type": "boolean", "description": "delete, share: true once the person has agreed." },
+        "confirm": { "type": "boolean", "description": "delete, share and set_visibility to public: true once the person has agreed." },
         "public_id": { "type": "string", "description": "add_public, unshare: the public block's id (from public)." },
         "license": { "type": "string", "enum": ["CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "MIT", "CERN-OHL-P-2.0", "CERN-OHL-W-2.0", "CERN-OHL-S-2.0"], "description": "share: the license (default CC-BY-4.0)." }
       },
@@ -1410,7 +1416,7 @@
     "name": "part_libraries",
     "title": "Part libraries",
     "write": true,
-    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part; export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them.",
+    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part; export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them. The Library: set_visibility shows one of the person's libraries to their team or to everyone (Community; public needs confirm: true), community searches the libraries others made public, copy adds one to the person's own libraries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1431,10 +1437,17 @@
             "note",
             "remove",
             "refresh",
-            "delete"
+            "delete",
+            "set_visibility",
+            "community",
+            "copy"
           ],
-          "description": "list (default), show, export, create, rename, share, add, note, remove, refresh or delete."
+          "description": "list (default), show, export, create, rename, share, add, note, remove, refresh, delete, set_visibility, community or copy."
         },
+        "visibility": { "type": "string", "enum": ["private", "team", "public"], "description": "set_visibility: who can see the library in the Library." },
+        "team_id": { "type": "string", "description": "set_visibility with visibility team: the team." },
+        "library_id": { "type": "string", "description": "copy: a Community library's id (from community)." },
+        "query": { "type": "string", "description": "community: search words." },
         "library": {
           "type": "string",
           "description": "The library's name or id (every action but list and create)."

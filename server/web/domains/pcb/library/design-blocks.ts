@@ -243,9 +243,9 @@ export function designBlockTreeMenu(editor: "sch" | "pcb", c: DbTreeCtx): string
   add(100, "deleteDesignBlock", isDb);
   // Junction: the block's revisions on the server (an online project; KiCad keeps none)
   add(100, "designBlockRevisions", isDb && !!c.revisions);
-  // Junction: the public gallery (editor/public-blocks.ts), for an online project
+  // Junction: the Library (editor/design-blocks.ts saveAsBlock, the pane's Library tab), for an online project
+  add(100, "saveAsBlock", !!c.hasSelection && !!c.revisions);
   add(100, "shareDesignBlockPublicly", isDb && !!c.revisions);
-  add(1, "browsePublicDesignBlocks", !!c.revisions);
   add(100, "-");
   const sorted = rows.map((r, i) => [r, i] as const).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).filter(([r]) => r[2]).map(([r]) => r[1]);
   const out: string[] = [];

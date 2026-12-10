@@ -36,7 +36,12 @@
 #include <wx/textdlg.h>
 #include <confirm.h>
 #include <wildcards_and_files_ext.h>
-#include <tool/tool_manager.h>
+include <tool/tool_manager.h>
+#include <libraries/library_manager.h>
+#include <libraries/library_table.h>
+#include <project.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
 
 DESIGN_BLOCK_PANE::DESIGN_BLOCK_PANE( EDA_DRAW_FRAME* aParent, const LIB_ID* aPreselect,
                                       std::vector<LIB_ID>& aHistoryList ) :
@@ -444,3 +449,159 @@ bool DESIGN_BLOCK_PANE::checkOverwrite( wxWindow* aFrame, wxString& libname, wxS
 
     return true;
 }
+
+
+// ---------------------------------------------------------------------------------- Junction: the Library
+
+
+bool DESIGN_BLOCK_PANE::AddLibraryBlock( const nlohmann::json& aBlock, LIB_ID& aOut )
+{
+    auto text = []( const nlohmann::json& aObj, const char* aKey ) -> wxString
+    {
+        auto it = aObj.find( aKey );
+        return it != aObj.end() && it->is_string() ? wxString::FromUTF8( it->get<std::string>() ) : wxString();
+    };
+
+    PROJECT&                      prj = m_frame->Prj();
+    DESIGN_BLOCK_LIBRARY_ADAPTER* adapter = prj.DesignBlockLibs();
+    LIBRARY_MANAGER&              manager = Pgm().GetLibraryManager();
+
+    if( prj.GetProjectPath().IsEmpty() || !adapter )
+    {
+        DisplayErrorMessage( m_frame, _( "Save the design as a project first: blocks from the Library are kept with "
+                                         "the project." ) );
+        return false;
+    }
+
+    wxString id = text( aBlock, "id" );
+    wxString name = wxString( LIB_ID::FixIllegalChars( text( aBlock, "name" ), false ).wx_str() );
+
+    if( id.IsEmpty() || name.IsEmpty() )
+        return false;
+
+    // The project's own library: "Blocks", beside the project, made on first use
+    const wxString nick = wxS( "Blocks" );
+    wxFileName     libFn = wxFileName::DirName( prj.GetProjectPath() );
+    libFn.AppendDir( nick + wxS( "." ) + FILEEXT::KiCadDesignBlockLibPathExtension );
+    wxString       libPath = libFn.GetPath();
+
+    std::optional<LIBRARY_TABLE*> table = manager.Table( LIBRARY_TABLE_TYPE::DESIGN_BLOCK, LIBRARY_TABLE_SCOPE::PROJECT );
+
+    if( !table || !*table )
+    {
+        DisplayErrorMessage( m_frame, _( "The project's design block library table could not be opened." ) );
+        return false;
+    }
+
+    if( !( *table )->HasRow( nick ) )
+    {
+        try
+        {
+            IO_RELEASER<DESIGN_BLOCK_IO> pi( DESIGN_BLOCK_IO_MGR::FindPlugin( DESIGN_BLOCK_IO_MGR::KICAD_SEXP ) );
+
+            if( !wxFileName::DirExists( libPath ) )
+                pi->CreateLibrary( libPath );
+        }
+        catch( const IO_ERROR& ioe )
+        {
+            DisplayError( m_frame, ioe.What() );
+            return false;
+        }
+
+        LIBRARY_TABLE_ROW& row = ( *table )->InsertRow();
+        row.SetNickname( nick );
+        row.SetURI( wxS( "${KIPRJMOD}/" ) + nick + wxS( "." ) + FILEEXT::KiCadDesignBlockLibPathExtension );
+        row.SetType( DESIGN_BLOCK_IO_MGR::ShowType( DESIGN_BLOCK_IO_MGR::KICAD_SEXP ) );
+        row.SetDescription( _( "Design blocks of this project" ) );
+
+        bool saved = true;
+
+        ( *table )->Save().map_error(
+                [&]( const LIBRARY_ERROR& aError )
+                {
+                    DisplayError( m_frame, _( "Error saving library table:\n\n" ) + aError.message );
+                    saved = false;
+                } );
+
+        if( !saved )
+            return false;
+
+        manager.ReloadTables( LIBRARY_TABLE_SCOPE::PROJECT, { LIBRARY_TABLE_TYPE::DESIGN_BLOCK } );
+        adapter->LoadOne( nick );
+    }
+
+    // The same Library block again replaces its copy; another of that name gets a number
+    wxString use = name;
+
+    for( int n = 2; adapter->DesignBlockExists( nick, use ); n++ )
+    {
+        std::unique_ptr<DESIGN_BLOCK> old( adapter->LoadDesignBlock( nick, use ) );
+
+        if( old && old->GetFields().count( wxS( "Library" ) ) && old->GetFields().at( wxS( "Library" ) ) == id )
+            break;
+
+        use = wxString::Format( wxS( "%s %d" ), name, n );
+    }
+
+    DESIGN_BLOCK blk;
+    blk.SetLibId( LIB_ID( nick, use ) );
+    blk.SetLibDescription( text( aBlock, "description" ) );
+    blk.SetKeywords( text( aBlock, "keywords" ) );
+    blk.GetFields()[wxS( "Library" )] = id;
+    blk.GetFields()[wxS( "Shared by" )] = aBlock.value( "official", false ) ? wxString( wxS( "Junction" ) )
+                                                                           : text( aBlock, "owner" );
+
+    if( !text( aBlock, "license" ).IsEmpty() )
+        blk.GetFields()[wxS( "License" )] = text( aBlock, "license" );
+
+    // The library takes the files from where they are (and moves them)
+    auto writeTemp = []( const wxString& aText, const wxString& aExt ) -> wxString
+    {
+        if( aText.IsEmpty() )
+            return wxEmptyString;
+
+        wxString path = wxFileName::CreateTempFileName( wxS( "design_block" ) );
+        wxRemoveFile( path );
+        path += wxS( "." ) + aExt;
+        wxFFile f( path, wxS( "wb" ) );
+
+        if( !f.IsOpened() || !f.Write( aText, wxConvUTF8 ) )
+            return wxEmptyString;
+
+        return path;
+    };
+
+    wxString sch = writeTemp( text( aBlock, "sch" ), FILEEXT::KiCadSchematicFileExtension );
+    wxString pcb = writeTemp( text( aBlock, "pcb" ), FILEEXT::KiCadPcbFileExtension );
+
+    if( !sch.IsEmpty() )
+        blk.SetSchematicFile( sch );
+
+    if( !pcb.IsEmpty() )
+        blk.SetBoardFile( pcb );
+
+    bool success = false;
+
+    try
+    {
+        success = adapter->SaveDesignBlock( nick, &blk ) == DESIGN_BLOCK_LIBRARY_ADAPTER::SAVE_OK;
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        DisplayError( m_frame, ioe.What() );
+    }
+
+    for( const wxString& tmp : { sch, pcb } )
+    {
+        if( !tmp.IsEmpty() && wxFileExists( tmp ) )
+            wxRemoveFile( tmp );
+    }
+
+    if( !success )
+        return false;
+
+    aOut = blk.GetLibId();
+    RefreshLibs();
+    return true;
+}
+

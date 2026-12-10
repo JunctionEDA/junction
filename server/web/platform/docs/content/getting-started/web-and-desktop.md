@@ -35,6 +35,7 @@ The schematic and board editors, sharing, comments, history and GitHub sync are 
 | Place, Edit | [Sketch Placement](/docs/design/sketch-route), [Align Vias and Holes to Part Centres](/docs/design/align-to-part-centres), [snap to pad edges](/docs/design/pad-edge-snap) |
 | Tools | [Testpoint Manager, pin and gate swaps, Auto Place](/docs/design/testpoints), [BOM with vendor prices and Part Libraries](/docs/design/vendor-parts), [Enclosure from Board](/docs/design/enclosure) |
 | File | [Panelize](/docs/fab/panelize) (panels of different boards too), [New Symbol / Footprint from Datasheet](/docs/design/part-from-datasheet) in the symbol and footprint editors |
+| View | The Design Blocks pane's [Library](/docs/design/library) (Junction Library in the desktop tree), and blocks that keep their board layout through Update PCB |
 | Help | [Report a bug with a screen recording](/docs/reference/record-bug-report) and **Getting Started with Junction**, which opens [Your first project](/docs/getting-started/first-project) |
 
 The desktop and the browser run these on the same C++ code, so both give the same answer. A few tools are still in the web editor only, among them the project chat, Mechanical CAD part studios and assemblies, project releases and PLM webhooks, database libraries, Gerber import, HDI setup, rigid-flex, embedded components and the drawing editor. You can always open the same project in the browser next to the desktop app to use them.

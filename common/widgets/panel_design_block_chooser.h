@@ -22,6 +22,10 @@
 #include <widgets/lib_tree.h>
 #include <design_block_tree_model_adapter.h>
 #include <widgets/html_window.h>
+#include <collab/collab_vendor_parts.h>
+#include <json_common.h>
+#include <atomic>
+#include <memory>
 
 class wxPanel;
 class wxTimer;
@@ -118,6 +122,16 @@ protected:
 
     void displayErrors( wxTopLevelWindow* aWindow );
 
+    // Junction: the Library (the person's blocks, their team's and the Community's) as a group of the tree
+    void buildLibrarySection();
+    void fetchLibrary();
+    void setLibraryRows( const wxString& aDesc, bool aBusy = false );
+    /// The Library listing entry of a row of the group, or nullptr
+    const nlohmann::json* libraryItem( const LIB_ID& aLibId ) const;
+    void previewLibraryBlock( const nlohmann::json& aItem );
+    /// Fetch a Library block and keep it in the project (DESIGN_BLOCK_PANE::AddLibraryBlock)
+    bool installLibraryBlock( const nlohmann::json& aItem, LIB_ID& aOut );
+
 protected:
     static wxString       g_designBlockSearchString;
 
@@ -140,6 +154,14 @@ protected:
 
     std::vector<LIB_ID>&  m_historyList;
     LIB_ID                m_preselect;
+
+    LIB_TREE_NODE_LIBRARY*                 m_libraryGroup = nullptr;
+    COLLAB_VENDOR_PARTS::TREE_ROWS         m_libraryRows;
+    nlohmann::json                         m_libraryItems = nlohmann::json::array();
+    wxString                               m_libraryDesc;
+    bool                                   m_libraryBusy = false;
+    std::map<wxString, nlohmann::json>     m_libraryFull;    ///< fetched blocks, by Library id
+    std::shared_ptr<std::atomic<bool>>     m_libraryAlive;
 };
 
 #endif /* PANEL_DESIGN_BLOCK_CHOOSER_H */

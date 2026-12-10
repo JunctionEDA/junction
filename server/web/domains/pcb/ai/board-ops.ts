@@ -32,7 +32,7 @@ export interface BoardOpEnv {
 
 /** Edits of a schematic sheet handled here. */
 export const SHEET_OPS = new Set(["set_variant", "place_design_block", "harness", "place_harness"]);
-export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "set_where", "fanout", "dielectric_patches"]);
+export const BOARD_OPS = new Set(["swap_pins", "swap_nets", "teardrops", "via_stitch", "zone_priority", "reannotate", "repeat_layout", "rule_areas", "edit_tuning", "add_table", "match_properties", "place_design_block", "apply_block_layout", "set_where", "fanout", "dielectric_patches"]);
 
 /** The editor's teardrop and stitch options for this project (board-commit.ts teardropOpts). */
 function projectOpts(): { project: unknown; settings: any } {
@@ -401,7 +401,7 @@ export function boardOp(e: any, env: BoardOpEnv): void {
         note: "KiCad: PCB annotation changes should be synchronized with schematic using \"Update Schematic from PCB\". Apply schematic_edits to each schematic sheet that holds these symbols, in one call per sheet, so the next update_from_schematic keeps the new references." } });
       break;
     }
-    case "repeat_layout": case "rule_areas": {
+    case "repeat_layout": case "rule_areas": case "apply_block_layout": {
       // the plan was worked out before the proposal (the topology match is a long job): see prepareBoardOp
       const plan = e.__mc; if (!plan) throw new ToolError("the multichannel tool did not run");
       if (plan.error) throw new ToolError(plan.error);
@@ -559,8 +559,9 @@ function placeBlockBoard(e: any, env: BoardOpEnv): void {
 }
 
 export async function prepareBoardOp(e: any, doc: any): Promise<void> {
-  if (e.op !== "repeat_layout" && e.op !== "rule_areas") return;
+  if (e.op !== "repeat_layout" && e.op !== "rule_areas" && e.op !== "apply_block_layout") return;
   const k = K(); const P = PCB(); const M = P && P.multichannel; if (!M) { e.__mc = { error: "the multichannel tools are not loaded in this editor" }; return; }
+  if (e.op === "apply_block_layout") { await planBlockLayout(e, doc); return; }
   const mc = new M.Multichannel(doc); const areaName = (z: any) => { const n = z && k.kid(z, "name"); return n ? k.str(n[1]) : ""; };
   if (e.op === "rule_areas") {
     mc.generatePotentialRuleAreas();
@@ -610,4 +611,39 @@ export async function prepareBoardOp(e: any, doc: any): Promise<void> {
   else { const res = mc.repeatToRuleAreas(); changes = res.changes; text = `Repeat layout: copied to ${res.copied} rule area${res.copied === 1 ? "" : "s"}`; }
   e.__mc = { changes, text, report: { targets: rows, options: { copy_placement: o.copyPlacement, copy_routing: o.copyRouting, connected_routing_only: o.connectedRoutingOnly, copy_other_items: o.copyOtherItems, group_items: o.groupItems, include_locked: o.includeLockedItems, link: mc.linkAreas } },
     empty: "no target channel matches the reference (see targets: each one's status says why)" };
+}
+
+/** apply_block_layout: Apply Design Block Layout (MULTICHANNEL_TOOL::applyDesignBlockLayout) on one group linked to a
+ *  design block, or on footprints (refs) that are one instance of the block's circuit, which are grouped and linked
+ *  first.  The block's board layout (placement, tracks, vias, zones) is copied onto them, matched by topology. */
+async function planBlockLayout(e: any, doc: any): Promise<void> {
+  const k = K(); const P = PCB(); const M = P.multichannel;
+  const { ctx, taken } = scratchCtx(doc); const sc = ctx.doc;
+  const libOf = (n: any): string => { const c = k.kid(n, "lib_id"); return c ? k.str(c[1]) : ""; };
+  let grp: any = null; let libId = typeof e.block === "string" ? e.block.trim() : "";
+  if (typeof e.group === "string" && e.group) {
+    grp = [...sc.items.values()].find((it: any) => it.kind === "group" && (it.id === e.group || k.str(it.node[1]) === e.group)) || null;
+    if (!grp) { e.__mc = { error: `no group ${e.group} on the board (get_items kinds ["group"] lists them)` }; return; }
+  } else if (Array.isArray(e.refs) && e.refs.length) {
+    if (!libId) { e.__mc = { error: "block is \"library:name\": the design block whose layout the footprints take" }; return; }
+    const ids: string[] = e.refs.map((r: unknown) => fpByRef(sc, String(r)).id);
+    for (const it of sc.items.values()) if ((it as any).kind === "group" && ((k.kid((it as any).node, "members") || []) as any[]).slice(1).some((m: any) => ids.includes(k.str(m)))) { e.__mc = { error: `${e.refs.join(", ")} are already in group ${k.str((it as any).node[1]) || (it as any).id}: pass group instead of refs` }; return; }
+    const g = P.addedChange(sc, ["group", libId.split(":").slice(1).join(":") || libId, ["uuid", k.newUuid()], ["lib_id", libId], ["members", ...ids]]);
+    ctx.commit([g]); grp = sc.items.get(g.id);
+  } else {
+    const linked = [...sc.items.values()].filter((it: any) => it.kind === "group" && libOf(it.node));
+    if (linked.length !== 1) { e.__mc = { error: linked.length ? `give group: one of ${linked.map((g: any) => `${k.str(g.node[1]) || g.id} (${libOf(g.node)})`).join(", ")}` : "the board has no group linked to a design block: give refs and block" }; return; }
+    grp = linked[0];
+  }
+  if (!libId) libId = libOf(grp.node);
+  if (!libId) { e.__mc = { error: "the group is not linked to a design block: pass block \"library:name\"" }; return; }
+  if (!libOf(grp.node)) { const n = k.cloneNode(grp.node); n.splice(2, 0, ["lib_id", libId]); ctx.commit([P.replacedChange(grp, n)]); grp = sc.items.get(grp.id); }
+  let text: string; try { text = (await loadBlockText(libId, "pcb")).text; } catch (err) { e.__mc = { error: (err as Error).message }; return; }
+  const st = new M.Stage(sc), mc = new M.Multichannel(sc);
+  const r = mc.applyDesignBlockToGroup(st, grp, text);
+  if (!r.ok) { e.__mc = { error: `the layout of ${libId} could not be applied: ${r.error}` }; return; }
+  ctx.commit(st.changes());
+  const changes = taken();
+  e.__mc = { changes, text: `Apply the board layout of design block ${libId} to ${k.str(grp.node[1]) || "the group"}`, report: { block: libId, group: grp.id, items: changes.length, netless: r.netless || undefined,
+    note: "The footprints now sit as the block lays them out, with its tracks, vias and zones on their nets; move the group with a move edit (id: the group) to put it in place." }, empty: "nothing would change" };
 }

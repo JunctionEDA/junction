@@ -232,7 +232,7 @@ export interface AppState {
   /** "editor" is KiCad's frame (schematic, board); "cad" is a document a domain's own editor draws (web/platform/documents/host.ts) */
   view: "home" | "editor" | "cad";
   /** which page of the home view is showing, and a counter bumped on every visit (web/platform/home) */
-  homeTab?: "projects" | "explore" | "trash" | "time" | "ideas" | "teams";
+  homeTab?: "projects" | "explore" | "trash" | "time" | "ideas" | "teams" | "library";
   homeTick?: number;
   me: User | null;
   project: ProjectInfo | null;

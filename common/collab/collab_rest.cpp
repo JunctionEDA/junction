@@ -377,6 +377,49 @@ std::optional<nlohmann::json> COLLAB_REST::SearchParts( const wxString& aServerU
 }
 
 
+std::optional<nlohmann::json> COLLAB_REST::SearchLibrary( const wxString& aServerUrl, const wxString& aToken,
+                                                          const wxString& aScope, const wxString& aQuery, int aLimit,
+                                                          ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/library?kind=blocks&scope=%s&limit=%d&q=%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aScope.ToStdString( wxConvUTF8 ) ) ), aLimit,
+                                    wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    curl.SetTimeout( 30 );
+
+    return performJson( curl, aError );
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::GetLibraryBlock( const wxString& aServerUrl, const wxString& aToken,
+                                                            const wxString& aId, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/public/design-blocks/%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aId.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    curl.SetTimeout( 45 );
+
+    return performJson( curl, aError );
+}
+
+
+void COLLAB_REST::UseLibraryBlock( const wxString& aServerUrl, const wxString& aToken, const wxString& aId )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/public/design-blocks/%s/use" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aId.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    setEmptyPost( curl );
+    curl.SetTimeout( 15 );
+    performOk( curl );
+}
+
+
 std::optional<nlohmann::json> COLLAB_REST::GetPart( const wxString& aServerUrl, const wxString& aToken,
                                                     const wxString& aVendor, const wxString& aId,
                                                     const wxString& aLibrary, ERROR_INFO* aError )

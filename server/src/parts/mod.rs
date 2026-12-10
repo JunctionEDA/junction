@@ -1385,6 +1385,8 @@ struct LibRow {
     name: String,
     description: String,
     updated_at: DateTime<Utc>,
+    visibility: String,
+    team_id: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1395,7 +1397,7 @@ enum Access {
 
 /// The library, if this user may see it; with whether they may change it.
 async fn library_for(state: &AppState, user: &User, id: Uuid) -> AppResult<(LibRow, Access)> {
-    let lib = sqlx::query_as::<_, LibRow>("SELECT id, owner_id, project_id, name, description, updated_at FROM part_libraries WHERE id = $1")
+    let lib = sqlx::query_as::<_, LibRow>("SELECT id, owner_id, project_id, name, description, updated_at, visibility, team_id FROM part_libraries WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1408,6 +1410,15 @@ async fn library_for(state: &AppState, user: &User, id: Uuid) -> AppResult<(LibR
             Some("editor") => return Ok((lib, Access::Edit)),
             Some(_) => return Ok((lib, Access::View)),
             None => {}
+        }
+    }
+    // the Library: public part libraries are anybody's to read and copy, team ones their team's
+    if lib.visibility == "public" {
+        return Ok((lib, Access::View));
+    }
+    if let (true, Some(t)) = (lib.visibility == "team", lib.team_id) {
+        if crate::teams::role_in(&state.pool, t, user.id).await?.is_some() {
+            return Ok((lib, Access::View));
         }
     }
     Err(AppError::NotFound)
@@ -1469,6 +1480,11 @@ pub struct LibBody {
     /// Present and null detaches the library from its project; absent leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     project_id: Option<Option<Uuid>>,
+    /// The Library: private, team (with team_id) or public.
+    #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
+    team_id: Option<Uuid>,
 }
 
 fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -1526,11 +1542,22 @@ pub async fn update_library(State(state): State<AppState>, AuthUser(user): AuthU
         }
         None => lib.project_id,
     };
-    sqlx::query("UPDATE part_libraries SET name = $2, description = $3, project_id = $4, updated_at = now() WHERE id = $1")
+    let (visibility, team) = match body.visibility.as_deref() {
+        Some(v) => {
+            if lib.owner_id != user.id {
+                return Err(api_err(StatusCode::FORBIDDEN, "forbidden", "Only the library's owner can change who it is shared with."));
+            }
+            (v.to_string(), crate::public_blocks::check_visibility(&state, &user, v, body.team_id.or(lib.team_id)).await?)
+        }
+        None => (lib.visibility.clone(), lib.team_id),
+    };
+    sqlx::query("UPDATE part_libraries SET name = $2, description = $3, project_id = $4, visibility = $5, team_id = $6, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&name)
         .bind(body.description.as_deref().map(str::trim).unwrap_or(&lib.description))
         .bind(project)
+        .bind(&visibility)
+        .bind(team)
         .execute(&state.pool)
         .await?;
     library_json(&state, &user, id).await
@@ -1544,6 +1571,34 @@ pub async fn delete_library(State(state): State<AppState>, AuthUser(user): AuthU
     }
     sqlx::query("DELETE FROM part_libraries WHERE id = $1").bind(id).execute(&state.pool).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// POST /api/libraries/{id}/copy — "Add to my library": a private copy of a library this person can read.
+pub async fn copy_library(State(state): State<AppState>, AuthUser(user): AuthUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    let (lib, _) = library_for(&state, &user, id).await?;
+    let taken: Vec<String> = sqlx::query_scalar("SELECT name FROM part_libraries WHERE owner_id = $1").bind(user.id).fetch_all(&state.pool).await?;
+    let name = crate::public_blocks::free_name_among(&taken, &lib.name);
+    let mut tx = state.pool.begin().await?;
+    let new_id: Uuid = sqlx::query_scalar("INSERT INTO part_libraries (owner_id, name, description) VALUES ($1, $2, $3) RETURNING id")
+        .bind(user.id)
+        .bind(&name)
+        .bind(&lib.description)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO part_library_items (library_id, vendor, vendor_id, mpn, manufacturer, note, added_by)
+         SELECT $1, vendor, vendor_id, mpn, manufacturer, note, $2 FROM part_library_items WHERE library_id = $3",
+    )
+    .bind(new_id)
+    .bind(user.id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if lib.owner_id != user.id {
+        sqlx::query("UPDATE part_libraries SET uses = uses + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    library_json(&state, &user, new_id).await
 }
 
 async fn library_json(state: &AppState, user: &User, id: Uuid) -> AppResult<Json<Value>> {
@@ -1586,6 +1641,7 @@ async fn library_json(state: &AppState, user: &User, id: Uuid) -> AppResult<Json
         "id": lib.id, "name": lib.name, "nickname": easyeda::lib_name(&lib.name), "description": lib.description,
         "project_id": lib.project_id, "project_name": project_name,
         "mine": lib.owner_id == user.id, "can_edit": access == Access::Edit, "updated_at": lib.updated_at, "items": items,
+        "visibility": lib.visibility, "team_id": lib.team_id,
     })))
 }
 

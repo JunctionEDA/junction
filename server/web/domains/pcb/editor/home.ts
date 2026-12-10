@@ -15,7 +15,7 @@ export function navigate(path: string, replace?: boolean): void {
 export function route() {
   const m = location.pathname.match(/^\/p\/([0-9a-f-]{36})(?:\/edit|\/live)?\/?$/i);
   if (m) { openEditor(m[1]); return; }
-  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : location.pathname.startsWith("/teams") ? "teams" : "projects";
+  state.homeTab = location.pathname.startsWith("/gallery") ? "explore" : location.pathname.startsWith("/trash") ? "trash" : location.pathname.startsWith("/time") ? "time" : location.pathname.startsWith("/ideas") ? "ideas" : location.pathname.startsWith("/teams") ? "teams" : location.pathname.startsWith("/library") ? "library" : "projects";
   showHome();
 }
 

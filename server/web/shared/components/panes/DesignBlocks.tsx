@@ -11,7 +11,7 @@ import { cx } from "../../util";
 import { menuMeta } from "../../../domains/pcb/menuspec";
 
 /** Junction's own entries of the tree menu, which KiCad's action table has no label for. */
-const JUNCTION_LABELS: Record<string, string> = { designBlockRevisions: "Revision History...", shareDesignBlockPublicly: "Share Publicly...", browsePublicDesignBlocks: "Browse Public Design Blocks..." };
+const JUNCTION_LABELS: Record<string, string> = { designBlockRevisions: "Revision History...", shareDesignBlockPublicly: "Add to My Library...", browsePublicDesignBlocks: "Browse Public Design Blocks...", saveAsBlock: "Save Selection as Block..." };
 import { ContextMenu, Twist, type MenuAt, type MenuItem } from "./widgets";
 import { libTreeFilter, loadSortMode, type LibTreeFilter } from "../libtree-filter";
 import { filterItems, libraryScore, sortLibraries, type SortMode } from "../../../domains/pcb/library/libtree";
@@ -38,7 +38,7 @@ const TIPS = {
 };
 
 interface Row { lib: string; name?: string; id: string; desc: string; recent?: boolean }
-export function DesignBlocksPane() {
+function ProjectBlocks() {
   const m = useSyncExternalStore(subscribe, snapshot);
   const hasSelection = useApp((s) => s.selection.ids.length > 0);
   const [filter, setFilter] = useState("");
@@ -139,6 +139,86 @@ export function DesignBlocksPane() {
         {opt("keep", "Keep annotations", m.editor === "sch" ? TIPS.keepSch : TIPS.keepPcb)}
       </div>
       <ContextMenu at={menu} onClose={() => setMenu(null)} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Junction: the Library tab
+// The person's own blocks (and their teams') and the Community's (everybody's public ones and Junction's starter
+// blocks), from /api/library (src/library.rs).  Select to preview, double-click or Use to add the block to this
+// project's library and place it: in the schematic it carries its board layout to Update PCB.
+interface LibRow { id: string; name: string; description: string; owner: string; official?: boolean; has_sch: boolean; has_pcb: boolean; parts: number; mine: boolean }
+async function getJson<T>(url: string): Promise<T> { const r = await fetch(url, { credentials: "same-origin" }); if (!r.ok) throw new Error(String(r.status)); return r.json() as Promise<T>; }
+function LibraryTab({ editor }: { editor: "sch" | "pcb" }) {
+  const signedIn = useApp((s) => !!s.me);
+  const [q, setQ] = useState(""), [mine, setMine] = useState<LibRow[]>([]), [community, setCommunity] = useState<LibRow[]>([]);
+  const [cur, setCur] = useState<LibRow | null>(null), [busy, setBusy] = useState(true), [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true; setBusy(true);
+    const t = setTimeout(() => {
+      const qs = (scope: string) => `/api/library?scope=${scope}&kind=blocks&limit=200${q.trim() ? "&q=" + encodeURIComponent(q.trim()) : ""}`;
+      Promise.all([signedIn ? getJson<{ items: LibRow[] }>(qs("mine")).catch(() => ({ items: [] })) : Promise.resolve({ items: [] as LibRow[] }), getJson<{ items: LibRow[] }>(qs("community"))])
+        .then(([a, b]) => { if (!live) return; const own = new Set(a.items.map((x) => x.id)); setMine(a.items); setCommunity(b.items.filter((x) => !own.has(x.id))); setErr(""); setBusy(false); },
+          () => { if (live) { setErr("The Library could not be reached."); setBusy(false); } });
+    }, q ? 200 : 0);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, signedIn]);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const c = canvas.current; if (!c) return; let live = true;
+    const g = c.getContext("2d"); if (g) g.clearRect(0, 0, c.width, c.height);
+    if (cur) void getJson<{ sch: string | null; pcb: string | null }>(`/api/public/design-blocks/${cur.id}`).then((b) => {
+      const kind = editor === "pcb" && b.pcb ? "pcb" : b.sch ? "sch" : "pcb", text = kind === "sch" ? b.sch : b.pcb;
+      if (live && text && canvas.current) renderDesignBlockPreview(canvas.current, kind, text);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [cur, editor]);
+  const use = (r: LibRow): void => { const a = api(); if (a) a.useLibraryBlock(r.id); };
+  const row = (r: LibRow) => (
+    <div key={r.id} className={cx("node flex items-center h-[20px] px-2 cursor-default whitespace-nowrap hover:bg-panel cur:bg-sel", cur && cur.id === r.id && "cur")} data-libblock={r.id}
+      title={r.description || r.name} onClick={() => setCur(r)} onDoubleClick={() => use(r)}>
+      <span className="flex-none">{r.name}</span>
+      <span className="ml-2 min-w-0 overflow-hidden text-ellipsis text-ink-3">{r.has_sch && r.has_pcb ? "schematic + layout" : r.has_pcb ? "layout" : "schematic"}{r.official ? " · Junction" : r.mine ? "" : " · " + r.owner}</span>
+    </div>
+  );
+  const head = (t: string) => <div className="px-2 pt-1.5 pb-0.5 text-xs font-semibold text-ink-3 uppercase tracking-wide">{t}</div>;
+  return (
+    <div className="flex flex-col min-h-0 flex-auto" id="dbLibraryTab">
+      <div className="flex-none p-1.5"><input type="search" className="w-full" placeholder="Search blocks" aria-label="Search the Library" value={q} onChange={(e) => setQ(e.target.value)} id="dbLibrarySearch" /></div>
+      <div className="ktree overflow-auto min-h-0 flex-auto pb-1 outline-none" tabIndex={0}
+        onKeyDown={(ev) => { const all = mine.concat(community); const i = cur ? all.findIndex((x) => x.id === cur.id) : -1;
+          if (ev.key === "ArrowDown") { setCur(all[Math.min(all.length - 1, i + 1)] || null); ev.preventDefault(); }
+          else if (ev.key === "ArrowUp") { setCur(all[Math.max(0, i - 1)] || null); ev.preventDefault(); }
+          else if (ev.key === "Enter" && cur) { use(cur); ev.preventDefault(); } }}>
+        {err ? <div className="px-2 py-1 text-ink-3">{err}</div> : null}
+        {signedIn && mine.length ? <>{head("My Library")}{mine.map(row)}</> : null}
+        {community.length ? <>{head("Community")}{community.map(row)}</> : null}
+        {!busy && !err && !mine.length && !community.length ? <div className="px-2 py-1 text-ink-3">{q ? "No blocks match." : "No blocks yet."}</div> : null}
+        {busy && !mine.length && !community.length ? <div className="px-2 py-1 text-ink-3">Loading…</div> : null}
+      </div>
+      <div className="flex-none border-t border-line max-h-[90px] overflow-auto px-2 py-1 text-xs">{cur ? <><b>{cur.name}</b>{cur.parts ? ` · ${cur.parts} parts` : ""}<div className="text-ink-3 whitespace-pre-wrap">{cur.description || "No description."}</div></> : <span className="text-ink-3">Select a block to preview it. Double-click places it{editor === "sch" ? "; its board layout follows on Update PCB." : "."}</span>}</div>
+      <div className="flex-none h-[160px] border-t border-line bg-paper"><canvas ref={canvas} className="block w-full h-full" id="dbLibraryPreview" /></div>
+      <div className="flex-none flex gap-2 px-2 py-1.5 border-t border-line">
+        <button type="button" className="btn sm primary" disabled={!cur} onClick={() => cur && use(cur)} id="dbLibraryUse">Use in This Project</button>
+        <a className="btn sm ml-auto" href="/library" target="_blank" rel="noreferrer">Open Library</a>
+      </div>
+    </div>
+  );
+}
+
+/** The Design Blocks pane: the project's own libraries (KiCad's chooser) and, ours, the Library. */
+export function DesignBlocksPane() {
+  const m = useSyncExternalStore(subscribe, snapshot);
+  const [tab, setTab] = useState<"project" | "library">(() => (localStorage.getItem("kui.designBlocks.tab") === "library" ? "library" : "project"));
+  const pick = (t: "project" | "library"): void => { setTab(t); try { localStorage.setItem("kui.designBlocks.tab", t); } catch { /* private window */ } };
+  const tabCls = (on: boolean) => cx("flex-1 h-[24px] border-0 border-b-2 bg-transparent text-sm", on ? "border-ink text-ink font-semibold" : "border-transparent text-ink-3 hover:text-ink");
+  return (
+    <div className="flex flex-col min-h-0 flex-auto bg-paper">
+      <div className="flex-none flex border-b border-line" role="tablist" aria-label="Design blocks">
+        <button type="button" role="tab" aria-selected={tab === "project"} className={tabCls(tab === "project")} onClick={() => pick("project")} id="dbTabProject">This Project</button>
+        <button type="button" role="tab" aria-selected={tab === "library"} className={tabCls(tab === "library")} onClick={() => pick("library")} id="dbTabLibrary">Library</button>
+      </div>
+      {tab === "project" ? <ProjectBlocks /> : <LibraryTab editor={m.editor} />}
     </div>
   );
 }

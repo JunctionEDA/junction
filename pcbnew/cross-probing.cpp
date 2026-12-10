@@ -834,6 +834,32 @@ void PCB_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
         break;
     }
 
+    case MAIL_PCB_BLOCK_LAYOUT:
+    {
+        // Junction: the schematic's Save Selection as Design Block takes the parts' layout along
+        std::stringstream     ss( payload );
+        std::string           line;
+        wxString              file;
+        std::set<wxString>    refs;
+
+        if( std::getline( ss, line ) )
+            file = wxString::FromUTF8( line );
+
+        while( std::getline( ss, line ) )
+        {
+            if( !line.empty() )
+                refs.insert( wxString::FromUTF8( line ) );
+        }
+
+        int footprints = 0, copper = 0;
+        payload.clear();
+
+        if( !file.IsEmpty() && !refs.empty() && SaveBlockLayout( refs, file, footprints, copper ) )
+            payload = "ok " + std::to_string( footprints ) + " " + std::to_string( copper );
+
+        break;
+    }
+
     case MAIL_PCB_GET_FOOTPRINT_IDS:
         payload = TO_UTF8( IMPORT_PROJ_PROPS::JoinTaggedMap( IMPORT_PROJ_PROPS::FOOTPRINT_ID_MAP_TAG,
                                                              ImportedFootprintIds( *GetBoard() ) ) );

@@ -40,6 +40,7 @@ const PATHS: Record<string, string> = {
   vote: '<path d="M12 5l6 7h-4v7h-4v-7H6z"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',
   signout: '<path d="M10 4.5H5.5v15H10M15 8l4 4-4 4M19 12H9.5"/>',
+  library: '<path d="M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5z"/><path d="M15.6 5.3l3.4-.9 3.4 14.6-3.4.8z" transform="translate(-2 0)"/>',
   cube: '<path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M4.5 7.7L12 12l7.5-4.3M12 12v8.5"/>',
 };
 export function Ic({ name, size = 16 }: { name: keyof typeof PATHS | string; size?: number }) {

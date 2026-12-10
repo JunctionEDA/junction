@@ -50,9 +50,14 @@ DIALOG_UPDATE_PCB::DIALOG_UPDATE_PCB( PCB_EDIT_FRAME* aParent, NETLIST* aNetlist
     SetupStandardButtons( { { wxID_OK,     _( "Update PCB" ) },
                             { wxID_CANCEL, _( "Close" )      } } );
 
-    m_cbApplyDesignBlockLayouts->Enable( m_cbTransferGroups->GetValue() );
+    // Junction: on unless the person turned them off before (finishDialogSettings restores that), so a design block
+    // placed in the schematic reaches the board already placed and routed
+    m_cbTransferGroups->SetValue( true );
+    m_cbApplyDesignBlockLayouts->SetValue( true );
 
     finishDialogSettings();
+
+    m_cbApplyDesignBlockLayouts->Enable( m_cbTransferGroups->GetValue() );
 
     m_initialized = true;
 }

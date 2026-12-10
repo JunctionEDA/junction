@@ -126,6 +126,19 @@ KICOMMON_API std::optional<nlohmann::json> GetPart( const wxString& aServerUrl, 
                                                     const wxString& aVendor, const wxString& aId,
                                                     const wxString& aLibrary, ERROR_INFO* aError = nullptr );
 
+/// GET /api/library?scope=mine|community&kind=blocks&q=&limit= -> { items: [ { id, name, description, owner, official,
+/// mine, visibility, parts, has_sch, has_pcb, ... } ] }: the Library's design blocks (the person's own and their
+/// team's, or everyone's shared ones with Junction's starter set).
+KICOMMON_API std::optional<nlohmann::json> SearchLibrary( const wxString& aServerUrl, const wxString& aToken,
+                                                          const wxString& aScope, const wxString& aQuery,
+                                                          int aLimit = 100, ERROR_INFO* aError = nullptr );
+
+/// GET /api/public/design-blocks/{id} -> one Library block with its files: { id, name, description, keywords,
+/// license, owner, official, sch, pcb, meta }.  POST .../{id}/use counts a use (UseLibraryBlock).
+KICOMMON_API std::optional<nlohmann::json> GetLibraryBlock( const wxString& aServerUrl, const wxString& aToken,
+                                                            const wxString& aId, ERROR_INFO* aError = nullptr );
+KICOMMON_API void UseLibraryBlock( const wxString& aServerUrl, const wxString& aToken, const wxString& aId );
+
 /// PUT /api/projects/{id}/fonts/file?family=&bold=&italic=&index=&name= with the font file:
 /// keep a font of this computer with the project.  Refused (403, with the reason) when the
 /// font's embedding permission forbids it.

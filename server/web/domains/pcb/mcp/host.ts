@@ -32,6 +32,7 @@ import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetli
 import { runKicadExport } from "../engine/exports";
 import { zip as zipFiles } from "../fab/zip";
 import { checkLayout } from "../ai/layout";
+import { pickBlockLayout } from "../library/block-layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
 import { simulinkScript } from "../sim/simulink";
@@ -1569,7 +1570,7 @@ async function recordBlockRevision(p: Project, libs: Awaited<ReturnType<typeof b
   return post(`/api/projects/${p.projectId}/revisions`, { kind: "block", item: `${id.lib}:${id.name}`, content, note, state });
 }
 async function designBlocksTool(req: Request): Promise<Reply> {
-  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list"); const store = blockStore(req, p);
+  const p = needProject(req); const a = Object.assign({}, req.args || {}); let action = String(a.action || "list"); const store = blockStore(req, p);
   const libs = await blockLibs(store);
   const dberr = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (e instanceof DbError) throw new ToolError(e.message); throw e; } };
   if (action === "list") {
@@ -1588,6 +1589,17 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     return { result: { revisions: rows.map((r) => ({ block: r.item, revision: r.revision, state: r.state, note: r.note || undefined, author: r.author || undefined, at: r.createdAt })),
       note: rows.length ? "restore puts a revision's files back in the library; release marks one released (or obsolete with state)." : "No revisions yet: every save records one, and release records the block as it is now." } };
   }
+  if (action === "library") {
+    // ours: the Library (server/src/library.rs): the person's own blocks and their team's (mine), or everyone's
+    // shared blocks with the starter set by Junction (community)
+    const scope = a.scope === "mine" ? "mine" : "community";
+    const q = new URLSearchParams({ scope, kind: "blocks", limit: String(Math.min(200, Math.max(1, Number(a.limit) || 40))) });
+    if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
+    const rows: any[] = (await api(`/api/library?${q}`)).items || [];
+    return { result: { scope, blocks: rows.map((b) => ({ library_id: b.id, name: b.name, description: b.description || undefined, category: b.category || undefined, owner: b.official ? "Junction" : b.owner, official: b.official || undefined,
+      visibility: b.visibility, parts: b.parts || undefined, schematic: b.has_sch, layout: b.has_pcb, license: b.license || undefined, uses: b.uses || undefined })),
+      note: rows.length ? "add_from_library with library_id puts one in the project's design block library; place it on a sheet with apply_changes place_design_block, then update_from_schematic, then apply_block_layout gives its parts the block's routed layout." : scope === "mine" ? "Nothing in the person's Library yet: share saves a project block there." : "No block in the Library matches." } };
+  }
   if (action === "public") {
     const q = new URLSearchParams(); if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
     const rows: any[] = (await api(`/api/public/design-blocks?${q}`)).blocks || [];
@@ -1595,6 +1607,20 @@ async function designBlocksTool(req: Request): Promise<Reply> {
       note: rows.length ? "add_public with public_id and library copies one into the project; then place it with apply_changes op place_design_block." : "No public design block matches." } };
   }
   needWrite(req, p);
+  if (action === "set_visibility") {
+    const pid = String(a.library_id || a.public_id || ""); if (!pid) throw new ToolError("library_id names one of the person's Library blocks (action library with scope mine lists them).");
+    const vis = String(a.visibility || ""); if (!["private", "team", "public"].includes(vis)) throw new ToolError("visibility is private, team or public.");
+    if (vis === "public" && a.confirm !== true) throw new ToolError("Public makes the block visible to everyone, with the person's GitHub name on it: ask them first, then call again with confirm: true.");
+    const r = await post(`/api/public/design-blocks/${encodeURIComponent(pid)}`, { visibility: vis, team_id: vis === "team" ? a.team_id || null : null }, "PATCH");
+    return { result: { library_id: pid, visibility: r.visibility || vis, team_id: r.team_id || undefined } };
+  }
+  if (action === "add_from_library") { a.public_id = a.library_id || a.public_id; action = "add_public"; }
+  if (action === "add_public" && !a.library && !libs.libs().some((l) => libs.isWritable(l.nick))) {
+    // no project library yet: make "Blocks", as the editor's Use in Project does
+    await addLibrary(store, "Blocks", "Design blocks of this project");
+    return designBlocksTool(Object.assign({}, req, { args: Object.assign({}, a, { action: "add_public", library: "Blocks" }) }));
+  }
+  if (action === "add_public" && !a.library) a.library = (libs.libs().find((l) => libs.isWritable(l.nick)) || { nick: "" }).nick;
   if (action === "share" || action === "unshare" || action === "add_public") {
     // ours: the public gallery (server/src/public_blocks.rs, editor/public-blocks.ts)
     if (action === "unshare") { const pid = String(a.public_id || ""); if (!pid) throw new ToolError("public_id names the public block (action public lists them)."); await api(`/api/public/design-blocks/${encodeURIComponent(pid)}`, { method: "DELETE" }); return { result: { unshared: pid } }; }
@@ -1604,16 +1630,20 @@ async function designBlocksTool(req: Request): Promise<Reply> {
       const full = await api(`/api/public/design-blocks/${encodeURIComponent(pid)}`);
       const name = typeof a.name === "string" && a.name.trim() ? a.name.trim() : full.name;
       if (libs.exists(lib, name) && a.overwrite !== true) throw new ToolError(`${lib}:${name} exists: pass overwrite: true or another name.`);
-      await dberr(() => libs.save({ id: { lib, name }, description: full.description || "", keywords: full.keywords || "", fields: [["License", full.license], ["Shared by", full.owner]] }, { sch: full.sch || undefined, pcb: full.pcb || undefined }));
+      await dberr(() => libs.save({ id: { lib, name }, description: full.description || "", keywords: full.keywords || "", fields: [["Library", pid], ["License", full.license], ["Shared by", full.official ? "Junction" : full.owner]] }, { sch: full.sch || undefined, pcb: full.pcb || undefined }));
       await api(`/api/public/design-blocks/${encodeURIComponent(pid)}/use`, { method: "POST" }).catch(() => undefined);
-      return { result: { block: `${lib}:${name}`, license: full.license, owner: full.owner, note: "Place it with apply_changes {op: \"place_design_block\", block, x, y}." } };
+      return { result: { block: `${lib}:${name}`, license: full.license, owner: full.official ? "Junction" : full.owner, layout: !!full.pcb || undefined,
+        note: `Place it on a sheet with apply_changes {op: "place_design_block", block: "${lib}:${name}", x, y}.${full.pcb ? " After update_from_schematic, apply_changes {op: \"apply_block_layout\", group} on the board gives its parts the block's routed layout." : ""}` } };
     }
     const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
-    if (a.confirm !== true) throw new ToolError(`Sharing makes ${id.lib}:${id.name} public to everyone, with the person's GitHub name on it: ask them first, then call again with confirm: true.`);
+    const vis = a.visibility === "private" || a.visibility === "team" ? a.visibility : "public";
+    if (vis === "public" && a.confirm !== true) throw new ToolError(`Sharing makes ${id.lib}:${id.name} public to everyone, with the person's GitHub name on it: ask them first, then call again with confirm: true (or visibility "private" puts it in their own Library only).`);
+    if (vis === "team" && !a.team_id) throw new ToolError("team_id names the team (teams lists them).");
     const blk = await dberr(() => libs.load(id));
     const sch = blk.schDoc ? await libs.text(blk.schDoc) : null, pcb = blk.pcbDoc ? await libs.text(blk.pcbDoc) : null, meta = blk.jsonDoc ? await libs.text(blk.jsonDoc) : null;
-    const r = await post("/api/public/design-blocks", { name: id.name, description: typeof a.description === "string" ? a.description : blk.description, keywords: blk.keywords, sch, pcb, meta, license: typeof a.license === "string" ? a.license : "CC-BY-4.0" });
-    return { result: { shared: `${id.lib}:${id.name}`, public_id: r.id, license: r.license } };
+    const r = await post("/api/public/design-blocks", { name: id.name, description: typeof a.description === "string" ? a.description : blk.description, keywords: blk.keywords, sch, pcb, meta, license: typeof a.license === "string" ? a.license : "CC-BY-4.0",
+      visibility: vis, team_id: vis === "team" ? a.team_id : null });
+    return { result: { shared: `${id.lib}:${id.name}`, library_id: r.id, public_id: r.id, visibility: r.visibility || vis, license: r.license, layout: !!pcb || undefined } };
   }
   if (action === "release" || action === "restore") {
     const id = parseDbLibId(String(a.block || "")); if (!id.lib || !id.name) throw new ToolError("block is \"library:name\".");
@@ -1638,7 +1668,7 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     if (a.confirm !== true) throw new ToolError(`Deleting ${a.block} removes its folder and files for everyone and cannot be undone here; pass confirm: true.`);
     await dberr(() => libs.remove(id)); return { result: { deleted: String(a.block) } };
   }
-  if (action !== "save") throw new ToolError("action is list, save, delete, revisions, release or restore.");
+  if (action !== "save") throw new ToolError("action is list, save, delete, revisions, release, restore, library, add_from_library, share, set_visibility, public, add_public or unshare.");
   const nick = String(a.library || "").trim(); const name = String(a.name || "").trim();
   if (!nick || !name) throw new ToolError("library and name are required.");
   if (!libs.library(nick)) {
@@ -1656,14 +1686,26 @@ async function designBlocksTool(req: Request): Promise<Reply> {
     if (!scoped) return doc.type === "sch" ? { sch: sourceText(sess, doc) } : { pcb: sourceText(sess, doc) };
     const t = resolveTargets(doc, { refs: a.refs, ids: a.ids }); const items: any[] = t.ids.map((id: string) => doc.items.get(id)).filter(Boolean);
     if (!items.length) throw new ToolError("None of those refs or ids are in this document.");
-    if (doc.type === "sch") return { sch: W.CollabTools.sch.clipboardText(doc, items, { wrap: true }) };
+    if (doc.type === "sch") return { sch: W.CollabTools.sch.clipboardText(doc, items, { wrap: true }), refs: [...new Set(items.filter((it: any) => it.kind === "symbol").map((it: any) => String(it.ref || "")).filter((r: string) => r && !r.startsWith("#")))] as string[] };
     return { pcb: W.PcbTools.clipboardText(doc, items.map((it) => it.id), [0, 0]) };
   });
+  // Junction: a schematic block takes its board layout along (the parts' footprints, and the copper only they touch)
+  let layout: { footprints: number; copper: number; missing: string[] } | undefined;
+  const symRefs: string[] = (files as any).refs || []; delete (files as any).refs;
+  if (files.sch && a.with_layout !== false && symRefs.length && p.docs.some((d) => /\.kicad_pcb$/.test(d.path))) {
+    try {
+      await withDocument(req, "board", (sess, bd) => {
+        const pick = pickBlockLayout(bd, symRefs); if (!pick) return;
+        (files as any).pcb = W.PcbTools.clipboardText(bd, pick.ids, pick.center);
+        layout = { footprints: pick.footprints, copper: pick.copper, missing: pick.missing };
+      });
+    } catch (e) { if (a.with_layout === true) throw e; }
+  }
   const prev = existing ? await dberr(() => libs.load({ lib: nick, name })) : null;
   await dberr(() => libs.save({ id: { lib: nick, name }, description: typeof a.description === "string" ? a.description : prev ? prev.description : "", keywords: typeof a.keywords === "string" ? a.keywords : prev ? prev.keywords : "",
     fields: fieldsIn.length ? checked.fields : prev ? prev.fields : [] }, files));
   const rev = await recordBlockRevision(p, libs, { lib: nick, name }, typeof a.note === "string" ? a.note : existing ? "Updated" : "Saved", "draft").catch(() => null);
-  return { result: { saved: `${nick}:${name}`, folder: blockFolder(libs.library(nick)!.path || "", name), schematic: !!files.sch || undefined, board: !!files.pcb || undefined, updated: existing || undefined, revision: rev ? rev.revision : undefined,
+  return { result: { saved: `${nick}:${name}`, folder: blockFolder(libs.library(nick)!.path || "", name), schematic: !!files.sch || undefined, board: !!files.pcb || undefined, layout, updated: existing || undefined, revision: rev ? rev.revision : undefined,
     note: `Place it with apply_changes {op: "place_design_block", block: "${nick}:${name}", x, y}.` } };
 }
 
@@ -1780,6 +1822,15 @@ async function partLibrariesTool(req: Request): Promise<Reply> {
   };
   const needEdit = () => { if (!req.canWrite) throw new ToolError("This connection was allowed to read only. Reconnect it and tick \"Let it make changes\" to edit."); };
   if (action === "list") return { result: { libraries: (await libs()).map((l) => ({ id: l.id, name: l.name, parts: l.items, owner: l.mine ? "you" : l.owner_login, project: l.project_name || undefined, can_edit: l.can_edit, updated: l.updated_at })) } };
+  if (action === "community") {
+    const q = new URLSearchParams({ scope: "community", kind: "parts" }); if (typeof a.query === "string" && a.query.trim()) q.set("q", a.query.trim());
+    const rows: any[] = (await api(`/api/library?${q}`)).items || [];
+    return { result: { libraries: rows.map((l) => ({ library_id: l.id, name: l.name, description: l.description || undefined, owner: l.owner, parts: l.items, sample: l.sample, uses: l.uses || undefined })), note: rows.length ? "copy with library_id adds one to the person's own libraries." : "No public part library matches." } };
+  }
+  if (action === "copy") {
+    needEdit(); const id = String(a.library_id || "").trim(); if (!id) throw new ToolError("library_id names a Community library (community lists them).");
+    return { result: showLib(await post(`/api/libraries/${encodeURIComponent(id)}/copy`, {})) };
+  }
   if (action === "show") return { result: showLib(await api(`/api/libraries/${(await find()).id}`)) };
   if (action === "export") { const l = await find(); return { result: { library: l.name, url: `/api/libraries/${l.id}/export.zip`, note: "A zip with the .kicad_sym symbol library, the .pretty footprints and the 3D models, for desktop KiCad." } }; }
   needEdit();
@@ -1792,8 +1843,15 @@ async function partLibrariesTool(req: Request): Promise<Reply> {
   const item = async () => { const full = await api(`/api/libraries/${l.id}`); const want = String(a.item || a.id || ""); const it = (full.items || []).find((x: any) => x.id === want || x.vendor_id === want || x.mpn === want); if (!it) throw new ToolError(`${l.name} has no part ${want}; show lists them.`); return it; };
   if (action === "note") { const it = await item(); return { result: showLib(await post(`/api/libraries/${l.id}/items/${it.id}`, { note: String(a.note || "") }, "PATCH")) }; }
   if (action === "remove") { const it = await item(); return { result: showLib(await api(`/api/libraries/${l.id}/items/${it.id}`, { method: "DELETE" })) }; }
+  if (action === "set_visibility") {
+    const vis = String(a.visibility || ""); if (!["private", "team", "public"].includes(vis)) throw new ToolError("visibility is private, team or public.");
+    if (vis === "public" && a.confirm !== true) throw new ToolError(`Public lists ${l.name} in the Community for everyone, with the person's GitHub name on it: ask them first, then call again with confirm: true.`);
+    if (vis === "team" && !a.team_id) throw new ToolError("team_id names the team (teams lists them).");
+    const r = await post(`/api/libraries/${l.id}`, { visibility: vis, team_id: vis === "team" ? a.team_id : null }, "PATCH");
+    return { result: Object.assign(showLib(r), { visibility: r.visibility || vis }) };
+  }
   if (action === "delete") { if (a.confirm !== true) throw new ToolError(`Deleting ${l.name} removes it for everyone who uses it; pass confirm: true.`); await api(`/api/libraries/${l.id}`, { method: "DELETE" }); return { result: { deleted: l.name } }; }
-  throw new ToolError("action is list, show, export, create, rename, share, add, note, remove, refresh or delete.");
+  throw new ToolError("action is list, show, export, create, rename, share, add, note, remove, refresh, delete, set_visibility, community or copy.");
 }
 
 /** requirements: requirements linked to the design, and their coverage against the design as it is now. */

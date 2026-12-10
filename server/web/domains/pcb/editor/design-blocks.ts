@@ -25,6 +25,8 @@ import {
 import { loadPinnedLibs, setLibPinned } from "../library/pinned";
 import type { ActionHandler } from "./types";
 import { browsePublicDesignBlocks, shareDesignBlockPublicly, type PublicBlocksHost } from "./public-blocks";
+import { pickBlockLayout } from "../library/block-layout";
+import { selectField, checkField } from "./pcbdialogs/ui";
 
 type Ed = "sch" | "pcb";
 const editor = (): Ed => (isSch() ? "sch" : "pcb");
@@ -532,6 +534,161 @@ export async function saveToLinkedDesignBlock(): Promise<boolean> {
   return updateDesignBlockFromSelection(id);
 }
 
+// ---------------------------------------------------------------- the Library (ours)
+// Blocks kept on the person's account (/library, src/public_blocks.rs): private, shared with a team or with everybody,
+// plus Junction's starter blocks.  "Save as Block" saves a selection into the project's library and the account's
+// in one step, the schematic with its board layout; a Library block is added to the project's library and placed.
+const LIBRARY_NICK = "Blocks";
+/** A project library to write to: the current one, else the first writable one, else a new "Blocks" library. */
+async function writableLibrary(): Promise<string | null> {
+  if (projectStore.readOnly()) { toast("View-only access"); return null; }
+  if (!tableRows.length) await refreshLibs();
+  const cur = currentLibrary(); if (cur && libs.isWritable(cur)) return cur;
+  const w = model.libs.find((l) => l.writable); if (w) return w.nick;
+  const p = project(); if (!p) return null;
+  const { parseLibTable, formatLibTable } = await import("../symedit/model");
+  const d = p.docs.find((x) => x.path === DB_TABLE_FILE);
+  let rows = d ? parseLibTable(await readText(d.docId)) : [];
+  // a project library the pane has not listed yet (it is still loading)
+  const local = rows.find((r) => r.enabled !== false && r.uri.startsWith("${KIPRJMOD}/"));
+  if (local) { await refreshLibs(); return local.nickname; }
+  let nick = LIBRARY_NICK; for (let n = 2; rows.some((r) => r.nickname === nick); n++) nick = LIBRARY_NICK + n;
+  rows = rows.concat([{ nickname: nick, uri: "${KIPRJMOD}/" + nick + ".kicad_blocks", type: "KiCad", options: "", descr: "Design blocks of this project", enabled: true, visible: true }]);
+  const m = await libTables();
+  if (!(await m.writeProjectText(DB_TABLE_FILE, formatLibTable(rows, "design_block_lib_table")))) { await errorBox("Error saving library table:\n\n" + DB_TABLE_FILE); return null; }
+  window.dispatchEvent(new CustomEvent("kc-libtable-changed", { detail: { kind: "designBlock" } }));
+  await refreshLibs();
+  return nick;
+}
+
+interface LibraryBlock { id: string; name: string; description: string; keywords: string; license?: string; owner: string; official?: boolean; sch: string | null; pcb: string | null }
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, Object.assign({ credentials: "same-origin" }, init || {}));
+  const t = await r.text(); let j: unknown = null; try { j = t ? JSON.parse(t) : null; } catch { j = null; }
+  const msg = j && typeof j === "object" ? (j as { message?: string }).message : undefined;
+  if (!r.ok) throw new Error(msg || (r.status === 401 ? "Sign in first." : `The server answered ${r.status}.`));
+  return j as T;
+}
+
+/** A Library block into the project's design block library (again under its name when it is the same block). */
+export async function addLibraryBlock(blockId: string): Promise<DbLibId | null> {
+  let b: LibraryBlock;
+  try { b = await fetchJson<LibraryBlock>(`/api/public/design-blocks/${encodeURIComponent(blockId)}`); } catch (e) { infoBarError((e as Error).message); return null; }
+  const lib = await writableLibrary(); if (!lib) return null;
+  let name = b.name;
+  if (libs.exists(lib, name)) {
+    let same = false;
+    try { same = (await libs.load({ lib, name })).fields.some(([k, v]) => k === "Library" && v === blockId); } catch { same = false; }
+    if (!same) for (let n = 2; libs.exists(lib, name); n++) name = `${b.name} ${n}`;
+  }
+  const id = { lib, name };
+  const fields: [string, string][] = [["Library", blockId], ["Shared by", b.official ? "Junction" : b.owner]];
+  if (b.license) fields.push(["License", b.license]);
+  try { await libs.save({ id, description: b.description || "", keywords: b.keywords || "", fields }, { sch: b.sch || null, pcb: b.pcb || null }); }
+  catch (e) { await errorBox((e as Error).message); return null; }
+  void fetch(`/api/public/design-blocks/${encodeURIComponent(blockId)}/use`, { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+  await refreshLibs(); selectNode(formatDbLibId(id));
+  return id;
+}
+
+/** Use in project: add the block, then place it (schematic, or the layout in the board editor). */
+export async function useLibraryBlock(blockId: string): Promise<boolean> {
+  if (E.viewOnly) { toast("View-only access"); return false; }
+  const id = await addLibraryBlock(blockId); if (!id) return false;
+  showPane("designblocks");
+  const placed = await placeDesignBlock(id);
+  if (placed && isSch()) setStatusBar({ message: `Click to place '${id.name}'. Update PCB from Schematic brings its parts onto the board already placed and routed.` });
+  return placed;
+}
+
+/** The board layout of these schematic references, from the project's board as it is now. */
+async function boardLayoutOf(refs: string[]): Promise<{ text: string; footprints: number; copper: number; missing: string[] } | null> {
+  const docs = projectStore.docs() as { docId: string; path: string; docType?: string }[];
+  const cur = docs.find((d) => d.docId === state.docId), stem = (x: string): string => x.replace(/\.[^./]+$/, "");
+  const boards = docs.filter((d) => d.docType === "kicad_pcb" || /\.kicad_pcb$/.test(d.path));
+  const brd = (cur && boards.find((d) => stem(d.path) === stem(cur.path))) || boards[0];
+  const P = pcbMod(); if (!brd || !P) return null;
+  try {
+    const { liveDocument } = await import("./projectfile");
+    const live = await liveDocument(brd.docId);
+    const doc = KiCadCanvas.parseDoc(live.file, "kicad_pcb");
+    for (const op of live.ops) for (const c of op.changes || []) { try { KiCadCanvas.applyChange(doc, c, 1e6); } catch { /* an op this reader cannot take */ } }
+    const pick = pickBlockLayout(doc, refs); if (!pick) return null;
+    return { text: P.clipboardText(doc, pick.ids, pick.center), footprints: pick.footprints, copper: pick.copper, missing: pick.missing };
+  } catch { return null; }
+}
+
+/** Save as Block...: name, description and who can see it; the project's library and the account's Library both get it. */
+export async function saveAsBlock(): Promise<boolean> {
+  if (!E.kdoc) return false;
+  const sch = isSch();
+  let sel = selectedItems();
+  if (!sel.length) { await errorBox("Select the circuit to save as a block first."); return false; }
+  // a selected group stands for its items: they stay in it, and it goes into the new block's group whole
+  const grouped = new Set<string>(); for (const it of sel) if (it.kind === "group") for (const id of membersOf(it)) grouped.add(id);
+  sel = sel.filter((it) => !grouped.has(it.id));
+  if (sel.some((it) => it.kind === "sheet")) { await errorBox("Design blocks with nested sheets are not supported."); return false; }
+  const lib = await writableLibrary(); if (!lib) return false;
+  const group = sel.length === 1 && sel[0].kind === "group" ? sel[0] : null;
+  const members = group ? membersOf(group).map((id) => E.kdoc!.items.get(id)).filter(Boolean) as KItem[] : sel;
+  const flat = flatten(members);
+  const refs = sch ? [...new Set(flat.filter((it) => it.kind === "symbol").map((it) => String(it.ref || "")).filter((r) => r && !r.startsWith("#")))] : [];
+  const layout = sch && refs.length ? await boardLayoutOf(refs) : null;
+  let teams: { id: string; name: string }[] = [];
+  if (state.me) { try { teams = (await fetchJson<{ teams: { id: string; name: string }[] }>("/api/teams")).teams || []; } catch { teams = []; } }
+  const choice = await new Promise<{ name: string; description: string; visibility: string; team: string | null; withLayout: boolean } | null>((resolve) => {
+    let name: HTMLInputElement, descr: HTMLTextAreaElement, settled = false;
+    const done = (v: Parameters<typeof resolve>[0]): void => { if (!settled) { settled = true; resolve(v); } };
+    const visOpts: [string, string][] = [["private", "Only me"], ...(teams.length ? [["team", "My team"] as [string, string]] : []), ["public", "Everyone (Community)"]];
+    const vis = selectField<string>("private", visOpts, { key: "block-visibility" });
+    const team = selectField<string>(teams[0] ? teams[0].id : "", teams.map((t) => [t.id, t.name] as [string, string]), { key: "block-team" });
+    const withLayout = checkField(!!layout, layout ? `Include its board layout (${layout.footprints} part${layout.footprints === 1 ? "" : "s"}, ${layout.copper} track${layout.copper === 1 ? "" : "s"}, vias and zones)` : "No board layout found for these parts yet", { key: "block-layout", ro: !layout });
+    const teamRow = h("div", { class: "kv", style: "display:none" }, h("label", null, "Team:"), team.el);
+    vis.input.addEventListener("change", () => { teamRow.style.display = vis.get() === "team" && teams.length > 1 ? "" : "none"; });
+    KD().open({ title: "Save as Block", width: 480, okLabel: "Save",
+      build(body) {
+        name = h("input", { type: "text", "data-k": "block-name", value: group && groupName(group) ? groupName(group) : "", placeholder: "USB-C power input", style: "width:100%" }) as HTMLInputElement;
+        descr = h("textarea", { "data-k": "block-description", placeholder: "What it does, and what to connect to it", style: "width:100%;min-height:54px;box-sizing:border-box" }) as HTMLTextAreaElement;
+        body.append(h("div", { class: "kv" }, h("label", null, "Name:"), name, h("label", null, "Description:"), descr, h("label", null, "Who can see it:"), vis.el), teamRow);
+        if (sch) body.append(h("div", { style: "margin-top:8px" }, withLayout.el));
+        if (layout && layout.missing.length) body.append(h("p", { style: "opacity:.75;margin:4px 0 0" }, `Not on the board yet: ${layout.missing.join(", ")}`));
+        body.append(h("p", { style: "opacity:.75;margin:8px 0 0" }, `It goes into this project's '${lib}' library and into your Library${state.me ? "" : " once you sign in"}.`));
+        setTimeout(() => name.focus(), 0);
+      },
+      ok() {
+        const v = validateProperties(name.value.trim(), []);
+        if (!name.value.trim() || v.error) { void errorBox(v.error || "Give the block a name."); return false; }
+        done({ name: name.value.trim(), description: descr.value.trim(), visibility: vis.get(), team: vis.get() === "team" ? team.get() || null : null, withLayout: withLayout.get() });
+      },
+      cancel() { done(null); },
+    });
+  });
+  if (!choice) return false;
+  const id: DbLibId = { lib, name: choice.name };
+  if (libs.exists(lib, id.name) && !(await checkOverwrite(lib, id.name))) return false;
+  const files: { sch?: string; pcb?: string } = sch ? { sch: selectionSchematic(members) } : { pcb: selectionBoard(members) };
+  if (sch && choice.withLayout && layout) files.pcb = layout.text;
+  const ok = await finishSave({ id, description: choice.description, keywords: "", fields: [], schDoc: null, pcbDoc: null, jsonDoc: null }, files);
+  if (!ok) return false;
+  if (!group) groupSelection(members, id);
+  else if (!groupDesignBlockId(group.node)) modifyGroup(group, withLink(group.node, formatDbLibId(id)), "Set Group Design Block Link");
+  if (!state.me) { toast(`Saved '${id.name}' to ${lib}.`, 5000); return true; }
+  try {
+    await fetchJson("/api/public/design-blocks", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: id.name, description: choice.description, keywords: "", sch: files.sch || null, pcb: files.pcb || null, visibility: choice.visibility, team_id: choice.team, license: "CC-BY-4.0" }) });
+    toast(`Saved '${id.name}' to ${lib} and your Library.`, 6000, { text: "Open Library", run: () => { window.open("/library", "_blank"); } });
+  } catch (e) { toast(`Saved '${id.name}' to ${lib}; your Library did not take it: ${(e as Error).message}`, 8000, undefined, "warning"); }
+  return true;
+}
+
+/** ?block=<id> on an editor link (Library > Use in project): add that block and put it on the cursor, once. */
+export async function placeBlockFromLink(): Promise<void> {
+  const v = new URLSearchParams(location.search).get("block");
+  if (!v || !/^[0-9a-f-]{36}$/i.test(v)) return;
+  if (/[?&]block=/.test(location.search)) { const url = new URL(location.href); url.searchParams.delete("block"); history.replaceState(history.state, "", url.toString()); }
+  await useLibraryBlock(v.toLowerCase());
+}
+
 // ---------------------------------------------------------------- the pane's API and the handlers
 export interface DesignBlocksApi {
   subscribe(fn: () => void): () => void;
@@ -545,6 +702,8 @@ export interface DesignBlocksApi {
   /** the schematic or board text of a block, for the preview */
   text(id: string): Promise<{ kind: "sch" | "pcb"; text: string } | null>;
   refresh(): void;
+  /** Junction: a Library block (by its server id) added to the project and placed */
+  useLibraryBlock(id: string): void;
 }
 const api: DesignBlocksApi = {
   subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
@@ -568,6 +727,7 @@ const api: DesignBlocksApi = {
     try { return { kind: ed, text: await libs.text(doc) }; } catch { return null; }
   },
   refresh: () => { void refreshLibs(); },
+  useLibraryBlock: (id) => { void useLibraryBlock(id); },
 };
 
 // ours: public design blocks (public-blocks.ts) through the pane's own library calls
@@ -594,6 +754,8 @@ const handlers: Record<string, ActionHandler> = {
   saveSheetAsDesignBlock: () => { if (isSch()) void saveDocumentAsDesignBlock(); },
   saveBoardAsDesignBlock: () => { if (!isSch()) void saveDocumentAsDesignBlock(); },
   saveSelectionAsDesignBlock: () => { void saveSelectionAsDesignBlock(); },
+  saveAsBlock: () => { void saveAsBlock(); },
+  openLibrary: () => { window.open("/library", "_blank"); },
   updateDesignBlockFromSheet: () => { if (isSch()) void updateDesignBlockFromDocument(); },
   updateDesignBlockFromBoard: () => { if (!isSch()) void updateDesignBlockFromDocument(); },
   updateDesignBlockFromSelection: () => { void updateDesignBlockFromSelection(); },
@@ -607,6 +769,17 @@ export function installDesignBlocks(table: Record<string, ActionHandler>): void 
   Object.assign(table, handlers);
   (window as unknown as { KcDesignBlocks?: DesignBlocksApi }).KcDesignBlocks = api;
   window.dispatchEvent(new CustomEvent("kc-designblocks-ready"));
+  // Library > Use in project: /p/<id>/edit?block=<block id>; doc.ts keeps the parameter and says so once a document
+  // is open; the block goes on the cursor once the person's access is known
+  let waiting = false;
+  window.addEventListener("kc-block-link", () => {
+    if (waiting) return; waiting = true; let tries = 0;
+    const wait = (): void => {
+      if (E.kdoc && state.project && state.role && !E.viewOnly) { waiting = false; void placeBlockFromLink(); }
+      else if (++tries < 80) setTimeout(wait, 250); else { waiting = false; void placeBlockFromLink(); }
+    };
+    wait();
+  });
   window.addEventListener("kc-libtable-changed", (ev) => { const k = (ev as CustomEvent<{ kind?: string }>).detail; if (k && k.kind === "designBlock") void refreshLibs(); });
 }
 export { DbError };

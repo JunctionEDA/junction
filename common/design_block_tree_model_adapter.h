@@ -20,6 +20,7 @@
 #ifndef DESIGN_BLOCK_TREE_MODEL_ADAPTER_H
 #define DESIGN_BLOCK_TREE_MODEL_ADAPTER_H
 
+#include <map>
 #include <lib_tree_model_adapter.h>
 
 class DESIGN_BLOCK_LIBRARY_ADAPTER;
@@ -44,6 +45,9 @@ public:
 
     wxString GenerateInfo( LIB_ID const& aLibId, int aUnit ) override;
 
+    /// Junction: the details of a Library row (a source group item, which no library table holds)
+    void SetSourceInfo( const wxString& aNickname, const wxString& aHtml ) { m_sourceInfo[aNickname] = aHtml; }
+
     TOOL_INTERACTIVE* GetContextMenuTool() override;
 
 protected:
@@ -63,6 +67,8 @@ protected:
     DESIGN_BLOCK_LIBRARY_ADAPTER* m_libs;
     EDA_BASE_FRAME*         m_frame;
     TOOL_INTERACTIVE*       m_contextMenuTool;
+
+    std::map<wxString, wxString> m_sourceInfo;   ///< Junction: SetSourceInfo
 };
 
 #endif // DESIGN_BLOCK_TREE_MODEL_ADAPTER_H

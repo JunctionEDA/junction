@@ -26,6 +26,7 @@
 #include <wx/checkbox.h>
 #include <wx/filedlgcustomize.h>
 #include <eda_draw_frame.h>
+#include <json_common.h>
 
 
 class DESIGN_BLOCK;
@@ -84,6 +85,15 @@ public:
     bool DeleteDesignBlockFromLibrary( const LIB_ID& aLibId, bool aConfirm );
 
     bool EditDesignBlockProperties( const LIB_ID& aLibId );
+
+    /**
+     * Junction: a block of the Library (a GET /api/public/design-blocks/{id} answer, with its schematic and board)
+     * kept in the project's "Blocks" design block library, which is made on first use.  The same block added again
+     * replaces its earlier copy (its "Library" field holds the Library id); another block of the same name gets a
+     * number.
+     * @param aOut receives the block's LIB_ID in the project.
+     */
+    bool AddLibraryBlock( const nlohmann::json& aBlock, LIB_ID& aOut );
 
     PANEL_DESIGN_BLOCK_CHOOSER* GetDesignBlockPanel() const { return m_chooserPanel; }
 
