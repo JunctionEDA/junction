@@ -25,7 +25,7 @@
 #include <footprint.h>
 #include <pad.h>
 #include <pcb_generator.h>
-include <pcb_group.h>
+#include <pcb_group.h>
 #include <pcb_track.h>
 #include <zone.h>
 #include <widgets/pcb_design_block_pane.h>

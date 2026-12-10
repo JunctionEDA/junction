@@ -27,7 +27,7 @@
 #include <mail_type.h>
 #include <mdw/client/mdw_subscription.h>
 #include <settings/app_settings.h>
-include <set>
+#include <set>
 #include <variant>
 
 class PCB_SCREEN;

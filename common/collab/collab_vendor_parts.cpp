@@ -328,7 +328,7 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
             continue;
 
         wxString nickname = LIB_TREE_MODEL_ADAPTER::SourceLibPrefix()
-                            + wxString( LIB_ID::FixIllegalChars( vendor + wxS( "/" ) + vendorId, true ).wx_str() );
+                            + wxString( LIB_ID::FixIllegalLibNicknameChars( vendor + wxS( "/" ) + vendorId ).wx_str() );
 
         // Listed twice by the server
         if( aOut.rowOf.count( nickname ) )
@@ -340,7 +340,7 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
         wxString maker = Text( hit, "manufacturer" );
         wxString description = Text( hit, "description" );
         wxString package = Text( hit, "package" );
-        wxString name = wxString( LIB_ID::FixIllegalChars( mpn.IsEmpty() ? vendorId : mpn, false ).wx_str() );
+        wxString name = wxString( LIB_ID::FixIllegalLibItemChars( mpn.IsEmpty() ? vendorId : mpn ).wx_str() );
 
         // "Manufacturer - description", as the web chooser describes a vendor row
         wxString desc = maker;

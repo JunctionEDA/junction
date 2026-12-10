@@ -281,6 +281,8 @@ public:
 
     /// The tag drawn in front of a node's name, or empty
     wxString OriginOf( const LIB_TREE_NODE* aNode ) const;
+
+    /**
      * Replace the children of an external results group while the view is reset. aFill adds them
      * in the order they are shown.
      */
