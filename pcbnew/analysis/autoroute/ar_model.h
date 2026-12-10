@@ -139,6 +139,7 @@ struct MSettings
     double minClearance = 0, minTrackWidth = 0, minViaDiameter = 0, minThroughDrill = 0, minViaAnnular = 0;
     int    minResolvedSpokes = 2;           ///< rules.min_resolved_spokes
     double minHoleToHole = 0.25;            ///< rules.min_hole_to_hole
+    bool   holeToHoleIsError = true;        ///< (s.severities.hole_to_hole || "error") === "error"
     std::vector<MNetclass> netclasses;          ///< Object.values(s.netclasses), Default first
     bool                   hasDefault = true;   ///< s.netclasses.Default exists
 

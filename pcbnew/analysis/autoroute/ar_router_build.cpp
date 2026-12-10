@@ -922,7 +922,9 @@ void Router::build()
             maxDrill = std::max( maxDrill, c.hasViaDrill ? c.via_drill : 0.0 );
 
         maxViaDrill = maxDrill;
-        holeGap = s.minHoleToHole;
+        // vias keep it from each other only where the board's DRC counts hole_to_hole as an error (KiCad's default);
+        // a board that lowers it to a warning (Ember) gets no hard spacing: it cost open pins round crowded chips
+        holeGap = s.holeToHoleIsError ? s.minHoleToHole : 0;
 
         for( const MItem& it : m.items )
         {

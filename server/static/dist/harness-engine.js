@@ -255057,7 +255057,7 @@ var Router = class _Router {
     {
       const maxDrill = Math.max(s2.viaDrill || 0, ...ncs.map((c) => c.via_drill || 0)), h2h = typeof s2.minHoleToHole === "number" ? s2.minHoleToHole : 0.25;
       this.maxViaDrill = maxDrill;
-      this.holeGap = h2h;
+      this.holeGap = (s2.severities && s2.severities.hole_to_hole || "error") === "error" ? h2h : 0;
       for (const it of doc2.items.values()) if (it.kind === "footprint") for (const p of P5.padsOf(it)) {
         const d = K23.kid(p.node, "drill");
         const nums = d ? d.slice(1).filter((v) => typeof v === "number") : [];

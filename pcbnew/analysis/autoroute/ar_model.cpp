@@ -30,6 +30,7 @@
 
 #include <board.h>
 #include <board_design_settings.h>
+#include <drc/drc_item.h>
 #include <board_stackup_manager/board_stackup.h>
 #include <footprint.h>
 #include <netclass.h>
@@ -1729,6 +1730,7 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
     S.minClearance = bds.m_MinClearance / 1e6;
     S.minResolvedSpokes = bds.m_MinResolvedSpokes;
     S.minHoleToHole = bds.m_HoleToHoleMin / 1e6;
+    S.holeToHoleIsError = bds.GetSeverity( DRCE_DRILLED_HOLES_TOO_CLOSE ) == RPT_SEVERITY_ERROR;
     S.minTrackWidth = bds.m_TrackMinWidth / 1e6;
     S.minViaDiameter = bds.m_ViasMinSize / 1e6;
     S.minThroughDrill = bds.m_MinThroughDrill / 1e6;

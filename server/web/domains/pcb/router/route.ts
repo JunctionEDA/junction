@@ -456,7 +456,9 @@ export class Router {
     // a via's hole keeps the board's hole-to-hole distance from every drilled pad hole, of any net
     // (DRC_TEST_PROVIDER_HOLE_TO_HOLE): no via in or right beside a through-hole pad
     { const maxDrill = Math.max(s.viaDrill || 0, ...ncs.map((c: any) => c.via_drill || 0)), h2h = typeof s.minHoleToHole === "number" ? s.minHoleToHole : 0.25;
-      this.maxViaDrill = maxDrill; this.holeGap = h2h;
+      // vias keep it from each other only where the board's DRC counts hole_to_hole as an error (KiCad's default); a
+      // board that lowers it to a warning (Ember) gets no hard spacing: it cost open pins round crowded chips
+      this.maxViaDrill = maxDrill; this.holeGap = ((s.severities && s.severities.hole_to_hole) || "error") === "error" ? h2h : 0;
       for (const it of doc.items.values()) if (it.kind === "footprint") for (const p of P.padsOf(it)) {
         const d = K.kid(p.node, "drill"); const nums: number[] = d ? d.slice(1).filter((v: any) => typeof v === "number") : []; if (!nums.length || !(nums[0] > 0)) continue;
         const R = Math.max(...nums) / 2 + h2h + maxDrill / 2; const x0 = Math.max(0, Math.floor((p.x - R - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((p.x + R - G.ox) / G.g)), y0 = Math.max(0, Math.floor((p.y - R - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((p.y + R - G.oy) / G.g));
