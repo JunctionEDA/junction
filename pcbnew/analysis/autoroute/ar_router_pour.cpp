@@ -18,6 +18,7 @@
 // router/route.ts, lines 2366 to 2519: drops into a plane instead of long supply tracks, how a pour really falls once
 // tracks cut it, stitching what was cut off, and widening.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_router_util.h"
 #include <array>

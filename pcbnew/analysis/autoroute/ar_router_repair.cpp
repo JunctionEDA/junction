@@ -17,6 +17,7 @@
 
 // router/route.ts, lines 2014 to 2138: what the passes left open, and the repair ladder's glue.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_ladder.h"
 #include "ar_router_util.h"

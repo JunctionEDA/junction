@@ -18,6 +18,7 @@
 // router/route.ts: where a route starts at a pad, the exact clearance check against the board, the widths impedance
 // asks for, and which connections run as differential pairs.
 
+#include <unordered_set>
 #include "ar_router.h"
 
 #include "../bga_fanout.h"   // JsNumber

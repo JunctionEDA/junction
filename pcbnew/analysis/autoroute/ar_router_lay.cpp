@@ -18,6 +18,7 @@
 // router/route.ts, lines 1701 to 1892: mitred corners, laying a found route and taking one up again, and which
 // routes to take up for a connection that cannot get through.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_ripcut.h"
 #include "ar_router_util.h"

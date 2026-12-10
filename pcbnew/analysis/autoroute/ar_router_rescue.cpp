@@ -18,6 +18,7 @@
 // router/route.ts, lines 2139 to 2365: the ladder's rescue rungs, its feedback to the global plan, the search on half
 // the grid pitch, and the pass that takes vias out again.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_ladder.h"
 #include "ar_router_util.h"

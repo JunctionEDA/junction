@@ -208,7 +208,7 @@ static PCB_LAYER_ID copperOf( const PAD* p )
 /// through-hole-only thermal is solid for an SMD pad.
 static bool solidJoin( const PAD* aPad, const FOOTPRINT* aFp, const ZONE* aZone )
 {
-    ZONE_CONNECTION c = aPad->GetLocalZoneConnection();
+    ZONE_CONNECTION c = aPad->GetLocalZoneConnection( F_Cu );
 
     if( c == ZONE_CONNECTION::INHERITED )
         c = aFp->GetLocalZoneConnection();

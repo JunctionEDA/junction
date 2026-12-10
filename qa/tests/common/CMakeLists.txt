@@ -34,6 +34,7 @@ set( QA_COMMON_SRCS
     test_array_axis.cpp
     test_collab_fonts.cpp
     test_collab_project.cpp
+    test_format_version_keeper.cpp
     test_atomic_save.cpp
     test_backup_settings.cpp
     test_base_set.cpp

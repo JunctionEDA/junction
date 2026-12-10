@@ -17,6 +17,7 @@
 
 // router/route.ts, lines 1273 to 1413: length matching with serpentines.
 
+#include <unordered_set>
 #include <regex>
 
 #include "ar_router.h"

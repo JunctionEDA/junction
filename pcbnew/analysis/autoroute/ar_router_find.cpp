@@ -17,6 +17,7 @@
 
 // router/route.ts, lines 1449 to 1615: the search for one connection, and the global plan's glue.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_router_util.h"
 

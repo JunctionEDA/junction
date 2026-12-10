@@ -18,6 +18,7 @@
 // router/route.ts, lines 2520 to 2700: the exact check of everything laid, cutting a route back to where it first
 // meets its own net, ground via fences, and why what is still open failed.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_router_util.h"
 
