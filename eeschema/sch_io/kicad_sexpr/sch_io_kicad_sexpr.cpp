@@ -481,8 +481,6 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
 
     wxCHECK( screen, /* void */ );
 
-    std::optional<SCH_SHEET_PATH> ordinalPath = sheets.GetOrdinalPath( screen );
-
     // If we've requested to embed the fonts in the schematic, do so.
     // Otherwise, clear the embedded fonts from the schematic.  Embedded
     // fonts will be used if available
@@ -681,6 +679,8 @@ std::pair<int, int> SCH_IO_KICAD_SEXPR::chooseFileFormatVersion( SCH_SHEET* aShe
 void SCH_IO_KICAD_SEXPR::formatSheetContents( SCH_SHEET* aSheet, const SCH_SHEET_LIST& sheets )
 {
     SCH_SCREEN* screen = aSheet->GetScreen();
+
+    std::optional<SCH_SHEET_PATH> ordinalPath = sheets.GetOrdinalPath( screen );
 
     KICAD_FORMAT::FormatUuid( m_out, screen->m_uuid );
 
