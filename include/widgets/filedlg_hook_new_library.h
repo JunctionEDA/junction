@@ -50,7 +50,8 @@ public:
 
     virtual void TransferDataFromCustomControls() override
     {
-        m_useGlobalTable = m_addGlobalTableEntry->GetValue();
+        if( m_addGlobalTableEntry )  // null when the platform skipped the custom controls
+            m_useGlobalTable = m_addGlobalTableEntry->GetValue();
     }
 
     bool GetUseGlobalTable() const { return m_useGlobalTable; }

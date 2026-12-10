@@ -62,6 +62,9 @@ public:
 
     virtual void TransferDataFromCustomControls() override
     {
+        if( !m_cb )  // null when the platform skipped the custom controls
+            return;
+
         m_embed = m_cb->GetValue();
 
         if( m_context != EMBED_FILE_CONTEXT::NONE )

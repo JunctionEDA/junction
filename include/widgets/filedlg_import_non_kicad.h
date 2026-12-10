@@ -41,7 +41,8 @@ public:
 
     virtual void TransferDataFromCustomControls() override
     {
-        m_showIssues = m_cb->GetValue();
+        if( m_cb )  // null when the platform skipped the custom controls
+            m_showIssues = m_cb->GetValue();
     }
 
     bool GetShowIssues() const { return m_showIssues; }

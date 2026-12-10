@@ -78,6 +78,9 @@ public:
         if( m_chained )
             m_chained->TransferDataFromCustomControls();
 
+        if( !m_cb )  // null when the platform skipped the custom controls
+            return;
+
         m_relative = m_cb->GetValue();
 
         if( COMMON_SETTINGS* cfg = Pgm().GetCommonSettings() )

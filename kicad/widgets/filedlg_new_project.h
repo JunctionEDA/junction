@@ -39,7 +39,10 @@ public:
 
     virtual void TransferDataFromCustomControls() override
     {
-        m_createNewDir = m_cb->GetValue();
+        // macOS can finish the panel without having built our controls (out-of-process
+        // save panel): keep the default then instead of reading a null checkbox.
+        if( m_cb )
+            m_createNewDir = m_cb->GetValue();
     }
 
     /// Gets the selected state of the create new directory checkbox
