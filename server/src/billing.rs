@@ -285,7 +285,7 @@ pub async fn check_project_room(state: &AppState, team_id: Uuid) -> AppResult<()
     if let Some(max) = e.max_editors {
         if editor_seats(&state.pool, team_id).await? > max {
             return Err(AppError::Api(StatusCode::PAYMENT_REQUIRED, "plan_required",
-                format!("a team on the Free plan has up to {max} editors; upgrade to Team for more")));
+                format!("a team on the Free plan has up to {max} editors; upgrade to Team for more. Projects you own outside a team can still be shared with any number of editors for free")));
         }
     }
     Ok(())

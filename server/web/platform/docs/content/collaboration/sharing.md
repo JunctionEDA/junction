@@ -9,6 +9,8 @@ keywords: [share, invite, roles, permissions, viewer, commenter, editor, owner, 
 ---
 Press **Share** in the top bar, beside **Chat** (or **File → Add Collaborators**).
 
+Sharing is free, with no limit on people: invite as many editors as you like to a project you own and all of them work on it live together. Only [teams](/docs/collaboration/teams) on the Free plan have an editor limit.
+
 ## Roles
 
 | Role | Can |

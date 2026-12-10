@@ -17,6 +17,12 @@ A **team** is a group of people who share projects. Put a project in a team and 
 
 The person opens the link and presses **Accept invite**.
 
+## Free or paid
+
+Sharing your own projects is always free. A project that is not in a team can have as many editors, commenters and viewers as you like, all working live together, at no cost. Ten friends on one board is free.
+
+Teams are where plans come in. On junctioneda.com a team on the Free plan has up to 3 editors; viewers and commenters never count. A team that needs more editors, or the team features below, moves to the Team plan. A server you host yourself has no limits at all.
+
 ## Roles
 
 | Role | What they can do |

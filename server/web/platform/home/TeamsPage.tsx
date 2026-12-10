@@ -46,7 +46,7 @@ export function planLine(b: Billing): string {
   if (!b.enabled) return "Self-hosted: every feature is included, with no limits.";
   const s = b.subscription;
   if (b.plan === "enterprise") return "Enterprise plan: everything in Team, plus webhooks and API tokens.";
-  if (!s || b.plan === "free") return "Free plan: up to 3 editors. Viewers and commenters are always free.";
+  if (!s || b.plan === "free") return "Free plan: up to 3 editors in this team. Viewers and commenters are always free. Your own projects outside a team can have as many editors as you like.";
   if (s.status === "trialing") return `Team plan trial, ends ${date(s.trialEnd)}.`;
   if (s.status === "past_due") return `Payment failed on ${date(s.pastDueSince)}. Update the card within 14 days to keep the Team plan.`;
   if (s.cancelAtPeriodEnd) return `Team plan, ends ${date(s.currentPeriodEnd)}.`;
