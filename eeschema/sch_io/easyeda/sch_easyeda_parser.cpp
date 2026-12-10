@@ -975,10 +975,10 @@ LIB_SYMBOL* SCH_EASYEDA_PARSER::ParseSymbol( const VECTOR2D&              aOrigi
     else if( ( valOpt = get_opt( aParams, wxS( "spicePre" ) ) ) )
         symbolPrefix = *valOpt;
 
-    LIB_ID libId = EasyEdaToKiCadLibID( wxEmptyString, symbolName );
-
-    ksymbol->SetLibId( libId );
     ksymbol->SetName( symbolName );
+
+    LIB_ID libId = EasyEdaToKiCadLibID( wxEmptyString, symbolName );
+    ksymbol->SetLibId( libId );
 
     ksymbol->GetReferenceField().SetText( symbolPrefix );
     ksymbol->GetValueField().SetText( symbolName );
@@ -990,7 +990,7 @@ LIB_SYMBOL* SCH_EASYEDA_PARSER::ParseSymbol( const VECTOR2D&              aOrigi
         ksymbol->SetExcludedFromBOM( true );
     }
 
-    for( wxString attrName : c_attributesWhitelist )
+    for( const wxString& attrName : c_attributesWhitelist )
     {
         wxString srcName = attrName;
 
@@ -1029,9 +1029,9 @@ std::pair<LIB_SYMBOL*, bool> SCH_EASYEDA_PARSER::MakePowerSymbol( const wxString
 
     LIB_ID libId = EasyEdaToKiCadLibID( wxEmptyString, aNetname );
 
+    ksymbol->SetName( aNetname );
     ksymbol->SetGlobalPower();
     ksymbol->SetLibId( libId );
-    ksymbol->SetName( aNetname );
     ksymbol->GetReferenceField().SetText( wxS( "#PWR" ) );
     ksymbol->GetReferenceField().SetVisible( false );
     ksymbol->GetValueField().SetText( aNetname );
@@ -1190,13 +1190,26 @@ void SCH_EASYEDA_PARSER::ParseSchematic( SCHEMATIC* aSchematic, SCH_SHEET* aRoot
             sepShapeStr.Replace( wxS( "^^" ), wxS( "\n" ) );
 
             wxArrayString segments = wxSplit( sepShapeStr, '\n', '\0' );
+
+            if( arr.size() < 5 || segments.size() < 3 )
+                continue;
+
             // wxArrayString mainParts = wxSplit( segments[0], '~', '\0' );
-            // wxArrayString uselessParts = wxSplit( segments[1], '~', '\0' );
+            wxArrayString pinParts = wxSplit( segments[1], '~', '\0' );
             wxArrayString valueParts = wxSplit( segments[2], '~', '\0' );
+
+            if( valueParts.size() < 9 )
+                continue;
 
             wxString flagTypename = arr[1];
             VECTOR2D pos( Convert( arr[2] ), Convert( arr[3] ) );
             double   angle = Convert( arr[4] );
+
+            VECTOR2D pinPos;
+
+            // Wires attach at the end of the flag's stub, which can sit off the flag's origin
+            if( pinParts.size() >= 2 && pinParts[0].ToCDouble( &pinPos.x ) && pinParts[1].ToCDouble( &pinPos.y ) )
+                pos = pinPos;
 
             wxString netnameValue = valueParts[0];
             VECTOR2D valuePos( Convert( valueParts[2] ), Convert( valueParts[3] ) );
@@ -1219,7 +1232,8 @@ void SCH_EASYEDA_PARSER::ParseSchematic( SCHEMATIC* aSchematic, SCH_SHEET* aRoot
                 if( segments.size() > 3 )
                 {
                     wxArrayString shapeParts = wxSplit( segments[3], '~', '\0' );
-                    if( shapeParts[0] == wxS( "PL" ) )
+
+                    if( shapeParts.size() >= 2 && shapeParts[0] == wxS( "PL" ) )
                     {
                         wxArrayString ptArr = wxSplit( shapeParts[1], ' ', '\0' );
 
@@ -1259,9 +1273,9 @@ void SCH_EASYEDA_PARSER::ParseSchematic( SCHEMATIC* aSchematic, SCH_SHEET* aRoot
             }
             else
             {
-                auto        pair = MakePowerSymbol( flagTypename, netnameValue );
-                LIB_SYMBOL* pwrLibSym = pair.first;
-                bool        flip = pair.second;
+                auto                        pair = MakePowerSymbol( flagTypename, netnameValue );
+                std::unique_ptr<LIB_SYMBOL> pwrLibSym( pair.first );
+                bool                        flip = pair.second;
 
                 LIB_ID libId = EasyEdaToKiCadLibID( wxEmptyString, netnameValue );
 

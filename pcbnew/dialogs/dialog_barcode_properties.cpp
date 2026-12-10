@@ -238,9 +238,10 @@ bool DIALOG_BARCODE_PROPERTIES::TransferDataFromWindow()
 {
     transferDataToBarcode( m_dummyBarcode );
 
-    if( !m_dummyBarcode->GetText().empty() && m_dummyBarcode->GetSymbolPoly().OutlineCount() == 0 )
+    if( m_dummyBarcode->GetSymbolPoly().OutlineCount() == 0 )
     {
         wxMessageBox( m_dummyBarcode->GetLastError(), _( "Barcode Error" ), wxOK | wxICON_ERROR, this );
+        m_textInput->SetFocus();
         return false;
     }
 
@@ -265,7 +266,7 @@ bool DIALOG_BARCODE_PROPERTIES::transferDataToBarcode( PCB_BARCODE* aBarcode )
 
     aBarcode->SetText( m_textInput->GetValue() );
     aBarcode->SetLocked( m_cbLocked->GetValue() );
-    aBarcode->SetLayer( ToLAYER_ID( m_cbLayer->GetLayerSelection() ) );
+    aBarcode->SetLayer( m_cbLayer->GetLayerIDSelection() );
 
     // Position
     aBarcode->SetPosition( VECTOR2I( m_posX.GetIntValue(), m_posY.GetIntValue() ) );

@@ -400,11 +400,12 @@ PANEL_DESIGN_BLOCK_LIB_TABLE::PANEL_DESIGN_BLOCK_LIB_TABLE( DIALOG_EDIT_LIBRARY_
     for( auto& [fileType, desc] : m_supportedDesignBlockFiles )
         m_pluginChoices.Add( DESIGN_BLOCK_IO_MGR::ShowType( fileType ) );
 
+    Pgm().GetLibraryManager().ReloadChangedTables( LIBRARY_TABLE_TYPE::DESIGN_BLOCK );
+
     std::optional<LIBRARY_TABLE*> table = Pgm().GetLibraryManager().Table( LIBRARY_TABLE_TYPE::DESIGN_BLOCK,
                                                                            LIBRARY_TABLE_SCOPE::GLOBAL );
-    wxASSERT( table.has_value() );
-
-    AddTable( table.value(), _( "Global Libraries" ), false /* closable */ );
+    if( table.has_value() )
+        AddTable( table.value(), _( "Global Libraries" ), false /* closable */ );
 
     std::optional<LIBRARY_TABLE*> projectTable = Pgm().GetLibraryManager().Table( LIBRARY_TABLE_TYPE::DESIGN_BLOCK,
                                                                                   LIBRARY_TABLE_SCOPE::PROJECT );
@@ -779,11 +780,11 @@ void PANEL_DESIGN_BLOCK_LIB_TABLE::browseLibrariesHandler( wxCommandEvent& event
     for( const wxString& filePath : files )
     {
         wxFileName fn( filePath );
-        wxString   nickname = LIB_ID::FixIllegalChars( fn.GetName(), true );
+        wxString   nickname = LIB_ID::FixIllegalLibNicknameChars( fn.GetName() );
         bool       doAdd = true;
 
         if( fileType == DESIGN_BLOCK_IO_MGR::KICAD_SEXP && fn.GetExt() != FILEEXT::KiCadDesignBlockLibPathExtension )
-            nickname = LIB_ID::FixIllegalChars( fn.GetFullName(), true ).wx_str();
+            nickname = LIB_ID::FixIllegalLibNicknameChars( fn.GetFullName() ).wx_str();
 
         if( cur_model()->ContainsNickname( nickname ) )
         {
@@ -859,10 +860,14 @@ bool PANEL_DESIGN_BLOCK_LIB_TABLE::TransferDataFromWindow()
 
     if( globalTable.has_value() && get_model( 0 )->Table() != *globalTable.value() )
     {
+        if( !m_parent->ConfirmOverwrite( *globalTable.value() ) )
+            return false;
+
         m_parent->m_GlobalTableChanged = true;
+        manager.AbortAsyncLoads( LIBRARY_TABLE_TYPE::DESIGN_BLOCK );
         *globalTable.value() = get_model( 0 )->Table();
 
-        globalTable.value()->Save().map_error(
+        globalTable.value()->Save( true ).map_error(
                 [&success]( const LIBRARY_ERROR& aError )
                 {
                     wxMessageBox( _( "Error saving global library table:\n\n" ) + aError.message,
@@ -880,10 +885,14 @@ bool PANEL_DESIGN_BLOCK_LIB_TABLE::TransferDataFromWindow()
 
         if( get_model( 1 )->Table() != *projectTable.value() )
         {
+            if( !m_parent->ConfirmOverwrite( *projectTable.value() ) )
+                return false;
+
             m_parent->m_ProjectTableChanged = true;
+            manager.AbortAsyncLoads( LIBRARY_TABLE_TYPE::DESIGN_BLOCK );
             *projectTable.value() = get_model( 1 )->Table();
 
-            projectTable.value()->Save().map_error(
+            projectTable.value()->Save( true ).map_error(
                     [&success]( const LIBRARY_ERROR& aError )
                     {
                         wxMessageBox( _( "Error saving project library table:\n\n" ) + aError.message,

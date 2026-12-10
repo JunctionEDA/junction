@@ -70,6 +70,8 @@ enum MAIL_T
     MAIL_LIB_HAS_UNSAVED,       // Whether a library editor holds unsaved edits in any tab; replies "yes" or "no"
     MAIL_PCB_BLOCK_LAYOUT,      // Junction: write the board layout of some references to a file ("file\nref\nref...");
                                 // replies "ok <footprints> <copper>" or nothing
+    MAIL_REVIEW_LIBRARY_UPDATES, // Offer to update placed symbols or footprints from their libraries
+    MAIL_SCH_GET_CURRENT_SHEET, // Fetch the currently displayed schematic sheet path
 };
 
 /**

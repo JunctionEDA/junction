@@ -115,7 +115,7 @@ SCH_SHEET* SCH_IO_KICAD_SEXPR::LoadSchematicFile( const wxString& aFileName, SCH
                                                   SCH_SHEET* aAppendToMe,
                                                   const std::map<std::string, UTF8>* aProperties )
 {
-    wxASSERT( !aFileName || aSchematic != nullptr );
+    wxCHECK( !aFileName || aSchematic != nullptr, nullptr );
 
     SCH_SHEET*  sheet;
 
@@ -279,6 +279,10 @@ void SCH_IO_KICAD_SEXPR::loadHierarchy( const SCH_SHEET_PATH& aParentSheetPath, 
             try
             {
                 loadFile( fileName.GetFullPath(), aSheet );
+            }
+            catch( const IO_CANCELLED& )
+            {
+                throw;
             }
             catch( const IO_ERROR& ioe )
             {
@@ -476,6 +480,8 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SHEET* aSheet )
     SCH_SCREEN* screen = aSheet->GetScreen();
 
     wxCHECK( screen, /* void */ );
+
+    std::optional<SCH_SHEET_PATH> ordinalPath = sheets.GetOrdinalPath( screen );
 
     // If we've requested to embed the fonts in the schematic, do so.
     // Otherwise, clear the embedded fonts from the schematic.  Embedded
@@ -717,7 +723,7 @@ void SCH_IO_KICAD_SEXPR::formatSheetContents( SCH_SHEET* aSheet, const SCH_SHEET
         switch( item->Type() )
         {
         case SCH_SYMBOL_T:
-            saveSymbol( static_cast<SCH_SYMBOL*>( item ), *m_schematic, sheets, false );
+            saveSymbol( static_cast<SCH_SYMBOL*>( item ), *m_schematic, sheets, ordinalPath, false );
             break;
 
         case SCH_BITMAP_T:
@@ -750,7 +756,7 @@ void SCH_IO_KICAD_SEXPR::formatSheetContents( SCH_SHEET* aSheet, const SCH_SHEET
             break;
 
         case SCH_RULE_AREA_T:
-            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ) );
+            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ), *m_schematic, sheets, false );
             break;
 
         case SCH_TEXT_T:
@@ -926,8 +932,14 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SELECTION* aSelection, SCH_SHEET_PATH* aSel
         switch( item->Type() )
         {
         case SCH_SYMBOL_T:
-            saveSymbol( static_cast<SCH_SYMBOL*>( item ), aSchematic, sheets, aForClipboard, aSelectionPath );
+        {
+            SCH_SYMBOL*       symbol = static_cast<SCH_SYMBOL*>( item );
+            const SCH_SCREEN* parentScreen = static_cast<const SCH_SCREEN*>( symbol->GetParent() );
+
+            saveSymbol( symbol, aSchematic, sheets, sheets.GetOrdinalPath( parentScreen ), aForClipboard,
+                        aSelectionPath );
             break;
+        }
 
         case SCH_BITMAP_T:
             saveBitmap( static_cast<SCH_BITMAP&>( *item ) );
@@ -959,7 +971,8 @@ void SCH_IO_KICAD_SEXPR::Format( SCH_SELECTION* aSelection, SCH_SHEET_PATH* aSel
             break;
 
         case SCH_RULE_AREA_T:
-            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ) );
+            saveRuleArea( static_cast<SCH_RULE_AREA*>( item ), aSchematic, sheets, aForClipboard,
+                          aSelectionPath );
             break;
 
         case SCH_TEXT_T:
@@ -1035,7 +1048,8 @@ static void formatPinMapOverride( OUTPUTFORMATTER* aOut, const PIN_MAP_INSTANCE_
 
 
 void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSchematic,
-                                     const SCH_SHEET_LIST& aSheetList, bool aForClipboard,
+                                     const SCH_SHEET_LIST& aSheetList,
+                                     const std::optional<SCH_SHEET_PATH>& aOrdinalPath, bool aForClipboard,
                                      const SCH_SHEET_PATH* aRelativePath )
 {
     wxCHECK_RET( aSymbol != nullptr && m_out != nullptr, "" );
@@ -1097,24 +1111,12 @@ void SCH_IO_KICAD_SEXPR::saveSymbol( SCH_SYMBOL* aSymbol, const SCHEMATIC& aSche
 
     ordinalInstance.m_Reference = aSymbol->GetPrefix();
 
-    const SCH_SCREEN* parentScreen = static_cast<const SCH_SCREEN*>( aSymbol->GetParent() );
-
-    wxASSERT( parentScreen );
-
-    if( parentScreen && m_schematic )
-    {
-        std::optional<SCH_SHEET_PATH> ordinalPath =
-                m_schematic->Hierarchy().GetOrdinalPath( parentScreen );
-
-        // Design blocks are saved from a temporary sheet & screen which will not be found in
-        // the schematic, and will therefore have no ordinal path.
-        // wxASSERT( ordinalPath );
-
-        if( ordinalPath )
-            aSymbol->GetInstance( ordinalInstance, ordinalPath->Path() );
-        else if( aSymbol->GetInstances().size() )
-            ordinalInstance = aSymbol->GetInstances()[0];
-    }
+    // Design blocks are saved from a temporary sheet & screen which will not be found in
+    // the schematic, and will therefore have no ordinal path.
+    if( aOrdinalPath )
+        aSymbol->GetInstance( ordinalInstance, aOrdinalPath->Path() );
+    else if( aSymbol->GetInstances().size() )
+        ordinalInstance = aSymbol->GetInstances()[0];
 
     int unit = ordinalInstance.m_Unit;
 
@@ -1761,7 +1763,9 @@ void SCH_IO_KICAD_SEXPR::saveShape( SCH_SHAPE* aShape )
 }
 
 
-void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea )
+void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea, const SCHEMATIC& aSchematic,
+                                       const SCH_SHEET_LIST& aSheetList, bool aForClipboard,
+                                       const SCH_SHEET_PATH* aRelativePath )
 {
     wxCHECK_RET( aRuleArea != nullptr && m_out != nullptr, "" );
 
@@ -1774,6 +1778,85 @@ void SCH_IO_KICAD_SEXPR::saveRuleArea( SCH_RULE_AREA* aRuleArea )
     KICAD_FORMAT::FormatBool( m_out, "in_bom", !aRuleArea->GetExcludedFromBOM() );
     KICAD_FORMAT::FormatBool( m_out, "on_board", !aRuleArea->GetExcludedFromBoard() );
     KICAD_FORMAT::FormatBool( m_out, "dnp", aRuleArea->GetDNP() );
+
+    // Instances grouped by project, holding only the variants that differ from the base values
+    std::map<KIID, std::vector<SCH_RULE_AREA_INSTANCE>> projectInstances;
+
+    for( const SCH_RULE_AREA_INSTANCE& inst : aRuleArea->GetInstances() )
+    {
+        KIID_PATH pathToCheck = aSchematic.NormalizeInstancePath( inst.m_Path );
+
+        if( pathToCheck.empty() )
+            continue;
+
+        bool belongsToThisProject = aSchematic.IsInstancePathInProject( pathToCheck );
+
+        // Keep all instance data on the clipboard since paste may need it
+        if( !aForClipboard && belongsToThisProject && !aSheetList.GetSheetPathByKIIDPath( pathToCheck ) )
+            continue;
+
+        SCH_RULE_AREA_INSTANCE written = inst;
+
+        std::erase_if( written.m_Variants,
+                       [&]( const auto& aEntry )
+                       {
+                           return !aEntry.second.HasDifferentials( *aRuleArea );
+                       } );
+
+        if( written.m_Variants.empty() )
+            continue;
+
+        if( belongsToThisProject )
+            written.m_ProjectName = aSchematic.Project().GetProjectName();
+
+        if( aForClipboard && aRelativePath )
+            written.m_Path.MakeRelativeTo( aRelativePath->Path() );
+
+        projectInstances[pathToCheck[0]].push_back( std::move( written ) );
+    }
+
+    if( !projectInstances.empty() )
+    {
+        m_out->Print( "(instances" );
+
+        for( auto& [uuid, instances] : projectInstances )
+        {
+            std::sort( instances.begin(), instances.end(),
+                       []( const SCH_RULE_AREA_INSTANCE& aLhs, const SCH_RULE_AREA_INSTANCE& aRhs )
+                       {
+                           return aLhs.m_Path < aRhs.m_Path;
+                       } );
+
+            m_out->Print( "(project %s", m_out->Quotew( instances[0].m_ProjectName ).c_str() );
+
+            for( const SCH_RULE_AREA_INSTANCE& instance : instances )
+            {
+                m_out->Print( "(path %s", m_out->Quotew( instance.m_Path.AsString() ).c_str() );
+
+                for( const auto& [name, variant] : instance.m_Variants )
+                {
+                    m_out->Print( "(variant (name %s)", m_out->Quotew( name ).c_str() );
+
+                    if( variant.m_DNP != aRuleArea->GetDNP() )
+                        KICAD_FORMAT::FormatBool( m_out, "dnp", variant.m_DNP );
+
+                    if( variant.m_ExcludedFromSim != aRuleArea->GetExcludedFromSim() )
+                        KICAD_FORMAT::FormatBool( m_out, "exclude_from_sim", variant.m_ExcludedFromSim );
+
+                    if( variant.m_ExcludedFromBOM != aRuleArea->GetExcludedFromBOM() )
+                        KICAD_FORMAT::FormatBool( m_out, "in_bom", !variant.m_ExcludedFromBOM );
+
+                    m_out->Print( ")" );
+                }
+
+                m_out->Print( ")" );
+            }
+
+            m_out->Print( ")" );
+        }
+
+        m_out->Print( ")" ); // Closes `instances`.
+    }
 
     saveShape( aRuleArea );
 
@@ -2135,10 +2218,40 @@ void SCH_IO_KICAD_SEXPR::cacheLib( const wxString& aLibraryFileName,
         // a spectacular episode in memory management:
         delete m_cache;
         m_cache = new SCH_IO_KICAD_SEXPR_LIB_CACHE( aLibraryFileName );
+        m_cache->m_loadCancelled = &m_loadCancelled;
 
         if( !isBuffering( aProperties ) || ( isNewCache && m_cache->isLibraryPathValid() ) )
         {
-            m_cache->Load();
+            // Only for this load, since the reporter may not live as long as the cache
+            m_cache->m_progressReporter = m_progressReporter;
+
+            try
+            {
+                m_cache->Load();
+            }
+            catch( const IO_CANCELLED& )
+            {
+                delete m_cache;
+                m_cache = nullptr;
+                throw;
+            }
+            catch( const IO_ERROR& )
+            {
+                // A cancelled load holds part of the library, so the next load must read it again
+                if( m_loadCancelled.load() )
+                {
+                    delete m_cache;
+                    m_cache = nullptr;
+                }
+                else
+                {
+                    m_cache->m_progressReporter = nullptr;
+                }
+
+                throw;
+            }
+
+            m_cache->m_progressReporter = nullptr;
             m_cache->m_modHash = oldModifyHash + 1;
         }
     }

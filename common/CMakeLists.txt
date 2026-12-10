@@ -59,8 +59,9 @@ add_custom_target(
 add_custom_target(
     banned_functions ALL
     COMMAND ${CMAKE_COMMAND}
-        -DBANNED_DIRS="${PROJECT_SOURCE_DIR}/common/io;${PROJECT_SOURCE_DIR}/pcbnew/pcb_io;${PROJECT_SOURCE_DIR}/eeschema/sch_io"
-        -P ${KICAD_CMAKE_MODULE_PATH}/CheckBannedFunctions.cmake
+        "-DBANNED_DIRS=${PROJECT_SOURCE_DIR}/common/io;${PROJECT_SOURCE_DIR}/pcbnew/pcb_io;${PROJECT_SOURCE_DIR}/eeschema/sch_io"
+        -P "${KICAD_CMAKE_MODULE_PATH}/CheckBannedFunctions.cmake"
+    VERBATIM
 )
 
 if( NOT (${CMAKE_CURRENT_SOURCE_DIR} STREQUAL ${CMAKE_CURRENT_BINARY_DIR} ) )
@@ -106,31 +107,17 @@ set( KICOMMON_SRCS
     # Git
     git/git_branch_handler.cpp
     git/git_clone_handler.cpp
-    git/git_commit_handler.cpp
     git/git_config_handler.cpp
     git/git_compare_handler.cpp
     git/kigit_driver_registry.cpp
     git/kigit_merge_blob_utils.cpp
+    git/kigit_platform_install.cpp
     git/git_init_handler.cpp
-    git/project_git_utils.cpp
-    git/git_pull_handler.cpp
-    git/git_push_handler.cpp
+    git/project_git_hash.cpp
     git/git_remove_vcs_handler.cpp
-    git/git_repo_mixin.cpp
-    git/git_status_handler.cpp
     git/git_switch_branch_handler.cpp
-    git/git_transfer_busy.cpp
-    git/kicad_git_common.cpp
-    git/kicad_git_errors.cpp
+    git/git_library_members.cpp
     git/text_diff.cpp
-    git/git_backend.cpp
-    git/kigit_orphan_registry.cpp
-    git/kigit_failure.cpp
-    git/kigit_ignore.cpp
-    git/kigit_known_hosts.cpp
-    git/kigit_ssh_keys.cpp
-    git/kigit_transport.cpp
-    git/libgit_backend.cpp
 
     # Diff/merge engine
     diff_merge/auto_resolution.cpp
@@ -163,6 +150,7 @@ set( KICOMMON_SRCS
     jobs/job_export_pcb_gerber.cpp
     jobs/job_export_pcb_gerbers.cpp
     jobs/job_export_pcb_hpgl.cpp
+    jobs/job_export_pcb_hyperlynx.cpp
     jobs/job_export_pcb_ipc2581.cpp
     jobs/job_export_pcb_fab.cpp
     jobs/job_export_pcb_ipcd356.cpp
@@ -272,6 +260,14 @@ set( KICOMMON_SRCS
     dialogs/dialog_rc_job_base.cpp
     dialogs/dialog_restore_local_history.cpp
     dialogs/dialog_HTML_reporter_base.cpp
+    dialogs/git/workspace_item_files.cpp
+    dialogs/git/workspace_listing.cpp
+    dialogs/dialog_mdw_release.cpp
+    dialogs/dialog_mdw_release_base.cpp
+    dialogs/mdw_library_checkin_rows.cpp
+    dialogs/git/workspace_search_query.cpp
+    dialogs/git/workspace_detail.cpp
+    dialogs/git/workspace_tree.cpp
     dialogs/panel_startwizard_libraries_base.cpp
     dialogs/panel_startwizard_privacy_base.cpp
     dialogs/panel_startwizard_settings_base.cpp
@@ -288,6 +284,8 @@ set( KICOMMON_SRCS
     widgets/html_window.cpp
     widgets/indicator_icon.cpp
     widgets/kistatusbar.cpp
+    widgets/kistatusbar_popup.cpp
+    widgets/mdw_change_orders.cpp
     widgets/number_badge.cpp
     widgets/progress_reporter_base.cpp
     widgets/report_severity.cpp
@@ -297,6 +295,8 @@ set( KICOMMON_SRCS
     widgets/up_down_tree.cpp
     widgets/wx_collapsible_pane.cpp
     widgets/wx_dataviewctrl.cpp
+    widgets/wx_dirpickerctrl.cpp
+    widgets/wx_filepickerctrl.cpp
     widgets/wx_grid.cpp
     widgets/wx_data_view_hyperlink_renderer.cpp
     widgets/wx_html_report_panel.cpp
@@ -417,6 +417,56 @@ set( KICOMMON_SRCS
     api/python_manager.cpp
     api/serializable.cpp
 
+    mdw/client/mdw_baseline.cpp
+    mdw/client/mdw_baseline_design.cpp
+    mdw/client/mdw_bom.cpp
+    mdw/client/mdw_client.cpp
+    mdw/client/mdw_compare_doc.cpp
+    mdw/client/mdw_overwritten_parts.cpp
+    mdw/client/mdw_paged_read.cpp
+    mdw/client/mdw_pending_changes.cpp
+    mdw/client/mdw_project_follower.cpp
+    mdw/client/mdw_eco.cpp
+    mdw/client/mdw_event_notice.cpp
+    mdw/client/mdw_file_lock.cpp
+    mdw/client/mdw_library.cpp
+    mdw/client/mdw_lifecycle.cpp
+    mdw/client/mdw_library_sources.cpp
+    mdw/client/mdw_op.cpp
+    mdw/client/mdw_part.cpp
+    mdw/client/mdw_part_catalog.cpp
+    mdw/client/mdw_item.cpp
+    mdw/client/mdw_item_locator.cpp
+    mdw/client/mdw_project_file.cpp
+    mdw/client/mdw_project_ref.cpp
+    mdw/client/mdw_release_readiness.cpp
+    mdw/client/mdw_review.cpp
+    mdw/client/mdw_revision_copy.cpp
+    mdw/client/mdw_search.cpp
+    mdw/client/mdw_source.cpp
+    mdw/mdw_backend.cpp
+    mdw/mdw_backend_registry.cpp
+    mdw/mdw_backend_supervisor.cpp
+    mdw/mdw_claim_text.cpp
+    mdw/mdw_credentials.cpp
+    mdw/mdw_dirty_tracker.cpp
+    mdw/mdw_event_bus.cpp
+    mdw/mdw_event_ingress.cpp
+    mdw/mdw_framework.cpp
+    mdw/mdw_lock_tracker.cpp
+    mdw/mdw_setup.cpp
+    mdw/mdw_session.cpp
+    mdw/mdw_serial_worker.cpp
+    mdw/mdw_types.cpp
+    mdw/mdw_workspace_service.cpp
+    widgets/mdw_document_tracker.cpp
+    widgets/mdw_editing.cpp
+    widgets/mdw_status_pill.cpp
+    widgets/mdw_member_index.cpp
+    widgets/mdw_part_controller.cpp
+    widgets/mdw_part_state.cpp
+    mdw_part_link.cpp
+
     startwizard/startwizard.cpp
     startwizard/startwizard_provider_libraries.cpp
     startwizard/startwizard_provider_privacy.cpp
@@ -442,6 +492,61 @@ endif()
 list( APPEND KICOMMON_SRCS
     navlib_safe_init.cpp
 )
+
+# Git plumbing the Version Control pane shares with the kicad-mdw-git backend. It links neither
+# kicommon nor KIPLATFORM::SECRETS, so the backend can link it without reaching the vault. kicommon
+# compiles the same sources rather than linking the archive, so its exports stay its own
+set( KIGIT_SRCS
+    git/git_backend.cpp
+    git/git_commit_handler.cpp
+    git/git_pull_handler.cpp
+    git/git_push_handler.cpp
+    git/git_repo_mixin.cpp
+    git/git_status_handler.cpp
+    git/git_transfer_busy.cpp
+    git/kicad_git_common.cpp
+    git/kicad_git_errors.cpp
+    git/kigit_author.cpp
+    git/kigit_failure.cpp
+    git/kigit_ignore.cpp
+    git/kigit_known_hosts.cpp
+    git/kigit_lock_retry.cpp
+    git/kigit_orphan_registry.cpp
+    git/kigit_platform.cpp
+    git/kigit_remote_url.cpp
+    git/kigit_ssh_keys.cpp
+    git/kigit_symbol_split.cpp
+    git/kigit_transport.cpp
+    git/libgit_backend.cpp
+    git/libgit_backend_history.cpp
+    git/libgit_backend_refs.cpp
+    git/project_git_utils.cpp
+    )
+
+list( APPEND KICOMMON_SRCS ${KIGIT_SRCS} )
+
+# The git core reports transfers through UTIL::OBSERVABLE, whose core library would bring wx's GUI libraries along
+add_library( kigit STATIC
+    ${KIGIT_SRCS}
+    ${CMAKE_SOURCE_DIR}/libs/core/observable.cpp
+    )
+
+# It needs wxBase alone, which each executable that links it finds for itself
+target_link_libraries( kigit
+    PUBLIC
+        ${LIBGIT2_LIBRARIES}
+        Boost::headers
+    PRIVATE
+        nlohmann_json
+        picosha2
+    )
+
+target_include_directories( kigit
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/libs/core/include
+    )
 
 add_library( kicommon SHARED
     ${KICOMMON_SRCS}
@@ -469,6 +574,7 @@ set_target_properties(kicommon PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries( kicommon
     core
     kiapi
+    mdw_runtime
     kimath
     kinng
     kiplatform
@@ -566,6 +672,7 @@ target_include_directories( kicommon
     PUBLIC
         .
         ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}/mdw/runtime/include
         $<TARGET_PROPERTY:dynamic_bitset,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:magic_enum,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:pegtl,INTERFACE_INCLUDE_DIRECTORIES>
@@ -593,6 +700,12 @@ set( COMMON_ABOUT_DLG_SRCS
 
 set( COMMON_GIT_DLG_SRCS
     dialogs/git/dialog_git_switch.cpp
+    dialogs/git/dialog_mdw_design_release.cpp
+    dialogs/git/dialog_mdw_design_release_base.cpp
+    dialogs/git/dialog_mdw_record_exception_base.cpp
+    dialogs/git/mdw_design_parts.cpp
+    dialogs/git/dialog_mdw_change_orders.cpp
+    dialogs/git/dialog_mdw_change_orders_base.cpp
     dialogs/git/dialog_git_credentials.cpp
     dialogs/git/git_credentials_prompt.cpp
     dialogs/git/dialog_git_credentials_base.cpp
@@ -614,6 +727,7 @@ set( COMMON_GIT_DLG_SRCS
     dialogs/git/git_status_entries.cpp
     dialogs/git/git_transfer.cpp
     dialogs/git/git_ui_utils.cpp
+    dialogs/git/merge_conflict_prompt.cpp
     dialogs/git/panel_git_branches.cpp
     dialogs/git/panel_git_branches_base.cpp
     dialogs/git/panel_git_history.cpp
@@ -626,8 +740,18 @@ set( COMMON_GIT_DLG_SRCS
     dialogs/git/panel_git_stashes_base.cpp
     dialogs/git/panel_git_tags.cpp
     dialogs/git/panel_git_tags_base.cpp
+    dialogs/git/dialog_design_workspace.cpp
+    dialogs/git/panel_git_workspace.cpp
+    dialogs/git/dialog_mdw_part_history.cpp
+    dialogs/git/dialog_mdw_part_history_base.cpp
+    dialogs/git/panel_mdw_versions.cpp
+    dialogs/git/panel_mdw_versions_base.cpp
+    dialogs/git/panel_git_workspace_base.cpp
+    dialogs/git/workspace_tree_model.cpp
     dialogs/git/panel_git_repos.cpp
     dialogs/git/panel_git_repos_base.cpp
+    dialogs/git/mdw_connection_prompt.cpp
+    dialogs/git/dialog_mdw_sign_in_base.cpp
 
     )
 
@@ -695,6 +819,17 @@ set( COMMON_DLG_SRCS
     dialogs/panel_color_settings.cpp
     dialogs/panel_common_settings.cpp
     dialogs/panel_common_settings_base.cpp
+    dialogs/dialog_library_source_setup.cpp
+    dialogs/dialog_library_source_setup_base.cpp
+    dialogs/dialog_mdw_library_checkin.cpp
+    dialogs/dialog_mdw_library_checkin_base.cpp
+    dialogs/dialog_workspace_config.cpp
+    dialogs/dialog_workspace_config_base.cpp
+    widgets/mdw_library_notice.cpp
+    widgets/mdw_part_actions.cpp
+    widgets/mdw_workspace_strip.cpp
+    dialogs/panel_workspace_settings.cpp
+    dialogs/panel_workspace_settings_base.cpp
     dialogs/panel_design_block_lib_table_base.cpp
     dialogs/panel_design_block_lib_table.cpp
     dialogs/panel_embedded_files.cpp
@@ -763,6 +898,7 @@ set( COMMON_WIDGET_SRCS
     widgets/grid_checkbox.cpp
     widgets/grid_color_swatch_helpers.cpp
     widgets/wx_infobar.cpp
+    widgets/mdw_save_prompt.cpp
     widgets/editor_tabs_panel.cpp
     widgets/kicad_tab_art.cpp
     widgets/layer_box_selector.cpp
@@ -952,6 +1088,7 @@ set( COMMON_SRCS
     ${COMMON_TRANSLINE_CALCULATION_SRCS}
     track_width_calculations.cpp
     pth_hole_size.cpp
+    r_divider_solver.cpp
     base_screen.cpp
     bin_mod.cpp
     bitmap_base.cpp
@@ -1110,7 +1247,6 @@ list( APPEND COMMON_SRCS
     api/api_handler_common.cpp
     api/api_handler_editor.cpp
     api/api_handler_libraries.cpp
-    api/api_task_gui_reporter.cpp
 )
 
 add_library( common STATIC
@@ -1283,6 +1419,7 @@ set( PCB_COMMON_SRCS
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_track.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_generator.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/zone.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/zone_filler.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/zone_utils.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/collectors.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/connectivity/connectivity_algo.cpp

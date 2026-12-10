@@ -19,6 +19,7 @@
  */
 
 #include <crash_log.h>
+#include <common.h>
 #include <confirm.h>
 
 #include <functional>
@@ -28,6 +29,8 @@
 #include <wx/msgdlg.h>
 #include <wx/choicdlg.h>
 #include <wx/crt.h>
+#include <wx/filename.h>
+
 /**
  * Flag to enable confirmation dialog debugging output.
  *
@@ -317,6 +320,23 @@ bool IsOK( wxWindow* aParent, const wxString& aMessage )
 }
 
 
+bool ConfirmAddedExtensionOverwrite( wxWindow* aParent, const wxString& aDialogPath, const wxString& aSavePath )
+{
+    if( !AddedExtensionOverwritesFile( aDialogPath, aSavePath ) )
+        return true;
+
+    wxString msg = wxString::Format( _( "The file '%s' already exists. Overwrite it?" ), aSavePath );
+
+    // OK/Cancel relabelled as in IsOK, since a Yes/No dialog maps Escape to Yes
+    KICAD_MESSAGE_DIALOG dlg( aParent, msg, _( "Confirmation" ),
+                              wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxCENTRE | wxICON_WARNING | wxSTAY_ON_TOP );
+
+    dlg.SetOKCancelLabels( _( "&Yes" ), _( "&No" ) );
+
+    return dlg.ShowModal() == wxID_OK;
+}
+
+
 int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
                         const wxString& aMessage, const wxArrayString& aOptions )
 {
@@ -327,4 +347,3 @@ int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
 
     return dlg.GetSelection();
 }
-

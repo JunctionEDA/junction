@@ -291,28 +291,57 @@ bool padHasOverrides( const PAD* a, const PAD* b, REPORTER& aReporter )
         REPORT_MSG( _( "%s has solder paste clearance override." ), PAD_DESC( a ) );
     }
 
-    if( a->GetLocalZoneConnection() != ZONE_CONNECTION::INHERITED
-            && a->GetLocalZoneConnection() != b->GetLocalZoneConnection() )
+    bool zoneConnectionDiffers = false;
+    bool thermalGapDiffers = false;
+    bool thermalSpokeWidthDiffers = false;
+    bool thermalSpokeAngleDiffers = false;
+
+    a->Padstack().ForEachUniqueLayer(
+            [&]( PCB_LAYER_ID layer )
+            {
+                if( a->Padstack().ZoneConnection( layer ).has_value()
+                        && a->Padstack().ZoneConnection( layer ) != b->Padstack().ZoneConnection( layer ) )
+                {
+                    zoneConnectionDiffers = true;
+                }
+
+                if( a->Padstack().ThermalGap( layer ).has_value()
+                        && a->Padstack().ThermalGap( layer ) != b->Padstack().ThermalGap( layer ) )
+                {
+                    thermalGapDiffers = true;
+                }
+
+                if( a->Padstack().ThermalSpokeWidth( layer ).has_value()
+                        && a->Padstack().ThermalSpokeWidth( layer ) != b->Padstack().ThermalSpokeWidth( layer ) )
+                {
+                    thermalSpokeWidthDiffers = true;
+                }
+
+                if( a->Padstack().ThermalSpokeAngle( layer ) != b->Padstack().ThermalSpokeAngle( layer ) )
+                {
+                    thermalSpokeAngleDiffers = true;
+                }
+            } );
+
+    if( zoneConnectionDiffers )
     {
         diff = true;
         REPORT_MSG( _( "%s has zone connection override." ), PAD_DESC( a ) );
     }
 
-    if( a->GetLocalThermalGapOverride().has_value()
-            && a->GetThermalGap() != b->GetThermalGap() )
+    if( thermalGapDiffers )
     {
         diff = true;
         REPORT_MSG( _( "%s has thermal relief gap override." ), PAD_DESC( a ) );
     }
 
-    if( a->GetLocalThermalSpokeWidthOverride().has_value()
-            && a->GetLocalThermalSpokeWidthOverride() != b->GetLocalThermalSpokeWidthOverride() )
+    if( thermalSpokeWidthDiffers )
     {
         diff = true;
         REPORT_MSG( _( "%s has thermal relief spoke width override." ), PAD_DESC( a ) );
     }
 
-    if( a->GetThermalSpokeAngle() != b->GetThermalSpokeAngle() )
+    if( thermalSpokeAngleDiffers )
     {
         diff = true;
         REPORT_MSG( _( "%s has thermal relief spoke angle override." ), PAD_DESC( a ) );
@@ -349,14 +378,7 @@ bool padOrientationDiffers( const PAD* a, const PAD* bLib )
     }
 
     // a slot turns with the pad even when the copper does not
-    auto roundDrill =
-            []( const PAD* aPad )
-            {
-                return aPad->GetDrillShape() == PAD_DRILL_SHAPE::CIRCLE
-                       || aPad->GetDrillSize().x == aPad->GetDrillSize().y;
-            };
-
-    bool circular = roundDrill( a ) && roundDrill( bLib );
+    bool circular = a->IsRoundDrill() && bLib->IsRoundDrill();
     bool halfTurnSymmetric = true;
 
     for( PCB_LAYER_ID layer : a->Padstack().UniqueLayers() )
@@ -366,7 +388,7 @@ bool padOrientationDiffers( const PAD* a, const PAD* bLib )
         if( shape != bLib->GetShape( layer ) )
             return true;
 
-        circular &= shape == PAD_SHAPE::CIRCLE;
+        circular &= a->IsRound( layer );
         halfTurnSymmetric &= shape == PAD_SHAPE::CIRCLE || shape == PAD_SHAPE::RECTANGLE
                              || shape == PAD_SHAPE::OVAL || shape == PAD_SHAPE::ROUNDRECT;
 
@@ -606,6 +628,7 @@ bool shapeNeedsUpdate( const PCB_SHAPE& curr_shape, const PCB_SHAPE& ref_shape )
 
         TEST_PT( aRect.GetOrigin(), bRect.GetOrigin(), "" );
         TEST_PT( aRect.GetEnd(), bRect.GetEnd(), "" );
+        TEST( curr_shape.GetLibraryCornerRadius(), ref_shape.GetLibraryCornerRadius(), "" );
         break;
     }
 
@@ -872,7 +895,7 @@ bool footprintVsBoardStackup( const FOOTPRINT& aFp, const BOARD& aBoard, REPORTE
 bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags,
                                       REPORTER* aReporter )
 {
-    wxASSERT( aLibFP );
+    wxCHECK( aLibFP, false );
     bool diff = false;
 
     std::unique_ptr<FOOTPRINT> temp( static_cast<FOOTPRINT*>( aLibFP->Clone() ) );
@@ -1133,8 +1156,8 @@ bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags
 
     CHECKPOINT;
 
-    std::set<ZONE*, FOOTPRINT::cmp_zones> aZones( Zones().begin(), Zones().end() );
-    std::set<ZONE*, FOOTPRINT::cmp_zones> bZones( aLibFP->Zones().begin(), aLibFP->Zones().end() );
+    std::set<ZONE*, ZONE::cmp_zones> aZones( Zones().begin(), Zones().end() );
+    std::set<ZONE*, ZONE::cmp_zones> bZones( aLibFP->Zones().begin(), aLibFP->Zones().end() );
 
     if( aZones.size() != bZones.size() )
     {

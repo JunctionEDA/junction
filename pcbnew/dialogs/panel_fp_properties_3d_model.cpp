@@ -225,6 +225,25 @@ bool PANEL_FP_PROPERTIES_3D_MODEL::TransferDataToWindow()
     PCB_LAYER_ID layer = body ? body->m_layer : UNDEFINED_LAYER;
     int          selection = 0; // Auto
 
+    // A numbered user layer can hold an outline of its own, so offer the ones this board has
+    // enabled. The body's own layer is offered too, in case the board no longer has it.
+    if( BOARD* board = m_frame->GetBoard() )
+    {
+        LSET candidates = board->GetEnabledLayers();
+
+        if( IsUserDefinedLayer( layer ) )
+            candidates.set( layer );
+
+        for( PCB_LAYER_ID candidate : candidates )
+        {
+            if( !IsUserDefinedLayer( candidate ) )
+                continue;
+
+            m_extrusionLayers.push_back( candidate );
+            m_extrusionLayerChoice->Append( board->GetLayerName( candidate ) );
+        }
+    }
+
     for( size_t i = 0; i < m_extrusionLayers.size(); i++ )
     {
         if( m_extrusionLayers[i] == layer )
@@ -865,17 +884,17 @@ MODEL_VALIDATE_ERRORS PANEL_FP_PROPERTIES_3D_MODEL::validateModelExists( const w
     if( !resolv->ValidateFileName( aFilename, hasAlias ) )
         return MODEL_VALIDATE_ERRORS::ILLEGAL_FILENAME;
 
-    wxString libraryName = m_footprint->GetFPID().GetLibNickname();
+    wxString fpLibrary = m_footprint->GetFPID().GetLibNickname();
     wxString footprintBasePath = wxEmptyString;
 
-    std::optional<LIBRARY_TABLE_ROW*> fpRow =
-                            PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() )->GetRow( libraryName );
+    std::optional<LIBRARY_TABLE_ROW*> fpRow = PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() )->GetRow( fpLibrary );
+
     if( fpRow )
         footprintBasePath = LIBRARY_MANAGER::GetFullURI( *fpRow, true );
 
     std::vector<const EMBEDDED_FILES*> embeddedFilesStack;
-    embeddedFilesStack.push_back( m_filesPanel->GetLocalFiles() );
     embeddedFilesStack.push_back( m_frame->GetBoard()->GetEmbeddedFiles() );
+    embeddedFilesStack.push_back( m_filesPanel->GetLocalFiles() );
 
     wxString fullPath = resolv->ResolvePath( aFilename, footprintBasePath, std::move( embeddedFilesStack ) );
 

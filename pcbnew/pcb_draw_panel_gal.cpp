@@ -507,6 +507,23 @@ void PCB_DRAW_PANEL_GAL::applyHighContrastLayer( PCB_LAYER_ID aLayer, bool aOnly
     auto*      pcbSettings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>( rSettings );
     const bool hidden = contrast && pcbSettings->m_ContrastModeDisplay == HIGH_CONTRAST_MODE::HIDDEN;
 
+    // Only a pure colour pass can be deferred. With contrast on, the branch below also
+    // changes visibility.
+    if( m_suppressRecolor && !contrast && !m_highContrastShown )
+    {
+        m_highContrastShown = contrast;
+        m_highContrastHidden = hidden;
+        m_recolorDeferred = true;
+        return;
+    }
+
+    // Without high contrast only an active mask layer changes item colours
+    if( aOnlyLayerChanged && !contrast && !m_highContrastShown && m_coloredLayer != UNDEFINED_LAYER
+        && !IsSolderMaskLayer( m_coloredLayer ) && !IsSolderMaskLayer( aLayer ) )
+    {
+        return;
+    }
+
     // Layers the canvas fades keep their item colours, unless high contrast hides inactive layers
     // now or did at the last switch
     if( aOnlyLayerChanged && pcbSettings->HasCanvasFadedLayers() && !hidden && !m_highContrastHidden )
@@ -526,6 +543,7 @@ void PCB_DRAW_PANEL_GAL::applyHighContrastLayer( PCB_LAYER_ID aLayer, bool aOnly
         m_view->UpdateAllLayersColor();
     }
 
+    m_coloredLayer = aLayer;
     m_highContrastShown = contrast;
     m_highContrastHidden = hidden;
 }
@@ -701,6 +719,8 @@ void PCB_DRAW_PANEL_GAL::SyncLayersVisibility( KIGFX::VIEW& aView, const BOARD* 
     aView.SetLayerVisible( LAYER_RATSNEST, true );
     aView.SetLayerVisible( LAYER_MARKER_SHADOWS, true );
     aView.SetLayerVisible( LAYER_DRC_HIGHLIGHTED, true );
+    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_SHADOW, true );
+    aView.SetLayerVisible( LAYER_ROUTER_PREVIEW_COLLISION, true );
 }
 
 
@@ -857,7 +877,7 @@ bool PCB_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
 {
     bool rv = EDA_DRAW_PANEL_GAL::SwitchBackend( aGalType );
     setDefaultLayerDeps();
-    m_gal->SetWorldUnitLength( 1e-9 /* 1 nm */ / 0.0254 /* 1 inch in meters */ );
+    m_gal->SetWorldUnitLength( PCB_WORLD_UNIT );
 
     // Whether the ratsnest is split depends on the canvas
     if( m_ratsnest && ( m_localRatsnest != nullptr ) != m_gal->HasRetainedScene() )
@@ -983,6 +1003,7 @@ void PCB_DRAW_PANEL_GAL::updateCanvasFadedLayers()
 {
     auto* settings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>( m_view->GetPainter()->GetSettings() );
     std::bitset<MAX_LAYERS_FOR_VIEW> layers;
+    std::bitset<MAX_LAYERS_FOR_VIEW> highlightLayers;
 
     if( m_gal && m_gal->HasRetainedScene() )
     {
@@ -997,9 +1018,18 @@ void PCB_DRAW_PANEL_GAL::updateCanvasFadedLayers()
                     layers.set( viewLayer );
             }
         }
+
+        // High contrast hides net names and dims holes per item, which a layer fade cannot do, but the
+        // net highlight dims them as a whole
+        for( int viewLayer = 0; viewLayer < MAX_LAYERS_FOR_VIEW; ++viewLayer )
+        {
+            if( ( IsNetnameLayer( viewLayer ) || IsHoleLayer( viewLayer ) ) && m_view->IsCached( viewLayer ) )
+                highlightLayers.set( viewLayer );
+        }
     }
 
     settings->SetCanvasFadedLayers( layers );
+    settings->SetHighlightFadedLayers( highlightLayers );
 }
 
 

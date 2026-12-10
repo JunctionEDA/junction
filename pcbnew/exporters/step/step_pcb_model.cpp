@@ -29,6 +29,7 @@
 #include <wx/file.h>
 #include <wx/filename.h>
 #include <wx/filefn.h>
+#include <wx/scopeguard.h>
 #include <wx/sstream.h>
 #include <wx/stdpaths.h>
 #include <wx/stream.h>
@@ -58,6 +59,7 @@
 #include <board_stackup_manager/board_stackup.h>
 #include <board_stackup_manager/stackup_predefined_prms.h>
 #include <reporter.h>
+#include <scoped_set_reset.h>
 
 #include <exporters/u3d/writer.h>
 
@@ -77,7 +79,7 @@
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <APIHeaderSection_MakeHeader.hxx>
-#include <Standard_Failure.hxx>
+#include <occ_failure_message.h>
 #include <Standard_Handle.hxx>
 #include <Standard_Version.hxx>
 #include <TCollection_AsciiString.hxx>
@@ -108,6 +110,7 @@
 
 #include "KI_XCAFDoc_AssemblyGraph.hxx"
 
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepBuilderAPI_GTransform.hxx>
@@ -124,6 +127,7 @@
 #include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <ShapeFix_Edge.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 
 #include <BRepBndLib.hxx>
@@ -138,8 +142,14 @@
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
 
+#include <Geom_BSplineCurve.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_Plane.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <NCollection_Array1.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
 
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
@@ -164,18 +174,10 @@
 #include <macros.h>
 #include <convert_basic_shapes_to_polygon.h>
 
+thread_local STEP_PROBE_REPORTER* STEP_PROBE_REPORTER::s_active = nullptr;
+
 static constexpr double USER_PREC = 1e-4;
 static constexpr double USER_ANGLE_PREC = 1e-6;
-
-
-static const char* occFailureMessage( const Standard_Failure& aFailure )
-{
-#if OCC_VERSION_HEX >= 0x080000
-    return aFailure.what();
-#else
-    return aFailure.GetMessageString();
-#endif
-}
 
 // nominal offset from the board
 static constexpr double BOARD_OFFSET = 0.05;
@@ -737,7 +739,7 @@ static bool fuseShapes( auto& aInputShapes, TopoDS_Shape& aOutShape, REPORTER* a
         aReporter->Report( wxString::Format( _( "OpenCASCADE error while fusing shapes: %s\n"
                                                 "This may indicate insufficient memory. Consider "
                                                 "disabling shape fusing or reducing board complexity." ),
-                                             occFailureMessage( e ) ),
+                                             OccFailureMessage( e ) ),
                           RPT_SEVERITY_ERROR );
         return false;
     }
@@ -803,7 +805,7 @@ static bool fuseShapes( auto& aInputShapes, TopoDS_Shape& aOutShape, REPORTER* a
         catch( const Standard_Failure& e )
         {
             aReporter->Report( wxString::Format( _( "OpenCASCADE error while unifying shapes: %s" ),
-                                                 occFailureMessage( e ) ),
+                                                 OccFailureMessage( e ) ),
                               RPT_SEVERITY_ERROR );
             return false;
         }
@@ -1320,9 +1322,9 @@ bool STEP_PCB_MODEL::AddCounterbore( const VECTOR2I& aPosition, int aDiameter, i
     }
     catch( const Standard_Failure& e )
     {
-        wxLogTrace( traceKiCad2Step, wxT( "AddCounterbore: EXCEPTION - %s" ), occFailureMessage( e ) );
+        wxLogTrace( traceKiCad2Step, wxT( "AddCounterbore: EXCEPTION - %s" ), OccFailureMessage( e ) );
         m_reporter->Report( wxString::Format( _( "OCC exception creating counterbore: %s" ),
-                                              occFailureMessage( e ) ),
+                                              OccFailureMessage( e ) ),
                             RPT_SEVERITY_ERROR );
         return false;
     }
@@ -1475,9 +1477,9 @@ bool STEP_PCB_MODEL::AddCountersink( const VECTOR2I& aPosition, int aDiameter, i
     }
     catch( const Standard_Failure& e )
     {
-        wxLogTrace( traceKiCad2Step, wxT( "AddCountersink: EXCEPTION - %s" ), occFailureMessage( e ) );
+        wxLogTrace( traceKiCad2Step, wxT( "AddCountersink: EXCEPTION - %s" ), OccFailureMessage( e ) );
         m_reporter->Report( wxString::Format( _( "OCC exception creating countersink: %s" ),
-                                              occFailureMessage( e ) ),
+                                              OccFailureMessage( e ) ),
                             RPT_SEVERITY_ERROR );
         return false;
     }
@@ -1909,10 +1911,9 @@ bool STEP_PCB_MODEL::AddPolygonShapes( const SHAPE_POLY_SET* aPolyShapes, PCB_LA
 
 
 bool STEP_PCB_MODEL::AddComponent( const wxString& aBaseName, const wxString& aFileName,
-                                   const std::vector<wxString>& aAltFilenames,
-                                   const wxString& aRefDes, bool aBottom, VECTOR2D aPosition,
-                                   double aRotation, VECTOR3D aOffset, VECTOR3D aOrientation,
-                                   VECTOR3D aScale, bool aSubstituteModels )
+                                   const std::vector<std::pair<wxString, wxString>>& aAltFilenames,
+                                   const wxString& aRefDes, bool aBottom, VECTOR2D aPosition, double aRotation,
+                                   VECTOR3D aOffset, VECTOR3D aOrientation, VECTOR3D aScale, bool aSubstituteModels )
 {
     if( aFileName.empty() )
     {
@@ -2143,7 +2144,7 @@ bool STEP_PCB_MODEL::MakeShapeAsThickSegment( TopoDS_Shape& aShape, const VECTOR
     catch( const Standard_Failure& e )
     {
         m_reporter->Report( wxString::Format( _( "OCC exception building shape segment: %s" ),
-                                              occFailureMessage( e ) ),
+                                              OccFailureMessage( e ) ),
                             RPT_SEVERITY_ERROR );
         return false;
     }
@@ -2158,7 +2159,7 @@ bool STEP_PCB_MODEL::MakeShapeAsThickSegment( TopoDS_Shape& aShape, const VECTOR
     catch( const Standard_Failure& e )
     {
         m_reporter->Report( wxString::Format( _( "OCC exception building face: %s" ),
-                                              occFailureMessage( e ) ),
+                                              OccFailureMessage( e ) ),
                             RPT_SEVERITY_ERROR );
         return false;
     }
@@ -2376,7 +2377,7 @@ static bool makeWireFromChain( BRepLib_MakeWire& aMkWire, const SHAPE_LINE_CHAIN
     catch( const Standard_Failure& e )
     {
         aReporter->Report( wxString::Format( _( "OCC exception creating wire: %s" ),
-                                             occFailureMessage( e ) ),
+                                             OccFailureMessage( e ) ),
                            RPT_SEVERITY_ERROR );
         return false;
     }
@@ -2547,7 +2548,7 @@ bool STEP_PCB_MODEL::MakeShapes( std::vector<TopoDS_Shape>& aShapes, const SHAPE
             {
                 m_reporter->Report( wxString::Format( _( "OCC exception creating contour %d: %s" ),
                                                       static_cast<int>( contId ),
-                                                      occFailureMessage( e ) ),
+                                                      OccFailureMessage( e ) ),
                                     RPT_SEVERITY_ERROR );
                 return false;
             }
@@ -3629,15 +3630,135 @@ bool STEP_PCB_MODEL::WriteXAO( const wxString& aFileName )
 }
 
 
+// Mesh writers triangulate the shapes and never translate their B-rep geometry
+static bool isMeshOutput( OUTPUT_FORMAT aFormat )
+{
+    return aFormat == OUTPUT_FORMAT::FMT_OUT_GLTF || aFormat == OUTPUT_FORMAT::FMT_OUT_STL
+           || aFormat == OUTPUT_FORMAT::FMT_OUT_PLY || aFormat == OUTPUT_FORMAT::FMT_OUT_U3D
+           || aFormat == OUTPUT_FORMAT::FMT_OUT_PDF;
+}
+
+
+/**
+ * OCC wraps a periodic B-spline's knots by a single period, so one with fewer than degree+1 poles
+ * gets a short, unsorted flat knot vector.  Repeat it over enough periods to trace the same curve.
+ */
+template <typename BSPLINE, typename CURVE>
+static Handle( CURVE ) unwrapPeriodic( const Handle( CURVE ) & aCurve )
+{
+    Handle( BSPLINE ) spline = Handle( BSPLINE )::DownCast( aCurve );
+
+    if( spline.IsNull() || !spline->IsPeriodic() || spline->NbPoles() > spline->Degree() )
+        return aCurve;
+
+    using POLES = NCollection_Array1<std::remove_cvref_t<decltype( spline->Pole( 1 ) )>>;
+
+    const int    nbPoles = spline->NbPoles();
+    const int    nbSpans = spline->NbKnots() - 1;
+    const int    periods = ( spline->Degree() + nbPoles ) / nbPoles;
+    const double period = spline->Knot( nbSpans + 1 ) - spline->Knot( 1 );
+
+    POLES                   poles( 1, nbPoles * periods );
+    TColStd_Array1OfReal    weights( 1, nbPoles * periods );
+    TColStd_Array1OfReal    knots( 1, nbSpans * periods + 1 );
+    TColStd_Array1OfInteger mults( 1, nbSpans * periods + 1 );
+
+    for( int i = 0; i < nbPoles * periods; ++i )
+    {
+        poles.SetValue( i + 1, spline->Pole( i % nbPoles + 1 ) );
+        weights.SetValue( i + 1, spline->Weight( i % nbPoles + 1 ) );
+    }
+
+    for( int i = 0; i <= nbSpans * periods; ++i )
+    {
+        knots.SetValue( i + 1, spline->Knot( i % nbSpans + 1 ) + ( i / nbSpans ) * period );
+        mults.SetValue( i + 1, spline->Multiplicity( i % nbSpans + 1 ) );
+    }
+
+    return new BSPLINE( poles, weights, knots, mults, spline->Degree(), Standard_True );
+}
+
+
+/**
+ * Repair geometry that OCC's readers accept but its writers fault on, in place so the XDE labels
+ * keep their topology.  Returns false if any remains.  See issue 20479.
+ */
+static bool repairImportedShape( const TopoDS_Shape& aShape )
+{
+    BRep_Builder builder;
+    Handle( ShapeFix_Edge ) edgeFixer = new ShapeFix_Edge;
+    TopLoc_Location loc;
+    Standard_Real   first, last;
+
+    for( TopExp_Explorer edges( aShape, TopAbs_EDGE ); edges.More(); edges.Next() )
+    {
+        const TopoDS_Edge& edge = TopoDS::Edge( edges.Current() );
+        Handle( Geom_Curve ) curve = BRep_Tool::Curve( edge, loc, first, last );
+        Handle( Geom_Curve ) fixed = unwrapPeriodic<Geom_BSplineCurve>( curve );
+
+        if( fixed != curve )
+            builder.UpdateEdge( edge, fixed, loc, BRep_Tool::Tolerance( edge ) );
+    }
+
+    for( TopExp_Explorer faces( aShape, TopAbs_FACE ); faces.More(); faces.Next() )
+    {
+        const TopoDS_Face& face = TopoDS::Face( faces.Current() );
+
+        // A plane projects a fresh pcurve on every query and never stores one
+        if( BRep_Tool::Surface( face )->IsKind( STANDARD_TYPE( Geom_Plane ) ) )
+            continue;
+
+        for( TopExp_Explorer edges( face, TopAbs_EDGE ); edges.More(); edges.Next() )
+        {
+            const TopoDS_Edge& edge = TopoDS::Edge( edges.Current() );
+            const double       tol = BRep_Tool::Tolerance( edge );
+            Handle( Geom2d_Curve ) c1 =
+                    BRep_Tool::CurveOnSurface( TopoDS::Edge( edge.Oriented( TopAbs_FORWARD ) ), face, first, last );
+            Handle( Geom2d_Curve ) c2 =
+                    BRep_Tool::CurveOnSurface( TopoDS::Edge( edge.Oriented( TopAbs_REVERSED ) ), face, first, last );
+
+            // The writer dereferences a missing pcurve, and the healing pass that builds them aborts on these curves
+            if( c1.IsNull() && !BRep_Tool::Degenerated( edge ) )
+            {
+                edgeFixer->FixAddPCurve( edge, face, BRep_Tool::IsClosed( edge, face ), tol );
+
+                // FixAddPCurve reports success even when it swallowed an exception
+                if( BRep_Tool::CurveOnSurface( edge, face, first, last ).IsNull() )
+                    return false;
+            }
+
+            Handle( Geom2d_Curve ) f1 = unwrapPeriodic<Geom2d_BSplineCurve>( c1 );
+            Handle( Geom2d_Curve ) f2 = unwrapPeriodic<Geom2d_BSplineCurve>( c2 );
+
+            if( f1 == c1 && f2 == c2 )
+                continue;
+
+            // A seam carries one pcurve per side and both have to be replaced at once
+            if( c1 != c2 )
+                builder.UpdateEdge( edge, f1, f2, face, tol );
+            else
+                builder.UpdateEdge( edge, f1, face, tol );
+        }
+    }
+
+    return true;
+}
+
+
 bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& aFileName,
-                                    const std::vector<wxString>& aAltFilenames, VECTOR3D aScale,
-                                    TDF_Label& aLabel, bool aSubstituteModels,
-                                    wxString* aErrorMessage )
+                                    const std::vector<std::pair<wxString, wxString>>& aAltFilenames, VECTOR3D aScale,
+                                    TDF_Label& aLabel, bool aSubstituteModels, wxString* aErrorMessage,
+                                    const std::string* aCacheKey )
 {
     std::string fileNameUTF8 = aFileName.utf8_string();
 
-    std::string model_key = fileNameUTF8 + "_" + std::to_string( aScale.x ) + "_"
-                            + std::to_string( aScale.y ) + "_" + std::to_string( aScale.z );
+    auto cacheKey = [&]( const VECTOR3D& aKeyScale )
+    {
+        return fileNameUTF8 + "_" + std::to_string( aKeyScale.x ) + "_" + std::to_string( aKeyScale.y ) + "_"
+               + std::to_string( aKeyScale.z );
+    };
+
+    std::string model_key = aCacheKey ? *aCacheKey : cacheKey( aScale );
 
     MODEL_MAP::const_iterator mm = m_models.find( model_key );
 
@@ -3682,11 +3803,7 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
         // To export a compressed step file (.stpz or .stp.gz file), the best way is to
         // decaompress it in a temporaty file and load this temporary file
         wxFFileInputStream ifile( aFileName );
-        wxFileName         outFile( aFileName );
-
-        outFile.SetPath( wxStandardPaths::Get().GetTempDir() );
-        outFile.SetExt( wxT( "step" ) );
-        wxFileOffset size = ifile.GetLength();
+        wxFileOffset       size = ifile.GetLength();
 
         if( size == wxInvalidOffset )
         {
@@ -3695,6 +3812,15 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
                                 RPT_SEVERITY_ERROR );
             return false;
         }
+
+        // Unique so the cleanup below never removes a file another export or the user owns
+        wxFileName outFile( wxFileName::CreateTempFileName(
+                wxFileName( wxStandardPaths::Get().GetTempDir(), wxS( "kicad_stepz" ) ).GetFullPath() ) );
+
+        if( !outFile.IsOk() )
+            return false;
+
+        wxON_BLOCK_EXIT1( wxRemoveFile, outFile.GetFullPath() );
 
         {
             bool success = false;
@@ -3748,8 +3874,12 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
 
             if( success )
             {
-                success = getModelLabel( aBaseName, outFile.GetFullPath(), aAltFilenames,
-                                         VECTOR3D( 1.0, 1.0, 1.0 ), aLabel, false );
+                // Key the cache by the compressed file because a deleted temp name can be handed out again
+                // and at unit scale because that is the scale the expanded copy loads at
+                const std::string unitKey = cacheKey( VECTOR3D( 1.0, 1.0, 1.0 ) );
+
+                success = getModelLabel( aBaseName, outFile.GetFullPath(), aAltFilenames, VECTOR3D( 1.0, 1.0, 1.0 ),
+                                         aLabel, false, nullptr, &unitKey );
             }
 
             return success;
@@ -3807,13 +3937,11 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
 
                 if( !aAltFilenames.empty() )
                 {
-                    for( const wxString& altPath : aAltFilenames )
+                    for( const auto& [sourceExt, altPath] : aAltFilenames )
                     {
-                        wxFileName iterFn( altPath );
-
-                        if( iterFn.GetExt() == altExt )
+                        if( sourceExt == altExt )
                         {
-                            altFile = iterFn;
+                            altFile = wxFileName( altPath );
                             break;
                         }
                     }
@@ -3832,20 +3960,43 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
                     // named "model.wrl" and "model.stp" referring to different parts.
                     // TODO: Fix model handling in v7.  Default models should only be STP.
                     //       Have option to override this in DISPLAY.
-                    if( getModelLabel( aBaseName, altFile.GetFullPath(), {},
-                                       VECTOR3D( 1.0, 1.0, 1.0 ), aLabel, false ) )
+                    STEP_PROBE_REPORTER probeReporter;
+                    bool                loaded = false;
+
+                    try
                     {
-                        return true;
+                        SCOPED_SET_RESET<REPORTER*>            reporterGuard( m_reporter, &probeReporter );
+                        SCOPED_SET_RESET<STEP_PROBE_REPORTER*> activeGuard( STEP_PROBE_REPORTER::s_active,
+                                                                            &probeReporter );
+
+                        loaded = getModelLabel( aBaseName, altFile.GetFullPath(), {}, VECTOR3D( 1.0, 1.0, 1.0 ),
+                                                aLabel, false );
                     }
+                    catch( const Standard_Failure& e )
+                    {
+                        // Fail through AddComponent so a throwing alternate still fails the export
+                        probeReporter.Flush( *m_reporter, false );
+
+                        if( aErrorMessage )
+                        {
+                            aErrorMessage->Printf( _( "Could not load '%s': %s" ), altFile.GetFullPath(),
+                                                   OccFailureMessage( e ) );
+                        }
+
+                        return false;
+                    }
+
+                    probeReporter.Flush( *m_reporter, loaded );
+
+                    if( loaded )
+                        return true;
                 }
             }
         }
 
         // VRML models only work when exporting to mesh formats
         // Also OCCT < 7.9.0 fails to load most VRML 2.0 models because of Switch nodes
-        if( m_outFmt == OUTPUT_FORMAT::FMT_OUT_GLTF || m_outFmt == OUTPUT_FORMAT::FMT_OUT_STL
-            || m_outFmt == OUTPUT_FORMAT::FMT_OUT_PLY  || m_outFmt == OUTPUT_FORMAT::FMT_OUT_U3D
-            || m_outFmt == OUTPUT_FORMAT::FMT_OUT_PDF )
+        if( isMeshOutput( m_outFmt ) )
         {
             if( readVRML( doc, fileNameUTF8.c_str() ) )
             {
@@ -3878,6 +4029,15 @@ bool STEP_PCB_MODEL::getModelLabel( const wxString& aBaseName, const wxString& a
 
     default:
         m_reporter->Report( wxString::Format( _( "Cannot identify actual file type for '%s'." ), aFileName ),
+                            RPT_SEVERITY_ERROR );
+        return false;
+    }
+
+    // Repair before transferModel, which reparameterizes B-splines when scaling
+    if( !repairImportedShape( getOneShape( XCAFDoc_DocumentTool::ShapeTool( doc->Main() ) ) )
+        && !isMeshOutput( m_outFmt ) )
+    {
+        m_reporter->Report( wxString::Format( _( "Cannot repair unwritable geometry in '%s'." ), aFileName ),
                             RPT_SEVERITY_ERROR );
         return false;
     }

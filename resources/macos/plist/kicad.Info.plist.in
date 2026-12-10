@@ -40,6 +40,7 @@
     <key>LSRequiresCarbon</key>                     <true/>
     <key>NSHumanReadableCopyright</key>             <string>Copyright The KiCad Developers</string>
     <key>NSCameraUsageDescription</key>  <string>AR Inspect shows the live camera behind the board.</string>
+    <key>NSLocalNetworkUsageDescription</key>       <string>KiCad connects to version control servers on your local network.</string>
     <key>NSHighResolutionCapable</key>              <true/>
     <key>UTImportedTypeDeclarations</key>
     <array>

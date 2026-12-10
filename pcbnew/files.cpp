@@ -46,6 +46,9 @@
 #include <trace_helpers.h>
 #include <length_delay_calculation/length_delay_calculation.h>
 #include <lockfile.h>
+#include <mdw/client/mdw_client.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <widgets/mdw_library_notice.h>
 #include <netlist_reader/pcb_netlist.h>
 #include <pcbnew_id.h>
 #include <wildcards_and_files_ext.h>
@@ -57,6 +60,8 @@
 #include <kiplatform/app.h>
 #include <kiplatform/ui.h>
 #include <widgets/appearance_controls.h>
+#include <widgets/mdw_save_prompt.h>
+#include <widgets/net_inspector_panel.h>
 #include <widgets/wx_infobar.h>
 #include <widgets/wx_progress_reporters.h>
 #include <settings/settings_manager.h>
@@ -251,8 +256,10 @@ bool AskSaveBoardFileName( PCB_EDIT_FRAME* aParent, wxString* aFileName, bool* a
     if( dlg.ShowModal() != wxID_OK )
         return false;
 
-    *aFileName = dlg.GetPath();
-    *aFileName = EnsureFileExtension( *aFileName, FILEEXT::KiCadPcbFileExtension );
+    *aFileName = EnsureFileExtension( dlg.GetPath(), FILEEXT::KiCadPcbFileExtension );
+
+    if( !ConfirmAddedExtensionOverwrite( aParent, dlg.GetPath(), *aFileName ) )
+        return false;
 
     if( newProjectHook.IsAttachedToDialog() )
         *aCreateProject = newProjectHook.GetCreateNewProject();
@@ -424,7 +431,16 @@ bool PCB_EDIT_FRAME::SaveBoard( bool aSaveAs, bool aSaveCopy )
     {
         if( aSaveCopy )
         {
-            success = SavePcbCopy( EnsureFileExtension( filename, FILEEXT::KiCadPcbFileExtension ), createProject );
+            wxString copyPath = EnsureFileExtension( filename, FILEEXT::KiCadPcbFileExtension );
+
+            // A copy written over a checked-out file replaces that working copy just the same
+            if( !MdwConfirmSave( this, GetInfoBar(), Prj(), copyPath ) )
+                return false;
+
+            success = SavePcbCopy( copyPath, createProject );
+
+            if( success )
+                MDW_CLIENT::Get().NoteSaved( Prj(), copyPath );
         }
         else
         {
@@ -484,6 +500,9 @@ int PCB_EDIT_FRAME::inferLegacyEdgeClearance( BOARD* aBoard, bool aShowUserMsg )
 
 bool PCB_EDIT_FRAME::ReloadFromDisk()
 {
+    if( IsClosing() )
+        return false;
+
     wxString fileName = GetBoard()->GetFileName();
 
     if( fileName.IsEmpty() )
@@ -641,7 +660,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     // Crash-recovery: when zip-format autosave is active, look for autosave files newer than
     // the saved board and offer to recover them before the load happens.
     if( !is_new )
-        CheckForAutosaveFiles( wx_filename.GetPath(), { FILEEXT::KiCadPcbFileExtension } );
+        CheckForAutosaveFiles( wx_filename.GetPath(), { FILEEXT::KiCadPcbFileExtension }, aCtl );
 
     // custom rules the importer derived, saved with the board once its name is known
     wxString importedRules;
@@ -659,6 +678,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     {
         BOARD* loadedBoard = nullptr;   // it will be set to non-NULL if loaded OK
         bool   failedLoad = false;
+        std::map<PCB_LAYER_ID, wxString> renamedLayers;
 
         // importer template footprints, captured at load for reconciliation
         std::vector<std::unique_ptr<FOOTPRINT>> importedLibFootprints;
@@ -714,10 +734,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
                             if( !ADVANCED_CFG::GetCfg().m_ImportSkipLayerMapping )
                             {
                                 const auto layerMapCallback =
-                                        [this]( const std::vector<INPUT_LAYER_DESC>& aLayers )
-                                        {
-                                            return DIALOG_MAP_LAYERS::RunModal( this, aLayers );
-                                        };
+                                        [this, &renamedLayers]( const std::vector<INPUT_LAYER_DESC>& aLayers )
+                                {
+                                    return DIALOG_MAP_LAYERS::RunModal( this, aLayers, &renamedLayers );
+                                };
 
                                 mappable_pi->RegisterCallback( layerMapCallback );
                             }
@@ -803,7 +823,8 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         if( failedLoad || !loadedBoard )
         {
             // We didn't create a new blank board above, so do that now
-            Clear_Pcb( false );
+            if( Clear_Pcb( false ) && m_netInspectorPanel )
+                m_netInspectorPanel->OnBoardChanged( false );
 
             // Show any messages collected before the failure
             if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( GetStatusBar() ) )
@@ -816,6 +837,36 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             for( PCB_LAYER_ID layer : loadedBoard->GetEnabledLayers().Seq() )
                 loadedBoard->SetLayerName( layer, wxEmptyString );
+        }
+        else
+        {
+            for( const auto& [layer, name] : renamedLayers )
+                loadedBoard->SetLayerName( layer, name );
+        }
+
+        if( converted && !renamedLayers.empty() && !GetPcbNewSettings()->m_ImportKeepKiCadLayerNames )
+        {
+            for( const auto& [renamedLayer, name] : renamedLayers )
+            {
+                if( !loadedBoard->IsLayerEnabled( renamedLayer ) )
+                    continue;
+
+                for( PCB_LAYER_ID layer : loadedBoard->GetEnabledLayers() )
+                {
+                    if( layer == renamedLayer || loadedBoard->GetLayerName( layer ) != name )
+                        continue;
+
+                    progressReporter.Hide();
+                    DisplayErrorMessage( this, _( "Duplicate imported layer name" ),
+                                         wxString::Format( _( "Layer name '%s' is already in use." ), name ) );
+                    delete loadedBoard;
+
+                    if( Clear_Pcb( false ) && m_netInspectorPanel )
+                        m_netInspectorPanel->OnBoardChanged( false );
+
+                    return false;
+                }
+            }
         }
 
         // This fixes a focus issue after the progress reporter is done on GTK.  It shouldn't
@@ -902,6 +953,18 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         {
             m_infoBar->RemoveAllButtons();
             m_infoBar->AddCloseButton();
+
+            if( pluginType == PCB_IO_MGR::KICAD_SEXP && Pgm().GetCommonSettings()->m_Git.enableGit
+                && !Prj().IsNullProject() && Prj().AttachGitRepository() )
+            {
+                // Saving an unmodified board still writes it in the current format
+                m_infoBar->AddLink( _( "Upgrade Format Now" ),
+                                    [this]( wxHyperlinkEvent& )
+                                    {
+                                        CallAfter( [this]() { SaveBoard(); } );
+                                    } );
+            }
+
             m_infoBar->ShowMessage( _( "This file was created by an older version of KiCad. "
                                        "It will be converted to the new format when saved." ),
                                     wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::OUTDATED_SAVE );
@@ -1021,6 +1084,8 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         start->StartOnce( 500 );
     }
 
+    UpdateWorkspacePill();
+    ShowTeamLibraryNotice( this, Prj() );
     return true;
 }
 
@@ -1033,6 +1098,14 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 
     if( pcbFileName.GetExt() == FILEEXT::LegacyPcbFileExtension )
         pcbFileName.SetExt( FILEEXT::KiCadPcbFileExtension );
+
+    // The binding is keyed by the path the user saved to, so check before resolving
+    const wxString logicalPath = pcbFileName.GetFullPath();
+
+    // A board checked out from a workspace may be in a state the backend will
+    // refuse, so warn before the local write rather than after the failed push
+    if( !MdwConfirmSave( this, GetInfoBar(), Prj(), logicalPath ) )
+        return false;
 
     // Write through symlinks, don't replace them
     WX_FILENAME::ResolvePossibleSymlinks( pcbFileName );
@@ -1056,6 +1129,19 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 
     if( projectFile.FileExists() )
     {
+        // The project records a team library source once its design uses one
+        if( MDW_LIBRARY_SOURCES::TeamLibrariesEnabled() )
+        {
+            std::set<wxString> nicknames;
+
+            for( FOOTPRINT* footprint : GetBoard()->Footprints() )
+                nicknames.insert( footprint->GetFPID().GetLibNickname().wx_str() );
+
+            MDW_LIBRARY_SOURCES::Record( Prj().GetProjectFile().m_WorkspaceLibrarySources,
+                                         MDW_LIBRARY_SOURCES::RequirementsFor( nicknames, Pgm().GetLibraryManager(),
+                                                                               MDW_LIBRARY_TYPE::FOOTPRINT ) );
+        }
+
         GetSettingsManager()->SaveProject();
     }
     else if( aChangeProject )
@@ -1177,6 +1263,7 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
     m_autoSavePending = false;
     m_autoSaveRequired = false;
 
+    MDW_CLIENT::Get().NoteSaved( Prj(), logicalPath );
     RefreshGitCommitPane();
 
     return true;

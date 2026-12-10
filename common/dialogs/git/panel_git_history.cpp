@@ -283,6 +283,8 @@ PANEL_GIT_HISTORY::PANEL_GIT_HISTORY( wxWindow* aParent, GIT_ADVANCED_DIALOG* aD
                 },
                 300 )
 {
+    m_historyQuery.OnWait( m_dialog->ReadWaitHandler() );
+
     m_historySearch->SetDescriptiveText( _( "Search history" ) );
     m_historyPathRow->ShowItems( false );
 
@@ -1055,7 +1057,7 @@ void PANEL_GIT_HISTORY::restoreVersion( const wxString& aCommitHash, const KIGIT
     KIGIT_ERROR_MESSAGE error;
 
     {
-        std::unique_lock<std::mutex> lock = KIGIT::TryLockAction( *common, this );
+        KIGIT::ACTION_LOCK lock = KIGIT::TryLockAction( *common, this );
 
         if( !lock.owns_lock() )
             return;

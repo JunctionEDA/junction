@@ -26,6 +26,11 @@
 #include <symbol_tree_model_adapter.h>
 #include <footprint_info.h>
 #include <widgets/html_window.h>
+#include <mdw/client/mdw_part.h>
+#include <widgets/workspace_parts_search.h>
+
+#include <map>
+#include <optional>
 
 #include <atomic>
 #include <map>
@@ -47,6 +52,30 @@ class FOOTPRINT_PREVIEW_WIDGET;
 class FOOTPRINT_SELECT_WIDGET;
 class SCH_BASE_FRAME;
 struct PICKED_SYMBOL;
+
+
+/// Feeds one search row to LIB_TREE_NODE_ITEM, which copies what it needs
+class WORKSPACE_ROW_ITEM : public LIB_TREE_ITEM
+{
+public:
+    explicit WORKSPACE_ROW_ITEM( const WORKSPACE_PARTS_SEARCH::ROW& aRow ) :
+            m_row( aRow )
+    {
+    }
+
+    LIB_ID   GetLIB_ID() const override { return m_row.symbol; }
+    wxString GetName() const override { return m_row.text; }
+    wxString GetLibNickname() const override { return m_row.symbol.GetLibNickname(); }
+    wxString GetDesc() override { return m_row.part.DisplayDescription(); }
+    wxString GetFootprint() const override;
+    void     GetChooserFields( std::map<wxString, wxString>& aColumnMap ) override;
+
+    std::vector<SEARCH_TERM>& GetSearchTerms() override { return m_terms; }
+
+private:
+    const WORKSPACE_PARTS_SEARCH::ROW& m_row;
+    std::vector<SEARCH_TERM>           m_terms;
+};
 
 
 class PANEL_SYMBOL_CHOOSER : public wxPanel
@@ -128,6 +157,11 @@ public:
      * @return false, having said why, when the part could not be kept (the dialog stays open).
      */
     bool AcceptVendorPart();
+    /// Accept the selection, first checking that a workspace part is still current
+    void AcceptSelection();
+
+    /// The workspace part behind the accepted symbol, or nothing for a library symbol
+    const std::optional<MDW_PART_INFO>& GetWorkspacePart() const { return m_pickedPart; }
 
 protected:
     // Vendor parts: the collaboration server's search of LCSC, Mouser, DigiKey and Farnell,
@@ -192,6 +226,19 @@ protected:
      */
     void populateFootprintSelector( const LIB_ID& aLibId );
 
+    void refillWorkspaceGroup( size_t aGroup );
+
+    /// The search row behind a tree node, or null for a library node
+    const WORKSPACE_PARTS_SEARCH::ROW* workspaceRow( const LIB_TREE_NODE* aNode, size_t* aGroup = nullptr ) const;
+
+    WORKSPACE_PARTS_SEARCH::RESOLUTION resolveWorkspacePart( const MDW_PART_INFO& aPart, LIB_ID& aSymbol ) const;
+
+    wxString workspacePartDetails( size_t aGroup, const WORKSPACE_PARTS_SEARCH::ROW& aRow,
+                                   const wxString& aNote ) const;
+
+    /// Pick aPart, placing aSymbol, and close
+    void acceptWorkspacePart( const MDW_PART_INFO& aPart, const LIB_ID& aSymbol );
+
 public:
     static std::mutex g_Mutex;
 
@@ -200,6 +247,7 @@ protected:
     static wxString           g_powerSearchString;
 
     LIB_ID                    m_curSymbolId;
+    MDW_ITEM_REF              m_curPart;          ///< The workspace part selected, empty for a library row
 
     wxTimer*                  m_dbl_click_timer;
     wxTimer*                  m_open_libs_timer;
@@ -247,6 +295,19 @@ protected:
     bool                      m_vendorAcceptWhenFetched = false;
     LIB_ID                    m_vendorLibId;          ///< the kept part, after AcceptVendorPart()
     std::unique_ptr<LIB_SYMBOL> m_vendorPreview;
+    std::unique_ptr<WORKSPACE_PARTS_SEARCH> m_workspaceParts;
+    std::vector<LIB_TREE_NODE_LIBRARY*>     m_workspaceGroups;
+
+    /// Group and row index of each workspace node now in the tree
+    std::map<const LIB_TREE_NODE*, std::pair<size_t, size_t>> m_workspaceRows;
+
+    MDW_OP                       m_confirmOp;
+    wxTimer*                     m_confirmTimer;
+    std::optional<MDW_PART_INFO> m_pickedPart;
+    LIB_ID                       m_pickedSymbol;
+
+    /// The workspace part each Recently Used symbol was placed as, by formatted LIB_ID
+    std::map<wxString, MDW_PART_IDENTITY> m_recentParts;
 };
 
 #endif /* PANEL_SYMBOL_CHOOSER_H */
