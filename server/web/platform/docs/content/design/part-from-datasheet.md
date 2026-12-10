@@ -50,3 +50,6 @@ The desktop Symbol Editor and Footprint Editor have the same menu items and the 
 ## For AI assistants
 
 The `part_from_datasheet` tool does the same from a datasheet address: it lists the packages and pin lists it found, builds the chosen package, and says which values were estimated. See [AI assistant tools](/docs/ai/mcp).
+
+> [!note]
+> The desktop app has this too, at File in the symbol and footprint editors, running the same code as the browser.

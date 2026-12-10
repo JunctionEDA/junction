@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-10",
+    "date": "2026-12-10",
+    "items": [
+      { "title": "Autorouter: via spacing follows your DRC", "summary": "Vias keep the minimum hole-to-hole distance from each other only when the board's DRC counts hole-to-hole spacing as an error. A board that lowers it to a warning lets vias sit closer, which leaves more room round crowded chips.", "doc": "design/autorouter" },
+      { "title": "Docs: what runs in the desktop app", "summary": "Web editor and desktop app now lists, menu by menu, every tool that is in both and what is still in the browser only. The MCP connector page lists every tool.", "doc": "getting-started/web-and-desktop" }
+    ]
+  },
+  {
     "id": "2026-12-09",
     "date": "2026-12-09",
     "items": [
@@ -19,6 +27,7 @@
     "id": "2026-12-08",
     "date": "2026-12-08",
     "items": [
+      { "title": "Help > Getting Started with Junction", "summary": "In the desktop app, Help > Getting Started with Junction opens Junction's own beginners' guide instead of KiCad's.", "doc": "getting-started/first-project" },
       { "title": "The autorouter keeps clear of copper shapes and finishes pour connections", "summary": "Lines, arcs, curves, rectangles, circles and polygons drawn on a copper layer are now copper to the autorouter, so tracks and vias go round them. Pads that a pour reaches only through thermal spokes are now checked spoke by spoke, so a pad the spokes cannot reach gets a track instead of being left unconnected (the pic_programmer demo now routes with no unconnected items and no DRC errors). Routes no longer leave a stretch laid twice or a tiny stub where one route meets another, and the box of multi-line copper text at any angle is the same in the browser and the desktop app.", "doc": "design/autorouter" },
       { "title": "The autorouter keeps clear of copper text", "summary": "Text on a copper layer (board text, text boxes and the shown texts of footprints) is now copper to the autorouter, so tracks and vias no longer run through a board's copper lettering. Sketch Route, which used to drop a connection that crossed such text, now gets a route around it. Browser and desktop run the same rule.", "doc": "design/autorouter" },
       {"title": "Panels of different boards, with panel checks", "summary": "File > Fabrication Outputs > Panelize (Board Array)... (browser and desktop) now takes other boards of the project or from a file, each with its own columns, rows and yin-yang (every other copy turned 180°), checks the panel as you change it (stackups that differ, copper near a V-score or mouse bites, copies held on one side, narrow channels, parts over or off the edge, rail width, fiducials, panel size) and can add the panel's dimensions. One C++ panelizer runs it everywhere, and the MCP export_fab panel takes the same options.", "doc": "fab/panelize"},
@@ -39,6 +48,7 @@
     "id": "2026-12-07",
     "date": "2026-12-07",
     "items": [
+      { "title": "Smoother pan and zoom in the board editor", "summary": "Panning in the web board editor redraws only the strip that comes into view, and wheel and pinch zoom stay smooth on big boards, with the sharp picture drawn once the zoom stops.", "doc": "getting-started/editor-window" },
       { "title": "Part libraries and the vendor BOM in the desktop app", "summary": "Both desktop editors now have Tools > Part Libraries... (your saved vendor part libraries and the project's: new, rename, delete, share, refresh, export for KiCad, add a part, notes, and Place puts a part's footprint or symbol on the cursor) and Tools > Bill of Materials with Vendor Prices... (order lines with each vendor's stock, price breaks and lifecycle, the BOM checks, alternates and Find a Part written onto the parts, Live Quote across distributors with supply risk, and the JLCPCB and full CSV files). The BOM is one C++ core shared with the browser's engine and compared with the browser's on thousands of BOMs. In the browser, the Testpoint Manager, Optimize Pin and Gate Swaps and Auto Place now run the same C++ the desktop runs when the board engine is on.", "doc": "design/vendor-parts" },
       { "title": "Testpoint Manager, pin and gate swaps and Auto Place in the desktop app", "summary": "The desktop board editor now has Tools > Testpoint Manager... (every net's test points against the probe rules, Assign Missing, Clear All, Export Report), Tools > Optimize Pin and Gate Swaps... (swap groups and gates take the nets that keep the connections shortest, then Update Schematic from PCB) and Tools > External Plugins > Auto Place Footprints... (functional groups laid out as blocks, with ranked candidates). Swap Pad Nets now keeps to a part's swap groups on the desktop too. The three methods are the browser's, ported to C++ and compared with it on real boards. The comparison also fixed the browser's Testpoint Manager: the closing edge of the board outline and of each courtyard now counts for the distances, and nets are listed in KiCad's name order. Big boards got faster in both apps: Assign Missing on a board with hundreds of unreachable nets took minutes in the browser and now takes seconds, and Auto Place on a board of a hundred parts runs in about 5 seconds on the desktop.", "doc": "design/testpoints" },
       { "title": "Net sections in signal integrity", "summary": "The Waveform and Eye / Channel pages, the desktop app's Signal Integrity dialog and the MCP tool now list a net section by section, in the order the signal meets it: each run of track with its layer, length and width, each via and series part, then side branches and stubs, with the impedance, the step from the section before (steps over 10 % marked), the delay and where it is. Click a row to go to it on the board.", "doc": "analysis/signal-waveforms" },

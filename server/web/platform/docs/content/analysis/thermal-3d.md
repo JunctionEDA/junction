@@ -59,3 +59,6 @@ The solver splits the board into a grid that is finer around the parts that make
 ## Accuracy
 
 The solver is a finite-volume model on a grid that is finer around the parts that make heat, the method commercial board thermal tools use. On a JEDEC 2s2p test board with a 3 mm QFN-16 it gives ΨJT within 10 % of the datasheet figure. Its θJA comes out about a third lower than the datasheet's, which is measured in a closed test box with a board layout the datasheet does not give. Treat the junction temperatures as estimates, and leave margin when a part is close to its limit. **Coarse** is quick for a first look; **Fine** changes the answer by a few percent at most and takes about three times as long.
+
+> [!note]
+> The desktop app has this too, at Inspect → 3D Thermal Simulation..., running the same code as the browser.

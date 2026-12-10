@@ -51,3 +51,6 @@ The desktop board editor has the same three commands in the same menus: **Route 
 ## From the AI and scripts
 
 The MCP tool `apply_changes` has three edits: `sketch_route` and `route_bus` take `path` (the points of the line, in millimetres) and `nets`, with optional `layer`, `gap` and `width`; `sketch_place` takes `path`, `refs`, and optional `closed`, `spacing`, `rotate`, `angle_step` and `sort`. In Python, use `board.route_bus(nets, path)`, `board.sketch_route(path, nets=None)` and `board.sketch_place(refs, path, closed=False)`.
+
+> [!note]
+> The desktop app has this too, at the Route and Place menus, running the same code as the browser.

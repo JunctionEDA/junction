@@ -63,3 +63,6 @@ The MCP tool `export_fab` with `panel` takes the same options: `nx`, `ny`, `yiny
 ## In the desktop app
 
 The desktop board editor has the same dialog under **File → Fabrication Outputs → Panelize (Board Array)...**, built on the same C++ panelizer: the list of boards (**Add Board...** opens a `.kicad_pcb`), the options, a preview with the copies numbered, and the checks. **Save Panel As...** writes the panel board.
+
+> [!note]
+> The desktop app has this too, at File → Fabrication Outputs → Panelize, running the same code as the browser.

@@ -26,6 +26,17 @@ The desktop app keeps working when the connection drops. Your edits are queued a
 
 ## What runs where
 
-The schematic and board editors, sharing, comments, history and GitHub sync are in both. Some of Junction's newer tools are built in the web editor first, among them the project chat, Mechanical CAD part studios and assemblies, and many of the tools on the [What's new](/docs/whats-new) list. You can always open the same project in the browser next to the desktop app to use them.
+The schematic and board editors, sharing, comments, history and GitHub sync are in both. So are almost all of Junction's board tools, at the same menu entries:
+
+| Menu | In the desktop app too |
+|---|---|
+| Inspect | [Power Integrity](/docs/analysis/signal-power-integrity) (DC drop and AC impedance), [Thermal Map](/docs/analysis/thermal-map), [3D Thermal Simulation](/docs/analysis/thermal-3d), [Signal Integrity](/docs/analysis/signal-power-integrity) with [waveforms, eyes and DDR timing](/docs/analysis/signal-waveforms), [EM simulation](/docs/analysis/em-simulation), [Manufacturing Checks, Clearance Matrix and Reliability](/docs/analysis/manufacturing-checks), [Off-Grid Items](/docs/design/off-grid), [Printed Electronics](/docs/design/printed-electronics), [Design Rule Sets, Library Drift and Live DRC](/docs/design/rules-tools), [Constraint Manager](/docs/design/constraint-manager), [Requirements](/docs/collaboration/requirements), [3D Body Clearance](/docs/analysis/body-clearance), [AR Inspect](/docs/analysis/ar-inspect), [exposed copper in Board Statistics](/docs/analysis/exposed-copper) |
+| Route | [Autoroute](/docs/design/autorouter), [Sketch Route and Route Bus](/docs/design/sketch-route), [Fanout BGA](/docs/design/bga-fanout), [Retrace](/docs/design/layout-tools), [Assign Net by Clicking](/docs/design/assign-net), [Tune Match Group](/docs/design/constraint-manager) |
+| Place, Edit | [Sketch Placement](/docs/design/sketch-route), [Align Vias and Holes to Part Centres](/docs/design/align-to-part-centres), [snap to pad edges](/docs/design/pad-edge-snap) |
+| Tools | [Testpoint Manager, pin and gate swaps, Auto Place](/docs/design/testpoints), [BOM with vendor prices and Part Libraries](/docs/design/vendor-parts), [Enclosure from Board](/docs/design/enclosure) |
+| File | [Panelize](/docs/fab/panelize) (panels of different boards too), [New Symbol / Footprint from Datasheet](/docs/design/part-from-datasheet) in the symbol and footprint editors |
+| Help | [Report a bug with a screen recording](/docs/reference/record-bug-report) and **Getting Started with Junction**, which opens [Your first project](/docs/getting-started/first-project) |
+
+The desktop and the browser run these on the same C++ code, so both give the same answer. A few tools are still in the web editor only, among them the project chat, Mechanical CAD part studios and assemblies, project releases and PLM webhooks, database libraries, Gerber import, HDI setup, rigid-flex, embedded components and the drawing editor. You can always open the same project in the browser next to the desktop app to use them.
 
 In the web editor, a menu entry that only runs in the desktop app is shown dimmed and says so when you hover it.

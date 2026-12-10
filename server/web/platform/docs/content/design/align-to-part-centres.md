@@ -23,3 +23,6 @@ The `align_centres` edit of the MCP tool `apply_changes` takes `ids` (vias) or `
 ## In the desktop app
 
 The desktop board editor has the same command under **Edit → Align Vias and Holes to Part Centres**; both run the same C++ code.
+
+> [!note]
+> The desktop app has this too, at Edit → Align Vias and Holes to Part Centres, running the same code as the browser.

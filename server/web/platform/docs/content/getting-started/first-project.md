@@ -7,7 +7,7 @@ keywords: [sign in, new project, upload, blank, github, start, account, tutorial
 ---
 ## Sign in
 
-Go to [junctioneda.com](https://junctioneda.com) and press **Sign in**. You sign in with your GitHub account; Junction only reads your name, picture and email from it. Repository access is a separate, optional step (see [GitHub sync](/docs/collaboration/github-sync)).
+Go to [junctioneda.com](https://junctioneda.com) and press **Sign in**. You sign in with GitHub, Google or Microsoft (see [Teams](/docs/collaboration/teams)); Junction only reads your name, picture and email from it. Repository access is a separate, optional step (see [GitHub sync](/docs/collaboration/github-sync)).
 
 ![The projects page](gs-projects.webp)
 

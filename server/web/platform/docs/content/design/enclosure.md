@@ -50,3 +50,6 @@ The desktop board editor has the same **Tools → Enclosure from Board...** wind
 ## For AI assistants
 
 The `enclosure_from_board` tool returns the plan (size, standoffs, screws, openings, warnings) and, with `format` `step` or `stl`, a download of the case; `part_studio: true` adds it to the project. See [AI assistant tools](/docs/ai/mcp).
+
+> [!note]
+> The desktop app has this too, at Tools → Enclosure from Board..., running the same code as the browser.

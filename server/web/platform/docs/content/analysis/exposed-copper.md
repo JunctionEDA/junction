@@ -24,3 +24,6 @@ The MCP tool `get_board_info` answers `areas_mm2` with the board, copper and exp
 ## In the desktop app
 
 The desktop Board Statistics dialog has the same two rows, from the same calculation.
+
+> [!note]
+> The desktop app has this too, at Inspect → Board Statistics..., running the same code as the browser.

@@ -21,3 +21,6 @@ Use it to start a line, a dimension or a keep-out exactly on a pad's edge, or to
 ## In the desktop app
 
 The desktop board editor snaps to pad edges the same way, with the same magnetic setting.
+
+> [!note]
+> The desktop app has this too, with the same snapping preference, running the same code as the browser.
