@@ -36,7 +36,7 @@
 #include <wx/textdlg.h>
 #include <confirm.h>
 #include <wildcards_and_files_ext.h>
-include <tool/tool_manager.h>
+#include <tool/tool_manager.h>
 #include <libraries/library_manager.h>
 #include <libraries/library_table.h>
 #include <project.h>

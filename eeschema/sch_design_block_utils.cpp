@@ -23,7 +23,7 @@
 #include <design_block_library_adapter.h>
 #include <sch_design_block_pane.h>
 #include <sch_edit_frame.h>
-include <sch_group.h>
+#include <sch_group.h>
 #include <sch_symbol.h>
 #include <mail_type.h>
 #include <frame_type.h>

@@ -32,7 +32,7 @@
 #include <project/project_file.h>
 #include <dialogs/html_message_box.h>
 #include <settings/app_settings.h>
-include <string_utils.h>
+#include <string_utils.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/log.h>
 #include <wx/panel.h>
