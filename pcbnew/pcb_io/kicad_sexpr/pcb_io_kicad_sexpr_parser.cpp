@@ -9258,16 +9258,19 @@ PCB_VIA* PCB_IO_KICAD_SEXPR_PARSER::parsePCB_VIA()
             break;
 
         case T_remove_unused_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetRemoveUnconnected( true );
+            via->SetRemoveUnconnected( parseMaybeAbsentBool( true ) );
 
             break;
 
         case T_keep_end_layers:
-            if( parseMaybeAbsentBool( true ) )
-                via->SetKeepStartEnd( true );
+        {
+            bool keep = parseMaybeAbsentBool( true );
+
+            if( keep || via->GetRemoveUnconnected() )
+                via->SetKeepStartEnd( keep );
 
             break;
+        }
 
         case T_start_end_only:
             if( parseMaybeAbsentBool( true ) )

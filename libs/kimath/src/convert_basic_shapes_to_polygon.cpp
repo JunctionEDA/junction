@@ -244,6 +244,7 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
 {
     assert( aInflate >= 0 );
     outline.NewOutline();
+    bool roundedCornerFallback = false;
     VECTOR2I incoming = aCorners[0].m_position - aCorners.back().m_position;
 
     for( int n = 0, count = aCorners.size(); n < count; n++ )
@@ -338,7 +339,14 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
                     {
                         OPT_VECTOR2I intersect = outlineIn.IntersectLines( SEG( prevPt, pt ) );
 
-                        wxCHECK_RET( intersect, wxT( "No solutions exist!" ) );
+                        if( !intersect )
+                        {
+                            // Integer rounding can collapse this arc segment. Keep the
+                            // sharp corner and continue with the rest of the outline.
+                            roundedCornerFallback = true;
+                            angPos = endAngle;
+                            break;
+                        }
                         outline.Append( *intersect );
                         outline.Append( pt );
                         arcEnd = SEG( cornerPosition, arcCenter ).ReflectPoint( *intersect );
@@ -362,6 +370,10 @@ void CornerListToPolygon( SHAPE_POLY_SET& outline, std::vector<ROUNDED_CORNER>& 
 
         incoming = outgoing;
     }
+
+    // Rounded points at this scale can also retrace a one-unit segment.
+    if( roundedCornerFallback )
+        outline.Simplify();
 }
 
 
@@ -686,6 +698,18 @@ int ConvertArcToPolyline( SHAPE_LINE_CHAIN& aPolyline, VECTOR2I aCenter, int aRa
 void TransformArcToPolygon( SHAPE_POLY_SET& aBuffer, const VECTOR2I& aStart, const VECTOR2I& aMid,
                             const VECTOR2I& aEnd, int aWidth, int aError, ERROR_LOC aErrorLoc )
 {
+    if( aStart == aEnd && aStart != aMid )
+    {
+        if( aWidth == 0 )
+            return;
+
+        VECTOR2I center( ( int64_t( aStart.x ) + aMid.x ) / 2,
+                         ( int64_t( aStart.y ) + aMid.y ) / 2 );
+        int radius = KiROUND( ( VECTOR2D( aStart ) - VECTOR2D( aMid ) ).EuclideanNorm() / 2 );
+        TransformRingToPolygon( aBuffer, center, radius, aWidth, aError, aErrorLoc );
+        return;
+    }
+
     SEG startToEnd( aStart, aEnd );
     int distanceToMid = startToEnd.Distance( aMid );
 

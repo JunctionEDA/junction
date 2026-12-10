@@ -2009,15 +2009,15 @@ bool SHAPE_LINE_CHAIN::PointInside( const VECTOR2I& aPt, int aAccuracy, bool aUs
     {
         const VECTOR2I& p1 = pts[i++];
         const VECTOR2I& p2 = pts[i == pointCount ? 0 : i];
-        const VECTOR2I diff = p2 - p1;
+        if( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) )
+        {
+            const int64_t dx = int64_t( p2.x ) - p1.x;
+            const int64_t dy = int64_t( p2.y ) - p1.y;
+            const int64_t d = rescale( dx, int64_t( aPt.y ) - p1.y, dy );
 
-        if( diff.y == 0 )
-            continue;
-
-        const int d = rescale( diff.x, ( aPt.y - p1.y ), diff.y );
-
-        if( ( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) ) && ( aPt.x - p1.x < d ) )
-            inside = !inside;
+            if( int64_t( aPt.x ) - p1.x < d )
+                inside = !inside;
+        }
     }
 
     if( aAccuracy <= 1 )
@@ -2057,15 +2057,15 @@ bool SHAPE_LINE_CHAIN_BASE::PointInside( const VECTOR2I& aPt, int aAccuracy, boo
     {
         const VECTOR2I p1 = GetPoint( i++ );
         const VECTOR2I p2 = GetPoint( i == pointCount ? 0 : i );
-        const VECTOR2I diff = p2 - p1;
+        if( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) )
+        {
+            const int64_t dx = int64_t( p2.x ) - p1.x;
+            const int64_t dy = int64_t( p2.y ) - p1.y;
+            const int64_t d = rescale( dx, int64_t( aPt.y ) - p1.y, dy );
 
-        if( diff.y == 0 )
-            continue;
-
-        const int d = rescale( diff.x, ( aPt.y - p1.y ), diff.y );
-
-        if( ( ( p1.y >= aPt.y ) != ( p2.y >= aPt.y ) ) && ( aPt.x - p1.x < d ) )
-            inside = !inside;
+            if( int64_t( aPt.x ) - p1.x < d )
+                inside = !inside;
+        }
     }
 
     // If accuracy is <= 1 (nm) then we skip the accuracy test for performance.  Otherwise

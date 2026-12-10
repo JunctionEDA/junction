@@ -3093,8 +3093,8 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET& 
             aFillPolys.DeletePolygon( ii );
     }
 
-    aFillPolys.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, m_maxError,
-                        true );
+    // Approximate simplification would remove additional material after minimum-width pruning.
+    aFillPolys.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, m_maxError );
     aFillPolys.BooleanIntersection( preDeflate );
 }
 
@@ -3404,7 +3404,7 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
             SHAPE_POLY_SET solid = aFillPolys.CloneDropTriangulation();
 
             if( half_min_width - epsilon > epsilon )
-                solid.Inflate( half_min_width - epsilon, cornerStrategy, m_maxError, true );
+                solid.Inflate( half_min_width - epsilon, cornerStrategy, m_maxError );
 
             solid.BooleanIntersection( aMaxExtents );
             solid.BooleanSubtract( clearanceHoles );
@@ -3440,8 +3440,9 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
      * Finish minimum-width pruning by re-inflating
      */
 
+    // Preserve the reinflated boundary; do not apply a second geometric approximation.
     if( half_min_width - epsilon > epsilon )
-        aFillPolys.Inflate( half_min_width - epsilon, cornerStrategy, m_maxError, true );
+        aFillPolys.Inflate( half_min_width - epsilon, cornerStrategy, m_maxError );
 
     // The deflation/inflation process can leave notches in the outline.  Remove these by
     // doing a union with the original ring

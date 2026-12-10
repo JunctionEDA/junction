@@ -263,17 +263,10 @@ bool SHAPE_ARC::Collide( const SEG& aSeg, int aClearance, int* aActual, VECTOR2I
     // range, fall back to segment-based candidate generation to avoid integer overflow.
     if( radius >= (double) std::numeric_limits<int>::max() / 2.0 )
     {
-        SEG arcSeg1( m_start, m_mid );
-        SEG arcSeg2( m_mid, m_end );
-
         std::vector<VECTOR2I> candidatePts;
         candidatePts.push_back( aSeg.NearestPoint( m_start ) );
         candidatePts.push_back( aSeg.NearestPoint( m_mid ) );
         candidatePts.push_back( aSeg.NearestPoint( m_end ) );
-        candidatePts.push_back( arcSeg1.NearestPoint( aSeg.A ) );
-        candidatePts.push_back( arcSeg1.NearestPoint( aSeg.B ) );
-        candidatePts.push_back( arcSeg2.NearestPoint( aSeg.A ) );
-        candidatePts.push_back( arcSeg2.NearestPoint( aSeg.B ) );
         candidatePts.push_back( aSeg.A );
         candidatePts.push_back( aSeg.B );
 
