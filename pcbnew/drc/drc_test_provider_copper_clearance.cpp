@@ -848,6 +848,15 @@ bool DRC_TEST_PROVIDER_COPPER_CLEARANCE::testPadAgainstItem( PAD* pad, const std
                 return true;
             }
 
+            // Update PCB gives each pad of a no-connect pin its own net. When the schematic net
+            // has a label the names don't start with "unconnected-(" (KiCad #25895), so look at
+            // the pin type too.
+            if( pad->GetPinType().Contains( wxS( "no_connect" ) )
+                    && otherPad->GetPinType().Contains( wxS( "no_connect" ) ) )
+            {
+                return true;
+            }
+
             std::shared_ptr<DRC_ITEM> drcItem = DRC_ITEM::Create( DRCE_SHORTING_ITEMS );
             drcItem->SetErrorDetail( wxString::Format( _( "(nets %s and %s)" ),
                                                        padNet ? pad->GetNetname() : _( "<no net>" ),

@@ -847,10 +847,12 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN& aB, int
     int      closest_dist = std::numeric_limits<int>::max();
     VECTOR2I nearest;
 
-    if( aB.IsClosed() && aB.PointInside( aA.GetP0() ) )
+    // Either end inside the closed outline is a hit, even when the curve never crosses the
+    // outline (KiCad #25395: an arc track ending inside a pad).
+    if( aB.IsClosed() && ( aB.PointInside( aA.GetP0() ) || aB.PointInside( aA.GetP1() ) ) )
     {
         closest_dist = 0;
-        nearest = aA.GetP0();
+        nearest = aB.PointInside( aA.GetP0() ) ? aA.GetP0() : aA.GetP1();
     }
     else
     {
@@ -939,6 +941,27 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_RECT& aB, int aClea
         return retval;
     }
 
+    // An end inside the rectangle is a hit even when the curve never crosses its edge
+    // (KiCad #25395). NearestPoints() only measures to the edge.
+    if( !aMTV )
+    {
+        const BOX2I box = aB.BBox();
+
+        for( const VECTOR2I& end : { aA.GetP0(), aA.GetP1() } )
+        {
+            if( box.Contains( end ) )
+            {
+                if( aLocation )
+                    *aLocation = end;
+
+                if( aActual )
+                    *aActual = 0;
+
+                return true;
+            }
+        }
+    }
+
     VECTOR2I ptA, ptB;
     int64_t  dist_sq = std::numeric_limits<int64_t>::max();
     aA.NearestPoints( aB, ptA, ptB, dist_sq );
@@ -1004,10 +1027,12 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN_BASE& aB
     int      closest_dist = std::numeric_limits<int>::max();
     VECTOR2I nearest;
 
-    if( aB.IsClosed() && aB.PointInside( aA.GetP0() ) )
+    // Either end inside the closed outline is a hit, even when the curve never crosses the
+    // outline (KiCad #25395: an arc track ending inside a pad).
+    if( aB.IsClosed() && ( aB.PointInside( aA.GetP0() ) || aB.PointInside( aA.GetP1() ) ) )
     {
         closest_dist = 0;
-        nearest = aA.GetP0();
+        nearest = aB.PointInside( aA.GetP0() ) ? aA.GetP0() : aA.GetP1();
     }
     else
     {

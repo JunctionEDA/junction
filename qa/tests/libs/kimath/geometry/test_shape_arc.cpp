@@ -26,6 +26,7 @@
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
 #include <geometry/shape_line_chain.h>
+#include <geometry/shape_rect.h>
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <trigo.h>
@@ -986,6 +987,28 @@ BOOST_DATA_TEST_CASE( CollideArc, boost::unit_test::data::make( arc_arc_collide_
     BOOST_CHECK_EQUAL( result_arc_to_chain, c.m_exp_result );
     BOOST_CHECK_EQUAL( result_chain_to_arc, c.m_exp_result );
     BOOST_CHECK_EQUAL( result_chain_to_chain, c.m_exp_result );
+}
+
+
+// KiCad #25395: an arc whose end lies inside a closed shape collides even when the curve never
+// crosses the shape's edge.
+BOOST_AUTO_TEST_CASE( ArcEndpointInsideClosedShapeCollides )
+{
+    SHAPE_ARC                arc( { 0, 0 }, { 413489, 82248 }, { 764000, 316500 }, 127000 );
+    SHAPE_RECT               rect( { 480750, 46500 }, 565500, 540000 );
+    const SHAPE_LINE_CHAIN   outline = rect.Outline();
+    const SHAPE_SIMPLE       polygon( outline );
+    SHAPE_CIRCLE             circle( { 764000, 316500 }, 270000 );
+
+    BOOST_CHECK( arc.Collide( &rect, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &outline, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &polygon, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &circle, 0, nullptr, nullptr ) );
+
+    // The reversed arc hits the same way.
+    SHAPE_ARC reversed = arc.Reversed();
+    BOOST_CHECK( reversed.Collide( &rect, 0, nullptr, nullptr ) );
+    BOOST_CHECK( reversed.Collide( &outline, 0, nullptr, nullptr ) );
 }
 
 
