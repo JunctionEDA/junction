@@ -166,6 +166,7 @@ set( QA_PCBNEW_SRCS
     test_pad_via_hole_queries.cpp
     test_teardrop_diagonal_chord.cpp
     test_via_repeated_layer_flags.cpp
+    test_easyedapro_blank_lines.cpp
     test_triangulation.cpp
     test_tuning_pattern_layer.cpp
     test_via_stitch.cpp
