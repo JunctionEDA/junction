@@ -1,0 +1,3 @@
+(version 1)
+(rule "copper query"(constraint clearance(min 0.2mm)))
+(rule "pad and via drill queries"(constraint hole_clearance(min 0.5mm)))

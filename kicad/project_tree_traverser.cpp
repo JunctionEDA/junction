@@ -188,6 +188,10 @@ wxDirTraverseResult PROJECT_TREE_TRAVERSER::OnDir( const wxString& aSrcDirPath )
     if( !dirs.IsEmpty() && dirs.Last() == wxS( ".history" ) )
         return wxDIR_IGNORE;
 
+    // Skip the project's own backup archives: a new project starts without them (KiCad #25892).
+    if( aSrcDirPath == m_projectDirPath + pathSep + m_projectName + PROJECT_BACKUPS_DIR_SUFFIX )
+        return wxDIR_IGNORE;
+
     // Recursion guard for a Save As to a location inside the source project.
     if( ( aSrcDirPath + pathSep ).StartsWith( m_newProjectDirPath ) )
         return wxDIR_IGNORE;

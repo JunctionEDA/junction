@@ -200,20 +200,25 @@ wxString DS_DRAW_ITEM_LIST::BuildFullText( const wxString& aTextbase )
                     tokenUpdated = true;
                 }
 
+                std::function<bool( wxString* )> projectResolver = [&]( wxString* aToken ) -> bool
+                {
+                    return m_project && m_project->TextVarResolver( aToken );
+                };
+
                 if( tokenUpdated )
                 {
-                    std::function<bool( wxString* )> projectResolver = [&]( wxString* aToken ) -> bool
-                    {
-                        return m_project && m_project->TextVarResolver( aToken );
-                    };
-
                     int depth = 0;
                     *token = ResolveTextVars( *token, &projectResolver, depth );
                     return true;
                 }
 
+                // A project variable may itself use other variables (KiCad #25426).
                 if( m_project && m_project->TextVarResolver( token ) )
+                {
+                    int depth = 0;
+                    *token = ResolveTextVars( *token, &projectResolver, depth );
                     return true;
+                }
 
                 return false;
             };

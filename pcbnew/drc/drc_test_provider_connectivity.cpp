@@ -295,6 +295,11 @@ bool DRC_TEST_PROVIDER_CONNECTIVITY::Run()
         if( zone->IsCopperThieving() )
             continue;
 
+        // A zone with no net has nothing to connect to: its islands are kept on purpose
+        // (copper balancing areas drawn as plain zones), so they aren't isolated (KiCad #25784).
+        if( zone->GetNetCode() <= 0 )
+            continue;
+
         for( const auto& [ layer, layerIslands ] : zoneIslands )
         {
             if( !IsCopperLayer( layer ) )

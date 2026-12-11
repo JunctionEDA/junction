@@ -301,6 +301,39 @@ enum FormatType
 };
 
 
+/**
+ * Skip whitespace and C-style comment blocks at the start of a model file. Vendors put
+ * multi-line copyright blocks and blank lines before the "ISO-10303-21;" line (KiCad #25610).
+ */
+static size_t skipModelFilePreamble( const std::string& aHead )
+{
+    size_t pos = 0;
+
+    while( pos < aHead.size() )
+    {
+        if( isspace( static_cast<unsigned char>( aHead[pos] ) ) )
+        {
+            pos++;
+        }
+        else if( aHead.compare( pos, 2, "/*" ) == 0 )
+        {
+            size_t end = aHead.find( "*/", pos + 2 );
+
+            if( end == std::string::npos )
+                return aHead.size();
+
+            pos = end + 2;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    return pos;
+}
+
+
 FormatType fileType( const char* aFileName )
 {
     wxFileName fname( wxString::FromUTF8Unchecked( aFileName ) );
@@ -316,44 +349,28 @@ FormatType fileType( const char* aFileName )
         return FMT_STPZ;
     }
 
-    char iline[82];
+    // Read the start of the file; the header may follow comment blocks.
+    std::string head( 65536, '\0' );
+    head.resize( ifile.Read( head.data(), head.size() ).LastRead() );
 
-    // The expected header should be the first line.
-    // However some files can have a comment at the beginning of the file
-    // So read up to max_line_count lines to try to find the actual header
-    const int max_line_count = 3;
+    const size_t      start = skipModelFilePreamble( head );
+    const std::string firstLine = head.substr( start, head.find_first_of( "\r\n", start ) - start );
 
-    for( int ii = 0; ii < max_line_count; ii++ )
-    {
-        memset( iline, 0, 82 );
-        ifile.Read( iline, 82 );
-        iline[81] = 0;  // ensure NULL termination when string is too long
+    // check for STEP in Part 21 format
+    // (this can give false positives since Part 21 is not exclusively STEP)
+    if( head.compare( start, 13, "ISO-10303-21;" ) == 0 )
+        return FMT_STEP;
 
-        // check for STEP in Part 21 format
-        // (this can give false positives since Part 21 is not exclusively STEP)
-        if( !strncmp( iline, "ISO-10303-21;", 13 ) )
-        {
-            return FMT_STEP;
-            break;
-        }
+    // check for STEP in XML format
+    // (this can give both false positive and false negatives)
+    if( head.find( "urn:oid:1.0.10303." ) != std::string::npos )
+        return FMT_STEP;
 
-        std::string fstr = iline;
-
-        // check for STEP in XML format
-        // (this can give both false positive and false negatives)
-        if( fstr.find( "urn:oid:1.0.10303." ) != std::string::npos )
-            return FMT_STEP;
-
-        // Note: this is a very simple test which can yield false positives; the only
-        // sure method for determining if a file *not* an IGES model is to attempt
-        // to load it.
-        if( iline[72] == 'S' && ( iline[80] == 0 || iline[80] == 13 || iline[80] == 10 ) )
-            return FMT_IGES;
-
-        // Only a comment (starting by "/*") is allowed as header
-        if( strncmp( iline, "/*", 2 ) != 0 )    // not a comment
-             break;
-    }
+    // Note: this is a very simple test which can yield false positives; the only
+    // sure method for determining if a file *not* an IGES model is to attempt
+    // to load it.
+    if( firstLine.size() >= 73 && firstLine.size() <= 80 && firstLine[72] == 'S' )
+        return FMT_IGES;
 
     return FMT_NONE;
 }

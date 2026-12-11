@@ -1,0 +1,23 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0,
+        "min_hole_clearance": 0
+      },
+      "rule_severities": {
+        "missing_courtyard": "ignore",
+        "unconnected_items": "ignore",
+        "lib_footprint_issues": "ignore",
+        "lib_footprint_mismatch": "ignore",
+        "footprint_type_mismatch": "ignore",
+        "copper_edge_clearance": "ignore",
+        "silk_edge_clearance": "ignore",
+        "via_dangling": "ignore",
+        "annular_width": "ignore",
+        "track_dangling": "ignore",
+        "silk_overlap": "ignore"
+      }
+    }
+  }
+}

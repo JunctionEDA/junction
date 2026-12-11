@@ -25,6 +25,7 @@
 #include <pad.h>
 #include <pcb_track.h>
 #include <thread_pool.h>
+#include <tuple>
 #include <zone.h>
 
 #include <geometry/seg.h>
@@ -112,12 +113,15 @@ private:
 private:
     int            m_drcEpsilon;
     DRC_ZONE_INDEX m_zoneIndex;
+    std::set<std::tuple<const BOARD_ITEM*, const BOARD_ITEM*, PCB_LAYER_ID>> m_reportedViaPadHoles;
+    std::mutex m_reportedViaPadHolesMutex;
 };
 
 
 bool DRC_TEST_PROVIDER_COPPER_CLEARANCE::Run()
 {
     m_board = m_drcEngine->GetBoard();
+    m_reportedViaPadHoles.clear();
 
     if( m_board->m_DRCMaxClearance <= 0 )
     {
@@ -393,6 +397,13 @@ bool DRC_TEST_PROVIDER_COPPER_CLEARANCE::testSingleLayerItemAgainstItem( BOARD_I
                     drcItem->SetItems( a[ii], b[ii] );
                     drcItem->SetViolatingRule( constraint.GetParentRule() );
                     reportTwoShapeGeometry( drcItem, pos, a_shape[ii], holeShape.get(), layer, actual );
+
+                    if( a[ii]->Type() == PCB_PAD_T && b[ii]->Type() == PCB_VIA_T )
+                    {
+                        std::lock_guard<std::mutex> lock( m_reportedViaPadHolesMutex );
+                        m_reportedViaPadHoles.emplace( a[ii], b[ii], layer );
+                    }
+
                     return false;
                 }
             }
@@ -924,6 +935,15 @@ bool DRC_TEST_PROVIDER_COPPER_CLEARANCE::testPadAgainstItem( PAD* pad, const std
                 return true;
             }
 
+            // Update PCB gives each pad of a no-connect pin its own net. When the schematic net
+            // has a label the names don't start with "unconnected-(" (KiCad #25895), so look at
+            // the pin type too.
+            if( pad->GetPinType().Contains( wxS( "no_connect" ) )
+                    && otherPad->GetPinType().Contains( wxS( "no_connect" ) ) )
+            {
+                return true;
+            }
+
             std::shared_ptr<DRC_ITEM> drcItem = DRC_ITEM::Create( DRCE_SHORTING_ITEMS );
             drcItem->SetErrorDetail( wxString::Format( _( "(nets %s and %s)" ),
                                                        padNet ? pad->GetNetname() : _( "<no net>" ),
@@ -1029,7 +1049,8 @@ bool DRC_TEST_PROVIDER_COPPER_CLEARANCE::testPadAgainstItem( PAD* pad, const std
         }
     }
 
-    if( testHoles && otherVia && otherVia->HasHole() )
+    if( testHoles && otherVia && otherVia->HasHole()
+        && !m_reportedViaPadHoles.contains( { pad, otherVia, aLayer } ) )
     {
         clearance = constraint.GetValue().Min();
 

@@ -1852,7 +1852,8 @@ BOOST_FIXTURE_TEST_CASE( RegressionZoneFillMinWidthAfterKnockout, ZONE_FILL_TEST
 
                 test.Deflate( half_min_width - epsilon, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, ARC_HIGH_DEF );
 
-                test.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF, true );
+                // Match minimum-width pruning without an additional lossy simplification.
+                test.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF );
 
                 double prunedArea = test.Area();
                 double areaLoss = ( originalArea - prunedArea ) / originalArea;
@@ -1920,7 +1921,8 @@ BOOST_FIXTURE_TEST_CASE( RegressionSameNetOverlappingZones, ZONE_FILL_TEST_FIXTU
 
                 test.Deflate( half_min_width - epsilon, CORNER_STRATEGY::CHAMFER_ALL_CORNERS, ARC_HIGH_DEF );
 
-                test.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF, true );
+                // Match minimum-width pruning without an additional lossy simplification.
+                test.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF );
 
                 double prunedArea = test.Area();
                 double areaLoss = ( originalArea - prunedArea ) / originalArea;
@@ -1998,8 +2000,9 @@ BOOST_FIXTURE_TEST_CASE( RegressionDiffNetOverlappingZones, ZONE_FILL_TEST_FIXTU
                             test.Deflate( half_min_width - epsilon, CORNER_STRATEGY::CHAMFER_ALL_CORNERS,
                                           ARC_HIGH_DEF );
 
+                            // Match minimum-width pruning without an additional lossy simplification.
                             test.Inflate( half_min_width - epsilon, CORNER_STRATEGY::ROUND_ALL_CORNERS,
-                                          ARC_HIGH_DEF, true );
+                                          ARC_HIGH_DEF );
 
                             double prunedArea = test.Area();
                             double areaLoss = ( originalArea - prunedArea ) / originalArea;
