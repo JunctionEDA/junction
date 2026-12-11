@@ -170311,6 +170311,7 @@ var init_tables = __esm({
           "module:testpointManager",
           "module:enclosureFromBoard",
           "module:reuseLayout",
+          "module:layoutCandidates",
           "-",
           "cleanupTracksAndVias",
           "removeUnusedPads",

@@ -32,6 +32,7 @@
 #include <netclass.h>
 #include <netinfo.h>
 #include <pad.h>
+#include <ratsnest/ratsnest_data.h>
 
 #include "board_physics.h"
 #include "constraint_model.h"
@@ -183,6 +184,10 @@ std::vector<TOKEN> tokenize( std::string aLine )
         {
             std::string o = op;
 
+            // an op standing alone is a word of its own ("<=" is not "<" and "=")
+            if( word == o )
+                break;
+
             if( word.size() <= o.size() || word.compare( 0, o.size(), o ) != 0 )
                 continue;
 
@@ -190,7 +195,7 @@ std::vector<TOKEN> tokenize( std::string aLine )
 
             if( o != "+-" || std::isdigit( (unsigned char) next ) || next == '.' )
             {
-                out.push_back( { o, o } );
+                out.push_back( { o, o, false, 0, {} } );
                 word = word.substr( o.size() );
             }
 
@@ -710,7 +715,16 @@ ASSERTION_RESULT RunAssertion( const BOARD* aBoard, const ASSERTION& a )
                 addPer( r, pad.Name( *phys ) + " " + bare( pad.net ) + ( bestCap.empty() ? " (no capacitor)" : " -> " + bestCap ), best, ok );
 
                 if( !ok )
+                {
                     bad++;
+
+                    // the chip of a pin without its capacitor, once
+                    const FOOTPRINT* chip = pad.pad ? pad.pad->GetParentFootprint() : nullptr;
+                    std::string      id = chip ? chip->m_Uuid.AsStdString() : std::string();
+
+                    if( !id.empty() && std::find( r.ids.begin(), r.ids.end(), id ) == r.ids.end() )
+                        r.ids.push_back( id );
+                }
 
                 if( best > worst )
                 {
@@ -792,13 +806,13 @@ ASSERTION_RESULT RunAssertion( const BOARD* aBoard, const ASSERTION& a )
     if( a.check == "length" || a.check == "match" || a.check == "vias" )
     {
         std::set<std::string> only( nets.begin(), nets.end() );
-        ACTUALS               act = BoardActuals( board, &only );
+        CM::ACTUALS           act = CM::BoardActuals( board, &only );
         double                lo = std::numeric_limits<double>::infinity(), hi = -1, worstV = NAN;
         std::string           loNet, hiNet, worstNet, unrouted;
 
         for( const std::string& n : nets )
         {
-            ACTUAL v = act.Net( n );
+            CM::ACTUAL v = act.Net( n );
 
             if( a.check != "vias" && !v.routed )
             {

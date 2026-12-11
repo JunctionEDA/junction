@@ -51,12 +51,12 @@ function cap(ref, x, y, rot, layer, n1, n2, extra = "") {
 }
 const seg = (a, b, layer, n) => `(segment (start ${a[0]} ${a[1]}) (end ${b[0]} ${b[1]}) (width 0.25) (layer "${layer}") (net ${n[0]}) (uuid "${U()}"))`;
 const via = (p, n) => `(via (at ${p[0]} ${p[1]}) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net ${n[0]}) (uuid "${U()}"))`;
-const NETS = { VCC: [1, "VCC"], V2: [2, "V2"], GND: [3, "GND"], SIG: [4, "SIG"] };
+const NETS = { VCC: [1, "VCC"], V2: [2, "VDD"], GND: [3, "GND"], SIG: [4, "SIG"] };
 const board = (body) => `(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
   (general (thickness 1.6)) (paper "A4")
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user "F.Silkscreen") (7 "B.SilkS" user "B.Silkscreen") (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user) (35 "F.Fab" user) (37 "B.Fab" user))
   (setup (pad_to_mask_clearance 0))
-  (net 0 "") (net 1 "VCC") (net 2 "V2") (net 3 "GND") (net 4 "SIG")
+  (net 0 "") (net 1 "VCC") (net 2 "VDD") (net 3 "GND") (net 4 "SIG")
   (gr_rect (start 0 0) (end 100 80) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts") (uuid "${U()}"))
   ${body}
 )
@@ -64,12 +64,13 @@ const board = (body) => `(kicad_pcb (version 20241229) (generator "pcbnew") (gen
 
 const N = NETS;
 // U1 at (30,30): pin 1 (27.5,28) VCC, pin 2 (27.5,29) GND, pin 3 (27.5,30) SIG, pin 6 (32.5,32) V2, pin 7 (32.5,31) GND
-// C1 (VCC/GND) 1.5 mm left of pin 1; C2 (V2/GND) far away; R1 takes SIG 10 mm away over one via
+// C1 (VCC/GND) 1.5 mm left of pin 1; C2 (V2, the net VDD, and GND) far away; R1 takes SIG on its pad 2 at (17.5,30),
+// 10 mm of track away through two vias.  A length counts the height of its vias as the desktop does: 10 + 2 x 1.58 mm
 const BOARD = board([
   chip("U1", 30, 30, 0, "F.Cu", { 1: N.VCC, 2: N.GND, 3: N.SIG, 6: N.V2, 7: N.GND }),
   cap("C1", 25.5, 28, 0, "F.Cu", N.VCC, N.GND),
   cap("C2", 60, 60, 0, "F.Cu", N.V2, N.GND),
-  cap("R1", 17, 30, 0, "F.Cu", N.SIG, null),
+  cap("R1", 17, 30, 0, "F.Cu", null, N.SIG),
   seg([27.5, 28], [26, 28], "F.Cu", N.VCC),                    // VCC: 1.5 mm, 0.25 wide
   seg([27.5, 30], [22.5, 30], "F.Cu", N.SIG), via([22.5, 30], N.SIG), seg([22.5, 30], [17.5, 30], "B.Cu", N.SIG), via([17.5, 30], N.SIG),
 ].join("\n  "));
@@ -83,23 +84,23 @@ test("parse reads every check and says what it does not understand", () => {
   assert.deepEqual(p.errors, [], JSON.stringify(p.errors));
   assert.deepEqual(p.lines.map((l) => l.check), ["length", "match", "impedance", "impedance", "decap", "ir_drop", "ir_drop", "vias", "width", "routed", "distance"]);
   assert.deepEqual(p.lines[0].targets, ["USB_DP", "USB_DN"]);
-  const [bad] = engine(BOARD, [{ kind: "design_assertions", parse: "length <= 50 mm\nfrobnicate X\ndistance U1 <= 5 mm\nmatch A B <= 3 mm\nlength SIG <= fifty" }]);
+  const [bad] = engine(BOARD, [{ kind: "design_assertions", parse: "length <= 50 mm\nfrobnicate X\ndistance U1 <= 5 mm\nmatch A B 3 mm\nlength SIG <= fifty" }]);
   assert.equal(bad.lines.length, 0, JSON.stringify(bad.lines));
   assert.equal(bad.errors.length, 5, JSON.stringify(bad.errors));
   for (const e of bad.errors) assert.ok(e.message && e.line, JSON.stringify(e));
 });
 
 test("length, vias and width measure the tracks the board has", () => {
-  let r = one("length SIG <= 10.5 mm"); assert.equal(r.pass, true, JSON.stringify(r)); near(r.lines[0].measured, 10, 0.2, "SIG length");
-  r = one("length SIG <= 9 mm"); assert.equal(r.pass, false); assert.ok(r.lines[0].detail, "a failing line says which net");
+  let r = one("length SIG <= 13.5 mm"); assert.equal(r.pass, true, JSON.stringify(r)); near(r.lines[0].measured, 13.16, 0.2, "SIG length");
+  r = one("length SIG <= 12 mm"); assert.equal(r.pass, false); assert.ok(r.lines[0].detail, "a failing line says which net");
   assert.equal(one("length SIG >= 9 mm").pass, true);
   assert.equal(one("vias SIG <= 2").pass, true); assert.equal(one("vias SIG <= 1").pass, false); assert.equal(one("vias SIG <= 1").lines[0].measured, 2);
   assert.equal(one("width VCC SIG >= 0.25 mm").pass, true); assert.equal(one("width VCC >= 0.3 mm").pass, false); near(one("width VCC >= 0.3 mm").lines[0].measured, 0.25, 1e-6, "width");
 });
 
 test("match takes the spread of the nets", () => {
-  const r = one("match VCC SIG within 0.5 mm"); assert.equal(r.pass, false); near(r.lines[0].measured, 8.5, 0.3, "spread");
-  assert.equal(one("match VCC SIG within 9 mm").pass, true);
+  const r = one("match VCC SIG within 0.5 mm"); assert.equal(r.pass, false); near(r.lines[0].measured, 11.66, 0.3, "spread");
+  assert.equal(one("match VCC SIG within 12 mm").pass, true);
 });
 
 test("routed sees the open connections", () => {
@@ -116,13 +117,13 @@ test("distance is centre to centre", () => {
 
 test("decap wants a capacitor beside every supply pin", () => {
   const far = one("decap U1 within 3 mm"); assert.equal(far.pass, false, JSON.stringify(far));     // V2's capacitor is across the board
-  assert.match(JSON.stringify(far.lines[0]), /6|V2/);
+  assert.match(JSON.stringify(far.lines[0]), /6|VDD/);
   assert.ok(far.lines[0].ids && far.lines[0].ids.length, "the failing pin's part can be shown");
   assert.equal(one("decap U1 within 60 mm").pass, true);
 });
 
 test("a requirement passes only when all of its lines do, and nets that match nothing fail", () => {
-  const a = run(["length SIG <= 11 mm\nvias SIG <= 2\n# note", "length SIG <= 11 mm; vias SIG <= 1", "length NOPE* <= 5 mm", "what is this"]);
+  const a = run(["length SIG <= 14 mm\nvias SIG <= 2\n# note", "length SIG <= 14 mm; vias SIG <= 1", "length NOPE* <= 5 mm", "what is this"]);
   assert.deepEqual(a.results.map((r) => r.pass), [true, false, false, false], JSON.stringify(a.results).slice(0, 900));
   assert.equal(a.results[0].lines.length, 2); assert.equal(a.results[1].lines.filter((l) => !l.pass).length, 1);
   assert.equal(a.passed, 1); assert.equal(a.failed, 3);
