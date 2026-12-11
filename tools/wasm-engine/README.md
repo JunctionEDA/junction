@@ -85,7 +85,7 @@ then fails to link on nanodbc.
 
 and the build itself:
 
-    cd $J && JX_SRC=$J python3 tools/wasm-engine/gen-ninja.py
+    cd $J && JX_SRC=$J python3 tools/wasm-engine/gen-ninja.py $R/build/wasm/build.ninja
     source $R/emsdk/emsdk_env.sh && cd $R/build/wasm && ninja -k 0      # about 17 minutes cold; some 35 files fail, see step 5
     cd $J && bash tools/wasm-engine/link.sh && bash tools/wasm-engine/link-sch.sh
     JX_ENGINE_DST=/tmp/junction-engine-mac bash tools/wasm-engine/package.sh   # without JX_ENGINE_DST it writes server/vendor/junction-engine
