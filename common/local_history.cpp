@@ -1026,7 +1026,7 @@ SNAPSHOT_COMMIT_RESULT LOCAL_HISTORY::commitInBackground( const wxString& aProje
     }
 
     git_signature* rawSig = nullptr;
-    git_signature_now( &rawSig, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &rawSig, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( rawSig, &git_signature_free );
 
     git_commit* parent = nullptr;
@@ -1132,12 +1132,12 @@ bool LOCAL_HISTORY::Init( const wxString& aProjectPath )
 
             if( f.IsOpened() )
             {
-                f.Write( wxS( "KiCad Local History Directory\n"
-                              "=============================\n\n"
+                f.Write( wxS( "Junction Local History Directory\n"
+                              "================================\n\n"
                               "This directory contains automatic snapshots of your project files.\n"
-                              "KiCad periodically saves copies of your work here, allowing you to\n"
+                              "Junction periodically saves copies of your work here, allowing you to\n"
                               "recover from accidental changes or data loss.\n\n"
-                              "You can browse and restore previous versions through KiCad's\n"
+                              "You can browse and restore previous versions through Junction's\n"
                               "File > Local History menu.\n\n"
                               "To disable this feature:\n"
                               "  Preferences > Common > Project Backup > Enable automatic backups\n\n"
@@ -1222,7 +1222,7 @@ static SNAPSHOT_COMMIT_RESULT commitSnapshotWithLock( git_repository* repo, git_
     std::unique_ptr<git_tree, decltype( &git_tree_free )> tree( rawTree, &git_tree_free );
 
     git_signature* rawSig = nullptr;
-    git_signature_now( &rawSig, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &rawSig, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( rawSig,
                                                                          &git_signature_free );
 
@@ -1603,7 +1603,7 @@ bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, con
     }
 
     git_signature* sigRaw = nullptr;
-    git_signature_now( &sigRaw, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &sigRaw, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( sigRaw, &git_signature_free );
 
     wxString msg = aMessage.IsEmpty() ? wxS("Discard unsaved ") + aFileType : aMessage;

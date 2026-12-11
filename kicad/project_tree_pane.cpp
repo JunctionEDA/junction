@@ -1200,7 +1200,7 @@ void PROJECT_TREE_PANE::openInTextEditor( const std::vector<wxString>& aFileName
 
     if( editorname.IsEmpty() )
     {
-        wxMessageBox( _( "No text editor selected in KiCad.  Please choose one." ) );
+        wxMessageBox( _( "No text editor selected in Junction.  Please choose one." ) );
         return;
     }
 

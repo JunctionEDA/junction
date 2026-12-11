@@ -268,7 +268,7 @@ namespace
         auto refuseUnreadable = [&]()
         {
             wxLogTrace( traceGit, "Host key from %s cannot be read, refusing it", aHost );
-            return refuse( wxString::Format( _( "KiCad could not read the key %s presented, so the connection was "
+            return refuse( wxString::Format( _( "Junction could not read the key %s presented, so the connection was "
                                                 "not made. Ask your administrator which host key the server uses." ),
                                              wxString::FromUTF8( aHost ) ) );
         };

@@ -133,7 +133,7 @@ bool DIALOG_KICAD_MERGE_3WAY::CanOpen( REPORTER& aReporter )
     if( Pgm().IsGUI() )
         return true;
 
-    aReporter.Report( _( "--interactive requires a GUI KiCad process; the console "
+    aReporter.Report( _( "--interactive requires a GUI Junction process; the console "
                          "kicad-cli cannot open dialogs.\n" ),
                       RPT_SEVERITY_ERROR );
     return false;

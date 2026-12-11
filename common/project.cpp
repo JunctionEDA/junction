@@ -124,7 +124,7 @@ bool PROJECT::AttachGitRepository()
     {
         git_repository_free( repo );
         common->SetAttachError( _( "The git repository holding this project has no working folder, so "
-                                   "KiCad cannot use it. Clone the repository normally and open the "
+                                   "Junction cannot use it. Clone the repository normally and open the "
                                    "project from the clone." ) );
         return false;
     }

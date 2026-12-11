@@ -288,7 +288,7 @@ bool BACK_ANNOTATE::FetchNetlistFromPCB( std::string& aNetlist )
     {
         DisplayErrorMessage( m_frame, _( "Cannot fetch PCB netlist because Schematic Editor is opened in "
                                          "stand-alone mode.\n"
-                                         "You must launch the KiCad project manager and create a project." ) );
+                                         "You must launch the Junction project manager and create a project." ) );
         return false;
     }
 

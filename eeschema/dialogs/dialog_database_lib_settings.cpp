@@ -198,7 +198,7 @@ static wxString describeFailure( DB_FAILURE aFailure, const DATABASE_SOURCE& aSo
     case FAILURE::NOT_SUPPORTED_ON_PLATFORM: return _( "Microsoft Access databases can only be read on Windows." );
 
     case FAILURE::INVALID_TYPE:
-        return wxString::Format( _( "This KiCad does not know the database type '%s'." ),
+        return wxString::Format( _( "This version of Junction does not know the database type '%s'." ),
                                  From_UTF8( aSource.type_name ) );
 
     case FAILURE::NETWORK_WAL:

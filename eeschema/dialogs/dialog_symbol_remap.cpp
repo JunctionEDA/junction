@@ -73,7 +73,7 @@ DIALOG_SYMBOL_REMAP::DIALOG_SYMBOL_REMAP( SCH_EDIT_FRAME* aParent ) :
     wxString text;
 
     text = _( "This schematic currently uses the project symbol library list look up method "
-              "for loading library symbols.  KiCad will attempt to map the existing symbols "
+              "for loading library symbols.  Junction will attempt to map the existing symbols "
               "to use the new symbol library table.  Remapping will change some project files "
               "and schematics may not be compatible with older versions of KiCad.  All files "
               "that are changed will be backed up to the \"rescue-backup\" folder in the project "
