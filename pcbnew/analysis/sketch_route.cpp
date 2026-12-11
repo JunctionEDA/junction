@@ -366,14 +366,14 @@ NET_ENDS endsOf( const MNet& aNet, const Pt& S, const Pt& E )
     NET_ENDS out;
     out.clusters = (int) aNet.clusters.size();
 
-    struct NEAR
+    struct NEAR_PT
     {
         double d = std::numeric_limits<double>::infinity();
         Pt     p{};
         const MCond* c = nullptr;
     };
 
-    std::vector<NEAR> ns( aNet.clusters.size() ), ne( aNet.clusters.size() );
+    std::vector<NEAR_PT> ns( aNet.clusters.size() ), ne( aNet.clusters.size() );
 
     for( size_t i = 0; i < aNet.clusters.size(); i++ )
     {
