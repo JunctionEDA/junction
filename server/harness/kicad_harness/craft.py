@@ -793,11 +793,12 @@ def _segs_dist(a, b, c, d) -> float:
 def _fanout(self, ref: str, nets: list | None = None, far: float = 4.0, pad_len: float | None = None, apply: bool = True,
             rows: int | None = None, first: float | None = None, style: str = "ring", length: float = 1.5, spacing: float | None = None,
             turn: str | None = None, toward=None, vias: bool = False, via: tuple | None = None, kind: str | None = None,
-            skip_rings: int | str = 1, via_in_pad: bool = False) -> dict:
+            skip_rings: int | str = 1, via_in_pad: bool = False, streets: bool = False) -> dict:
     """kind="bga" (or a footprint whose library name says BGA): Route > Fanout BGA instead, a dogbone per ball (a 45
     degree track to a via between four balls, away from the package centre); the outer `skip_rings` rings escape on the
     surface except their supply and ground balls; via_in_pad puts the via in the pad where none fits between the balls;
-    via=(size, drill).  Returns {"vias", "skipped", "grid", ...} as apply_changes op "fanout" reports it.
+    via=(size, drill).  Returns {"vias", "skipped", "grid", ...} as apply_changes op "fanout" reports it; streets=True
+    adds "streets" and "supplies" (board.streets(ref)): the channels between the via rows and the supply balls a pour reaches.
     skip_rings="auto" leaves as many rings on the surface as tracks fit between two balls (1.0 mm pitch with 0.15 mm
     tracks: three rings).  A ball whose usual corner is taken (a via or track of another net, a pad of a part under
     the package) takes another free corner, and a ball beside its net's own via joins it ("moved" counts the former).
@@ -855,8 +856,12 @@ def _fanout(self, ref: str, nets: list | None = None, far: float = 4.0, pad_len:
         det = next((d.get("fanout") for d in (r.get("details") or []) if isinstance(d, dict) and d.get("fanout")), None)
         out = (det or [{}])[0] if det else {}
         self._geom = None
-        return {"vias": out.get("vias", 0), "skipped": out.get("skipped_why", {}), "grid": out.get("grid"), "pitch_mm": out.get("pitch_mm"), "first_skipped": out.get("first_skipped", []),
-                "moved": out.get("moved", 0), "rings": out.get("rings", []), "layers": out.get("layers", []), "note": out.get("note")}
+        res = {"vias": out.get("vias", 0), "skipped": out.get("skipped_why", {}), "grid": out.get("grid"), "pitch_mm": out.get("pitch_mm"), "first_skipped": out.get("first_skipped", []),
+               "moved": out.get("moved", 0), "rings": out.get("rings", []), "layers": out.get("layers", []), "note": out.get("note")}
+        if streets and apply:
+            st = self.streets(ref)
+            res["streets"], res["supplies"] = st.get("streets", []), st.get("supplies", [])
+        return res
     pads = [q for q in part["pads"] if q[0]]
     if len(pads) < 20:
         return {"vias": 0, "pins": [], "skipped": {}, "note": f"{ref} has fewer than 20 pins"}

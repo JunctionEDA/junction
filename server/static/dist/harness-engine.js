@@ -162785,6 +162785,40 @@ async function boardModels(doc2) {
     note: unchecked ? "KiCad's 3D library could not be listed from here, so those parts were not checked." : replaced.length ? "Replaced parts are shown with the closest model KiCad's 3D library has; the assign_models edit writes that model into the footprint so every viewer shows it. Parts without a model are drawn as a plain stand-in shape." : missing.length ? "Parts without a model are drawn as a plain stand-in shape in the 3D view." : void 0
   };
 }
+async function handRoute(input) {
+  const { doc: doc2, path: path2 } = await resolveDoc(input.doc);
+  if (doc2.type !== "pcb") throw new ToolError("hand_route works on a board.");
+  const ed = ED();
+  const run2 = !ed ? null : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("lanes") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run2) throw new ToolError("The board engine is not available here: this server was built without it, or it could not start in this editor.");
+  const kinds = { streets: "bga_streets", planar_order: "planar_order", lanes: "lanes", islands: "pour_islands", tune: "tune_flight" };
+  const kind = kinds[String(input.action || "")];
+  if (!kind) throw new ToolError("hand_route: action is streets, planar_order, lanes, islands or tune.");
+  const req = { kind };
+  for (const [k, v] of Object.entries(input)) if (!["doc", "document", "action", "project", "max"].includes(k) && v !== void 0 && v !== null) req[k] = v;
+  const a = await run2(req);
+  if (!a) throw new ToolError("The board engine on this server does not have the hand routing tools yet (an older engine build).");
+  if (typeof a.error === "string") throw new ToolError(a.error);
+  if (kind === "lanes") {
+    const lanes = Array.isArray(a.lanes) ? a.lanes : [];
+    const edits = a.fits || input.force === true ? lanes.filter((l) => Array.isArray(l.points) && l.points.length > 1).map((l) => ({ op: "add_track", net: l.net, layer: a.layer, width: l.width_mm, points: l.points })) : [];
+    const { items, ...rest } = a;
+    void items;
+    return { document: path2, ...rest, edits, note: a.fits ? "Nothing is drawn yet: pass edits to apply_changes as they are (the harness's board.lanes does it for you)." : "Nothing fits until every clash is cleared: move the centre line, change the pitch or the order, give waypoints, or free the street. No edits are offered for a bundle that does not fit (force: true overrides)." };
+  }
+  if (kind === "tune_flight") {
+    const { changes, ...rest } = a;
+    return { document: path2, ...rest, would_change: Array.isArray(changes) ? changes.length : 0, note: "A preview: lay it with a tune_flight edit (the same fields) in apply_changes, or board.tune_flight()." };
+  }
+  if (kind === "bga_streets" && Array.isArray(a.streets)) {
+    const max = typeof input.max === "number" ? input.max : 400;
+    if (a.streets.length > max) {
+      a.streets_omitted = a.streets.length - max;
+      a.streets = a.streets.slice(0, max);
+    }
+  }
+  return { document: path2, ...a };
+}
 async function fitsCheck(input) {
   const { doc: doc2, path: path2 } = await resolveDoc(input.doc);
   const P5 = PCB3();
@@ -224771,10 +224805,27 @@ async function planSketch(doc2, e) {
   return a || void 0;
 }
 async function planKicadEngine(doc2, e) {
+  const fail = (error) => ({ changes: [], detail: {}, line: "", error });
+  if (e.op === "tune_flight") {
+    const ed = ED();
+    const analyse = !ed ? null : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("tune_flight") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+    if (!analyse) return void 0;
+    if (!Array.isArray(e.nets) || !e.nets.length) return fail("tune_flight: nets lists the nets to bring to one flight time");
+    const req = { kind: "tune_flight" };
+    for (const k of ["nets", "match", "target_ps", "tolerance_ps", "area", "stretches", "from", "to", "measure", "side", "amplitude", "spacing", "corner", "single_sided", "replace", "passes"]) if (e[k] !== void 0) req[k] = e[k];
+    const a = await analyse(req);
+    if (!a) return void 0;
+    if (typeof a.error === "string") return fail(a.error);
+    const changes = Array.isArray(a.changes) ? a.changes : [];
+    const rows3 = Array.isArray(a.nets) ? a.nets : [];
+    const detail = { ok: a.ok, target_ps: a.target_ps, target_from: a.target_from, tolerance_ps: a.tolerance_ps, measured: a.measured, passes: a.passes, patterns: a.patterns, nets: rows3 };
+    if (!changes.length) return a.ok ? { changes: [], detail, line: "", error: `tune_flight: every net is already within ${a.tolerance_ps} ps of ${a.target_ps} ps; nothing to tune` } : fail(`tune_flight: no pattern could be laid: ${JSON.stringify(rows3.filter((r5) => !r5.ok).map((r5) => ({ net: r5.net, error_ps: r5.error_ps, note: r5.note })))}`);
+    const off = rows3.filter((r5) => !r5.ok).length;
+    return { changes, detail, line: `Tune ${rows3.length} net${rows3.length === 1 ? "" : "s"} to ${a.target_ps} ps (${a.measured}): ${a.patterns} pattern${a.patterns === 1 ? "" : "s"}${off ? `, ${off} still off` : ", all within " + a.tolerance_ps + " ps"}` };
+  }
   const run2 = kicadRouter();
   if (!run2) return void 0;
   const nm5 = (v) => Math.round(Number(v) * 1e6);
-  const fail = (error) => ({ changes: [], detail: {}, line: "", error });
   const okPt = (p) => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]));
   if (e.op === "route_selected") {
     const ids2 = [];
@@ -224814,7 +224865,7 @@ async function planKicadEngine(doc2, e) {
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
     const at7 = { x: nm5(e.at[0]), y: nm5(e.at[1]) };
     let to = { x: nm5(e.to[0]), y: nm5(e.to[1]) };
-    const head3 = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm5(0.5), ...at7, ...typeof e.net === "string" && e.net ? { net: e.net } : {}, ...typeof e.layer === "string" && e.layer ? { layer: e.layer } : {} }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7 }];
+    const head3 = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm5(0.5), ...at7, ...typeof e.net === "string" && e.net ? { net: e.net } : {}, ...typeof e.layer === "string" && e.layer ? { layer: e.layer } : {} }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at7, ex: nm5(e.to[0]), ey: nm5(e.to[1]) }];
     const ux = to.x - at7.x, uy = to.y - at7.y, ul = Math.hypot(ux, uy);
     if (ul > 0 && e.side !== "as_given") {
       const off = (sg) => ({ x: Math.round(to.x - uy / ul * nm5(1) * sg), y: Math.round(to.y + ux / ul * nm5(1) * sg) });
@@ -225470,7 +225521,8 @@ function build3(input) {
         case "route_selected":
         case "tune":
         case "teardrops":
-        case "regenerate": {
+        case "regenerate":
+        case "tune_flight": {
           pcbOnly(e.op);
           const plan2 = e.__kengine;
           if (!plan2) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it could not start in this editor");
@@ -227219,7 +227271,7 @@ var init_proposals2 = __esm({
       auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"]
     };
     SKETCH_OPS = /* @__PURE__ */ new Set(["sketch_route", "route_bus", "sketch_place"]);
-    ENGINE_OPS = /* @__PURE__ */ new Set(["route_selected", "tune", "teardrops", "regenerate"]);
+    ENGINE_OPS = /* @__PURE__ */ new Set(["route_selected", "tune", "teardrops", "regenerate", "tune_flight"]);
     RULE_KEYS = [
       ["clearance", "clearance"],
       ["track_width", "track width"],
@@ -294515,6 +294567,12 @@ var Workspace = class {
         return on2(() => getItems(rest()));
       case "fits":
         return on2(() => fitsCheck(rest()));
+      case "hand_route": {
+        const b = this.docs.find((d) => d.docType === "kicad_pcb");
+        if (!b) throw new ToolError("This project has no board.");
+        this.open(b);
+        return handRoute(rest());
+      }
       case "find_datasheets":
         return on2(() => findDatasheets(rest()));
       case "find_parts":

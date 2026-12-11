@@ -193,7 +193,7 @@ function session(entry: DocEntry): DocSession {
 /** The assistant's tools as an activity beside its name on everyone's canvas (a person's tool shows the same way). */
 const ACTIVITY: Record<string, string> = {
   apply_changes: "Editing", undo_changes: "Undoing a change", redo_changes: "Redoing a change", run_python: "Running a script",
-  run_checks: "Running checks", check_layout: "Checking the layout", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
+  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
   render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
   list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
   get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
@@ -834,7 +834,7 @@ const HARNESS_CALLS: Record<string, string> = {
   check_signal_integrity: "check_signal_integrity", simulate_power: "simulate_power", kicad_export: "kicad_export", drawings: "drawings", systems: "systems", harnesses: "harnesses", simulate: "simulate",
   releases: "releases", database_libraries: "database_libraries", requirements: "requirements", part_revisions: "part_revisions", design_blocks: "design_blocks", footprint_libraries: "footprint_libraries", pin_planning: "pin_planning",
   // board.fits(): fix_corners and the hand-via helpers lean on it; without it here they took every path as free (shorts at BGA balls)
-  fits: "fits",
+  fits: "fits", hand_route: "hand_route",
 };
 
 interface ChangeRecord { docId: string; title: string; edits: string[]; undo: UndoRecord & { rules?: unknown } }
@@ -3020,6 +3020,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   })),
   get_items: (req) => withDocument(req, req.args.document, async () => ({ result: await design.getItems(without(req.args)) })),
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
+  // hand routing by the numbers: streets, planar order, lanes, pour islands, a tune preview (design.handRoute, read-only)
+  hand_route: (req) => withDocument(req, "board", async () => ({ result: await design.handRoute(without(req.args)) })),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),

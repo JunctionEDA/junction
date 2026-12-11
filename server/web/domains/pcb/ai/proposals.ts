@@ -613,7 +613,7 @@ async function planSketch(doc: any, e: Edit): Promise<Record<string, any> | unde
 }
 /** What KiCad's engine answered for route_selected / tune / teardrops / regenerate. */
 interface KicadEnginePlan { changes: any[]; detail: Record<string, unknown>; line: string; error?: string }
-const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]);
+const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate", "tune_flight"]);
 /**
  * The edits that run one of KiCad's own tools on the engine (PNS_HEADLESS_SESSION, pcbnew/router):
  *   route_selected {refs?: [...], ids?: [...]}            Route > Autoroute Selected: every unrouted end of the parts /
@@ -627,9 +627,26 @@ const ENGINE_OPS = new Set(["route_selected", "tune", "teardrops", "regenerate"]
  * Undefined when there is no engine.
  */
 async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | undefined> {
+  const fail = (error: string): KicadEnginePlan => ({ changes: [], detail: {}, line: "", error });
+  if (e.op === "tune_flight") {
+    // a group of nets brought to one flight time, each with one tuning pattern on its stretch (pcbnew/analysis/hand_tune.cpp)
+    const ed = ED(); const analyse: ((r: { kind: string; [k: string]: unknown }) => Promise<any>) | null = !ed ? null : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis
+      : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("tune_flight") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+    if (!analyse) return undefined;
+    if (!Array.isArray(e.nets) || !e.nets.length) return fail("tune_flight: nets lists the nets to bring to one flight time");
+    const req: Record<string, unknown> = { kind: "tune_flight" };
+    for (const k of ["nets", "match", "target_ps", "tolerance_ps", "area", "stretches", "from", "to", "measure", "side", "amplitude", "spacing", "corner", "single_sided", "replace", "passes"]) if (e[k] !== undefined) req[k] = e[k];
+    const a = await analyse(req as { kind: string }); if (!a) return undefined;
+    if (typeof a.error === "string") return fail(a.error);
+    const changes: any[] = Array.isArray(a.changes) ? a.changes : []; const rows: any[] = Array.isArray(a.nets) ? a.nets : [];
+    const detail = { ok: a.ok, target_ps: a.target_ps, target_from: a.target_from, tolerance_ps: a.tolerance_ps, measured: a.measured, passes: a.passes, patterns: a.patterns, nets: rows };
+    if (!changes.length) return a.ok ? { changes: [], detail, line: "", error: `tune_flight: every net is already within ${a.tolerance_ps} ps of ${a.target_ps} ps; nothing to tune` }
+      : fail(`tune_flight: no pattern could be laid: ${JSON.stringify(rows.filter((r) => !r.ok).map((r) => ({ net: r.net, error_ps: r.error_ps, note: r.note })))}`);
+    const off = rows.filter((r) => !r.ok).length;
+    return { changes, detail, line: `Tune ${rows.length} net${rows.length === 1 ? "" : "s"} to ${a.target_ps} ps (${a.measured}): ${a.patterns} pattern${a.patterns === 1 ? "" : "s"}${off ? `, ${off} still off` : ", all within " + a.tolerance_ps + " ps"}` };
+  }
   const run = kicadRouter(); if (!run) return undefined;
   const nm = (v: unknown) => Math.round(Number(v) * 1e6);
-  const fail = (error: string): KicadEnginePlan => ({ changes: [], detail: {}, line: "", error });
   const okPt = (p: unknown) => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]));
   if (e.op === "route_selected") {
     const ids: string[] = [];
@@ -661,7 +678,7 @@ async function planKicadEngine(doc: any, e: Edit): Promise<KicadEnginePlan | und
     if (e.corner === "round" || e.corner === "chamfer") meander.cornerStyle = e.corner;
     if (typeof e.single_sided === "boolean") meander.singleSided = e.single_sided;
     const at = { x: nm(e.at[0]), y: nm(e.at[1]) }; let to = { x: nm(e.to[0]), y: nm(e.to[1]) };
-    const head = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at, ...(typeof e.net === "string" && e.net ? { net: e.net } : {}), ...(typeof e.layer === "string" && e.layer ? { layer: e.layer } : {}) }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at }];
+    const head = [{ op: "tune", step: "cancel", mode }, { op: "tune", step: "hover", mode, threshold: nm(0.5), ...at, ...(typeof e.net === "string" && e.net ? { net: e.net } : {}), ...(typeof e.layer === "string" && e.layer ? { layer: e.layer } : {}) }, { op: "tune", step: "start", mode, meander, replace: e.replace !== false, ...at, ex: nm(e.to[0]), ey: nm(e.to[1]) }];
     // KiCad lays the meanders on the side of the track the pointer is on; an end given on the track itself leaves the
     // side to chance, and on the side of a neighbour (a pair's other line) nothing fits.  Unless side is given, the
     // tuner is previewed with the end a millimetre to each side and the better side is laid: tuned first, then the
@@ -1057,7 +1074,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "add", text: `Route ${plan.nets.join(", ") || "a track"} with KiCad's router (${plan.mode}): ${tracks} track segment${tracks === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}`, ids });
           break;
         }
-        case "route_selected": case "tune": case "teardrops": case "regenerate": {
+        case "route_selected": case "tune": case "teardrops": case "regenerate": case "tune_flight": {
           // one of KiCad's own tools on the engine (planKicadEngine)
           pcbOnly(e.op); const plan = e.__kengine as KicadEnginePlan | undefined; if (!plan) throw new ToolError("KiCad's engine is not available here: this server was built without it, or it could not start in this editor");
           if (plan.error) throw new ToolError(plan.error);
