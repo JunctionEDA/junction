@@ -228050,7 +228050,7 @@ function writeRules(pro, r) {
     for (const ed of JSON.parse(String(r.pro_edits))) setPath3(pro, ed.path, ed.value);
     return;
   }
-  const ns2 = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } };
+  const ns2 = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 4 } };
   if (!Array.isArray(ns2.classes)) ns2.classes = [];
   const name = String(r.net_class || "Default");
   let c = ns2.classes.find((x) => x && x.name === name);
