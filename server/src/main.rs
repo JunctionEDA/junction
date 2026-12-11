@@ -599,6 +599,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/parts/vendors", get(parts::list_vendors))
         .route("/api/parts/keys/{vendor}", axum::routing::put(parts::put_key).delete(parts::delete_key))
         .route("/api/parts/search", get(parts::search))
+        .route("/api/parts/recent", get(parts::recent::list).post(parts::recent::add).delete(parts::recent::forget))
         .route("/api/parts/part", get(parts::get_part))
         .route("/api/parts/status", post(parts::part_status))
         .route("/api/parts/quote", post(parts::quote))

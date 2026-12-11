@@ -313,7 +313,7 @@
   },
   {
     "name": "find_parts",
-    "description": "Find parts that are not on the design yet. Searches KiCad's official libraries by name (symbols, or footprints with kind \"footprint\") and, for symbols, the part vendors (LCSC/JLCPCB, and Mouser and DigiKey when keys are set) by description or part number. With `library`, lists what that KiCad library holds, filtered by the query. Returns library ids written Library:Name, which add_symbol and the Footprint field take as they are, and vendor parts as {vendor, id}.",
+    "description": "Find parts that are not on the design yet. Searches KiCad's official libraries by name (symbols, or footprints with kind \"footprint\") and, for symbols, the part vendors (LCSC/JLCPCB, and Mouser and DigiKey when keys are set) by description or part number. With `library`, lists what that KiCad library holds, filtered by the query. With `recent: true`, lists the vendor parts the person placed lately (newest first, in the web editor or the desktop app), the same list the choosers show under Vendors while the search box is empty. Returns library ids written Library:Name, which add_symbol and the Footprint field take as they are, and vendor parts as {vendor, id}.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -335,6 +335,10 @@
         "vendor": {
           "type": "string",
           "description": "Limit the vendor search to one of lcsc, mouser, digikey, or \"none\" to skip vendors."
+        },
+        "recent": {
+          "type": "boolean",
+          "description": "List the person's recently used vendor parts instead of searching (no query needed)."
         }
       },
       "additionalProperties": false

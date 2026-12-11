@@ -45,7 +45,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `check_signal_integrity`, `simulate_power` | Signal integrity; DC drop, AC PDN and thermal |
 | `simulate`, `simulate_em` | SPICE (with Monte Carlo and smoke) and openEMS |
 | `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |
-| `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts, BOM with prices and checks |
+| `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts (and, with `recent: true`, the vendor parts you placed lately), BOM with prices and checks |
 | `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
 | `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks: search the [Library](/docs/design/library), add, save with board layout, share |
 | `enclosure_from_board` | A case fitted to the board (standoffs, connector openings) as a plan, STEP or STL |

@@ -453,7 +453,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         for (const x of items) if (x.score > 1 && (!best || (x.exact && !best.exact) || (x.exact === best.exact && x.score > best.score))) best = { key: itemKey(g, x.it), score: x.score, exact: x.exact };
         if (!open) continue;
         // a vendor search keeps its "Searching…" row above the results that have come in so far
-        if (g.loading && (!items.length || g.type === "source")) out.push({ key: g.key + "/@loading", depth: 1, group: g, label: g.type === "source" ? `Searching ${g.label.replace(/\s*\(.*$/, "")}…` : "Loading…", description: g.type === "source" && query ? `for "${query}"` : "", expandable: false, expanded: false });
+        if (g.loading && (!items.length || g.type === "source")) out.push({ key: g.key + "/@loading", depth: 1, group: g, label: g.type === "source" ? (query ? `Searching ${g.label.replace(/\s*\(.*$/, "")}…` : "Loading recently used…") : "Loading…", description: g.type === "source" && query ? `for "${query}"` : "", expandable: false, expanded: false });
         if (g.error) out.push({ key: g.key + "/@error", depth: 1, group: g, label: g.error, description: "", expandable: false, expanded: false });
         for (const { it } of items) {
           const k = itemKey(g, it), units = isSym ? it.units || 1 : 1, itemOpen = units > 1 && expanded.has(k);
@@ -918,6 +918,8 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       // FOOTPRINT_CHOOSER_FRAME / SYMBOL_CHOOSER_FRAME: every accepted pick joins their history
       if (fpChooser) rememberRecent(kind, it);
       else if (picker) rememberRecent(kind, it, { picker: true });
+      // a source's own record of what was picked (the vendors' recently used parts)
+      if (row.group.type === "source" && row.group.src && row.group.src.accepted) { try { row.group.src.accepted({ id: it.id, name: it.name }, kind); } catch { /* the pick goes on */ } }
       const edits = Object.assign({}, fieldEdits);
       const finish = (got: FetchedItem) => close({ kind, item: it, libId: got.libId || (isSym ? it.id : undefined), fpid: got.fpid || (isSym ? undefined : it.id), symbol: got.symbol, footprint: got.footprint,
         fields: Object.keys(edits).length ? Object.assign({}, got.fields || {}, edits) : got.fields, fieldEdits: edits, unit: row.unit || 1, bodyStyle: isSym ? currentBodyStyle() : undefined, keep: !!(keepBox && keepBox.checked),

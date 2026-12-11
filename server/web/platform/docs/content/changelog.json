@@ -3,6 +3,8 @@
     "id": "2026-12-11",
     "date": "2026-12-11",
     "items": [
+      { "title": "Recently used vendor parts", "summary": "The vendor parts you place are kept on your account, newest first, and listed in the Vendor Parts window until you search and in the Vendors group of Place Symbols and Place Footprints while the search box is empty, in the browser and in the desktop app alike. The MCP tool find_parts lists them with recent: true.", "doc": "design/vendor-parts" },
+      { "title": "Reopen a closed panel", "summary": "View > Reopen Last Closed Panel (Alt+Shift+T) brings back the pane you closed last. In the desktop app View > Closed Panels lists every closed pane, last closed first, including Junction's History pane.", "doc": "getting-started/editor-window" },
       { "title": "Join from stock KiCad", "summary": "People who use ordinary KiCad 10 can now edit a Junction board live: install the Junction plugin, press its button in the PCB Editor, sign in and pick the project. Edits go both ways as they are made, the others see them as in KiCad with their selection, offline edits are merged on the next join, and their KiCad refills zones when nobody has the desktop app open.", "doc": "collaboration/stock-kicad" },
       { "title": "PCB editor fixes from KiCad's tracker", "summary": "Picking a predefined width in Track & Via Properties now sticks (#26041). Imported CADSTAR, Altium, PADS and EasyEDA Pro boards keep their copper-to-edge clearance instead of half the board-edge line width, so pours no longer run up to the edge (#26104). Run Action from the API uses each action's own setting, so layerBottom goes to B.Cu (#26073)." }
     ]

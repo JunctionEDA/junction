@@ -58,6 +58,8 @@ export interface LibrarySource {
   /** `partial`, when given, may be called with the results so far while the search goes on. */
   search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>) => void): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>>;
   fetch(item: { id: string; name: string; description?: string; keywords?: string; library?: string }, kind: LibKind): Promise<FetchedItem>;
+  /** Optional: one of its items was picked in a chooser (OK / double-click), e.g. to list it as recently used. */
+  accepted?(item: { id: string; name: string }, kind: LibKind): void;
 }
 
 export interface LibraryEntry { name: string; description: string; source: "official" | "project" }
@@ -278,7 +280,7 @@ export function registerSource(source: LibrarySource): void {
     throw new Error("registerSource needs { id, label, kinds, search(), fetch() }");
   if (["official", "project", "placed", "recent"].includes(source.id)) throw new Error(`"${source.id}" is a built-in source id`);
   registered.set(source.id, { id: source.id, label: String(source.label || source.id), kinds: Array.isArray(source.kinds) && source.kinds.length ? source.kinds : ["symbol", "footprint"],
-    search: source.search.bind(source), fetch: source.fetch.bind(source) });
+    search: source.search.bind(source), fetch: source.fetch.bind(source), accepted: typeof source.accepted === "function" ? source.accepted.bind(source) : undefined });
   for (const fn of Array.from(sourceListeners)) fn();
 }
 export function unregisterSource(id: string): void { if (registered.delete(id)) for (const fn of Array.from(sourceListeners)) fn(); }

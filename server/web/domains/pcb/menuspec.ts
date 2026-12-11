@@ -19,6 +19,9 @@ export interface MenuActionMeta { id: string; label: string; tip: string | null;
 /** KiCad gives a handful of actions another default on macOS (redo, the zoom keys, Add Filled Zone, Repeat Last Item). */
 export { IS_MAC };
 const ACTIONS = (raw as unknown as { actions: Record<string, MenuActionMeta & { mac?: string }> }).actions;
+// Tools both editors register with an action of their own class (REOPEN_PANELS_TOOL::reopenLastPanel) act as common
+// actions: KiCad lists them with the common hotkeys, and their hotkeys work in either editor
+for (const [name, a] of Object.entries(ACTIONS)) if (name.startsWith("REOPEN_PANELS_TOOL::") && !ACTIONS[`ACTIONS::${a.id}`]) ACTIONS[`ACTIONS::${a.id}`] = a;
 if (IS_MAC) for (const a of Object.values(ACTIONS)) if (a.mac !== undefined && a.defKey === undefined) a.key = a.mac || null;
 const CLASS: Record<EditorKind, string> = { sch: "SCH_ACTIONS", pcb: "PCB_ACTIONS" };
 

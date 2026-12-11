@@ -130,6 +130,8 @@ protected:
     void onVendorTimer( wxTimerEvent& aEvent );
     void setVendorGroup( const wxString& aDesc, bool aSearching = false );
     void showVendorResults( const nlohmann::json& aAnswer, bool aDone = true );
+    /// Lists the vendor parts placed lately in the Vendors group (the search box is empty).
+    void showRecentVendorParts();
     void selectVendorRow( int aRow );
     void showVendorPart( const nlohmann::json& aPart );
     void clearVendorSelection();

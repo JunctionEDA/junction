@@ -14,7 +14,7 @@ const CLASS = { sch: "SCH_ACTIONS", pcb: "PCB_ACTIONS" };
 let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; console.log("  ok   " + name); } catch (e) { failed++; console.log("  FAIL " + name + "\n       " + String(e && e.message).split("\n").join("\n       ")); } }
 
-const meta = (ed, id) => SPEC[`${CLASS[ed]}::${id}`] || SPEC[`ACTIONS::${id}`] || null;
+const meta = (ed, id) => SPEC[`${CLASS[ed]}::${id}`] || SPEC[`ACTIONS::${id}`] || SPEC[`REOPEN_PANELS_TOOL::${id}`] || null;   // REOPEN_PANELS_TOOL: common to both editors (menuspec.ts)
 const normKey = (key) => { const parts = key.split("+"); let k = parts.pop() || ""; if (k === "" && key.endsWith("+")) { k = "+"; parts.pop(); } return [...["Ctrl", "Shift", "Alt"].filter((m) => parts.includes(m)), k.length === 1 ? k.toUpperCase() : k].join("+"); };
 const moduleKey = (k) => normKey(String(k).replace(/^Delete$/, "Del").replace(/^Insert$/, "Ins").replace(/\+Delete$/, "+Del"));
 function owners(ed) {
