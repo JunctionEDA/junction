@@ -84,7 +84,7 @@ await shot(a, '01-before');
 
 // ---- the command and its dialog, light and dark
 // the placer is listed like an external tool, beside the autorouter: Tools ▸ External Plugins ▸ Auto Place Footprints…
-const openMenu = async (page) => { await page.click('#kmenus [data-menu="tools"] > button'); await page.click('[data-sub="External Plugins"]'); const e = page.locator('[data-uiact$="autoplace"]'); await e.first().waitFor({ timeout: 5000 }).catch(() => {}); return e; };
+const openMenu = async (page, act = 'autoplace') => { await page.click('#kmenus [data-menu="tools"] > button'); await page.click('[data-sub="External Plugins"]'); const e = page.locator(`[data-uiact$="${act}"]`); await e.first().waitFor({ timeout: 5000 }).catch(() => {}); return e; };
 const entry = await openMenu(a);
 check('Tools ▸ External Plugins offers Auto Place Footprints…', await entry.count() === 1 && /Auto Place Footprints/.test(await entry.first().textContent()));
 await shot(a, '02-tools-menu');
@@ -118,13 +118,23 @@ check('redo places them again', same(placed, await spots(a)));
 // ---- the placed board routes
 const r = await a.evaluate(async () => { const E = window.CollabEditor; const ctx = window.CollabTools.pcb.lastCtx || null; const K = window.KiCadCanvas, P = window.PcbTools; const res = window.PcbAutoRouter.route(K, P, E.kdoc, null, { passes: 2 }); return { total: res.total, routed: res.routed, zone: res.zoneEnds + res.zoneCovered, why: res.connections.filter((c) => !c.routed).map((c) => c.net + ':' + c.reason) }; });
 check('the placed board routes completely', r.total > 5 && r.routed === r.total, JSON.stringify(r));
-await a.click('#kmenus [data-menu="route"] > button'); await a.locator('#kmenus [data-menu="route"] .dd >> text=Autoroute…').click(); await a.waitForSelector('.kd-dialog');
+// the autorouter sits beside the placer: Tools ▸ External Plugins ▸ Autoroute…
+await (await openMenu(a, 'autoroute')).first().click(); await a.waitForSelector('.kd-dialog');
+check('Tools ▸ External Plugins ▸ Autoroute… opens the Autoroute dialog', (await a.textContent('.kd-title span')) === 'Autoroute');
 const sc = a.locator('.kd-body select[data-k="scope"]'); if (await sc.count()) await sc.selectOption('all');
 await a.click('.kd-foot .btn.primary');
 await a.waitForFunction(() => { let n = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'segment') n++; const t = document.querySelector('.kd-title span'); return n > 0 && !(t && /Autorouting/.test(t.textContent)); }, null, { timeout: 300000 });
 await a.waitForTimeout(500); if (await a.locator('.kd-title span', { hasText: 'Autoroute finished' }).count()) await a.click('.kd-foot .btn.primary');
+// the hand layout's GND pour still holds the fill it had before the parts moved (Automatically refill zones is off, as in
+// KiCad): Fill All Zones (B), what the user does and what KiCad's DRC does first, before the rules are checked
+const fillOf = () => { const out = []; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'zone') out.push(JSON.stringify(it.node.filter((x) => Array.isArray(x) && x[0] === 'filled_polygon'))); return out.join('|'); };
+const staleFill = await a.evaluate(fillOf);
+await a.mouse.move(700, 450); await a.keyboard.press('b');
+await a.waitForFunction(([f, was]) => (0, eval)(f)() !== was, [`(${fillOf})`, staleFill], { timeout: 60000 });
+// the new fill lands before the connectivity built on it: give the ratsnest up to 20 s to settle, then check
+await a.waitForFunction(() => window.PcbTools.ratsnest(window.CollabEditor.kdoc).length === 0, null, { timeout: 20000 }).catch(() => {});
 const end = await a.evaluate(() => { const P = window.PcbTools, doc = window.CollabEditor.kdoc; const m = P.drc(doc, P.designSettings(window.CollabEditor.proSettings || null)); return { unconnected: P.ratsnest(doc).length, violations: m.filter((x) => ['clearance', 'copper_edge_clearance', 'shorting_items', 'courtyards_overlap'].includes(x.code)).length }; });
-check('placed and routed in the editor: nothing unconnected but what waits on a zone refill, no rule violations', end.unconnected <= r.zone && end.violations === 0, JSON.stringify({ end, zone: r.zone }));
+check('placed, routed and refilled in the editor: nothing unconnected, no rule violations', end.unconnected === 0 && end.violations === 0, JSON.stringify({ end, zone: r.zone }));
 await a.waitForTimeout(800); await shot(a, '07-placed-and-routed'); await b.waitForTimeout(1500); await shot(b, '08-placed-and-routed-peer-dark');
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 
