@@ -357,7 +357,7 @@ json ActiveRouteJson( const BOARD* aBoard, const json& aRequest )
                 between = between || ( !c.poured && c.aRef != c.bRef && has( refs, c.aRef ) && has( refs, c.bRef ) );
         }
 
-        auto near = []( const Pt& p, const Pt& q ) { return dist( p, q ) < 0.02; };
+        auto near_ = []( const Pt& p, const Pt& q ) { return dist( p, q ) < 0.02; };
 
         for( const CONN& c : all )
         {
@@ -374,7 +374,7 @@ json ActiveRouteJson( const BOARD* aBoard, const json& aRequest )
                 take = take || ( c.aRef == ref && c.aPad == pad ) || ( c.bRef == ref && c.bPad == pad );
 
             for( const Pt& p : at )
-                take = take || near( p, c.a ) || near( p, c.b );
+                take = take || near_( p, c.a ) || near_( p, c.b );
 
             for( size_t i = 1; i < cross.size(); i++ )
                 take = take || segsCross( cross[i - 1], cross[i], c.a, c.b );
@@ -382,7 +382,7 @@ json ActiveRouteJson( const BOARD* aBoard, const json& aRequest )
             for( const PICK& p : exact )
             {
                 take = take || ( ( p.net.empty() || bare( p.net ) == bare( c.net ) )
-                                 && ( ( near( p.a, c.a ) && near( p.b, c.b ) ) || ( near( p.a, c.b ) && near( p.b, c.a ) ) ) );
+                                 && ( ( near_( p.a, c.a ) && near_( p.b, c.b ) ) || ( near_( p.a, c.b ) && near_( p.b, c.a ) ) ) );
             }
 
             if( take )

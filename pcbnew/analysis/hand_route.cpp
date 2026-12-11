@@ -670,7 +670,7 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
         const Pt              L0 = body.front(), L1 = body.back();
 
         // ---- the two ends: what the net has on this layer nearest each end of the lane, in two different islands
-        struct NEAR
+        struct NEAR_
         {
             double d = std::numeric_limits<double>::infinity();
             Pt     p{};
@@ -678,7 +678,7 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
         };
 
         const size_t      nc = l.mnet->clusters.size();
-        std::vector<NEAR> ns( nc ), ne( nc );
+        std::vector<NEAR_> ns( nc ), ne( nc );
         bool              anyOnLayer = false;
 
         for( size_t i = 0; i < nc; i++ )
@@ -1503,7 +1503,7 @@ END escapeOf( const MDoc& D, const MNet& aNet, const MItem& aPart, const Pt& aTo
         if( !mine )
             continue;
 
-        double near = 3.0;
+        double near_ = 3.0;
 
         for( const MCond* c : cl->items )
         {
@@ -1512,9 +1512,9 @@ END escapeOf( const MDoc& D, const MNet& aNet, const MItem& aPart, const Pt& aTo
 
             const double d = dist( c->anchors.front(), { pick->x, pick->y } );
 
-            if( d < near )
+            if( d < near_ )
             {
-                near = d;
+                near_ = d;
                 out.at = c->anchors.front();
                 out.via = true;
                 out.viaSize = c->size;
@@ -2300,12 +2300,12 @@ json BgaStreetsJson( const BOARD* aBoard, const json& aRequest )
         if( c.kind == MCond::ZONE || !c.shape )
             continue;
 
-        bool near = false;
+        bool near_ = false;
 
         for( const Pt& p : c.anchors )
-            near = near || inField( p, 0.5 );
+            near_ = near_ || inField( p, 0.5 );
 
-        if( !near )
+        if( !near_ )
             continue;
 
         for( const std::string& l : c.layers )

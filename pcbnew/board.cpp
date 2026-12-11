@@ -81,10 +81,6 @@
 #include <tool/tool_manager.h>
 #include <tool/selection_conditions.h>
 #include <string_utils.h>
-#if defined( __MINGW32__ ) && defined( BS_THREAD_POOL_NATIVE_EXTENSIONS )
-#include <wx/wx.h> // before thread_pool.h's <windows.h>, as wx needs on MinGW
-#endif
-
 #include <thread_pool.h>
 #include <zone.h>
 #include <mutex>
@@ -95,15 +91,6 @@
 #include <advanced_config.h>
 #include <richio.h>
 #include <trace_helpers.h>
-#include <thread_pool.h>
-
-
-void ShardedCacheParallelFor( std::size_t aCount, const std::function<void( std::size_t )>& aFn )
-{
-    thread_pool& tp = GetKiCadThreadPool();
-
-    tp.submit_loop( std::size_t( 0 ), aCount, aFn, aCount ).wait();
-}
 
 // This is an odd place for this, but CvPcb won't link if it's in board_item.cpp like I first
 // tried it.

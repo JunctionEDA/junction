@@ -1232,7 +1232,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     page->SetSizer( row );
     m_book->AddPage( page, _( "Match Groups" ) );
 
-    auto cur = [this]() -> GROUP* { return m_curGroup < (int) m_model.groups.size() ? &m_model.groups[m_curGroup] : nullptr; };
+    auto cur = [this]() -> ANALYSIS::CM::GROUP* { return m_curGroup < (int) m_model.groups.size() ? &m_model.groups[m_curGroup] : nullptr; };
 
     m_groupList->Bind( wxEVT_LIST_ITEM_SELECTED,
                        [this]( wxListEvent& aEvent )
@@ -1248,7 +1248,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
                    [this, cur]( wxFocusEvent& aEvent )
                    {
                        aEvent.Skip();
-                       GROUP* g = cur();
+                       ANALYSIS::CM::GROUP* g = cur();
 
                        if( !g || m_drawing )
                            return;
@@ -1256,7 +1256,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
                        std::string v = s8( m_gName->GetValue().Strip( wxString::both ) );
                        bool        taken = false;
 
-                       for( const GROUP& o : m_model.groups )
+                       for( const ANALYSIS::CM::GROUP& o : m_model.groups )
                            taken = taken || ( &o != g && o.name == v );
 
                        if( v.empty() || taken )
@@ -1275,7 +1275,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     m_gUnit->Bind( wxEVT_CHOICE,
                    [this, cur]( wxCommandEvent& )
                    {
-                       if( GROUP* g = cur() )
+                       if( ANALYSIS::CM::GROUP* g = cur() )
                        {
                            g->unit = m_gUnit->GetSelection() == 1 ? "ps" : "mm";
                            touch();
@@ -1284,7 +1284,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
                    } );
     auto tolSet = [this, cur]()
     {
-        GROUP* g = cur();
+        ANALYSIS::CM::GROUP* g = cur();
 
         if( !g || m_drawing )
             return;
@@ -1322,7 +1322,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     m_gTarget->Bind( wxEVT_CHOICE,
                      [this, cur]( wxCommandEvent& )
                      {
-                         GROUP* g = cur();
+                         ANALYSIS::CM::GROUP* g = cur();
 
                          if( !g )
                              return;
@@ -1350,7 +1350,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
                      } );
     auto valSet = [this, cur]()
     {
-        GROUP* g = cur();
+        ANALYSIS::CM::GROUP* g = cur();
 
         if( !g || m_drawing || g->targetKind != "value" )
             return;
@@ -1388,7 +1388,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     m_gMembers->Bind( wxEVT_BUTTON,
                       [this, cur]( wxCommandEvent& )
                       {
-                          if( GROUP* g = cur() )
+                          if( ANALYSIS::CM::GROUP* g = cur() )
                               pickMembers( *g );
                       } );
     m_gDelete->Bind( wxEVT_BUTTON,
@@ -1405,7 +1405,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
     m_gTune->Bind( wxEVT_BUTTON,
                    [this, cur]( wxCommandEvent& )
                    {
-                       GROUP*       g = cur();
+                       ANALYSIS::CM::GROUP*       g = cur();
                        TOOL_ACTION* tune = m_frame->GetToolManager()->GetActionManager()->FindAction(
                                "pcbnew.RoutePlans.tuneMatchGroup" );
 
@@ -1429,7 +1429,7 @@ void DIALOG_CONSTRAINT_MANAGER::buildGroups( wxWindow* aParent )
 void DIALOG_CONSTRAINT_MANAGER::drawGroups()
 {
     m_drawing = true;
-    std::vector<GROUP>& groups = m_model.groups;
+    std::vector<ANALYSIS::CM::GROUP>& groups = m_model.groups;
 
     if( m_curGroup >= (int) groups.size() )
         m_curGroup = std::max( 0, (int) groups.size() - 1 );
@@ -1437,9 +1437,9 @@ void DIALOG_CONSTRAINT_MANAGER::drawGroups()
     MODEL clean = PruneModel( m_model );
     m_groupList->DeleteAllItems();
 
-    auto statusOf = [&]( const GROUP& g ) -> std::optional<GROUP_STATUS>
+    auto statusOf = [&]( const ANALYSIS::CM::GROUP& g ) -> std::optional<GROUP_STATUS>
     {
-        for( const GROUP& c : clean.groups )
+        for( const ANALYSIS::CM::GROUP& c : clean.groups )
             if( c.name == g.name )
                 return GroupStatus( m_frame->GetBoard(), m_actuals, clean, c );
 
@@ -1467,7 +1467,7 @@ void DIALOG_CONSTRAINT_MANAGER::drawGroups()
     if( !groups.empty() )
         m_groupList->SetItemState( m_curGroup, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED );
 
-    GROUP* g = groups.empty() ? nullptr : &groups[m_curGroup];
+    ANALYSIS::CM::GROUP* g = groups.empty() ? nullptr : &groups[m_curGroup];
 
     for( wxWindow* w : std::vector<wxWindow*>{ m_gName, m_gUnit, m_gTol, m_gTarget, m_gMembers, m_gDelete } )
         w->Enable( g != nullptr );
@@ -1567,18 +1567,18 @@ void DIALOG_CONSTRAINT_MANAGER::newGroup()
         }
     }
 
-    std::vector<GROUP>& groups = m_model.groups;
+    std::vector<ANALYSIS::CM::GROUP>& groups = m_model.groups;
     std::string         name = "Group " + std::to_string( groups.size() + 1 );
 
     auto taken = [&]( const std::string& n )
     {
-        return std::any_of( groups.begin(), groups.end(), [&]( const GROUP& g ) { return g.name == n; } );
+        return std::any_of( groups.begin(), groups.end(), [&]( const ANALYSIS::CM::GROUP& g ) { return g.name == n; } );
     };
 
     while( taken( name ) )
         name += "'";
 
-    GROUP g;
+    ANALYSIS::CM::GROUP g;
     g.name = name;
     g.tolerance = 0.5;
 
@@ -1608,7 +1608,7 @@ void DIALOG_CONSTRAINT_MANAGER::newGroup()
 }
 
 
-void DIALOG_CONSTRAINT_MANAGER::pickMembers( GROUP& aGroup )
+void DIALOG_CONSTRAINT_MANAGER::pickMembers( ANALYSIS::CM::GROUP& aGroup )
 {
     DIALOG_SHIM dlg( this, wxID_ANY, wxString::Format( _( "Members of %s" ), u8( aGroup.name ) ), wxDefaultPosition,
                      wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER );

@@ -1121,7 +1121,7 @@ json SketchRouteWith( const BOARD* aBoard, const json& aRequest, const std::vect
     // otherwise all of it stops there, side by side
     if( openAuto && !members.empty() && !raw.empty() )
     {
-        int near = 0;
+        int near_ = 0;
         double span = 0;
 
         for( const MEMBER& m : members )
@@ -1142,13 +1142,13 @@ json SketchRouteWith( const BOARD* aBoard, const json& aRequest, const std::vect
             mid = { mid[0] + e.b[0], mid[1] + e.b[1] };
 
             if( dist( e.b, E0 ) <= std::max( reach, span / 2 ) + 0.5 )
-                near++;
+                near_++;
         }
 
         const bool amid = 2 * closedEnds >= (int) members.size()
                           && dist( { mid[0] / closedEnds, mid[1] / closedEnds }, E0 ) <= std::max( reach, span / 2 ) + 0.5;
 
-        if( 2 * near < (int) members.size() && !amid )
+        if( 2 * near_ < (int) members.size() && !amid )
         {
             openEnd = true;
 
@@ -2422,14 +2422,14 @@ json SketchRouteWith( const BOARD* aBoard, const json& aRequest, const std::vect
 
                         for( int side = 0; side < 2 && !pulled; side++ )
                         {
-                            const Pt&    far = side == 0 ? A0 : B0;    // the far end of the track taken back
+                            const Pt&    far_ = side == 0 ? A0 : B0;    // the far end of the track taken back
                             const Pt&    to = side == 0 ? B0 : A0;     // where the other one goes
-                            const Pt     back = unit( sub( far, P ) ), rel = sub( to, P );
+                            const Pt     back = unit( sub( far_, P ) ), rel = sub( to, P );
                             const double along = dot( rel, back );
                             const Pt     off = sub( rel, mul( back, along ) );
                             const double s = along + std::hypot( off[0], off[1] );
 
-                            if( s < 0.02 || s > dist( far, P ) - 0.02 )
+                            if( s < 0.02 || s > dist( far_, P ) - 0.02 )
                                 continue;
 
                             const Pt P2 = add( P, mul( back, s ) );

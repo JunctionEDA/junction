@@ -20,20 +20,23 @@
 #ifndef SHARDED_CACHE_H
 #define SHARDED_CACHE_H
 
+#if defined (__MINGW32__)
+#ifdef BS_THREAD_POOL_NATIVE_EXTENSIONS
+    // needed to avoid some undefined in wx in a few dialogs on MINGW
+    // due to some includes in thread_pool.h (especially  windows.h)
+    // this is mainly due to vars/functions name colliding with some defines in windows.h
+    #if 1
+        // Works fine but include a lot of not needed files
+        #include <wx/wx.h>
+    #endif
+#endif
+#endif
+
 #include <array>
-#include <cstddef>
-#include <functional>
 #include <shared_mutex>
 #include <unordered_map>
 
-/**
- * Run aFn( 0 ) .. aFn( aCount - 1 ) on KiCad's thread pool and wait for them (sharded_cache.cpp).
- *
- * Out of line so that this header, which board.h includes, does not pull in thread_pool.h: on
- * MinGW that brings <windows.h> into every file that includes board.h, and its macros and
- * typedefs (near, far, GROUP, ...) then collide with ordinary names.
- */
-void ShardedCacheParallelFor( std::size_t aCount, const std::function<void( std::size_t )>& aFn );
+#include <thread_pool.h>
 
 /**
  * A concurrent key/value cache split into independently locked shards.
@@ -90,12 +93,15 @@ public:
             return;
         }
 
-        ShardedCacheParallelFor( SHARDS,
+        thread_pool& tp = GetKiCadThreadPool();
+
+        tp.submit_loop( std::size_t( 0 ), SHARDS,
                 [this]( std::size_t aShard )
                 {
                     std::unique_lock<std::shared_mutex> lock( m_shards[aShard].mutex );
                     m_shards[aShard].map.clear();
-                } );
+                },
+                SHARDS ).wait();
     }
 
     bool Empty() const
