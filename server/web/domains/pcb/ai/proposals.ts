@@ -583,10 +583,50 @@ async function planEnginePlace(doc: any, e: Edit): Promise<Record<string, any> |
  * tools and the desktop run): the MCP host asks the engine on the board's text, the page its own engine.  Undefined
  * when neither has one; { error } when the request is not well formed.
  */
-const SKETCH_OPS = new Set(["sketch_route", "route_bus", "sketch_place"]);
+const SKETCH_OPS = new Set(["sketch_route", "route_bus", "sketch_place", "active_route", "route_multiple"]);
 async function planSketch(doc: any, e: Edit): Promise<Record<string, any> | undefined> {
   const ed = ED(); if (!ed) return undefined;
   const okPt = (p: unknown) => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]));
+  const runOn = (request: Record<string, unknown>) => {
+    const run: ((r: Record<string, unknown>) => Promise<Record<string, unknown> | null>) | null =
+      typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis(request.kind) && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+    return run ? run(request).then((a) => a || undefined) : Promise.resolve(undefined);
+  };
+  const copperLayers: string[] = doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
+  if (e.op === "active_route") {
+    // picked connections routed at once, group by group (pcbnew/analysis/active_route.cpp)
+    const request: Record<string, unknown> = { kind: "active_route" };
+    if (e.nets !== undefined) { if (!Array.isArray(e.nets) || !e.nets.length) return { error: "active_route: nets must be a non-empty list of net names" }; try { request.nets = e.nets.map((n: unknown) => boardNet(doc, String(n)).name); } catch (err) { return { error: `active_route: ${(err as Error).message}` }; } }
+    if (e.refs !== undefined) { const refs: string[] = Array.isArray(e.refs) ? e.refs.map(String) : []; if (!refs.length) return { error: "active_route: refs must be a non-empty list of footprint references" }; for (const r of refs) if (!findByRef(doc, r).length) return { error: `active_route: there is no ${r} on the board` }; request.refs = refs; }
+    if (e.pads !== undefined) {
+      const pads: [string, string][] = [];
+      for (const p of Array.isArray(e.pads) ? e.pads : []) { const s = String(p); const i = s.lastIndexOf("."); if (i <= 0 || i === s.length - 1) return { error: `active_route: a pad is written REF.PAD (U1.3), not ${s}` }; if (!findByRef(doc, s.slice(0, i)).length) return { error: `active_route: there is no ${s.slice(0, i)} on the board` }; pads.push([s.slice(0, i), s.slice(i + 1)]); }
+      if (!pads.length) return { error: "active_route: pads must be a non-empty list of REF.PAD" }; request.pads = pads;
+    }
+    if (e.layers !== undefined) { if (!Array.isArray(e.layers) || !e.layers.length) return { error: "active_route: layers must be a non-empty list of copper layers" }; for (const l of e.layers) if (!copperLayers.includes(String(l))) return { error: `active_route: ${l} is not a copper layer of this board` }; request.layers = e.layers.map(String); }
+    if (e.path !== undefined) { if (!Array.isArray(e.path) || e.path.length < 2 || !e.path.every(okPt)) return { error: "active_route: path is the guide to follow, [[x, y], ...] in mm, two points or more" }; request.guide = e.path.map((p: any) => [Number(p[0]), Number(p[1])]); }
+    if (typeof e.gap === "number") request.gap = e.gap;
+    if (typeof e.width === "number") request.width = e.width;
+    request.vias = e.allow_vias === true;
+    if (typeof e.time_s === "number") request.time_ms = Math.round(1000 * Math.min(300, Math.max(2, e.time_s)));
+    return runOn(request);
+  }
+  if (e.op === "route_multiple") {
+    // a group of tracks from the pads along a path, stopping side by side at its end (sketch_route's open ended lanes)
+    if (!Array.isArray(e.path) || e.path.length < 1 || !e.path.every(okPt)) return { error: "route_multiple: path is where the group goes from its pads, [[x, y], ...] in mm" };
+    if (!Array.isArray(e.nets) || !e.nets.length) return { error: "route_multiple: nets lists the nets to route together" };
+    let nets: string[]; try { nets = e.nets.map((n: unknown) => boardNet(doc, String(n)).name); } catch (err) { return { error: `route_multiple: ${(err as Error).message}` }; }
+    if (e.layer !== undefined && !copperLayers.includes(e.layer)) return { error: `route_multiple: ${e.layer} is not a copper layer of this board` };
+    const request: Record<string, unknown> = { kind: "sketch_route", mode: "auto", nets, path: e.path.map((p: any) => [Number(p[0]), Number(p[1])]), layer: e.layer, gap: typeof e.gap === "number" ? e.gap : undefined, width: typeof e.width === "number" ? e.width : undefined,
+      open_end: e.open_end === true ? true : e.open_end === false ? undefined : "auto", vias: e.allow_vias === true, stitch: false, layers: e.allow_vias === true || !e.layer ? undefined : [e.layer],
+      time_ms: typeof e.time_s === "number" ? Math.round(1000 * Math.min(300, Math.max(2, e.time_s))) : undefined };
+    if (e.from && typeof e.from === "object" && !Array.isArray(e.from)) {
+      const from: Record<string, number[][]> = {};
+      for (const [n, pts] of Object.entries(e.from as Record<string, unknown>)) { if (!Array.isArray(pts) || !pts.every(okPt)) return { error: "route_multiple: from maps a net to the points it may start at, {net: [[x, y], ...]}" }; let name: string; try { name = boardNet(doc, n).name; } catch (err) { return { error: `route_multiple: ${(err as Error).message}` }; } from[name] = pts.map((p: any) => [Number(p[0]), Number(p[1])]); }
+      request.from = from;
+    }
+    return runOn(request);
+  }
   if (!Array.isArray(e.path) || e.path.length < 2 || !e.path.every(okPt)) return { error: `${e.op}: path is the rough line to follow, [[x, y], ...] in mm, two points or more` };
   const path = e.path.map((p: any) => [Number(p[0]), Number(p[1])]);
   let request: Record<string, unknown>;
@@ -1133,7 +1173,30 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "add", text: `Autoroute ${nets ? nets.join(", ") : "all unrouted nets"}: ${res.routed} of ${res.total} connection${res.total === 1 ? "" : "s"}, ${res.segments} track segment${res.segments === 1 ? "" : "s"}, ${res.vias} via${res.vias === 1 ? "" : "s"}, ${Math.round(res.length * 10) / 10} mm${failed.length ? ` (${failed.length} left unrouted)` : ""}`, ids });
           break;
         }
-        case "sketch_route": case "route_bus": {
+        case "active_route": {
+          // the picked connections routed at once, group by group (planSketch, the shared C++ core's active_route)
+          pcbOnly(e.op); const P = PCB(); const a = e.__sketch as Record<string, any> | undefined;
+          if (!a) throw new ToolError("the board engine is not available here: this server was built without it, or it could not start in this editor");
+          const items: any[] = Array.isArray(a.items) ? a.items : [];
+          if (a.error && !items.length) throw new ToolError(`active_route: ${String(a.error)}`);
+          const failed: any[] = Array.isArray(a.failed) ? a.failed : [];
+          if (!items.length) throw new ToolError(`active_route: none of the ${a.total} connection${a.total === 1 ? "" : "s"} could be routed on the allowed layers within the design rules${failed.length ? ": " + JSON.stringify(failed.slice(0, 12)) : ""}`);
+          const ids: string[] = []; const have = segKeys(doc); let segs = 0, vias = 0;
+          for (const i of items) {
+            const net = i.netName ? boardNet(doc, i.netName) : null;
+            const node = i.kind === "via" ? P.viaNode(doc, i.x, i.y, i.size, i.drill, net, i.span && i.span.length ? i.span : null) : P.segmentNode(doc, [i.x1, i.y1], [i.x2, i.y2], i.width, i.layer, net);
+            const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key);
+            const c = added(doc, node); if (!c.netName && i.netName) c.netName = i.netName; changes.push(c); ids.push(c.id); if (i.kind === "via") vias++; else segs++;
+          }
+          const groups: any[] = Array.isArray(a.groups) ? a.groups : [];
+          details.push({ active_route: { connections: a.total, routed: a.routed, segments: segs, vias,
+            groups: groups.map((g) => ({ layer: g.layer, nets: g.nets, routed: g.routed, of: g.total, bundle_width_mm: g.width, gap_mm: g.gap, centre_line: g.centre })),
+            unrouted: failed.length ? failed : undefined, notes: Array.isArray(a.notes) && a.notes.length ? a.notes : undefined,
+            note: "Connections that leave together and arrive together were laid as one group of parallel tracks. Check with run_checks and render_view." } });
+          lines.push({ kind: "add", text: `ActiveRoute: ${a.routed} of ${a.total} connection${a.total === 1 ? "" : "s"} in ${groups.length} group${groups.length === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}${failed.length ? ` (${failed.length} left open)` : ""}`, ids });
+          break;
+        }
+        case "sketch_route": case "route_bus": case "route_multiple": {
           // tracks along a rough line: one net, or several side by side as a bus (planSketch, the shared C++ core)
           pcbOnly(e.op); const P = PCB(); const a = e.__sketch as Record<string, any> | undefined;
           if (!a) throw new ToolError("the board engine is not available here: this server was built without it, or it could not start in this editor");
@@ -1150,9 +1213,10 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           const bus = a.bus || {};
           details.push({ [e.op]: { nets: a.total, routed: a.routed, segments: segs, vias, layer: bus.layer, bundle_width_mm: bus.width, gap_mm: bus.gap, order: bus.nets, centre_line: bus.centre,
+            open_end: e.op === "route_multiple" ? !!a.open_end : undefined,
             members: a.members, unrouted: failed.length ? failed : undefined, notes: Array.isArray(a.notes) && a.notes.length ? a.notes : undefined,
             note: "start/end of a member: direct = a straight run and one 45 degree jog onto its lane; routed = finished by the autorouter; open = still to connect. Check with run_checks and render_view." } });
-          lines.push({ kind: "add", text: `${e.op === "route_bus" ? "Route bus" : "Sketch route"} ${(bus.nets || []).join(", ") || "along the path"}: ${a.routed} of ${a.total} net${a.total === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}${failed.length ? ` (${failed.length} left open)` : ""}`, ids });
+          lines.push({ kind: "add", text: `${e.op === "route_bus" ? "Route bus" : e.op === "route_multiple" ? "Route multiple tracks" : "Sketch route"} ${(bus.nets || []).join(", ") || "along the path"}: ${a.routed} of ${a.total} net${a.total === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}${failed.length ? ` (${failed.length} left open)` : ""}`, ids });
           break;
         }
         case "sketch_place": {

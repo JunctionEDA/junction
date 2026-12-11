@@ -586,6 +586,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/retrace.cpp
     analysis/bus_tune.cpp
     analysis/sketch_route.cpp
+    analysis/active_route.cpp
     analysis/route_plans_tool.cpp
     analysis/sketch_route_tool.cpp
     analysis/analysis_json.cpp

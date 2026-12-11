@@ -1,6 +1,7 @@
 // pcb-tools/dom.ts — DOM: select-mode picking, stolen keys, the layer chip, the text prompt and the image picker.
 import { engineTuneActive } from "./engine-tune";
 import { sketchCancel } from "./sketch-tool";
+import { activeCancel } from "./active-tool";
 import { spreadCancel, spreading } from "./spread";
 import { stackPlacing, viaStackUndo } from "./via-stack";
 import { mwCancel, mwCarrying } from "./microwave";
@@ -160,6 +161,7 @@ export function pickCancel() {
 /** The first Escape: the operation in flight is cancelled, KiCad style (the next one leaves the tool).  False with none. */
 export function cancelInFlight(any?: boolean) {
   if (sketchCancel(lastCtx)) return true;
+  if (activeCancel(lastCtx)) return true;
   if (S.pick) return pickCancel();
   if (S.pedit && lastCtx) { editHandleUp(lastCtx, false); return true; }
   if (blockCancel(lastCtx)) return true;   // a block drag or a handle area pick ends; else the first Escape drops the picked handles

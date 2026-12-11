@@ -455,6 +455,10 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->Add( PCB_ACTIONS::routeDiffPair );
     routeMenu->Add( PCB_ACTIONS::sketchRoute );
     routeMenu->Add( PCB_ACTIONS::routeBus );
+    routeMenu->Add( PCB_ACTIONS::routeMultiple );
+    routeMenu->Add( PCB_ACTIONS::activeRoute );
+    routeMenu->Add( PCB_ACTIONS::activeRouteGuide );
+    routeMenu->Add( PCB_ACTIONS::activeRouteSettings );
     routeMenu->Add( PCB_ACTIONS::routerSpreadTracks );
 
     routeMenu->AppendSeparator();

@@ -1,9 +1,9 @@
 {
   "engine": "junction-engine",
   "abi": 5,
-  "emscripten": "6.0.6",
+  "emscripten": "",
   "threads": false,
-  "built": "2026-12-11T12:06:48Z",
-  "wasmBytes": 34434709,
-  "sha256": "604440f2df52303f4b6a3145ad6946bdc1266f0e87a88e402b5a445315993c20"
+  "built": "2026-12-11T12:20:59Z",
+  "wasmBytes": 34561164,
+  "sha256": "7350c4b8735f5c1e938eee237dd955dcc44072a6ccfc6f25e01874ffff2c8729"
 }

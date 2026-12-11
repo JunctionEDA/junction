@@ -2923,6 +2923,56 @@ class Board(_Doc):
         end was joined (direct, routed, open)."""
         return self._sketch("route_bus", path, list(nets), layer, gap, width, None, allow_vias, time_s)
 
+    def active_route(self, nets=None, refs=None, pads=None, layers=None, guide=None, gap: float | None = None,
+                     width: float | None = None, allow_vias: bool = False, time_s: float | None = None) -> dict:
+        """Route unrouted connections at once, without drawing a path (Route > ActiveRoute): the board's open
+        connections narrowed to nets, refs (two or more footprints: the connections between them) and pads
+        (["U1.3", ...]); with none of them every open connection that is not a pour's.  Connections that leave
+        together and arrive together are laid as groups of parallel tracks on the allowed layer (layers, the first
+        preferred) their pads are on.  No vias unless allow_vias.  guide ([[x, y], ...] in mm) is a path every picked
+        connection follows.  Returns {"connections", "routed", "segments", "vias", "groups", "unrouted", "notes"}."""
+        self.flush()
+        e: dict = {"op": "active_route"}
+        for k, v in (("nets", nets), ("refs", refs), ("pads", pads), ("layers", layers)):
+            if v:
+                e[k] = list(v)
+        if guide:
+            e["path"] = [[float(p[0]), float(p[1])] for p in guide]
+        for k, v in (("gap", gap), ("width", width), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["active_route"] for x in res.get("details") or [] if "active_route" in x), {})
+        self.project.note(f"board: active_route {d.get('routed')} of {d.get('connections')} connections")
+        return d
+
+    def route_multiple(self, nets, path, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                       open_end: bool | None = None, start: dict | None = None, allow_vias: bool = False,
+                       time_s: float | None = None) -> dict:
+        """Route several nets together from their pads along path ([[x, y], ...] in mm), as a person drags a group
+        of tracks with the cursor (Route > Route Multiple Tracks): side by side one gap apart, each joined to its pad
+        by one staggered jog.  At the end of the path they stop side by side (open_end=True) or join the pads there
+        (open_end=False); left out, they join when the pads lie at the end of the path.  start maps a net to the
+        points it may start at ({net: [[x, y]]}), to carry on from tracks laid earlier.  Returns route_bus's fields
+        and "open_end"."""
+        self.flush()
+        e: dict = {"op": "route_multiple", "nets": list(nets), "path": [[float(p[0]), float(p[1])] for p in path]}
+        for k, v in (("layer", layer), ("gap", gap), ("width", width), ("open_end", open_end), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if start:
+            e["from"] = {str(n): [[float(p[0]), float(p[1])] for p in pts] for n, pts in start.items()}
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["route_multiple"] for x in res.get("details") or [] if "route_multiple" in x), {})
+        self.project.note(f"board: route_multiple {d.get('routed')} of {d.get('nets')} nets")
+        return d
+
     def _sketch(self, op, path, nets, layer, gap, width, reach, allow_vias, time_s) -> dict:
         self.flush()
         e: dict = {"op": op, "path": [[float(p[0]), float(p[1])] for p in path]}

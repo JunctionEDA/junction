@@ -12,6 +12,7 @@ import { appGlobal, editorState, netlistCached, netNameOf, sizesOf } from "./app
 import { drawArcPreview } from "./arcs";
 import { gePreviewShapes } from "./graphic-edit";
 import { drawSketch } from "./sketch-tool";
+import { drawActive } from "./active-tool";
 import { dimensionLabel, drawStatusPopup, drawTwoPointAssistant, textNextToCursor, auxItemsColor, drawPickerPrompt } from "./assistants";
 import { DIM_TYPE, dimensionNode, snap45 } from "./dimensions";
 import type { DimSpec } from "./dimensions";
@@ -542,6 +543,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   drawStatusPopup(c, px * (view.dpr || 1));
   drawPickerPrompt(c, px * (view.dpr || 1));
   drawSketch(c, px * (view.dpr || 1));
+  drawActive(c, px * (view.dpr || 1));
   // delete tool: what the click would remove is brightened by the document pass (brightenedIds), as KiCad does
   // a move's magnetic snap (the anchor the cursor was pulled onto): GRID_HELPER's SNAP_INDICATOR
   const cpx = px * (view.dpr || 1);
