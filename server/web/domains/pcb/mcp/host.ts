@@ -379,7 +379,7 @@ const proPaths = (r: any): string[][] => (r && typeof r.pro_edits === "string" ?
 function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown>; rigidFlex?: unknown; paths?: { path: string[]; value: unknown }[] }): void {
   for (const p of was.paths || []) setPath(pro, p.path, p.value);
   if (was.rigidFlex !== undefined) { if (was.rigidFlex === null) { if (pro.junction) delete pro.junction.rigid_flex; } else { pro.junction = pro.junction || {}; pro.junction.rigid_flex = was.rigidFlex; } }
-  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; ns.classes = was.classes;
+  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 4 } }; ns.classes = was.classes;
   const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {}; const rules = ds.rules = ds.rules || {};
   for (const [k, v] of Object.entries(was.rules)) if (v !== undefined) rules[k] = v;
 }
@@ -3068,7 +3068,7 @@ async function setConstraints(req: Request): Promise<Reply> {
     const mutatePro = (j: any) => {
       for (const c of classes) { if (!c || typeof c.name !== "string") throw new ToolError("A net class needs a name."); writeRules(j, { net_class: c.name });
         const cls = j.net_settings.classes.find((x: any) => x.name === c.name); for (const k of CLASS_KEYS) if (typeof c[k] === "number") cls[k] = c[k]; }
-      const ns = j.net_settings = j.net_settings || { classes: [], meta: { version: 0 } };
+      const ns = j.net_settings = j.net_settings || { classes: [], meta: { version: 4 } };
       for (const n of Array.isArray(a.remove_net_classes) ? a.remove_net_classes : []) if (n !== "Default") { ns.classes = (ns.classes || []).filter((x: any) => x.name !== n); ns.netclass_patterns = (ns.netclass_patterns || []).filter((x: any) => x.netclass !== n); }
       if (assign.length || unassign.length) {
         const pats: any[] = ns.netclass_patterns = Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns : [];

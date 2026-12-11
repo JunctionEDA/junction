@@ -2292,7 +2292,7 @@ const RULE_KEYS: [string, string][] = [["clearance", "clearance"], ["track_width
 /** The rules of a set_rules edit written into a .kicad_pro: the net class's own values, and the board-wide minimums. */
 export function writeRules(pro: any, r: Record<string, number | string>): void {
   if (Object.keys(r).every((key) => key === "pro_edits")) { for (const ed of JSON.parse(String(r.pro_edits)) as { path: string[]; value: unknown }[]) setPath(pro, ed.path, ed.value); return; }
-  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; if (!Array.isArray(ns.classes)) ns.classes = [];
+  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 4 } }; if (!Array.isArray(ns.classes)) ns.classes = [];
   const name = String(r.net_class || "Default"); let c = ns.classes.find((x: any) => x && x.name === name);
   if (!c) { c = { bus_width: 12, clearance: 0.2, diff_pair_gap: 0.25, diff_pair_via_gap: 0.25, diff_pair_width: 0.2, line_style: 0, microvia_diameter: 0.3, microvia_drill: 0.1, name,
     pcb_color: "rgba(0, 0, 0, 0.000)", schematic_color: "rgba(0, 0, 0, 0.000)", track_width: 0.2, via_diameter: 0.4, via_drill: 0.25, wire_width: 6 }; ns.classes.push(c); }
