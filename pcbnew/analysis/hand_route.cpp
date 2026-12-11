@@ -955,11 +955,62 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
                         cand.push_back( c );
                 }
 
+                // The shared slots are free all the way from the deepest via of the bundle.  A net nearer the edge
+                // has more room than that (a wider via further in does not concern it), so it is also offered the
+                // lines that are free along its own run: the middle of each free stretch, and its two ends.
+                {
+                    double from = 0;
+                    bool   open = false;
+                    auto   own = [&]( double a, double b )
+                    {
+                        const int    k = (int) std::floor( ( b - a ) / slotPitch + 1e-6 ) + 1;
+                        const double first = ( a + b ) / 2 - ( k - 1 ) * slotPitch / 2;
+
+                        for( int j = 0; j < k; j++ )
+                            cand.push_back( first + j * slotPitch );
+
+                        cand.push_back( a );
+                        cand.push_back( b );
+                    };
+
+                    const int steps = (int) std::floor( 2 * reach / scan + 1e-6 );
+
+                    for( int j = 0; j <= steps; j++ )
+                    {
+                        const double       c = e.cS - reach + j * scan;
+                        const double       side = std::abs( c - e.cS );
+                        std::vector<CLASH> found;
+
+                        if( e.tS + side < tExit - 1e-6 )
+                            clashesOf( R, P( e.tS + side, c ), P( tExit, c ), l.width, l.net, found );
+                        else
+                            found.push_back( {} );
+
+                        if( found.empty() && !open )
+                        {
+                            open = true;
+                            from = c;
+                        }
+                        else if( !found.empty() && open )
+                        {
+                            open = false;
+                            own( from, c - scan );
+                        }
+                    }
+
+                    if( open )
+                        own( from, e.cS - reach + steps * scan );
+                }
+
                 std::sort( cand.begin(), cand.end() );
+                cand.erase( std::unique( cand.begin(), cand.end(), []( double x, double y ) { return std::abs( x - y ) < 1e-6; } ), cand.end() );
                 json why = json::array();
 
                 for( double c : cand )
                 {
+                    if( std::abs( c - e.cS ) > reach + 1e-6 )
+                        continue;
+
                     const double need = prevNet.empty() ? 0 : ( l.width + prevW ) / 2 + std::max( R.clearance( l.net ), R.clearance( prevNet ) );
 
                     if( c < prev + need - 1e-6 )
@@ -973,6 +1024,43 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
                     if( !blocked.is_null() )
                     {
                         why.push_back( { { "street", pj( P( tExit, c ) ) }, { "blocked_by", blocked } } );
+                        continue;
+                    }
+
+                    // the nets already on their streets: this one's way out must not cross or crowd theirs (a net
+                    // further in would otherwise run through the step a nearer one takes up to its via)
+                    std::string crowd;
+                    {
+                        std::vector<Pt> q = stub( e, c );
+                        q.push_back( P( tExit, c ) );
+
+                        for( const E& o : es )
+                        {
+                            if( !o.seated || &o == &e || !crowd.empty() )
+                                continue;
+
+                            const LANE&     ol = lanes[o.i];
+                            std::vector<Pt> oq = stub( o, o.c );
+                            const double    need2 = std::max( R.clearance( l.net ), R.clearance( ol.net ) );
+                            oq.push_back( P( tExit, o.c ) );
+
+                            for( size_t a2 = 1; a2 < q.size() && crowd.empty(); a2++ )
+                            {
+                                for( size_t b2 = 1; b2 < oq.size(); b2++ )
+                                {
+                                    if( AR::shapeGap( Shape::Seg( q[a2 - 1], q[a2], l.width / 2 ), Shape::Seg( oq[b2 - 1], oq[b2], ol.width / 2 ) ) < need2 - EPS )
+                                    {
+                                        crowd = ol.net;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if( !crowd.empty() )
+                    {
+                        why.push_back( { { "street", pj( P( tExit, c ) ) }, { "taken_by", bare( crowd ) } } );
                         continue;
                     }
 
