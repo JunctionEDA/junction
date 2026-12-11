@@ -523,8 +523,8 @@ void RunAutoroute( PCB_EDIT_FRAME* aFrame )
 
     AR::RouteOptions opts = dlg.Options();
 
-    if( opts.pours.on )
-        AR::AddConstraintCurrents( board, opts.pours );
+    // the currents size a supply's tracks whether or not pours are asked for (Router::ownWidth)
+    AR::AddConstraintCurrents( board, opts.pours );
 
     DIALOG_AUTOROUTE_PROGRESS run( aFrame, std::move( doc ), opts );
     run.ShowModal();

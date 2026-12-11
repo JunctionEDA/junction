@@ -873,7 +873,7 @@ bool Router::fineLay( const ConnP& conn )
             used += o->feat->vias;
     }
 
-    double maxVias = std::min( { gd.maxVias - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
+    double maxVias = std::min( { viaBudget( *conn, gd ) - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
 
     if( extraVias && maxVias >= 1 && maxVias < INF )
         maxVias += extraVias;
