@@ -2797,7 +2797,7 @@ json PourIslandsJson( const BOARD* aBoard, const json& aRequest )
         if( !want.empty() && !want.count( bare( name ) ) )
             continue;
 
-        const CN_CONNECTIVITY_ALGO::CLUSTERS clusters = algo->SearchClusters( CN_CONNECTIVITY_ALGO::CSM_CONNECTIVITY_CHECK, false, code );
+        const CN_CONNECTIVITY_ALGO::CLUSTERS clusters = algo->SearchClusters( CN_CONNECTIVITY_ALGO::CSM_CONNECTIVITY_CHECK, false, zones.front() );
 
         if( clusters.size() < 2 )
             continue;
