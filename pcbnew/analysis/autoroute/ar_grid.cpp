@@ -221,12 +221,12 @@ bool exact( const Grid& G, const Shape& s, double grow, double px, double py )
 void stampObstacle( const Grid& G, const RuleClass& c, const Obstacle& o, int sign, std::vector<U16>& t, std::vector<U16>& v )
 {
     const double gt = growFor( G, c, o ), gv = growVia( G, c, o ), x = domainGap( G, c, o );
-    const U8*    near = G.nearPad.empty() ? nullptr : &G.nearPad;
+    const U8*    near_ = G.nearPad.empty() ? nullptr : &G.nearPad;
 
     for( int l : o.layers )
     {
-        stamp( G, t[l], *o.shape, gt, sign, gt + x, near );
-        stamp( G, v[l], *o.shape, gv, sign, gv + x, near );
+        stamp( G, t[l], *o.shape, gt, sign, gt + x, near_ );
+        stamp( G, v[l], *o.shape, gv, sign, gv + x, near_ );
     }
 }
 
@@ -237,20 +237,20 @@ void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign )
     stamp( G, map, s, grow, sign, grow, nullptr );
 }
 
-void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign, double far, const U8* near )
+void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign, double far_, const U8* near_ )
 {
     std::vector<Shape> ps;
     pieces( s, ps );
 
-    if( far > grow && near )   // a wider gap that holds only away from pads
+    if( far_ > grow && near_ )   // a wider gap that holds only away from pads
     {
         for( const Shape& p : ps )
         {
             const Box b = bboxOf( p );
-            const int x0 = std::max( 0.0, std::ceil( ( b[0] - far - G.ox ) / G.g ) ),
-                      x1 = std::min( (double) G.W - 1, std::floor( ( b[2] + far - G.ox ) / G.g ) );
-            const int y0 = std::max( 0.0, std::ceil( ( b[1] - far - G.oy ) / G.g ) ),
-                      y1 = std::min( (double) G.H - 1, std::floor( ( b[3] + far - G.oy ) / G.g ) );
+            const int x0 = std::max( 0.0, std::ceil( ( b[0] - far_ - G.ox ) / G.g ) ),
+                      x1 = std::min( (double) G.W - 1, std::floor( ( b[2] + far_ - G.ox ) / G.g ) );
+            const int y0 = std::max( 0.0, std::ceil( ( b[1] - far_ - G.oy ) / G.g ) ),
+                      y1 = std::min( (double) G.H - 1, std::floor( ( b[3] + far_ - G.oy ) / G.g ) );
 
             for( int iy = y0; iy <= y1; iy++ )
             {
@@ -262,7 +262,7 @@ void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign, doub
                     const double x = G.ox + ix * G.g;
                     const double d = pointGap( p, x, y );
 
-                    if( ( d <= grow && !exact( G, p, grow, x, y ) ) || ( d <= far && !( *near )[row] ) )
+                    if( ( d <= grow && !exact( G, p, grow, x, y ) ) || ( d <= far_ && !( *near_ )[row] ) )
                         map[row] += sign;
                 }
             }

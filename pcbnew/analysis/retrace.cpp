@@ -53,7 +53,7 @@ double mm( int aNm ) { return aNm / 1e6; }
 int    nm( double aMm ) { return (int) std::llround( aMm * 1e6 ); }
 P2     sub( P2 a, P2 b ) { return { a.x - b.x, a.y - b.y }; }
 double len( P2 v ) { return std::hypot( v.x, v.y ); }
-bool   near( P2 a, P2 b, double tol = 1e-4 ) { return std::abs( a.x - b.x ) <= tol && std::abs( a.y - b.y ) <= tol; }
+bool   near_( P2 a, P2 b, double tol = 1e-4 ) { return std::abs( a.x - b.x ) <= tol && std::abs( a.y - b.y ) <= tol; }
 double r6( double v ) { return std::round( v * 1e6 ) / 1e6; }
 std::string str( const wxString& s ) { return std::string( s.ToUTF8() ); }
 
@@ -571,7 +571,7 @@ RETRACE_PLAN Retrace( BOARD* aBoard, const RETRACE_OPTIONS& o )
                         P2          hEnd = he == 0 ? h->a : h->b;
                         std::string hKey = he == 0 ? "start" : "end";
 
-                        if( !near( hEnd, old ) )
+                        if( !near_( hEnd, old ) )
                             continue;
 
                         joined = true;
@@ -591,7 +591,7 @@ RETRACE_PLAN Retrace( BOARD* aBoard, const RETRACE_OPTIONS& o )
                             {
                                 setPt( nodeOf( *h ), hKey == "start", hNow );
 
-                                if( !near( hNow, now ) )
+                                if( !near_( hNow, now ) )
                                     neck( *g, now, hNow );
                             }
 
@@ -601,7 +601,7 @@ RETRACE_PLAN Retrace( BOARD* aBoard, const RETRACE_OPTIONS& o )
                         {
                             setPt( nodeOf( *h ), hKey == "start", now );   // stretch the neighbour to the run's new end
                         }
-                        else if( !near( old, now ) )
+                        else if( !near_( old, now ) )
                         {
                             neck( *g, now, old );   // an arc keeps its shape: a neck back to it
                         }
@@ -611,7 +611,7 @@ RETRACE_PLAN Retrace( BOARD* aBoard, const RETRACE_OPTIONS& o )
                 setPt( nodeOf( *g ), key == "start", at );
                 done.insert( id + ":" + key );
 
-                if( !joined && !near( old, now ) )
+                if( !joined && !near_( old, now ) )
                     neck( *g, now, old );   // a pad or a via: a neck back to it
             }
         }

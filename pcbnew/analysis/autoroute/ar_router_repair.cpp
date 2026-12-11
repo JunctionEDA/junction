@@ -383,7 +383,7 @@ void Router::repair( const std::function<bool()>& timeUp )
             continue;
 
         const Pt           ep = e->p;
-        std::vector<ConnP> near;
+        std::vector<ConnP> near_;
 
         for( const ConnP& o : conns )
         {
@@ -393,12 +393,12 @@ void Router::repair( const std::function<bool()>& timeUp )
             const AnchorP x = fineEnd( *o, &ep );
 
             if( x && jsHypot( x->p[0] - ep[0], x->p[1] - ep[1] ) <= 2.6 )
-                near.push_back( o );
+                near_.push_back( o );
         }
 
         double sx = 0, sy = 0;
 
-        for( const ConnP& o : near )
+        for( const ConnP& o : near_ )
         {
             const AnchorP x = fineEnd( *o, &ep );
             sx = std::max( sx, std::fabs( x->p[0] - ep[0] ) );
@@ -408,7 +408,7 @@ void Router::repair( const std::function<bool()>& timeUp )
         const int          ax = sx >= sy ? 0 : 1;   // the row runs along this axis; pads round the corner of the package are another row
         std::vector<ConnP> row;
 
-        for( const ConnP& o : near )
+        for( const ConnP& o : near_ )
         {
             if( std::fabs( fineEnd( *o, &ep )->p[1 - ax] - ep[1 - ax] ) < 0.3 )
                 row.push_back( o );

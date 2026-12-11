@@ -467,7 +467,7 @@ SHAPE_POLY_SET layerCopper( const BOARD* aBoard, PCB_LAYER_ID aLayer, const BOX&
 {
     SHAPE_POLY_SET buf;
     int            err = pcbIUScale.mmToIU( MAXERR_MM100 / 1000.0 );
-    BOX2I          near( VECTOR2I( iu( aNear[0] ), iu( aNear[1] ) ),
+    BOX2I          near_( VECTOR2I( iu( aNear[0] ), iu( aNear[1] ) ),
                          VECTOR2L( iu( aNear[2] ) - iu( aNear[0] ), iu( aNear[3] ) - iu( aNear[1] ) ) );
 
     for( BOARD_ITEM* d : aBoard->Drawings() )
@@ -475,7 +475,7 @@ SHAPE_POLY_SET layerCopper( const BOARD* aBoard, PCB_LAYER_ID aLayer, const BOX&
         if( d->Type() == PCB_REFERENCE_IMAGE_T || d->Type() == PCB_GROUP_T || !d->IsOnLayer( aLayer ) )
             continue;
 
-        if( !d->GetBoundingBox().Intersects( near ) )
+        if( !d->GetBoundingBox().Intersects( near_ ) )
             continue;
 
         d->TransformShapeToPolygon( buf, aLayer, 0, err, ERROR_INSIDE );
@@ -483,7 +483,7 @@ SHAPE_POLY_SET layerCopper( const BOARD* aBoard, PCB_LAYER_ID aLayer, const BOX&
 
     for( FOOTPRINT* fp : aBoard->Footprints() )
     {
-        if( !fp->GetBoundingBox().Intersects( near ) )
+        if( !fp->GetBoundingBox().Intersects( near_ ) )
             continue;
 
         fp->TransformPadsToPolySet( buf, aLayer, 0, err, ERROR_INSIDE );
@@ -492,7 +492,7 @@ SHAPE_POLY_SET layerCopper( const BOARD* aBoard, PCB_LAYER_ID aLayer, const BOX&
 
     for( PCB_TRACK* t : aBoard->Tracks() )
     {
-        if( !t->IsOnLayer( aLayer ) || !t->GetBoundingBox().Intersects( near ) )
+        if( !t->IsOnLayer( aLayer ) || !t->GetBoundingBox().Intersects( near_ ) )
             continue;
 
         if( t->Type() == PCB_VIA_T && !static_cast<PCB_VIA*>( t )->FlashLayer( aLayer ) )
@@ -506,7 +506,7 @@ SHAPE_POLY_SET layerCopper( const BOARD* aBoard, PCB_LAYER_ID aLayer, const BOX&
         if( z->GetIsRuleArea() || !z->IsOnLayer( aLayer ) || !z->HasFilledPolysForLayer( aLayer ) )
             continue;
 
-        if( !z->GetBoundingBox().Intersects( near ) )
+        if( !z->GetBoundingBox().Intersects( near_ ) )
             continue;
 
         buf.Append( *z->GetFilledPolysList( aLayer ) );
@@ -1817,7 +1817,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
         return std::max( 0.1, std::hypot( b[2] - b[0], b[3] - b[1] ) / 2 + 0.02 );
     };
 
-    auto near = []( double ax, double ay, double bx, double by, double tol ) { return std::hypot( ax - bx, ay - by ) <= tol; };
+    auto near_ = []( double ax, double ay, double bx, double by, double tol ) { return std::hypot( ax - bx, ay - by ) <= tol; };
 
     auto feedCircuit = [&]() -> std::optional<FEED_CIRCUIT>
     {
@@ -2000,7 +2000,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
 
                 for( int q : pads )
                 {
-                    if( m.pads[q].net == net && near( m.pads[q].x, m.pads[q].y, px, py, padTol( q ) + 0.3 ) )
+                    if( m.pads[q].net == net && near_( m.pads[q].x, m.pads[q].y, px, py, padTol( q ) + 0.3 ) )
                     {
                         on = q;
                         break;
@@ -2062,7 +2062,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
         {
             shuntsAt( x, y );
 
-            if( stopAt && near( x, y, stopAt->x, stopAt->y, 0.06 ) )
+            if( stopAt && near_( x, y, stopAt->x, stopAt->y, 0.06 ) )
                 return done();
 
             // a track leaving here
@@ -2073,7 +2073,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
                 const PHYS_TRACK& q = m.tracks[k];
 
                 if( !usedTracks.count( k ) && q.net == net && q.li == layer
-                    && ( near( q.x1, q.y1, x, y, tol ) || near( q.x2, q.y2, x, y, tol ) ) )
+                    && ( near_( q.x1, q.y1, x, y, tol ) || near_( q.x2, q.y2, x, y, tol ) ) )
                 {
                     ti = k;
                     break;
@@ -2084,7 +2084,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
             {
                 const PHYS_TRACK& t = m.tracks[ti];
                 usedTracks.insert( ti );
-                bool   fwd = near( t.x1, t.y1, x, y, tol );
+                bool   fwd = near_( t.x1, t.y1, x, y, tol );
                 double ex = fwd ? t.x2 : t.x1, ey = fwd ? t.y2 : t.y1, sx = fwd ? t.x1 : t.x2, sy = fwd ? t.y1 : t.y2;
                 double len = t.arc ? t.r * std::abs( t.sweep ) : std::hypot( ex - sx, ey - sy );
                 double endX = ex, endY = ey;
@@ -2143,7 +2143,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
             {
                 const PHYS_VIA& q = m.vias[k];
 
-                if( q.net == net && near( q.x, q.y, x, y, std::max( tol, q.size / 2 ) ) && !usedVias.count( (int) k ) )
+                if( q.net == net && near_( q.x, q.y, x, y, std::max( tol, q.size / 2 ) ) && !usedVias.count( (int) k ) )
                 {
                     vi = (int) k;
                     break;
@@ -2161,7 +2161,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
                     const PHYS_TRACK& q = m.tracks[k];
 
                     if( !usedTracks.count( k ) && q.net == net && q.li != layer
-                        && ( near( q.x1, q.y1, v.x, v.y, v.size / 2 + 0.02 ) || near( q.x2, q.y2, v.x, v.y, v.size / 2 + 0.02 ) ) )
+                        && ( near_( q.x1, q.y1, v.x, v.y, v.size / 2 + 0.02 ) || near_( q.x2, q.y2, v.x, v.y, v.size / 2 + 0.02 ) ) )
                     {
                         next = k;
                         break;
@@ -2186,7 +2186,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
             }
 
             // a pad here: the load, or a series part to jump across
-            if( load >= 0 && m.pads[load].net == net && near( m.pads[load].x, m.pads[load].y, x, y, padTol( load ) ) )
+            if( load >= 0 && m.pads[load].net == net && near_( m.pads[load].x, m.pads[load].y, x, y, padTol( load ) ) )
                 return done();
 
             int sp = -1;
@@ -2202,7 +2202,7 @@ EM_PLAN EmModel( const BOARD* aBoard, const PHYSICS& m, const EM_OPTIONS& o )
 
                 for( int q : f.pads )
                 {
-                    if( m.pads[q].net == net && near( m.pads[q].x, m.pads[q].y, x, y, padTol( q ) + 0.05 ) )
+                    if( m.pads[q].net == net && near_( m.pads[q].x, m.pads[q].y, x, y, padTol( q ) + 0.05 ) )
                         touches = true;
 
                     if( !m.pads[q].number.empty() )

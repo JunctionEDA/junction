@@ -1419,10 +1419,10 @@ IR_RESULT IrDrop( const PHYSICS& m, const IR_OPTIONS& o )
                 double jj = std::hypot( jx, jy );
                 jm.v[c] = (float) jj;
 
-                auto near = [&]( int cc, bool ok ) { return ok && no[cc] >= 0 && crowd.count( no[cc] ); };
+                auto near_ = [&]( int cc, bool ok ) { return ok && no[cc] >= 0 && crowd.count( no[cc] ); };
 
-                if( cov[c] >= 0.75 && !crowd.count( n ) && !near( c - 1, i > 0 ) && !near( c + 1, i + 1 < g.nx )
-                    && !near( c - g.nx, j > 0 ) && !near( c + g.nx, j + 1 < g.ny )
+                if( cov[c] >= 0.75 && !crowd.count( n ) && !near_( c - 1, i > 0 ) && !near_( c + 1, i + 1 < g.nx )
+                    && !near_( c - g.nx, j > 0 ) && !near_( c + g.nx, j + 1 < g.ny )
                     && ( !res.hasPeak || jj > res.peakAmm2 ) )
                 {
                     res.hasPeak = true;

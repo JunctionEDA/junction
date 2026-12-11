@@ -211,7 +211,7 @@ nlohmann::json Router::viewReport()
                 const Pt       lo = pt( 0 ), hi = pt( n );
                 const Box      bx{ std::min( lo[0], hi[0] ) - 1, std::min( lo[1], hi[1] ) - 1, std::max( lo[0], hi[0] ) + 1,
                                    std::max( lo[1], hi[1] ) + 1 };
-                std::vector<const Obstacle*> near;
+                std::vector<const Obstacle*> near_;
 
                 for( const Obstacle* o : obs )
                 {
@@ -221,7 +221,7 @@ nlohmann::json Router::viewReport()
                     const Box q = bboxOf( *o->shape );
 
                     if( q[2] >= bx[0] && q[0] <= bx[2] && q[3] >= bx[1] && q[1] <= bx[3] )
-                        near.push_back( o );
+                        near_.push_back( o );
                 }
 
                 auto tr = [&]( int cells )
@@ -253,7 +253,7 @@ nlohmann::json Router::viewReport()
 
                     if( who.empty() )
                     {
-                        for( const Obstacle* o : near )
+                        for( const Obstacle* o : near_ )
                         {
                             if( pointGap( *o->shape, p[0], p[1] ) < std::max( o->clr, ref->clr ) + ref->width / 2 + g )
                             {

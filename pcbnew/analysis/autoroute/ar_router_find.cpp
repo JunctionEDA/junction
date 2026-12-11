@@ -320,7 +320,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
 
         extra = [mate, reach, before, g, Wlen]( const std::vector<Node>& nodes )
         {
-            auto near = [&]( int ix, int iy, int l )
+            auto near_ = [&]( int ix, int iy, int l )
             {
                 for( size_t i = 0; i + 1 < mate.size(); i++ )
                 {
@@ -355,7 +355,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
 
                 for( int k = 0; k < n; k++ )
                 {
-                    if( !near( a.ix + sx * k, a.iy + sy * k, a.l ) )
+                    if( !near_( a.ix + sx * k, a.iy + sy * k, a.l ) )
                         lone += step;
                 }
             }

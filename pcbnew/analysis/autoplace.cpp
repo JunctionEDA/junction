@@ -528,9 +528,9 @@ struct NEAR_SET
 
         double px = x + dx, py = y + dy;
         long   ci = (long) std::floor( ( px - m_x0 ) / m_cell ), cj = (long) std::floor( ( py - m_y0 ) / m_cell );
-        long   far = std::max( { std::abs( ci ), std::abs( ci - m_nx + 1 ), std::abs( cj ), std::abs( cj - m_ny + 1 ) } );
+        long   far_ = std::max( { std::abs( ci ), std::abs( ci - m_nx + 1 ), std::abs( cj ), std::abs( cj - m_ny + 1 ) } );
 
-        for( long r = 0; r <= far; r++ )
+        for( long r = 0; r <= far_; r++ )
         {
             // a point in ring r is more than r - 1 cells away along one axis, so at least that far in L1
             if( r >= 1 && best < ( r - 1 ) * m_cell - 1e-7 )
@@ -1081,7 +1081,7 @@ PLACE_OPTIONS PlaceOptions( const nlohmann::json& a )
             PLACE_SPEC s;
             s.ref = f["ref"].get<std::string>();
             s.group = f.value( "group", std::string() );
-            s.near = f.value( "near", std::string() );
+            s.near_ = f.value( "near", std::string() );
             s.side = f.value( "side", std::string() );
             s.edge = f.value( "edge", std::string() );
             s.anchor = f.value( "anchor", false );
@@ -1310,8 +1310,8 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
     for( PART* p : loose )
     {
-        if( p->spec && !p->spec->near.empty() && byRef.count( p->spec->near ) && !byRef[p->spec->near]->group.empty() )
-            join( byRef[p->spec->near]->group, p );
+        if( p->spec && !p->spec->near_.empty() && byRef.count( p->spec->near_ ) && !byRef[p->spec->near_]->group.empty() )
+            join( byRef[p->spec->near_]->group, p );
     }
 
     std::vector<PART*> rest, big;
@@ -1539,11 +1539,11 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
             auto nearDown = [&]( const PART* p ) -> bool
             {
-                if( !p->spec || p->spec->near.empty() )
+                if( !p->spec || p->spec->near_.empty() )
                     return false;
 
                 return std::any_of( down.begin(), down.end(),
-                                    [&]( const PART* q ) { return q->ref == p->spec->near; } );
+                                    [&]( const PART* q ) { return q->ref == p->spec->near_; } );
             };
 
             std::vector<PART*> todo;
@@ -1583,11 +1583,11 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
                 todo.erase( todo.begin() );
                 PART* nearPart = nullptr;
 
-                if( p->spec && !p->spec->near.empty() )
+                if( p->spec && !p->spec->near_.empty() )
                 {
                     for( PART* q : down )
                     {
-                        if( q->ref == p->spec->near )
+                        if( q->ref == p->spec->near_ )
                         {
                             nearPart = q;
                             break;

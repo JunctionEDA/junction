@@ -729,7 +729,7 @@ std::vector<PairP> Router::findPairs()
     }
 
     auto d = []( const Anchor& a, const Anchor& b ) { return jsHypot( a.p[0] - b.p[0], a.p[1] - b.p[1] ); };
-    const double NEAR = 3;
+    const double NEAR_MM = 3;
 
     for( auto& [base, e] : by )
     {
@@ -756,7 +756,7 @@ std::vector<PairP> Router::findPairs()
                 const bool   swap = sw < st;
                 const double x = swap ? d( *cp->a, *cn->b ) : d( *cp->a, *cn->a ), y = swap ? d( *cp->b, *cn->a ) : d( *cp->b, *cn->b );
 
-                if( x > NEAR || y > NEAR || x < 1e-3 || y < 1e-3 )
+                if( x > NEAR_MM || y > NEAR_MM || x < 1e-3 || y < 1e-3 )
                     continue;
 
                 if( !found || x + y < bestD )
@@ -858,7 +858,7 @@ std::vector<PairP> Router::findPairs()
                     {
                         const double dd = d( *a, *b );
 
-                        if( dd < 1e-3 || dd > NEAR )
+                        if( dd < 1e-3 || dd > NEAR_MM )
                             continue;
 
                         const double sc = dd + ( side2( *a, *b ) ? 5 : 0 ) + 0.05 * ( d( *a, *at( cp, other ) ) + d( *b, *at( cn, nOther ) ) );

@@ -97,7 +97,7 @@ bool Router::clearOfOwn( const ConnP& c, const std::vector<ObstacleP>& keep, int
     bb[2] += mg;
     bb[3] += mg;
 
-    auto far = [&]( const Shape& sh )
+    auto far_ = [&]( const Shape& sh )
     {
         Box b;
 
@@ -113,7 +113,7 @@ bool Router::clearOfOwn( const ConnP& c, const std::vector<ObstacleP>& keep, int
 
     auto hits = [&]( const Shape& sh )
     {
-        if( far( sh ) )
+        if( far_( sh ) )
             return false;
 
         for( const Shape* h : inner )

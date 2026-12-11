@@ -628,7 +628,7 @@ BGA_PLAN BgaFanout( const BOARD* aBoard, const FOOTPRINT* aFp, const BGA_OPTIONS
         copper = { "F.Cu", "B.Cu" };
 
     std::string padLayer = pads[0].layer.empty() ? std::string( "F.Cu" ) : pads[0].layer;
-    std::string far = padLayer == copper.front() ? copper.back() : copper.front();
+    std::string far_ = padLayer == copper.front() ? copper.back() : copper.front();
     double bx0 = 1e300, bx1 = -1e300, by0 = 1e300, by1 = -1e300;
 
     for( const PADI& p : pads )
@@ -670,7 +670,7 @@ BGA_PLAN BgaFanout( const BOARD* aBoard, const FOOTPRINT* aFp, const BGA_OPTIONS
 
     for( const OTHER& q : others )
     {
-        if( q.p.literalFar && q.p.pad->IsOnLayer( aBoard->GetLayerID( wxString::FromUTF8( far ) ) )
+        if( q.p.literalFar && q.p.pad->IsOnLayer( aBoard->GetLayerID( wxString::FromUTF8( far_ ) ) )
             && q.p.x >= bx0 && q.p.x <= bx1 && q.p.y >= by0 && q.p.y <= by1 )
         {
             under++;
@@ -690,7 +690,7 @@ BGA_PLAN BgaFanout( const BOARD* aBoard, const FOOTPRINT* aFp, const BGA_OPTIONS
 
         if( inner && planeOn.count( l ) )
             why = "a " + planeOn[l] + " plane";
-        else if( l == far && under >= 4 )
+        else if( l == far_ && under >= 4 )
             why = std::to_string( under ) + " pads of other parts under the package (bypass capacitors) fill the channels";
 
         plan.layers.push_back( { l, why.empty() ? perLayer : 0, why.empty(), why } );

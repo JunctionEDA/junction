@@ -271,7 +271,7 @@ RouteResult Router::result()
         }
 
         auto cr = []( const Pt& o, const Pt& a, const Pt& b ) { return ( a[0] - o[0] ) * ( b[1] - o[1] ) - ( a[1] - o[1] ) * ( b[0] - o[0] ); };
-        auto near = []( const Pt& u, const Pt& v ) { return jsHypot( u[0] - v[0], u[1] - v[1] ) < 1e-6; };
+        auto near_ = []( const Pt& u, const Pt& v ) { return jsHypot( u[0] - v[0], u[1] - v[1] ) < 1e-6; };
         const double eps = 1e-9;
 
         for( const auto& [k, list] : by )
@@ -289,7 +289,7 @@ RouteResult Router::result()
                     const double t = d1 / ( d1 - d2 );
                     const Pt     x = { r6( a[0] + ( b[0] - a[0] ) * t ), r6( a[1] + ( b[1] - a[1] ) * t ) };
 
-                    if( near( a, x ) || near( b, x ) || near( p, x ) || near( q, x ) )
+                    if( near_( a, x ) || near_( b, x ) || near_( p, x ) || near_( q, x ) )
                         continue;
 
                     cuts[list[i]].push_back( x );

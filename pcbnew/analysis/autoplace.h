@@ -51,7 +51,7 @@ using BOX4 = std::array<double, 4>;
 
 struct PLACE_SPEC
 {
-    std::string           ref, group, near, side, edge;   ///< side "front"/"back"; edge "left"/"right"/"top"/"bottom"
+    std::string           ref, group, near_, side, edge;   ///< side "front"/"back"; edge "left"/"right"/"top"/"bottom"
     bool                  fixedFlag = false;              ///< fixed: true (stays where it is)
     bool                  fixedAt = false;                ///< fixed: { x, y, rot? }
     double                fx = 0, fy = 0;

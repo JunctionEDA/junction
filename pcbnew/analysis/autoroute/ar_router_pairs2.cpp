@@ -313,7 +313,7 @@ std::string Router::layPair( Pair& pr )
     // layer, which the neighbours' dog-bones fill, while its fan-out via (same island, a ball pitch away) reaches the
     // inner layers where there is room (the Artix-7 board's strobe pairs).  Per layer, each end takes its pad when the
     // pad is on that layer, else the nearest via of its island that is.
-    auto near = []( const NetInfoP& net, const AnchorP& a )
+    auto near_ = []( const NetInfoP& net, const AnchorP& a )
     {
         std::vector<AnchorP> rest;
 
@@ -342,8 +342,8 @@ std::string Router::layPair( Pair& pr )
 
     auto at = []( const ConnP& c, bool isA ) -> AnchorP& { return isA ? c->a : c->b; };
     const bool nA = !pr.swap, nB = pr.swap;
-    std::vector<END> ends{ { cp, true, near( pr.p, cp->a ) }, { cp, false, near( pr.p, cp->b ) }, { cn, nA, near( pr.n, at( cn, nA ) ) },
-                           { cn, nB, near( pr.n, at( cn, nB ) ) } };
+    std::vector<END> ends{ { cp, true, near_( pr.p, cp->a ) }, { cp, false, near_( pr.p, cp->b ) }, { cn, nA, near_( pr.n, at( cn, nA ) ) },
+                           { cn, nB, near_( pr.n, at( cn, nB ) ) } };
     std::vector<AnchorP> keep;
 
     for( const END& e : ends )

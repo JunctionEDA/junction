@@ -1722,7 +1722,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                 {
                     const int  k = side == 0 ? n : count - 1 - n;
                     const Pt   outer = side == 0 ? m.lane[k] : m.lane[k + 1], inner = side == 0 ? m.lane[k + 1] : m.lane[k];
-                    double     far = -1;
+                    double     far_ = -1;
                     Pt         at{};
                     JOINT      joint;
                     int        here = 0;
@@ -1734,16 +1734,16 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                             const double d = dist( j.p, inner );
                             here++;
 
-                            if( d > far )
+                            if( d > far_ )
                             {
-                                far = d;
+                                far_ = d;
                                 at = j.p;
                                 joint = j;
                             }
                         }
                     }
 
-                    if( far < 0 )
+                    if( far_ < 0 )
                     {
                         // nothing joins this run: it goes, unless it is the last of the lane
                         if( n == count - 1 )
@@ -1753,7 +1753,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                         continue;
                     }
 
-                    if( far < dist( outer, inner ) - 1e-4 && far > 1e-4 )
+                    if( far_ < dist( outer, inner ) - 1e-4 && far_ > 1e-4 )
                     {
                         // onto the lane's line
                         const Pt e = unit( sub( outer, inner ) );
@@ -1811,7 +1811,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                         items[first + k][side == 0 ? "x1" : "x2"] = nm( X[0] );
                         items[first + k][side == 0 ? "y1" : "y2"] = nm( X[1] );
                     }
-                    else if( far <= 1e-4 )
+                    else if( far_ <= 1e-4 )
                     {
                         dead.insert( (size_t) first + k );
                     }
@@ -1853,7 +1853,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
 
             const Pt E = side == 0 ? m.lane.front() : m.lane.back();
             const Pt inner = side == 0 ? m.lane[1] : m.lane[m.lane.size() - 2];
-            auto     near = [&]( const json& it, const char* x, const char* y )
+            auto     near_ = [&]( const json& it, const char* x, const char* y )
             {
                 return std::abs( it.value( x, 0.0 ) - E[0] ) < 2e-4 && std::abs( it.value( y, 0.0 ) - E[1] ) < 2e-4;
             };
@@ -1868,14 +1868,14 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                 if( it.value( "kind", std::string() ) != "segment" || it.value( "netName", std::string() ) != m.net )
                     continue;
 
-                const bool a = near( it, "x1", "y1" ), b = near( it, "x2", "y2" );
+                const bool a = near_( it, "x1", "y1" ), b = near_( it, "x2", "y2" );
 
                 if( !a && !b )
                     continue;
 
-                const Pt far = a ? Pt{ it.value( "x2", 0.0 ), it.value( "y2", 0.0 ) } : Pt{ it.value( "x1", 0.0 ), it.value( "y1", 0.0 ) };
+                const Pt far_ = a ? Pt{ it.value( "x2", 0.0 ), it.value( "y2", 0.0 ) } : Pt{ it.value( "x1", 0.0 ), it.value( "y1", 0.0 ) };
 
-                if( dist( far, inner ) < 2e-4 && laneItem < 0 )
+                if( dist( far_, inner ) < 2e-4 && laneItem < 0 )
                 {
                     laneItem = (int) k;
                     laneAtStart = a;
@@ -2000,18 +2000,18 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                         continue;
 
                     const Pt     a{ o.value( "x1", 0.0 ), o.value( "y1", 0.0 ) }, b{ o.value( "x2", 0.0 ), o.value( "y2", 0.0 ) };
-                    const double near = std::max( w, o.value( "width", 0.0 ) ) / 2;
+                    const double near_ = std::max( w, o.value( "width", 0.0 ) ) / 2;
 
                     for( const Pt& q : { a, b } )
                     {
-                        if( distPointSeg( q, H, L ) <= near )
+                        if( distPointSeg( q, H, L ) <= near_ )
                             hold( dot( sub( q, H ), u ) );
                     }
 
-                    if( distPointSeg( H, a, b ) <= near )
+                    if( distPointSeg( H, a, b ) <= near_ )
                         hold( 0 );
 
-                    if( distPointSeg( L, a, b ) <= near )
+                    if( distPointSeg( L, a, b ) <= near_ )
                         hold( length );
                 }
 

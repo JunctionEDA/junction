@@ -387,7 +387,7 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
                     continue;
 
                 const Pt a{ p.x + sg * ax[0] * half, p.y + sg * ax[1] * half }, b{ a[0] + sg * ax[0] * lane, a[1] + sg * ax[1] * lane };
-                bool     far = false;
+                bool     far_ = false;
 
                 if( fan && pitch <= 0.65 && !isSupply( c->net ) && !zoned.count( c->net ) )
                 {
@@ -397,14 +397,14 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
                         {
                             if( jsHypot( q[0] - p.x, q[1] - p.y ) > FAN_FAR_MM )
                             {
-                                far = true;
+                                far_ = true;
                                 break;
                             }
                         }
                     }
                 }
 
-                if( far )
+                if( far_ )
                 {
                     const double k = jsRound( ( -( p.x - cx ) * ax[1] + ( p.y - cy ) * ax[0] ) / pitch );
                     const double depth = FAN_ROWS_MM[(int) std::fmod( std::fmod( k, 3 ) + 3, 3 )];
@@ -1203,7 +1203,7 @@ void Router::build()
                 groupOf.set( r, name );
         }
 
-        std::vector<FP*> chips, small;
+        std::vector<FP*> chips, smallParts;
 
         for( FP& f : fps )
         {
@@ -1214,7 +1214,7 @@ void Router::build()
         for( FP& f : fps )
         {
             if( f.pads->size() < 5 && !groupOf.has( f.ref ) )
-                small.push_back( &f );
+                smallParts.push_back( &f );
         }
 
         for( FP* c : chips )
@@ -1252,7 +1252,7 @@ void Router::build()
             return best <= lim ? best : INF;
         };
 
-        for( FP* f : small )
+        for( FP* f : smallParts )
         {
             double      best = INF;
             std::string owner;
@@ -1274,7 +1274,7 @@ void Router::build()
 
         for( int round = 0; round < 2; round++ )
         {
-            for( FP* f : small )
+            for( FP* f : smallParts )
             {
                 if( groupOf.has( f->ref ) )
                     continue;
@@ -1282,7 +1282,7 @@ void Router::build()
                 double      best = INF;
                 std::string owner;
 
-                for( FP* o : small )
+                for( FP* o : smallParts )
                 {
                     const std::string* g = groupOf.get( o->ref );
 
@@ -1889,7 +1889,7 @@ void Router::build()
             bool    ok = false;
         };
 
-        auto near = [&]( size_t i, size_t j )
+        auto near_ = [&]( size_t i, size_t j )
         {
             EDGE best;
 
@@ -1937,7 +1937,7 @@ void Router::build()
                 if( inTree[j] )
                     continue;
 
-                const EDGE   e = near( k, j );
+                const EDGE   e = near_( k, j );
                 const double c = cost( k, j, e );
 
                 if( !bestTo[j].ok || c < bestCost[j] )
@@ -2243,7 +2243,7 @@ void Router::fanout()
             const ConnP&     c = e->conns[0];
             const RuleClassP cls = c->cls;
             const NetInfoP   net = netOf( c->net );
-            double           near = INF;
+            double           near_ = INF;
             Pt               partner = e->other[0]->p;
             bool             off = true;
 
@@ -2251,9 +2251,9 @@ void Router::fanout()
             {
                 const double d = jsHypot( o->p[0] - pad->p[0], o->p[1] - pad->p[1] );
 
-                if( d < near )
+                if( d < near_ )
                 {
-                    near = d;
+                    near_ = d;
                     partner = o->p;
                 }
 
@@ -2274,11 +2274,11 @@ void Router::fanout()
 
             // leaving supply pins out too cost Ember 3 (17 -> 20 open)
             if( pairName( c->net ) || kindOf( c->net ) == "rf" || crowd || net->guide.hasAllowed )
-                near = 0;
+                near_ = 0;
 
             FanJobP j = std::make_shared<FanJob>();
             j->pad = pad; j->net = c->net; j->w = std::min( cls->width, pad->across ); j->clr = cls->clr; j->viaD = cls->viaD;
-            j->viaDrill = cls->viaDrill; j->partner = partner; j->near = near;
+            j->viaDrill = cls->viaDrill; j->partner = partner; j->near_ = near_;
             j->offLayer = off && net->guide.allowVias && allowVias;
 
             // the smallest via the rules allow, for a pin the class's via cannot leave (0.4 / 0.2 mm beside a 0.4 mm pitch row)
@@ -2692,7 +2692,7 @@ std::string Router::kindFor( const std::string& netKey )
 
             {
                 // a Uint8Array in route.ts: the count wraps at 256
-                U16          near( (size_t) G.W * G.H, 0 );
+                U16          near_( (size_t) G.W * G.H, 0 );
                 const double reach = opts.sepNearPads ? *opts.sepNearPads : 1.2;
 
                 for( auto& [k, list] : G.obstacles )
@@ -2700,14 +2700,14 @@ std::string Router::kindFor( const std::string& netKey )
                     for( const ObstacleP& ob : list )
                     {
                         if( ob->pad )
-                            stamp( G, near, *ob->shape, reach, 1 );
+                            stamp( G, near_, *ob->shape, reach, 1 );
                     }
                 }
 
-                G.nearPad.assign( near.size(), 0 );
+                G.nearPad.assign( near_.size(), 0 );
 
-                for( size_t i = 0; i < near.size(); i++ )
-                    G.nearPad[i] = (uint8_t) near[i];
+                for( size_t i = 0; i < near_.size(); i++ )
+                    G.nearPad[i] = (uint8_t) near_[i];
             }
 
             G.sep = [quiet, noisy, sens, loud]( const std::string& a, const std::string& b ) -> double

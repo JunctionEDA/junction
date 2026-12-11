@@ -511,13 +511,13 @@ PDN_RESULT PdnAc( const PHYSICS& m, const PDN_OPTIONS& o )
         if( plane && ( ( layer == plane->layer && Bare( n ) == Bare( net ) ) || ( IsGround( n ) && layer == plane->ground ) ) )
             return { 0, 0, 1, 0.2 };
 
-        struct NEAR
+        struct NEAR_PT
         {
             const PHYS_VIA* v;
             double          d;
         };
 
-        std::vector<NEAR> near;
+        std::vector<NEAR_PT> near_;
 
         for( const PHYS_VIA& v : m.vias )
         {
@@ -527,10 +527,10 @@ PDN_RESULT PdnAc( const PHYSICS& m, const PDN_OPTIONS& o )
             double d = std::hypot( v.x - p.x, v.y - p.y );
 
             if( d < 6 )
-                near.push_back( { &v, d } );
+                near_.push_back( { &v, d } );
         }
 
-        std::stable_sort( near.begin(), near.end(), []( const NEAR& a, const NEAR& b ) { return a.d - b.d < 0; } );
+        std::stable_sort( near_.begin(), near_.end(), []( const NEAR_PT& a, const NEAR_PT& b ) { return a.d - b.d < 0; } );
 
         std::string tgt = IsGround( n ) ? ( plane ? plane->ground : "" ) : ( plane ? plane->layer : "" );
         double      depth;
@@ -540,19 +540,19 @@ PDN_RESULT PdnAc( const PHYSICS& m, const PDN_OPTIONS& o )
             depth = a && b ? std::fabs( b->z - a->z ) : ( total ? total : 1.6 );
         }
 
-        if( near.empty() )
+        if( near_.empty() )
             return { plane ? 3.0 : 0.0, viaNh( depth, 0.3 ), 1, 0.15 };
 
-        std::vector<NEAR> close;
+        std::vector<NEAR_PT> close;
 
-        for( const NEAR& q : near )
+        for( const NEAR_PT& q : near_ )
         {
-            if( q.d <= near[0].d + 0.6 && close.size() < 4 )
+            if( q.d <= near_[0].d + 0.6 && close.size() < 4 )
                 close.push_back( q );
         }
 
         double drill = close[0].v->drill ? close[0].v->drill : 0.3;
-        return { std::max( 0.0, near[0].d - std::min( p.w, p.h ) / 2 ), viaNh( depth, drill ) / close.size(),
+        return { std::max( 0.0, near_[0].d - std::min( p.w, p.h ) / 2 ), viaNh( depth, drill ) / close.size(),
                  (int) close.size(), drill / 2 };
     };
 
