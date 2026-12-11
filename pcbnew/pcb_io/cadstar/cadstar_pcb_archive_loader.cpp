@@ -769,6 +769,11 @@ void CADSTAR_PCB_ARCHIVE_LOADER::loadDesignRules()
 
     applyRule( "T_T", &bds.m_MinClearance );
     applyRule( "C_B", &bds.m_CopperEdgeClearance );
+
+    // The board now has an explicit copper-to-edge clearance; don't let the legacy-board load
+    // path replace it with half the Edge.Cuts line width (KiCad #26104).
+    if( spacingCodes.contains( wxS( "C_B" ) ) )
+        m_board->m_LegacyCopperEdgeClearanceLoaded = true;
     applyRule( "H_H", &bds.m_HoleToHoleMin );
 
     bds.m_TrackMinWidth = getKiCadLength( Assignments.Technology.MinRouteWidth, 0.2 );
