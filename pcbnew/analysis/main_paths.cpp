@@ -391,7 +391,7 @@ MAIN_PATH_RESULT MainPaths( const BOARD* aBoard, const MAIN_PATH_OPTIONS& aOptio
         L.bx = r3( centre[L.b].first );
         L.by = r3( centre[L.b].second );
         L.mm = r3( std::hypot( L.ax - L.bx, L.ay - L.by ) );
-        L.far = aOptions.maxMm > 0 && L.mm > aOptions.maxMm;
+        L.far_ = aOptions.maxMm > 0 && L.mm > aOptions.maxMm;
         std::sort( L.nets.begin(), L.nets.end() );
         res.links.push_back( L );
     }
@@ -442,7 +442,7 @@ json MainPathsJson( const BOARD* aBoard, const json& aRequest )
         json j = { { "a", L.a }, { "b", L.b }, { "a_at", { L.ax, L.ay } }, { "b_at", { L.bx, L.by } }, { "count", L.count },
                    { "nets", L.nets }, { "mm", L.mm } };
 
-        if( L.far )
+        if( L.far_ )
             j["far"] = true;
 
         links.push_back( j );
