@@ -486,6 +486,7 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
         record: setup.length || rules ? { docId: sess.entry.docId, title: prop.title, edits: summary.edits, undo: Object.assign({}, undo, rules ? { rules } : {}) } : undefined };
     }
     if (prop.changes.length) {
+      design.forgetDocs();   // the copies kept of the project's other documents are older than this change
       try { undo = await sess.commit(prop.changes, live); }
       catch (e) { if (rules) throw new ToolError(`${e instanceof Error ? e.message : String(e)} The board rules of this change were saved; the other edits were not applied.`); throw e; }
     }
@@ -1045,7 +1046,7 @@ async function runPython(req: Request): Promise<Reply> {
   // is part of the script: it is waited for, so that it is taken back with the rest and not left behind unreported.
   try { await chain; } catch { /* each call answers its own error */ }
   if (done.ok && dry) {
-    drop(); await dropSheets();
+    drop(); await dropSheets(); design.forgetDocs();
     // what could not be staged (the board's layer set-up, its rules in the project file) was applied: take it back
     let clean = true;
     try {
@@ -1067,6 +1068,7 @@ async function runPython(req: Request): Promise<Reply> {
   } else drop();
   if (!done.ok && a.keep_on_error !== true) await dropSheets();
   scriptSheets = null;
+  design.forgetDocs();   // what was read of a document before the script drew on it is not kept for the next call
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const output = clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined;
   const notes = Array.isArray(done.notes) && done.notes.length ? done.notes : undefined;
