@@ -63,10 +63,11 @@ const visible = (sel) => page.evaluate((sel) => { const e = document.querySelect
 // ---------------------------------------------------------------- Appearance and Selection Filter
 {
   const p = await box('[data-label=presets]'), v = await box('[data-label=viewports]');
-  check('Presets and Viewports sit on one row', !!p && !!v && Math.abs(p.top - v.top) < 3 && v.left > p.right, JSON.stringify({ p, v }));
-  check('the labels keep KiCad\'s wording and keys in their tooltips', /^Presets \(.*Tab/.test(await page.getAttribute('[data-label=presets]', 'title')) && /^Viewports \(.*Tab\)/.test(await page.getAttribute('[data-label=viewports]', 'title')));
+  // APPEARANCE_CONTROLS: "Presets (%s+Tab):" over the presets combo, then "Viewports (%s+Tab):" over the viewports one
+  check('Presets sits over Viewports, as in KiCad', !!p && !!v && v.top > p.bottom && Math.abs(p.left - v.left) < 3, JSON.stringify({ p, v }));
+  check('the labels keep KiCad\'s wording and keys', /^Presets \(.+\+Tab\):$/.test(await page.textContent('[data-label=presets]')) && /^Viewports \(.+\+Tab\):$/.test(await page.textContent('[data-label=viewports]')));
   const cols = await page.evaluate(() => getComputedStyle(document.querySelector('.kfgrid')).gridTemplateColumns.split(' ').length);
-  check('the Selection Filter grid has three columns in a 300 px dock', cols === 3, String(cols));
+  check('the Selection Filter grid has two columns, as KiCad lays it out', cols === 2, String(cols));
   await shot('01-appearance-filter');
   await page.click('[data-pane=filter] header');
   check('a click on its caption folds the Selection Filter', !(await visible('.kfgrid')) && (await page.textContent('[data-filter-summary]')) === 'All items');
