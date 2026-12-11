@@ -20,7 +20,7 @@ const CSS = `
 .lcand{display:flex;flex-direction:column;gap:8px;min-width:0}
 .lcand .opts{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
 .lcand .note{color:var(--ink-3);font-size:var(--fs-2xs);margin:2px 0}
-.lcand .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;overflow:auto;max-height:min(58vh,560px);padding:2px}
+.lcand .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;overflow:auto;max-height:min(58vh,560px);padding:2px}
 .lcand .card{border:1px solid var(--line);border-radius:var(--r-2,4px);padding:6px;cursor:pointer;background:var(--panel);display:flex;flex-direction:column;gap:4px;min-width:0}
 .lcand .card.on{outline:2px solid var(--accent,#4c8dff);outline-offset:-1px}
 .lcand .card.cur{cursor:default}

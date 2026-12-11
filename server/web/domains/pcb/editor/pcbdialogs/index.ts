@@ -78,7 +78,7 @@ import { openImportNetlist } from "./import-netlist";
 import { importSpecctraSession } from "./specctra-session";
 import { migrate3DModels } from "./migrate-3d-models";
 import { noteCommit, runZoneFill, zoneFillAll, zoneFillSelected } from "./zonefill";
-import { commitObservers, toolCtx } from "../tools";
+import { commitObservers, toolCtx, undoObservers } from "../tools";
 import { installBoardCommitHooks } from "./board-commit";
 import { clearStitchViaExclusions, excludeStitchVia, newViaStitchDialog } from "./via-stitch";
 import { openVertexEditor } from "./vertex-editor";
@@ -246,6 +246,7 @@ export function installPcbDialogs(): void {
   commitObservers.push((phase, changes, label) => noteCommit(phase, changes as KChange[], label, () => toolCtx({}) as ToolCtx));
   commitObservers.push((phase, changes) => noteLiveDrc(phase, changes as KChange[]));   // ours: Live DRC (../live-drc.ts)
   commitObservers.push((phase) => noteAssertions(phase));   // ours: design assertions measured after each edit (assertions.ts)
+  undoObservers.push(() => noteAssertions("after"));        // an undo or a redo is an edit too
   assertionUi.open = () => openRequirements(toolCtx({}) as ToolCtx);
 }
 /** The schematic editor's Tools > Update PCB from Schematic… (F8) opens the board and runs the same dialog there. */

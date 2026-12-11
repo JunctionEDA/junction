@@ -1277,7 +1277,15 @@ pub async fn create_branch(
         let Some((_, new_id)) = copied.iter().find(|(src, _)| *src == e.doc_id) else {
             return Err(bad("edits name a document the branch did not copy."));
         };
-        let (mut tx, head) = persist::lock_sequence(&state.pool, *new_id).await?;
+        // the copy of a folded document is a snapshot with no ops after it, so its head is the snapshot's
+        let (mut tx, _) = persist::lock_sequence(&state.pool, *new_id).await?;
+        let head: i64 = sqlx::query_scalar(
+            "SELECT GREATEST(COALESCE((SELECT MAX(seq) FROM ops WHERE doc_id = $1), 0),
+                             COALESCE((SELECT MAX(seq) FROM snapshots WHERE doc_id = $1), 0))",
+        )
+        .bind(*new_id)
+        .fetch_one(&mut *tx)
+        .await?;
         let op_id = format!("branch-start:{}", Uuid::new_v4());
         persist::insert_op_on(&mut tx, *new_id, head + 1, user.id, "branch-start", &op_id, Some(head), &e.changes).await?;
         tx.commit().await?;

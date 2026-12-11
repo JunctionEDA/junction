@@ -214,6 +214,7 @@ export function openRequirements(ctx?: ToolCtx): void {
         : h("p", { class: "note" }, "No requirements yet. Add one, or import a CSV with the columns key, title, text, status."));
       const n = (s: string) => rows.filter((r) => r.status === s).length;
       summary.textContent = rows.length ? `${rows.length} requirements: ${n("met")} met, ${n("waived")} waived, ${n("open")} open, ${n("failed")} failed; ${rows.filter((r) => !r.links.length).length} not linked to the design.` : "";
+      renderButtons();   // Run Assertions and Export as CSV go by the rows that just arrived
     } catch (e) { list.replaceChildren(h("p", { class: "note" }, e instanceof Error ? e.message : String(e))); }
   }
   function highlight(r: any): void {

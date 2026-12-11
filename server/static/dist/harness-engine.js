@@ -168895,7 +168895,7 @@ function reportPanel(height, opts2) {
     for (const l of lines) {
       const key4 = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos";
       if (!filters3.All.get() && !filters3[key4].get()) continue;
-      list.append(l.busy ? h2("div", { class: "ln busy " + l.severity }, h2("span", { class: "pd-spin" }), l.text) : h2("div", { class: "ln " + l.severity }, l.text));
+      list.append(l.busy ? h2("div", { class: "ln busy " + l.severity }, h2("span", { class: "pd-busy" }), l.text) : h2("div", { class: "ln " + l.severity }, l.text));
     }
     if (!list.childElementCount) list.append(h2("div", { class: "ln info" }, lines.length ? "" : opts2 && opts2.empty !== void 0 ? opts2.empty : "No changes to be made."));
     const count3 = (s2) => lines.filter((l) => l.severity === s2).length;
@@ -169028,8 +169028,8 @@ var init_ui = __esm({
 .pd-report .ln.action { color: var(--ink); }
 .pd-report .ln.info { color: var(--ink-2); }
 .pd-report .ln.busy { display: flex; align-items: center; }
-.pd-spin { flex: none; display: inline-block; width: 10px; height: 10px; margin: 0 7px 0 1px; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: pd-spin .7s linear infinite; }
-@keyframes pd-spin { to { transform: rotate(360deg); } }
+.pd-busy { flex: none; display: inline-block; width: 10px; height: 10px; margin: 0 7px 0 1px; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: pd-busy .7s linear infinite; }
+@keyframes pd-busy { to { transform: rotate(360deg); } }
 .pd-sev { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
 .pd-sev.error { background: var(--err); border-radius: 50%; }
 .pd-sev.warning { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid var(--warn); }
@@ -222980,9 +222980,9 @@ function commitChanges(changes, label, opts2) {
       continue;
     }
     if (c.kind === "ADDED") inverse.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
-    else if (c.kind === "REMOVED" && it) inverse.push({ id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
+    else if (c.kind === "REMOVED" && it) inverse.push(KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }));
     else if (c.kind === "MODIFIED" && c.id === "footprint" && E.kdoc && E.kdoc.fpEditor) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.footprintDoc.footprintHeaderSexpr(E.kdoc) });
-    else if (c.kind === "MODIFIED" && it) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
+    else if (c.kind === "MODIFIED" && it) inverse.push(KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }));
     else if (c.typeName === "BOARD_SETUP" && E.kdoc && (c.properties || []).some((p) => p.name === "variants")) {
       const d = E.kdoc, cur2 = d.boardSetup && d.boardSetup.variants || d.variantsNode || null;
       inverse.push(KiCadCanvas.boardSetup.variantsChange(cur2 ? KiCadCanvas.serialize(cur2) : ""));
@@ -223063,13 +223063,22 @@ function moduleTakesUndo(which) {
     return false;
   }
 }
+function undoDone() {
+  for (const f5 of undoObservers) {
+    try {
+      f5();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+}
 function undoLast() {
   if (moduleTakesUndo("undo")) return;
   const e = undoStack.pop();
   if (!e) return;
   const redo = e.changes.map((c) => {
     const it = E.kdoc.items.get(c.id);
-    return c.kind === "REMOVED" ? c : it ? { id: c.id, kind: c.kind === "ADDED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) } : c;
+    return c.kind === "REMOVED" ? c : it ? KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: c.kind === "ADDED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }) : c;
   });
   const otherInv = e.others ? e.others.slice().reverse().map((o) => ({ docId: o.docId, changes: o.inverse })) : void 0;
   if (e.inverse.length) {
@@ -223079,6 +223088,7 @@ function undoLast() {
   if (e.undoOthers) e.undoOthers();
   redoStack.push({ label: e.label, changes: redo, inverse: e.inverse, undoOthers: e.undoOthers, redoOthers: e.redoOthers, others: e.others });
   publishUndo();
+  undoDone();
 }
 function redoLast() {
   if (moduleTakesUndo("redo")) return;
@@ -223091,6 +223101,7 @@ function redoLast() {
   if (e.redoOthers) e.redoOthers();
   undoStack.push(e);
   publishUndo();
+  undoDone();
 }
 function renderModuleTools() {
   const m = activeModule();
@@ -223316,7 +223327,7 @@ function deleteSelection() {
   renderProps();
   renderObjects();
 }
-var CLIP_KEY, clipStored, KICAD_CLIP_TYPE, clipImage, IMAGE_TYPES, offered2, appClipboard, undoStack, redoStack, commitObservers, commitRewriters, undoByDoc, undoDocId;
+var CLIP_KEY, clipStored, KICAD_CLIP_TYPE, clipImage, IMAGE_TYPES, offered2, appClipboard, undoStack, redoStack, commitObservers, commitRewriters, undoByDoc, undoDocId, undoObservers;
 var init_tools = __esm({
   "web/domains/pcb/editor/tools.ts"() {
     "use strict";
@@ -223428,6 +223439,7 @@ var init_tools = __esm({
     commitObservers = [];
     undoByDoc = /* @__PURE__ */ new Map();
     undoDocId = null;
+    undoObservers = [];
   }
 });
 

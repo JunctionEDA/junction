@@ -16,7 +16,7 @@ const BIN = process.env.JX_ENGINE_BIN || path.join(ROOT, "build", "pcbnew", "jun
 
 function engine(board, requests) {
   const file = path.join(os.tmpdir(), `jx-assert-${process.pid}.kicad_pcb`); fs.writeFileSync(file, board);
-  const lines = [JSON.stringify({ fn: "load", path: file }), ...requests.map((r) => JSON.stringify({ fn: "analysis", request: r }))];
+  const lines = [JSON.stringify({ fn: "load", path: file }), ...requests.map((r) => JSON.stringify(r.fn ? r : { fn: "analysis", request: r }))];   // a request with fn is a command of its own
   const p = spawnSync(BIN, [], { input: lines.join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 30, env: { ...process.env, LC_ALL: "C.UTF-8" } });
   if (p.status !== 0 && !p.stdout) throw new Error("engine failed: " + (p.stderr || "").slice(-2000));
   const o = p.stdout.trim().split("\n").filter((l) => l.startsWith("{") || /^\d+$/.test(l));
@@ -107,6 +107,19 @@ test("routed sees the open connections", () => {
   assert.equal(one("routed SIG").pass, true, JSON.stringify(one("routed SIG")));
   const r = one("routed GND"); assert.equal(r.pass, false, JSON.stringify(r));        // no copper joins the GND pads
   assert.equal(one("routed *").pass, false);
+});
+
+test("routed follows an edit: a track taken off opens the net, and put back with its net name closes it", () => {
+  const id = /\(segment \(start 27\.5 30\).*?\(uuid "([^"]+)"\)/.exec(BOARD)[1];
+  const ask = { kind: "design_assertions", assertions: [{ id: 1, key: "REQ-1", text: "routed SIG" }] };
+  const sexpr = `(kicad_pcb (version 20241229) (generator "kicad-collab-web") (segment (start 27.5 30) (end 22.5 30) (width 0.25) (layer "F.Cu") (net "SIG") (uuid "${id}")))`;
+  const [before, applied, after, back, again] = engine(BOARD, [ask, { fn: "apply", changes: [{ kind: "REMOVED", id, typeName: "PCB_TRACE_T" }] }, ask,
+    { fn: "apply", changes: [{ kind: "ADDED", id, typeName: "PCB_TRACE_T", netName: "SIG", sexpr }] }, ask]);
+  assert.equal(before.results[0].pass, true, JSON.stringify(before));
+  assert.equal(applied.applied, 1, JSON.stringify(applied));
+  assert.equal(after.results[0].pass, false, "a deleted track opens the net: " + JSON.stringify(after.results[0]));
+  assert.equal(back.applied, 1, JSON.stringify(back));
+  assert.equal(again.results[0].pass, true, "the track put back (an undo) closes it again: " + JSON.stringify(again.results[0]));
 });
 
 test("distance is centre to centre", () => {

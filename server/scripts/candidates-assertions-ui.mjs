@@ -113,7 +113,7 @@ check('the board engine has both features', await has(a, 'design_assertions') &&
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
 const pick = async (page, menu, text) => { await page.click(`#kmenus [data-menu="${menu}"] > button`); await page.locator(`#kmenus [data-menu="${menu}"] .dd >> text="${text}"`).first().click(); };
 const clickMm = async (page, x, y) => { const p = await page.evaluate(([x, y]) => window.CollabEditor.api.clientOfMm(x, y), [x, y]); await page.mouse.click(p[0], p[1]); };
-const fps = (page) => page.evaluate(() => { const K = window.KiCadCanvas, o = {}; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'footprint') { let r = ''; for (const p of K.kids(it.node, 'property')) if (p[1] === 'Reference') r = String(p[2]); o[r] = [Math.round(it.x * 1000) / 1000, Math.round(it.y * 1000) / 1000, it.rot || 0]; } return o; });
+const fps = (page) => page.evaluate(() => { const K = window.KiCadCanvas, o = {}; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === 'footprint') { let r = ''; for (const p of K.kids(it.node, 'property')) if (p[1] === 'Reference') r = String(p[2]); o[r] = [Math.round(it.x * 1000) / 1000, Math.round(it.y * 1000) / 1000, it.rot || 0]; } return Object.fromEntries(Object.keys(o).sort().map((r) => [r, o[r]])); });
 const count = (page, kind) => page.evaluate((k) => { let n = 0; for (const it of window.CollabEditor.kdoc.items.values()) if (it.kind === k) n++; return n; }, kind);
 const closeDialog = async (page) => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.kd-dialog'), null, { timeout: 10000 }).catch(() => {}); };
 const results = async () => (await api(bob, 'GET', `/api/projects/${pid}/requirements/results`)).json;
@@ -150,10 +150,11 @@ check('Alice deleted a track', await count(a, 'segment') === segs0 - 1, `${segs0
 let broke = null;
 for (let i = 0; i < 30 && !broke; i++) { await a.waitForTimeout(500); res = await results(); if (byTitle(res, 'SIG reaches every chip')?.status === 'failed') broke = res; }
 check('the edit fails the requirement it broke, with no one asking', !!broke && broke.failed === 2, JSON.stringify(res).slice(0, 500));
+await a.waitForTimeout(400);   // the infobar's slide-in
 await shot(a, '03-alice-told-what-broke');
 const strict = await api(bob, 'GET', `/api/projects/${pid}/requirements/results?strict=1`);
 check('the strict route answers 409 for CI', strict.status === 409 && /assertions_failed/.test(JSON.stringify(strict.json)), `${strict.status} ${JSON.stringify(strict.json).slice(0, 200)}`);
-await a.keyboard.press('Control+z');
+await a.keyboard.press('ControlOrMeta+z');
 let mended = null;
 for (let i = 0; i < 30 && !mended; i++) { await a.waitForTimeout(500); res = await results(); if (byTitle(res, 'SIG reaches every chip')?.status === 'met') mended = res; }
 check('undo mends it again', !!mended, JSON.stringify(res).slice(0, 300));
@@ -199,7 +200,7 @@ await b.waitForFunction((want) => { const K = window.KiCadCanvas; for (const it 
 check('Bob sees the same placement', JSON.stringify(await fps(b)) === JSON.stringify(after));
 await closeDialog(a);
 await shot(a, '07-alice-applied'); await shot(b, '08-bob-sees-the-placement');
-await a.keyboard.press('Control+z'); await a.waitForTimeout(1200);
+await a.mouse.move(700, 450); await a.keyboard.press('ControlOrMeta+z'); await a.waitForTimeout(1200);
 check('one undo takes the placement back', JSON.stringify(await fps(a)) === JSON.stringify(before));
 
 check('no errors in the browsers', errors.length === 0, errors.slice(0, 3).join(' | '));
