@@ -18,7 +18,7 @@ import { schNetStyles } from "./schnets";
 import { E } from "./state";
 import { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn } from "./viewturn";
 export { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn };
-import { paintConfig, paintDocument, settledFrame, stats as paintStats } from "./paint";
+import { glStats, paintConfig, paintDocument, settledFrame, stats as paintStats } from "./paint";
 import { variantView } from "./variant";
 import { activeModule, toolCtx } from "./tools";
 import { drawAppOverlays } from "./overlays";
@@ -78,6 +78,7 @@ function wheelZoomHint(): { to: number; cx: number; cy: number } | null {
 function requestRestRender() { if (E.renderFull !== true) E.renderFull = "rest"; requestRepaint(); }
 E.paintStats = paintStats;   // frame counters (full passes, strip pans, blits, scaled zoom frames) for the perf tests
 E.paintConfig = paintConfig;   // paint tuning the perf tests flip (paint.ts)
+E.glStats = glStats;   // the WebGL board: on, recordings, record / draw ms, why it is off (paint.ts, gl-board.ts)
 /** Repaint on the next frame, re-rendering the document only when it, the options or the view changed (paint.ts). */
 export function requestRepaint() { if (E.renderReq || !E.kdoc) return; E.renderReq = requestAnimationFrame(() => { E.renderReq = 0; drawCanvas(); }); }
 E.requestRepaint = requestRepaint;

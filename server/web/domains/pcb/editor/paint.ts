@@ -20,6 +20,7 @@
 //
 // "Unchanged" is checked, not trusted: every item's geometry array (geometry is rebuilt into a new array,
 // web/domains/pcb/canvas/geom.ts) and every render option are compared with the ones of the cached pass.
+import { GlBoard, recordBand } from "./gl-board";
 
 export interface PaintStats {
   full: number; strips: number; blits: number; scaled: number; lastFullMs: number;
@@ -69,7 +70,17 @@ export const stats: PaintStats = { full: 0, strips: 0, blits: 0, scaled: 0, last
  * bitmap — complete levels kept as bitmap canvases (false: as the 2D canvases they were rendered in); costFloor — the least
  * a full pass is taken to cost, in ms (a slow machine's pass on a fast one).
  */
-export const paintConfig = { plate: true, bitmap: true, costFloor: 0 };
+export const paintConfig = { plate: true, bitmap: true, costFloor: 0, webgl: webglDefault() };
+/**
+ * The board drawn with WebGL2 (gl-board.ts) where the browser has it; ?renderer=canvas (or the stored setting
+ * "junction.renderer" = "canvas") keeps the canvas-2D passes, ?renderer=webgl asks for WebGL.
+ */
+function webglDefault(): boolean {
+  let q: string | null = null;
+  try { q = typeof location !== "undefined" ? new URLSearchParams(location.search).get("renderer") : null; } catch { /* none */ }
+  if (!q) try { q = typeof localStorage !== "undefined" ? localStorage.getItem("junction.renderer") : null; } catch { /* none */ }
+  return q !== "canvas";
+}
 
 function ensureLayer(w: number, h: number): Layer | null {
   if (!layer) {
@@ -82,7 +93,7 @@ function ensureLayer(w: number, h: number): Layer | null {
 }
 
 /** Forget the cached pass (a new document, a theme change …): the next frame renders in full. */
-export function invalidateLayer(): void { if (layer) layer.view = null; dropLevels(); }
+export function invalidateLayer(): void { if (layer) layer.view = null; dropLevels(); glDoc = null; }
 
 function sameSet(a: Set<unknown>, b: Set<unknown>): boolean {
   if (a.size !== b.size) return false;
@@ -433,6 +444,7 @@ function idleStep(d: IdleDeadline | null): void {
 // over the plate, as they would over the copy.  The plate goes as soon as a frame draws the document into the target.
 let plate: HTMLCanvasElement | null = null;
 function hidePlate(): void {
+  hideGlLayers();
   if (!plate) return;
   if (plate.parentNode) plate.parentNode.removeChild(plate);
   plate = null;
@@ -542,6 +554,7 @@ function copyLevel(target: CanvasRenderingContext2D, L: Level, k: number, ox: nu
 export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view: KView, opts: Record<string, unknown>, forceIn: boolean | "rest" | "zoomEnd", zoom: ZoomHint | null, onRest: () => void): void {
   const W = target.canvas.width, H = target.canvas.height;
   stats.view = view;
+  if (paintGl(doc, target, view, opts, forceIn, zoom, onRest)) return;
   const now = performance.now(), sincePaint = now - lastPaint; lastPaint = now;
   const l = ensureLayer(W, H);
   if (!l) { hidePlate(); KiCadCanvas.render(doc, target, view, opts as KRenderOpts); wasScaling = !!zoom; return; }
@@ -615,6 +628,107 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
   hidePlate(); target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "copy";
   target.drawImage(l.cv, 0, 0); target.restore();
   if (stand) scheduleRest(() => { invalidateLayerOnly(); onRest(); }, 160);
+}
+
+// ---------------------------------------------------------------- WebGL
+let glb: GlBoard | null | undefined;   // undefined: not tried yet
+let glDoc: KDoc | null = null, glOpts: Record<string, unknown> | null = null, glUnported: string | null = null;
+const glGeoms: unknown[] = [];
+export const glStats = { on: false, bands: 0, records: 0, busy: 0, recordMs: 0, renderMs: 0, fillMs: 0, drawMs: 0, frames: 0, unported: null as string | null, why: "" };
+const NO_IDS = new Set<string>();
+
+/** The WebGL board, made the first time it is asked for; null where WebGL2 is not there or its context is lost. */
+function glBoard(): GlBoard | null {
+  if (!paintConfig.webgl || typeof document === "undefined") return null;
+  if (glb === undefined) { try { glb = new GlBoard(); if (!glb.gl) { glb = null; glStats.why = "no WebGL2"; } } catch { glb = null; glStats.why = "no WebGL2"; } }
+  if (glb && !glb.ok) { glStats.why = "context lost"; return null; }
+  return glb;
+}
+
+/**
+ * A frame of a board drawn with WebGL: the painter draws the background and grid (what depends on the view), the GPU
+ * the board over them from the recording for this scale.  false: the frame is the canvas-2D passes' (no WebGL, a lost
+ * context, or a board the recording cannot show).
+ */
+/** Two changes closer than this: the second and those after it are drawn by the canvas path until they stop. */
+const GL_BUSY_MS = 400;
+let glChangedAt = -Infinity, busyTimer = 0;
+let glUnder: CanvasRenderingContext2D | null = null, glShown: HTMLCanvasElement[] = [];
+function glUnderCtx(W: number, H: number): CanvasRenderingContext2D | null {
+  if (!glUnder) glUnder = document.createElement("canvas").getContext("2d");
+  if (!glUnder) return null;
+  const c = glUnder.canvas;
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  return glUnder;
+}
+function hideGlLayers(): void { for (const el of glShown) if (el.parentNode) el.parentNode.removeChild(el); glShown = []; }
+function showGlLayers(cv: HTMLCanvasElement, els: HTMLCanvasElement[], w: number, h: number): void {
+  if (glShown.length === els.length && glShown.every((e, i) => e === els[i] && e.parentNode === cv.parentNode)) {
+    for (const e of els) { if (e.style.width !== w + "px") e.style.width = w + "px"; if (e.style.height !== h + "px") e.style.height = h + "px"; }
+    return;
+  }
+  hideGlLayers();
+  for (const e of els) {
+    const st = e.style;
+    st.position = "absolute"; st.left = "0"; st.top = "0"; st.margin = "0"; st.pointerEvents = "none"; st.width = w + "px"; st.height = h + "px";
+    cv.parentNode!.insertBefore(e, cv);
+  }
+  glShown = els.slice();
+}
+function paintGl(doc: KDoc, target: CanvasRenderingContext2D, view: KView, opts: Record<string, unknown>, forceIn: boolean | "rest" | "zoomEnd", zoom: ZoomHint | null, onRest: () => void): boolean {
+  glStats.on = false;
+  if (doc.type !== "pcb") return false;
+  const g = glBoard(); if (!g) return false;
+  const skip = skipOf(opts);
+  if ((forceIn && forceIn !== "rest" && forceIn !== "zoomEnd") || glDoc !== doc || !glOpts || !sameOpts(opts, glOpts) || !sameGeoms(doc, glGeoms, skip)) {
+    // changes one after another (a drag, typing): the canvas path draws them, the board is recorded once they stop
+    const now = performance.now(), busy = now - glChangedAt < GL_BUSY_MS;
+    glChangedAt = now;
+    if (busy) {
+      glDoc = null; glStats.busy++;
+      if (busyTimer) clearTimeout(busyTimer);
+      busyTimer = window.setTimeout(() => { busyTimer = 0; onRest(); }, GL_BUSY_MS);
+      return false;
+    }
+    g.clear(); glDoc = doc; glOpts = snapshot(opts); geomsOf(doc, glGeoms, skip); glUnported = null;
+  }
+  if (glUnported) return false;
+  const s = scaleOf(view), dpr = view.dpr || 1, W = target.canvas.width, H = target.canvas.height;
+  let b = g.bandFor(s);
+  if (!b && (zoom || forceIn === "zoomEnd")) {
+    // a zoom frame: the nearest recording (vector, so sharp), the one for this scale once the view rests
+    b = g.nearest(s);
+    if (b) { if (restTimer) clearTimeout(restTimer); restTimer = window.setTimeout(() => { restTimer = 0; onRest(); }, SLOW_REST_DELAY_MS); }
+  }
+  if (!b) {
+    const Rec = (KiCadCanvas as unknown as { plot: { PlotRecorder: Parameters<typeof recordBand>[4] } }).plot.PlotRecorder;
+    const r = recordBand(doc, view, Object.assign({}, opts, { grid: 0, gridAxes: false, subgrids: false, background: false }),
+      KiCadCanvas.render as unknown as Parameters<typeof recordBand>[3], Rec);
+    if (r.unported) { glUnported = r.unported; glStats.unported = r.unported; g.clear(); return false; }
+    g.add(r.band); b = r.band; glStats.records++; glStats.recordMs = Math.round(r.band.ms); glStats.renderMs = Math.round(r.band.renderMs); glStats.fillMs = Math.round(r.band.fillMs); glStats.bands = g.bands.length;
+  }
+  const t0 = performance.now();
+  // the view's own part: background, grid, its axes and the grid items (none of the board's items)
+  const under = Object.assign({}, opts, { ids: NO_IDS, frame: false, ratsnest: null, liveRatsnest: null, markers: null, objects: null, selected: null, highlight: null, boardArea: null, zoneFill: false }) as KRenderOpts;
+  const cv = target.canvas as HTMLCanvasElement;
+  if (!plateHeld && paintConfig.plate && cv.parentNode && cv.style) {
+    // shown as layers under the cleared target (the view's part, then the board), composited: a copy of a WebGL canvas
+    // into a 2D one reads it back in Firefox (~35 ms a frame for 1700 × 1200)
+    const u = glUnderCtx(W, H); if (!u) return false;
+    KiCadCanvas.render(doc, u, view, under);
+    if (!g.draw(b, W, H, s, txOf(view), tyOf(view), dpr)) return false;
+    hidePlate(); showGlLayers(cv, [u.canvas, g.canvas], W / dpr, H / dpr);
+    target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.clearRect(0, 0, W, H); target.restore();
+  } else {
+    KiCadCanvas.render(doc, target, view, under);
+    if (!g.draw(b, W, H, s, txOf(view), tyOf(view), dpr)) return false;
+    hidePlate();
+    target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "source-over";
+    target.drawImage(g.canvas, 0, 0); target.restore();
+  }
+  glStats.drawMs = +(performance.now() - t0).toFixed(1); glStats.frames++; glStats.on = true;
+  stats.last = "gl"; wasScaling = !!zoom;
+  return true;
 }
 
 function invalidateLayerOnly(): void { if (layer) layer.view = null; }
