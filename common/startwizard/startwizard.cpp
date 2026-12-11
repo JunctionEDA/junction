@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <collab/collab_product.h>
 #include <build_version.h>
 #include <confirm.h>
@@ -126,9 +127,14 @@ public:
         SetSizerAndFit( m_mainSizer );
     }
 
-    void SetWrap( int aWidth ) const
+    void SetWrap( int aWidth )
     {
-        m_welcomeText->Wrap( aWidth );
+        // The text sits inside a 5 px border on each side.  Wrapping at the full page width
+        // lets the native control break the lines once more than the height allowed for,
+        // which cut the last line off.
+        m_welcomeText->Wrap( std::max( 100, aWidth - 30 ) );
+        m_welcomeText->InvalidateBestSize();
+        Layout();
     }
 
 private:
