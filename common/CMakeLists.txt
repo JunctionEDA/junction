@@ -1178,6 +1178,7 @@ set( COMMON_SRCS
     tool/common_control.cpp
     tool/construction_manager.cpp
     tool/common_tools.cpp
+    tool/reopen_panels_tool.cpp
     tool/conditional_menu.cpp
     tool/design_block_control.cpp
     tool/edit_relations.cpp

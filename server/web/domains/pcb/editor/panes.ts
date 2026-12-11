@@ -47,6 +47,17 @@ export function filterFollows(panes: Record<string, boolean>, ed: "sch" | "pcb")
 (E.hooks as Record<string, unknown>).showPane = (name: string, show?: unknown): void => showPane(name, show);   // dialogs/find.ts's "Show search panel"
 /** Panes that belong to the project rather than to one editor: shown or hidden in both at once. */
 const PROJECT_PANES = new Set(["chat"]);
+let closedPanes: string[] = [];
+
+/** REOPEN_PANELS_TOOL::ReopenLast: show the pane closed last again (false when none is closed). */
+export function reopenLastPane(): boolean {
+  while (closedPanes.length) {
+    const name = closedPanes.pop()!;
+    if (!E.panes[name]) { showPane(name, true); return true; }
+  }
+  return false;
+}
+
 export function showPane(name: string, show?: unknown) {
   const ed = editorId();
   if (!PANE_NAMES.includes(name) || (PANE_EDITOR_ONLY[name] && PANE_EDITOR_ONLY[name] !== ed) || (name === "libtree" && E.DOC_TYPE !== "footprint") || (name === "constraints" && E.DOC_TYPE === "footprint")) return;
@@ -54,6 +65,8 @@ export function showPane(name: string, show?: unknown) {
   // a pane shown behind another tab of its dock slot (pane-tabs.ts) comes to the front instead of closing
   if (show === undefined && behindTab(name, E.panes)) { bringToFront(name); return; }
   const next = show === undefined ? !E.panes[name] : !!show;
+  // closed panes, for View > Reopen Last Closed Panel (REOPEN_PANELS_TOOL on the desktop)
+  closedPanes = closedPanes.filter((n) => n !== name); if (!next && E.panes[name]) closedPanes.push(name);
   if (next) bringToFront(name);
   E.panes = Object.assign({}, E.panes, { [name]: next });
   E.panes.filter = filterFollows(E.panes, ed);

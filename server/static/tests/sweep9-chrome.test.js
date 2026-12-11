@@ -140,7 +140,7 @@ test("board Tools: Drill Groups, Multi-Channel and External Plugins; no catch-al
 test("Help menu and the File menus end like KiCad's (Close, not a web Home entry)", () => {
   // Donate (KiCad's donation page) was taken out of Junction's Help menu on purpose; Junction's own docs and the
   // command search (Ctrl/Cmd+K) come first, the rest is KiCad's order
-  assert.deepEqual(flat(menu("sch", "help")).filter((x) => x !== "-"), ["junctionDocs", "commandSearch", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "recordBugReport", "about"]);
+  assert.deepEqual(flat(menu("sch", "help")).filter((x) => x !== "-"), ["junctionDocs", "commandSearch", "help", "gettingStarted", "ledTutorial", "listHotKeys", "getInvolved", "reportBug", "recordBugReport", "contactSupport", "about"]);
   assert.equal(flat(menu("sch", "file")).pop(), "close");
   assert.equal(flat(menu("pcb", "file")).pop(), "close");
 });

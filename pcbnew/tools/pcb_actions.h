@@ -310,6 +310,10 @@ public:
     static TOOL_ACTION sketchRoute;
     static TOOL_ACTION routeBus;
     static TOOL_ACTION sketchPlace;
+    static TOOL_ACTION activeRoute;
+    static TOOL_ACTION activeRouteGuide;
+    static TOOL_ACTION activeRouteSettings;
+    static TOOL_ACTION routeMultiple;
     static TOOL_ACTION tuneMatchGroup;
     static TOOL_ACTION routerDiffPairDialog;
 

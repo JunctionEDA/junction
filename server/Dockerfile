@@ -76,4 +76,10 @@ COPY --from=build /srv-bin /usr/local/bin/kicad-collab-server
 COPY --from=web /web/static/dist/pyodide /usr/local/share/kicad-collab/pyodide
 # the desktop's engine bundle (src/engine_bundle.rs), written by scripts/build-engine.mjs
 COPY --from=web /web/static/dist/engine-desktop /usr/local/share/kicad-collab/engine-desktop
+# stock KiCad live editing (src/ipc_bridge.rs): a Python worker drives kicad-cli's API server to turn board items into
+# KiCad API messages and back
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
+    && python3 -m venv /opt/ipc-venv && /opt/ipc-venv/bin/pip install --no-cache-dir "protobuf==7.37.0" "pynng==0.9.0" \
+    && rm -rf /var/lib/apt/lists/*
+COPY ipc /usr/local/share/kicad-collab/ipc
 CMD ["kicad-collab-server"]

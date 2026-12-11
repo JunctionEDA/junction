@@ -2363,7 +2363,52 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
 
         nlohmann::json replaced = nlohmann::json::array();
 
-        if( PCB_TUNING_PATTERN* old = dynamic_cast<PCB_TUNING_PATTERN*>( m_tunePicker->GetParentGroup() ) )
+        // The patterns already on this stretch.  The one the picked track is part of, and, when the caller says where
+        // the stretch ends ("ex", "ey"), every pattern of the net on the layer that begins or ends along it: a second
+        // call that starts a little before the old pattern picked the plain track in front of it, the old pattern
+        // stayed, and the new one was laid around it (the length came out doubled, or "too short" with no room left).
+        std::vector<PCB_TUNING_PATTERN*> olds;
+        PCB_TUNING_PATTERN*              own = dynamic_cast<PCB_TUNING_PATTERN*>( m_tunePicker->GetParentGroup() );
+
+        if( own )
+            olds.push_back( own );
+
+        if( aCmd.value( "replace", false ) && aCmd.contains( "ex" ) && aCmd.contains( "ey" ) )
+        {
+            const SEG stretch( evt.pos, VECTOR2I( aCmd.value( "ex", 0 ), aCmd.value( "ey", 0 ) ) );
+            const int reach = pcbIUScale.mmToIU( 0.3 );
+
+            for( PCB_GENERATOR* gen : m_board->Generators() )
+            {
+                PCB_TUNING_PATTERN* pat = dynamic_cast<PCB_TUNING_PATTERN*>( gen );
+
+                if( !pat || pat == own || pat->GetLayer() != m_tunePicker->GetLayer() )
+                    continue;
+
+                bool sameNet = false;
+
+                for( EDA_ITEM* member : pat->GetItems() )
+                {
+                    PCB_TRACK* t = dynamic_cast<PCB_TRACK*>( member );
+
+                    if( t && t->GetNetCode() == m_tunePicker->GetNetCode() )
+                    {
+                        sameNet = true;
+                        break;
+                    }
+                }
+
+                const SEG base( pat->GetPosition(), pat->GetEnd() );
+
+                if( sameNet && ( stretch.Distance( base.A ) <= reach || stretch.Distance( base.B ) <= reach
+                                 || base.Distance( stretch.A ) <= reach || base.Distance( stretch.B ) <= reach ) )
+                {
+                    olds.push_back( pat );
+                }
+            }
+        }
+
+        if( !olds.empty() )
         {
             // The desktop refuses: a pattern is never laid on a pattern.  With "replace" the
             // stretch is tuned afresh instead: the old pattern is taken out (its track goes back
@@ -2374,13 +2419,18 @@ nlohmann::json PNS_HEADLESS_SESSION::tune( const nlohmann::json& aCmd )
 
             int          net = m_tunePicker->GetNetCode();
             PCB_LAYER_ID layer = m_tunePicker->GetLayer();
-            BOARD_COMMIT commit( m_toolMgr, true, false );
 
             m_tunePicker = nullptr;
-            old->Remove( genTool, m_board, &commit );
-            PushHeadlessCommit( m_board, commit, _( "Remove Tuning Pattern" ), SKIP_UNDO, replaced );
-            m_worldDirty = true;
-            router->SyncWorld();
+
+            for( PCB_TUNING_PATTERN* old : olds )
+            {
+                BOARD_COMMIT commit( m_toolMgr, true, false );
+
+                old->Remove( genTool, m_board, &commit );
+                PushHeadlessCommit( m_board, commit, _( "Remove Tuning Pattern" ), SKIP_UNDO, replaced );
+                m_worldDirty = true;
+                router->SyncWorld();
+            }
 
             // the track of that net now nearest the point (the base line, or what is left of it)
             int best = std::numeric_limits<int>::max();

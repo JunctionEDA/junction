@@ -259,6 +259,71 @@ def _fiducials(self, count: int = 3, footprint: str = "Fiducial:Fiducial_1mm_Mas
     return out
 
 
+_HOLES = {"M2": ("MountingHole:MountingHole_2.2mm_M2", 2.2, 4.4), "M2.5": ("MountingHole:MountingHole_2.7mm_M2.5", 2.7, 5.4),
+          "M3": ("MountingHole:MountingHole_3.2mm_M3", 3.2, 6.4), "M4": ("MountingHole:MountingHole_4.3mm_M4", 4.3, 8.6)}
+
+
+def _mounting_holes(self, count: int = 4, size: str = "M3") -> list:
+    """Screw holes for mounting the board (H1..): size "M2", "M2.5", "M3" or "M4".  Places the symbols; board.sync()
+    brings them across and board.mounting_holes() puts them in the corners.  Whether a board wants them is a design
+    decision: a board that is screwed into a case or onto standoffs does, a small module that is soldered or plugged
+    into something does not (so they are never added unasked on a board that has no room to give)."""
+    if size not in _HOLES:
+        raise HarnessError("mounting_holes: size is M2, M2.5, M3 or M4.")
+    have = [r for r in self.refs() if re.match(r"H\d+$", r)]
+    out = list(have)
+    need = count - len(have)
+    if need <= 0:
+        return out
+    self.flush()
+    spot = None
+    try:
+        spot = self._call("check_layout", limit=1, free={"w": 15.24 * need + 5.08, "h": 15.24}).get("free")
+    except HarnessError:
+        pass
+    for k, i in enumerate(range(len(have), count)):
+        at = (round((spot["x"] + 7.62 + k * 15.24) / 1.27) * 1.27, round((spot["y"] + 8.89) / 1.27) * 1.27) if spot else None
+        out.append(self.place("Mechanical:MountingHole", at=at, ref=f"H{i + 1}", footprint=_HOLES[size][0]))
+    self.flush()
+    return out
+
+
+def _board_mounting_holes(self, inset: float | None = None) -> dict:
+    """Put the board's mounting holes (H1..) in its corners, `inset` mm in from both edges (default: the screw head's
+    radius plus 0.5 mm, so the head stays on the board), each on the free spot nearest its corner, and keep copper out
+    from under the screw heads.  The schematic must have them first (sch.mounting_holes(), then board.sync()).  Call
+    it before packing and routing: board.pack() and design() then keep each hole in its corner as the outline comes in."""
+    self.flush()
+    g0 = self.geometry()
+    holes = sorted((p["ref"] for p in g0["parts"] if re.match(r"H\d+$", p["ref"])), key=lambda r: int(r[1:]))
+    if not holes:
+        raise HarnessError("The board has no mounting holes. Add them in the schematic with sch.mounting_holes(), then board.sync().")
+    head = 3.2
+    for p in g0["parts"]:
+        if p["ref"] in holes:
+            b = p.get("courtyard") or p.get("box")
+            if b:
+                head = max(head, min(b[2] - b[0], b[3] - b[1]) / 2)
+    inset = float(inset) if inset is not None else head + 0.5
+    g, corners = _corner_spots(self, inset)
+    o = g["outline"]
+    placed = {}
+    free, step = [], 0.5
+    nx, ny = int((o[2] - o[0] - 2 * inset) / step), int((o[3] - o[1] - 2 * inset) / step)
+    for i in range(max(nx, 0) + 1):
+        for j in range(max(ny, 0) + 1):
+            q = (o[0] + inset + i * step, o[1] + inset + j * step)
+            if _free_at(g, q, head + 0.3, skip=holes):
+                free.append(q)
+    for ref, c in zip(holes, corners):
+        cand = [q for q in free if all(math.hypot(q[0] - a[0], q[1] - a[1]) >= 2 * head + 1.0 for a in placed.values())]
+        at = min(cand, key=lambda q: math.hypot(q[0] - c[0], q[1] - c[1])) if cand else c
+        self.place(ref, (_r(at[0]), _r(at[1])))
+        placed[ref] = [_r(at[0]), _r(at[1])]
+    self.flush()
+    return placed
+
+
 # ---------------------------------------------------------------- board
 
 def _corner_spots(self, inset: float):
@@ -1188,6 +1253,8 @@ def install(Project, Schematic, Board) -> None:
     Schematic.bom = _bom
     Schematic.fiducials = _fiducials
     Board.fiducials = _board_fiducials
+    Schematic.mounting_holes = _mounting_holes
+    Board.mounting_holes = _board_mounting_holes
     Board.mark = _mark
     Board.stitch = _stitch
     Board.power_pours = _power_pours

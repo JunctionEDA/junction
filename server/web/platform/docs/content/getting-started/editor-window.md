@@ -3,7 +3,7 @@ title: The editor window
 summary: A tour of the editor: menus, toolbars, panes, tabs, the status bar and the collaboration controls.
 section: start
 order: 4
-keywords: [interface, ui, toolbar, panes, dock, layout, tabs, status bar, menu, presence, avatars, touch, phone, tablet, mobile, pan, pinch]
+keywords: [interface, ui, toolbar, panes, dock, layout, reopen, closed panel, closed pane, tabs, status bar, menu, presence, avatars, touch, phone, tablet, mobile, pan, pinch]
 ---
 ![The board editor in the browser](editor-pcb.webp)
 
@@ -33,6 +33,8 @@ Panes dock at the sides and the bottom. **View → Panels** shows or hides them:
 - Junction's own: **Collaborators**, **Comments**, **History** and **Chat**.
 
 Drag a pane's tab to move it; the layout is remembered per browser.
+
+Closed a pane by mistake? **View → Reopen Last Closed Panel** ([[Alt+Shift+T]]) brings back the pane you closed last, like reopening a closed browser tab. In the desktop app **View → Closed Panels** also lists every closed pane, the last closed first, including Junction's **History**; pick one to show it again.
 
 ## Status bar
 

@@ -2923,6 +2923,56 @@ class Board(_Doc):
         end was joined (direct, routed, open)."""
         return self._sketch("route_bus", path, list(nets), layer, gap, width, None, allow_vias, time_s)
 
+    def active_route(self, nets=None, refs=None, pads=None, layers=None, guide=None, gap: float | None = None,
+                     width: float | None = None, allow_vias: bool = False, time_s: float | None = None) -> dict:
+        """Route unrouted connections at once, without drawing a path (Route > ActiveRoute): the board's open
+        connections narrowed to nets, refs (two or more footprints: the connections between them) and pads
+        (["U1.3", ...]); with none of them every open connection that is not a pour's.  Connections that leave
+        together and arrive together are laid as groups of parallel tracks on the allowed layer (layers, the first
+        preferred) their pads are on.  No vias unless allow_vias.  guide ([[x, y], ...] in mm) is a path every picked
+        connection follows.  Returns {"connections", "routed", "segments", "vias", "groups", "unrouted", "notes"}."""
+        self.flush()
+        e: dict = {"op": "active_route"}
+        for k, v in (("nets", nets), ("refs", refs), ("pads", pads), ("layers", layers)):
+            if v:
+                e[k] = list(v)
+        if guide:
+            e["path"] = [[float(p[0]), float(p[1])] for p in guide]
+        for k, v in (("gap", gap), ("width", width), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["active_route"] for x in res.get("details") or [] if "active_route" in x), {})
+        self.project.note(f"board: active_route {d.get('routed')} of {d.get('connections')} connections")
+        return d
+
+    def route_multiple(self, nets, path, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                       open_end: bool | None = None, start: dict | None = None, allow_vias: bool = False,
+                       time_s: float | None = None) -> dict:
+        """Route several nets together from their pads along path ([[x, y], ...] in mm), as a person drags a group
+        of tracks with the cursor (Route > Route Multiple Tracks): side by side one gap apart, each joined to its pad
+        by one staggered jog.  At the end of the path they stop side by side (open_end=True) or join the pads there
+        (open_end=False); left out, they join when the pads lie at the end of the path.  start maps a net to the
+        points it may start at ({net: [[x, y]]}), to carry on from tracks laid earlier.  Returns route_bus's fields
+        and "open_end"."""
+        self.flush()
+        e: dict = {"op": "route_multiple", "nets": list(nets), "path": [[float(p[0]), float(p[1])] for p in path]}
+        for k, v in (("layer", layer), ("gap", gap), ("width", width), ("open_end", open_end), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if start:
+            e["from"] = {str(n): [[float(p[0]), float(p[1])] for p in pts] for n, pts in start.items()}
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["route_multiple"] for x in res.get("details") or [] if "route_multiple" in x), {})
+        self.project.note(f"board: route_multiple {d.get('routed')} of {d.get('nets')} nets")
+        return d
+
     def _sketch(self, op, path, nets, layer, gap, width, reach, allow_vias, time_s) -> dict:
         self.flush()
         e: dict = {"op": op, "path": [[float(p[0]), float(p[1])] for p in path]}
@@ -3226,6 +3276,162 @@ class Board(_Doc):
         if d.get("replaced"):
             out["replaced"] = True
         return out
+
+    # ---- hand routing by the numbers: you decide the order, the layers and the lanes; these lay exactly that
+    def streets(self, ref: str, width: float | None = None, clearance: float | None = None, layers: list | None = None,
+                pours: bool = True) -> dict:
+        """The channels between a grid array's via rows (after board.fanout): {"grid", "box", "streets": [{"id", "along"
+        ("x" or "y" of the part), "from", "to", "between" ("vias": along a ball row, between two rows of dogbone vias;
+        "balls": between two ball rows), "layers": {layer: {"gap_mm", "tracks" (how many of `width` fit at `clearance`),
+        "used": [nets], "free", "reserved": ["net pad"]}}}], "supplies": [{"pad", "net", "at", "via", "layers": {layer:
+        "fed" | "island"}}]}.  reserved names the supply balls whose pour a track in that street would cut off: keep
+        the street free on that layer, or link the ball with a track afterwards (board.islands()).  Nothing is drawn."""
+        a: dict = {"action": "streets", "ref": ref}
+        for k, v in (("width", width), ("clearance", clearance), ("layers", layers)):
+            if v is not None:
+                a[k] = v
+        if not pours:
+            a["pours"] = False
+        return self._call("hand_route", **a)
+
+    def planar_order(self, a: str, b: str, nets: list | None = None, layers: list | None = None, swap=None,
+                     together: list | None = None, fixed: dict | None = None, max_per_layer: int | None = None,
+                     width: float | None = None, clearance: float | None = None) -> dict:
+        """A bus between two parts, put in order before anything is drawn: where each net leaves `a` and `b` (its
+        fan-out via, else its pad) and so the order of the nets across the bundle at each end.  swap lets nets trade
+        pins: {"U1": [[net, ...], ...]} (each list a group whose pins on that part are interchangeable: a byte's data
+        bits on an FPGA) or "field" for the parts' own Swap Groups; each group's pins are handed out in the other
+        end's order.  Then every net gets one of `layers` so that no two nets on a layer cross (together=[[nets]]
+        keeps groups on one layer, fixed={net: layer} pins a choice; the two halves of a differential pair always
+        share one).  A layer also takes no more nets than can leave a grid array side by side: a net leaves on one
+        of the two streets beside its via row, so of a layer's nets those in any k via rows number at most k + 1
+        streets' worth (counted with the bus's own track width and clearance, or width / clearance, and the fan-out
+        vias that are there); what does not fit is in "unplaced" with the reason, and needs another layer or a way
+        round the array.  Returns {"nets": [{"net", "a": {"pad", "at",
+        "via", "across_mm"}, "b", "layer"}], "crossings_before", "crossings_after", "swaps": [{"part", "net", "from",
+        "to"}], "assign": {part: {pad: net}}, "layers": [{"layer", "nets": [in lane order]}], "unplaced": [{"net",
+        "crosses"}]}.  Nothing is changed: accept the swaps with sch.assign_pins(part, assign[part]) and board.sync(),
+        change what you disagree with, then hand each layer's nets to board.lanes()."""
+        r: dict = {"action": "planar_order", "a": a, "b": b}
+        for k, v in (("nets", nets), ("layers", layers), ("swap", swap), ("together", together), ("fixed", fixed), ("max_per_layer", max_per_layer),
+                     ("width", width), ("clearance", clearance)):
+            if v is not None:
+                r[k] = v
+        return self._call("hand_route", **r)
+
+    def lanes(self, nets: list, layer: str, through, pitch: float | None = None, offsets: list | None = None,
+              width: float | None = None, ends: dict | None = None, waypoints: dict | None = None, join: str = "auto",
+              force: bool = False, check: bool = False, escape: str = "auto", reach: float | None = None,
+              couple_pairs: bool = True) -> dict:
+        """An ordered bundle of parallel tracks on one layer, drawn exactly as asked: nets in lane order (the first is
+        the leftmost lane walking along `through`, the centre line [[x, y], ...]), `pitch` mm between lane centres (or
+        offsets=[mm across the centre line per net], to sit lanes on a grid array's streets).  Each net runs from what
+        it has on the layer nearest the start of its lane (a fan-out via, a pad) to what it has nearest the end, with
+        one 45 degree jog at each end ("early": the jog first, then straight, the way out of a via field; "late":
+        straight, then the jog; "auto" picks early inside a grid array).  ends={net: {"from": (x, y), "to": (x, y)}}
+        names the ends, waypoints={net: {"start": [...], "end": [...]}} adds points between a pad and its lane.
+
+        An end inside a grid array (a BGA) leaves it by a street: in lane order each net takes the first free line
+        between the via rows within `reach` mm of its via (default one ball pitch) that keeps the order, runs straight
+        out of the array on it and jogs once onto its lane, the jogs staggered so neighbours keep their clearance.
+        For that the first (or last) stretch of `through` must point straight out of the array.  A net with no street
+        left comes back as a clash with what holds the streets round it ("streets": taken_by / blocked_by): move it
+        to another layer or place in the order, raise reach, or give waypoints.  escape="none" turns this off.  The
+        two halves of a differential pair in neighbouring lanes run coupled at the pair's gap (couple_pairs=False
+        keeps them at the lane pitch).  Leave room to tune: lanes 0.8 mm apart take accordions, lanes at the minimum
+        do not.
+
+        Every segment is checked against every rule (copper, drilled holes, edges, keep-outs, the other lanes) and
+        ALL the clashes come back in one answer: {"fits", "clashes": [{"net", "lane", "segment", "with": {"kind",
+        "net", "ref", "at"}, "gap_mm", "need_mm", "short_mm"}], "lanes": [{"net", "from", "to", "length_mm",
+        "points", "longest_run"}], "room_mm" (free space between neighbouring lanes, for tuning)}.  Nothing is
+        searched or moved for you: when it does not fit, nothing is drawn (force=True draws anyway).  check=True
+        only checks."""
+        a: dict = {"action": "lanes", "nets": list(nets), "layer": layer, "through": [[float(p[0]), float(p[1])] for p in through], "join": join}
+        for k, v in (("pitch", pitch), ("offsets", offsets), ("width", width), ("ends", ends), ("waypoints", waypoints)):
+            if v is not None:
+                a[k] = v
+        if force:
+            a["force"] = True
+        if escape != "auto":
+            a["escape"] = escape
+        if reach is not None:
+            a["reach"] = float(reach)
+        if not couple_pairs:
+            a["couple_pairs"] = False
+        r = self._call("hand_route", **a)
+        edits = r.pop("edits", None) or []
+        r["drawn"] = False
+        if edits and not check:
+            for e in edits:
+                self._edit(dict(e))
+            self.flush()
+            self._geom = None
+            r["drawn"] = True
+            self.project.note(f"board: lanes laid {len(edits)} nets on {layer}")
+        return r
+
+    def tune_flight(self, nets: list, match=None, target_ps: float | None = None, tolerance_ps: float | None = None, area=None,
+                    stretches: dict | None = None, frm: str | None = None, to: str | None = None, measure: str | None = None,
+                    side: str | None = None, amplitude: float | None = None, spacing: float | None = None, corner: str | None = None,
+                    single_sided: bool | None = None, replace: bool = True, passes: int | None = None, check: bool = False,
+                    pair_tolerance_ps: float | None = None) -> dict:
+        """Bring a group of nets to one flight time in one call: a data byte to its strobe, an address bus to its
+        clock.  match is the net (or the pair [p, n]) to tune to, or target_ps a delay; with neither the longest net
+        of the group is the target.  Each net gets ONE of KiCad's tuning patterns, on its longest straight run inside
+        area=[x0, y0, x1, y1] (the open stretch between the chips) or on stretches={net: {"at": (x, y), "to": (x, y)}}.
+        What is matched is the delay the timing check measures (the simulated flight time for DDR nets, the routed
+        path's delay otherwise; frm / to name the driving and the receiving part), pass by pass, so the result is the
+        delay asked and not a length that lands short.  A differential pair listed with both halves is tuned as one:
+        the shorter half first gets a small bump of its own (pair skew to within pair_tolerance_ps, default 1), then
+        one coupled pattern brings the pair to the target.  A pattern can only add, so when some nets are already
+        longer than the match the answer says so ("advice", "longest_ps"): list the match nets in nets too and give
+        that target_ps.  The pass that came nearest is the one kept.  Returns {"ok", "target_ps", "measured", "nets": [{"net",
+        "before_ps", "after_ps", "error_ps", "added_mm", "ok", "note"}]}; a net already longer than the target, or a
+        stretch with too little room, is reported, not guessed round.  check=True only previews."""
+        e: dict = {"nets": list(nets)}
+        for k, v in (("match", match), ("target_ps", target_ps), ("tolerance_ps", tolerance_ps), ("area", area), ("stretches", stretches), ("from", frm), ("to", to),
+                     ("measure", measure), ("side", side), ("amplitude", amplitude), ("spacing", spacing), ("corner", corner), ("single_sided", single_sided), ("passes", passes),
+                     ("pair_tolerance_ps", pair_tolerance_ps)):
+            if v is not None:
+                e[k] = v
+        if not replace:
+            e["replace"] = False
+        if check:
+            return self._call("hand_route", action="tune", **e)
+        d = self._engine_edit({"op": "tune_flight", **e})
+        self.project.note(f"board: tune_flight {d.get('patterns')} patterns to {d.get('target_ps')} ps")
+        return {k: v for k, v in d.items() if k != "engine"}
+
+    def islands(self, nets: list | None = None, width: float | None = None, link: bool = False) -> dict:
+        """After board.fill(): the pads and vias of poured nets that the copper did not reach (a supply ball boxed in
+        by signal vias, a ground via cut off by a lane), each with up to three straight links that would join it to
+        its net's main copper, the ones that keep every clearance first: {"filled", "islands": n, "nets": [{"net",
+        "islands": [{"pads", "vias", "links": [{"layer", "from", "to", "length_mm", "width_mm", "fits",
+        "blocked_by"}]}]}]}.  link=True lays the first link that fits for every island (then fill again and ask
+        again); "linked" and "left" count them."""
+        a: dict = {"action": "islands"}
+        if nets:
+            a["nets"] = list(nets)
+        if width is not None:
+            a["width"] = width
+        r = self._call("hand_route", **a)
+        if link:
+            done = left = 0
+            for n in r.get("nets") or []:
+                for isl in n.get("islands") or []:
+                    best = next((l for l in isl.get("links") or [] if l.get("fits")), None)
+                    if not best:
+                        left += 1
+                        continue
+                    self.track(n["net"], [best["from"], best["to"]], layer=best["layer"], width=best.get("width_mm"))
+                    isl["linked"] = best
+                    done += 1
+            if done:
+                self.flush()
+                self._geom = None
+            r["linked"], r["left"] = done, left
+        return r
 
     def teardrops(self, how: str = "rebuild") -> dict:
         """Edit > Teardrops on the whole board with KiCad's teardrop manager: "rebuild" makes them all again from the pads'

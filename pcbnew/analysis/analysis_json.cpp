@@ -17,8 +17,10 @@
 
 #include "analysis_json.h"
 #include "bga_fanout.h"
+#include "hand_route.h"
 #include "retrace.h"
 #include "sketch_route.h"
+#include "active_route.h"
 #include "bus_tune.h"
 #include "dfa.h"
 #include "fab_rules.h"
@@ -1679,6 +1681,26 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "sketch_place" )
             return SketchPlaceJson( aBoard, aRequest );
 
+        // hand routing by the numbers (hand_route.cpp): nothing here searches for a route
+        if( aRequest.value( "kind", std::string() ) == "bga_streets" )
+            return BgaStreetsJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "planar_order" )
+            return PlanarOrderJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "lanes" )
+            return LanesJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "pour_islands" )
+            return PourIslandsJson( aBoard, aRequest );
+
+        if( aRequest.value( "kind", std::string() ) == "tune_flight" )
+            return TuneFlightJson( aBoard, aRequest );
+
+        // ActiveRoute: picked connections routed at once, group by group (active_route.cpp)
+        if( aRequest.value( "kind", std::string() ) == "active_route" )
+            return ActiveRouteJson( aBoard, aRequest );
+
         // the bill of materials with vendor parts (common/collab/vendor_bom.cpp, the BOM dialogs' core)
         if( aRequest.value( "kind", std::string() ) == "vendor_bom" )
             return VendorBomJson( aBoard, aRequest );
@@ -1762,7 +1784,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, sketch_route, sketch_place, panelize, align_centres, board_areas or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1777,8 +1799,9 @@ json AnalysisKinds()
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "enclosure", "bga_fanout", "retrace", "tune_group", "testpoints",
-                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place",
-                          "panelize", "align_centres", "board_areas" } );
+                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place", "active_route",
+                          "panelize", "align_centres", "board_areas", "bga_streets", "planar_order", "lanes", "pour_islands",
+                          "tune_flight" } );
 }
 
 } // namespace ANALYSIS

@@ -22,6 +22,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <kicommon.h>
@@ -113,6 +114,22 @@ KICOMMON_API void BuildTreeRows( const nlohmann::json& aResults, const wxString&
  */
 KICOMMON_API void SearchAllVendors( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
                                     std::function<void( const nlohmann::json& aSoFar, bool aDone )> aUpdate );
+
+/**
+ * The vendor parts this person placed lately (GET /api/parts/recent), newest first, in the shape of
+ * a search answer.  The chooser's Vendors group shows them while the search box is empty, as the
+ * web chooser and Vendor Parts dialog do.  aDone runs on the main thread, with nullopt when the
+ * list could not be read (signed out, offline).
+ */
+KICOMMON_API void FetchRecent( const wxString& aServerUrl, const wxString& aToken,
+                               std::function<void( const std::optional<nlohmann::json>& aAnswer )> aDone );
+
+/// A vendor part was placed: it goes to the top of the person's recent list (POST /api/parts/recent),
+/// in the background.  Nothing is said when it fails.
+KICOMMON_API void RememberRecent( const wxString& aServerUrl, const wxString& aToken, const nlohmann::json& aResult );
+
+/// The description of the Vendors group while it lists the recent parts.
+KICOMMON_API wxString RecentSummary( const nlohmann::json& aAnswer );
 
 /// The description of the Vendors group for a search answer: how many parts, or nothing found,
 /// followed by the vendors that failed.

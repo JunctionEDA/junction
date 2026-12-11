@@ -16,7 +16,7 @@ import json, os, re, sys, xml.etree.ElementTree as ET
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "server", "web", "domains", "pcb", "generated", "kicad-ui-spec.json")
 
-ACTION_SOURCES = ["common/tool/actions.cpp", "common/tool/bug_recorder.cpp", "eeschema/tools/sch_actions.cpp", "pcbnew/tools/pcb_actions.cpp", "cvpcb/tools/cvpcb_actions.cpp"]
+ACTION_SOURCES = ["common/tool/actions.cpp", "common/tool/bug_recorder.cpp", "common/tool/reopen_panels_tool.cpp", "eeschema/tools/sch_actions.cpp", "pcbnew/tools/pcb_actions.cpp", "cvpcb/tools/cvpcb_actions.cpp"]
 TOOLBAR_SOURCES = {"sch": "eeschema/toolbars_sch_editor.cpp", "pcb": "pcbnew/toolbars_pcb_editor.cpp", "symedit": "eeschema/symbol_editor/toolbars_symbol_editor.cpp", "fpedit": "pcbnew/toolbars_footprint_editor.cpp",
                    # CvPcb (Assign Footprints) and its footprint viewer (DISPLAY_FOOTPRINTS_FRAME)
                    "cvpcb": "cvpcb/toolbars_cvpcb.cpp", "fpviewer": "cvpcb/toolbars_display_footprints.cpp"}

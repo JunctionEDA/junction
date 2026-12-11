@@ -172,6 +172,8 @@ protected:
     void onVendorTimer( wxTimerEvent& aEvent );
     void setVendorGroup( const wxString& aDesc, bool aSearching = false );
     void showVendorResults( const nlohmann::json& aAnswer, bool aDone = true );
+    /// Lists the vendor parts placed lately in the Vendors group (the search box is empty).
+    void showRecentVendorParts();
     /// The pane under the tree that describes the selected item, whichever window owns it.
     HTML_WINDOW* detailsCtrl() const;
 

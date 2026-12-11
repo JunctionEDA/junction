@@ -86,6 +86,7 @@
 #include <tool/embed_tool.h>
 #include <tool/picker_tool.h>
 #include <tool/properties_tool.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/selection.h>
 #include <tool/tool_dispatcher.h>
 #include <tool/tool_manager.h>
@@ -823,7 +824,22 @@ void SCH_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new PROPERTIES_TOOL );
     m_toolManager->RegisterTool( new EMBED_TOOL );
     m_toolManager->RegisterTool( new SCH_COLLAB_TOOL );
+    m_toolManager->RegisterTool( new REOPEN_PANELS_TOOL );
     m_toolManager->InitTools();
+
+    // The panels View > Closed Panels brings back (each through its own toggle)
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        panels->AddPanel( PropertiesPaneName(), &ACTIONS::showProperties );
+        panels->AddPanel( SchematicHierarchyPaneName(), &SCH_ACTIONS::showHierarchy );
+        panels->AddPanel( SearchPaneName(), &ACTIONS::showSearch );
+
+        if( ADVANCED_CFG::GetCfg().m_IncrementalConnectivity )
+            panels->AddPanel( NetNavigatorPaneName(), &SCH_ACTIONS::showNetNavigator );
+
+        panels->AddPanel( DesignBlocksPaneName(), &SCH_ACTIONS::showDesignBlockPanel );
+        panels->AddPanel( wxS( "CollabHistory" ) );     // Junction's version history (SCH_COLLAB_TOOL)
+    }
 
     // Run the selection tool, it is supposed to be always active
     m_toolManager->PostAction( ACTIONS::selectionActivate );

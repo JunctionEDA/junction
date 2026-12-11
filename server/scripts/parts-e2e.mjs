@@ -352,6 +352,29 @@ let libId;
   await ctl('down', {});
 }
 
+// ---------------------------------------------------------------- recently used parts
+{
+  eq('the recent list starts empty', (await call(bob, 'GET', '/api/parts/recent')).j.results, []);
+  eq('a part the cache does not know is not listed', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C99999999' })).status, 404);
+  eq('an unknown vendor is refused', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'acme', id: 'X1' })).status, 400);
+  eq('placing a part puts it on the list', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'c8734' })).j.ok, true);
+  await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C6186' });
+  let r = (await call(bob, 'GET', '/api/parts/recent')).j.results;
+  eq('newest first, as search rows', r.map((x) => [x.vendor, x.vendor_id]), [['lcsc', 'C6186'], ['lcsc', 'C8734']]);
+  check('a row carries the listing (MPN, vendor name, stock, when)', r[1].mpn === 'STM32F103C8T6' && r[1].vendor_name && typeof r[1].stock === 'number' && !!r[1].used_at, JSON.stringify(r[1]).slice(0, 200));
+  await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C8734' });
+  r = (await call(bob, 'GET', '/api/parts/recent')).j.results;
+  eq('placing a part again moves it to the top, once', r.map((x) => x.vendor_id), ['C8734', 'C6186']);
+  eq('another person has their own list', (await call(carol, 'GET', '/api/parts/recent')).j.results, []);
+  eq('limit is honoured', (await call(bob, 'GET', '/api/parts/recent?limit=1')).j.results.length, 1);
+  await call(bob, 'DELETE', '/api/parts/recent?vendor=lcsc&id=C6186');
+  eq('one part is forgotten', (await call(bob, 'GET', '/api/parts/recent')).j.results.map((x) => x.vendor_id), ['C8734']);
+  eq('half a key is refused', (await call(bob, 'DELETE', '/api/parts/recent?vendor=lcsc')).status, 400);
+  await call(bob, 'DELETE', '/api/parts/recent');
+  eq('the list is cleared', (await call(bob, 'GET', '/api/parts/recent')).j.results, []);
+  eq('signed out there is no list', (await fetch(`${BASE}/api/parts/recent`)).status, 401);
+}
+
 // ---------------------------------------------------------------- removing
 {
   const lib = (await call(alice, 'GET', `/api/libraries/${libId}`)).j;

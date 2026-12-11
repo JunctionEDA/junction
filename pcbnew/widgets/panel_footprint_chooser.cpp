@@ -224,7 +224,12 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
     // The search box's clear button (macOS sends no text event for it)
     Bind( wxEVT_SEARCH_CANCEL, &PANEL_FOOTPRINT_CHOOSER::onSearchText, this );
 
-    // The search box may already hold the last search
+    // With the search box empty the group lists the vendor parts placed lately
+    if( m_vendorGroup )
+        m_vendorGroup->m_ListedWithoutSearch = true;
+
+    // The search box may already hold the last search (else the timer lists the recent parts)
+    m_vendorQuery = wxS( "\x01" );
     m_vendorTimer->StartOnce( 400 );
 
     Layout();
@@ -617,6 +622,10 @@ void PANEL_FOOTPRINT_CHOOSER::onVendorTimer( wxTimerEvent& aEvent )
         clearVendorSelection();
         m_vendorResults = nlohmann::json::array();
         setVendorGroup( wxEmptyString );
+
+        if( query.IsEmpty() )
+            showRecentVendorParts();
+
         return;
     }
 
@@ -648,6 +657,31 @@ void PANEL_FOOTPRINT_CHOOSER::onVendorTimer( wxTimerEvent& aEvent )
                     m_vendorSearchingFor.clear();
 
                 showVendorResults( aSoFar, aDone );
+            } );
+}
+
+
+void PANEL_FOOTPRINT_CHOOSER::showRecentVendorParts()
+{
+    // The vendor parts this person placed lately, on the web or here (as the web chooser lists them)
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() || !m_vendorGroup )
+        return;
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+    unsigned                           generation = m_vendorGeneration;
+
+    COLLAB_VENDOR_PARTS::FetchRecent( server, token,
+            [this, alive, generation]( const std::optional<nlohmann::json>& aAnswer )
+            {
+                if( !alive->load() || generation != m_vendorGeneration || !aAnswer )
+                    return;
+
+                m_vendorResults = COLLAB_VENDOR_PARTS::Results( *aAnswer );
+                m_vendorRow = -1;
+                setVendorGroup( COLLAB_VENDOR_PARTS::RecentSummary( *aAnswer ) );
             } );
 }
 
@@ -970,5 +1004,10 @@ bool PANEL_FOOTPRINT_CHOOSER::AcceptVendorPart()
     }
 
     m_vendorLibId = id;
+
+    // Placed: first in the person's recent vendor parts, here and on the web
+    wxString server = COLLAB_SESSION::ServerUrl();
+    COLLAB_VENDOR_PARTS::RememberRecent( server, COLLAB_AUTH::StoredToken( server ), m_vendorResults[m_vendorRow] );
+
     return true;
 }

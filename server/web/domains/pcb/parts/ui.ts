@@ -39,6 +39,7 @@ const CSS = `
 .kp-tab{background:transparent;border:1px solid transparent;border-bottom:0;border-radius:var(--r-3) var(--r-3) 0 0;padding:5px 12px;cursor:pointer;color:var(--ink-2);margin-bottom:-1px}
 .kp-tab:hover{color:var(--ink)}
 .kp-tab.on{background:var(--paper);border-color:var(--line);color:var(--ink)}
+.kp-recent-head{display:flex;align-items:center;gap:4px;padding:6px 8px}
 .kp-x{margin-left:auto;background:transparent;border:0;font-size:18px;line-height:1;padding:2px 8px 8px;cursor:pointer;color:var(--ink-2)}
 .kp-x:hover{color:var(--ink)}
 .kp-body{flex:1;min-height:0;display:flex;background:var(--paper)}
@@ -147,6 +148,8 @@ class PartsDialog {
   private vendors: Vendor[] = []; private libs: LibrarySummary[] = [];
   // search
   private q = ""; private vendor = "all"; private results: PartInfo[] | null = null; private searchErrors: { vendor: string; message: string }[] = []; private searching = false; private searchSeq = 0;
+  // the parts this person placed lately (web and desktop), listed until a search runs
+  private recent: PartInfo[] | null = null;
   // the part shown in the side pane
   private sel: { vendor: string; id: string; lib?: string } | null = null; private part: Part | null = null; private partErr = ""; private partLoading = false; private partSeq = 0;
   // libraries
@@ -212,10 +215,23 @@ class PartsDialog {
       const [vendors, libs] = await Promise.all([api.vendors(), api.libraries(this.projectId())]);
       this.vendors = vendors; this.libs = libs; this.render();
       if (this.q && this.tab === "search") void this.search();
+      else void this.loadRecent();
       if (this.tab === "libraries" && !this.lib && this.libs.length) void this.openLibrary(this.libs[0].id);
       if (this.tab === "bom") void this.loadBom();
     } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/signin?next=${encodeURIComponent(location.pathname)}` }, "Sign in")) : null)); }
   }
+
+  private async loadRecent() {
+    try { this.recent = await api.recent(); } catch { this.recent = []; }
+    if (this.tab === "search" && !this.results && !this.searching) this.render();
+  }
+
+  private async forgetRecent(vendor?: string, id?: string) {
+    try { await api.forgetRecent(vendor, id); } catch { /* the list is a convenience */ }
+    void this.loadRecent();
+  }
+
+  private recentRows() { return (this.recent || []).map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices || [], assembly: r.assembly })); }
 
   private setTab(t: Tab) {
     this.tab = t; this.sel = null; this.part = null; this.partErr = "";
@@ -264,7 +280,7 @@ class PartsDialog {
 
   private renderSearch(): HTMLElement {
     const input = h("input", { type: "text", id: "kp-q", placeholder: "Part number, value or keywords — e.g. STM32F103C8T6, 10k 0603, C8734", value: this.q, style: "flex:1", spellcheck: "false", autocomplete: "off",
-      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; },
+      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; if (!this.q.trim() && this.results && !this.searching) { this.results = null; this.searchErrors = []; this.render(); } },
       onkeydown: (ev: KeyboardEvent) => { if (ev.key === "Enter") void this.search(); else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); this.step(ev.key === "ArrowDown" ? 1 : -1); } } });
     const sel = h("k-select", { id: "kp-vendor", title: "Where to search", onchange: (ev: Event) => { this.vendor = (ev.target as HTMLSelectElement).value; if (this.q.trim().length >= 2) void this.search(); } },
       h("option", { value: "all" }, "All vendors"),
@@ -274,6 +290,10 @@ class PartsDialog {
     const notes: Node[] = this.searchErrors.map((e) => h("div", { class: "kp-note err" }, e.message));
     let list: HTMLElement;
     if (this.searching) list = h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Searching…");
+    else if (!this.results && this.recent && this.recent.length) list = h("div", { id: "kp-recent" },
+      h("div", { class: "kp-recent-head" }, h("b", null, "Recently used"), h("span", { style: "color:var(--ink-2)" }, " — the parts you placed lately, here or in the desktop app"),
+        h("button", { class: "kp-btn sm", type: "button", id: "kp-recent-clear", style: "margin-left:auto", title: "Forget every part in this list", onclick: () => void this.forgetRecent() }, "Clear")),
+      this.partsTable(this.recentRows(), null));
     else if (!this.results) list = h("div", { class: "kp-empty" }, h("b", null, "Find a part by number, value or description."), h("p", null, "LCSC parts come with a symbol, a footprint and a 3D model. Mouser and DigiKey parts use the drawings of the matching LCSC listing."));
     else if (!this.results.length) list = h("div", { class: "kp-empty" }, this.searchErrors.length ? "No results." : h("b", null, `Nothing found for “${this.q.trim()}”.`));
     else list = this.partsTable(this.results.map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices, assembly: r.assembly })), null);
@@ -302,7 +322,7 @@ class PartsDialog {
   }
 
   private step(d: number) {
-    const rows = this.tab === "search" ? (this.results || []).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
+    const rows = this.tab === "search" ? (this.results || this.recent || []).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
     if (!rows.length) return;
     const i = this.sel ? rows.findIndex((r) => r[0] === this.sel!.vendor && r[1] === this.sel!.id) : -1;
     const n = Math.max(0, Math.min(rows.length - 1, i + d));
@@ -410,7 +430,7 @@ class PartsDialog {
     const p = this.part; const ctx = this.ctx;
     if (!p || !ctx || canPlace(ctx, p)) return;
     this.close();
-    try { await placePart(freshCtx(ctx), p); } catch (e) { ctx.toast("Placing failed: " + errText(e), 4000); }
+    try { if (await placePart(freshCtx(ctx), p)) void api.remember(p.vendor, p.vendor_id).catch(() => undefined); } catch (e) { ctx.toast("Placing failed: " + errText(e), 4000); }
   }
 
   // ------------------------------------------------------------ bill of materials

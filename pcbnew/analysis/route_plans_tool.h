@@ -25,6 +25,7 @@
 
 #pragma once
 
+#include <nlohmann/json_fwd.hpp>
 #include <tools/pcb_tool_base.h>
 #include <utility>
 #include <vector>
@@ -44,6 +45,10 @@ public:
     int SketchRoute( const TOOL_EVENT& aEvent );
     int RouteBus( const TOOL_EVENT& aEvent );
     int SketchPlace( const TOOL_EVENT& aEvent );
+    int ActiveRoute( const TOOL_EVENT& aEvent );
+    int ActiveRouteGuide( const TOOL_EVENT& aEvent );
+    int ActiveRouteSettings( const TOOL_EVENT& aEvent );
+    int RouteMultiple( const TOOL_EVENT& aEvent );
 
 private:
     void setTransitions() override;
@@ -52,4 +57,7 @@ private:
     bool sketch( const TOOL_EVENT& aEvent, const wxString& aPrompt, double aBand, bool aCanClose,
                  std::vector<std::pair<double, double>>& aPts, bool& aClosed );
     int  sketchRoute( const TOOL_EVENT& aEvent, bool aBus );
+    /// Let the person pick among the open connections (click them, or drag a line across them); false when cancelled.
+    bool pickConnections( const TOOL_EVENT& aEvent, const nlohmann::json& aAll, nlohmann::json& aPicked );
+    int  activeRoute( const TOOL_EVENT& aEvent, bool aGuide );
 };

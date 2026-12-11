@@ -41,8 +41,10 @@
 #define SKETCH_ROUTE_H
 
 #include <nlohmann/json.hpp>
+#include <vector>
 
 class BOARD;
+class PCB_TRACK;
 
 namespace ANALYSIS
 {
@@ -54,6 +56,16 @@ namespace ANALYSIS
 ///        "members": [{ "net", "width", "lane", "start", "end" }], "notes": [...] }
 /// "info": true answers the nets, their widths and the bundle's width without routing (a tool's preview).
 nlohmann::json SketchRouteJson( const BOARD* aBoard, const nlohmann::json& aRequest );
+
+/// The same with tracks and vias that are not on the board yet counted as if they were (what an earlier call of one
+/// run laid: active_route.cpp routes group after group).  Further keys a caller may give:
+///   "ends": { net: [[x, y], [x, y]] }   the connection of a net to make, where the caller knows it;
+///   "open_end": true | "auto"           the lanes stop side by side at the end of the path (true), or do so unless
+///                                       most nets have their other end there ("auto"): Route Multiple Tracks;
+///   "layers": [...]                     the copper layers the autorouter may finish on;
+///   "finish": false                     what does not fit as a lane is left open instead of autorouted.
+nlohmann::json SketchRouteWith( const BOARD* aBoard, const nlohmann::json& aRequest,
+                                const std::vector<const PCB_TRACK*>& aBase );
 
 /// { "kind": "sketch_place", "path": [[x, y], ...], "footprints": [refs], "closed"?: bool, "spacing"?: 0.5,
 ///   "rotate"?: "keep" | "along" | "across", "angle_step"?: 45, "order"?: "path" | "ref" | "net", "grid"?: mm }

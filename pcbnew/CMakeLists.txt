@@ -586,9 +586,12 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp
     analysis/bga_fanout.cpp
+    analysis/hand_route.cpp
+    analysis/hand_tune.cpp
     analysis/retrace.cpp
     analysis/bus_tune.cpp
     analysis/sketch_route.cpp
+    analysis/active_route.cpp
     analysis/route_plans_tool.cpp
     analysis/sketch_route_tool.cpp
     analysis/analysis_json.cpp
