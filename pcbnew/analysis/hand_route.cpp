@@ -1314,6 +1314,88 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
         pts.insert( pts.end(), l.b.rbegin(), l.b.rend() );
         pts.insert( pts.end(), l.tail.rbegin(), l.tail.rend() );
         l.pts = tidy( pts );
+
+        // What is checked below must be the copper that is drawn.  The edit that lays a track cuts every bend of 90
+        // degrees or sharper with a 45 degree piece, so the same cut is made here first; a hook too short to cut (a
+        // pad that lies a hair off its lane) is taken out instead.
+        auto sharp = [&]( size_t j, double& la, double& lb )
+        {
+            const Pt a = sub( l.pts[j - 1], l.pts[j] ), b = sub( l.pts[j + 1], l.pts[j] );
+            la = std::hypot( a[0], a[1] );
+            lb = std::hypot( b[0], b[1] );
+            return la > 1e-6 && lb > 1e-6 && dot( a, b ) / ( la * lb ) >= std::cos( 91 * M_PI / 180 );
+        };
+
+        auto r6 = []( double x ) { return std::round( x * 1e6 ) / 1e6; };
+
+        // points a hair apart hide a corner from the test above (and would be drawn as a track of no length)
+        auto merge = [&]()
+        {
+            std::vector<Pt> out;
+
+            for( size_t k = 0; k < l.pts.size(); k++ )
+            {
+                if( !out.empty() && dist( out.back(), l.pts[k] ) <= 1e-4 )
+                {
+                    if( k + 1 == l.pts.size() && out.size() > 1 )
+                        out.back() = l.pts[k];   // the end stays where the pad is
+
+                    continue;
+                }
+
+                out.push_back( l.pts[k] );
+            }
+
+            l.pts = tidy( out );
+        };
+
+        merge();
+
+        // two bends close together leave their cuts meeting at a new corner: go round until none is left
+        for( int round = 0; round < 8; round++ )
+        {
+            for( bool again = true; again && l.pts.size() > 2; )
+            {
+                again = false;
+
+                for( size_t j = 1; j + 1 < l.pts.size(); j++ )
+                {
+                    double la, lb;
+
+                    if( sharp( j, la, lb ) && std::min( la, lb ) < l.width )
+                    {
+                        l.pts.erase( l.pts.begin() + j );
+                        merge();
+                        again = true;
+                        break;
+                    }
+                }
+            }
+
+            bool cut = false;
+
+            for( size_t j = l.pts.size() >= 2 ? l.pts.size() - 2 : 0; j >= 1; j-- )
+            {
+                double la, lb;
+
+                if( !sharp( j, la, lb ) )
+                    continue;
+
+                const double d = std::min( { 1.0, 3 * l.width, la / 2, lb / 2 } );
+                const Pt     v = l.pts[j], a = l.pts[j - 1], b = l.pts[j + 1];
+                const Pt     c0{ r6( v[0] + ( a[0] - v[0] ) / la * d ), r6( v[1] + ( a[1] - v[1] ) / la * d ) };
+                const Pt     c1{ r6( v[0] + ( b[0] - v[0] ) / lb * d ), r6( v[1] + ( b[1] - v[1] ) / lb * d ) };
+
+                l.pts[j] = c0;
+                l.pts.insert( l.pts.begin() + j + 1, c1 );
+                cut = true;
+            }
+
+            if( !cut )
+                break;
+
+            merge();
+        }
     }
 
     // ---- everything in the way, in one answer
