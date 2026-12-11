@@ -154,7 +154,7 @@ export function InsertDialog({ assembly }: { assembly: AssemblyEditor }) {
   return (
     <form className="cad-dialog absolute left-2 top-2 z-[4] w-[320px] max-h-[calc(100%-16px)] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm" data-insert-dialog
       onSubmit={(ev) => { ev.preventDefault(); assembly.insert(Array.from(chosen.values())); }} onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); assembly.closeInsert(); } }}>
-      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-base">{replacing ? `Replace ${replaceName || "instance"}` : "Insert"}{!replacing ? <SupplierTabs tab={tab} setTab={setTab} /> : null}</header>
+      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-sm">{replacing ? `Replace ${replaceName || "instance"}` : "Insert"}{!replacing ? <SupplierTabs tab={tab} setTab={setTab} /> : null}</header>
       {tab === "suppliers" && !replacing ? <SupplierSearch assembly={assembly} /> : null}
       <div className={cx("flex flex-col py-1 overflow-y-auto bg-paper min-h-[120px]", tab === "suppliers" && !replacing && "hidden")} onMouseLeave={() => setPeeked(null)}>
         {docs.map((g) => g.docs.map((d) => (

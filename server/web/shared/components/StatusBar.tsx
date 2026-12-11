@@ -29,6 +29,7 @@ function toolName(editor: Editor | null, tool: string, moduleLabel: string | und
 export function StatusBar() {
   const conn = useApp((s) => s.connection);
   const inEditor = useApp((s) => s.view === "editor" && !!s.document.editor);
+  const inDomain = useApp((s) => s.view === "cad");
   const editor = useApp((s) => s.document.editor);
   const doc = useApp((s) => s.document.doc);
   const rootDocId = useApp((s) => s.document.rootDocId);
@@ -67,7 +68,10 @@ export function StatusBar() {
       id="statusbar"
       className="flex items-stretch gap-0 p-0 min-w-0 overflow-hidden bg-bench border-t border-line text-xs font-mono font-normal leading-[normal] text-ink-2 tabular-nums"
     >
-      <span className="sbmsg flex-1 flex items-center px-2.5 overflow-hidden text-ellipsis whitespace-nowrap font-sans min-w-0" id="sbMsg">{status.message}</span>
+      <span className="sbmsg flex-1 flex items-center px-2.5 overflow-hidden text-ellipsis whitespace-nowrap font-sans min-w-0 [&[hidden]]:hidden" id="sbMsg" hidden={inDomain}>{status.message}</span>
+      {/* the open document's own fields when its editor is a domain's (a part studio: web/domains/mechanical/ui/StatusBar.tsx
+          draws into it); always in the page, so that editor keeps the same element across renders */}
+      <div className="flex flex-1 items-stretch min-w-0 [&[hidden]]:hidden" id="sbDomain" hidden={!inDomain} />
       <span
         className={cx(
           cell,

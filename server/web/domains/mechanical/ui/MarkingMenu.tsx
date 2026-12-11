@@ -69,7 +69,7 @@ export function MarkingMenu({ studio }: { studio: PartStudio }) {
         const anchor = p.x > 8 ? "translate(0,-50%)" : p.x < -8 ? "translate(-100%,-50%)" : "translate(-50%,-50%)";
         return (
           <button key={DIRECTIONS[i]} type="button" role="menuitem" aria-disabled={e.why ? true : undefined} title={e.why || e.hint} data-marking-item={DIRECTIONS[i]} data-marking-id={e.id} data-marking-title={e.title}
-            className={cx("appearance-none m-0 [font-family:inherit] absolute flex items-center gap-1.5 h-8 px-2.5 whitespace-nowrap rounded-md border text-base text-ink shadow-panel cursor-pointer", hot === i && !e.why ? "border-[var(--mark)] bg-sel font-medium" : "border-line bg-panel hover:bg-sel-soft", e.why && "opacity-45")}
+            className={cx("appearance-none m-0 [font-family:inherit] absolute flex items-center gap-1.5 h-8 px-2.5 whitespace-nowrap rounded-md border text-sm text-ink shadow-panel cursor-pointer", hot === i && !e.why ? "border-[var(--mark)] bg-sel font-medium" : "border-line bg-panel hover:bg-sel-soft", e.why && "opacity-45")}
             style={{ left: p.x, top: p.y, transform: anchor }} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => run(e)}>
             <Glyph svg={e.icon} size={18} /><span>{e.title}</span>{e.shortcut ? <span className="kbd ml-1">{e.shortcut}</span> : null}
           </button>

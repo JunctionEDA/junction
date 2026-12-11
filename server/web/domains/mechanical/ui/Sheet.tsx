@@ -12,7 +12,7 @@ export function Sheet({ title, name, onClose, children, actions, wide, attrs }: 
   return (
     <div className="fixed inset-0 z-[65] grid place-items-center bg-[var(--scrim)]" onPointerDown={onClose} data-sheet={name}>
       <div className={cx(`cad-${name}`, wide ? "w-[min(1040px,96vw)]" : "w-[min(720px,94vw)]", "max-h-[86vh] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm text-ink")} role="dialog" aria-label={title} {...attrs} onPointerDown={(ev) => ev.stopPropagation()} onKeyDown={(ev) => { if (ev.key !== "Escape") ev.stopPropagation(); }}>
-        <header className="flex flex-none items-center gap-1 h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-base truncate">{title}</span>{actions}<button type="button" className="btn sm ghost" data-sheet-close onClick={onClose}>Close</button></header>
+        <header className="flex flex-none items-center gap-1 h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-sm truncate">{title}</span>{actions}<button type="button" className="btn sm ghost" data-sheet-close onClick={onClose}>Close</button></header>
         {children}
       </div>
     </div>

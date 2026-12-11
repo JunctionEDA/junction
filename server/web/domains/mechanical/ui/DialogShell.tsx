@@ -71,7 +71,7 @@ export function DialogShell(p: ShellProps) {
     </button>
   );
   return (
-    <form ref={form} className={cx(p.className, "absolute z-[4] w-[320px] max-h-[calc(100%-16px)] flex flex-col rounded-md border border-line-2 bg-panel shadow-panel text-base text-ink")} style={{ left: at.x, top: at.y }} {...p.attrs} data-folded={shut || undefined}
+    <form ref={form} className={cx(p.className, "absolute z-[4] w-[320px] max-h-[calc(100%-16px)] flex flex-col rounded-md border border-line-2 bg-panel shadow-panel text-sm text-ink")} style={{ left: at.x, top: at.y }} {...p.attrs} data-folded={shut || undefined}
       onSubmit={(ev) => { ev.preventDefault(); if (!p.acceptTip.why) p.onAccept(); }} onKeyDown={p.onKeyDown}>
       <header className={cx("flex flex-none items-center gap-1.5 h-9 pl-1 pr-1.5 bg-bench rounded-t-md cursor-move", shut ? "rounded-b-md" : "border-b border-line")} onPointerDown={drag} data-dialog-title>
         <button type="button" className="btn sm ghost flex-none p-0 w-5 h-6 min-h-0 justify-center text-ink-3" aria-expanded={!shut} aria-label={shut ? "Unfold the dialog" : "Fold the dialog to its title"} data-dialog-fold {...tipHandlers({ title: shut ? "Unfold" : "Fold to the title", hint: "Drag the title to move the dialog." })} onClick={() => setShut(!shut)}>

@@ -179,7 +179,7 @@ export function PartsList({ studio }: { studio: PartStudio }) {
   if (menu) {
     const item = (label: string, id: string, runIt: () => void, o: { why?: string | null; key?: string; danger?: boolean } = {}) => (
       <button type="button" key={id} role="menuitem" data-menu-item={label} data-command={id} aria-disabled={o.why ? true : undefined} title={o.why || undefined}
-        className={cx(BARE, "flex w-full items-center px-3 h-7 text-left cursor-pointer hover:bg-sel-soft", o.danger && !o.why && "text-err", o.why && "opacity-45")}
+        className={cx(BARE, "flex w-full items-center px-2.5 h-6 rounded-xs text-left cursor-default hover:bg-accent hover:text-on-accent", o.danger && !o.why && "text-err", o.why && "opacity-45")}
         onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { if (o.why) return; setMenu(null); runIt(); }}>
         <span className="flex-1">{label}</span>{o.key ? <span className="mono text-xs text-ink-3 ml-4">{o.key}</span> : null}
       </button>
@@ -207,7 +207,7 @@ export function PartsList({ studio }: { studio: PartStudio }) {
       }
     }
     if (rows.length) menuBody = (
-      <div className="cad-parts-menu fixed z-[55] min-w-56 py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu" data-menu-of={"row" in menu ? menu.row : menu.section}
+      <div className="cad-parts-menu fixed z-[55] min-w-56 p-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="menu" data-menu-of={"row" in menu ? menu.row : menu.section}
         style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 250)), top: Math.max(4, Math.min(menu.y, window.innerHeight - rows.length * 28 - (head ? 40 : 16))) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
         {head ? <div className="px-3 h-6 text-xs text-ink-3 flex items-center" data-menu-head>{head}</div> : null}
         {rows}
@@ -216,12 +216,12 @@ export function PartsList({ studio }: { studio: PartStudio }) {
   }
 
   return (
-    <div ref={list} className="cad-parts flex flex-col pb-1 text-base" role="listbox" aria-label="Parts" aria-multiselectable="true" data-props={lp.props || undefined}>
+    <div ref={list} className="cad-parts flex flex-col pb-1 text-sm" role="listbox" aria-label="Parts" aria-multiselectable="true" data-props={lp.props || undefined}>
       {sections.map((s) => {
         const folded = !!lp.folded[s.kind];
         return (
           <div key={s.kind} data-section={s.kind} data-folded={folded || undefined} role="group" aria-label={s.title}>
-            <div className="group flex items-center h-7 pr-1.5 hover:bg-sel-soft select-none" onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, section: s.kind }); }}>
+            <div className="group flex items-center h-6 pr-1.5 hover:bg-sel-soft select-none" onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, section: s.kind }); }}>
               <button type="button" className={cx(BARE, "flex flex-1 min-w-0 items-center gap-1.5 h-full pl-2 text-left text-ink font-medium cursor-pointer")} aria-expanded={!folded} data-section-toggle={s.kind}
                 onClick={() => setListPrefs({ folded: { ...lp.folded, [s.kind]: !folded } })}>
                 <span className={cx("flex-none text-ink-2 transition-transform", !folded && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
@@ -239,7 +239,7 @@ export function PartsList({ studio }: { studio: PartStudio }) {
               return (
                 <div key={e.id} role="option" aria-selected={on} tabIndex={on || (!selected.length && e.id === order[0]) ? 0 : -1} data-entry={e.id} data-body={e.body || undefined}
                   data-kind={e.body && e.kind !== "composite" ? (e.kind === "surface" ? "surface" : e.reference ? "reference" : "part") : e.kind} data-visible={visible} data-hover={hoverKey === (e.body || e.id) || undefined} data-transparent={through || undefined}
-                  className={cx("group flex items-center gap-1.5 h-7 pl-7 pr-1.5 cursor-default select-none outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue)]", on ? "bg-sel font-medium" : hoverKey === (e.body || e.id) ? "bg-sel-soft" : "hover:bg-sel-soft", (e.reference || !visible) && "text-ink-3")}
+                  className={cx("group flex items-center gap-1.5 h-6 pl-7 pr-1.5 cursor-default select-none outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue)]", on ? "bg-sel font-medium" : hoverKey === (e.body || e.id) ? "bg-sel-soft" : "hover:bg-sel-soft", (e.reference || !visible) && "text-ink-3")}
                   title={e.reference ? `${e.name}: reference geometry (not a part of this studio)` : undefined}
                   onClick={(ev) => clickRow(e, ev)}
                   onDoubleClick={() => { if (canEdit && !e.reference && !busy) setRenaming(e.id); }}

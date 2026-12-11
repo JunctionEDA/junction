@@ -25,7 +25,7 @@ function FormDialog({ assembly, form }: { assembly: AssemblyEditor; form: FormDe
     <form className="cad-dialog absolute left-2 top-2 z-[5] w-[300px] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm" data-form={form.title}
       onSubmit={(ev) => { ev.preventDefault(); if (bad) return; assembly.ask(null); form.accept(Object.fromEntries(form.fields.map((f) => [f.key, f.kind === "number" ? Number(values[f.key]) : values[f.key]]))); }}
       onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); assembly.ask(null); } }}>
-      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-base">{form.title}</header>
+      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-sm">{form.title}</header>
       <div className="flex flex-col gap-1.5 p-2">
         {form.fields.map((f, i) => (
           <label key={f.key} className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-x-2 min-h-7" title={f.hint}>

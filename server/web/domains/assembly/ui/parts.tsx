@@ -56,10 +56,10 @@ export function ContextMenu({ menu, close }: { menu: MenuState | null; close(): 
   const rules = menu.items.filter((it, i) => it.rule && i > 0).length;
   const x = Math.min(menu.x, window.innerWidth - 200), y = Math.max(6, Math.min(menu.y, window.innerHeight - menu.items.length * 26 - rules * 9 - 12));
   return (
-    <div ref={ref} role="menu" className="cad-menu fixed z-[60] min-w-[180px] max-h-[calc(100vh-12px)] overflow-y-auto py-1 rounded-md border border-line bg-panel shadow-panel text-sm" style={{ left: x, top: y }}>
+    <div ref={ref} role="menu" className="cad-menu fixed z-[60] min-w-[180px] max-h-[calc(100vh-12px)] overflow-y-auto p-1 rounded-md border border-line bg-panel shadow-panel text-sm" style={{ left: x, top: y }}>
       {menu.items.map((it, i) => (
         <div key={it.label} className={cx(it.rule && i > 0 && "mt-1 pt-1 border-t border-line")}>
-          <button type="button" role="menuitem" disabled={it.disabled} className={cx("block w-full text-left px-3 h-6.5 hover:bg-sel-soft disabled:opacity-45 disabled:hover:bg-transparent", it.danger && "text-err")}
+          <button type="button" role="menuitem" disabled={it.disabled} className={cx("block w-full text-left px-2.5 h-6 rounded-xs hover:bg-accent hover:text-on-accent disabled:opacity-45 disabled:hover:bg-transparent", it.danger && "text-err")}
             onClick={() => { close(); it.run(); }}>{it.label}</button>
         </div>
       ))}

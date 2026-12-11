@@ -206,8 +206,8 @@ export function lightAsStudio(scene: THREE.Scene, renderer: THREE.WebGLRenderer,
 /** The backdrop: a vertical gradient from the theme's paper colour, with a grain too fine to see that keeps it from banding. */
 export function backdropTexture(paper: THREE.Color, ink: THREE.Color): THREE.Texture {
   const dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
-  const top = dark ? paper.clone().lerp(new THREE.Color("#3a4150"), 0.42) : new THREE.Color("#ffffff").lerp(paper, 0.35);
-  const bottom = dark ? paper.clone().lerp(new THREE.Color("#000000"), 0.38) : paper.clone().lerp(new THREE.Color("#8d9bb0"), 0.26);
+  const top = dark ? paper.clone().lerp(new THREE.Color("#3c3c41"), 0.42) : new THREE.Color("#ffffff").lerp(paper, 0.35);
+  const bottom = dark ? paper.clone().lerp(new THREE.Color("#000000"), 0.38) : paper.clone().lerp(new THREE.Color("#9a9aa1"), 0.26);
   void ink;
   const W = 8, H = 512;
   const c = document.createElement("canvas"); c.width = W; c.height = H;

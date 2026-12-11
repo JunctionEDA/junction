@@ -132,7 +132,7 @@ export function ContextMenu({ assembly }: { assembly: AssemblyEditor }) {
             const anchor = p.x > 8 ? "translate(0,-50%)" : p.x < -8 ? "translate(-100%,-50%)" : "translate(-50%,-50%)";
             return (
               <button key={DIRECTIONS[i]} type="button" role="menuitem" aria-disabled={e.why ? true : undefined} title={e.why || e.hint} data-marking-item={DIRECTIONS[i]} data-marking-id={e.id} data-marking-title={e.title}
-                className={cx("appearance-none m-0 [font-family:inherit] absolute flex items-center gap-1.5 h-8 px-2.5 whitespace-nowrap rounded-md border text-base text-ink shadow-panel cursor-pointer", hot === i && !e.why ? "border-[var(--mark)] bg-sel font-medium" : "border-line bg-panel hover:bg-sel-soft", e.why && "opacity-45")}
+                className={cx("appearance-none m-0 [font-family:inherit] absolute flex items-center gap-1.5 h-8 px-2.5 whitespace-nowrap rounded-md border text-sm text-ink shadow-panel cursor-pointer", hot === i && !e.why ? "border-[var(--mark)] bg-sel font-medium" : "border-line bg-panel hover:bg-sel-soft", e.why && "opacity-45")}
                 style={{ left: p.x, top: p.y, transform: anchor }} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => run(e)}>
                 <Glyph svg={e.icon} size={18} /><span>{e.title}</span>{e.shortcut ? <span className="kbd ml-1">{e.shortcut}</span> : null}
               </button>
@@ -140,9 +140,9 @@ export function ContextMenu({ assembly }: { assembly: AssemblyEditor }) {
           })}
         </div>
       ) : null}
-      <div className="cad-context-menu fixed z-[55] min-w-52 py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu" data-view-menu style={ring ? { left: ring.listLeft, top: ring.listTop } : { left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - listHeight.current) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
+      <div className="cad-context-menu fixed z-[55] min-w-52 p-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="menu" data-view-menu style={ring ? { left: ring.listLeft, top: ring.listTop } : { left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - listHeight.current) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
         {shown.map((x, i) => x ? (
-          <button key={x.label} type="button" role="menuitem" aria-disabled={x.why ? true : undefined} data-menu-item={x.label} className={cx(BARE, "flex w-full items-center px-3 h-7 text-left cursor-pointer hover:bg-sel-soft", x.why && "opacity-45")} title={x.why || undefined}
+          <button key={x.label} type="button" role="menuitem" aria-disabled={x.why ? true : undefined} data-menu-item={x.label} className={cx(BARE, "flex w-full items-center px-2.5 h-6 rounded-xs text-left cursor-default hover:bg-accent hover:text-on-accent", x.why && "opacity-45")} title={x.why || undefined}
             onClick={() => { if (x.why) return; close(); x.run(); }}>
             <span className="flex-1">{x.label}</span>{x.key ? <span className="mono text-xs text-ink-3 ml-4">{x.key}</span> : null}
           </button>
@@ -180,7 +180,7 @@ export function Shortcuts({ assembly }: { assembly: AssemblyEditor }) {
       {open ? (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-[var(--scrim)]" onPointerDown={close} data-shortcuts>
           <div className="cad-shortcuts w-[min(880px,94vw)] max-h-[86vh] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm text-ink" role="dialog" aria-label="Keyboard shortcuts" onPointerDown={(ev) => ev.stopPropagation()}>
-            <header className="flex items-center h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-base">Keys and mouse</span><button type="button" className="btn sm mr-1" data-keymap-open onClick={() => { close(); assembly.setUi({ keys: true }); }}>Change keys…</button><button type="button" className="btn sm ghost" onClick={close}>Close</button></header>
+            <header className="flex items-center h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-sm">Keys and mouse</span><button type="button" className="btn sm mr-1" data-keymap-open onClick={() => { close(); assembly.setUi({ keys: true }); }}>Change keys…</button><button type="button" className="btn sm ghost" onClick={close}>Close</button></header>
             <div className="overflow-y-auto p-3 columns-1 sm:columns-2 lg:columns-3 gap-5">
               {groups.map((g) => (
                 <section key={g.title} className="break-inside-avoid mb-3">

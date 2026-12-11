@@ -69,7 +69,7 @@ export function MateDialog({ assembly }: { assembly: AssemblyEditor }) {
       onSubmit={(ev) => { ev.preventDefault(); assembly.acceptMate(); }} onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); assembly.cancelMate(); } }}>
       <header className="flex items-center gap-2 h-8 px-2 border-b border-line bg-paper rounded-t-md">
         <Glyph svg={def?.icon} />
-        <input className="flex-1 min-w-0 bg-transparent border-0 outline-none font-semibold text-ink text-base" value={d.name} aria-label="Mate name" onChange={(ev) => assembly.setMateDraft({ name: ev.target.value })} />
+        <input className="flex-1 min-w-0 bg-transparent border-0 outline-none font-semibold text-ink text-sm" value={d.name} aria-label="Mate name" onChange={(ev) => assembly.setMateDraft({ name: ev.target.value })} />
       </header>
       <div className="flex flex-col gap-1.5 p-2 overflow-y-auto">
         <label className={row}>

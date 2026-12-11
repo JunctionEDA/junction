@@ -20,3 +20,5 @@ export { bindingsOf, chordOf, chordProblem, cleanOverrides, commandFor, rebind, 
 export type { KeymapStore } from "./ui/keymap-store";
 export { KeymapSheet } from "./ui/KeymapDialog";
 export { Sheet } from "./ui/Sheet";
+// the look of a toolbar button and of a drop-down, as the board editor draws them (ui/ChromeLook.tsx)
+export { MENU, MENU_GROUP, MENU_ROW, TB } from "./ui/ChromeLook";

@@ -190,7 +190,7 @@ try {
   await page.click('[data-mate-dialog] [data-filter=face]');
   await page.click('[data-mate-dialog] [data-filter=vertex]');
   const rim = (c, r, z, a = 2.2) => [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), z];
-  await click(page, await at(page, rim(HOLES[0], 3, 10)));
+  await click(page, await at(page, rim(HOLES[0], 3, 10, -0.6)));   // the side of the rim clear of the mate dialog
   await page.waitForSelector('[data-mate-dialog] [data-connector=a][data-set]');
   await click(page, await at(page, rim([200, 30], 15, 5)));
   await page.waitForFunction(() => { const s = window.JunctionAssembly.getState(); return s.mating && s.mating.b && s.mateInfo[s.mating.id]?.state === 'ok'; }, null, { timeout: 10000 });

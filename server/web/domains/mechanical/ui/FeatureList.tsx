@@ -225,7 +225,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
     const pick: Pick | null = g.id === "origin" ? null : { kind: "plane", plane: g.id, point: [0, 0, 0] };
     const on = !!pick && selection.some((p) => p.kind === "plane" && p.plane === g.id);
     return (
-      <div key={g.id} role="option" aria-selected={on} data-default-geometry={g.id} data-visible={shown} className={cx("group flex items-center gap-2 h-7 pl-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : hoverKey === g.id ? "bg-sel-soft" : "hover:bg-sel-soft", !shown && "text-ink-3", armedPlane && pick && "cursor-pointer")}
+      <div key={g.id} role="option" aria-selected={on} data-default-geometry={g.id} data-visible={shown} className={cx("group flex items-center gap-2 h-6 pl-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : hoverKey === g.id ? "bg-sel-soft" : "hover:bg-sel-soft", !shown && "text-ink-3", armedPlane && pick && "cursor-pointer")}
         onClick={(ev) => { if (pick) studio.pickFromList(pick, ev); }}
         onPointerEnter={() => studio.view.setFeatureHover(pick && shown ? [pick] : null)} onPointerLeave={() => studio.view.setFeatureHover(null)}
         onContextMenu={(ev) => { ev.preventDefault(); studio.toggleVisible(g.id); }}>
@@ -270,7 +270,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const draftRow = () => {
     if (!editing || features.some((f) => f.id === editing.id)) return null;
     return (
-      <div key={editing.id} data-feature-type={editing.featureType} data-state="ok" data-draft role="option" aria-selected={false} className="group flex items-center gap-2 h-7 pl-2.5 pr-1.5 cursor-default select-none bg-sel font-medium italic">
+      <div key={editing.id} data-feature-type={editing.featureType} data-state="ok" data-draft role="option" aria-selected={false} className="group flex items-center gap-2 h-6 pl-2.5 pr-1.5 cursor-default select-none bg-sel font-medium italic">
         <Glyph svg={featureDef(editing.featureType)?.icon} size={18} />
         <span data-row-name className="flex-1 truncate">{editing.name}</span>
       </div>
@@ -298,7 +298,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       const failed = !row.open ? inside.filter((f, k) => row.first + k < rollback && reports[f.id]?.status === "error" && !why.get(f.id)?.suppressed).length : 0;
       rowsOut.push(
         <div key={d.id} data-row={i} data-folder-row={d.id} data-depth={row.depth} data-open={row.open || undefined} data-state={off ? "suppressed" : below ? "rolled-back" : "ok"} data-cross={crossed || undefined} data-drop-into={drop?.into === d.id || undefined} role="option" aria-selected={on} aria-expanded={!!row.open}
-          className={cx("group flex items-center gap-1.5 h-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : crossed ? "bg-sel-soft" : "hover:bg-sel-soft", (below || off) && "text-ink-3", drop?.into === d.id && "outline outline-2 -outline-offset-2 outline-blue")} style={{ paddingLeft: 2 + row.depth * INDENT }}
+          className={cx("group flex items-center gap-1.5 h-6 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : crossed ? "bg-sel-soft" : "hover:bg-sel-soft", (below || off) && "text-ink-3", drop?.into === d.id && "outline outline-2 -outline-offset-2 outline-blue")} style={{ paddingLeft: 2 + row.depth * INDENT }}
           {...rowDrag(row)}
           onClick={(ev) => clickRow(row, ev)} onDoubleClick={() => { clearTimeout(slow.current.timer); if (!filtering) fold([d.id], !!row.open); }}
           onContextMenu={(ev) => { ev.preventDefault(); if (!selected.includes(d.id)) studio.selectFeature(d.id); setMenu({ x: ev.clientX, y: ev.clientY, id: d.id, kind: "folder" }); }}>
@@ -331,7 +331,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
     const dof = f.featureType === "sketch" && state === "ok" ? dofOf(f.id) : null;
     rowsOut.push(
       <div key={f.id} data-row={i} data-feature-row={f.id} data-feature-type={f.featureType} data-state={state} data-depth={row.depth} data-folder={row.parent || undefined} data-message={rep && rep.message ? rep.message : undefined} data-made-hover={made === f.id || undefined} data-cross={crossed || undefined} role="option" aria-selected={selected.includes(f.id)}
-        className={cx("group flex items-center gap-2 h-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : made === f.id || crossed ? "bg-sel-soft" : "hover:bg-sel-soft", crossed && "shadow-[inset_2px_0_0_var(--color-accent)]", (below || off) && "text-ink-3", listening && asPick(f) && "cursor-pointer")} style={pad}
+        className={cx("group flex items-center gap-2 h-6 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : made === f.id || crossed ? "bg-sel-soft" : "hover:bg-sel-soft", crossed && "shadow-[inset_2px_0_0_var(--color-accent)]", (below || off) && "text-ink-3", listening && asPick(f) && "cursor-pointer")} style={pad}
         {...rowDrag(row)}
         onClick={(ev) => clickRow(row, ev)}
         onDoubleClick={() => { clearTimeout(slow.current.timer); studio.editFeature(f.id); }}
@@ -363,7 +363,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const targets = menu && menu.kind !== "bar" ? (selected.includes(menu.id) && selected.length > 1 ? selected.slice() : [menu.id]) : [];
   const many = targets.length > 1;
   const item = (label: string, run: () => void, o: { danger?: boolean; key?: string } = {}) => (
-    <button type="button" key={label} role="menuitem" data-menu-item={label} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex items-center w-full text-left px-3 h-7 hover:bg-sel-soft", o.danger && "text-err")} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { setMenu(null); run(); }}>
+    <button type="button" key={label} role="menuitem" data-menu-item={label} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex items-center w-full text-left px-2.5 h-6 rounded-xs hover:bg-accent hover:text-on-accent", o.danger && "text-err")} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { setMenu(null); run(); }}>
       <span className="flex-1 truncate">{label}</span>{o.key ? <span className="mono text-xs text-ink-3 ml-4">{o.key}</span> : null}
     </button>
   );
@@ -390,7 +390,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const warnings = features.filter((f, i) => i < rollback && reports[f.id]?.status === "warning" && !why.get(f.id)?.suppressed).length;
   const selectedRows = selected.filter((id) => features.some((f) => f.id === id) || folders.has(id));
   return (
-    <div ref={list} className="cad-features flex flex-col text-base min-h-full" role="listbox" aria-label="Features" aria-multiselectable="true"
+    <div ref={list} className="cad-features flex flex-col text-sm min-h-full" role="listbox" aria-label="Features" aria-multiselectable="true"
       onDragOver={(ev) => { if (dragIds.current) { ev.preventDefault(); const d = dropAt(ev.clientY); if (!drop || d.before !== drop.before || d.into !== drop.into) setDrop(d); } }}
       onDrop={(ev) => {
         ev.preventDefault();
@@ -402,7 +402,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       <PauseBanner studio={studio} />
       {geometry.length ? (
         <div data-default-group>
-          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-1.5 h-7 px-2 text-left text-ink font-medium hover:bg-sel-soft cursor-pointer" aria-expanded={geometryOpen} data-default-toggle onClick={() => setGeometryOpen(!geometryOpen)}>
+          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-1.5 h-6 px-2 text-left text-ink font-medium hover:bg-sel-soft cursor-pointer" aria-expanded={geometryOpen} data-default-toggle onClick={() => setGeometryOpen(!geometryOpen)}>
             <span className={cx("flex-none text-ink-2 transition-transform", geometryOpen && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
             <span className="flex-1 truncate">Default geometry</span>
           </button>

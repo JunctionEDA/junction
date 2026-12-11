@@ -47,7 +47,7 @@ export function TipHost() {
   // under the element, or above it when there is no room below
   const style = below + 70 < window.innerHeight ? { left, top: below } : { left, bottom: window.innerHeight - s.at.top + 6 };
   return createPortal(
-    <div className="cad-tip fixed z-[70] w-max max-w-64 px-2.5 py-2 rounded-md border border-line-2 bg-panel shadow-panel text-base text-ink pointer-events-none" role="tooltip" style={style}>
+    <div className="cad-tip fixed z-[70] w-max max-w-64 px-2.5 py-2 rounded-md border border-line-2 bg-panel shadow-panel text-sm text-ink pointer-events-none" role="tooltip" style={style}>
       <div className="flex items-center gap-3">
         <span className="font-semibold">{s.tip.title}</span>
         {s.tip.shortcut ? <span className="kbd ml-auto">{s.tip.shortcut}</span> : null}

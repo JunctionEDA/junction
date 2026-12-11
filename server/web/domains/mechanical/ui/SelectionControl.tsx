@@ -8,13 +8,14 @@
 //                      back, so a face behind another can be had without turning the model.
 //
 // The filter is this person's and lasts as long as the tab; while a dialog's field listens, the field decides.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cx } from "../../../shared/util";
 import { SELECT_KINDS, cleanFilter, filterLabel, removeSelectionSet, saveSelectionSet, selectionSets, toggleKind, unpackPicks, nextSetName, type PickLike, type SelectionSetItem } from "../document/selection-sets";
 import { pickKey, type Pick, type PickKind } from "../viewport/modelview";
 import { useStudio } from "./hooks";
 import { studioExtensions, type PartStudio } from "./studio";
 import { tipHandlers } from "./Tip";
+import { SB_BTN, above } from "./ChromeLook";
 
 export const selectionFilter = (studio: PartStudio): string[] | null => cleanFilter(studio.getState().ui?.selectionFilter);
 
@@ -45,6 +46,7 @@ export function SelectionControl({ studio }: { studio: PartStudio }) {
   useStudio(studio, (s) => s.ui?.selectionTick);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const away = () => setOpen(false);
@@ -63,13 +65,13 @@ export function SelectionControl({ studio }: { studio: PartStudio }) {
     if (r.left) studio.host.toast(`${r.left} of the selection could not be kept (sketch regions are not).`, 3500);
   };
   return (
-    <div className="relative flex-none" onPointerDown={(ev) => ev.stopPropagation()}>
-      <button type="button" className={cx("btn sm ghost h-6 min-h-0 px-1.5 gap-1 text-sm", (open || kinds) && "on")} aria-haspopup="dialog" aria-expanded={open} data-selection-control data-selection-filter={kinds ? kinds.join(" ") : "all"}
+    <div className="relative flex flex-none" onPointerDown={(ev) => ev.stopPropagation()}>
+      <button type="button" ref={btn} className={cx(SB_BTN, (open || kinds) && "on")} aria-haspopup="dialog" aria-expanded={open} data-selection-control data-selection-filter={kinds ? kinds.join(" ") : "all"}
         {...tipHandlers({ title: "Selection", hint: "Which kinds of thing a click selects, and selections kept by name." })} onClick={() => setOpen(!open)}>
-        <span className="text-ink-2">Select:</span><span className="text-ink">{filterLabel(kinds)}</span>
+        <span>Select:</span><span className="text-ink">{filterLabel(kinds)}</span>
       </button>
       {open ? (
-        <div className="cad-selection absolute right-0 bottom-full mb-1 z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Selection">
+        <div style={above(btn.current, 288)} className="cad-selection z-[50] p-2.5 font-sans flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Selection">
           <div className="flex items-center"><span className="flex-1 font-semibold">A click selects</span><button type="button" className="btn sm ghost" disabled={!kinds} data-filter-all onClick={() => studio.setUi({ selectionFilter: null })}>Everything</button></div>
           <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
             {SELECT_KINDS.map((k) => <label key={k.id} className="flex items-center gap-1.5"><input type="checkbox" checked={!kinds || kinds.includes(k.id)} data-filter-kind={k.id} onChange={() => studio.setUi({ selectionFilter: toggleKind(kinds, k.id) })} /><span>{k.title}</span></label>)}
@@ -129,10 +131,10 @@ export function SelectOther({ studio }: { studio: PartStudio }) {
   };
   const h = at.picks.length * 28 + 34;
   return (
-    <div className="cad-select-other fixed z-[57] min-w-56 py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu" aria-label="Select other" style={{ left: Math.min(at.x + 8, window.innerWidth - 250), top: Math.max(6, Math.min(at.y - 10, window.innerHeight - h - 6)) }} onPointerDown={(ev) => ev.stopPropagation()} onPointerLeave={() => studio.view.setFeatureHover(null)}>
+    <div className="cad-select-other fixed z-[57] min-w-56 p-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="menu" aria-label="Select other" style={{ left: Math.min(at.x + 8, window.innerWidth - 250), top: Math.max(6, Math.min(at.y - 10, window.innerHeight - h - 6)) }} onPointerDown={(ev) => ev.stopPropagation()} onPointerLeave={() => studio.view.setFeatureHover(null)}>
       <div className="px-3 h-6 text-2xs uppercase tracking-wide text-ink-3 mono">Under the pointer, front to back</div>
       {at.picks.map((p, i) => (
-        <button key={pickKey(p) + i} type="button" role="menuitem" className="appearance-none border-0 bg-transparent m-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-2 px-3 h-7 text-left cursor-pointer hover:bg-sel-soft" data-other={i} data-other-kind={p.kind} data-other-label={label(p)}
+        <button key={pickKey(p) + i} type="button" role="menuitem" className="appearance-none border-0 bg-transparent m-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-2 px-2.5 h-6 rounded-xs text-left cursor-default hover:bg-accent hover:text-on-accent" data-other={i} data-other-kind={p.kind} data-other-label={label(p)}
           onPointerEnter={() => studio.view.setFeatureHover([p])}
           onClick={(ev) => { const many = ev.ctrlKey || ev.metaKey || ev.shiftKey, now = studio.getState().selection; close(); studio.select(many ? [...now.filter((x) => pickKey(x) !== pickKey(p)), p] : [p]); studio.viewport.canvas.focus(); }}>
           <span className="flex-none w-4 mono text-xs text-ink-3">{i + 1}</span><span className="flex-1 truncate">{label(p)}</span>

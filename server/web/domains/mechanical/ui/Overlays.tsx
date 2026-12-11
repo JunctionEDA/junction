@@ -136,9 +136,9 @@ export function ContextMenu({ studio }: { studio: PartStudio }) {
   // with the marking menu on, the ring is round the pointer and this list hangs under it (ui/marking.ts)
   const ring = marking ? markingPlace(at.x, at.y, window.innerWidth, window.innerHeight, shown.length * 28 + 12) : null;
   return (
-    <div className="cad-context-menu fixed z-[55] min-w-52 py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu" style={ring ? { left: ring.listLeft, top: ring.listTop } : { left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - shown.length * 28 - 12) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
+    <div className="cad-context-menu fixed z-[55] min-w-52 p-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="menu" style={ring ? { left: ring.listLeft, top: ring.listTop } : { left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - shown.length * 28 - 12) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
       {shown.map((x, i) => x ? (
-        <button key={x.label} type="button" role="menuitem" aria-disabled={x.why ? true : undefined} data-menu-item={x.label} className={cx(BARE, "flex w-full items-center px-3 h-7 text-left cursor-pointer hover:bg-sel-soft", x.why && "opacity-45")} title={x.why || undefined}
+        <button key={x.label} type="button" role="menuitem" aria-disabled={x.why ? true : undefined} data-menu-item={x.label} className={cx(BARE, "flex w-full items-center px-2.5 h-6 rounded-xs text-left cursor-default hover:bg-accent hover:text-on-accent", x.why && "opacity-45")} title={x.why || undefined}
           onClick={() => { if (x.why) return; close(); x.run(); studio.viewport.canvas.focus(); }}>
           <span className="flex-1">{x.label}</span>{x.key ? <span className="mono text-xs text-ink-3 ml-4">{x.key}</span> : null}
         </button>
@@ -178,7 +178,7 @@ export function Shortcuts({ studio }: { studio: PartStudio }) {
   return (
     <div className="fixed inset-0 z-[65] grid place-items-center bg-[var(--scrim)]" onPointerDown={close} data-shortcuts>
       <div className="cad-shortcuts w-[min(880px,94vw)] max-h-[86vh] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm text-ink" role="dialog" aria-label="Keyboard shortcuts" onPointerDown={(ev) => ev.stopPropagation()}>
-        <header className="flex items-center h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-base">Keys and mouse</span><button type="button" className="btn sm mr-1" data-keymap-open onClick={() => { close(); studio.setUi({ keymap: true }); }}>Change keys…</button><button type="button" className="btn sm ghost" onClick={close}>Close</button></header>
+        <header className="flex items-center h-9 px-3 border-b border-line bg-paper rounded-t-md"><span className="flex-1 font-semibold text-sm">Keys and mouse</span><button type="button" className="btn sm mr-1" data-keymap-open onClick={() => { close(); studio.setUi({ keymap: true }); }}>Change keys…</button><button type="button" className="btn sm ghost" onClick={close}>Close</button></header>
         <div className="overflow-y-auto p-3 columns-1 sm:columns-2 lg:columns-3 gap-5">
           {groups.map((g) => (
             <section key={g.title} className="break-inside-avoid mb-3">

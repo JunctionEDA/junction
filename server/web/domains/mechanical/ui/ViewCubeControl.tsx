@@ -325,7 +325,7 @@ export function ViewCubeControl({ viewport, fit, perspective, setPerspective, zo
 
   const row: ViewMenuRow = (label, on, run, o = {}) => (
     <button type="button" key={label} role={on === null ? "menuitem" : "menuitemcheckbox"} aria-checked={on === null ? undefined : !!on} aria-disabled={o.why ? true : undefined} data-view-item={o.attr || label}
-      className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-2 px-2.5 h-7 text-left hover:bg-sel-soft", o.why && "opacity-45")}
+      className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-2 px-2.5 h-6 rounded-xs text-left hover:bg-accent hover:text-on-accent", o.why && "opacity-45")}
       onClick={() => { if (o.why) return; setMenu(false); run(); viewport.canvas.focus(); }}>
       <span className="flex-none w-3.5 text-ink-2">{on ? <Glyph svg='<path d="M5 12.5l4.5 4.5L19 7.500"/>' size={13} /> : null}</span>
       <span className="flex-1">{label}</span>{o.key ? <span className="mono text-xs text-ink-3">{o.key}</span> : null}
@@ -363,7 +363,7 @@ export function ViewCubeControl({ viewport, fit, perspective, setPerspective, zo
         <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><polygon points="1,3 9,3 5,8" fill="currentColor" /></svg>
       </button>
       {menu ? (
-        <div className="cad-view-menu absolute right-0 top-full mt-1 z-[50] w-60 max-h-[70vh] overflow-y-auto py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu">
+        <div className="cad-view-menu absolute right-0 top-full mt-1 z-[50] w-60 max-h-[70vh] overflow-y-auto p-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="menu">
           {head("Views")}
           {STANDARD.map(([v, label]) => row(label, null, () => viewport.setView(v), { key: viewShortcut(v), attr: "std-" + v }))}
           {head("Zoom")}

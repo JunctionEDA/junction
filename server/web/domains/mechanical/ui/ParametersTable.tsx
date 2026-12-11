@@ -90,7 +90,7 @@ export function ParametersTable({ studio }: { studio: PartStudio }) {
             </button>
             {g.rows.map((r) => (
               <div key={r.key} role="row" className="flex items-center gap-2 px-3 min-h-8 border-b border-line" data-param-row={r.key} data-param-kind={r.kind} data-param-label={r.label} data-param-value={r.value === null ? "" : String(r.value)} data-param-text={r.text} data-param-favourite={r.favourite || undefined}>
-                <button type="button" className={cx("appearance-none border-0 bg-transparent m-0 p-0 w-5 text-base leading-none cursor-pointer", r.favourite ? "text-[var(--mark)]" : "text-ink-3 hover:text-ink")} aria-pressed={r.favourite} aria-label={r.favourite ? "Remove the star" : "Star this parameter"} disabled={!canEdit} data-param-star onClick={() => commitNote(r.key, { favourite: !r.favourite })}>{r.favourite ? STAR : HOLLOW}</button>
+                <button type="button" className={cx("appearance-none border-0 bg-transparent m-0 p-0 w-5 text-sm leading-none cursor-pointer", r.favourite ? "text-[var(--mark)]" : "text-ink-3 hover:text-ink")} aria-pressed={r.favourite} aria-label={r.favourite ? "Remove the star" : "Star this parameter"} disabled={!canEdit} data-param-star onClick={() => commitNote(r.key, { favourite: !r.favourite })}>{r.favourite ? STAR : HOLLOW}</button>
                 <span className="w-44 min-w-0" role="cell">
                   {r.kind === "variable"
                     ? <Cell value={r.label} mono disabled={!canEdit} attr={{ "data-param-name": r.label, "aria-label": "Variable name" }} onCommit={(name) => { const id = r.key.slice(2); const c = setVariable(studio.doc!, id, { name }); if (c.length) studio.commit(c); }} />

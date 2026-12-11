@@ -547,7 +547,7 @@ export function MenuBar() {
       </button>
       <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
       {inEditor && project ? <AttentionPills /> : null}
-      {inEditor && project ? <ShareButton /> : null}
+      {inProject && project ? <ShareButton /> : null}
       {inEditor && project ? <ChatButton /> : null}
       {inProject ? (
         <a id="aiConnect" className="ai-connect" href="/connect" target="_blank" rel="noopener" title="Design with AI: connect any AI model or service that speaks MCP (Claude, ChatGPT, Gemini, Copilot, Cursor, your own) to this project. It edits here live, with its own cursor.">

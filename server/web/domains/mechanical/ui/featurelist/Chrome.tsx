@@ -26,7 +26,7 @@ export const CHEVRON = '<path d="M9 6l6 6-6 6"/>';
 const UP = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const DOWN = '<path d="M12 5v14M6 13l6 6 6-6"/>';
 
-const ICON_BTN = "btn sm ghost flex-none p-0 w-7 h-7 min-h-0 justify-center text-ink-2";
+const ICON_BTN = "btn sm ghost flex-none p-0 w-6 h-6 min-h-0 justify-center text-ink-2";
 
 /** A menu at a point of the screen, kept inside the window whatever its height. */
 export function MenuBox({ x, y, className, attrs, children }: { x: number; y: number; className?: string; attrs?: { [k: string]: string }; children: ReactNode }) {
@@ -37,7 +37,7 @@ export function MenuBox({ x, y, className, attrs, children }: { x: number; y: nu
     setAt({ left: Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 6)), top: Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 6)) });
   }, [x, y]);
   return (
-    <div ref={box} className={cx("fixed z-[50] min-w-52 max-h-[90vh] overflow-y-auto py-1 rounded-md border border-line bg-panel shadow-panel text-base", className)} style={at} role="menu" {...attrs}
+    <div ref={box} className={cx("fixed z-[50] min-w-52 max-h-[90vh] overflow-y-auto p-1 rounded-md border border-line bg-panel shadow-panel text-sm", className)} style={at} role="menu" {...attrs}
       onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
       {children}
     </div>
@@ -53,7 +53,7 @@ export function Popup({ title, icon, at, width = 300, onClose, onAccept, why, at
     setPos({ left: Math.max(4, Math.min(at.x, window.innerWidth - el.offsetWidth - 6)), top: Math.max(4, Math.min(at.y, window.innerHeight - el.offsetHeight - 6)) });
   }, [at.x, at.y]);
   return (
-    <div ref={box} role="dialog" aria-label={title} className="cad-list-dialog fixed z-[55] flex flex-col max-h-[80vh] rounded-md border border-line bg-bench shadow-panel text-base text-ink" style={{ ...pos, width }} {...attrs}
+    <div ref={box} role="dialog" aria-label={title} className="cad-list-dialog fixed z-[55] flex flex-col max-h-[80vh] rounded-md border border-line bg-bench shadow-panel text-sm text-ink" style={{ ...pos, width }} {...attrs}
       onPointerDown={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         if (ev.key === "Escape") { onClose(); ev.preventDefault(); }
@@ -102,13 +102,13 @@ export function ListHeader(p: HeaderProps) {
   return (
     <div className="flex flex-none flex-col gap-1 px-2 py-1.5 border-b border-line bg-paper sticky top-0 z-[2]" data-list-header>
       <div className="relative flex items-center gap-1.5">
-        <label className="flex flex-1 min-w-0 items-center gap-1 h-7 pl-0.5 pr-1 rounded-sm border border-line-2 bg-panel text-ink-3 focus-within:border-blue focus-within:outline focus-within:outline-1 focus-within:outline-blue" data-feature-filter-box>
+        <label className="flex flex-1 min-w-0 items-center gap-1 h-6 pl-0.5 pr-1 rounded-sm border border-line-2 bg-panel text-ink-3 focus-within:border-blue focus-within:outline focus-within:outline-1 focus-within:outline-blue" data-feature-filter-box>
           <button type="button" className={cx("btn sm ghost flex-none p-0 w-6 h-6 min-h-0 justify-center", q.command ? "text-accent" : "text-ink-2")} aria-haspopup="menu" aria-expanded={open} aria-label="Filter by…" data-filter-menu
             {...tipHandlers({ title: "Filter", hint: "Search by name, type, part, folder, variable; show only errors, suppressed or hidden things." })}
             onPointerDown={(ev) => { hideTip(); ev.stopPropagation(); }} onClick={(ev) => { ev.preventDefault(); hideTip(); setOpen(!open); }} onPointerEnter={open ? undefined : tipHandlers({ title: "Filter", hint: "Search by name, type, part, folder, variable; show only errors, suppressed or hidden things." }).onPointerEnter}>
             <Glyph svg={FILTER} size={14} />
           </button>
-          <input ref={input} className="appearance-none flex-1 min-w-0 h-full p-0 bg-transparent border-0 outline-none text-base text-ink [font-family:inherit] placeholder:text-ink-3" type="search" placeholder="Filter features…" aria-label="Filter the features and parts by name or type; a colon starts a command" value={text} data-feature-filter
+          <input ref={input} className="appearance-none flex-1 min-w-0 h-full p-0 bg-transparent border-0 outline-none text-sm text-ink [font-family:inherit] placeholder:text-ink-3" type="search" placeholder="Filter features…" aria-label="Filter the features and parts by name or type; a colon starts a command" value={text} data-feature-filter
             onChange={(ev) => setListFilter(studio, ev.target.value)}
             onKeyDown={(ev) => {
               if (ev.key === "Escape") { if (open) setOpen(false); else setListFilter(studio, ""); ev.stopPropagation(); }
@@ -118,17 +118,17 @@ export function ListHeader(p: HeaderProps) {
           {text ? <span className="flex-none text-xs mono text-ink-2" data-filter-count>{p.shown}/{p.total}</span> : <Glyph svg={SEARCH} size={14} />}
         </label>
         {offered.length ? (
-          <div className="absolute left-0 right-0 top-full mt-0.5 z-[3] py-1 rounded-md border border-line bg-panel shadow-panel text-base" role="menu" data-filter-options onPointerDown={(ev) => ev.stopPropagation()}>
-            {q.partial === null ? <button type="button" role="menuitem" className="appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex w-full items-center gap-2 text-left px-2.5 h-7 hover:bg-sel-soft" data-filter-option="all" onClick={() => choose(null)}><span className="flex-none w-24">Everything</span><span className="text-xs text-ink-3 truncate">by name or type</span></button> : null}
+          <div className="absolute left-0 right-0 top-full mt-0.5 z-[3] p-1 rounded-md border border-line bg-panel shadow-panel text-sm" role="menu" data-filter-options onPointerDown={(ev) => ev.stopPropagation()}>
+            {q.partial === null ? <button type="button" role="menuitem" className="appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex w-full items-center gap-2 text-left px-2.5 h-6 rounded-xs hover:bg-accent hover:text-on-accent" data-filter-option="all" onClick={() => choose(null)}><span className="flex-none w-24">Everything</span><span className="text-xs text-ink-3 truncate">by name or type</span></button> : null}
             {offered.map((c) => (
-              <button type="button" role="menuitem" key={c.id} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex w-full items-center gap-2 text-left px-2.5 h-7 hover:bg-sel-soft", q.command === c.id && "font-medium")} data-filter-option={c.id} title={c.hint} onClick={() => choose(c.id)}>
+              <button type="button" role="menuitem" key={c.id} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex w-full items-center gap-2 text-left px-2.5 h-6 rounded-xs hover:bg-accent hover:text-on-accent", q.command === c.id && "font-medium")} data-filter-option={c.id} title={c.hint} onClick={() => choose(c.id)}>
                 <span className="flex-none w-24 mono text-sm">:{c.id}</span><span className="text-xs text-ink-3 truncate">{c.hint}</span>
               </button>
             ))}
           </div>
         ) : null}
       </div>
-      <div className="flex items-center gap-0.5 h-7 -mx-0.5">
+      <div className="flex items-center gap-0.5 h-6 -mx-0.5">
         <span className="flex-none pl-1 pr-1.5 mono text-sm text-ink-2" data-feature-count {...tipHandlers({ title: `${p.total} feature${p.total === 1 ? "" : "s"}`, hint: p.below > 0 ? `${p.below} below the rollback bar.` : undefined })}>{text && q.partial === null ? `${p.shown}/${p.total}` : p.total}</span>
         {p.errors ? (
           <button type="button" className="pill err cursor-pointer" data-error-badge={p.errors} aria-label={`${p.errors} feature${p.errors === 1 ? "" : "s"} failed. Show ${p.errors === 1 ? "it" : "them"}.`}
