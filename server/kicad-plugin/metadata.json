@@ -1,0 +1,25 @@
+{
+  "$schema": "https://go.kicad.org/pcm/schemas/v1",
+  "name": "Junction",
+  "description": "Live collaboration for stock KiCad: join a Junction online project and edit the board with others in real time.",
+  "description_full": "Junction for KiCad lets someone running unmodified KiCad 10 join a Junction online project live from the PCB Editor. Edits travel both ways as they are made: tracks, vias, footprints, zones and their fills, shapes, text and dimensions. Your selection shows on everyone else's canvas in your colour, and the plugin's panel lists who else is in the board. Press the Junction button in the PCB Editor's toolbar to start; it opens a panel in your browser to sign in and pick the project.",
+  "identifier": "com.junctioneda.kicad-live",
+  "type": "plugin",
+  "author": {
+    "name": "Junction",
+    "contact": {
+      "web": "https://junctioneda.com"
+    }
+  },
+  "license": "GPL-3.0",
+  "resources": {
+    "homepage": "https://junctioneda.com/docs/collaboration/stock-kicad"
+  },
+  "versions": [
+    {
+      "version": "1.0.0",
+      "status": "stable",
+      "kicad_version": "10.0"
+    }
+  ]
+}

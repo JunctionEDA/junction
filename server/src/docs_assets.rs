@@ -107,6 +107,7 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "sch-wire.webp" => (include_bytes!("../web/platform/docs/content/img/sch-wire.webp"), "image/webp"),
         "smart-guides-pcb.webp" => (include_bytes!("../web/platform/docs/content/img/smart-guides-pcb.webp"), "image/webp"),
         "smart-guides-sch.webp" => (include_bytes!("../web/platform/docs/content/img/smart-guides-sch.webp"), "image/webp"),
+        "stock-kicad-live.webp" => (include_bytes!("../web/platform/docs/content/img/stock-kicad-live.webp"), "image/webp"),
         "whats-new-note.webp" => (include_bytes!("../web/platform/docs/content/img/whats-new-note.webp"), "image/webp"),
         _ => return None,
     })

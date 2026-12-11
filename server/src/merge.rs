@@ -578,6 +578,29 @@ pub fn mergeable(doc_type: &str) -> bool {
     matches!(doc_type, "kicad_sch" | "kicad_pcb" | "symbol_lib" | "footprint" | "worksheet")
 }
 
+/// One board item changed by someone whose copy is not byte-faithful (stock KiCad through its IPC API, whose
+/// messages do not carry every attribute a file can hold): `before` and `after` are their copy of the item
+/// before and after the edit, read the same way, and `current` is the item as the document has it.  What they
+/// changed is laid onto the document's item; everything their copy could not carry keeps the document's text.
+/// None when one of them is not an item.
+pub fn merge_item_edit(before: &str, current: &str, after: &str) -> Option<String> {
+    let mut ctx = Ctx { prefer: Prefer::Theirs, conflicts: Vec::new(), from_theirs: 0, from_ours: 0 };
+    // an item has no (version) of its own, so depth 0 only lets the merge go two levels down (pads, fields)
+    let text = merge_lists(Some(before), current, after, 0, "", &mut ctx)?;
+    parse(&text)?;
+    Some(text)
+}
+
+/// Whether two versions of one item differ only in children with one of `heads` (a zone's
+/// `filled_polygon`s, when only its fill changed).
+pub fn same_except(a: &str, b: &str, heads: &[&str]) -> bool {
+    let (Some(x), Some(y)) = (parse(a), parse(b)) else { return false };
+    let keep = |l: &List<'_>| -> Vec<String> {
+        l.children.iter().filter(|c| !heads.contains(&head_of(c.text))).map(|c| squeeze(c.text)).collect()
+    };
+    x.head == y.head && keep(&x) == keep(&y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

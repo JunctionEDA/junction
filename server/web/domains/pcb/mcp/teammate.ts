@@ -98,7 +98,7 @@ const MARK_DEFAULT_S = 45, MARK_MAX_S = 300, MARK_ITEMS = 60, MARK_BYTES = 7000,
 /** The people in the document besides this peer, by name (one entry per person and client kind). */
 function watchers(sess: DocSession): string[] {
   const out = new Set<string>();
-  for (const p of sess.peers.values()) { const u = p.user || {}; if (u.client === "mcp") continue; out.add(`${u.name || u.login || "someone"} (${u.client === "web" ? "browser" : "desktop"})`); }
+  for (const p of sess.peers.values()) { const u = p.user || {}; if (u.client === "mcp") continue; out.add(`${u.name || u.login || "someone"} (${u.client === "web" ? "browser" : u.client === "kicad" ? "stock KiCad" : "desktop"})`); }
   return Array.from(out);
 }
 
@@ -151,7 +151,7 @@ export async function highlight(sess: DocSession, doc: any, a: any): Promise<unk
 /** One person in the document: who, with what, what they have selected and what they are looking at. */
 function person(doc: any, sess: DocSession, p: { user: any; state: any }): any {
   const u = p.user || {}, st = p.state || {}; const IU = sess.IU; const mm = (v: number) => r3(v / IU);
-  const out: any = { name: u.name || u.login || "someone", login: u.login || undefined, with: u.client === "web" ? "browser" : u.client === "mcp" ? "assistant" : "desktop" };
+  const out: any = { name: u.name || u.login || "someone", login: u.login || undefined, with: u.client === "web" ? "browser" : u.client === "mcp" ? "assistant" : u.client === "kicad" ? "stock KiCad" : "desktop" };
   if (typeof st.sheetFile === "string" && st.sheetFile && st.sheetFile !== sess.entry.path) { out.on = st.sheetFile; return out; }
   if (Array.isArray(st.cursor) && st.cursor.length >= 2) out.cursor = [mm(st.cursor[0]), mm(st.cursor[1])];
   if (Array.isArray(st.viewport) && st.viewport.length >= 4) out.looking_at = [mm(st.viewport[0]), mm(st.viewport[1]), mm(st.viewport[0] + st.viewport[2]), mm(st.viewport[1] + st.viewport[3])];

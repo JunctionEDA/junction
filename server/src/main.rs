@@ -61,6 +61,7 @@ mod relay;
 mod templates;
 mod timetrack;
 mod exports;
+mod ipc_bridge;
 mod mcad_addins;
 mod fab_share;
 mod lifecycle;
@@ -372,6 +373,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/download", get(downloads::releases))
         .route("/download/{os}", get(downloads::download))
         .route("/download/mcad/{kind}", get(mcad_addins::download))
+        .route("/download/kicad-plugin", get(ipc_bridge::download_plugin))
+        .route("/api/ipc/convert", post(ipc_bridge::convert).layer(DefaultBodyLimit::max(ipc_bridge::MAX_BODY_BYTES)))
         .route("/api/desktop/latest", get(downloads::latest))
         .route("/api/desktop/engine", get(engine_bundle::manifest))
         .route("/api/desktop/engine/files/{name}", get(engine_bundle::file))

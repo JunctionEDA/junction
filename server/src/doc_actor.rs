@@ -408,6 +408,13 @@ async fn run(state: AppState, doc: Document, lane: Arc<PresenceLane>, mut rx: mp
                             let _ = c.tx.try_send(out);
                         } else if let Some(id) = remote.iter().filter(|(_, r)| r.capable).map(|(id, _)| id).min() {
                             relay.publish(json!({ "t": "request", "d": doc_id, "to": id, "action": action, "from": from }));
+                        } else if let Some(c) = clients.iter()
+                            // stock KiCad through the Junction plugin can refill zones too (it cannot
+                            // write the file back, so it is never asked for a snapshot)
+                            .filter(|(id, c)| **id != client_id && c.role == "editor" && c.peer.kind == "kicad"
+                                && action == "fill_zones")
+                            .min_by(|a, b| a.0.cmp(b.0)).map(|(_, c)| c) {
+                            let _ = c.tx.try_send(out);
                         } else if let Some(c) = clients.get(&client_id) {
                             let _ = c.tx.try_send(json!({
                                 "type": "error", "code": "no_desktop", "docId": doc_id, "action": action,
