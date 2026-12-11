@@ -371,7 +371,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
             used += c->feat->vias;
     }
 
-    double maxVias = std::min( { gd.maxVias - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
+    double maxVias = std::min( { viaBudget( *conn, gd ) - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
 
     if( extraVias && maxVias >= 1 && maxVias < INF )
         maxVias += extraVias;   // the ladder's rescue: one via above the limit (a limit of none stays none)

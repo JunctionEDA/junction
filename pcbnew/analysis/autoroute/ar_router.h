@@ -327,6 +327,7 @@ struct Guide
     std::vector<uint8_t> allowed;
     bool                 allowVias = true;
     double               maxVias = INF;
+    bool                 twinHop = false;   ///< a USB data line: no via, but for the hop that joins a connector's twin pins
     std::vector<CellBox> avoid, viaAvoid;
     double               rank = INF, priority = 0;
 };
@@ -706,7 +707,7 @@ struct PourState
 struct Stat
 {
     int noSoft = 0, noBlockers = 0, tooMany = 0, ripped = 0, ripLimit = 0, cornersCut = 0, planeShortcuts = 0, cuts = 0, noCut = 0,
-        cutRipped = 0, combed = 0, necked = 0, unescaped = 0, replans = 0, replanBooked = 0, replanConns = 0, fine = 0, viasSaved = 0,
+        cutRipped = 0, combed = 0, necked = 0, necksCut = 0, unescaped = 0, replans = 0, replanBooked = 0, replanConns = 0, fine = 0, viasSaved = 0,
         deadEnds = 0, stitched = 0, stitchFailed = 0, stubsRemoved = 0, joinedOwn = 0, thermalTracks = 0;
 };
 
@@ -836,6 +837,8 @@ public:
     std::string kindFor( const std::string& netKey );
     double signalWidth( const Conn& c );
     double powerWidth( const std::string& netKey );
+    double ownWidth( const std::string& netKey );
+    double viaBudget( const Conn& c, const Guide& gd );
     std::string groupFor( const Conn& c );
     Guide guideFor( const std::string& netKey );
     ConnP adhoc( const std::string& netKey, const Anchor& a, const Anchor& b );
