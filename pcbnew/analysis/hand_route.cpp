@@ -975,31 +975,59 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
 
                     const int steps = (int) std::floor( 2 * reach / scan + 1e-6 );
 
-                    for( int j = 0; j <= steps; j++ )
+                    auto freeAt = [&]( double c ) -> bool
                     {
-                        const double       c = e.cS - reach + j * scan;
                         const double       side = std::abs( c - e.cS );
                         std::vector<CLASH> found;
 
-                        if( e.tS + side < tExit - 1e-6 )
-                            clashesOf( R, P( e.tS + side, c ), P( tExit, c ), l.width, l.net, found );
-                        else
-                            found.push_back( {} );
+                        if( e.tS + side > tExit - 1e-6 )
+                            return false;
 
-                        if( found.empty() && !open )
+                        clashesOf( R, P( e.tS + side, c ), P( tExit, c ), l.width, l.net, found );
+                        return found.empty();
+                    };
+
+                    // where a free stretch really begins and ends: between a blocked scan line and a free one, by
+                    // halving (a street that holds two tracks exactly has no room to lose to the scan step)
+                    auto edge = [&]( double aBlocked, double aFree ) -> double
+                    {
+                        for( int k = 0; k < 8; k++ )
+                        {
+                            const double mid = ( aBlocked + aFree ) / 2;
+
+                            if( freeAt( mid ) )
+                                aFree = mid;
+                            else
+                                aBlocked = mid;
+                        }
+
+                        return aFree;
+                    };
+
+                    double last = 0;
+
+                    for( int j = 0; j <= steps; j++ )
+                    {
+                        const double c = e.cS - reach + j * scan;
+                        const bool   isFree = freeAt( c );
+
+                        if( isFree && !open )
                         {
                             open = true;
-                            from = c;
+                            from = j > 0 ? edge( c - scan, c ) : c;
                         }
-                        else if( !found.empty() && open )
+                        else if( !isFree && open )
                         {
                             open = false;
-                            own( from, c - scan );
+                            own( from, edge( c, last ) );
                         }
+
+                        if( isFree )
+                            last = c;
                     }
 
                     if( open )
-                        own( from, e.cS - reach + steps * scan );
+                        own( from, last );
                 }
 
                 std::sort( cand.begin(), cand.end() );
@@ -1033,6 +1061,37 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
                     {
                         std::vector<Pt> q = stub( e, c );
                         q.push_back( P( tExit, c ) );
+
+                        // a neighbour brought in by waypoints is where it was put: its way in is in the way too
+                        for( size_t m = 0; m < n && crowd.empty(); m++ )
+                        {
+                            const LANE& ol = lanes[m];
+
+                            if( m == e.i || !( aStart ? ol.wayStart : ol.wayEnd ) || ol.body.size() < 2 )
+                                continue;
+
+                            std::vector<Pt> oq = aStart ? ol.head : ol.tail;
+                            oq.push_back( aStart ? ol.s : ol.e );
+                            oq.push_back( aStart ? ol.body.front() : ol.body.back() );
+                            oq.push_back( aStart ? ol.body[1] : ol.body[ol.body.size() - 2] );
+
+                            const double need2 = std::max( R.clearance( l.net ), R.clearance( ol.net ) );
+
+                            for( size_t a2 = 1; a2 < q.size() && crowd.empty(); a2++ )
+                            {
+                                for( size_t b2 = 1; b2 < oq.size(); b2++ )
+                                {
+                                    if( dist( oq[b2 - 1], oq[b2] ) < 1e-9 )
+                                        continue;
+
+                                    if( AR::shapeGap( Shape::Seg( q[a2 - 1], q[a2], l.width / 2 ), Shape::Seg( oq[b2 - 1], oq[b2], ol.width / 2 ) ) < need2 - EPS )
+                                    {
+                                        crowd = ol.net;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
 
                         for( const E& o : es )
                         {
