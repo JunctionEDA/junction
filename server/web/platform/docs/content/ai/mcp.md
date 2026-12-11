@@ -53,6 +53,8 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `plan_routes` | Route Planner: the order to route the open connections, each one's corridor, what blocks them, congested places and probe lines (nothing is laid) |
 | `main_paths` | Main Path View: connections between the main devices with small parts folded away, or the supply rails and what they feed |
 | `layout_reuse` | Place a chip's small parts the way they sat round the same chip on another of your boards, with their tracks and vias ([Reuse Past Layout](/docs/design/layout-reuse)) |
+| `layout_candidates` | Place the board several ways, score each, apply one or save them as branches ([Layout candidates](/docs/design/layout-candidates)) |
+| `design_assertions` | Requirement checks measured on the board (length, impedance, decap distance, IR drop), pass or fail, strict for CI ([Design assertions](/docs/collaboration/design-assertions)) |
 | `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
 | `bom_export` | The BOM as CSV for an ERP or PLM (SAP, NetSuite, Arena, Duro or your own template) |
 | `kicad_export` | One file written by KiCad's own exporters (Gerbers, drill, STEP, PDF, netlists and the rest) |

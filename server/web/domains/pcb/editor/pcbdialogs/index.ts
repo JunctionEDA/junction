@@ -42,6 +42,8 @@ import { openOffGrid } from "./off-grid";
 import { openRoutePlanner } from "./route-planner";
 import { openMainPaths } from "./main-paths";
 import { noteLiveDrc } from "../live-drc";
+import { assertionUi, noteAssertions } from "./assertions";
+import { openLayoutCandidates } from "./layout-candidates";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
 import { openPrinted } from "./printed";
@@ -177,6 +179,7 @@ export function installPcbDialogs(): void {
   action("bodyClearance", "3D Body Clearance...", "", openBodyClearance);   // part bodies in 3D, flat and folded at the bends (body-clearance.ts)
   action("testpointManager", "Testpoint Manager...", "", openTestpointManager);   // test point per net for a fixture or flying probe (testpoints.ts)
   action("enclosureFromBoard", "Enclosure from Board...", "", openEnclosure);   // a base and lid fitted to the board, STEP / STL (enclosure.ts)
+  action("layoutCandidates", "Layout Candidates...", "", openLayoutCandidates);   // Auto Place several ways, compared side by side, kept as branches (layout-candidates.ts)
   action("reuseLayout", "Reuse Past Layout...", "", openLayoutReuse);   // place a chip's cluster the way it sat on another board (layout-reuse.ts)
   action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)
   action("mcadExchange", "MCAD Exchange (IDX)...", "", (ctx) => { void openMcadExchange(ctx); });   // incremental ECAD/MCAD exchange (mcad-exchange.ts)
@@ -242,6 +245,8 @@ export function installPcbDialogs(): void {
   installBoardCommitHooks();
   commitObservers.push((phase, changes, label) => noteCommit(phase, changes as KChange[], label, () => toolCtx({}) as ToolCtx));
   commitObservers.push((phase, changes) => noteLiveDrc(phase, changes as KChange[]));   // ours: Live DRC (../live-drc.ts)
+  commitObservers.push((phase) => noteAssertions(phase));   // ours: design assertions measured after each edit (assertions.ts)
+  assertionUi.open = () => openRequirements(toolCtx({}) as ToolCtx);
 }
 /** The schematic editor's Tools > Update PCB from Schematic… (F8) opens the board and runs the same dialog there. */
 function installSchActions(): void {

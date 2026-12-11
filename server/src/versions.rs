@@ -1170,6 +1170,17 @@ pub struct CreateBranch {
     version_id: Option<Uuid>,
     /// …or from any point of the timeline; otherwise from the project as it is now.
     at: Option<At>,
+    /// Edits the branch starts with (Layout Candidates saves each placement as a branch): for a document of the
+    /// main line, wire changes that become the first op of its copy in the branch.
+    #[serde(default)]
+    edits: Vec<BranchEdit>,
+}
+
+#[derive(Deserialize)]
+pub struct BranchEdit {
+    #[serde(rename = "docId")]
+    doc_id: Uuid,
+    changes: Value,
 }
 
 fn branch_name(name: &str) -> AppResult<String> {
@@ -1198,6 +1209,15 @@ pub async fn create_branch(
         return Err(bad("Branches start from the main line. Switch to main to start another one."));
     }
     let name = branch_name(&req.name)?;
+    if req.edits.len() > 16 {
+        return Err(bad("A branch starts with edits to 16 documents at most."));
+    }
+    for e in &req.edits {
+        crate::ws::validate_changes(&e.changes).map_err(bad)?;
+        if e.changes.to_string().len() > 24 * 1024 * 1024 {
+            return Err(bad("Those edits are too large to start a branch with."));
+        }
+    }
     let root = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
     let points = match (req.version_id, req.at) {
         (Some(vid), _) => {
@@ -1238,6 +1258,7 @@ pub async fn create_branch(
     .fetch_one(&state.pool)
     .await?;
     let docs = persist::project_documents(&state.pool, id).await?;
+    let mut copied: Vec<(Uuid, Uuid)> = Vec::new();
     for p in &points {
         let Some(src) = docs.iter().find(|d| d.id == p.doc_id) else { continue };
         let new = copy_doc(&state.pool, src, p, bid).await?;
@@ -1247,9 +1268,24 @@ pub async fn create_branch(
             .bind(p.seq)
             .execute(&state.pool)
             .await?;
+        copied.push((src.id, new.id));
+    }
+    // The edits the branch starts with: one op on the copy, from the person, after the point it forked at.
+    // Nobody has the new document open yet, so the sequencing lock alone orders it.
+    let mut edited = Vec::new();
+    for e in &req.edits {
+        let Some((_, new_id)) = copied.iter().find(|(src, _)| *src == e.doc_id) else {
+            return Err(bad("edits name a document the branch did not copy."));
+        };
+        let (mut tx, head) = persist::lock_sequence(&state.pool, *new_id).await?;
+        let op_id = format!("branch-start:{}", Uuid::new_v4());
+        persist::insert_op_on(&mut tx, *new_id, head + 1, user.id, "branch-start", &op_id, Some(head), &e.changes).await?;
+        tx.commit().await?;
+        edited.push(json!({ "docId": new_id, "from": e.doc_id, "seq": head + 1 }));
     }
     notify(&state, id, "branch").await;
-    Ok(Json(json!({ "projectId": bid, "name": name })).into_response())
+    let docs_out: Vec<Value> = copied.iter().map(|(src, new)| json!({ "docId": new, "from": src })).collect();
+    Ok(Json(json!({ "projectId": bid, "name": name, "docs": docs_out, "edited": edited })).into_response())
 }
 
 async fn branch_of(pool: &PgPool, id: Uuid, bid: Uuid) -> AppResult<Uuid> {

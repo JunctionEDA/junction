@@ -658,6 +658,7 @@ public:
     static TOOL_ACTION testpointManager;
     static TOOL_ACTION enclosureFromBoard;
     static TOOL_ACTION reuseLayout;
+    static TOOL_ACTION layoutCandidates;
     static TOOL_ACTION panelize;
     static TOOL_ACTION alignHolesToCentres;
     static TOOL_ACTION optimizeSwaps;

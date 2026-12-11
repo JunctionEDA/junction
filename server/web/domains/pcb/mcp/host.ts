@@ -195,7 +195,7 @@ function session(entry: DocEntry): DocSession {
 /** The assistant's tools as an activity beside its name on everyone's canvas (a person's tool shows the same way). */
 const ACTIVITY: Record<string, string> = {
   apply_changes: "Editing", undo_changes: "Undoing a change", redo_changes: "Redoing a change", run_python: "Running a script",
-  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", layout_reuse: "Reusing a layout", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
+  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", layout_reuse: "Reusing a layout", layout_candidates: "Comparing layouts", design_assertions: "Checking assertions", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
   render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
   list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
   get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
@@ -1931,7 +1931,7 @@ async function partLibrariesTool(req: Request): Promise<Reply> {
 async function requirementsTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
   const all = async () => ((await api(`/api/projects/${p.projectId}/requirements`)).requirements || []) as any[];
-  const show = (r: any) => ({ key: r.key, title: r.title, text: r.text || undefined, status: r.status, links: r.links, verification: r.verification || undefined, updated: r.updatedAt });
+  const show = (r: any) => ({ key: r.key, title: r.title, text: r.text || undefined, status: r.status, links: r.links, verification: r.verification || undefined, assertion: r.assertion || undefined, check: r.result ? (r.result.pass ? "pass" : "fail") : undefined, updated: r.updatedAt });
   const byKey = async (k: unknown) => { const key = String(k || "").trim(); if (!key) throw new ToolError("key is required (REQ-3)."); const r = (await all()).find((x) => x.key === key); if (!r) throw new ToolError(`There is no requirement ${key}.`); return r; };
   if (action === "list") return { result: { requirements: (await all()).map(show) } };
   if (action === "coverage") {
@@ -1948,7 +1948,7 @@ async function requirementsTool(req: Request): Promise<Reply> {
       note: rows.length ? `${rows.length - unlinked.length} of ${rows.length} linked to the design; ${counts.met + counts.waived} met or waived.` : "No requirements yet: action add makes one." } };
   }
   needWrite(req, p);
-  const fields = (o: any) => { const out: any = {}; for (const k of ["title", "text", "status", "verification"]) if (typeof a[k] === "string") out[k] = a[k]; return Object.assign(out, o); };
+  const fields = (o: any) => { const out: any = {}; for (const k of ["title", "text", "status", "verification", "assertion"]) if (typeof a[k] === "string") out[k] = a[k]; return Object.assign(out, o); };
   if (action === "add") { if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is required."); return { result: show(await post(`/api/projects/${p.projectId}/requirements`, fields({ key: a.key || undefined, links: Array.isArray(a.links) ? a.links : undefined }))) }; }
   if (action === "import") {
     const parsed = parseRequirementsCsv(String(a.csv || "")); if (parsed.error) throw new ToolError(parsed.error);
@@ -2534,6 +2534,143 @@ async function mainPathsTool(req: Request): Promise<Reply> {
     if (r.error) throw new ToolError(r.error);
     return { result: Object.assign({ document: sess.entry.path }, r) };
   });
+}
+
+/** The wire changes that move the footprints to placements (router/place.ts placementChanges, by id). */
+function placementWireChanges(doc: any, placements: any[]): any[] {
+  const k: any = design.K(), P: any = (globalThis as any).PcbTools; const out: any[] = [];
+  const norm = (d: number): number => ((Math.round(d * 1e6) / 1e6) % 360 + 360) % 360;
+  for (const pl of placements) {
+    const it = doc.items.get(pl.id); if (!it || it.kind !== "footprint") continue;
+    out.push(...P.transformChanges(doc, [it.id], (node: any) => {
+      const layer = k.kid(node, "layer"); const back = !!layer && k.str(layer[1]) === "B.Cu"; let [x, y, rot] = k.atOf(node);
+      if ((pl.side === "back") !== back) { P.flipNode(node, x, doc); [x, y, rot] = k.atOf(node); }
+      const turn = norm(pl.rot - rot); if (turn) P.rotateNode(node, x, y, turn);
+      if (Math.abs(pl.x - x) > 1e-9 || Math.abs(pl.y - y) > 1e-9) P.translateNode(node, pl.x - x, pl.y - y);
+      return Math.abs(pl.x - x) > 1e-9 || Math.abs(pl.y - y) > 1e-9 || turn !== 0 || (pl.side === "back") !== back;
+    }));
+  }
+  return out;
+}
+
+/**
+ * layout_candidates: Tools > Layout Candidates (editor/pcbdialogs/layout-candidates.ts, pcbnew/analysis/layout_candidates.cpp)
+ * on the board engine here.  find: Auto Place run several ways, each scored, with the board as it stands for
+ * comparison.  apply: one candidate placed on the board (apply_changes move edits: undoable, can be proposed).
+ * branches: the named candidates saved as branches of the project, each starting with that placement.
+ * The same count, seed, spacing and parts give the same candidates, so a name from find means the same placement later.
+ */
+async function layoutCandidatesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("Layout Candidates runs on the board engine, which is not available on this server.");
+  const mode = a.mode === undefined ? "find" : String(a.mode);
+  if (!["find", "apply", "branches"].includes(mode)) throw new ToolError("mode is find, apply or branches.");
+  if (mode !== "find") needWrite(req, p);
+  const rq: Record<string, unknown> = { kind: "layout_candidates", count: typeof a.count === "number" ? a.count : 4, seed: typeof a.seed === "number" ? a.seed : 1, preview: false };
+  if (typeof a.spacing === "number") rq.spacing = a.spacing;
+  if (Array.isArray(a.parts) && a.parts.length) rq.footprints = a.parts.map((x: unknown) => (typeof x === "string" ? { ref: x } : x));
+  if (a.outline) rq.outline = a.outline;
+  if (a.fit === true) rq.fit = true;
+  if (typeof a.max_fill === "number") rq.maxFill = a.max_fill;
+  if (a.weights && typeof a.weights === "object") rq.weights = a.weights;
+  const names: string[] = (Array.isArray(a.candidates) ? a.candidates : a.candidate !== undefined ? [a.candidate] : []).map((x: unknown) => String(x).trim().toUpperCase().replace(/^LAYOUT\s+/, ""));
+  if (mode !== "find" && !names.length) throw new ToolError(mode === "apply" ? "candidate is the name of the one to place (A, B, ...), from mode find." : "candidates is the list of names to save as branches ([\"A\", \"C\"]), from mode find.");
+  if (mode === "apply" && names.length !== 1) throw new ToolError("apply places one candidate.");
+  let moves: any[] | null = null, title = "";
+  const out = await withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("layout_candidates works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const r: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, rq);
+    if (!r) throw new ToolError("This server's board engine has no Layout Candidates yet; it comes with the next engine build.");
+    if (r.error) throw new ToolError(r.error);
+    const list: any[] = r.candidates || [];
+    const show = (c: any) => ({ candidate: c.name, rank: c.rank, score: c.score, cost: c.cost, choice: c.choice, seed: c.seed, spacing: c.spacing, metrics: c.metrics, groups: c.groups, moves: c.placements.length,
+      placements: a.with_placements === true ? c.placements.map((m: any) => ({ ref: m.ref, x: m.x, y: m.y, rotation: m.rot, side: m.side })) : undefined });
+    const byName = (n: string) => { const c = list.find((x) => x.name === n); if (!c) throw new ToolError(`There is no candidate ${n}; this run made ${list.map((x) => x.name).sort().join(", ")}.`); return c; };
+    if (mode === "find") {
+      return { result: { document: sess.entry.path, current: { score: r.current.score, cost: r.current.cost, metrics: r.current.metrics }, candidates: list.map(show), weights: r.weights,
+        note: "Best first; lower cost is better and the best scores 100. metrics: ratsnest = mm left to route, crossings = connections that cross, peak = the busiest spot's routing demand over capacity (1 = full), overflow = percent of the board over capacity. mode apply with candidate places one; mode branches with candidates saves them as branches to route and compare (same count, seed, spacing and parts)." } };
+    }
+    if (mode === "apply") {
+      const c = byName(names[0]); title = `Layout candidate ${c.name}`;
+      moves = c.placements.map((m: any) => ({ op: "move", id: m.id, x: m.x, y: m.y, rotation: m.rot, side: m.side }));
+      return { result: null };
+    }
+    const made: any[] = [];
+    for (const n of names) {
+      const c = byName(n); const changes = placementWireChanges(doc, c.placements);
+      if (!changes.length) { made.push({ candidate: n, error: "it moves nothing" }); continue; }
+      const m = c.metrics; let name = `Layout ${c.name}`, res: any = null, err = "";
+      const description = `Layout candidate ${c.name} (${c.choice}): score ${c.score}, ${Math.round(m.ratsnest)} mm to route, ${m.crossings} crossings, busiest spot ${Math.round(m.peak * 100)} %, ${m.clashes} clashes.`;
+      for (let i = 1; i < 30 && !res && !err; i++) {
+        try { res = await post(`/api/projects/${p.projectId}/branches`, { name, description, edits: [{ docId: sess.entry.docId, changes }] }); }
+        catch (e) { const msg = e instanceof Error ? e.message : String(e); if (/already a branch/i.test(msg)) name = `Layout ${c.name} (${i + 1})`; else err = msg; }
+      }
+      made.push(res ? { candidate: n, branch: name, project: res.projectId, score: c.score, metrics: c.metrics } : { candidate: n, error: err || "no free branch name" });
+    }
+    return { result: { document: sess.entry.path, branches: made, note: "Each branch is the project with that placement as its first edit. Work in one by passing its project id; compare_versions and the History pane's Branches merge the chosen one into main." } };
+  });
+  if (mode === "apply" && moves) return applyChanges(Object.assign({}, req, { tool: "apply_changes", args: { project: a.project, document: a.document || "board", title, edits: moves, propose: a.propose === true, dry_run: a.dry_run === true } }));
+  return out as Reply;
+}
+
+/**
+ * design_assertions: the checks requirements carry (Inspect > Requirements, pcbnew/analysis/design_assertions.cpp),
+ * measured on the board engine here.  run keeps the outcome with each requirement (met / failed) unless the
+ * connection is read-only; with strict it answers an error when one fails, so a CI job can gate on it.
+ */
+async function designAssertionsTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const all = async () => ((await api(`/api/projects/${p.projectId}/requirements`)).requirements || []) as any[];
+  const show = (r: any) => ({ key: r.key, title: r.title, status: r.status, assertion: r.assertion || "", result: r.result ? { pass: r.result.pass, at: r.result.at, lines: r.result.lines } : null });
+  const engine = async (rq: Record<string, unknown>): Promise<any> => {
+    if (!nodeEngineAvailable()) throw new ToolError("Assertions are measured by the board engine, which is not available on this server.");
+    return withDocument(req, a.document || "board", async (sess, doc) => {
+      if (doc.type !== "pcb") throw new ToolError("Assertions are measured on a board; name the board document.");
+      const pro = await projectFile(p), dru = await rulesFile(p);
+      const r: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, Object.assign({ kind: "design_assertions" }, rq));
+      if (!r) throw new ToolError("This server's board engine has no design assertions yet; they come with the next engine build.");
+      if (r.error) throw new ToolError(r.error);
+      return Object.assign(r, { __doc: sess.entry.docId, __path: sess.entry.path });
+    });
+  };
+  const SYNTAX = "One check per line: length NETS <= 50 mm | match NETS within 0.5 mm | impedance NETS [diff] 90 ohm +-10% | decap PARTS within 2 mm | ir_drop NET <= 3 % [at 1.5 A] [from U4] | vias NETS <= 2 | width NETS >= 0.5 mm | routed NETS | distance Y1 U1 <= 5 mm. Nets are names, globs (DDR_DQ*) or class:Name.";
+  if (action === "list") return { result: { assertions: (await all()).filter((r) => r.assertion).map(show), syntax: SYNTAX } };
+  if (action === "parse" || action === "try") {
+    if (typeof a.assertion !== "string" || !a.assertion.trim()) throw new ToolError("assertion is the text to read. " + SYNTAX);
+    if (action === "parse") { const r = await engine({ parse: a.assertion }); return { result: { lines: r.lines, errors: r.errors.length ? r.errors : undefined, syntax: r.errors.length ? SYNTAX : undefined } }; }
+    const r = await engine({ assertions: [{ id: 0, text: a.assertion }] });   // measured, nothing kept
+    return { result: { document: r.__path, pass: r.results.length ? r.results[0].pass : null, lines: r.results.length ? r.results[0].lines : [] } };
+  }
+  if (action === "run") {
+    const rows = (await all()).filter((r) => r.assertion && (!a.key || r.key === String(a.key)));
+    if (!rows.length) return { result: { passed: 0, failed: 0, results: [], note: a.key ? `Requirement ${a.key} has no assertion.` : "No requirement carries an assertion yet: action add or set gives one. " + SYNTAX } };
+    const r = await engine({ assertions: rows.map((x) => ({ id: x.id, key: x.key, text: x.assertion })) });
+    let kept = false;
+    if (req.canWrite && p.role === "editor" && a.keep !== false) {
+      try { await post(`/api/projects/${p.projectId}/requirements/results`, { docId: r.__doc, results: r.results.map((x: any) => ({ id: x.id, pass: x.pass, lines: x.lines })) }); kept = true; } catch { kept = false; }
+    }
+    const results = r.results.map((x: any) => ({ key: x.key, pass: x.pass, lines: x.lines.map((l: any) => ({ line: l.line, pass: l.pass, measured: l.measured, unit: l.unit || undefined, limit: l.limit, detail: l.detail, at: l.at, per: a.detail === true ? l.per : undefined })) }));
+    const failing = results.filter((x: any) => !x.pass).map((x: any) => x.key);
+    if (a.strict === true && failing.length) throw new ToolError(`ASSERTIONS_FAILED: ${failing.length} of ${results.length} fail (${failing.join(", ")}). ` + results.filter((x: any) => !x.pass).map((x: any) => { const l = x.lines.find((y: any) => !y.pass); return `${x.key}: ${l.line} - ${l.detail}`; }).join("; "));
+    return { result: { document: r.__path, passed: r.passed, failed: r.failed, failing: failing.length ? failing : undefined, results, kept, note: kept ? "Kept with the requirements: each one's status is now met or failed (waived ones stay waived)." : undefined } };
+  }
+  needWrite(req, p);
+  if (action === "add") {
+    if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is required.");
+    if (typeof a.assertion !== "string" || !a.assertion.trim()) throw new ToolError("assertion is required. " + SYNTAX);
+    if (nodeEngineAvailable()) { const r = await engine({ parse: a.assertion }); if (r.errors.length) throw new ToolError(r.errors.map((e: any) => `"${e.line}": ${e.message}`).join(" ") + " " + SYNTAX); }
+    return { result: show(await post(`/api/projects/${p.projectId}/requirements`, { key: a.key || undefined, title: a.title, text: typeof a.text === "string" ? a.text : "", assertion: a.assertion, verification: "analysis" })) };
+  }
+  const key = String(a.key || "").trim(); if (!key) throw new ToolError("key is required (REQ-3).");
+  const row = (await all()).find((x) => x.key === key); if (!row) throw new ToolError(`There is no requirement ${key}.`);
+  if (action === "set") {
+    if (typeof a.assertion !== "string") throw new ToolError("assertion is the new text (empty removes it). " + SYNTAX);
+    if (a.assertion.trim() && nodeEngineAvailable()) { const r = await engine({ parse: a.assertion }); if (r.errors.length) throw new ToolError(r.errors.map((e: any) => `"${e.line}": ${e.message}`).join(" ") + " " + SYNTAX); }
+    return { result: show(await post(`/api/requirements/${row.id}`, { assertion: a.assertion }, "PATCH")) };
+  }
+  if (action === "remove") return { result: show(await post(`/api/requirements/${row.id}`, { assertion: "" }, "PATCH")) };
+  throw new ToolError("action is list, run, try, parse, add, set or remove.");
 }
 
 /**
@@ -3219,6 +3356,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   enclosure_from_board: enclosureTool,
   plan_routes: planRoutesTool,
   main_paths: mainPathsTool,
+  layout_candidates: layoutCandidatesTool,
+  design_assertions: designAssertionsTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

@@ -63,6 +63,11 @@ public:
     int EnclosureFromBoard( const TOOL_EVENT& aEvent );
     /// Tools > Reuse Past Layout... (dialog_layout_reuse.cpp)
     int ReuseLayout( const TOOL_EVENT& aEvent );
+    int LayoutCandidates( const TOOL_EVENT& aEvent );
+
+    /// The board was saved: the design assertions of its online project are measured and kept with the
+    /// requirements, and the info bar says so when one fails (design_assertions.cpp).
+    void AssertionsAfterSave();
     int Panelize( const TOOL_EVENT& aEvent );              ///< File > Fabrication Outputs > Panelize...
     int AlignHolesToCentres( const TOOL_EVENT& aEvent );   ///< Edit > Align Vias and Holes to Part Centres
     int OptimizeSwaps( const TOOL_EVENT& aEvent );

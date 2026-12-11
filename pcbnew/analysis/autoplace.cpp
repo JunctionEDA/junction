@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -1128,6 +1129,9 @@ PLACE_OPTIONS PlaceOptions( const nlohmann::json& a )
 
     if( a.contains( "maxFill" ) && a["maxFill"].is_number() )
         o.maxFill = a["maxFill"].get<double>();
+
+    if( a.contains( "seed" ) && a["seed"].is_number() )
+        o.seed = (int) a["seed"].get<double>();
 
     o.fit = a.value( "fit", false );
     return o;
@@ -2677,6 +2681,40 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
                               return c < 0;
                           } );
+
+        // a seed (Layout Candidates) jitters the order of the free blocks: each may trade places with the next two or
+        // three, so every seed is a different but still largest-first placement.  Seed 0 keeps the order above.
+        if( opts.seed != 0 )
+        {
+            uint32_t st = (uint32_t) opts.seed * 2654435761u + 0x6D2B79F5u;
+            auto     rnd = [&st]()
+            {
+                // mulberry32: the same numbers on every platform
+                uint32_t t = ( st += 0x6D2B79F5u );
+                t = ( t ^ ( t >> 15 ) ) * ( t | 1u );
+                t ^= t + ( t ^ ( t >> 7 ) ) * ( t | 61u );
+                return (double) ( t ^ ( t >> 14 ) ) / 4294967296.0;
+            };
+
+            std::vector<size_t> slots;
+
+            for( size_t i = 0; i < order.size(); i++ )
+            {
+                if( !order[i]->fixed && order[i]->edge.empty() )
+                    slots.push_back( i );
+            }
+
+            std::vector<std::pair<double, BLOCK*>> keyed;
+
+            for( size_t k = 0; k < slots.size(); k++ )
+                keyed.emplace_back( (double) k + rnd() * 3.0, order[slots[k]] );
+
+            std::stable_sort( keyed.begin(), keyed.end(),
+                              []( const std::pair<double, BLOCK*>& a, const std::pair<double, BLOCK*>& b ) { return a.first < b.first; } );
+
+            for( size_t k = 0; k < slots.size(); k++ )
+                order[slots[k]] = keyed[k].second;
+        }
 
         lanes.clear();
 

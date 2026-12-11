@@ -6,6 +6,8 @@
 // The MCP tools releases, requirements, part_revisions and design_blocks (revisions / release / restore) do the same.
 import { E } from "../state";
 import { state } from "../appstore";
+import { assertionsUsable, forgetAssertions, lineText, parseAssertion, runDesignAssertions, type AssertionLine } from "./assertions";
+import { centerOn } from "../../dialogs/editor";
 import { box, checkField, download, ensureCss, form, h, messageBox, openDialog, selectField, textField } from "./ui";
 
 const CSS = `
@@ -175,13 +177,40 @@ const LINKS: [string, string][] = [["ref", "Part"], ["net", "Net"], ["rule", "Ru
 export function openRequirements(ctx?: ToolCtx): void {
   const pid = projectId(); if (!pid) { messageBox("Requirements", "Requirements are kept for an online project."); return; }
   css();
-  const list = h("div", { class: "list" }), actions = h("div", { class: "row" }), summary = h("p", { class: "note" }); let picked: any = null; let rows: any[] = [];
+  const list = h("div", { class: "list" }), actions = h("div", { class: "row" }), summary = h("p", { class: "note" }), detail = h("div", { class: "list", style: "min-height:0;max-height:150px;display:none" }); let picked: any = null; let rows: any[] = [];
+  // the engine's answer of the last Run Assertions here: it has the items and the place of each line, which the server does not keep
+  const fresh = new Map<number, AssertionLine[]>();
+  const checkText = (r: any): string => {
+    if (!r.assertion) return "";
+    if (!r.result || !Array.isArray(r.result.lines)) return "not run yet";
+    const bad = r.result.lines.filter((l: any) => !l.pass); const l = bad[0] || r.result.lines[0];
+    const m = l && typeof l.measured === "number" ? ` ${l.measured}${l.unit === "%" ? "%" : l.unit ? " " + l.unit : ""}` : "";
+    return `${r.result.pass ? "Pass" : "Fail"}${m}${r.result.lines.length > 1 ? ` (${r.result.lines.length - bad.length}/${r.result.lines.length})` : ""}`;
+  };
+  function showDetail(r: any | null): void {
+    const lines: AssertionLine[] = r ? (fresh.get(r.id) || (r.result && r.result.lines) || []) : [];
+    if (!r || !r.assertion) { detail.style.display = "none"; return; }
+    detail.style.display = "";
+    detail.replaceChildren(lines.length ? table(["Check", "Limit", "Measured", "Result"], lines, (l) => [l.line, l.limit, typeof l.measured === "number" ? `${l.measured}${l.unit === "%" ? "%" : l.unit ? " " + l.unit : ""}` : "", `${l.pass ? "Pass" : "Fail"}${l.detail ? ": " + l.detail : ""}`], (l) => [null, null, null, l.pass ? "st-met" : "st-failed"],
+      (l) => { if (!ctx) return; if (l.ids && l.ids.length) { ctx.setHighlight(new Set(l.ids)); ctx.requestRender(); } if (l.at) centerOn(l.at[0], l.at[1]); })
+      : h("p", { class: "note" }, assertionsUsable() ? "Not measured yet: Run Assertions." : "Not measured yet. Open the board and choose Run Assertions."));
+  }
+  async function runAll(): Promise<void> {
+    if (!assertionsUsable()) { messageBox("Requirements", "Assertions are measured on the board: open the board, then Run Assertions."); return; }
+    try {
+      const run = await runDesignAssertions({ fresh: true }); if (!run) { messageBox("Requirements", "The board engine could not measure the assertions."); return; }
+      fresh.clear(); for (const r of run.results) fresh.set(r.id, r.lines);
+      const keep = picked ? picked.id : null; await load();
+      if (keep !== null) { picked = rows.find((r) => r.id === keep) || null; renderButtons(); showDetail(picked); }
+      summary.textContent = `${run.passed} of ${run.passed + run.failed} assertions pass. ` + summary.textContent;
+    } catch (e) { fail("Requirements")(e); }
+  }
   async function load(): Promise<void> {
-    picked = null; renderButtons();
+    picked = null; renderButtons(); showDetail(null); forgetAssertions();
     try {
       rows = (await lc(`/api/projects/${pid}/requirements`)).requirements || [];
       const linkText = (r: any) => r.links.map((l: any) => `${l.kind}: ${l.target}${l.note ? ` (${l.note})` : ""}`).join("; ");
-      list.replaceChildren(rows.length ? table(["Key", "Title", "Status", "Linked to", "Verification"], rows, (r) => [r.key, r.title, r.status, linkText(r), r.verification || ""], (r) => [null, null, "st-" + r.status], (r) => { picked = r; renderButtons(); highlight(r); })
+      list.replaceChildren(rows.length ? table(["Key", "Title", "Status", "Linked to", "Verification", "Assertion", "Check"], rows, (r) => [r.key, r.title, r.status, linkText(r), r.verification || "", r.assertion || "", checkText(r)], (r) => [null, null, "st-" + r.status, null, null, null, r.result ? (r.result.pass ? "st-met" : "st-failed") : "st-open"], (r) => { picked = r; renderButtons(); highlight(r); showDetail(r); })
         : h("p", { class: "note" }, "No requirements yet. Add one, or import a CSV with the columns key, title, text, status."));
       const n = (s: string) => rows.filter((r) => r.status === s).length;
       summary.textContent = rows.length ? `${rows.length} requirements: ${n("met")} met, ${n("waived")} waived, ${n("open")} open, ${n("failed")} failed; ${rows.filter((r) => !r.links.length).length} not linked to the design.` : "";
@@ -199,6 +228,7 @@ export function openRequirements(ctx?: ToolCtx): void {
     actions.replaceChildren(btn("Add...", () => edit(null), !ro), btn("Edit...", () => edit(picked), !ro && !!picked),
       btn("Link Selection", () => void linkSelection(), !ro && !!picked && !!ctx && !!(ctx.selection && ctx.selection.size)),
       btn("Delete", () => { if (picked) messageBox("Requirements", `Delete ${picked.key}?`, [{ label: "Delete", fn: () => void lc(`/api/requirements/${picked.id}`, "DELETE").then(load, fail("Requirements")) }, { label: "Cancel" }], 1); }, !ro && !!picked),
+      btn("Run Assertions", () => void runAll(), rows.some((r) => r.assertion)),
       btn("Import CSV...", importCsv, !ro), btn("Export as CSV...", exportCsv, rows.length > 0));
   }
   async function linkSelection(): Promise<void> {
@@ -211,18 +241,28 @@ export function openRequirements(ctx?: ToolCtx): void {
     const key = textField(r ? r.key : "", { ro: !!r, placeholder: "next REQ-n" }), title = textField(r ? r.title : ""), verif = textField(r ? r.verification : "", { placeholder: "test, analysis, inspection" });
     const status = selectField<string>(r ? r.status : "open", STATUS);
     const text = h("textarea", null, r ? r.text : "") as HTMLTextAreaElement;
+    const assertion = h("textarea", { "data-k": "req-assertion", placeholder: "length USB_DP USB_DN <= 50 mm\ndecap U1 within 2 mm", spellcheck: "false" }, r ? r.assertion || "" : "") as HTMLTextAreaElement;
+    const assertNote = h("p", { class: "note" }, "One check per line, measured on the board after every edit: length, match, impedance, decap, ir_drop, vias, width, routed, distance.");
+    const explain = async (): Promise<boolean> => {
+      const t = assertion.value.trim(); if (!t) { assertNote.textContent = "One check per line, measured on the board after every edit: length, match, impedance, decap, ir_drop, vias, width, routed, distance."; assertNote.style.color = ""; return true; }
+      const p = await parseAssertion(t); if (!p) return true;   // no board engine here: the board's editor checks it
+      if (p.errors.length) { assertNote.textContent = p.errors.map((e) => `"${e.line}": ${e.message}`).join(" "); assertNote.style.color = "var(--err,#d1242f)"; return false; }
+      assertNote.textContent = p.lines.map((l) => `${l.check}: ${l.limit}`).join("; "); assertNote.style.color = ""; return true;
+    };
+    assertion.addEventListener("change", () => void explain());
     const links: any[] = r ? r.links.map((l: any) => ({ ...l })) : [];
     const linkList = h("div", { class: "list" }); const lk = selectField<string>("ref", LINKS, { key: "req-link-kind" }), lt = textField("", { placeholder: "U1, VBUS, a rule name..." }), ln = textField("", { placeholder: "note" });
     const showLinks = (): void => { linkList.replaceChildren(...(links.length ? links.map((l, i) => h("div", { class: "row" }, `${(LINKS.find((x) => x[0] === l.kind) || ["", l.kind])[1]}: ${l.target}${l.note ? ` (${l.note})` : ""}`, btn("Remove", () => { links.splice(i, 1); showLinks(); }))) : [h("p", { class: "note" }, "Not linked to the design yet.")])); };
     openDialog({ title: r ? `Edit ${r.key}` : "Add Requirement", width: 560, okLabel: r ? "OK" : "Add",
       build(body) {
-        body.append(h("div", { class: "lc" }, form([["Key:", key.el], ["Title:", title.el], ["Status:", status.el], ["Verification:", verif.el]]), box("Text", text),
+        body.append(h("div", { class: "lc" }, form([["Key:", key.el], ["Title:", title.el], ["Status:", status.el], ["Verification:", verif.el]]), box("Text", text), box("Assertion", assertion, assertNote),
           box("Linked to", linkList, h("div", { class: "row" }, lk.el, lt.el, ln.el, btn("Add Link", () => { const t = lt.get().trim(); if (!t) return; links.push({ kind: lk.get(), target: t, ...(ln.get().trim() ? { note: ln.get().trim() } : {}) }); lt.set(""); ln.set(""); showLinks(); })))));
         showLinks();
       },
       ok: () => {
         if (!title.get().trim()) { messageBox("Requirements", "A requirement needs a title."); return false; }
-        const body = { title: title.get(), text: text.value, status: status.get(), verification: verif.get(), links };
+        const body = { title: title.get(), text: text.value, status: status.get(), verification: verif.get(), links, assertion: assertion.value };
+        void explain().then((ok) => { if (!ok) messageBox("Requirements", "The assertion has a line the board engine cannot read: " + assertNote.textContent); });
         void (r ? lc(`/api/requirements/${r.id}`, "PATCH", body) : lc(`/api/projects/${pid}/requirements`, "POST", Object.assign(body, { key: key.get().trim() || undefined }))).then(load, fail("Requirements"));
         return true;
       } });
@@ -243,10 +283,10 @@ export function openRequirements(ctx?: ToolCtx): void {
   }
   function exportCsv(): void {
     const q = (s: string) => `"${String(s || "").replace(/"/g, '""')}"`;
-    download("requirements.csv", ["key,title,text,status,verification,links"].concat(rows.map((r) => [r.key, q(r.title), q(r.text), r.status, q(r.verification), q(r.links.map((l: any) => `${l.kind}:${l.target}`).join("; "))].join(","))).join("\n") + "\n", "text/csv");
+    download("requirements.csv", ["key,title,text,status,verification,links,assertion,check"].concat(rows.map((r) => [r.key, q(r.title), q(r.text), r.status, q(r.verification), q(r.links.map((l: any) => `${l.kind}:${l.target}`).join("; ")), q(r.assertion || ""), q(r.result && Array.isArray(r.result.lines) ? r.result.lines.map((l: AssertionLine) => lineText(l)).join("; ") : "")].join(","))).join("\n") + "\n", "text/csv");
   }
   openDialog({ title: "Requirements", width: 860, noOk: true, persist: "requirements",
-    build(body) { body.append(h("div", { class: "lc" }, list, summary, actions)); void load(); },
+    build(body) { body.append(h("div", { class: "lc" }, list, detail, summary, actions)); void load(); },
     ok: () => { if (ctx) { ctx.setHighlight(null); ctx.requestRender(); } return true; },
     cancel: () => { if (ctx) { ctx.setHighlight(null); ctx.requestRender(); } return true; } });
 }

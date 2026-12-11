@@ -2793,6 +2793,14 @@ TOOL_ACTION PCB_ACTIONS::reuseLayout( TOOL_ACTION_ARGS()
                      "placed round the same chip on another board, with their tracks and vias" ) )
         .Icon( BITMAPS::copy ) );
 
+TOOL_ACTION PCB_ACTIONS::layoutCandidates( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.layoutCandidates" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Layout Candidates..." ) )
+        .Tooltip( _( "Run Auto Place several ways, compare the results side by side by the length left to route, "
+                     "crossings and congestion, apply one or save them as branches" ) )
+        .Icon( BITMAPS::mode_module ) );
+
 TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )
         .Scope( AS_GLOBAL )

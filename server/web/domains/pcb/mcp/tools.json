@@ -2312,6 +2312,183 @@
     }
   },
   {
+    "name": "layout_candidates",
+    "title": "Layout candidates",
+    "write": true,
+    "description": "Auto Place run several ways and compared (Tools > Layout Candidates in both apps; Quilter-style candidates). mode find (default, changes nothing): places the board count ways (a seed changes the order the blocks go down in, and the spacing varies), scores each (ratsnest = mm left to route, crossings, routing congestion peak and overflow, clashes, parts off the board, area) and answers them best first with the board as it stands for comparison. mode apply places one candidate on the board (undoable; propose: true puts it on a card). mode branches saves the named candidates as branches of the project, each starting with that placement, so they can be routed side by side, compared with compare_versions and the chosen one merged. Call apply or branches with the same count, seed, spacing and parts as the find: the candidates are then the same.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board: \"board\" or its path (default the board)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "find",
+            "apply",
+            "branches"
+          ],
+          "description": "find (default) lists and scores; apply places one; branches saves some as branches."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 12,
+          "description": "How many candidates (4)."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The first seed (1). Another seed gives other candidates."
+        },
+        "spacing": {
+          "type": "number",
+          "description": "Spacing between parts, mm (0.5); candidates vary it."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "description": "Only these parts (references, or Auto Place's {ref, fixed, edge, side, near, group} objects). Default: every unlocked footprint."
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "[x0, y0, x1, y1] to place in when the board has no outline."
+        },
+        "fit": {
+          "type": "boolean",
+          "description": "Shrink the area to fit the parts (boards without an outline)."
+        },
+        "max_fill": {
+          "type": "number",
+          "description": "With fit: the share of the area the parts may cover (0.45)."
+        },
+        "weights": {
+          "type": "object",
+          "properties": {
+            "ratsnest": {
+              "type": "number"
+            },
+            "crossings": {
+              "type": "number"
+            },
+            "congestion": {
+              "type": "number"
+            },
+            "area": {
+              "type": "number"
+            }
+          },
+          "description": "How much each figure counts in the cost (each 1 by default, 0 to 10)."
+        },
+        "candidate": {
+          "type": "string",
+          "description": "apply: the candidate's name from find (A, B, ...)."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "branches: the names to save ([\"A\", \"C\"])."
+        },
+        "with_placements": {
+          "type": "boolean",
+          "description": "find: include where each part goes in every candidate."
+        },
+        "propose": {
+          "type": "boolean",
+          "description": "apply: put it on a card the people accept or reject instead of applying it."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "apply: say what would change and change nothing."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "design_assertions",
+    "title": "Design assertions",
+    "write": true,
+    "description": "Unit tests for a board: checks that requirements carry, measured on the board by the engine and answered pass or fail with the number measured (Inspect > Requirements in both apps runs the same). One check per line: length NETS <= 50 mm; match NETS within 0.5 mm (longest minus shortest); impedance NETS 50 ohm +-10% (add diff for a pair); decap PARTS within 2 mm (every supply pin has a capacitor to ground that close); ir_drop NET <= 3 % at 1.5 A from U4 (or <= 50 mV); vias NETS <= 2; width NETS >= 0.5 mm; routed NETS (nothing left open, routed * for the whole board); distance Y1 U1 <= 5 mm. Nets are names, globs (DDR_DQ*) or class:Name. list: the requirements with an assertion and their last result. run: measure them all now (or one key) and keep the outcome with each requirement (status met or failed); strict: true answers an error when one fails, for a CI step. try: measure a text without keeping anything. parse: what the engine reads in a text. add: a new requirement with an assertion. set: give or change the assertion of a requirement. remove: take it off.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board to measure: \"board\" or its path (default the board)."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "run",
+            "try",
+            "parse",
+            "add",
+            "set",
+            "remove"
+          ],
+          "description": "list (default), run, try, parse, add, set or remove."
+        },
+        "key": {
+          "type": "string",
+          "description": "The requirement (REQ-3): run only it; set, remove; add: the key to give it."
+        },
+        "title": {
+          "type": "string",
+          "description": "add: one line saying what must hold."
+        },
+        "text": {
+          "type": "string",
+          "description": "add: the full requirement."
+        },
+        "assertion": {
+          "type": "string",
+          "description": "add, set, try, parse: the checks, one per line."
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "run: fail the call when an assertion fails."
+        },
+        "keep": {
+          "type": "boolean",
+          "description": "run: false measures without keeping the outcome."
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "run: include the figure of every net or pin of each check."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "hand_route",
     "title": "Hand routing by the numbers",
     "write": false,

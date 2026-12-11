@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -35,6 +36,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/releases/{rid}", patch(update_release))
         .route("/api/projects/{id}/requirements", get(list_requirements).post(create_requirement))
         .route("/api/requirements/{rid}", patch(update_requirement).delete(delete_requirement))
+        .route("/api/projects/{id}/requirements/results", get(assertion_results).post(save_assertion_results))
         .route("/api/where-used", get(where_used))
 }
 
@@ -342,10 +344,11 @@ fn requirement_json(r: &sqlx::postgres::PgRow) -> Value {
     json!({
         "id": r.get::<i64, _>("id"), "key": r.get::<String, _>("key"), "title": r.get::<String, _>("title"), "text": r.get::<String, _>("text"),
         "status": r.get::<String, _>("status"), "links": r.get::<Value, _>("links"), "verification": r.get::<String, _>("verification"),
+        "assertion": r.get::<String, _>("assertion"), "result": r.get::<Option<Value>, _>("result"),
         "author": r.get::<Option<String>, _>("author"), "createdAt": ts(r, "created_at"), "updatedAt": ts(r, "updated_at"),
     })
 }
-const REQ_COLS: &str = "r.id, r.key, r.title, r.text, r.status, r.links, r.verification, r.created_at, r.updated_at, u.login AS author";
+const REQ_COLS: &str = "r.id, r.key, r.title, r.text, r.status, r.links, r.verification, r.assertion, r.result, r.created_at, r.updated_at, u.login AS author";
 
 /// The links of a requirement as sent, checked: at most 100, each {kind, target, note?}.
 fn clean_links(v: &Value) -> AppResult<Value> {
@@ -394,6 +397,9 @@ struct NewRequirement {
     links: Option<Value>,
     #[serde(default)]
     verification: String,
+    /// Checks the board engine measures, one per line ("length USB_DP <= 50 mm").
+    #[serde(default)]
+    assertion: String,
 }
 
 /// `POST /api/projects/{id}/requirements` (editors): key REQ-n (the next number) unless one is given.
@@ -423,8 +429,8 @@ async fn create_requirement(State(state): State<AppState>, AuthUser(user): AuthU
     if taken {
         return Err(AppError::Api(StatusCode::CONFLICT, "requirement_exists", format!("There is already a requirement {key}.")));
     }
-    let rid: i64 = sqlx::query_scalar("INSERT INTO requirements (project_id, key, title, text, status, links, verification, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id")
-        .bind(id).bind(&key).bind(&title).bind(clip(&req.text, 8000)).bind(status).bind(&links).bind(clip(&req.verification, 2000)).bind(user.id)
+    let rid: i64 = sqlx::query_scalar("INSERT INTO requirements (project_id, key, title, text, status, links, verification, created_by, assertion) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id")
+        .bind(id).bind(&key).bind(&title).bind(clip(&req.text, 8000)).bind(status).bind(&links).bind(clip(&req.verification, 2000)).bind(user.id).bind(clip_lines(&req.assertion, 4000))
         .fetch_one(&mut *tx).await?;
     tx.commit().await?;
     let r = sqlx::query(&format!("SELECT {REQ_COLS} FROM requirements r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = $1")).bind(rid).fetch_one(&state.pool).await?;
@@ -438,9 +444,11 @@ struct RequirementPatch {
     status: Option<String>,
     links: Option<Value>,
     verification: Option<String>,
+    assertion: Option<String>,
 }
 
-/// `PATCH /api/requirements/{rid}` (editors): any of title, text, status, links (the whole list), verification.
+/// `PATCH /api/requirements/{rid}` (editors): any of title, text, status, links (the whole list), verification,
+/// assertion (changing it forgets the last result: it was measured against other checks).
 async fn update_requirement(State(state): State<AppState>, AuthUser(user): AuthUser, Path(rid): Path<i64>, Json(req): Json<RequirementPatch>) -> AppResult<Json<Value>> {
     let pid: Uuid = sqlx::query_scalar("SELECT project_id FROM requirements WHERE id = $1").bind(rid).fetch_optional(&state.pool).await?.ok_or(AppError::NotFound)?;
     editor(&state, &user, pid).await?;
@@ -456,9 +464,12 @@ async fn update_requirement(State(state): State<AppState>, AuthUser(user): AuthU
     }
     let links = match &req.links { Some(v) => Some(clean_links(v)?), None => None };
     sqlx::query("UPDATE requirements SET title = COALESCE($2, title), text = COALESCE($3, text), status = COALESCE($4, status), links = COALESCE($5, links),
-                 verification = COALESCE($6, verification), updated_at = now() WHERE id = $1")
+                 verification = COALESCE($6, verification),
+                 result = CASE WHEN $7::text IS NOT NULL AND $7 <> assertion THEN NULL ELSE result END,
+                 assertion = COALESCE($7, assertion), updated_at = now() WHERE id = $1")
         .bind(rid).bind(req.title.as_deref().map(|t| clip(t, 300))).bind(req.text.as_deref().map(|t| clip(t, 8000))).bind(req.status.as_deref())
-        .bind(links).bind(req.verification.as_deref().map(|t| clip(t, 2000))).execute(&state.pool).await?;
+        .bind(links).bind(req.verification.as_deref().map(|t| clip(t, 2000))).bind(req.assertion.as_deref().map(|t| clip_lines(t, 4000)))
+        .execute(&state.pool).await?;
     let r = sqlx::query(&format!("SELECT {REQ_COLS} FROM requirements r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = $1")).bind(rid).fetch_one(&state.pool).await?;
     Ok(Json(requirement_json(&r)))
 }
@@ -468,6 +479,84 @@ async fn delete_requirement(State(state): State<AppState>, AuthUser(user): AuthU
     editor(&state, &user, pid).await?;
     sqlx::query("DELETE FROM requirements WHERE id = $1").bind(rid).execute(&state.pool).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------------------------------------------------------------- design assertions
+
+/// Like `clip`, but the line breaks stay: an assertion is one check per line.
+fn clip_lines(s: &str, max: usize) -> String {
+    let t: String = s.replace("\r\n", "\n").trim().chars().filter(|c| *c == '\n' || !c.is_control()).take(max).collect();
+    t
+}
+
+#[derive(Deserialize)]
+struct AssertionResults {
+    /// The board the checks were measured on and its sequence number then.
+    #[serde(rename = "docId")]
+    doc_id: Option<Uuid>,
+    seq: Option<i64>,
+    /// [{id, pass, lines: [{line, check, pass, measured?, unit, limit, detail}]}]
+    results: Vec<Value>,
+}
+
+/// `POST /api/projects/{id}/requirements/results` (editors): what the board engine measured for the requirements
+/// that carry assertions (the web editor after edits, the desktop after a save, the MCP design_assertions tool).
+/// The status follows: met when every line passes, failed otherwise; a waived requirement stays waived.
+async fn save_assertion_results(State(state): State<AppState>, AuthUser(user): AuthUser, Path(id): Path<Uuid>, Json(req): Json<AssertionResults>) -> AppResult<Json<Value>> {
+    editor(&state, &user, id).await?;
+    if req.results.len() > 2000 {
+        return Err(bad("At most 2000 results at once."));
+    }
+    let mut saved = 0;
+    for r in &req.results {
+        let (Some(rid), Some(pass)) = (r["id"].as_i64(), r["pass"].as_bool()) else { continue };
+        let lines: Vec<Value> = r["lines"].as_array().map(|l| l.iter().take(40).map(|x| {
+            let mut o = json!({ "line": clip(x["line"].as_str().unwrap_or(""), 300), "check": clip(x["check"].as_str().unwrap_or(""), 30),
+                "pass": x["pass"].as_bool().unwrap_or(false), "unit": clip(x["unit"].as_str().unwrap_or(""), 10),
+                "limit": clip(x["limit"].as_str().unwrap_or(""), 80), "detail": clip(x["detail"].as_str().unwrap_or(""), 400) });
+            if let Some(m) = x["measured"].as_f64() {
+                o["measured"] = json!(m);
+            }
+            o
+        }).collect()).unwrap_or_default();
+        let result = json!({ "pass": pass, "lines": lines, "docId": req.doc_id, "seq": req.seq, "at": chrono::Utc::now().to_rfc3339(), "by": user.login });
+        let n = sqlx::query("UPDATE requirements SET result = $3, status = CASE WHEN status = 'waived' THEN status WHEN $4 THEN 'met' ELSE 'failed' END, updated_at = now()
+                             WHERE id = $1 AND project_id = $2 AND assertion <> ''")
+            .bind(rid).bind(id).bind(&result).bind(pass).execute(&state.pool).await?.rows_affected();
+        saved += n;
+    }
+    Ok(Json(json!({ "saved": saved })))
+}
+
+#[derive(Deserialize)]
+struct ResultsQuery {
+    /// `strict=1`: answer 409 unless every assertion has run and passed (for a CI step).
+    #[serde(default)]
+    strict: Option<String>,
+}
+
+/// `GET /api/projects/{id}/requirements/results` (every member): the assertions with their last outcome, and the
+/// counts.  With `?strict=1` the answer is 409 `assertions_failed` unless all of them passed, so a CI job can gate on it.
+async fn assertion_results(State(state): State<AppState>, AuthUser(user): AuthUser, Path(id): Path<Uuid>, Query(q): Query<ResultsQuery>) -> AppResult<Response> {
+    role(&state, &user, id).await?;
+    let rows = sqlx::query("SELECT id, key, title, status, assertion, result FROM requirements WHERE project_id = $1 AND assertion <> '' ORDER BY id")
+        .bind(id).fetch_all(&state.pool).await?;
+    let (mut passed, mut failed, mut never, mut waived) = (0, 0, 0, 0);
+    let list: Vec<Value> = rows.iter().map(|r| {
+        let result = r.get::<Option<Value>, _>("result");
+        let status = r.get::<String, _>("status");
+        if status == "waived" { waived += 1 } else {
+            match result.as_ref().and_then(|v| v["pass"].as_bool()) { Some(true) => passed += 1, Some(false) => failed += 1, None => never += 1 }
+        }
+        json!({ "id": r.get::<i64, _>("id"), "key": r.get::<String, _>("key"), "title": r.get::<String, _>("title"), "status": status,
+                "assertion": r.get::<String, _>("assertion"), "result": result })
+    }).collect();
+    let body = json!({ "assertions": list, "passed": passed, "failed": failed, "notRun": never, "waived": waived, "ok": failed == 0 && never == 0 });
+    let strict = q.strict.as_deref().is_some_and(|s| s == "1" || s == "true");
+    if strict && (failed > 0 || never > 0) {
+        return Ok((StatusCode::CONFLICT, Json(json!({ "code": "assertions_failed", "message": format!("{failed} failed, {never} not run yet."), "summary": body }))).into_response());
+    }
+    Ok(Json(body).into_response())
 }
 
 // ---------------------------------------------------------------- where used

@@ -67,6 +67,7 @@ struct PLACE_OPTIONS
     double                  grid = 0;
     bool                    fit = false;
     double                  maxFill = 0;
+    int                     seed = 0;   ///< != 0: the free blocks go down in a jittered order (Layout Candidates)
 };
 
 struct PLACEMENT

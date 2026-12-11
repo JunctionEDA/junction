@@ -20,6 +20,10 @@ Inspect > Requirements... keeps a list of requirements (REQ-1, REQ-2, ...) with 
 
 The dialog counts the requirements in each status, so you can see at a glance what is left.
 
+## Assertions
+
+A requirement can carry a check that is measured on the board, such as a length limit, an impedance or a decoupling distance. It runs on every save and sets the status to Met or Failed for you. See [Design assertions](/docs/collaboration/design-assertions).
+
 ## Coverage
 
 The MCP `requirements` tool has a `coverage` action. It lists requirements with no links, links to parts or nets that the design no longer has, and requirements that are not met yet. In [Python](/docs/ai/python): `project.requirements("coverage")`.
