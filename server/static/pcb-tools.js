@@ -40544,6 +40544,7 @@ ${xref}
     if (!m) return null;
     return { name: `${m[1]}/${m[2]}`, offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0], source: "kicad", url: kicadModelUrl(m[1], m[2]), guess: true };
   }
+  var POOL = Math.max(1, Math.min(4, (typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2) - 1));
 
   // web/domains/pcb/system/harness.ts
   function pinList(c) {

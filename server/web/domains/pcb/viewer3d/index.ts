@@ -22,7 +22,7 @@ import { stencilGeom, textureExtent } from "./textures";
 import { OpenOptions, ViewerWindow, visibilityFromLayers } from "./ui";
 import { gridLines } from "./grid";
 import { DEFAULT_VISIBILITY, layerMaterial } from "./scene";
-import { DEFAULT_RENDER_OPTIONS, board3D, layerZPos, nestPolys, polysArea, stack3D } from "./layers3d";
+import { DEFAULT_RENDER_OPTIONS, board3D, boardBuilder, layerZPos, nestPolys, polysArea, stack3D } from "./layers3d";
 import { Viewer } from "./viewer";
 import { flattenOcct, footprintModels, modelFit, modelStore, modelTurn, placeMesh, vendorPlaced } from "./models";
 
@@ -45,7 +45,7 @@ export const api = {
   get current(): ViewerWindow | null { return current && !current.closed ? current : null; },
   /** the pure geometry behind the scene, for the node tests (static/tests/viewer3d.test.js) */
   geometry: { boardShape, boardHoles, assignHoles, chainLoops, nestLoops, arcPoints, circlePoints, ovalPoints, polyArea, boardBodies, bodyStyle, footprintAttrs, stencilGeom, textureExtent, partSolids, localPads, footprintModels, placeMesh, vendorPlaced, modelFit, modelTurn, flattenOcct, gridLines, visibilityFromLayers, DEFAULT_VISIBILITY,
-    stack3D, layerZPos, board3D, nestPolys, polysArea, layerMaterial, DEFAULT_RENDER_OPTIONS },
+    stack3D, layerZPos, board3D, boardBuilder, nestPolys, polysArea, layerMaterial, DEFAULT_RENDER_OPTIONS },
 };
 
 export type Viewer3DApi = typeof api;

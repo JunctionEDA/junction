@@ -120,10 +120,26 @@ export class Viewer {
 
   // ---------------------------------------------------------------- board
 
-  /** Build (or rebuild) the board from a document; the camera is kept unless `fit`. */
-  setDoc(doc: KDoc, fit: boolean): BoardStats {
+  /**
+   * Build (or rebuild) the board from a document; the camera is kept unless `fit`.
+   * `steps`: the body and the parts are here when this returns, the layers follow one a task, drawn as they come, so
+   * the page answers while a large board loads (EDA_3D_CANVAS shows its window and reports the load in the status
+   * bar); built() tells when they are in.  A board already on show stays until its replacement is whole.
+   */
+  setDoc(doc: KDoc, fit: boolean, opts: { steps?: boolean } = {}): BoardStats {
     this.doc = doc;
-    const next = new BoardScene(doc, this.visibility, this.board, this.models, this.render);
+    const next = new BoardScene(doc, this.visibility, this.board, this.models, this.render, opts.steps ? "steps" : "shown");
+    this.stepStart = performance.now();
+    if (this.staged) { this.staged.next.dispose(); this.staged = null; }
+    if (this.models) this.models.want(next.modelRefs());
+    if (this.board && next.pendingSteps) { this.staged = { next, fit }; this.scheduleStep(); return next.stats; }
+    this.show(next, fit);
+    if (next.pendingSteps) this.scheduleStep(); else this.stepsDone();
+    return next.stats;
+  }
+
+  /** Put a built scene in place of the one on show. */
+  private show(next: BoardScene, fit: boolean): void {
     if (this.board) { this.pivot.remove(this.board.group); this.board.dispose(); }
     this.board = next;
     // turn about the middle of the laminate, not its front face
@@ -133,9 +149,41 @@ export class Viewer {
     if (fit || this.fitted) { this.cam.set(0, 0, this.fitDistance()); this.fitted = true; }
     this.buildGrid();
     this.requestRender();
-    // the parts' real models: those already here were drawn just now, the rest are fetched and drawn as they arrive
-    if (this.models) this.models.want(next.modelRefs());
-    return next.stats;
+  }
+
+  /** a board being built in steps while the one before it is still on show */
+  private staged: { next: BoardScene; fit: boolean } | null = null;
+  private stepTimer = 0;
+  private stepStart = 0;
+  private stepWaiters: (() => void)[] = [];
+  /** called when a board set with `steps` has all its layers (ms since setDoc) */
+  onBuilt: ((ms: number, st: BoardStats) => void) | null = null;
+
+  // one layer a task, each after the frame that shows the one before
+  private scheduleStep(): void {
+    if (this.stepTimer || this.disposed) return;
+    this.stepTimer = window.setTimeout(() => {
+      this.stepTimer = 0; const st = this.staged, b = st ? st.next : this.board; if (!b || this.disposed) return;
+      let more = false;
+      try { more = b.buildNext(); } catch (e) { console.warn("3D viewer: a layer could not be built", e); more = b.pendingSteps > 0; }
+      if (st && !more) {
+        // models that landed and rows that changed while it was built
+        this.staged = null; b.applyVisibility(this.visibility); if (this.models) b.refreshBodies();
+        this.show(b, st.fit);
+      }
+      this.requestRender();
+      if (more) requestAnimationFrame(() => this.scheduleStep()); else this.stepsDone();
+    }, 0);
+  }
+  private stepsDone(): void {
+    const w = this.stepWaiters; this.stepWaiters = [];
+    for (const fn of w) fn();
+    if (this.board && this.onBuilt) this.onBuilt(performance.now() - this.stepStart, this.board.stats);
+  }
+  /** Resolves when the board has every layer it shows (at once unless a `steps` build is under way). */
+  built(): Promise<void> {
+    if (this.disposed || !(this.staged || (this.board && this.board.pendingSteps))) return Promise.resolve();
+    return new Promise((ok) => this.stepWaiters.push(ok));
   }
 
   /** The EDA_3D_VIEWER_SETTINGS render options the board is built with (layers3d.ts); a change rebuilds the board. */
@@ -199,6 +247,7 @@ export class Viewer {
 
   /** Resolves when every model the board asks for has loaded or failed, and the parts are drawn with them. */
   async modelsSettled(): Promise<void> {
+    await this.built();
     if (!this.models) return;
     await this.models.settled();
     if (this.modelTimer) { clearTimeout(this.modelTimer); this.modelTimer = 0; }
@@ -554,7 +603,10 @@ export class Viewer {
   dispose(): void {
     if (this.stopModels) { this.stopModels(); this.stopModels = null; }
     if (this.modelTimer) { clearTimeout(this.modelTimer); this.modelTimer = 0; }
+    if (this.stepTimer) { clearTimeout(this.stepTimer); this.stepTimer = 0; }
     this.disposed = true;
+    for (const fn of this.stepWaiters.splice(0)) fn();
+    if (this.staged) { this.staged.next.dispose(); this.staged = null; }
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.anim.raf) cancelAnimationFrame(this.anim.raf);
     if (this.resizeObs) this.resizeObs.disconnect();

@@ -68770,6 +68770,7 @@ ${xref}
         if (!m) return null;
         return { name: `${m[1]}/${m[2]}`, offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0], source: "kicad", url: kicadModelUrl2(m[1], m[2]), guess: true };
       }
+      var POOL2 = Math.max(1, Math.min(4, (typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2) - 1));
       function pinList2(c) {
         const n22 = Math.max(0, Math.floor(num112(c.pins)));
         return Array.from({ length: n22 }, (_, i) => String(i + 1));
@@ -160038,7 +160039,7 @@ function flattenOcct(result) {
   }
   return { pos: pos2, nrm, col, idx };
 }
-var GEN_KEEP, GEN_LAYERS, VENDOR_FIELDS, num10, kid4, embedUrls, kicadModelUrl, LCSC_FIELDS2;
+var GEN_KEEP, GEN_LAYERS, VENDOR_FIELDS, num10, kid4, embedUrls, kicadModelUrl, LCSC_FIELDS2, POOL;
 var init_models = __esm({
   "web/domains/pcb/viewer3d/models.ts"() {
     "use strict";
@@ -160060,6 +160061,7 @@ var init_models = __esm({
       return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
     };
     LCSC_FIELDS2 = ["LCSC", "LCSC Part", "LCSC Part #", "LCSC PN", "LCSC P/N", "LCSC Part No.", "LCSC Part Number", "LCSC#", "JLCPCB Part #", "JLCPCB Part", "JLCPCB PN", "JLCPCB P/N", "JLC", "JLCPCB"];
+    POOL = Math.max(1, Math.min(4, (typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2) - 1));
   }
 });
 
@@ -223439,15 +223441,27 @@ __export(viewer3d_loader_exports, {
 function viewerGlobal() {
   return window.KiCadViewer3D;
 }
+function viewerUrl() {
+  const own = document.querySelector('script[src*="/static/dist/editor.js"]');
+  const query = own ? (own.getAttribute("src") || "").split("?")[1] : "";
+  return "/static/dist/viewer3d.js" + (query ? "?" + query : "");
+}
+function hintViewer() {
+  if (hinted || viewerGlobal() || loading5 || !boardDoc4()) return;
+  hinted = true;
+  const l = document.createElement("link");
+  l.rel = "prefetch";
+  l.as = "script";
+  l.href = viewerUrl();
+  document.head.appendChild(l);
+}
 function loadViewer() {
   const ready = viewerGlobal();
   if (ready) return Promise.resolve(ready);
   if (loading5) return loading5;
   loading5 = new Promise((resolve2, reject) => {
-    const own = document.querySelector('script[src*="/static/dist/editor.js"]');
-    const query = own ? (own.getAttribute("src") || "").split("?")[1] : "";
     const s2 = document.createElement("script");
-    s2.src = "/static/dist/viewer3d.js" + (query ? "?" + query : "");
+    s2.src = viewerUrl();
     s2.onload = () => {
       const g2 = viewerGlobal();
       if (g2) resolve2(g2);
@@ -223573,7 +223587,7 @@ function close3DViewer() {
   const v = viewerGlobal();
   if (v && v.isOpen()) v.close();
 }
-var editor2, app3, loading5;
+var editor2, app3, loading5, hinted;
 var init_viewer3d_loader = __esm({
   "web/domains/pcb/editor/viewer3d-loader.ts"() {
     "use strict";
@@ -223591,6 +223605,29 @@ var init_viewer3d_loader = __esm({
     editor2 = E;
     app3 = store;
     loading5 = null;
+    hinted = false;
+    {
+      const idle2 = (fn) => {
+        const ric = window.requestIdleCallback;
+        if (ric) ric(fn, { timeout: 1e4 });
+        else setTimeout(fn, 3e3);
+      };
+      let timer8 = 0;
+      const later = () => {
+        if (hinted || timer8) return;
+        timer8 = window.setTimeout(() => {
+          timer8 = 0;
+          idle2(hintViewer);
+        }, 2500);
+      };
+      setTimeout(() => {
+        later();
+        const stop = app3.subscribe(() => {
+          if (hinted) stop();
+          else later();
+        });
+      }, 0);
+    }
     document.addEventListener("keydown", (ev) => {
       if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.code !== "Digit3") return;
       const t = ev.target;
