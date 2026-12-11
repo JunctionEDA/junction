@@ -1710,7 +1710,15 @@ void DIALOG_TRACK_VIA_PROPERTIES::onViaNotFreeClicked( wxCommandEvent& aEvent )
 
 void DIALOG_TRACK_VIA_PROPERTIES::onWidthSelect( wxCommandEvent& aEvent )
 {
-    m_TrackWidthCtrl->ChangeValue( m_predefinedTrackWidthsCtrl->GetStringSelection() );
+    // Go through the unit binder: setting the text control directly leaves the binder's last
+    // expression behind, and it puts that back the next time the field gets focus, which on
+    // GTK is as soon as the dropdown closes (KiCad #26041).
+    int                     sel = m_predefinedTrackWidthsCtrl->GetSelection();
+    const std::vector<int>& widths = m_frame->GetDesignSettings().m_TrackWidthList;
+
+    if( sel != wxNOT_FOUND && sel + 1 < (int) widths.size() )
+        m_trackWidth.ChangeValue( widths[sel + 1] );
+
     m_TrackWidthCtrl->SelectAll();
 }
 

@@ -772,7 +772,9 @@ HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
     RunActionResponse response;
     MDW_SILENT_SAVE silent;
 
-    if( toolManager()->RunAction( aCtx.Request.action(), true ) )
+    // No parameter: the action keeps its own (layerBottom -> B.Cu). Passing `true` here was left
+    // over from the old aNow argument and overrode it (KiCad #26073).
+    if( toolManager()->RunAction( aCtx.Request.action() ) )
         response.set_status( RunActionStatus::RAS_OK );
     else
         response.set_status( RunActionStatus::RAS_INVALID );
