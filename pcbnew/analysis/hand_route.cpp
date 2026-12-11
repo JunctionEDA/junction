@@ -1404,24 +1404,33 @@ json LanesJson( const BOARD* aBoard, const json& aRequest )
             double longest = 0;
             size_t at = 0;
 
-            for( size_t k = 0; k < l.pts.size(); k++ )
-            {
-                pts.push_back( pj( l.pts[k] ) );
+            // a point twice in a row would be drawn as a track of no length (the rules check calls that a crossing)
+            std::vector<Pt> path;
 
-                if( k > 0 && dist( l.pts[k - 1], l.pts[k] ) > longest )
+            for( const Pt& q : l.pts )
+            {
+                if( path.empty() || dist( path.back(), q ) > 1e-4 )
+                    path.push_back( q );
+            }
+
+            for( size_t k = 0; k < path.size(); k++ )
+            {
+                pts.push_back( pj( path[k] ) );
+
+                if( k > 0 && dist( path[k - 1], path[k] ) > longest )
                 {
-                    longest = dist( l.pts[k - 1], l.pts[k] );
+                    longest = dist( path[k - 1], path[k] );
                     at = k;
                 }
             }
 
             row["from"] = pj( l.from );
             row["to"] = pj( l.to );
-            row["length_mm"] = r4( pathLength( l.pts ) );
+            row["length_mm"] = r4( pathLength( path ) );
             row["points"] = pts;
 
             if( at > 0 )
-                row["longest_run"] = { { "from", pj( l.pts[at - 1] ) }, { "to", pj( l.pts[at] ) }, { "length_mm", r4( longest ) } };
+                row["longest_run"] = { { "from", pj( path[at - 1] ) }, { "to", pj( path[at] ) }, { "length_mm", r4( longest ) } };
 
             if( fits || force )
             {

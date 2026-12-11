@@ -1017,6 +1017,62 @@ json TuneFlightJson( const BOARD* aBoard, const json& aRequest )
         patterns = best.patterns;
     }
 
+    // One change for each item: what the whole run did to it.  A pair is laid in two steps (the bump that levels it,
+    // then the coupled pattern), and the second takes out track the first one made: an item both added and removed
+    // here never reaches the board, and what was on the board and is removed goes before anything is added.
+    {
+        std::vector<std::string>           order;
+        std::map<std::string, std::string> first;
+        std::map<std::string, json>        last;
+
+        for( const json& c : changes )
+        {
+            const std::string id = c.value( "id", std::string() );
+
+            if( id.empty() )
+                continue;
+
+            if( !first.count( id ) )
+            {
+                first[id] = c.value( "kind", std::string() );
+                order.push_back( id );
+            }
+
+            last[id] = c;
+        }
+
+        json removed = json::array(), kept = json::array();
+
+        for( const std::string& id : order )
+        {
+            json              c = last[id];
+            const bool        isNew = first[id] == "ADDED";
+            const std::string kind = c.value( "kind", std::string() );
+
+            if( kind == "REMOVED" )
+            {
+                if( !isNew )
+                    removed.push_back( c );
+
+                continue;
+            }
+
+            c["kind"] = isNew ? "ADDED" : "MODIFIED";
+            kept.push_back( c );
+        }
+
+        for( const json& c : changes )
+        {
+            if( c.value( "id", std::string() ).empty() )
+                kept.push_back( c );
+        }
+
+        changes = removed;
+
+        for( const json& c : kept )
+            changes.push_back( c );
+    }
+
     json rows = json::array();
     bool ok = true;
 
