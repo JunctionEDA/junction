@@ -703,6 +703,13 @@ bool NET_SETTINGS::migrateSchema2to3()
     {
         nlohmann::json patterns = nlohmann::json::array();
 
+        // Junction: a project file written by an older web editor or MCP run carries schema version 0 together
+        // with netclass_patterns already in today's form.  Rebuilding the patterns from the classes' "nets" lists
+        // (which such a file does not have) would drop every assignment, and each net would fall back to the
+        // Default class: keep the patterns the file has and add the migrated ones to them.
+        if( m_internals->contains( "netclass_patterns" ) && m_internals->At( "netclass_patterns" ).is_array() )
+            patterns = m_internals->At( "netclass_patterns" );
+
         for( auto& netClass : m_internals->At( "classes" ).items() )
         {
             if( netClass.value().contains( "name" )
