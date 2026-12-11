@@ -31,6 +31,8 @@ Plan the whole board, only the connections of the selected footprint, or only th
 
 The MCP tool `plan_routes` returns the same plan: the order with each connection's corridor points, the blocked connections with what is in their way, the congested places and any `probes` you pass as `{from: [x, y], to: [x, y], layer?, net?}`. An AI that routes by hand calls it first, routes from the top of the order with `route`, `route_bus` or `sketch_route` edits, and calls it again: routed connections drop out and the rest are planned round them.
 
+When a `route` edit stops short, or lays nothing, its answer says why. It gives `stopped_at` (the end of the copper it did lay), `next_point` (the waypoint it was heading for) and `in_the_way`: for each leg still to go, what a track of the net would hit on that leg's layer, with the gap there and the gap needed, plus where a via fits just before the first obstacle. The same prober runs a probe line with no net given: it uses the net of the copper the line starts on, so its own pads are not counted as obstacles.
+
 ## In the desktop app
 
 The desktop board editor has the same dialog under **Route → Route Planner...**, with the plan drawn over the board. Both run the same C++ planner.

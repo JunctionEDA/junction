@@ -79,8 +79,13 @@ nlohmann::json Router::plannerReport()
     if( G.layers.empty() || G.W <= 0 || G.H <= 0 )
         return nlohmann::json();
 
-    precheck();
-    planGlobal();
+    // probes_only: the probe lines alone (a route that stopped short asks what is in its way), no plan
+    if( !po.probesOnly )
+    {
+        precheck();
+        planGlobal();
+    }
+
     const std::optional<PlanResult>& pl = gplan;
 
     const double g = G.g;
@@ -351,7 +356,7 @@ nlohmann::json Router::plannerReport()
     // the differential pairs the router would lay together (layPairs), so they lead the order
     std::set<int> pairConns;
 
-    if( opts.pairs )
+    if( opts.pairs && !po.probesOnly )
     {
         if( !pairList )
             pairList = findPairs();
@@ -369,7 +374,7 @@ nlohmann::json Router::plannerReport()
 
     for( const ConnP& c : conns )
     {
-        if( c->nodes || c->moot || c->planeOnly || c->stitch )
+        if( po.probesOnly || c->nodes || c->moot || c->planeOnly || c->stitch )
             continue;
 
         total++;
@@ -709,6 +714,31 @@ nlohmann::json Router::plannerReport()
         if( !key.empty() && !netMap.get( key ) && netMap.get( "/" + key ) )
             key = "/" + key;
 
+        // no net given: the net of the copper the line starts on (a pad, track or via), so it is not its own obstacle
+        std::string found;
+
+        if( key.empty() )
+        {
+            for( const auto& [okey, list] : G.obstacles )
+            {
+                for( const ObstacleP& o : list )
+                {
+                    const std::string n = o->net.empty() ? okey : o->net;
+
+                    if( o->shape && !o->edge && !n.empty() && pointGap( *o->shape, p.a[0], p.a[1] ) <= 0.001 )
+                    {
+                        found = n;
+                        break;
+                    }
+                }
+
+                if( !found.empty() )
+                    break;
+            }
+
+            key = found;
+        }
+
         RuleClassP cls = key.empty() ? ( planRef ? planRef : ( !G.classes.empty() ? G.classes.begin()->second : nullptr ) )
                                      : classFor( key );
 
@@ -776,6 +806,8 @@ nlohmann::json Router::plannerReport()
 
         if( !p.net.empty() )
             pj["net"] = p.net;
+        else if( !found.empty() )
+            pj["net"] = bareNet( found );
 
         if( !per.empty() )
         {

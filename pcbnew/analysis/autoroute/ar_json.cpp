@@ -1223,6 +1223,9 @@ J RoutePlanOnModel( const MDoc& aDoc, const J& aRequest )
     if( aRequest.contains( "max_rows" ) && aRequest["max_rows"].is_number() )
         ropts.planner.maxRows = std::clamp( aRequest["max_rows"].get<int>(), 1, 2000 );
 
+    if( aRequest.value( "probes_only", false ) )
+        ropts.planner.probesOnly = true;
+
     if( aRequest.contains( "probes" ) && aRequest["probes"].is_array() )
     {
         int n = 0;

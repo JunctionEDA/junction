@@ -426,7 +426,9 @@ async function planKicadSync(board: any, e: Edit): Promise<KicadSyncPlan | undef
 }
 
 /** What KiCad's router answered for a `route` edit. */
-interface KicadRoutePlan { changes: any[]; nets: string[]; mode: string; width?: number; finished: boolean; note?: string; error?: string }
+interface KicadRoutePlan { changes: any[]; nets: string[]; mode: string; width?: number; finished: boolean; note?: string; error?: string; blocked?: RouteBlockers }
+/** Why a route stopped short: how far its copper got and, per leg still to go, what stands in the way and where a via fits. */
+interface RouteBlockers { reached?: number[]; next_point?: number; legs: any[] }
 const ROUTER_MODES: Record<string, number> = { highlight: 0, shove: 1, walkaround: 2 };   // PNS::PNS_MODE: RM_MarkObstacles, RM_Shove, RM_Walkaround
 /**
  * A `route` edit run on KiCad's interactive router: {points: [[x, y] …], layer?, layers?, router_mode?, width?, diff_pair?}.
@@ -458,6 +460,43 @@ async function planKicadRoute(doc: any, e: Edit): Promise<KicadRoutePlan | undef
   // the nets come from the tracks laid; the change's own net name is what the engine wrote
   const nets = Array.from(new Set(r.changes.map((c: any) => c.netName).filter(Boolean))) as string[];
   return { changes: r.changes, nets, mode, finished: !!a.finished, note: a.error, width: typeof e.width === "number" ? e.width : undefined };
+}
+
+/**
+ * A `route` edit that stopped short or laid nothing: probe the legs still to go with the Route Planner's prober
+ * (kind route_plan, probes_only; autoroute/ar_router_planner.cpp) so the answer says what is in the way and where a
+ * via fits, instead of only that the router stopped.  From the end of the copper laid nearest the last point.
+ */
+async function routeBlockers(doc: any, e: Edit, plan: KicadRoutePlan): Promise<RouteBlockers | undefined> {
+  const ed = ED(); if (!ed) return undefined;
+  const run: ((r: Record<string, unknown>) => Promise<Record<string, unknown> | null>) | null =
+    typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("route_plan") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run) return undefined;
+  const pts: number[][] = (e.points as any[]).map((p) => [Number(p[0]), Number(p[1])]);
+  const layers: (string | null)[] = Array.isArray(e.layers) ? e.layers.map((l: any) => (typeof l === "string" ? l : null)) : [];
+  const copper: string[] = doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
+  let cur = typeof e.layer === "string" ? e.layer : layers[0] || copper[0];
+  const legLayer: string[] = []; for (let i = 0; i < pts.length - 1; i++) { if (i > 0 && layers[i]) cur = layers[i] as string; legLayer.push(cur); }
+  // the end of the laid track nearest the last point, and the waypoint after it
+  const ends: number[][] = [];
+  for (const c of plan.changes) { const sx = typeof c.sexpr === "string" ? c.sexpr : typeof c.itemSexpr === "string" ? c.itemSexpr : ""; if (c.kind !== "ADDED" || !sx) continue;
+    for (const m of sx.matchAll(/\((?:start|end|at) ([-\d.]+) ([-\d.]+)/g)) ends.push([Number(m[1]), Number(m[2])]); }
+  const last = pts[pts.length - 1]; const d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const reached = ends.length ? ends.reduce((a, b) => (d(b, last) < d(a, last) ? b : a)) : undefined;
+  // the leg the copper got to: the first waypoint not yet closer to the end than what was laid
+  let next = 1; if (reached) { const left = d(reached, last); let along = 0; for (let i = pts.length - 2; i >= 0; i--) { along += d(pts[i], pts[i + 1]); if (along >= left - 1e-6) { next = i + 1; break; } } }
+  const probes: Record<string, unknown>[] = [];
+  const net = plan.nets[0];
+  for (let i = next; i < pts.length && probes.length < 8; i++) {
+    const from = i === next && reached ? reached : pts[i - 1];
+    if (d(from, pts[i]) < 1e-3) continue;
+    probes.push({ from, to: pts[i], layer: legLayer[i - 1], net });
+  }
+  if (!probes.length) return reached ? { reached, next_point: next, legs: [] } : undefined;
+  const a: any = await run({ kind: "route_plan", probes_only: true, probes });
+  if (!a || a.error || !Array.isArray(a.probes)) return reached ? { reached, next_point: next, legs: [] } : undefined;
+  return { reached: reached ? reached.map((v) => Math.round(v * 1e4) / 1e4) : undefined, next_point: next,
+    legs: a.probes.map((p: any) => ({ from: p.from, to: p.to, net: p.net, layer: p.blocked && p.blocked[0] ? p.blocked[0].layer : p.clear_on && p.clear_on[0], clear: !p.blocked, blocked_by: p.blocked && p.blocked[0] ? p.blocked[0].blocked_by : undefined, via_sites: p.via_sites, error: p.error })) };
 }
 
 /** KiCad's router session on the engine, for the edits below (the MCP host's or the page's, as planKicadRoute). */
@@ -805,7 +844,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "assign_models" && doc.type === "pcb") e.__models = await partModels(doc);
       else if (e.op === "migrate_wrl_models" && doc.type === "pcb") e.__wrl = await (await import("../editor/pcbdialogs/migrate-3d-models")).planWrlEdit(doc, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc.type === "pcb") e.__fit = await planModelFit(doc, Array.isArray(e.refs) ? e.refs : null);
-      else if (e.op === "route" && doc.type === "pcb") e.__kroute = await planKicadRoute(doc, e);
+      else if (e.op === "route" && doc.type === "pcb") { e.__kroute = await planKicadRoute(doc, e); if (e.__kroute && !e.__kroute.error && (!e.__kroute.finished || !e.__kroute.changes.length)) e.__kroute.blocked = await routeBlockers(doc, e, e.__kroute); }
       else if (ENGINE_OPS.has(e.op) && doc.type === "pcb") e.__kengine = await planKicadEngine(doc, e);
       else if (SKETCH_OPS.has(e.op) && doc.type === "pcb") e.__sketch = await planSketch(doc, e);
       // the engine reads the board as it stands: an edit that follows others of the same call is planned on the document they changed, by the twin
@@ -1108,8 +1147,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             changes.push(c); ids.push(c.id);
             if (c.kind === "ADDED") { if (c.typeName === "PCB_VIA") vias++; else tracks++; }
           }
-          if (!ids.length) throw new ToolError("KiCad's router laid nothing between those points" + (plan.note ? `: ${plan.note}` : ""));
-          details.push({ route: { engine: "kicad", mode: plan.mode, tracks, vias, pushed: plan.changes.filter((c) => c.kind === "MODIFIED").length || undefined, removed: removedN || undefined, nets: plan.nets, width_mm: plan.width, finished: plan.finished,
+          const why = plan.blocked && plan.blocked.legs.length ? "; in the way: " + JSON.stringify(plan.blocked.legs.filter((l) => !l.clear).slice(0, 4)) : "";
+          if (!ids.length) throw new ToolError("KiCad's router laid nothing between those points" + (plan.note ? `: ${plan.note}` : "") + why);
+          details.push({ route: { engine: "kicad", mode: plan.mode, tracks, vias, stopped_at: plan.blocked && plan.blocked.reached, next_point: plan.blocked ? plan.blocked.next_point : undefined, in_the_way: plan.blocked && plan.blocked.legs.length ? plan.blocked.legs : undefined, pushed: plan.changes.filter((c) => c.kind === "MODIFIED").length || undefined, removed: removedN || undefined, nets: plan.nets, width_mm: plan.width, finished: plan.finished,
             note: plan.finished ? "Routed with KiCad's interactive router (the desktop's own code): what dragging the Route tool through these points gives." : "The router stopped short of the last point (something is in the way in this mode); what it did lay is in the edit. Try router_mode \"shove\", another layer, or points that lead round the obstacle." } });
           lines.push({ kind: "add", text: `Route ${plan.nets.join(", ") || "a track"} with KiCad's router (${plan.mode}): ${tracks} track segment${tracks === 1 ? "" : "s"}${vias ? `, ${vias} via${vias === 1 ? "" : "s"}` : ""}`, ids });
           break;

@@ -119,6 +119,7 @@ struct PlannerOptions
     double                    aloneMs = 6000;   ///< time for the single-connection searches (rest: "not tried")
     int                       maxRows = 120;
     std::vector<PlannerProbe> probes;
+    bool probesOnly = false;   ///< only the probe lines: no plan of the open connections
 };
 
 /// pours: copper pours the router plans before it routes (ar_pours.cpp): the board's ground on the outer layers (and

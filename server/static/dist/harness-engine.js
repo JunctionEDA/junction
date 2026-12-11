@@ -224951,6 +224951,57 @@ async function planKicadRoute(doc2, e) {
   const nets2 = Array.from(new Set(r.changes.map((c) => c.netName).filter(Boolean)));
   return { changes: r.changes, nets: nets2, mode, finished: !!a.finished, note: a.error, width: typeof e.width === "number" ? e.width : void 0 };
 }
+async function routeBlockers(doc2, e, plan2) {
+  const ed = ED();
+  if (!ed) return void 0;
+  const run2 = typeof ed.engineAnalysis === "function" ? ed.engineAnalysis : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("route_plan") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run2) return void 0;
+  const pts2 = e.points.map((p) => [Number(p[0]), Number(p[1])]);
+  const layers = Array.isArray(e.layers) ? e.layers.map((l) => typeof l === "string" ? l : null) : [];
+  const copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
+  let cur2 = typeof e.layer === "string" ? e.layer : layers[0] || copper[0];
+  const legLayer = [];
+  for (let i = 0; i < pts2.length - 1; i++) {
+    if (i > 0 && layers[i]) cur2 = layers[i];
+    legLayer.push(cur2);
+  }
+  const ends = [];
+  for (const c of plan2.changes) {
+    const sx = typeof c.sexpr === "string" ? c.sexpr : typeof c.itemSexpr === "string" ? c.itemSexpr : "";
+    if (c.kind !== "ADDED" || !sx) continue;
+    for (const m of sx.matchAll(/\((?:start|end|at) ([-\d.]+) ([-\d.]+)/g)) ends.push([Number(m[1]), Number(m[2])]);
+  }
+  const last3 = pts2[pts2.length - 1];
+  const d = (a2, b) => Math.hypot(a2[0] - b[0], a2[1] - b[1]);
+  const reached2 = ends.length ? ends.reduce((a2, b) => d(b, last3) < d(a2, last3) ? b : a2) : void 0;
+  let next = 1;
+  if (reached2) {
+    const left = d(reached2, last3);
+    let along2 = 0;
+    for (let i = pts2.length - 2; i >= 0; i--) {
+      along2 += d(pts2[i], pts2[i + 1]);
+      if (along2 >= left - 1e-6) {
+        next = i + 1;
+        break;
+      }
+    }
+  }
+  const probes = [];
+  const net = plan2.nets[0];
+  for (let i = next; i < pts2.length && probes.length < 8; i++) {
+    const from = i === next && reached2 ? reached2 : pts2[i - 1];
+    if (d(from, pts2[i]) < 1e-3) continue;
+    probes.push({ from, to: pts2[i], layer: legLayer[i - 1], net });
+  }
+  if (!probes.length) return reached2 ? { reached: reached2, next_point: next, legs: [] } : void 0;
+  const a = await run2({ kind: "route_plan", probes_only: true, probes });
+  if (!a || a.error || !Array.isArray(a.probes)) return reached2 ? { reached: reached2, next_point: next, legs: [] } : void 0;
+  return {
+    reached: reached2 ? reached2.map((v) => Math.round(v * 1e4) / 1e4) : void 0,
+    next_point: next,
+    legs: a.probes.map((p) => ({ from: p.from, to: p.to, net: p.net, layer: p.blocked && p.blocked[0] ? p.blocked[0].layer : p.clear_on && p.clear_on[0], clear: !p.blocked, blocked_by: p.blocked && p.blocked[0] ? p.blocked[0].blocked_by : void 0, via_sites: p.via_sites, error: p.error }))
+  };
+}
 function kicadRouter() {
   const ed = ED();
   if (!ed) return null;
@@ -225389,8 +225440,10 @@ async function fetchSources(edits) {
       else if (e.op === "assign_models" && doc2.type === "pcb") e.__models = await partModels(doc2);
       else if (e.op === "migrate_wrl_models" && doc2.type === "pcb") e.__wrl = await (await Promise.resolve().then(() => (init_migrate_3d_models(), migrate_3d_models_exports))).planWrlEdit(doc2, Array.isArray(e.refs) ? e.refs.map(String) : null, e.convert !== false);
       else if (e.op === "align_models" && doc2.type === "pcb") e.__fit = await planModelFit(doc2, Array.isArray(e.refs) ? e.refs : null);
-      else if (e.op === "route" && doc2.type === "pcb") e.__kroute = await planKicadRoute(doc2, e);
-      else if (ENGINE_OPS.has(e.op) && doc2.type === "pcb") e.__kengine = await planKicadEngine(doc2, e);
+      else if (e.op === "route" && doc2.type === "pcb") {
+        e.__kroute = await planKicadRoute(doc2, e);
+        if (e.__kroute && !e.__kroute.error && (!e.__kroute.finished || !e.__kroute.changes.length)) e.__kroute.blocked = await routeBlockers(doc2, e, e.__kroute);
+      } else if (ENGINE_OPS.has(e.op) && doc2.type === "pcb") e.__kengine = await planKicadEngine(doc2, e);
       else if (SKETCH_OPS.has(e.op) && doc2.type === "pcb") e.__sketch = await planSketch(doc2, e);
       else if (e.op === "autoroute" && doc2.type === "pcb" && edits[0] === e && !(e.view && typeof e.view === "object") && !twinAsked(e)) e.__route = await planEngineRoute(doc2, e);
       else if (e.op === "auto_place" && doc2.type === "pcb" && edits[0] === e && !twinAsked(e)) e.__place = await planEnginePlace(doc2, e);
@@ -225927,12 +225980,16 @@ function build3(input) {
               else tracks++;
             }
           }
-          if (!ids.length) throw new ToolError("KiCad's router laid nothing between those points" + (plan2.note ? `: ${plan2.note}` : ""));
+          const why2 = plan2.blocked && plan2.blocked.legs.length ? "; in the way: " + JSON.stringify(plan2.blocked.legs.filter((l) => !l.clear).slice(0, 4)) : "";
+          if (!ids.length) throw new ToolError("KiCad's router laid nothing between those points" + (plan2.note ? `: ${plan2.note}` : "") + why2);
           details.push({ route: {
             engine: "kicad",
             mode: plan2.mode,
             tracks,
             vias: vias2,
+            stopped_at: plan2.blocked && plan2.blocked.reached,
+            next_point: plan2.blocked ? plan2.blocked.next_point : void 0,
+            in_the_way: plan2.blocked && plan2.blocked.legs.length ? plan2.blocked.legs : void 0,
             pushed: plan2.changes.filter((c) => c.kind === "MODIFIED").length || void 0,
             removed: removedN || void 0,
             nets: plan2.nets,
