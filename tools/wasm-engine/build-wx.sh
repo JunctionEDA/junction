@@ -8,6 +8,7 @@ WX=$ROOT/wxwidgets
 B=$ROOT/build/wx
 CFG=$ROOT/pcbjam/scripts/config
 export SHELL=$CFG/config-sub-wrapper.sh CONFIG_SHELL=$CFG/config-sub-wrapper.sh AUTOM4TE=$CFG/autom4te-wrapper.sh
+mkdir -p $B
 cd $B
 # zlib built by hand into the emscripten sysroot (port download is blocked here)
 SYS="$(em-config CACHE)/sysroot"

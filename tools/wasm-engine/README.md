@@ -32,6 +32,64 @@ The build is single-threaded (`-DKICAD_SINGLE_THREAD_POOL`), so the page needs n
 Raise `ENGINE_ABI` in engine_main.cpp, and `ABI` in `server/web/domains/pcb/engine/{worker,node}.ts`, when an
 exported function changes its meaning.
 
+### On macOS
+
+The same steps work on an Apple Silicon Mac with Homebrew (the KiCad build dependencies installed, as for the
+desktop build). Homebrew's emscripten is newer than the pinned 6.0.6 and the wx port is not in Homebrew, so
+the toolchain is cloned into `~/wasm-scratch`; Homebrew supplies the headers of boost, glm, cairo and the like.
+
+    R=~/wasm-scratch; J=$PWD                       # J: this checkout (no symlinked path such as /tmp)
+    mkdir -p $R/src $R/shim && cd $R
+    git clone https://github.com/emscripten-core/emsdk.git && (cd emsdk && ./emsdk install 6.0.6 && ./emsdk activate 6.0.6)
+    git clone --recurse-submodules -b codex/wasm-v3.2.11 https://github.com/atopile/wxWidgets.git wxwidgets
+    git clone https://github.com/atopile/pcbjam.git && git -C pcbjam checkout 01b3403
+    git clone --depth 1 -b v21.12 https://github.com/protocolbuffers/protobuf.git src/protobuf
+    git clone --depth 1 -b VER-2-13-2 https://github.com/freetype/freetype.git src/freetype
+    git clone --depth 1 -b 8.3.0 https://github.com/harfbuzz/harfbuzz.git src/harfbuzz
+    git clone --depth 1 -b v1.3.1 https://github.com/madler/zlib.git src/zlib
+    git clone --depth 1 -b v1.5.6 https://github.com/facebook/zstd.git src/zstd
+    bash $J/tools/wasm-engine/build-deps.sh
+    bash $J/tools/wasm-engine/build-wx.sh          # about 20 minutes
+
+The native tree needs protobuf v21.12 too (Homebrew's is newer and its generated code does not match the wasm
+library). Build a native one, and give its headers a second home that goes first on the include path, because
+Homebrew's `/opt/homebrew/include` otherwise wins:
+
+    cmake -S $R/src/protobuf -B $R/build/protobuf-native -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -Dprotobuf_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=$R/protobuf-native -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    ninja -C $R/build/protobuf-native install
+    cp -R $R/protobuf-native/include $R/protobuf-native/include-first
+
+    cmake -S $J -B $R/build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+      -DJUNCTION_ENGINE_CLI=ON -DKICAD_USE_PCH=OFF -DKICAD_SCRIPTING_WXPYTHON=OFF -DCMAKE_PREFIX_PATH=/opt/homebrew \
+      -DProtobuf_DIR=$R/protobuf-native/lib/cmake/protobuf -DCMAKE_CXX_FLAGS=-I$R/protobuf-native/include-first \
+      -DCURL_LIBRARY=/opt/homebrew/opt/curl/lib/libcurl.dylib -DCURL_INCLUDE_DIR=/opt/homebrew/opt/curl/include \
+      -DNGSPICE_LIBRARY=/opt/homebrew/opt/libngspice/lib/libngspice.dylib -DNGSPICE_DLL=/opt/homebrew/opt/libngspice/lib/libngspice.dylib \
+      -DNGSPICE_INCLUDE_DIR=/opt/homebrew/opt/libngspice/include -DOCC_LIBRARY_DIR=/opt/homebrew/opt/opencascade/lib \
+      -DOCC_INCLUDE_DIR=/opt/homebrew/opt/opencascade/include/opencascade -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3 \
+      -DSQLite3_ROOT=/opt/homebrew/opt/sqlite -DNNG_INCLUDE_DIR=<nng>/include -DNNG_LIBRARY=<nng>/lib/libnng.a
+    # the generated sources only (lexers, grammars, shaders, protobuf, bitmaps): every custom command that writes a source
+    cd $R/build/native && ninja -t targets rule CUSTOM_COMMAND | grep -E '\.(h|hpp|cpp|cc|c|inc)$' > gen-targets.txt
+    bash -c 'ninja -k 0 $(cat gen-targets.txt)'
+
+`<nng>` is an nng 1.x install (the desktop build's `build-mac/nng1`). Then the headers the compile looks for under
+`sysroot/include`:
+
+    I=$R/sysroot/include; mkdir -p $I && cd $I
+    for d in boost glm cairo pixman-1 poppler fontconfig git2 git2.h; do ln -s /opt/homebrew/include/$d .; done
+    ln -s /opt/homebrew/opt/curl/include/curl . ; ln -s /opt/homebrew/opt/sqlite/include/sqlite3.h . ; ln -s $R/src/freetype/include freetype2; ln -s $R/src/harfbuzz/src harfbuzz
+    ln -s $R/src/protobuf/src/google . ; ln -s $R/src/zstd/lib/zstd.h . ; ln -s $R/src/zstd/lib/zstd_errors.h .
+
+Leave the ODBC headers (`sql.h`) out: with them the database library backend compiles and the schematic engine
+then fails to link on nanodbc.
+
+and the build itself:
+
+    cd $J && JX_SRC=$J python3 tools/wasm-engine/gen-ninja.py
+    source $R/emsdk/emsdk_env.sh && cd $R/build/wasm && ninja -k 0      # about 17 minutes cold; some 35 files fail, see step 5
+    cd $J && bash tools/wasm-engine/link.sh && bash tools/wasm-engine/link-sch.sh
+    JX_ENGINE_DST=/tmp/junction-engine-mac bash tools/wasm-engine/package.sh   # without JX_ENGINE_DST it writes server/vendor/junction-engine
+
 ## Exporters, importers, netlists
 
 KiCad's jobs (what `kicad-cli` runs) are exposed as one call, `jx_job({job, input, output, settings, vars, list})`:
