@@ -2441,6 +2441,29 @@ async function planRoutesTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * main_paths: View > Main Path View (editor/pcbdialogs/main-paths.ts, pcbnew/analysis/main_paths.cpp) on the board
+ * engine here: the connections between the main devices with the small parts folded away, or the supply rails.
+ */
+async function mainPathsTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("Main Path View runs on the board engine, which is not available on this server.");
+  const mode = a.mode === undefined ? "main" : String(a.mode);
+  if (mode !== "main" && mode !== "power") throw new ToolError("mode is main or power.");
+  const rq: Record<string, unknown> = { kind: "main_paths", mode, max_lines: typeof a.max_lines === "number" ? a.max_lines : 200 };
+  if (typeof a.min_pads === "number") rq.min_pads = a.min_pads;
+  if (typeof a.max_mm === "number") rq.max_mm = a.max_mm;
+  if (Array.isArray(a.nets)) rq.nets = a.nets.map(String);
+  return withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("main_paths works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const r: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, rq);
+    if (!r) throw new ToolError("This server's board engine has no Main Path View yet; it comes with the next engine build.");
+    if (r.error) throw new ToolError(r.error);
+    return { result: Object.assign({ document: sess.entry.path }, r) };
+  });
+}
+
+/**
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
  * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
@@ -3118,6 +3141,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   part_from_datasheet: partFromDatasheetTool,
   enclosure_from_board: enclosureTool,
   plan_routes: planRoutesTool,
+  main_paths: mainPathsTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

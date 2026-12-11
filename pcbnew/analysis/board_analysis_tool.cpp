@@ -17,6 +17,7 @@
 
 #include "board_analysis_tool.h"
 #include "dialog_route_planner.h"
+#include "dialog_main_paths.h"
 #include "dialog_board_analysis.h"
 #include "dialog_thermal_3d.h"
 #include "dialog_em_simulation.h"
@@ -153,6 +154,13 @@ int BOARD_ANALYSIS_TOOL::OffGridItems( const TOOL_EVENT& aEvent )
 int BOARD_ANALYSIS_TOOL::RoutePlanner( const TOOL_EVENT& aEvent )
 {
     showOne<DIALOG_ROUTE_PLANNER>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionRoutePlanner" ) );
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::MainPathView( const TOOL_EVENT& aEvent )
+{
+    showOne<DIALOG_MAIN_PATHS>( getEditFrame<PCB_EDIT_FRAME>(), wxS( "JunctionMainPathView" ) );
     return 0;
 }
 
@@ -613,6 +621,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::AlignToGrid, PCB_ACTIONS::alignToGrid.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ReliabilityAnalysis, PCB_ACTIONS::reliabilityAnalysis.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::RoutePlanner, PCB_ACTIONS::routePlanner.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::MainPathView, PCB_ACTIONS::mainPathView.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::DesignRuleSets, PCB_ACTIONS::designRuleSets.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::LibraryDrift, PCB_ACTIONS::libraryDrift.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ToggleLiveDrc, PCB_ACTIONS::toggleLiveDrc.MakeEvent() );

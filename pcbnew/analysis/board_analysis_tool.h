@@ -46,6 +46,7 @@ public:
     int AlignToGrid( const TOOL_EVENT& aEvent );
     int ReliabilityAnalysis( const TOOL_EVENT& aEvent );
     int RoutePlanner( const TOOL_EVENT& aEvent );
+    int MainPathView( const TOOL_EVENT& aEvent );
     int DesignRuleSets( const TOOL_EVENT& aEvent );
     int LibraryDrift( const TOOL_EVENT& aEvent );
     int ToggleLiveDrc( const TOOL_EVENT& aEvent );

@@ -306,6 +306,7 @@ public:
     static TOOL_ACTION autoroute;
     static TOOL_ACTION fanoutBga;
     static TOOL_ACTION routePlanner;
+    static TOOL_ACTION mainPathView;
     static TOOL_ACTION retraceSelected;
     static TOOL_ACTION assignNetTool;
     static TOOL_ACTION sketchRoute;

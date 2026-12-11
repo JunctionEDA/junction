@@ -1098,6 +1098,56 @@
     }
   },
   {
+    "name": "main_paths",
+    "title": "Main path view (device-to-device connections, power rails)",
+    "write": false,
+    "description": "View > Main Path View on the board engine: the board's connections as a person plans placement. Small two-pad parts (resistors, capacitors, inductors, ferrites, diodes) fold away, so a connection through a series resistor counts from device to device; a main device is a footprint with min_pads (default 3) connected pads or more. mode main (default): links, one per pair of devices, with how many connections join them, the nets, their centres and how far apart they stand (far: true past max_mm), busiest first; and lines, each pin-to-pin connection with the small parts it passes through. mode power: the supply rails (ground left out) with the devices each one feeds, and the links along each rail. Use it to decide which devices to place side by side and which way each faces before placing or moving parts, and to check after a move that the busiest pairs stand close.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board document (default the project's board)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "main",
+            "power"
+          ],
+          "description": "main (signals between devices, default) or power (the supply rails)."
+        },
+        "min_pads": {
+          "type": "integer",
+          "description": "A footprint with this many connected pads or more is a main device (default 3)."
+        },
+        "max_mm": {
+          "type": "number",
+          "description": "Flag device pairs further apart than this (mm)."
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these nets."
+        },
+        "max_lines": {
+          "type": "integer",
+          "description": "At most this many pin-to-pin lines (default 200)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "simulate_power",
     "title": "Simulate power integrity and the board's temperature (DC drop, AC impedance, thermal map, 3D thermal)",
     "write": false,
