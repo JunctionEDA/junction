@@ -91,6 +91,17 @@ KICOMMON_API json QuoteItems( const json& aLines );
 /// The lines with quantity, alternates and whether a part is chosen, as the BOM view hands them to Summarize.
 KICOMMON_API json SummaryInput( const json& aLines, int aBoards );
 
+/**
+ * The price and stock chip on the selected part (the canvas chip in both editors, MCP get_component price): the
+ * quote item to ask POST /api/parts/quote for (null when the fields name no part), and with that item's quote line,
+ * the chip for aQty pieces: unit price at the best distributor, stock across distributors, supply risk level and a
+ * short text.  parts/supply.ts priceChip is the web twin.
+ */
+KICOMMON_API json PriceChipItem( const FIELDS& aFields, const std::string& aKey );
+KICOMMON_API json PriceChip( const FIELDS& aFields, const json& aQuoteLine, double aQty );
+/// A price as the chip writes it: "$0.0123", "€1.20", "12.50 SEK".
+KICOMMON_API std::string MoneyText( double aValue, const std::string& aCurrency );
+
 /// A number as JavaScript's String() writes it, and Number.toFixed and toLocaleString("en-US") for whole numbers.
 KICOMMON_API std::string JsNum( double aValue );
 KICOMMON_API std::string ToFixed( double aValue, int aDigits );

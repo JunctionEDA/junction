@@ -8,6 +8,7 @@ import { clearLive, toggleLiveDrc } from "./live-drc";
 import { leaveSheet } from "./schnets";
 import { setGroupCurrent, setToggle, setToggles, state, store } from "./appstore";
 import { partMarksOn, setPartMarks } from "./part-marks";
+import { partPricesOn, setPartPrices } from "./price-chip";
 import { commentOnAction, openThreadAction, openThreadOnDoc } from "./comments";
 import { chatAction, openChat, startCursorChat } from "./chat";
 import { loadVersions, saveVersionDialog, versionsCommand } from "./versions";
@@ -227,6 +228,8 @@ export const HANDLERS: Record<string, ActionHandler> = {
   commandSearch: () => { window.dispatchEvent(new Event("junction:palette")); },
   // View > Show Part Lifecycle Warnings: the badges on symbols whose vendor part is obsolete, NRND or short of stock (part-marks.ts)
   togglePartMarks: () => { const on = !partMarksOn(); setPartMarks(on); setToggle("togglePartMarks", on); },
+  // View > Show Part Prices: the price and stock chip by the selected part (price-chip.ts)
+  togglePartPrices: () => { const on = !partPricesOn(); setPartPrices(on); setToggle("togglePartPrices", on); },
   collabVendorParts: () => { if (!runModuleAction("vendorParts")) toast("Vendor parts are not loaded yet"); }, collabLeaveSession: () => navigate("/"), close: () => navigate("/"),
   // Tools > External Plugins: Refresh Plugins reloads the installed list, Open Plugin Directory shows it (the plugin manager)
   pluginsReload: () => { const P = (window as unknown as { KcPlugins?: { refresh?: () => Promise<void> } }).KcPlugins; if (P && P.refresh) void P.refresh(); },

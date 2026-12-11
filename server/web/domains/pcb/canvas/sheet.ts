@@ -37,6 +37,7 @@ import { INTERLINE, convertToNewOverbarNotation, parseMarkup, textWidth } from "
 import { base64Bytes, imageInfo } from "./tables-images";
 import { evaluateText } from "./text-eval";
 import type { Pt, SheetContext } from "./types";
+import { PRODUCT_VERSION } from "../generated/product-version";
 
 /** A point of a wks item: an offset from one corner of the framed area (lt / lb / rt / rb). */
 export interface WksCoord { x: number; y: number; anchor: string }
@@ -420,8 +421,8 @@ export function expandTextVars(text: unknown, resolve: VarResolver, depth?: numb
 const TWO = (n: number) => (n < 10 ? "0" : "") + n;
 const joinPath = (dir: string, name: string) => (dir ? dir.replace(/\/+$/, "") + "/" + name.replace(/^\/+/, "") : name);
 
-/** ds_painter.cpp:40 — `static const wxString productName = wxT( "KiCad E.D.A." )`. */
-export const PRODUCT_NAME = "KiCad E.D.A.";
+/** ds_painter.cpp:40 — `static const wxString productName = KICAD_COLLAB_PRODUCT_NAME`. */
+export const PRODUCT_NAME = "Junction";
 
 /**
  * The tokens DS_DRAW_ITEM_LIST::BuildFullText's own lambda answers, before it ever looks at the
@@ -444,15 +445,15 @@ export const TB_TOKENS = new Set(["ISSUE_DATE", "CURRENT_DATE", "CURRENT_TIME_HH
  * A field the document does not carry resolves to the empty string, exactly as KiCad's
  * resolver does — "Rev: ${REVISION}" on a schematic with no revision reads "Rev: ".
  *
- * ${KICAD_VERSION} is `productName + " " + GetBaseVersion()` (ds_painter.cpp:40,119-121); the base
- * version is the KiCad this tree builds, baked in by scripts/gen-version.js (canvas/version.ts) and
- * carried on doc.kicadVersion, so the web's title block reads the same string the desktop's does.
+ * ${KICAD_VERSION} is the product name and version, "Junction 2.4.1" (ds_painter.cpp:40,119-121):
+ * the version is packaging/VERSION, baked in by scripts/gen-version.js (generated/product-version.ts),
+ * so the web's title block reads the same string the desktop's does.
  */
 export function sheetTextVars(doc: Partial<SheetContext> | null | undefined): SheetVars {
   const tb: Record<string, string> = (doc && doc.titleBlock) || {};
   const now = new Date();
   const vars: SheetVars = {
-    KICAD_VERSION: PRODUCT_NAME + " " + str(doc && doc.kicadVersion),
+    KICAD_VERSION: PRODUCT_NAME + " " + PRODUCT_VERSION,
     "#": str(doc && doc.pageNumber) || "1",
     "##": String((doc && doc.sheetCount) || 1),
     SHEETNAME: str(doc && doc.sheetName),

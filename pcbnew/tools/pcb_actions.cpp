@@ -2792,6 +2792,22 @@ TOOL_ACTION PCB_ACTIONS::enclosureFromBoard( TOOL_ACTION_ARGS()
                      "connectors at the edge; export it as STEP or STL" ) )
         .Icon( BITMAPS::export_step ) );
 
+TOOL_ACTION PCB_ACTIONS::reuseLayout( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.reuseLayout" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Reuse Past Layout..." ) )
+        .Tooltip( _( "Place the selected chip's decoupling capacitors, crystal and other small parts as they were "
+                     "placed round the same chip on another board, with their tracks and vias" ) )
+        .Icon( BITMAPS::copy ) );
+
+TOOL_ACTION PCB_ACTIONS::layoutCandidates( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.layoutCandidates" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Layout Candidates..." ) )
+        .Tooltip( _( "Run Auto Place several ways, compare the results side by side by the length left to route, "
+                     "crossings and congestion, apply one or save them as branches" ) )
+        .Icon( BITMAPS::mode_module ) );
+
 TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )
         .Scope( AS_GLOBAL )
@@ -3759,6 +3775,13 @@ TOOL_ACTION PCB_ACTIONS::collabHistory( TOOL_ACTION_ARGS()
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "History" ) )
         .Tooltip( _( "Show the shared project's version history panel" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::showPartPrices( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.Collab.showPartPrices" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "Show Part Prices" ) )
+        .Tooltip( _( "Show the live price and stock of the selected part on the canvas (needs a Junction sign-in)" ) ) );
 
 TOOL_ACTION PCB_ACTIONS::collabCopyLink( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Collab.copyLink" )

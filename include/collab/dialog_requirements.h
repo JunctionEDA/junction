@@ -27,6 +27,7 @@
 #define DIALOG_REQUIREMENTS_H
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -64,7 +65,32 @@ struct REQUIREMENTS_HOST
 {
     std::function<std::vector<wxString>()>              selectedRefs;
     std::function<void( const std::set<wxString>& )>   showRefs;
+
+    /// Design assertions (the board editor only; pcbnew/analysis/design_assertions.cpp).  Given
+    /// { assertions: [ {id, key, text} ] } or { parse: text }, the engine's answer; empty where there is no board.
+    std::function<nlohmann::json( const nlohmann::json& )> runAssertions;
+    /// Show what a result line is about: the board items by id, and the place (mm), when it has one.
+    std::function<void( const std::vector<std::string>&, const std::optional<std::pair<double, double>>& )> showItems;
 };
+
+
+namespace ANALYSIS
+{
+
+/// The requirements of an online project that carry an assertion: [ {id, key, text, was?} ] (a REST call: blocking).
+nlohmann::json FetchAssertions( const wxString& aProjectId, wxString* aError = nullptr );
+/// Keep what the engine measured ({results: [...]}) with the requirements (a REST call: blocking; best effort).
+void KeepAssertionResults( const wxString& aProjectId, const wxString& aDocId, const nlohmann::json& aRun );
+
+/// Measure the assertions of every requirement of an online project with aRun and keep the outcome on the server
+/// (POST /api/projects/{id}/requirements/results).  Returns the engine's answer ({results, passed, failed}), or
+/// null when the project has no assertions or the server could not be reached.  aQuiet: no message boxes (after a
+/// save).  Blocking: call it off the UI thread or behind a busy cursor.
+nlohmann::json RunProjectAssertions( const wxString& aProjectId, const wxString& aDocId,
+                                     const std::function<nlohmann::json( const nlohmann::json& )>& aRun,
+                                     wxString* aError = nullptr );
+
+} // namespace ANALYSIS
 
 
 /// Inspect > Requirements... of the board and the schematic editor.
@@ -83,6 +109,8 @@ private:
     void highlight( const nlohmann::json& aRow );
     void importCsv();
     void exportCsv();
+    void runAssertions();
+    void showDetail();
 
     REQUIREMENTS_HOST m_host;
     wxString        m_projectId;
@@ -98,6 +126,10 @@ private:
     wxButton*     m_delete;
     wxButton*     m_import;
     wxButton*     m_export;
+    wxButton*     m_run;
+    wxListCtrl*   m_detail;
+    /// requirement id -> the engine's lines of the last Run Assertions here (they carry the items and the place)
+    std::map<long long, nlohmann::json> m_fresh;
 };
 
 #endif

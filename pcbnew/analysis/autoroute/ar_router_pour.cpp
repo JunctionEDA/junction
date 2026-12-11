@@ -1163,6 +1163,11 @@ void Router::feedThermals( NetInfo& net )
 }
 
 
+/// The last step of a run: every connection back to the width its net asks for, wherever the copper beside it
+/// leaves the room.  A connection that ends on a fine-pitch pad was searched at the width that fits between the
+/// pad's neighbours (classFor's cap), and a supply in a net class of its own was never widened again (powerWidth
+/// leaves those alone), so a USB-C connector's VBUS ran at 0.1 mm all the way to its fuse.  The neck now stays at
+/// the pad: a long segment that cannot take the width whole is cut, and each piece that has the room takes it.
 void Router::widen()
 {
     for( const ConnP& c : conns )
@@ -1175,6 +1180,12 @@ void Router::widen()
         if( !want )
             want = signalWidth( *c );
 
+        // the net's own width (its class, plan or impedance, and what its current needs): cut where a neck ends
+        const double own = c->pair ? 0 : ownWidth( c->net );
+        const bool   cut = own > c->cls->width + 1e-6 || powerWidth( c->net ) > 0;
+
+        want = std::max( want, own );
+
         if( !( want > c->cls->width + 1e-6 ) )
             continue;
 
@@ -1182,26 +1193,95 @@ void Router::widen()
         cur = c;
         curSoft = false;
 
+        std::vector<ObstacleP> shapes;
+        shapes.reserve( c->shapes.size() );
+
         for( const ObstacleP& o : c->shapes )
         {
+            shapes.push_back( o );
             Shape& sh = const_cast<Shape&>( *o->shape );   // widened in place, as route.ts does
 
-            if( sh.t != Shape::SEG )
+            if( sh.t != Shape::SEG || o->tuned )
                 continue;
 
             const double r0 = sh.r;
+            bool         done = !( want / 2 > r0 + 1e-6 );
 
             for( double w : { want, ( want + c->cls->width ) / 2 } )
             {
+                if( done )
+                    break;
+
                 sh.r = w / 2;
 
                 if( clearOf( sh, o->layers[0], c->net, c->cls->clr ) )
-                    break;
-
-                sh.r = r0;
+                    done = true;
+                else
+                    sh.r = r0;
             }
+
+            const double len = jsHypot( sh.b[0] - sh.a[0], sh.b[1] - sh.a[1] );
+
+            if( done || !cut || len < 1.0 )
+                continue;
+
+            // pieces of about half a millimetre, each as wide as its own surroundings allow
+            const int           n = std::min( 96, (int) std::ceil( len / 0.5 ) );
+            const Pt            a = sh.a, b = sh.b;
+            std::vector<double> rr( n, r0 );
+            bool                any = false;
+            auto at = [&]( int i ) { return Pt{ a[0] + ( b[0] - a[0] ) * i / n, a[1] + ( b[1] - a[1] ) * i / n }; };
+
+            for( int i = 0; i < n; i++ )
+            {
+                for( double w : { want, ( want + c->cls->width ) / 2 } )
+                {
+                    if( !( w / 2 > r0 + 1e-6 ) )
+                        continue;
+
+                    if( clearOf( Shape::Seg( at( i ), at( i + 1 ), w / 2 ), o->layers[0], c->net, c->cls->clr ) )
+                    {
+                        rr[i] = w / 2;
+                        any = true;
+                        break;
+                    }
+                }
+            }
+
+            if( !any )
+                continue;
+
+            // runs of equal width become one segment each; the first keeps this obstacle
+            bool first = true;
+
+            for( int i = 0; i < n; )
+            {
+                int k = i + 1;
+
+                while( k < n && std::abs( rr[k] - rr[i] ) < 1e-9 )
+                    k++;
+
+                if( first )
+                {
+                    sh.a = at( i );
+                    sh.b = k == n ? b : at( k );
+                    sh.r = rr[i];
+                    first = false;
+                }
+                else
+                {
+                    ObstacleP piece = std::make_shared<Obstacle>( *o );
+                    piece->shape = mk( Shape::Seg( at( i ), k == n ? b : at( k ), rr[i] ) );
+                    shapes.push_back( piece );
+                }
+
+                i = k;
+            }
+
+            stat.necksCut++;
         }
 
+        c->shapes = shapes;
         place( *c, 1 );
     }
 }

@@ -1164,8 +1164,8 @@ J AutorouteJson( const BOARD* aBoard, const J& aRequest )
 
     RouteOptions ropts = OptionsFromJson( opts );
 
-    if( ropts.pours.on )
-        AddConstraintCurrents( aBoard, ropts.pours );
+    // the currents size a supply's tracks whether or not pours are asked for (Router::ownWidth)
+    AddConstraintCurrents( aBoard, ropts.pours );
 
     RouteResult r = Route( *doc, ropts, progress, onRouter );
 

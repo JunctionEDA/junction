@@ -67,6 +67,10 @@ fn none(msg: &str) -> Response {
 
 /// GET /api/desktop/engine?abi=&sch_abi=
 pub async fn manifest(State(state): State<AppState>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
+    // ENGINE_OFFER_PAUSED=1 stops offering without touching the signing key (2.4.1 crashes on any offer)
+    if std::env::var("ENGINE_OFFER_PAUSED").is_ok_and(|v| !v.is_empty() && v != "0") {
+        return none("engine updates are paused");
+    }
     let Some(b) = bundle() else { return none("this server has no desktop engine") };
     let Some(sig) = &b.signature else { return none("this server does not sign engine bundles") };
     let want = |k: &str| q.get(k).and_then(|v| v.parse::<u64>().ok());

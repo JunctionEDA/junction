@@ -899,7 +899,7 @@ bool PGM_BASE::SetLanguage( wxString& aErrMsg, bool first_time )
         m_locale = new wxLocale;
         m_locale->Init( wxLANGUAGE_DEFAULT );
 
-        aErrMsg = _( "The KiCad language file for this language is not installed." );
+        aErrMsg = _( "The Junction language file for this language is not installed." );
         return false;
     }
 
@@ -940,7 +940,7 @@ bool PGM_BASE::SetDefaultLanguage( wxString& aErrMsg )
         m_locale = new wxLocale;
         m_locale->Init();
 
-        aErrMsg = _( "The KiCad language file for this language is not installed." );
+        aErrMsg = _( "The Junction language file for this language is not installed." );
         return false;
     }
 

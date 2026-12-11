@@ -105,7 +105,7 @@ const REUSED: &[(&str, bool, &str, Option<&str>)] = &[
     ("get_library_part", false, "Get library part", None),
 ];
 
-const APPLY_HEAD: &str = "Change a schematic sheet or the board. The edits are validated against the live document and applied together as one change, through the same collaboration pipeline as a person's own edits: everyone who has the project open sees them at once, marked as made by the person through this app. If any edit is invalid nothing is applied and each problem is reported with its reason, so correct it and call again. With dry_run nothing is applied and the result says what the edits would do. Returns what each edit did, for a schematic how pin connections changed (a tidy-up must leave them unchanged), the engines' reports for placement and routing, and a change_id that undo_changes takes to revert the whole call. Only make changes the person asked for. Before drawing on a schematic read get_design_guide (topic schematic): the site's owner has firm drawing rules (wires inside a block and labels only between blocks, horizontal labels, supplies up and ground down, decoupling capacitors in a row on shared rails). ";
+const APPLY_HEAD: &str = "Change a schematic sheet or the board. The edits are validated against the live document and applied together as one change, through the same collaboration pipeline as a person's own edits: everyone who has the project open sees them at once, marked as made by the person through this app. If any edit is invalid nothing is applied and each problem is reported with its reason, so correct it and call again. With dry_run nothing is applied and the result says what the edits would do. Returns what each edit did, for a schematic how pin connections changed (a tidy-up must leave them unchanged), the engines' reports for placement and routing, and a change_id that undo_changes takes to revert the whole call. Only make changes the person asked for. Before drawing on a schematic read get_design_guide (topic schematic): the site's owner has firm drawing rules (a hierarchy of sub-sheets with one function each and the block diagram on the root sheet, wires inside a block and labels only between blocks, horizontal labels, supplies up and ground down, decoupling capacitors in a row on shared rails). ";
 
 fn project_prop() -> Value {
     json!({ "type": "string", "description": "Project id or exact name, as listed by list_projects." })
@@ -272,7 +272,7 @@ fn build_catalog() -> Vec<Tool> {
     // The order a model reads them in: find the project, read, look, change, then the rest.
     let order = [
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
-        "get_items", "run_checks", "review_design", "check_layout", "hand_route", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
+        "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
         "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "get_geometry",
     ];
@@ -1370,7 +1370,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.
@@ -1437,7 +1437,7 @@ mod tests {
         let layout = guide("layout").unwrap();
         assert!(layout.contains("board.plan(") && layout.contains("board.stackup(") && !layout.contains("## Routing a board"));
         let quick = guide("quick").unwrap();
-        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.len() < 4000, "{}", quick.len());
+        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.contains("project.new_sheet(") && quick.len() < 4200, "{}", quick.len());
         let keys = guide("shortcuts").unwrap();
         assert!(keys.contains("P T Route Single Track") && keys.contains("P W Draw Wires") && !keys.contains("## Reviewing a design"));
         assert!(guide("nope").is_err());

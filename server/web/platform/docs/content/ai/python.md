@@ -26,7 +26,7 @@ print(board.check())
 
 ## What it covers
 
-Placing and wiring schematics, decoupling, nets and labels, syncing to the board, outlines, rules and stackups, zones (with priorities, so a pour of one rail can sit inside another net's plane), changing a part's footprint, placement and routing, checks, reviews, silkscreen, signal and power integrity, thermal, EM, fabrication outputs, drawings, panels, and parts from LCSC, Mouser, DigiKey, TI and ADI, including symbols and IPC-7351 footprints made from datasheets.
+Placing and wiring schematics, [hierarchical sub-sheets](/docs/ai/sub-sheets), decoupling, nets and labels, syncing to the board, outlines, rules and stackups, zones (with priorities, so a pour of one rail can sit inside another net's plane), changing a part's footprint, placement and routing, checks, reviews, silkscreen, signal and power integrity, thermal, EM, fabrication outputs, drawings, panels, and parts from LCSC, Mouser, DigiKey, TI and ADI, including symbols and IPC-7351 footprints made from datasheets.
 
 The full API reference is the MCP tool `get_design_guide` with topic `python`.
 

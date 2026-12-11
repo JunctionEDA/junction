@@ -106,6 +106,7 @@
 #include <tool/tool_dispatcher.h>
 #include <tool/action_toolbar.h>
 #include <tool/reopen_panels_tool.h>
+#include <collab/price_chip.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
 #include <tool/embed_tool.h>
@@ -1293,6 +1294,8 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::collabProposals,    ENABLE( collabLive ) );
     mgr->SetConditions( PCB_ACTIONS::collabFollow,       ENABLE( collabLive ) );
     mgr->SetConditions( PCB_ACTIONS::collabHistory,      ENABLE( collabLive ) );
+    mgr->SetConditions( PCB_ACTIONS::showPartPrices,
+                        CHECK( []( const SELECTION& ) { return PRICE_CHIP::Enabled(); } ) );
 
     mgr->SetConditions( ACTIONS::save,         ENABLE( SELECTION_CONDITIONS::ShowAlways ) );
     mgr->SetConditions( ACTIONS::undo,         ENABLE( undoCond ) );
@@ -2880,7 +2883,7 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
     {
         DisplayErrorMessage( this, _( "Cannot update the PCB because PCB editor is opened in stand-alone mode. "
                                       "In order to create or update PCBs from schematics, you must launch the "
-                                      "KiCad project manager and create a project." ) );
+                                      "Junction project manager and create a project." ) );
         return false;       // Not in standalone mode
     }
 
@@ -2934,7 +2937,7 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
         wxString extra_info = e.Problem() + wxT( " : " ) + e.What() + wxT( " at " ) + e.Where();
 
         DisplayErrorMessage( this, _( "Received an error while reading netlist.  Please report this issue to "
-                                      "the KiCad team using the menu Help->Report Bug." ),
+                                      "the Junction team using the menu Help->Report Bug." ),
                              extra_info );
         return false;
     }

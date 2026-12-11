@@ -540,11 +540,13 @@ test("drawing sheet: title-block rules and text land on KiCad's anchors, with it
   assert.deepStrictEqual(place("Acme"), [178.0022, 180.0072, 1.5, 0.3, "left", "middle", true, false]);
   assert.deepStrictEqual(place("one"), [178.0022, 177.0072, 1.5, 0.15, "left", "middle", false, false]);
   assert.deepStrictEqual(place("four"), [178.0022, 168.0072, 1.5, 0.15, "left", "middle", false, false]);
-  // ${KICAD_VERSION} is `productName + " " + GetBaseVersion()` (ds_painter.cpp:40,119-121) — the cell
-  // at wks (pos 109 4.1), bottom-left of the title block.  The base version is baked in from the KiCad
-  // this tree builds (canvas/version.ts) so the desktop and the web read the same string.
-  assert.deepStrictEqual(place("KiCad E.D.A. 9.9.9"), [178.0022, 195.9072, 1.5, 0.15, "left", "middle", false, false]);
-  assert.strictEqual(K.PRODUCT_NAME, "KiCad E.D.A.");
+  // ${KICAD_VERSION} is the product's name and version, "Junction 2.4.1" (ds_painter.cpp:40,119-121) — the
+  // cell at wks (pos 109 4.1), bottom-left of the title block.  The version is packaging/VERSION
+  // (generated/product-version.ts) so the desktop and the web read the same string.
+  const productCell = texts.find((g) => /^Junction \d+\.\d+\.\d+$/.test(g.text));
+  assert(productCell, "the version cell reads Junction and the product version");
+  assert.deepStrictEqual(place(productCell.text), [178.0022, 195.9072, 1.5, 0.15, "left", "middle", false, false]);
+  assert.strictEqual(K.PRODUCT_NAME, "Junction");
   assert(!texts.some((t) => t.text.indexOf("KICAD_VERSION") >= 0 || t.text.indexOf("${") >= 0), "no unresolved references");
 });
 
@@ -552,7 +554,7 @@ test("drawing sheet: empty title-block fields keep their labels, as KiCad's reso
   const bare = K.parseDoc('(kicad_sch (version 20250114) (generator "e") (paper "A4"))');
   const { texts } = sheetOf(bare);
   for (const t of ["Date: ", "Rev: ", "Title: ", "File: ", "Sheet: ", "Size: A4", "Id: 1/1"]) assert(texts.some((g) => g.text === t), "expected " + JSON.stringify(t));
-  assert(texts.some((g) => g.text.startsWith("KiCad E.D.A. ")), "the version cell is drawn on every page");
+  assert(texts.some((g) => g.text.startsWith("Junction ")), "the version cell is drawn on every page");
   assert(!texts.some((t) => t.text === ""), "an empty ${COMPANY} / ${COMMENTn} draws nothing at all");
   assert.strictEqual(K.parseDoc(A4_SCH).pageNumber, "3");
   assert.deepStrictEqual(K.parseDoc(A4_SCH).titleBlock, { title: "My Board", date: "2026-01-02", rev: "B", company: "Acme", comment1: "one", comment4: "four" });

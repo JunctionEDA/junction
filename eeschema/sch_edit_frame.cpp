@@ -79,6 +79,7 @@
 #include <connectivity/conn_facade.h>
 #include <sim/simulator_frame.h>
 #include <sim/operating_point.h>
+#include <collab/price_chip.h>
 #include <tool/action_manager.h>
 #include <tool/action_toolbar.h>
 #include <tool/common_control.h>
@@ -993,6 +994,8 @@ void SCH_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( SCH_ACTIONS::collabProposals,    ENABLE( collabLive ) );
     mgr->SetConditions( SCH_ACTIONS::collabFollow,       ENABLE( collabLive ) );
     mgr->SetConditions( SCH_ACTIONS::collabHistory,      ENABLE( collabLive ) );
+    mgr->SetConditions( SCH_ACTIONS::showPartPrices,
+                        CHECK( []( const SELECTION& ) { return PRICE_CHIP::Enabled(); } ) );
 
     mgr->SetConditions( ACTIONS::cut,                 ENABLE( hasElements ) );
     mgr->SetConditions( ACTIONS::copy,                ENABLE( hasElements ) );
@@ -1595,7 +1598,7 @@ void SCH_EDIT_FRAME::OnUpdatePCB()
     if( Kiface().IsSingle() )
     {
         DisplayError( this,  _( "Cannot update the PCB because the Schematic Editor is opened in stand-alone "
-                                "mode. In order to create/update PCBs from schematics, launch the main KiCad "
+                                "mode. In order to create/update PCBs from schematics, launch the main Junction "
                                 "application and create a project." ) );
         return;
     }

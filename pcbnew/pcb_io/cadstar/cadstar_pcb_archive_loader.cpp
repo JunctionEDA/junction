@@ -76,7 +76,7 @@ void CADSTAR_PCB_ARCHIVE_LOADER::Load( BOARD* aBoard, PROJECT* aProject )
     {
         // Note that we allow the floating point output here because this message is displayed to the user and should
         // be in their locale.
-        THROW_IO_ERRORF( _( "The design is too large and cannot be imported into KiCad. \n"
+        THROW_IO_ERRORF( _( "The design is too large and cannot be imported into Junction. \n"
                             "Please reduce the maximum design size in CADSTAR by navigating to: \n"
                             "Design Tab -> Properties -> Design Options -> Maximum Design Size. \n"
                             "Current Design size: %s x %s. \n"

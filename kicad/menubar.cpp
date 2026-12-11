@@ -23,6 +23,7 @@
 #include <settings/common_settings.h>
 #include <advanced_config.h>
 #include <bitmaps.h>
+#include <collab/collab_product.h>
 #include <file_history.h>
 #include <kiplatform/policy.h>
 #include <kiway.h>
@@ -229,7 +230,7 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     fileMenu->Add( KICAD_MANAGER_ACTIONS::unarchiveProject );
 
     fileMenu->AppendSeparator();
-    fileMenu->AddQuitOrClose( nullptr, wxS( "KiCad" ) );
+    fileMenu->AddQuitOrClose( nullptr, KICAD_COLLAB_PRODUCT_NAME );
 
     //-- Edit menu -----------------------------------------------------------
     //

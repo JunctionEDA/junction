@@ -391,7 +391,7 @@ void WIDGET_HOTKEY_LIST::editItem( wxTreeListItem aItem, int aEditId )
 
         if( IsReservedHotkey( key.value(), &reservedKeyName ) )
         {
-            wxString msg = wxString::Format( _( "'%s' is a reserved hotkey in KiCad and cannot be assigned." ),
+            wxString msg = wxString::Format( _( "'%s' is a reserved hotkey in Junction and cannot be assigned." ),
                                              reservedKeyName );
 
             DisplayErrorMessage( this, msg );

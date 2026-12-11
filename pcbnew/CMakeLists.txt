@@ -551,6 +551,9 @@ set( PCBNEW_CLASS_SRCS
     analysis/constraint_model.cpp
     analysis/body_clearance.cpp
     analysis/enclosure.cpp
+    analysis/layout_reuse.cpp
+    analysis/layout_candidates.cpp
+    analysis/design_assertions.cpp
     analysis/testpoints.cpp
     analysis/panelize.cpp
     analysis/board_extras.cpp
@@ -610,6 +613,8 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_constraint_manager.cpp
     analysis/dialog_tools_menu.cpp
     analysis/dialog_enclosure.cpp
+    analysis/dialog_layout_reuse.cpp
+    analysis/dialog_layout_candidates.cpp
     analysis/enclosure_occ.cpp
 
     tools/array_tool.cpp

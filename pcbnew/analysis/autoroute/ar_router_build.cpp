@@ -19,6 +19,7 @@
 // to connect), the fan-out before routing, and the rule classes.
 
 #include "ar_router.h"
+#include "../constraint_model.h"
 
 #include "../bga_fanout.h"   // JsNumber
 #include "ar_names.h"
@@ -2766,6 +2767,62 @@ double Router::powerWidth( const std::string& netKey )
     return opts.powerWidth && *opts.powerWidth > 0 ? *opts.powerWidth : std::min( 0.5, std::max( 0.3, w * 2 ) );
 }
 
+/// The vias a connection of a net may use.  A USB data line takes none (guideFor), with one exception: the
+/// connection that joins a reversible connector's twin pins (USB-C A6/B6, A7/B7).  The four pads alternate D-, D+,
+/// D-, D+ in one row, so on one layer the second twin can only be reached by a track round the whole connector
+/// (the Artix-7 board: D- 16 mm longer than D+, under the receptacle).  That one short link may hop under the other
+/// line with two vias; the path from the connector to the chip still takes none.
+double Router::viaBudget( const Conn& c, const Guide& gd )
+{
+    if( !gd.twinHop || gd.maxVias > 0 || !c.a || !c.b )
+        return gd.maxVias;
+
+    const std::string* ra = padNames.get( key3( c.a->p ) );
+    const std::string* rb = padNames.get( key3( c.b->p ) );
+
+    if( ra && rb && !ra->empty() && !rb->empty() && partOfName( *ra ) == partOfName( *rb ) )
+        return 2;
+
+    return gd.maxVias;
+}
+
+/// The width a net runs at where nothing narrows it: its plan's, else the one its impedance asks for, else its net
+/// class's; and never less than IPC-2221 asks for the current the net is known to carry (the Constraint Manager's,
+/// or pours.currents), at the outer copper's thickness and the allowed temperature rise.
+double Router::ownWidth( const std::string& netKey )
+{
+    const NetPlan* plan = opts.planOf( netKey );
+
+    if( plan && plan->width > 0 )
+        return plan->width;
+
+    if( const double zw = zWidth.value( netKey, 0 ) )
+        return zw;
+
+    const MNetclass nc = s.netclassOf( netKey );
+    double          w = std::max( nc.hasTrack ? nc.track_width : s.trackWidth, s.minTrackWidth );
+
+    if( const double* amps = opts.pours.currents.get( netKey ) )
+    {
+        if( *amps > 0 )
+        {
+            double thick = 0.035;
+
+            for( const STACKUP_LAYER& sl : m.stackup.layers )
+            {
+                if( sl.copper && !m.copper.empty() && sl.name == m.copper[0] && sl.thickness > 0 && sl.thickness < 1 )
+                    thick = sl.thickness;
+            }
+
+            const double rise = opts.pours.tempRise > 0 ? opts.pours.tempRise : 10;
+            // to the hundredth of a millimetre above, and no wider than 3 mm: beyond that the net wants a pour
+            w = std::max( w, std::min( 3.0, std::ceil( CM::Ipc2221Width( *amps, rise, thick, false ) * 100 - 1e-6 ) / 100 ) );
+        }
+    }
+
+    return w;
+}
+
 /// The cluster a connection lies inside (both its pads belong to parts of one cluster), or "".
 std::string Router::groupFor( const Conn& c )
 {
@@ -2804,6 +2861,7 @@ Guide Router::guideFor( const std::string& netKey )
                          && !!pairName( netKey );
     g.allowVias = allowVias && !( plan.allowVias && !*plan.allowVias );
     g.maxVias = usbData ? 0 : !plan.maxVias ? INF : std::max( 0.0, *plan.maxVias );
+    g.twinHop = usbData;
 
     for( const Box& b : plan.avoid )
     {

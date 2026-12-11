@@ -19,8 +19,15 @@ TARGETS={'core','kimath','sexpr','kicommon','common','pcbcommon','connectivity',
 WXI=['-I'+ROOT+'/build/wx/lib/wx/include/emscripten-wasm-unicode-static-3.2','-I'+ROOT+'/wxwidgets/include']
 SYSI={'/usr/include/cairo':'cairo','/usr/include/pixman-1':'pixman-1','/usr/include/freetype2':'freetype2',
       '/usr/include/harfbuzz':'harfbuzz','/usr/include/poppler/glib':'poppler/glib','/usr/include/poppler':'poppler'}
+# a macOS native tree names the same headers under Homebrew's prefix
+for _p in ('/opt/homebrew/include','/usr/local/include'):
+    for _k,_v in list(SYSI.items()):
+        if _k.startswith('/usr/include/'): SYSI[_p+_k[len('/usr/include'):]]=_v
 DROPD=('__WXGTK__','WXUSINGDLL','KICAD_WAYLAND','RHI_HAS_VULKAN','BOOST_ATOMIC_DYN_LINK','BOOST_CHRONO_DYN_LINK',
-       'BOOST_LOCALE_DYN_LINK','BOOST_THREAD_DYN_LINK','KICAD_UPDATE_CHECK','KICAD_NATIVE_MODEL_PREVIEW')
+       'BOOST_LOCALE_DYN_LINK','BOOST_THREAD_DYN_LINK','KICAD_UPDATE_CHECK','KICAD_NATIVE_MODEL_PREVIEW',
+       # what a macOS native tree adds
+       '__WXMAC__','__WXOSX__','__WXOSX_COCOA__','RHI_HAS_METAL','DARWIN','GL_SILENCE_DEPRECATION',
+       'BOOST_CHARCONV_DYN_LINK','BOOST_CONTAINER_DYN_LINK','BOOST_DATE_TIME_DYN_LINK')
 EH='-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sWASM_LEGACY_EXCEPTIONS=1'
 TH='-pthread -matomics -mbulk-memory' if MT else '-mbulk-memory -DKICAD_SINGLE_THREAD_POOL'
 BASE=f'-O2 {EH} {TH} -D__WXWASM__ -D_FILE_OFFSET_BITS=64 -DNDEBUG -DKICAD_USE_FONTCONFIG=0 -fvisibility=hidden -fvisibility-inlines-hidden -w ' \
@@ -37,7 +44,7 @@ for e in cc:
     tgt=m.group(2)
     if tgt not in TARGETS: continue
     f=e['file']
-    if not os.path.exists(f): continue
+    if not os.path.exists(f) or f.endswith('.mm'): continue
     fl=[]; i=1
     while i<len(a):
         x=a[i]

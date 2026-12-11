@@ -27,6 +27,7 @@ import "../router/index";
 import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
+import { candidateLine, findLayouts } from "../ai/layout-reuse";
 import { textFaces } from "../fonts-used";
 import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
@@ -61,6 +62,7 @@ import { renderPicture, svgTextToPaths, textPaths, turnSvg, type Emphasis } from
 import { PCB_BG as PCB_PICTURE_BG } from "../canvas/colors";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
+import { sheetFiles } from "../ai/hierarchy";
 import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
@@ -193,7 +195,7 @@ function session(entry: DocEntry): DocSession {
 /** The assistant's tools as an activity beside its name on everyone's canvas (a person's tool shows the same way). */
 const ACTIVITY: Record<string, string> = {
   apply_changes: "Editing", undo_changes: "Undoing a change", redo_changes: "Redoing a change", run_python: "Running a script",
-  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
+  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", layout_reuse: "Reusing a layout", layout_candidates: "Comparing layouts", design_assertions: "Checking assertions", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
   render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
   list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
   get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
@@ -377,15 +379,77 @@ const proPaths = (r: any): string[][] => (r && typeof r.pro_edits === "string" ?
 function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, unknown>; rigidFlex?: unknown; paths?: { path: string[]; value: unknown }[] }): void {
   for (const p of was.paths || []) setPath(pro, p.path, p.value);
   if (was.rigidFlex !== undefined) { if (was.rigidFlex === null) { if (pro.junction) delete pro.junction.rigid_flex; } else { pro.junction = pro.junction || {}; pro.junction.rigid_flex = was.rigidFlex; } }
-  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; ns.classes = was.classes;
+  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 4 } }; ns.classes = was.classes;
   const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {}; const rules = ds.rules = ds.rules || {};
   for (const [k, v] of Object.entries(was.rules)) if (v !== undefined) rules[k] = v;
 }
 
+/**
+ * layout_reuse: the chip's layouts on the person's other boards (and this one), each with the plan of what would
+ * move; mode apply runs apply_changes op reuse_layout with the same choice, so it is undoable and can be proposed.
+ */
+async function layoutReuse(req: Request): Promise<Reply> {
+  const a = req.args || {};
+  if (typeof a.ref !== "string" || !a.ref) throw new ToolError("ref is the chip on this board whose layout to reuse (U3).");
+  const opts = { radius: typeof a.radius === "number" ? a.radius : undefined, routing: a.routing !== false, self: a.self !== false, online: a.online !== false, projects: Array.isArray(a.projects) ? a.projects.map(String) : undefined };
+  if (a.mode === "apply") {
+    const edit: Record<string, unknown> = { op: "reuse_layout", ref: a.ref, candidate: a.candidate, anyway: a.anyway === true, ...opts };
+    return applyChanges(Object.assign({}, req, { tool: "apply_changes", args: { project: a.project, document: a.document || "board", title: `Reuse the layout of ${a.ref}`, edits: [edit], propose: a.propose === true, dry_run: a.dry_run === true } }));
+  }
+  if (a.mode !== undefined && a.mode !== "find") throw new ToolError("mode is find or apply.");
+  return withDocument(req, a.document || "board", async (_sess, doc) => {
+    const ans = await findLayouts(doc, { ref: a.ref, ...opts, max: 12 }, design.openEntry()?.docId || null);
+    const candidates = ans.candidates.map((c, i) => ({
+      candidate: i, source: c.source, chip: c.ref, footprint: c.footprint, value: c.value, score: c.score, matched: c.matched, members: c.members,
+      summary: candidateLine(c),
+      moves: c.plan.moves.map((m) => ({ ref: m.ref, x: m.x, y: m.y, rotation: m.rotation, side: m.side, takes_place_of: m.from })),
+      tracks: c.plan.tracks.length, vias: c.plan.vias.length,
+      unmatched: c.plan.unmatched.length ? c.plan.unmatched : undefined, left_here: c.plan.left.length ? c.plan.left : undefined,
+      overlaps: c.plan.overlaps.length ? c.plan.overlaps : undefined, conflicts: c.plan.conflicts.length ? c.plan.conflicts.slice(0, 12) : undefined,
+      notes: c.plan.notes.length ? c.plan.notes : undefined, template: a.with_template === true ? c.template : undefined }));
+    return { result: { chip: ans.anchor, candidates, skipped: ans.skipped.length ? ans.skipped : undefined, boards_searched: ans.searched, online: ans.online,
+      note: candidates.length ? "Apply one with layout_reuse mode apply and candidate (its index), or apply_changes {op: \"reuse_layout\", ref, candidate}. propose: true puts it on a card first." : "No other layout of this chip was found." } };
+  });
+}
+
+/** The sheet files a running script has made (run_python takes them away again when the script fails or was a dry run); null outside a script. */
+let scriptSheets: { docId: string; path: string }[] | null = null;
+/**
+ * Take a sheet file made for a change that then did not happen out of the project again (the server's own rule for
+ * a sheet file no schematic names, src/sheets.rs: DELETE /api/docs is for library files).  Answers why when it stays.
+ */
+async function dropSheetFile(p: Project, docId: string): Promise<string | null> {
+  const s = sessions.get(docId); if (s) { try { s.close(); } catch { /* gone */ } sessions.delete(docId); }
+  try {
+    const r = await W.fetch(`/api/docs/${docId}/remove-unused-sheet`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    if (!r.ok) return `the server answered ${r.status}`;
+    const j: any = await r.json().catch(() => null);
+    if (!j || j.ok !== true) return String((j && j.reason) || "the server kept it");
+    const i = p.docs.findIndex((d) => d.docId === docId); if (i >= 0) p.docs.splice(i, 1);
+    return null;
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
+}
 async function applyChanges(req: Request, live = false, stage?: (sess: DocSession) => void): Promise<Reply> {
   const p = needProject(req); const args = req.args || {};
   return withDocument(req, args.document, async (sess, _doc, ed) => {
-    const prop = await buildProposal({ title: args.title, rationale: args.rationale, edits: args.edits });
+    // a new sub-sheet (the add_sheet edit): its file is made on the server before its sheet symbol is drawn; a dry run makes none
+    const made: { docId: string; path: string }[] = [];
+    sheetFiles.ensure = async (path: string, seed: string) => {
+      const have = p.docs.find((d) => d.path === path); if (have) return { docId: have.docId, path: have.path, created: false };
+      if (args.dry_run || args.propose === true) return { docId: "", path, created: true };
+      needWrite(req, p); if (ed.viewOnly) throw new ToolError(`You have view-only access to ${p.name}.`);
+      const res = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "kicad_sch" }); if (!res || !res.docId) throw new ToolError(`${path} could not be made.`);
+      if (!res.existing) { const r = await W.fetch(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed }); if (!r.ok) throw new ToolError(`${path} could not be written (${r.status}).`); }
+      const entry = { docId: res.docId, path: res.path || path, docType: "kicad_sch" } as DocEntry;
+      if (!p.docs.some((d) => d.docId === entry.docId)) p.docs.push(entry);
+      if (!res.existing) { made.push({ docId: entry.docId, path: entry.path }); if (scriptSheets) scriptSheets.push({ docId: entry.docId, path: entry.path }); }
+      return { docId: entry.docId, path: entry.path, created: !res.existing };
+    };
+    let prop: Awaited<ReturnType<typeof buildProposal>>;
+    try { prop = await buildProposal({ title: args.title, rationale: args.rationale, edits: args.edits }); }
+    catch (e) { if (!scriptSheets) for (const m of made) await dropSheetFile(p, m.docId); throw e; }
+    finally { sheetFiles.ensure = null; }
+    if (args.propose === true && (args.edits || []).some((e: any) => e && e.op === "add_sheet" && !p.docs.some((d) => d.path === (e.__sheet && e.__sheet.path)))) throw new ToolError("A new sub-sheet makes a file, so it cannot wait as a proposal: apply add_sheet directly (undo_changes takes the sheet symbol back).");
     const summary: any = { document: prop.docPath, edits: prop.lines.map((l) => l.text), details: prop.details,
       connectivity: !prop.connectivity ? undefined : prop.connectivity.length
         ? { changed: prop.connectivity, note: "These pins are connected differently by the change. If that is not what it is for (a tidy-up must not change connections), undo it and apply a corrected version." }
@@ -422,6 +486,7 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
         record: setup.length || rules ? { docId: sess.entry.docId, title: prop.title, edits: summary.edits, undo: Object.assign({}, undo, rules ? { rules } : {}) } : undefined };
     }
     if (prop.changes.length) {
+      design.forgetDocs();   // the copies kept of the project's other documents are older than this change
       try { undo = await sess.commit(prop.changes, live); }
       catch (e) { if (rules) throw new ToolError(`${e instanceof Error ? e.message : String(e)} The board rules of this change were saved; the other edits were not applied.`); throw e; }
     }
@@ -886,6 +951,10 @@ async function runPython(req: Request): Promise<Reply> {
   const live = a.live !== false; const title = typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 120) : "Python script";
   const limit = Math.max(5, Math.min(PY_MAX_S, Number(a.timeout_s) || PY_DEFAULT_S)) * 1000;
   const records: ChangeRecord[] = []; let calls = 0;
+  const sheetsMade: { docId: string; path: string }[] = []; scriptSheets = sheetsMade;
+  /** The sub-sheet files of a run that is not kept (a dry run, a script that failed) leave the project with it. */
+  const sheetsLeft: { document: string; why: string }[] = [];
+  const dropSheets = async () => { scriptSheets = null; for (const m of sheetsMade.splice(0)) { staged.delete(m.docId); const why = await dropSheetFile(p, m.docId); if (why) { sheetsLeft.push({ document: m.path, why }); console.error("mcp host: sheet file not removed", m.path, why); } } };
   // Planned first, drawn after: while the script runs its edits stay in the host's copy of each document (it reads,
   // measures and checks them there), and the people watching see each document drawn once, live, at its final
   // places, when the script ends or calls project.publish().  plan: false sends each batch as it is made.
@@ -977,7 +1046,7 @@ async function runPython(req: Request): Promise<Reply> {
   // is part of the script: it is waited for, so that it is taken back with the rest and not left behind unreported.
   try { await chain; } catch { /* each call answers its own error */ }
   if (done.ok && dry) {
-    drop();
+    drop(); await dropSheets(); design.forgetDocs();
     // what could not be staged (the board's layer set-up, its rules in the project file) was applied: take it back
     let clean = true;
     try {
@@ -990,12 +1059,16 @@ async function runPython(req: Request): Promise<Reply> {
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     return { result: { ok: true, dry_run: true, output: clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined, result: done.result, refused: Array.isArray(done.refused) && done.refused.length ? done.refused : undefined,
       notes: Array.isArray(done.notes) && done.notes.length ? done.notes : undefined, would_change: would,
+      sheet_files_left: sheetsLeft.length ? sheetsLeft : undefined,
       design: clean ? "Dry run: nothing was changed and nobody saw it. When the output shows no errors and nothing refused, run the same script again without dry_run; it is then drawn once." : "Dry run, but the board set-up it changed could not all be taken back; read the design before going on.", calls, seconds } };
   }
   if (done.ok) {
     try { await publish(); }
     catch (e) { drop(); left = Number((e as any)?.left) || 0; Object.assign(done, { ok: false, error: `The finished drawing could not be sent: ${e instanceof Error ? plain(e.message) : String(e)}` }); }
   } else drop();
+  if (!done.ok && a.keep_on_error !== true) await dropSheets();
+  scriptSheets = null;
+  design.forgetDocs();   // what was read of a document before the script drew on it is not kept for the next call
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const output = clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined;
   const notes = Array.isArray(done.notes) && done.notes.length ? done.notes : undefined;
@@ -1016,7 +1089,7 @@ async function runPython(req: Request): Promise<Reply> {
     // never "Nothing was changed" over a drawing that could not all be taken back
     const stuck = left > 0 ? `${left} item${left === 1 ? "" : "s"} the script had drawn could not be taken back and ${left === 1 ? "is" : "are"} still in the document; read the design before going on.`
       : left < 0 ? "Part of what the script drew may still be in the document (the server could not be read again); read the design before going on." : "";
-    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: [rolled, stuck].filter(Boolean).join(" ") || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), seconds };
+    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: [rolled, stuck].filter(Boolean).join(" ") || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), sheet_files_left: sheetsLeft.length ? sheetsLeft : undefined, seconds };
     return kept ? { result: res, records: mergeRecords(title, records) } : { result: res };
   }
   const merged = mergeRecords(title, records);
@@ -1858,7 +1931,7 @@ async function partLibrariesTool(req: Request): Promise<Reply> {
 async function requirementsTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
   const all = async () => ((await api(`/api/projects/${p.projectId}/requirements`)).requirements || []) as any[];
-  const show = (r: any) => ({ key: r.key, title: r.title, text: r.text || undefined, status: r.status, links: r.links, verification: r.verification || undefined, updated: r.updatedAt });
+  const show = (r: any) => ({ key: r.key, title: r.title, text: r.text || undefined, status: r.status, links: r.links, verification: r.verification || undefined, assertion: r.assertion || undefined, check: r.result ? (r.result.pass ? "pass" : "fail") : undefined, updated: r.updatedAt });
   const byKey = async (k: unknown) => { const key = String(k || "").trim(); if (!key) throw new ToolError("key is required (REQ-3)."); const r = (await all()).find((x) => x.key === key); if (!r) throw new ToolError(`There is no requirement ${key}.`); return r; };
   if (action === "list") return { result: { requirements: (await all()).map(show) } };
   if (action === "coverage") {
@@ -1875,7 +1948,7 @@ async function requirementsTool(req: Request): Promise<Reply> {
       note: rows.length ? `${rows.length - unlinked.length} of ${rows.length} linked to the design; ${counts.met + counts.waived} met or waived.` : "No requirements yet: action add makes one." } };
   }
   needWrite(req, p);
-  const fields = (o: any) => { const out: any = {}; for (const k of ["title", "text", "status", "verification"]) if (typeof a[k] === "string") out[k] = a[k]; return Object.assign(out, o); };
+  const fields = (o: any) => { const out: any = {}; for (const k of ["title", "text", "status", "verification", "assertion"]) if (typeof a[k] === "string") out[k] = a[k]; return Object.assign(out, o); };
   if (action === "add") { if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is required."); return { result: show(await post(`/api/projects/${p.projectId}/requirements`, fields({ key: a.key || undefined, links: Array.isArray(a.links) ? a.links : undefined }))) }; }
   if (action === "import") {
     const parsed = parseRequirementsCsv(String(a.csv || "")); if (parsed.error) throw new ToolError(parsed.error);
@@ -2463,6 +2536,143 @@ async function mainPathsTool(req: Request): Promise<Reply> {
   });
 }
 
+/** The wire changes that move the footprints to placements (router/place.ts placementChanges, by id). */
+function placementWireChanges(doc: any, placements: any[]): any[] {
+  const k: any = design.K(), P: any = (globalThis as any).PcbTools; const out: any[] = [];
+  const norm = (d: number): number => ((Math.round(d * 1e6) / 1e6) % 360 + 360) % 360;
+  for (const pl of placements) {
+    const it = doc.items.get(pl.id); if (!it || it.kind !== "footprint") continue;
+    out.push(...P.transformChanges(doc, [it.id], (node: any) => {
+      const layer = k.kid(node, "layer"); const back = !!layer && k.str(layer[1]) === "B.Cu"; let [x, y, rot] = k.atOf(node);
+      if ((pl.side === "back") !== back) { P.flipNode(node, x, doc); [x, y, rot] = k.atOf(node); }
+      const turn = norm(pl.rot - rot); if (turn) P.rotateNode(node, x, y, turn);
+      if (Math.abs(pl.x - x) > 1e-9 || Math.abs(pl.y - y) > 1e-9) P.translateNode(node, pl.x - x, pl.y - y);
+      return Math.abs(pl.x - x) > 1e-9 || Math.abs(pl.y - y) > 1e-9 || turn !== 0 || (pl.side === "back") !== back;
+    }));
+  }
+  return out;
+}
+
+/**
+ * layout_candidates: Tools > Layout Candidates (editor/pcbdialogs/layout-candidates.ts, pcbnew/analysis/layout_candidates.cpp)
+ * on the board engine here.  find: Auto Place run several ways, each scored, with the board as it stands for
+ * comparison.  apply: one candidate placed on the board (apply_changes move edits: undoable, can be proposed).
+ * branches: the named candidates saved as branches of the project, each starting with that placement.
+ * The same count, seed, spacing and parts give the same candidates, so a name from find means the same placement later.
+ */
+async function layoutCandidatesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("Layout Candidates runs on the board engine, which is not available on this server.");
+  const mode = a.mode === undefined ? "find" : String(a.mode);
+  if (!["find", "apply", "branches"].includes(mode)) throw new ToolError("mode is find, apply or branches.");
+  if (mode !== "find") needWrite(req, p);
+  const rq: Record<string, unknown> = { kind: "layout_candidates", count: typeof a.count === "number" ? a.count : 4, seed: typeof a.seed === "number" ? a.seed : 1, preview: false };
+  if (typeof a.spacing === "number") rq.spacing = a.spacing;
+  if (Array.isArray(a.parts) && a.parts.length) rq.footprints = a.parts.map((x: unknown) => (typeof x === "string" ? { ref: x } : x));
+  if (a.outline) rq.outline = a.outline;
+  if (a.fit === true) rq.fit = true;
+  if (typeof a.max_fill === "number") rq.maxFill = a.max_fill;
+  if (a.weights && typeof a.weights === "object") rq.weights = a.weights;
+  const names: string[] = (Array.isArray(a.candidates) ? a.candidates : a.candidate !== undefined ? [a.candidate] : []).map((x: unknown) => String(x).trim().toUpperCase().replace(/^LAYOUT\s+/, ""));
+  if (mode !== "find" && !names.length) throw new ToolError(mode === "apply" ? "candidate is the name of the one to place (A, B, ...), from mode find." : "candidates is the list of names to save as branches ([\"A\", \"C\"]), from mode find.");
+  if (mode === "apply" && names.length !== 1) throw new ToolError("apply places one candidate.");
+  let moves: any[] | null = null, title = "";
+  const out = await withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("layout_candidates works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const r: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, rq);
+    if (!r) throw new ToolError("This server's board engine has no Layout Candidates yet; it comes with the next engine build.");
+    if (r.error) throw new ToolError(r.error);
+    const list: any[] = r.candidates || [];
+    const show = (c: any) => ({ candidate: c.name, rank: c.rank, score: c.score, cost: c.cost, choice: c.choice, seed: c.seed, spacing: c.spacing, metrics: c.metrics, groups: c.groups, moves: c.placements.length,
+      placements: a.with_placements === true ? c.placements.map((m: any) => ({ ref: m.ref, x: m.x, y: m.y, rotation: m.rot, side: m.side })) : undefined });
+    const byName = (n: string) => { const c = list.find((x) => x.name === n); if (!c) throw new ToolError(`There is no candidate ${n}; this run made ${list.map((x) => x.name).sort().join(", ")}.`); return c; };
+    if (mode === "find") {
+      return { result: { document: sess.entry.path, current: { score: r.current.score, cost: r.current.cost, metrics: r.current.metrics }, candidates: list.map(show), weights: r.weights,
+        note: "Best first; lower cost is better and the best scores 100. metrics: ratsnest = mm left to route, crossings = connections that cross, peak = the busiest spot's routing demand over capacity (1 = full), overflow = percent of the board over capacity. mode apply with candidate places one; mode branches with candidates saves them as branches to route and compare (same count, seed, spacing and parts)." } };
+    }
+    if (mode === "apply") {
+      const c = byName(names[0]); title = `Layout candidate ${c.name}`;
+      moves = c.placements.map((m: any) => ({ op: "move", id: m.id, x: m.x, y: m.y, rotation: m.rot, side: m.side }));
+      return { result: null };
+    }
+    const made: any[] = [];
+    for (const n of names) {
+      const c = byName(n); const changes = placementWireChanges(doc, c.placements);
+      if (!changes.length) { made.push({ candidate: n, error: "it moves nothing" }); continue; }
+      const m = c.metrics; let name = `Layout ${c.name}`, res: any = null, err = "";
+      const description = `Layout candidate ${c.name} (${c.choice}): score ${c.score}, ${Math.round(m.ratsnest)} mm to route, ${m.crossings} crossings, busiest spot ${Math.round(m.peak * 100)} %, ${m.clashes} clashes.`;
+      for (let i = 1; i < 30 && !res && !err; i++) {
+        try { res = await post(`/api/projects/${p.projectId}/branches`, { name, description, edits: [{ docId: sess.entry.docId, changes }] }); }
+        catch (e) { const msg = e instanceof Error ? e.message : String(e); if (/already a branch/i.test(msg)) name = `Layout ${c.name} (${i + 1})`; else err = msg; }
+      }
+      made.push(res ? { candidate: n, branch: name, project: res.projectId, score: c.score, metrics: c.metrics } : { candidate: n, error: err || "no free branch name" });
+    }
+    return { result: { document: sess.entry.path, branches: made, note: "Each branch is the project with that placement as its first edit. Work in one by passing its project id; compare_versions and the History pane's Branches merge the chosen one into main." } };
+  });
+  if (mode === "apply" && moves) return applyChanges(Object.assign({}, req, { tool: "apply_changes", args: { project: a.project, document: a.document || "board", title, edits: moves, propose: a.propose === true, dry_run: a.dry_run === true } }));
+  return out as Reply;
+}
+
+/**
+ * design_assertions: the checks requirements carry (Inspect > Requirements, pcbnew/analysis/design_assertions.cpp),
+ * measured on the board engine here.  run keeps the outcome with each requirement (met / failed) unless the
+ * connection is read-only; with strict it answers an error when one fails, so a CI job can gate on it.
+ */
+async function designAssertionsTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {}; const action = String(a.action || "list");
+  const all = async () => ((await api(`/api/projects/${p.projectId}/requirements`)).requirements || []) as any[];
+  const show = (r: any) => ({ key: r.key, title: r.title, status: r.status, assertion: r.assertion || "", result: r.result ? { pass: r.result.pass, at: r.result.at, lines: r.result.lines } : null });
+  const engine = async (rq: Record<string, unknown>): Promise<any> => {
+    if (!nodeEngineAvailable()) throw new ToolError("Assertions are measured by the board engine, which is not available on this server.");
+    return withDocument(req, a.document || "board", async (sess, doc) => {
+      if (doc.type !== "pcb") throw new ToolError("Assertions are measured on a board; name the board document.");
+      const pro = await projectFile(p), dru = await rulesFile(p);
+      const r: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, Object.assign({ kind: "design_assertions" }, rq));
+      if (!r) throw new ToolError("This server's board engine has no design assertions yet; they come with the next engine build.");
+      if (r.error) throw new ToolError(r.error);
+      return Object.assign(r, { __doc: sess.entry.docId, __path: sess.entry.path });
+    });
+  };
+  const SYNTAX = "One check per line: length NETS <= 50 mm | match NETS within 0.5 mm | impedance NETS [diff] 90 ohm +-10% | decap PARTS within 2 mm | ir_drop NET <= 3 % [at 1.5 A] [from U4] | vias NETS <= 2 | width NETS >= 0.5 mm | routed NETS | distance Y1 U1 <= 5 mm. Nets are names, globs (DDR_DQ*) or class:Name.";
+  if (action === "list") return { result: { assertions: (await all()).filter((r) => r.assertion).map(show), syntax: SYNTAX } };
+  if (action === "parse" || action === "try") {
+    if (typeof a.assertion !== "string" || !a.assertion.trim()) throw new ToolError("assertion is the text to read. " + SYNTAX);
+    if (action === "parse") { const r = await engine({ parse: a.assertion }); return { result: { lines: r.lines, errors: r.errors.length ? r.errors : undefined, syntax: r.errors.length ? SYNTAX : undefined } }; }
+    const r = await engine({ assertions: [{ id: 0, text: a.assertion }] });   // measured, nothing kept
+    return { result: { document: r.__path, pass: r.results.length ? r.results[0].pass : null, lines: r.results.length ? r.results[0].lines : [] } };
+  }
+  if (action === "run") {
+    const rows = (await all()).filter((r) => r.assertion && (!a.key || r.key === String(a.key)));
+    if (!rows.length) return { result: { passed: 0, failed: 0, results: [], note: a.key ? `Requirement ${a.key} has no assertion.` : "No requirement carries an assertion yet: action add or set gives one. " + SYNTAX } };
+    const r = await engine({ assertions: rows.map((x) => ({ id: x.id, key: x.key, text: x.assertion })) });
+    let kept = false;
+    if (req.canWrite && p.role === "editor" && a.keep !== false) {
+      try { await post(`/api/projects/${p.projectId}/requirements/results`, { docId: r.__doc, results: r.results.map((x: any) => ({ id: x.id, pass: x.pass, lines: x.lines })) }); kept = true; } catch { kept = false; }
+    }
+    const results = r.results.map((x: any) => ({ key: x.key, pass: x.pass, lines: x.lines.map((l: any) => ({ line: l.line, pass: l.pass, measured: l.measured, unit: l.unit || undefined, limit: l.limit, detail: l.detail, at: l.at, per: a.detail === true ? l.per : undefined })) }));
+    const failing = results.filter((x: any) => !x.pass).map((x: any) => x.key);
+    if (a.strict === true && failing.length) throw new ToolError(`ASSERTIONS_FAILED: ${failing.length} of ${results.length} fail (${failing.join(", ")}). ` + results.filter((x: any) => !x.pass).map((x: any) => { const l = x.lines.find((y: any) => !y.pass); return `${x.key}: ${l.line} - ${l.detail}`; }).join("; "));
+    return { result: { document: r.__path, passed: r.passed, failed: r.failed, failing: failing.length ? failing : undefined, results, kept, note: kept ? "Kept with the requirements: each one's status is now met or failed (waived ones stay waived)." : undefined } };
+  }
+  needWrite(req, p);
+  if (action === "add") {
+    if (typeof a.title !== "string" || !a.title.trim()) throw new ToolError("title is required.");
+    if (typeof a.assertion !== "string" || !a.assertion.trim()) throw new ToolError("assertion is required. " + SYNTAX);
+    if (nodeEngineAvailable()) { const r = await engine({ parse: a.assertion }); if (r.errors.length) throw new ToolError(r.errors.map((e: any) => `"${e.line}": ${e.message}`).join(" ") + " " + SYNTAX); }
+    return { result: show(await post(`/api/projects/${p.projectId}/requirements`, { key: a.key || undefined, title: a.title, text: typeof a.text === "string" ? a.text : "", assertion: a.assertion, verification: "analysis" })) };
+  }
+  const key = String(a.key || "").trim(); if (!key) throw new ToolError("key is required (REQ-3).");
+  const row = (await all()).find((x) => x.key === key); if (!row) throw new ToolError(`There is no requirement ${key}.`);
+  if (action === "set") {
+    if (typeof a.assertion !== "string") throw new ToolError("assertion is the new text (empty removes it). " + SYNTAX);
+    if (a.assertion.trim() && nodeEngineAvailable()) { const r = await engine({ parse: a.assertion }); if (r.errors.length) throw new ToolError(r.errors.map((e: any) => `"${e.line}": ${e.message}`).join(" ") + " " + SYNTAX); }
+    return { result: show(await post(`/api/requirements/${row.id}`, { assertion: a.assertion }, "PATCH")) };
+  }
+  if (action === "remove") return { result: show(await post(`/api/requirements/${row.id}`, { assertion: "" }, "PATCH")) };
+  throw new ToolError("action is list, run, try, parse, add, set or remove.");
+}
+
 /**
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
@@ -2995,7 +3205,7 @@ async function setConstraints(req: Request): Promise<Reply> {
     const mutatePro = (j: any) => {
       for (const c of classes) { if (!c || typeof c.name !== "string") throw new ToolError("A net class needs a name."); writeRules(j, { net_class: c.name });
         const cls = j.net_settings.classes.find((x: any) => x.name === c.name); for (const k of CLASS_KEYS) if (typeof c[k] === "number") cls[k] = c[k]; }
-      const ns = j.net_settings = j.net_settings || { classes: [], meta: { version: 0 } };
+      const ns = j.net_settings = j.net_settings || { classes: [], meta: { version: 4 } };
       for (const n of Array.isArray(a.remove_net_classes) ? a.remove_net_classes : []) if (n !== "Default") { ns.classes = (ns.classes || []).filter((x: any) => x.name !== n); ns.netclass_patterns = (ns.netclass_patterns || []).filter((x: any) => x.netclass !== n); }
       if (assign.length || unassign.length) {
         const pats: any[] = ns.netclass_patterns = Array.isArray(ns.netclass_patterns) ? ns.netclass_patterns : [];
@@ -3076,6 +3286,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   // hand routing by the numbers: streets, planar order, lanes, pour islands, a tune preview (design.handRoute, read-only)
   hand_route: (req) => withDocument(req, "board", async () => ({ result: await design.handRoute(without(req.args)) })),
+  // Reuse a past layout (ai/layout-reuse.ts, pcbnew/analysis/layout_reuse.cpp): find lists, apply goes through apply_changes
+  layout_reuse: (req) => layoutReuse(req),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),
@@ -3144,6 +3356,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   enclosure_from_board: enclosureTool,
   plan_routes: planRoutesTool,
   main_paths: mainPathsTool,
+  layout_candidates: layoutCandidatesTool,
+  design_assertions: designAssertionsTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

@@ -866,11 +866,16 @@ wxString ENGINE_UPDATER::CheckNow( PROGRESS_REPORTER* aReporter )
     if( !writeText( wxS( "manifest.json" ), manifestText ) || !writeText( wxS( "manifest.sig" ), signature + "\n" ) )
         return wxS( "could not write the manifest" );
 
-    for( auto& [name, entry] : offer.value( "files", nlohmann::json::object() ).items() )
+    // Keep both in locals: items() on the temporary value() returns would point into freed memory
+    // inside the loop (it crashed 2.4.1 at start-up as soon as the server offered an engine).
+    const nlohmann::json offeredFiles = offer.value( "files", nlohmann::json::object() );
+    const nlohmann::json listedFiles = manifest.value( "files", nlohmann::json::object() );
+
+    for( const auto& [name, entry] : offeredFiles.items() )
     {
         // only plain file names the manifest itself lists
         if( name.find_first_of( "/\\:" ) != std::string::npos || name.empty() || name[0] == '.'
-            || !manifest["files"].contains( name ) )
+            || !listedFiles.is_object() || !listedFiles.contains( name ) || !entry.is_object() )
             return wxS( "the offer names an unexpected file" );
 
         std::string fileUrl = entry.value( "url", std::string() );
@@ -944,7 +949,18 @@ void ENGINE_UPDATER::CheckInBackground()
     tp.detach_task(
             []()
             {
-                wxString what = ENGINE_UPDATER::CheckNow( nullptr );
+                wxString what;
+
+                // an offer the server got wrong must never take the app down with it
+                try
+                {
+                    what = ENGINE_UPDATER::CheckNow( nullptr );
+                }
+                catch( const std::exception& e )
+                {
+                    what = wxS( "check failed: " ) + wxString::FromUTF8( e.what() );
+                }
+
                 wxLogTrace( traceEngine, wxS( "engine update check: %s" ), what );
             } );
 }

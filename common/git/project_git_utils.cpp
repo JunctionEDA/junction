@@ -636,7 +636,7 @@ wxString PROJECT_GIT_UTILS::LfsRefusal( KIGIT_COMMON* aCommon )
     if( !ProjectUsesGitLfs( *aCommon, &example ) )
         return wxEmptyString;
 
-    return wxString::Format( _( "This project keeps '%s' in Git LFS, which KiCad cannot read or "
+    return wxString::Format( _( "This project keeps '%s' in Git LFS, which Junction cannot read or "
                                 "write. Use git on the command line for this repository." ),
                              example );
 }

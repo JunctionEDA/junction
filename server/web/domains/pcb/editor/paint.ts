@@ -13,6 +13,8 @@
 //    always scaled down, never up, so they stay sharp, and shown as a composited plate under the canvas (no copy); the
 //    full pass follows the zoom's last frame by REST_DELAY_MS, rendered at once (a level is supersampled and scaled
 //    down: its strokes are a little thinner and lighter than a true pass's, fine for a moving picture, not for one at rest);
+//    where a pass costs more than a frame (in Firefox, 70-150 ms with its raster for a big 8-layer board), no level is
+//    rendered in a frame — the frame shows the nearest level or the cached pass scaled, sharp again at rest (standIn);
 //  · anything else (an explicit requestRender, a document edit, other options, another size) renders
 //    the layer in full.
 //
@@ -27,6 +29,8 @@ export interface PaintStats {
   plates: number;
   /** the largest frame-to-level scale ratio a zoom frame was drawn with (≤ 1: never scaled up) */
   maxDownK: number;
+  /** what a full pass was last taken to cost, in ms (costOf), and the raster part of it measured at rest */
+  costMs: number; rasterMs: number;
   /** what the last painted frame was: "full" | "strip" | "blit" | "scaled" | "down", and its view */
   last: string; view: KView | null;
 }
@@ -52,9 +56,14 @@ let wasScaling = false;
 // wheel notch, gestures.ts), so a notch that comes a little late in a burst goes on from the levels instead of waiting for
 // a pass; any longer only keeps the level on screen.
 const REST_DELAY_MS = 60;
+/**
+ * The same for a pass slower than a frame (SCALED_MIN_MS): that pass blocks the page while it runs, so it waits until the
+ * zoom has surely stopped — a wheel turned notch by notch, or a touchpad's pause, would otherwise get one between notches.
+ */
+const SLOW_REST_DELAY_MS = 180;
 /** The last zoom frame came from a level and its full pass is due: repaints until then show the level too. */
 let restPending = false;
-export const stats: PaintStats = { full: 0, strips: 0, blits: 0, scaled: 0, lastFullMs: 0, down: 0, levels: 0, prefetch: 0, plates: 0, maxDownK: 0, last: "", view: null };
+export const stats: PaintStats = { full: 0, strips: 0, blits: 0, scaled: 0, lastFullMs: 0, down: 0, levels: 0, prefetch: 0, plates: 0, maxDownK: 0, costMs: 0, rasterMs: 0, last: "", view: null };
 /**
  * Paint tuning the perf probes flip: plate — zoom frames composited from a plate (false: copied into the target);
  * bitmap — complete levels kept as bitmap canvases (false: as the 2D canvases they were rendered in); costFloor — the least
@@ -382,9 +391,12 @@ function logSlice(log: SliceLog | null, rows: number, ms: number): SliceLog { re
  * about twice the fixed cost, so the band is never mostly overhead.
  */
 function sliceRows(w: number, ms: number, log: SliceLog | null): number {
-  const MIN = 32;
+  const MIN = 16;
   if (log && log.rows > 0 && log.ms > 0) {
-    const cap = log.rows * 2;   // content is not even down a level: grow a band step by step
+    // a slice that ran over (denser content than the rows above it): cut back in proportion at once, without a fit — a
+    // fit across that change of density only overshoots again (Firefox, whose slices wait for their raster, ran 50-140 ms)
+    if (log.ms > ms * 1.25) return Math.max(MIN, Math.round(log.rows * (ms / log.ms) * 0.8));
+    const cap = Math.ceil(log.rows * 1.25);   // content is not even down a level: grow a band step by step
     if (log.prev && log.prev.rows !== log.rows) {
       const per = Math.max((log.ms - log.prev.ms) / (log.rows - log.prev.rows), 0.1 * log.ms / log.rows), fixed = Math.max(0, log.ms - per * log.rows);
       return Math.round(Math.min(cap, Math.max(MIN, (ms - fixed) / per, fixed / per)));
@@ -394,8 +406,9 @@ function sliceRows(w: number, ms: number, log: SliceLog | null): number {
     if (n === log.rows) n = n > MIN ? Math.max(MIN, Math.round(n * 0.75)) : Math.round(n * 1.5);
     return n;
   }
+  // a level's first slice: from the smoothed cost of a pixel, at most 64 rows (its rows may be far denser than the average)
   const per = (pxMs > 0 ? pxMs : (layer && layer.cv.width ? costOf() / (layer.cv.width * layer.cv.height) : 0)) * w;
-  return per > 0 ? Math.max(MIN, Math.floor(ms / per)) : 64;
+  return per > 0 ? Math.min(64, Math.max(MIN, Math.floor(ms / per))) : 64;
 }
 function notePxMs(ms: number, px: number): void { if (px > 0) { const v = ms / px; pxMs = pxMs ? pxMs * 0.6 + v * 0.4 : v; } }
 
@@ -434,7 +447,8 @@ export function settledFrame(paint: () => void): void {
   plateHeld = true;
   try { paint(); } finally { plateHeld = false; }
 }
-function showPlate(target: CanvasRenderingContext2D, L: Level, k: number, ox: number, oy: number): boolean {
+/** `bg`: the plate does not cover the whole frame; the rest of it is filled with the background over it. */
+function showPlate(target: CanvasRenderingContext2D, L: Level, k: number, ox: number, oy: number, bg?: string | false): boolean {
   const cv = target.canvas as HTMLCanvasElement, parent = cv.parentNode;
   if (!paintConfig.plate || !parent || typeof cv.getBoundingClientRect !== "function") return false;
   const pl = (L.el || L.cv) as HTMLCanvasElement;
@@ -450,7 +464,13 @@ function showPlate(target: CanvasRenderingContext2D, L: Level, k: number, ox: nu
   if (st.width !== wc) st.width = wc;
   if (st.height !== hc) st.height = hc;
   st.transform = `translate(${ox / dpr}px, ${oy / dpr}px) scale(${k})`;
-  target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.clearRect(0, 0, cv.width, cv.height); target.restore();
+  target.save(); target.setTransform(1, 0, 0, 1, 0, 0);
+  if (bg) {
+    target.globalAlpha = 1; target.globalCompositeOperation = "copy"; target.fillStyle = bg; target.fillRect(0, 0, cv.width, cv.height);
+    const x0 = Math.ceil(Math.max(0, ox)), y0 = Math.ceil(Math.max(0, oy)), x1 = Math.floor(Math.min(cv.width, ox + k * L.w)), y1 = Math.floor(Math.min(cv.height, oy + k * L.h));
+    if (x1 > x0 && y1 > y0) target.clearRect(x0, y0, x1 - x0, y1 - y0);
+  } else target.clearRect(0, 0, cv.width, cv.height);
+  target.restore();
   return true;
 }
 
@@ -462,6 +482,45 @@ function blitLevel(target: CanvasRenderingContext2D, L: Level, view: KView): voi
   hidePlate();
   copyLevel(target, L, k, ox, oy);
 }
+/**
+ * A zoom frame of a slow document with no level ready for it: the nearest picture there is — a complete level or the cached
+ * pass — scaled to the frame, up as well as down (a moving picture; the frame at rest is a full pass).  One that covers the
+ * whole frame is preferred, then the one closest in scale; a complete level is shown as a plate (the background over what
+ * it leaves bare), the cached pass is copied.  Answers the scale it is drawn at (> 1: blown up), 0 when there is nothing.
+ */
+function standIn(l: Layer, doc: KDoc, opts: Record<string, unknown>, target: CanvasRenderingContext2D, view: KView, W: number, H: number): number {
+  const dpr = view.dpr || 1;
+  type Pick = { img: CanvasImageSource; L: Level | null; k: number; ox: number; oy: number; w: number; h: number; cover: number };
+  let best: Pick | null = null;
+  const consider = (img: CanvasImageSource, L: Level | null, k: number, ox: number, oy: number, w: number, h: number): void => {
+    const cw = Math.max(0, Math.min(W, ox + k * w) - Math.max(0, ox)), ch = Math.max(0, Math.min(H, oy + k * h) - Math.max(0, oy));
+    const cover = cw * ch / (W * H) > 0.999 ? 1 : cw * ch / (W * H);
+    if (cover <= 0) return;
+    if (!best || cover > best.cover || (cover === best.cover && Math.abs(Math.log(k)) < Math.abs(Math.log(best.k)))) best = { img, L, k, ox, oy, w, h, cover };
+  };
+  for (const L of levels) if (L.rows >= L.h && L.dpr === dpr) { const p = placement(L, view); consider(levelImage(L), L, p.k, p.ox, p.oy, L.w, L.h); }
+  const lv = l.view;
+  // the cached pass, where it shows this document as it is, about the same document origin
+  if (lv && (lv.dpr || 1) === dpr && view.ppm === lv.ppm && view.x0 === lv.x0 && view.y0 === lv.y0 && l.doc === doc && l.opts && sameOpts(opts, l.opts) && sameGeoms(doc, l.geoms, skipOf(opts))) {
+    const k = view.zoom / lv.zoom;
+    consider(l.cv, null, k, view.panX * dpr - lv.panX * dpr * k, view.panY * dpr - lv.panY * dpr * k, l.cv.width, l.cv.height);
+  }
+  const b = best as Pick | null;
+  if (!b) return 0;
+  stats.scaled++; stats.last = "scaled";
+  if (b.L) b.L.used = performance.now();
+  // a level as a plate even where it leaves part of the frame bare: in Firefox a copy of one into the canvas takes 35-45 ms
+  const bg = backgroundOf(doc, opts);
+  if (b.L && (b.cover === 1 || bg) && !plateHeld && showPlate(target, b.L, b.k, b.ox, b.oy, b.cover === 1 ? false : bg)) { stats.plates++; return b.k; }
+  hidePlate();
+  target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "source-over";
+  if (bg) { target.fillStyle = bg; target.fillRect(0, 0, W, H); } else target.clearRect(0, 0, W, H);
+  target.imageSmoothingEnabled = true; target.imageSmoothingQuality = "low";
+  target.drawImage(b.img, b.ox, b.oy, b.w * b.k, b.h * b.k);
+  target.restore();
+  return b.k;
+}
+
 /** Level L drawn into the target, scaled down to the frame of `view`. */
 function copyLevel(target: CanvasRenderingContext2D, L: Level, k: number, ox: number, oy: number): void {
   target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "copy";
@@ -489,7 +548,7 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
   // the cost of a pass: what render and its raster took, or — where the raster runs elsewhere (a GPU) — the interval
   // between two frames that were both full passes
   if (lastWasFull && zoom && sincePaint < 250) frameMs = frameMs ? (frameMs + sincePaint - 2) / 2 : sincePaint - 2;
-  const costMs = costOf();
+  const costMs = costOf(); stats.costMs = costMs; stats.rasterMs = rasterMs;
   lastWasFull = false;
   // "zoomEnd": the last frame of a wheel zoom, drawn from a level when one is ready, with the full pass REST_DELAY_MS later;
   // "rest": that full pass, or another one of an unchanged document (a pan's), which keeps the levels; any other forced
@@ -505,27 +564,28 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
     // a zoom frame on a slow document: drawn from a zoom level
     if (levelKey && !levelsValid(doc, opts)) dropLevels();
     keyLevels(doc, opts);
-    let L = findLevel(view, W, H, true) || findLevel(view, W, H, false);
-    if (!L && zoom && !wasScaling && lv && costMs > SCALED_MIN_MS && (view.dpr || 1) === (lv.dpr || 1) && view.ppm === lv.ppm && view.x0 === lv.x0 && view.y0 === lv.y0 && isReusable()) {
-      // the first frame of a zoom and nothing ready: the cached pass scaled about the same document origin, at once
-      const dpr = view.dpr || 1, k = view.zoom / lv.zoom;
-      const ox = view.panX * dpr - lv.panX * dpr * k, oy = view.panY * dpr - lv.panY * dpr * k;
-      const bg = backgroundOf(doc, opts);
-      hidePlate(); target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1;
-      if (bg) { target.fillStyle = bg; target.fillRect(0, 0, W, H); } else target.clearRect(0, 0, W, H);
-      target.imageSmoothingEnabled = true; target.drawImage(l.cv, ox, oy, W * k, H * k); target.restore();
-      stats.scaled++; stats.last = "scaled"; wasScaling = true;
-      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, REST_DELAY_MS); }
-      // the level for the frames that follow is made on the next frame; the full pass follows when the zoom ends
+    // a pass too slow for a frame (Firefox, where a pass of a big 8-layer board takes 70-150 ms with its raster): rendering
+    // a level in the frame would stall every notch for one or two passes, so the frame shows the nearest picture it has,
+    // scaled; a level is made for the zoom as it goes only once that picture is blown up past twice its resolution (the
+    // raster of levels the zoom soon outruns delays the frames that show it)
+    const slow = costMs > SCALED_MIN_MS;
+    let L = findLevel(view, W, H, true) || (slow ? null : findLevel(view, W, H, false));
+    const kIn = !L && slow ? standIn(l, doc, opts, target, view, W, H) : 0;
+    if (kIn) {
+      // a picture blown up past twice its resolution: one level for this view, rendered in idle time
+      if (zoom && kIn > 2 && !queue.length) { const N = levelFor(view, zoom, W, H); if (N) { queue.push(N); scheduleIdle(); stats.levels++; } }
+      wasScaling = true;
+      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, SLOW_REST_DELAY_MS); }
+      else if (zoom) { if (restTimer) { clearTimeout(restTimer); restTimer = 0; } }
       return;
     }
     if (!L && zoom) { L = levelFor(view, zoom, W, H); if (L) stats.levels++; }
     if (L) {
       if (L.rows < L.h) { renderLevel(L, doc, opts); queue = queue.filter((x) => x !== L); }
       blitLevel(target, L, view);
-      if (zoom) prefetchAhead(L, view, zoom, W, H);
+      if (zoom && !slow) prefetchAhead(L, view, zoom, W, H);
       wasScaling = true;   // a notch during the delay goes on from the levels, without a scaled frame
-      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, REST_DELAY_MS); }
+      if (zoomEnd) { restPending = true; scheduleRest(() => { restPending = false; onRest(); }, slow ? SLOW_REST_DELAY_MS : REST_DELAY_MS); }
       else if (zoom) { if (restTimer) { clearTimeout(restTimer); restTimer = 0; } }
       return;
     }
@@ -567,7 +627,8 @@ function fullAndBlit(l: Layer, doc: KDoc, view: KView, opts: Record<string, unkn
   l.ms = performance.now() - t0; stats.lastFullMs = l.ms; stats.last = "full";
   jsMs = Math.max(jsMs * 0.7, l.ms);
   lastWasFull = true;
-  if (probe && performance.now() - rasterAt > 1000) rasterProbe(l, l.ms);
+  // the probe waits for the raster, blocking the page: at most 2 % of the time (Firefox waits 100-150 ms for this board)
+  if (probe && performance.now() - rasterAt > Math.max(1000, rasterMs * 50)) rasterProbe(l, l.ms);
 }
 function finishFull(doc: KDoc, view: KView, opts: Record<string, unknown>, zoom: ZoomHint | null, W: number, H: number): void {
   wasScaling = !!zoom;

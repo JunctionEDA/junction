@@ -86,6 +86,7 @@
 #include <tools/zone_filler_tool.h>
 #include <board_commit.h>
 #include <collab/pcb_collab_tool.h>
+#include <analysis/board_analysis_tool.h>
 #include <reporter.h>
 #include <zone_filler.h>
 #include <widgets/filedlg_import_non_kicad.h>
@@ -397,6 +398,10 @@ bool PCB_EDIT_FRAME::SaveBoard( bool aSaveAs, bool aSaveCopy )
                 {
                     collab->OnBoardSaved();
                 }
+
+                // the design assertions of an online board are measured on every save (design_assertions.cpp)
+                if( BOARD_ANALYSIS_TOOL* analysis = m_toolManager ? m_toolManager->GetTool<BOARD_ANALYSIS_TOOL>() : nullptr )
+                    analysis->AssertionsAfterSave();
 
                 return true;
             }

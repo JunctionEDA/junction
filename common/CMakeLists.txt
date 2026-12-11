@@ -1096,6 +1096,7 @@ set( COMMON_SRCS
     board_printout.cpp
     clipboard.cpp
     collab/collab_cursor_item.cpp
+    collab/price_chip.cpp
     collab/collab_proposals.cpp
     collab/dialog_requirements.cpp
     collab/dialog_vendor_bom.cpp

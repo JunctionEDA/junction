@@ -333,11 +333,66 @@ class Project:
 
     sheet = schematic
 
+    def sheets(self) -> list:
+        """The schematic's sheet files, the root sheet first: project.sheet(name) opens one."""
+        root = self._root_path()
+        paths = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        return ([root] if root in paths else []) + [q for q in paths if q != root]
+
+    def _root_path(self) -> str | None:
+        """The root sheet's file: the one named after the project, else the first schematic."""
+        schs = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        stem = lambda q: re.sub(r"\.kicad_sch$", "", q.rsplit("/", 1)[-1]).lower()
+        return next((q for q in schs if stem(q) == str(self.name).lower()), schs[0] if schs else None)
+
+    def new_sheet(self, name: str, title: str | None = None, file: str | None = None, parent=None, at=None, size=None) -> "Schematic":
+        """A hierarchical sub-sheet: a new schematic file (`file`, else the name in lower case, .kicad_sch) and its
+        sheet symbol "name" on the parent sheet (the root sheet unless `parent`, a Schematic or a sheet's name, is
+        given), at `at` (else the next free place in a row) with `size` (width, height).  Returns the sub-sheet as a
+        Schematic, to draw on like any sheet (sch.build, place, connect); `title` goes into its title block.  A
+        design is split by function, one sub-sheet per block (power, MCU, memory, connectors).  Nets cross sheets
+        by name: supplies by their power symbols and signals by global labels need nothing more (what sch.build
+        draws); hierarchical labels (build(ports=..., hierarchical=True)) need parent.sheet_pins(name).  References
+        are numbered over the whole project, and board.sync() reads every sheet.  A file that exists is shown,
+        not replaced."""
+        par = parent if isinstance(parent, Schematic) else self._doc(parent, "schematic") if parent else self._doc(self._root_path(), "schematic")
+        e: dict = {"op": "add_sheet", "name": name}
+        if file:
+            e["file"] = file
+        if at is not None:
+            e["x"], e["y"] = _r(at[0]), _r(at[1])
+        if size is not None:
+            e["width"], e["height"] = _r(size[0]), _r(size[1])
+        par.flush()
+        par._edit(e)
+        res = par.flush() or {}
+        made = next((x["add_sheet"] for x in res.get("details") or [] if "add_sheet" in x), None)
+        if not made:
+            raise HarnessError(f"The sheet {name} was not made.")
+        path = made["document"]
+        if not any(d["path"] == path for d in self._docs):
+            self._docs.append({"path": path, "type": "schematic"})
+        sch = self._doc(path, "schematic")
+        if title:
+            sch.title(title)
+        return sch
+
     def board(self) -> "Board":
         return self._doc(None, "board")
 
     def _doc(self, name, kind):
+        if not name and kind == "schematic":
+            name = self._root_path()      # the schematic of a project with sub-sheets is its root sheet
         hits = [d for d in self._docs if d["type"] == kind and (not name or name.lower() in (d["path"].lower(), d["path"].lower().rsplit("/", 1)[-1], re.sub(r"\.kicad_\w+$", "", d["path"].lower().rsplit("/", 1)[-1])))]
+        if not hits and name and kind == "schematic":
+            # a sheet another script made since this one started: read the project's documents again
+            try:
+                fresh = self.transport.call("documents").get("documents", [])
+            except HarnessError:
+                fresh = []
+            if len(fresh) > len(self._docs):
+                self._docs = fresh
+                return self._doc(name, kind)
         if not hits:
             raise HarnessError(f"This project has no {kind}{' named ' + name if name else ''}. Its documents are: {', '.join(self.documents()) or 'none'}.")
         path = hits[0]["path"]
@@ -1370,6 +1425,24 @@ class Schematic(_Doc):
         self.project.note(f"{self.path}: the drawing ({round(w)} x {round(h)} mm) does not fit on {sizes[-1][0]}; split it over several sheets.")
         return {"paper": was, "was": was, "moved": [0, 0], "fits": False}
 
+    def sheet_pins(self, sheet: str, pins: list | None = None, labels: bool = True) -> list:
+        """Bring a sub-sheet's hierarchical labels out as pins of its sheet symbol on this sheet (Place > Sheet Pins,
+        all at once): `sheet` is the symbol's name or file; a pin is added for every hierarchical label of the
+        sub-sheet that has none, inputs on the left and the rest on the right, and the symbol grows to hold them.
+        pins=[names or {"name", "shape", "side"}] adds those instead.  labels=True ends each new pin in a short wire
+        carrying the pin's name, so the pins of two sheets that share a name are joined here without drawing; pass
+        False to wire them yourself (the result gives each pin's point).  Returns [{"name", "side", "x", "y"}]."""
+        e: dict = {"op": "sheet_pins", "sheet": sheet}
+        if pins:
+            e["ports"] = [({"edge" if k == "side" else k: v for k, v in q.items()}) if isinstance(q, dict) else {"name": str(q)} for q in pins]
+        if labels:
+            e["labels"] = True
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["sheet_pins"] for x in res.get("details") or [] if "sheet_pins" in x), {})
+        return d.get("added", [])
+
     def title(self, title: str | None = None, rev: str | None = None, date: str | None = None, company: str | None = None) -> None:
         """Fill in the sheet's title block (File, Page Settings): title, revision, date, company.  Lines not given stay as
         they are, except the date, which is set to today whenever the title or the revision is."""
@@ -1526,7 +1599,8 @@ class Schematic(_Doc):
     # ---- a whole sheet from a netlist
     def build(self, parts: dict, nets: dict, groups: dict | None = None, no_connect: list | None = None,
               notes: dict | None = None, frames: bool = True, labels: list | None = None, swap_pins: bool = True,
-              supplies: dict | None = None, global_labels: bool = True, review: bool = True) -> dict:
+              supplies: dict | None = None, global_labels: bool = True, review: bool = True,
+              ports: list | None = None, hierarchical: bool = False) -> dict:
         """Draw a schematic from a netlist in one call.
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
@@ -1544,6 +1618,12 @@ class Schematic(_Doc):
         "amps": (min, typ, max)}} writes the supply list on the sheet; "review" in the result is what the house checklist
         (sch.review()) still finds, so fix that before reporting the sheet done (review=False skips it).  Returns counts, anything that did
         not connect, and "overlaps": what the layout check still finds (0 for a clean sheet).
+
+        On a sub-sheet (project.new_sheet) give this sheet's parts and nets only.  ports=[names] are the nets that go
+        on to other sheets: each gets a label here even when only one of its pins is on this sheet, a global label
+        (joined to its name on every sheet, nothing more to do), or with hierarchical=True a hierarchical label,
+        which parent.sheet_pins(name) then brings out as pins of the sheet symbol.  Supplies cross sheets by their
+        power symbols and are not ports.
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
@@ -1604,7 +1684,7 @@ class Schematic(_Doc):
                     nets_b[n] = keep
         intent = self._intent(parts, nets_b)
         drawer = Blocks(self, parts, nets_b, groups, intent, _GROUND, arrange_pins=swap_pins)
-        drawer.force |= set(labels or []) | forced
+        drawer.force |= set(labels or []) | forced | set(ports or [])
         drawer.subs = split
         for subs in split.values():
             for name, mine in subs:
@@ -1654,6 +1734,11 @@ class Schematic(_Doc):
         self.flush()
         if global_labels:      # a name at the end of a wire sends the net elsewhere: it is a global label with a direction, not text
             self.globalize()
+        if ports:              # the nets that leave this sheet: by name everywhere (global), or through the sheet symbol's pins
+            if hierarchical:
+                self.globalize(*ports, kind="hierarchical_label")
+            elif global_labels:
+                self.globalize(*ports, all=True)
         # ---- 3. measure each block as drawn, and what its heading and notes need
         blocks = []
         for gname, band in bands:

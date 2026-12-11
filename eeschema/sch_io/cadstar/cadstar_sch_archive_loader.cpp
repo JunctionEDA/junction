@@ -547,7 +547,7 @@ void CADSTAR_SCH_ARCHIVE_LOADER::checkDesignLimits()
 
     if( designSizeXkicad > maxDesignSizekicad || designSizeYkicad > maxDesignSizekicad )
     {
-        THROW_IO_ERRORF( _( "The design is too large and cannot be imported into KiCad. \n"
+        THROW_IO_ERRORF( _( "The design is too large and cannot be imported into Junction. \n"
                             "Please reduce the maximum design size in CADSTAR by navigating to: \n"
                             "Design Tab -> Properties -> Design Options -> Maximum Design Size. \n"
                             "Current Design size: %.2f, %.2f millimeters. \n" //format:allow

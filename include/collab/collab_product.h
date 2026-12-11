@@ -44,3 +44,7 @@
 /// Where people read about Junction, see its source and report problems (About dialog, Help menu).
 #define KICAD_COLLAB_PRODUCT_SITE     wxS( "https://junctioneda.com" )
 #define KICAD_COLLAB_PRODUCT_REPO     wxS( "https://github.com/JunctionEDA/junction" )
+
+/// Junction's user documentation (setup wizard, Help menu, help links in dialogs).
+#define KICAD_COLLAB_PRODUCT_DOCS     wxS( "https://junctioneda.com/docs" )
+#define KICAD_COLLAB_PRODUCT_DOCS_LABEL wxS( "junctioneda.com/docs" )

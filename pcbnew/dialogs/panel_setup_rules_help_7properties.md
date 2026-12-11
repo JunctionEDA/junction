@@ -1,5 +1,5 @@
 ### Properties
 
-Many properties of objects are available for testing in custom rule expressions. See the full documentation at [https://docs.kicad.org](https://go.kicad.org/docs/GetMajorMinorVersion/en/pcbnew/pcbnew.html#custom_design_rules) for the complete list.
+Many properties of objects are available for testing in custom rule expressions. Their names are the ones shown in the Properties panel, with spaces replaced by underscores (for example `A.Pad_Type`).
 <br><br><br>
 

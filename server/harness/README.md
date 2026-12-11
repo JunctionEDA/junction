@@ -52,6 +52,11 @@ is plain Python and the server speaks standard MCP.
 
 ## The calls
 
+Sub-sheets: `project.new_sheet("Power", title="Power supplies")` makes a hierarchical sub-sheet (its file and its
+sheet symbol on the root sheet) and returns it to draw on; `build(..., ports=[nets that leave the sheet])` ends
+those nets in global labels (`hierarchical=True`: hierarchical labels, brought out by `root.sheet_pins("Power")`);
+`project.sheets()` lists the sheet files and `board.sync()` reads the whole hierarchy.
+
 Schematic (`project.schematic()`): `place`, `attach`, `decouple`, `connect`, `net`, `label`, `power`,
 `no_connect`, `move`, `rotate`, `remove`, `set`, `text`, `build` (a whole sheet from a netlist), and to
 read: `refs`, `parts`, `pins`, `pin`, `nets`, `net_of`, `unconnected`, `check`.

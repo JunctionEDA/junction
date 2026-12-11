@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <collab/collab_product.h>
 #include <build_version.h>
 #include <confirm.h>
@@ -117,8 +118,8 @@ public:
 
         wxBoxSizer* helpSizer = new wxBoxSizer( wxHORIZONTAL );
         wxStaticText* helpLabel = new wxStaticText( this, -1, _( "For help, please visit " ) );
-        wxString docsUrl = wxString::Format( "https://go.kicad.org/docs/%s", GetMajorMinorVersion() );
-        wxHyperlinkCtrl* helpLink = new wxHyperlinkCtrl( this, -1, wxT( "docs.kicad.org" ), docsUrl );
+        wxHyperlinkCtrl* helpLink = new wxHyperlinkCtrl( this, -1, KICAD_COLLAB_PRODUCT_DOCS_LABEL,
+                                                         KICAD_COLLAB_PRODUCT_DOCS );
         helpSizer->Add( helpLabel, 0, wxLEFT | wxTOP | wxBOTTOM | wxALIGN_CENTER_VERTICAL, 5 );
         helpSizer->Add( helpLink, 0, wxRIGHT | wxTOP | wxBOTTOM | wxALIGN_CENTER_VERTICAL, 5 );
         m_mainSizer->Add( helpSizer, 0, wxEXPAND, 5 );
@@ -126,9 +127,14 @@ public:
         SetSizerAndFit( m_mainSizer );
     }
 
-    void SetWrap( int aWidth ) const
+    void SetWrap( int aWidth )
     {
-        m_welcomeText->Wrap( aWidth );
+        // The text sits inside a 5 px border on each side.  Wrapping at the full page width
+        // lets the native control break the lines once more than the height allowed for,
+        // which cut the last line off.
+        m_welcomeText->Wrap( std::max( 100, aWidth - 30 ) );
+        m_welcomeText->InvalidateBestSize();
+        Layout();
     }
 
 private:

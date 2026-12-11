@@ -58,7 +58,6 @@
 
 #define URL_GET_INVOLVED KICAD_COLLAB_PRODUCT_REPO
 #define URL_DONATE wxS( "https://go.kicad.org/app-donate" )
-#define URL_DOCUMENTATION wxS( "https://go.kicad.org/docs/" )
 
 
 /// URL to launch a new issue with pre-populated description
@@ -297,47 +296,36 @@ int COMMON_CONTROL::ShowProjectManager( const TOOL_EVENT& aEvent )
 
 int COMMON_CONTROL::ShowHelp( const TOOL_EVENT& aEvent )
 {
-    wxString helpFile;
-    wxString msg;
+    // Help opens Junction's own docs on the web (never KiCad's, which describe a
+    // different product and version).  Each app opens the page that fits it.
+    wxString page;
 
-    // the URL of help files is "https://go.kicad.org/docs/<version>/<language>/<name>/"
-    const wxString baseUrl = URL_DOCUMENTATION + GetMajorMinorVersion() + wxT( "/" )
-                             + Pgm().GetLocale()->GetName().BeforeLast( '_' ) + wxT( "/" );
-
-    /* We have to get document for beginners,
-     * or the full specific doc
-     * if event id is wxID_INDEX, we want the document for beginners.
-     * else the specific doc file (its name is in Kiface().GetHelpFileName())
-     * The document for beginners is the same for all KiCad utilities
-     */
     if( aEvent.IsAction( &ACTIONS::gettingStarted ) )
     {
-        // Junction's own beginners' guide, on the web docs
-        wxLaunchDefaultBrowser( wxS( "https://junctioneda.com/docs/getting-started/first-project" ) );
-        return 0;
+        page = wxS( "/getting-started/first-project" );
     }
     else
     {
-        wxString base_name = m_frame->help_name();
+        const wxString base_name = m_frame->help_name();
 
-        helpFile = SearchHelpFileFullPath( base_name );
-
-        if( !helpFile )
-        {
-            msg = wxString::Format( _( "Help file '%s' could not be found.\n"
-                                       "Do you want to access the KiCad online help?" ),
-                                    base_name );
-            KICAD_MESSAGE_DIALOG dlg( nullptr, msg, _( "File Not Found" ),
-                                      wxYES_NO | wxNO_DEFAULT | wxCANCEL );
-
-            if( dlg.ShowModal() != wxID_YES )
-                return -1;
-
-            helpFile = baseUrl + base_name + wxS( "/" );
-        }
+        if( base_name == wxS( "eeschema" ) )
+            page = wxS( "/basics/schematic" );
+        else if( base_name == wxS( "pcbnew" ) )
+            page = wxS( "/basics/placement" );
+        else if( base_name == wxS( "kicad" ) )
+            page = wxS( "/getting-started/editor-window" );
     }
 
-    GetAssociatedDocument( m_frame, helpFile, &m_frame->Prj() );
+    const wxString url = wxString( KICAD_COLLAB_PRODUCT_DOCS ) + page;
+
+    if( !wxLaunchDefaultBrowser( url ) )
+    {
+        wxMessageBox( wxString::Format( _( "Could not launch the default browser.\n"
+                                           "%s's documentation is at %s" ),
+                                        KICAD_COLLAB_PRODUCT_NAME, url ),
+                      _( "Help" ), wxOK, m_frame );
+    }
+
     return 0;
 }
 

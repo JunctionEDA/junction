@@ -158,7 +158,7 @@ std::map<wxString, wxString> GetExecuteBuiltinVariables( const PROJECT* aProject
 std::map<wxString, wxString> GetExecuteBuiltinVariableHelp()
 {
     return {
-        { EXEC_PYTHON_VAR_NAME, _( "Python interpreter shipped with KiCad" ) },
+        { EXEC_PYTHON_VAR_NAME, _( "Python interpreter shipped with Junction" ) },
         { EXEC_PROJECT_PCB_VAR_NAME, _( "Board file of the project" ) },
         { EXEC_PROJECT_SCH_VAR_NAME, _( "Top-level schematic file of the project" ) },
     };

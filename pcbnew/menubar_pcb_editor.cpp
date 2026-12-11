@@ -302,6 +302,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     }
 
     viewMenu->AppendSeparator();
+    viewMenu->Add( PCB_ACTIONS::showPartPrices, ACTION_MENU::CHECK );
     viewMenu->Add( ACTIONS::showFootprintBrowser );
     viewMenu->Add( ACTIONS::show3DViewer );
 
@@ -545,6 +546,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( PCB_ACTIONS::printedElectronics );
     toolsMenu->Add( PCB_ACTIONS::testpointManager );
     toolsMenu->Add( PCB_ACTIONS::enclosureFromBoard );
+    toolsMenu->Add( PCB_ACTIONS::reuseLayout );
+    toolsMenu->Add( PCB_ACTIONS::layoutCandidates );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {

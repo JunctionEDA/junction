@@ -176,6 +176,8 @@ void SCH_COLLAB_TOOL::Reset( RESET_REASON aReason )
 
     if( aReason == SHUTDOWN )
     {
+        m_priceChip.Hide();
+
         // Leave the session while the frame and view are still alive; the tool
         // destructor runs too late to touch either.
         if( sessionActive() )
@@ -866,6 +868,8 @@ wxString SCH_COLLAB_TOOL::currentDocId() const
 
 int SCH_COLLAB_TOOL::onSelectionChange( const TOOL_EVENT& aEvent )
 {
+    updatePriceChip();
+
     if( m_commentCard && m_commentCard->IsShown()
         && !m_commentCard->ContainsScreenPoint( wxGetMousePosition() ) )
     {
@@ -2830,6 +2834,9 @@ void SCH_COLLAB_TOOL::setTransitions()
     Go( &SCH_COLLAB_TOOL::onSelectionChange, EVENTS::SelectedEvent );
     Go( &SCH_COLLAB_TOOL::onSelectionChange, EVENTS::UnselectedEvent );
     Go( &SCH_COLLAB_TOOL::onSelectionChange, EVENTS::ClearedEvent );
+    Go( &SCH_COLLAB_TOOL::onPriceChipEvent, EVENTS::SelectedItemsModified );
+    Go( &SCH_COLLAB_TOOL::onPriceChipEvent, EVENTS::SelectedItemsMoved );
+    Go( &SCH_COLLAB_TOOL::TogglePartPrices, SCH_ACTIONS::showPartPrices.MakeEvent() );
 }
 
 
@@ -2997,4 +3004,103 @@ void SCH_COLLAB_TOOL::animatePeerCursors()
 
     if( m_frame && m_frame->GetCanvas() )
         m_frame->GetCanvas()->Refresh();
+}
+
+
+int SCH_COLLAB_TOOL::TogglePartPrices( const TOOL_EVENT& aEvent )
+{
+    PRICE_CHIP::SetEnabled( !PRICE_CHIP::Enabled() );
+    updatePriceChip();
+    return 0;
+}
+
+
+int SCH_COLLAB_TOOL::onPriceChipEvent( const TOOL_EVENT& aEvent )
+{
+    updatePriceChip();
+    return 0;
+}
+
+
+void SCH_COLLAB_TOOL::updatePriceChip()
+{
+    SCH_SELECTION_TOOL* selTool = m_toolMgr ? m_toolMgr->GetTool<SCH_SELECTION_TOOL>() : nullptr;
+
+    if( !m_frame || !selTool || !m_frame->GetCanvas() )
+        return;
+
+    // one symbol (or one of its fields or pins) selected: its chip
+    SCH_SYMBOL* symbol = nullptr;
+    int         count = 0;
+
+    for( EDA_ITEM* it : selTool->GetSelection() )
+    {
+        SCH_SYMBOL* s = it->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( it )
+                        : it->GetParent() && it->GetParent()->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( it->GetParent() )
+                                                                                       : nullptr;
+
+        if( s && s != symbol )
+        {
+            symbol = s;
+            count++;
+        }
+        else if( !s )
+        {
+            count += 2;
+        }
+    }
+
+    const SCH_SHEET_PATH& sheet = m_frame->GetCurrentSheet();
+
+    if( count != 1 || !symbol || symbol->IsPower() )
+    {
+        m_priceChip.Hide();
+        m_frame->GetCanvas()->Refresh();
+        return;
+    }
+
+    auto fieldsOf = [&]( const SCH_SYMBOL* aSym )
+    {
+        VENDOR_BOM::FIELDS fields;
+
+        for( const SCH_FIELD& f : aSym->GetFields() )
+            fields.emplace_back( std::string( f.GetName().ToUTF8() ), std::string( f.GetText().ToUTF8() ) );
+
+        return fields;
+    };
+
+    // as many as this sheet's BOM line holds (bom.ts collect with units of one reference as one part)
+    std::vector<VENDOR_BOM::BOM_PART> parts;
+
+    for( SCH_ITEM* item : sheet.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+    {
+        SCH_SYMBOL* s = static_cast<SCH_SYMBOL*>( item );
+
+        if( s->IsPower() || s->GetExcludedFromBOM( &sheet ) || s->GetDNP( &sheet ) )
+            continue;
+
+        VENDOR_BOM::BOM_PART part;
+        part.ref = std::string( s->GetRef( &sheet ).ToUTF8() );
+        part.id = std::string( s->m_Uuid.AsString().ToUTF8() );
+        part.value = std::string( s->GetValue( &sheet, RESOLVED ).ToUTF8() );
+        part.footprint = std::string( s->GetFootprintFieldText( &sheet, RESOLVED ).ToUTF8() );
+        part.fields = fieldsOf( s );
+        parts.push_back( std::move( part ) );
+    }
+
+    std::string ref( symbol->GetRef( &sheet ).ToUTF8() );
+    double      qty = 1;
+
+    for( const nlohmann::json& line : VENDOR_BOM::Collect( parts, true ) )
+    {
+        for( const nlohmann::json& r : line.value( "refs", nlohmann::json::array() ) )
+        {
+            if( r.is_string() && r.get<std::string>() == ref )
+                qty = (double) line["refs"].size();
+        }
+    }
+
+    m_priceChip.Show( m_frame->GetCanvas()->GetView(), symbol->GetRef( &sheet ), symbol->GetBodyBoundingBox(),
+                      fieldsOf( symbol ), qty );
+    m_frame->GetCanvas()->Refresh();
 }

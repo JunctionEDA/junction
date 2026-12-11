@@ -32,7 +32,8 @@ export function Toast() {
   }, [toast]);
   const close = <button type="button" className="kinfobar-x" aria-label="Close" onClick={() => setShow(false)}><CloseMark /></button>;
   const link = toast && toast.link ? <a href="#" className="kinfobar-link" onClick={(ev) => { ev.preventDefault(); setShow(false); toast.link!.run(); }}>{toast.link.text}</a> : null;
-  if (box) return <div id="toast" role="status" aria-live="polite" className={cx("kinfobar", inSe && "in-se", show && "show")} style={box}><span className="kinfobar-ic" aria-hidden="true" data-severity={toast ? toast.severity || "info" : "info"}><InfoBarIcon severity={toast ? toast.severity : undefined} /></span>{toast ? toast.text : ""}{link}{close}</div>;
+  // its own key: reusing the bottom toast's element would slide the bar in sideways from that one's transform
+  if (box) return <div key="infobar" id="toast" role="status" aria-live="polite" className={cx("kinfobar", inSe && "in-se", show && "show")} style={box}><span className="kinfobar-ic" aria-hidden="true" data-severity={toast ? toast.severity || "info" : "info"}><InfoBarIcon severity={toast ? toast.severity : undefined} /></span>{toast ? toast.text : ""}{link}{close}</div>;
   // transform-[…] rather than -translate-x-1/2: Tailwind's translate-* utilities emit the separate `translate`
   // property, and app.html's centring for #toast (if ever re-added) uses `transform` — keep the one property.
   return <div id="toast" role="status" aria-live="polite" className={cx("fixed left-1/2 bottom-10 transform-[translateX(-50%)] bg-ink text-paper rounded-sm py-2 px-3.5 opacity-0 transition-opacity duration-200 ease-[ease] pointer-events-none z-100 show:opacity-100", show && "show")}>{toast ? toast.text : ""}</div>;

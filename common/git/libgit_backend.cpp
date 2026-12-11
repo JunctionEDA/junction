@@ -596,7 +596,7 @@ struct COMMIT_STAGING
             || ( haveIndexAtStart && indexChangedSince( index, indexAtStart ) ) )
         {
             raced = true;
-            aError = { _( "The staged files changed outside KiCad while this ran. Nothing "
+            aError = { _( "The staged files changed outside Junction while this ran. Nothing "
                           "was committed. Review the changes and try again." ),
                        wxEmptyString };
             return false;
@@ -726,7 +726,7 @@ static CommitResult commitOnce( GIT_COMMIT_HANDLER* aHandler, const std::vector<
     if( republished == REPUBLISH_RESULT::CHANGED_EXTERNALLY )
     {
         aHandler->AddErrorString( _( "The commit was created, but the list of staged files was left "
-                                     "alone, because the staged files changed outside KiCad while "
+                                     "alone, because the staged files changed outside Junction while "
                                      "this ran." ) );
         return CommitResult::SuccessIndexStale;
     }
@@ -892,7 +892,7 @@ static CommitResult amendOnce( GIT_COMMIT_HANDLER* aHandler, const std::vector<w
     if( republished == REPUBLISH_RESULT::CHANGED_EXTERNALLY )
     {
         aHandler->AddErrorString( _( "The commit was amended, but the list of staged files was left "
-                                     "alone, because the staged files changed outside KiCad while "
+                                     "alone, because the staged files changed outside Junction while "
                                      "this ran." ) );
         return CommitResult::SuccessIndexStale;
     }
@@ -2382,7 +2382,7 @@ PullResult LIBGIT_BACKEND::PerformPull( GIT_PULL_HANDLER* aHandler )
         if( KIGIT::PROJECT_GIT_UTILS::ProjectUsesGitLfs( *common, &example, &pull_merge_oid ) )
         {
             aHandler->AddErrorString( wxString::Format(
-                    _( "The changes being fetched keep '%s' in Git LFS, which KiCad cannot read or write. "
+                    _( "The changes being fetched keep '%s' in Git LFS, which Junction cannot read or write. "
                        "Use git on the command line for this repository." ),
                     example ) );
             return PullResult::Error;
