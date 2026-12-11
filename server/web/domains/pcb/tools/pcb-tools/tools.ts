@@ -66,6 +66,8 @@ export const TOOLS = [
   // PCB_PICKER_TOOL (selectPointInteractively / selectItemInteractively) for a dialog that asks for a point or an item
   // ours: the rough line of Sketch Route, Route Bus and Sketch Placement (sketch-tool.ts)
   { id: "sketch", label: "Sketch", key: "", cursor: "PENCIL", hidden: true, icon: '<path d="M4 18c4-9 7 3 10-5s5-4 6-7"/>' },
+  // ours: picking connections for ActiveRoute, and the group of tracks that follows the cursor (active-tool.ts)
+  { id: "activeroute", label: "ActiveRoute", key: "", cursor: "BULLSEYE", hidden: true, icon: '<path d="M4 8h9l4 4h3M4 12h8l4 4h4M4 16h7l4 4h5"/>' },
   { id: "pickpoint", label: "Select Point", key: "", cursor: "PLACE", hidden: true, icon: '<circle cx="12" cy="12" r="3"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/>' },
   // BOARD_INSPECTION_TOOL::LocalRatsnestTool's picker
   { id: "localratsnest", label: "Local Ratsnest", key: "", cursor: "BULLSEYE", hidden: true, icon: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 8l8 8" stroke-dasharray="2 2"/>' },

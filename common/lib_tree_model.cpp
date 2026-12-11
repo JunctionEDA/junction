@@ -309,8 +309,8 @@ void LIB_TREE_NODE_LIBRARY::UpdateScore( const std::vector<std::unique_ptr<EDA_C
                                          std::function<bool( LIB_TREE_NODE& aNode )>* aFilter )
 {
     // A source group answers a search: without one (the search box cleared) it is out of view,
-    // whatever results it still holds
-    if( m_IsSourceGroup && aMatchers.empty() )
+    // whatever results it still holds, unless what it holds is meant for the empty search box
+    if( m_IsSourceGroup && aMatchers.empty() && !m_ListedWithoutSearch )
     {
         m_Score = 0;
         m_ExactMatch = false;

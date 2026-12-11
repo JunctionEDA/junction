@@ -457,6 +457,56 @@ void COLLAB_VENDOR_PARTS::SearchAllVendors( const wxString& aServerUrl, const wx
 }
 
 
+void COLLAB_VENDOR_PARTS::FetchRecent( const wxString& aServerUrl, const wxString& aToken,
+                                       std::function<void( const std::optional<nlohmann::json>& )> aDone )
+{
+    std::thread(
+            [=]()
+            {
+                std::optional<nlohmann::json> answer =
+                        COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "GET" ), wxS( "/api/parts/recent?limit=20" ) );
+
+                wxTheApp->CallAfter(
+                        [=]()
+                        {
+                            aDone( answer );
+                        } );
+            } )
+            .detach();
+}
+
+
+void COLLAB_VENDOR_PARTS::RememberRecent( const wxString& aServerUrl, const wxString& aToken,
+                                          const nlohmann::json& aResult )
+{
+    wxString vendor = Text( aResult, "vendor" );
+    wxString id = Text( aResult, "vendor_id" );
+
+    if( aToken.IsEmpty() || vendor.IsEmpty() || id.IsEmpty() )
+        return;
+
+    nlohmann::json body = { { "vendor", vendor.ToStdString( wxConvUTF8 ) }, { "id", id.ToStdString( wxConvUTF8 ) } };
+
+    std::thread(
+            [=]()
+            {
+                COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "POST" ), wxS( "/api/parts/recent" ), &body );
+            } )
+            .detach();
+}
+
+
+wxString COLLAB_VENDOR_PARTS::RecentSummary( const nlohmann::json& aAnswer )
+{
+    size_t count = Results( aAnswer ).size();
+
+    if( count == 0 )
+        return _( "Type to search LCSC, Mouser, DigiKey and Farnell; parts you place are listed here" );
+
+    return wxString::Format( _( "Recently used: the %zu vendor parts you placed last" ), count );
+}
+
+
 wxString COLLAB_VENDOR_PARTS::ResultsSummary( const nlohmann::json& aAnswer, const wxString& aQuery )
 {
     wxString errors;

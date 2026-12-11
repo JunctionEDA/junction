@@ -30,6 +30,7 @@
 #include <settings/common_settings.h>
 #include <tool/action_manager.h>
 #include <tool/actions.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/tool_manager.h>
 #include <collab/pcb_collab_tool.h>
 #include <tools/pcb_actions.h>
@@ -293,6 +294,13 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
 
     viewMenu->Add( showHidePanels );
 
+    // Panels closed with their close button or the entries above, last closed first
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        viewMenu->Add( REOPEN_PANELS_TOOL::reopenLastPanel );
+        viewMenu->Add( panels->MakeMenu( selTool ) );
+    }
+
     viewMenu->AppendSeparator();
     viewMenu->Add( ACTIONS::showFootprintBrowser );
     viewMenu->Add( ACTIONS::show3DViewer );
@@ -449,6 +457,10 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->Add( PCB_ACTIONS::sketchRoute );
     routeMenu->Add( PCB_ACTIONS::routeBus );
     routeMenu->Add( PCB_ACTIONS::routePlanner );
+    routeMenu->Add( PCB_ACTIONS::routeMultiple );
+    routeMenu->Add( PCB_ACTIONS::activeRoute );
+    routeMenu->Add( PCB_ACTIONS::activeRouteGuide );
+    routeMenu->Add( PCB_ACTIONS::activeRouteSettings );
     routeMenu->Add( PCB_ACTIONS::routerSpreadTracks );
 
     routeMenu->AppendSeparator();

@@ -153,6 +153,10 @@ public:
     /// a description to give (searching, nothing found, sign in).
     bool                         m_IsSourceGroup;
 
+    /// A source group that also lists its items while the search box is empty (the Vendors
+    /// group's recently used parts); otherwise a source group only answers a search.
+    bool                         m_ListedWithoutSearch = false;
+
     /// Where the item comes from, drawn as a tag in front of its name in the chooser: a vendor
     /// ("lcsc", "mouser", "digikey", "farnell") or a library kind ("official", "project",
     /// "dblib").  Empty uses the adapter's tag for the item's library, if any.

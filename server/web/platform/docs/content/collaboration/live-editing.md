@@ -71,3 +71,5 @@ While you type in a field of the **Properties** pane, the others see *"<your nam
 ## Mixed browser and desktop
 
 The desktop app takes part the same way: desktop and browser users see each other's cursors and edits live. If the desktop app loses its connection it keeps your edits and merges them when it is back, see [Web editor and desktop app](/docs/getting-started/web-and-desktop).
+
+Someone who uses ordinary KiCad 10 can join too, through the Junction plugin: see [Join from stock KiCad](/docs/collaboration/stock-kicad).

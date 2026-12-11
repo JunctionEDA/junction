@@ -197,8 +197,15 @@ const words = (q: string) => q.toLowerCase().split(/[\s,]+/).filter(Boolean);
 const matches = (name: string, ws: string[]) => { const n = name.toLowerCase(); return ws.every((w) => n.includes(w)); };
 
 /** find_parts: KiCad libraries and their items by name, and vendor parts by what they are. */
-export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string }): Promise<unknown> {
+export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string; recent?: boolean }): Promise<unknown> {
   const kind = input.kind === "footprint" ? "footprint" : "symbol"; const ws = words(String(input.query || "")); const out: any = { kind };
+  if (input.recent) {
+    // the vendor parts this person placed lately (web or desktop), newest first
+    const r = await getJson(`/api/parts/recent?limit=50`, "recent vendor parts");
+    out.recent_parts = (r.results || []).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, stock: p.stock, used_at: p.used_at }));
+    if (!out.recent_parts.length) out.note = "No vendor parts placed yet. Parts placed from the Vendor Parts dialog or a chooser's Vendors group are listed here.";
+    return out;
+  }
   if (input.library) {
     const l = await libList(kind, String(input.library)); const hit = (l.items as string[]).filter((n) => matches(n, ws));
     out.library = l.library; out.count = hit.length; out.items = hit.slice(0, 150).map((n) => `${l.library}:${n}`);

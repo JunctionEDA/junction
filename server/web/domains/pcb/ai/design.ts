@@ -679,6 +679,41 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + ` … (${
  * the copper clearance to other nets' tracks, vias and pads (by their real shapes, turned pads included), the hole
  * clearance between its hole and their copper and between their holes and it, and the edge clearance.  Returns the
  * nearest items with the gap, what the rules need and by how much it falls short. */
+/**
+ * Hand routing by the numbers (pcbnew/analysis/hand_route.cpp on the board engine): nothing here searches for a route.
+ *   streets       a grid array's channels between its via rows, per layer: how many tracks fit, which are taken, which a pour needs
+ *   planar_order  the nets between two parts in the order they leave each, the pin swaps that line both ends up, a layer per net
+ *   lanes         an ordered bundle of parallel tracks along a centre line, checked against every rule; answers with the
+ *                 clashes, or with the add_track edits that lay it (nothing is drawn here)
+ *   islands       after a fill: the pads and vias a pour did not reach, with the shortest link for each
+ *   tune          what a tune_flight edit would do (the nets' delays now and after), without laying it
+ */
+export async function handRoute(input: Record<string, any>): Promise<unknown> {
+  const { doc, path } = await resolveDoc(input.doc); if (doc.type !== "pcb") throw new ToolError("hand_route works on a board.");
+  const ed = ED(); const run: ((r: { kind: string; [k: string]: unknown }) => Promise<any>) | null = !ed ? null : typeof ed.engineAnalysis === "function" ? ed.engineAnalysis
+    : ed.engine && typeof ed.engine.hasAnalysis === "function" && ed.engine.hasAnalysis("lanes") && typeof ed.engine.analysis === "function" ? ed.engine.analysis : null;
+  if (!run) throw new ToolError("The board engine is not available here: this server was built without it, or it could not start in this editor.");
+  const kinds: Record<string, string> = { streets: "bga_streets", planar_order: "planar_order", lanes: "lanes", islands: "pour_islands", tune: "tune_flight" };
+  const kind = kinds[String(input.action || "")]; if (!kind) throw new ToolError("hand_route: action is streets, planar_order, lanes, islands or tune.");
+  const req: Record<string, unknown> = { kind };
+  for (const [k, v] of Object.entries(input)) if (!["doc", "document", "action", "project", "max"].includes(k) && v !== undefined && v !== null) req[k] = v;
+  const a = await run(req as { kind: string }); if (!a) throw new ToolError("The board engine on this server does not have the hand routing tools yet (an older engine build).");
+  if (typeof a.error === "string") throw new ToolError(a.error);
+  if (kind === "lanes") {
+    // the lanes as the edits that lay them: one add_track per net, exactly the points checked
+    const lanes: any[] = Array.isArray(a.lanes) ? a.lanes : [];
+    const edits = a.fits || input.force === true ? lanes.filter((l) => Array.isArray(l.points) && l.points.length > 1).map((l) => ({ op: "add_track", net: l.net, layer: a.layer, width: l.width_mm, points: l.points })) : [];
+    const { items, ...rest } = a; void items;
+    return { document: path, ...rest, edits, note: a.fits ? "Nothing is drawn yet: pass edits to apply_changes as they are (the harness's board.lanes does it for you)." : "Nothing fits until every clash is cleared: move the centre line, change the pitch or the order, give waypoints, or free the street. No edits are offered for a bundle that does not fit (force: true overrides)." };
+  }
+  if (kind === "tune_flight") { const { changes, ...rest } = a; return { document: path, ...rest, would_change: Array.isArray(changes) ? changes.length : 0, note: "A preview: lay it with a tune_flight edit (the same fields) in apply_changes, or board.tune_flight()." }; }
+  if (kind === "bga_streets" && Array.isArray(a.streets)) {
+    // a long list: only the layers asked for or, by default, the streets with room or use; `max` caps it
+    const max = typeof input.max === "number" ? input.max : 400;
+    if (a.streets.length > max) { a.streets_omitted = a.streets.length - max; a.streets = a.streets.slice(0, max); }
+  }
+  return { document: path, ...a };
+}
 export async function fitsCheck(input: { doc?: string; net: string; via?: { x: number; y: number; size?: number; drill?: number }; track?: { pts: number[][]; width?: number; layer?: string } }): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc); const P = PCB(); if (!P || doc.type !== "pcb") throw new ToolError("fits works on a board.");
   const s = P.designSettings(ED().proSettings || null); const nc = P.netclassOf ? P.netclassOf(s, input.net) : {};

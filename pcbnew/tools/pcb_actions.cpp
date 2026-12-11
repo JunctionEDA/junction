@@ -3338,6 +3338,36 @@ TOOL_ACTION PCB_ACTIONS::routeBus( TOOL_ACTION_ARGS()
         .Tooltip( _( "Route the selected nets side by side along a line you draw, evenly spaced" ) )
         .Flags( AF_ACTIVATE ) );
 
+TOOL_ACTION PCB_ACTIONS::activeRoute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRoute" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_SHIFT + 'A' )
+        .FriendlyName( _( "ActiveRoute" ) )
+        .Tooltip( _( "Route the selected connections at once, buses side by side; with nothing selected, click the "
+                     "ratsnest lines to route or drag a line across them" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::activeRouteGuide( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRouteGuide" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "ActiveRoute Along a Guide" ) )
+        .Tooltip( _( "Pick connections as for ActiveRoute, then draw the guide they follow" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::activeRouteSettings( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRouteSettings" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "ActiveRoute Settings..." ) )
+        .Tooltip( _( "The layers ActiveRoute may use, whether it may place vias, and the gap between tracks of a group" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::routeMultiple( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.routeMultiple" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Multiple Tracks" ) )
+        .Tooltip( _( "Route the selected pads or track ends together: the tracks follow the cursor side by side, "
+                     "corner by corner" ) )
+        .Flags( AF_ACTIVATE ) );
+
 TOOL_ACTION PCB_ACTIONS::sketchPlace( TOOL_ACTION_ARGS()
         .Name( "pcbnew.RoutePlans.sketchPlace" )
         .Scope( AS_GLOBAL )

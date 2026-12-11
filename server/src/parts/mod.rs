@@ -25,6 +25,7 @@ pub mod step_fit;
 pub mod model_fit;
 pub mod tidy;
 pub mod passive;
+pub mod recent;
 pub mod transistor;
 pub mod value;
 pub mod vendors;

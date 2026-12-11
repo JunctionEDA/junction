@@ -1439,6 +1439,10 @@ EMSCRIPTEN_KEEPALIVE const char* jx_analysis( const char* aRequestJson )
     if( host.event )
         ANALYSIS::SetJobHost( &host );
 
+    // ActiveRoute reads the ratsnest, which follows the connectivity
+    if( request.is_object() && request.value( "kind", std::string() ) == "active_route" )
+        syncConnectivity();
+
     g_result = ANALYSIS::RunAnalysisJson( g_board, request ).dump();
     ANALYSIS::SetJobHost( nullptr );
     return g_result.c_str();

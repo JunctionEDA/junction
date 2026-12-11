@@ -28,6 +28,7 @@
 #include <settings/common_settings.h>
 #include <tool/action_manager.h>
 #include <tool/action_menu.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_selection_tool.h>
 #include <collab/sch_collab_tool.h>
@@ -253,6 +254,13 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
     }
 
     viewMenu->Add( showHidePanels );
+
+    // Panels closed with their close button or the entries above, last closed first
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        viewMenu->Add( REOPEN_PANELS_TOOL::reopenLastPanel );
+        viewMenu->Add( panels->MakeMenu( selTool ) );
+    }
 
     viewMenu->AppendSeparator();
     viewMenu->Add( ACTIONS::showSymbolBrowser );

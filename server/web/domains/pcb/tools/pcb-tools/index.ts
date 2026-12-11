@@ -43,6 +43,7 @@ import { formImpl, padProperties, setFormImpl } from "./dialogs";
 import { DP_MSG_GAP, DP_MSG_NETS, DP_MSG_NOWHERE, DP_MSG_START, DP_MSG_START_FINAL, dpGateway, dpNetPair, dpPrimitives, dpSizes, findDpPrimitivePair, matchDpSuffix, setExplicitDiffPairs, explicitDiffPairs, offsetPts } from "./diffpair";
 import { ARROW_LEN, DIM_CLASS, DIM_TYPE, EXT_HEIGHT, EXT_OFFSET, dimBaseText, dimEditNode, dimEditPoints, dimGeometry, dimRead, dimUpdate, dimValueText, dimWrite, dimensionNode, readableAngle, snap45, snap90, snapVec45 } from "./dimensions";
 import { arcLength, arcPoints, boxGrid, boxesTouch, coreDist, padCopperLayers, padShape, firstEdgeConflict, polyPolyDist, segSegDist, segsIntersect, shapeGap, viaLayers } from "./distances";
+import { activeCancel, activeDown, activeKey, activeLeave, activeMove, activeUp, followInteractively, followShow, pickConnectionsInteractively } from "./active-tool";
 import { sketchBand, sketchCancel, sketchDown, sketchInteractively, sketchKey, sketchLeave, sketchMove, sketchUp } from "./sketch-tool";
 import { applySelMode, closeTextPrompt, pickClick, pickInteractively, pickTwoPoints, twoPointMove, twoPointUp, vectorSnapped, refreshChip, setPickerImpl, setPromptImpl, routerKeyAction, selMode, undoRedoInFlight } from "./dom";
 import { changedArea, dragChanges, dragTo, optimizeDragged, obtuseOnly } from "./drag-optimize";
@@ -307,6 +308,7 @@ export const pcb = {
     if (t !== "pickpoint" && S.pick && S.pick.two) { S.pick = null; S.popup = null; }   // IsActivate: another tool ends a two-point pick
     if (t !== "pickpoint" && t !== "select") S.pickKeep = null;
     if (t !== "sketch") sketchLeave();
+    if (t !== "activeroute") activeLeave();
     if (!isTuneTool(t) || t !== S.modTool) { S.tune.pattern = null; S.tune.picker = null; engineTuneCancel(ctx); }
     if (S.drag && t !== "drag") { const D = S.drag; S.drag = null; routeUnhighlight(ctx, D.subs[0]); }
     S.zoneMode = t === "zone" ? S.zoneModeNext || null : null; S.zoneModeNext = null;
@@ -341,6 +343,7 @@ export const pcb = {
     const hv = toolHover(ctx, mm, t, ev); S.hover = hv;
     const dbl = isDoubleDown(ev);
     if (t === "sketch") { sketchDown(ctx, mm, ev, dbl); return true; }
+    if (t === "activeroute") { activeDown(ctx, mm, ev, dbl); return true; }
     if (t === "enumpads") { enumDown(ev, mm, ctx); return true; }
     if (t === "viastack") { viaStackClick(ctx, mm, ev); return true; }
     if (t === "spread") { spreadClick(ctx, mm); return true; }
@@ -466,6 +469,7 @@ export const pcb = {
     if (ev && typeof ev.clientX === "number") S.client = [ev.clientX, ev.clientY!];
     const hv = toolHover(ctx, mm, t, ev); S.hover = hv;
     if (t === "sketch") { sketchMove(ctx, mm, ev); return; }
+    if (t === "activeroute") { activeMove(ctx, mm, ev); return; }
     if (t === "enumpads") enumMove(ev, mm, ctx);
     if (t === "viastack" && stackPlacing()) viaStackMove(ctx, mm, ev);
     if (t === "spread") spreadPointerMove(ctx, mm);
@@ -484,6 +488,7 @@ export const pcb = {
   },
   onPointerUp(ev: PtrEvent, mm: Pt, ctx: PcbCtx) {
     if (S.modTool === "sketch" && ctx && ctx.doc && mm) { bind(ctx); sketchUp(ctx, mm); return; }
+    if (S.modTool === "activeroute" && ctx && ctx.doc && mm) { bind(ctx); activeUp(ctx, mm); return; }
     // drawMicrowaveInductor: the release of a drag is the line's end
     if (S.modTool === "mwline" && MW.line && ctx && ctx.doc && mm) { bind(ctx); const hv = toolHover(ctx, mm, "mwline", ev); mwUp(ctx, [hv.x, hv.y], ctx.pxPerMm || 1); return; }
     // the release of a press-drag during a two-point pick is its second point
@@ -495,6 +500,7 @@ export const pcb = {
     const editing = () => { if (ctx.viewOnly) { ctx.toast("View-only access"); return false; } return true; };
     const shift = !!ev.shiftKey;
     if (S.modTool === "sketch" && sketchKey(ctx, k)) return true;
+    if (S.modTool === "activeroute" && activeKey(ctx, k)) return true;
     if (MW.carry && (k === "e" || k === "E") && !shift) return mwProperties(ctx);   // PCB_ACTIONS::properties on the placed item
     if (S.padPlace && (k === "r" || k === "R")) { S.padPlace.angle = (S.padPlace.angle + (shift ? -90 : 90) + 360) % 360; ctx.requestRender(); return true; }   // IPO_ROTATE
     // PlaceMicroviaStack: undo / delete take a staggered stack's last hop back
@@ -843,7 +849,7 @@ root.PcbTools = { blockDrag: blockDragApi, viaStack: viaStackApi, microwave: mic
   padAt, padProperties, convertChanges, segmentToArcChanges, selectionLoops, justifyChanges, zonePriorityChanges, footprintAttrChanges, boardStatistics, idsOnLayer, filterIds, SELECTION_TYPES, inspectClearance, VIA_SIZES, PCB_KINDS,
   // the edit / move parity pass
   mirrorNodeAxis, mirrorAxisChanges, setPcbImageFlipImpl, flippedImagesOf, packNodes, findBestPacking, ALIGN_COMMIT, arcCentre3, reannotateBlocks, textOfItem, finishMoveIndividually, itemWord, moveIndividuallyText, currentSizeChanges, flipDirection,
-  zoneCutoutDeleteChange, pickTwoPoints, sketchInteractively, sketchBand, sketchDown, sketchMove, sketchUp, sketchKey, sketchCancel, vectorSnapped, interactiveOffset, flipFieldChange,
+  zoneCutoutDeleteChange, pickTwoPoints, pickConnectionsInteractively, followInteractively, followShow, activeCancel, activeDown, activeMove, activeUp, activeKey, sketchInteractively, sketchBand, sketchDown, sketchMove, sketchUp, sketchKey, sketchCancel, vectorSnapped, interactiveOffset, flipFieldChange,
   // array pad numbering (ARRAY_AXIS, ARRAY_PAD_NUMBER_PROVIDER)
   alphabeticFromIndex, arrayItemNumber, arrayPadNumberProvider, axisAlphabet, axisItemNumber, axisNumberingOffset, axisSetOffset, axisTypeIsNumeric,
   // GRAPHIC_EDIT_TOOL: Extend Line or Arc / Trim Shape

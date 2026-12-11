@@ -102,6 +102,7 @@
 #include <tool/tool_manager.h>
 #include <tool/tool_dispatcher.h>
 #include <tool/action_toolbar.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
 #include <tool/embed_tool.h>
@@ -1153,7 +1154,23 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new PCB_COLLAB_TOOL );
     m_toolManager->RegisterTool( new BOARD_ANALYSIS_TOOL );
     m_toolManager->RegisterTool( new ROUTE_PLANS_TOOL );
+    m_toolManager->RegisterTool( new REOPEN_PANELS_TOOL );
     m_toolManager->InitTools();
+
+    // The panels View > Closed Panels brings back (each through its own toggle)
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        panels->AddPanel( PropertiesPaneName(), &ACTIONS::showProperties );
+        panels->AddPanel( AppearancePanelName(), &PCB_ACTIONS::showLayersManager );
+        panels->AddPanel( NetInspectorPanelName(), &PCB_ACTIONS::showNetInspector );
+        panels->AddPanel( SearchPaneName(), &PCB_ACTIONS::showSearch );
+        panels->AddPanel( ConstraintsPaneName(), &PCB_ACTIONS::showConstraintsPanel );
+
+        if( ADVANCED_CFG::GetCfg().m_EnablePcbDesignBlocks )
+            panels->AddPanel( DesignBlocksPaneName(), &PCB_ACTIONS::showDesignBlockPanel );
+
+        panels->AddPanel( wxS( "CollabHistory" ) );     // Junction's version history (PCB_COLLAB_TOOL)
+    }
 
     for( TOOL_BASE* tool : m_toolManager->Tools() )
     {

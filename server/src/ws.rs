@@ -323,6 +323,8 @@ async fn handle_socket(
         kind: match client_kind.as_deref() {
             Some("web") => "web".into(),
             Some("mcp") => "mcp".into(),
+            // stock KiCad through the Junction plugin (server/kicad-plugin)
+            Some("kicad") => "kicad".into(),
             _ => "desktop".into(),
         },
         quiet,
@@ -342,7 +344,9 @@ async fn handle_socket(
     // editor parses a document down to the items it draws, so a file written from it would be
     // missing the header, title block, instance data and embedded files.  See
     // doc_actor::maybe_request_snapshot.
-    let can_snapshot = !matches!(client_kind.as_deref(), Some("web") | Some("mcp"));
+    // Stock KiCad (the plugin) holds the real file but reads items through its API, which does not carry
+    // every attribute, so it is never asked for one either.
+    let can_snapshot = !matches!(client_kind.as_deref(), Some("web") | Some("mcp") | Some("kicad"));
 
     // --- Main loop ---
     let mut joined: HashMap<Uuid, JoinedDoc> = HashMap::new();

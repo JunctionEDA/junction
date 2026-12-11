@@ -803,4 +803,8 @@ void ROUTE_PLANS_TOOL::setTransitions()
     Go( &ROUTE_PLANS_TOOL::SketchRoute, PCB_ACTIONS::sketchRoute.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::RouteBus, PCB_ACTIONS::routeBus.MakeEvent() );
     Go( &ROUTE_PLANS_TOOL::SketchPlace, PCB_ACTIONS::sketchPlace.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::ActiveRoute, PCB_ACTIONS::activeRoute.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::ActiveRouteGuide, PCB_ACTIONS::activeRouteGuide.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::ActiveRouteSettings, PCB_ACTIONS::activeRouteSettings.MakeEvent() );
+    Go( &ROUTE_PLANS_TOOL::RouteMultiple, PCB_ACTIONS::routeMultiple.MakeEvent() );
 }

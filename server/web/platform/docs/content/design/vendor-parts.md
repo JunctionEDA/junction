@@ -5,7 +5,7 @@ section: design
 order: 1
 new: true
 where: Tools → Vendor Parts...
-keywords: [parts, lcsc, jlcpcb, digikey, mouser, farnell, distributor, stock, price, mpn, library, symbol, footprint, 3d model, bom, lifecycle, obsolete, nrnd, alternates]
+keywords: [parts, recent, recently used, lcsc, jlcpcb, digikey, mouser, farnell, distributor, stock, price, mpn, library, symbol, footprint, 3d model, bom, lifecycle, obsolete, nrnd, alternates]
 ---
 Junction can put real, buyable parts straight into your design.
 
@@ -23,6 +23,15 @@ Junction can put real, buyable parts straight into your design.
 Vendor parts also show up while you search in KiCad's own **Place Symbols** and **Place Footprints** choosers, in the browser and the desktop app. They are listed in a **Vendors (LCSC, Mouser, DigiKey, Farnell)** group above your libraries, which says "Searching…" while the vendors answer and how many parts they found. Pick a vendor part like any other row: its symbol and footprint are shown, and the part is kept in the project's vendor library when you place it.
 
 Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app shows the same tags.
+
+## Recently used parts
+
+The vendor parts you place are remembered, newest first, on your account. They are listed:
+
+- in the **Search** tab of **Vendor Parts...** until you search, with **Clear** to empty the list;
+- in the **Vendors** group of **Place Symbols** and **Place Footprints** while the search box is empty, in the browser and in the desktop app.
+
+A part placed in the desktop app shows up in the browser's list and the other way round, so the parts of the board you are working on stay one click away. The list keeps your last 50 parts. The assistant reads it with `find_parts` and `recent: true`.
 
 ## Thermal vias in an exposed pad
 

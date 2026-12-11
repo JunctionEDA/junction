@@ -357,6 +357,7 @@ struct NET_ENDS
     std::vector<std::string> aLayers, bLayers;
     int    clusters = 0;
     bool   poured = false;
+    bool   open = false;   ///< no far end: the lane stops at the end of the path
 };
 
 /// The open connection of a net that the sketch means: an end in one island of the net nearest the sketch's start
@@ -900,13 +901,25 @@ std::vector<Pt> tidy( const std::vector<Pt>& p )
 
 json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
 {
+    return SketchRouteWith( aBoard, aRequest, {} );
+}
+
+
+json SketchRouteWith( const BOARD* aBoard, const json& aRequest, const std::vector<const PCB_TRACK*>& aBase )
+{
     std::vector<Pt> raw = pathOf( aRequest.value( "path", json::array() ) );
     const bool      info = aRequest.value( "info", false );
+    // "open_end": the lanes stop side by side at the end of the path instead of joining pads there (a group of
+    // tracks that follows the cursor).  "auto" joins when the nets' far ends lie at the end of the path.
+    bool            openEnd = aRequest.contains( "open_end" ) && aRequest["open_end"].is_boolean() && aRequest["open_end"].get<bool>();
+    const bool      openAuto = aRequest.contains( "open_end" ) && aRequest["open_end"].is_string()
+                               && aRequest["open_end"].get<std::string>() == "auto";
 
-    if( raw.size() < 2 && !info )
+    // (an open ended group starts at its pads: one point, where it has got to, is a path)
+    if( raw.size() < ( openEnd || openAuto ? 1u : 2u ) && !info )
         return { { "error", "The sketch needs at least two points." } };
 
-    std::unique_ptr<MDoc> docp = AR::ReadModel( aBoard );
+    std::unique_ptr<MDoc> docp = AR::ReadModel( aBoard, aBase );
     const MDoc&           D = *docp;
     const std::vector<std::string> copper = D.copper.empty() ? std::vector<std::string>{ "F.Cu", "B.Cu" } : D.copper;
     const Pt S0 = raw.empty() ? Pt{ 0, 0 } : raw.front(), E0 = raw.empty() ? Pt{ 0, 0 } : raw.back();
@@ -929,9 +942,107 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     const double        reach = std::max( 0.1, aRequest.value( "reach", 3.0 ) );
     std::vector<MEMBER> members;
 
+    // "ends": { net: [[x, y], [x, y]] } names the connection of a net to make (its two ends), where the caller
+    // knows it; otherwise it is the one whose ends lie nearest the ends of the path
+    const json pinned = aRequest.contains( "ends" ) && aRequest["ends"].is_object() ? aRequest["ends"] : json::object();
+
+    const json starts = aRequest.contains( "from" ) && aRequest["from"].is_object() ? aRequest["from"] : json::object();
+
+    auto endsFor = [&]( const MNet& net ) -> NET_ENDS
+    {
+        Pt S = S0, E = E0;
+
+        if( auto it = pinned.find( net.key ); it != pinned.end() )
+        {
+            const std::vector<Pt> two = pathOf( *it );
+
+            if( two.size() == 2 )
+            {
+                S = two[0];
+                E = two[1];
+            }
+        }
+
+        // "from": { net: [[x, y], ...] } names where the net may start (the ends of a selected track, a selected
+        // pad): the one that is free (nothing else of the net ends there) wins, then the one nearest the path's end
+        if( auto it = starts.find( net.key ); it != starts.end() )
+        {
+            double bestKey = std::numeric_limits<double>::infinity();
+
+            for( const Pt& q : pathOf( *it ) )
+            {
+                int          touching = 0;
+                bool         onPad = false, on = false;
+                const Shape  dot = Shape::Circle( q[0], q[1], 0 );
+
+                for( const MCluster* cl : net.clusters )
+                {
+                    for( const MCond* c : cl->items )
+                    {
+                        if( c->kind == MCond::ZONE || !c->shape || AR::shapeGap( dot, *c->shape ) > 2e-3 )
+                            continue;
+
+                        touching++;
+                        on = true;
+                        onPad = onPad || c->kind == MCond::PAD;
+                    }
+                }
+
+                if( !on )
+                    continue;
+
+                const double key = ( touching <= 1 || onPad ? 0.0 : 1e6 ) + dist( q, E0 );
+
+                if( key < bestKey )
+                {
+                    bestKey = key;
+                    S = q;
+                }
+            }
+        }
+
+        NET_ENDS e = endsOf( net, S, E );
+
+        if( openEnd || ( openAuto && !e.ok ) )
+        {
+            // an open end needs only where the net starts: its copper nearest the start
+            NET_ENDS o;
+            double   best = std::numeric_limits<double>::infinity();
+
+            for( const MCluster* cl : net.clusters )
+            {
+                for( const MCond* c : cl->items )
+                {
+                    if( c->kind == MCond::ZONE )
+                        continue;
+
+                    for( const Pt& p : c->anchors )
+                    {
+                        if( dist( p, S ) < best )
+                        {
+                            best = dist( p, S );
+                            o.a = p;
+                            o.aLayers = c->layers;
+                            o.ok = true;
+                        }
+                    }
+                }
+            }
+
+            o.b = E0;
+            o.bLayers = copper;
+            o.clusters = (int) net.clusters.size();
+            o.cost = best;
+            o.open = true;
+            return o;
+        }
+
+        return e;
+    };
+
     auto take = [&]( const MNet& net, bool strict )
     {
-        const NET_ENDS e = endsOf( net, S0, E0 );
+        const NET_ENDS e = endsFor( net );
 
         if( !e.ok )
         {
@@ -1004,7 +1115,64 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     }
 
     for( MEMBER& m : members )
-        endsByNet[m.net] = endsOf( *D.netlist.nets.get( m.net ), S0, E0 );
+        endsByNet[m.net] = endsFor( *D.netlist.nets.get( m.net ) );
+
+    // "auto": the group joins the far pads when most of its nets have their other end near the end of the path;
+    // otherwise all of it stops there, side by side
+    if( openAuto && !members.empty() && !raw.empty() )
+    {
+        int near = 0;
+        double span = 0;
+
+        for( const MEMBER& m : members )
+            span += m.width + m.clr;
+
+        // (pads of one part lie further apart than the group is wide: the middle of the far ends counts as well)
+        Pt  mid{ 0, 0 };
+        int closedEnds = 0;
+
+        for( const MEMBER& m : members )
+        {
+            const NET_ENDS& e = endsByNet[m.net];
+
+            if( e.open )
+                continue;
+
+            closedEnds++;
+            mid = { mid[0] + e.b[0], mid[1] + e.b[1] };
+
+            if( dist( e.b, E0 ) <= std::max( reach, span / 2 ) + 0.5 )
+                near++;
+        }
+
+        const bool amid = 2 * closedEnds >= (int) members.size()
+                          && dist( { mid[0] / closedEnds, mid[1] / closedEnds }, E0 ) <= std::max( reach, span / 2 ) + 0.5;
+
+        if( 2 * near < (int) members.size() && !amid )
+        {
+            openEnd = true;
+
+            for( MEMBER& m : members )
+            {
+                endsByNet[m.net] = endsFor( *D.netlist.nets.get( m.net ) );
+                m.a = endsByNet[m.net].a;
+                m.b = E0;
+            }
+        }
+    }
+
+    // the group joins pads at the far end: a net with no second end to join there is not part of it
+    if( !openEnd )
+    {
+        for( size_t i = members.size(); i-- > 0; )
+        {
+            if( endsByNet[members[i].net].open )
+            {
+                failed.push_back( { { "net", members[i].net }, { "reason", "Every pad of this net is already connected." } } );
+                members.erase( members.begin() + i );
+            }
+        }
+    }
 
     // ---- the layer
     std::string layer = aRequest.value( "layer", std::string() );
@@ -1155,8 +1323,15 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     if( dist( Sc, sketch.front() ) > 0.05 )
         sketch.insert( sketch.begin(), Sc );
 
-    if( dist( Ec, sketch.back() ) > 0.05 )
+    if( openEnd )
+    {
+        Ec = sketch.back();
+        spreadE = 0;
+    }
+    else if( dist( Ec, sketch.back() ) > 0.05 )
+    {
         sketch.push_back( Ec );
+    }
 
     const double half = total / 2;
     const double minRun = 2 * half * 0.4143 + 0.2;
@@ -1167,7 +1342,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         for( double corridor : { half + 1.0, 2 * half + 2.5, 4 * half + 6.0 } )
         {
             centre = centreLine( sketch, R, own, half + clrMax, wMax / 2 + clrMax, std::max( 1.5 * half, spreadS ) + 1.0,
-                                 std::max( 1.5 * half, spreadE ) + 1.0, corridor, minRun );
+                                 openEnd ? 0.0 : std::max( 1.5 * half, spreadE ) + 1.0, corridor, minRun );
 
             if( centre.size() >= 2 )
                 break;
@@ -1180,7 +1355,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         while( centre.size() > 2 && dist( centre[0], centre[1] ) < hook )
             centre.erase( centre.begin() );
 
-        while( centre.size() > 2 && dist( centre.back(), centre[centre.size() - 2] ) < hook )
+        while( !openEnd && centre.size() > 2 && dist( centre.back(), centre[centre.size() - 2] ) < hook )
             centre.pop_back();
 
         if( centre.size() < 2 )
@@ -1209,7 +1384,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         }
 
         // the start ends decide, unless they lie in a line along the way and the far ends do not
-        const bool byEnd = ( uS1 - uS0 ) < 0.05 * std::max<size_t>( 1, members.size() - 1 ) && ( uE1 - uE0 ) > ( uS1 - uS0 );
+        const bool byEnd = !openEnd && ( uS1 - uS0 ) < 0.05 * std::max<size_t>( 1, members.size() - 1 ) && ( uE1 - uE0 ) > ( uS1 - uS0 );
         const std::vector<double>& u = byEnd ? ue : us;
 
         std::stable_sort( order.begin(), order.end(), [&]( int a, int b ) { return u[a] < u[b]; } );
@@ -1218,7 +1393,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         const std::vector<double>& v = byEnd ? us : ue;
         std::stable_sort( other.begin(), other.end(), [&]( int a, int b ) { return v[a] < v[b]; } );
 
-        if( other != order )
+        if( other != order && !openEnd )
             notes.push_back( "The nets lie in a different order at the two ends, so some cross over; those were finished by the autorouter." );
 
         double x = 0;
@@ -1299,7 +1474,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
             {
                 MEMBER& m = members[i];
 
-                if( !m.body || !( atStart ? m.aOnLayer : m.bOnLayer ) )
+                if( !m.body || !( atStart ? m.aOnLayer : m.bOnLayer ) || ( openEnd && !atStart ) )
                     continue;
 
                 const std::vector<Pt>& L = lanes[i];
@@ -1387,12 +1562,61 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                 path.push_back( L.back() );
             }
 
+            const bool endOpen = openEnd;
+
             path = tidy( path );
 
             // a lane whose own end stubs were not checked by a join is checked whole here
             if( ( m.start != "direct" || m.end != "direct" ) )
             {
                 bool fine = R.clearPath( path, m.width, m.net );
+
+                // an open end that runs into something stops short of it: the lane is cut back along its last run
+                if( !fine && endOpen && path.size() >= 2 )
+                {
+                    std::vector<Pt> cut = path;
+
+                    while( cut.size() >= 2 )
+                    {
+                        const Pt     p0 = cut[cut.size() - 2], p1 = cut.back();
+                        const double run = dist( p0, p1 );
+                        std::vector<Pt> head( cut.begin(), cut.end() - 1 );
+
+                        if( head.size() >= 2 && !R.clearPath( head, m.width, m.net ) )
+                        {
+                            cut.pop_back();
+                            continue;
+                        }
+
+                        // the head is clear: the longest clear part of the last run, by halving
+                        double lo = 0, hi = run;
+
+                        for( int k = 0; k < 12; k++ )
+                        {
+                            const double mid = ( lo + hi ) / 2;
+
+                            if( R.clear( p0, add( p0, mul( unit( sub( p1, p0 ) ), mid ) ), m.width, m.net ) )
+                                lo = mid;
+                            else
+                                hi = mid;
+                        }
+
+                        if( lo > 0.05 )
+                            cut.back() = add( p0, mul( unit( sub( p1, p0 ) ), lo ) );
+                        else
+                            cut.pop_back();
+
+                        break;
+                    }
+
+                    if( cut.size() >= 2 && ( m.start == "direct" || cut.size() > 2 ) && R.clearPath( cut, m.width, m.net ) )
+                    {
+                        path = cut;
+                        fine = true;
+                        m.reason = "Stopped short: something is in the way further on.";
+                    }
+                }
+
 
                 if( !fine )
                 {
@@ -1425,6 +1649,36 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
             }
 
             m.lane = path;
+
+            if( openEnd )
+                m.end = "direct";   // nothing to join at the far end
+        }
+    }
+
+    // an open ended group asks nothing of the autorouter at its far end: a net without a lane is left out
+    if( openEnd )
+    {
+        for( MEMBER& m : members )
+        {
+            if( !m.body )
+            {
+                m.start = m.end = "open";
+
+                if( m.reason.empty() )
+                    m.reason = centre.size() >= 2 ? "No room for this track beside the others." : "No clear way along the path on this layer.";
+            }
+        }
+    }
+
+    // "no_lanes": the planner's own second go at connections whose lanes did not hold (see the check before the
+    // report): every net is the autorouter's, along the sketch
+    if( aRequest.value( "no_lanes", false ) )
+    {
+        for( MEMBER& m : members )
+        {
+            m.lane.clear();
+            m.body = false;
+            m.start = m.end = "open";
         }
     }
 
@@ -1476,6 +1730,9 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         if( m.start == "direct" && m.end == "direct" )
             continue;
 
+        if( openEnd && !m.body )
+            continue;
+
         rest.push_back( m.net );
 
         if( !m.body )
@@ -1491,13 +1748,22 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
 
     std::set<std::string> stillOpen;
 
+    for( const MEMBER& m : members )
+    {
+        if( openEnd && !m.body )
+            stillOpen.insert( m.net );
+    }
+
+    std::vector<const PCB_TRACK*> allExtra = aBase;
+    allExtra.insert( allExtra.end(), extraPtrs.begin(), extraPtrs.end() );
+
     if( !rest.empty() && !aRequest.value( "finish", true ) )
     {
         stillOpen.insert( rest.begin(), rest.end() );
     }
     else if( !rest.empty() )
     {
-        std::unique_ptr<MDoc> with = AR::ReadModel( aBoard, extraPtrs );
+        std::unique_ptr<MDoc> with = AR::ReadModel( aBoard, allExtra );
 
         // Only the connection that was sketched: of a net with more islands than the two the line runs between, the
         // others are left as they are (still the net's copper to the router, just not its work this time).
@@ -1534,6 +1800,17 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                 net->clusters = mine;
         }
         nlohmann::ordered_json o = { { "nets", rest }, { "passes", 1 }, { "timeMs", timeMs }, { "allowVias", vias }, { "matchLengths", false } };
+
+        // "layers": the copper layers the autorouter may use for what is left (all of them when not given)
+        if( aRequest.contains( "layers" ) && aRequest["layers"].is_array() && !aRequest["layers"].empty() )
+            o["layers"] = nlohmann::ordered_json::parse( aRequest["layers"].dump() );
+
+        if( aRequest.contains( "retry_open" ) && aRequest["retry_open"].is_boolean() )
+            o["retryOpen"] = aRequest["retry_open"].get<bool>();
+
+        // "stitch": false keeps the autorouter to the nets it was given (no track of its own on a poured net)
+        if( aRequest.contains( "stitch" ) && aRequest["stitch"].is_boolean() )
+            o["stitch"] = aRequest["stitch"].get<bool>();
 
         if( !paths.empty() )
             o["plan"] = nlohmann::ordered_json::parse( json{ { "paths", paths }, { "mask", false } }.dump() );
@@ -1945,7 +2222,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     // to be finished by hand)
     for( const MEMBER& m : members )
     {
-        if( m.lane.size() < 2 || stillOpen.count( m.net ) )
+        if( m.lane.size() < 2 || stillOpen.count( m.net ) || openEnd )
             continue;
 
         for( bool again = true; again; )
@@ -2138,7 +2415,38 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
                     const Pt     A = add( P, mul( u, t ) ), B = add( P, mul( v, t ) );
 
                     if( t < 0.02 || !clearOfNew( A, B, w, m.net ) )
+                    {
+                        // No room to cut the corner: one of the two tracks is taken back along itself instead, to
+                        // where the other leaves it at 45 degrees (a short hook back to a via, mostly).
+                        bool pulled = false;
+
+                        for( int side = 0; side < 2 && !pulled; side++ )
+                        {
+                            const Pt&    far = side == 0 ? A0 : B0;    // the far end of the track taken back
+                            const Pt&    to = side == 0 ? B0 : A0;     // where the other one goes
+                            const Pt     back = unit( sub( far, P ) ), rel = sub( to, P );
+                            const double along = dot( rel, back );
+                            const Pt     off = sub( rel, mul( back, along ) );
+                            const double s = along + std::hypot( off[0], off[1] );
+
+                            if( s < 0.02 || s > dist( far, P ) - 0.02 )
+                                continue;
+
+                            const Pt P2 = add( P, mul( back, s ) );
+
+                            if( !clearOfNew( P2, to, w, m.net ) )
+                                continue;
+
+                            items[k][e ? "x2" : "x1"] = nm( P2[0] );
+                            items[k][e ? "y2" : "y1"] = nm( P2[1] );
+                            items[other][oe ? "x2" : "x1"] = nm( P2[0] );
+                            items[other][oe ? "y2" : "y1"] = nm( P2[1] );
+                            pulled = true;
+                        }
+
+                        cutOne = pulled;
                         continue;
+                    }
 
                     items[k][e ? "x2" : "x1"] = nm( A[0] );
                     items[k][e ? "y2" : "y1"] = nm( A[1] );
@@ -2151,6 +2459,197 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
 
             if( !cutOne )
                 break;
+        }
+    }
+
+    // ---- a connection is only reported as made when its two ends are one island with the new tracks on the board
+    // (a lane that merely grazed its pad is trimmed away above, and would leave the net open without a word).  What
+    // does not hold is taken off and given to the autorouter alone, once; what still does not hold is reported open.
+    if( !openEnd && aRequest.value( "finish", true ) && !items.empty() )
+    {
+        auto asTracks = [&]( const json& aItems, std::vector<std::unique_ptr<PCB_TRACK>>& aOwned,
+                             std::vector<const PCB_TRACK*>& aPtrs )
+        {
+            for( const json& it : aItems )
+            {
+                NETINFO_ITEM* net = aBoard->FindNet( wxString::FromUTF8( it.value( "netName", std::string() ) ) );
+                std::unique_ptr<PCB_TRACK> t;
+
+                if( it.value( "kind", std::string() ) == "via" )
+                {
+                    auto         via = std::make_unique<PCB_VIA>( const_cast<BOARD*>( aBoard ) );
+                    PCB_LAYER_ID topL = F_Cu, bottomL = B_Cu;
+
+                    if( it.contains( "span" ) && it["span"].is_array() && it["span"].size() == 2 )
+                    {
+                        const int a = aBoard->GetLayerID( wxString::FromUTF8( it["span"][0].get<std::string>() ) ),
+                                  b = aBoard->GetLayerID( wxString::FromUTF8( it["span"][1].get<std::string>() ) );
+
+                        if( a >= 0 && b >= 0 )
+                        {
+                            topL = ToLAYER_ID( a );
+                            bottomL = ToLAYER_ID( b );
+                        }
+                    }
+
+                    via->SetPosition( VECTOR2I( KiROUND( it.value( "x", 0.0 ) * 1e6 ), KiROUND( it.value( "y", 0.0 ) * 1e6 ) ) );
+                    via->SetViaType( topL == F_Cu && bottomL == B_Cu ? VIATYPE::THROUGH : VIATYPE::BLIND );
+                    via->SetLayerPair( topL, bottomL );
+                    via->SetWidth( PADSTACK::ALL_LAYERS, KiROUND( it.value( "size", 0.5 ) * 1e6 ) );
+                    via->SetDrill( KiROUND( it.value( "drill", 0.2 ) * 1e6 ) );
+                    t = std::move( via );
+                }
+                else
+                {
+                    const int lid = aBoard->GetLayerID( wxString::FromUTF8( it.value( "layer", std::string() ) ) );
+
+                    if( lid < 0 )
+                        continue;
+
+                    t = std::make_unique<PCB_TRACK>( const_cast<BOARD*>( aBoard ) );
+                    t->SetStart( VECTOR2I( KiROUND( it.value( "x1", 0.0 ) * 1e6 ), KiROUND( it.value( "y1", 0.0 ) * 1e6 ) ) );
+                    t->SetEnd( VECTOR2I( KiROUND( it.value( "x2", 0.0 ) * 1e6 ), KiROUND( it.value( "y2", 0.0 ) * 1e6 ) ) );
+                    t->SetWidth( KiROUND( it.value( "width", 0.2 ) * 1e6 ) );
+                    t->SetLayer( ToLAYER_ID( lid ) );
+                }
+
+                if( net )
+                    t->SetNet( net );
+
+                aPtrs.push_back( t.get() );
+                aOwned.push_back( std::move( t ) );
+            }
+        };
+
+        std::vector<size_t> apart;
+
+        {
+            std::vector<std::unique_ptr<PCB_TRACK>> owned;
+            std::vector<const PCB_TRACK*>           ptrs = aBase;
+            asTracks( items, owned, ptrs );
+
+            std::unique_ptr<MDoc> now = AR::ReadModel( aBoard, ptrs );
+
+            for( size_t i = 0; i < members.size(); i++ )
+            {
+                const MEMBER& m = members[i];
+                const bool    direct = m.start == "direct" && m.end == "direct";
+
+                if( !direct && stillOpen.count( m.net ) )
+                    continue;
+
+                MNet* net = now->netlist.nets.get( m.net );
+
+                if( !net || net->clusters.size() < 2 )
+                    continue;
+
+                int ia = -1, ib = -1;
+
+                for( size_t c = 0; c < net->clusters.size(); c++ )
+                {
+                    for( const MCond* cd : net->clusters[c]->items )
+                    {
+                        for( const Pt& p : cd->anchors )
+                        {
+                            if( ia < 0 && dist( p, m.a ) < 2e-3 )
+                                ia = (int) c;
+
+                            if( ib < 0 && dist( p, m.b ) < 2e-3 )
+                                ib = (int) c;
+                        }
+                    }
+                }
+
+                if( ia >= 0 && ib >= 0 && ia != ib )
+                    apart.push_back( i );
+            }
+        }
+
+        if( !apart.empty() && aRequest.value( "no_lanes", false ) )
+        {
+            for( const size_t i : apart )
+            {
+                MEMBER& m = members[i];
+                stillOpen.insert( m.net );
+                m.start = m.end = "open";
+
+                if( m.reason.empty() )
+                    m.reason = "The tracks that were laid did not join the two ends.";
+            }
+        }
+        else if( !apart.empty() )
+        {
+            std::set<std::string> again;
+            json                  ends = json::object(), nets = json::array();
+
+            for( const size_t i : apart )
+            {
+                const MEMBER& m = members[i];
+                again.insert( m.net );
+                nets.push_back( m.net );
+                ends[m.net] = json::array( { json::array( { nm( m.a[0] ), nm( m.a[1] ) } ), json::array( { nm( m.b[0] ), nm( m.b[1] ) } ) } );
+            }
+
+            json kept = json::array();
+            int  top = -1;
+
+            for( const json& it : items )
+            {
+                if( !again.count( it.value( "netName", std::string() ) ) )
+                {
+                    top = std::max( top, it.value( "conn", 0 ) );
+                    kept.push_back( it );
+                }
+            }
+
+            items = kept;
+
+            std::vector<std::unique_ptr<PCB_TRACK>> owned;
+            std::vector<const PCB_TRACK*>           ptrs = aBase;
+            asTracks( items, owned, ptrs );
+
+            json request = aRequest;
+            request["nets"] = nets;
+            request["ends"] = ends;
+            request["no_lanes"] = true;
+            request["open_end"] = false;
+            request.erase( "from" );
+
+            const json sub = SketchRouteWith( aBoard, request, ptrs );
+            std::map<std::string, std::string> lost;
+
+            for( const json& f : sub.value( "failed", json::array() ) )
+                lost[f.value( "net", std::string() )] = f.value( "reason", std::string() );
+
+            if( sub.contains( "error" ) )
+            {
+                for( const std::string& n : again )
+                    lost[n] = sub.value( "error", std::string() );
+            }
+
+            for( json it : sub.value( "items", json::array() ) )
+            {
+                it["conn"] = top + 1 + it.value( "conn", 0 );
+                items.push_back( std::move( it ) );
+            }
+
+            for( const size_t i : apart )
+            {
+                MEMBER& m = members[i];
+                m.lane.clear();
+                m.body = false;
+                m.start = m.end = "open";
+
+                if( lost.count( m.net ) )
+                {
+                    stillOpen.insert( m.net );
+                    m.reason = "The lane did not reach its pads.";
+                }
+                else
+                {
+                    stillOpen.erase( m.net );
+                }
+            }
         }
     }
 
@@ -2176,8 +2675,13 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
         if( !open )
             routed++;
         else
-            failed.push_back( { { "net", m.net }, { "reason", m.reason.empty() ? "The autorouter found no way to finish this net within the design rules."
-                                                                                : m.reason + " The autorouter found no other way." } } );
+        {
+            // (an open ended group is laid as lanes only: the autorouter has no say in it)
+            const std::string why = openEnd ? ( m.reason.empty() ? std::string( "There is no room for this track beside the others here." ) : m.reason )
+                                            : m.reason.empty() ? std::string( "The autorouter found no way to finish this net within the design rules." )
+                                                               : m.reason + " The autorouter found no other way.";
+            failed.push_back( { { "net", m.net }, { "reason", why } } );
+        }
 
         ms.push_back( { { "net", m.net }, { "width", m.width }, { "lane", m.body }, { "start", m.start }, { "end", m.end } } );
 
@@ -2197,6 +2701,7 @@ json SketchRouteJson( const BOARD* aBoard, const json& aRequest )
     out["bus"] = bus;
     out["members"] = ms;
     out["notes"] = notes;
+    out["open_end"] = openEnd;
     return out;
 }
 

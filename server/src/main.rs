@@ -61,6 +61,7 @@ mod relay;
 mod templates;
 mod timetrack;
 mod exports;
+mod ipc_bridge;
 mod mcad_addins;
 mod fab_share;
 mod lifecycle;
@@ -372,6 +373,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/download", get(downloads::releases))
         .route("/download/{os}", get(downloads::download))
         .route("/download/mcad/{kind}", get(mcad_addins::download))
+        .route("/download/kicad-plugin", get(ipc_bridge::download_plugin))
+        .route("/api/ipc/convert", post(ipc_bridge::convert).layer(DefaultBodyLimit::max(ipc_bridge::MAX_BODY_BYTES)))
         .route("/api/desktop/latest", get(downloads::latest))
         .route("/api/desktop/engine", get(engine_bundle::manifest))
         .route("/api/desktop/engine/files/{name}", get(engine_bundle::file))
@@ -596,6 +599,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/parts/vendors", get(parts::list_vendors))
         .route("/api/parts/keys/{vendor}", axum::routing::put(parts::put_key).delete(parts::delete_key))
         .route("/api/parts/search", get(parts::search))
+        .route("/api/parts/recent", get(parts::recent::list).post(parts::recent::add).delete(parts::recent::forget))
         .route("/api/parts/part", get(parts::get_part))
         .route("/api/parts/status", post(parts::part_status))
         .route("/api/parts/quote", post(parts::quote))
