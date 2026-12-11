@@ -38,6 +38,8 @@ import { openRetrace } from "./retrace";
 import { openTestpointManager } from "./testpoints";
 import { openEnclosure } from "./enclosure";
 import { openOffGrid } from "./off-grid";
+import { openRoutePlanner } from "./route-planner";
+import { openMainPaths } from "./main-paths";
 import { noteLiveDrc } from "../live-drc";
 import { openRuleSets } from "./rule-sets";
 import { openHarnesses, placeHarnessConnector } from "./harnesses";
@@ -157,6 +159,8 @@ export function installPcbDialogs(): void {
   installTimingVision();
   action("designRuleSets", "Design Rule Sets...", "", (ctx) => { void openRuleSets(ctx); });
   action("fanoutBga", "Fanout BGA...", "", openBgaFanout);
+  action("routePlanner", "Route Planner...", "", openRoutePlanner);   // the open connections planned before routing: order, corridors, blockers, congestion (route-planner.ts)
+  action("mainPathView", "Main Path View...", "", openMainPaths);   // device-to-device connections, small parts folded away, or the supply rails (main-paths.ts)
   action("importPadDelays", "Pad-to-Die Delays...", "", (ctx) => { void importPadDelays(ctx); });
   action("importGerbers", "Gerber Files...", "", (ctx) => { void importGerbers(ctx); });   // Gerber + drill (+ IPC-D-356) into a new board of the project (gerber-import.ts)   // a package delay table onto a footprint's pads (pad-delays.ts)
   action("printedElectronics", "Printed Electronics...", "", openPrinted);   // crossings of inks on different layers need dielectric (printed.ts)   // dogbone fanout of a grid-array footprint (bga-fanout.ts)

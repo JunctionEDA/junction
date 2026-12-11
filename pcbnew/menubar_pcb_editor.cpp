@@ -351,6 +351,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     viewMenu->Add( contrastModeSubMenu );
 
     viewMenu->Add( PCB_ACTIONS::flipBoard,                  ACTION_MENU::CHECK );
+    viewMenu->Add( PCB_ACTIONS::mainPathView );
 
 #ifdef __APPLE__
     viewMenu->AppendSeparator();
@@ -455,6 +456,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->Add( PCB_ACTIONS::routeDiffPair );
     routeMenu->Add( PCB_ACTIONS::sketchRoute );
     routeMenu->Add( PCB_ACTIONS::routeBus );
+    routeMenu->Add( PCB_ACTIONS::routePlanner );
     routeMenu->Add( PCB_ACTIONS::routeMultiple );
     routeMenu->Add( PCB_ACTIONS::activeRoute );
     routeMenu->Add( PCB_ACTIONS::activeRouteGuide );

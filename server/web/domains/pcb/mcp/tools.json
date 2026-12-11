@@ -1006,6 +1006,148 @@
     }
   },
   {
+    "name": "plan_routes",
+    "title": "Plan the routing (order, corridors, blockers, congestion)",
+    "write": false,
+    "description": "Route > Route Planner on the board engine: look before you route by hand. Nothing is laid. The router's own picture of the board (rule classes, clearances, keep-outs, pads and the copper already there) plans every open connection on a coarse grid of tiles (negotiated congestion) and tries each one alone on the board as it stands. Returns order: the connections in the order to route them (differential pairs, then critical nets such as USB, RF and clocks, then the fewest ways through: contested corridors, long detours, a narrow way out of a pad), each with its pads and their points, length, width and clearance, alone (routes, with the length and vias the router found; pair; not tried) and a difficulty 0-100 with why, and its corridor: the points [x, y, layer] where the coarse plan turns or changes layer, a good path to give route, sketch_route or route_bus; blocked: connections that cannot be made even alone (or whose pad is closed in), with what stands on the straight line between the pads (pad, track, via or pour of which net, keep-out, edge, the gap there and the gap needed) so you know what to move first; hot: tile borders the plan could not fit (where, layer, mm of track over capacity, the nets that want through): put some of those nets on another layer or widen the channel. probes: lines you want checked, [{from: [x, y], to: [x, y], layer?, net?}]: what a track of the net's class would come too close to along each line, per layer, the layers it is clear on, and where a via fits just before the first obstacle. Scope with ref (connections of one footprint), box [x0, y0, x1, y1] or nets. Route in the order given with apply_changes edits, then call again: routed connections drop out and the rest are planned round them.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board document (default the project's board)."
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these nets' open connections."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Only the open connections with an end on this footprint."
+        },
+        "box": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Only the open connections with an end in [x0, y0, x1, y1] (mm)."
+        },
+        "probes": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] in mm."
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] in mm."
+              },
+              "layer": {
+                "type": "string",
+                "description": "Copper layer (F.Cu, In1.Cu, ...); default every routable layer."
+              },
+              "net": {
+                "type": "string",
+                "description": "The net the line would carry: its class sets the width and clearance, and its own copper does not block."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Lines to check: what blocks each one, and where a via fits."
+        },
+        "time_s": {
+          "type": "number",
+          "description": "Seconds for trying connections alone (default 6, at most 120); the rest are marked not tried."
+        },
+        "max_rows": {
+          "type": "integer",
+          "description": "At most this many connections in order (default 60)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "main_paths",
+    "title": "Main path view (device-to-device connections, power rails)",
+    "write": false,
+    "description": "View > Main Path View on the board engine: the board's connections as a person plans placement. Small two-pad parts (resistors, capacitors, inductors, ferrites, diodes) fold away, so a connection through a series resistor counts from device to device; a main device is a footprint with min_pads (default 3) connected pads or more. mode main (default): links, one per pair of devices, with how many connections join them, the nets, their centres and how far apart they stand (far: true past max_mm), busiest first; and lines, each pin-to-pin connection with the small parts it passes through. mode power: the supply rails (ground left out) with the devices each one feeds, and the links along each rail. Use it to decide which devices to place side by side and which way each faces before placing or moving parts, and to check after a move that the busiest pairs stand close.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board document (default the project's board)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "main",
+            "power"
+          ],
+          "description": "main (signals between devices, default) or power (the supply rails)."
+        },
+        "min_pads": {
+          "type": "integer",
+          "description": "A footprint with this many connected pads or more is a main device (default 3)."
+        },
+        "max_mm": {
+          "type": "number",
+          "description": "Flag device pairs further apart than this (mm)."
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these nets."
+        },
+        "max_lines": {
+          "type": "integer",
+          "description": "At most this many pin-to-pin lines (default 200)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "simulate_power",
     "title": "Simulate power integrity and the board's temperature (DC drop, AC impedance, thermal map, 3D thermal)",
     "write": false,

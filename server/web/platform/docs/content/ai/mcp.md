@@ -50,6 +50,8 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
 | `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks: search the [Library](/docs/design/library), add, save with board layout, share |
 | `enclosure_from_board` | A case fitted to the board (standoffs, connector openings) as a plan, STEP or STL |
+| `plan_routes` | Route Planner: the order to route the open connections, each one's corridor, what blocks them, congested places and probe lines (nothing is laid) |
+| `main_paths` | Main Path View: connections between the main devices with small parts folded away, or the supply rails and what they feed |
 | `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
 | `bom_export` | The BOM as CSV for an ERP or PLM (SAP, NetSuite, Arena, Duro or your own template) |
 | `kicad_export` | One file written by KiCad's own exporters (Gerbers, drill, STEP, PDF, netlists and the rest) |

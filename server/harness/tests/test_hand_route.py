@@ -131,6 +131,21 @@ class HandRoute(unittest.TestCase):
         for n in DATA:
             self.assertEqual(b.trace(n).get("open_connections", 0), 0, n)
 
+    def test_a_bent_lane_is_checked_with_the_corner_cut_it_is_drawn_with(self):
+        import math
+        b = self.open()
+        r = b.planar_order("U1", "U2", layers=["In2.Cu", "In3.Cu"])
+        l = next(x for x in r["layers"] if x["nets"])
+        a = b.lanes(l["nets"], l["layer"], through=[[36.0, 20.0], [31.0, 20.0], [31.0, 21.0], [24.5, 21.0]], pitch=0.8, check=True)
+        rows = [x for x in a["lanes"] if x.get("points")]
+        self.assertTrue(rows, json.dumps(a.get("clashes"))[:600])
+        for x in rows:
+            p = x["points"]
+            for j in range(1, len(p) - 1):
+                u = (p[j - 1][0] - p[j][0], p[j - 1][1] - p[j][1]); v = (p[j + 1][0] - p[j][0], p[j + 1][1] - p[j][1])
+                cos = (u[0] * v[0] + u[1] * v[1]) / (math.hypot(*u) * math.hypot(*v))
+                self.assertLess(cos, math.cos(math.radians(91)), (x["net"], p[j - 1:j + 2]))
+
     def test_everything_in_the_way_comes_back_in_one_answer_and_nothing_is_drawn(self):
         block = '(segment (start 30 12) (end 30 28) (width 0.3) (layer "In2.Cu") (net "GND") (uuid "wall"))'
         b = self.open(extra=block)

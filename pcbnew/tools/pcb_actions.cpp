@@ -3300,6 +3300,18 @@ TOOL_ACTION PCB_ACTIONS::autoroute( TOOL_ACTION_ARGS()
         .Tooltip( _( "Route the unrouted connections of the board, or of the selection, within the design rules" ) )
         .Icon( BITMAPS::ps_router ) );
 
+TOOL_ACTION PCB_ACTIONS::routePlanner( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.routePlanner" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Planner..." ) )
+        .Tooltip( _( "Plan the open connections before routing them: the order, each one's corridor, what blocks them and where the board is congested" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::mainPathView( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.mainPathView" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Main Path View..." ) )
+        .Tooltip( _( "Show only the connections between the main devices, with the small parts folded away, or the supply rails and what they feed" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::fanoutBga( TOOL_ACTION_ARGS()
         .Name( "pcbnew.RoutePlans.fanoutBga" )
         .Scope( AS_GLOBAL )

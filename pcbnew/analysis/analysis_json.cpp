@@ -25,6 +25,7 @@
 #include "dfa.h"
 #include "fab_rules.h"
 #include "off_grid.h"
+#include "main_paths.h"
 #include "printed.h"
 #include "testpoints.h"
 #include "pin_swap.h"
@@ -1674,6 +1675,14 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
         if( aRequest.value( "kind", std::string() ) == "autoroute" )
             return AR::AutorouteJson( aBoard, aRequest );
 
+        // Route > Route Planner: the router's picture of the open connections, nothing laid (ar_router_planner.cpp)
+        if( aRequest.value( "kind", std::string() ) == "route_plan" )
+            return AR::RoutePlanJson( aBoard, aRequest );
+
+        // View > Main Path View: the ratsnest between the main devices, small parts folded away (main_paths.cpp)
+        if( aRequest.value( "kind", std::string() ) == "main_paths" )
+            return MainPathsJson( aBoard, aRequest );
+
         // Sketch Route, Route Bus and Sketch Placement (sketch_route.cpp)
         if( aRequest.value( "kind", std::string() ) == "sketch_route" )
             return SketchRouteJson( aBoard, aRequest );
@@ -1784,7 +1793,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, route_plan, main_paths, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1799,7 +1808,7 @@ json AnalysisKinds()
     return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "enclosure", "bga_fanout", "retrace", "tune_group", "testpoints",
-                          "pin_swap", "autoplace", "autoroute", "vendor_bom", "thermal3d", "sketch_route", "sketch_place", "active_route",
+                          "pin_swap", "autoplace", "autoroute", "route_plan", "main_paths", "vendor_bom", "thermal3d", "sketch_route", "sketch_place", "active_route",
                           "panelize", "align_centres", "board_areas", "bga_streets", "planar_order", "lanes", "pour_islands",
                           "tune_flight" } );
 }

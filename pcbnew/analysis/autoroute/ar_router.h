@@ -102,6 +102,26 @@ struct ViewOptions
     std::optional<double> margin;
 };
 
+/// The Route Planner (kind "route_plan", ar_router_planner.cpp): a look at the open connections for whoever routes
+/// them by hand (a person or the routing AI).  Nothing is laid.
+struct PlannerProbe
+{
+    Pt                    a{}, b{};
+    std::string           layer;   ///< "" = every routable layer
+    std::string           net;     ///< "" = no net (every net's copper blocks)
+};
+
+struct PlannerOptions
+{
+    bool                      on = false;
+    std::string               ref;          ///< only connections with an end on this part
+    std::optional<Box>        box;          ///< only connections with an end in this box
+    double                    aloneMs = 6000;   ///< time for the single-connection searches (rest: "not tried")
+    int                       maxRows = 120;
+    std::vector<PlannerProbe> probes;
+    bool probesOnly = false;   ///< only the probe lines: no plan of the open connections
+};
+
 /// pours: copper pours the router plans before it routes (ar_pours.cpp): the board's ground on the outer layers (and
 /// the first inner layer), and each supply that carries a high current as a pour round a track as wide as the current
 /// needs, or on an inner plane; layer changes through as many vias side by side as the current needs, and stitching
@@ -217,6 +237,7 @@ struct RouteOptions
     bool stitch = true;
     std::optional<int> connRips, blockerRips;
     ViewOptions view;
+    PlannerOptions planner;
     /// Before the first pass, find the connections whose pad no track can leave on the board as it stands; they are
     /// named in the report and the passes spend nothing on them (the repair steps still try).
     bool precheck = true;
@@ -490,7 +511,7 @@ struct RouteResult
     std::optional<GroupReport> groups;
     std::optional<FanReport>   fanout;
     std::optional<LadderReport> ladder;
-    nlohmann::json plan, view;
+    nlohmann::json plan, view, planner;
     std::vector<PlannedPour>   pours;      ///< zones to add (pours option)
     std::vector<PourNetReport> pourNets;
 };
@@ -703,6 +724,7 @@ public:
     RouteResult run( const std::function<void( const Progress& )>& aProgress );
     RouteResult result();
     nlohmann::json viewReport();
+    nlohmann::json plannerReport();
     std::vector<std::string> boxedRows();
 
     struct Where
@@ -929,6 +951,13 @@ nlohmann::json ValidateOptions( const nlohmann::ordered_json& aJson );
 /// { "kind": "autoroute", "options"?: RouteOptions, "dump"?: "model" }.
 nlohmann::json ModelToJson( const MDoc& aDoc );
 nlohmann::json AutorouteJson( const BOARD* aBoard, const nlohmann::json& aRequest );
+
+/// kind "route_plan": {nets?, ref?, box?, probes?: [{from, to, layer?, net?}], time_s?} answers the Route Planner's
+/// report (ar_router_planner.cpp): each open connection with its corridor, exits, whether it routes alone and what
+/// blocks it, the order to route in, the congested places, and what blocks each probe line.
+nlohmann::json RoutePlanJson( const BOARD* aBoard, const nlohmann::json& aRequest );
+/// The same on a board model read earlier (ReadModel), so a dialog can read the board on the main thread and plan on a worker.
+nlohmann::json RoutePlanOnModel( const MDoc& aDoc, const nlohmann::json& aRequest );
 
 } // namespace AR
 } // namespace ANALYSIS
