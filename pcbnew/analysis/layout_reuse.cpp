@@ -402,14 +402,14 @@ TEMPLATE readCluster( const BOARD* aBoard, const FOOTPRINT* aAnchor, double aRad
     for( const auto& [code, pads] : nets )
         keys[code] = "A:" + pads.front();
 
-    BOX2I near = bodyBox( aAnchor );
-    near.Inflate( iu( aRadius ) );
+    BOX2I nearBox = bodyBox( aAnchor );
+    nearBox.Inflate( iu( aRadius ) );
 
     std::vector<const FOOTPRINT*> members;
 
     for( const FOOTPRINT* fp : aBoard->Footprints() )
     {
-        if( wiredToChip( fp, aAnchor, nets ) && near.Contains( bodyBox( fp ).GetCenter() ) )
+        if( wiredToChip( fp, aAnchor, nets ) && nearBox.Contains( bodyBox( fp ).GetCenter() ) )
             members.push_back( fp );
     }
 
@@ -1132,7 +1132,7 @@ json planOn( const BOARD* aBoard, const FOOTPRINT* aAnchor, const TEMPLATE& t, b
             return UNDEFINED_LAYER;
         };
 
-        auto near = []( const VECTOR2I& a, const VECTOR2I& b ) { return ( a - b ).EuclideanNorm() <= 1000; };
+        auto isClose = []( const VECTOR2I& a, const VECTOR2I& b ) { return ( a - b ).EuclideanNorm() <= 1000; };
 
         for( const TCOPPER& k : t.copper )
         {
@@ -1168,7 +1168,7 @@ json planOn( const BOARD* aBoard, const FOOTPRINT* aAnchor, const TEMPLATE& t, b
                 bool     dup = false;
 
                 for( const PCB_TRACK* o : aBoard->Tracks() )
-                    dup = dup || ( o->Type() == PCB_VIA_T && near( o->GetPosition(), p ) && u8( o->GetNetname() ) == net );
+                    dup = dup || ( o->Type() == PCB_VIA_T && isClose( o->GetPosition(), p ) && u8( o->GetNetname() ) == net );
 
                 if( dup )
                 {
@@ -1204,8 +1204,8 @@ json planOn( const BOARD* aBoard, const FOOTPRINT* aAnchor, const TEMPLATE& t, b
             for( const PCB_TRACK* o : aBoard->Tracks() )
             {
                 dup = dup || ( o->Type() != PCB_VIA_T && u8( LSET::Name( o->GetLayer() ) ) == layer && u8( o->GetNetname() ) == net
-                               && ( ( near( o->GetStart(), pa ) && near( o->GetEnd(), pb ) )
-                                    || ( near( o->GetStart(), pb ) && near( o->GetEnd(), pa ) ) ) );
+                               && ( ( isClose( o->GetStart(), pa ) && isClose( o->GetEnd(), pb ) )
+                                    || ( isClose( o->GetStart(), pb ) && isClose( o->GetEnd(), pa ) ) ) );
             }
 
             if( dup )
