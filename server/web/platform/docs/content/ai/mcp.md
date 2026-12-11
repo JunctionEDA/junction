@@ -38,7 +38,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |
 | `render_view` | A picture of a sheet or the board, scoped to an area, parts, nets or what a person is looking at |
 | `highlight`, `get_selection` | Point at things on your canvas; read what you selected |
-| `apply_changes`, `undo_changes`, `redo_changes`, `list_changes` | Edit (with `dry_run`, and `propose` to ask first) |
+| `apply_changes`, `undo_changes`, `redo_changes`, `list_changes` | Edit (with `dry_run`, and `propose` to ask first), including new [sub-sheets](/docs/ai/sub-sheets) with the `add_sheet` and `sheet_pins` edits |
 | `list_proposals`, `propose_fixes` | Proposals you accept or reject |
 | `run_checks` | ERC, DRC (KiCad's engine), manufacturing (DFA) checks |
 | `check_layout`, `review_design` | Schematic layout check and a full design review |

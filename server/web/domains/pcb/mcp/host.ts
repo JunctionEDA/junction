@@ -62,6 +62,7 @@ import { renderPicture, svgTextToPaths, textPaths, turnSvg, type Emphasis } from
 import { PCB_BG as PCB_PICTURE_BG } from "../canvas/colors";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
 import { topLevelSheetsOf } from "../editor/bootpick";
+import { sheetFiles } from "../ai/hierarchy";
 import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
@@ -411,10 +412,33 @@ async function layoutReuse(req: Request): Promise<Reply> {
   });
 }
 
+/** The sheet files a running script has made (run_python takes them away again when the script fails or was a dry run); null outside a script. */
+let scriptSheets: { docId: string; path: string }[] | null = null;
+/** Take a sheet file made for a change that then did not happen out of the project again. */
+async function dropSheetFile(p: Project, docId: string): Promise<void> {
+  try { const r = await W.fetch(`/api/docs/${docId}`, { method: "DELETE" }); if (r.ok) { const i = p.docs.findIndex((d) => d.docId === docId); if (i >= 0) p.docs.splice(i, 1); const s = sessions.get(docId); if (s) { try { s.close(); } catch { /* gone */ } sessions.delete(docId); } } } catch { /* left as an empty file */ }
+}
 async function applyChanges(req: Request, live = false, stage?: (sess: DocSession) => void): Promise<Reply> {
   const p = needProject(req); const args = req.args || {};
   return withDocument(req, args.document, async (sess, _doc, ed) => {
-    const prop = await buildProposal({ title: args.title, rationale: args.rationale, edits: args.edits });
+    // a new sub-sheet (the add_sheet edit): its file is made on the server before its sheet symbol is drawn; a dry run makes none
+    const made: { docId: string; path: string }[] = [];
+    sheetFiles.ensure = async (path: string, seed: string) => {
+      const have = p.docs.find((d) => d.path === path); if (have) return { docId: have.docId, path: have.path, created: false };
+      if (args.dry_run || args.propose === true) return { docId: "", path, created: true };
+      needWrite(req, p); if (ed.viewOnly) throw new ToolError(`You have view-only access to ${p.name}.`);
+      const res = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "kicad_sch" }); if (!res || !res.docId) throw new ToolError(`${path} could not be made.`);
+      if (!res.existing) { const r = await W.fetch(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed }); if (!r.ok) throw new ToolError(`${path} could not be written (${r.status}).`); }
+      const entry = { docId: res.docId, path: res.path || path, docType: "kicad_sch" } as DocEntry;
+      if (!p.docs.some((d) => d.docId === entry.docId)) p.docs.push(entry);
+      if (!res.existing) { made.push({ docId: entry.docId, path: entry.path }); if (scriptSheets) scriptSheets.push({ docId: entry.docId, path: entry.path }); }
+      return { docId: entry.docId, path: entry.path, created: !res.existing };
+    };
+    let prop: Awaited<ReturnType<typeof buildProposal>>;
+    try { prop = await buildProposal({ title: args.title, rationale: args.rationale, edits: args.edits }); }
+    catch (e) { if (!scriptSheets) for (const m of made) await dropSheetFile(p, m.docId); throw e; }
+    finally { sheetFiles.ensure = null; }
+    if (args.propose === true && (args.edits || []).some((e: any) => e && e.op === "add_sheet" && !p.docs.some((d) => d.path === (e.__sheet && e.__sheet.path)))) throw new ToolError("A new sub-sheet makes a file, so it cannot wait as a proposal: apply add_sheet directly (undo_changes takes the sheet symbol back).");
     const summary: any = { document: prop.docPath, edits: prop.lines.map((l) => l.text), details: prop.details,
       connectivity: !prop.connectivity ? undefined : prop.connectivity.length
         ? { changed: prop.connectivity, note: "These pins are connected differently by the change. If that is not what it is for (a tidy-up must not change connections), undo it and apply a corrected version." }
@@ -915,6 +939,9 @@ async function runPython(req: Request): Promise<Reply> {
   const live = a.live !== false; const title = typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 120) : "Python script";
   const limit = Math.max(5, Math.min(PY_MAX_S, Number(a.timeout_s) || PY_DEFAULT_S)) * 1000;
   const records: ChangeRecord[] = []; let calls = 0;
+  const sheetsMade: { docId: string; path: string }[] = []; scriptSheets = sheetsMade;
+  /** The sub-sheet files of a run that is not kept (a dry run, a script that failed) leave the project with it. */
+  const dropSheets = async () => { scriptSheets = null; for (const m of sheetsMade.splice(0)) { staged.delete(m.docId); await dropSheetFile(p, m.docId); } };
   // Planned first, drawn after: while the script runs its edits stay in the host's copy of each document (it reads,
   // measures and checks them there), and the people watching see each document drawn once, live, at its final
   // places, when the script ends or calls project.publish().  plan: false sends each batch as it is made.
@@ -1006,7 +1033,7 @@ async function runPython(req: Request): Promise<Reply> {
   // is part of the script: it is waited for, so that it is taken back with the rest and not left behind unreported.
   try { await chain; } catch { /* each call answers its own error */ }
   if (done.ok && dry) {
-    drop();
+    drop(); await dropSheets();
     // what could not be staged (the board's layer set-up, its rules in the project file) was applied: take it back
     let clean = true;
     try {
@@ -1025,6 +1052,8 @@ async function runPython(req: Request): Promise<Reply> {
     try { await publish(); }
     catch (e) { drop(); left = Number((e as any)?.left) || 0; Object.assign(done, { ok: false, error: `The finished drawing could not be sent: ${e instanceof Error ? plain(e.message) : String(e)}` }); }
   } else drop();
+  if (!done.ok && a.keep_on_error !== true) await dropSheets();
+  scriptSheets = null;
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const output = clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined;
   const notes = Array.isArray(done.notes) && done.notes.length ? done.notes : undefined;

@@ -1437,7 +1437,7 @@ mod tests {
         let layout = guide("layout").unwrap();
         assert!(layout.contains("board.plan(") && layout.contains("board.stackup(") && !layout.contains("## Routing a board"));
         let quick = guide("quick").unwrap();
-        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.len() < 4000, "{}", quick.len());
+        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.contains("project.new_sheet(") && quick.len() < 4200, "{}", quick.len());
         let keys = guide("shortcuts").unwrap();
         assert!(keys.contains("P T Route Single Track") && keys.contains("P W Draw Wires") && !keys.contains("## Reviewing a design"));
         assert!(guide("nope").is_err());

@@ -67,22 +67,26 @@ def _project_review(self, level: str | None = "warning") -> dict:
 
 # ---------------------------------------------------------------- schematic
 
-def _globalize(self, *names: str, all: bool = False) -> int:   # noqa: A002
+def _globalize(self, *names: str, all: bool = False, kind: str | None = None) -> int:   # noqa: A002
     """Turn the plain labels that sit on a wire end or straight on a pin into global labels with a direction shape
     (input, output, bidirectional, passive, from the pins on the wire).  A net that continues somewhere else by name must
     say so; a plain label reads as the name of a wire.  Names in the middle of a wire stay as they are.  Without names
-    every label whose name is used more than once is converted; `all=True` converts single ones too.  Returns the count."""
+    every label whose name is used more than once is converted; `all=True` converts single ones too.  On a sub-sheet
+    kind="hierarchical_label" with names makes those nets' labels (plain or global) hierarchical: the sheet's ports,
+    which the parent's sheet_pins() brings out.  Returns the count."""
     self.flush()
     e: dict = {"op": "globalize_labels"}
     if names:
         e["names"] = list(names)
     if all:
         e["all"] = True
+    if kind:
+        e["kind"] = kind
     self._edit(e)
     try:
         res = self.flush() or {}
     except HarnessError as err:
-        if "no plain label" in str(err):
+        if "no plain label" in str(err) or "no label of those names" in str(err):
             return 0
         raise
     d = next((x["globalize_labels"] for x in res.get("details") or [] if "globalize_labels" in x), {})
