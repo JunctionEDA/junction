@@ -697,6 +697,26 @@ pub async fn clone_project(
     Ok(Json(json!({ "projectId": clone.id, "name": name })).into_response())
 }
 
+/// Previews can carry a client-pushed SVG (upload_preview), which is attacker-controlled content
+/// served from our own origin.  An SVG opened as a top-level document runs its `<script>`, so every
+/// preview response is served non-executable: `sandbox` (a unique opaque origin, no scripts, no
+/// plugins), `nosniff`, and `inline` disposition.  These are ignored when the SVG is drawn in an
+/// `<img>` (where it never scripts anyway), so normal thumbnails are unaffected.
+const SVG_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+fn svg_response(cache: &'static str, svg: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, cache),
+            (header::CONTENT_SECURITY_POLICY, SVG_CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_DISPOSITION, "inline"),
+        ],
+        svg,
+    )
+        .into_response()
+}
+
 /// Render (and cache) an SVG preview of a project's board via kicad-cli.
 /// Available to members always, and to everyone for public projects.
 pub async fn preview_svg(
@@ -728,15 +748,8 @@ pub async fn preview_svg(
             return Err(AppError::NotFound);
         };
 
-        return Ok((
-            [
-                (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-                // not "public": a private project's picture must not sit in a shared cache
-                (axum::http::header::CACHE_CONTROL, "private, max-age=60"),
-            ],
-            svg,
-        )
-            .into_response());
+        // not "public": a private project's picture must not sit in a shared cache
+        return Ok(svg_response("private, max-age=60", svg));
     };
 
     let docs = persist::project_documents(&state.pool, id).await?;
@@ -758,7 +771,7 @@ pub async fn preview_svg(
     ));
 
     if let Ok(bytes) = tokio::fs::read(&cache_file).await {
-        return Ok(([(header::CONTENT_TYPE, "image/svg+xml")], bytes).into_response());
+        return Ok(svg_response("private, max-age=60", bytes));
     }
 
     tokio::fs::create_dir_all(cache_dir)
@@ -799,7 +812,7 @@ pub async fn preview_svg(
     let _ = tokio::fs::write(&cache_file, &svg).await;
     let _ = tokio::fs::remove_dir_all(&work).await;
 
-    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response())
+    Ok(svg_response("private, max-age=60", svg))
 }
 
 /// Best-effort footprint index for the web viewer's hit-testing: uuid, lib id
@@ -888,14 +901,8 @@ pub async fn doc_preview_svg(
         None => persist::get_preview(&state.pool, doc.id, !fit).await?,
     };
     let Some((_seq, svg)) = preview else { return Err(AppError::NotFound) };
-    Ok((
-        [
-            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-            (axum::http::header::CACHE_CONTROL, "public, max-age=60"),
-        ],
-        svg,
-    )
-        .into_response())
+    // private, not public: a private document's preview must not sit in a shared cache
+    Ok(svg_response("private, max-age=60", svg))
 }
 
 /// Balanced-paren block starting at `start`; `None` if unbalanced.
@@ -2731,9 +2738,35 @@ pub async fn upload_preview(
     {
         return Err(AppError::BadRequest("body must be an SVG document".into()));
     }
+    // Defence in depth: the preview is served non-executable (svg_response), but a plotted board
+    // never contains script or external references, so refuse an SVG that carries any — it could
+    // only be an attempt to turn a stored preview into active content.
+    if svg_has_active_content(&body) {
+        return Err(AppError::BadRequest("a board preview must not contain scripts or external references".into()));
+    }
     persist::upsert_preview(&state.pool, doc_id, q.fit, q.seq, &body).await?;
     Ok(Json(json!({ "ok": true, "docId": doc_id, "seq": q.seq, "fit": q.fit }))
         .into_response())
+}
+
+/// Whether an SVG body carries anything that could execute or fetch when the document is opened
+/// directly: a script element, an inline event handler, a `javascript:`/`data:text/html` URL, or a
+/// foreignObject.  KiCad's board plotter emits none of these, so their presence marks a tampered
+/// preview.  A deliberately loose, case-insensitive scan — it errs toward rejecting.
+fn svg_has_active_content(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    text.contains("<script")
+        || text.contains("<foreignobject")
+        || text.contains("javascript:")
+        || text.contains("<!entity")
+        || text.contains("<iframe")
+        || text.contains("<use")
+        // an inline event handler: on<name>= (onload=, onclick=, …)
+        || text.match_indices("on").any(|(i, _)| {
+            let rest = &text[i + 2..];
+            let name_end = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+            name_end > 0 && rest[name_end..].trim_start().starts_with('=')
+        })
 }
 
 pub async fn upload_snapshot(
@@ -2804,6 +2837,22 @@ pub async fn healthz(State(state): State<AppState>) -> AppResult<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_svg_rejects_active_content() {
+        // a real plotted preview passes
+        assert!(!svg_has_active_content(br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4" style="fill:#000"/><text>R1</text></svg>"#));
+        // the ways an SVG can run or fetch when opened directly
+        assert!(svg_has_active_content(br#"<svg><script>alert(1)</script></svg>"#));
+        assert!(svg_has_active_content(br#"<svg onload="alert(1)"><rect/></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><a href="javascript:alert(1)">x</a></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml"><img src=x onerror=alert(1)></body></foreignObject></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><image onload="x()"/></svg>"#));
+        assert!(svg_has_active_content(b"<svg><iframe src=\"//evil\"></iframe></svg>"));
+        assert!(svg_has_active_content(b"<svg><use href=\"//evil#x\"/></svg>"));
+        // the attributes KiCad's plotter actually emits (which contain "on" mid-word) are not handlers
+        assert!(!svg_has_active_content(br#"<svg><text font-family="sans" font-size="2" transform="rotate(90)">R1</text></svg>"#));
+    }
 
     #[test]
     fn design_block_files_are_library_files() {
