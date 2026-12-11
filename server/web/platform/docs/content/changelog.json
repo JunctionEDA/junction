@@ -3,6 +3,7 @@
     "id": "2026-12-11",
     "date": "2026-12-11",
     "items": [
+      { "title": "Route Planner", "summary": "Route > Route Planner shows the open connections before you route them by hand: the order to route in, each one's corridor, the ones blocked even alone with what is in their way, the congested places, and a probe line that says what blocks it and where a via fits. The AI gets the same through the MCP tool plan_routes.", "doc": "design/route-planner" },
       { "title": "PCB editor fixes from KiCad's tracker", "summary": "Picking a predefined width in Track & Via Properties now sticks (#26041). Imported CADSTAR, Altium, PADS and EasyEDA Pro boards keep their copper-to-edge clearance instead of half the board-edge line width, so pours no longer run up to the edge (#26104). Run Action from the API uses each action's own setting, so layerBottom goes to B.Cu (#26073)." }
     ]
   },

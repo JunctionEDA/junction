@@ -576,7 +576,9 @@ set( PCBNEW_CLASS_SRCS
     analysis/autoroute/ar_router_run.cpp
     analysis/autoroute/ar_router_tune.cpp
     analysis/autoroute/ar_router_view.cpp
+    analysis/autoroute/ar_router_planner.cpp
     analysis/dialog_body_clearance.cpp
+    analysis/dialog_route_planner.cpp
     analysis/dialog_panelize.cpp
     analysis/dialog_ar_inspect.cpp
     analysis/drc_test_provider_constraint_manager.cpp

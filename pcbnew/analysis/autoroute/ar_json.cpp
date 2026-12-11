@@ -752,6 +752,9 @@ J ResultToJson( const RouteResult& R )
     if( !R.view.is_null() )
         j["view"] = R.view;
 
+    if( !R.planner.is_null() )
+        j["planner"] = R.planner;
+
     return j;
 }
 
@@ -1170,6 +1173,95 @@ J AutorouteJson( const BOARD* aBoard, const J& aRequest )
         return { { "cancelled", true }, { "total", r.total }, { "log", r.log } };
 
     return ResultToJson( r );
+}
+
+} // namespace AR
+} // namespace ANALYSIS
+
+namespace ANALYSIS
+{
+namespace AR
+{
+
+J RoutePlanJson( const BOARD* aBoard, const J& aRequest )
+{
+    std::unique_ptr<MDoc> doc = ReadModel( aBoard );
+    return RoutePlanOnModel( *doc, aRequest );
+}
+
+
+J RoutePlanOnModel( const MDoc& aDoc, const J& aRequest )
+{
+    // The router's own reading of the board (classes, clearances, keep-outs, pads) with only the planner asked for.
+    OJ o = OJ::object();
+
+    if( aRequest.contains( "nets" ) && aRequest["nets"].is_array() )
+        o["nets"] = OJ::parse( aRequest["nets"].dump() );
+
+    if( aRequest.contains( "layers" ) && aRequest["layers"].is_array() )
+        o["layers"] = OJ::parse( aRequest["layers"].dump() );
+
+    RouteOptions ropts = OptionsFromJson( o );
+    ropts.planner.on = true;
+
+    if( aRequest.contains( "ref" ) && aRequest["ref"].is_string() )
+        ropts.planner.ref = aRequest["ref"].get<std::string>();
+
+    if( aRequest.contains( "box" ) )
+    {
+        Box bx{};
+
+        if( box( OJ::parse( aRequest["box"].dump() ), bx ) )
+            ropts.planner.box = bx;
+        else
+            return { { "error", "box is [x0, y0, x1, y1] in mm" }, { "code", "INVALID_PARAM" }, { "field", "box" } };
+    }
+
+    if( aRequest.contains( "time_s" ) && aRequest["time_s"].is_number() )
+        ropts.planner.aloneMs = std::clamp( aRequest["time_s"].get<double>(), 0.0, 120.0 ) * 1000;
+
+    if( aRequest.contains( "max_rows" ) && aRequest["max_rows"].is_number() )
+        ropts.planner.maxRows = std::clamp( aRequest["max_rows"].get<int>(), 1, 2000 );
+
+    if( aRequest.contains( "probes" ) && aRequest["probes"].is_array() )
+    {
+        int n = 0;
+
+        for( const J& p : aRequest["probes"] )
+        {
+            n++;
+            auto xy = [&]( const char* k, Pt& out )
+            {
+                if( !p.contains( k ) || !p[k].is_array() || p[k].size() < 2 || !p[k][0].is_number() || !p[k][1].is_number() )
+                    return false;
+
+                out = { p[k][0].get<double>(), p[k][1].get<double>() };
+                return true;
+            };
+
+            PlannerProbe q;
+
+            if( !p.is_object() || !xy( "from", q.a ) || !xy( "to", q.b ) )
+            {
+                return { { "error", "probe " + std::to_string( n ) + " needs from: [x, y] and to: [x, y] in mm" },
+                         { "code", "INVALID_PARAM" }, { "field", "probes" } };
+            }
+
+            q.layer = p.value( "layer", std::string() );
+            q.net = p.value( "net", std::string() );
+            ropts.planner.probes.push_back( q );
+
+            if( ropts.planner.probes.size() >= 40 )
+                break;
+        }
+    }
+
+    RouteResult r = Route( aDoc, ropts, nullptr, nullptr );
+
+    if( r.planner.is_null() )
+        return { { "error", "The board has nothing to plan: no copper layer to route on." } };
+
+    return r.planner;
 }
 
 } // namespace AR

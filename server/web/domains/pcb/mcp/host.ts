@@ -2410,6 +2410,37 @@ async function footprintWizardTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * plan_routes: Route > Route Planner (editor/pcbdialogs/route-planner.ts, pcbnew/analysis/autoroute/ar_router_planner.cpp)
+ * on the board engine here: the open connections' order, corridors, blockers, congestion and probe lines.  Nothing is laid.
+ */
+async function planRoutesTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  if (!nodeEngineAvailable()) throw new ToolError("The route planner runs on the board engine, which is not available on this server.");
+  const rq: Record<string, unknown> = { kind: "route_plan", time_s: typeof a.time_s === "number" ? a.time_s : 6, max_rows: typeof a.max_rows === "number" ? a.max_rows : 60 };
+  if (Array.isArray(a.nets)) rq.nets = a.nets.map(String);
+  if (typeof a.ref === "string" && a.ref.trim()) rq.ref = a.ref.trim();
+  if (a.box !== undefined) {
+    if (!Array.isArray(a.box) || a.box.length !== 4 || !a.box.every((v: unknown) => typeof v === "number" && isFinite(v))) throw new ToolError("box is [x0, y0, x1, y1] in mm.");
+    rq.box = a.box;
+  }
+  if (a.probes !== undefined) {
+    if (!Array.isArray(a.probes)) throw new ToolError("probes is a list of {from: [x, y], to: [x, y], layer?, net?}.");
+    rq.probes = a.probes;
+  }
+  return withDocument(req, a.document || "board", async (sess, doc) => {
+    if (doc.type !== "pcb") throw new ToolError("plan_routes works on a board; name the board document.");
+    const pro = await projectFile(p), dru = await rulesFile(p);
+    const plan: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, rq);
+    if (!plan) throw new ToolError("This server's board engine has no route planner yet; it comes with the next engine build.");
+    if (plan.error) throw new ToolError(plan.error);
+    const note = !plan.in_scope ? "Nothing to route in scope: every connection here is made."
+      : plan.blocked && plan.blocked.length ? "Move or reroute what blocked lists first (or give those nets another layer), then route order from the top with route, route_bus or sketch_route edits in apply_changes, and call plan_routes again."
+      : "Route order from the top with route, route_bus or sketch_route edits in apply_changes (a corridor's points are a good path), then call plan_routes again: what is routed drops out.";
+    return { result: Object.assign({ document: sess.entry.path }, plan, { note }) };
+  });
+}
+
+/**
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
  * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
@@ -3086,6 +3117,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   footprint_wizard: footprintWizardTool,
   part_from_datasheet: partFromDatasheetTool,
   enclosure_from_board: enclosureTool,
+  plan_routes: planRoutesTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
   import_gerbers: importGerbersTool,

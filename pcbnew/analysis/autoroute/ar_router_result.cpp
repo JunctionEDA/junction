@@ -638,6 +638,23 @@ static RouteResult routeEscapes( const MDoc& aDoc, const RouteOptions& aOpts, co
         return r;
     };
 
+    if( aOpts.planner.on )
+    {
+        Router r( aDoc, aOpts );
+
+        if( aOnRouter )
+            aOnRouter( &r );
+
+        const nlohmann::json planner = r.plannerReport();
+        RouteResult          result = r.result();
+        result.planner = planner;
+
+        if( aOnRouter )
+            aOnRouter( nullptr );
+
+        return result;
+    }
+
     if( aOpts.view.on )
     {
         Router r( aDoc, aOpts );
