@@ -3245,7 +3245,8 @@ class Board(_Doc):
         return self._call("hand_route", **a)
 
     def planar_order(self, a: str, b: str, nets: list | None = None, layers: list | None = None, swap=None,
-                     together: list | None = None, fixed: dict | None = None, max_per_layer: int | None = None) -> dict:
+                     together: list | None = None, fixed: dict | None = None, max_per_layer: int | None = None,
+                     width: float | None = None, clearance: float | None = None) -> dict:
         """A bus between two parts, put in order before anything is drawn: where each net leaves `a` and `b` (its
         fan-out via, else its pad) and so the order of the nets across the bundle at each end.  swap lets nets trade
         pins: {"U1": [[net, ...], ...]} (each list a group whose pins on that part are interchangeable: a byte's data
@@ -3254,13 +3255,16 @@ class Board(_Doc):
         keeps groups on one layer, fixed={net: layer} pins a choice; the two halves of a differential pair always
         share one).  A layer also takes no more nets than can leave a grid array side by side: a net leaves on one
         of the two streets beside its via row, so of a layer's nets those in any k via rows number at most k + 1
-        streets' worth; what does not fit is in "unplaced" with the reason, and needs another layer.  Returns {"nets": [{"net", "a": {"pad", "at",
+        streets' worth (counted with the bus's own track width and clearance, or width / clearance, and the fan-out
+        vias that are there); what does not fit is in "unplaced" with the reason, and needs another layer or a way
+        round the array.  Returns {"nets": [{"net", "a": {"pad", "at",
         "via", "across_mm"}, "b", "layer"}], "crossings_before", "crossings_after", "swaps": [{"part", "net", "from",
         "to"}], "assign": {part: {pad: net}}, "layers": [{"layer", "nets": [in lane order]}], "unplaced": [{"net",
         "crosses"}]}.  Nothing is changed: accept the swaps with sch.assign_pins(part, assign[part]) and board.sync(),
         change what you disagree with, then hand each layer's nets to board.lanes()."""
         r: dict = {"action": "planar_order", "a": a, "b": b}
-        for k, v in (("nets", nets), ("layers", layers), ("swap", swap), ("together", together), ("fixed", fixed), ("max_per_layer", max_per_layer)):
+        for k, v in (("nets", nets), ("layers", layers), ("swap", swap), ("together", together), ("fixed", fixed), ("max_per_layer", max_per_layer),
+                     ("width", width), ("clearance", clearance)):
             if v is not None:
                 r[k] = v
         return self._call("hand_route", **r)

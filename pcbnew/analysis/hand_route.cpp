@@ -1312,6 +1312,7 @@ struct END
     Pt          at{};
     bool        via = false;
     bool        ok = false;
+    double      viaSize = 0, viaDrill = 0;   ///< of the fan-out via, when there is one
 };
 
 /// Where a net leaves a part: the via its pad is fanned out to (the nearest via of the pad's island within reach), else the pad.
@@ -1369,6 +1370,8 @@ END escapeOf( const MDoc& D, const MNet& aNet, const MItem& aPart, const Pt& aTo
                 near = d;
                 out.at = c->anchors.front();
                 out.via = true;
+                out.viaSize = c->size;
+                out.viaDrill = c->drill;
             }
         }
     }
@@ -1770,9 +1773,39 @@ json PlanarOrderJson( const BOARD* aBoard, const json& aRequest )
         Pt     across{ 0, 1 };   ///< across the way out, in the part's own frame
     };
 
-    auto streetsOf = [&]( const std::string& aRef ) -> STREETS
+    // what the streets are measured with: the bus's own track (the narrowest net class width, or "width"), its
+    // clearance (or "clearance") and the fan-out vias that are really there, not the board's default via
+    auto streetsOf = [&]( const std::string& aRef, bool aAtA ) -> STREETS
     {
         STREETS st;
+        double  busW = 0, busClr = 0, viaD = 0, viaDr = 0;
+
+        for( const ROW& r : rows )
+        {
+            const double nw = netWidth( D, r.net );
+            const END&   e = aAtA ? r.a : r.b;
+
+            busW = busW > 0 ? std::min( busW, nw ) : nw;
+            busClr = std::max( busClr, D.settings.netClearance( r.net ) );
+
+            if( e.via && e.viaSize > 0 )
+            {
+                viaD = viaD > 0 ? std::max( viaD, e.viaSize ) : e.viaSize;
+                viaDr = std::max( viaDr, e.viaDrill );
+            }
+        }
+
+        if( aRequest.contains( "width" ) && aRequest["width"].is_number() )
+            busW = aRequest["width"].get<double>();
+
+        if( aRequest.contains( "clearance" ) && aRequest["clearance"].is_number() )
+            busClr = aRequest["clearance"].get<double>();
+
+        if( viaD <= 0 )
+        {
+            viaD = D.settings.viaDiameter;
+            viaDr = D.settings.viaDrill;
+        }
 
         for( const FOOTPRINT* fp : BgaFootprints( aBoard ) )
         {
@@ -1786,8 +1819,8 @@ json PlanarOrderJson( const BOARD* aBoard, const json& aRequest )
             const double rot = fp->GetOrientation().AsRadians();
             // the pitch across the bundle, in the part's own frame
             const double along = std::abs( ax[0] * std::cos( rot ) - ax[1] * std::sin( rot ) );
-            const double w = D.settings.trackWidth, clr = std::max( D.settings.clearance, D.settings.minClearance );
-            const double block = std::max( D.settings.viaDiameter / 2 + clr, D.settings.hasHoleClearance ? D.settings.viaDrill / 2 + D.settings.holeClearance : 0.0 );
+            const double w = busW > 0 ? busW : D.settings.trackWidth, clr = std::max( busClr, D.settings.minClearance );
+            const double block = std::max( viaD / 2 + clr, D.settings.hasHoleClearance ? viaDr / 2 + D.settings.holeClearance : 0.0 );
 
             st.pitch = along > 0.7071 ? g.pitchY : g.pitchX;
             st.across = along > 0.7071 ? Pt{ std::sin( rot ), std::cos( rot ) } : Pt{ std::cos( rot ), -std::sin( rot ) };
@@ -1798,7 +1831,7 @@ json PlanarOrderJson( const BOARD* aBoard, const json& aRequest )
         return st;
     };
 
-    const STREETS stA = streetsOf( refA ), stB = streetsOf( refB );
+    const STREETS stA = streetsOf( refA, true ), stB = streetsOf( refB, false );
 
     auto overfull = [&]( const std::vector<int>& aNets, const STREETS& st, bool aAtA ) -> std::string
     {
