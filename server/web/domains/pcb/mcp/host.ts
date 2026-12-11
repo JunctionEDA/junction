@@ -414,9 +414,20 @@ async function layoutReuse(req: Request): Promise<Reply> {
 
 /** The sheet files a running script has made (run_python takes them away again when the script fails or was a dry run); null outside a script. */
 let scriptSheets: { docId: string; path: string }[] | null = null;
-/** Take a sheet file made for a change that then did not happen out of the project again. */
-async function dropSheetFile(p: Project, docId: string): Promise<void> {
-  try { const r = await W.fetch(`/api/docs/${docId}`, { method: "DELETE" }); if (r.ok) { const i = p.docs.findIndex((d) => d.docId === docId); if (i >= 0) p.docs.splice(i, 1); const s = sessions.get(docId); if (s) { try { s.close(); } catch { /* gone */ } sessions.delete(docId); } } } catch { /* left as an empty file */ }
+/**
+ * Take a sheet file made for a change that then did not happen out of the project again (the server's own rule for
+ * a sheet file no schematic names, src/sheets.rs: DELETE /api/docs is for library files).  Answers why when it stays.
+ */
+async function dropSheetFile(p: Project, docId: string): Promise<string | null> {
+  const s = sessions.get(docId); if (s) { try { s.close(); } catch { /* gone */ } sessions.delete(docId); }
+  try {
+    const r = await W.fetch(`/api/docs/${docId}/remove-unused-sheet`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    if (!r.ok) return `the server answered ${r.status}`;
+    const j: any = await r.json().catch(() => null);
+    if (!j || j.ok !== true) return String((j && j.reason) || "the server kept it");
+    const i = p.docs.findIndex((d) => d.docId === docId); if (i >= 0) p.docs.splice(i, 1);
+    return null;
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 async function applyChanges(req: Request, live = false, stage?: (sess: DocSession) => void): Promise<Reply> {
   const p = needProject(req); const args = req.args || {};
@@ -941,7 +952,8 @@ async function runPython(req: Request): Promise<Reply> {
   const records: ChangeRecord[] = []; let calls = 0;
   const sheetsMade: { docId: string; path: string }[] = []; scriptSheets = sheetsMade;
   /** The sub-sheet files of a run that is not kept (a dry run, a script that failed) leave the project with it. */
-  const dropSheets = async () => { scriptSheets = null; for (const m of sheetsMade.splice(0)) { staged.delete(m.docId); await dropSheetFile(p, m.docId); } };
+  const sheetsLeft: { document: string; why: string }[] = [];
+  const dropSheets = async () => { scriptSheets = null; for (const m of sheetsMade.splice(0)) { staged.delete(m.docId); const why = await dropSheetFile(p, m.docId); if (why) { sheetsLeft.push({ document: m.path, why }); console.error("mcp host: sheet file not removed", m.path, why); } } };
   // Planned first, drawn after: while the script runs its edits stay in the host's copy of each document (it reads,
   // measures and checks them there), and the people watching see each document drawn once, live, at its final
   // places, when the script ends or calls project.publish().  plan: false sends each batch as it is made.
@@ -1046,6 +1058,7 @@ async function runPython(req: Request): Promise<Reply> {
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     return { result: { ok: true, dry_run: true, output: clip(String(done.output || "").trim(), PY_OUTPUT_MAX) || undefined, result: done.result, refused: Array.isArray(done.refused) && done.refused.length ? done.refused : undefined,
       notes: Array.isArray(done.notes) && done.notes.length ? done.notes : undefined, would_change: would,
+      sheet_files_left: sheetsLeft.length ? sheetsLeft : undefined,
       design: clean ? "Dry run: nothing was changed and nobody saw it. When the output shows no errors and nothing refused, run the same script again without dry_run; it is then drawn once." : "Dry run, but the board set-up it changed could not all be taken back; read the design before going on.", calls, seconds } };
   }
   if (done.ok) {
@@ -1074,7 +1087,7 @@ async function runPython(req: Request): Promise<Reply> {
     // never "Nothing was changed" over a drawing that could not all be taken back
     const stuck = left > 0 ? `${left} item${left === 1 ? "" : "s"} the script had drawn could not be taken back and ${left === 1 ? "is" : "are"} still in the document; read the design before going on.`
       : left < 0 ? "Part of what the script drew may still be in the document (the server could not be read again); read the design before going on." : "";
-    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: [rolled, stuck].filter(Boolean).join(" ") || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), seconds };
+    const res = { ok: false, error: `${done.error || "The script failed."}${where}`, output, notes, design: [rolled, stuck].filter(Boolean).join(" ") || (kept ? "The edits made before the failure were kept (keep_on_error)." : "Nothing was changed."), sheet_files_left: sheetsLeft.length ? sheetsLeft : undefined, seconds };
     return kept ? { result: res, records: mergeRecords(title, records) } : { result: res };
   }
   const merged = mergeRecords(title, records);

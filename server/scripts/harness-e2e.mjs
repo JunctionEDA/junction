@@ -364,9 +364,9 @@ FAIL
 `;
   const dry = await call('run_python', { project: N4, dry_run: true, code: CODE.replace(/HIER/g, 'True').replace('FAIL', '') });
   check('a dry run draws on new sub-sheets and joins them on the board', !dry.isError && dry.data.ok === true && dry.data.result.added === 4 && JSON.stringify(dry.data.result.en) === '[["R1.2","R2.1","R4.1"]]' && dry.data.result.pins.join() === 'EN,EN', dry.text.slice(0, 600));
-  check('a dry run leaves no sheet file behind', (await docs()).join() === base.join(), (await docs()).join());
+  check('a dry run leaves no sheet file behind', (await docs()).join() === base.join(), `${(await docs()).join()} ${JSON.stringify(dry.data && dry.data.sheet_files_left)}`);
   const bad = await call('run_python', { project: N4, code: CODE.replace(/HIER/g, 'False').replace('FAIL', 'raise ValueError("stop")') });
-  check('a failing script leaves no sheet file behind', bad.data && bad.data.ok === false && (await docs()).join() === base.join(), `${(await docs()).join()} ${bad.text.slice(0, 300)}`);
+  check('a failing script leaves no sheet file behind', bad.data && bad.data.ok === false && (await docs()).join() === base.join(), `${(await docs()).join()} ${JSON.stringify(bad.data && bad.data.sheet_files_left)} ${bad.text.slice(0, 300)}`);
   const real = await call('run_python', { project: N4, code: CODE.replace(/HIER/g, 'False').replace('FAIL', '') });
   check('sub-sheets with global ports: files made, one EN net over both sheets, ERC clean', !real.isError && real.data.ok === true && real.data.result.sheets.length === 3 && JSON.stringify(real.data.result.en) === '[["R1.2","R2.1","R4.1"]]' && real.data.result.erc.every((n) => n === 0), real.text.slice(0, 600));
   check('the sheet files are documents of the project', (await docs()).length === base.length + 2 && (await docs()).includes('power.kicad_sch') && (await docs()).includes('logic.kicad_sch'), (await docs()).join());
