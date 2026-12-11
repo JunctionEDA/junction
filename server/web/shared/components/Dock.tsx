@@ -100,7 +100,7 @@ const CSS_MIN: Record<string, number> = { appearance: 150, "chat+history": 110, 
 function PaneSash({ name, editor }: { name: string; editor: string }) {
   const down = (ev: RPointerEvent) => {
     const me = (ev.currentTarget as HTMLElement).closest<HTMLElement>(".kpane"); const dock = me ? me.parentElement : null; if (!me || !dock) return;
-    const vis = Array.from(dock.querySelectorAll<HTMLElement>(":scope > .kpane")).filter((p) => !p.hidden && !FIXED.has(p.dataset.pane || ""));
+    const vis = Array.from(dock.querySelectorAll<HTMLElement>(":scope > .kpane")).filter((p) => !p.hidden && !p.dataset.folded && !FIXED.has(p.dataset.pane || ""));
     const i = vis.indexOf(me); if (i < 1) return;
     const prev = vis[i - 1], prevName = prev.dataset.pane || "";
     // from here on every visible pane of this dock holds its measured height as its share
@@ -119,28 +119,43 @@ const CAPTION = "flex flex-none items-center h-5.5 px-1.5 text-sm font-semibold 
 const CLOSE = "kx ml-auto w-4 h-4 p-0 inline-flex items-center justify-center border-0 rounded-xs bg-transparent text-ink-2 text-lg font-sans font-normal leading-none hover:bg-err hover:text-white";
 const countId = (name: string) => (name === "peers" ? "peerN" : name === "comments" ? "cmtN" : undefined);
 
-// The Selection Filter folds to its caption (remembered in kui.filterFolded); folded, the caption says what it lets through.
-let filterFolded = (() => { try { return localStorage.getItem("kui.filterFolded") === "1"; } catch (e) { return false; } })();
+// Every pane folds to its caption, as the part studio's panels do (web/domains/mechanical/ui/PartStudioView.tsx): a
+// click on the caption (or its chevron) folds it, another unfolds it.  What is folded is remembered per pane in
+// kui.paneFolded (the Selection Filter's older kui.filterFolded is read once).  Folded, a pane keeps only its caption
+// and gives its room to the panes around it; the Selection Filter's caption then says what it lets through.
+let folded: Set<string> = (() => {
+  try {
+    const raw = localStorage.getItem("kui.paneFolded");
+    if (raw) return new Set<string>(JSON.parse(raw));
+    return new Set<string>(localStorage.getItem("kui.filterFolded") === "1" ? ["filter"] : []);
+  } catch (e) { return new Set<string>(); }
+})();
 const foldSubs = new Set<() => void>();
-function setFilterFolded(on: boolean): void {
-  filterFolded = on;
-  try { localStorage.setItem("kui.filterFolded", on ? "1" : "0"); } catch (e) { /* no storage */ }
+function setFolded(name: string, on: boolean): void {
+  const next = new Set(folded); if (on) next.add(name); else next.delete(name);
+  folded = next;
+  try { localStorage.setItem("kui.paneFolded", JSON.stringify(Array.from(next))); } catch (e) { /* no storage */ }
   for (const fn of Array.from(foldSubs)) fn();
 }
-function useFilterFolded(): boolean {
-  return useSyncExternalStore((fn) => { foldSubs.add(fn); return () => { foldSubs.delete(fn); }; }, () => filterFolded);
+function useFolded(name: string): boolean {
+  return useSyncExternalStore((fn) => { foldSubs.add(fn); return () => { foldSubs.delete(fn); }; }, () => folded.has(name));
+}
+/** The chevron at the left of a caption: pointing right when folded, down when open. */
+function FoldMark({ open }: { open: boolean }) {
+  return <svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true" className={cx("mr-1.5 flex-none text-ink-2 transition-transform", open && "rotate-90")}><path d="M2 1l4 3-4 3z" fill="currentColor" /></svg>;
 }
 
 /** A pane's section: its share of the dock (or its remembered height), the sash above it, and what it holds. */
 function Section({ name, first, shown, className, children }: { name: string; first: boolean; shown: boolean; className?: string; children: ReactNode }) {
   const editor = useApp((s) => s.document.editor) || "x";
   const saved = useLayout(editor).panes[name];
-  const size = FIXED.has(name) ? undefined : saved;
+  const isFolded = useFolded(name);
+  const size = FIXED.has(name) || isFolded ? undefined : saved;
   // overflow-hidden: a pane squeezed below its content clips it instead of drawing over the pane under it
   return (
-    <section className={cx("kpane flex flex-col min-h-0 min-w-0 overflow-hidden border-b border-line [&[hidden]]:hidden", FIXED.has(name) ? "flex-[0_1_auto]" : size ? "" : PANE_FLEX[name] || "flex-[1_1_0]", className)}
-      style={Object.assign({}, size ? { flex: `${Math.round(size)} 1 0px` } : {}, CSS_MIN[name] ? { minHeight: CSS_MIN[name] } : {})} data-pane={name} hidden={!shown}>
-      {first || FIXED.has(name) ? null : <PaneSash name={name} editor={editor} />}
+    <section className={cx("kpane flex flex-col min-h-0 min-w-0 overflow-hidden border-b border-line [&[hidden]]:hidden", isFolded ? "flex-none" : FIXED.has(name) ? "flex-[0_1_auto]" : size ? "" : PANE_FLEX[name] || "flex-[1_1_0]", className)}
+      style={Object.assign({}, size ? { flex: `${Math.round(size)} 1 0px` } : {}, CSS_MIN[name] && !isFolded ? { minHeight: CSS_MIN[name] } : {})} data-pane={name} data-folded={isFolded || undefined} hidden={!shown}>
+      {first || FIXED.has(name) || isFolded ? null : <PaneSash name={name} editor={editor} />}
       {children}
     </section>
   );
@@ -148,20 +163,20 @@ function Section({ name, first, shown, className, children }: { name: string; fi
 
 function Pane({ name, first, count, children, footer }: { name: string; first: boolean; count?: number; children: ReactNode; footer?: ReactNode }) {
   const shown = useApp((s) => !!s.panes[name]);
-  const folded = useFilterFolded();
-  const fold = name === "filter";
+  const isFolded = useFolded(name);
+  const title = PANE_TITLES[name] || name;
   return (
     <Section name={name} first={first} shown={shown}>
-      <header className={cx(CAPTION, fold && "cursor-default")} onClick={fold ? () => setFilterFolded(!folded) : undefined} data-fold={fold ? (folded ? "closed" : "open") : undefined}
-        title={fold ? (folded ? "Show the Selection Filter" : "Fold the Selection Filter") : undefined}>
-        {fold ? <svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true" className={cx("mr-1.5 flex-none text-ink-2 transition-transform", !folded && "rotate-90")}><path d="M2 1l4 3-4 3z" fill="currentColor" /></svg> : null}
-        {PANE_TITLES[name] || name}
+      <header className={cx(CAPTION, "cursor-default")} onClick={() => setFolded(name, !isFolded)} data-fold={isFolded ? "closed" : "open"}
+        title={isFolded ? `Show ${title}` : `Fold ${title}`}>
+        <FoldMark open={!isFolded} />
+        {title}
         {count !== undefined ? <span className="n ml-1.5 font-normal text-ink-3" id={countId(name)}>{count}</span> : null}
-        {fold ? <span className="ml-auto font-normal text-xs text-ink-3"><FilterSummary /></span>
-          : <button type="button" className={CLOSE} data-pane-close={name} title="Close" aria-label="Close" onClick={() => dispatch({ type: "showPane", pane: name, show: false })}><CloseMark /></button>}
+        {name === "filter" ? <span className="ml-auto font-normal text-xs text-ink-3"><FilterSummary /></span>
+          : <button type="button" className={CLOSE} data-pane-close={name} title="Close" aria-label="Close" onClick={(ev) => { ev.stopPropagation(); dispatch({ type: "showPane", pane: name, show: false }); }}><CloseMark /></button>}
       </header>
-      {fold && folded ? null : children}
-      {fold && folded ? null : footer}
+      {isFolded ? null : children}
+      {isFolded ? null : footer}
     </Section>
   );
 }
@@ -212,18 +227,21 @@ function TabGroup({ names, first }: { names: string[]; first: boolean }) {
   const front = frontOf(names, (n) => !!panes[n]);
   const key = groupKey(names);
   const tabs = shown.length > 1;
+  const isFolded = useFolded(key);
   return (
     <Section name={key} first={first} shown={shown.length > 0}>
-      <header className={cx(CAPTION, tabs && "px-0 h-6.5 bg-bench bg-none")} data-tabs={tabs ? key : undefined}>
+      <header className={cx(CAPTION, "cursor-default", tabs && "px-0 h-6.5 bg-bench bg-none")} data-tabs={tabs ? key : undefined} data-fold={isFolded ? "closed" : "open"}
+        onClick={() => setFolded(key, !isFolded)} title={isFolded ? "Show" : "Fold"}>
+        <span className={cx("flex", tabs && "pl-1.5")}><FoldMark open={!isFolded} /></span>
         {tabs ? shown.map((n) => (
-          <button type="button" key={n} className={cx(TAB, n === front && "on")} data-ptab={n} aria-selected={n === front} role="tab" onClick={() => bringToFront(n)}>
+          <button type="button" key={n} className={cx(TAB, n === front && "on")} data-ptab={n} aria-selected={n === front} role="tab" onClick={(ev) => { ev.stopPropagation(); bringToFront(n); if (isFolded) setFolded(key, false); }}>
             {PANE_TITLES[n] || n}{n === "chat" && chatN ? <span className="n text-ink-3 font-normal">{chatN}</span> : null}
           </button>
         )) : <>{front ? PANE_TITLES[front] || front : null}{front === "chat" && chatN ? <span className="n ml-1.5 font-normal text-ink-3">{chatN}</span> : null}</>}
         {front ? <button type="button" className={cx(CLOSE, tabs && "ml-0 mx-1.5 flex-none")} data-pane-close={front} title={`Close ${PANE_TITLES[front] || front}`} aria-label="Close"
-          onClick={() => dispatch({ type: "showPane", pane: front, show: false })}><CloseMark /></button> : null}
+          onClick={(ev) => { ev.stopPropagation(); dispatch({ type: "showPane", pane: front, show: false }); }}><CloseMark /></button> : null}
       </header>
-      {names.map((n) => {
+      {isFolded ? null : names.map((n) => {
         const b = paneBody(n);
         return b ? <div key={n} className="flex flex-col flex-auto min-h-0 [&[hidden]]:hidden" data-pane-tab={n} hidden={n !== front}>{b.body}{b.footer}</div> : null;
       })}
