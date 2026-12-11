@@ -367,6 +367,7 @@ public:
 
     // Collaboration
     static TOOL_ACTION collabHistory;
+    static TOOL_ACTION showPartPrices;
     static TOOL_ACTION collabCopyLink;
     static TOOL_ACTION collabGithub;
     static TOOL_ACTION collabCompare;

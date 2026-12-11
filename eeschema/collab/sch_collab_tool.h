@@ -26,6 +26,7 @@
 
 #include <collab/collab_auth.h>
 #include <collab/collab_cursor_item.h>
+#include <collab/price_chip.h>
 #include <collab/collab_proposals.h>
 #include <collab/collab_session.h>
 #include <sch_edit_frame.h>
@@ -133,6 +134,11 @@ private:
     ///< Selection events only mark presence dirty; the timer tick throttles the send.
     int onSelectionChange( const TOOL_EVENT& aEvent );
 
+    /// View > Show Part Prices, and the chip on the selected part (price_chip.h)
+    int  TogglePartPrices( const TOOL_EVENT& aEvent );
+    int  onPriceChipEvent( const TOOL_EVENT& aEvent );
+    void updatePriceChip();
+
     ///< 100 ms presence tick: send our state when it changed since the last tick.
     void onTimer( wxTimerEvent& aEvent );
 
@@ -221,6 +227,7 @@ private:
     ///< Move the drawn pointers one frame along the prediction (from the tick).
     void animatePeerCursors();
     COLLAB_CURSOR_ITEM m_cursorItem;
+    PRICE_CHIP         m_priceChip;
 
     std::unique_ptr<SCH_COLLAB_SYNC> m_sync;      ///< live while a session is active
 

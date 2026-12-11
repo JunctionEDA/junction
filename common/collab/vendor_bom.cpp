@@ -1618,6 +1618,138 @@ json QuoteItems( const json& aLines )
 }
 
 
+json PriceChipItem( const FIELDS& aFields, const std::string& aKey )
+{
+    json ref = VendorRef( aFields );
+    bool hasVendor = ref["vendor"].is_string() && !str( ref, "vendorId" ).empty();
+
+    if( str( ref, "mpn" ).empty() && !hasVendor )
+        return nullptr;
+
+    json item = { { "key", aKey } };
+
+    if( !str( ref, "mpn" ).empty() )
+        item["mpn"] = str( ref, "mpn" );
+
+    if( !str( ref, "manufacturer" ).empty() )
+        item["manufacturer"] = str( ref, "manufacturer" );
+
+    if( hasVendor )
+    {
+        item["vendor"] = ref["vendor"];
+        item["id"] = str( ref, "vendorId" );
+    }
+
+    return item;
+}
+
+
+std::string MoneyText( double aValue, const std::string& aCurrency )
+{
+    static const std::map<std::string, std::string> SIGN = {
+        { "USD", "$" }, { "EUR", "\xE2\x82\xAC" }, { "GBP", "\xC2\xA3" }, { "CNY", "\xC2\xA5" }, { "JPY", "\xC2\xA5" },
+        { "CAD", "CA$" }, { "AUD", "A$" }, { "INR", "\xE2\x82\xB9" } };
+    std::string cur = upper( aCurrency.empty() ? "USD" : aCurrency );
+    int         digits = aValue < 0.1 ? 4 : aValue < 10 ? 3 : 2;
+    std::string n = ToFixed( aValue, digits );
+    auto        it = SIGN.find( cur );
+
+    return it != SIGN.end() ? it->second + n : n + " " + cur;
+}
+
+
+json PriceChip( const FIELDS& aFields, const json& aQuoteLine, double aQty )
+{
+    json   ref = VendorRef( aFields );
+    json   item = PriceChipItem( aFields, "chip" );
+    double qty = aQty > 0 ? aQty : 1;
+
+    if( item.is_null() )
+    {
+        return { { "state", "none" }, { "item", nullptr }, { "qty", qty }, { "level", "none" },
+                 { "text", "No part number" },
+                 { "why", "Add an MPN (with Manufacturer) or an LCSC, Mouser, DigiKey or Farnell part number field to see its price and stock." } };
+    }
+
+    if( !aQuoteLine.is_object() )
+        return { { "state", "ask" }, { "item", item }, { "qty", qty }, { "level", "none" }, { "text", "Pricing..." }, { "why", "" } };
+
+    json offers = aQuoteLine.contains( "offers" ) && aQuoteLine["offers"].is_array() ? aQuoteLine["offers"] : json::array();
+    std::string mpn = !str( aQuoteLine, "mpn" ).empty() ? str( aQuoteLine, "mpn" ) : str( ref, "mpn" );
+    std::string maker = !str( aQuoteLine, "manufacturer" ).empty() ? str( aQuoteLine, "manufacturer" ) : str( ref, "manufacturer" );
+
+    // the alternates approved in Part Choices count against single sourcing
+    int alternates = 0;
+
+    for( const auto& [name, value] : aFields )
+    {
+        if( name == CHOICES_FIELD )
+            alternates = (int) ParseChoices( value ).size();
+    }
+
+    json risk = SupplyRisk( offers, qty, alternates );
+    json best = BestOffer( offers, qty );
+    json factors = json::array();
+
+    for( const json& f : risk["factors"] )
+    {
+        if( str( f, "code" ) != "no_alternate" )
+            factors.push_back( str( f, "text" ) );
+    }
+
+    json out = { { "state", "unpriced" }, { "item", item }, { "qty", qty }, { "mpn", mpn }, { "manufacturer", maker },
+                 { "stock", risk["stock"] }, { "distributors", risk["distributors"] }, { "lead_weeks", risk["lead_weeks"] },
+                 { "level", risk["level"] }, { "score", risk["score"] }, { "factors", factors },
+                 { "offers", (int) offers.size() } };
+
+    std::string stock = Grouped( risk["stock"].get<double>() ) + " in stock";
+
+    if( offers.empty() )
+    {
+        out["text"] = "Not listed";
+        out["why"] = "no distributor lists " + ( mpn.empty() ? std::string( "this part" ) : mpn );
+        out["level"] = "critical";
+        return out;
+    }
+
+    if( best.is_null() || !best["unit"].is_number() )
+    {
+        out["text"] = "No price \xC2\xB7 " + stock;
+        out["why"] = factors.empty() ? json( "no distributor gives a price" ) : factors[0];
+        return out;
+    }
+
+    const json& o = best["offer"];
+    json        health = PartHealth( o, qty );
+    double      unit = best["unit"].get<double>();
+    std::string currency = str( best, "currency" );
+
+    out["state"] = "priced";
+    out["unit"] = unit;
+    out["currency"] = currency;
+    out["buy"] = best["buy"];
+    out["total"] = best["total"];
+    out["usd"] = best["usd"];
+    out["vendor"] = str( o, "vendor" );
+    out["vendor_name"] = !str( o, "vendor_name" ).empty() ? str( o, "vendor_name" ) : str( o, "vendor" );
+    out["vendor_id"] = str( o, "vendor_id" );
+    out["url"] = str( o, "url" );
+    out["lifecycle"] = health["lifecycle"];
+    out["health"] = health["label"];
+    out["text"] = MoneyText( unit, currency ) + " \xC2\xB7 " + stock;
+
+    std::vector<std::string> why;
+    why.push_back( MoneyText( unit, currency ) + " each at " + out["vendor_name"].get<std::string>() + " for "
+                   + Grouped( best["buy"].get<double>() ) );
+
+    for( const json& f : factors )
+        why.push_back( f.get<std::string>() );
+
+    out["why"] = join( why, "; " );
+    return out;
+}
+
+
 json SummaryInput( const json& aLines, int aBoards )
 {
     // bomview.ts: quantity for the boards, the approved alternates in Part Choices, and whether a part is chosen

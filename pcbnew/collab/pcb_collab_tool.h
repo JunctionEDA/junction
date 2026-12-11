@@ -29,6 +29,7 @@
 
 #include <collab/collab_auth.h>
 #include <collab/collab_cursor_item.h>
+#include <collab/price_chip.h>
 #include <collab/collab_proposals.h>
 #include <collab/collab_session.h>
 #include <tools/pcb_tool_base.h>
@@ -189,6 +190,11 @@ private:
     ///< Selection events only mark presence dirty; the timer tick throttles the send.
     int onSelectionChange( const TOOL_EVENT& aEvent );
 
+    /// View > Show Part Prices, and the chip on the selected part (price_chip.h)
+    int  TogglePartPrices( const TOOL_EVENT& aEvent );
+    int  onPriceChipEvent( const TOOL_EVENT& aEvent );
+    void updatePriceChip();
+
     ///< 100 ms tick: join the board doc when the session is live, then send presence.
     void onTimer( wxTimerEvent& aEvent );
 
@@ -270,6 +276,7 @@ private:
     COLLAB_AUTH        m_auth;
     wxTimer            m_timer;
     COLLAB_CURSOR_ITEM m_cursorItem;
+    PRICE_CHIP         m_priceChip;
 
     ///< All comments on this doc (roots + replies), REST shape, kept fresh
     ///< by fetch-on-join and live `comment` broadcasts.

@@ -39,6 +39,14 @@ std::vector<VENDOR_BOM::BOM_PART> BoardBomParts( const BOARD* aBoard );
 /// Analysis kind vendor_bom: VENDOR_BOM::BomJson on the board's lines (or the request's own).
 nlohmann::json VendorBomJson( const BOARD* aBoard, const nlohmann::json& aRequest );
 
+/**
+ * Analysis kind price_chip: the price and stock chip of one footprint (VENDOR_BOM::PriceChip).
+ *   { "kind": "price_chip", "ref": "U3", "quote"?: <POST /api/parts/quote answer, or its line>, "qty"?, "boards"? }
+ * Without a quote it answers the item to quote ({ state: "ask", item }); qty is the part's BOM line count times
+ * boards (1) unless given.
+ */
+nlohmann::json PriceChipJson( const BOARD* aBoard, const nlohmann::json& aRequest );
+
 } // namespace ANALYSIS
 
 #endif

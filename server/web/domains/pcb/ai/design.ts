@@ -11,6 +11,8 @@ import { kicadFootprint, modelMatch, modelNames } from "./library";
 import { silkBoxes } from "./silkscreen";
 import { bodyClearance, bodyParts, boardThickness, foldModel, foldedClashes, foldedSvg, type BodyClash } from "../mech/body3d";
 import { applySeverities } from "../dialogs/erc-rules";
+import { collect as bomCollect } from "../parts/bom";
+import { quotePriceChip } from "../parts/price-chip";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const W = window as any;
@@ -185,10 +187,23 @@ export async function listComponents(input: { doc?: string; filter?: string; inc
   return { document: path, count: rows.length, components: rows.slice(0, cap), truncated: rows.length > cap ? `showing ${cap} of ${rows.length}; narrow with filter` : undefined };
 }
 
-export async function getComponent(input: { ref: string; doc?: string }): Promise<unknown> {
+export async function getComponent(input: { ref: string; doc?: string; price?: boolean; qty?: number; boards?: number }): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc); const k = K();
   const hits = findByRef(doc, String(input.ref || ""));
   if (!hits.length) throw new ToolError(`No component with reference ${input.ref} in ${path}.`);
+  const out = componentOf(doc, path, hits, k);
+  if (!input.price) return out;
+  // price: the part's live price and stock for the quantity to build, the chip the editors draw (parts/price-chip.ts)
+  let qty = Math.floor(Number(input.qty) || 0);
+  if (qty <= 0) {
+    let per = 1; try { const l = bomCollect(k, doc, doc.type === "sch").find((x) => x.refs.includes(hits[0].ref)); if (l) per = l.refs.length; } catch { per = 1; }
+    qty = per * Math.max(1, Math.floor(Number(input.boards) || 1));
+  }
+  const price = await quotePriceChip(fieldsOf(hits[0].node), qty);
+  return Object.assign(out as object, { price });
+}
+
+function componentOf(doc: any, path: string, hits: any[], k: any): unknown {
   if (doc.type === "sch") {
     const s = SCH(); const nets = schNets(doc); const netOf = new Map<string, string>();
     for (const n of nets) for (const p of n.pins) netOf.set(`${p.ref}\u0000${p.number}`, n.name);

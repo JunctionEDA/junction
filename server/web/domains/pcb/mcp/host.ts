@@ -27,6 +27,7 @@ import "../router/index";
 import "../fab/index";
 import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
+import { candidateLine, findLayouts } from "../ai/layout-reuse";
 import { textFaces } from "../fonts-used";
 import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
@@ -193,7 +194,7 @@ function session(entry: DocEntry): DocSession {
 /** The assistant's tools as an activity beside its name on everyone's canvas (a person's tool shows the same way). */
 const ACTIVITY: Record<string, string> = {
   apply_changes: "Editing", undo_changes: "Undoing a change", redo_changes: "Redoing a change", run_python: "Running a script",
-  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
+  run_checks: "Running checks", check_layout: "Checking the layout", hand_route: "Planning the routing", layout_reuse: "Reusing a layout", review_design: "Reviewing the design", propose_fixes: "Preparing fixes",
   render_view: "Looking at the design", get_design_overview: "Reading the design", list_components: "Reading the design", get_component: "Reading the design",
   list_nets: "Reading the design", get_geometry: "Reading the design", get_items: "Reading the design", get_board_info: "Reading the design", trace_net: "Tracing a net",
   get_selection: "Looking at your selection", highlight: "Pointing something out", simulate: "Simulating", simulate_em: "Simulating", simulate_power: "Simulating",
@@ -380,6 +381,34 @@ function restoreRules(pro: any, was: { classes: unknown; rules: Record<string, u
   const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; ns.classes = was.classes;
   const board = pro.board = pro.board || {}; const ds = board.design_settings = board.design_settings || {}; const rules = ds.rules = ds.rules || {};
   for (const [k, v] of Object.entries(was.rules)) if (v !== undefined) rules[k] = v;
+}
+
+/**
+ * layout_reuse: the chip's layouts on the person's other boards (and this one), each with the plan of what would
+ * move; mode apply runs apply_changes op reuse_layout with the same choice, so it is undoable and can be proposed.
+ */
+async function layoutReuse(req: Request): Promise<Reply> {
+  const a = req.args || {};
+  if (typeof a.ref !== "string" || !a.ref) throw new ToolError("ref is the chip on this board whose layout to reuse (U3).");
+  const opts = { radius: typeof a.radius === "number" ? a.radius : undefined, routing: a.routing !== false, self: a.self !== false, online: a.online !== false, projects: Array.isArray(a.projects) ? a.projects.map(String) : undefined };
+  if (a.mode === "apply") {
+    const edit: Record<string, unknown> = { op: "reuse_layout", ref: a.ref, candidate: a.candidate, anyway: a.anyway === true, ...opts };
+    return applyChanges(Object.assign({}, req, { tool: "apply_changes", args: { project: a.project, document: a.document || "board", title: `Reuse the layout of ${a.ref}`, edits: [edit], propose: a.propose === true, dry_run: a.dry_run === true } }));
+  }
+  if (a.mode !== undefined && a.mode !== "find") throw new ToolError("mode is find or apply.");
+  return withDocument(req, a.document || "board", async (_sess, doc) => {
+    const ans = await findLayouts(doc, { ref: a.ref, ...opts, max: 12 }, design.openEntry()?.docId || null);
+    const candidates = ans.candidates.map((c, i) => ({
+      candidate: i, source: c.source, chip: c.ref, footprint: c.footprint, value: c.value, score: c.score, matched: c.matched, members: c.members,
+      summary: candidateLine(c),
+      moves: c.plan.moves.map((m) => ({ ref: m.ref, x: m.x, y: m.y, rotation: m.rotation, side: m.side, takes_place_of: m.from })),
+      tracks: c.plan.tracks.length, vias: c.plan.vias.length,
+      unmatched: c.plan.unmatched.length ? c.plan.unmatched : undefined, left_here: c.plan.left.length ? c.plan.left : undefined,
+      overlaps: c.plan.overlaps.length ? c.plan.overlaps : undefined, conflicts: c.plan.conflicts.length ? c.plan.conflicts.slice(0, 12) : undefined,
+      notes: c.plan.notes.length ? c.plan.notes : undefined, template: a.with_template === true ? c.template : undefined }));
+    return { result: { chip: ans.anchor, candidates, skipped: ans.skipped.length ? ans.skipped : undefined, boards_searched: ans.searched, online: ans.online,
+      note: candidates.length ? "Apply one with layout_reuse mode apply and candidate (its index), or apply_changes {op: \"reuse_layout\", ref, candidate}. propose: true puts it on a card first." : "No other layout of this chip was found." } };
+  });
 }
 
 async function applyChanges(req: Request, live = false, stage?: (sess: DocSession) => void): Promise<Reply> {
@@ -3076,6 +3105,8 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   fits: (req) => withDocument(req, req.args.document, async () => ({ result: await design.fitsCheck(without(req.args)) })),
   // hand routing by the numbers: streets, planar order, lanes, pour islands, a tune preview (design.handRoute, read-only)
   hand_route: (req) => withDocument(req, "board", async () => ({ result: await design.handRoute(without(req.args)) })),
+  // Reuse a past layout (ai/layout-reuse.ts, pcbnew/analysis/layout_reuse.cpp): find lists, apply goes through apply_changes
+  layout_reuse: (req) => layoutReuse(req),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
   check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),

@@ -657,6 +657,7 @@ public:
     static TOOL_ACTION arInspect;
     static TOOL_ACTION testpointManager;
     static TOOL_ACTION enclosureFromBoard;
+    static TOOL_ACTION reuseLayout;
     static TOOL_ACTION panelize;
     static TOOL_ACTION alignHolesToCentres;
     static TOOL_ACTION optimizeSwaps;
@@ -780,6 +781,7 @@ public:
     static TOOL_ACTION collabComments;
     static TOOL_ACTION collabProposals;
     static TOOL_ACTION collabHistory;
+    static TOOL_ACTION showPartPrices;
     static TOOL_ACTION collabCopyLink;
     static TOOL_ACTION collabGithub;
     static TOOL_ACTION collabCompare;

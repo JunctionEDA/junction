@@ -2285,6 +2285,33 @@
     }
   },
   {
+    "name": "layout_reuse",
+    "title": "Reuse a past layout",
+    "write": true,
+    "description": "Place a chip's small parts the way they were placed round the same chip on another board (Tools > Reuse Past Layout in both apps). mode find (default, changes nothing): looks in the person's other projects, and at the other instances of the chip on this board, for boards holding the chip (same footprint, or the same value with as many pads) and answers each candidate: the board, its chip, how many of its cluster parts (decoupling capacitors, crystal and load capacitors, pull-ups, series resistors: every part of up to eight pads within radius of the chip that shares a net with it other than ground) match a part here wired to the same pins, which parts here would move where, the tracks and vias that would come along, the parts they would land on (overlaps), copper too close to other nets (conflicts) and what found no match. mode apply: applies candidate (the index from find, or {source, ref}; default the best) as apply_changes op reuse_layout, so it is one undoable change and can be proposed (propose: true) or dry run. The matching and the placement are the shared C++ core's; nothing is guessed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board: \"board\" or its path (default the board)." },
+        "ref": { "type": "string", "description": "The chip on this board whose layout to reuse (U3)." },
+        "mode": { "type": "string", "enum": ["find", "apply"], "description": "find (default) lists the candidates; apply applies one." },
+        "candidate": { "type": ["integer", "object"], "description": "apply: the index of a candidate from find, or {source: the board's name or document id, ref: the chip there}." },
+        "radius": { "type": "number", "description": "mm round the chip a part may sit on the other board and still belong to its cluster (6)." },
+        "routing": { "type": "boolean", "description": "false moves the parts only; by default the cluster's tracks and vias come along." },
+        "online": { "type": "boolean", "description": "false looks only at this board." },
+        "self": { "type": "boolean", "description": "false leaves out the other instances of the chip on this board." },
+        "projects": { "type": "array", "items": { "type": "string" }, "description": "Look only in these projects (ids)." },
+        "with_template": { "type": "boolean", "description": "find: include each candidate's template (pass it as apply_changes reuse_layout template to apply it later without searching)." },
+        "anyway": { "type": "boolean", "description": "apply: apply although parts would land on others." },
+        "propose": { "type": "boolean", "description": "apply: put it on a card the people accept or reject instead of applying it." },
+        "dry_run": { "type": "boolean", "description": "apply: say what would change and change nothing." }
+      },
+      "required": ["project", "ref"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "hand_route",
     "title": "Hand routing by the numbers",
     "write": false,

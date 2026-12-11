@@ -44,6 +44,8 @@
 #include <string_utils.h>
 #include <board_connected_item.h>
 #include <footprint.h>
+#include <pcb_field.h>
+#include "../analysis/vendor_bom_board.h"
 #include <tools/pcb_selection_tool.h>
 #include <router/pns_arc.h>
 #include <router/pns_drag_algo.h>
@@ -246,6 +248,8 @@ void PCB_COLLAB_TOOL::Reset( RESET_REASON aReason )
 
     if( aReason == SHUTDOWN )
     {
+        m_priceChip.Hide();
+
         // Leave the session while the frame and view are still alive; the tool
         // destructor runs too late to touch either.  Closing the board editor must
         // not disconnect a session eeschema is in, which endSession() now honours
@@ -1712,6 +1716,7 @@ wxString PCB_COLLAB_TOOL::boardFile() const
 int PCB_COLLAB_TOOL::onSelectionChange( const TOOL_EVENT& aEvent )
 {
     m_presenceDirty = true;
+    updatePriceChip();
 
     if( m_commentCard && m_commentCard->IsShown()
         && !m_commentCard->ContainsScreenPoint( wxGetMousePosition() ) )
@@ -2774,6 +2779,9 @@ void PCB_COLLAB_TOOL::setTransitions()
     Go( &PCB_COLLAB_TOOL::onSelectionChange, EVENTS::SelectedEvent );
     Go( &PCB_COLLAB_TOOL::onSelectionChange, EVENTS::UnselectedEvent );
     Go( &PCB_COLLAB_TOOL::onSelectionChange, EVENTS::ClearedEvent );
+    Go( &PCB_COLLAB_TOOL::onPriceChipEvent, EVENTS::SelectedItemsModified );
+    Go( &PCB_COLLAB_TOOL::onPriceChipEvent, EVENTS::SelectedItemsMoved );
+    Go( &PCB_COLLAB_TOOL::TogglePartPrices, PCB_ACTIONS::showPartPrices.MakeEvent() );
 }
 
 
@@ -2934,4 +2942,81 @@ void PCB_COLLAB_TOOL::animatePeerCursors()
 
     if( frame<PCB_EDIT_FRAME>()->GetCanvas() )
         frame<PCB_EDIT_FRAME>()->GetCanvas()->Refresh();
+}
+
+
+int PCB_COLLAB_TOOL::TogglePartPrices( const TOOL_EVENT& aEvent )
+{
+    PRICE_CHIP::SetEnabled( !PRICE_CHIP::Enabled() );
+    updatePriceChip();
+    return 0;
+}
+
+
+int PCB_COLLAB_TOOL::onPriceChipEvent( const TOOL_EVENT& aEvent )
+{
+    updatePriceChip();
+    return 0;
+}
+
+
+void PCB_COLLAB_TOOL::updatePriceChip()
+{
+    PCB_EDIT_FRAME*     editFrame = frame<PCB_EDIT_FRAME>();
+    PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+
+    if( !editFrame || !selTool || !editFrame->GetCanvas() )
+        return;
+
+    // one footprint (or one of its pads or fields) selected: its chip
+    FOOTPRINT* fp = nullptr;
+    int        count = 0;
+
+    for( EDA_ITEM* it : selTool->GetSelection() )
+    {
+        FOOTPRINT* f = it->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( it )
+                       : it->GetParent() && it->GetParent()->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( it->GetParent() )
+                                                                                         : nullptr;
+
+        if( f && f != fp )
+        {
+            fp = f;
+            count++;
+        }
+        else if( !f )
+        {
+            count += 2;
+        }
+    }
+
+    if( count != 1 || !fp || fp->IsBoardOnly() )
+    {
+        m_priceChip.Hide();
+        editFrame->GetCanvas()->Refresh();
+        return;
+    }
+
+    VENDOR_BOM::FIELDS fields;
+
+    for( const PCB_FIELD* f : fp->GetFields() )
+    {
+        if( f )
+            fields.emplace_back( std::string( f->GetName().ToUTF8() ), std::string( f->GetText().ToUTF8() ) );
+    }
+
+    // as many as the board's BOM line holds (bom.ts collect groups them the same way)
+    std::string ref( fp->GetReference().ToUTF8() );
+    double      qty = 1;
+
+    for( const nlohmann::json& line : VENDOR_BOM::Collect( ANALYSIS::BoardBomParts( editFrame->GetBoard() ), false ) )
+    {
+        for( const nlohmann::json& r : line.value( "refs", nlohmann::json::array() ) )
+        {
+            if( r.is_string() && r.get<std::string>() == ref )
+                qty = (double) line["refs"].size();
+        }
+    }
+
+    m_priceChip.Show( editFrame->GetCanvas()->GetView(), fp->GetReference(), fp->GetBoundingBox( false ), fields, qty );
+    editFrame->GetCanvas()->Refresh();
 }

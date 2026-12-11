@@ -38,6 +38,7 @@
 #include "dialog_ar_inspect.h"
 #include "dialog_tools_menu.h"
 #include "dialog_enclosure.h"
+#include "dialog_layout_reuse.h"
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 #include "board_extras.h"
@@ -263,6 +264,28 @@ int BOARD_ANALYSIS_TOOL::TestpointManager( const TOOL_EVENT& aEvent )
 int BOARD_ANALYSIS_TOOL::EnclosureFromBoard( const TOOL_EVENT& aEvent )
 {
     DIALOG_ENCLOSURE dlg( getEditFrame<PCB_EDIT_FRAME>() );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+int BOARD_ANALYSIS_TOOL::ReuseLayout( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*     frame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    PCB_COLLAB_TOOL*    collab = m_toolMgr->GetTool<PCB_COLLAB_TOOL>();
+    wxString            anchor;
+
+    for( EDA_ITEM* it : selTool->GetSelection() )
+    {
+        if( it->Type() == PCB_FOOTPRINT_T )
+            anchor = static_cast<FOOTPRINT*>( it )->GetReference();
+        else if( it->GetParent() && it->GetParent()->Type() == PCB_FOOTPRINT_T )
+            anchor = static_cast<FOOTPRINT*>( it->GetParent() )->GetReference();
+    }
+
+    DIALOG_LAYOUT_REUSE dlg( frame, anchor, collab ? collab->ProjectId() : wxString(),
+                             collab ? collab->DocId() : wxString() );
     dlg.ShowModal();
     return 0;
 }
@@ -632,6 +655,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::EnclosureFromBoard, PCB_ACTIONS::enclosureFromBoard.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::ReuseLayout, PCB_ACTIONS::reuseLayout.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::Panelize, PCB_ACTIONS::panelize.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AlignHolesToCentres, PCB_ACTIONS::alignHolesToCentres.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );

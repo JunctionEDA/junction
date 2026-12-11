@@ -116137,6 +116137,7 @@ ${setEnd3(b.name)}`);
     BOARD_VERSION,
     routeLeg,
     segmentNode,
+    arcTrackNode,
     viaNode,
     lineNode,
     rectNode,

@@ -2098,6 +2098,13 @@ TOOL_ACTION SCH_ACTIONS::collabHistory( TOOL_ACTION_ARGS()
         .FriendlyName( _( "History" ) )
         .Tooltip( _( "Show the shared project's version history panel" ) ) );
 
+TOOL_ACTION SCH_ACTIONS::showPartPrices( TOOL_ACTION_ARGS()
+        .Name( "eeschema.Collab.showPartPrices" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "Show Part Prices" ) )
+        .Tooltip( _( "Show the live price and stock of the selected part on the canvas (needs a Junction sign-in)" ) ) );
+
 TOOL_ACTION SCH_ACTIONS::collabCopyLink( TOOL_ACTION_ARGS()
         .Name( "eeschema.Collab.copyLink" )
         .Scope( AS_GLOBAL )

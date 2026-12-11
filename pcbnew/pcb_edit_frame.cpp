@@ -103,6 +103,7 @@
 #include <tool/tool_dispatcher.h>
 #include <tool/action_toolbar.h>
 #include <tool/reopen_panels_tool.h>
+#include <collab/price_chip.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
 #include <tool/embed_tool.h>
@@ -1272,6 +1273,8 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::collabProposals,    ENABLE( collabLive ) );
     mgr->SetConditions( PCB_ACTIONS::collabFollow,       ENABLE( collabLive ) );
     mgr->SetConditions( PCB_ACTIONS::collabHistory,      ENABLE( collabLive ) );
+    mgr->SetConditions( PCB_ACTIONS::showPartPrices,
+                        CHECK( []( const SELECTION& ) { return PRICE_CHIP::Enabled(); } ) );
 
     mgr->SetConditions( ACTIONS::save,         ENABLE( SELECTION_CONDITIONS::ShowAlways ) );
     mgr->SetConditions( ACTIONS::undo,         ENABLE( undoCond ) );

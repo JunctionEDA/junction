@@ -24,6 +24,7 @@ import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs
 import { CUSTOM_COLORS, FAB_STACKUPS, fabSourceJson, matchFabOptions, type BoardKind, applyFabStackup, buildThickness, colorCss, flexPartOf } from "../editor/pcbdialogs/fab-stackups";
 import { COPPER_FINISHES, boardFinish, setupWithStackup, stackupLayers, stackupText } from "../canvas/board-setup";
 import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
+import { candidateLine, findLayouts, pickCandidate, type ReuseCandidate } from "./layout-reuse";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
@@ -851,6 +852,13 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
       else if (e.op === "autoroute" && doc.type === "pcb" && edits[0] === e && !(e.view && typeof e.view === "object") && !twinAsked(e)) e.__route = await planEngineRoute(doc, e);
       else if (e.op === "auto_place" && doc.type === "pcb" && edits[0] === e && !twinAsked(e)) e.__place = await planEnginePlace(doc, e);
       else if (e.op === "align_centres" && doc.type === "pcb") e.__align = await planAlignCentres(doc, e);
+      else if (e.op === "reuse_layout" && doc.type === "pcb") {
+        // Reuse Past Layout (ai/layout-reuse.ts, pcbnew/analysis/layout_reuse.cpp): found and planned before the proposal
+        const ref = typeof e.ref === "string" ? e.ref : ""; if (!ref) throw new ToolError("reuse_layout: ref is the chip whose layout to reuse (U3)");
+        const ans = await findLayouts(doc, { ref, template: e.template, radius: typeof e.radius === "number" ? e.radius : undefined, routing: e.routing !== false, self: e.self !== false,
+          online: e.online !== false, projects: Array.isArray(e.projects) ? e.projects.map(String) : undefined }, openEntry()?.docId || null);
+        e.__reuse = { answer: ans, pick: pickCandidate(ans, e.template ? 0 : e.candidate) };
+      }
       else if (e.op === "place_design_block") await prepareBlock(e, doc.type === "sch" ? "sch" : "pcb");
       else if (BOARD_OPS.has(e.op) && doc.type === "pcb") await prepareBoardOp(e, doc);
     } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
@@ -1051,6 +1059,35 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           for (let j = 1; j < pts.length; j++) { const ps = P.neckDown.neckPieces(neckPads, pts[j - 1], pts[j], width); if (ps.some((q: any) => q.width !== width)) necked++; pieces.push(...ps); }
           for (const pc of pieces) { const node = P.segmentNode(doc, pc.a, pc.b, pc.width, layer, net); const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key); const c = added(doc, node); changes.push(c); ids.push(c.id); }
           lines.push({ kind: "add", text: `Add ${fmt(width)} mm track on ${layer}, net ${net.name}, ${pts.length - 1} segment${pts.length > 2 ? "s" : ""}${necked ? `, necked down into ${necked === 1 ? "a smaller pad" : "smaller pads"}` : ""}`, ids });
+          break;
+        }
+        case "reuse_layout": {
+          // a chip's cluster as it was placed on another board (ai/layout-reuse.ts): the parts moved, the copper added
+          pcbOnly(e.op); const P = PCB(); const c: ReuseCandidate = e.__reuse && e.__reuse.pick; if (!c) throw new ToolError("the layout reuse did not run");
+          const plan = c.plan; const ids: string[] = []; const have = segKeys(doc);
+          if (plan.overlaps.length && e.anyway !== true) throw new ToolError(`the layout would put ${plan.overlaps.slice(0, 6).map((o) => `${o.ref} on ${o.with}`).join(", ")}${plan.overlaps.length > 6 ? ", ..." : ""}; move those parts first, or pass anyway: true`);
+          for (const m of plan.moves) {
+            const it = findByRef(doc, m.ref).find((x: any) => x.kind === "footprint"); if (!it) continue;
+            touch(it, e.op); const mc = moveItem(doc, it, m.x, m.y, m.rotation, m.side); changes.push(mc); ids.push(it.id);
+          }
+          let copper = 0;
+          if (e.routing !== false) {
+            for (const t of plan.tracks) {
+              const net = boardNet(doc, t.net);
+              const node = t.mid ? P.arcTrackNode(doc, t.start, t.mid, t.end, t.width, t.layer, net) : P.segmentNode(doc, t.start, t.end, t.width, t.layer, net);
+              const key = segKey(node); if (key && have.has(key)) continue; if (key) have.add(key);
+              const ch = added(doc, node); changes.push(ch); ids.push(ch.id); copper++;
+            }
+            for (const v of plan.vias) {
+              const net = boardNet(doc, v.net); const node = P.viaNode(doc, v.at[0], v.at[1], v.size, v.drill, net, v.layers);
+              if (v.via_type && v.via_type !== "through" && !(v.layers[0] === "F.Cu" && v.layers[1] === "B.Cu")) node.splice(1, 0, v.via_type);
+              const ch = added(doc, node); changes.push(ch); ids.push(ch.id); copper++;
+            }
+          }
+          if (!ids.length) throw new ToolError(`nothing would change: ${candidateLine(c)}`);
+          lines.push({ kind: "modify", text: `Reuse the layout of ${e.ref} from ${c.source.name} (${c.ref}): ${plan.moves.length} part${plan.moves.length === 1 ? "" : "s"} placed${copper ? `, ${copper} track${copper === 1 ? "" : "s"} and vias added` : ""}`, ids });
+          details.push({ reuse_layout: { source: c.source, chip: c.ref, matched: plan.matched, members: plan.members, pairs: plan.pairs, unmatched: plan.unmatched, left: plan.left,
+            overlaps: plan.overlaps.length ? plan.overlaps : undefined, conflicts: plan.conflicts.length ? plan.conflicts : undefined, notes: plan.notes.length ? plan.notes : undefined } });
           break;
         }
         case "add_via": {

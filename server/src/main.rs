@@ -75,6 +75,7 @@ mod wrl_convert;
 mod gerber_import;
 mod public_blocks;
 mod library;
+mod layout_reuse;
 mod traffic;
 
 use std::sync::atomic::AtomicUsize;
@@ -467,6 +468,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/public/design-blocks/{id}", get(public_blocks::get_one).delete(public_blocks::remove).patch(public_blocks::patch))
         .route("/api/public/design-blocks/{id}/copy", post(public_blocks::copy))
         .route("/api/library", get(library::search))
+        .route("/api/layout-reuse/search", get(layout_reuse::search))
         .route("/api/public/design-blocks/{id}/use", post(public_blocks::used))
         .route("/api/projects/{id}/import/gerbers", post(gerber_import::import_gerbers).layer(DefaultBodyLimit::max(gerber_import::MAX_BODY_BYTES)))
         .route("/api/projects/{id}/shell", post(shell::ensure_shell))
