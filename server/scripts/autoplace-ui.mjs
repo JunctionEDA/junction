@@ -1,4 +1,4 @@
-// Browser test of Tools ▸ Auto Place Footprints… with two people in one board: Alice places an unrouted board,
+// Browser test of Tools ▸ External Plugins ▸ Auto Place Footprints… with two people in one board: Alice places an unrouted board,
 // Bob (dark theme) sees every footprint land in the same spot, one undo takes it back for both, and the placed
 // board then autoroutes cleanly.
 // Setup as github-ui.mjs: local server with KC_DEV_LOGIN=1 and a throwaway database, plus Playwright.
@@ -83,15 +83,16 @@ check('the board starts with its footprints where people put them', Object.keys(
 await shot(a, '01-before');
 
 // ---- the command and its dialog, light and dark
-await a.click('#kmenus [data-menu="tools"] > button');
-const entry = a.locator('#kmenus [data-menu="tools"] .dd >> text=Auto Place Footprints…');
-check('Tools menu offers Auto Place Footprints…', await entry.count() === 1);
+// the placer is listed like an external tool, beside the autorouter: Tools ▸ External Plugins ▸ Auto Place Footprints…
+const openMenu = async (page) => { await page.click('#kmenus [data-menu="tools"] > button'); await page.click('[data-sub="External Plugins"]'); const e = page.locator('[data-uiact$="autoplace"]'); await e.first().waitFor({ timeout: 5000 }).catch(() => {}); return e; };
+const entry = await openMenu(a);
+check('Tools ▸ External Plugins offers Auto Place Footprints…', await entry.count() === 1 && /Auto Place Footprints/.test(await entry.first().textContent()));
 await shot(a, '02-tools-menu');
 await entry.click(); await a.waitForSelector('.kd-dialog');
 check('the Auto Place dialog opens', (await a.textContent('.kd-title span')) === 'Auto Place Footprints');
 const text = await a.textContent('.kd-body'); check('the dialog says what it will do', /tight block/.test(text) && /board outline/.test(text), text.slice(0, 120));
 await shot(a, '03-dialog');
-await b.click('#kmenus [data-menu="tools"] > button'); await b.locator('#kmenus [data-menu="tools"] .dd >> text=Auto Place Footprints…').click(); await b.waitForSelector('.kd-dialog');
+await (await openMenu(b)).first().click(); await b.waitForSelector('.kd-dialog');
 await shot(b, '04-dialog-dark'); await b.keyboard.press('Escape');
 check('opening the dialog changes nothing', same(before, await spots(a)));
 await a.click('.kd-foot .btn.primary');
