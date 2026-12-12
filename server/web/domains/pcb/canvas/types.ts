@@ -323,6 +323,17 @@ export interface RenderOpts {
   /** board: the entered group's member ids; everything else is drawn at outsideGroupOpacity */
   enteredGroup?: Set<string> | null; outsideGroupOpacity?: number;
   ids?: Set<string> | string[] | null; skip?: Set<string> | null;
+  /**
+   * ours: told, as the pass goes, which slot of the drawing order and which item what is drawn next belongs to: `z` and
+   * `phase` place it (a layer's own pass, its net names, the ratsnest over it …), `owner` is the item ("" for what no one
+   * item draws: the sheet, the ratsnest, the markers).  The WebGL board keeps an item's drawing by it (gl-board.ts).
+   */
+  trace?: ((z: number, phase: number, owner: string, lit: boolean) => void) | null;
+  /**
+   * ours, with trace: a highlight brightens what it names but leaves the rest its own colour (the WebGL board darkens
+   * that itself, so a highlight that comes or goes changes only the items it names); `lit` tells which is which
+   */
+  highlightNoDark?: boolean;
   /** ours: a track pattern ("stripes", "dashes", "dots") by item id, drawn over the track (Appearance > Nets) */
   netPatterns?: Map<string, string> | null;
   /** ours: draw order within a layer, item id → rank (canvas/draw-order.ts) */

@@ -20,6 +20,7 @@
 //
 // "Unchanged" is checked, not trusted: every item's geometry array (geometry is rebuilt into a new array,
 // web/domains/pcb/canvas/geom.ts) and every render option are compared with the ones of the cached pass.
+import { GlBoard, record, bandOf, applyRecording, bandCount, type Band } from "./gl-board";
 
 export interface PaintStats {
   full: number; strips: number; blits: number; scaled: number; lastFullMs: number;
@@ -69,7 +70,17 @@ export const stats: PaintStats = { full: 0, strips: 0, blits: 0, scaled: 0, last
  * bitmap — complete levels kept as bitmap canvases (false: as the 2D canvases they were rendered in); costFloor — the least
  * a full pass is taken to cost, in ms (a slow machine's pass on a fast one).
  */
-export const paintConfig = { plate: true, bitmap: true, costFloor: 0 };
+export const paintConfig = { plate: true, bitmap: true, costFloor: 0, webgl: webglDefault() };
+/**
+ * The board drawn with WebGL2 (gl-board.ts) where the browser has it; ?renderer=canvas (or the stored setting
+ * "junction.renderer" = "canvas") keeps the canvas-2D passes, ?renderer=webgl asks for WebGL.
+ */
+function webglDefault(): boolean {
+  let q: string | null = null;
+  try { q = typeof location !== "undefined" ? new URLSearchParams(location.search).get("renderer") : null; } catch { /* none */ }
+  if (!q) try { q = typeof localStorage !== "undefined" ? localStorage.getItem("junction.renderer") : null; } catch { /* none */ }
+  return q !== "canvas";
+}
 
 function ensureLayer(w: number, h: number): Layer | null {
   if (!layer) {
@@ -82,7 +93,7 @@ function ensureLayer(w: number, h: number): Layer | null {
 }
 
 /** Forget the cached pass (a new document, a theme change …): the next frame renders in full. */
-export function invalidateLayer(): void { if (layer) layer.view = null; dropLevels(); }
+export function invalidateLayer(): void { if (layer) layer.view = null; dropLevels(); glDoc = null; }
 
 function sameSet(a: Set<unknown>, b: Set<unknown>): boolean {
   if (a.size !== b.size) return false;
@@ -433,6 +444,7 @@ function idleStep(d: IdleDeadline | null): void {
 // over the plate, as they would over the copy.  The plate goes as soon as a frame draws the document into the target.
 let plate: HTMLCanvasElement | null = null;
 function hidePlate(): void {
+  hideGlLayers();
   if (!plate) return;
   if (plate.parentNode) plate.parentNode.removeChild(plate);
   plate = null;
@@ -542,6 +554,7 @@ function copyLevel(target: CanvasRenderingContext2D, L: Level, k: number, ox: nu
 export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view: KView, opts: Record<string, unknown>, forceIn: boolean | "rest" | "zoomEnd", zoom: ZoomHint | null, onRest: () => void): void {
   const W = target.canvas.width, H = target.canvas.height;
   stats.view = view;
+  if (paintGl(doc, target, view, opts, forceIn, zoom, onRest)) return;
   const now = performance.now(), sincePaint = now - lastPaint; lastPaint = now;
   const l = ensureLayer(W, H);
   if (!l) { hidePlate(); KiCadCanvas.render(doc, target, view, opts as KRenderOpts); wasScaling = !!zoom; return; }
@@ -615,6 +628,209 @@ export function paintDocument(doc: KDoc, target: CanvasRenderingContext2D, view:
   hidePlate(); target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "copy";
   target.drawImage(l.cv, 0, 0); target.restore();
   if (stand) scheduleRest(() => { invalidateLayerOnly(); onRest(); }, 160);
+}
+
+// ---------------------------------------------------------------- WebGL
+let glb: GlBoard | null | undefined;   // undefined: not tried yet
+let glDoc: KDoc | null = null, glRest: Record<string, unknown> | null = null, glUnported: string | null = null;
+/** each item's geometry as last recorded (a new array: the item changed) */
+const glGeoms = new Map<string, [unknown, unknown]>();
+/** the options that change only some items' look, and what no one item draws, as last recorded */
+let glLive: Record<string, Set<string>> = {}, glGlobal: Record<string, unknown> = {};
+export const glStats = { on: false, bands: 0, records: 0, updates: 0, updated: 0, updateMs: 0, updRender: 0, updRecord: 0, paintMs: 0, sentKB: 0, busy: 0, recordMs: 0, renderMs: 0, fillMs: 0, drawMs: 0, frames: 0, instances: 0, unported: null as string | null, why: "" };
+/** Options that change only some items' look: a change records those items again. */
+const GL_ITEM_KEYS = ["selected", "brightened", "skip", "highlight"];
+/** What no one item draws (the ratsnest, the markers): a change records that again. */
+const GL_GLOBAL_KEYS = ["ratsnest", "ratsnestNets", "liveRatsnest", "markers"];
+/** More items changed than this: the board is recorded whole. */
+const GL_ITEMS_MAX = 600;
+const NO_IDS = new Set<string>();
+
+/** The WebGL board, made the first time it is asked for; null where WebGL2 is not there or its context is lost. */
+function glBoard(): GlBoard | null {
+  if (!paintConfig.webgl || typeof document === "undefined") return null;
+  if (glb === undefined) { try { glb = new GlBoard(); if (!glb.gl) { glb = null; glStats.why = "no WebGL2"; } } catch { glb = null; glStats.why = "no WebGL2"; } }
+  if (glb && !glb.ok) { glStats.why = "context lost"; return null; }
+  return glb;
+}
+
+/**
+ * A frame of a board drawn with WebGL: the painter draws the background and grid (what depends on the view), the GPU
+ * the board over them from the recording for this scale.  false: the frame is the canvas-2D passes' (no WebGL, a lost
+ * context, or a board the recording cannot show).
+ */
+/** Two changes closer than this: the second and those after it are drawn by the canvas path until they stop. */
+const GL_BUSY_MS = 400;
+let glChangedAt = -Infinity, busyTimer = 0;
+let glUnder: CanvasRenderingContext2D | null = null, glShown: HTMLCanvasElement[] = [];
+function glUnderCtx(W: number, H: number): CanvasRenderingContext2D | null {
+  if (!glUnder) glUnder = document.createElement("canvas").getContext("2d");
+  if (!glUnder) return null;
+  const c = glUnder.canvas;
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  return glUnder;
+}
+function hideGlLayers(): void { for (const el of glShown) if (el.parentNode) el.parentNode.removeChild(el); glShown = []; }
+function showGlLayers(cv: HTMLCanvasElement, els: HTMLCanvasElement[], w: number, h: number): void {
+  if (glShown.length === els.length && glShown.every((e, i) => e === els[i] && e.parentNode === cv.parentNode)) {
+    for (const e of els) { if (e.style.width !== w + "px") e.style.width = w + "px"; if (e.style.height !== h + "px") e.style.height = h + "px"; }
+    return;
+  }
+  hideGlLayers();
+  for (const e of els) {
+    const st = e.style;
+    st.position = "absolute"; st.left = "0"; st.top = "0"; st.margin = "0"; st.pointerEvents = "none"; st.width = w + "px"; st.height = h + "px";
+    cv.parentNode!.insertBefore(e, cv);
+  }
+  glShown = els.slice();
+}
+/** The options without those a change of which records only part of the board. */
+function restOf(o: Record<string, unknown>): Record<string, unknown> {
+  const r: Record<string, unknown> = {};
+  for (const k of Object.keys(o)) if (GL_ITEM_KEYS.indexOf(k) < 0 && GL_GLOBAL_KEYS.indexOf(k) < 0) r[k] = o[k];
+  return r;
+}
+/** The item ids in `a` and not in `b` or the other way ("footprint#pad" counts as the footprint) into `out`. */
+function diffIds(a: unknown, b: Set<string> | undefined, out: Set<string>): void {
+  const sa = a instanceof Set ? a as Set<string> : null;
+  const id = (k: string) => { const i = typeof k === "string" ? k.indexOf("#") : -1; return i > 0 ? k.slice(0, i) : k; };
+  if (sa) for (const k of sa) if (!b || !b.has(k)) out.add(id(k));
+  if (b) for (const k of b) if (!sa || !sa.has(k)) out.add(id(k));
+}
+function liveOf(o: Record<string, unknown>): Record<string, Set<string>> {
+  const r: Record<string, Set<string>> = {};
+  for (const k of GL_ITEM_KEYS) { const v = o[k]; if (v instanceof Set && v.size) r[k] = new Set(v as Set<string>); }
+  return r;
+}
+function globalOf(o: Record<string, unknown>): Record<string, unknown> {
+  const r: Record<string, unknown> = {};
+  for (const k of GL_GLOBAL_KEYS) r[k] = o[k];
+  return r;
+}
+function snapGeoms(doc: KDoc): void {
+  glGeoms.clear();
+  for (const it of doc.items.values()) { const x = it as unknown as { id: string; geom: unknown; hiddenGeom?: unknown }; glGeoms.set(x.id, [x.geom, x.hiddenGeom]); }
+}
+/** The items whose geometry is new, added or gone since the last recording. */
+function changedItems(doc: KDoc, out: Set<string>): void {
+  for (const it of doc.items.values()) {
+    const x = it as unknown as { id: string; geom: unknown; hiddenGeom?: unknown }, p = glGeoms.get(x.id);
+    if (!p || p[0] !== x.geom || p[1] !== x.hiddenGeom) out.add(x.id);
+  }
+  if (glGeoms.size + out.size > doc.items.size) for (const id of glGeoms.keys()) if (!doc.items.has(id)) out.add(id);
+}
+function itemOrder(doc: KDoc): Map<string, number> { const m = new Map<string, number>(); let i = 0; for (const id of doc.items.keys()) m.set(id as string, i++); return m; }
+// a highlight darkens what it leaves out on the GPU (u_dim), so one that comes or goes records only what it names
+const recOpts = (opts: Record<string, unknown>) => Object.assign({}, opts, { grid: 0, gridAxes: false, subgrids: false, background: false, highlightNoDark: true });
+/** PCB_RENDER_SETTINGS m_layerColorsDark: what a highlight leaves out, Darkened( 1 − m_highlightFactor ). */
+const dimOf = (opts: Record<string, unknown>): number => { const h = opts.highlight as Set<string> | undefined; return h && h.size ? 0.5 : 1; };
+const viewAt = (view: KView, s: number): KView => Object.assign({}, view, { zoom: s / (view.ppm * (view.dpr || 1)) });
+type Rec = Parameters<typeof record>[4];
+const recorder = (): Rec => (KiCadCanvas as unknown as { plot: { PlotRecorder: Rec } }).plot.PlotRecorder;
+const renderFn = () => KiCadCanvas.render as unknown as Parameters<typeof record>[3];
+
+/**
+ * Bring the recordings up to the document and options.  A change to some items (an edit, an undo, a peer's op, a
+ * selection or hover, the start or end of a drag) records those items again into the band in use (the others are
+ * dropped); what changes the whole picture (the layers, the colours, a highlight) or many items drops every band.
+ * false: what changed cannot be drawn by the GPU path (glUnported).
+ */
+/** What the painter reads besides the options and the items' geometry: the colour theme, and the net names it writes on tracks. */
+let netsKey = "";
+function netsOf(doc: KDoc): string {
+  let k = "";
+  const nets = (doc as unknown as { nets?: Map<unknown, unknown> }).nets;
+  if (nets) for (const [id, v] of nets) k += id + ":" + (typeof v === "string" ? v : v && typeof v === "object" ? (v as { name?: string }).name : "") + "|";
+  return k;
+}
+function syncGl(g: GlBoard, doc: KDoc, view: KView, opts: Record<string, unknown>, onRest: () => void, forced: boolean): boolean | "busy" {
+  const rest = restOf(opts);
+  rest.__theme = (KiCadCanvas as unknown as { boardThemeStamp(): number }).boardThemeStamp();
+  // a forced repaint (an edit landed, a setting changed) looks at the net names too
+  if (forced || glDoc !== doc) rest.__nets = netsKey = netsOf(doc); else rest.__nets = netsKey;
+  let whole = glDoc !== doc || !glRest || !sameOpts(rest, glRest) || !!(opts.drawOrder && (opts.drawOrder as Map<string, unknown>).size);
+  const changed = new Set<string>();
+  let globals = false;
+  if (!whole) {
+    changedItems(doc, changed);
+    for (const k of GL_ITEM_KEYS) diffIds(opts[k], glLive[k], changed);
+    for (const k of GL_GLOBAL_KEYS) if (!sameValue(opts[k], glGlobal[k])) globals = true;
+    if (changed.size > GL_ITEMS_MAX) whole = true;
+  }
+  if (!whole && !changed.size && !globals) return true;
+  if (whole) glStats.why = glDoc !== doc ? "document" : !glRest ? "first" : changed.size > GL_ITEMS_MAX ? changed.size + " items" : "option " + (Object.keys(Object.assign({}, rest, glRest)).find((k) => !sameValue(rest[k], glRest![k])) || "?");
+  if (!whole) {
+    const b = g.bandFor(scaleOf(view)) || g.nearest(scaleOf(view));
+    if (b) {
+      const t0 = performance.now();
+      const rc = record(doc, viewAt(view, b.s), Object.assign(recOpts(opts), { ids: changed }), renderFn(), recorder(), b.atlas);
+      if (rc.unported) { glUnported = rc.unported; glStats.unported = rc.unported; g.clear(); return false; }
+      if (!b.atlas) b.atlas = rc.atlas;
+      g.keepOnly(b);
+      changed.add("");
+      applyRecording(b, rc, changed, itemOrder(doc));
+      snapGeoms(doc); glLive = liveOf(opts); glGlobal = globalOf(opts);
+      glStats.updates++; glStats.updated = changed.size - 1; glStats.updateMs = +(performance.now() - t0).toFixed(1); glStats.updRender = +rc.renderMs.toFixed(1); glStats.updRecord = +rc.ms.toFixed(1); glStats.bands = g.bands.length;
+      return true;
+    }
+  }
+  // the whole board again: changes one after another of that kind (typing into a highlight) are left to the canvas path
+  const now = performance.now(), busy = glDoc === doc && now - glChangedAt < GL_BUSY_MS;
+  glChangedAt = now;
+  if (busy) {
+    glDoc = null; glStats.busy++;
+    if (busyTimer) clearTimeout(busyTimer);
+    busyTimer = window.setTimeout(() => { busyTimer = 0; onRest(); }, GL_BUSY_MS);
+    return "busy";
+  }
+  g.clear(); glDoc = doc; glRest = snapshot(rest); snapGeoms(doc); glLive = liveOf(opts); glGlobal = globalOf(opts); glUnported = null;
+  return true;
+}
+
+function paintGl(doc: KDoc, target: CanvasRenderingContext2D, view: KView, opts: Record<string, unknown>, forceIn: boolean | "rest" | "zoomEnd", zoom: ZoomHint | null, onRest: () => void): boolean {
+  glStats.on = false;
+  if (doc.type !== "pcb") return false;
+  const g = glBoard(); if (!g) return false;
+  const tp = performance.now();
+  if (glUnported && glDoc === doc && glRest && sameOpts(Object.assign(restOf(opts), { __theme: glRest.__theme, __nets: glRest.__nets }), glRest)) return false;
+  if (glUnported) { glUnported = null; glDoc = null; }
+  const sync = syncGl(g, doc, view, opts, onRest, forceIn === true);
+  if (sync !== true) return false;
+  const s = scaleOf(view), dpr = view.dpr || 1, W = target.canvas.width, H = target.canvas.height;
+  let b: Band | null = g.bandFor(s);
+  if (!b && (zoom || forceIn === "zoomEnd")) {
+    // a zoom frame: the nearest recording (vector, so sharp), the one for this scale once the view rests
+    b = g.nearest(s);
+    if (b) { if (restTimer) clearTimeout(restTimer); restTimer = window.setTimeout(() => { restTimer = 0; onRest(); }, SLOW_REST_DELAY_MS); }
+  }
+  if (!b) {
+    const rc = record(doc, view, recOpts(opts), renderFn(), recorder());
+    if (rc.unported) { glUnported = rc.unported; glStats.unported = rc.unported; g.clear(); return false; }
+    b = bandOf(rc, s, itemOrder(doc));
+    g.add(b); glStats.records++; glStats.recordMs = Math.round(rc.ms); glStats.renderMs = Math.round(rc.renderMs); glStats.fillMs = Math.round(rc.fillMs); glStats.bands = g.bands.length; glStats.instances = bandCount(b);
+  }
+  const t0 = performance.now();
+  // the view's own part: background, grid, its axes and the grid items (none of the board's items)
+  const under = Object.assign({}, opts, { ids: NO_IDS, frame: false, ratsnest: null, liveRatsnest: null, markers: null, objects: null, selected: null, highlight: null, boardArea: null, zoneFill: false }) as KRenderOpts;
+  const cv = target.canvas as HTMLCanvasElement;
+  if (!plateHeld && paintConfig.plate && cv.parentNode && cv.style) {
+    // shown as layers under the cleared target (the view's part, then the board), composited: a copy of a WebGL canvas
+    // into a 2D one reads it back in Firefox (~35 ms a frame for 1700 × 1200)
+    const u = glUnderCtx(W, H); if (!u) return false;
+    KiCadCanvas.render(doc, u, view, under);
+    if (!g.draw(b, W, H, s, txOf(view), tyOf(view), dpr, dimOf(opts))) return false;
+    hidePlate(); showGlLayers(cv, [u.canvas, g.canvas], W / dpr, H / dpr);
+    target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.clearRect(0, 0, W, H); target.restore();
+  } else {
+    KiCadCanvas.render(doc, target, view, under);
+    if (!g.draw(b, W, H, s, txOf(view), tyOf(view), dpr, dimOf(opts))) return false;
+    hidePlate();
+    target.save(); target.setTransform(1, 0, 0, 1, 0, 0); target.globalAlpha = 1; target.globalCompositeOperation = "source-over";
+    target.drawImage(g.canvas, 0, 0); target.restore();
+  }
+  glStats.drawMs = +(performance.now() - t0).toFixed(1); glStats.paintMs = +(performance.now() - tp).toFixed(1); glStats.sentKB = Math.round(g.sentBytes / 1024); glStats.frames++; glStats.on = true;
+  stats.last = "gl"; wasScaling = !!zoom;
+  return true;
 }
 
 function invalidateLayerOnly(): void { if (layer) layer.view = null; }

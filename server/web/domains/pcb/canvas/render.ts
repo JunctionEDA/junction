@@ -468,6 +468,10 @@ export const BUCKETS = new Map<number, Geom[]>(), NAME_BUCKETS = new Map<number,
    // z → geometry, reused frame to frame (cleared, never reallocated)
 export const ZS: number[] = [];
 
+/** While a traced pass buckets its items (opts.trace): the item each record came from. */
+let OWNER: Map<Geom, string> | null = null, curOwner = "";
+const TRACE_OWNERS = new Map<Geom, string>();
+function put(map: Map<number, Geom[]>, z: number, g: Geom): void { bucket(map, z).push(g); if (OWNER) OWNER.set(g, curOwner); }
 export function bucket(map: Map<number, Geom[]>, z: number): Geom[] { let arr = map.get(z); if (!arr) { arr = []; map.set(z, arr); } return arr; }
 
 /**
@@ -603,6 +607,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const turn = isPcb ? viewMatrix(doc, { flip, viewRot: opts.viewRot, viewRotAt: opts.viewRotAt }) : [1, 0, 0, 1, 0, 0];
   const VM = matMul([s, 0, 0, s, tx, ty], turn), VI = matInv(VM);
   ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]);
+  if (opts.trace) opts.trace(-1e9, 0, "", true);
   // a device-px rectangle as the document box around it (the visible rect, a repainted region)
   const docBox = (x0: number, y0: number, x1: number, y1: number): number[] => {
     const c = [matApply(VI, x0, y0), matApply(VI, x1, y0), matApply(VI, x0, y1), matApply(VI, x1, y1)];
@@ -748,9 +753,12 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   if (isPcb) for (const l of doc.layers.keys()) if ((/\.Cu$/.test(l) || /^[FB]\.(Adhes|Paste|SilkS|Mask)$/.test(l)) && !hidden.has(l)) { physVis = true; break; }
   // ours: draw order within a layer (canvas/draw-order.ts), items of a rank in file order
   const drawOrder = isPcb && opts.drawOrder && opts.drawOrder.size ? opts.drawOrder : null;
+  const trace = opts.trace || null, noDark = !!trace && !!opts.highlightNoDark;
+  OWNER = trace ? TRACE_OWNERS : null; if (OWNER) OWNER.clear();
   for (const it of drawOrder ? orderedItems(doc.items.values(), drawOrder) : doc.items.values()) {
     if ((ids && !ids.has(it.id)) || (skip && skip.has(it.id))) continue;
     const b = it.bbox; if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+    curOwner = it.id;
     const isHl = hl ? hl.has(it.id) : false;
     const lift = selWhole ? selWhole.has(it.id) : false, liftParts = selParts ? selParts.get(it.id) || null : null;
     // SCH_PAINTER: a directive label is not drawn with show_directive_labels off unless it is selected, nor is a
@@ -808,7 +816,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
             if (unflashed && unflashed.has(q)) continue;
             if (hcLayer ? q.layer === hcLayer : !hidden.has(q.layer)) { vis = true; break; }
           }
-          if (vis) { VIA_NAME_NETS.set(g, showNets); bucket(NAME_BUCKETS, zViaName).push(g); if (isHl) hlGeoms!.add(g); }
+          if (vis) { VIA_NAME_NETS.set(g, showNets); put(NAME_BUCKETS, zViaName, g); if (isHl) hlGeoms!.add(g); }
         }
       }
       if (g.padText) {
@@ -875,7 +883,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         if (g.t === "text" && !g.pad && !g.padText && !isField && ((isFp && objHide.has("fpText")) || (role && objHide.has(role)))) continue;
       }
       const z = busJct ? SCH_Z.busJunction : zOf(g);
-      bucket(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z).push(g);
+      put(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z, g);
       if (itemPattern && !g.hole && g.track && (g.t === "line" || g.t === "arc")) stripes!.set(g, itemPattern);
       if (itemTint && !g.hole && (g.track || g.via || g.zoneFill || (g.pad && g.t !== "text"))) { const tc = typeof itemTint === "string" ? itemTint : itemTint[g.padIndex!]; if (tc) tint!.set(g, tc); }
       if (isHl || (padHl && (isPcb ? g.padIndex !== undefined : true) && subHl(it, g))) hlGeoms!.add(g);
@@ -885,9 +893,9 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       if (outsideGeoms && !isSel && !entered!.has(it.id)) outsideGeoms.add(g);
       if (rollId === it.id && g.t === "text" && (!opts.rolloverGeom || opts.rolloverGeom === g)) rollGeoms!.add(g);
       // PCB_PAINTER::draw( PCB_TRACK ) and draw( PCB_SHAPE ) netname layer: a board copper segment shape carries its net name like a track
-      if (netNames && g.net! > 0 && ((g.track && !sketchTracks) || (g.netSeg && !fpEd)) && trackNetNames) bucket(NAME_BUCKETS, pcbZ(g.layer) + 3.5 + topOf(g.layer)).push(g);
+      if (netNames && g.net! > 0 && ((g.track && !sketchTracks) || (g.netSeg && !fpEd)) && trackNetNames) put(NAME_BUCKETS, pcbZ(g.layer) + 3.5 + topOf(g.layer), g);
       if (zoneFill) {
-        if (g.zoneUnfilled) previews!.push(g);
+        if (g.zoneUnfilled) { previews!.push(g); if (OWNER) OWNER.set(g, curOwner); }
         else if (g.track || (g.via && !g.hole && !g.viaMask && !g.indicator && (g.viaType !== "through" || g.viaLabel)) || g.npth || (g.pad && !g.hole && !g.indicator && g.t !== "text")) obstacles!.push(g);   // a through via cuts every layer once (its label ring stands for it)
       }
     }
@@ -895,18 +903,18 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     if (it.hiddenGeom && forceVis && !showHiddenText) for (const g of it.hiddenGeom) {
       if (!g.hiddenText || g.field === undefined || hidden.has(g.layer) || !forceVis.has(it.id + "#field:" + g.field)) continue;
       const fg = g.shownColor ? Object.assign({}, g, { color: g.shownColor }) : g;
-      bucket(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g)).push(fg);
+      put(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g), fg);
       if (isHl || (padHl && subHl(it, g))) hlGeoms!.add(fg);
     }
     if (it.hiddenGeom && (showHiddenPins || showHiddenText)) for (const g of it.hiddenGeom) {
       if (hidden.has(g.layer) || (g.hiddenText ? !showHiddenText : !showHiddenPins)) continue;
       if (g.hiddenText && g.shownColor && forceVis && g.field !== undefined && forceVis.has(it.id + "#field:" + g.field)) {
-        const fg = Object.assign({}, g, { color: g.shownColor }); bucket(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g)).push(fg);
+        const fg = Object.assign({}, g, { color: g.shownColor }); put(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g), fg);
         if (isHl || (padHl && !isPcb && subHl(it, g))) hlGeoms!.add(fg);
         continue;
       }
       const z = zOf(g);
-      bucket(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z).push(g);
+      put(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z, g);
       if (isHl || (padHl && !isPcb && subHl(it, g))) hlGeoms!.add(g);
     }
   }
@@ -935,7 +943,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   let ratsDone = !rats && !liveRats, previewIdx = 0, ncDone = false, objDone = !objPass;
   // an unfilled zone's preview takes the colour rules of the fills (net highlight darkening, high-contrast mix)
   const previewXf = (pg: Geom): ((c: string) => string) | null => {
-    const dark = !!hl && !hlGeoms!.has(pg), lit = !!hl && hlGeoms!.has(pg), dim = !!hcLayer && pg.layer !== hcLayer && !lit && !(selGeoms && selGeoms.has(pg));
+    const dark = !!hl && !hlGeoms!.has(pg) && !noDark, lit = !!hl && hlGeoms!.has(pg), dim = !!hcLayer && pg.layer !== hcLayer && !lit && !(selGeoms && selGeoms.has(pg));
     if (!dark && !lit && !dim) return null;
     return (c: string) => { let v = lit ? hlColor(c) : dark ? darkened(c, 1 - HL_FACTOR) : c; if (dim) v = mixColor(v, bg || pcbBg, hcF); return v; };
   };
@@ -996,7 +1004,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         // the board darkens what the highlight leaves out toward black (m_layerColorsDark, Darkened(1 − 0.5)), opaque;
         // a selected item keeps its selection colour; an image cannot be darkened, so it fades instead (the schematic
         // dims nothing)
-        else if (isPcb) { if (g.t === "image") alpha *= HL_FACTOR; else if (!gSel) { color = darkened(color!, 1 - HL_FACTOR); if (fill) fill = darkened(fill, 1 - HL_FACTOR); } }
+        else if (isPcb && !noDark) { if (g.t === "image") alpha *= HL_FACTOR; else if (!gSel) { color = darkened(color!, 1 - HL_FACTOR); if (fill) fill = darkened(fill, 1 - HL_FACTOR); } }
       }
       if (hcDim && g.t !== "image") { const f = g.layer === "Edge.Cuts" ? hcEdgeF : hcF, bgc = bg || pcbBg; color = mixColor(color!, bgc, f); if (fill) fill = mixColor(fill, bgc, f); }
     }
@@ -1113,9 +1121,9 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   };
   for (const z of ZS) {
     // overlay passes that sit at this depth
-    if (!objDone && zObj <= z) { ctx.globalAlpha = 1; drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss); objDone = true; dirty(); }
-    if (!ratsDone && zRats <= z) { if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); ratsDone = true; dirty(); }
-    if (previews) while (previewIdx < previews.length && zOf(previews[previewIdx]) - 1.5 - 0.01 <= z) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); dirty(); }
+    if (!objDone && zObj <= z) { if (trace) trace(z, 0, "", true); ctx.globalAlpha = 1; drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss); objDone = true; dirty(); }
+    if (!ratsDone && zRats <= z) { if (trace) trace(z, 1, "", true); if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); ratsDone = true; dirty(); }
+    if (previews) while (previewIdx < previews.length && zOf(previews[previewIdx]) - 1.5 - 0.01 <= z) { const pg = previews[previewIdx++]; if (trace) trace(z, 2, OWNER!.get(pg) || "", !hl || hlGeoms!.has(pg) || !!(selGeoms && selGeoms.has(pg))); drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); dirty(); }
     if (ncPass && ncPass.length && !ncDone && z >= SCH_Z.bus) {
       // LAYER_NET_COLOR_HIGHLIGHT: each coloured wire, bus and bus entry stroked highlight_netclass_colors_thickness
       // mils wider in its colour, the alpha times highlight_netclass_colors_alpha, under the lines themselves
@@ -1129,22 +1137,25 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       dirty();
     }
     const arr = BUCKETS.get(z);
-    if (arr) for (const g of arr) drawOne(g, false);
+    if (arr) { if (trace) for (const g of arr) { trace(z, 4, OWNER!.get(g) || "", !hl || hlGeoms!.has(g) || !!(selGeoms && selGeoms.has(g)) || !!(brightGeoms && brightGeoms.has(g))); drawOne(g, false); } else for (const g of arr) drawOne(g, false); }
     const names = NAME_BUCKETS.get(z);
     if (names && names.length) {
       for (const g of names) {
         if (!g.viaLabel && hcLayer && g.layer !== hcLayer) continue;   // PCB_TRACK::ViewGetLOD: no names on dimmed tracks (a via label was checked when queued)
         // the netname layers darken with the rest of a net highlight (GetColor's m_layerColorsDark)
-        const dark = !!hl && !hlGeoms!.has(g);
+        const dark = !!hl && !hlGeoms!.has(g) && !noDark;
+        if (trace) trace(z, 5, OWNER!.get(g) || "", !hl || hlGeoms!.has(g));
         setAlpha(1);
         if (!g.viaLabel) drawTrackName(ctx, g, doc, s, sCss, viewRect, base, flip, dark); else drawViaName(ctx, g as ViaRingGeom, doc, s, sCss, base, flip, dark, VIA_NAME_NETS.get(g) !== false);   // the via rings that carry the label
       }
       dirty();
     }
   }
+  if (trace) trace(1e9, 1, "", true);
   if (!ratsDone) { if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); }
-  if (previews) while (previewIdx < previews.length) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); }
+  if (previews) while (previewIdx < previews.length) { const pg = previews[previewIdx++]; if (trace) trace(1e9, 2, OWNER!.get(pg) || "", !hl || hlGeoms!.has(pg) || !!(selGeoms && selGeoms.has(pg))); drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); }
   ctx.globalAlpha = 1;
+  if (trace) trace(1e9, 3, "", true);
   if (!objDone) drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss);
   if (selPcb) drawUmbilicals(ctx, doc, selPcb, s, dpr);
   // the Footprint Editor's footprint sits at the origin: its anchor is the LAYER_ANCHOR cross there
