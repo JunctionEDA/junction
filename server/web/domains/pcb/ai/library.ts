@@ -2,6 +2,7 @@
 // symbol and footprint libraries (through the server's /api/kicad-lib), and vendor parts with their
 // own drawings (through /api/parts).  Everything here is read-only and cached for the session; the
 // proposal builder turns what it returns into ordinary changes.
+import { listingPrice } from "../parts/price-chip";
 import { K, ToolError } from "./design";
 
 const W = window as any;
@@ -105,7 +106,7 @@ export async function kicadFootprint(fpid: string): Promise<string> {
 
 // ---------------------------------------------------------------- vendor parts
 
-export interface VendorPart { vendor: string; vendor_id: string; mpn: string; manufacturer: string; description: string; package: string; datasheet: string; value?: string; fields: Record<string, string>; cad: any }
+export interface VendorPart { vendor: string; vendor_id: string; mpn: string; manufacturer: string; description: string; package: string; datasheet: string; value?: string; fields: Record<string, string>; cad: any; prices?: unknown; stock?: number | null; url?: string }
 export const vendorPart = (vendor: string, id: string): Promise<VendorPart> =>
   once(`part:${vendor}:${id}`, () => getJson(`/api/parts/part?vendor=${encodeURIComponent(vendor)}&id=${encodeURIComponent(id)}`, `${vendor} part ${id}`));
 
@@ -196,6 +197,14 @@ export function footprintNode(fpid: string, sexpr: string, ref: string, value: s
 const words = (q: string) => q.toLowerCase().split(/[\s,]+/).filter(Boolean);
 const matches = (name: string, ws: string[]) => { const n = name.toLowerCase(); return ws.every((w) => n.includes(w)); };
 
+/** A vendor listing's price and stock for the AI (the choosers show the same, VENDOR_BOM::ListingPrice): the unit price of
+ *  the smallest break with its currency, every break, the stock, and the one-line text the chooser row shows. */
+function priceFacts(prices: unknown, stock: unknown): Record<string, unknown> {
+  const p = listingPrice(prices, stock);
+  return { stock: p.stock, unit_price: p.unit ?? undefined, currency: p.currency ?? undefined, min_qty: p.min_qty !== null && p.min_qty > 1 ? p.min_qty : undefined,
+    price_breaks: p.breaks.length ? p.breaks.map((b) => ({ qty: b.qty, price: b.price })) : undefined, price_text: p.text };
+}
+
 /** find_parts: KiCad libraries and their items by name, and vendor parts by what they are. */
 export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string; recent?: boolean }): Promise<unknown> {
   const kind = input.kind === "footprint" ? "footprint" : "symbol"; const ws = words(String(input.query || "")); const out: any = { kind };
@@ -223,8 +232,7 @@ export async function findParts(input: { query?: string; kind?: string; library?
   if (kind === "symbol" && input.vendor !== "none") {
     try {
       const v = await getJson(`/api/parts/search?q=${encodeURIComponent(String(input.query))}${input.vendor ? `&vendor=${encodeURIComponent(input.vendor)}` : ""}`, "vendor search");
-      out.vendor_parts = (v.results || []).slice(0, 15).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, stock: p.stock,
-        unit_price: p.prices && p.prices[0] ? `${p.prices[0].price} ${p.prices[0].currency}` : undefined, assembly: p.assembly || undefined, datasheet: p.datasheet || undefined }));
+      out.vendor_parts = (v.results || []).slice(0, 15).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, ...priceFacts(p.prices, p.stock), assembly: p.assembly || undefined, datasheet: p.datasheet || undefined }));
       if (v.errors && v.errors.length) out.vendor_errors = v.errors.map((e: any) => e.message);
     } catch (e) { out.vendor_errors = [e instanceof Error ? e.message : String(e)]; }
   }
@@ -260,7 +268,7 @@ export async function getLibraryPart(input: { id?: string; kind?: string; vendor
   }
   if (input.brief) return briefPart(await getLibraryPart(Object.assign({}, input, { brief: false })));
   if (input.vendor) {
-    const id = String(input.id || ""); const part = await vendorPart(input.vendor, id); const out: any = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || undefined, fields: part.fields };
+    const id = String(input.id || ""); const part = await vendorPart(input.vendor, id); const out: any = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || undefined, ...priceFacts(part.prices, part.stock), url: part.url || undefined, fields: part.fields };
     if (part.cad && part.cad.symbol) { const s = await vendorSymbol(input.vendor, id); out.symbol = symbolFacts(s.libId, s.node); }
     if (part.cad && part.cad.footprint) out.footprint = footprintFacts(part.cad.footprint.fpid, part.cad.footprint.sexpr);
     return out;

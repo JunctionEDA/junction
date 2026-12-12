@@ -2,6 +2,7 @@
 // the server's /api/libs/* routes, the project's own *.kicad_sym / *.pretty documents, and the
 // sources other modules register (KiCadLibrary.registerSource).  Everything is fetched on
 // demand and kept for the page's lifetime; the pinned upstream ref never changes under it.
+import type { Listing } from "./price-details";
 import { flattenSymbol, footprintInfo, parseLibId, symbolInfo, symbolNodeOf } from "./core";
 
 export type LibKind = "symbol" | "footprint";
@@ -35,6 +36,8 @@ export interface LibItem {
   /** Where the part itself comes from, shown as a badge on its chooser row: "lcsc", "mouser", "digikey", "farnell"
    *  or any other key a source reports.  Without it the row's source decides ("official" is KiCad). */
   origin?: string;
+  /** A vendor part: what the vendor listed with it (price breaks, stock, page), shown in the details pane. */
+  listing?: Listing;
 }
 
 /** What a source hands back for a chosen item: the s-expression plus field values to apply. */
@@ -56,7 +59,7 @@ export interface LibrarySource {
   label: string;
   kinds: LibKind[];
   /** `partial`, when given, may be called with the results so far while the search goes on. */
-  search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>) => void): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }>>;
+  search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>) => void): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>>;
   fetch(item: { id: string; name: string; description?: string; keywords?: string; library?: string }, kind: LibKind): Promise<FetchedItem>;
   /** Optional: one of its items was picked in a chooser (OK / double-click), e.g. to list it as recently used. */
   accepted?(item: { id: string; name: string }, kind: LibKind): void;

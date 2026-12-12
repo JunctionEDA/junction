@@ -19,6 +19,11 @@
 
 #include <collab/collab_vendor_parts.h>
 #include <collab/collab_rest.h>
+#include <collab/collab_auth.h>
+#include <collab/collab_session.h>
+#include <collab/price_chip.h>
+#include <collab/vendor_bom.h>
+#include <string_utils.h>
 
 #include <eda_pattern_match.h>
 #include <lib_tree_model_adapter.h>
@@ -31,6 +36,7 @@
 #include <wx/ffile.h>
 #include <wx/app.h>
 #include <wx/intl.h>
+#include <set>
 #include <thread>
 
 
@@ -342,8 +348,13 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
         wxString package = Text( hit, "package" );
         wxString name = wxString( LIB_ID::FixIllegalLibItemChars( mpn.IsEmpty() ? vendorId : mpn ).wx_str() );
 
-        // "Manufacturer - description", as the web chooser describes a vendor row
-        wxString desc = maker;
+        // "Price · stock - Manufacturer - description", as the web chooser describes a vendor row
+        nlohmann::json listing = VENDOR_BOM::ListingPrice( hit.contains( "prices" ) ? hit["prices"] : nlohmann::json(),
+                                                           hit.contains( "stock" ) ? hit["stock"] : nlohmann::json() );
+        wxString       desc = wxString::FromUTF8( listing["text"].get<std::string>() );
+
+        if( !maker.IsEmpty() )
+            desc << wxS( " \u2014 " ) << maker;
 
         if( !description.IsEmpty() )
             desc << ( desc.IsEmpty() ? wxString() : wxString( wxS( " \u2014 " ) ) ) << description;
@@ -543,4 +554,163 @@ wxString COLLAB_VENDOR_PARTS::ResultsSummary( const nlohmann::json& aAnswer, con
 
     return wxString::Format( _( "%zu parts for \"%s\"; one you place is kept in the project" ), count, aQuery )
            + errors;
+}
+
+
+wxString COLLAB_VENDOR_PARTS::ListingHtml( const nlohmann::json& aResult )
+{
+    auto field = [&]( const char* aKey ) -> nlohmann::json
+    {
+        return aResult.is_object() && aResult.contains( aKey ) ? aResult[aKey] : nlohmann::json();
+    };
+
+    nlohmann::json p = VENDOR_BOM::ListingPrice( field( "prices" ), field( "stock" ) );
+    auto           text = [&]( const char* aKey )
+    {
+        return EscapeHTML( wxString::FromUTF8( p.value( aKey, std::string() ) ) );
+    };
+
+    wxString vendor = VendorName( aResult );
+    wxString html;
+
+    html << wxS( "<b>" ) << _( "Price:" ) << wxS( "</b> " );
+
+    if( p["breaks"].empty() )
+        html << _( "No price" );
+    else
+        html << wxString::Format( _( "%s each" ), text( "price_text" ) );
+
+    if( !vendor.IsEmpty() )
+        html << wxS( " " ) << wxString::Format( _( "at %s" ), EscapeHTML( vendor ) );
+
+    html << wxS( "<br>" );
+
+    if( p["breaks"].size() > 1 )
+    {
+        html << wxS( "<b>" ) << _( "Price breaks:" ) << wxS( "</b> " );
+        int shown = 0;
+
+        for( const nlohmann::json& b : p["breaks"] )
+        {
+            if( shown++ >= 10 )
+                break;
+
+            html << wxString::FromUTF8( VENDOR_BOM::Grouped( b["qty"].get<double>() ) ) << wxS( "+: " )
+                 << EscapeHTML( wxString::FromUTF8( b["text"].get<std::string>() ) ) << wxS( " &nbsp; " );
+        }
+
+        html << wxS( "<br>" );
+    }
+
+    if( p["currency"].is_string() )
+        html << wxS( "<b>" ) << _( "Currency:" ) << wxS( "</b> " ) << text( "currency" ) << wxS( "<br>" );
+
+    html << wxS( "<b>" ) << _( "Stock:" ) << wxS( "</b> " ) << text( "stock_text" );
+
+    nlohmann::json lead = field( "lead_weeks" );
+
+    if( lead.is_number() && lead.get<double>() > 0 )
+        html << wxS( " " ) << wxString::Format( _( "(lead time %s weeks)" ),
+                                                wxString::FromUTF8( VENDOR_BOM::JsNum( lead.get<double>() ) ) );
+
+    html << wxS( "<br>" );
+    return html;
+}
+
+
+wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::string, std::string>>& aFields,
+                                               std::function<void()> aReady )
+{
+    static std::set<std::string> asking;
+
+    const wxString server = COLLAB_SESSION::ServerUrl();
+    const wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() )
+        return wxEmptyString;
+
+    nlohmann::json first = VENDOR_BOM::PriceChip( aFields, nlohmann::json(), 1 );
+
+    if( first.value( "state", std::string() ) != "ask" )
+        return wxEmptyString;
+
+    std::string key = first["item"].dump();
+    auto        line = wxS( "<b>" ) + _( "Price:" ) + wxS( "</b> " );
+
+    if( auto it = PRICE_CHIP::Cache().find( key ); it != PRICE_CHIP::Cache().end() )
+    {
+        nlohmann::json c = VENDOR_BOM::PriceChip( aFields, it->second, 1 );
+        wxString       html;
+
+        if( c.contains( "unit" ) && c["unit"].is_number() )
+        {
+            html << line
+                 << wxString::Format( _( "%s each" ),
+                                      EscapeHTML( wxString::FromUTF8( VENDOR_BOM::MoneyText(
+                                              c["unit"].get<double>(), c.value( "currency", std::string( "USD" ) ) ) ) ) );
+
+            if( c.contains( "vendor_name" ) && c["vendor_name"].is_string() )
+                html << wxS( " " ) << wxString::Format( _( "at %s" ),
+                                                        EscapeHTML( wxString::FromUTF8( c["vendor_name"].get<std::string>() ) ) );
+
+            html << wxS( "<br>" );
+        }
+        else
+        {
+            html << line << _( "No price" ) << wxS( "<br>" );
+        }
+
+        if( c.contains( "currency" ) && c["currency"].is_string() )
+            html << wxS( "<b>" ) << _( "Currency:" ) << wxS( "</b> " )
+                 << EscapeHTML( wxString::FromUTF8( c["currency"].get<std::string>() ) ) << wxS( "<br>" );
+
+        html << wxS( "<b>" ) << _( "Stock:" ) << wxS( "</b> " );
+
+        if( c.contains( "stock" ) && c["stock"].is_number() )
+        {
+            double n = c["stock"].get<double>();
+
+            if( n <= 0 )
+                html << _( "Out of stock" );
+            else
+                html << wxString::Format( _( "%s in stock" ), wxString::FromUTF8( VENDOR_BOM::Grouped( n ) ) );
+        }
+        else
+        {
+            html << _( "Stock unknown" );
+        }
+
+        return html + wxS( "<br>" );
+    }
+
+    if( !asking.insert( key ).second )
+        return line + wxS( "<i>" ) + _( "Asking the distributors..." ) + wxS( "</i><br>" );
+
+    nlohmann::json body = { { "items", nlohmann::json::array( { first["item"] } ) } };
+
+    std::thread(
+            [key, body, server, token, aReady]()
+            {
+                std::optional<nlohmann::json> r = COLLAB_REST::CallJson( server, token, wxS( "POST" ),
+                                                                         wxS( "/api/parts/quote" ), &body );
+                nlohmann::json line = r && r->contains( "lines" ) && !( *r )["lines"].empty()
+                                              ? ( *r )["lines"][0]
+                                              : nlohmann::json( { { "offers", nlohmann::json::array() } } );
+
+                if( !wxTheApp )
+                    return;
+
+                wxTheApp->CallAfter(
+                        [key, line, aReady]()
+                        {
+                            PRICE_CHIP::Cache()[key] = line;
+                            asking.erase( key );
+
+                            if( aReady )
+                                aReady();
+                        } );
+            } )
+            .detach();
+
+    return line + wxS( "<i>" ) + _( "Asking the distributors..." ) + wxS( "</i><br>" );
 }

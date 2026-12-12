@@ -102,6 +102,15 @@ KICOMMON_API json PriceChip( const FIELDS& aFields, const json& aQuoteLine, doub
 /// A price as the chip writes it: "$0.0123", "€1.20", "12.50 SEK".
 KICOMMON_API std::string MoneyText( double aValue, const std::string& aCurrency );
 
+/**
+ * A vendor listing's price and stock as the choosers show them (Choose Symbol / Choose Footprint vendor rows and
+ * details, MCP find_parts): the price breaks sorted by quantity, the unit price of the smallest break, its
+ * currency, the stock, and short texts ("$1.234", "1,200 in stock", "$1.234 · 1,200 in stock").  aPrices is a
+ * search result's "prices" ([{qty, price, currency}]), aStock its "stock" (a number or null).
+ * parts/price-chip.ts listingPrice is the web twin.
+ */
+KICOMMON_API json ListingPrice( const json& aPrices, const json& aStock );
+
 /// A number as JavaScript's String() writes it, and Number.toFixed and toLocaleString("en-US") for whole numbers.
 KICOMMON_API std::string JsNum( double aValue );
 KICOMMON_API std::string ToFixed( double aValue, int aDigits );

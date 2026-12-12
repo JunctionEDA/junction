@@ -12,6 +12,7 @@ import { fetchItem, libraryIndex, officialLibraries, onSourcesChanged, placedIte
 import type { FetchedItem, LibItem, LibKind, LibraryEntry, LibrarySource, SourceContext } from "./sources";
 import { chooserPins, filterLabels, footprintPasses, footprintSelectEntries, symbolFpFilters, type FpChooserFilters } from "./fpchoice";
 import { previewBoardText } from "./model3d";
+import { priceRows, withPriceRows } from "./price-details";
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { popupMenu, type PopItem } from "../dialogs/dom";
 import { openDatasheet } from "../dialogs/browse-cells";
@@ -734,11 +735,16 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         const over = (got && got.fields) || {};
         const fields = info ? info.fields.map((f) => ({ name: f.name, value: over[f.name] !== undefined ? over[f.name] : f.value })) : [{ name: "Reference", value: it.reference || "" }, { name: "Footprint", value: it.footprint || "" }];
         if (info) for (const [k, v] of Object.entries(over)) if (!fields.some((f) => f.name === k)) fields.push({ name: k, value: v });
-        details.innerHTML = symbolDetailsHtml({ name: it.name, parent: got ? got.parent || null : null, description: (info && info.description) || it.description || "", keywords: (info && info.keywords) || it.keywords || "",
+        const html = symbolDetailsHtml({ name: it.name, parent: got ? got.parent || null : null, description: (info && info.description) || it.description || "", keywords: (info && info.keywords) || it.keywords || "",
           fields, unit: unit || 1, units: (info && info.units) || it.units || 1, unitNames: names });
+        // the part's price and stock: the vendor row's listing, or a quote once the fields are known
+        const named: Record<string, string> = {}; for (const f of fields) named[f.name] = f.value;
+        Object.assign(named, it.fields || {});
+        details.innerHTML = withPriceRows(html, it.listing || got ? priceRows(it, named, () => { if (!closed && selectedRow() && selectedRow()!.item === it) renderDetails(it, unit, got); }) : "");
       } else {
         let info: { description: string; keywords: string; datasheet: string } | null = null; try { info = got && got.footprint ? footprintInfo(got.footprint) : null; } catch { info = null; }
-        details.innerHTML = footprintDetailsHtml({ name: it.name, description: (info && info.description) || it.description || "", keywords: (info && info.keywords) || it.keywords || "", datasheet: info ? info.datasheet : "" });
+        const html = footprintDetailsHtml({ name: it.name, description: (info && info.description) || it.description || "", keywords: (info && info.keywords) || it.keywords || "", datasheet: info ? info.datasheet : "" });
+        details.innerHTML = withPriceRows(html, it.listing ? priceRows(it, {}, () => undefined) : "");
       }
     }
     // HTML_WINDOW link clicks: GetAssociatedDocument (a web link opens; anything else is reported)
@@ -883,7 +889,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       for (const g of sourceGroups.values()) {
         if (!g.src || !groups.includes(g)) continue;
         const src = g.src; g.loading = true; g.error = "";
-        const toItems = (list: unknown): LibItem[] => (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined }));
+        const toItems = (list: unknown): LibItem[] => (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined, listing: r.listing && typeof r.listing === "object" ? r.listing : undefined }));
         // a source may hand over its results as they come in (each vendor as it answers)
         const partial = (list: unknown) => { if (closed || token !== sourceToken) return; g.items = toItems(list); queueRefresh(); };
         Promise.resolve().then(() => src.search(query, kind, partial)).then((list) => {

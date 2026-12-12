@@ -1017,6 +1017,8 @@ void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
 
         populateFootprintSelector( m_curSymbolId );
 
+        appendSymbolPrice( symbol );
+
         if( m_compatCallback && m_details )
         {
             std::vector<VARIANT_COMPAT_RESULT> issues = m_compatCallback( m_curSymbolId );
@@ -1093,6 +1095,54 @@ void PANEL_SYMBOL_CHOOSER::Regenerate()
 
 
 // ---------------------------------------------------------------------------------- vendor parts
+
+
+void PANEL_SYMBOL_CHOOSER::appendSymbolPrice( LIB_SYMBOL* aSymbol )
+{
+    HTML_WINDOW* details = detailsCtrl();
+
+    if( !details || !aSymbol || aSymbol->IsPower() )
+        return;
+
+    // A symbol whose fields name a part (an "-- Already Placed --" vendor part, a library symbol with an LCSC or
+    // MPN field) shows its price and stock, quoted as the canvas price chip is
+    std::vector<std::pair<std::string, std::string>> fields;
+    std::vector<SCH_FIELD*>                          symFields;
+    aSymbol->GetFields( symFields );
+
+    for( const SCH_FIELD* f : symFields )
+        fields.emplace_back( std::string( f->GetName().ToUTF8() ), std::string( f->GetText().ToUTF8() ) );
+
+    if( !m_vendorAlive )
+        m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
+
+    LIB_ID                             shown = m_curSymbolId;
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+    wxString html = COLLAB_VENDOR_PARTS::QuotedPriceHtml(
+            fields,
+            [this, alive, shown]()
+            {
+                if( !alive || !alive->load() || m_curSymbolId != shown || m_vendorRow >= 0 )
+                    return;
+
+                // The quote came back: the tree's details for the same symbol, with the price
+                if( HTML_WINDOW* d = detailsCtrl() )
+                {
+                    int unit = 0;
+                    LIB_ID id = m_tree->GetSelectedLibId( &unit );
+
+                    if( id != shown )
+                        return;
+
+                    d->SetPage( m_adapter->GenerateInfo( id, unit ) );
+                    appendSymbolPrice( m_frame->GetLibSymbol( id ) );
+                }
+            } );
+
+    if( !html.IsEmpty() )
+        details->AppendToPage( wxS( "<hr>" ) + html );
+}
 
 
 void PANEL_SYMBOL_CHOOSER::buildVendorSection()
@@ -1354,7 +1404,8 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
         wxString html;
         html << wxS( "<b>" ) << EscapeHTML( SCH_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" );
         html << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "mpn" ) ) << wxS( " &nbsp; " ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "manufacturer" ) )
-             << wxS( "<br>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br><br><i>" )
+             << wxS( "<br>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br>" )
+             << COLLAB_VENDOR_PARTS::ListingHtml( hit ) << wxS( "<br><i>" )
              << _( "Fetching the part's drawings..." ) << wxS( "</i>" );
         details->SetPage( html );
     }
@@ -1492,8 +1543,19 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
              << wxS( "<br>" );
         html << EscapeHTML( text( aPart, "description" ) ) << wxS( "<br>" );
 
-        if( hit.contains( "stock" ) && hit["stock"].is_number_integer() )
-            html << wxString::Format( _( "In stock: %lld" ), hit["stock"].get<long long>() ) << wxS( "<br>" );
+        // The price breaks and stock the search listed (the part's own answer when it has more breaks)
+        nlohmann::json listing = hit;
+
+        if( aPart.contains( "prices" ) && aPart["prices"].is_array()
+            && ( !hit.contains( "prices" ) || !hit["prices"].is_array() || aPart["prices"].size() > hit["prices"].size() ) )
+        {
+            listing["prices"] = aPart["prices"];
+
+            if( aPart.contains( "stock" ) && aPart["stock"].is_number() )
+                listing["stock"] = aPart["stock"];
+        }
+
+        html << COLLAB_VENDOR_PARTS::ListingHtml( listing );
 
         if( !text( aPart, "package" ).IsEmpty() )
             html << _( "Package:" ) << wxS( " " ) << EscapeHTML( text( aPart, "package" ) ) << wxS( "<br>" );

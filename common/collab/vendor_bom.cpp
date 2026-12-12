@@ -1658,6 +1658,75 @@ std::string MoneyText( double aValue, const std::string& aCurrency )
 }
 
 
+json ListingPrice( const json& aPrices, const json& aStock )
+{
+    json breaks = json::array();
+
+    if( aPrices.is_array() )
+    {
+        for( const json& p : aPrices )
+        {
+            if( !p.is_object() || !p.contains( "price" ) || !p["price"].is_number() )
+                continue;
+
+            double      qty = p.contains( "qty" ) && p["qty"].is_number() ? p["qty"].get<double>() : 1;
+            double      price = p["price"].get<double>();
+            std::string cur = p.contains( "currency" ) && p["currency"].is_string() ? p["currency"].get<std::string>() : "";
+
+            if( price <= 0 )
+                continue;
+
+            cur = upper( cur.empty() ? "USD" : cur );
+            breaks.push_back( { { "qty", qty < 1 ? 1.0 : qty }, { "price", price }, { "currency", cur },
+                                { "text", MoneyText( price, cur ) } } );
+        }
+    }
+
+    std::stable_sort( breaks.begin(), breaks.end(),
+                      []( const json& a, const json& b ) { return a["qty"].get<double>() < b["qty"].get<double>(); } );
+
+    json out;
+    out["breaks"] = breaks;
+    std::string priceText = "No price";
+
+    if( breaks.empty() )
+    {
+        out["unit"] = nullptr;
+        out["currency"] = nullptr;
+        out["min_qty"] = nullptr;
+    }
+    else
+    {
+        const json& first = breaks[0];
+        out["unit"] = first["price"];
+        out["currency"] = first["currency"];
+        out["min_qty"] = first["qty"];
+        priceText = first["text"].get<std::string>();
+
+        if( first["qty"].get<double>() > 1 )
+            priceText += " at " + Grouped( first["qty"].get<double>() ) + "+";
+    }
+
+    std::string stockText = "Stock unknown";
+
+    if( aStock.is_number() )
+    {
+        double n = aStock.get<double>();
+        out["stock"] = (long long) n;
+        stockText = n <= 0 ? "Out of stock" : Grouped( n ) + " in stock";
+    }
+    else
+    {
+        out["stock"] = nullptr;
+    }
+
+    out["price_text"] = priceText;
+    out["stock_text"] = stockText;
+    out["text"] = priceText + " \xC2\xB7 " + stockText;
+    return out;
+}
+
+
 json PriceChip( const FIELDS& aFields, const json& aQuoteLine, double aQty )
 {
     json   ref = VendorRef( aFields );

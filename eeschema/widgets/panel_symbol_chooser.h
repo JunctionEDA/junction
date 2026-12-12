@@ -178,6 +178,8 @@ protected:
     HTML_WINDOW* detailsCtrl() const;
 
     void selectVendorRow( int aRow );
+    /// The price and stock of a symbol whose fields name a part, under its details (quoted in the background).
+    void appendSymbolPrice( LIB_SYMBOL* aSymbol );
     void vendorChosen();
     void showVendorPart( const nlohmann::json& aPart );
     void clearVendorSelection();

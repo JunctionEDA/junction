@@ -8,11 +8,12 @@
 //     (window.KiCadLibrary) when that module is present.
 import { api, type Part, type PartInfo } from "./api";
 import { placePart } from "./place";
+import { listingPrice } from "./price-chip";
 import { closeParts, isOpen, openParts, setCtxSource } from "./ui";
 
 interface LibrarySource {
   id: string; label: string; kinds: ("symbol" | "footprint")[];
-  search(query: string, kind: "symbol" | "footprint", partial?: (results: { id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }[]) => void): Promise<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string }[]>;
+  search(query: string, kind: "symbol" | "footprint", partial?: (results: { id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]) => void): Promise<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]>;
   fetch(item: { id: string }, kind: "symbol" | "footprint"): Promise<Record<string, unknown>>;
   accepted?(item: { id: string; name: string }, kind: "symbol" | "footprint"): void;
 }
@@ -49,7 +50,9 @@ function registerSource(): boolean {
     id: "vendors", label: "Vendors (LCSC, Mouser, DigiKey, Farnell)", kinds: ["symbol", "footprint"],
     async search(query, _kind, partial) {
       const q = query.trim();
-      const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor });
+      // the row leads with the unit price and stock (Description column); the details pane lists the price breaks
+      const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
+        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
       // An empty search box lists the vendor parts this person placed lately (also in the desktop choosers)
       if (!q) { try { return (await api.recent()).map(row); } catch { return []; } }
       if (q.length < 2) return [];

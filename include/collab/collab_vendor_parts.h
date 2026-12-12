@@ -138,6 +138,22 @@ KICOMMON_API wxString ResultsSummary( const nlohmann::json& aAnswer, const wxStr
 /// The search answer's "results" (an empty array when it has none).
 KICOMMON_API nlohmann::json Results( const nlohmann::json& aAnswer );
 
+/**
+ * A search result's price and stock as lines of a chooser's details pane: the unit price of the smallest break
+ * with its vendor, the price breaks, the currency, the stock and the lead time (VENDOR_BOM::ListingPrice).
+ */
+KICOMMON_API wxString ListingHtml( const nlohmann::json& aResult );
+
+/**
+ * The price and stock of a part named by its fields (an LCSC, Mouser, DigiKey or Farnell number, or MPN +
+ * Manufacturer), as lines of a chooser's details pane, from POST /api/parts/quote (the canvas price chip's quote,
+ * kept in PRICE_CHIP::Cache).  Empty when the fields name no part or nobody is signed in; "Asking the
+ * distributors..." while the quote is on its way, and then aReady runs on the main thread (the caller checks the
+ * part is still shown and asks again).
+ */
+KICOMMON_API wxString QuotedPriceHtml( const std::vector<std::pair<std::string, std::string>>& aFields,
+                                       std::function<void()> aReady );
+
 /// "vendor:vendor_id" of a result, or empty.
 KICOMMON_API std::string Key( const nlohmann::json& aResult );
 

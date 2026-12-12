@@ -22,6 +22,30 @@ export function moneyText(value: number, currency: string): string {
   return SIGN[cur] ? SIGN[cur] + n : `${n} ${cur}`;
 }
 
+const grouped = (n: number): string => n.toLocaleString("en-US");
+
+export interface ListingPriceBreak { qty: number; price: number; currency: string; text: string }
+export interface ListingPrice {
+  breaks: ListingPriceBreak[]; unit: number | null; currency: string | null; min_qty: number | null; stock: number | null;
+  price_text: string; stock_text: string; text: string;
+}
+/** A vendor listing's price and stock as the choosers show them (vendor rows and details, MCP find_parts): breaks sorted
+ *  by quantity, the smallest break's unit price, and short texts.  Twin of VENDOR_BOM::ListingPrice. */
+export function listingPrice(prices: unknown, stock: unknown): ListingPrice {
+  const breaks: ListingPriceBreak[] = [];
+  if (Array.isArray(prices)) for (const p of prices as Array<{ qty?: unknown; price?: unknown; currency?: unknown }>) {
+    if (!p || typeof p !== "object" || typeof p.price !== "number" || !(p.price > 0)) continue;
+    const qty = typeof p.qty === "number" ? Math.max(1, p.qty) : 1, cur = (typeof p.currency === "string" && p.currency ? p.currency : "USD").toUpperCase();
+    breaks.push({ qty, price: p.price, currency: cur, text: moneyText(p.price, cur) });
+  }
+  breaks.sort((a, b) => a.qty - b.qty);
+  const first = breaks[0];
+  const price_text = first ? first.text + (first.qty > 1 ? ` at ${grouped(first.qty)}+` : "") : "No price";
+  const n = typeof stock === "number" ? Math.trunc(stock) : null;
+  const stock_text = n === null ? "Stock unknown" : n <= 0 ? "Out of stock" : `${grouped(n)} in stock`;
+  return { breaks, unit: first ? first.price : null, currency: first ? first.currency : null, min_qty: first ? first.qty : null, stock: n, price_text, stock_text, text: `${price_text} · ${stock_text}` };
+}
+
 /** The quote request for a part's fields, or null when it names no part. */
 export function priceChipItem(fields: Record<string, string>, key = "chip"): QuoteItem | null {
   const r = vendorRef(fields), hasVendor = !!r.vendor && !!r.vendorId;

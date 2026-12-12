@@ -766,7 +766,8 @@ void PANEL_FOOTPRINT_CHOOSER::selectVendorRow( int aRow )
         html << wxS( "<b>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" )
              << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "mpn" ) ) << wxS( " &nbsp; " )
              << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "manufacturer" ) ) << wxS( "<br>" )
-             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br><br><i>" )
+             << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br>" )
+             << COLLAB_VENDOR_PARTS::ListingHtml( hit ) << wxS( "<br><i>" )
              << _( "Fetching the part's footprint..." ) << wxS( "</i>" );
         m_details->SetPage( html );
     }
@@ -914,8 +915,7 @@ void PANEL_FOOTPRINT_CHOOSER::showVendorPart( const nlohmann::json& aPart )
                  << wxS( "<br>" );
         }
 
-        if( hit.contains( "stock" ) && hit["stock"].is_number_integer() )
-            html << wxString::Format( _( "In stock: %lld" ), hit["stock"].get<long long>() ) << wxS( "<br>" );
+        html << COLLAB_VENDOR_PARTS::ListingHtml( hit );
 
         if( !COLLAB_VENDOR_PARTS::Text( aPart, "url" ).IsEmpty() )
         {
