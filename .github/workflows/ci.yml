@@ -56,7 +56,7 @@ jobs:
           {
             echo "web=$(has '^server/(web|static|scripts|package(-lock)?\.json|tsconfig\.json|vendor|plugins|harness/kicad_harness)/?|^\.github/workflows/ci\.yml$')"
             echo "server=$(has '^server/(src|protocol|migrations|templates|tests|web|static|Cargo\.(toml|lock))/?|^\.github/workflows/ci\.yml$')"
-            echo "harness=$(has '^server/(harness|mcad|web|static)/|^\.github/workflows/ci\.yml$')"
+            echo "harness=$(has '^server/(harness|mcad|web|static|vendor/junction-engine|scripts/build-engine\.mjs)|^\.github/workflows/ci\.yml$')"
             echo "workflows=$(has '^\.github/workflows/')"
             echo "enginehost=$(has '^tools/engine-host/|^\.github/workflows/ci\.yml$')"
             # Everything outside server/, docs and the GitHub/upstream-sync tooling is the desktop app's.
@@ -159,6 +159,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: KiCad's board engine
+        # unpacks the committed wasm engine (vendor/junction-engine) where the harness looks for it, so the tools that
+        # run on it (hand_route, the planners, the engine checks) are tested rather than reported missing
+        working-directory: server
+        run: node scripts/build-engine.mjs
+      - name: KiCad library cache
+        # the symbols and footprints the tests fetch from KiCad's GitLab, kept between runs so a slow or refused fetch
+        # does not fail a test
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kicad-harness
+          key: kicad-harness-libs-${{ hashFiles('server/harness/tests/**') }}
+          restore-keys: kicad-harness-libs-
       - name: Tests
         # The engine (server/static/dist/harness-engine.js) is committed; tests that need KiCad's libraries skip.
         working-directory: server/harness
