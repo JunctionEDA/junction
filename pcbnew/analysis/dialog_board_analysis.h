@@ -29,6 +29,7 @@
 #include <atomic>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -59,6 +60,8 @@ class wxNotebook;
 class ANALYSIS_MAP_PANEL;
 /// A waveform (volts against ns) or an eye (density with its mask), drawn for the Signal Integrity pages.
 class SI_PLOT_PANEL;
+namespace ANALYSIS { class HEAT_INPUTS_PANEL; class DATASHEET_FACTS_JOB; }
+class wxStaticText;
 
 
 class DIALOG_BOARD_ANALYSIS : public DIALOG_SHIM
@@ -146,6 +149,7 @@ class DIALOG_POWER_INTEGRITY : public DIALOG_BOARD_ANALYSIS
 {
 public:
     DIALOG_POWER_INTEGRITY( PCB_EDIT_FRAME* aFrame );
+    ~DIALOG_POWER_INTEGRITY();
 
 protected:
     std::function<void()> prepareRun( wxString& aError ) override;
@@ -190,6 +194,21 @@ private:
     ANALYSIS::PDN_OPTIONS                 m_acOptions;
     std::unique_ptr<ANALYSIS::PDN_RESULT> m_acRes;
     std::vector<ANALYSIS::PDN_CAP>        m_capsShown;
+
+    // the source, loads and currents worked out from the design (design_inputs.cpp) for the chosen net
+    void fillDc();
+    void fillAc();
+    /// Sets a field to a worked-out value unless the person typed in it for this net.
+    void put( wxTextCtrl* aField, const wxString& aValue, const std::string& aNet );
+    const nlohmann::json* railOf( const wxString& aNet ) const;
+
+    nlohmann::json                                  m_inputs;
+    std::vector<std::string>                        m_sheetsRead, m_sheetsFailed;
+    size_t                                          m_sheetsTotal = 0;
+    std::shared_ptr<ANALYSIS::DATASHEET_FACTS_JOB>  m_job;
+    std::map<wxTextCtrl*, std::pair<wxString, std::string>> m_filled;   ///< field -> (value put, net)
+    wxStaticText*                                   m_dcFrom = nullptr;
+    wxStaticText*                                   m_acFrom = nullptr;
 };
 
 
@@ -197,6 +216,7 @@ class DIALOG_THERMAL_MAP : public DIALOG_BOARD_ANALYSIS
 {
 public:
     DIALOG_THERMAL_MAP( PCB_EDIT_FRAME* aFrame );
+    ~DIALOG_THERMAL_MAP();
 
 protected:
     std::function<void()> prepareRun( wxString& aError ) override;
@@ -204,13 +224,11 @@ protected:
     void restyle() override;
 
 private:
-    wxTextCtrl* m_powers;
-    wxTextCtrl* m_rails;
+    std::unique_ptr<ANALYSIS::HEAT_INPUTS_PANEL> m_heat;   ///< the parts' power and rails' current from the design
     wxCheckBox* m_couple;
     wxTextCtrl* m_ambient;
     wxTextCtrl* m_airflow;
     wxTextCtrl* m_boardMax;
-    wxTextCtrl* m_limits;
     wxTextCtrl* m_cell;
     wxChoice*   m_layer;
     wxListCtrl* m_partList;

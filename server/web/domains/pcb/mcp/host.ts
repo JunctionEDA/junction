@@ -804,6 +804,61 @@ async function simulateEmTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * The inputs an analysis needs, worked out from the design (pcbnew/analysis/design_inputs.cpp on the board engine, the
+ * code the desktop and web dialogs run): the parts' power and limits, the rails' voltage, source, loads and current, the
+ * DDR family, rate, controller and memories.  The parts' datasheets are fetched (the server's /api/datasheet/pdf) and
+ * read for their power facts on the schematic engine (common/datasheet/datasheet_power.cpp); the facts are kept by
+ * address for the life of this process.  Null when the board engine is not here.
+ */
+const dsPowerFacts = new Map<string, any>();
+async function datasheetPowerFacts(sheets: any[]): Promise<{ facts: Record<string, any>; read: string[]; failed: string[] }> {
+  const facts: Record<string, any> = {}; const read: string[] = []; const failed: string[] = [];
+  if (!nodeSchEngineAvailable()) return { facts, read, failed: sheets.length ? ["the datasheet reader (schematic engine) is not on this server"] : [] };
+  const one = async (sh: any): Promise<void> => {
+    const key = `${sh.url}|${sh.mpn}|${sh.footprint}`;
+    let f = dsPowerFacts.get(key);
+    if (f === undefined) {
+      f = { error: "could not be fetched" };
+      const urls = /^http:\/\//i.test(sh.url) ? [String(sh.url).replace(/^http:/i, "https:"), sh.url] : [sh.url];
+      for (const u of urls) {
+        try {
+          const resp = await W.fetch("/api/datasheet/pdf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: u }) });
+          if (!resp.ok) { f = { error: `could not be fetched (${resp.status})` }; continue; }
+          const a = await nodeEngineDatasheet({ op: "power", mpn: sh.mpn, footprint: sh.footprint, pins: sh.pins }, new Uint8Array(await resp.arrayBuffer()));
+          if (a && typeof (a as any).error !== "string") { f = a; break; }
+          f = { error: a ? String((a as any).error) : "the reader did not start" };
+        } catch (e) { f = { error: e instanceof Error ? e.message : String(e) }; }
+      }
+      dsPowerFacts.set(key, f);
+    }
+    if (f && typeof f.error !== "string") { for (const r of sh.refs || []) facts[r] = f; read.push((sh.refs || []).join(", ")); }
+    else failed.push(`${(sh.refs || []).join(", ")}: ${f.error}`);
+  };
+  const queue = sheets.slice(0, 24);
+  await Promise.all([0, 1, 2].map(async () => { for (let sh = queue.shift(); sh; sh = queue.shift()) await one(sh); }));
+  return { facts, read, failed };
+}
+async function designInputsOf(sess: DocSession, doc: any, ed: any, request: Record<string, unknown>, datasheets = true): Promise<any | null> {
+  if (!nodeEngineAvailable()) return null;
+  const board = { pcb: engineBoardText(sess, doc), pro: ed && ed.proSettings ? ed.proSettings : null, dru: ed && ed.druText ? ed.druText : null };
+  const first: any = await nodeEngineAnalysis(board, { kind: "design_inputs" });
+  if (!first || typeof first.error === "string") return null;
+  const ds = datasheets && Array.isArray(first.datasheets) && first.datasheets.length ? await datasheetPowerFacts(first.datasheets) : { facts: {}, read: [], failed: [] };
+  const out: any = await nodeEngineAnalysis(board, { kind: "design_inputs", ...request, facts: ds.facts });
+  if (!out || typeof out.error === "string") return null;
+  out.datasheets_read = ds.read; if (ds.failed.length) out.datasheets_not_read = ds.failed;
+  out.facts = ds.facts;
+  return out;
+}
+/** The worked-out values the call left out, merged into its arguments; what was filled is listed for the answer. */
+function fillArgs(a: any, d: any): any {
+  if (!d || !d.filled) return null;
+  const f = d.filled; const filled = f.auto_filled || {};
+  for (const k of Object.keys(filled)) if (k !== "rate_from" && f[k] !== undefined && a[k] === undefined) a[k] = f[k];
+  return { values: filled, datasheets_read: d.datasheets_read && d.datasheets_read.length ? d.datasheets_read : undefined, datasheets_not_read: d.datasheets_not_read, rate_from: filled.rate_from };
+}
+
+/**
  * simulate_power mode "thermal3d": the board and its parts solved in 3D (pcbnew/analysis/thermal_3d.cpp on the wasm
  * engine in this process, the code the desktop and the web dialog run).  The answer without its maps unless plot.
  */
@@ -813,10 +868,16 @@ async function thermal3dOf(sess: DocSession, doc: any, ed: any, a: any): Promise
   for (const k of ["powers", "rails", "limits", "heights", "packages", "die_fraction", "ambient_c", "airflow_ms", "airflow_dir", "orientation", "resolution", "bodies", "couple", "board_max_c",
     "heatsinks", "cold_plate", "clamps", "insulate", "sources", "coupling", "coupling_max", "section", "profile", "sweep", "cell", "plating"]) if (a[k] !== undefined) rq[k] = a[k];
   rq.maps = a.plot === true || a.map === true; rq.view = false;
+  // the parts' power, limits and rail currents the call left out are worked out by the engine (FillAnalysisInputs),
+  // with the parts' datasheets read first
+  let auto: any;
+  if (a.auto !== false) { const d = await designInputsOf(sess, doc, ed, { for: "thermal3d", ...rq }); if (d) { rq.facts = d.facts; auto = { values: d.filled && d.filled.auto_filled, datasheets_read: d.datasheets_read, datasheets_not_read: d.datasheets_not_read }; } }
+  else rq.auto = false;
   const out = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: ed && ed.proSettings ? ed.proSettings : null, dru: ed && ed.druText ? ed.druText : null }, rq);
   if (!out) throw new ToolError("The board engine is not available on this server.");
   if (typeof out.error === "string") throw new ToolError(out.error);
   const result: any = Object.assign({ document: sess.entry.path }, out);
+  delete result.auto_filled; if (auto && auto.values) result.auto_filled = auto;
   if (a.summary === true) { for (const k of ["maps", "coupling", "rails", "section", "profile"]) delete result[k]; if (Array.isArray(result.parts)) result.parts = result.parts.slice(0, typeof a.limit === "number" ? a.limit : 12); }
   else if (typeof a.limit === "number" && Array.isArray(result.parts)) result.parts = result.parts.slice(0, a.limit);
   return { result };
@@ -829,6 +890,30 @@ function integrityTool(which: "si" | "pi") {
     return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc, ed) => {
       if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
       if (which === "pi" && a.mode === "thermal3d") return thermal3dOf(sess, doc, ed, a);
+      if (which === "pi" && a.mode === "inputs") {
+        const d = await designInputsOf(sess, doc, ed, {}, a.datasheets !== false);
+        if (!d) throw new ToolError("The inputs are worked out on the board engine, which this server does not have.");
+        delete d.facts; delete d.powers; delete d.limits; delete d.theta_jb;
+        const lim = typeof a.limit === "number" ? a.limit : 40;
+        if (Array.isArray(d.parts)) { d.more_parts = d.parts.length > lim ? d.parts.length - lim : undefined; d.parts = d.parts.slice(0, lim); }
+        return { result: Object.assign({ document: sess.entry.path }, d) };
+      }
+      // the inputs the call left out, worked out from the design and the parts' datasheets ("auto": false: as given)
+      let auto: any = null;
+      const kind = which === "si" ? (a.mode === "ddr" ? "ddr_timing" : "") : a.mode === "thermal" ? "thermal" : a.mode === "ac" ? "pdn_ac" : "ir_drop";
+      if (kind && a.auto !== false) {
+        try {
+          const ask: any = {}; for (const k of ["net", "powers", "rails", "limits", "theta_jb", "source", "loads", "current", "volts", "transient_a", "load", "family", "rate_mts", "controller", "memories"]) if (a[k] !== undefined) ask[k] = a[k];
+          // a single-net DC drop with a current given shares it out as given
+          if (kind === "ir_drop" && typeof a.current === "number") ask.loads = ask.loads || {};
+          const d = await designInputsOf(sess, doc, ed, { for: kind, ...ask }, kind !== "ddr_timing");
+          if (d) {
+            // every supply net (no net named): each solved with its own source and loads
+            if (kind === "ir_drop" && !a.net && Array.isArray(d.rails)) { a.__rails = d.rails; auto = { values: { loads: "per rail, from the parts on it" }, datasheets_read: d.datasheets_read, datasheets_not_read: d.datasheets_not_read }; }
+            else auto = fillArgs(a, d);
+          }
+        } catch (e) { auto = { error: `the inputs could not be worked out: ${e instanceof Error ? e.message : String(e)}` }; }
+      }
       try {
         if (which === "si" && ["waveform", "channel", "ddr"].includes(a.mode)) {
           // the project's IBIS, AMI and Touchstone files, for the pin models and the channel (read by name)
@@ -838,6 +923,7 @@ function integrityTool(which: "si" | "pi") {
         }
         const out: { result: any; svg?: string; svgs?: string[] } = which === "si" ? checkSignalIntegrity({ doc, setup: sess.file } as any, a) : simulatePower({ doc, setup: sess.file } as any, a);
         const result = shortSim(Object.assign({ document: sess.entry.path }, out.result), a);
+        if (auto && (auto.error || (auto.values && Object.keys(auto.values).length))) result.auto_filled = auto;
         if (a.summary === true && a.plot !== true) { delete out.svg; delete out.svgs; if (result.map) delete result.map; }   // a summary is words; plot: true still draws the map
         return out.svgs && out.svgs.length ? { result, svgs: out.svgs } : out.svg ? { result, svg: out.svg } : { result };
       } catch (e) { if (e instanceof SiError || e instanceof IrError || e instanceof ThermalError || e instanceof TopologyError) throw new ToolError(e.message); throw e; }

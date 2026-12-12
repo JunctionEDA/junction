@@ -17,6 +17,7 @@ import type { PdnResult } from "../../sim/pdn-ac";
 import type { ThermalResult } from "../../sim/thermal";
 import { channelPage, ddrPage, signalNets, waveformPage } from "./si-analysis";
 import { engineAnalysis } from "../../engine/bridge";
+import { designInputs, heatPanel, sheetsLine, type DesignInputs } from "./design-inputs";
 
 type Pt = [number, number];
 const K = (): any => (window as unknown as { KiCadCanvas: any }).KiCadCanvas;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -243,7 +244,7 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
   if (!doc || doc.type !== "pcb") { ctx.toast("Power Integrity needs a board"); return; }
   hook();
   const allNets = Array.from(new Set(Array.from(doc.nets.values()).filter((n) => n && !/^\/?unconnected-/i.test(n)))).sort();
-  const net = liveSelect("net", [["", "(reading the board…)"]]);
+  const net = liveSelect("net", [["", "(reading the board…)"]], () => fillDc());
   const source = textField(piSaved.source, { key: "source", placeholder: "found: the regulator output, e.g. U2.5" });
   const current = numField(piSaved.current, { key: "current", digits: 3 });
   const loads = textField(piSaved.loads, { key: "loads", placeholder: "optional: U1=0.25, U3.7=50mA" });
@@ -266,7 +267,7 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
   let sortedLoads: IrResult["loads"] = []; let copperRows: { at: Pt }[] = [];
   let runBtn: HTMLButtonElement | null = null;
   // ---- the AC tab: the PDN's impedance at the load against the target, with the decaps that would meet it (sim/pdn-ac.ts)
-  const acNet = liveSelect("acnet", [["", "(reading the board…)"]]);
+  const acNet = liveSelect("acnet", [["", "(reading the board…)"]], () => fillAc());
   const acTarget = numField(acSaved.target, { key: "actarget", digits: 4 });
   const acRipple = numField(acSaved.ripple, { key: "acripple", digits: 2 });
   const acStep = numField(acSaved.step, { key: "acstep", digits: 3 });
@@ -282,6 +283,34 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
   const capGrid: GridApi = grid([
     { label: "Capacitor", key: "ref", type: "ro" }, { label: "Value", key: "value", type: "ro" }, { label: "ESR", key: "esr", type: "ro" }, { label: "ESL + mount + spread", key: "l", type: "ro" }, { label: "Resonance", key: "srf", type: "ro" }, { label: "From load", key: "d", type: "ro" },
   ], [], { ro: true, height: "170px", key: "pi-caps", onSelect: (i) => { const c = acCaps[i]; if (c) { focusOnLocation(c.at[0], c.at[1]); requestRender(ctx); } } });
+  // ---- the source, loads and currents worked out from the design (design-inputs.ts): filled in for the chosen net,
+  // a field the person typed in is left alone
+  let inputs: DesignInputs | null = null;
+  const dcFrom = h("div", { class: "pd-note", "data-k": "pi-from" }, "Working out the rails' loads…");
+  const acFrom = h("div", { class: "pd-note", "data-k": "pi-acfrom" });
+  const lastAuto = new Map<string, string>();
+  const filledFor = new Map<string, string>();   // field -> the net its value was worked out for
+  const put = (key: string, f: { get(): unknown; set(v: never): void }, v: string | number, forNet: string): void => {
+    const was = lastAuto.get(key); const now = String(f.get());
+    if (was !== undefined && was !== now && filledFor.get(key) === forNet) return;   // typed over for this net
+    f.set(v as never); lastAuto.set(key, String(f.get())); filledFor.set(key, forNet);
+  };
+  const railOf = (n: string) => (inputs ? inputs.rails.find((r) => r.net === n) : undefined);
+  const amps = (a: number): string => (a < 0.1 ? `${fmt(a * 1000, 1)}mA` : String(fmt(a, 3)));
+  const fillDc = (): void => {
+    const r = railOf(net.get()); if (!r) { if (inputs) dcFrom.textContent = "Nothing on this net is known to draw current: give the load current."; return; }
+    if (r.source.length) put("source", source, r.source.join(", "), r.net);
+    put("current", current, Math.round(r.current_a * 1000) / 1000, r.net);
+    put("loads", loads, Object.entries(r.loads).map(([ref, a]) => `${ref}=${amps(a)}`).join(", "), r.net);
+    dcFrom.textContent = `${r.net}: ${r.volts} V (${r.volts_from}) from ${r.source_ref || "?"}, ${fmt(r.current_a, 3)} A worked out from its loads${inputs ? "; " + sheetsLine(inputs) : ""}`;
+  };
+  const fillAc = (): void => {
+    const r = railOf(acNet.get()); if (!r) { acFrom.textContent = ""; return; }
+    put("acstep", acStep, Math.max(0.05, Math.round(r.current_a * 500) / 1000), r.net);
+    const best = Object.entries(r.loads).filter(([ref]) => { const p = inputs!.parts.find((x) => x.ref === ref); return !p || (p.from !== "series" && p.from !== "regulator"); }).sort((a, b) => b[1] - a[1])[0];
+    if (best) put("acload", acLoad, best[0], r.net);
+    acFrom.textContent = `Step: half of the ${fmt(r.current_a, 3)} A the rail's loads draw` + (best ? `; load: ${best[0]}, the biggest (${amps(best[1])})` : "") + ".";
+  };
   const hz = (f: number): string => (f >= 1e6 ? `${fmt(f / 1e6)} MHz` : `${fmt(f / 1e3)} kHz`);
   const farad = (c: number): string => (c >= 1e-6 ? `${fmt(c * 1e6, 3)} µF` : c >= 1e-9 ? `${fmt(c * 1e9, 3)} nF` : `${fmt(c * 1e12, 1)} pF`);
   let page = 0;
@@ -293,7 +322,8 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
     try {
       const [f, fctx] = await Promise.all([loadFab(), fabContext()]); if (!fctx) throw new Error("The board is not loaded.");
       const F = f as unknown as { pdnAc(c: unknown, o: unknown): PdnResult; pdnPlotSvg(r: PdnResult, o?: unknown): string };
-      const r = F.pdnAc(fctx, { net: acNet.get(), target_ohm: acTarget.get() > 0 ? acTarget.get() : undefined, ripple_pct: acRipple.get() > 0 ? acRipple.get() : undefined, transient_a: acStep.get() > 0 ? acStep.get() : undefined,
+      const av = railOf(acNet.get());
+      const r = F.pdnAc(fctx, { net: acNet.get(), volts: av && av.volts_from !== "its name" ? av.volts : undefined, target_ohm: acTarget.get() > 0 ? acTarget.get() : undefined, ripple_pct: acRipple.get() > 0 ? acRipple.get() : undefined, transient_a: acStep.get() > 0 ? acStep.get() : undefined,
         load: acLoad.get().trim() || undefined, f_max: acFmax.get() > 0 ? acFmax.get() * 1e6 : undefined, vrm_r: acVrmR.get() > 0 ? acVrmR.get() / 1000 : undefined, vrm_l_nh: acVrmL.get() > 0 ? acVrmL.get() : undefined, suggest: acSuggest.get() });
       const cs = getComputedStyle(document.documentElement); const tok = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
       acSummary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? `Under the target (${r.target_ohm} Ω) up to ${hz(r.f_max)}` : `Over the target (${r.target_ohm} Ω)`),
@@ -326,7 +356,8 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
       const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
       outline = f.edgeLines(fctx);
       const src = source.get().split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-      const r = f.irDrop(fctx, { net: net.get(), source: src.length ? src : undefined, current: current.get() > 0 ? current.get() : undefined, loads: parseLoads(loads.get()),
+      const rv = railOf(net.get());
+      const r = f.irDrop(fctx, { net: net.get(), volts: rv && rv.volts_from !== "its name" ? rv.volts : undefined, source: src.length ? src : undefined, current: current.get() > 0 ? current.get() : undefined, loads: parseLoads(loads.get()),
         max_drop_pct: maxPct.get() > 0 ? maxPct.get() : undefined, rise_c: rise.get() > 0 ? rise.get() : undefined, cell: cell.get() > 0 ? cell.get() : undefined });
       res = r;
       summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "Within limits" : "Needs work"), ...f.irSummary(r).map((t) => h("div", null, t)),
@@ -355,7 +386,7 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
       runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
       const left = h("div", { style: "flex:0 0 310px;display:flex;flex-direction:column;gap:6px" },
         box("Supply", row("Net:", net), row("Source:", source)),
-        box("Load", row("Total current (A):", current), row("Per part or pin:", loads)),
+        box("Load", row("Total current (A):", current), row("Per part or pin:", loads), dcFrom),
         box("Limits", row("Drop allowed (%):", maxPct), row("Temperature rise (K):", rise), row("Cell (mm, 0 auto):", cell)),
         box("Map", row("Show:", what), row("Layer:", layer), show.el),
         note("The net's copper on every layer (pours, tracks, pads and via barrels, at the stackup's copper thickness) is solved as a resistor network: the source holds the voltage and each load pin draws its share of the current. Tracks and vias are held to IPC-2221 for the temperature rise. Fill the zones first."));
@@ -363,7 +394,7 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
         box("Result", summary, findings), box("Map", picture), box("Loads", loadGrid.el), box("Tracks and vias", copperGrid.el));
       const dc = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right);
       const acLeft = h("div", { style: "flex:0 0 310px;display:flex;flex-direction:column;gap:6px" },
-        box("Supply", row("Net:", acNet), row("Load:", acLoad)),
+        box("Supply", row("Net:", acNet), row("Load:", acLoad), acFrom),
         box("Target", row("Target (Ω, 0 auto):", acTarget), row("Ripple allowed (%):", acRipple), row("Current step (A):", acStep), row("Up to (MHz):", acFmax)),
         box("Regulator", row("Output R (mΩ):", acVrmR), row("Output L (nH):", acVrmL)), acSuggest.el,
         note("The power delivery network as the load sees it, from 10 kHz to 1 GHz: the regulator, every capacitor from the net to ground with its ESR and ESL (an ESR or ESL field wins over the package's usual value), its mounting (the run to its via and the via down to the plane) and the plane's spreading inductance to the load, and the capacitance of the plane pair. The target is the voltage times the ripple over the current step. The suggestions add standard MLCCs, mounted as the board's own are, until the curve is under the target."));
@@ -382,6 +413,16 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
           acNet.fill([...supplies.map((n) => [n, n] as [string, string]), ...(rest.length ? [["", "---", true] as [string, string, boolean]] : []), ...rest.map((n) => [n, n] as [string, string])]);
           acNet.set(acSaved.net && allNets.includes(acSaved.net) ? acSaved.net : supplies[0] || "");
           if (!supplies.length) summary.textContent = "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net.";
+          const got = (d: DesignInputs): void => {
+            inputs = d;
+            // the busiest rail first when nothing was chosen before
+            const busiest = d.rails.find((r) => r.current_a > 0 && allNets.includes(r.net));
+            if (busiest && !piSaved.net) net.set(busiest.net);
+            if (busiest && !acSaved.net) acNet.set(busiest.net);
+            fillDc(); fillAc();
+          };
+          const d = await designInputs({}, (x, n) => { got(x); dcFrom.textContent += ` ${sheetsLine(x, n)}`; });
+          if (d) got(d); else dcFrom.textContent = "The loads cannot be worked out here (KiCad's engine is not running): give the current.";
         } catch (e) { summary.textContent = errorText(e); }
       })();
     },
@@ -389,31 +430,22 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
 }
 
 // ---------------------------------------------------------------- Thermal Map
-const thSaved = { powers: "", rails: "", couple: true, ambient: 25, airflow: 0, boardMax: 105, limits: "", cell: 0, show: true };
-
-/** "U1=0.8, U3=250mW" or "+3V3=0.5, VBUS=1.2A": name to value, a m prefix on the unit dividing by 1000. */
-function parseValues(text: string, unit: "W" | "A" | "C"): Record<string, number> | undefined {
-  const out: Record<string, number> = {}; let any = false;
-  const re = new RegExp(`^\\s*([^=:,;\\s]+)\\s*[=:]\\s*([\\d.eE+-]+)\\s*(m?)\\s*(?:${unit === "C" ? "°?C" : unit})?\\s*$`, "i");
-  for (const part of text.split(/[,;\n]+/)) { const m = re.exec(part); if (!m) continue; const v = Number(m[2]) * (m[3] && unit !== "C" ? 1e-3 : 1); if (isFinite(v)) { out[m[1].replace(":", ".")] = v; any = true; } }
-  return any ? out : undefined;
-}
+const thSaved = { couple: true, ambient: 25, airflow: 0, boardMax: 105, cell: 0, show: true };
 
 export function openThermalMap(ctx: ToolCtx): void {
   const doc = E.kdoc as KDoc | null;
   if (!doc || doc.type !== "pcb") { ctx.toast("Thermal Map needs a board"); return; }
   hook();
-  const powers = textField(thSaved.powers, { key: "powers", placeholder: "U1=0.8, U3=250mW (else the Power field)" });
-  const rails = textField(thSaved.rails, { key: "rails", placeholder: "+3V3=0.5, VBUS=1.2 (A)" });
+  // the heat sources and the rails' currents, worked out from the design (design-inputs.ts); every cell can be typed over
+  const heat = heatPanel((at) => focus(at));
   const couple = checkField(thSaved.couple, "Couple with the DC drop (copper resistance follows its temperature)", { key: "couple" });
   const ambient = numField(thSaved.ambient, { key: "ambient", digits: 1 });
   const airflow = numField(thSaved.airflow, { key: "airflow", digits: 2 });
   const boardMax = numField(thSaved.boardMax, { key: "boardmax", digits: 1 });
-  const limits = textField(thSaved.limits, { key: "limits", placeholder: "U1=105 (else the Max Temp field)" });
   const cell = numField(thSaved.cell, { key: "cell", digits: 3 });
   const layer = liveSelect("thlayer", [["", "(after a run)"]], () => restyle());
   const show = checkField(thSaved.show, "Show the map on the board", { key: "show", onChange: (v) => { if (ov.th) ov.th.show = v; requestRender(ctx); } });
-  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Give the parts' power (or a Power field on them) and the rails' current, and run.");
+  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "The parts' power and the rails' current are worked out from the design and its datasheets; type over any of them, then run.");
   const findings = h("div", { style: "font-size:12px;line-height:1.5" });
   const picture = h("div", { style: "margin-top:4px" });
   let res: ThermalResult | null = null; let fab: KiCadFabApi | null = null; let outline: Pt[][] = [];
@@ -430,7 +462,7 @@ export function openThermalMap(ctx: ToolCtx): void {
     { label: "Copper loss", key: "p", type: "ro" }, { label: "Hottest copper", key: "cu", type: "ro" },
   ], [], { ro: true, height: "80px", key: "th-rails" });
   let runBtn: HTMLButtonElement | null = null;
-  const FROM: Record<string, string> = { given: "Given", field: "Power field", regulator: "Regulator (Vin - Vout) I", none: "" };
+  const FROM: Record<string, string> = { given: "Worked out", field: "Power field", regulator: "Regulator (Vin - Vout) I", none: "" };
 
   const restyle = (): void => {
     if (!res || !fab) return; const ly = layer.get() || res.max.layer;
@@ -443,19 +475,19 @@ export function openThermalMap(ctx: ToolCtx): void {
   };
 
   const run = async (): Promise<void> => {
-    Object.assign(thSaved, { powers: powers.get(), rails: rails.get(), couple: couple.get(), ambient: ambient.get(), airflow: airflow.get(), boardMax: boardMax.get(), limits: limits.get(), cell: cell.get(), show: show.get() });
+    Object.assign(thSaved, { couple: couple.get(), ambient: ambient.get(), airflow: airflow.get(), boardMax: boardMax.get(), cell: cell.get(), show: show.get() });
     summary.textContent = "Solving…"; if (runBtn) runBtn.disabled = true;
     await new Promise((r) => setTimeout(r, 30));   // let the dialog paint first: the coupled solve takes a few seconds on a large board
     try {
       const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx) throw new Error("The board is not loaded.");
       outline = f.edgeLines(fctx);
-      const r = f.thermal(fctx, { powers: parseValues(powers.get(), "W"), rails: parseValues(rails.get(), "A"), couple: couple.get(), ambient_c: ambient.get(), airflow_ms: airflow.get() > 0 ? airflow.get() : undefined,
-        board_max_c: boardMax.get() > 0 ? boardMax.get() : undefined, limits: parseValues(limits.get(), "C"), cell: cell.get() > 0 ? cell.get() : undefined });
+      const r = f.thermal(fctx, { ...heat.options(), couple: couple.get(), ambient_c: ambient.get(), airflow_ms: airflow.get() > 0 ? airflow.get() : undefined,
+        board_max_c: boardMax.get() > 0 ? boardMax.get() : undefined, cell: cell.get() > 0 ? cell.get() : undefined });
       res = r;
       summary.replaceChildren(h("div", { style: `font-weight:600;color:${r.ok ? "var(--ok, #2a8a3a)" : "var(--danger, #c33)"}` }, r.ok ? "Within limits" : "Too hot"), ...f.thermalSummary(r).map((t) => h("div", null, t)),
         ...r.assumed.map((t) => h("div", { style: "color:var(--muted)" }, `Assumed: ${t}`)),
         h("div", { style: "color:var(--muted)" }, `Solved on ${r.cell_mm} mm cells over ${r.maps.length} copper layers, ${r.unknowns} unknowns; ${r.coupling.iterations} round${r.coupling.iterations === 1 ? "" : "s"} with the DC drop${r.coupling.settled ? "" : " (not settled)"}. Stackup: ${r.stackup}.`));
-      partGrid.setRows(r.parts.map((p) => ({ ref: p.ref, w: p.watts ? `${fmt(p.watts * 1000, 0)} mW` : "", from: FROM[p.power_from] || "", board: `${fmt(p.board_c, 1)} °C`, junction: p.junction_c !== undefined ? `${fmt(p.junction_c, 1)} °C` : "",
+      partGrid.setRows(r.parts.map((p) => ({ ref: p.ref, w: p.watts ? `${fmt(p.watts * 1000, 0)} mW` : "", from: p.power_from === "given" ? heat.from(p.ref) || "Given" : FROM[p.power_from] || "", board: `${fmt(p.board_c, 1)} °C`, junction: p.junction_c !== undefined ? `${fmt(p.junction_c, 1)} °C` : "",
         max: `${fmt(p.max_c, 0)} °C`, margin: `${fmt(p.margin_c, 1)} K`, over: p.over ? "Over" : p.margin_c < 10 ? "Close" : "" })));
       spotGrid.setRows(r.hotspots.map((s) => ({ c: `${fmt(s.c, 1)} °C`, at: where(s.at), layer: s.layer, near: s.near || "", cw: s.copper_w ? `${fmt(s.copper_w * 1000, 1)} mW` : "" })));
       railGrid.setRows(r.rails.map((x) => ({ net: x.net, a: `${fmt(x.current_a, 3)} A`, cold: `${fmt(x.drop_mv_cold)} mV`, hot: `${fmt(x.drop_mv)} mV`, p: `${fmt(x.power_mw, 1)} mW`, cu: `${fmt(x.copper_max_c, 1)} °C` })));
@@ -473,22 +505,16 @@ export function openThermalMap(ctx: ToolCtx): void {
     cancel: () => { ov.th = null; requestRender(ctx); return true; },
     build(body, dlg) {
       runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
-      const left = h("div", { style: "flex:0 0 320px;display:flex;flex-direction:column;gap:6px" },
-        box("Heat", row("Part power:", powers), row("Rail current:", rails), couple.el),
+      const left = h("div", { style: "flex:0 0 340px;display:flex;flex-direction:column;gap:6px;overflow:auto" },
+        box("Heat sources", heat.parts),
+        box("Rail currents", heat.rails, couple.el),
         box("Air", row("Ambient (°C):", ambient), row("Airflow (m/s, 0 still):", airflow)),
-        box("Limits", row("Board under (°C):", boardMax), row("Part limits:", limits)),
+        box("Limits", row("Board under (°C):", boardMax)),
         box("Map", row("Layer:", layer), row("Cell (mm, 0 auto):", cell), show.el),
-        note("The board is solved for its steady temperature over every copper layer of its stackup: each net's pours, pads, tracks and via barrels spread the heat, the laminate joins the layers, and both faces lose it to the air by convection and radiation. The parts' power goes in under their pads (a part's Power field, the value given here, or a linear regulator's (Vin - Vout) I); each rail's copper heats as I²R from the DC drop solve, and its resistance follows the temperature it reaches. A part is held to its Max Temp field (else 85 °C for a chip, 125 °C for a passive). Fill the zones first."));
+        note("The parts' power is worked out from the design: a Power field when a part has one, else its datasheet's supply current at the rail it sits on, a regulator's loss from its input, output and efficiency, LED and termination currents from their resistors, and a typical figure for what the part is when nothing better is known. Select a part to see how its number was found. The board is then solved for its steady temperature over every copper layer of its stackup; each rail's copper heats as I²R from the DC drop solve. A part is held to its datasheet's Tj max or Max Temp field (else 85 °C for a chip, 125 °C for a passive). Fill the zones first."));
       const right = h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" },
         box("Result", summary, findings), box("Map", picture), box("Parts", partGrid.el), box("Hotspots", spotGrid.el), box("Rails", railGrid.el));
       body.append(h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" }, left, right));
-      // offer the supply nets with copper as the rails to fill in
-      void (async () => {
-        try {
-          const [f, fctx] = await Promise.all([loadFab(), fabContext()]); fab = f; if (!fctx || rails.get()) return;
-          const nets = f.supplyNets(fctx); if (nets.length) rails.input.setAttribute("placeholder", `${nets.slice(0, 3).map((n) => `${n}=0.5`).join(", ")} (A)`);
-        } catch { /* the hint is only a hint */ }
-      })();
     },
   });
 }

@@ -25,6 +25,9 @@
 #define DIALOG_THERMAL_3D_H
 
 #include "dialog_board_analysis.h"
+#include "heat_inputs_panel.h"
+
+#include <memory>
 #include "thermal_3d.h"
 
 class THERMAL_VIEW_PANEL;
@@ -48,8 +51,7 @@ private:
     void           whatIf();
     void           saveReport();
 
-    wxTextCtrl* m_powers;
-    wxTextCtrl* m_rails;
+    std::unique_ptr<ANALYSIS::HEAT_INPUTS_PANEL> m_heat;   ///< the parts' power and rails' current from the design
     wxCheckBox* m_couple;
     wxTextCtrl* m_ambient;
     wxTextCtrl* m_airflow;
@@ -64,7 +66,6 @@ private:
     wxChoice*   m_resolution;
     wxChoice*   m_bodies;
     wxTextCtrl* m_heights;
-    wxTextCtrl* m_limits;
     wxTextCtrl* m_boardMax;
     wxChoice*   m_layer;
 

@@ -40,6 +40,7 @@
 #include "layout_reuse.h"
 #include "layout_candidates.h"
 #include "design_assertions.h"
+#include "design_inputs.h"
 #include "constraint_model.h"
 #include "reliability.h"
 #include "em_line.h"
@@ -1648,7 +1649,17 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 
         // the 3D thermal simulation stands the parts' bodies on the board (it reads their 3D models and fields)
         if( aRequest.value( "kind", std::string() ) == "thermal3d" )
-            return Thermal3dJson( aBoard, aRequest );
+        {
+            // powers, limits and rail currents worked out from the design when the request leaves them out
+            json rq = aRequest;
+            FillAnalysisInputs( *ReadBoard( aBoard ), rq );
+            json out = Thermal3dJson( aBoard, rq );
+
+            if( rq.contains( "auto_filled" ) && out.is_object() )
+                out["auto_filled"] = rq["auto_filled"];
+
+            return out;
+        }
         // Tools > Enclosure from Board: the case fitted to the outline, holes and edge parts, as a recipe of solids
         if( aRequest.value( "kind", std::string() ) == "enclosure" )
             return EnclosureJson( aBoard, aRequest );
@@ -1754,13 +1765,34 @@ json RunAnalysisJson( const BOARD* aBoard, const json& aRequest )
 }
 
 
-json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
+json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequestIn )
 {
     try
     {
         const PHYSICS*           phys = &aPhys;
-        std::string              kind = aRequest.value( "kind", std::string() );
-        bool                     withMaps = aRequest.value( "maps", false );
+        std::string              kind = aRequestIn.value( "kind", std::string() );
+        bool                     withMaps = aRequestIn.value( "maps", false );
+
+        // the parts' power, the rails' loads and the DDR rate worked out from the design (design_inputs.cpp)
+        // when the request leaves them out; "auto": false turns this off
+        if( kind == "design_inputs" )
+            return DesignInputsJson( *phys, aRequestIn );
+
+        if( ( kind == "thermal" || kind == "ir_drop" || kind == "pdn_ac" || kind == "ddr_timing" )
+            && aRequestIn.value( "auto", true ) != false )
+        {
+            json rq = aRequestIn;
+            FillAnalysisInputs( *phys, rq );
+            rq["auto"] = false;
+            json out = RunAnalysisJson( *phys, rq );
+
+            if( rq.contains( "auto_filled" ) && out.is_object() && !out.contains( "error" ) )
+                out["auto_filled"] = rq["auto_filled"];
+
+            return out;
+        }
+
+        const json& aRequest = aRequestIn;
 
         if( kind == "ir_drop" )
             return irJson( IrDrop( *phys, irOptions( aRequest ) ), withMaps );
@@ -1811,7 +1843,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
             return ruleSetsJson( aRequest );
 
         return { { "error", "Unknown analysis \"" + kind
-                                    + "\": ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
+                                    + "\": design_inputs, ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
                                       "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, route_plan, main_paths, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas, layout_reuse, layout_candidates, design_assertions, price_chip or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
@@ -1824,7 +1856,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequest )
 json AnalysisKinds()
 {
     // keep in step with RunAnalysisJson above: the web editor asks the engine only for the kinds listed here
-    return json::array( { "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
+    return json::array( { "design_inputs", "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "enclosure", "bga_fanout", "retrace", "tune_group", "testpoints",
                           "pin_swap", "autoplace", "autoroute", "route_plan", "main_paths", "vendor_bom", "thermal3d", "sketch_route", "sketch_place", "active_route",

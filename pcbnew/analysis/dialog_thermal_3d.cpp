@@ -350,9 +350,12 @@ private:
 DIALOG_THERMAL_3D::DIALOG_THERMAL_3D( PCB_EDIT_FRAME* aFrame ) :
         DIALOG_BOARD_ANALYSIS( aFrame, _( "3D Thermal Simulation" ) )
 {
-    wxStaticBoxSizer* heat = box( m_left, m_leftSizer, _( "Heat" ) );
-    m_powers = textRow( m_left, heat, _( "Part power:" ), s_t3.powers, _( "U1=0.8, U3=250mW (else the Power field)" ) );
-    m_rails = textRow( m_left, heat, _( "Rail current:" ), s_t3.rails, _( "+3V3=0.5, VBUS=1.2 (A)" ) );
+    // the parts' power and limits and the rails' currents, worked out from the design and the parts' datasheets
+    wxStaticBoxSizer* heatParts = box( m_left, m_leftSizer, _( "Heat sources" ) );
+    wxStaticBoxSizer* heat = box( m_left, m_leftSizer, _( "Rail currents" ) );
+    m_heat = std::make_unique<ANALYSIS::HEAT_INPUTS_PANEL>( this, aFrame->GetBoard(), heatParts->GetStaticBox(), heatParts,
+                                                             heat->GetStaticBox(), heat,
+                                                             [this]( double x, double y ) { focusOn( x, y ); } );
     m_couple = new wxCheckBox( heat->GetStaticBox(), wxID_ANY, _( "Couple with the DC drop" ) );
     m_couple->SetValue( s_t3.couple );
     heat->Add( m_couple, 0, wxALL, 4 );
@@ -389,7 +392,6 @@ DIALOG_THERMAL_3D::DIALOG_THERMAL_3D( PCB_EDIT_FRAME* aFrame ) :
     m_heights = textRow( m_left, model, _( "Heights:" ), s_t3.heights, _( "J1=8.5 (mm, else Height field or 3D model)" ) );
 
     wxStaticBoxSizer* limits = box( m_left, m_leftSizer, _( "Limits" ) );
-    m_limits = textRow( m_left, limits, _( "Part limits:" ), s_t3.limits, _( "U1=105 (else the Max Temp field)" ) );
     m_boardMax = textRow( m_left, limits, _( "Board (°C):" ), wxString::FromUTF8( Num( s_t3.boardMax ) ) );
 
     wxStaticBoxSizer* map = box( m_left, m_leftSizer, _( "Map" ) );
@@ -493,7 +495,7 @@ DIALOG_THERMAL_3D::DIALOG_THERMAL_3D( PCB_EDIT_FRAME* aFrame ) :
                } );
     report->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& ) { saveReport(); } );
 
-    setSummary( _( "Give the parts' power (or a Power field on them), and run." ) );
+    setSummary( _( "The parts' power and the rails' current are worked out from the design and its datasheets; type over any of them, then run." ) );
     finishDialogSettings();
     SetSize( FromDIP( wxSize( 1180, 860 ) ) );
 }
@@ -514,8 +516,14 @@ json DIALOG_THERMAL_3D::request() const
                { "couple", s_t3.couple },
                { "board_max_c", s_t3.boardMax } };
 
-    json powers = parseMap( s_t3.powers, "W" ), rails = parseMap( s_t3.rails, "A" );
-    json limits = parseMap( s_t3.limits, "C" ), heights = parseMap( s_t3.heights, "mm" );
+    // the grids as they stand; before the design is read the engine works them out itself (FillAnalysisInputs)
+    json powers = m_heat && m_heat->Ready() ? m_heat->Powers() : json::object();
+    json rails = m_heat && m_heat->Ready() ? m_heat->Rails() : json::object();
+    json limits = m_heat && m_heat->Ready() ? m_heat->Limits() : json::object();
+    json heights = parseMap( s_t3.heights, "mm" );
+
+    if( m_heat && m_heat->Ready() )
+        r["auto"] = false;
 
     if( !powers.empty() )
         r["powers"] = powers;
@@ -575,8 +583,6 @@ json DIALOG_THERMAL_3D::request() const
 
 std::function<void()> DIALOG_THERMAL_3D::prepareRun( wxString& aError )
 {
-    s_t3.powers = m_powers->GetValue();
-    s_t3.rails = m_rails->GetValue();
     s_t3.couple = m_couple->GetValue();
     s_t3.ambient = numOf( m_ambient, 25 );
     s_t3.airflow = std::max( 0.0, numOf( m_airflow, 0 ) );
@@ -591,7 +597,6 @@ std::function<void()> DIALOG_THERMAL_3D::prepareRun( wxString& aError )
     s_t3.resolution = m_resolution->GetSelection();
     s_t3.bodies = m_bodies->GetSelection();
     s_t3.heights = m_heights->GetValue();
-    s_t3.limits = m_limits->GetValue();
     s_t3.boardMax = numOf( m_boardMax, 105 );
     s_t3.sweepParam = m_sweepParam->GetSelection();
     s_t3.sweepValues = m_sweepValues->GetValue();

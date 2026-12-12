@@ -8,6 +8,7 @@ import { E } from "../state";
 import { overlayHooks } from "../overlays";
 import { focusOnLocation } from "./find";
 import { box, checkField, download, grid, h, note, notebook, numField, openDialog, selectField, textField, type Field, type GridApi } from "./ui";
+import { heatPanel } from "./design-inputs";
 import { engineAnalysis, engineHasAnalysis, engineSync, engineUsable } from "../../engine/bridge";
 
 type Pt = [number, number];
@@ -205,8 +206,8 @@ export function openThermal3d(ctx: ToolCtx): void {
   if (!doc || doc.type !== "pcb") { ctx.toast("3D Thermal Simulation needs a board"); return; }
   if (!hooked) { hooked = true; overlayHooks.push(drawT3); }
 
-  const powers = textField(saved.powers, { key: "powers", placeholder: "U1=0.8, U3=250mW (else the Power field)" });
-  const rails = textField(saved.rails, { key: "rails", placeholder: "+3V3=0.5, VBUS=1.2 (A)" });
+  // the parts' power, limits and the rails' currents worked out from the design and its datasheets (design-inputs.ts)
+  const heat = heatPanel((at) => focus(at));
   const sources = textField(saved.sources, { key: "sources", placeholder: "F.Cu x0 y0 x1 y1 = 0.5W; ..." });
   const couple = checkField(saved.couple, "Couple with the DC drop", { key: "couple" });
   const ambient = numField(saved.ambient, { key: "ambient", digits: 1 });
@@ -223,7 +224,6 @@ export function openThermal3d(ctx: ToolCtx): void {
   const bodies = selectField(saved.bodies, [["all", "Every part's body"], ["powered", "Only the parts that make heat"]], { key: "bodies" });
   const heights = textField(saved.heights, { key: "heights", placeholder: "J1=8.5 (mm, else Height field or 3D model)" });
   const packages = textField(saved.packages, { key: "packages", placeholder: "U1=qfn, U2=bga, U3=soic (else from the footprint)" });
-  const limits = textField(saved.limits, { key: "limits", placeholder: "U1=105 (else the Max Temp field)" });
   const boardMax = numField(saved.boardMax, { key: "boardmax", digits: 1 });
   const layer: Field<string> & { fill(o: [string, string][]): void } = (() => {
     const input = h("k-select", { "data-k": "t3layer" }) as HTMLSelectElement;
@@ -233,7 +233,7 @@ export function openThermal3d(ctx: ToolCtx): void {
   })();
   const show = checkField(saved.show, "Show the map on the board", { key: "show", onChange: (v) => { if (ov) ov.show = v; requestRender(ctx); } });
 
-  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Give the parts' power (or a Power field on them), and run.");
+  const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "The parts' power and the rails' current are worked out from the design and its datasheets; type over any of them, then run.");
   const findingsEl = h("div", { style: "font-size:12px;line-height:1.5" });
   const viewCanvas = h("canvas", { width: 680, height: 430, style: "width:100%;max-width:680px;cursor:grab;border-radius:4px" }) as HTMLCanvasElement;
   const mapPicture = h("canvas", { width: 680, height: 430, style: "width:100%;max-width:680px" }) as HTMLCanvasElement;
@@ -255,9 +255,9 @@ export function openThermal3d(ctx: ToolCtx): void {
   const sweepHost = h("div", { style: "overflow:auto;font-size:12px" });
 
   const pull = (): void => {
-    Object.assign(saved, { powers: powers.get(), rails: rails.get(), sources: sources.get(), ambient: ambient.get(), airflow: airflow.get(), flowDir: flowDir.get(), orientation: orientation.get(),
+    Object.assign(saved, { sources: sources.get(), ambient: ambient.get(), airflow: airflow.get(), flowDir: flowDir.get(), orientation: orientation.get(),
       heatsinks: heatsinks.get(), coldPlate: coldPlate.get(), plateSide: plateSide.get(), plateTemp: plateTemp.get(), clamps: clamps.get(), insulate: insulate.get(),
-      resolution: resolution.get(), bodies: bodies.get(), heights: heights.get(), packages: packages.get(), limits: limits.get(), boardMax: boardMax.get(), couple: couple.get(), show: show.get(),
+      resolution: resolution.get(), bodies: bodies.get(), heights: heights.get(), packages: packages.get(), boardMax: boardMax.get(), couple: couple.get(), show: show.get(),
       sweepParam: sweepParam.get(), sweepValues: sweepValues.get() });
   };
 
@@ -316,7 +316,9 @@ export function openThermal3d(ctx: ToolCtx): void {
     // the engine may still be starting (it loads in the background with the editor): wait for it
     if (engineUsable() && !engineHasAnalysis("thermal3d")) await engineSync();
     if (!engineHasAnalysis("thermal3d")) throw new Error("3D Thermal Simulation runs on the board engine, which is not loaded here yet. Reload the editor with the engine on, or run it in the desktop app (Inspect > 3D Thermal Simulation).");
-    const a = await engineAnalysis({ ...thermal3dRequest(), ...extra } as { kind: string });
+    const given = heat.options();
+    // with the grids filled the engine takes them as they stand; before the design is read it works them out itself
+    const a = await engineAnalysis({ ...thermal3dRequest(), ...(given.powers ? { powers: given.powers, limits: given.limits, rails: given.rails, auto: false } : {}), ...extra } as { kind: string });
     if (!a) throw new Error("The board engine did not answer.");
     if (typeof a.error === "string") throw new Error(a.error);
     return a as unknown as T3Result;
@@ -395,11 +397,12 @@ export function openThermal3d(ctx: ToolCtx): void {
     build(body, dlg) {
       runBtn = Array.from(dlg.dialog.querySelectorAll<HTMLButtonElement>(".kd-foot > button")).find((b) => b.textContent === "Run") || null;
       const left = h("div", { style: "flex:0 0 340px;display:flex;flex-direction:column;gap:6px;overflow:auto" },
-        box("Heat", row("Part power:", powers), row("Rail current:", rails), couple.el, row("Heat sources:", sources)),
+        box("Heat sources", heat.parts, row("Other heat:", sources)),
+        box("Rail currents", heat.rails, couple.el),
         box("Air", row("Ambient (°C):", ambient), row("Airflow (m/s, 0 still):", airflow), row("Airflow direction:", flowDir), row("Board:", orientation)),
         box("Cooling", row("Heatsinks:", heatsinks), coldPlate.el, row("Plate side:", plateSide), row("Plate (°C):", plateTemp), row("Clamps:", clamps), row("Insulated faces:", insulate)),
         box("Model", row("Resolution:", resolution), row("Bodies:", bodies), row("Heights:", heights), row("Packages:", packages)),
-        box("Limits", row("Part limits:", limits), row("Board (°C):", boardMax)),
+        box("Limits", row("Board (°C):", boardMax)),
         box("Map", row("Layer:", layer), show.el),
         note("The board and its parts are solved in 3D for their steady temperature. Every copper layer is a slab of its own thickness whose copper follows the pours, pads and tracks; the laminate and the via barrels join them. Each part stands on its joints as a body from its Height field, 3D model or class, with its package inside (the die on its paddle, lead frame or substrate, the mould, the leads, the solder, the air under it). Heat goes into the die; every free face loses heat to the air by natural or forced convection and radiation, or to a heatsink, cold plate or clamp you give. Fill the zones first."));
       const pages = notebook([

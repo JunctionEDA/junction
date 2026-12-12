@@ -8,6 +8,7 @@ import { E } from "../state";
 import { fabContext, loadFab } from "../fab-outputs";
 import { focusOnLocation } from "./find";
 import { projectDocs } from "../projectfile";
+import { designInputs } from "./design-inputs";
 import { box, checkField, grid, h, note, numField, selectField, textField, type Field, type GridApi } from "./ui";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -169,6 +170,18 @@ export function ddrPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<void> }
   const memories = textField(dSaved.memories, { key: "d-mem", placeholder: "found by part: U2, U3" }); const sim = checkField(dSaved.simulate, "Simulate each net (else electrical length)", { key: "d-sim" });
   const models = textField(dSaved.models, { key: "d-models", placeholder: "U2 = mt41k.ibs" });
   const summary = h("div", { style: "font-size:12px;line-height:1.5;min-height:36px" }, "Run to find the memory bus and check its timing."); const finds = h("div", { style: "font-size:12px;line-height:1.5" });
+  // the family, rate, controller and memories worked out from the parts (design_inputs.cpp): the rate is the lower of
+  // what the memory's speed grade and the controller's data sheet allow
+  const found = h("div", { class: "pd-note", "data-k": "d-found" }, "Reading the memory and controller part numbers…");
+  void designInputs({}, undefined, { datasheets: false }).then((d) => {
+    if (!d || !d.ddr) { found.textContent = d ? "No DDR memory part was recognised: the family is found from the net names." : ""; return; }
+    const x = d.ddr;
+    if (!family.get() && x.family) family.set(x.family);
+    if (!(rate.get() > 0) && x.rate_mts > 0) rate.set(x.rate_mts);
+    if (!controller.get().trim() && x.controller) controller.set(x.controller);
+    if (!memories.get().trim() && x.memories.length) memories.set(x.memories.join(", "));
+    found.textContent = `${x.family.toUpperCase()} at ${x.rate_mts} MT/s: ${x.rate_from}.`;
+  }).catch(() => { found.textContent = ""; });
   const cGrid: GridApi = grid([{ label: "", key: "ok", type: "ro", width: "44px" }, { label: "Check", key: "check", type: "ro", width: "22%" }, { label: "Group", key: "group", type: "ro" }, { label: "Memory", key: "mem", type: "ro" }, { label: "Value", key: "value", type: "ro" }, { label: "Limit", key: "limit", type: "ro" }, { label: "Margin", key: "margin", type: "ro" }, { label: "Worst", key: "worst", type: "ro" }], [], { ro: true, height: "220px", key: "d-checks" });
   const nGrid: GridApi = grid([{ label: "Net", key: "net", type: "ro" }, { label: "Group", key: "group", type: "ro" }, { label: "Flight time (ns) per memory", key: "flight", type: "ro", width: "40%" }, { label: "Routed (mm)", key: "mm", type: "ro" }], [], { ro: true, height: "160px", key: "d-nets" });
   const run = async (): Promise<void> => {
@@ -185,7 +198,7 @@ export function ddrPage(ctx: ToolCtx): { el: HTMLElement; run(): Promise<void> }
   };
   const el = h("div", { style: "display:flex;gap:10px;flex:1 1 auto;min-height:0" },
     h("div", { style: "flex:0 0 300px;display:flex;flex-direction:column;gap:6px" },
-      box("Memory", row("Family:", family), row("Data rate (MT/s):", rate), row("Controller:", controller), row("Memories:", memories)), box("Pins", row("Pin models:", models), sim.el),
+      box("Memory", row("Family:", family), row("Data rate (MT/s):", rate), row("Controller:", controller), row("Memories:", memories), found), box("Pins", row("Pin models:", models), sim.el),
       note("The bus is found by its net names (DQ, DQS, DM, address and command, CK). Each net is simulated from the controller's pin into every memory pin's load; the DQ to DQS skew of every byte lane, the address and command to clock skew at every memory and the skew inside each pair are checked, with the setup and hold margins they leave against JEDEC's base tDS / tDH / tIS / tIH (DDR4: the DQ receiver mask). Type your memory's own values into a script or the MCP tool to override them.")),
     h("div", { style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto" }, box("Result", summary), box("Timing checks", cGrid.el), box("Nets", nGrid.el), box("Findings", finds)));
   return { el, run };

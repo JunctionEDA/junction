@@ -24,7 +24,7 @@ keywords: [thermal, 3d, temperature, junction temperature, theta ja, psi jt, psi
   - *through-hole*: the body standing on its pins.
 
   The solder joints and the air under the body are part of the model.
-- **The heat.** Each part's power goes into its die: the value you give, else its `Power` field, else (Vin − Vout) × I for a linear regulator. Give a rail's current and its copper's I²R heat is added, with the copper's resistance following its temperature. You can also put heat into a box of a copper layer.
+- **The heat.** Each part's power goes into its die. The **Heat sources** grid fills it in from the part's `Power` field, its datasheet or what the part is, with regulator, LED and termination losses worked out ([Inputs worked out for you](/docs/analysis/design-inputs)); type over any number. Each rail's current is worked out from its loads and its copper's I²R heat is added, with the copper's resistance following its temperature. You can also put heat into a box of a copper layer.
 - **The cooling.** Every free face loses heat to the air by natural convection (with the board lying flat or standing) or by forced airflow, and by radiation. You can add:
   - a heatsink on a part (its K/W to the air);
   - a cold plate under or over the board;

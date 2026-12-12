@@ -19,6 +19,7 @@
 
 #include <datasheet/ipc7351.h>
 #include <datasheet/pdf_text.h>
+#include <datasheet/datasheet_power.h>
 #include <datasheet/symbol_builder.h>
 
 #include <algorithm>
@@ -803,6 +804,10 @@ json DatasheetPartJson( const json& aRequest, const std::string& aPdfBytes )
 
     if( op == "build" )
         return DatasheetBuildJson( aRequest );
+
+    // the power facts (supply current, quiescent current, thermal resistances, efficiency) for design_inputs
+    if( op == "power" )
+        return DatasheetPowerJson( aRequest, aPdfBytes );
 
     if( op == "ipc" )
         return IpcWizardJson( aRequest );
