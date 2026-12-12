@@ -20,6 +20,7 @@
 #include <thread>
 
 #include <collab/collab_auth.h>
+#include <collab/collab_vendor_parts.h>
 #include <collab/collab_rest.h>
 #include <collab/collab_session.h>
 #include <font/font.h>
@@ -120,8 +121,7 @@ PRICE_CHIP::~PRICE_CHIP()
 
 std::map<std::string, json>& PRICE_CHIP::Cache()
 {
-    static std::map<std::string, json> cache;
-    return cache;
+    return COLLAB_VENDOR_PARTS::QuoteCache();
 }
 
 

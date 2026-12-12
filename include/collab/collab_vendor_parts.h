@@ -147,12 +147,15 @@ KICOMMON_API wxString ListingHtml( const nlohmann::json& aResult );
 /**
  * The price and stock of a part named by its fields (an LCSC, Mouser, DigiKey or Farnell number, or MPN +
  * Manufacturer), as lines of a chooser's details pane, from POST /api/parts/quote (the canvas price chip's quote,
- * kept in PRICE_CHIP::Cache).  Empty when the fields name no part or nobody is signed in; "Asking the
+ * kept in QuoteCache).  Empty when the fields name no part or nobody is signed in; "Asking the
  * distributors..." while the quote is on its way, and then aReady runs on the main thread (the caller checks the
  * part is still shown and asks again).
  */
 KICOMMON_API wxString QuotedPriceHtml( const std::vector<std::pair<std::string, std::string>>& aFields,
                                        std::function<void()> aReady );
+
+/// The quote line asked for an item, kept for the session (the canvas price chips and the choosers share it).
+KICOMMON_API std::map<std::string, nlohmann::json>& QuoteCache();
 
 /// "vendor:vendor_id" of a result, or empty.
 KICOMMON_API std::string Key( const nlohmann::json& aResult );

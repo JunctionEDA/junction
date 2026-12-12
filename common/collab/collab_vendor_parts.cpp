@@ -21,7 +21,6 @@
 #include <collab/collab_rest.h>
 #include <collab/collab_auth.h>
 #include <collab/collab_session.h>
-#include <collab/price_chip.h>
 #include <collab/vendor_bom.h>
 #include <string_utils.h>
 
@@ -618,6 +617,13 @@ wxString COLLAB_VENDOR_PARTS::ListingHtml( const nlohmann::json& aResult )
 }
 
 
+std::map<std::string, nlohmann::json>& COLLAB_VENDOR_PARTS::QuoteCache()
+{
+    static std::map<std::string, nlohmann::json> cache;
+    return cache;
+}
+
+
 wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::string, std::string>>& aFields,
                                                std::function<void()> aReady )
 {
@@ -637,7 +643,7 @@ wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::
     std::string key = first["item"].dump();
     auto        line = wxS( "<b>" ) + _( "Price:" ) + wxS( "</b> " );
 
-    if( auto it = PRICE_CHIP::Cache().find( key ); it != PRICE_CHIP::Cache().end() )
+    if( auto it = QuoteCache().find( key ); it != QuoteCache().end() )
     {
         nlohmann::json c = VENDOR_BOM::PriceChip( aFields, it->second, 1 );
         wxString       html;
@@ -703,7 +709,7 @@ wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::
                 wxTheApp->CallAfter(
                         [key, line, aReady]()
                         {
-                            PRICE_CHIP::Cache()[key] = line;
+                            QuoteCache()[key] = line;
                             asking.erase( key );
 
                             if( aReady )
