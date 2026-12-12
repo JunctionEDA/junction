@@ -22,9 +22,15 @@ The chip reads the part from its fields: an **MPN** (best with **Manufacturer**)
 
 Prices are asked once the selection settles and kept for the session, so clicking around costs nothing. Turn the chip off with **View > Show Part Prices**.
 
+## In Choose Symbol and Choose Footprint
+
+While you search, each vendor row under **Vendors** starts its description with the unit price and the stock, for example `$1.234 · 1,200 in stock`. A price that needs a minimum order says so (`$0.0021 at 100+`). Select the row and the details pane lists the **Price** at that vendor, every **Price break**, the **Currency**, the **Stock** and the lead time when the vendor gives one, with a link to the vendor's page.
+
+A library symbol or an **-- Already Placed --** symbol whose fields name a part shows its price and stock in the details pane too, asked of the distributors the same way the chip is.
+
 ## For the AI
 
-`get_component` with `price: true` answers the same line for a part: the unit price, distributor, stock, risk and why, for `qty` pieces or for `boards` boards.
+`get_component` with `price: true` answers the same line for a part: the unit price, distributor, stock, risk and why, for `qty` pieces or for `boards` boards. `find_parts` and `get_library_part` give every vendor part its `stock`, `unit_price`, `currency`, `price_breaks` and the `price_text` the chooser row shows.
 
 ## Where it runs
 
