@@ -18056,7 +18056,8 @@ function versionFeature(domain, version3) {
   return f5 === void 0 ? null : f5;
 }
 function minimumFileFormatVersion(body, domain) {
-  const tokens = TOKENS[domain], values = VALUES[domain];
+  const tokens = TOKENS[domain], values = VALUES[domain], nested = NESTED[domain];
+  const open6 = [];
   const req = { version: 0, feature: null };
   const require2 = (v) => {
     if (v > req.version) {
@@ -18076,12 +18077,24 @@ function minimumFileFormatVersion(body, domain) {
     }
     if (ch === 40) {
       let j = i + 1;
+      let token2 = "";
       if (j < n3 && isTokenStart(body.charCodeAt(j))) {
         while (j < n3 && isTokenChar(body.charCodeAt(j))) j++;
-        const v = tokens.get(body.slice(i + 1, j));
+        token2 = body.slice(i + 1, j);
+        const v = tokens.get(token2);
         if (v !== void 0) require2(v);
+        const parent = open6.length ? open6[open6.length - 1] : null;
+        if (parent !== null) {
+          for (const [p, t, nv] of nested) if (p === parent && t === token2) require2(nv);
+        }
       }
+      open6.push(token2);
       i = j;
+      continue;
+    }
+    if (ch === 41) {
+      open6.pop();
+      i++;
       continue;
     }
     if (isTokenStart(ch)) {
@@ -18096,13 +18109,13 @@ function minimumFileFormatVersion(body, domain) {
   }
   return req;
 }
-var SEXPR_SCHEMATIC_FILE_VERSION, SEXPR_SYMBOL_LIB_FILE_VERSION, SEXPR_BOARD_FILE_VERSION, SEXPR_FOOTPRINT_LIB_FILE_VERSION, SEXPR_FOOTPRINT_LIB_HEADER_VERSION, GENERATOR_VERSION, GENERATOR, SCHEMATIC_TOKEN_VERSIONS, SYMBOL_LIB_TOKEN_VERSIONS, BOARD_TOKEN_VERSIONS, BOARD_VALUE_ATOM_VERSIONS, SCHEMATIC_VALUE_ATOM_VERSIONS, SYMBOL_LIB_VALUE_ATOM_VERSIONS, SCHEMATIC_VERSION_FEATURES, SYMBOL_LIB_VERSION_FEATURES, BOARD_VERSION_FEATURES, TOKENS, VALUES, FEATURES, isTokenStart, isTokenChar;
+var SEXPR_SCHEMATIC_FILE_VERSION, SEXPR_SYMBOL_LIB_FILE_VERSION, SEXPR_BOARD_FILE_VERSION, SEXPR_FOOTPRINT_LIB_FILE_VERSION, SEXPR_FOOTPRINT_LIB_HEADER_VERSION, GENERATOR_VERSION, GENERATOR, SCHEMATIC_TOKEN_VERSIONS, SYMBOL_LIB_TOKEN_VERSIONS, BOARD_TOKEN_VERSIONS, BOARD_VALUE_ATOM_VERSIONS, SCHEMATIC_VALUE_ATOM_VERSIONS, SYMBOL_LIB_VALUE_ATOM_VERSIONS, SCHEMATIC_VERSION_FEATURES, SYMBOL_LIB_VERSION_FEATURES, BOARD_VERSION_FEATURES, NESTED, TOKENS, VALUES, FEATURES, isTokenStart, isTokenChar;
 var init_format_version = __esm({
   "web/domains/pcb/canvas/format-version.ts"() {
     "use strict";
     init_version();
-    SEXPR_SCHEMATIC_FILE_VERSION = 20261106;
-    SEXPR_SYMBOL_LIB_FILE_VERSION = 20261106;
+    SEXPR_SCHEMATIC_FILE_VERSION = 20261130;
+    SEXPR_SYMBOL_LIB_FILE_VERSION = 20261130;
     SEXPR_BOARD_FILE_VERSION = 20261031;
     SEXPR_FOOTPRINT_LIB_FILE_VERSION = 20261031;
     SEXPR_FOOTPRINT_LIB_HEADER_VERSION = 20261028;
@@ -18198,7 +18211,9 @@ var init_format_version = __esm({
       ["start_shape", 20260818],
       ["custom_property", 20261106],
       ["opacity", 20261025],
-      ["rotate", 20261025]
+      ["rotate", 20261025],
+      ["number_display", 20261123],
+      ["stack_icon_on_name", 20261123]
     ]);
     SYMBOL_LIB_TOKEN_VERSIONS = /* @__PURE__ */ new Map([
       ["face", 20220102],
@@ -18250,7 +18265,9 @@ var init_format_version = __esm({
       ["end_shape", 20260710],
       ["square", 20260710],
       ["start_shape", 20260710],
-      ["custom_property", 20261106]
+      ["custom_property", 20261106],
+      ["number_display", 20261123],
+      ["stack_icon_on_name", 20261123]
     ]);
     BOARD_TOKEN_VERSIONS = /* @__PURE__ */ new Map([
       ["cells", 20240202],
@@ -18414,7 +18431,10 @@ var init_format_version = __esm({
       [20260830, "Custom user properties"],
       [20261015, "Custom user properties for shapes"],
       [20261025, "Reference image rotation and opacity"],
-      [20261106, "Custom user properties for pins and sheet pins"]
+      [20261106, "Custom user properties for pins and sheet pins"],
+      [20261113, "Rule area variants"],
+      [20261123, "Stacked pin number display modes"],
+      [20261130, "Line endings on elliptical arcs"]
     ]);
     SYMBOL_LIB_VERSION_FEATURES = /* @__PURE__ */ new Map([
       [20220102, "Fonts."],
@@ -18432,7 +18452,9 @@ var init_format_version = __esm({
       [20260710, "Line ending shapes"],
       [20260830, "Custom user properties"],
       [20261015, "Custom user properties for shapes"],
-      [20261106, "Custom user properties for pins and sheet pins"]
+      [20261106, "Custom user properties for pins and sheet pins"],
+      [20261123, "Stacked pin number display modes"],
+      [20261130, "Line endings on elliptical arcs"]
     ]);
     BOARD_VERSION_FEATURES = /* @__PURE__ */ new Map([
       [20240202, "Tables"],
@@ -18478,6 +18500,11 @@ var init_format_version = __esm({
       [20261030, "Live stackup tables"],
       [20261031, "Non-component pads"]
     ]);
+    NESTED = {
+      sch: [["rule_area", "instances", 20261113], ["rule_area", "variant", 20261113], ["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+      symlib: [["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+      pcb: []
+    };
     TOKENS = { sch: SCHEMATIC_TOKEN_VERSIONS, symlib: SYMBOL_LIB_TOKEN_VERSIONS, pcb: BOARD_TOKEN_VERSIONS };
     VALUES = { sch: SCHEMATIC_VALUE_ATOM_VERSIONS, symlib: SYMBOL_LIB_VALUE_ATOM_VERSIONS, pcb: BOARD_VALUE_ATOM_VERSIONS };
     FEATURES = { sch: SCHEMATIC_VERSION_FEATURES, symlib: SYMBOL_LIB_VERSION_FEATURES, pcb: BOARD_VERSION_FEATURES };
@@ -237324,7 +237351,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     return id ? ctx.doc.items.get(id) || null : null;
   }
   var KICAD_BASE_VERSION2 = "10.99.0";
-  var SEXPR_SCHEMATIC_FILE_VERSION2 = 20261106;
+  var SEXPR_SCHEMATIC_FILE_VERSION2 = 20261130;
   var GENERATOR_VERSION2 = KICAD_BASE_VERSION2.split(".").slice(0, 2).join(".");
   var REF_PREFIX_FIELD2 = "Reference Prefix";
   var str22 = (v) => v === void 0 || v === null ? "" : String(v);
