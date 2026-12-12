@@ -1,7 +1,7 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
 import { peerActivityText } from "./presence-activity";
 import { minimapFrame } from "./minimap";
-import { updateMsgPanel } from "./msgpanel";
+import { scheduleMsgPanel } from "./msgpanel";
 import { state, store } from "./appstore";
 import { drawCursorLayer, placeCrosshair, refreshCrosshair } from "./crosshair";
 import { drawComments } from "./comments";
@@ -191,7 +191,7 @@ export function drawCanvas() {
   // pinned comment threads sit on their part or net: a full render means items may have moved (a local move
   // updates the item's box only when it lands, after the document version was bumped)
   if (force && E.comments && E.comments.length) drawComments();
-  updateMsgPanel();
+  scheduleMsgPanel();
   const localSelection = canvasSelection();
   const peers = peerPaintIds(E.kdoc);
   const selected = peers.selected.size ? new Set([...(localSelection || []), ...peers.selected]) : localSelection;

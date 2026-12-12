@@ -87585,13 +87585,17 @@ ${formatComponentList(target.components)}`);
     const i0 = copper.indexOf(pair2[0]), i1 = copper.indexOf(pair2[1]), i = copper.indexOf(layer);
     return i0 >= 0 && i1 >= 0 && i >= 0 ? i >= Math.min(i0, i1) && i <= Math.max(i0, i1) : pair2.includes(layer);
   }
+  var clrCache = null;
   function drawClearanceOutlines(c, ctx, cpx) {
     const doc = ctx.doc, s = settingsOf2(ctx), layer = S.layer;
     const hidden2 = appGlobal(() => editorState().hiddenLayers, null);
     const hl = appGlobal(() => editorState().highlightIds || null, null);
     const sel = new Set(selectionIds(ctx));
     const objHide = appGlobal(() => editorState().renderOpts?.objects?.hide || null, null);
-    const list = clearanceOutlines(doc, s, layer, { tracks: S.trackClearance === CLEARANCE_MODE.ALWAYS, pads: S.padClearance !== false, netName: (net) => netNameOf(ctx, net), hidden: hidden2, objHide });
+    const tracks = S.trackClearance === CLEARANCE_MODE.ALWAYS, pads = S.padClearance !== false;
+    const key3 = [doc.version, S.docVer, layer, tracks, pads, hidden2 ? [...hidden2].join() : "", objHide ? [...objHide].join() : ""].join("|");
+    const cc = clrCache;
+    const list = cc && cc.doc === doc && cc.s === s && cc.dru === S.druSrc && cc.key === key3 ? cc.list : (clrCache = { doc, s, dru: S.druSrc, key: key3, list: clearanceOutlines(doc, s, layer, { tracks, pads, netName: (net) => netNameOf(ctx, net), hidden: hidden2, objHide }) }).list;
     if (!list.length) return;
     const KC = K;
     c.save();
@@ -104195,7 +104199,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
   act("showNetInRatsnest", "Show Net in Ratsnest", "", (ctx) => setRatsnestNets(ctx, true));
   function highlightNetAt(ctx, at3, useSelection = false) {
     bind(ctx);
-    const nl = netlist(ctx.doc);
+    const nl = netlistCached(ctx.doc);
     let keys = /* @__PURE__ */ new Set();
     if (useSelection) for (const it of selectedItems(ctx)) {
       if (it.kind !== "footprint" && K.kid(it.node, "net")) {
@@ -104248,7 +104252,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
   function highlightNetChainAt(ctx, at3) {
     bind(ctx);
     const p = at3 || (ctx.cursor ? ctx.cursor.slice() : cursorPoint(ctx));
-    const nl = netlist(ctx.doc), key3 = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
+    const nl = netlistCached(ctx.doc), key3 = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
     const sig = key3 ? netChainOf(ctx.doc, key3) : "";
     if (!sig && S.hlChain || sig && sig === S.hlChain) {
       S.hlChain = "";
@@ -104308,7 +104312,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       if (shownHighlight().length) showHighlight(ctx, []);
       return null;
     }
-    const nl = netlist(ctx.doc), found = names.filter((n2) => nl.nets.has(n2));
+    const nl = netlistCached(ctx.doc), found = names.filter((n2) => nl.nets.has(n2));
     showHighlight(ctx, found, nl);
     if (!found.length) return null;
     const net = nl.nets.get(found[0]);
@@ -104330,7 +104334,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       highlightIds(ctx, null);
       return;
     }
-    const n2 = nl || netlist(ctx.doc);
+    const n2 = nl || netlistCached(ctx.doc);
     const ids = /* @__PURE__ */ new Set();
     for (const k of keys) for (const id of netHighlightIds(ctx.doc, k, n2)) ids.add(id);
     highlightIds(ctx, ids, keys);

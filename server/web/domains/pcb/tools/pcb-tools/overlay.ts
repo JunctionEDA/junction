@@ -152,13 +152,19 @@ function viaOnLayer(n: SNode, layer: string, doc: BoardDoc): boolean {
  * the layer colour (an NPTH pad's in LAYER_NON_PLATEDHOLES), darkened with a net highlight unless the item is lit,
  * brightened when lit, and in the selected colour when selected (PCB_RENDER_SETTINGS::GetColor).
  */
+let clrCache: { doc: BoardDoc; s: DesignSettings; dru: unknown; key: string; list: ClearanceOutline[] } | null = null;
 export function drawClearanceOutlines(c: CanvasRenderingContext2D, ctx: PcbCtx, cpx: number) {
   const doc = ctx.doc, s = settingsOf(ctx), layer = S.layer;
   const hidden = appGlobal(() => editorState()!.hiddenLayers as Set<string> | null, null);
   const hl = appGlobal(() => (editorState() as unknown as { highlightIds?: Set<string> | null }).highlightIds || null, null);
   const sel = new Set<string>(selectionIds(ctx));
   const objHide = appGlobal(() => ((editorState() as unknown as { renderOpts?: { objects?: { hide?: Set<string> } } }).renderOpts?.objects?.hide) || null, null);
-  const list = clearanceOutlines(doc, s, layer, { tracks: S.trackClearance === CLEARANCE_MODE.ALWAYS, pads: S.padClearance !== false, netName: (net) => netNameOf(ctx, net as never), hidden, objHide });
+  const tracks = S.trackClearance === CLEARANCE_MODE.ALWAYS, pads = S.padClearance !== false;
+  // the outlines change only with the board, the rules, the layer and what is shown: not from frame to frame
+  const key = [(doc as unknown as { version?: number }).version, S.docVer, layer, tracks, pads, hidden ? [...hidden].join() : "", objHide ? [...objHide].join() : ""].join("|");
+  const cc = clrCache;
+  const list = cc && cc.doc === doc && cc.s === s && cc.dru === S.druSrc && cc.key === key ? cc.list
+    : (clrCache = { doc, s, dru: S.druSrc, key, list: clearanceOutlines(doc, s, layer, { tracks, pads, netName: (net) => netNameOf(ctx, net as never), hidden, objHide }) }).list;
   if (!list.length) return;
   const KC = K as unknown as { selectedColor(c: string): string; highlightColor(c: string, pcb: boolean): string; darkened(c: string, f: number): string; HL_FACTOR: number };
   c.save(); c.globalAlpha = 1; c.setLineDash([]); c.lineWidth = cpx; c.lineCap = "round"; c.lineJoin = "round";

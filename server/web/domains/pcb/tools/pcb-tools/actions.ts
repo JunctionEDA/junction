@@ -44,7 +44,7 @@ import { selectionNets as tieSelectionNets, starNetTieChange } from "./star-net-
 import { setShove, shoveOn } from "./fp-shove";
 import { assignNetTool } from "./assign-net";
 import { root } from "../root";
-import { appGlobal, editorState, gfxLayers, sizesOf } from "./app-state";
+import { appGlobal, editorState, gfxLayers, netlistCached, sizesOf } from "./app-state";
 import { ARC_MODE_ACTIONS, arcDrawMode, setArcDrawMode, switchArcMode, syncArcDraw } from "./arcs";
 import { arrayChanges } from "./array";
 import { addedChange, boardNets, deleteChanges, removedChange, replacedChange } from "./changes";
@@ -1269,7 +1269,7 @@ act("showNetInRatsnest", "Show Net in Ratsnest", "", (ctx: PcbCtx) => setRatsnes
  */
 export function highlightNetAt(ctx: PcbCtx, at?: Pt | null, useSelection = false) {
   bind(ctx);
-  const nl = netlist(ctx.doc); let keys = new Set<string>();
+  const nl = netlistCached(ctx.doc); let keys = new Set<string>();
   if (useSelection) for (const it of selectedItems(ctx)) { if (it.kind !== "footprint" && K.kid(it.node, "net")) { const k = nl.table.key(netOf(it.node)); if (k) keys.add(k); } }
   if (useSelection && S.padSel) { const i = S.padSel.lastIndexOf("#"), fp = ctx.doc.items.get(S.padSel.slice(0, i)), pad = fp && padsOf(fp)[+S.padSel.slice(i + 1)]; const k = pad && nl.table.key(pad.net); if (k) keys.add(k); }
   if (!keys.size) { const p = at || (ctx.cursor ? ctx.cursor.slice() as Pt : cursorPoint(ctx)); const k = nl.table.key(netUnder(ctx.doc, p[0], p[1], null)); if (k) keys = new Set([k]); }
@@ -1294,7 +1294,7 @@ export function highlightNetAt(ctx: PcbCtx, at?: Pt | null, useSelection = false
 export function highlightNetChainAt(ctx: PcbCtx, at?: Pt | null): boolean {
   bind(ctx);
   const p = at || (ctx.cursor ? ctx.cursor.slice() as Pt : cursorPoint(ctx));
-  const nl = netlist(ctx.doc), key = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
+  const nl = netlistCached(ctx.doc), key = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
   const sig = key ? netChainOf(ctx.doc, key) : "";
   if ((!sig && S.hlChain) || (sig && sig === S.hlChain)) { S.hlChain = ""; showHighlight(ctx, []); S.hlCurrent = []; return true; }
   S.hlChain = sig;
@@ -1347,7 +1347,7 @@ function sendNetHighlight(): void {
 export function remoteNetHighlight(ctx: PcbCtx, names: string[]): [number, number, number, number] | null {
   bind(ctx);
   if (!names.length || (names.length === 1 && !names[0])) { if (shownHighlight().length) showHighlight(ctx, []); return null; }
-  const nl = netlist(ctx.doc), found = names.filter((n) => nl.nets.has(n));
+  const nl = netlistCached(ctx.doc), found = names.filter((n) => nl.nets.has(n));
   showHighlight(ctx, found, nl); if (!found.length) return null;
   const net = nl.nets.get(found[0])!; let b: [number, number, number, number] | null = null;
   const merge = (q: number[] | null | undefined) => { if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : [q[0], q[1], q[2], q[3]]; };
@@ -1361,7 +1361,7 @@ function shownHighlight(): string[] { return S.highlightNet ? (S.hlShown.length 
 function showHighlight(ctx: PcbCtx, keys: string[], nl?: ReturnType<typeof netlist>) {
   S.hlShown = keys.slice(); S.highlightNet = keys.length ? keys[0] : null;
   if (!keys.length) { highlightIds(ctx, null); return; }
-  const n = nl || netlist(ctx.doc); const ids = new Set<string>(); for (const k of keys) for (const id of netHighlightIds(ctx.doc, k, n)) ids.add(id);
+  const n = nl || netlistCached(ctx.doc); const ids = new Set<string>(); for (const k of keys) for (const id of netHighlightIds(ctx.doc, k, n)) ids.add(id);
   highlightIds(ctx, ids, keys);
 }
 act("highlightNet", "Highlight Net", "`", (ctx: PcbCtx) => highlightNetAt(ctx));

@@ -30,6 +30,14 @@ export function addMsgHook(h: (units: string) => MsgItem[] | null): void { (msgH
 
 let lastKey = "", settingsSrc: unknown = undefined, settings: unknown = null;
 
+let msgPending = 0;
+/**
+ * updateMsgPanel after the frame being drawn is on screen: a selection's panel (track lengths, the net's routed
+ * length) can take longer than the frame, and the click should show first.  A task queued from a frame callback
+ * runs after the browser has painted that frame.
+ */
+export function scheduleMsgPanel(): void { if (!msgPending) msgPending = window.setTimeout(() => { msgPending = 0; updateMsgPanel(); }, 0); }
+
 /** Recompute the panel when the document, the selection, the units or the route changed (called every frame: cheap). */
 export function updateMsgPanel(): void {
   const doc = E.kdoc as KDoc | null;
